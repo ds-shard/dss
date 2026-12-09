@@ -1,0 +1,257 @@
+//! Movement physics: the Z a mobile lands on when it steps, and whether it fits there.
+//!
+//! This is a faithful port of the UOnyx resolvers (`uo_data.c`: `load_walk_objects`,
+//! `calculate_new_z`, `try_direction`, `uo_data_resolve_step`, `uo_data_top_z`,
+//! `uo_data_walk_height`). Everything here is pure: callers describe a tile with a list of
+//! [`WalkObject`]s (see [`crate::ClientData`]) and no I/O takes place.
+
+use uo_types::{Direction, Point3D};
+
+use crate::tiledata::TileFlags;
+
+/// Largest height a single step may climb.
+pub const MAX_STEP_HEIGHT: i32 = 2;
+/// Vertical room a mobile needs above the surface it stands on.
+pub const MOBILE_HEIGHT: i32 = 16;
+
+/// The object occupies space a mobile cannot share.
+const WALK_BLOCK: u8 = 1;
+/// The object can be stood on at full height.
+const WALK_SURFACE: u8 = 2;
+/// The object can be stood on at half its height (stairs, raised floors).
+const WALK_BRIDGE: u8 = 4;
+
+/// Result of trying to walk one tile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepOutcome {
+    /// The step was taken. `direction` differs from the requested one when a diagonal step
+    /// was blocked at a corner and the mobile slid along the open side instead.
+    Stepped {
+        /// Tile and Z the mobile now stands on.
+        position: Point3D,
+        /// Direction actually walked.
+        direction: Direction,
+    },
+    /// The step was refused: the target is off the map, offers no surface within stepping
+    /// height, or lacks the headroom a mobile needs.
+    Blocked,
+}
+
+impl StepOutcome {
+    /// The landing position, or `None` when the step was blocked.
+    #[must_use]
+    pub fn position(&self) -> Option<Point3D> {
+        match self {
+            Self::Stepped { position, .. } => Some(*position),
+            Self::Blocked => None,
+        }
+    }
+
+    /// Whether the step was taken.
+    #[must_use]
+    pub fn is_stepped(&self) -> bool {
+        matches!(self, Self::Stepped { .. })
+    }
+
+    /// Whether the step was refused.
+    #[must_use]
+    pub fn is_blocked(&self) -> bool {
+        matches!(self, Self::Blocked)
+    }
+}
+
+/// Everything about one tile that matters to movement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WalkObject {
+    flags: u8,
+    base_z: i32,
+    walk_z: i32,
+    height: i32,
+    corners: [i32; 4],
+}
+
+impl WalkObject {
+    /// The land of a tile. `corners` are the heights of the neighbouring tiles in the order
+    /// `[north-west, north-east, south-east, south-west]`; `walkable` is `false` for
+    /// impassable or wet land.
+    pub(crate) fn land(corners: [i32; 4], walkable: bool) -> Self {
+        let min_z = corners.iter().copied().fold(corners[0], i32::min);
+        let average_z = land_average_z(&corners);
+        Self {
+            flags: WALK_BLOCK
+                | if walkable {
+                    WALK_SURFACE | WALK_BRIDGE
+                } else {
+                    0
+                },
+            base_z: min_z,
+            walk_z: average_z,
+            height: average_z - min_z,
+            corners,
+        }
+    }
+
+    /// A static resting at `base_z` with the given tile flags and height.
+    pub(crate) fn static_tile(base_z: i32, height: i32, flags: TileFlags) -> Self {
+        let mut object_flags = 0;
+        if flags.intersects(TileFlags::IMPASSABLE | TileFlags::SURFACE) {
+            object_flags |= WALK_BLOCK;
+        }
+        if flags.contains(TileFlags::SURFACE)
+            && !flags.intersects(TileFlags::IMPASSABLE | TileFlags::WET)
+        {
+            object_flags |= WALK_SURFACE;
+        }
+        if flags.contains(TileFlags::BRIDGE) && !flags.contains(TileFlags::IMPASSABLE) {
+            object_flags |= WALK_BRIDGE;
+        }
+        let mut height = height;
+        // A mobile cannot walk through an impassable tile even when it has no height.
+        if flags.contains(TileFlags::IMPASSABLE) && height == 0 {
+            height = MOBILE_HEIGHT;
+        }
+        let walk_z = base_z
+            + if object_flags & WALK_BRIDGE != 0 {
+                height / 2
+            } else {
+                height
+            };
+        Self {
+            flags: object_flags,
+            base_z,
+            walk_z,
+            height,
+            corners: [0; 4],
+        }
+    }
+
+    /// Whether a mobile can stand on the object.
+    pub(crate) fn is_walkable(&self) -> bool {
+        self.flags & (WALK_SURFACE | WALK_BRIDGE) != 0
+    }
+}
+
+/// Height of the land edge a step in `direction` leaves through: the average of the two
+/// corners of that edge for cardinal steps, the single corner for diagonal ones.
+#[must_use]
+pub fn land_direction_z(corners: &[i32; 4], direction: Direction) -> i32 {
+    let direction = direction as u8;
+    let half = usize::from(direction >> 1);
+    let first = (half + 1) & 3;
+    if direction & 1 != 0 {
+        corners[first]
+    } else {
+        (corners[first] + corners[half]) / 2
+    }
+}
+
+/// Average height of a tile: the mean of the two corners whose diagonal varies least.
+#[must_use]
+pub fn land_average_z(corners: &[i32; 4]) -> i32 {
+    if (corners[0] - corners[2]).abs() <= (corners[1] - corners[3]).abs() {
+        (corners[0] + corners[2]) / 2
+    } else {
+        (corners[1] + corners[3]) / 2
+    }
+}
+
+/// Whether the objects on a tile leave a mobile standing at `floor_z` without room.
+fn headroom_blocked(objects: &[WalkObject], floor_z: i32, skip: usize) -> bool {
+    objects.iter().enumerate().any(|(index, other)| {
+        index != skip
+            && other.flags & WALK_BLOCK != 0
+            && other.base_z < floor_z + MOBILE_HEIGHT
+            && other.base_z + other.height > floor_z
+    })
+}
+
+/// The Z a mobile standing at `current_z` lands on when it steps onto the tile described by
+/// `target`, or `None` when the tile cannot be entered. `current` describes the tile the mobile
+/// leaves and `direction` the step.
+pub(crate) fn calculate_new_z(
+    current: &[WalkObject],
+    target: &[WalkObject],
+    current_z: i32,
+    direction: Direction,
+) -> Option<i32> {
+    // Highest surface the step may reach: one step above the mobile, or higher when the
+    // mobile leaves across a slope or from a stair.
+    let mut max_z = current_z + MAX_STEP_HEIGHT;
+    for (index, object) in current.iter().enumerate() {
+        if index == 0
+            && object.walk_z <= current_z
+            && object
+                .corners
+                .iter()
+                .any(|&corner| corner != object.corners[0])
+        {
+            let top = land_direction_z(&object.corners, direction) + MAX_STEP_HEIGHT;
+            max_z = max_z.max(top);
+        }
+        if object.flags & WALK_BRIDGE == 0 || object.walk_z != current_z {
+            continue;
+        }
+        max_z = max_z.max(object.base_z + object.height + MAX_STEP_HEIGHT);
+    }
+
+    let mut best: Option<i32> = None;
+    for (index, candidate) in target.iter().enumerate() {
+        if !candidate.is_walkable()
+            || !(i8::MIN as i32..=i8::MAX as i32).contains(&candidate.walk_z)
+        {
+            continue;
+        }
+        // Stairs are entered from their base, everything else from the height it is stood on.
+        let reachable = if candidate.flags & WALK_BRIDGE != 0 {
+            candidate.base_z <= max_z
+        } else {
+            candidate.walk_z <= max_z
+        };
+        if !reachable || headroom_blocked(target, candidate.walk_z, index) {
+            continue;
+        }
+        let better = match best {
+            None => true,
+            Some(best_z) => {
+                (candidate.walk_z - current_z).abs() < (best_z - current_z).abs()
+                    || ((candidate.walk_z - current_z).abs() == (best_z - current_z).abs()
+                        && candidate.walk_z < best_z)
+            }
+        };
+        if better {
+            best = Some(candidate.walk_z);
+        }
+    }
+    best
+}
+
+/// Highest surface on a tile that a mobile can stand on, or `None` when there is none.
+pub(crate) fn top_z(objects: &[WalkObject]) -> Option<i32> {
+    let mut highest: Option<i32> = None;
+    for (index, candidate) in objects.iter().enumerate() {
+        if !candidate.is_walkable()
+            || !(i8::MIN as i32..=i8::MAX as i32).contains(&candidate.walk_z)
+        {
+            continue;
+        }
+        if highest.is_some_and(|highest| candidate.walk_z <= highest)
+            || headroom_blocked(objects, candidate.walk_z, index)
+        {
+            continue;
+        }
+        highest = Some(candidate.walk_z);
+    }
+    highest
+}
+
+/// Surface a mobile falling onto a tile from `current_z` would land on: the highest walkable
+/// surface within one step of `current_z` that has headroom, or `None` when there is none.
+pub(crate) fn walk_height(objects: &[WalkObject], current_z: i32) -> Option<i32> {
+    let floor = objects.iter().position(|candidate| {
+        candidate.is_walkable()
+            && (i8::MIN as i32..=i8::MAX as i32).contains(&candidate.walk_z)
+            && (candidate.walk_z - current_z).abs() <= MAX_STEP_HEIGHT
+    })?;
+    let floor_z = objects[floor].walk_z;
+    (!headroom_blocked(objects, floor_z, floor)).then_some(floor_z)
+}
