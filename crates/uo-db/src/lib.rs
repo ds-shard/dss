@@ -1,0 +1,178 @@
+//! Relational-graph persistence (SQLite WAL) for `notatree-uo`.
+//!
+//! `uo-db` maps a [`uo_ecsr::WorldSnapshot`] to SQLite tables and back. It contains no gameplay
+//! rules and is synchronous so it can run on the deterministic shard thread.
+//!
+//! # Layout
+//!
+//! | Table | Holds |
+//! | :--- | :--- |
+//! | `schema_migrations` | The applied migrations; the schema version is the newest one. |
+//! | `world_meta` | One row: the snapshot format version and the serial allocator cursors. |
+//! | `entities` | One row per serial: the mobile flag, the item flag, a nullable prefab name. |
+//! | `components` | `(serial, component_type, data_json)` for each instance-owned component. |
+//! | `relations` | `(subject_serial, relation, object_key, payload_json)` for each directed edge. |
+//! | `prefabs` | A prefab's name and its components as one JSON array. |
+//! | `factions` | The faction names. |
+//! | `accounts` | Login accounts. Not part of the world; never replaced by a save. |
+//!
+//! Component and relation rows cascade when their entity is deleted.
+//!
+//! # Guarantees
+//!
+//! * [`WorldDb::save_world`] replaces the previous world inside one transaction, so a crash or
+//!   a rejected snapshot leaves the previously saved world untouched.
+//! * [`WorldDb::load_world`] returns `None` until a world is saved, and afterwards rebuilds it
+//!   in canonical order (entities by serial, components by type name, relations by their sort
+//!   key, factions and prefabs by name).
+//! * The world is stored losslessly. `uo-db` does not judge the graph it is given beyond what
+//!   the schema enforces, and anything it cannot read back exactly is an error, never a
+//!   silently dropped value.
+//! * Every connection enables foreign keys and a busy timeout; every file database also uses
+//!   WAL journaling.
+//!
+//! # Errors
+//!
+//! No operation panics on bad data. Malformed stored rows, unknown enum names, unsupported
+//! format versions and schema problems are all reported as [`DbError`].
+
+mod accounts;
+mod error;
+mod mapping;
+mod schema;
+#[cfg(test)]
+mod tests;
+mod world;
+
+use std::fmt;
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rusqlite::Connection;
+
+pub use accounts::Account;
+pub use error::DbError;
+
+/// How long a connection waits for a competing connection before failing with
+/// [`DbError::Sqlite`].
+const BUSY_TIMEOUT_MS: i64 = 5_000;
+
+/// A synchronous connection to one shard's SQLite database.
+///
+/// The handle is `Send` but not `Sync`: move it to the shard thread that owns it and keep it
+/// there. All world and account operations go through this one connection.
+pub struct WorldDb {
+    conn: Connection,
+}
+
+impl fmt::Debug for WorldDb {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WorldDb")
+            .field("path", &self.conn.path())
+            .finish()
+    }
+}
+
+impl WorldDb {
+    /// Opens or creates the database at `path`, applying the migrations it is missing.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`DbError::SchemaTooNew`] if the database was migrated by a newer build, with
+    /// [`DbError::Schema`] if it holds tables that are not a `uo-db` schema or if WAL or
+    /// foreign keys cannot be enabled, and with [`DbError::Sqlite`] for any other SQLite
+    /// failure (for example when `path` is not a SQLite database file).
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, DbError> {
+        let conn = Connection::open(path)?;
+        Self::initialize(conn)
+    }
+
+    /// Opens a private in-memory database with the same schema and migration rules.
+    ///
+    /// An in-memory database has no journal to write ahead, so WAL does not apply to it; every
+    /// other guarantee is identical. The database vanishes when the handle is dropped.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if SQLite cannot open the connection or a migration fails.
+    pub fn open_in_memory() -> Result<Self, DbError> {
+        let conn = Connection::open_in_memory()?;
+        Self::initialize(conn)
+    }
+
+    /// The schema version currently recorded in the database.
+    ///
+    /// After [`WorldDb::open`] this is always the newest version this build knows.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbError::Schema`] if the recorded migration history is incomplete.
+    pub fn schema_version(&self) -> Result<u32, DbError> {
+        schema::current_version(&self.conn)
+    }
+
+    /// Forces a WAL checkpoint so the main database file is complete on disk.
+    ///
+    /// The write-ahead log is also truncated, which leaves the `-wal` file beside the database
+    /// empty. The database stays consistent whether or not the checkpoint completes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbError::CheckpointBusy`] if another connection prevented the checkpoint from
+    /// finishing.
+    pub fn checkpoint(&self) -> Result<(), DbError> {
+        let (busy, _log_frames, _checkpointed_frames): (i64, i64, i64) =
+            self.conn
+                .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })?;
+        if busy == 0 {
+            Ok(())
+        } else {
+            Err(DbError::CheckpointBusy)
+        }
+    }
+
+    /// Applies the per-connection settings and the pending migrations to a new connection.
+    fn initialize(mut conn: Connection) -> Result<Self, DbError> {
+        apply_connection_pragmas(&conn)?;
+        schema::migrate(&mut conn, schema::MIGRATIONS)?;
+        Ok(Self { conn })
+    }
+}
+
+/// Enables the busy timeout, WAL journaling and foreign key enforcement on one connection.
+///
+/// `journal_mode` and `foreign_keys` are per-connection settings, so they are set on every
+/// connection rather than being stored with the database file.
+fn apply_connection_pragmas(conn: &Connection) -> Result<(), DbError> {
+    conn.pragma_update(None, "busy_timeout", BUSY_TIMEOUT_MS)?;
+
+    let journal_mode: String =
+        conn.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get(0))?;
+    // An in-memory database keeps its "memory" journal; every file database must end up in
+    // WAL mode, or a concurrent reader would block the shard's writes.
+    if journal_mode != "wal" && journal_mode != "memory" {
+        return Err(DbError::Schema(format!(
+            "could not enable WAL journal mode (database reported {journal_mode:?})"
+        )));
+    }
+
+    conn.pragma_update(None, "foreign_keys", "ON")?;
+    let foreign_keys: i64 = conn.pragma_query_value(None, "foreign_keys", |row| row.get(0))?;
+    if foreign_keys != 1 {
+        return Err(DbError::Schema(format!(
+            "could not enable foreign key enforcement (database reported {foreign_keys})"
+        )));
+    }
+    Ok(())
+}
+
+/// The current wall-clock time in whole seconds since the Unix epoch.
+fn now_unix() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
+        })
+}

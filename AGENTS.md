@@ -31,6 +31,7 @@ Every crate listed here MUST have its own `crates/<name>/AGENTS.md`.
 | `uo-types` | Zero-dep UO primitives (`Serial`, `Point3D`, `Direction`, `ClientVersion`, `PacketId`, single packet length table) | *(none)* |
 | `uo-crypto` | UO wire Huffman (`S -> C` compress & test decompress), Login XOR encryption, Game cipher scaffolding | `uo-types` |
 | `uo-data` | Read-only client data (UOP/MUL maps, statics, tiledata) with walk Z (slopes, stairs, headroom, diagonal corners) and 3D LOS | `uo-types` |
+| `uo-db` | Relational-graph SQLite (WAL) persistence: versioned migrations, accounts, lossless `WorldSnapshot` save/reload | `uo-types`, `uo-ecsr` |
 | `uo-protocol` | Safe big-endian/mixed-endian `PacketReader`/`PacketWriter` and typed UO login & game packets | `uo-types` |
 | `uo-net` | Async TCP listener, `NetState` protocol state machine, seed detection, framing, backpressure, Huffman hook | `uo-types`, `uo-crypto`, `uo-protocol` |
 | `uo-ecsr` | Flecs v4 world, components, Entity-Entity relationships, `Serial <-> Entity` index, movement & AOI queries | `uo-types` |
@@ -47,6 +48,7 @@ Every crate listed here MUST have its own `crates/<name>/AGENTS.md`.
    - `uo-ecsr` MUST NEVER depend on `uo-net`, `tokio`, or sockets.
    - `uo-protocol` MUST NEVER perform I/O or depend on `tokio` / `flecs_ecs`.
    - `uo-data` MUST NEVER depend on `tokio`, `flecs_ecs`, or any crate above `uo-types`.
+   - `uo-db` MUST NEVER depend on `tokio` or `flecs_ecs` directly; it persists `uo_ecsr::WorldSnapshot`, never live Flecs state.
 2. **One Owner for Packet Lengths**:
    - All UO packet IDs and fixed/dynamic lengths live in `crates/uo-types/src/packet_table.rs`. Never hardcode packet lengths ad-hoc in `uo-net`.
 3. **UO Wire Safety (`unsafe_code = "forbid"`)**:
