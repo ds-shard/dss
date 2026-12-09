@@ -1,7 +1,8 @@
-//! Ultima Online wire compression (static Huffman) and login stream encryption.
+//! Ultima Online wire compression (static Huffman) and stream encryption.
 //!
 //! All tables and key schedules are verified directly against ModernUO and ClassicUO.
 
+pub mod game_cipher;
 pub mod huffman;
 pub mod login_cipher;
 

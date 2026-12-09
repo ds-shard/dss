@@ -262,6 +262,10 @@ impl ClientVersion {
     pub const CV_70130: Self = Self::new(7, 0, 13, 0);
     /// Version `7.0.18.0` (`0x00` Create Character expanded to 106 bytes).
     pub const CV_70180: Self = Self::new(7, 0, 18, 0);
+    /// Version `7.0.30.0` (extended status bar, `0x11` tier 6).
+    pub const CV_70300: Self = Self::new(7, 0, 30, 0);
+    /// Version `7.0.33.1` (`0x78` Mobile Incoming always writes equipped-item hues).
+    pub const CV_70331: Self = Self::new(7, 0, 33, 1);
     /// Version `7.0.64.0`.
     pub const CV_706400: Self = Self::new(7, 0, 64, 0);
     /// Version `7.0.104.0`.
@@ -296,6 +300,39 @@ impl ClientVersion {
     #[must_use]
     pub const fn container_grid_lines(self) -> bool {
         self.ge_const(Self::CV_6017)
+    }
+
+    /// Returns `true` if the client understands Stygian Abyss (`>= 7.0.0.0`): `0xF3` object info,
+    /// `0xE2` animations, and mobile flag `0x04` meaning Flying instead of Poisoned.
+    #[must_use]
+    pub const fn stygian_abyss(self) -> bool {
+        self.ge_const(Self::CV_7000)
+    }
+
+    /// Returns `true` if the client understands High Seas (`>= 7.0.9.0`): 26-byte `0xF3` and
+    /// 9-byte `0x24` layouts.
+    #[must_use]
+    pub const fn high_seas(self) -> bool {
+        self.ge_const(Self::CV_7090)
+    }
+
+    /// Returns `true` if the client accepts extended status bars (`>= 7.0.30.0`, `0x11` tier 6).
+    #[must_use]
+    pub const fn extended_status(self) -> bool {
+        self.ge_const(Self::CV_70300)
+    }
+
+    /// Returns `true` if `0x78` Mobile Incoming uses the new layout (`>= 7.0.33.1`): full 16-bit
+    /// item graphics and the item hue always written.
+    #[must_use]
+    pub const fn new_mobile_incoming(self) -> bool {
+        self.ge_const(Self::CV_70331)
+    }
+
+    /// Returns `true` if the client accepts the compressed spellbook content packet (`>= 5.0.0a`).
+    #[must_use]
+    pub const fn new_spellbook(self) -> bool {
+        self.ge_const(Self::CV_500A)
     }
 
     /// Const-compatible `>=` comparison.
@@ -392,6 +429,220 @@ pub enum Notoriety {
     Murderer = 6,
     /// Yellow (Invulnerable).
     Invulnerable = 7,
+}
+
+/// Mobile status flag byte carried by `0x20` (Draw Game Player), `0x77` (Mobile Moving) and
+/// `0x78` (Mobile Incoming).
+///
+/// Bit `0x04` is **repurposed** at Stygian Abyss (`>= 7.0.0.0`): before that version it means
+/// Poisoned, from `7.0.0.0` it means Flying. On a Stygian Abyss client poison MUST NOT be placed
+/// in this bit (it would make a Gargoyle fly) and is projected with packet `0x17` instead
+/// (RFC-0004 §1.2). Use the version-aware accessors for that bit:
+/// [`poisoned`](Self::poisoned), [`flying`](Self::flying), [`with_poisoned`](Self::with_poisoned)
+/// and [`with_flying`](Self::with_flying).
+///
+/// Bit `0x20` is unused by mobiles (it is the item "movable" flag).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct MobileFlags(u8);
+
+impl MobileFlags {
+    /// No flags set.
+    pub const EMPTY: Self = Self(0x00);
+    /// `0x01`: frozen / paralyzed (blocks client walk input).
+    pub const FROZEN: Self = Self(0x01);
+    /// `0x02`: female.
+    pub const FEMALE: Self = Self(0x02);
+    /// `0x04`: repurposed bit — Poisoned before `7.0.0.0`, Flying from `7.0.0.0`.
+    pub const POISONED_OR_FLYING: Self = Self(0x04);
+    /// `0x08`: yellow health bar (blessed / invulnerable).
+    pub const YELLOW_BAR: Self = Self(0x08);
+    /// `0x10`: ignore mobiles (walk through other mobiles).
+    pub const IGNORE_MOBILES: Self = Self(0x10);
+    /// `0x40`: war mode.
+    pub const WAR_MODE: Self = Self(0x40);
+    /// `0x80`: hidden.
+    pub const HIDDEN: Self = Self(0x80);
+
+    /// Returns the flag set with no bits set.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self(0)
+    }
+
+    /// Wraps a raw wire flag byte.
+    #[must_use]
+    pub const fn from_wire(raw: u8) -> Self {
+        Self(raw)
+    }
+
+    /// Returns the raw wire flag byte.
+    #[must_use]
+    pub const fn to_wire(self) -> u8 {
+        self.0
+    }
+
+    /// Returns `true` if no flag is set.
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// Returns `true` if every bit of `other` is set in `self`.
+    #[must_use]
+    pub const fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    /// Returns `self` with every bit of `flags` set.
+    #[must_use]
+    pub const fn union(self, flags: Self) -> Self {
+        Self(self.0 | flags.0)
+    }
+
+    /// Returns `self` with every bit of `flags` cleared.
+    #[must_use]
+    pub const fn difference(self, flags: Self) -> Self {
+        Self(self.0 & !flags.0)
+    }
+
+    /// Returns `true` if the frozen / paralyzed flag (`0x01`) is set.
+    #[must_use]
+    pub const fn frozen(self) -> bool {
+        self.contains(Self::FROZEN)
+    }
+
+    /// Sets or clears the frozen / paralyzed flag (`0x01`).
+    #[must_use]
+    pub const fn with_frozen(self, frozen: bool) -> Self {
+        if frozen {
+            self.union(Self::FROZEN)
+        } else {
+            self.difference(Self::FROZEN)
+        }
+    }
+
+    /// Returns `true` if the female flag (`0x02`) is set.
+    #[must_use]
+    pub const fn female(self) -> bool {
+        self.contains(Self::FEMALE)
+    }
+
+    /// Sets or clears the female flag (`0x02`).
+    #[must_use]
+    pub const fn with_female(self, female: bool) -> Self {
+        if female {
+            self.union(Self::FEMALE)
+        } else {
+            self.difference(Self::FEMALE)
+        }
+    }
+
+    /// Returns `true` if the yellow health bar flag (`0x08`) is set.
+    #[must_use]
+    pub const fn yellow_bar(self) -> bool {
+        self.contains(Self::YELLOW_BAR)
+    }
+
+    /// Sets or clears the yellow health bar flag (`0x08`).
+    #[must_use]
+    pub const fn with_yellow_bar(self, yellow_bar: bool) -> Self {
+        if yellow_bar {
+            self.union(Self::YELLOW_BAR)
+        } else {
+            self.difference(Self::YELLOW_BAR)
+        }
+    }
+
+    /// Returns `true` if the ignore mobiles flag (`0x10`) is set.
+    #[must_use]
+    pub const fn ignore_mobiles(self) -> bool {
+        self.contains(Self::IGNORE_MOBILES)
+    }
+
+    /// Sets or clears the ignore mobiles flag (`0x10`).
+    #[must_use]
+    pub const fn with_ignore_mobiles(self, ignore_mobiles: bool) -> Self {
+        if ignore_mobiles {
+            self.union(Self::IGNORE_MOBILES)
+        } else {
+            self.difference(Self::IGNORE_MOBILES)
+        }
+    }
+
+    /// Returns `true` if the war mode flag (`0x40`) is set.
+    #[must_use]
+    pub const fn war_mode(self) -> bool {
+        self.contains(Self::WAR_MODE)
+    }
+
+    /// Sets or clears the war mode flag (`0x40`).
+    #[must_use]
+    pub const fn with_war_mode(self, war_mode: bool) -> Self {
+        if war_mode {
+            self.union(Self::WAR_MODE)
+        } else {
+            self.difference(Self::WAR_MODE)
+        }
+    }
+
+    /// Returns `true` if the hidden flag (`0x80`) is set.
+    #[must_use]
+    pub const fn hidden(self) -> bool {
+        self.contains(Self::HIDDEN)
+    }
+
+    /// Sets or clears the hidden flag (`0x80`).
+    #[must_use]
+    pub const fn with_hidden(self, hidden: bool) -> Self {
+        if hidden {
+            self.union(Self::HIDDEN)
+        } else {
+            self.difference(Self::HIDDEN)
+        }
+    }
+
+    /// Returns `true` if bit `0x04` is set AND it means Poisoned for `version`
+    /// (always `false` for Stygian Abyss clients `>= 7.0.0.0`, where the bit means Flying).
+    #[must_use]
+    pub const fn poisoned(self, version: ClientVersion) -> bool {
+        !version.stygian_abyss() && self.contains(Self::POISONED_OR_FLYING)
+    }
+
+    /// Returns `true` if bit `0x04` is set AND it means Flying for `version`
+    /// (always `false` before Stygian Abyss `7.0.0.0`, where the bit means Poisoned).
+    #[must_use]
+    pub const fn flying(self, version: ClientVersion) -> bool {
+        version.stygian_abyss() && self.contains(Self::POISONED_OR_FLYING)
+    }
+
+    /// Sets or clears Poisoned in bit `0x04` for a pre-Stygian Abyss `version`.
+    ///
+    /// For a Stygian Abyss client (`>= 7.0.0.0`) this is a no-op: poison is never placed in the
+    /// repurposed bit (it is projected with packet `0x17` instead), so the Flying state is kept.
+    #[must_use]
+    pub const fn with_poisoned(self, poisoned: bool, version: ClientVersion) -> Self {
+        if version.stygian_abyss() {
+            self
+        } else if poisoned {
+            self.union(Self::POISONED_OR_FLYING)
+        } else {
+            self.difference(Self::POISONED_OR_FLYING)
+        }
+    }
+
+    /// Sets or clears Flying in bit `0x04` for a Stygian Abyss `version`.
+    ///
+    /// Before `7.0.0.0` this is a no-op: the bit means Poisoned there and is left untouched.
+    #[must_use]
+    pub const fn with_flying(self, flying: bool, version: ClientVersion) -> Self {
+        if !version.stygian_abyss() {
+            self
+        } else if flying {
+            self.union(Self::POISONED_OR_FLYING)
+        } else {
+            self.difference(Self::POISONED_OR_FLYING)
+        }
+    }
 }
 
 /// Standard Ultima Online mobile equipment layers (`0x01..=0x1D`).
@@ -534,5 +785,105 @@ mod tests {
         assert_eq!(legacy, ClientVersion::new(5, 0, 0, 0));
         assert!(!legacy.extended_supported_features());
         assert!(!legacy.new_character_list());
+    }
+
+    #[test]
+    fn client_version_capability_helpers_hit_their_milestones() {
+        assert!(!ClientVersion::CV_60142.stygian_abyss());
+        assert!(ClientVersion::CV_7000.stygian_abyss());
+
+        assert!(!ClientVersion::new(7, 0, 8, 255).high_seas());
+        assert!(ClientVersion::CV_7090.high_seas());
+        assert!(ClientVersion::CV_7090.stygian_abyss());
+
+        assert!(!ClientVersion::new(7, 0, 29, 255).extended_status());
+        assert!(ClientVersion::CV_70300.extended_status());
+        assert!(!ClientVersion::CV_70180.extended_status());
+
+        assert!(!ClientVersion::new(7, 0, 33, 0).new_mobile_incoming());
+        assert!(ClientVersion::CV_70331.new_mobile_incoming());
+        assert!(!ClientVersion::CV_70300.new_mobile_incoming());
+
+        assert!(!ClientVersion::new(4, 0, 11, 4).new_spellbook());
+        assert!(ClientVersion::CV_500A.new_spellbook());
+
+        assert!(ClientVersion::DEFAULT_CLASSIC_UO.new_mobile_incoming());
+        assert!(ClientVersion::DEFAULT_CLASSIC_UO.extended_status());
+        assert!(ClientVersion::DEFAULT_CLASSIC_UO.high_seas());
+    }
+
+    #[test]
+    fn mobile_flags_wire_roundtrip_and_simple_readers() {
+        for raw in 0u8..=255 {
+            let flags = MobileFlags::from_wire(raw);
+            assert_eq!(flags.to_wire(), raw);
+            assert_eq!(flags.frozen(), raw & 0x01 != 0);
+            assert_eq!(flags.female(), raw & 0x02 != 0);
+            assert_eq!(flags.yellow_bar(), raw & 0x08 != 0);
+            assert_eq!(flags.ignore_mobiles(), raw & 0x10 != 0);
+            assert_eq!(flags.war_mode(), raw & 0x40 != 0);
+            assert_eq!(flags.hidden(), raw & 0x80 != 0);
+            assert_eq!(flags.is_empty(), raw == 0);
+        }
+
+        let mut flags = MobileFlags::empty();
+        assert!(flags.is_empty());
+        flags = flags
+            .with_frozen(true)
+            .with_female(true)
+            .with_yellow_bar(true)
+            .with_ignore_mobiles(true)
+            .with_war_mode(true)
+            .with_hidden(true);
+        assert_eq!(flags.to_wire(), 0x01 | 0x02 | 0x08 | 0x10 | 0x40 | 0x80);
+        assert!(flags.contains(MobileFlags::WAR_MODE));
+        assert!(!flags.contains(MobileFlags::POISONED_OR_FLYING));
+
+        let cleared = flags
+            .with_frozen(false)
+            .with_female(false)
+            .with_yellow_bar(false)
+            .with_ignore_mobiles(false)
+            .with_war_mode(false)
+            .with_hidden(false);
+        assert!(cleared.is_empty());
+    }
+
+    #[test]
+    fn mobile_flags_bit_0x04_is_poison_before_sa_and_flying_from_sa() {
+        let pre_sa = ClientVersion::CV_60142;
+        let sa = ClientVersion::CV_7000;
+
+        let poison = MobileFlags::empty().with_poisoned(true, pre_sa);
+        assert_eq!(poison.to_wire(), 0x04);
+        assert!(poison.poisoned(pre_sa));
+        assert!(!poison.flying(pre_sa));
+        // The same byte read by a Stygian Abyss client means Flying.
+        assert!(poison.flying(sa));
+        assert!(!poison.poisoned(sa));
+
+        let flying = MobileFlags::empty().with_flying(true, sa);
+        assert_eq!(flying.to_wire(), 0x04);
+        assert!(flying.flying(sa));
+        assert!(!flying.poisoned(sa));
+
+        // Poison must NOT be placed in the repurposed bit for Stygian Abyss clients.
+        assert_eq!(MobileFlags::empty().with_poisoned(true, sa).to_wire(), 0x00);
+        // Flying does not exist before Stygian Abyss: the bit would read as Poisoned.
+        assert_eq!(
+            MobileFlags::empty().with_flying(true, pre_sa).to_wire(),
+            0x00
+        );
+
+        // Version-aware setters never disturb the other meaning of the bit.
+        assert_eq!(flying.with_poisoned(true, sa).to_wire(), 0x04);
+        assert_eq!(flying.with_poisoned(false, sa).to_wire(), 0x04);
+        assert_eq!(poison.with_flying(true, pre_sa).to_wire(), 0x04);
+        assert_eq!(poison.with_flying(false, pre_sa).to_wire(), 0x04);
+        assert_eq!(poison.with_poisoned(false, pre_sa).to_wire(), 0x00);
+        assert_eq!(flying.with_flying(false, sa).to_wire(), 0x00);
+        // Clearing is only meaningful for the matching era.
+        assert_eq!(flying.with_poisoned(false, sa).to_wire(), 0x04);
+        assert_eq!(poison.with_flying(false, pre_sa).to_wire(), 0x04);
     }
 }

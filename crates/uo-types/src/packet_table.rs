@@ -13,6 +13,30 @@ pub enum PacketLength {
     Dynamic,
 }
 
+// Version-calibrated lengths of packets that have two fixed wire layouts. The codec in
+// `uo-protocol` selects the layout explicitly and MUST take the byte counts from here.
+
+/// Client `0x00` Create Character before `7.0.18.0` (three skill slots).
+pub const CREATE_CHARACTER_LENGTH: usize = 0x68;
+/// Client `0x00` / `0xF8` Create Character from `7.0.18.0` (four skill slots).
+pub const CREATE_CHARACTER_EXTENDED_LENGTH: usize = 0x6A;
+/// Client `0x08` Drop Request before `6.0.1.7` (no grid index byte).
+pub const DROP_REQUEST_LENGTH: usize = 0x0E;
+/// Client `0x08` Drop Request from `6.0.1.7` (grid index byte before the container serial).
+pub const DROP_REQUEST_GRID_LENGTH: usize = 0x0F;
+/// Server `0x25` Add Item To Container before `6.0.1.7` (no grid index byte).
+pub const ADD_ITEM_TO_CONTAINER_LENGTH: usize = 0x14;
+/// Server `0x25` Add Item To Container from `6.0.1.7` (grid index byte).
+pub const ADD_ITEM_TO_CONTAINER_GRID_LENGTH: usize = 0x15;
+/// Server `0x24` Open Container before `7.0.9.0`.
+pub const OPEN_CONTAINER_LENGTH: usize = 0x07;
+/// Server `0x24` Open Container from `7.0.9.0` (trailing `0x007D`).
+pub const OPEN_CONTAINER_HIGH_SEAS_LENGTH: usize = 0x09;
+/// Server `0xF3` World Item for `7.0.0.0` up to (excluding) `7.0.9.0`.
+pub const WORLD_ITEM_STYGIAN_ABYSS_LENGTH: usize = 0x18;
+/// Server `0xF3` World Item from `7.0.9.0` (two trailing zero bytes).
+pub const WORLD_ITEM_HIGH_SEAS_LENGTH: usize = 0x1A;
+
 /// Complete 256-entry UO packet length table calibrated for a specific client version.
 #[derive(Debug, Clone)]
 pub struct PacketLengthTable {
@@ -91,11 +115,11 @@ impl PacketLengthTable {
         }
 
         if version >= ClientVersion::CV_6017 {
-            t[0x08] = 0x0F;
-            t[0x25] = 0x15;
+            t[0x08] = DROP_REQUEST_GRID_LENGTH as i16;
+            t[0x25] = ADD_ITEM_TO_CONTAINER_GRID_LENGTH as i16;
         } else {
-            t[0x08] = 0x0E;
-            t[0x25] = 0x14;
+            t[0x08] = DROP_REQUEST_LENGTH as i16;
+            t[0x25] = ADD_ITEM_TO_CONTAINER_LENGTH as i16;
         }
 
         if version >= ClientVersion::CV_60142 {
@@ -113,25 +137,25 @@ impl PacketLengthTable {
         }
 
         if version >= ClientVersion::CV_7090 {
-            t[0x24] = 0x09;
+            t[0x24] = OPEN_CONTAINER_HIGH_SEAS_LENGTH as i16;
             t[0x99] = 0x1E;
             t[0xBA] = 0x0A;
-            t[0xF3] = 0x1A;
+            t[0xF3] = WORLD_ITEM_HIGH_SEAS_LENGTH as i16;
             t[0xF1] = 0x09;
             t[0xF2] = 0x19;
         } else {
-            t[0x24] = 0x07;
+            t[0x24] = OPEN_CONTAINER_LENGTH as i16;
             t[0x99] = 0x1A;
             t[0xBA] = 0x06;
-            t[0xF3] = 0x18;
+            t[0xF3] = WORLD_ITEM_STYGIAN_ABYSS_LENGTH as i16;
             t[0xF1] = -1;
             t[0xF2] = -1;
         }
 
         if version >= ClientVersion::CV_70180 {
-            t[0x00] = 0x6A;
+            t[0x00] = CREATE_CHARACTER_EXTENDED_LENGTH as i16;
         } else {
-            t[0x00] = 0x68;
+            t[0x00] = CREATE_CHARACTER_LENGTH as i16;
         }
 
         if version >= ClientVersion::CV_706400 {
@@ -191,5 +215,67 @@ mod tests {
         assert_eq!(pre_60142.get(0xB9), PacketLength::Fixed(3));
         assert_eq!(pre_60142.get(0x00), PacketLength::Fixed(104));
         assert_eq!(pre_60142.get(0xF3), PacketLength::Fixed(24));
+    }
+
+    #[test]
+    fn dual_layout_constants_match_the_calibrated_table() {
+        let legacy = PacketLengthTable::for_version(ClientVersion::new(5, 0, 0, 0));
+        assert_eq!(
+            legacy.get(0x00),
+            PacketLength::Fixed(CREATE_CHARACTER_LENGTH)
+        );
+        assert_eq!(legacy.get(0x08), PacketLength::Fixed(DROP_REQUEST_LENGTH));
+        assert_eq!(
+            legacy.get(0x25),
+            PacketLength::Fixed(ADD_ITEM_TO_CONTAINER_LENGTH)
+        );
+        assert_eq!(legacy.get(0x24), PacketLength::Fixed(OPEN_CONTAINER_LENGTH));
+        assert_eq!(
+            legacy.get(0xF3),
+            PacketLength::Fixed(WORLD_ITEM_STYGIAN_ABYSS_LENGTH)
+        );
+
+        let modern = PacketLengthTable::for_version(ClientVersion::DEFAULT_CLASSIC_UO);
+        assert_eq!(
+            modern.get(0x00),
+            PacketLength::Fixed(CREATE_CHARACTER_EXTENDED_LENGTH)
+        );
+        assert_eq!(
+            modern.get(0xF8),
+            PacketLength::Fixed(CREATE_CHARACTER_EXTENDED_LENGTH)
+        );
+        assert_eq!(
+            modern.get(0x08),
+            PacketLength::Fixed(DROP_REQUEST_GRID_LENGTH)
+        );
+        assert_eq!(
+            modern.get(0x25),
+            PacketLength::Fixed(ADD_ITEM_TO_CONTAINER_GRID_LENGTH)
+        );
+        assert_eq!(
+            modern.get(0x24),
+            PacketLength::Fixed(OPEN_CONTAINER_HIGH_SEAS_LENGTH)
+        );
+        assert_eq!(
+            modern.get(0xF3),
+            PacketLength::Fixed(WORLD_ITEM_HIGH_SEAS_LENGTH)
+        );
+
+        let sa = PacketLengthTable::for_version(ClientVersion::CV_7000);
+        assert_eq!(
+            sa.get(0xF3),
+            PacketLength::Fixed(WORLD_ITEM_STYGIAN_ABYSS_LENGTH)
+        );
+        assert_eq!(sa.get(0x24), PacketLength::Fixed(OPEN_CONTAINER_LENGTH));
+
+        // IDs promoted to typed packets by `uo-protocol` keep their framing class.
+        assert_eq!(modern.get(0x06), PacketLength::Fixed(5));
+        assert_eq!(modern.get(0x07), PacketLength::Fixed(7));
+        assert_eq!(modern.get(0x78), PacketLength::Dynamic);
+        assert_eq!(modern.get(0x11), PacketLength::Dynamic);
+        assert_eq!(modern.get(0x3A), PacketLength::Dynamic);
+        assert_eq!(modern.get(0x17), PacketLength::Dynamic);
+        assert_eq!(modern.get(0x3C), PacketLength::Dynamic);
+        assert_eq!(modern.get(0x1A), PacketLength::Dynamic);
     }
 }

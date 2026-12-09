@@ -29,7 +29,7 @@ Every crate listed here MUST have its own `crates/<name>/AGENTS.md`.
 | Crate | Responsibility | Allowed Internal Deps |
 | :--- | :--- | :--- |
 | `uo-types` | Zero-dep UO primitives (`Serial`, `Point3D`, `Direction`, `ClientVersion`, `PacketId`, single packet length table) | *(none)* |
-| `uo-crypto` | UO wire Huffman (`S -> C` compress & test decompress), Login XOR encryption, Game cipher scaffolding | `uo-types` |
+| `uo-crypto` | UO wire Huffman (`S -> C` compress & test decompress), Login XOR encryption, Twofish+MD5 game stream cipher | `uo-types` |
 | `uo-protocol` | Safe big-endian/mixed-endian `PacketReader`/`PacketWriter` and typed UO login & game packets | `uo-types` |
 | `uo-net` | Async TCP listener, `NetState` protocol state machine, seed detection, framing, backpressure, Huffman hook | `uo-types`, `uo-crypto`, `uo-protocol` |
 | `uo-ecsr` | Flecs v4 world, components, Entity-Entity relationships, `Serial <-> Entity` index, movement & AOI queries | `uo-types` |
