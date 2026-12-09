@@ -292,11 +292,22 @@ impl ShardState {
                 password: _,
                 next_login_key: _,
             } => {
-                let effective_user = if username.trim().is_empty() {
-                    "Adventurer".to_string()
-                } else {
-                    username
-                };
+                let effective_user = username.trim().to_string();
+                if effective_user.is_empty() {
+                    warn!(
+                        ?session,
+                        "rejected 0x80 account login with empty username (ClassicUO requires non-empty Account)"
+                    );
+                    self.send_packet(
+                        session,
+                        ServerPacket::AccountLoginRejected {
+                            reason: LoginRejectReason::Invalid,
+                        },
+                    )
+                    .await;
+                    self.disconnect(session, "empty username").await;
+                    return;
+                }
                 debug!(?session, username = %effective_user, "0x80 account login");
                 let state = self.sessions.entry(session).or_default();
                 state.username = effective_user;
@@ -421,20 +432,20 @@ impl ShardState {
     ) {
         let resolved = if let Some(pending) = self.pending_auth.remove(&auth_id) {
             let final_user = if !pending.username.trim().is_empty() {
-                pending.username
+                Some(pending.username)
             } else if !username.trim().is_empty() {
-                username
+                Some(username.trim().to_string())
             } else {
-                "Adventurer".to_string()
+                None
             };
-            Some((final_user, pending.client_version))
+            final_user.map(|user| (user, pending.client_version))
         } else if self.config.dev_accept_any_auth && auth_id != 0 {
-            let final_user = if username.trim().is_empty() {
-                "Adventurer".to_string()
+            let trimmed = username.trim();
+            if trimmed.is_empty() {
+                None
             } else {
-                username
-            };
-            Some((final_user, net_client_version))
+                Some((trimmed.to_string(), net_client_version))
+            }
         } else {
             None
         };
@@ -1376,6 +1387,42 @@ mod tests {
             reader.read_packet().await?,
             ServerPacket::AccountLoginRejected {
                 reason: LoginRejectReason::BadComm
+            }
+        );
+
+        shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn empty_username_is_rejected_on_account_login() -> Result<(), String> {
+        let cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+
+        let mut stream = TcpStream::connect(shard.local_addr)
+            .await
+            .map_err(|e| e.to_string())?;
+        let mut init = encode_client_packet(&ClientPacket::SeedExtended {
+            seed: 0x0A00_0001,
+            version: ver,
+        })
+        .map_err(|e| e.to_string())?;
+        init.extend(
+            encode_client_packet(&ClientPacket::AccountLogin {
+                username: String::new(),
+                password: String::new(),
+                next_login_key: 0,
+            })
+            .map_err(|e| e.to_string())?,
+        );
+        stream.write_all(&init).await.map_err(|e| e.to_string())?;
+
+        let (_raw, pkt) = read_raw_packet(&mut stream, ver).await?;
+        assert_eq!(
+            pkt,
+            ServerPacket::AccountLoginRejected {
+                reason: LoginRejectReason::Invalid
             }
         );
 
