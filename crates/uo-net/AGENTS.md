@@ -11,3 +11,15 @@
   - Reject dynamic packet length `< 3` immediately.
   - After a 4-byte raw seed, accept either `0x80` (legacy login) or `0x91` (game login).
   - Activate `S -> C` Huffman compression **strictly** upon accepting `0x91`, never earlier.
+- **Game encryption (`0x91`, RFC-0002 §5)**:
+  - Detect per `EncryptionPolicy` only on the first 65 bytes after the raw seed: strict plaintext (`0x91` AND auth_id == seed) wins, then `GameCipher::try_detect`, then the legacy loose plaintext check. Plain legacy `0x80` is never probed as encrypted.
+  - `C -> S`: decrypt raw bytes in `feed_bytes` BEFORE framing (decrypt the whole buffer once on detection). `S -> C`: Huffman-compress FIRST, then `encrypt_server`; `encode_outbound` takes `&mut self` and its output MUST be written in call order.
+  - The unencrypted (ClassicUO default) path MUST stay byte-identical to compression-only output.
+  - Bytes arriving after `0x8C` relay start a new stream: reset all ciphers before decrypting them.
+  - An `0xEF`-leading raw AuthID is disambiguated by `buf[4] == 0x91` or a version major `> 0xFF` at `[5..9]`.
+- **Phase allowlists (`src/phase.rs`, RFC-0005 §1.2)**: the only owner of legal client opcodes per `ProtocolState`.
+  - Handshake phases (`AwaitingSeed`, `LoginAwaitingAccount`, `GameAwaitingLogin`) are strict: any illegal opcode disconnects.
+  - `LoginAwaitingServerSelect`: illegal **dynamic** opcodes disconnect before buffering payload; illegal fixed-length ones are dropped and counted.
+  - `InGame` (post-`0x91`, includes character select): illegal opcodes are framed, dropped (never decoded) and counted; `NetError::PhaseViolationLimit` at `max_phase_violations` (default 5).
+  - Adding a client packet the world handles? Add it to `IN_GAME_ALLOWLIST` in the same PR.
+- **IP rate limiting (`src/rate_limit.rs`)**: `IpRateLimiter` never reads a clock; every method takes `now: Instant` (tests MUST NOT sleep). Checked on accept before any session/event exists; denied sockets are dropped silently. Sessions report `release` always, `record_failure` on protocol violation / handshake timeout, `record_success` once a handshake completes. Memory is bounded (`forget_after`, `max_tracked_ips`, fail-open when full).
