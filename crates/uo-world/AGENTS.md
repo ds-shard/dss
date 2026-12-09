@@ -12,3 +12,5 @@
   - Spawn players inheriting `"Human"` prefab via Flecs `IsA` at Felucca `(1495, 1629, 10)`.
   - Validate `0x02` sequence in `uo-world` and delegate spatial turn/step execution to `EcsrWorld::move_mobile`, sending `0x22` + AOI `0x77` on accept and `0x21` on reject.
   - Broadcast `0xAD` speech as `0xAE` UnicodeMessage to nearby mobiles including the speaker.
+- **Terrain authority**: with `ShardConfig::terrain` set, a *step* (facing already matches) is resolved by `uo_data::ClientData::resolve_step`; blocked steps and diagonal slides are answered with `0x21` (never silently relocate the client). Turns never touch terrain. Spawn Z snaps to `top_z`.
+- **Persistence**: the DB opens in `spawn_shard` (bad path = boot error); the shard thread autosaves every `autosave_interval` and saves on shutdown. Online player mobiles are excluded from saves until characters are bound to accounts by an ECSR relation (follow-up).

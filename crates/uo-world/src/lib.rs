@@ -4,20 +4,25 @@
 //! ECSR simulation loop so both `uo-server` and `uo-smoke --self-hosted` share the exact same
 //! login, relay, character spawn, movement, war-mode, and speech pipeline.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
 use tokio::sync::{mpsc, oneshot, watch};
 use tracing::{debug, error, info, warn};
-use uo_ecsr::{EcsrWorld, MobileSnapshot};
+pub use uo_data::ClientData;
+use uo_data::StepOutcome;
+use uo_db::WorldDb;
+use uo_ecsr::{EcsrWorld, MobileSnapshot, RelationTarget, WorldSnapshot};
 use uo_net::{NetCommand, NetConfig, NetEvent, SessionId, spawn_network_server};
 use uo_protocol::{
     CharacterSlot, CityEntry, ClientPacket, LoginRejectReason, ServerPacket, ShardEntry,
 };
-use uo_types::{ClientVersion, Facet, MoveSequence, Point3D, Serial};
+use uo_types::{ClientVersion, Direction, Facet, MoveSequence, Point3D, Serial};
 
 /// Default Felucca spawn point (Britain / New Haven plaza).
 pub const DEFAULT_SPAWN_POS: Point3D = Point3D::new(1495, 1629, 10);
@@ -48,6 +53,17 @@ pub struct ShardConfig {
     pub tick_interval: Duration,
     /// When `true`, accepts a non-zero `0x91` `auth_id` even if no prior `0xA0` relay issued it.
     pub dev_accept_any_auth: bool,
+    /// Client terrain (map, statics, tiledata). `None` keeps the legacy flat world where every
+    /// step is accepted at constant Z.
+    pub terrain: Option<Arc<ClientData>>,
+    /// SQLite world database. When set, the world is loaded from it at boot, autosaved every
+    /// [`Self::autosave_interval`] and saved on shutdown.
+    pub db_path: Option<PathBuf>,
+    /// Period between autosaves when [`Self::db_path`] is set.
+    pub autosave_interval: Duration,
+    /// Facet and tile where new characters appear. With terrain, Z is snapped to the highest
+    /// standable surface of that tile.
+    pub spawn: (Facet, Point3D),
 }
 
 impl Default for ShardConfig {
@@ -58,6 +74,10 @@ impl Default for ShardConfig {
             advertise_ip: None,
             tick_interval: Duration::from_millis(50),
             dev_accept_any_auth: true,
+            terrain: None,
+            db_path: None,
+            autosave_interval: Duration::from_secs(300),
+            spawn: (Facet::Felucca, DEFAULT_SPAWN_POS),
         }
     }
 }
@@ -70,6 +90,48 @@ impl ShardConfig {
         cfg.net.bind_addr = bind_addr;
         cfg
     }
+}
+
+/// Opens the client data of Felucca from a UO install (`map0LegacyMUL.uop` or `map0.mul`,
+/// `staidx0.mul`, `statics0.mul`, `tiledata.mul`).
+///
+/// # Errors
+/// Missing or malformed client files, reported as [`io::ErrorKind::InvalidData`].
+pub fn open_client_data(dir: &Path) -> io::Result<Arc<ClientData>> {
+    ClientData::open(dir, &[Facet::Felucca])
+        .map(Arc::new)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.to_string()))
+}
+
+/// Opens the world database and the world saved in it (a fresh world when none was saved).
+fn open_world(db_path: Option<&Path>) -> io::Result<(Option<WorldDb>, EcsrWorld)> {
+    let invalid = |what: String| io::Error::new(io::ErrorKind::InvalidData, what);
+    let Some(path) = db_path else {
+        return Ok((None, EcsrWorld::new()));
+    };
+    let db = WorldDb::open(path).map_err(|e| invalid(format!("open {}: {e}", path.display())))?;
+    let world = match db
+        .load_world()
+        .map_err(|e| invalid(format!("load {}: {e}", path.display())))?
+    {
+        Some(snapshot) => EcsrWorld::from_snapshot(&snapshot)
+            .map_err(|e| invalid(format!("restore {}: {e}", path.display())))?,
+        None => EcsrWorld::new(),
+    };
+    Ok((Some(db), world))
+}
+
+/// Removes online players (and every relation touching them) from a snapshot.
+///
+/// Until characters are bound to accounts by an ECSR relation, a player mobile only lives as
+/// long as its session, so persisting it would leave unowned bodies behind on reload.
+fn without_session_mobiles(mut snapshot: WorldSnapshot, online: &HashSet<Serial>) -> WorldSnapshot {
+    snapshot.entities.retain(|e| !online.contains(&e.serial));
+    snapshot.relations.retain(|r| {
+        !online.contains(&r.subject)
+            && !matches!(r.target, RelationTarget::Entity(target) if online.contains(&target))
+    });
+    snapshot
 }
 
 /// Handle to a running `uo-world` shard instance.
@@ -104,6 +166,7 @@ impl Drop for ShardHandle {
 
 /// Boots `uo-net` and spawns the deterministic `uo-world` ECSR shard loop on a dedicated thread.
 pub async fn spawn_shard(config: ShardConfig) -> io::Result<ShardHandle> {
+    let (db, world) = open_world(config.db_path.as_deref())?;
     let net_handle = spawn_network_server(config.net.clone()).await?;
     let local_addr = net_handle.local_addr;
     let advertise_ip = config
@@ -128,6 +191,7 @@ pub async fn spawn_shard(config: ShardConfig) -> io::Result<ShardHandle> {
                         advertise_ip,
                         net_handle,
                         shutdown_rx,
+                        (db, world),
                     ));
                 }
                 Err(err) => {
@@ -178,6 +242,7 @@ struct ShardState {
     local_addr: SocketAddr,
     advertise_ip: Ipv4Addr,
     world: EcsrWorld,
+    db: Option<WorldDb>,
     sessions: HashMap<SessionId, SessionState>,
     pending_auth: HashMap<u32, PendingAuth>,
     session_to_serial: HashMap<SessionId, Serial>,
@@ -192,12 +257,14 @@ impl ShardState {
         local_addr: SocketAddr,
         advertise_ip: Ipv4Addr,
         commands_tx: mpsc::Sender<NetCommand>,
+        (db, world): (Option<WorldDb>, EcsrWorld),
     ) -> Self {
         Self {
             config,
             local_addr,
             advertise_ip,
-            world: EcsrWorld::new(),
+            world,
+            db,
             sessions: HashMap::new(),
             pending_auth: HashMap::new(),
             session_to_serial: HashMap::new(),
@@ -205,6 +272,30 @@ impl ShardState {
             auth_counter: 0,
             commands_tx,
         }
+    }
+
+    /// Saves the world (minus online players) when a database is configured.
+    fn save_world(&mut self) {
+        let online: HashSet<Serial> = self.serial_to_session.keys().copied().collect();
+        let snapshot = without_session_mobiles(self.world.snapshot(), &online);
+        if let Some(db) = self.db.as_mut() {
+            match db.save_world(&snapshot) {
+                Ok(()) => debug!(entities = snapshot.entities.len(), "world saved"),
+                Err(err) => error!(%err, "world save failed"),
+            }
+        }
+    }
+
+    /// Where a new character appears: the configured spawn, Z-snapped to terrain if loaded.
+    fn spawn_point(&self) -> (Facet, Point3D) {
+        let (facet, pos) = self.config.spawn;
+        let z = self
+            .config
+            .terrain
+            .as_ref()
+            .and_then(|terrain| terrain.top_z(facet, pos.x, pos.y).ok().flatten())
+            .unwrap_or(pos.z);
+        (facet, Point3D::new(pos.x, pos.y, z))
     }
 
     fn next_auth_id(&mut self) -> u32 {
@@ -529,20 +620,19 @@ impl ShardState {
             requested_name
         };
 
-        let serial = match self.world.spawn_mobile(
-            char_name,
-            Some("Human"),
-            Facet::Felucca,
-            DEFAULT_SPAWN_POS,
-            None,
-        ) {
-            Ok(s) => s,
-            Err(err) => {
-                error!(?session, %err, "failed to spawn player mobile");
-                self.disconnect(session, "failed to spawn player").await;
-                return;
-            }
-        };
+        let (spawn_facet, spawn_pos) = self.spawn_point();
+        let serial =
+            match self
+                .world
+                .spawn_mobile(char_name, Some("Human"), spawn_facet, spawn_pos, None)
+            {
+                Ok(s) => s,
+                Err(err) => {
+                    error!(?session, %err, "failed to spawn player mobile");
+                    self.disconnect(session, "failed to spawn player").await;
+                    return;
+                }
+            };
 
         self.session_to_serial.insert(session, serial);
         self.serial_to_session.insert(serial, session);
@@ -609,7 +699,7 @@ impl ShardState {
     async fn handle_move_request(
         &mut self,
         session: SessionId,
-        direction: uo_types::Direction,
+        direction: Direction,
         running: bool,
         sequence: u8,
     ) {
@@ -645,7 +735,30 @@ impl ShardState {
             return;
         }
 
-        match self.world.move_mobile(serial, direction, running) {
+        if let Some(resolved) = self.resolve_terrain_step(serial, direction) {
+            let Some(position) = resolved else {
+                self.reject_move(session, serial, sequence).await;
+                return;
+            };
+            let stepped = self
+                .world
+                .move_mobile(serial, direction, running)
+                .and_then(|snap| {
+                    self.world
+                        .set_mobile_position(serial, snap.facet, position)?;
+                    self.world.mobile_snapshot(serial)
+                });
+            if let Err(err) = stepped {
+                warn!(?session, %serial, %err, "terrain step failed");
+                self.reject_move(session, serial, sequence).await;
+                return;
+            }
+        } else if let Err(err) = self.world.move_mobile(serial, direction, running) {
+            warn!(?session, %serial, %err, "move_mobile failed");
+            return;
+        }
+
+        match self.world.mobile_snapshot(serial) {
             Ok(snapshot) => {
                 self.sessions.entry(session).or_default().expected_move_seq = expected.next();
 
@@ -681,8 +794,51 @@ impl ShardState {
                 }
             }
             Err(err) => {
-                warn!(?session, %serial, %err, "move_mobile failed");
+                warn!(?session, %serial, %err, "mobile_snapshot failed after move");
             }
+        }
+    }
+
+    /// With terrain loaded, resolves a *step* (facing already matches `direction`).
+    ///
+    /// Returns `None` for turns or without terrain (the ECS handles those), `Some(None)` when
+    /// terrain blocks the step, and `Some(Some(pos))` with the terrain Z otherwise. A diagonal
+    /// that would slide along a wall is rejected: the client predicted the diagonal tile, so
+    /// silently moving elsewhere would desync its walker.
+    fn resolve_terrain_step(
+        &self,
+        serial: Serial,
+        direction: Direction,
+    ) -> Option<Option<Point3D>> {
+        let terrain = self.config.terrain.as_ref()?;
+        let snapshot = self.world.mobile_snapshot(serial).ok()?;
+        if snapshot.direction != direction {
+            return None;
+        }
+        let outcome = terrain
+            .resolve_step(snapshot.facet, snapshot.pos, direction)
+            .unwrap_or(StepOutcome::Blocked);
+        Some(match outcome {
+            StepOutcome::Stepped {
+                position,
+                direction: walked,
+            } if walked == direction => Some(position),
+            _ => None,
+        })
+    }
+
+    async fn reject_move(&mut self, session: SessionId, serial: Serial, sequence: u8) {
+        self.sessions.entry(session).or_default().expected_move_seq = MoveSequence::INITIAL;
+        if let Ok(snapshot) = self.world.mobile_snapshot(serial) {
+            self.send_packet(
+                session,
+                ServerPacket::MoveReject {
+                    sequence,
+                    pos: snapshot.pos,
+                    direction: snapshot.direction,
+                },
+            )
+            .await;
         }
     }
 
@@ -769,13 +925,17 @@ async fn run_shard_loop(
     advertise_ip: Ipv4Addr,
     mut net_handle: uo_net::NetHandle,
     mut shutdown_rx: watch::Receiver<bool>,
+    persistence: (Option<WorldDb>, EcsrWorld),
 ) {
     let dt_secs = config.tick_interval.as_secs_f32().max(0.001);
     let mut tick = tokio::time::interval(config.tick_interval);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut autosave = tokio::time::interval(config.autosave_interval.max(Duration::from_secs(1)));
+    autosave.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    autosave.tick().await; // the first tick fires immediately
 
     let commands_tx = net_handle.commands_tx.clone();
-    let mut state = ShardState::new(config, local_addr, advertise_ip, commands_tx);
+    let mut state = ShardState::new(config, local_addr, advertise_ip, commands_tx, persistence);
 
     loop {
         tokio::select! {
@@ -787,6 +947,9 @@ async fn run_shard_loop(
             }
             _ = tick.tick() => {
                 state.world.progress(dt_secs);
+            }
+            _ = autosave.tick(), if state.db.is_some() => {
+                state.save_world();
             }
             maybe_event = net_handle.events_rx.recv() => {
                 match maybe_event {
@@ -800,6 +963,7 @@ async fn run_shard_loop(
         }
     }
 
+    state.save_world();
     net_handle.shutdown();
 }
 
@@ -836,9 +1000,10 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
     use uo_crypto::huffman::HuffmanDecoder;
+    use uo_data::FacetImages;
     use uo_protocol::{decode_server_packet, encode_client_packet};
+    use uo_types::Notoriety;
     use uo_types::packet_table::{PacketLength, PacketLengthTable};
-    use uo_types::{Direction, Notoriety};
 
     struct GameReader {
         stream: TcpStream,
@@ -1521,6 +1686,7 @@ mod tests {
             SocketAddr::from(([127, 0, 0, 1], 2593)),
             Ipv4Addr::LOCALHOST,
             tx,
+            (None, EcsrWorld::new()),
         );
         let mut seen = std::collections::HashSet::new();
         for _ in 0..10_000 {
@@ -1528,5 +1694,163 @@ mod tests {
             assert!(is_valid_auth_id(id));
             assert!(seen.insert(id));
         }
+    }
+
+    /// A synthetic 64x64 Felucca facet: flat grass at Z 0, land tile 1 impassable at (11, 10).
+    fn tiny_terrain() -> Result<Arc<ClientData>, String> {
+        const W: usize = 64;
+        const H: usize = 64;
+        // tiledata.mul, 7.0.9.0+ layout: 512 land groups of 32 x 30 bytes, one item group.
+        let mut tiledata = Vec::new();
+        for group in 0..512 {
+            tiledata.extend_from_slice(&[0; 4]);
+            for tile in 0..32 {
+                let flags: u64 = if group == 0 && tile == 1 { 0x40 } else { 0 };
+                tiledata.extend_from_slice(&flags.to_le_bytes());
+                tiledata.extend_from_slice(&[0; 22]);
+            }
+        }
+        tiledata.extend_from_slice(&[0; 4]);
+        tiledata.extend_from_slice(&[0; 32 * 41]);
+        // map0.mul: column-major 196-byte blocks.
+        let mut map = Vec::new();
+        for bx in 0..W / 8 {
+            for by in 0..H / 8 {
+                map.extend_from_slice(&[0; 4]);
+                for cy in 0..8 {
+                    for cx in 0..8 {
+                        let (x, y) = (bx * 8 + cx, by * 8 + cy);
+                        let id: u16 = if (x, y) == (11, 10) { 1 } else { 3 };
+                        map.extend_from_slice(&id.to_le_bytes());
+                        map.push(0);
+                    }
+                }
+            }
+        }
+        let mut staidx = Vec::new();
+        for _ in 0..(W / 8) * (H / 8) {
+            staidx.extend_from_slice(&u32::MAX.to_le_bytes());
+            staidx.extend_from_slice(&[0; 8]);
+        }
+        let images = FacetImages {
+            facet: Facet::Felucca,
+            width: W as u16,
+            height: H as u16,
+            map,
+            staidx,
+            statics: Vec::new(),
+        };
+        ClientData::from_memory(&tiledata, vec![images])
+            .map(Arc::new)
+            .map_err(|e| e.to_string())
+    }
+
+    async fn send_move(
+        reader: &mut GameReader,
+        direction: Direction,
+        sequence: u8,
+    ) -> Result<ServerPacket, String> {
+        let pkt = encode_client_packet(&ClientPacket::MoveRequest {
+            direction,
+            running: false,
+            sequence,
+            fastwalk_key: 0,
+        })
+        .map_err(|e| e.to_string())?;
+        reader
+            .stream
+            .write_all(&pkt)
+            .await
+            .map_err(|e| e.to_string())?;
+        reader.read_packet().await
+    }
+
+    #[tokio::test]
+    async fn terrain_blocks_impassable_steps_but_allows_turns() -> Result<(), String> {
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.terrain = Some(tiny_terrain()?);
+        cfg.spawn = (Facet::Felucca, Point3D::new(10, 10, 25));
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        let (mut reader, serial) = login_player(shard.local_addr, "Walker", ver).await?;
+
+        // Turning east is always accepted (no translation, no terrain check).
+        assert!(matches!(
+            send_move(&mut reader, Direction::East, 0).await?,
+            ServerPacket::MoveAck { sequence: 0, .. }
+        ));
+        // Stepping east into the impassable tile is rejected at the spawn (Z snapped to 0).
+        match send_move(&mut reader, Direction::East, 1).await? {
+            ServerPacket::MoveReject {
+                sequence: 1, pos, ..
+            } => {
+                assert_eq!(pos, Point3D::new(10, 10, 0), "spawn Z snapped to terrain");
+            }
+            other => return Err(format!("expected 0x21, got {other:?}")),
+        }
+        // After the reject the client restarts at sequence 0: turn south, then step south.
+        assert!(matches!(
+            send_move(&mut reader, Direction::South, 0).await?,
+            ServerPacket::MoveAck { sequence: 0, .. }
+        ));
+        assert!(matches!(
+            send_move(&mut reader, Direction::South, 1).await?,
+            ServerPacket::MoveAck { sequence: 1, .. }
+        ));
+        let _ = serial;
+        shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn world_is_loaded_and_saved_without_online_players() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!("uo-world-db-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = dir.join("world.db");
+        let _ = std::fs::remove_file(&path);
+
+        // Seed the database with a world holding one ground item.
+        let mut seed = EcsrWorld::new();
+        let lantern = seed
+            .spawn_item("Lantern", None, Some(0x0A25))
+            .map_err(|e| e.to_string())?;
+        seed.place_item_on_ground(lantern, Facet::Felucca, Point3D::new(1496, 1629, 10))
+            .map_err(|e| e.to_string())?;
+        WorldDb::open(&path)
+            .and_then(|mut db| db.save_world(&seed.snapshot()))
+            .map_err(|e| e.to_string())?;
+
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.db_path = Some(path.clone());
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        let (_reader, player) = login_player(shard.local_addr, "Keeper", ver).await?;
+        shard.shutdown_and_wait().await;
+
+        let saved = WorldDb::open(&path)
+            .and_then(|db| db.load_world())
+            .map_err(|e| e.to_string())?
+            .ok_or("a world must have been saved")?;
+        let serials: Vec<Serial> = saved.entities.iter().map(|e| e.serial).collect();
+        assert!(serials.contains(&lantern), "loaded world was saved back");
+        assert!(
+            !serials.contains(&player),
+            "online players are not persisted"
+        );
+        assert!(
+            saved.cursors.next_mobile > player.raw(),
+            "serial cursors advance"
+        );
+
+        let bad = ShardConfig {
+            db_path: Some(dir.join("missing-dir").join("x").join("world.db")),
+            ..ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+        };
+        assert!(
+            spawn_shard(bad).await.is_err(),
+            "a bad --db-path fails at boot"
+        );
+        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(())
     }
 }
