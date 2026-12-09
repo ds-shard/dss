@@ -13,6 +13,7 @@ use flate2::write::ZlibEncoder;
 
 use crate::tiledata::{LAND_TILE_COUNT, TILE_NAME_BYTES, TILES_PER_GROUP};
 use crate::uop::UopArchive;
+use crate::writer::adler32;
 
 /// Tile flag layout of a synthetic `tiledata.mul`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -271,16 +272,6 @@ impl UopEntryDef {
             header_length: 12,
         }
     }
-}
-
-fn adler32(bytes: &[u8]) -> u32 {
-    let mut a: u32 = 1;
-    let mut b: u32 = 0;
-    for &byte in bytes {
-        a = (a + u32::from(byte)) % 0xFFF1;
-        b = (b + a) % 0xFFF1;
-    }
-    (b << 16) | a
 }
 
 /// Serialises a UOP archive. With `data_first` the block table follows the payloads (the
