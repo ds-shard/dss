@@ -39,6 +39,15 @@ pub struct AlliedWith;
 #[derive(Component, Debug, Default, Clone, Copy)]
 pub struct MemberOf;
 
+/// Exclusive drag-and-drop relationship: `(HeldBy, Mobile)` marks an item currently lifted
+/// ("on cursor") by a mobile. Paired with a [`LiftOrigin`] component so a drag can be rolled back.
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct HeldBy;
+
+/// Exclusive targeting relationship: `(Targeting, Target)` is what a mobile is aiming at.
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct Targeting;
+
 // ---- Core Components ----
 
 /// Authoritative UO [`Serial`] attached to every networked world entity.
@@ -73,6 +82,17 @@ pub struct Hue(pub u16);
 /// Equipment layer slot attached alongside `(EquippedBy, Mobile)`.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EquipSlot(pub Layer);
+
+/// Where an item rested before it was lifted, so an aborted drag can be rolled back exactly.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LiftOrigin {
+    /// On the ground at `pos`, in the facet kept by the item's `(InFacet, _)` pair.
+    Ground { pos: Point3D },
+    /// Inside `container`.
+    Container { container: Serial },
+    /// Equipped by `mobile` in `layer`.
+    Equipped { mobile: Serial, layer: Layer },
+}
 
 /// Item weight in stones.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]

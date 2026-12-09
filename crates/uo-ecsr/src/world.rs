@@ -1,6 +1,6 @@
 //! Flecs v4 world wrapper implementing Not-a-Tree relational RPG operations and Serial indexing.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 
 use flecs_ecs::prelude::*;
@@ -8,9 +8,15 @@ use thiserror::Error;
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial};
 
 use crate::components::{
-    AlliedWith, Body, ContainedIn, EquipSlot, EquippedBy, Facing, HostileTo, Hue, InFacet, ItemTag,
-    MemberOf, MobileTag, Name, Position, SerialComponent, Stats, Vitals, WarMode, Weight,
+    AlliedWith, Body, ContainedIn, EquipSlot, EquippedBy, Facing, HeldBy, HostileTo, Hue, InFacet,
+    ItemTag, LiftOrigin, MemberOf, MobileTag, Name, Position, SerialComponent, Stats, Targeting,
+    Vitals, WarMode, Weight,
 };
+use crate::snapshot::{
+    PrefabSnapshot, RelationKind, RelationTarget, SNAPSHOT_FORMAT_VERSION, SerialCursors,
+    SnapshotComponent, SnapshotEntity, SnapshotRelation, WorldSnapshot,
+};
+use crate::spatial::{GridKind, SpatialGrid};
 
 /// Errors produced by ECSR world operations.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -29,6 +35,55 @@ pub enum EcsrError {
     /// Serial allocator exhausted a range.
     #[error("serial space exhausted")]
     SerialSpaceExhausted,
+    /// The serial does not belong to a mobile.
+    #[error("{0} is not a mobile")]
+    NotAMobile(Serial),
+    /// The serial does not belong to an item.
+    #[error("{0} is not an item")]
+    NotAnItem(Serial),
+    /// The mobile already has an item on its cursor.
+    #[error("{mobile} is already holding {held}")]
+    AlreadyHolding {
+        /// Mobile doing the lift.
+        mobile: Serial,
+        /// Item already on its cursor.
+        held: Serial,
+    },
+    /// The item is already on some mobile's cursor.
+    #[error("{0} is already held")]
+    ItemAlreadyHeld(Serial),
+    /// The mobile is not holding that item.
+    #[error("{mobile} is not holding {item}")]
+    NotHolding {
+        /// Mobile that tried to drop.
+        mobile: Serial,
+        /// Item it tried to drop.
+        item: Serial,
+    },
+    /// The item is nowhere a mobile could lift it from (no ground, container or equipment).
+    #[error("{0} cannot be lifted from where it is")]
+    NotLiftable(Serial),
+    /// The equipment layer is already taken.
+    #[error("layer {layer:?} of {mobile} is occupied")]
+    LayerOccupied {
+        /// Target mobile.
+        mobile: Serial,
+        /// Requested layer.
+        layer: Layer,
+    },
+    /// A ground position lies outside its facet.
+    #[error("({x}, {y}) lies outside {facet:?}")]
+    OutOfFacet {
+        /// Facet.
+        facet: Facet,
+        /// X coordinate.
+        x: u16,
+        /// Y coordinate.
+        y: u16,
+    },
+    /// A snapshot cannot be restored.
+    #[error("invalid snapshot: {0}")]
+    InvalidSnapshot(String),
 }
 
 /// Monotonic allocator respecting UO's strict Mobile vs. Item serial ranges.
@@ -73,6 +128,24 @@ impl SerialAllocator {
         self.next_item += 1;
         Ok(s)
     }
+
+    /// The next serials this allocator would hand out.
+    #[must_use]
+    pub const fn cursors(&self) -> SerialCursors {
+        SerialCursors {
+            next_mobile: self.next_mobile,
+            next_item: self.next_item,
+        }
+    }
+
+    /// Resumes allocation from saved cursors.
+    #[must_use]
+    pub const fn from_cursors(cursors: SerialCursors) -> Self {
+        Self {
+            next_mobile: cursors.next_mobile,
+            next_item: cursors.next_item,
+        }
+    }
 }
 
 /// Immutable snapshot of a mobile's wire-relevant state for `uo-world` packet serialization.
@@ -108,6 +181,7 @@ pub struct EcsrWorld {
     facets: HashMap<Facet, Entity>,
     factions: HashMap<String, Entity>,
     prefabs: HashMap<String, Entity>,
+    grid: SpatialGrid,
 }
 
 impl fmt::Debug for EcsrWorld {
@@ -117,6 +191,7 @@ impl fmt::Debug for EcsrWorld {
             .field("facets", &self.facets.len())
             .field("factions", &self.factions.len())
             .field("prefabs", &self.prefabs.len())
+            .field("grid", &self.grid.len())
             .finish()
     }
 }
@@ -140,6 +215,8 @@ impl EcsrWorld {
             .add(flecs::Exclusive)
             .add(flecs::Acyclic);
         world.component::<EquippedBy>().add(flecs::Exclusive);
+        world.component::<HeldBy>().add(flecs::Exclusive);
+        world.component::<Targeting>().add(flecs::Exclusive);
         world.component::<HostileTo>().add(flecs::Symmetric);
         world.component::<AlliedWith>().add(flecs::Symmetric);
 
@@ -187,6 +264,7 @@ impl EcsrWorld {
             facets,
             factions: HashMap::new(),
             prefabs,
+            grid: SpatialGrid::new(),
         }
     }
 
@@ -242,7 +320,9 @@ impl EcsrWorld {
             entity.set(Body(body));
         }
 
-        self.by_serial.insert(serial, entity.id());
+        let id = entity.id();
+        self.by_serial.insert(serial, id);
+        self.sync_grid(serial, id);
         Ok(serial)
     }
 
@@ -275,12 +355,19 @@ impl EcsrWorld {
     }
 
     /// Despawns an entity and removes its `Serial` from the bi-directional index.
+    ///
+    /// A mobile holding an item first has the drag rolled back, so nothing is lost.
     pub fn despawn(&mut self, serial: Serial) -> Result<(), EcsrError> {
+        self.lookup_id(serial)?;
+        if self.held_item(serial).is_some() {
+            self.rollback_held_item(serial)?;
+        }
         let id = self
             .by_serial
             .remove(&serial)
             .ok_or(EcsrError::UnknownSerial(serial))?;
         self.world.entity_from_id(id).destruct();
+        self.grid.remove(serial);
         Ok(())
     }
 
@@ -294,10 +381,11 @@ impl EcsrWorld {
             return Err(EcsrError::ContainmentCycle { item, container });
         }
 
+        self.detach(item_id);
         self.world
             .entity_from_id(item_id)
-            .remove((EquippedBy::id(), flecs::Wildcard::id()))
             .add((ContainedIn::id(), container_id));
+        self.sync_grid(item, item_id);
         Ok(())
     }
 
@@ -311,11 +399,12 @@ impl EcsrWorld {
         let item_id = self.lookup_id(item)?;
         let mobile_id = self.lookup_id(mobile)?;
 
+        self.detach(item_id);
         self.world
             .entity_from_id(item_id)
-            .remove((ContainedIn::id(), flecs::Wildcard::id()))
             .add((EquippedBy::id(), mobile_id))
             .set(EquipSlot(layer));
+        self.sync_grid(item, item_id);
         Ok(())
     }
 
@@ -420,23 +509,29 @@ impl EcsrWorld {
 
     /// Queries all mobiles in `facet` within Chebyshev `range` tiles of `center`.
     #[must_use]
+    ///
+    /// Answered by the [`SpatialGrid`]: cost is proportional to the cells overlapping the
+    /// search square, not to the number of entities. Results are sorted by serial.
     pub fn mobiles_in_range(&self, facet: Facet, center: Point3D, range: u16) -> Vec<Serial> {
-        let Some(&facet_id) = self.facets.get(&facet) else {
-            return Vec::new();
-        };
-        let mut out = Vec::new();
-        let q = self
-            .world
-            .query::<(&SerialComponent, &Position)>()
-            .with(MobileTag::id())
-            .with((InFacet::id(), facet_id))
-            .build();
-        q.each(|(s, pos)| {
-            if pos.0.chebyshev_distance(center) <= range {
-                out.push(s.0);
-            }
-        });
-        out
+        self.grid.mobiles_in_range(facet, center, range)
+    }
+
+    /// Queries all ground items in `facet` within Chebyshev `range` tiles of `center`.
+    #[must_use]
+    pub fn items_in_range(&self, facet: Facet, center: Point3D, range: u16) -> Vec<Serial> {
+        self.grid.items_in_range(facet, center, range)
+    }
+
+    /// Queries every positioned mobile and ground item within `range` of `center`.
+    #[must_use]
+    pub fn entities_in_range(&self, facet: Facet, center: Point3D, range: u16) -> Vec<Serial> {
+        self.grid.entities_in_range(facet, center, range)
+    }
+
+    /// The spatial index (read-only).
+    #[must_use]
+    pub fn grid(&self) -> &SpatialGrid {
+        &self.grid
     }
 
     /// Updates a mobile's war mode state.
@@ -476,8 +571,472 @@ impl EcsrWorld {
 
         view.set(Position(next_pos));
         view.set(Facing { direction, running });
+        self.sync_grid(serial, id);
 
         self.mobile_snapshot(serial)
+    }
+
+    /// Places `item` on the ground at `pos` in `facet`, detaching it from any container,
+    /// equipment slot or cursor.
+    pub fn place_item_on_ground(
+        &mut self,
+        item: Serial,
+        facet: Facet,
+        pos: Point3D,
+    ) -> Result<(), EcsrError> {
+        let item_id = self.require_item(item)?;
+        let facet_id = self.facet_entity(facet, pos)?;
+        self.detach(item_id);
+        self.world
+            .entity_from_id(item_id)
+            .set(Position(pos))
+            .add((InFacet::id(), facet_id));
+        self.sync_grid(item, item_id);
+        Ok(())
+    }
+
+    /// Moves a mobile to an exact tile (teleport, or a step whose Z was resolved by terrain).
+    /// Facing is left untouched.
+    pub fn set_mobile_position(
+        &mut self,
+        mobile: Serial,
+        facet: Facet,
+        pos: Point3D,
+    ) -> Result<(), EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        let facet_id = self.facet_entity(facet, pos)?;
+        self.world
+            .entity_from_id(id)
+            .set(Position(pos))
+            .add((InFacet::id(), facet_id));
+        self.sync_grid(mobile, id);
+        Ok(())
+    }
+
+    /// The item on `mobile`'s cursor, if any.
+    #[must_use]
+    pub fn held_item(&self, mobile: Serial) -> Option<Serial> {
+        let mobile_id = self.by_serial.get(&mobile).copied()?;
+        let mut held = None;
+        self.world
+            .query::<&SerialComponent>()
+            .with((HeldBy::id(), mobile_id))
+            .build()
+            .each(|s| held = Some(s.0));
+        held
+    }
+
+    /// Where a held item came from, if it is on a cursor.
+    pub fn lift_origin(&self, item: Serial) -> Result<Option<LiftOrigin>, EcsrError> {
+        let id = self.lookup_id(item)?;
+        Ok(self.world.entity_from_id(id).try_get::<&LiftOrigin>(|o| *o))
+    }
+
+    /// Lifts `item` onto `mobile`'s cursor (client `0x07`).
+    ///
+    /// The item leaves the ground, its container or its wearer, gains the exclusive
+    /// `(HeldBy, mobile)` pair and remembers its [`LiftOrigin`] so the drag can be rolled back.
+    /// Nothing changes when the lift is refused.
+    pub fn lift_item(&mut self, mobile: Serial, item: Serial) -> Result<LiftOrigin, EcsrError> {
+        let mobile_id = self.require_mobile(mobile)?;
+        let item_id = self.require_item(item)?;
+        if let Some(held) = self.held_item(mobile) {
+            return Err(EcsrError::AlreadyHolding { mobile, held });
+        }
+        let view = self.world.entity_from_id(item_id);
+        if view.has((HeldBy::id(), flecs::Wildcard::id())) {
+            return Err(EcsrError::ItemAlreadyHeld(item));
+        }
+        let origin = if let Some(container) = view.target(ContainedIn::id(), 0) {
+            LiftOrigin::Container {
+                container: self
+                    .serial_of(container.id())
+                    .ok_or(EcsrError::NotLiftable(item))?,
+            }
+        } else if let Some(wearer) = view.target(EquippedBy::id(), 0) {
+            let layer = view
+                .try_get::<&EquipSlot>(|slot| slot.0)
+                .ok_or(EcsrError::NotLiftable(item))?;
+            LiftOrigin::Equipped {
+                mobile: self
+                    .serial_of(wearer.id())
+                    .ok_or(EcsrError::NotLiftable(item))?,
+                layer,
+            }
+        } else if let Some(pos) = view.try_get::<&Position>(|p| p.0) {
+            LiftOrigin::Ground { pos }
+        } else {
+            return Err(EcsrError::NotLiftable(item));
+        };
+
+        // The ground facet stays on the item through `(InFacet, _)` so a rollback can use it.
+        self.world
+            .entity_from_id(item_id)
+            .remove((ContainedIn::id(), flecs::Wildcard::id()))
+            .remove((EquippedBy::id(), flecs::Wildcard::id()))
+            .remove(EquipSlot::id())
+            .remove(Position::id())
+            .add((HeldBy::id(), mobile_id))
+            .set(origin);
+        self.sync_grid(item, item_id);
+        Ok(origin)
+    }
+
+    /// Drops the held `item` on the ground (client `0x08` with serial `0xFFFFFFFF` target).
+    /// On error the item stays on the cursor; call [`Self::rollback_held_item`] to bounce it.
+    pub fn drop_item_on_ground(
+        &mut self,
+        mobile: Serial,
+        item: Serial,
+        facet: Facet,
+        pos: Point3D,
+    ) -> Result<(), EcsrError> {
+        self.require_holding(mobile, item)?;
+        self.place_item_on_ground(item, facet, pos)
+    }
+
+    /// Drops the held `item` into `container`. Cycles are refused and the item stays held.
+    pub fn drop_item_in_container(
+        &mut self,
+        mobile: Serial,
+        item: Serial,
+        container: Serial,
+    ) -> Result<(), EcsrError> {
+        self.require_holding(mobile, item)?;
+        self.put_in_container(item, container)
+    }
+
+    /// Equips the held `item` on `wearer` at `layer` (client `0x13`). An occupied layer is
+    /// refused and the item stays held.
+    pub fn drop_item_equip(
+        &mut self,
+        mobile: Serial,
+        item: Serial,
+        wearer: Serial,
+        layer: Layer,
+    ) -> Result<(), EcsrError> {
+        self.require_holding(mobile, item)?;
+        self.require_mobile(wearer)?;
+        if self
+            .equipped_items(wearer)?
+            .iter()
+            .any(|&(_, taken)| taken == layer)
+        {
+            return Err(EcsrError::LayerOccupied {
+                mobile: wearer,
+                layer,
+            });
+        }
+        self.equip_item(item, wearer, layer)
+    }
+
+    /// Puts the item on `mobile`'s cursor back where it was lifted from (`0x27` LiftReject,
+    /// invalid drop, or disconnect). Returns the item, or `None` when nothing was held.
+    ///
+    /// If the origin is gone (container deleted, layer taken meanwhile), the item lands at the
+    /// holder's feet instead, so a rollback never loses or duplicates an item.
+    pub fn rollback_held_item(&mut self, mobile: Serial) -> Result<Option<Serial>, EcsrError> {
+        let mobile_id = self.require_mobile(mobile)?;
+        let Some(item) = self.held_item(mobile) else {
+            return Ok(None);
+        };
+        let item_id = self.lookup_id(item)?;
+        let origin = self
+            .world
+            .entity_from_id(item_id)
+            .try_get::<&LiftOrigin>(|o| *o);
+        let item_facet = self.facet_of_entity(item_id);
+
+        let restored = match origin {
+            Some(LiftOrigin::Container { container }) => {
+                self.put_in_container(item, container).is_ok()
+            }
+            Some(LiftOrigin::Equipped {
+                mobile: wearer,
+                layer,
+            }) => {
+                let free = self
+                    .equipped_items(wearer)
+                    .is_ok_and(|worn| worn.iter().all(|&(_, taken)| taken != layer));
+                free && self.equip_item(item, wearer, layer).is_ok()
+            }
+            Some(LiftOrigin::Ground { pos }) => {
+                item_facet.is_some_and(|facet| self.place_item_on_ground(item, facet, pos).is_ok())
+            }
+            None => false,
+        };
+        if !restored {
+            let holder = self.world.entity_from_id(mobile_id);
+            let pos = holder.try_get::<&Position>(|p| p.0).unwrap_or_default();
+            let facet = self.facet_of_entity(mobile_id).unwrap_or(Facet::Felucca);
+            self.place_item_on_ground(item, facet, pos)?;
+        }
+        Ok(Some(item))
+    }
+
+    /// Exports the whole world as a deterministic, lossless [`WorldSnapshot`].
+    ///
+    /// Only instance-owned components are written; values inherited through `IsA` stay on the
+    /// prefab, so restoring re-links the instance instead of copying the template.
+    #[must_use]
+    pub fn snapshot(&self) -> WorldSnapshot {
+        let mut prefab_names: Vec<(&String, &Entity)> = self.prefabs.iter().collect();
+        prefab_names.sort();
+        let prefabs = prefab_names
+            .into_iter()
+            .map(|(name, &id)| PrefabSnapshot {
+                name: name.clone(),
+                components: owned_components(self.world.entity_from_id(id)),
+            })
+            .collect();
+
+        let mut factions: Vec<String> = self.factions.keys().cloned().collect();
+        factions.sort();
+
+        let mut serials: Vec<Serial> = self.by_serial.keys().copied().collect();
+        serials.sort();
+        let mut entities = Vec::with_capacity(serials.len());
+        let mut relations = Vec::new();
+        for serial in serials {
+            let Some(&id) = self.by_serial.get(&serial) else {
+                continue;
+            };
+            let view = self.world.entity_from_id(id);
+            let prefab = view.target(flecs::IsA::id(), 0).and_then(|p| {
+                self.prefabs
+                    .iter()
+                    .find_map(|(name, &pid)| (pid == p.id()).then(|| name.clone()))
+            });
+            entities.push(SnapshotEntity {
+                serial,
+                mobile: view.has(MobileTag::id()),
+                item: view.has(ItemTag::id()),
+                prefab,
+                components: owned_components(view),
+            });
+            for kind in ALL_RELATIONS {
+                let mut index = 0;
+                while let Some(target) = relation_target(view, kind, index) {
+                    index += 1;
+                    if let Some(target) = self.relation_target_of(target.id()) {
+                        relations.push(SnapshotRelation {
+                            subject: serial,
+                            kind,
+                            target,
+                        });
+                    }
+                }
+            }
+        }
+        relations.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
+        relations.dedup();
+
+        WorldSnapshot {
+            format_version: SNAPSHOT_FORMAT_VERSION,
+            prefabs,
+            factions,
+            entities,
+            relations,
+            cursors: self.serials.cursors(),
+        }
+    }
+
+    /// Rebuilds a world from a [`WorldSnapshot`] (the inverse of [`Self::snapshot`]).
+    ///
+    /// # Errors
+    /// [`EcsrError::InvalidSnapshot`] for an unknown format version, duplicate or
+    /// out-of-range serials, unknown prefabs, or relations to unknown entities.
+    pub fn from_snapshot(snapshot: &WorldSnapshot) -> Result<Self, EcsrError> {
+        let invalid = |what: String| EcsrError::InvalidSnapshot(what);
+        if snapshot.format_version != SNAPSHOT_FORMAT_VERSION {
+            return Err(invalid(format!(
+                "format version {} (expected {SNAPSHOT_FORMAT_VERSION})",
+                snapshot.format_version
+            )));
+        }
+        let mut world = Self::new();
+        for prefab in &snapshot.prefabs {
+            let id = match world.prefabs.get(&prefab.name) {
+                Some(&id) => id,
+                None => {
+                    let id = world
+                        .world
+                        .prefab_named(&format!("Prefab::{}", prefab.name))
+                        .id();
+                    world.prefabs.insert(prefab.name.clone(), id);
+                    id
+                }
+            };
+            apply_components(world.world.entity_from_id(id), &prefab.components);
+        }
+        for name in &snapshot.factions {
+            world.ensure_faction(name);
+        }
+
+        let mut seen = BTreeSet::new();
+        for entity in &snapshot.entities {
+            let serial = entity.serial;
+            let range_ok =
+                (entity.mobile && serial.is_mobile()) || (entity.item && serial.is_item());
+            if !range_ok || entity.mobile == entity.item {
+                return Err(invalid(format!(
+                    "{serial} has an inconsistent mobile/item kind"
+                )));
+            }
+            if !seen.insert(serial) {
+                return Err(invalid(format!("{serial} appears twice")));
+            }
+            let view = world.world.entity().set(SerialComponent(serial));
+            if entity.mobile {
+                view.add(MobileTag);
+            } else {
+                view.add(ItemTag);
+            }
+            if let Some(prefab) = &entity.prefab {
+                let &prefab_id = world
+                    .prefabs
+                    .get(prefab)
+                    .ok_or_else(|| invalid(format!("{serial} uses unknown prefab {prefab}")))?;
+                view.is_a(prefab_id);
+            }
+            apply_components(view, &entity.components);
+            world.by_serial.insert(serial, view.id());
+        }
+
+        for relation in &snapshot.relations {
+            let subject = world
+                .by_serial
+                .get(&relation.subject)
+                .copied()
+                .ok_or_else(|| invalid(format!("relation from unknown {}", relation.subject)))?;
+            let target = match &relation.target {
+                RelationTarget::Entity(serial) => world
+                    .by_serial
+                    .get(serial)
+                    .copied()
+                    .ok_or_else(|| invalid(format!("relation to unknown {serial}")))?,
+                RelationTarget::Facet(facet) => *world
+                    .facets
+                    .get(facet)
+                    .ok_or_else(|| invalid(format!("unknown facet {facet:?}")))?,
+                RelationTarget::Faction(name) => world.ensure_faction(name),
+            };
+            add_relation(world.world.entity_from_id(subject), relation.kind, target);
+        }
+
+        world.serials = SerialAllocator::from_cursors(snapshot.cursors);
+        let indexed: Vec<(Serial, Entity)> =
+            world.by_serial.iter().map(|(&s, &id)| (s, id)).collect();
+        for (serial, id) in indexed {
+            world.sync_grid(serial, id);
+        }
+        Ok(world)
+    }
+
+    fn require_mobile(&self, serial: Serial) -> Result<Entity, EcsrError> {
+        let id = self.lookup_id(serial)?;
+        if self.world.entity_from_id(id).has(MobileTag::id()) {
+            Ok(id)
+        } else {
+            Err(EcsrError::NotAMobile(serial))
+        }
+    }
+
+    fn require_item(&self, serial: Serial) -> Result<Entity, EcsrError> {
+        let id = self.lookup_id(serial)?;
+        if self.world.entity_from_id(id).has(ItemTag::id()) {
+            Ok(id)
+        } else {
+            Err(EcsrError::NotAnItem(serial))
+        }
+    }
+
+    fn require_holding(&self, mobile: Serial, item: Serial) -> Result<(), EcsrError> {
+        self.require_mobile(mobile)?;
+        self.require_item(item)?;
+        if self.held_item(mobile) == Some(item) {
+            Ok(())
+        } else {
+            Err(EcsrError::NotHolding { mobile, item })
+        }
+    }
+
+    fn facet_entity(&self, facet: Facet, pos: Point3D) -> Result<Entity, EcsrError> {
+        let (width, height) = facet.dimensions();
+        if pos.x >= width || pos.y >= height {
+            return Err(EcsrError::OutOfFacet {
+                facet,
+                x: pos.x,
+                y: pos.y,
+            });
+        }
+        self.facets
+            .get(&facet)
+            .copied()
+            .ok_or(EcsrError::UnknownSerial(Serial::ZERO))
+    }
+
+    /// Removes every placement of an item: container, equipment, cursor, ground.
+    fn detach(&self, item_id: Entity) {
+        self.world
+            .entity_from_id(item_id)
+            .remove((ContainedIn::id(), flecs::Wildcard::id()))
+            .remove((EquippedBy::id(), flecs::Wildcard::id()))
+            .remove((HeldBy::id(), flecs::Wildcard::id()))
+            .remove((InFacet::id(), flecs::Wildcard::id()))
+            .remove(EquipSlot::id())
+            .remove(LiftOrigin::id())
+            .remove(Position::id());
+    }
+
+    /// The single choke-point keeping the [`SpatialGrid`] in step with the ECS: an entity is
+    /// indexed exactly when it has a `Position`, a facet, and no container, wearer or holder.
+    fn sync_grid(&mut self, serial: Serial, id: Entity) {
+        let view = self.world.entity_from_id(id);
+        let parented = view.has((ContainedIn::id(), flecs::Wildcard::id()))
+            || view.has((EquippedBy::id(), flecs::Wildcard::id()))
+            || view.has((HeldBy::id(), flecs::Wildcard::id()));
+        let kind = if view.has(MobileTag::id()) {
+            Some(GridKind::Mobile)
+        } else if view.has(ItemTag::id()) {
+            Some(GridKind::Item)
+        } else {
+            None
+        };
+        let pos = view.try_get::<&Position>(|p| p.0);
+        let facet = self.facet_of_entity(id);
+        match (parented, kind, facet, pos) {
+            (false, Some(kind), Some(facet), Some(pos)) => {
+                self.grid.insert(serial, kind, facet, pos);
+            }
+            _ => {
+                self.grid.remove(serial);
+            }
+        }
+    }
+
+    fn serial_of(&self, id: Entity) -> Option<Serial> {
+        self.world
+            .entity_from_id(id)
+            .try_get::<&SerialComponent>(|s| s.0)
+    }
+
+    fn relation_target_of(&self, id: Entity) -> Option<RelationTarget> {
+        if let Some(facet) = self
+            .facets
+            .iter()
+            .find_map(|(&facet, &fid)| (fid == id).then_some(facet))
+        {
+            return Some(RelationTarget::Facet(facet));
+        }
+        if let Some(name) = self
+            .factions
+            .iter()
+            .find_map(|(name, &fid)| (fid == id).then(|| name.clone()))
+        {
+            return Some(RelationTarget::Faction(name));
+        }
+        self.serial_of(id).map(RelationTarget::Entity)
     }
 
     fn lookup_id(&self, serial: Serial) -> Result<Entity, EcsrError> {
@@ -512,6 +1071,88 @@ impl EcsrWorld {
             hops += 1;
         }
         false
+    }
+}
+
+const ALL_RELATIONS: [RelationKind; 8] = [
+    RelationKind::InFacet,
+    RelationKind::ContainedIn,
+    RelationKind::EquippedBy,
+    RelationKind::HostileTo,
+    RelationKind::AlliedWith,
+    RelationKind::MemberOf,
+    RelationKind::HeldBy,
+    RelationKind::Targeting,
+];
+
+fn relation_target(view: EntityView<'_>, kind: RelationKind, index: i32) -> Option<EntityView<'_>> {
+    match kind {
+        RelationKind::InFacet => view.target(InFacet::id(), index),
+        RelationKind::ContainedIn => view.target(ContainedIn::id(), index),
+        RelationKind::EquippedBy => view.target(EquippedBy::id(), index),
+        RelationKind::HostileTo => view.target(HostileTo::id(), index),
+        RelationKind::AlliedWith => view.target(AlliedWith::id(), index),
+        RelationKind::MemberOf => view.target(MemberOf::id(), index),
+        RelationKind::HeldBy => view.target(HeldBy::id(), index),
+        RelationKind::Targeting => view.target(Targeting::id(), index),
+    }
+}
+
+fn add_relation(view: EntityView<'_>, kind: RelationKind, target: Entity) {
+    match kind {
+        RelationKind::InFacet => view.add((InFacet::id(), target)),
+        RelationKind::ContainedIn => view.add((ContainedIn::id(), target)),
+        RelationKind::EquippedBy => view.add((EquippedBy::id(), target)),
+        RelationKind::HostileTo => view.add((HostileTo::id(), target)),
+        RelationKind::AlliedWith => view.add((AlliedWith::id(), target)),
+        RelationKind::MemberOf => view.add((MemberOf::id(), target)),
+        RelationKind::HeldBy => view.add((HeldBy::id(), target)),
+        RelationKind::Targeting => view.add((Targeting::id(), target)),
+    };
+}
+
+/// Components the entity owns itself (not inherited through `IsA`), sorted by type name.
+fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
+    let mut out = Vec::new();
+    macro_rules! owned {
+        ($ty:ident) => {
+            if view.owns(<$ty>::id())
+                && let Some(value) = view.try_get::<&$ty>(|c| c.clone())
+            {
+                out.push(SnapshotComponent::$ty(value));
+            }
+        };
+    }
+    owned!(Name);
+    owned!(Position);
+    owned!(Facing);
+    owned!(Body);
+    owned!(Hue);
+    owned!(EquipSlot);
+    owned!(Weight);
+    owned!(Stats);
+    owned!(Vitals);
+    owned!(WarMode);
+    owned!(LiftOrigin);
+    out.sort_by_key(SnapshotComponent::type_name);
+    out
+}
+
+fn apply_components(view: EntityView<'_>, components: &[SnapshotComponent]) {
+    for component in components {
+        match component.clone() {
+            SnapshotComponent::Name(c) => view.set(c),
+            SnapshotComponent::Position(c) => view.set(c),
+            SnapshotComponent::Facing(c) => view.set(c),
+            SnapshotComponent::Body(c) => view.set(c),
+            SnapshotComponent::Hue(c) => view.set(c),
+            SnapshotComponent::EquipSlot(c) => view.set(c),
+            SnapshotComponent::Weight(c) => view.set(c),
+            SnapshotComponent::Stats(c) => view.set(c),
+            SnapshotComponent::Vitals(c) => view.set(c),
+            SnapshotComponent::WarMode(c) => view.set(c),
+            SnapshotComponent::LiftOrigin(c) => view.set(c),
+        };
     }
 }
 
@@ -644,5 +1285,203 @@ mod tests {
             .move_mobile(hero, Direction::South, false)
             .expect("step south");
         assert_eq!(step_south.pos, Point3D::new(101, 101, 0));
+    }
+
+    fn felucca(x: u16, y: u16) -> Point3D {
+        Point3D::new(x, y, 0)
+    }
+
+    #[test]
+    fn grid_tracks_spawn_move_containment_and_despawn() {
+        let mut w = EcsrWorld::new();
+        let hero = w
+            .spawn_mobile(
+                "Hero",
+                Some("Human"),
+                Facet::Felucca,
+                felucca(100, 100),
+                None,
+            )
+            .expect("spawn");
+        let far = w
+            .spawn_mobile("Far", None, Facet::Felucca, felucca(400, 400), None)
+            .expect("spawn");
+        let bag = w.spawn_item("Bag", None, Some(0x0E75)).expect("bag");
+        let coin = w.spawn_item("Coin", None, Some(0x0EED)).expect("coin");
+        assert!(!w.grid().contains(bag), "unplaced items are not indexed");
+
+        w.place_item_on_ground(bag, Facet::Felucca, felucca(101, 100))
+            .expect("ground");
+        w.place_item_on_ground(coin, Facet::Felucca, felucca(102, 100))
+            .expect("ground");
+        assert_eq!(
+            w.mobiles_in_range(Facet::Felucca, felucca(100, 100), 18),
+            vec![hero]
+        );
+        assert_eq!(
+            w.items_in_range(Facet::Felucca, felucca(100, 100), 18),
+            vec![bag, coin]
+        );
+        assert!(
+            w.mobiles_in_range(Facet::Trammel, felucca(100, 100), 18)
+                .is_empty()
+        );
+
+        w.put_in_container(coin, bag).expect("contain");
+        assert_eq!(
+            w.items_in_range(Facet::Felucca, felucca(100, 100), 18),
+            vec![bag]
+        );
+
+        w.move_mobile(far, Direction::North, false).expect("turn");
+        w.set_mobile_position(far, Facet::Felucca, felucca(105, 100))
+            .expect("teleport");
+        assert_eq!(
+            w.mobiles_in_range(Facet::Felucca, felucca(100, 100), 18),
+            vec![hero, far]
+        );
+        w.despawn(far).expect("despawn");
+        assert!(!w.grid().contains(far));
+        assert!(
+            w.set_mobile_position(hero, Facet::Malas, felucca(9000, 0))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn lift_and_drop_are_transactional() {
+        let mut w = EcsrWorld::new();
+        let hero = w
+            .spawn_mobile("Hero", Some("Human"), Facet::Felucca, felucca(50, 50), None)
+            .expect("spawn");
+        let pack = w.spawn_item("Pack", None, Some(0x0E75)).expect("pack");
+        let pouch = w.spawn_item("Pouch", None, Some(0x0E79)).expect("pouch");
+        let sword = w
+            .spawn_item("Sword", Some("IronLongsword"), None)
+            .expect("sword");
+        w.equip_item(pack, hero, Layer::Backpack)
+            .expect("equip pack");
+        w.put_in_container(pouch, pack).expect("pouch in pack");
+        w.place_item_on_ground(sword, Facet::Felucca, felucca(51, 50))
+            .expect("ground");
+
+        // Lift from the ground: leaves the grid, remembers the origin.
+        let origin = w.lift_item(hero, sword).expect("lift");
+        assert_eq!(
+            origin,
+            LiftOrigin::Ground {
+                pos: felucca(51, 50)
+            }
+        );
+        assert_eq!(w.held_item(hero), Some(sword));
+        assert!(!w.grid().contains(sword));
+        assert!(matches!(
+            w.lift_item(hero, pouch),
+            Err(EcsrError::AlreadyHolding { .. })
+        ));
+
+        // Equip on an occupied layer is refused and the sword stays on the cursor.
+        w.equip_item(pouch, hero, Layer::OneHanded).expect("occupy");
+        assert!(matches!(
+            w.drop_item_equip(hero, sword, hero, Layer::OneHanded),
+            Err(EcsrError::LayerOccupied { .. })
+        ));
+        assert_eq!(w.held_item(hero), Some(sword));
+
+        // Rollback puts it back exactly where it was lifted.
+        assert_eq!(w.rollback_held_item(hero).expect("rollback"), Some(sword));
+        assert_eq!(w.held_item(hero), None);
+        assert_eq!(
+            w.items_in_range(Facet::Felucca, felucca(51, 50), 0),
+            vec![sword]
+        );
+        assert_eq!(w.lift_origin(sword).expect("known"), None);
+
+        // Lift the pack off the hero and try to drop it into the pouch it holds: a cycle.
+        w.put_in_container(pouch, pack).expect("pouch back in pack");
+        let origin = w.lift_item(hero, pack).expect("lift pack");
+        assert_eq!(
+            origin,
+            LiftOrigin::Equipped {
+                mobile: hero,
+                layer: Layer::Backpack
+            }
+        );
+        assert!(matches!(
+            w.drop_item_in_container(hero, pack, pouch),
+            Err(EcsrError::ContainmentCycle { .. })
+        ));
+        assert_eq!(
+            w.held_item(hero),
+            Some(pack),
+            "a refused drop keeps the item held"
+        );
+        w.rollback_held_item(hero).expect("rollback");
+        assert_eq!(
+            w.equipped_items(hero).expect("worn"),
+            vec![(pack, Layer::Backpack)],
+            "the pack is worn again on its original layer"
+        );
+
+        // Disconnect-style despawn of the holder never loses the item.
+        w.lift_item(hero, sword).expect("lift again");
+        w.despawn(hero).expect("despawn holder");
+        assert!(w.grid().contains(sword));
+    }
+
+    #[test]
+    fn snapshot_round_trips_losslessly() {
+        let mut w = EcsrWorld::new();
+        let hero = w
+            .spawn_mobile("Hero", Some("Human"), Facet::Trammel, felucca(10, 20), None)
+            .expect("spawn");
+        let foe = w
+            .spawn_mobile("Foe", None, Facet::Trammel, felucca(12, 20), Some(0x0009))
+            .expect("spawn");
+        let pack = w.spawn_item("Pack", None, Some(0x0E75)).expect("pack");
+        let sword = w
+            .spawn_item("Sword", Some("IronLongsword"), None)
+            .expect("sword");
+        let gem = w.spawn_item("Gem", None, Some(0x0F10)).expect("gem");
+        w.equip_item(pack, hero, Layer::Backpack).expect("equip");
+        w.put_in_container(sword, pack).expect("contain");
+        w.place_item_on_ground(gem, Facet::Trammel, felucca(11, 20))
+            .expect("ground");
+        w.lift_item(hero, gem).expect("held across a save");
+        w.set_hostile(hero, foe).expect("hostile");
+        w.join_faction(hero, "Britain").expect("join");
+        w.join_faction(hero, "Miners").expect("join");
+        w.set_war_mode(foe, true).expect("war");
+
+        let snapshot = w.snapshot();
+        let restored = EcsrWorld::from_snapshot(&snapshot).expect("restore");
+        assert_eq!(restored.snapshot(), snapshot, "restore is lossless");
+
+        assert!(restored.are_hostile(foe, hero).expect("symmetric"));
+        assert!(restored.is_member_of(hero, "Miners").expect("faction"));
+        assert_eq!(
+            restored.items_in_container(pack).expect("pack"),
+            vec![sword]
+        );
+        assert_eq!(restored.held_item(hero), Some(gem));
+        assert_eq!(
+            restored.stats_of(hero).expect("stats").map(|s| s.str_val),
+            Some(60),
+            "inherited through the restored IsA link"
+        );
+        assert_eq!(
+            restored.mobiles_in_range(Facet::Trammel, felucca(10, 20), 5),
+            vec![hero, foe]
+        );
+        let mut next = restored;
+        let fresh = next.spawn_item("New", None, None).expect("alloc");
+        assert!(fresh.raw() > gem.raw(), "serial cursors survive");
+
+        let mut broken = snapshot.clone();
+        broken.format_version += 1;
+        assert!(EcsrWorld::from_snapshot(&broken).is_err());
+        let mut dup = snapshot;
+        dup.entities.push(dup.entities[0].clone());
+        assert!(EcsrWorld::from_snapshot(&dup).is_err());
     }
 }
