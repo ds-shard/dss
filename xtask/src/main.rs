@@ -198,6 +198,7 @@ fn guard_crate_boundaries(root: &Path) -> Result<(), String> {
     let allowed: BTreeMap<&str, &[&str]> = BTreeMap::from([
         ("uo-types", &[][..]),
         ("uo-crypto", &["uo-types"][..]),
+        ("uo-data", &["uo-types"][..]),
         ("uo-protocol", &["uo-types"][..]),
         ("uo-net", &["uo-types", "uo-crypto", "uo-protocol"][..]),
         ("uo-ecsr", &["uo-types"][..]),
@@ -215,6 +216,7 @@ fn guard_crate_boundaries(root: &Path) -> Result<(), String> {
     let forbidden_external: BTreeMap<&str, &[&str]> = BTreeMap::from([
         ("uo-types", &["tokio", "flecs_ecs"][..]),
         ("uo-crypto", &["tokio", "flecs_ecs"][..]),
+        ("uo-data", &["tokio", "flecs_ecs"][..]),
         ("uo-protocol", &["tokio", "flecs_ecs"][..]),
         ("uo-net", &["flecs_ecs"][..]),
         ("uo-ecsr", &["tokio"][..]),
