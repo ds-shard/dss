@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Create an isolated worktree + branch for one agent, off the freshest origin/main.
+#
+#   scripts/agent/wt feat/uo-net-backpressure          # -> .claude/worktrees/feat-uo-net-backpressure
+#   scripts/agent/wt feat/x --base feat/y              # stacked on another branch
+#   scripts/agent/wt --rm feat/uo-net-backpressure     # remove a finished worktree (branch kept)
+#
+# Uses --no-track: concurrent agents hold .git/config.lock often enough that the
+# upstream write fails and leaves a half-made worktree. `git push -u` sets it later.
+
+set -euo pipefail
+
+common=$(git rev-parse --path-format=absolute --git-common-dir)
+root=$(dirname "$common")
+
+if [ "${1:-}" = "--rm" ]; then
+  [ -n "${2:-}" ] || { echo "usage: scripts/agent/wt --rm <branch>" >&2; exit 64; }
+  git -C "$root" worktree remove "$root/.claude/worktrees/${2//\//-}"
+  exit 0
+fi
+
+branch=${1:?usage: scripts/agent/wt <branch> [--base <ref>]}
+base=origin/main
+[ "${2:-}" = "--base" ] && base=${3:?--base needs a ref}
+
+dir="$root/.claude/worktrees/${branch//\//-}"
+git -C "$root" fetch -q origin
+if git -C "$root" show-ref --verify -q "refs/heads/$branch"; then
+  git -C "$root" worktree add -q "$dir" "$branch"
+else
+  git -C "$root" worktree add -q --no-track -b "$branch" "$dir" "$base"
+fi
+if [ "$base" != origin/main ]; then
+  git -C "$dir" config "branch.$branch.notatreeBase" "${base#origin/}" 2>/dev/null || true
+fi
+echo "$dir"

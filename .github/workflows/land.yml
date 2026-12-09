@@ -44,8 +44,9 @@ jobs:
                 core.info(`PR #${pr.number} is draft; skipping.`);
                 continue;
               }
-              if (labels.has('incomplete')) {
-                core.info(`PR #${pr.number} has 'incomplete' label; blocked.`);
+              const blocking = ['incomplete', 'hold'].filter(l => labels.has(l));
+              if (blocking.length) {
+                core.info(`PR #${pr.number} blocked by label(s): ${blocking.join(', ')}.`);
                 continue;
               }
 

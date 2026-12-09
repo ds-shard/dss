@@ -9,3 +9,7 @@ result-*
 *.db-shm
 *.db-wal
 packets.log
+.claude/worktrees/
+.claude/settings.local.json
+.serena/
+.claude/.cc-writes/

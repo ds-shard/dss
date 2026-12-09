@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Run a command with the project toolchain: directly when cargo is on PATH,
+# otherwise inside `nix develop`. Each worktree builds into its own ./target,
+# so parallel agents never contend for one cargo lock.
+#
+#   scripts/agent/run cargo xtask check
+#   scripts/agent/run sh -c 'cargo fmt --all && cargo xtask guards'
+
+set -euo pipefail
+[ $# -gt 0 ] || { echo "usage: scripts/agent/run <cmd> [args...]" >&2; exit 64; }
+
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target}"
+
+if command -v cargo >/dev/null 2>&1; then
+  exec "$@"
+fi
+exec nix develop "$root" --command "$@"
