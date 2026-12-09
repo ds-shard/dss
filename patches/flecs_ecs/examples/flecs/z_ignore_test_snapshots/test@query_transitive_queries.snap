@@ -1,0 +1,5 @@
+---
+source: flecs_ecs/examples/flecs/z_ignore_test_common.rs
+expression: str_output
+---
+"#[ID] | Bob lives in #[ID] | UnitedStates\n#[ID] | Alice lives in #[ID] | UnitedStates\n#[ID] | Job lives in #[ID] | Netherlands\n"

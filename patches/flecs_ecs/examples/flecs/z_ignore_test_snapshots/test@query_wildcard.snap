@@ -1,0 +1,5 @@
+---
+source: flecs_ecs/examples/flecs/z_ignore_test_common.rs
+expression: str_output
+---
+"#[ID] | Alice eats 4 #[ID] | Apples\n#[ID] | Bob eats 10 #[ID] | Apples\n#[ID] | Bob eats 5 #[ID] | Pears\n"
