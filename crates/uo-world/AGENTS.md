@@ -1,0 +1,14 @@
+# AGENTS.md — `uo-world`
+
+- **Single-threaded deterministic simulation**:
+  - Own the `EcsrWorld` exclusively inside the shard loop thread/task; communicate with `uo-net` strictly via `NetEvent` and `NetCommand` channels.
+  - Never expose raw Flecs entities or TCP sockets across the public boundary.
+- **Session & Auth invariants**:
+  - Track `ClientVersion` from `0xEF` / `0xBD` and carry it across the `0x8C` -> `0x91` relay via one-time `auth_id` tokens (forbidding `0x0000_0000`, `0xFFFF_FFFF`, and `0xEFxx_xxxx`).
+  - Own per-session wire `MoveSequence` tracking (`255 -> 1` wrap) inside `SessionState` — never leak wire sequence state into `uo-ecsr`; atomically reset `expected_move_seq = 0` whenever sending `0x20` DrawGamePlayer or `0x21` MoveReject.
+  - Honor `ClientVersion::extended_supported_features()` (`0xB9` 3 vs 5 bytes) and `ClientVersion::new_character_list()` (`0xA9` legacy vs 7.0.13.0+ layout).
+  - Maintain bi-directional `SessionId <-> Serial` bindings; always despawn attached mobiles and broadcast `0x1D` RemoveEntity on `NetEvent::Disconnected`.
+- **UO Wire & ECSR parity**:
+  - Spawn players inheriting `"Human"` prefab via Flecs `IsA` at Felucca `(1495, 1629, 10)`.
+  - Validate `0x02` sequence in `uo-world` and delegate spatial turn/step execution to `EcsrWorld::move_mobile`, sending `0x22` + AOI `0x77` on accept and `0x21` on reject.
+  - Broadcast `0xAD` speech as `0xAE` UnicodeMessage to nearby mobiles including the speaker.

@@ -1,0 +1,71 @@
+# AGENTS.md — Constitution of `notatree-uo`
+
+This file is the **single root source of truth** for human contributors and AI agents (Claude Code, Codex, Antigravity, Copilot).
+`CLAUDE.md` MUST remain a single-line pointer (`@AGENTS.md`).
+Per-crate `crates/<crate>/AGENTS.md` files carry local hard facts and take **precedence** over generic Rust conventions inside that crate.
+
+> **Rules live in `AGENTS.md`. Rationale lives in `docs/rfcs/`.**
+> Never duplicate a fact across two files (`one-owner-per-fact`).
+
+---
+
+## 1. Settled Decisions (Do Not Re-Litigate in PRs)
+
+| Area | Settled Decision | Reference |
+| :--- | :--- | :--- |
+| Language & ECS | Rust (Edition 2024) + `flecs_ecs` (Flecs v4 C core) | [RFC-0001](docs/rfcs/0001-ecsr-not-a-tree-architecture.md) |
+| Domain Philosophy | **ECSR ("Not-a-Tree")**: Entity-Entity relationships (`ContainedIn`, `EquippedOn`, `InFacet`, `ControlledBy`, `HostileTo`, `IsA` prefabs) instead of OOP class inheritance | [RFC-0001](docs/rfcs/0001-ecsr-not-a-tree-architecture.md) |
+| Target Client | ClassicUO and wire-compatible UO clients (modern 7.0.x+ primary, legacy handshake supported) | [RFC-0002](docs/rfcs/0002-uo-network-protocol-quirks.md) |
+| Network Runtime | `tokio` async TCP with `TCP_NODELAY = true`, channel-bridged to deterministic ECSR tick loop | [RFC-0002](docs/rfcs/0002-uo-network-protocol-quirks.md) |
+| Automation & Merge | Local `/check` === `cargo xtask check` === `ci.yml`; autonomous merge via `land` label + auditable waivers | [RFC-0003](docs/rfcs/0003-agent-governance-and-land.md) |
+
+---
+
+## 2. Workspace Crate Catalog (Single Owner)
+
+Every crate listed here MUST have its own `crates/<name>/AGENTS.md`.
+`cargo xtask check` enforces this catalog and the strict dependency boundaries below.
+
+| Crate | Responsibility | Allowed Internal Deps |
+| :--- | :--- | :--- |
+| `uo-types` | Zero-dep UO primitives (`Serial`, `Point3D`, `Direction`, `ClientVersion`, `PacketId`, single packet length table) | *(none)* |
+| `uo-crypto` | UO wire Huffman (`S -> C` compress & test decompress), Login XOR encryption, Game cipher scaffolding | `uo-types` |
+| `uo-protocol` | Safe big-endian/mixed-endian `PacketReader`/`PacketWriter` and typed UO login & game packets | `uo-types` |
+| `uo-net` | Async TCP listener, `NetState` protocol state machine, seed detection, framing, backpressure, Huffman hook | `uo-types`, `uo-crypto`, `uo-protocol` |
+| `uo-ecsr` | Flecs v4 world, components, Entity-Entity relationships, `Serial <-> Entity` index, movement & AOI queries | `uo-types` |
+| `uo-world` | Deterministic shard loop bridging `NetEvent` <-> ECSR world <-> `NetCommand` (auth, login, movement, speech) | `uo-types`, `uo-protocol`, `uo-net`, `uo-ecsr` |
+| `uo-server` | Thin CLI binary wiring config, tracing, `uo-net`, and `uo-world` | `uo-types`, `uo-net`, `uo-world` |
+| `uo-smoke` | Headless ClassicUO wire-protocol smoke client used in local checks and `smoke.yml` | `uo-types`, `uo-crypto`, `uo-protocol`, `uo-net`, `uo-world` |
+
+---
+
+## 3. Non-Negotiable Invariants
+
+1. **Strict Layer Isolation (`boundary-guard`)**:
+   - `uo-net` MUST NEVER depend on `uo-ecsr` or `uo-world`.
+   - `uo-ecsr` MUST NEVER depend on `uo-net`, `tokio`, or sockets.
+   - `uo-protocol` MUST NEVER perform I/O or depend on `tokio` / `flecs_ecs`.
+2. **One Owner for Packet Lengths**:
+   - All UO packet IDs and fixed/dynamic lengths live in `crates/uo-types/src/packet_table.rs`. Never hardcode packet lengths ad-hoc in `uo-net`.
+3. **UO Wire Safety (`unsafe_code = "forbid"`)**:
+   - Zero `unsafe` in protocol parsing or networking.
+   - Dynamic packet lengths MUST reject `< 3` and `> MAX_PACKET_SIZE` (65,535 bytes) before allocating or advancing.
+4. **UO Huffman Directionality**:
+   - Huffman compression is **Server -> Client ONLY**, activated **exclusively** after Game Server Login (`0x91`). Never compress Login-phase packets; never decompress `C -> S`.
+5. **No OOP Trees in `uo-ecsr`**:
+   - Model containment, equipment, faction membership, combat hostility, and prefab templates as Flecs `(Relationship, Target)` pairs — never via monolithic `enum ItemKind` or deep trait-object hierarchies.
+6. **Reuse-First**:
+   - Check `crates/uo-types` and `crates/uo-protocol` before introducing any helper, serializer, or coordinate math.
+7. **Parity Gate**:
+   - Every change MUST pass `cargo xtask check` locally before opening or updating a PR.
+   - Tests MUST NEVER write outside `std::env::temp_dir()`.
+
+---
+
+## 4. Local Commands & Workflow
+
+- Full gate (mirrors CI): `cargo xtask check`
+- Guards only (fast, <1s): `cargo xtask guards`
+- End-to-end wire smoke test: `cargo xtask smoke`
+- Run shard server locally: `cargo run -p uo-server -- --bind 127.0.0.1:2593`
+- Playbooks for agents live in `.agents/skills/`.

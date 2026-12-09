@@ -1,0 +1,139 @@
+//! Flecs v4 components and Entity-Entity relationship markers for `notatree-uo`.
+
+use flecs_ecs::prelude::*;
+use uo_types::{Direction, Layer, Notoriety, Point3D, Serial};
+
+/// Marker tag identifying a Mobile entity.
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct MobileTag;
+
+/// Marker tag identifying an Item entity.
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct ItemTag;
+
+// ---- Entity-Entity Relationship Markers ("Not-a-Tree") ----
+
+/// Exclusive spatial placement relationship: `(InFacet, FacetEntity)`.
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct InFacet;
+
+/// Exclusive, acyclic containment relationship: `(ContainedIn, ContainerEntity)`.
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct ContainedIn;
+
+/// Exclusive equipment relationship: `(EquippedBy, MobileEntity)`.
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct EquippedBy;
+
+/// Symmetric combat hostility relationship: `(HostileTo, OtherEntity)`.
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct HostileTo;
+
+/// Symmetric alliance relationship: `(AlliedWith, OtherEntity)`.
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct AlliedWith;
+
+/// Non-exclusive faction/guild membership relationship: `(MemberOf, FactionEntity)`.
+///
+/// Unlike a rigid tree, a character or sentient item may be a `MemberOf` multiple factions.
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct MemberOf;
+
+// ---- Core Components ----
+
+/// Authoritative UO [`Serial`] attached to every networked world entity.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SerialComponent(pub Serial);
+
+/// Display name of an entity.
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
+pub struct Name(pub String);
+
+/// 3D tile coordinates inside the entity's `InFacet` target.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Position(pub Point3D);
+
+/// Facing direction and running state.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Facing {
+    /// Cardinal/ordinal facing.
+    pub direction: Direction,
+    /// Whether the last step was running.
+    pub running: bool,
+}
+
+/// UO art/body graphic ID (e.g., `0x0190` human male, `0x0F61` longsword).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Body(pub u16);
+
+/// UO color hue.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Hue(pub u16);
+
+/// Equipment layer slot attached alongside `(EquippedBy, Mobile)`.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EquipSlot(pub Layer);
+
+/// Item weight in stones.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Weight(pub u16);
+
+/// Primary RPG attributes (inheritable from `flecs::IsA` prefabs and overridable per instance).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stats {
+    /// Strength.
+    pub str_val: u16,
+    /// Dexterity.
+    pub dex_val: u16,
+    /// Intelligence.
+    pub int_val: u16,
+}
+
+impl Default for Stats {
+    fn default() -> Self {
+        Self {
+            str_val: 50,
+            dex_val: 50,
+            int_val: 50,
+        }
+    }
+}
+
+/// Current and maximum resource pools.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Vitals {
+    /// Current hit points.
+    pub hits: u16,
+    /// Max hit points.
+    pub hits_max: u16,
+    /// Current stamina.
+    pub stam: u16,
+    /// Max stamina.
+    pub stam_max: u16,
+    /// Current mana.
+    pub mana: u16,
+    /// Max mana.
+    pub mana_max: u16,
+}
+
+impl Default for Vitals {
+    fn default() -> Self {
+        Self {
+            hits: 100,
+            hits_max: 100,
+            stam: 100,
+            stam_max: 100,
+            mana: 100,
+            mana_max: 100,
+        }
+    }
+}
+
+/// Combat/war mode toggle and notoriety.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WarMode {
+    /// Whether war mode is active.
+    pub active: bool,
+    /// Base notoriety.
+    pub notoriety: Notoriety,
+}

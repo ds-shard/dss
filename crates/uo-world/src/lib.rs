@@ -1,0 +1,1485 @@
+//! Deterministic Ultima Online shard loop bridging `uo-net` events/commands and `uo-ecsr`.
+//!
+//! [`spawn_shard`] boots a real `uo-net` TCP server and runs a single-threaded deterministic
+//! ECSR simulation loop so both `uo-server` and `uo-smoke --self-hosted` share the exact same
+//! login, relay, character spawn, movement, war-mode, and speech pipeline.
+
+use std::collections::HashMap;
+use std::io;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::thread;
+use std::time::Duration;
+
+use tokio::sync::{mpsc, oneshot, watch};
+use tracing::{debug, error, info, warn};
+use uo_ecsr::{EcsrWorld, MobileSnapshot};
+use uo_net::{NetCommand, NetConfig, NetEvent, SessionId, spawn_network_server};
+use uo_protocol::{
+    CharacterSlot, CityEntry, ClientPacket, LoginRejectReason, ServerPacket, ShardEntry,
+};
+use uo_types::{ClientVersion, Facet, MoveSequence, Point3D, Serial};
+
+/// Default Felucca spawn point (Britain / New Haven plaza).
+pub const DEFAULT_SPAWN_POS: Point3D = Point3D::new(1495, 1629, 10);
+/// Default Area-of-Interest tile radius (Chebyshev distance) for movement and removal broadcasts.
+pub const DEFAULT_AOI_RANGE: u16 = 18;
+/// Default speech hear radius (Chebyshev distance).
+pub const DEFAULT_SPEECH_RANGE: u16 = 18;
+
+/// Standard modern UO expansion bitmask sent in `0xB9` SupportedFeatures.
+const SUPPORTED_FEATURES_FLAGS: u32 = 0x0003_801F;
+/// Standard character list flags sent in `0xA9`.
+const CHARACTER_LIST_FLAGS: u32 = 0x0000_0010;
+/// Mobile status flag bit for War Mode (`0x40`).
+const MOBILE_FLAG_WAR_MODE: u8 = 0x40;
+
+/// Configuration for booting a `uo-world` shard instance.
+#[derive(Debug, Clone)]
+pub struct ShardConfig {
+    /// Human-readable shard name advertised in `0xA8` ServerList and welcome messages.
+    pub shard_name: String,
+    /// Underlying `uo-net` TCP listener configuration.
+    pub net: NetConfig,
+    /// Optional public IPv4 address advertised in `0xA8` and `0x8C`.
+    ///
+    /// When `None`, uses the bound IPv4 address (or `127.0.0.1` if bound to `0.0.0.0` or IPv6).
+    pub advertise_ip: Option<Ipv4Addr>,
+    /// Fixed deterministic simulation tick interval (default: 50 ms / 20 Hz).
+    pub tick_interval: Duration,
+    /// When `true`, accepts a non-zero `0x91` `auth_id` even if no prior `0xA0` relay issued it.
+    pub dev_accept_any_auth: bool,
+}
+
+impl Default for ShardConfig {
+    fn default() -> Self {
+        Self {
+            shard_name: "NotATree UO".to_string(),
+            net: NetConfig::default(),
+            advertise_ip: None,
+            tick_interval: Duration::from_millis(50),
+            dev_accept_any_auth: true,
+        }
+    }
+}
+
+impl ShardConfig {
+    /// Creates a [`ShardConfig`] bound to `bind_addr` with default shard settings.
+    #[must_use]
+    pub fn for_bind(bind_addr: SocketAddr) -> Self {
+        let mut cfg = Self::default();
+        cfg.net.bind_addr = bind_addr;
+        cfg
+    }
+}
+
+/// Handle to a running `uo-world` shard instance.
+#[derive(Debug)]
+pub struct ShardHandle {
+    /// Actual bound TCP address (useful when binding `127.0.0.1:0`).
+    pub local_addr: SocketAddr,
+    shutdown_tx: watch::Sender<bool>,
+    done_rx: Option<oneshot::Receiver<()>>,
+}
+
+impl ShardHandle {
+    /// Triggers graceful shutdown of the shard loop and underlying TCP listener.
+    pub fn shutdown(&self) {
+        let _ = self.shutdown_tx.send(true);
+    }
+
+    /// Triggers graceful shutdown and awaits shard loop teardown.
+    pub async fn shutdown_and_wait(mut self) {
+        self.shutdown();
+        if let Some(rx) = self.done_rx.take() {
+            let _ = rx.await;
+        }
+    }
+}
+
+impl Drop for ShardHandle {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+/// Boots `uo-net` and spawns the deterministic `uo-world` ECSR shard loop on a dedicated thread.
+pub async fn spawn_shard(config: ShardConfig) -> io::Result<ShardHandle> {
+    let net_handle = spawn_network_server(config.net.clone()).await?;
+    let local_addr = net_handle.local_addr;
+    let advertise_ip = config
+        .advertise_ip
+        .unwrap_or_else(|| advertise_ipv4_for(local_addr));
+
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let (done_tx, done_rx) = oneshot::channel();
+
+    let shard_name = config.shard_name.clone();
+    thread::Builder::new()
+        .name("uo-world-loop".to_string())
+        .spawn(move || {
+            match tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .build()
+            {
+                Ok(rt) => {
+                    rt.block_on(run_shard_loop(
+                        config,
+                        local_addr,
+                        advertise_ip,
+                        net_handle,
+                        shutdown_rx,
+                    ));
+                }
+                Err(err) => {
+                    error!(%err, "failed to build uo-world current_thread runtime");
+                    net_handle.shutdown();
+                }
+            }
+            let _ = done_tx.send(());
+        })?;
+
+    info!(%local_addr, %advertise_ip, %shard_name, "uo-world shard booted");
+
+    Ok(ShardHandle {
+        local_addr,
+        shutdown_tx,
+        done_rx: Some(done_rx),
+    })
+}
+
+#[derive(Debug, Clone)]
+struct SessionState {
+    username: String,
+    client_version: ClientVersion,
+    authenticated: bool,
+    /// Wire movement sequence tracker (`255 -> 1` wrap; resets to `0` on `0x20` or `0x21`).
+    expected_move_seq: MoveSequence,
+}
+
+impl Default for SessionState {
+    fn default() -> Self {
+        Self {
+            username: String::new(),
+            client_version: ClientVersion::DEFAULT_CLASSIC_UO,
+            authenticated: false,
+            expected_move_seq: MoveSequence::INITIAL,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct PendingAuth {
+    username: String,
+    client_version: ClientVersion,
+}
+
+struct ShardState {
+    config: ShardConfig,
+    local_addr: SocketAddr,
+    advertise_ip: Ipv4Addr,
+    world: EcsrWorld,
+    sessions: HashMap<SessionId, SessionState>,
+    pending_auth: HashMap<u32, PendingAuth>,
+    session_to_serial: HashMap<SessionId, Serial>,
+    serial_to_session: HashMap<Serial, SessionId>,
+    auth_counter: u32,
+    commands_tx: mpsc::Sender<NetCommand>,
+}
+
+impl ShardState {
+    fn new(
+        config: ShardConfig,
+        local_addr: SocketAddr,
+        advertise_ip: Ipv4Addr,
+        commands_tx: mpsc::Sender<NetCommand>,
+    ) -> Self {
+        Self {
+            config,
+            local_addr,
+            advertise_ip,
+            world: EcsrWorld::new(),
+            sessions: HashMap::new(),
+            pending_auth: HashMap::new(),
+            session_to_serial: HashMap::new(),
+            serial_to_session: HashMap::new(),
+            auth_counter: 0,
+            commands_tx,
+        }
+    }
+
+    fn next_auth_id(&mut self) -> u32 {
+        loop {
+            self.auth_counter = self.auth_counter.wrapping_add(1);
+            let candidate = mix_auth_id(self.auth_counter);
+            if is_valid_auth_id(candidate) && !self.pending_auth.contains_key(&candidate) {
+                return candidate;
+            }
+        }
+    }
+
+    /// Sends `0x20` DrawGamePlayer and atomically resets the session's expected move sequence to `0`
+    /// (ClassicUO unconditionally calls `Walker.DenyWalk(0xFF)` upon receiving `0x20`).
+    async fn send_draw_game_player(&mut self, session: SessionId, snapshot: &MobileSnapshot) {
+        self.sessions.entry(session).or_default().expected_move_seq = MoveSequence::INITIAL;
+        self.send_packet(
+            session,
+            ServerPacket::DrawGamePlayer {
+                serial: snapshot.serial,
+                body: snapshot.body,
+                hue: snapshot.hue,
+                flags: mobile_flags(snapshot),
+                pos: snapshot.pos,
+                direction: snapshot.direction,
+            },
+        )
+        .await;
+    }
+
+    async fn send_packet(&self, session: SessionId, packet: ServerPacket) {
+        if let Err(err) = self
+            .commands_tx
+            .send(NetCommand::Send { session, packet })
+            .await
+        {
+            warn!(?session, %err, "failed to enqueue outbound server packet");
+        }
+    }
+
+    async fn disconnect(&self, session: SessionId, reason: impl Into<String>) {
+        let _ = self
+            .commands_tx
+            .send(NetCommand::Disconnect {
+                session,
+                reason: reason.into(),
+            })
+            .await;
+    }
+
+    async fn handle_event(&mut self, event: NetEvent) {
+        match event {
+            NetEvent::Connected { session, peer } => {
+                debug!(?session, %peer, "shard registered session");
+                self.sessions.insert(session, SessionState::default());
+            }
+            NetEvent::Packet {
+                session,
+                client_version,
+                packet,
+            } => {
+                self.handle_packet(session, client_version, packet).await;
+            }
+            NetEvent::Disconnected { session, reason } => {
+                debug!(?session, %reason, "shard handling session disconnect");
+                self.handle_disconnect(session).await;
+            }
+        }
+    }
+
+    async fn handle_packet(
+        &mut self,
+        session: SessionId,
+        net_client_version: ClientVersion,
+        packet: ClientPacket,
+    ) {
+        match packet {
+            ClientPacket::SeedExtended { seed, version } => {
+                debug!(?session, seed = format_args!("0x{seed:08X}"), %version, "0xEF seed received");
+                let state = self.sessions.entry(session).or_default();
+                state.client_version = version;
+            }
+            ClientPacket::AccountLogin {
+                username,
+                password: _,
+                next_login_key: _,
+            } => {
+                let effective_user = if username.trim().is_empty() {
+                    "Adventurer".to_string()
+                } else {
+                    username
+                };
+                debug!(?session, username = %effective_user, "0x80 account login");
+                let state = self.sessions.entry(session).or_default();
+                state.username = effective_user;
+
+                let server_list = ServerPacket::ServerList {
+                    flags: 0x5D,
+                    servers: vec![ShardEntry {
+                        index: 0,
+                        name: self.config.shard_name.clone(),
+                        full_percent: 0,
+                        time_zone: 0,
+                        address: self.advertise_ip,
+                    }],
+                };
+                self.send_packet(session, server_list).await;
+            }
+            ClientPacket::SelectServer { shard_index } => {
+                debug!(?session, shard_index, "0xA0 select server");
+                let (username, client_version) = self
+                    .sessions
+                    .get(&session)
+                    .map(|s| (s.username.clone(), s.client_version))
+                    .unwrap_or_else(|| ("Adventurer".to_string(), net_client_version));
+
+                let auth_id = self.next_auth_id();
+                self.pending_auth.insert(
+                    auth_id,
+                    PendingAuth {
+                        username,
+                        client_version,
+                    },
+                );
+
+                self.send_packet(
+                    session,
+                    ServerPacket::PlayServerRelay {
+                        address: self.advertise_ip,
+                        port: self.local_addr.port(),
+                        auth_id,
+                    },
+                )
+                .await;
+            }
+            ClientPacket::GameServerLogin {
+                auth_id,
+                username,
+                password: _,
+            } => {
+                self.handle_game_server_login(session, auth_id, username, net_client_version)
+                    .await;
+            }
+            ClientPacket::ClientVersionReport { version } => {
+                if let Ok(parsed) = version.parse::<ClientVersion>() {
+                    debug!(?session, %parsed, "0xBD client version updated");
+                    let state = self.sessions.entry(session).or_default();
+                    state.client_version = parsed;
+                }
+            }
+            ClientPacket::LoginCharacter {
+                name,
+                client_flags: _,
+                slot,
+                client_ip: _,
+            } => {
+                self.handle_login_character(session, name, slot).await;
+            }
+            ClientPacket::Ping { sequence } => {
+                self.send_packet(session, ServerPacket::PingAck { sequence })
+                    .await;
+            }
+            ClientPacket::MoveRequest {
+                direction,
+                running,
+                sequence,
+                fastwalk_key: _,
+            } => {
+                self.handle_move_request(session, direction, running, sequence)
+                    .await;
+            }
+            ClientPacket::WarModeRequest { war_mode } => {
+                self.handle_war_mode(session, war_mode).await;
+            }
+            ClientPacket::UnicodeSpeechRequest {
+                speech_type,
+                hue,
+                font,
+                lang,
+                keywords: _,
+                text,
+            } => {
+                self.handle_unicode_speech(session, speech_type, hue, font, lang, text)
+                    .await;
+            }
+            ClientPacket::GeneralInfo {
+                subcommand,
+                payload,
+            } => {
+                debug!(
+                    ?session,
+                    subcommand = format_args!("0x{subcommand:04X}"),
+                    len = payload.len(),
+                    "0xBF general info ignored"
+                );
+            }
+            ClientPacket::Unknown { packet_id, raw } => {
+                debug!(
+                    ?session,
+                    packet_id = format_args!("0x{packet_id:02X}"),
+                    len = raw.len(),
+                    "unhandled client packet ignored"
+                );
+            }
+        }
+    }
+
+    async fn handle_game_server_login(
+        &mut self,
+        session: SessionId,
+        auth_id: u32,
+        username: String,
+        net_client_version: ClientVersion,
+    ) {
+        let resolved = if let Some(pending) = self.pending_auth.remove(&auth_id) {
+            let final_user = if !pending.username.trim().is_empty() {
+                pending.username
+            } else if !username.trim().is_empty() {
+                username
+            } else {
+                "Adventurer".to_string()
+            };
+            Some((final_user, pending.client_version))
+        } else if self.config.dev_accept_any_auth && auth_id != 0 {
+            let final_user = if username.trim().is_empty() {
+                "Adventurer".to_string()
+            } else {
+                username
+            };
+            Some((final_user, net_client_version))
+        } else {
+            None
+        };
+
+        let Some((account_name, version)) = resolved else {
+            warn!(
+                ?session,
+                auth_id = format_args!("0x{auth_id:08X}"),
+                "rejected invalid 0x91 auth_id"
+            );
+            self.send_packet(
+                session,
+                ServerPacket::AccountLoginRejected {
+                    reason: LoginRejectReason::BadComm,
+                },
+            )
+            .await;
+            self.disconnect(session, "invalid auth_id").await;
+            return;
+        };
+
+        debug!(?session, account = %account_name, %version, "0x91 game server login accepted");
+        let state = self.sessions.entry(session).or_default();
+        state.username = account_name.clone();
+        state.client_version = version;
+        state.authenticated = true;
+
+        self.send_packet(
+            session,
+            ServerPacket::SupportedFeatures {
+                flags: SUPPORTED_FEATURES_FLAGS,
+                extended: version.extended_supported_features(),
+            },
+        )
+        .await;
+
+        let cities = vec![CityEntry {
+            city: "New Haven".to_string(),
+            building: "Britannia".to_string(),
+            location: DEFAULT_SPAWN_POS,
+            facet: Facet::Felucca,
+            description_cliloc: 1_150_168,
+        }];
+
+        self.send_packet(
+            session,
+            ServerPacket::CharacterList {
+                characters: vec![CharacterSlot { name: account_name }],
+                cities,
+                flags: CHARACTER_LIST_FLAGS,
+                new_format: version.new_character_list(),
+            },
+        )
+        .await;
+
+        self.send_packet(session, ServerPacket::ClientVersionRequest)
+            .await;
+    }
+
+    async fn handle_login_character(
+        &mut self,
+        session: SessionId,
+        requested_name: String,
+        slot: u32,
+    ) {
+        if let Some(prev_serial) = self.session_to_serial.remove(&session) {
+            self.serial_to_session.remove(&prev_serial);
+            let _ = self.world.despawn(prev_serial);
+        }
+
+        let fallback_name = self
+            .sessions
+            .get(&session)
+            .map(|s| s.username.clone())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "Adventurer".to_string());
+
+        let char_name = if requested_name.trim().is_empty() {
+            fallback_name
+        } else {
+            requested_name
+        };
+
+        let serial = match self.world.spawn_mobile(
+            char_name,
+            Some("Human"),
+            Facet::Felucca,
+            DEFAULT_SPAWN_POS,
+            None,
+        ) {
+            Ok(s) => s,
+            Err(err) => {
+                error!(?session, %err, "failed to spawn player mobile");
+                self.disconnect(session, "failed to spawn player").await;
+                return;
+            }
+        };
+
+        self.session_to_serial.insert(session, serial);
+        self.serial_to_session.insert(serial, session);
+
+        let snapshot = match self.world.mobile_snapshot(serial) {
+            Ok(snap) => snap,
+            Err(err) => {
+                error!(?session, %serial, %err, "failed to snapshot spawned player");
+                return;
+            }
+        };
+
+        let (map_width, map_height) = snapshot.facet.dimensions();
+        info!(
+            ?session,
+            %serial,
+            name = %snapshot.name,
+            slot,
+            pos = ?snapshot.pos,
+            "player entered world"
+        );
+
+        self.send_packet(
+            session,
+            ServerPacket::LoginConfirm {
+                serial: snapshot.serial,
+                body: snapshot.body,
+                pos: snapshot.pos,
+                direction: snapshot.direction,
+                map_width,
+                map_height,
+            },
+        )
+        .await;
+
+        self.send_packet(
+            session,
+            ServerPacket::MapChange {
+                facet: snapshot.facet,
+            },
+        )
+        .await;
+
+        self.send_draw_game_player(session, &snapshot).await;
+
+        self.send_packet(session, ServerPacket::LoginComplete).await;
+
+        self.send_packet(
+            session,
+            ServerPacket::UnicodeMessage {
+                serial: Serial::MINUS_ONE,
+                graphic: 0xFFFF,
+                msg_type: 0x00,
+                hue: 0x0035,
+                font: 3,
+                lang: "ENU".to_string(),
+                name: "System".to_string(),
+                text: format!("Welcome to {}, {}!", self.config.shard_name, snapshot.name),
+            },
+        )
+        .await;
+    }
+
+    async fn handle_move_request(
+        &mut self,
+        session: SessionId,
+        direction: uo_types::Direction,
+        running: bool,
+        sequence: u8,
+    ) {
+        let Some(&serial) = self.session_to_serial.get(&session) else {
+            return;
+        };
+
+        let expected = self
+            .sessions
+            .get(&session)
+            .map(|s| s.expected_move_seq)
+            .unwrap_or(MoveSequence::INITIAL);
+
+        if sequence != expected.raw() {
+            // Reset expected wire sequence to 0 on reject (matching ClassicUO Walker.DenyWalk).
+            self.sessions.entry(session).or_default().expected_move_seq = MoveSequence::INITIAL;
+            match self.world.mobile_snapshot(serial) {
+                Ok(snapshot) => {
+                    self.send_packet(
+                        session,
+                        ServerPacket::MoveReject {
+                            sequence,
+                            pos: snapshot.pos,
+                            direction: snapshot.direction,
+                        },
+                    )
+                    .await;
+                }
+                Err(err) => {
+                    warn!(?session, %serial, %err, "mobile_snapshot failed on move reject");
+                }
+            }
+            return;
+        }
+
+        match self.world.move_mobile(serial, direction, running) {
+            Ok(snapshot) => {
+                self.sessions.entry(session).or_default().expected_move_seq = expected.next();
+
+                self.send_packet(
+                    session,
+                    ServerPacket::MoveAck {
+                        sequence,
+                        notoriety: snapshot.notoriety,
+                    },
+                )
+                .await;
+
+                let nearby =
+                    self.world
+                        .mobiles_in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE);
+                let moving_pkt = ServerPacket::MobileMoving {
+                    serial: snapshot.serial,
+                    body: snapshot.body,
+                    pos: snapshot.pos,
+                    direction: snapshot.direction,
+                    running: snapshot.running,
+                    hue: snapshot.hue,
+                    flags: mobile_flags(&snapshot),
+                    notoriety: snapshot.notoriety,
+                };
+                for other_serial in nearby {
+                    if other_serial == serial {
+                        continue;
+                    }
+                    if let Some(&other_session) = self.serial_to_session.get(&other_serial) {
+                        self.send_packet(other_session, moving_pkt.clone()).await;
+                    }
+                }
+            }
+            Err(err) => {
+                warn!(?session, %serial, %err, "move_mobile failed");
+            }
+        }
+    }
+
+    async fn handle_war_mode(&mut self, session: SessionId, war_mode: bool) {
+        if let Some(&serial) = self.session_to_serial.get(&session)
+            && let Err(err) = self.world.set_war_mode(serial, war_mode)
+        {
+            warn!(?session, %serial, %err, "set_war_mode failed");
+        }
+        self.send_packet(session, ServerPacket::WarModeAck { war_mode })
+            .await;
+    }
+
+    async fn handle_unicode_speech(
+        &mut self,
+        session: SessionId,
+        speech_type: u8,
+        hue: u16,
+        font: u16,
+        lang: String,
+        text: String,
+    ) {
+        let Some(&serial) = self.session_to_serial.get(&session) else {
+            return;
+        };
+        let Ok(snapshot) = self.world.mobile_snapshot(serial) else {
+            return;
+        };
+
+        let nearby =
+            self.world
+                .mobiles_in_range(snapshot.facet, snapshot.pos, DEFAULT_SPEECH_RANGE);
+
+        let message = ServerPacket::UnicodeMessage {
+            serial: snapshot.serial,
+            graphic: snapshot.body,
+            msg_type: speech_type,
+            hue,
+            font,
+            lang,
+            name: snapshot.name,
+            text,
+        };
+
+        for target_serial in nearby {
+            if let Some(&target_session) = self.serial_to_session.get(&target_serial) {
+                self.send_packet(target_session, message.clone()).await;
+            }
+        }
+    }
+
+    async fn handle_disconnect(&mut self, session: SessionId) {
+        self.sessions.remove(&session);
+        let Some(serial) = self.session_to_serial.remove(&session) else {
+            return;
+        };
+        self.serial_to_session.remove(&serial);
+
+        let nearby_sessions: Vec<SessionId> = match self.world.mobile_snapshot(serial) {
+            Ok(snapshot) => self
+                .world
+                .mobiles_in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE)
+                .into_iter()
+                .filter(|&other| other != serial)
+                .filter_map(|other| self.serial_to_session.get(&other).copied())
+                .collect(),
+            Err(_) => Vec::new(),
+        };
+
+        if let Err(err) = self.world.despawn(serial) {
+            warn!(?session, %serial, %err, "failed to despawn mobile on disconnect");
+        }
+
+        let remove_pkt = ServerPacket::RemoveEntity { serial };
+        for other_session in nearby_sessions {
+            self.send_packet(other_session, remove_pkt.clone()).await;
+        }
+    }
+}
+
+async fn run_shard_loop(
+    config: ShardConfig,
+    local_addr: SocketAddr,
+    advertise_ip: Ipv4Addr,
+    mut net_handle: uo_net::NetHandle,
+    mut shutdown_rx: watch::Receiver<bool>,
+) {
+    let dt_secs = config.tick_interval.as_secs_f32().max(0.001);
+    let mut tick = tokio::time::interval(config.tick_interval);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+    let commands_tx = net_handle.commands_tx.clone();
+    let mut state = ShardState::new(config, local_addr, advertise_ip, commands_tx);
+
+    loop {
+        tokio::select! {
+            _ = shutdown_rx.changed() => {
+                if *shutdown_rx.borrow() {
+                    info!("uo-world shard loop shutting down");
+                    break;
+                }
+            }
+            _ = tick.tick() => {
+                state.world.progress(dt_secs);
+            }
+            maybe_event = net_handle.events_rx.recv() => {
+                match maybe_event {
+                    Some(event) => state.handle_event(event).await,
+                    None => {
+                        info!("uo-net event channel closed; exiting shard loop");
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    net_handle.shutdown();
+}
+
+const fn mobile_flags(snapshot: &MobileSnapshot) -> u8 {
+    if snapshot.war_mode {
+        MOBILE_FLAG_WAR_MODE
+    } else {
+        0x00
+    }
+}
+
+const fn mix_auth_id(counter: u32) -> u32 {
+    counter.wrapping_mul(0x9E37_79B1) ^ 0x5A3C_96F1
+}
+
+/// Validates a relay `auth_id` against UO wire seed collisions (RFC-0002 / RFC-0005):
+/// - `0x0000_0000` is rejected as a null seed.
+/// - `0xFFFF_FFFF` collides with UO:KR 4-byte seeds (`0xE3`).
+/// - `0xEFxx_xxxx` collides with 21-byte `0xEF` SeedExtended on shared login/game ports.
+const fn is_valid_auth_id(candidate: u32) -> bool {
+    candidate != 0 && candidate != u32::MAX && (candidate >> 24) != 0xEF
+}
+
+fn advertise_ipv4_for(addr: SocketAddr) -> Ipv4Addr {
+    match addr.ip() {
+        IpAddr::V4(v4) if !v4.is_unspecified() => v4,
+        _ => Ipv4Addr::LOCALHOST,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpStream;
+    use uo_crypto::huffman::HuffmanDecoder;
+    use uo_protocol::{decode_server_packet, encode_client_packet};
+    use uo_types::packet_table::{PacketLength, PacketLengthTable};
+    use uo_types::{Direction, Notoriety};
+
+    struct GameReader {
+        stream: TcpStream,
+        huff: HuffmanDecoder,
+        plain: Vec<u8>,
+        table: PacketLengthTable,
+        version: ClientVersion,
+    }
+
+    impl GameReader {
+        fn new(stream: TcpStream, version: ClientVersion) -> Self {
+            Self {
+                stream,
+                huff: HuffmanDecoder::new(),
+                plain: Vec::new(),
+                table: PacketLengthTable::for_version(version),
+                version,
+            }
+        }
+
+        async fn read_packet(&mut self) -> Result<ServerPacket, String> {
+            let mut net_buf = [0u8; 4096];
+            loop {
+                if let Some(frame) = self.try_take_frame() {
+                    return decode_server_packet(&frame, self.version)
+                        .map_err(|e| format!("decode error: {e}"));
+                }
+                let n = self
+                    .stream
+                    .read(&mut net_buf)
+                    .await
+                    .map_err(|e| format!("read error: {e}"))?;
+                if n == 0 {
+                    return Err("unexpected EOF while reading compressed game stream".to_string());
+                }
+                self.huff
+                    .decompress(&net_buf[..n], &mut self.plain, 65536)
+                    .map_err(|e| format!("huffman error: {e}"))?;
+            }
+        }
+
+        fn try_take_frame(&mut self) -> Option<Vec<u8>> {
+            if self.plain.is_empty() {
+                return None;
+            }
+            let id = self.plain[0];
+            let needed = match self.table.get(id) {
+                PacketLength::Fixed(n) => n,
+                PacketLength::Dynamic => {
+                    if self.plain.len() < 3 {
+                        return None;
+                    }
+                    usize::from(u16::from_be_bytes([self.plain[1], self.plain[2]]))
+                }
+            };
+            if self.plain.len() < needed {
+                return None;
+            }
+            Some(self.plain.drain(..needed).collect())
+        }
+    }
+
+    async fn read_raw_packet(
+        stream: &mut TcpStream,
+        version: ClientVersion,
+    ) -> Result<(Vec<u8>, ServerPacket), String> {
+        let table = PacketLengthTable::for_version(version);
+        let mut buf = Vec::new();
+        let mut tmp = [0u8; 1024];
+        loop {
+            if !buf.is_empty() {
+                let needed = match table.get(buf[0]) {
+                    PacketLength::Fixed(n) => Some(n),
+                    PacketLength::Dynamic if buf.len() >= 3 => {
+                        Some(usize::from(u16::from_be_bytes([buf[1], buf[2]])))
+                    }
+                    PacketLength::Dynamic => None,
+                };
+                if let Some(n) = needed
+                    && buf.len() >= n
+                {
+                    let frame: Vec<u8> = buf.drain(..n).collect();
+                    let pkt = decode_server_packet(&frame, version)
+                        .map_err(|e| format!("decode raw error: {e}"))?;
+                    return Ok((frame, pkt));
+                }
+            }
+            let n = stream
+                .read(&mut tmp)
+                .await
+                .map_err(|e| format!("raw read error: {e}"))?;
+            if n == 0 {
+                return Err("unexpected EOF on raw login stream".to_string());
+            }
+            buf.extend_from_slice(&tmp[..n]);
+        }
+    }
+
+    #[tokio::test]
+    async fn full_login_relay_movement_war_mode_and_speech_loopback() -> Result<(), String> {
+        let cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        let shard = spawn_shard(cfg)
+            .await
+            .map_err(|e| format!("spawn_shard failed: {e}"))?;
+        let addr = shard.local_addr;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+
+        // 1. Login socket: 0xEF + 0x80 -> 0xA8 -> 0xA0 -> 0x8C
+        let mut login_stream = TcpStream::connect(addr)
+            .await
+            .map_err(|e| format!("login connect failed: {e}"))?;
+        let ef = encode_client_packet(&ClientPacket::SeedExtended {
+            seed: 0x7F00_0001,
+            version: ver,
+        })
+        .map_err(|e| e.to_string())?;
+        let acc = encode_client_packet(&ClientPacket::AccountLogin {
+            username: "Aldric".to_string(),
+            password: "secret".to_string(),
+            next_login_key: 0,
+        })
+        .map_err(|e| e.to_string())?;
+        login_stream
+            .write_all(&ef)
+            .await
+            .map_err(|e| e.to_string())?;
+        login_stream
+            .write_all(&acc)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let (a8_raw, a8_pkt) = read_raw_packet(&mut login_stream, ver).await?;
+        assert_eq!(&a8_raw[a8_raw.len() - 4..], &[1, 0, 0, 127]);
+        assert!(matches!(
+            a8_pkt,
+            ServerPacket::ServerList { ref servers, .. }
+            if servers.len() == 1 && servers[0].name == "NotATree UO"
+        ));
+
+        let sel = encode_client_packet(&ClientPacket::SelectServer { shard_index: 0 })
+            .map_err(|e| e.to_string())?;
+        login_stream
+            .write_all(&sel)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let (relay_raw, relay_pkt) = read_raw_packet(&mut login_stream, ver).await?;
+        assert_eq!(&relay_raw[1..5], &[127, 0, 0, 1]);
+        let (relay_port, auth_id) = match relay_pkt {
+            ServerPacket::PlayServerRelay {
+                address,
+                port,
+                auth_id,
+            } => {
+                assert_eq!(address, Ipv4Addr::LOCALHOST);
+                assert_ne!(auth_id, 0);
+                (port, auth_id)
+            }
+            other => return Err(format!("expected 0x8C relay, got {other:?}")),
+        };
+        drop(login_stream);
+
+        // 2. Fresh Game socket: 4-byte auth_id + 0x91 -> Huffman active!
+        let mut game_stream =
+            TcpStream::connect(SocketAddr::from((Ipv4Addr::LOCALHOST, relay_port)))
+                .await
+                .map_err(|e| format!("game connect failed: {e}"))?;
+        let mut game_init = auth_id.to_be_bytes().to_vec();
+        game_init.extend(
+            encode_client_packet(&ClientPacket::GameServerLogin {
+                auth_id,
+                username: "Aldric".to_string(),
+                password: "secret".to_string(),
+            })
+            .map_err(|e| e.to_string())?,
+        );
+        game_stream
+            .write_all(&game_init)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let mut reader = GameReader::new(game_stream, ver);
+
+        let b9 = reader.read_packet().await?;
+        assert!(matches!(
+            b9,
+            ServerPacket::SupportedFeatures { extended: true, .. }
+        ));
+        let a9 = reader.read_packet().await?;
+        assert!(matches!(
+            a9,
+            ServerPacket::CharacterList {
+                ref characters,
+                new_format: true,
+                ..
+            } if !characters.is_empty() && characters[0].name == "Aldric"
+        ));
+        let bd = reader.read_packet().await?;
+        assert_eq!(bd, ServerPacket::ClientVersionRequest);
+
+        // 3. 0x5D LoginCharacter
+        let login_char = encode_client_packet(&ClientPacket::LoginCharacter {
+            name: "Aldric".to_string(),
+            client_flags: 0,
+            slot: 0,
+            client_ip: 0x7F00_0001,
+        })
+        .map_err(|e| e.to_string())?;
+        reader
+            .stream
+            .write_all(&login_char)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let confirm = reader.read_packet().await?;
+        assert!(matches!(
+            confirm,
+            ServerPacket::LoginConfirm { pos, .. } if pos == DEFAULT_SPAWN_POS
+        ));
+        assert_eq!(
+            reader.read_packet().await?,
+            ServerPacket::MapChange {
+                facet: Facet::Felucca
+            }
+        );
+        assert!(matches!(
+            reader.read_packet().await?,
+            ServerPacket::DrawGamePlayer { pos, .. } if pos == DEFAULT_SPAWN_POS
+        ));
+        assert_eq!(reader.read_packet().await?, ServerPacket::LoginComplete);
+        assert!(matches!(
+            reader.read_packet().await?,
+            ServerPacket::UnicodeMessage { ref text, .. } if text.contains("NotATree UO")
+        ));
+
+        // 4. Ping, WarMode, Movement (turn + step + reject + recover), Speech
+        let ping = encode_client_packet(&ClientPacket::Ping { sequence: 42 })
+            .map_err(|e| e.to_string())?;
+        let war = encode_client_packet(&ClientPacket::WarModeRequest { war_mode: true })
+            .map_err(|e| e.to_string())?;
+        let mv0 = encode_client_packet(&ClientPacket::MoveRequest {
+            direction: Direction::East,
+            running: false,
+            sequence: 0,
+            fastwalk_key: 0,
+        })
+        .map_err(|e| e.to_string())?;
+        let mv1 = encode_client_packet(&ClientPacket::MoveRequest {
+            direction: Direction::East,
+            running: true,
+            sequence: 1,
+            fastwalk_key: 0,
+        })
+        .map_err(|e| e.to_string())?;
+        let mv_bad = encode_client_packet(&ClientPacket::MoveRequest {
+            direction: Direction::East,
+            running: false,
+            sequence: 99,
+            fastwalk_key: 0,
+        })
+        .map_err(|e| e.to_string())?;
+        let mv_rec = encode_client_packet(&ClientPacket::MoveRequest {
+            direction: Direction::East,
+            running: false,
+            sequence: 0,
+            fastwalk_key: 0,
+        })
+        .map_err(|e| e.to_string())?;
+        let speech = encode_client_packet(&ClientPacket::UnicodeSpeechRequest {
+            speech_type: 0,
+            hue: 0x03B2,
+            font: 3,
+            lang: "ENU".to_string(),
+            keywords: Vec::new(),
+            text: "Hail NotATree!".to_string(),
+        })
+        .map_err(|e| e.to_string())?;
+
+        for bytes in [&ping, &war, &mv0, &mv1, &mv_bad, &mv_rec, &speech] {
+            reader
+                .stream
+                .write_all(bytes)
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+
+        assert_eq!(
+            reader.read_packet().await?,
+            ServerPacket::PingAck { sequence: 42 }
+        );
+        assert_eq!(
+            reader.read_packet().await?,
+            ServerPacket::WarModeAck { war_mode: true }
+        );
+        assert_eq!(
+            reader.read_packet().await?,
+            ServerPacket::MoveAck {
+                sequence: 0,
+                notoriety: Notoriety::Innocent
+            }
+        );
+        assert_eq!(
+            reader.read_packet().await?,
+            ServerPacket::MoveAck {
+                sequence: 1,
+                notoriety: Notoriety::Innocent
+            }
+        );
+        assert!(matches!(
+            reader.read_packet().await?,
+            ServerPacket::MoveReject { sequence: 99, .. }
+        ));
+        assert_eq!(
+            reader.read_packet().await?,
+            ServerPacket::MoveAck {
+                sequence: 0,
+                notoriety: Notoriety::Innocent
+            }
+        );
+        assert!(matches!(
+            reader.read_packet().await?,
+            ServerPacket::UnicodeMessage { ref text, ref name, .. }
+            if text == "Hail NotATree!" && name == "Aldric"
+        ));
+
+        shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
+    async fn login_player(
+        addr: SocketAddr,
+        username: &str,
+        ver: ClientVersion,
+    ) -> Result<(GameReader, Serial), String> {
+        let mut login_stream = TcpStream::connect(addr)
+            .await
+            .map_err(|e| format!("login connect failed: {e}"))?;
+        let ef = encode_client_packet(&ClientPacket::SeedExtended {
+            seed: 0x7F00_0001,
+            version: ver,
+        })
+        .map_err(|e| e.to_string())?;
+        let acc = encode_client_packet(&ClientPacket::AccountLogin {
+            username: username.to_string(),
+            password: "pw".to_string(),
+            next_login_key: 0,
+        })
+        .map_err(|e| e.to_string())?;
+        login_stream
+            .write_all(&ef)
+            .await
+            .map_err(|e| e.to_string())?;
+        login_stream
+            .write_all(&acc)
+            .await
+            .map_err(|e| e.to_string())?;
+        let _ = read_raw_packet(&mut login_stream, ver).await?;
+
+        let sel = encode_client_packet(&ClientPacket::SelectServer { shard_index: 0 })
+            .map_err(|e| e.to_string())?;
+        login_stream
+            .write_all(&sel)
+            .await
+            .map_err(|e| e.to_string())?;
+        let (_, relay) = read_raw_packet(&mut login_stream, ver).await?;
+        let (port, auth_id) = match relay {
+            ServerPacket::PlayServerRelay { port, auth_id, .. } => (port, auth_id),
+            other => return Err(format!("expected 0x8C, got {other:?}")),
+        };
+        drop(login_stream);
+
+        let mut game_stream = TcpStream::connect(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
+            .await
+            .map_err(|e| format!("game connect failed: {e}"))?;
+        let mut init = auth_id.to_be_bytes().to_vec();
+        init.extend(
+            encode_client_packet(&ClientPacket::GameServerLogin {
+                auth_id,
+                username: username.to_string(),
+                password: "pw".to_string(),
+            })
+            .map_err(|e| e.to_string())?,
+        );
+        game_stream
+            .write_all(&init)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let mut reader = GameReader::new(game_stream, ver);
+        let b9 = reader.read_packet().await?;
+        assert!(matches!(
+            b9,
+            ServerPacket::SupportedFeatures { extended, .. }
+            if extended == ver.extended_supported_features()
+        ));
+        let a9 = reader.read_packet().await?;
+        assert!(matches!(
+            a9,
+            ServerPacket::CharacterList { new_format, .. }
+            if new_format == ver.new_character_list()
+        ));
+        assert_eq!(
+            reader.read_packet().await?,
+            ServerPacket::ClientVersionRequest
+        );
+
+        let login_char = encode_client_packet(&ClientPacket::LoginCharacter {
+            name: username.to_string(),
+            client_flags: 0,
+            slot: 0,
+            client_ip: 0x7F00_0001,
+        })
+        .map_err(|e| e.to_string())?;
+        reader
+            .stream
+            .write_all(&login_char)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let serial = match reader.read_packet().await? {
+            ServerPacket::LoginConfirm { serial, .. } => serial,
+            other => return Err(format!("expected 0x1B, got {other:?}")),
+        };
+        let _ = reader.read_packet().await?; // 0xBF MapChange
+        let _ = reader.read_packet().await?; // 0x20 DrawGamePlayer
+        assert_eq!(reader.read_packet().await?, ServerPacket::LoginComplete);
+        let _ = reader.read_packet().await?; // 0xAE Welcome
+
+        Ok((reader, serial))
+    }
+
+    #[tokio::test]
+    async fn multiplayer_aoi_broadcasts_movement_speech_and_disconnect_remove() -> Result<(), String>
+    {
+        let cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+
+        let (mut alice, alice_serial) = login_player(shard.local_addr, "Alice", ver).await?;
+        let (mut bob, _bob_serial) = login_player(shard.local_addr, "Bob", ver).await?;
+
+        // Alice turns East -> Alice gets MoveAck, Bob gets MobileMoving(alice_serial).
+        let mv = encode_client_packet(&ClientPacket::MoveRequest {
+            direction: Direction::East,
+            running: false,
+            sequence: 0,
+            fastwalk_key: 0,
+        })
+        .map_err(|e| e.to_string())?;
+        alice
+            .stream
+            .write_all(&mv)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        assert_eq!(
+            alice.read_packet().await?,
+            ServerPacket::MoveAck {
+                sequence: 0,
+                notoriety: Notoriety::Innocent
+            }
+        );
+        assert!(matches!(
+            bob.read_packet().await?,
+            ServerPacket::MobileMoving { serial, direction: Direction::East, .. }
+            if serial == alice_serial
+        ));
+
+        // Alice speaks -> both Alice and Bob receive 0xAE UnicodeMessage.
+        let speech = encode_client_packet(&ClientPacket::UnicodeSpeechRequest {
+            speech_type: 0,
+            hue: 0x03B2,
+            font: 3,
+            lang: "ENU".to_string(),
+            keywords: Vec::new(),
+            text: "Hello Bob!".to_string(),
+        })
+        .map_err(|e| e.to_string())?;
+        alice
+            .stream
+            .write_all(&speech)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        assert!(matches!(
+            alice.read_packet().await?,
+            ServerPacket::UnicodeMessage { serial, ref text, .. }
+            if serial == alice_serial && text == "Hello Bob!"
+        ));
+        assert!(matches!(
+            bob.read_packet().await?,
+            ServerPacket::UnicodeMessage { serial, ref text, .. }
+            if serial == alice_serial && text == "Hello Bob!"
+        ));
+
+        // Alice disconnects -> Bob receives 0x1D RemoveEntity(alice_serial).
+        drop(alice);
+        assert_eq!(
+            bob.read_packet().await?,
+            ServerPacket::RemoveEntity {
+                serial: alice_serial
+            }
+        );
+
+        shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn legacy_client_version_uses_3byte_b9_and_old_a9_format() -> Result<(), String> {
+        let cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let legacy = ClientVersion::new(6, 0, 5, 0);
+
+        let (_reader, serial) = login_player(shard.local_addr, "LegacyHero", legacy).await?;
+        assert!(serial.is_mobile());
+
+        shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn strict_auth_mode_rejects_unknown_auth_id() -> Result<(), String> {
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.dev_accept_any_auth = false;
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+
+        let mut stream = TcpStream::connect(shard.local_addr)
+            .await
+            .map_err(|e| e.to_string())?;
+        let fake_auth = 0x1234_5678u32;
+        let mut init = fake_auth.to_be_bytes().to_vec();
+        init.extend(
+            encode_client_packet(&ClientPacket::GameServerLogin {
+                auth_id: fake_auth,
+                username: "Intruder".to_string(),
+                password: "bad".to_string(),
+            })
+            .map_err(|e| e.to_string())?,
+        );
+        stream.write_all(&init).await.map_err(|e| e.to_string())?;
+
+        let mut reader = GameReader::new(stream, ver);
+        assert_eq!(
+            reader.read_packet().await?,
+            ServerPacket::AccountLoginRejected {
+                reason: LoginRejectReason::BadComm
+            }
+        );
+
+        shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn move_sequence_wraps_255_to_1_and_reject_resets_to_zero() -> Result<(), String> {
+        let cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+
+        let (mut reader, _serial) = login_player(shard.local_addr, "Runner", ver).await?;
+
+        // Send 256 valid moves: seq 0, 1, ..., 255 -> next expected wraps to 1 (skipping 0!).
+        let mut expected = MoveSequence::INITIAL;
+        for step in 0..257u16 {
+            let dir = if step % 2 == 0 {
+                Direction::East
+            } else {
+                Direction::West
+            };
+            let pkt = encode_client_packet(&ClientPacket::MoveRequest {
+                direction: dir,
+                running: false,
+                sequence: expected.raw(),
+                fastwalk_key: 0,
+            })
+            .map_err(|e| e.to_string())?;
+            reader
+                .stream
+                .write_all(&pkt)
+                .await
+                .map_err(|e| e.to_string())?;
+
+            assert_eq!(
+                reader.read_packet().await?,
+                ServerPacket::MoveAck {
+                    sequence: expected.raw(),
+                    notoriety: Notoriety::Innocent
+                }
+            );
+            expected = expected.next();
+        }
+        // After step 255 (seq 255) and step 256 (wrapped seq 1), next expected is 2.
+        assert_eq!(expected.raw(), 2);
+
+        // Sending out-of-order seq 0 triggers MoveReject and resets expected sequence back to 0.
+        let bad = encode_client_packet(&ClientPacket::MoveRequest {
+            direction: Direction::North,
+            running: false,
+            sequence: 0,
+            fastwalk_key: 0,
+        })
+        .map_err(|e| e.to_string())?;
+        reader
+            .stream
+            .write_all(&bad)
+            .await
+            .map_err(|e| e.to_string())?;
+        assert!(matches!(
+            reader.read_packet().await?,
+            ServerPacket::MoveReject { sequence: 0, .. }
+        ));
+
+        // Next move at seq 0 succeeds immediately.
+        reader
+            .stream
+            .write_all(&bad)
+            .await
+            .map_err(|e| e.to_string())?;
+        assert_eq!(
+            reader.read_packet().await?,
+            ServerPacket::MoveAck {
+                sequence: 0,
+                notoriety: Notoriety::Innocent
+            }
+        );
+
+        shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
+    #[test]
+    fn auth_id_generator_avoids_reserved_sentinels() {
+        assert!(!is_valid_auth_id(0x0000_0000));
+        assert!(!is_valid_auth_id(0xFFFF_FFFF));
+        assert!(!is_valid_auth_id(0xEF00_0001));
+        assert!(!is_valid_auth_id(0xEFFF_FFFF));
+        assert!(is_valid_auth_id(0x1234_5678));
+
+        let (tx, _rx) = mpsc::channel(1);
+        let mut state = ShardState::new(
+            ShardConfig::default(),
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+        );
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..10_000 {
+            let id = state.next_auth_id();
+            assert!(is_valid_auth_id(id));
+            assert!(seen.insert(id));
+        }
+    }
+}

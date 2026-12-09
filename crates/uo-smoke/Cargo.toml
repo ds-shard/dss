@@ -1,0 +1,16 @@
+[package]
+name = "uo-smoke"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tokio = { workspace = true }
+uo-crypto = { workspace = true }
+uo-net = { workspace = true }
+uo-protocol = { workspace = true }
+uo-types = { workspace = true }
+uo-world = { workspace = true }
+
+[lints]
+workspace = true

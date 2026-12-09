@@ -1,0 +1,19 @@
+[package]
+name = "uo-world"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tokio.workspace = true
+tracing.workspace = true
+uo-ecsr.workspace = true
+uo-net.workspace = true
+uo-protocol.workspace = true
+uo-types.workspace = true
+
+[dev-dependencies]
+uo-crypto.workspace = true
+
+[lints]
+workspace = true

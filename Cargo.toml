@@ -1,0 +1,48 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/uo-types",
+    "crates/uo-crypto",
+    "crates/uo-protocol",
+    "crates/uo-net",
+    "crates/uo-ecsr",
+    "crates/uo-world",
+    "crates/uo-server",
+    "crates/uo-smoke",
+    "xtask",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+bytes = "1.10"
+flate2 = "1.1"
+flecs_ecs = "0.2"
+thiserror = "2.0"
+tokio = { version = "1.45", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+proptest = "1.6"
+
+uo-types = { path = "crates/uo-types" }
+uo-crypto = { path = "crates/uo-crypto" }
+uo-protocol = { path = "crates/uo-protocol" }
+uo-net = { path = "crates/uo-net" }
+uo-ecsr = { path = "crates/uo-ecsr" }
+uo-world = { path = "crates/uo-world" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+expect_used = "warn"
+todo = "warn"
+dbg_macro = "deny"
+large_futures = "warn"

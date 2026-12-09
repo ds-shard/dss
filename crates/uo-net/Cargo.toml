@@ -1,0 +1,17 @@
+[package]
+name = "uo-net"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bytes.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uo-crypto.workspace = true
+uo-protocol.workspace = true
+uo-types.workspace = true
+
+[lints]
+workspace = true

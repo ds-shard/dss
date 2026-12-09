@@ -1,0 +1,16 @@
+# Architecture RFCs — `notatree-uo`
+
+> **Rules live in `AGENTS.md`. Rationale lives here.**
+
+RFCs record *why* a non-obvious design decision was made, what alternatives were rejected, and what invariants must hold.
+If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same commit/PR.
+
+## Index
+
+| RFC | Title | Status |
+| :--- | :--- | :--- |
+| [0001](0001-ecsr-not-a-tree-architecture.md) | ECSR ("Not-a-Tree") Architecture with Rust + Flecs v4 | Accepted |
+| [0002](0002-uo-network-protocol-quirks.md) | Ultima Online Wire Protocol Quirks & Network Stack Design | Accepted |
+| [0003](0003-agent-governance-and-land.md) | Hybrid Ardia + outl.app Agent Governance & Autonomous `land` | Accepted |
+| [0004](0004-client-gameplay-wire-couplings.md) | Gameplay ↔ Wire-Byte Couplings & the ECSR Projection Boundary | Accepted |
+| [0005](0005-pol-lessons-for-rhizomatic-ecsr.md) | Lessons from POL Server for a Rhizomatic ECSR Shard | Proposed |

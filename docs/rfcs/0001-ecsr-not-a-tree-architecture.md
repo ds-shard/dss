@@ -1,0 +1,33 @@
+# RFC-0001: ECSR ("Not-a-Tree") Architecture with Rust + Flecs v4
+
+- **Status:** Accepted
+- **Owner:** `crates/uo-ecsr`
+
+## Context
+
+Traditional Ultima Online server emulators (RunUO, ServUO, ModernUO) model world entities using deep OOP class hierarchies (`Entity -> Item -> BaseWeapon -> BaseSword -> Katana`).
+While familiar, deep inheritance trees fight custom RPG design: cross-cutting mechanics (cursed wearable containers, sentient weapons with factions, temporary status effects targeting specific body parts, dynamic guild/deity alliances) force awkward mixins, virtual dispatch cascades, and fragile serialization.
+
+Pure Rust ECS engines (`hecs`, `bevy_ecs`) excel at flat component iteration, but lack first-class relational graph semantics (transitive/acyclic/symmetric/exclusive entity-entity pairs, wildcard queries, and `IsA` prefab inheritance backed by an archetype graph).
+
+## Decision
+
+1. **Use Rust + `flecs_ecs` (official Rust bindings over the Flecs v4 C core).**
+   - `flecs_ecs` delivers 100% of Flecs v4's Entity-Component-System-Relationship (ECSR) engine while keeping our UO binary network parser and shard orchestration inside safe Rust (`#![forbid(unsafe_code)]` across workspace crates).
+2. **Model world topology as an Entity-Entity Relationship Graph ("Not-a-Tree"):**
+   - Spatial placement: `(InFacet, FacetEntity)` (`Exclusive`) + `Position { x, y, z }`.
+   - Containment: `(ContainedIn, ContainerEntity)` (`Exclusive`, `Acyclic`).
+   - Equipment: `(EquippedBy, MobileEntity)` + `EquipSlot(Layer)` (or pair `(EquippedSlot, LayerEntity)`).
+   - Ownership & Session binding: `(ControlledBy, SessionEntity)`.
+   - Social & Combat graphs: `(HostileTo, OtherEntity)` (`Symmetric`), `(AlliedWith, OtherEntity)` (`Symmetric`), `(MemberOf, FactionEntity)`.
+   - Archetype templates / Prefabs: `(flecs::IsA, PrefabEntity)` so an NPC or item inherits base `Body`, `Stats`, `Hue`, and overrides only instance-specific deltas.
+3. **Bi-directional `Serial <-> flecs::Entity` index:**
+   - UO clients identify every mobile (`0x0000_0001..=0x3FFF_FFFF`) and item (`0x4000_0000..=0x7FFF_FFFF`) by a 32-bit big-endian `Serial`.
+   - `WorldState` maintains an O(1) bi-directional map between UO `Serial` and `flecs::EntityId` so network packets never expose raw Flecs 64-bit entity IDs.
+4. **Strict I/O Isolation:**
+   - `uo-ecsr` MUST NEVER import `tokio`, sockets, or `uo-net`. All world ticks are deterministic and unit-testable without a network stack.
+
+## Rejected Alternatives
+
+- **C++23 + Flecs native:** Zero FFI layer over Flecs, but sacrifices memory safety in untrusted UO binary framing and weakens mechanical agent-governance tooling compared to Cargo workspaces (`clippy`, `rustdoc -D warnings`, `xtask`).
+- **Pure Rust `bevy_ecs`:** Lacks full Flecs relational query algebra (`Symmetric`, `Acyclic`, `IsA` prefabs, Flecs Explorer/REST) needed for a relationship-first RPG shard.

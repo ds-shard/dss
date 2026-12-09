@@ -1,0 +1,1360 @@
+//! Typed Ultima Online wire packets covering Login, Game Handshake, Movement, Speech, and Gumps.
+//!
+//! Every field offset and quirk has been cross-checked against ModernUO and ClassicUO.
+
+use std::io::{Read, Write};
+use std::net::Ipv4Addr;
+
+use flate2::Compression;
+use flate2::read::ZlibDecoder;
+use flate2::write::ZlibEncoder;
+use uo_types::{ClientVersion, Direction, Facet, Notoriety, Point3D, Serial};
+
+use crate::codec::{PacketReader, PacketWriter, ProtocolError};
+
+/// Account Login Rejection (`0x82`) reason codes (ModernUO `ALRReason`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum LoginRejectReason {
+    /// Invalid username/account (`0x00`).
+    Invalid = 0,
+    /// Account already logged in (`0x01`).
+    InUse = 1,
+    /// Account blocked/banned (`0x02`).
+    Blocked = 2,
+    /// Wrong password (`0x03`).
+    BadPassword = 3,
+    /// Idle timeout (`0xFE`).
+    Idle = 254,
+    /// Communication error (`0xFF`).
+    BadComm = 255,
+}
+
+impl LoginRejectReason {
+    /// Converts a wire byte to [`LoginRejectReason`].
+    #[must_use]
+    pub const fn from_wire(raw: u8) -> Self {
+        match raw {
+            0 => Self::Invalid,
+            1 => Self::InUse,
+            2 => Self::Blocked,
+            3 => Self::BadPassword,
+            254 => Self::Idle,
+            _ => Self::BadComm,
+        }
+    }
+}
+
+/// One shard entry inside packet `0xA8` (Account Login Ack / Server List).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShardEntry {
+    /// Zero-based shard index.
+    pub index: u16,
+    /// Display name (32 bytes Latin-1 on wire).
+    pub name: String,
+    /// Population load percentage (`0..=100`).
+    pub full_percent: u8,
+    /// UTC offset in hours (`-12..=12`).
+    pub time_zone: i8,
+    /// IPv4 address (serialized **reversed** `[d, c, b, a]` in `0xA8`!).
+    pub address: Ipv4Addr,
+}
+
+/// One character slot in packet `0xA9` (Character List).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CharacterSlot {
+    /// Character name (empty string for unused slot).
+    pub name: String,
+}
+
+/// Starting city entry inside packet `0xA9`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CityEntry {
+    /// City display name.
+    pub city: String,
+    /// Starting inn/building name.
+    pub building: String,
+    /// Starting tile coordinate (written on `>= 7.0.13.0` clients).
+    pub location: Point3D,
+    /// Starting facet (written on `>= 7.0.13.0` clients).
+    pub facet: Facet,
+    /// Cliloc description ID (written on `>= 7.0.13.0` clients).
+    pub description_cliloc: u32,
+}
+
+/// Decoded Client -> Server Ultima Online packets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClientPacket {
+    /// `0xEF` (21 bytes): Extended seed + client version (`>= 6.0.5.0` and ClassicUO).
+    SeedExtended {
+        /// 32-bit client seed (typically local IPv4).
+        seed: u32,
+        /// Exact client version reported by ClassicUO/OSI.
+        version: ClientVersion,
+    },
+    /// `0x80` (62 bytes): Account Login Request.
+    AccountLogin {
+        /// Account username (max 30 Latin-1 chars).
+        username: String,
+        /// Account password (max 30 Latin-1 chars).
+        password: String,
+        /// Next login key byte.
+        next_login_key: u8,
+    },
+    /// `0xA0` (3 bytes): Select Game Server from `0xA8` list.
+    SelectServer {
+        /// Selected shard index.
+        shard_index: u16,
+    },
+    /// `0x91` (65 bytes): Game Server Login (triggers `S -> C` Huffman activation immediately after).
+    GameServerLogin {
+        /// 32-bit authentication relay key issued in `0x8C`.
+        auth_id: u32,
+        /// Account username.
+        username: String,
+        /// Account password.
+        password: String,
+    },
+    /// `0x5D` (73 bytes): Select & Login Character from `0xA9`.
+    LoginCharacter {
+        /// Character name.
+        name: String,
+        /// Client flags field.
+        client_flags: u32,
+        /// Character slot index (`0..=6`).
+        slot: u32,
+        /// Client-reported IPv4.
+        client_ip: u32,
+    },
+    /// `0xBD` (dynamic): Client Version string reply.
+    ClientVersionReport {
+        /// Version string (e.g., `"7.0.103.2"`).
+        version: String,
+    },
+    /// `0x73` (2 bytes): Ping keepalive.
+    Ping {
+        /// Echoed sequence byte.
+        sequence: u8,
+    },
+    /// `0x02` (7 bytes): Move Request.
+    MoveRequest {
+        /// Facing direction (`0..=7`).
+        direction: Direction,
+        /// Whether running bit `0x80` was set.
+        running: bool,
+        /// Sequence number (`0` on first step, wraps `255 -> 1`).
+        sequence: u8,
+        /// Fastwalk prevention key.
+        fastwalk_key: u32,
+    },
+    /// `0x72` (5 bytes): Request War/Peace Mode toggle.
+    WarModeRequest {
+        /// `true` for combat/war mode, `false` for peace mode.
+        war_mode: bool,
+    },
+    /// `0xAD` (dynamic): Unicode Speech Request (handles both standard UTF-16BE and `0xC0` encoded-keyword UTF-8!).
+    UnicodeSpeechRequest {
+        /// Low 6 bits of speech type (stripped of `0xC0` encoded flag).
+        speech_type: u8,
+        /// Text hue.
+        hue: u16,
+        /// Font ID.
+        font: u16,
+        /// 3-4 char language tag (e.g., `"ENU"`).
+        lang: String,
+        /// Extracted 12-bit speech keyword IDs (non-empty when `0xC0` flag was set).
+        keywords: Vec<u16>,
+        /// Spoken text.
+        text: String,
+    },
+    /// `0xBF` (dynamic): General Information subcommand packet.
+    GeneralInfo {
+        /// Big-endian subcommand ID (e.g. `0x05` ScreenSize, `0x0B` ClientLanguage).
+        subcommand: u16,
+        /// Raw subcommand body bytes.
+        payload: Vec<u8>,
+    },
+    /// Any other framed UO packet not yet promoted to a dedicated typed variant.
+    Unknown {
+        /// Raw packet ID byte.
+        packet_id: u8,
+        /// Complete raw frame bytes.
+        raw: Vec<u8>,
+    },
+}
+
+/// Typed Server -> Client Ultima Online packets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServerPacket {
+    /// `0x82` (2 bytes): Account Login Rejected.
+    AccountLoginRejected {
+        /// Rejection reason.
+        reason: LoginRejectReason,
+    },
+    /// `0xA8` (dynamic): Game Server List.
+    ServerList {
+        /// Flags byte (standard `0x5D`).
+        flags: u8,
+        /// Available shards.
+        servers: Vec<ShardEntry>,
+    },
+    /// `0x8C` (11 bytes): Connect to Game Server / Relay.
+    PlayServerRelay {
+        /// Game server IPv4 (normal network octet order `[a, b, c, d]`).
+        address: Ipv4Addr,
+        /// Game server TCP port.
+        port: u16,
+        /// One-time 32-bit AuthID that the client echoes as its 4-byte game seed + inside `0x91`.
+        auth_id: u32,
+    },
+    /// `0xB9` (3 bytes `< 6.0.14.2`, 5 bytes `>= 6.0.14.2`): Supported Expansion Features.
+    SupportedFeatures {
+        /// Feature bitmask.
+        flags: u32,
+        /// `true` emits 5-byte (`u32`) layout; `false` emits 3-byte (`u16`) layout.
+        extended: bool,
+    },
+    /// `0xA9` (dynamic): Character List & Starting Cities.
+    CharacterList {
+        /// Character slots (at least 5 slots recommended for ClassicUO UI).
+        characters: Vec<CharacterSlot>,
+        /// Starting cities.
+        cities: Vec<CityEntry>,
+        /// Character list flags (`u32`).
+        flags: u32,
+        /// `true` uses `7.0.13.0+` 32-byte city format + coordinates + trailing `-1`.
+        new_format: bool,
+    },
+    /// `0xBD` (3 bytes): Request Client Version string (`[0xBD, 0x00, 0x03]`).
+    ClientVersionRequest,
+    /// `0x1B` (37 bytes): Login Confirm (initial player identity & map dimensions).
+    LoginConfirm {
+        /// Player mobile serial.
+        serial: Serial,
+        /// Body graphic ID (e.g., `0x0190` male human, `0x0191` female human).
+        body: u16,
+        /// Spawn coordinate.
+        pos: Point3D,
+        /// Initial facing.
+        direction: Direction,
+        /// Facet width in tiles.
+        map_width: u16,
+        /// Facet height in tiles.
+        map_height: u16,
+    },
+    /// `0x20` (19 bytes): Draw Game Player (syncs player avatar, hue, flags, position).
+    DrawGamePlayer {
+        /// Player mobile serial.
+        serial: Serial,
+        /// Body graphic ID.
+        body: u16,
+        /// Skin/body hue.
+        hue: u16,
+        /// Mobile status flags (`0x00` normal, `0x40` war mode, `0x80` hidden).
+        flags: u8,
+        /// Current world position.
+        pos: Point3D,
+        /// Facing direction.
+        direction: Direction,
+    },
+    /// `0xBF` sub `0x08` (6 bytes): Map / Facet Change.
+    MapChange {
+        /// Target facet ID.
+        facet: Facet,
+    },
+    /// `0x55` (1 byte): Login Complete (signals ClassicUO to finish loading world screen).
+    LoginComplete,
+    /// `0x73` (2 bytes): Ping Reply.
+    PingAck {
+        /// Echoed sequence byte.
+        sequence: u8,
+    },
+    /// `0x22` (3 bytes): Movement Accept.
+    MoveAck {
+        /// Accepted move sequence byte.
+        sequence: u8,
+        /// Mobile notoriety.
+        notoriety: Notoriety,
+    },
+    /// `0x21` (8 bytes): Movement Reject (forces client position resync & resets sequence to `0`).
+    MoveReject {
+        /// Rejected move sequence byte.
+        sequence: u8,
+        /// Authoritative server position.
+        pos: Point3D,
+        /// Authoritative server facing.
+        direction: Direction,
+    },
+    /// `0x77` (17 bytes): Mobile Moving (broadcasts movement of another mobile to observers).
+    MobileMoving {
+        /// Moving mobile serial.
+        serial: Serial,
+        /// Body graphic ID.
+        body: u16,
+        /// New coordinate.
+        pos: Point3D,
+        /// Facing + running bit.
+        direction: Direction,
+        /// Running flag.
+        running: bool,
+        /// Body hue.
+        hue: u16,
+        /// Mobile flags.
+        flags: u8,
+        /// Notoriety.
+        notoriety: Notoriety,
+    },
+    /// `0x1D` (5 bytes): Remove Entity from client view.
+    RemoveEntity {
+        /// Serial to remove.
+        serial: Serial,
+    },
+    /// `0x72` (5 bytes): War Mode confirmation.
+    WarModeAck {
+        /// Current war mode state.
+        war_mode: bool,
+    },
+    /// `0xAE` (dynamic): Unicode Speech / System Message (Big-Endian UTF-16).
+    UnicodeMessage {
+        /// Speaker serial (`Serial::MINUS_ONE` for system message).
+        serial: Serial,
+        /// Speaker body/item graphic (`0xFFFF` for system message).
+        graphic: u16,
+        /// Message type (`0x00` regular, `0x02` emote, `0x06` label).
+        msg_type: u8,
+        /// Text hue (`0x03B2` default gray).
+        hue: u16,
+        /// Font (`0x0003` default).
+        font: u16,
+        /// 4-byte ASCII language code (e.g., `"ENU"`).
+        lang: String,
+        /// Speaker name (30 bytes Latin-1).
+        name: String,
+        /// Message text (Big-Endian UTF-16 NUL-terminated).
+        text: String,
+    },
+    /// `0xDD` (dynamic): Compressed Gump (zlib-compressed layout & text table).
+    CompressedGump {
+        /// Owner serial.
+        serial: Serial,
+        /// Gump type ID.
+        gump_id: u32,
+        /// Screen X offset.
+        x: i32,
+        /// Screen Y offset.
+        y: i32,
+        /// Gump layout directives (ASCII, e.g. `"{ page 0 }{ resizepic 0 0 9200 300 200 }"`).
+        layout: String,
+        /// Indexed text strings (UTF-16BE length-prefixed inside zlib block).
+        texts: Vec<String>,
+    },
+}
+
+/// Decodes a complete framed Client -> Server packet slice.
+pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError> {
+    let mut r = PacketReader::new(frame);
+    let id = r.read_u8()?;
+
+    match id {
+        0xEF => {
+            let seed = r.read_u32_be()?;
+            let major = r.read_u32_be()?;
+            let minor = r.read_u32_be()?;
+            let revision = r.read_u32_be()?;
+            let prototype = r.read_u32_be()?;
+            Ok(ClientPacket::SeedExtended {
+                seed,
+                version: ClientVersion::new(major, minor, revision, prototype),
+            })
+        }
+        0x80 => {
+            let username = r.read_latin1_fixed(30)?;
+            let password = r.read_latin1_fixed(30)?;
+            let next_login_key = r.read_u8()?;
+            Ok(ClientPacket::AccountLogin {
+                username,
+                password,
+                next_login_key,
+            })
+        }
+        0xA0 => {
+            let shard_index = r.read_u16_be()?;
+            Ok(ClientPacket::SelectServer { shard_index })
+        }
+        0x91 => {
+            let auth_id = r.read_u32_be()?;
+            let username = r.read_latin1_fixed(30)?;
+            let password = r.read_latin1_fixed(30)?;
+            Ok(ClientPacket::GameServerLogin {
+                auth_id,
+                username,
+                password,
+            })
+        }
+        0x5D => {
+            let _pattern = r.read_u32_be()?; // 0xEDEDEDED
+            let name = r.read_latin1_fixed(30)?;
+            let _unknown1 = r.read_u16_be()?;
+            let client_flags = r.read_u32_be()?;
+            let _unknown2 = r.read_u32_be()?;
+            let _login_count = r.read_u32_be()?;
+            r.skip(16)?;
+            let slot = r.read_u32_be()?;
+            let client_ip = r.read_u32_be()?;
+            Ok(ClientPacket::LoginCharacter {
+                name,
+                client_flags,
+                slot,
+                client_ip,
+            })
+        }
+        0xBD => {
+            let _len = r.read_u16_be()?;
+            let version = r.read_utf8_null();
+            Ok(ClientPacket::ClientVersionReport { version })
+        }
+        0x73 => {
+            let sequence = r.read_u8()?;
+            Ok(ClientPacket::Ping { sequence })
+        }
+        0x02 => {
+            let raw_dir = r.read_u8()?;
+            let (direction, running) = Direction::from_wire(raw_dir);
+            let sequence = r.read_u8()?;
+            let fastwalk_key = r.read_u32_be()?;
+            Ok(ClientPacket::MoveRequest {
+                direction,
+                running,
+                sequence,
+                fastwalk_key,
+            })
+        }
+        0x72 => {
+            let war_mode = r.read_u8()? != 0;
+            r.skip(3)?; // 0x00, 0x32, 0x00
+            Ok(ClientPacket::WarModeRequest { war_mode })
+        }
+        0xAD => decode_unicode_speech_request(&mut r),
+        0xBF => {
+            let _len = r.read_u16_be()?;
+            let subcommand = r.read_u16_be()?;
+            let payload = r.read_bytes(r.remaining())?.to_vec();
+            Ok(ClientPacket::GeneralInfo {
+                subcommand,
+                payload,
+            })
+        }
+        _ => Ok(ClientPacket::Unknown {
+            packet_id: id,
+            raw: frame.to_vec(),
+        }),
+    }
+}
+
+/// Decodes packet `0xAD` handling UO's infamous `0xC0` encoded-keywords bitmask quirk.
+///
+/// When `(raw_type & 0xC0) != 0`:
+/// - `speech_type = raw_type & !0xC0`
+/// - Followed by a 12-bit packed keyword array (first 12 bits = keyword count, followed by `count` 12-bit IDs)
+/// - Followed by a **UTF-8** NUL-terminated string (NOT UTF-16BE!).
+///
+/// Otherwise:
+/// - Followed directly by a **Big-Endian UTF-16** NUL-terminated string.
+fn decode_unicode_speech_request(r: &mut PacketReader<'_>) -> Result<ClientPacket, ProtocolError> {
+    let _len = r.read_u16_be()?;
+    let raw_type = r.read_u8()?;
+    let hue = r.read_u16_be()?;
+    let font = r.read_u16_be()?;
+    let lang = r.read_latin1_fixed(4)?;
+
+    let encoded = (raw_type & 0xC0) != 0;
+    let speech_type = raw_type & !0xC0;
+
+    if encoded {
+        let header = r.read_u16_be()?;
+        let count = usize::from((header & 0xFFF0) >> 4);
+        let mut hold = u32::from(header & 0x000F);
+        let mut keywords = Vec::with_capacity(count.min(64));
+
+        // Unpack 12-bit keyword IDs (matching ModernUO IncomingMessagePackets.UnicodeSpeech).
+        for i in 0..count {
+            if i % 2 == 0 {
+                let next_byte = u32::from(r.read_u8()?);
+                let kw = ((hold << 8) | next_byte) as u16;
+                keywords.push(kw);
+                hold = 0;
+            } else {
+                let pair = r.read_u16_be()?;
+                let kw = (pair & 0xFFF0) >> 4;
+                keywords.push(kw);
+                hold = u32::from(pair & 0x000F);
+            }
+        }
+        // Discard trailing nibble byte if odd keyword count left no aligned boundary.
+        if count == 0 {
+            // Nothing extra to discard; the low nibble of header was unused.
+        }
+        let text = r.read_utf8_null();
+        Ok(ClientPacket::UnicodeSpeechRequest {
+            speech_type,
+            hue,
+            font,
+            lang,
+            keywords,
+            text,
+        })
+    } else {
+        let text = r.read_utf16_be_null();
+        Ok(ClientPacket::UnicodeSpeechRequest {
+            speech_type,
+            hue,
+            font,
+            lang,
+            keywords: Vec::new(),
+            text,
+        })
+    }
+}
+
+/// Encodes a Client -> Server packet (used by `uo-smoke` and wire unit tests).
+pub fn encode_client_packet(pkt: &ClientPacket) -> Result<Vec<u8>, ProtocolError> {
+    match pkt {
+        ClientPacket::SeedExtended { seed, version } => {
+            let mut w = PacketWriter::fixed(0xEF, 21);
+            w.write_u32_be(*seed);
+            w.write_u32_be(version.major);
+            w.write_u32_be(version.minor);
+            w.write_u32_be(version.revision);
+            w.write_u32_be(version.prototype);
+            w.finish()
+        }
+        ClientPacket::AccountLogin {
+            username,
+            password,
+            next_login_key,
+        } => {
+            let mut w = PacketWriter::fixed(0x80, 62);
+            w.write_latin1_fixed(username, 30);
+            w.write_latin1_fixed(password, 30);
+            w.write_u8(*next_login_key);
+            w.finish()
+        }
+        ClientPacket::SelectServer { shard_index } => {
+            let mut w = PacketWriter::fixed(0xA0, 3);
+            w.write_u16_be(*shard_index);
+            w.finish()
+        }
+        ClientPacket::GameServerLogin {
+            auth_id,
+            username,
+            password,
+        } => {
+            let mut w = PacketWriter::fixed(0x91, 65);
+            w.write_u32_be(*auth_id);
+            w.write_latin1_fixed(username, 30);
+            w.write_latin1_fixed(password, 30);
+            w.finish()
+        }
+        ClientPacket::LoginCharacter {
+            name,
+            client_flags,
+            slot,
+            client_ip,
+        } => {
+            let mut w = PacketWriter::fixed(0x5D, 73);
+            w.write_u32_be(0xEDED_EDED);
+            w.write_latin1_fixed(name, 30);
+            w.write_u16_be(0);
+            w.write_u32_be(*client_flags);
+            w.write_u32_be(0);
+            w.write_u32_be(0);
+            w.write_zeros(16);
+            w.write_u32_be(*slot);
+            w.write_u32_be(*client_ip);
+            w.finish()
+        }
+        ClientPacket::ClientVersionReport { version } => {
+            let mut w = PacketWriter::dynamic(0xBD, 16);
+            w.write_bytes(version.as_bytes());
+            w.write_u8(0);
+            w.finish()
+        }
+        ClientPacket::Ping { sequence } => {
+            let mut w = PacketWriter::fixed(0x73, 2);
+            w.write_u8(*sequence);
+            w.finish()
+        }
+        ClientPacket::MoveRequest {
+            direction,
+            running,
+            sequence,
+            fastwalk_key,
+        } => {
+            let mut w = PacketWriter::fixed(0x02, 7);
+            w.write_u8(direction.to_wire(*running));
+            w.write_u8(*sequence);
+            w.write_u32_be(*fastwalk_key);
+            w.finish()
+        }
+        ClientPacket::WarModeRequest { war_mode } => {
+            let mut w = PacketWriter::fixed(0x72, 5);
+            w.write_u8(u8::from(*war_mode));
+            w.write_bytes(&[0x00, 0x32, 0x00]);
+            w.finish()
+        }
+        ClientPacket::UnicodeSpeechRequest {
+            speech_type,
+            hue,
+            font,
+            lang,
+            keywords,
+            text,
+        } => {
+            let mut w = PacketWriter::dynamic(0xAD, 32 + text.len() * 2);
+            if keywords.is_empty() {
+                w.write_u8(*speech_type & !0xC0);
+                w.write_u16_be(*hue);
+                w.write_u16_be(*font);
+                w.write_latin1_fixed(lang, 4);
+                w.write_utf16_be_null(text);
+            } else {
+                w.write_u8((*speech_type & !0xC0) | 0xC0);
+                w.write_u16_be(*hue);
+                w.write_u16_be(*font);
+                w.write_latin1_fixed(lang, 4);
+                // Pack 12-bit count + keyword IDs.
+                let mut bit_buf: u32 = (keywords.len() as u32) & 0x0FFF;
+                let mut bits: u32 = 12;
+                for &kw in keywords {
+                    bit_buf = (bit_buf << 12) | (u32::from(kw) & 0x0FFF);
+                    bits += 12;
+                    while bits >= 8 {
+                        bits -= 8;
+                        w.write_u8((bit_buf >> bits) as u8);
+                    }
+                }
+                if bits > 0 {
+                    w.write_u8((bit_buf << (8 - bits)) as u8);
+                }
+                w.write_bytes(text.as_bytes());
+                w.write_u8(0);
+            }
+            w.finish()
+        }
+        ClientPacket::GeneralInfo {
+            subcommand,
+            payload,
+        } => {
+            let mut w = PacketWriter::dynamic(0xBF, 5 + payload.len());
+            w.write_u16_be(*subcommand);
+            w.write_bytes(payload);
+            w.finish()
+        }
+        ClientPacket::Unknown { raw, .. } => Ok(raw.clone()),
+    }
+}
+
+/// Encodes a Server -> Client packet into its uncompressed wire representation.
+///
+/// Remember (RFC-0002): Huffman compression is applied by `uo-net` **after** encoding,
+/// strictly for `InGame` / post-`0x91` packets.
+pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError> {
+    match pkt {
+        ServerPacket::AccountLoginRejected { reason } => {
+            let mut w = PacketWriter::fixed(0x82, 2);
+            w.write_u8(*reason as u8);
+            w.finish()
+        }
+        ServerPacket::ServerList { flags, servers } => {
+            let mut w = PacketWriter::dynamic(0xA8, 6 + servers.len() * 40);
+            w.write_u8(*flags);
+            w.write_u16_be(servers.len() as u16);
+            for s in servers {
+                w.write_u16_be(s.index);
+                w.write_latin1_fixed(&s.name, 32);
+                w.write_u8(s.full_percent);
+                w.write_i8(s.time_zone);
+                // UO quirk: 0xA8 carries IPv4 in REVERSED octet order [d, c, b, a].
+                w.write_ipv4_reversed(s.address);
+            }
+            w.finish()
+        }
+        ServerPacket::PlayServerRelay {
+            address,
+            port,
+            auth_id,
+        } => {
+            let mut w = PacketWriter::fixed(0x8C, 11);
+            // UO quirk: 0x8C carries IPv4 in NORMAL octet order [a, b, c, d].
+            w.write_ipv4_normal(*address);
+            w.write_u16_be(*port);
+            w.write_u32_be(*auth_id);
+            w.finish()
+        }
+        ServerPacket::SupportedFeatures { flags, extended } => {
+            if *extended {
+                let mut w = PacketWriter::fixed(0xB9, 5);
+                w.write_u32_be(*flags);
+                w.finish()
+            } else {
+                let mut w = PacketWriter::fixed(0xB9, 3);
+                w.write_u16_be(*flags as u16);
+                w.finish()
+            }
+        }
+        ServerPacket::CharacterList {
+            characters,
+            cities,
+            flags,
+            new_format,
+        } => {
+            let text_len = if *new_format { 32 } else { 31 };
+            let count = characters.len().max(5);
+            let mut w = PacketWriter::dynamic(0xA9, 16 + count * 60 + cities.len() * 90);
+            w.write_u8(count as u8);
+            for i in 0..count {
+                if let Some(slot) = characters.get(i) {
+                    w.write_latin1_fixed(&slot.name, 30);
+                } else {
+                    w.write_zeros(30);
+                }
+                w.write_zeros(30); // password field always blank
+            }
+            w.write_u8(cities.len() as u8);
+            for (idx, city) in cities.iter().enumerate() {
+                w.write_u8(idx as u8);
+                w.write_latin1_fixed(&city.city, text_len);
+                w.write_latin1_fixed(&city.building, text_len);
+                if *new_format {
+                    w.write_i32_be(i32::from(city.location.x));
+                    w.write_i32_be(i32::from(city.location.y));
+                    w.write_i32_be(i32::from(city.location.z));
+                    w.write_u32_be(u32::from(city.facet.id()));
+                    w.write_u32_be(city.description_cliloc);
+                    w.write_u32_be(0);
+                }
+            }
+            w.write_u32_be(*flags);
+            if *new_format {
+                w.write_i16_be(-1);
+            }
+            w.finish()
+        }
+        ServerPacket::ClientVersionRequest => Ok(vec![0xBD, 0x00, 0x03]),
+        ServerPacket::LoginConfirm {
+            serial,
+            body,
+            pos,
+            direction,
+            map_width,
+            map_height,
+        } => {
+            let mut w = PacketWriter::fixed(0x1B, 37);
+            w.write_serial(*serial);
+            w.write_u32_be(0);
+            w.write_u16_be(*body);
+            w.write_u16_be(pos.x);
+            w.write_u16_be(pos.y);
+            w.write_i16_be(i16::from(pos.z));
+            w.write_u8(direction.to_wire(false));
+            w.write_u8(0);
+            w.write_u32_be(0xFFFF_FFFF);
+            w.write_u32_be(0);
+            w.write_u16_be(*map_width);
+            w.write_u16_be(*map_height);
+            w.write_zeros(6); // pad to exact 37 bytes
+            w.finish()
+        }
+        ServerPacket::DrawGamePlayer {
+            serial,
+            body,
+            hue,
+            flags,
+            pos,
+            direction,
+        } => {
+            let mut w = PacketWriter::fixed(0x20, 19);
+            w.write_serial(*serial);
+            w.write_u16_be(*body);
+            w.write_u8(0); // graphic inc
+            w.write_u16_be(*hue);
+            w.write_u8(*flags);
+            w.write_u16_be(pos.x);
+            w.write_u16_be(pos.y);
+            w.write_u16_be(0); // server ID
+            w.write_u8(direction.to_wire(false));
+            w.write_i8(pos.z);
+            w.finish()
+        }
+        ServerPacket::MapChange { facet } => {
+            let mut w = PacketWriter::dynamic(0xBF, 6);
+            w.write_u16_be(0x0008);
+            w.write_u8(facet.id());
+            w.finish()
+        }
+        ServerPacket::LoginComplete => Ok(vec![0x55]),
+        ServerPacket::PingAck { sequence } => {
+            let mut w = PacketWriter::fixed(0x73, 2);
+            w.write_u8(*sequence);
+            w.finish()
+        }
+        ServerPacket::MoveAck {
+            sequence,
+            notoriety,
+        } => {
+            let mut w = PacketWriter::fixed(0x22, 3);
+            w.write_u8(*sequence);
+            w.write_u8(*notoriety as u8);
+            w.finish()
+        }
+        ServerPacket::MoveReject {
+            sequence,
+            pos,
+            direction,
+        } => {
+            let mut w = PacketWriter::fixed(0x21, 8);
+            w.write_u8(*sequence);
+            w.write_u16_be(pos.x);
+            w.write_u16_be(pos.y);
+            w.write_u8(direction.to_wire(false));
+            w.write_i8(pos.z);
+            w.finish()
+        }
+        ServerPacket::MobileMoving {
+            serial,
+            body,
+            pos,
+            direction,
+            running,
+            hue,
+            flags,
+            notoriety,
+        } => {
+            let mut w = PacketWriter::fixed(0x77, 17);
+            w.write_serial(*serial);
+            w.write_u16_be(*body);
+            w.write_u16_be(pos.x);
+            w.write_u16_be(pos.y);
+            w.write_i8(pos.z);
+            w.write_u8(direction.to_wire(*running));
+            w.write_u16_be(*hue);
+            w.write_u8(*flags);
+            w.write_u8(*notoriety as u8);
+            w.finish()
+        }
+        ServerPacket::RemoveEntity { serial } => {
+            let mut w = PacketWriter::fixed(0x1D, 5);
+            w.write_serial(*serial);
+            w.finish()
+        }
+        ServerPacket::WarModeAck { war_mode } => {
+            let mut w = PacketWriter::fixed(0x72, 5);
+            w.write_u8(u8::from(*war_mode));
+            w.write_bytes(&[0x00, 0x32, 0x00]);
+            w.finish()
+        }
+        ServerPacket::UnicodeMessage {
+            serial,
+            graphic,
+            msg_type,
+            hue,
+            font,
+            lang,
+            name,
+            text,
+        } => {
+            let effective_hue = if *hue == 0 { 0x03B2 } else { *hue };
+            let mut w = PacketWriter::dynamic(0xAE, 48 + text.len() * 2 + 2);
+            w.write_serial(*serial);
+            w.write_u16_be(*graphic);
+            w.write_u8(*msg_type);
+            w.write_u16_be(effective_hue);
+            w.write_u16_be(*font);
+            w.write_latin1_fixed(if lang.is_empty() { "ENU" } else { lang }, 4);
+            w.write_latin1_fixed(name, 30);
+            w.write_utf16_be_null(text);
+            w.finish()
+        }
+        ServerPacket::CompressedGump {
+            serial,
+            gump_id,
+            x,
+            y,
+            layout,
+            texts,
+        } => {
+            let mut layout_raw = layout.as_bytes().to_vec();
+            layout_raw.push(0); // NUL-terminated ASCII layout
+            let layout_compressed = zlib_compress(&layout_raw)?;
+
+            let mut text_raw = Vec::new();
+            for line in texts {
+                let units: Vec<u16> = line.encode_utf16().collect();
+                text_raw.extend_from_slice(&(units.len() as u16).to_be_bytes());
+                for u in units {
+                    text_raw.extend_from_slice(&u.to_be_bytes());
+                }
+            }
+            let text_compressed = if texts.is_empty() {
+                Vec::new()
+            } else {
+                zlib_compress(&text_raw)?
+            };
+
+            let mut w =
+                PacketWriter::dynamic(0xDD, 32 + layout_compressed.len() + text_compressed.len());
+            w.write_serial(*serial);
+            w.write_u32_be(*gump_id);
+            w.write_i32_be(*x);
+            w.write_i32_be(*y);
+            w.write_u32_be((layout_compressed.len() + 4) as u32);
+            w.write_u32_be(layout_raw.len() as u32);
+            w.write_bytes(&layout_compressed);
+            w.write_u32_be(texts.len() as u32);
+            if !texts.is_empty() {
+                w.write_u32_be((text_compressed.len() + 4) as u32);
+                w.write_u32_be(text_raw.len() as u32);
+                w.write_bytes(&text_compressed);
+            }
+            w.finish()
+        }
+    }
+}
+
+/// Decodes a Server -> Client packet frame (used by `uo-smoke` and wire round-trip tests).
+pub fn decode_server_packet(
+    frame: &[u8],
+    version: ClientVersion,
+) -> Result<ServerPacket, ProtocolError> {
+    let mut r = PacketReader::new(frame);
+    let id = r.read_u8()?;
+
+    match id {
+        0x82 => Ok(ServerPacket::AccountLoginRejected {
+            reason: LoginRejectReason::from_wire(r.read_u8()?),
+        }),
+        0xA8 => {
+            let _len = r.read_u16_be()?;
+            let flags = r.read_u8()?;
+            let count = usize::from(r.read_u16_be()?);
+            let mut servers = Vec::with_capacity(count);
+            for _ in 0..count {
+                let index = r.read_u16_be()?;
+                let name = r.read_latin1_fixed(32)?;
+                let full_percent = r.read_u8()?;
+                let time_zone = r.read_i8()?;
+                let address = r.read_ipv4_reversed()?;
+                servers.push(ShardEntry {
+                    index,
+                    name,
+                    full_percent,
+                    time_zone,
+                    address,
+                });
+            }
+            Ok(ServerPacket::ServerList { flags, servers })
+        }
+        0x8C => {
+            let address = r.read_ipv4_normal()?;
+            let port = r.read_u16_be()?;
+            let auth_id = r.read_u32_be()?;
+            Ok(ServerPacket::PlayServerRelay {
+                address,
+                port,
+                auth_id,
+            })
+        }
+        0xB9 => {
+            let extended = version.extended_supported_features() && frame.len() >= 5;
+            let flags = if extended {
+                r.read_u32_be()?
+            } else {
+                u32::from(r.read_u16_be()?)
+            };
+            Ok(ServerPacket::SupportedFeatures { flags, extended })
+        }
+        0xA9 => {
+            let _len = r.read_u16_be()?;
+            let new_format = version.new_character_list();
+            let text_len = if new_format { 32 } else { 31 };
+            let char_count = usize::from(r.read_u8()?);
+            let mut characters = Vec::with_capacity(char_count);
+            for _ in 0..char_count {
+                let name = r.read_latin1_fixed(30)?;
+                r.skip(30)?;
+                characters.push(CharacterSlot { name });
+            }
+            let city_count = usize::from(r.read_u8()?);
+            let mut cities = Vec::with_capacity(city_count);
+            for _ in 0..city_count {
+                let _idx = r.read_u8()?;
+                let city = r.read_latin1_fixed(text_len)?;
+                let building = r.read_latin1_fixed(text_len)?;
+                let (location, facet, description_cliloc) = if new_format {
+                    let x = r.read_i32_be()? as u16;
+                    let y = r.read_i32_be()? as u16;
+                    let z = r.read_i32_be()? as i8;
+                    let map_id = r.read_u32_be()? as u8;
+                    let cliloc = r.read_u32_be()?;
+                    let _zero = r.read_u32_be()?;
+                    (
+                        Point3D::new(x, y, z),
+                        Facet::from_id(map_id).unwrap_or(Facet::Felucca),
+                        cliloc,
+                    )
+                } else {
+                    (Point3D::default(), Facet::Felucca, 0)
+                };
+                cities.push(CityEntry {
+                    city,
+                    building,
+                    location,
+                    facet,
+                    description_cliloc,
+                });
+            }
+            let flags = r.read_u32_be()?;
+            if new_format && r.remaining() >= 2 {
+                let _ = r.read_i16_be()?;
+            }
+            Ok(ServerPacket::CharacterList {
+                characters,
+                cities,
+                flags,
+                new_format,
+            })
+        }
+        0xBD => Ok(ServerPacket::ClientVersionRequest),
+        0x1B => {
+            let serial = r.read_serial()?;
+            let _zero = r.read_u32_be()?;
+            let body = r.read_u16_be()?;
+            let x = r.read_u16_be()?;
+            let y = r.read_u16_be()?;
+            let z = r.read_i16_be()? as i8;
+            let (direction, _) = Direction::from_wire(r.read_u8()?);
+            r.skip(9)?;
+            let map_width = r.read_u16_be()?;
+            let map_height = r.read_u16_be()?;
+            Ok(ServerPacket::LoginConfirm {
+                serial,
+                body,
+                pos: Point3D::new(x, y, z),
+                direction,
+                map_width,
+                map_height,
+            })
+        }
+        0x20 => {
+            let serial = r.read_serial()?;
+            let body = r.read_u16_be()?;
+            let _graphic_inc = r.read_u8()?;
+            let hue = r.read_u16_be()?;
+            let flags = r.read_u8()?;
+            let x = r.read_u16_be()?;
+            let y = r.read_u16_be()?;
+            let _server_id = r.read_u16_be()?;
+            let (direction, _) = Direction::from_wire(r.read_u8()?);
+            let z = r.read_i8()?;
+            Ok(ServerPacket::DrawGamePlayer {
+                serial,
+                body,
+                hue,
+                flags,
+                pos: Point3D::new(x, y, z),
+                direction,
+            })
+        }
+        0xBF => {
+            let _len = r.read_u16_be()?;
+            let sub = r.read_u16_be()?;
+            if sub == 0x0008 {
+                let facet = Facet::from_id(r.read_u8()?).unwrap_or(Facet::Felucca);
+                Ok(ServerPacket::MapChange { facet })
+            } else {
+                Err(ProtocolError::UnexpectedPacketId {
+                    expected: 0x08,
+                    found: sub as u8,
+                })
+            }
+        }
+        0x55 => Ok(ServerPacket::LoginComplete),
+        0x73 => Ok(ServerPacket::PingAck {
+            sequence: r.read_u8()?,
+        }),
+        0x22 => {
+            let sequence = r.read_u8()?;
+            let noto_raw = r.read_u8()?;
+            let notoriety = match noto_raw {
+                2 => Notoriety::Ally,
+                3 => Notoriety::CanBeAttacked,
+                4 => Notoriety::Criminal,
+                5 => Notoriety::Enemy,
+                6 => Notoriety::Murderer,
+                7 => Notoriety::Invulnerable,
+                _ => Notoriety::Innocent,
+            };
+            Ok(ServerPacket::MoveAck {
+                sequence,
+                notoriety,
+            })
+        }
+        0x21 => {
+            let sequence = r.read_u8()?;
+            let x = r.read_u16_be()?;
+            let y = r.read_u16_be()?;
+            let (direction, _) = Direction::from_wire(r.read_u8()?);
+            let z = r.read_i8()?;
+            Ok(ServerPacket::MoveReject {
+                sequence,
+                pos: Point3D::new(x, y, z),
+                direction,
+            })
+        }
+        0x77 => {
+            let serial = r.read_serial()?;
+            let body = r.read_u16_be()?;
+            let x = r.read_u16_be()?;
+            let y = r.read_u16_be()?;
+            let z = r.read_i8()?;
+            let (direction, running) = Direction::from_wire(r.read_u8()?);
+            let hue = r.read_u16_be()?;
+            let flags = r.read_u8()?;
+            let notoriety = match r.read_u8()? {
+                2 => Notoriety::Ally,
+                3 => Notoriety::CanBeAttacked,
+                4 => Notoriety::Criminal,
+                5 => Notoriety::Enemy,
+                6 => Notoriety::Murderer,
+                7 => Notoriety::Invulnerable,
+                _ => Notoriety::Innocent,
+            };
+            Ok(ServerPacket::MobileMoving {
+                serial,
+                body,
+                pos: Point3D::new(x, y, z),
+                direction,
+                running,
+                hue,
+                flags,
+                notoriety,
+            })
+        }
+        0x1D => Ok(ServerPacket::RemoveEntity {
+            serial: r.read_serial()?,
+        }),
+        0x72 => {
+            let war_mode = r.read_u8()? != 0;
+            r.skip(3)?;
+            Ok(ServerPacket::WarModeAck { war_mode })
+        }
+        0xAE => {
+            let _len = r.read_u16_be()?;
+            let serial = r.read_serial()?;
+            let graphic = r.read_u16_be()?;
+            let msg_type = r.read_u8()?;
+            let hue = r.read_u16_be()?;
+            let font = r.read_u16_be()?;
+            let lang = r.read_latin1_fixed(4)?;
+            let name = r.read_latin1_fixed(30)?;
+            let text = r.read_utf16_be_null();
+            Ok(ServerPacket::UnicodeMessage {
+                serial,
+                graphic,
+                msg_type,
+                hue,
+                font,
+                lang,
+                name,
+                text,
+            })
+        }
+        0xDD => {
+            let _len = r.read_u16_be()?;
+            let serial = r.read_serial()?;
+            let gump_id = r.read_u32_be()?;
+            let x = r.read_i32_be()?;
+            let y = r.read_i32_be()?;
+            let layout_clen = r.read_u32_be()? as usize;
+            if layout_clen < 4 {
+                return Err(ProtocolError::InvalidDynamicLength {
+                    length: layout_clen,
+                });
+            }
+            let _layout_dlen = r.read_u32_be()? as usize;
+            let layout_comp = r.read_bytes(layout_clen - 4)?;
+            let layout_raw = zlib_decompress(layout_comp)?;
+            let layout_end = layout_raw
+                .iter()
+                .position(|&b| b == 0)
+                .unwrap_or(layout_raw.len());
+            let layout = String::from_utf8_lossy(&layout_raw[..layout_end]).into_owned();
+
+            let text_count = r.read_u32_be()? as usize;
+            let mut texts = Vec::with_capacity(text_count);
+            if text_count > 0 {
+                let text_clen = r.read_u32_be()? as usize;
+                if text_clen < 4 {
+                    return Err(ProtocolError::InvalidDynamicLength { length: text_clen });
+                }
+                let _text_dlen = r.read_u32_be()? as usize;
+                let text_comp = r.read_bytes(text_clen - 4)?;
+                let text_raw = zlib_decompress(text_comp)?;
+                let mut tr = PacketReader::new(&text_raw);
+                for _ in 0..text_count {
+                    let char_len = usize::from(tr.read_u16_be()?);
+                    let mut units = Vec::with_capacity(char_len);
+                    for _ in 0..char_len {
+                        units.push(tr.read_u16_be()?);
+                    }
+                    texts.push(String::from_utf16_lossy(&units));
+                }
+            }
+            Ok(ServerPacket::CompressedGump {
+                serial,
+                gump_id,
+                x,
+                y,
+                layout,
+                texts,
+            })
+        }
+        other => Err(ProtocolError::UnexpectedPacketId {
+            expected: 0x00,
+            found: other,
+        }),
+    }
+}
+
+fn zlib_compress(input: &[u8]) -> Result<Vec<u8>, ProtocolError> {
+    let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+    enc.write_all(input)
+        .map_err(|e| ProtocolError::InvalidCompression(e.to_string()))?;
+    enc.finish()
+        .map_err(|e| ProtocolError::InvalidCompression(e.to_string()))
+}
+
+fn zlib_decompress(input: &[u8]) -> Result<Vec<u8>, ProtocolError> {
+    let mut dec = ZlibDecoder::new(input);
+    let mut out = Vec::new();
+    dec.read_to_end(&mut out)
+        .map_err(|e| ProtocolError::InvalidCompression(e.to_string()))?;
+    Ok(out)
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn server_list_0xa8_uses_reversed_ipv4_and_relay_0x8c_uses_normal_ipv4() {
+        let ip = Ipv4Addr::new(127, 0, 0, 1);
+
+        let a8 = ServerPacket::ServerList {
+            flags: 0x5D,
+            servers: vec![ShardEntry {
+                index: 0,
+                name: "NotATree".to_string(),
+                full_percent: 12,
+                time_zone: -3,
+                address: ip,
+            }],
+        };
+        let a8_bytes = encode_server_packet(&a8).expect("encode 0xA8");
+        assert_eq!(a8_bytes.len(), 46);
+        // Last 4 bytes of 0xA8 MUST be [1, 0, 0, 127] (reversed!)
+        assert_eq!(&a8_bytes[42..46], &[1, 0, 0, 127]);
+        assert_eq!(
+            decode_server_packet(&a8_bytes, ClientVersion::DEFAULT_CLASSIC_UO).expect("decode"),
+            a8
+        );
+
+        let relay = ServerPacket::PlayServerRelay {
+            address: ip,
+            port: 2593,
+            auth_id: 0x1234_5678,
+        };
+        let relay_bytes = encode_server_packet(&relay).expect("encode 0x8C");
+        assert_eq!(relay_bytes.len(), 11);
+        // Bytes [1..5] of 0x8C MUST be [127, 0, 0, 1] (normal network order!)
+        assert_eq!(&relay_bytes[1..5], &[127, 0, 0, 1]);
+        assert_eq!(
+            decode_server_packet(&relay_bytes, ClientVersion::DEFAULT_CLASSIC_UO).expect("decode"),
+            relay
+        );
+    }
+
+    #[test]
+    fn supported_features_0xb9_respects_version_60142_boundary() {
+        let legacy = ServerPacket::SupportedFeatures {
+            flags: 0x001F,
+            extended: false,
+        };
+        let legacy_bytes = encode_server_packet(&legacy).expect("encode legacy 0xB9");
+        assert_eq!(legacy_bytes.len(), 3);
+        assert_eq!(
+            decode_server_packet(&legacy_bytes, ClientVersion::CV_6050).expect("decode"),
+            legacy
+        );
+
+        let modern = ServerPacket::SupportedFeatures {
+            flags: 0x0003_801F,
+            extended: true,
+        };
+        let modern_bytes = encode_server_packet(&modern).expect("encode modern 0xB9");
+        assert_eq!(modern_bytes.len(), 5);
+        assert_eq!(
+            decode_server_packet(&modern_bytes, ClientVersion::DEFAULT_CLASSIC_UO).expect("decode"),
+            modern
+        );
+    }
+
+    #[test]
+    fn unicode_speech_0xad_handles_both_utf16_and_0xc0_keyword_utf8() {
+        let plain = ClientPacket::UnicodeSpeechRequest {
+            speech_type: 0x00,
+            hue: 0x03B2,
+            font: 3,
+            lang: "ENU".to_string(),
+            keywords: vec![],
+            text: "Hail Britannia!".to_string(),
+        };
+        let raw_plain = encode_client_packet(&plain).expect("encode plain 0xAD");
+        assert_eq!(decode_client_packet(&raw_plain).expect("decode"), plain);
+
+        let encoded = ClientPacket::UnicodeSpeechRequest {
+            speech_type: 0x00,
+            hue: 0x03B2,
+            font: 3,
+            lang: "ENU".to_string(),
+            keywords: vec![0x0002, 0x0017],
+            text: "bank guards".to_string(),
+        };
+        let raw_encoded = encode_client_packet(&encoded).expect("encode keyword 0xAD");
+        assert_eq!(decode_client_packet(&raw_encoded).expect("decode"), encoded);
+    }
+
+    #[test]
+    fn compressed_gump_0xdd_roundtrip() {
+        let gump = ServerPacket::CompressedGump {
+            serial: Serial::new(0x0000_0001),
+            gump_id: 0xCAFE_BABE,
+            x: 100,
+            y: 120,
+            layout: "{ page 0 }{ resizepic 0 0 9200 320 200 }{ text 20 20 0 0 }".to_string(),
+            texts: vec!["Welcome to NotATree UO!".to_string()],
+        };
+        let wire = encode_server_packet(&gump).expect("encode 0xDD");
+        assert_eq!(
+            decode_server_packet(&wire, ClientVersion::DEFAULT_CLASSIC_UO).expect("decode 0xDD"),
+            gump
+        );
+    }
+
+    #[test]
+    fn truncated_packet_returns_clean_error_without_panic() {
+        let err = decode_client_packet(&[0xEF, 0x01, 0x02]).expect_err("truncated 0xEF must err");
+        assert!(matches!(err, ProtocolError::UnexpectedEof { .. }));
+    }
+}

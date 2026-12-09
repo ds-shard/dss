@@ -1,0 +1,85 @@
+name: Land (Autonomous Merge)
+
+on:
+  pull_request:
+    types: [labeled, unlabeled, synchronize, ready_for_review]
+  workflow_run:
+    workflows: ["CI", "Smoke (ClassicUO Wire Protocol)"]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+  checks: read
+
+jobs:
+  land:
+    name: Evaluate Land Gates & Auto-Merge
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check PR gates and land if eligible
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+
+            // Find candidate PRs with the `land` label.
+            let prs = [];
+            if (context.payload.pull_request) {
+              prs = [context.payload.pull_request];
+            } else {
+              const res = await github.rest.pulls.list({
+                owner,
+                repo,
+                state: 'open',
+                per_page: 30,
+              });
+              prs = res.data;
+            }
+
+            for (const pr of prs) {
+              const labels = new Set((pr.labels || []).map(l => l.name));
+              if (!labels.has('land')) continue;
+              if (pr.draft) {
+                core.info(`PR #${pr.number} is draft; skipping.`);
+                continue;
+              }
+              if (labels.has('incomplete')) {
+                core.info(`PR #${pr.number} has 'incomplete' label; blocked.`);
+                continue;
+              }
+
+              const sha = pr.head.sha;
+              const checks = await github.rest.checks.listForRef({ owner, repo, ref: sha });
+              const runs = checks.data.check_runs;
+
+              const statusOf = (name) => {
+                const matching = runs.filter(r => r.name === name);
+                if (matching.length === 0) return 'missing';
+                const latest = matching.sort((a, b) => new Date(b.started_at) - new Date(a.started_at))[0];
+                return latest.status === 'completed' ? latest.conclusion : 'in_progress';
+              };
+
+              const guardsOk = statusOf('Structural Ratchets (xtask guards)') === 'success';
+              const checkOk = statusOf('Rust Fmt, Clippy, Tests & Docs') === 'success';
+              const smokeWaived = labels.has('smoke-waived');
+              const smokeOk = smokeWaived || statusOf('E2E TCP Handshake, Huffman & Movement Smoke') === 'success';
+
+              if (!guardsOk || !checkOk || !smokeOk) {
+                core.info(`PR #${pr.number} waiting on gates: guards=${guardsOk}, check=${checkOk}, smoke=${smokeOk} (waived=${smokeWaived})`);
+                continue;
+              }
+
+              core.info(`PR #${pr.number} passed all gates! Landing via squash merge...`);
+              try {
+                await github.rest.pulls.merge({
+                  owner,
+                  repo,
+                  pull_number: pr.number,
+                  sha,
+                  merge_method: 'squash',
+                });
+              } catch (err) {
+                core.warning(`Could not merge PR #${pr.number}: ${err.message}`);
+              }
+            }

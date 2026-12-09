@@ -1,0 +1,16 @@
+[package]
+name = "uo-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uo-net.workspace = true
+uo-types.workspace = true
+uo-world.workspace = true
+
+[lints]
+workspace = true
