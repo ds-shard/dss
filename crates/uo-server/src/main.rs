@@ -1,23 +1,26 @@
 //! Thin CLI entrypoint for the `notatree-uo` Ultima Online shard server.
 //!
 //! Usage:
-//! `uo-server [--bind <ip:port>] [--name <shard-name>]`
+//! `uo-server [--bind <ip:port>] [--name <shard-name>] [--data-dir <path>] [--db-path <file>]`
 
 use std::env;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
 use uo_net::NetConfig;
 use uo_types::ClientVersion;
-use uo_world::{ShardConfig, spawn_shard};
+use uo_world::{ShardConfig, open_client_data, spawn_shard};
 
 const DEFAULT_BIND_ADDR: &str = "127.0.0.1:2593";
 
 struct CliOptions {
     bind_addr: SocketAddr,
     shard_name: String,
+    data_dir: Option<PathBuf>,
+    db_path: Option<PathBuf>,
     show_help: bool,
 }
 
@@ -27,6 +30,8 @@ where
 {
     let mut bind_raw = DEFAULT_BIND_ADDR.to_string();
     let mut shard_name = "NotATree UO".to_string();
+    let mut data_dir: Option<PathBuf> = None;
+    let mut db_path: Option<PathBuf> = None;
     let mut iter = args.into_iter();
 
     while let Some(arg) = iter.next() {
@@ -35,6 +40,8 @@ where
                 return Ok(CliOptions {
                     bind_addr: SocketAddr::from(([127, 0, 0, 1], 2593)),
                     shard_name,
+                    data_dir,
+                    db_path,
                     show_help: true,
                 });
             }
@@ -47,6 +54,24 @@ where
                 shard_name = iter
                     .next()
                     .ok_or_else(|| "missing value for --name <shard-name>".to_string())?;
+            }
+            "--data-dir" => {
+                data_dir =
+                    Some(PathBuf::from(iter.next().ok_or_else(|| {
+                        "missing value for --data-dir <path>".to_string()
+                    })?));
+            }
+            "--db-path" => {
+                db_path =
+                    Some(PathBuf::from(iter.next().ok_or_else(|| {
+                        "missing value for --db-path <file>".to_string()
+                    })?));
+            }
+            other if other.starts_with("--data-dir=") => {
+                data_dir = Some(PathBuf::from(other.trim_start_matches("--data-dir=")));
+            }
+            other if other.starts_with("--db-path=") => {
+                db_path = Some(PathBuf::from(other.trim_start_matches("--db-path=")));
             }
             other if other.starts_with("--bind=") => {
                 bind_raw = other.trim_start_matches("--bind=").to_string();
@@ -69,6 +94,8 @@ where
     Ok(CliOptions {
         bind_addr,
         shard_name,
+        data_dir,
+        db_path,
         show_help: false,
     })
 }
@@ -77,11 +104,17 @@ fn print_usage() {
     println!("notatree-uo shard server");
     println!();
     println!("USAGE:");
-    println!("    uo-server [--bind <ip:port>] [--name <shard-name>]");
+    println!(
+        "    uo-server [--bind <ip:port>] [--name <shard-name>] [--data-dir <path>] [--db-path <file>]"
+    );
     println!();
     println!("OPTIONS:");
     println!("    -b, --bind <ip:port>      TCP address to bind (default: {DEFAULT_BIND_ADDR})");
     println!("        --name <shard-name>   Shard display name (default: NotATree UO)");
+    println!("        --data-dir <path>     UO client data dir (map0, statics0, tiledata);");
+    println!("                              enables terrain Z and walkability (default: flat)");
+    println!("        --db-path <file>      SQLite world database: loaded at boot, autosaved,");
+    println!("                              saved on shutdown (default: no persistence)");
     println!("    -h, --help                Print help information");
 }
 
@@ -109,6 +142,26 @@ async fn main() -> ExitCode {
         ..ShardConfig::default()
     };
     config.net.bind_addr = opts.bind_addr;
+    config.db_path = opts.db_path;
+    if let Some(dir) = &opts.data_dir {
+        match open_client_data(dir) {
+            Ok(terrain) => config.terrain = Some(terrain),
+            Err(err) => {
+                error!(dir = %dir.display(), %err, "failed to load UO client data");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    let terrain = if config.terrain.is_some() {
+        "client-data"
+    } else {
+        "flat"
+    };
+    let persistence = if config.db_path.is_some() {
+        "sqlite"
+    } else {
+        "none"
+    };
 
     let shard = match spawn_shard(config).await {
         Ok(handle) => handle,
@@ -121,6 +174,8 @@ async fn main() -> ExitCode {
     info!(
         local_addr = %shard.local_addr,
         baseline_client = %ClientVersion::DEFAULT_CLASSIC_UO,
+        terrain,
+        persistence,
         "uo-server ready; press Ctrl-C to shut down"
     );
 
