@@ -2,16 +2,20 @@
 //! terrain questions the shard asks (tile contents, walk Z, line of sight).
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use uo_types::{Direction, Facet, Point3D};
 
 use crate::blob::Blob;
 use crate::cache::{CacheStats, LruCache};
 use crate::error::DataError;
-use crate::map::{LAND_BLOCK_BYTES, LAND_BLOCK_SIDE, LandBlock, LandCell, LandStore};
+use crate::map::{LAND_BLOCK_SIDE, LandBlock, LandCell, LandStore};
+use crate::overlay::{TerrainOverlay, retain_on_tile};
 use crate::physics::{self, StepOutcome, WalkObject};
 use crate::statics::{StaticTile, StaticsStore};
+use crate::terrain::{
+    BlockPos, FileTerrain, TerrainSource, block_out_of_range, validate_dimensions,
+};
 use crate::tiledata::TileData;
 use crate::uop::{UopArchive, UopFile};
 
@@ -38,29 +42,32 @@ pub struct FacetImages {
     pub statics: Vec<u8>,
 }
 
-/// One loaded facet with its block caches.
+/// One mounted facet: its base [`TerrainSource`], the overlay of runtime edits on top of it,
+/// and the block caches in front of the base.
 #[derive(Debug)]
 struct FacetData {
     facet: Facet,
     width: u16,
     height: u16,
-    land: LandStore,
-    statics: StaticsStore,
+    base: Arc<dyn TerrainSource>,
+    overlay: RwLock<TerrainOverlay>,
     land_cache: Mutex<LruCache<u32, Arc<LandBlock>>>,
     static_cache: Mutex<LruCache<u32, Arc<[StaticTile]>>>,
 }
 
 impl FacetData {
-    fn new(facet: Facet, width: u16, height: u16, land: LandStore, statics: StaticsStore) -> Self {
-        Self {
+    fn new(facet: Facet, base: Arc<dyn TerrainSource>) -> Result<Self, DataError> {
+        validate_dimensions(base.as_ref())?;
+        let (width, height) = base.dimensions();
+        Ok(Self {
             facet,
             width,
             height,
-            land,
-            statics,
+            base,
+            overlay: RwLock::new(TerrainOverlay::new()),
             land_cache: Mutex::new(LruCache::with_capacity(DEFAULT_BLOCK_CACHE_SIZE)),
             static_cache: Mutex::new(LruCache::with_capacity(DEFAULT_BLOCK_CACHE_SIZE)),
-        }
+        })
     }
 
     fn block_height(&self) -> u32 {
@@ -71,7 +78,7 @@ impl FacetData {
         (0..i32::from(self.width)).contains(&x) && (0..i32::from(self.height)).contains(&y)
     }
 
-    fn check(&self, x: u16, y: u16) -> Result<u32, DataError> {
+    fn check(&self, x: u16, y: u16) -> Result<BlockPos, DataError> {
         if x >= self.width || y >= self.height {
             return Err(DataError::OutOfBounds {
                 facet: self.facet,
@@ -79,40 +86,96 @@ impl FacetData {
                 y,
             });
         }
-        Ok(LandBlock::block_index(x, y, self.block_height()))
+        Ok(BlockPos::of_tile(x, y))
+    }
+
+    fn check_block(&self, pos: BlockPos) -> Result<(), DataError> {
+        if self.base.contains_block(pos) {
+            Ok(())
+        } else {
+            Err(block_out_of_range(self.base.as_ref(), pos))
+        }
+    }
+
+    fn overlay(&self) -> Result<RwLockReadGuard<'_, TerrainOverlay>, DataError> {
+        self.overlay.read().map_err(|_| DataError::CachePoisoned)
+    }
+
+    fn overlay_mut(&self) -> Result<RwLockWriteGuard<'_, TerrainOverlay>, DataError> {
+        self.overlay.write().map_err(|_| DataError::CachePoisoned)
+    }
+
+    /// Base land block through the cache. The cache lock is never held while the base runs.
+    fn base_land(&self, pos: BlockPos) -> Result<Arc<LandBlock>, DataError> {
+        let index = pos.index(self.block_height());
+        let cached = lock(&self.land_cache)?.get(&index).cloned();
+        if let Some(block) = cached {
+            return Ok(block);
+        }
+        let block = Arc::new(self.base.land_block(pos)?);
+        lock(&self.land_cache)?.insert(index, Arc::clone(&block));
+        Ok(block)
+    }
+
+    /// Base statics through the cache.
+    fn base_statics(&self, pos: BlockPos) -> Result<Arc<[StaticTile]>, DataError> {
+        let index = pos.index(self.block_height());
+        let cached = lock(&self.static_cache)?.get(&index).cloned();
+        if let Some(block) = cached {
+            return Ok(block);
+        }
+        let block: Arc<[StaticTile]> = self.base.static_block(pos)?.into();
+        lock(&self.static_cache)?.insert(index, Arc::clone(&block));
+        Ok(block)
+    }
+
+    /// Land block as the game sees it: the overlay's patch, else the cached base.
+    fn land_block(&self, pos: BlockPos) -> Result<Arc<LandBlock>, DataError> {
+        let patched = self.overlay()?.land_arc(pos);
+        match patched {
+            Some(block) => Ok(block),
+            None => self.base_land(pos),
+        }
+    }
+
+    /// Statics block as the game sees it.
+    fn static_block(&self, pos: BlockPos) -> Result<Arc<[StaticTile]>, DataError> {
+        let patched = self.overlay()?.statics_arc(pos);
+        match patched {
+            Some(block) => Ok(block),
+            None => self.base_statics(pos),
+        }
     }
 
     fn land(&self, x: u16, y: u16) -> Result<LandCell, DataError> {
-        let index = self.check(x, y)?;
-        let cached = lock(&self.land_cache)?.get(&index).cloned();
-        let block = match cached {
-            Some(block) => block,
-            None => {
-                let mut raw = [0u8; LAND_BLOCK_BYTES];
-                self.land.read_block(index, &mut raw)?;
-                let block = Arc::new(LandBlock::parse(&raw)?);
-                lock(&self.land_cache)?.insert(index, Arc::clone(&block));
-                block
-            }
-        };
-        block
+        let pos = self.check(x, y)?;
+        self.land_block(pos)?
             .get(LandBlock::cell_index(x, y))
             .ok_or_else(|| DataError::Malformed {
-                what: format!("land block {index} has no cell for ({x}, {y})"),
+                what: format!(
+                    "land block ({}, {}) has no cell for ({x}, {y})",
+                    pos.x, pos.y
+                ),
             })
     }
 
+    /// Edits the statics of block `pos`. The base block is fetched before the overlay is
+    /// locked, so no I/O or generation runs under the overlay lock.
+    fn edit_statics<R>(
+        &self,
+        pos: BlockPos,
+        edit: impl FnOnce(Vec<StaticTile>) -> (Vec<StaticTile>, R),
+    ) -> Result<R, DataError> {
+        let base = self.base_statics(pos)?;
+        let mut overlay = self.overlay_mut()?;
+        let current = overlay.statics_mut(pos, || Ok(base.to_vec()))?;
+        let (tiles, result) = edit(current);
+        overlay.set_static_block(pos, tiles)?;
+        Ok(result)
+    }
+
     fn statics(&self, x: u16, y: u16) -> Result<Vec<StaticTile>, DataError> {
-        let index = self.check(x, y)?;
-        let cached = lock(&self.static_cache)?.get(&index).cloned();
-        let block = match cached {
-            Some(block) => block,
-            None => {
-                let block = self.statics.read_block(index)?;
-                lock(&self.static_cache)?.insert(index, Arc::clone(&block));
-                block
-            }
-        };
+        let block = self.static_block(self.check(x, y)?)?;
         let (lx, ly) = ((x % 8) as u8, (y % 8) as u8);
         Ok(block
             .iter()
@@ -171,13 +234,9 @@ impl ClientData {
                 Blob::memory(images.statics),
                 blocks,
             )?;
-            slots[usize::from(images.facet.id())] = Some(FacetData::new(
-                images.facet,
-                images.width,
-                images.height,
-                land,
-                statics,
-            ));
+            let base = FileTerrain::new(images.width, images.height, land, statics);
+            slots[usize::from(images.facet.id())] =
+                Some(FacetData::new(images.facet, Arc::new(base))?);
         }
         Ok(Self {
             tiledata,
@@ -227,6 +286,142 @@ impl ClientData {
     /// Unknown facet, out-of-bounds coordinate, or malformed data.
     pub fn statics(&self, facet: Facet, x: u16, y: u16) -> Result<Vec<StaticTile>, DataError> {
         self.facet(facet)?.statics(x, y)
+    }
+
+    /// Mounts `source` as the base terrain of `facet` (streaming generation), replacing any
+    /// files or source mounted there before together with their overlay and caches. Blocks
+    /// are produced on first use and kept in the facet's block caches; walk, LOS and tile
+    /// queries see them like file data.
+    ///
+    /// # Errors
+    /// The source reports dimensions that are zero or not multiples of 8.
+    pub fn mount(&mut self, facet: Facet, source: Arc<dyn TerrainSource>) -> Result<(), DataError> {
+        self.facets[usize::from(facet.id())] = Some(FacetData::new(facet, source)?);
+        Ok(())
+    }
+
+    /// `facet` as a [`TerrainSource`]: its base seen through its overlay and caches. Hand it to
+    /// [`crate::export_facet`] to write the facet, edits included, back to client files.
+    ///
+    /// # Errors
+    /// The facet is not loaded.
+    pub fn terrain(&self, facet: Facet) -> Result<FacetTerrain<'_>, DataError> {
+        Ok(FacetTerrain {
+            data: self.facet(facet)?,
+        })
+    }
+
+    /// Sets the land cell of tile `(x, y)` in the facet's overlay (the base is never mutated).
+    ///
+    /// # Errors
+    /// Unknown facet, out-of-bounds coordinate, or unreadable base data.
+    pub fn set_land(&self, facet: Facet, x: u16, y: u16, cell: LandCell) -> Result<(), DataError> {
+        let data = self.facet(facet)?;
+        let pos = data.check(x, y)?;
+        let base = data.base_land(pos)?;
+        let mut overlay = data.overlay_mut()?;
+        overlay.land_mut(pos, || Ok(*base))?.cells[LandBlock::cell_index(x, y)] = cell;
+        Ok(())
+    }
+
+    /// Appends a static on tile `(x, y)` in the facet's overlay.
+    ///
+    /// # Errors
+    /// Unknown facet, out-of-bounds coordinate, or unreadable base data.
+    pub fn add_static(
+        &self,
+        facet: Facet,
+        x: u16,
+        y: u16,
+        id: u16,
+        z: i8,
+        hue: u16,
+    ) -> Result<(), DataError> {
+        let data = self.facet(facet)?;
+        let tile = StaticTile {
+            id,
+            x: (x % 8) as u8,
+            y: (y % 8) as u8,
+            z,
+            hue,
+        };
+        data.edit_statics(data.check(x, y)?, |mut tiles| {
+            tiles.push(tile);
+            (tiles, ())
+        })
+    }
+
+    /// Removes the statics on tile `(x, y)` for which `remove` returns `true`, in the facet's
+    /// overlay; returns how many were removed.
+    ///
+    /// # Errors
+    /// Unknown facet, out-of-bounds coordinate, or unreadable base data.
+    pub fn remove_statics(
+        &self,
+        facet: Facet,
+        x: u16,
+        y: u16,
+        remove: impl FnMut(&StaticTile) -> bool,
+    ) -> Result<usize, DataError> {
+        let data = self.facet(facet)?;
+        data.edit_statics(data.check(x, y)?, |tiles| {
+            retain_on_tile(tiles, x, y, remove)
+        })
+    }
+
+    /// Replaces the whole land block at `pos` in the facet's overlay.
+    ///
+    /// # Errors
+    /// Unknown facet or a block outside it.
+    pub fn set_land_block(
+        &self,
+        facet: Facet,
+        pos: BlockPos,
+        block: LandBlock,
+    ) -> Result<(), DataError> {
+        let data = self.facet(facet)?;
+        data.check_block(pos)?;
+        data.overlay_mut()?.set_land_block(pos, block);
+        Ok(())
+    }
+
+    /// Replaces every static of the block at `pos` in the facet's overlay.
+    ///
+    /// # Errors
+    /// Unknown facet, a block outside it, or a tile with local coordinates outside `0..8`.
+    pub fn set_static_block(
+        &self,
+        facet: Facet,
+        pos: BlockPos,
+        tiles: Vec<StaticTile>,
+    ) -> Result<(), DataError> {
+        let data = self.facet(facet)?;
+        data.check_block(pos)?;
+        data.overlay_mut()?.set_static_block(pos, tiles)
+    }
+
+    /// Drops the overlay patches of block `pos`; returns whether there were any.
+    ///
+    /// # Errors
+    /// Unknown facet, or the overlay lock was poisoned.
+    pub fn revert_block(&self, facet: Facet, pos: BlockPos) -> Result<bool, DataError> {
+        Ok(self.facet(facet)?.overlay_mut()?.revert(pos))
+    }
+
+    /// Blocks edited since the last [`ClientData::take_dirty_blocks`], column-major.
+    ///
+    /// # Errors
+    /// Unknown facet, or the overlay lock was poisoned.
+    pub fn dirty_blocks(&self, facet: Facet) -> Result<Vec<BlockPos>, DataError> {
+        Ok(self.facet(facet)?.overlay()?.dirty_blocks())
+    }
+
+    /// Returns and clears the facet's dirty blocks (for resending them to clients).
+    ///
+    /// # Errors
+    /// Unknown facet, or the overlay lock was poisoned.
+    pub fn take_dirty_blocks(&self, facet: Facet) -> Result<Vec<BlockPos>, DataError> {
+        Ok(self.facet(facet)?.overlay_mut()?.take_dirty())
     }
 
     /// Movement description of one tile: its land first, then every static on it.
@@ -384,6 +579,29 @@ impl ClientData {
     }
 }
 
+/// A mounted facet as a [`TerrainSource`]: overlay first, then the cached base. Returned by
+/// [`ClientData::terrain`].
+#[derive(Debug, Clone, Copy)]
+pub struct FacetTerrain<'a> {
+    data: &'a FacetData,
+}
+
+impl TerrainSource for FacetTerrain<'_> {
+    fn dimensions(&self) -> (u16, u16) {
+        (self.data.width, self.data.height)
+    }
+
+    fn land_block(&self, pos: BlockPos) -> Result<LandBlock, DataError> {
+        self.data.check_block(pos)?;
+        Ok(*self.data.land_block(pos)?)
+    }
+
+    fn static_block(&self, pos: BlockPos) -> Result<Vec<StaticTile>, DataError> {
+        self.data.check_block(pos)?;
+        Ok(self.data.static_block(pos)?.to_vec())
+    }
+}
+
 fn block_count(width: u16, height: u16) -> u32 {
     (u32::from(width) / LAND_BLOCK_SIDE) * (u32::from(height) / LAND_BLOCK_SIDE)
 }
@@ -435,7 +653,10 @@ fn open_facet(dir: &Path, facet: Facet) -> Result<FacetData, DataError> {
         })?
     };
     let statics = StaticsStore::open(statics_index, statics_data, block_count(width, height))?;
-    Ok(FacetData::new(facet, width, height, land, statics))
+    FacetData::new(
+        facet,
+        Arc::new(FileTerrain::new(width, height, land, statics)),
+    )
 }
 
 fn pick_width(
@@ -652,6 +873,148 @@ mod tests {
         assert!(d.line_of_sight(Facet::Felucca, (5, 5, 40), (15, 5, 40))?);
         // Beyond 20 tiles there is never sight.
         assert!(!d.mobiles_see(Facet::Felucca, a, Point3D::new(26, 5, 0))?);
+        Ok(())
+    }
+
+    /// Client data whose Felucca is streamed from a [`FractalTerrain`]; tiledata marks the
+    /// generator's water wet and its trees and boulders impassable.
+    fn generated(seed: u64) -> Result<(ClientData, crate::FractalTerrain), DataError> {
+        let terrain = crate::FractalTerrain::new(seed, 256, 256)?;
+        let config = terrain.config().clone();
+        let blockers: Vec<StaticDef> = config
+            .tree_ids
+            .iter()
+            .chain(&config.boulder_ids)
+            .map(|&id| StaticDef::simple(id, TileFlags::IMPASSABLE.bits(), 20))
+            .chain([StaticDef::simple(WALL, TileFlags::IMPASSABLE.bits(), 20)])
+            .collect();
+        let water = config.water_ids;
+        let td = tiledata_image(
+            TileDataLayout::Modern,
+            move |id| {
+                if water.contains(&id) {
+                    ((TileFlags::WET | TileFlags::IMPASSABLE).bits(), 0, "water")
+                } else {
+                    (0, 0, "land")
+                }
+            },
+            &blockers,
+            0x1380,
+        );
+        let mut data = ClientData::from_memory(&td, Vec::new())?;
+        data.mount(Facet::Felucca, Arc::new(terrain.clone()))?;
+        Ok((data, terrain))
+    }
+
+    #[test]
+    fn mobiles_walk_and_see_on_streamed_generated_terrain() -> Result<(), DataError> {
+        let (d, terrain) = generated(0xA1)?;
+        assert_eq!(d.dimensions(Facet::Felucca), Some((256, 256)));
+        let water = terrain.config().water_ids;
+        let is_water = |x: u16, y: u16| -> Result<bool, DataError> {
+            Ok(water.contains(&d.land(Facet::Felucca, x, y)?.id))
+        };
+
+        // Water never lets a mobile in, from any shore.
+        let mut shores = 0;
+        for y in 1..255u16 {
+            for x in 1..255u16 {
+                if is_water(x, y)? || !is_water(x + 1, y)? {
+                    continue;
+                }
+                let Some(z) = d.top_z(Facet::Felucca, x, y)? else {
+                    continue;
+                };
+                shores += 1;
+                let from = Point3D::new(x, y, z);
+                assert!(step(&d, from, Direction::East).is_blocked(), "{from:?}");
+            }
+        }
+        assert!(shores > 0, "the generated map has coastline");
+
+        // A long deterministic wander over dry land: most steps succeed, none lands in water,
+        // and every landing Z is the surface `walk_height` reports there.
+        let start = (0..256u16)
+            .flat_map(|y| (0..256u16).map(move |x| (x, y)))
+            .find(|&(x, y)| {
+                terrain.biome(terrain.height(u32::from(x), u32::from(y))) == crate::Biome::Grass
+                    && d.statics(Facet::Felucca, x, y).is_ok_and(|s| s.is_empty())
+            });
+        let Some((x, y)) = start else {
+            panic!("generated map has open grass");
+        };
+        let Some(z) = d.top_z(Facet::Felucca, x, y)? else {
+            panic!("grass is standable");
+        };
+        let mut at = Point3D::new(x, y, z);
+        let (mut stepped, mut lcg) = (0, 12345u32);
+        for _ in 0..400 {
+            lcg = lcg.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            let direction = Direction::from_wire(((lcg >> 16) & 7) as u8).0;
+            if let StepOutcome::Stepped { position, .. } = step(&d, at, direction) {
+                assert!(!is_water(position.x, position.y)?, "{position:?}");
+                assert_eq!(
+                    d.walk_height(Facet::Felucca, position.x, position.y, position.z)?,
+                    Some(position.z)
+                );
+                assert!(d.mobiles_see(Facet::Felucca, at, position)?);
+                at = position;
+                stepped += 1;
+            }
+        }
+        assert!(stepped > 200, "only {stepped} of 400 steps succeeded");
+        // Generated blocks are cached like file blocks.
+        assert!(d.land_cache_stats(Facet::Felucca)?.hits > 0);
+        Ok(())
+    }
+
+    #[test]
+    fn overlay_edits_shadow_the_mounted_source_and_track_dirty_blocks() -> Result<(), DataError> {
+        let (d, terrain) = generated(0xA1)?;
+        let base = terrain.land_cell(40, 41);
+        let pos = BlockPos::of_tile(40, 41);
+
+        // Flatten a 3x3 square and wall its east side.
+        for y in 40..43 {
+            for x in 40..43 {
+                d.set_land(Facet::Felucca, x, y, LandCell { id: 3, z: 10 })?;
+            }
+        }
+        let at = Point3D::new(41, 41, 10);
+        assert!(step(&d, at, Direction::West).is_stepped());
+        d.add_static(Facet::Felucca, 42, 41, WALL, 10, 0)?;
+        assert!(step(&d, at, Direction::East).is_blocked());
+        assert_eq!(d.dirty_blocks(Facet::Felucca)?, vec![pos]);
+        assert_eq!(d.take_dirty_blocks(Facet::Felucca)?, vec![pos]);
+        assert!(d.dirty_blocks(Facet::Felucca)?.is_empty());
+
+        assert_eq!(
+            d.remove_statics(Facet::Felucca, 42, 41, |t| t.id == WALL)?,
+            1
+        );
+        assert!(step(&d, at, Direction::East).is_stepped());
+        // The mounted source never changes; reverting shows it again.
+        assert_eq!(terrain.land_cell(40, 41), base);
+        assert!(d.revert_block(Facet::Felucca, pos)?);
+        assert_eq!(d.land(Facet::Felucca, 40, 41)?, base);
+        assert_eq!(d.dirty_blocks(Facet::Felucca)?, vec![pos]);
+
+        // Whole-block replacement, with bounds checks.
+        let mut flat = terrain.land_block(BlockPos::new(0, 0))?;
+        flat.cells = [LandCell { id: 3, z: 0 }; 64];
+        d.set_land_block(Facet::Felucca, BlockPos::new(0, 0), flat)?;
+        assert_eq!(d.land(Facet::Felucca, 7, 7)?, LandCell { id: 3, z: 0 });
+        d.set_static_block(Facet::Felucca, BlockPos::new(0, 0), Vec::new())?;
+        assert!(d.statics(Facet::Felucca, 7, 7)?.is_empty());
+        assert!(
+            d.set_land_block(Facet::Felucca, BlockPos::new(32, 0), flat)
+                .is_err()
+        );
+        assert!(matches!(
+            d.set_land(Facet::Felucca, 256, 0, LandCell::ZERO),
+            Err(DataError::OutOfBounds { .. })
+        ));
+        assert!(d.set_land(Facet::Trammel, 0, 0, LandCell::ZERO).is_err());
         Ok(())
     }
 }
