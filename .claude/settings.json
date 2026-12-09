@@ -18,19 +18,13 @@
       "Bash(gh issue list:*)",
       "Bash(gh issue view:*)"
     ],
-    "ask": [
-      "Bash(git add:*)",
-      "Bash(gh pr create:*)",
-      "Bash(gh issue create:*)",
-      "Bash(cargo add:*)",
-      "Bash(cargo remove:*)"
-    ],
     "deny": [
       "Bash(git reset --hard:*)",
       "Bash(git clean -f:*)",
       "Bash(rm -rf /:*)",
       "Bash(sudo:*)"
-    ]
+    ],
+    "ask": []
   },
   "hooks": {
     "PostToolUse": [
