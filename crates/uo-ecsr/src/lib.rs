@@ -3,10 +3,20 @@
 //! Completely decoupled from `uo-net` and `tokio`.
 
 pub mod components;
+pub mod snapshot;
+pub mod spatial;
+pub mod visibility;
 pub mod world;
 
 pub use components::{
-    AlliedWith, Body, ContainedIn, EquipSlot, EquippedBy, Facing, HostileTo, Hue, InFacet, ItemTag,
-    MemberOf, MobileTag, Name, Position, SerialComponent, Stats, Vitals, WarMode, Weight,
+    AlliedWith, Body, ContainedIn, EquipSlot, EquippedBy, Facing, HeldBy, HostileTo, Hue, InFacet,
+    ItemTag, LiftOrigin, MemberOf, MobileTag, Name, Position, SerialComponent, Stats, Targeting,
+    Vitals, WarMode, Weight,
 };
+pub use snapshot::{
+    PrefabSnapshot, RelationKind, RelationTarget, SNAPSHOT_FORMAT_VERSION, SerialCursors,
+    SnapshotComponent, SnapshotEntity, SnapshotRelation, WorldSnapshot,
+};
+pub use spatial::{CELL_SIZE, GridCell, GridEntry, GridKind, SpatialGrid};
+pub use visibility::{ViewDiff, VisibilityTracker};
 pub use world::{EcsrError, EcsrWorld, MobileSnapshot, SerialAllocator};
