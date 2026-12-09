@@ -12,11 +12,13 @@ use crate::components::{
     ItemTag, LiftOrigin, MemberOf, MobileTag, Name, Position, SerialComponent, Stats, Targeting,
     Vitals, WarMode, Weight,
 };
+use crate::pipeline::{DEFAULT_TICK_DT, PhaseEntities, TickClock, TickHost, TickPhase, TickReport};
 use crate::snapshot::{
     PrefabSnapshot, RelationKind, RelationTarget, SNAPSHOT_FORMAT_VERSION, SerialCursors,
     SnapshotComponent, SnapshotEntity, SnapshotRelation, WorldSnapshot,
 };
 use crate::spatial::{GridKind, SpatialGrid};
+use crate::timer::{FiredTimer, TimerId, TimerPayload, TimerWheel};
 
 /// Errors produced by ECSR world operations.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -182,6 +184,11 @@ pub struct EcsrWorld {
     factions: HashMap<String, Entity>,
     prefabs: HashMap<String, Entity>,
     grid: SpatialGrid,
+    phases: PhaseEntities,
+    timers: TimerWheel,
+    tick: u64,
+    tick_dt: f32,
+    fired: Vec<FiredTimer>,
 }
 
 impl fmt::Debug for EcsrWorld {
@@ -192,6 +199,8 @@ impl fmt::Debug for EcsrWorld {
             .field("factions", &self.factions.len())
             .field("prefabs", &self.prefabs.len())
             .field("grid", &self.grid.len())
+            .field("tick", &self.tick)
+            .field("timers", &self.timers.len())
             .finish()
     }
 }
@@ -219,6 +228,11 @@ impl EcsrWorld {
         world.component::<Targeting>().add(flecs::Exclusive);
         world.component::<HostileTo>().add(flecs::Symmetric);
         world.component::<AlliedWith>().add(flecs::Symmetric);
+        let phases = PhaseEntities::register(&world);
+        world.set(TickClock {
+            tick: 0,
+            dt: DEFAULT_TICK_DT,
+        });
 
         // Create facet entities so `(InFacet, facet_entity)` is a real Entity-Entity pair.
         let mut facets = HashMap::new();
@@ -265,12 +279,139 @@ impl EcsrWorld {
             factions: HashMap::new(),
             prefabs,
             grid: SpatialGrid::new(),
+            phases,
+            timers: TimerWheel::new(),
+            tick: 0,
+            tick_dt: DEFAULT_TICK_DT,
+            fired: Vec::new(),
         }
     }
 
-    /// Advances the Flecs world by one deterministic simulation tick (`dt_secs`).
+    /// Runs every Flecs system once through the default pipeline (custom phases in
+    /// [`TickPhase`] order) without host hooks, timers or a tick increment.
+    /// Prefer [`Self::tick`] for the simulation loop.
     pub fn progress(&self, dt_secs: f32) -> bool {
         self.world.progress_time(dt_secs)
+    }
+
+    /// Runs one fixed-dt simulation tick.
+    ///
+    /// For each [`TickPhase`] in order: built-in work (the `Timers` phase fires due timers),
+    /// then `host.run_phase(phase, self)`, then the Flecs systems registered to that phase via
+    /// [`Self::phase_system`]. Wall clocks are never consulted: equal inputs give equal worlds.
+    pub fn tick(&mut self, host: &mut impl TickHost) -> TickReport {
+        self.tick += 1;
+        self.fired.clear();
+        self.world.set(TickClock {
+            tick: self.tick,
+            dt: self.tick_dt,
+        });
+        for phase in TickPhase::ALL {
+            if phase == TickPhase::Timers {
+                self.fired = self.timers.advance_to(self.tick);
+            }
+            host.run_phase(phase, self);
+            self.world
+                .run_pipeline_time(self.phases.pipeline(phase), self.tick_dt);
+        }
+        TickReport {
+            tick: self.tick,
+            fired: self.fired.clone(),
+        }
+    }
+
+    /// The last tick started by [`Self::tick`] (0 before the first tick).
+    #[must_use]
+    pub const fn current_tick(&self) -> u64 {
+        self.tick
+    }
+
+    /// Fixed step in seconds passed to Flecs systems.
+    #[must_use]
+    pub const fn tick_dt(&self) -> f32 {
+        self.tick_dt
+    }
+
+    /// Sets the fixed step in seconds (default [`DEFAULT_TICK_DT`]).
+    pub fn set_tick_dt(&mut self, dt_secs: f32) {
+        self.tick_dt = dt_secs;
+    }
+
+    /// Starts building a Flecs system that runs in `phase` (components `C`, e.g.
+    /// `&mut Vitals`). Systems in one phase run in registration order.
+    ///
+    /// Flecs systems may only touch plain value components; anything that moves an entity,
+    /// changes a relationship or (de)spawns MUST go through `EcsrWorld` methods from a
+    /// [`TickHost`], which keep the serial index and spatial grid consistent.
+    pub fn phase_system<C: QueryTuple>(
+        &self,
+        phase: TickPhase,
+        name: &str,
+    ) -> SystemBuilder<'_, C> {
+        let mut builder = self.world.system_named::<C>(name);
+        builder.kind(self.phases.phase(phase));
+        builder
+    }
+
+    /// Timers fired by the `Timers` phase of the current tick (empty before it ran).
+    #[must_use]
+    pub fn fired_timers(&self) -> &[FiredTimer] {
+        &self.fired
+    }
+
+    /// The timer wheel (read-only).
+    #[must_use]
+    pub fn timers(&self) -> &TimerWheel {
+        &self.timers
+    }
+
+    /// Schedules a timer on `target`, firing `delay_ticks` after the current tick (a delay of 0
+    /// counts as 1, i.e. the next tick). Despawning `target` cancels it.
+    pub fn schedule_timer(
+        &mut self,
+        target: Serial,
+        delay_ticks: u64,
+        payload: TimerPayload,
+    ) -> Result<TimerId, EcsrError> {
+        self.lookup_id(target)?;
+        let due = self.tick.saturating_add(delay_ticks.max(1));
+        Ok(self.timers.schedule_at(due, target, payload))
+    }
+
+    /// Cancels a pending timer. Returns `false` if it already fired or was cancelled.
+    pub fn cancel_timer(&mut self, id: TimerId) -> bool {
+        self.timers.cancel(id)
+    }
+
+    /// Points `mobile` at `target` through the exclusive `(Targeting, target)` pair, replacing
+    /// any previous target. Despawning the target clears the pair.
+    pub fn set_target(&mut self, mobile: Serial, target: Serial) -> Result<(), EcsrError> {
+        let mobile_id = self.require_mobile(mobile)?;
+        let target_id = self.lookup_id(target)?;
+        self.world
+            .entity_from_id(mobile_id)
+            .add((Targeting::id(), target_id));
+        Ok(())
+    }
+
+    /// Removes `mobile`'s target, returning the one it had.
+    pub fn clear_target(&mut self, mobile: Serial) -> Result<Option<Serial>, EcsrError> {
+        let previous = self.target_of(mobile)?;
+        let mobile_id = self.require_mobile(mobile)?;
+        self.world
+            .entity_from_id(mobile_id)
+            .remove((Targeting::id(), flecs::Wildcard::id()));
+        Ok(previous)
+    }
+
+    /// What `mobile` is currently targeting, if anything.
+    pub fn target_of(&self, mobile: Serial) -> Result<Option<Serial>, EcsrError> {
+        let mobile_id = self.require_mobile(mobile)?;
+        Ok(self
+            .world
+            .entity_from_id(mobile_id)
+            .target(Targeting::id(), 0)
+            .and_then(|target| self.serial_of(target.id())))
     }
 
     /// Ensures a named Faction/Guild entity exists and returns its Flecs entity ID.
@@ -368,6 +509,7 @@ impl EcsrWorld {
             .ok_or(EcsrError::UnknownSerial(serial))?;
         self.world.entity_from_id(id).destruct();
         self.grid.remove(serial);
+        self.timers.cancel_target(serial);
         Ok(())
     }
 
