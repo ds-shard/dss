@@ -1,0 +1,72 @@
+//! End to end: a live `EcsrWorld` saved to a WAL SQLite file and rebuilt from it.
+#![allow(clippy::expect_used)]
+
+use uo_db::WorldDb;
+use uo_ecsr::EcsrWorld;
+use uo_types::{Facet, Layer, Point3D};
+
+#[test]
+fn live_world_survives_a_save_and_reload_from_disk() {
+    let mut world = EcsrWorld::new();
+    let hero = world
+        .spawn_mobile(
+            "Hero",
+            Some("Human"),
+            Facet::Felucca,
+            Point3D::new(1495, 1629, 10),
+            None,
+        )
+        .expect("spawn hero");
+    let foe = world
+        .spawn_mobile(
+            "Foe",
+            None,
+            Facet::Felucca,
+            Point3D::new(1497, 1629, 10),
+            Some(0x0009),
+        )
+        .expect("spawn foe");
+    let pack = world.spawn_item("Pack", None, Some(0x0E75)).expect("pack");
+    let sword = world
+        .spawn_item("Sword", Some("IronLongsword"), None)
+        .expect("sword");
+    let gem = world.spawn_item("Gem", None, Some(0x0F10)).expect("gem");
+    world
+        .equip_item(pack, hero, Layer::Backpack)
+        .expect("equip");
+    world.put_in_container(sword, pack).expect("contain");
+    world
+        .place_item_on_ground(gem, Facet::Felucca, Point3D::new(1496, 1629, 10))
+        .expect("ground");
+    world.lift_item(hero, gem).expect("held across the save");
+    world.set_hostile(hero, foe).expect("hostile");
+    world.join_faction(hero, "Britain").expect("faction");
+
+    let dir = std::env::temp_dir().join(format!("uo-db-ecsr-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("world.db");
+    let snapshot = world.snapshot();
+    {
+        let mut db = WorldDb::open(&path).expect("open");
+        db.save_world(&snapshot).expect("save");
+        db.checkpoint().expect("checkpoint");
+    }
+
+    let loaded = WorldDb::open(&path)
+        .expect("reopen")
+        .load_world()
+        .expect("load")
+        .expect("a saved world");
+    assert_eq!(loaded, snapshot, "SQLite round trip is lossless");
+
+    let restored = EcsrWorld::from_snapshot(&loaded).expect("restore");
+    assert_eq!(restored.snapshot(), snapshot);
+    assert_eq!(restored.held_item(hero), Some(gem));
+    assert!(restored.are_hostile(foe, hero).expect("symmetric"));
+    assert_eq!(
+        restored.items_in_container(pack).expect("pack"),
+        vec![sword]
+    );
+
+    std::fs::remove_dir_all(&dir).expect("cleanup");
+}

@@ -1,0 +1,865 @@
+//! JSON mapping for persisted components.
+//!
+//! `uo-ecsr` deliberately does not depend on `serde`, so none of its types implement
+//! `Serialize` or `Deserialize`. Every persisted component therefore has a private JSON mirror
+//! in this module, and both directions are wired through `match` expressions without wildcard
+//! arms: adding a variant to [`SnapshotComponent`] or to a mapped `uo-types` enum fails to
+//! compile until it has been given a storage form.
+//!
+//! # Storage format
+//!
+//! * Each component is one JSON object with a fixed set of required fields. Unknown fields,
+//!   missing fields and out-of-range numbers are errors, so nothing is skipped silently.
+//! * `uo-types` enums are stored by name (`"East"`, `"OneHanded"`, `"Murderer"`). A stored
+//!   name that matches no variant is an error.
+//! * Serials inside JSON are written exactly as [`Serial`] displays them (`"0x40000001"`).
+
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use uo_ecsr::{
+    Body, EquipSlot, Facing, Hue, LiftOrigin, Name, Position, SnapshotComponent, Stats, Vitals,
+    WarMode, Weight,
+};
+use uo_types::{Direction, Layer, Notoriety, Point3D, Serial};
+
+use crate::error::DbError;
+
+/// Defines both directions of a `uo-types` enum's storage names.
+///
+/// The forward function matches every variant explicitly, so a new variant breaks the build
+/// until it is assigned a storage name. The reverse function yields `None` for unknown names.
+macro_rules! storage_names {
+    ($to:ident, $from:ident, $ty:ty { $($variant:path => $name:literal),+ $(,)? }) => {
+        fn $to(value: $ty) -> &'static str {
+            match value {
+                $($variant => $name,)+
+            }
+        }
+
+        fn $from(name: &str) -> Option<$ty> {
+            match name {
+                $($name => Some($variant),)+
+                _ => None,
+            }
+        }
+    };
+}
+
+storage_names!(
+    direction_name,
+    direction_from_name,
+    Direction {
+        Direction::North => "North",
+        Direction::Right => "Right",
+        Direction::East => "East",
+        Direction::Down => "Down",
+        Direction::South => "South",
+        Direction::Left => "Left",
+        Direction::West => "West",
+        Direction::Up => "Up",
+    }
+);
+
+storage_names!(
+    layer_name,
+    layer_from_name,
+    Layer {
+        Layer::OneHanded => "OneHanded",
+        Layer::TwoHanded => "TwoHanded",
+        Layer::Shoes => "Shoes",
+        Layer::Pants => "Pants",
+        Layer::Shirt => "Shirt",
+        Layer::Helm => "Helm",
+        Layer::Gloves => "Gloves",
+        Layer::Ring => "Ring",
+        Layer::Talisman => "Talisman",
+        Layer::Neck => "Neck",
+        Layer::Hair => "Hair",
+        Layer::Waist => "Waist",
+        Layer::InnerTorso => "InnerTorso",
+        Layer::Bracelet => "Bracelet",
+        Layer::FacialHair => "FacialHair",
+        Layer::MiddleTorso => "MiddleTorso",
+        Layer::Earrings => "Earrings",
+        Layer::Arms => "Arms",
+        Layer::Cloak => "Cloak",
+        Layer::Backpack => "Backpack",
+        Layer::OuterTorso => "OuterTorso",
+        Layer::OuterLegs => "OuterLegs",
+        Layer::Mount => "Mount",
+        Layer::Bank => "Bank",
+    }
+);
+
+storage_names!(
+    notoriety_name,
+    notoriety_from_name,
+    Notoriety {
+        Notoriety::Innocent => "Innocent",
+        Notoriety::Ally => "Ally",
+        Notoriety::CanBeAttacked => "CanBeAttacked",
+        Notoriety::Criminal => "Criminal",
+        Notoriety::Enemy => "Enemy",
+        Notoriety::Murderer => "Murderer",
+        Notoriety::Invulnerable => "Invulnerable",
+    }
+);
+
+/// A [`Point3D`]: `{"x": 1495, "y": 1629, "z": 10}`. Doubles as the mirror of [`Position`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PointJson {
+    x: u16,
+    y: u16,
+    z: i8,
+}
+
+/// `{"name": "Aldric"}`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NameJson {
+    name: String,
+}
+
+/// `{"direction": "East", "running": true}`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FacingJson {
+    direction: String,
+    running: bool,
+}
+
+/// `{"body": 400}`
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BodyJson {
+    body: u16,
+}
+
+/// `{"hue": 1002}`
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HueJson {
+    hue: u16,
+}
+
+/// `{"layer": "OneHanded"}`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EquipSlotJson {
+    layer: String,
+}
+
+/// `{"weight": 7}`
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WeightJson {
+    weight: u16,
+}
+
+/// `{"str": 60, "dex": 50, "int": 40}`
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StatsJson {
+    str: u16,
+    dex: u16,
+    int: u16,
+}
+
+/// `{"hits": 100, "hits_max": 100, "stam": 100, "stam_max": 100, "mana": 100, "mana_max": 100}`
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VitalsJson {
+    hits: u16,
+    hits_max: u16,
+    stam: u16,
+    stam_max: u16,
+    mana: u16,
+    mana_max: u16,
+}
+
+/// `{"active": true, "notoriety": "Murderer"}`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WarModeJson {
+    active: bool,
+    notoriety: String,
+}
+
+/// `{"Ground": {"pos": {...}}}`, `{"Container": {"container": "0x40000001"}}` or
+/// `{"Equipped": {"mobile": "0x00000002", "layer": "OneHanded"}}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+enum LiftOriginJson {
+    /// Lifted from the ground at `pos`.
+    Ground {
+        /// Ground position before the lift.
+        pos: PointJson,
+    },
+    /// Lifted out of `container`.
+    Container {
+        /// Container serial as hexadecimal text.
+        container: String,
+    },
+    /// Unequipped from `mobile`.
+    Equipped {
+        /// Wearing mobile serial as hexadecimal text.
+        mobile: String,
+        /// Layer it occupied, by name.
+        layer: String,
+    },
+}
+
+/// One element of a prefab's `components_json` array: `{"type": "Body", "data": {"body": 400}}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ComponentEntryJson {
+    #[serde(rename = "type")]
+    type_name: String,
+    data: serde_json::Value,
+}
+
+/// A JSON mirror of one persisted component payload.
+trait ComponentJson: Sized + Serialize + DeserializeOwned {
+    /// The `uo_ecsr` component mirrored by this document.
+    type Domain;
+
+    /// Builds the JSON document for `value`.
+    fn from_domain(value: &Self::Domain) -> Self;
+
+    /// Rebuilds the component, rejecting stored values that have no `uo_ecsr` equivalent.
+    fn into_domain(self, context: &str) -> Result<Self::Domain, DbError>;
+}
+
+impl From<Point3D> for PointJson {
+    fn from(value: Point3D) -> Self {
+        Self {
+            x: value.x,
+            y: value.y,
+            z: value.z,
+        }
+    }
+}
+
+impl From<PointJson> for Point3D {
+    fn from(value: PointJson) -> Self {
+        Self::new(value.x, value.y, value.z)
+    }
+}
+
+impl ComponentJson for NameJson {
+    type Domain = Name;
+
+    fn from_domain(value: &Name) -> Self {
+        Self {
+            name: value.0.clone(),
+        }
+    }
+
+    fn into_domain(self, _context: &str) -> Result<Name, DbError> {
+        Ok(Name(self.name))
+    }
+}
+
+impl ComponentJson for PointJson {
+    type Domain = Position;
+
+    fn from_domain(value: &Position) -> Self {
+        Self::from(value.0)
+    }
+
+    fn into_domain(self, _context: &str) -> Result<Position, DbError> {
+        Ok(Position(self.into()))
+    }
+}
+
+impl ComponentJson for FacingJson {
+    type Domain = Facing;
+
+    fn from_domain(value: &Facing) -> Self {
+        Self {
+            direction: direction_name(value.direction).to_string(),
+            running: value.running,
+        }
+    }
+
+    fn into_domain(self, context: &str) -> Result<Facing, DbError> {
+        let direction = direction_from_name(&self.direction).ok_or_else(|| {
+            DbError::invalid(
+                context,
+                format_args!("unknown direction {:?}", self.direction),
+            )
+        })?;
+        Ok(Facing {
+            direction,
+            running: self.running,
+        })
+    }
+}
+
+impl ComponentJson for BodyJson {
+    type Domain = Body;
+
+    fn from_domain(value: &Body) -> Self {
+        Self { body: value.0 }
+    }
+
+    fn into_domain(self, _context: &str) -> Result<Body, DbError> {
+        Ok(Body(self.body))
+    }
+}
+
+impl ComponentJson for HueJson {
+    type Domain = Hue;
+
+    fn from_domain(value: &Hue) -> Self {
+        Self { hue: value.0 }
+    }
+
+    fn into_domain(self, _context: &str) -> Result<Hue, DbError> {
+        Ok(Hue(self.hue))
+    }
+}
+
+impl ComponentJson for EquipSlotJson {
+    type Domain = EquipSlot;
+
+    fn from_domain(value: &EquipSlot) -> Self {
+        Self {
+            layer: layer_name(value.0).to_string(),
+        }
+    }
+
+    fn into_domain(self, context: &str) -> Result<EquipSlot, DbError> {
+        let layer = layer_from_name(&self.layer).ok_or_else(|| {
+            DbError::invalid(context, format_args!("unknown layer {:?}", self.layer))
+        })?;
+        Ok(EquipSlot(layer))
+    }
+}
+
+impl ComponentJson for WeightJson {
+    type Domain = Weight;
+
+    fn from_domain(value: &Weight) -> Self {
+        Self { weight: value.0 }
+    }
+
+    fn into_domain(self, _context: &str) -> Result<Weight, DbError> {
+        Ok(Weight(self.weight))
+    }
+}
+
+impl ComponentJson for StatsJson {
+    type Domain = Stats;
+
+    fn from_domain(value: &Stats) -> Self {
+        Self {
+            str: value.str_val,
+            dex: value.dex_val,
+            int: value.int_val,
+        }
+    }
+
+    fn into_domain(self, _context: &str) -> Result<Stats, DbError> {
+        Ok(Stats {
+            str_val: self.str,
+            dex_val: self.dex,
+            int_val: self.int,
+        })
+    }
+}
+
+impl ComponentJson for VitalsJson {
+    type Domain = Vitals;
+
+    fn from_domain(value: &Vitals) -> Self {
+        Self {
+            hits: value.hits,
+            hits_max: value.hits_max,
+            stam: value.stam,
+            stam_max: value.stam_max,
+            mana: value.mana,
+            mana_max: value.mana_max,
+        }
+    }
+
+    fn into_domain(self, _context: &str) -> Result<Vitals, DbError> {
+        Ok(Vitals {
+            hits: self.hits,
+            hits_max: self.hits_max,
+            stam: self.stam,
+            stam_max: self.stam_max,
+            mana: self.mana,
+            mana_max: self.mana_max,
+        })
+    }
+}
+
+impl ComponentJson for WarModeJson {
+    type Domain = WarMode;
+
+    fn from_domain(value: &WarMode) -> Self {
+        Self {
+            active: value.active,
+            notoriety: notoriety_name(value.notoriety).to_string(),
+        }
+    }
+
+    fn into_domain(self, context: &str) -> Result<WarMode, DbError> {
+        let notoriety = notoriety_from_name(&self.notoriety).ok_or_else(|| {
+            DbError::invalid(
+                context,
+                format_args!("unknown notoriety {:?}", self.notoriety),
+            )
+        })?;
+        Ok(WarMode {
+            active: self.active,
+            notoriety,
+        })
+    }
+}
+
+impl ComponentJson for LiftOriginJson {
+    type Domain = LiftOrigin;
+
+    fn from_domain(value: &LiftOrigin) -> Self {
+        match value {
+            LiftOrigin::Ground { pos } => Self::Ground { pos: (*pos).into() },
+            LiftOrigin::Container { container } => Self::Container {
+                container: container.to_string(),
+            },
+            LiftOrigin::Equipped { mobile, layer } => Self::Equipped {
+                mobile: mobile.to_string(),
+                layer: layer_name(*layer).to_string(),
+            },
+        }
+    }
+
+    fn into_domain(self, context: &str) -> Result<LiftOrigin, DbError> {
+        match self {
+            Self::Ground { pos } => Ok(LiftOrigin::Ground { pos: pos.into() }),
+            Self::Container { container } => Ok(LiftOrigin::Container {
+                container: parse_serial(&container, context)?,
+            }),
+            Self::Equipped { mobile, layer } => {
+                let layer = layer_from_name(&layer).ok_or_else(|| {
+                    DbError::invalid(context, format_args!("unknown layer {layer:?}"))
+                })?;
+                Ok(LiftOrigin::Equipped {
+                    mobile: parse_serial(&mobile, context)?,
+                    layer,
+                })
+            }
+        }
+    }
+}
+
+/// Parses the hexadecimal text form of a [`Serial`] (`"0x40000001"`).
+fn parse_serial(text: &str, context: &str) -> Result<Serial, DbError> {
+    let digits = text
+        .strip_prefix("0x")
+        .or_else(|| text.strip_prefix("0X"))
+        .unwrap_or(text);
+    u32::from_str_radix(digits, 16)
+        .map(Serial::new)
+        .map_err(|_| {
+            DbError::invalid(
+                context,
+                format_args!("invalid serial {text:?}: expected 0x-prefixed hexadecimal"),
+            )
+        })
+}
+
+/// Serializes the JSON mirror of `value`.
+fn encode<J: ComponentJson>(value: &J::Domain) -> Result<String, DbError> {
+    serde_json::to_string(&J::from_domain(value)).map_err(DbError::from)
+}
+
+/// Parses `json` as the mirror `J` and rebuilds the component it stores.
+fn decode<J: ComponentJson>(json: &str, context: &str) -> Result<J::Domain, DbError> {
+    // serde also accepts a struct encoded as a positional sequence, which this crate never
+    // writes: a document that is not an object did not come from `uo-db`.
+    if !json.trim_start().starts_with('{') {
+        return Err(DbError::invalid(
+            context,
+            "malformed JSON (expected an object)",
+        ));
+    }
+    let parsed: J = serde_json::from_str(json)
+        .map_err(|err| DbError::invalid(context, format_args!("malformed JSON ({err})")))?;
+    parsed.into_domain(context)
+}
+
+/// Encodes one component as the `data_json` text stored beside its
+/// [`SnapshotComponent::type_name`].
+pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, DbError> {
+    match component {
+        SnapshotComponent::Name(value) => encode::<NameJson>(value),
+        SnapshotComponent::Position(value) => encode::<PointJson>(value),
+        SnapshotComponent::Facing(value) => encode::<FacingJson>(value),
+        SnapshotComponent::Body(value) => encode::<BodyJson>(value),
+        SnapshotComponent::Hue(value) => encode::<HueJson>(value),
+        SnapshotComponent::EquipSlot(value) => encode::<EquipSlotJson>(value),
+        SnapshotComponent::Weight(value) => encode::<WeightJson>(value),
+        SnapshotComponent::Stats(value) => encode::<StatsJson>(value),
+        SnapshotComponent::Vitals(value) => encode::<VitalsJson>(value),
+        SnapshotComponent::WarMode(value) => encode::<WarModeJson>(value),
+        SnapshotComponent::LiftOrigin(value) => encode::<LiftOriginJson>(value),
+    }
+}
+
+/// Decodes the `data_json` of one component row. `context` names the row in error messages.
+///
+/// The type keys are the strings [`SnapshotComponent::type_name`] returns; any other key is an
+/// error rather than a silently skipped component.
+pub(crate) fn decode_component(
+    type_name: &str,
+    json: &str,
+    context: &str,
+) -> Result<SnapshotComponent, DbError> {
+    match type_name {
+        "Name" => decode::<NameJson>(json, context).map(SnapshotComponent::Name),
+        "Position" => decode::<PointJson>(json, context).map(SnapshotComponent::Position),
+        "Facing" => decode::<FacingJson>(json, context).map(SnapshotComponent::Facing),
+        "Body" => decode::<BodyJson>(json, context).map(SnapshotComponent::Body),
+        "Hue" => decode::<HueJson>(json, context).map(SnapshotComponent::Hue),
+        "EquipSlot" => decode::<EquipSlotJson>(json, context).map(SnapshotComponent::EquipSlot),
+        "Weight" => decode::<WeightJson>(json, context).map(SnapshotComponent::Weight),
+        "Stats" => decode::<StatsJson>(json, context).map(SnapshotComponent::Stats),
+        "Vitals" => decode::<VitalsJson>(json, context).map(SnapshotComponent::Vitals),
+        "WarMode" => decode::<WarModeJson>(json, context).map(SnapshotComponent::WarMode),
+        "LiftOrigin" => decode::<LiftOriginJson>(json, context).map(SnapshotComponent::LiftOrigin),
+        other => Err(DbError::invalid(
+            context,
+            format_args!("unknown component type {other:?}"),
+        )),
+    }
+}
+
+/// Encodes a prefab's components as one JSON array, in the order they are given.
+pub(crate) fn encode_components(
+    components: &[SnapshotComponent],
+    context: &str,
+) -> Result<String, DbError> {
+    reject_duplicate_types(components, context)?;
+    let mut entries = Vec::with_capacity(components.len());
+    for component in components {
+        entries.push(ComponentEntryJson {
+            type_name: component.type_name().to_string(),
+            data: serde_json::from_str(&encode_component(component)?)?,
+        });
+    }
+    serde_json::to_string(&entries).map_err(DbError::from)
+}
+
+/// Decodes a prefab's JSON array of components and returns them sorted by
+/// [`SnapshotComponent::type_name`].
+pub(crate) fn decode_components(
+    json: &str,
+    context: &str,
+) -> Result<Vec<SnapshotComponent>, DbError> {
+    let entries: Vec<ComponentEntryJson> = serde_json::from_str(json).map_err(|err| {
+        DbError::invalid(context, format_args!("malformed component list ({err})"))
+    })?;
+    let mut components = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let data = serde_json::to_string(&entry.data)?;
+        components.push(decode_component(&entry.type_name, &data, context)?);
+    }
+    components.sort_by(|a, b| a.type_name().cmp(b.type_name()));
+    reject_duplicate_types(&components, context)?;
+    Ok(components)
+}
+
+/// Rejects a component list that carries the same component type twice, mirroring the
+/// `(serial, component_type)` primary key that protects entity components.
+fn reject_duplicate_types(components: &[SnapshotComponent], context: &str) -> Result<(), DbError> {
+    let mut names: Vec<&str> = components
+        .iter()
+        .map(SnapshotComponent::type_name)
+        .collect();
+    names.sort_unstable();
+    let duplicate = names
+        .iter()
+        .zip(names.iter().skip(1))
+        .find_map(|(first, second)| (first == second).then_some(*first));
+    match duplicate {
+        Some(name) => Err(DbError::invalid(
+            context,
+            format_args!("duplicate component type {name}"),
+        )),
+        None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use super::*;
+    use SnapshotComponent::{
+        Body as BodyComponent, EquipSlot as EquipSlotComponent, Facing as FacingComponent,
+        Hue as HueComponent, LiftOrigin as LiftOriginComponent, Name as NameComponent,
+        Position as PositionComponent, Stats as StatsComponent, Vitals as VitalsComponent,
+        WarMode as WarModeComponent, Weight as WeightComponent,
+    };
+
+    /// One sample per way a component can be stored, paired with the exact JSON text it must
+    /// keep producing: the stored format must never drift for an existing database.
+    ///
+    /// Add a sample for every new variant or enum name.
+    fn samples() -> Vec<(SnapshotComponent, &'static str)> {
+        vec![
+            (
+                NameComponent(Name("Aldric".to_string())),
+                r#"{"name":"Aldric"}"#,
+            ),
+            (
+                PositionComponent(Position(Point3D::new(1495, 1629, -128))),
+                r#"{"x":1495,"y":1629,"z":-128}"#,
+            ),
+            (
+                FacingComponent(Facing {
+                    direction: Direction::Left,
+                    running: true,
+                }),
+                r#"{"direction":"Left","running":true}"#,
+            ),
+            (BodyComponent(Body(400)), r#"{"body":400}"#),
+            (HueComponent(Hue(1002)), r#"{"hue":1002}"#),
+            (
+                EquipSlotComponent(EquipSlot(Layer::Bank)),
+                r#"{"layer":"Bank"}"#,
+            ),
+            (WeightComponent(Weight(7)), r#"{"weight":7}"#),
+            (
+                StatsComponent(Stats {
+                    str_val: 60,
+                    dex_val: 50,
+                    int_val: 40,
+                }),
+                r#"{"str":60,"dex":50,"int":40}"#,
+            ),
+            (
+                VitalsComponent(Vitals {
+                    hits: 1,
+                    hits_max: 2,
+                    stam: 3,
+                    stam_max: 4,
+                    mana: 5,
+                    mana_max: 6,
+                }),
+                r#"{"hits":1,"hits_max":2,"stam":3,"stam_max":4,"mana":5,"mana_max":6}"#,
+            ),
+            (
+                WarModeComponent(WarMode {
+                    active: true,
+                    notoriety: Notoriety::Criminal,
+                }),
+                r#"{"active":true,"notoriety":"Criminal"}"#,
+            ),
+            (
+                LiftOriginComponent(LiftOrigin::Ground {
+                    pos: Point3D::new(1, 2, 3),
+                }),
+                r#"{"Ground":{"pos":{"x":1,"y":2,"z":3}}}"#,
+            ),
+            (
+                LiftOriginComponent(LiftOrigin::Container {
+                    container: Serial::new(0x4000_0001),
+                }),
+                r#"{"Container":{"container":"0x40000001"}}"#,
+            ),
+            (
+                LiftOriginComponent(LiftOrigin::Equipped {
+                    mobile: Serial::new(0x0000_0002),
+                    layer: Layer::OneHanded,
+                }),
+                r#"{"Equipped":{"mobile":"0x00000002","layer":"OneHanded"}}"#,
+            ),
+        ]
+    }
+
+    #[test]
+    fn every_component_variant_keeps_its_pinned_json_shape() {
+        let mut variants = std::collections::BTreeSet::new();
+        for (component, json) in samples() {
+            variants.insert(component.type_name());
+            let context = format!("component {} of entity 0x00000001", component.type_name());
+
+            assert_eq!(
+                encode_component(&component).expect("encoding cannot fail"),
+                json
+            );
+            assert_eq!(
+                decode_component(component.type_name(), json, &context).expect("every key decodes"),
+                component
+            );
+        }
+        assert_eq!(
+            variants,
+            [
+                "Body",
+                "EquipSlot",
+                "Facing",
+                "Hue",
+                "LiftOrigin",
+                "Name",
+                "Position",
+                "Stats",
+                "Vitals",
+                "WarMode",
+                "Weight",
+            ]
+            .into_iter()
+            .collect(),
+            "a component variant was added without a pinned sample"
+        );
+    }
+
+    #[test]
+    fn a_prefab_component_list_keeps_its_pinned_json_shape() {
+        let components = vec![
+            BodyComponent(Body(0x0F61)),
+            WeightComponent(Weight(7)),
+            HueComponent(Hue(0)),
+            NameComponent(Name("Sword".to_string())),
+        ];
+        assert_eq!(
+            encode_components(&components, "prefab \"Sword\"").expect("encoding cannot fail"),
+            r#"[{"type":"Body","data":{"body":3937}},{"type":"Weight","data":{"weight":7}},{"type":"Hue","data":{"hue":0}},{"type":"Name","data":{"name":"Sword"}}]"#
+        );
+        // Whatever order the list is stored in, it loads back sorted by type name.
+        assert_eq!(
+            decode_components(
+                r#"[{"type":"Weight","data":{"weight":7}},{"type":"Body","data":{"body":3937}}]"#,
+                "prefab \"Sword\""
+            )
+            .expect("valid list"),
+            vec![BodyComponent(Body(0x0F61)), WeightComponent(Weight(7)),]
+        );
+        assert_eq!(
+            decode_components("[]", "prefab \"Empty\"").expect("an empty list is valid"),
+            Vec::new()
+        );
+    }
+
+    #[test]
+    fn every_enum_variant_has_a_distinct_storage_name() {
+        let directions = [
+            Direction::North,
+            Direction::Right,
+            Direction::East,
+            Direction::Down,
+            Direction::South,
+            Direction::Left,
+            Direction::West,
+            Direction::Up,
+        ];
+        let layers = [
+            Layer::OneHanded,
+            Layer::TwoHanded,
+            Layer::Shoes,
+            Layer::Pants,
+            Layer::Shirt,
+            Layer::Helm,
+            Layer::Gloves,
+            Layer::Ring,
+            Layer::Talisman,
+            Layer::Neck,
+            Layer::Hair,
+            Layer::Waist,
+            Layer::InnerTorso,
+            Layer::Bracelet,
+            Layer::FacialHair,
+            Layer::MiddleTorso,
+            Layer::Earrings,
+            Layer::Arms,
+            Layer::Cloak,
+            Layer::Backpack,
+            Layer::OuterTorso,
+            Layer::OuterLegs,
+            Layer::Mount,
+            Layer::Bank,
+        ];
+        let notorieties = [
+            Notoriety::Innocent,
+            Notoriety::Ally,
+            Notoriety::CanBeAttacked,
+            Notoriety::Criminal,
+            Notoriety::Enemy,
+            Notoriety::Murderer,
+            Notoriety::Invulnerable,
+        ];
+
+        let names: Vec<&str> = directions
+            .iter()
+            .map(|value| direction_name(*value))
+            .collect();
+        let distinct: std::collections::BTreeSet<&str> = names.iter().copied().collect();
+        assert_eq!(distinct.len(), directions.len(), "direction names collide");
+        for value in directions {
+            assert_eq!(direction_from_name(direction_name(value)), Some(value));
+        }
+
+        let names: Vec<&str> = layers.iter().map(|value| layer_name(*value)).collect();
+        let distinct: std::collections::BTreeSet<&str> = names.iter().copied().collect();
+        assert_eq!(distinct.len(), layers.len(), "layer names collide");
+        for value in layers {
+            assert_eq!(layer_from_name(layer_name(value)), Some(value));
+        }
+
+        let names: Vec<&str> = notorieties
+            .iter()
+            .map(|value| notoriety_name(*value))
+            .collect();
+        let distinct: std::collections::BTreeSet<&str> = names.iter().copied().collect();
+        assert_eq!(distinct.len(), notorieties.len(), "notoriety names collide");
+        for value in notorieties {
+            assert_eq!(notoriety_from_name(notoriety_name(value)), Some(value));
+        }
+    }
+
+    #[test]
+    fn names_and_component_types_this_build_does_not_know_are_errors() {
+        assert_eq!(direction_from_name("north"), None);
+        assert_eq!(direction_from_name(""), None);
+        assert_eq!(layer_from_name("1"), None);
+        assert_eq!(notoriety_from_name("Blue"), None);
+
+        let err = decode_component("Shield", "{}", "component Shield of entity 0x00000001")
+            .expect_err("an unknown component type is an error");
+        assert_eq!(
+            err.to_string(),
+            "invalid world snapshot: component Shield of entity 0x00000001: unknown component \
+             type \"Shield\""
+        );
+
+        let err = decode_component("Name", r#"{"name":"x","extra":1}"#, "ctx")
+            .expect_err("an unknown field is an error");
+        let message = err.to_string();
+        assert!(
+            message
+                .starts_with("invalid world snapshot: ctx: malformed JSON (unknown field `extra`"),
+            "{message}"
+        );
+
+        let err = decode_component("Position", "[1, 2, 3]", "ctx")
+            .expect_err("a positional sequence is not a stored component");
+        assert_eq!(
+            err.to_string(),
+            "invalid world snapshot: ctx: malformed JSON (expected an object)"
+        );
+
+        let err = parse_serial("0x1_0000_0000", "ctx").expect_err("serials must fit a u32");
+        assert!(
+            err.to_string()
+                .starts_with("invalid world snapshot: ctx: invalid serial"),
+            "{err}"
+        );
+        assert_eq!(
+            parse_serial("0x40000001", "ctx").expect("canonical form"),
+            Serial::new(0x4000_0001)
+        );
+        assert_eq!(parse_serial("1", "ctx").expect("no prefix"), Serial::new(1));
+    }
+}
