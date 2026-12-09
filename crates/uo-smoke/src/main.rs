@@ -4,6 +4,11 @@
 //! world entry, ping, movement sequence validation/recovery, and Unicode speech echo against
 //! either an in-process `uo-world` shard (`--self-hosted`) or an external `uo-server`
 //! (`--addr <ip:port>`).
+//!
+//! `--json-bot [--self-hosted | --connect <host:port>] [--account <name>]` instead runs the
+//! line-delimited JSON playtest driver in [`json_bot`] over stdin/stdout.
+
+mod json_bot;
 
 use std::env;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -30,6 +35,20 @@ const PING_SEQ: u8 = 42;
 enum SmokeMode {
     SelfHosted,
     External(SocketAddr),
+}
+
+/// Where the JSON bot logs in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum BotTarget {
+    SelfHosted,
+    Connect(String),
+}
+
+/// Top-level CLI mode.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Cli {
+    Smoke(SmokeMode),
+    JsonBot { target: BotTarget, account: String },
 }
 
 #[derive(Debug)]
@@ -145,6 +164,11 @@ impl SmokeClient {
         }
     }
 
+    /// Hands the socket, Huffman state and any already-decoded bytes to a long-lived reader.
+    fn into_parts(self) -> (TcpStream, Option<HuffmanDecoder>, Vec<u8>) {
+        (self.stream, self.huffman, self.decoded_buf)
+    }
+
     async fn shutdown(mut self) {
         let _ = self.stream.shutdown().await;
     }
@@ -183,6 +207,42 @@ fn try_extract_frame(
     Ok(Some(frame))
 }
 
+fn parse_cli<I>(args: I) -> Result<Cli, String>
+where
+    I: IntoIterator<Item = String>,
+{
+    let args: Vec<String> = args.into_iter().collect();
+    if args.first().map(String::as_str) != Some("--json-bot") {
+        return parse_args(args).map(Cli::Smoke);
+    }
+    let mut target = BotTarget::SelfHosted;
+    let mut account = json_bot::DEFAULT_BOT_ACCOUNT.to_string();
+    let mut iter = args.into_iter().skip(1);
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--self-hosted" => target = BotTarget::SelfHosted,
+            "--connect" => {
+                let raw = iter
+                    .next()
+                    .ok_or_else(|| "missing <host:port> after --connect".to_string())?;
+                target = BotTarget::Connect(raw);
+            }
+            "--account" => {
+                account = iter
+                    .next()
+                    .filter(|a| !a.trim().is_empty())
+                    .ok_or_else(|| "missing <name> after --account".to_string())?;
+            }
+            other => {
+                return Err(format!(
+                    "unknown --json-bot argument '{other}'. Usage: uo-smoke --json-bot [--self-hosted | --connect <host:port>] [--account <name>]"
+                ));
+            }
+        }
+    }
+    Ok(Cli::JsonBot { target, account })
+}
+
 fn parse_args<I>(args: I) -> Result<SmokeMode, String>
 where
     I: IntoIterator<Item = String>,
@@ -216,7 +276,7 @@ where
             Ok(SmokeMode::External(addr))
         }
         other => Err(format!(
-            "unknown argument '{other}'. Usage: uo-smoke [--self-hosted | --addr <ip:port>]"
+            "unknown argument '{other}'. Usage: uo-smoke [--self-hosted | --addr <ip:port>] | --json-bot [--self-hosted | --connect <host:port>] [--account <name>]"
         )),
     }
 }
@@ -649,17 +709,65 @@ async fn run(mode: SmokeMode) -> Result<(), String> {
     }
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
-    let mode = match parse_args(env::args().skip(1)) {
-        Ok(m) => m,
+/// Runs the JSON bot over the process stdin/stdout. Diagnostics go to stderr only.
+async fn run_bot(target: BotTarget, account: String) -> Result<(), String> {
+    let (addr, shard) = match target {
+        BotTarget::SelfHosted => {
+            let bind_addr = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+            let shard = spawn_shard(ShardConfig::for_bind(bind_addr))
+                .await
+                .map_err(|e| format!("failed to boot self-hosted uo-world shard: {e}"))?;
+            (shard.local_addr, Some(shard))
+        }
+        BotTarget::Connect(raw) => {
+            let addr = tokio::net::lookup_host(raw.as_str())
+                .await
+                .map_err(|e| format!("failed to resolve '{raw}': {e}"))?
+                .next()
+                .ok_or_else(|| format!("'{raw}' resolved to no address"))?;
+            (addr, None)
+        }
+    };
+    let result = Box::pin(json_bot::run_json_bot(
+        tokio::io::stdin(),
+        tokio::io::stdout(),
+        addr,
+        &account,
+    ))
+    .await;
+    if let Some(shard) = shard {
+        shard.shutdown_and_wait().await;
+    }
+    result.map(|_| ())
+}
+
+fn main() -> ExitCode {
+    let cli = match parse_cli(env::args().skip(1)) {
+        Ok(c) => c,
         Err(err) => {
             eprintln!("[smoke] argument error: {err}");
             return ExitCode::FAILURE;
         }
     };
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(err) => {
+            eprintln!("[smoke] failed to start tokio runtime: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
 
-    match run(mode).await {
+    let result = match cli {
+        Cli::Smoke(mode) => runtime.block_on(run(mode)),
+        Cli::JsonBot { target, account } => runtime.block_on(run_bot(target, account)),
+    };
+    // tokio's stdin reader parks a blocking thread that cannot be cancelled; do not wait on it.
+    runtime.shutdown_timeout(Duration::from_millis(100));
+
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("[smoke] FAILED: {err}");
@@ -688,6 +796,35 @@ mod tests {
         );
         assert!(parse_args(["--unknown".to_string()]).is_err());
         assert!(parse_args(["--addr".to_string()]).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn parse_cli_routes_json_bot_flags() -> Result<(), String> {
+        let args = |a: &[&str]| a.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(parse_cli(args(&[]))?, Cli::Smoke(SmokeMode::SelfHosted));
+        assert_eq!(
+            parse_cli(args(&["--json-bot"]))?,
+            Cli::JsonBot {
+                target: BotTarget::SelfHosted,
+                account: json_bot::DEFAULT_BOT_ACCOUNT.to_string(),
+            }
+        );
+        assert_eq!(
+            parse_cli(args(&[
+                "--json-bot",
+                "--connect",
+                "shard.local:2593",
+                "--account",
+                "ann"
+            ]))?,
+            Cli::JsonBot {
+                target: BotTarget::Connect("shard.local:2593".to_string()),
+                account: "ann".to_string(),
+            }
+        );
+        assert!(parse_cli(args(&["--json-bot", "--connect"])).is_err());
+        assert!(parse_cli(args(&["--json-bot", "--bogus"])).is_err());
         Ok(())
     }
 

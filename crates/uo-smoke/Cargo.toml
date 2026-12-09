@@ -5,6 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
 tokio = { workspace = true }
 uo-crypto = { workspace = true }
 uo-net = { workspace = true }
