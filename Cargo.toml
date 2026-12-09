@@ -46,3 +46,7 @@ expect_used = "warn"
 todo = "warn"
 dbg_macro = "deny"
 large_futures = "warn"
+
+# Fix flecs_ecs 0.2.2 hardcoded `*const i8` cast that fails on aarch64 where c_char is u8.
+[patch.crates-io]
+flecs_ecs = { path = "patches/flecs_ecs" }

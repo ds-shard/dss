@@ -1,0 +1,5 @@
+---
+source: flecs_ecs/examples/flecs/z_ignore_test_common.rs
+expression: str_output
+---
+"widget: \n  Entity: #[ID] | \"MyWidget\"\n  Archetype:\n    - (Identifier, Name) : #[ID] \n\nClose request with reason: User\n"
