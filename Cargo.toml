@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/uo-types",
     "crates/uo-crypto",
+    "crates/uo-data",
     "crates/uo-protocol",
     "crates/uo-net",
     "crates/uo-ecsr",
@@ -29,6 +30,7 @@ proptest = "1.6"
 
 uo-types = { path = "crates/uo-types" }
 uo-crypto = { path = "crates/uo-crypto" }
+uo-data = { path = "crates/uo-data" }
 uo-protocol = { path = "crates/uo-protocol" }
 uo-net = { path = "crates/uo-net" }
 uo-ecsr = { path = "crates/uo-ecsr" }

@@ -980,6 +980,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "uo-data"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "thiserror",
+ "uo-types",
+]
+
+[[package]]
 name = "uo-ecsr"
 version = "0.1.0"
 dependencies = [
