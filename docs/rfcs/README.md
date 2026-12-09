@@ -14,3 +14,4 @@ If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same
 | [0003](0003-agent-governance-and-land.md) | Hybrid Ardia + outl.app Agent Governance & Autonomous `land` | Accepted |
 | [0004](0004-client-gameplay-wire-couplings.md) | Gameplay ↔ Wire-Byte Couplings & the ECSR Projection Boundary | Accepted |
 | [0005](0005-pol-lessons-for-rhizomatic-ecsr.md) | Lessons from POL Server for a Rhizomatic ECSR Shard | Proposed |
+| [0006](0006-design-pillars.md) | Design Pillars: Rhizomatic Simulation, Procedural Worlds & Legible AI | Accepted |

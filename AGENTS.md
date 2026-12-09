@@ -18,6 +18,7 @@ Per-crate `crates/<crate>/AGENTS.md` files carry local hard facts and take **pre
 | Target Client | ClassicUO and wire-compatible UO clients (modern 7.0.x+ primary, legacy handshake supported) | [RFC-0002](docs/rfcs/0002-uo-network-protocol-quirks.md) |
 | Network Runtime | `tokio` async TCP with `TCP_NODELAY = true`, channel-bridged to deterministic ECSR tick loop | [RFC-0002](docs/rfcs/0002-uo-network-protocol-quirks.md) |
 | Automation & Merge | Local `/check` === `cargo xtask check` === `ci.yml`; autonomous merge via `land` label + auditable waivers | [RFC-0003](docs/rfcs/0003-agent-governance-and-land.md) |
+| Design Pillars | Procedural worlds (streaming + offline), rootless ECSR, AI/ML/JEV actors behind one `GameCommand → ObservationDigest` bus, material physics (no item-vs-item branches), flat-ontology actants, op-log deep time, legible AI causality | [RFC-0006](docs/rfcs/0006-design-pillars.md) |
 
 ---
 
