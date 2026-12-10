@@ -69,8 +69,12 @@ Every crate listed here MUST have its own `crates/<name>/AGENTS.md`.
 
 ## 4. Local Commands & Workflow
 
-- Full gate (mirrors CI): `cargo xtask check`
-- Guards only (fast, <1s): `cargo xtask guards`
+- Toolchain: run everything inside `nix develop` (outside it, builds fail with `linker cc not found`).
+- Full gate (mirrors CI): `cargo xtask check` — runs, in order: guards → `cargo fmt --all -- --check` → `cargo clippy --workspace --all-targets -- -D warnings` → `cargo test --workspace` → `cargo doc --workspace --no-deps` → smoke. Re-run only the failing step while iterating.
+- Gate without the TCP smoke: `cargo xtask check --skip-smoke`
+- Guards only (fast, <1s): `cargo xtask guards` — `CLAUDE.md` is exactly `@AGENTS.md`; doc budgets (root `AGENTS.md` ≤ 14 KiB, crate `AGENTS.md` ≤ 8 KiB); every §2 crate is a workspace member with its own `AGENTS.md`; §2 dependency boundaries. A new crate needs its §2 row, its `AGENTS.md` and its workspace entry in the same change.
+- One crate / one test: `cargo test -p <crate>` / `cargo test -p <crate> <test_name_substring>`
 - End-to-end wire smoke test: `cargo xtask smoke`
-- Run shard server locally: `cargo run -p uo-server -- --bind 127.0.0.1:2593`
-- Playbooks for agents live in `.agents/skills/`.
+- Run shard server locally: `cargo run -p uo-server` (reads `./uo-server.toml`; flags override)
+- Runtime flow: `uo-net` (tokio, one `NetState` per connection) → `NetEvent` channel → `uo-world` deterministic 50 ms tick → mutates/queries the Flecs world in `uo-ecsr` (autosaves via `uo-db`) → `NetCommand` channel → `uo-net`. Only the shard loop owns the Flecs world; `uo-net` never sees it.
+- Playbooks in `.agents/skills/`: `uo-packet` (add/modify a wire packet), `ecsr-relation` (design a mechanic as Flecs relationships). Read the matching one before starting such a change.
