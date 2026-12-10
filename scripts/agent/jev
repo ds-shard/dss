@@ -4,12 +4,14 @@
 #
 #   scripts/agent/run cargo xtask swarm route <branch> --record $(scripts/agent/jev <task-file>)
 #   JEV_RESPONSE=saved.json scripts/agent/jev <task-file>   # parse a saved response, no API call
+#   JEV_MODEL=jev-1.15.0 scripts/agent/jev <task-file>       # try another release on purpose
 #
 # One Choice question: the cheapest tier (flash, pro, claude, none) whose change would pass the
 # gate and review. The router turns the `probabilities` into cumulative pseudo-counts; Jev's
 # `confidence` is not used (it measures how peaked the answer is, not whether it is right).
-# The source is named after the Jev release, because answers can change between releases and
-# each release must earn calibration on its own.
+# The release is pinned (JEV_MODEL, default jev-1.14.0) so calibration accrues on one fixed
+# model; upgrading is a deliberate change here. The source is still named after the release
+# that answered, so a different release never inherits another's calibration.
 #
 # Needs TYPESAFE_API_KEY. The task file is sent to api.typesafe.ai: never put secrets in it.
 # Exit codes: 64 usage; 65 no API key; curl's code on transport errors; 1 bad response.
@@ -24,7 +26,7 @@ if [ -n "${JEV_RESPONSE:-}" ]; then
   response=$(cat "$JEV_RESPONSE")
 else
   [ -n "${TYPESAFE_API_KEY:-}" ] || { echo "jev: set TYPESAFE_API_KEY (console.typesafe.ai/keys)" >&2; exit 65; }
-  body=$(python3 -I - "$task" "${JEV_MODEL:-jev-latest}" <<'PY'
+  body=$(python3 -I - "$task" "${JEV_MODEL:-jev-1.14.0}" <<'PY'
 import json, sys
 task, model = open(sys.argv[1], encoding="utf-8").read(), sys.argv[2]
 print(json.dumps({
