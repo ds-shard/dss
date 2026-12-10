@@ -41,7 +41,7 @@ A cheap worker for well-specified, gate-checkable tasks: it costs far less than 
 - **The worker cannot leave its worktree.** Its rules (`.agents/workers/deepseek/opencode.jsonc`, read from the root checkout, so a worker cannot loosen them) deny every shell command except `scripts/agent/run cargo …` and local git (`status`, `diff`, `log`, `show`, `add <paths>`, `commit`), deny reads outside the worktree, web access, subagents and every MCP server, and deny edits to `.git`, `.github`, `.claude`, `scripts/agent`, `xtask` and the worker config.
 - **The lead owns the result.** The worker commits locally and never pushes. The lead re-runs `scripts/agent/run cargo xtask check` itself (never trusts the report), runs `boundary-reviewer` (plus `wire-verifier` for packets), then pushes, opens the PR and lands it.
 - **Good tasks:** one crate, a written acceptance test, clear files. **Not for:** design, RFCs, cross-crate contracts, wire-protocol decisions, or anything needing secrets.
-- `DEEPSEEK_MODEL` picks the model (default `deepseek/deepseek-v4-pro`; `deepseek/deepseek-flash` is cheaper), `DEEPSEEK_TIMEOUT` the deadline (default `60m`).
+- `DEEPSEEK_MODEL` picks the model (default `deepseek/deepseek-flash`, DeepSeek v4.1 Flash; `deepseek/deepseek-v4-pro` only when `swarm route` picks the pro tier), `DEEPSEEK_TIMEOUT` the deadline (default `60m`).
 
 ### Routing by confidence (RFC-0011)
 

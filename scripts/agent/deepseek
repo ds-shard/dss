@@ -40,7 +40,7 @@ branch=$(git -C "$dir" symbolic-ref --short HEAD) || { echo "deepseek: worktree 
 cfg=${DEEPSEEK_WORKER_DIR:-$root/.agents/workers/deepseek}
 [ -f "$cfg/opencode.jsonc" ] && [ -f "$cfg/PROMPT.md" ] || { echo "deepseek: missing $cfg/{opencode.jsonc,PROMPT.md}" >&2; exit 65; }
 
-model=${DEEPSEEK_MODEL:-deepseek/deepseek-v4-pro}
+model=${DEEPSEEK_MODEL:-deepseek/deepseek-flash}
 session="ses_deepseek_${branch//[^A-Za-z0-9]/_}"
 log="$root/.claude/worktrees/${branch//\//-}.deepseek.log"
 prompt="$(cat "$cfg/PROMPT.md")
