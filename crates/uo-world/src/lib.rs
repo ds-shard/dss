@@ -109,21 +109,33 @@ pub fn open_client_data(dir: &Path) -> io::Result<Arc<ClientData>> {
 }
 
 /// Opens the world database and the world saved in it (a fresh world when none was saved).
-fn open_world(db_path: Option<&Path>) -> io::Result<(Option<WorldDb>, EcsrWorld)> {
-    let invalid = |what: String| io::Error::new(io::ErrorKind::InvalidData, what);
+/// Opens the database and loads its snapshot. The Flecs world itself is built on the shard
+/// thread (`build_world`): `World` is `!Send`, so it never crosses threads.
+fn open_db(db_path: Option<&Path>) -> io::Result<(Option<WorldDb>, Option<WorldSnapshot>)> {
     let Some(path) = db_path else {
-        return Ok((None, EcsrWorld::new()));
+        return Ok((None, None));
     };
-    let db = WorldDb::open(path).map_err(|e| invalid(format!("open {}: {e}", path.display())))?;
-    let world = match db
+    let db =
+        WorldDb::open(path).map_err(|e| invalid_data(format!("open {}: {e}", path.display())))?;
+    let snapshot = db
         .load_world()
-        .map_err(|e| invalid(format!("load {}: {e}", path.display())))?
-    {
-        Some(snapshot) => EcsrWorld::from_snapshot(&snapshot)
-            .map_err(|e| invalid(format!("restore {}: {e}", path.display())))?,
-        None => EcsrWorld::new(),
-    };
-    Ok((Some(db), world))
+        .map_err(|e| invalid_data(format!("load {}: {e}", path.display())))?;
+    Ok((Some(db), snapshot))
+}
+
+/// Builds the ECSR world from a loaded snapshot (or empty). Runs on the shard thread.
+fn build_world(snapshot: Option<&WorldSnapshot>, db_path: Option<&Path>) -> io::Result<EcsrWorld> {
+    match snapshot {
+        Some(snapshot) => EcsrWorld::from_snapshot(snapshot).map_err(|e| {
+            let path = db_path.map(|p| p.display().to_string()).unwrap_or_default();
+            invalid_data(format!("restore {path}: {e}"))
+        }),
+        None => Ok(EcsrWorld::new()),
+    }
+}
+
+fn invalid_data(what: String) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, what)
 }
 
 /// Removes online players (and every relation touching them) from a snapshot.
@@ -174,41 +186,73 @@ impl Drop for ShardHandle {
 
 /// Boots `uo-net` and spawns the deterministic `uo-world` ECSR shard loop on a dedicated thread.
 pub async fn spawn_shard(config: ShardConfig) -> io::Result<ShardHandle> {
-    let (db, world) = open_world(config.db_path.as_deref())?;
-    let net_handle = spawn_network_server(config.net.clone()).await?;
-    let local_addr = net_handle.local_addr;
-    let advertise_ip = config
-        .advertise_ip
-        .unwrap_or_else(|| advertise_ipv4_for(local_addr));
+    let (db, snapshot) = open_db(config.db_path.as_deref())?;
 
+    // The shard thread builds the world first and reports the result, so a restore error
+    // still fails `spawn_shard` before the network boots; it then waits for the network.
+    let (ready_tx, ready_rx) = oneshot::channel::<io::Result<()>>();
+    let (start_tx, start_rx) = oneshot::channel::<(uo_net::NetHandle, SocketAddr, Ipv4Addr)>();
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let (done_tx, done_rx) = oneshot::channel();
 
-    let shard_name = config.shard_name.clone();
+    let shard_config = config.clone();
     thread::Builder::new()
         .name("uo-world-loop".to_string())
         .spawn(move || {
+            let world = match build_world(snapshot.as_ref(), shard_config.db_path.as_deref()) {
+                Ok(world) => {
+                    drop(snapshot);
+                    let _ = ready_tx.send(Ok(()));
+                    world
+                }
+                Err(err) => {
+                    let _ = ready_tx.send(Err(err));
+                    let _ = done_tx.send(());
+                    return;
+                }
+            };
             match tokio::runtime::Builder::new_current_thread()
                 .enable_time()
                 .build()
             {
-                Ok(rt) => {
-                    rt.block_on(run_shard_loop(
-                        config,
+                Ok(rt) => rt.block_on(async move {
+                    // The caller drops `start_tx` if the network fails to boot.
+                    let Ok((net_handle, local_addr, advertise_ip)) = start_rx.await else {
+                        return;
+                    };
+                    run_shard_loop(
+                        shard_config,
                         local_addr,
                         advertise_ip,
                         net_handle,
                         shutdown_rx,
                         (db, world),
-                    ));
-                }
+                    )
+                    .await;
+                }),
                 Err(err) => {
                     error!(%err, "failed to build uo-world current_thread runtime");
-                    net_handle.shutdown();
                 }
             }
             let _ = done_tx.send(());
         })?;
+
+    ready_rx
+        .await
+        .map_err(|_| io::Error::other("uo-world thread exited before building the world"))??;
+
+    let net_handle = spawn_network_server(config.net.clone()).await?;
+    let local_addr = net_handle.local_addr;
+    let advertise_ip = config
+        .advertise_ip
+        .unwrap_or_else(|| advertise_ipv4_for(local_addr));
+    let shard_name = config.shard_name.clone();
+    if let Err((net_handle, ..)) = start_tx.send((net_handle, local_addr, advertise_ip)) {
+        net_handle.shutdown();
+        return Err(io::Error::other(
+            "uo-world thread exited before the network booted",
+        ));
+    }
 
     info!(%local_addr, %advertise_ip, %shard_name, "uo-world shard booted");
 

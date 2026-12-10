@@ -23,7 +23,8 @@ license = "MIT OR Apache-2.0"
 bytes = "1.10"
 flate2 = "1.1"
 md-5 = "0.10"
-flecs_ecs = "0.2"
+# Flecs 4.2 fork (native stage model); see FORK.md there. Pinned by commit.
+flecs_ecs = { git = "https://github.com/wramalho/Flecs-Rust", rev = "1b5d395169e3c863e9ba49f85f1c77a760ad1490" }
 thiserror = "2.0"
 tokio = { version = "1.45", features = ["full"] }
 tracing = "0.1"
@@ -57,6 +58,3 @@ todo = "warn"
 dbg_macro = "deny"
 large_futures = "warn"
 
-# Fix flecs_ecs 0.2.2 hardcoded `*const i8` cast that fails on aarch64 where c_char is u8.
-[patch.crates-io]
-flecs_ecs = { path = "patches/flecs_ecs" }
