@@ -573,11 +573,13 @@ impl Decision {
         }
         let _ = writeln!(s, "dispatch: {}", c.model.dispatch);
         if c.attempts > 1 {
+            let branches: Vec<String> = std::iter::once(self.task.clone())
+                .chain((2..=c.attempts).map(|i| format!("{}-try{i}", self.task)))
+                .collect();
             let _ = writeln!(
                 s,
-                "attempts run on {t}, {t}-try2 … {t}-try{n}; keep the smallest green diff inside the task's files",
-                t = self.task,
-                n = c.attempts
+                "attempts run on {}; keep the smallest green diff inside the task's files",
+                branches.join(", ")
             );
         }
         s
@@ -921,7 +923,11 @@ mod tests {
         let none = Evidence::default();
         let cold = route(&[], "feat/uo-net-x", &none);
         assert_eq!(cold.chosen().model.name, "flash");
-        assert!(cold.chosen().attempts > 1);
+        assert_eq!(cold.chosen().attempts, 3);
+        assert!(
+            cold.render()
+                .contains("attempts run on feat/uo-net-x, feat/uo-net-x-try2, feat/uo-net-x-try3;")
+        );
 
         // A bucket where flash keeps failing moves the slice to a stronger model.
         let mut hist: Vec<_> = (0..12)

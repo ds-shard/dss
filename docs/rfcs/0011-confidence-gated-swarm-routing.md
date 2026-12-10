@@ -69,7 +69,8 @@ A source is **calibrated** after 30 joined pairs, if its Brier score beats both.
 - **Probabilities, not `confidence`.** Jev's `confidence` measures how concentrated the answer is, not whether it is right (its docs say so). The router reads `probabilities`, as Jev's docs advise for gating on a Choice.
 - **Calibration per release.** Jev's answers can change between releases, so the source is named after the release (`jev-1.14.0`). Each release starts capped and earns trust on its own 30 outcomes.
 - **Calibration is checked here, not assumed.** Jev's calibration holds across groups of predictions and was trained on general decisions, not on predicting coding agents. `swarm calibrate` measures it on this repository's outcomes before it gets full weight.
-- **Data egress.** The task file goes to `api.typesafe.ai`, on the same terms as DeepSeek (RFC-0007): never for tasks with secrets. The owner's TypeSafe key comes from `TYPESAFE_API_KEY`.
+- **Data egress.** The task file goes to `api.typesafe.ai`. Accepted by the owner (2026-12-10) on the same terms as DeepSeek (RFC-0007): never for tasks with secrets. The owner's TypeSafe key comes from `TYPESAFE_API_KEY` and is never written to the repository or the ledger.
+- **First live call** (2026-12-10, `jev-1.14.0`): issue #19, a one-line `AGENTS.md` fix, came back `flash` 0.93, `pro` 0.02, `claude` 0.04, `none` 0.01. Capped, this moved the route from 3 × flash (p 0.50) to 2 × flash (p 0.72).
 
 ### 5. Confidence never weakens a gate
 
