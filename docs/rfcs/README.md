@@ -19,3 +19,4 @@ If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same
 | [0008](0008-op-log-ledger.md) | Op-Log Ledger: Tick-Stamped Commands, Facts and Checkpoints | Accepted |
 | [0009](0009-terrain-cells-biomes.md) | Terrain Cells, Biomes, Marks and Tile Projection | Proposed |
 | [0010](0010-server-driven-ui-and-client-fork.md) | Server-Driven UI, Authoring Tools and the Shard Client Fork | Proposed |
+| [0011](0011-confidence-gated-swarm-routing.md) | Confidence-Gated Routing of Flash Worker Swarms | Proposed |

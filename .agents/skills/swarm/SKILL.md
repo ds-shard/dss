@@ -20,6 +20,7 @@ Pick the mechanism that fits:
 - **Workflow** (deterministic, resumable fan-out across many slices): say "use a workflow" or include `ultracode`, and pipeline implement → `boundary-reviewer` → fix per slice.
 
 - **DeepSeek worker** (cheapest, for slices with a written acceptance test): `scripts/agent/wt <branch>`, write the task file, then `scripts/agent/deepseek <worktree> <task-file>` in the background, one per slice. The lead then re-runs the gate, reviews, pushes and lands (`.agents/guides/parallel-agents.md`, "External workers").
+- **Which worker, how many attempts:** ask `cargo xtask swarm route <branch> --record` and record every attempt's outcome with `swarm record` ("Routing by confidence" in the guide).
 
 Keep about **5 concurrent builders** per machine. Every worktree compiles Flecs and the workspace, so more agents than that thrash the CPU and disk.
 

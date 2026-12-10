@@ -61,4 +61,6 @@ status=$?
 set -e
 echo "deepseek: exit $status; commits on $branch since origin/main:" >&2
 git -C "$dir" log --oneline origin/main..HEAD >&2 || true
+case "$model" in *flash*) tier=flash ;; *) tier=pro ;; esac
+echo "deepseek: once judged, record it (RFC-0011): scripts/agent/run cargo xtask swarm record $branch $tier pass|fail [note]" >&2
 exit "$status"

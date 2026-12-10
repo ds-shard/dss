@@ -43,6 +43,15 @@ A cheap worker for well-specified, gate-checkable tasks: it costs far less than 
 - **Good tasks:** one crate, a written acceptance test, clear files. **Not for:** design, RFCs, cross-crate contracts, wire-protocol decisions, or anything needing secrets.
 - `DEEPSEEK_MODEL` picks the model (default `deepseek/deepseek-v4-pro`; `deepseek/deepseek-flash` is cheaper), `DEEPSEEK_TIMEOUT` the deadline (default `60m`).
 
+### Routing by confidence (RFC-0011)
+
+- **Before dispatch:** `scripts/agent/run cargo xtask swarm route <branch> --record` prints the model (flash, pro or Claude) and the number of parallel attempts with the lowest expected cost, and records the prediction. Follow it unless you write down why not.
+- **Parallel attempts** run on `<branch>`, `<branch>-try2` … `<branch>-tryN`, one worktree each. Keep the smallest green diff that stays inside the task's files, open the PR from it, and remove the rest with `scripts/agent/wt --rm`.
+- **After every attempt:** `scripts/agent/run cargo xtask swarm record <attempt-branch> flash|pro|claude pass|fail [note]`. Use *pass* only when its commits land without code you wrote (follow-ups through the same worker are fine). Red gate, discarded, rewritten or escalated counts as *fail*. Don't record green attempts you didn't keep.
+- **A failed route is re-routed, not retried:** run `swarm route` again. The task's own failures raise the next rung.
+- **External decision models** (JEV, ML, an LLM judge) contribute through `--source <name> --evidence <model>=<successes>:<failures>`. They are capped at 2 pseudo-observations until `swarm calibrate` shows them beating the ledger alone over 30 outcomes.
+- **Confidence never removes a step.** The gate, your re-run of it, the review rounds and push-by-lead apply to every route.
+
 ## Review loop
 
 - A review fixes regressions in the intended change and nothing else. Hardening for other paths goes to follow-up issues.
