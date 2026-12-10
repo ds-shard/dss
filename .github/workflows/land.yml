@@ -12,6 +12,7 @@ permissions:
   pull-requests: write
   checks: read
   actions: write
+  issues: write
 
 jobs:
   land:
@@ -85,6 +86,37 @@ jobs:
                 landed.push(pr.number);
               } catch (err) {
                 core.warning(`Could not merge PR #${pr.number}: ${err.message}`);
+                continue;
+              }
+
+              // A merge made with GITHUB_TOKEN does not apply the PR's closing
+              // keywords (`Closes #N`): the linked issues stayed open after #20,
+              // #21 and #23. Close them here, from GitHub's own link list.
+              try {
+                const linked = await github.graphql(
+                  `query($owner: String!, $repo: String!, $number: Int!) {
+                    repository(owner: $owner, name: $repo) {
+                      pullRequest(number: $number) {
+                        closingIssuesReferences(first: 20) { nodes { number state } }
+                      }
+                    }
+                  }`,
+                  { owner, repo, number: pr.number },
+                );
+                const issues = linked.repository.pullRequest.closingIssuesReferences.nodes
+                  .filter((i) => i.state === 'OPEN');
+                for (const { number: issue_number } of issues) {
+                  await github.rest.issues.createComment({
+                    owner, repo, issue_number,
+                    body: `Closed by #${pr.number} (landed by \`land.yml\`).`,
+                  });
+                  await github.rest.issues.update({
+                    owner, repo, issue_number, state: 'closed', state_reason: 'completed',
+                  });
+                  core.info(`Closed issue #${issue_number} linked from PR #${pr.number}.`);
+                }
+              } catch (err) {
+                core.warning(`PR #${pr.number} landed, but its linked issues were not closed: ${err.message}`);
               }
             }
 
