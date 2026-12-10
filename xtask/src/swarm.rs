@@ -9,7 +9,8 @@
 //! evidence is capped at `EVIDENCE_CAP` pseudo-observations per worker model.
 //!
 //! Commands:
-//! - `cargo xtask swarm route <branch> [--record] [--source name] [--evidence model=s:f]...`
+//! - `cargo xtask swarm route <branch> [--record] [--source name] [--evidence model=s:f]...
+//!   [--tiers flash=p,pro=p,claude=p,none=p [--strength k]]`
 //! - `cargo xtask swarm record <branch> <model> pass|fail [note...]`
 //! - `cargo xtask swarm calibrate`
 //!
@@ -35,6 +36,9 @@ const POOL_STRENGTH: f64 = 4.0;
 const TASK_STRENGTH: f64 = 2.0;
 /// Calibration needs this many joined (prediction, outcome) pairs before it is trusted.
 const MIN_CALIBRATION_PAIRS: usize = 30;
+/// Default weight, in pseudo-observations, of a `--tiers` distribution once its source is
+/// calibrated (uncalibrated sources are capped at `EVIDENCE_CAP` regardless).
+const TIER_STRENGTH: f64 = 8.0;
 /// Most pseudo-observations an uncalibrated external decision model may add per worker model.
 const EVIDENCE_CAP: f64 = 2.0;
 
@@ -110,7 +114,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
         Some("route") => {
             let branch = args.get(1).ok_or(
-                "usage: swarm route <branch> [--record] [--source name] [--evidence model=s:f]...",
+                "usage: swarm route <branch> [--record] [--source name] [--evidence model=s:f]... [--tiers flash=p,pro=p,claude=p,none=p [--strength k]]",
             )?;
             let record = args.iter().any(|a| a == "--record");
             let evidence = parse_evidence(&args[2..])?;
@@ -307,6 +311,7 @@ fn parse_evidence(args: &[String]) -> Result<Evidence, String> {
         source: "evidence".to_string(),
         counts: BTreeMap::new(),
     };
+    let (mut tiers, mut strength) = (None, TIER_STRENGTH);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -315,9 +320,9 @@ fn parse_evidence(args: &[String]) -> Result<Evidence, String> {
                 if name.is_empty()
                     || !name
                         .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                        .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
                 {
-                    return Err(format!("bad --source '{name}': use [A-Za-z0-9_-]+"));
+                    return Err(format!("bad --source '{name}': use [A-Za-z0-9._-]+"));
                 }
                 ev.source = name.clone();
             }
@@ -336,10 +341,68 @@ fn parse_evidence(args: &[String]) -> Result<Evidence, String> {
                 policy(model)?;
                 ev.counts.insert(model.to_string(), (s, f));
             }
+            "--tiers" => {
+                tiers = Some(
+                    it.next()
+                        .ok_or("--tiers needs flash=p,pro=p,claude=p,none=p")?,
+                )
+            }
+            "--strength" => {
+                let k = it.next().ok_or("--strength needs a number")?;
+                strength = k
+                    .parse()
+                    .ok()
+                    .filter(|k: &f64| k.is_finite() && *k > 0.0)
+                    .ok_or_else(|| format!("bad --strength '{k}': expected a positive number"))?;
+            }
             _ => {}
         }
     }
+    if let Some(spec) = tiers {
+        for (model, counts) in tiers_to_counts(spec, strength)? {
+            if ev.counts.insert(model.clone(), counts).is_some() {
+                return Err(format!("--tiers and --evidence both give {model}"));
+            }
+        }
+    }
     Ok(ev)
+}
+
+/// Turn a distribution over "the cheapest tier that would pass this slice" into pseudo-counts.
+///
+/// This is the question a System One model such as TypeSafe's Jev answers as a Choice over
+/// `flash`, `pro`, `claude` and `none` (RFC-0011 §4). Assuming a stronger tier passes whenever a
+/// weaker one does, `P(m passes)` is the cumulative probability up to `m`, and it becomes
+/// `strength·p : strength·(1 − p)`. Uses the `probabilities`, never Jev's `confidence`, which
+/// measures how peaked the distribution is, not whether the top answer is right.
+fn tiers_to_counts(spec: &str, strength: f64) -> Result<BTreeMap<String, (f64, f64)>, String> {
+    let bad = |why: &str| format!("bad --tiers '{spec}': {why}");
+    let mut probs: BTreeMap<&str, f64> = BTreeMap::new();
+    for part in spec.split(',') {
+        let (tier, p) = part.split_once('=').ok_or_else(|| bad("expected tier=p"))?;
+        let p: f64 = p.parse().map_err(|_| bad("probability is not a number"))?;
+        if !(0.0..=1.0).contains(&p) {
+            return Err(bad("probability outside [0, 1]"));
+        }
+        if tier != "none" {
+            policy(tier)?;
+        }
+        if probs.insert(tier, p).is_some() {
+            return Err(bad("tier given twice"));
+        }
+    }
+    let total: f64 = probs.values().sum();
+    if (total - 1.0).abs() > 0.02 {
+        return Err(bad(&format!("probabilities sum to {total:.3}, not 1")));
+    }
+    let mut cumulative = 0.0;
+    let mut out = BTreeMap::new();
+    for m in MODELS {
+        cumulative += probs.get(m.name).copied().unwrap_or(0.0) / total;
+        let p = cumulative.min(1.0);
+        out.insert(m.name.to_string(), (strength * p, strength * (1.0 - p)));
+    }
+    Ok(out)
 }
 
 /// One (model, attempts) candidate the router weighed.
@@ -934,6 +997,44 @@ mod tests {
         assert_eq!(trusted.chosen().model.name, "flash");
         assert_eq!(trusted.chosen().attempts, 1);
         assert!(trusted.render().contains("full weight"));
+    }
+
+    #[test]
+    fn tier_distribution_becomes_cumulative_pseudo_counts() {
+        let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let ev = parse_evidence(&args(&[
+            "--source",
+            "jev-1.14.0",
+            "--tiers",
+            "flash=0.5,pro=0.25,claude=0.15,none=0.1",
+            "--strength",
+            "10",
+        ]))
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(ev.source, "jev-1.14.0");
+        let close = |m: &str, s: f64| {
+            let (a, b) = ev.counts.get(m).copied().unwrap_or((-1.0, -1.0));
+            (a - s).abs() < 1e-9 && (a + b - 10.0).abs() < 1e-9
+        };
+        assert!(close("flash", 5.0));
+        assert!(close("pro", 7.5));
+        assert!(close("claude", 9.0));
+
+        // Missing tiers count as 0; bad distributions and double sources are refused.
+        let ok = tiers_to_counts("pro=1", 2.0).unwrap_or_default();
+        assert_eq!(ok.get("flash"), Some(&(0.0, 2.0)));
+        assert_eq!(ok.get("claude"), Some(&(2.0, 0.0)));
+        for bad in [
+            "flash=0.5",
+            "flash=0.5,flash=0.5",
+            "gpt=1",
+            "flash=1.5,none=-0.5",
+            "flash",
+        ] {
+            assert!(tiers_to_counts(bad, 8.0).is_err(), "{bad}");
+        }
+        assert!(parse_evidence(&args(&["--tiers", "flash=1", "--evidence", "flash=1:0"])).is_err());
+        assert!(parse_evidence(&args(&["--strength", "0"])).is_err());
     }
 
     #[test]

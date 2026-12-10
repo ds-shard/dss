@@ -16,7 +16,7 @@ RFC-0001 settles *how* we model the world (Flecs ECSR, no OOP trees). This RFC r
 2. **Rhizomatic, rootless ECSR.** There is no root object, world tree or god class. Everything (items, mobiles, places, institutions, documents) is an entity linked by relations (RFC-0001). New features are new components or relations, never new subclass hierarchies or global flags.
 3. **Agentic development framework.** The repository is built to be developed by agent teams: one owner per crate, fractal `AGENTS.md`, mechanical ratchets and local-equals-CI parity (RFC-0003).
 4. **Automated agentic development.** Ardia-style automation: `land` label auto-merge, auditable waivers, and playbooks in `.agents/skills/`. Anything a reviewer checks twice becomes a ratchet in `cargo xtask guards`.
-5. **AI, ML and JEV ("Type One Systems") as first-class actors.** Some critical systems (actant behaviour, polities, economy, the Mirror) will be driven by LLMs, ML models and JEV. Interfaces stay model-agnostic: these systems read an observation digest and emit commands through the same bus as players (pillar B6).
+5. **AI, ML and JEV ("Type One Systems") as first-class actors.** Some critical systems (actant behaviour, polities, economy, the Mirror) will be driven by LLMs, ML models and JEV (TypeSafe's [Jev](https://docs.typesafe.ai/introduction), a System One model that answers typed questions with calibrated probability distributions; the swarm uses it first, RFC-0011). Interfaces stay model-agnostic: these systems read an observation digest and emit commands through the same bus as players (pillar B6).
 
 ### B. Simulation pillars
 

@@ -59,7 +59,17 @@ With an empty ledger the router sends 3 parallel flash attempts. After a dozen f
 - the Brier score against the base-rate predictor and against the ledger alone on the same slices, and
 - a five-bin reliability table.
 
-A source is **calibrated** after 30 joined pairs, if its Brier score beats both. Until then its evidence is scaled down to at most 2 pseudo-observations per worker model: an uncalibrated model counts for no more than two observed attempts on the slice. Because the task level is weak, that can still tip a close call. In a uo-net bucket whose only record is a dozen flash failures, `--evidence flash=30:0` from an uncalibrated source moves the route from 2 × pro back to 3 × flash. It cannot outweigh failures already recorded on the slice itself, and the cost of a wrong tip is bounded by §5. This is how a JEV, an ML classifier or an LLM judge joins the swarm: it emits Beta pseudo-counts for the slice and is promoted mechanically once it beats the ledger.
+A source is **calibrated** after 30 joined pairs, if its Brier score beats both. Until then its evidence is scaled down to at most 2 pseudo-observations per worker model: an uncalibrated model counts for no more than two observed attempts on the slice. Because the task level is weak, that can still tip a close call. In a uo-net bucket whose only record is a dozen flash failures, `--evidence flash=30:0` from an uncalibrated source moves the route from 2 × pro back to 3 × flash. It cannot outweigh failures already recorded on the slice itself, and the cost of a wrong tip is bounded by §5. This is how an ML classifier or an LLM judge joins the swarm: it emits Beta pseudo-counts for the slice and is promoted mechanically once it beats the ledger.
+
+### 4a. Jev, the first external source
+
+[Jev](https://docs.typesafe.ai/introduction) (TypeSafe) is a *System One* model. It writes no text. It answers typed questions (Choice, Score, Noul) with probability distributions trained for calibrated decisions. `scripts/agent/jev <task-file>` asks one **Choice** question: *the cheapest tier (`flash`, `pro`, `claude`, `none`) whose change would pass the gate and review without the lead rewriting it*. It prints `--source <jev-release> --tiers flash=p,pro=p,claude=p,none=p` for `swarm route`.
+
+- **One question, every tier.** A stronger tier is assumed to pass whenever a weaker one would, so `P(m passes)` is the cumulative probability up to `m`. Each tier then becomes `k·p : k·(1 − p)` pseudo-counts (`--strength`, default 8, capped at 2 until calibrated).
+- **Probabilities, not `confidence`.** Jev's `confidence` measures how concentrated the answer is, not whether it is right (its docs say so). The router reads `probabilities`, as Jev's docs advise for gating on a Choice.
+- **Calibration per release.** Jev's answers can change between releases, so the source is named after the release (`jev-1.14.0`). Each release starts capped and earns trust on its own 30 outcomes.
+- **Calibration is checked here, not assumed.** Jev's calibration holds across groups of predictions and was trained on general decisions, not on predicting coding agents. `swarm calibrate` measures it on this repository's outcomes before it gets full weight.
+- **Data egress.** The task file goes to `api.typesafe.ai`, on the same terms as DeepSeek (RFC-0007): never for tasks with secrets. The owner's TypeSafe key comes from `TYPESAFE_API_KEY`.
 
 ### 5. Confidence never weakens a gate
 
@@ -85,5 +95,6 @@ Confidence chooses the worker model, the number of attempts, and the escalation 
 
 ## Open questions
 
-- Task features beyond the branch name (files touched, presence of a written acceptance test, diff size of similar landed PRs) are the obvious first inputs for an ML or JEV estimator, through `--evidence`.
+- More Jev questions in the same call: a Noul *"the task states a checkable acceptance test"* as a dispatch gate, or a Score of the expected review rounds. Each needs its own calibration source before it steers anything.
+- Task features beyond the branch name (files touched, diff size of similar landed PRs) for an ML estimator, through `--evidence`.
 - Measured costs (wall time, API spend, review rounds) could replace the policy table once the ledger records them.
