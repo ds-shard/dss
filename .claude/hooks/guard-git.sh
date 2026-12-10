@@ -12,6 +12,7 @@
 #   5. Bare `git stash` / `git stash pop` (the stash stack is shared by all worktrees).
 #
 # Opt out for one session: NOTATREE_AGENT_GUARDS=0.
+# Table test (run after any change here): bash .claude/hooks/test-guard-git.sh
 
 set -uo pipefail
 
@@ -29,12 +30,16 @@ block() {
 
 has() { printf '%s' "$cmd" | grep -Eq -- "$1"; }
 
-if has '(^|[;&|[:space:]])git([[:space:]]+-[cC][[:space:]]+[^[:space:]]+)*[[:space:]]+push([[:space:]]|$)'; then
-  has '[[:space:]](-f|--force|--force-with-lease)([=[:space:]]|$)|[[:space:]]\+[^[:space:]]+' \
+# Flags and refspecs are judged only inside each `git push` command itself, up to the
+# next `;`, `&`, `|` or newline: in `rm -f x && git push`, the `-f` belongs to rm.
+push_cmd='(^|[;&|[:space:]])git([[:space:]]+-[cC][[:space:]]+[^[:space:]]+)*[[:space:]]+push([[:space:]][^;&|]*)?'
+if has '(^|[;&|[:space:]])git([[:space:]]+-[cC][[:space:]]+[^[:space:]]+)*[[:space:]]+push([[:space:];&|]|$)'; then
+  pushes=$(printf '%s' "$cmd" | grep -oE -- "$push_cmd")
+  printf '%s\n' "$pushes" | grep -Eq -- '[[:space:]](-f|--force|--force-with-lease|--force-if-includes)([=[:space:]]|$)|[[:space:]]\+[^[:space:]]+' \
     && block "force push rewrites shared history; merge origin/main into your branch instead"
-  has 'push([[:space:]]+-[^[:space:]]+)*[[:space:]]+[^[:space:]-]+[[:space:]]+(HEAD:)?(refs/heads/)?main([[:space:]]|$)' \
+  printf '%s\n' "$pushes" | grep -Eq -- 'push([[:space:]]+-[^[:space:]]+)*[[:space:]]+[^[:space:]-]+[[:space:]]+(HEAD:)?(refs/heads/)?main([[:space:]]|$)' \
     && block "never push to main; open a PR and label it 'land'"
-  has 'push[^|]*\|[[:space:]]*(head|tail)' \
+  has 'push([^|;&]|>&|&>)*\|[[:space:]]*(head|tail)' \
     && block "never truncate git push output; run it bare or tee to a log"
 fi
 
