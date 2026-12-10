@@ -12,6 +12,7 @@ use crate::components::{
     ItemTag, LiftOrigin, MemberOf, MobileTag, Name, Position, SerialComponent, Stats, Targeting,
     Vitals, WarMode, Weight,
 };
+use crate::fact::{ComponentKind, Fact};
 use crate::snapshot::{
     PrefabSnapshot, RelationKind, RelationTarget, SNAPSHOT_FORMAT_VERSION, SerialCursors,
     SnapshotComponent, SnapshotEntity, SnapshotRelation, WorldSnapshot,
@@ -84,6 +85,9 @@ pub enum EcsrError {
     /// A snapshot cannot be restored.
     #[error("invalid snapshot: {0}")]
     InvalidSnapshot(String),
+    /// A fact cannot be applied to this world.
+    #[error("invalid fact: {0}")]
+    InvalidFact(String),
 }
 
 /// Monotonic allocator respecting UO's strict Mobile vs. Item serial ranges.
@@ -127,6 +131,17 @@ impl SerialAllocator {
         let s = Serial::new(self.next_item);
         self.next_item += 1;
         Ok(s)
+    }
+
+    /// Moves the cursor of `serial`'s range past it, so a replayed spawn is never handed out
+    /// again.
+    pub(crate) fn observe(&mut self, serial: Serial) {
+        let next = serial.raw().saturating_add(1);
+        if serial.is_mobile() {
+            self.next_mobile = self.next_mobile.max(next);
+        } else if serial.is_item() {
+            self.next_item = self.next_item.max(next);
+        }
     }
 
     /// The next serials this allocator would hand out.
@@ -182,6 +197,8 @@ pub struct EcsrWorld {
     factions: BTreeMap<String, Entity>,
     prefabs: BTreeMap<String, Entity>,
     grid: SpatialGrid,
+    /// Facts emitted since the last drain; `None` while recording is off.
+    facts: Option<Vec<Fact>>,
 }
 
 impl fmt::Debug for EcsrWorld {
@@ -192,6 +209,7 @@ impl fmt::Debug for EcsrWorld {
             .field("factions", &self.factions.len())
             .field("prefabs", &self.prefabs.len())
             .field("grid", &self.grid.len())
+            .field("pending_facts", &self.facts.as_ref().map(Vec::len))
             .finish()
     }
 }
@@ -265,7 +283,107 @@ impl EcsrWorld {
             factions: BTreeMap::new(),
             prefabs,
             grid: SpatialGrid::new(),
+            facts: None,
         }
+    }
+
+    /// Starts (`true`) or stops (`false`) recording [`Fact`]s. Stopping drops unread facts.
+    ///
+    /// While recording, every mutation of the world emits its facts into a buffer that the
+    /// shard loop drains each tick with [`Self::drain_facts`] (RFC-0008). A new or restored
+    /// world does not record.
+    pub fn set_fact_recording(&mut self, on: bool) {
+        if on {
+            self.facts.get_or_insert_with(Vec::new);
+        } else {
+            self.facts = None;
+        }
+    }
+
+    /// Whether mutations currently emit [`Fact`]s.
+    #[must_use]
+    pub const fn is_recording_facts(&self) -> bool {
+        self.facts.is_some()
+    }
+
+    /// Takes every fact emitted since the last drain, oldest first.
+    pub fn drain_facts(&mut self) -> Vec<Fact> {
+        self.facts.as_mut().map(core::mem::take).unwrap_or_default()
+    }
+
+    /// Applies one recorded [`Fact`] with no game rules (recovery and replay).
+    ///
+    /// Applying, in order, the facts a world emitted after a snapshot to a world restored from
+    /// that snapshot reproduces the emitting world's snapshot exactly (RFC-0008 invariant 1).
+    /// Applying a fact emits nothing, whether or not recording is on.
+    ///
+    /// # Errors
+    /// [`EcsrError::InvalidFact`] for a spawn of a live or out-of-range serial or an unknown
+    /// prefab, and [`EcsrError::UnknownSerial`] for a fact about an entity this world lacks.
+    pub fn apply_fact(&mut self, fact: &Fact) -> Result<(), EcsrError> {
+        let recording = self.facts.take();
+        let result = self.apply_fact_unrecorded(fact);
+        self.facts = recording;
+        result
+    }
+
+    fn apply_fact_unrecorded(&mut self, fact: &Fact) -> Result<(), EcsrError> {
+        match fact {
+            Fact::Spawn {
+                serial,
+                mobile,
+                prefab,
+            } => {
+                let serial = *serial;
+                let in_range = if *mobile {
+                    serial.is_mobile()
+                } else {
+                    serial.is_item()
+                };
+                if !in_range || self.by_serial.contains_key(&serial) {
+                    return Err(EcsrError::InvalidFact(format!(
+                        "spawn of {serial} (live or out of its range)"
+                    )));
+                }
+                if let Some(name) = prefab
+                    && !self.prefabs.contains_key(name)
+                {
+                    return Err(EcsrError::InvalidFact(format!(
+                        "spawn of {serial} from unknown prefab {name}"
+                    )));
+                }
+                let id = self.spawn_entity(serial, *mobile, prefab.as_deref());
+                self.serials.observe(serial);
+                self.sync_grid(serial, id);
+            }
+            Fact::Despawn { serial } => self.despawn_entity(*serial)?,
+            Fact::SetComponent { serial, component } => {
+                let id = self.lookup_id(*serial)?;
+                self.set_component(*serial, id, component.clone());
+                self.sync_grid(*serial, id);
+            }
+            Fact::RemoveComponent { serial, kind } => {
+                let id = self.lookup_id(*serial)?;
+                self.remove_component(*serial, id, *kind);
+                self.sync_grid(*serial, id);
+            }
+            Fact::AddRelation(relation) => {
+                let id = self.lookup_id(relation.subject)?;
+                let target = self.resolve_target(&relation.target)?;
+                self.relate(relation.subject, id, relation.kind, target);
+                self.sync_grid(relation.subject, id);
+            }
+            Fact::RemoveRelation(relation) => {
+                let id = self.lookup_id(relation.subject)?;
+                let target = self.resolve_target(&relation.target)?;
+                remove_relation(self.world.entity_from_id(id), relation.kind, target);
+                self.sync_grid(relation.subject, id);
+            }
+            Fact::DefineFaction { name } => {
+                self.ensure_faction(name);
+            }
+        }
+        Ok(())
     }
 
     /// Advances the Flecs world by one deterministic simulation tick (`dt_secs`).
@@ -280,6 +398,9 @@ impl EcsrWorld {
         }
         let id = self.world.entity_named(&format!("Faction::{name}")).id();
         self.factions.insert(name.to_string(), id);
+        self.record(Fact::DefineFaction {
+            name: name.to_string(),
+        });
         id
     }
 
@@ -292,36 +413,20 @@ impl EcsrWorld {
         pos: Point3D,
         body_override: Option<u16>,
     ) -> Result<Serial, EcsrError> {
-        let serial = self.serials.alloc_mobile()?;
-        let name_str = name.into();
         let facet_entity = *self
             .facets
             .get(&facet)
             .ok_or(EcsrError::UnknownSerial(Serial::ZERO))?;
-
-        let entity = self
-            .world
-            .entity()
-            .add(MobileTag)
-            .set(SerialComponent(serial))
-            .set(Name(name_str))
-            .set(Position(pos))
-            .set(Facing::default())
-            .set(WarMode::default())
-            .add((InFacet::id(), facet_entity));
-
-        if let Some(prefab_key) = prefab_name
-            && let Some(&prefab_id) = self.prefabs.get(prefab_key)
-        {
-            entity.is_a(prefab_id);
-        }
-
+        let serial = self.serials.alloc_mobile()?;
+        let id = self.spawn_entity(serial, true, prefab_name);
+        self.set_component(serial, id, SnapshotComponent::Name(Name(name.into())));
+        self.set_component(serial, id, SnapshotComponent::Position(Position(pos)));
+        self.set_component(serial, id, SnapshotComponent::Facing(Facing::default()));
+        self.set_component(serial, id, SnapshotComponent::WarMode(WarMode::default()));
+        self.relate(serial, id, RelationKind::InFacet, facet_entity);
         if let Some(body) = body_override {
-            entity.set(Body(body));
+            self.set_component(serial, id, SnapshotComponent::Body(Body(body)));
         }
-
-        let id = entity.id();
-        self.by_serial.insert(serial, id);
         self.sync_grid(serial, id);
         Ok(serial)
     }
@@ -334,23 +439,11 @@ impl EcsrWorld {
         graphic_override: Option<u16>,
     ) -> Result<Serial, EcsrError> {
         let serial = self.serials.alloc_item()?;
-        let entity = self
-            .world
-            .entity()
-            .add(ItemTag)
-            .set(SerialComponent(serial))
-            .set(Name(name.into()));
-
-        if let Some(prefab_key) = prefab_name
-            && let Some(&prefab_id) = self.prefabs.get(prefab_key)
-        {
-            entity.is_a(prefab_id);
-        }
+        let id = self.spawn_entity(serial, false, prefab_name);
+        self.set_component(serial, id, SnapshotComponent::Name(Name(name.into())));
         if let Some(gfx) = graphic_override {
-            entity.set(Body(gfx));
+            self.set_component(serial, id, SnapshotComponent::Body(Body(gfx)));
         }
-
-        self.by_serial.insert(serial, entity.id());
         Ok(serial)
     }
 
@@ -362,12 +455,8 @@ impl EcsrWorld {
         if self.held_item(serial).is_some() {
             self.rollback_held_item(serial)?;
         }
-        let id = self
-            .by_serial
-            .remove(&serial)
-            .ok_or(EcsrError::UnknownSerial(serial))?;
-        self.world.entity_from_id(id).destruct();
-        self.grid.remove(serial);
+        self.despawn_entity(serial)?;
+        self.record(Fact::Despawn { serial });
         Ok(())
     }
 
@@ -381,10 +470,8 @@ impl EcsrWorld {
             return Err(EcsrError::ContainmentCycle { item, container });
         }
 
-        self.detach(item_id);
-        self.world
-            .entity_from_id(item_id)
-            .add((ContainedIn::id(), container_id));
+        self.detach(item, item_id);
+        self.relate(item, item_id, RelationKind::ContainedIn, container_id);
         self.sync_grid(item, item_id);
         Ok(())
     }
@@ -399,11 +486,13 @@ impl EcsrWorld {
         let item_id = self.lookup_id(item)?;
         let mobile_id = self.lookup_id(mobile)?;
 
-        self.detach(item_id);
-        self.world
-            .entity_from_id(item_id)
-            .add((EquippedBy::id(), mobile_id))
-            .set(EquipSlot(layer));
+        self.detach(item, item_id);
+        self.relate(item, item_id, RelationKind::EquippedBy, mobile_id);
+        self.set_component(
+            item,
+            item_id,
+            SnapshotComponent::EquipSlot(EquipSlot(layer)),
+        );
         self.sync_grid(item, item_id);
         Ok(())
     }
@@ -412,7 +501,7 @@ impl EcsrWorld {
     pub fn set_hostile(&mut self, a: Serial, b: Serial) -> Result<(), EcsrError> {
         let a_id = self.lookup_id(a)?;
         let b_id = self.lookup_id(b)?;
-        self.world.entity_from_id(a_id).add((HostileTo::id(), b_id));
+        self.relate(a, a_id, RelationKind::HostileTo, b_id);
         Ok(())
     }
 
@@ -427,9 +516,7 @@ impl EcsrWorld {
     pub fn join_faction(&mut self, entity: Serial, faction_name: &str) -> Result<(), EcsrError> {
         let entity_id = self.lookup_id(entity)?;
         let faction_id = self.ensure_faction(faction_name);
-        self.world
-            .entity_from_id(entity_id)
-            .add((MemberOf::id(), faction_id));
+        self.relate(entity, entity_id, RelationKind::MemberOf, faction_id);
         Ok(())
     }
 
@@ -537,9 +624,13 @@ impl EcsrWorld {
     /// Updates a mobile's war mode state.
     pub fn set_war_mode(&mut self, serial: Serial, active: bool) -> Result<(), EcsrError> {
         let id = self.lookup_id(serial)?;
-        self.world.entity_from_id(id).get::<&mut WarMode>(|w| {
-            w.active = active;
-        });
+        let mut war = self
+            .world
+            .entity_from_id(id)
+            .try_get::<&WarMode>(|w| *w)
+            .unwrap_or_default();
+        war.active = active;
+        self.set_component(serial, id, SnapshotComponent::WarMode(war));
         Ok(())
     }
 
@@ -569,8 +660,12 @@ impl EcsrWorld {
             current_pos
         };
 
-        view.set(Position(next_pos));
-        view.set(Facing { direction, running });
+        self.set_component(serial, id, SnapshotComponent::Position(Position(next_pos)));
+        self.set_component(
+            serial,
+            id,
+            SnapshotComponent::Facing(Facing { direction, running }),
+        );
         self.sync_grid(serial, id);
 
         self.mobile_snapshot(serial)
@@ -586,11 +681,9 @@ impl EcsrWorld {
     ) -> Result<(), EcsrError> {
         let item_id = self.require_item(item)?;
         let facet_id = self.facet_entity(facet, pos)?;
-        self.detach(item_id);
-        self.world
-            .entity_from_id(item_id)
-            .set(Position(pos))
-            .add((InFacet::id(), facet_id));
+        self.detach(item, item_id);
+        self.set_component(item, item_id, SnapshotComponent::Position(Position(pos)));
+        self.relate(item, item_id, RelationKind::InFacet, facet_id);
         self.sync_grid(item, item_id);
         Ok(())
     }
@@ -605,10 +698,8 @@ impl EcsrWorld {
     ) -> Result<(), EcsrError> {
         let id = self.require_mobile(mobile)?;
         let facet_id = self.facet_entity(facet, pos)?;
-        self.world
-            .entity_from_id(id)
-            .set(Position(pos))
-            .add((InFacet::id(), facet_id));
+        self.set_component(mobile, id, SnapshotComponent::Position(Position(pos)));
+        self.relate(mobile, id, RelationKind::InFacet, facet_id);
         self.sync_grid(mobile, id);
         Ok(())
     }
@@ -670,14 +761,12 @@ impl EcsrWorld {
         };
 
         // The ground facet stays on the item through `(InFacet, _)` so a rollback can use it.
-        self.world
-            .entity_from_id(item_id)
-            .remove((ContainedIn::id(), flecs::Wildcard::id()))
-            .remove((EquippedBy::id(), flecs::Wildcard::id()))
-            .remove(EquipSlot::id())
-            .remove(Position::id())
-            .add((HeldBy::id(), mobile_id))
-            .set(origin);
+        self.unrelate_all(item, item_id, RelationKind::ContainedIn);
+        self.unrelate_all(item, item_id, RelationKind::EquippedBy);
+        self.remove_component(item, item_id, ComponentKind::EquipSlot);
+        self.remove_component(item, item_id, ComponentKind::Position);
+        self.relate(item, item_id, RelationKind::HeldBy, mobile_id);
+        self.set_component(item, item_id, SnapshotComponent::LiftOrigin(origin));
         self.sync_grid(item, item_id);
         Ok(origin)
     }
@@ -977,16 +1066,136 @@ impl EcsrWorld {
     }
 
     /// Removes every placement of an item: container, equipment, cursor, ground.
-    fn detach(&self, item_id: Entity) {
-        self.world
-            .entity_from_id(item_id)
-            .remove((ContainedIn::id(), flecs::Wildcard::id()))
-            .remove((EquippedBy::id(), flecs::Wildcard::id()))
-            .remove((HeldBy::id(), flecs::Wildcard::id()))
-            .remove((InFacet::id(), flecs::Wildcard::id()))
-            .remove(EquipSlot::id())
-            .remove(LiftOrigin::id())
-            .remove(Position::id());
+    fn detach(&mut self, item: Serial, item_id: Entity) {
+        for kind in [
+            RelationKind::ContainedIn,
+            RelationKind::EquippedBy,
+            RelationKind::HeldBy,
+            RelationKind::InFacet,
+        ] {
+            self.unrelate_all(item, item_id, kind);
+        }
+        for kind in [
+            ComponentKind::EquipSlot,
+            ComponentKind::LiftOrigin,
+            ComponentKind::Position,
+        ] {
+            self.remove_component(item, item_id, kind);
+        }
+    }
+
+    // --- Fact-emitting primitives: every world mutation goes through these (RFC-0008). ---
+
+    fn record(&mut self, fact: Fact) {
+        if let Some(facts) = &mut self.facts {
+            facts.push(fact);
+        }
+    }
+
+    /// Creates a serialised entity with its marker tag and `IsA` link, and indexes it.
+    /// An unknown `prefab` is ignored, as the public spawners always did.
+    fn spawn_entity(&mut self, serial: Serial, mobile: bool, prefab: Option<&str>) -> Entity {
+        let view = self.world.entity().set(SerialComponent(serial));
+        if mobile {
+            view.add(MobileTag);
+        } else {
+            view.add(ItemTag);
+        }
+        let prefab = prefab.and_then(|name| {
+            self.prefabs
+                .get_key_value(name)
+                .map(|(name, &id)| (name.clone(), id))
+        });
+        if let Some((_, prefab_id)) = &prefab {
+            view.is_a(*prefab_id);
+        }
+        let id = view.id();
+        self.by_serial.insert(serial, id);
+        self.record(Fact::Spawn {
+            serial,
+            mobile,
+            prefab: prefab.map(|(name, _)| name),
+        });
+        id
+    }
+
+    /// Destroys an entity and unindexes it, emitting nothing (callers record the despawn).
+    fn despawn_entity(&mut self, serial: Serial) -> Result<(), EcsrError> {
+        let id = self
+            .by_serial
+            .remove(&serial)
+            .ok_or(EcsrError::UnknownSerial(serial))?;
+        self.world.entity_from_id(id).destruct();
+        self.grid.remove(serial);
+        Ok(())
+    }
+
+    fn set_component(&mut self, serial: Serial, id: Entity, component: SnapshotComponent) {
+        apply_components(
+            self.world.entity_from_id(id),
+            core::slice::from_ref(&component),
+        );
+        self.record(Fact::SetComponent { serial, component });
+    }
+
+    /// Removes an instance-owned component; a component the entity does not own is left alone
+    /// and emits nothing.
+    fn remove_component(&mut self, serial: Serial, id: Entity, kind: ComponentKind) {
+        if remove_owned_component(self.world.entity_from_id(id), kind) {
+            self.record(Fact::RemoveComponent { serial, kind });
+        }
+    }
+
+    /// Adds `(kind, target)` to the entity.
+    fn relate(&mut self, serial: Serial, id: Entity, kind: RelationKind, target: Entity) {
+        add_relation(self.world.entity_from_id(id), kind, target);
+        if self.facts.is_some() {
+            if let Some(target) = self.relation_target_of(target) {
+                self.record(Fact::AddRelation(SnapshotRelation {
+                    subject: serial,
+                    kind,
+                    target,
+                }));
+            } else {
+                debug_assert!(false, "relation target of {serial} has no persistent id");
+            }
+        }
+    }
+
+    /// Removes every `(kind, _)` pair of the entity, one fact per removed pair.
+    fn unrelate_all(&mut self, serial: Serial, id: Entity, kind: RelationKind) {
+        let view = self.world.entity_from_id(id);
+        let mut targets = Vec::new();
+        while let Some(target) =
+            relation_target(view, kind, i32::try_from(targets.len()).unwrap_or(i32::MAX))
+        {
+            targets.push(target.id());
+        }
+        for target in targets {
+            remove_relation(self.world.entity_from_id(id), kind, target);
+            if self.facts.is_some()
+                && let Some(target) = self.relation_target_of(target)
+            {
+                self.record(Fact::RemoveRelation(SnapshotRelation {
+                    subject: serial,
+                    kind,
+                    target,
+                }));
+            }
+        }
+    }
+
+    /// The live entity a persistent relation target names (creating a missing faction).
+    fn resolve_target(&mut self, target: &RelationTarget) -> Result<Entity, EcsrError> {
+        match target {
+            RelationTarget::Entity(serial) => self.lookup_id(*serial),
+            RelationTarget::Facet(facet) => self
+                .facets
+                .get(facet)
+                .copied()
+                .ok_or_else(|| EcsrError::InvalidFact(format!("unknown facet {facet:?}"))),
+            RelationTarget::Faction(name) => Ok(self.ensure_faction(name)),
+        }
     }
 
     /// The single choke-point keeping the [`SpatialGrid`] in step with the ECS: an entity is
@@ -1095,6 +1304,45 @@ fn relation_target(view: EntityView<'_>, kind: RelationKind, index: i32) -> Opti
         RelationKind::MemberOf => view.target(MemberOf::id(), index),
         RelationKind::HeldBy => view.target(HeldBy::id(), index),
         RelationKind::Targeting => view.target(Targeting::id(), index),
+    }
+}
+
+fn remove_relation(view: EntityView<'_>, kind: RelationKind, target: Entity) {
+    match kind {
+        RelationKind::InFacet => view.remove((InFacet::id(), target)),
+        RelationKind::ContainedIn => view.remove((ContainedIn::id(), target)),
+        RelationKind::EquippedBy => view.remove((EquippedBy::id(), target)),
+        RelationKind::HostileTo => view.remove((HostileTo::id(), target)),
+        RelationKind::AlliedWith => view.remove((AlliedWith::id(), target)),
+        RelationKind::MemberOf => view.remove((MemberOf::id(), target)),
+        RelationKind::HeldBy => view.remove((HeldBy::id(), target)),
+        RelationKind::Targeting => view.remove((Targeting::id(), target)),
+    };
+}
+
+/// Removes `kind` if the entity owns it; returns whether it did.
+fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) -> bool {
+    macro_rules! remove_owned {
+        ($ty:ident) => {{
+            let owned = view.owns(<$ty>::id());
+            if owned {
+                view.remove(<$ty>::id());
+            }
+            owned
+        }};
+    }
+    match kind {
+        ComponentKind::Name => remove_owned!(Name),
+        ComponentKind::Position => remove_owned!(Position),
+        ComponentKind::Facing => remove_owned!(Facing),
+        ComponentKind::Body => remove_owned!(Body),
+        ComponentKind::Hue => remove_owned!(Hue),
+        ComponentKind::EquipSlot => remove_owned!(EquipSlot),
+        ComponentKind::Weight => remove_owned!(Weight),
+        ComponentKind::Stats => remove_owned!(Stats),
+        ComponentKind::Vitals => remove_owned!(Vitals),
+        ComponentKind::WarMode => remove_owned!(WarMode),
+        ComponentKind::LiftOrigin => remove_owned!(LiftOrigin),
     }
 }
 

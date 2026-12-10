@@ -1,0 +1,275 @@
+//! RFC-0008 invariants 1 and 3 for the fact stream of `EcsrWorld`.
+//!
+//! A deterministic pseudo-random walk drives every public mutator (valid and invalid calls
+//! alike) on a recording world. Invariant 3: each successful mutation emits at least one fact.
+//! Invariant 1: a world restored from an earlier snapshot, plus the facts emitted since,
+//! reproduces the live world's snapshot exactly.
+#![allow(clippy::expect_used)]
+
+use uo_ecsr::{EcsrWorld, Fact};
+use uo_types::{Direction, Facet, Layer, Point3D, Serial};
+
+/// Small deterministic generator (64-bit LCG); no `rand` dependency, same walk on every run.
+struct Lcg(u64);
+
+impl Lcg {
+    fn next(&mut self) -> u64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        self.0 >> 33
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        usize::try_from(self.next()).unwrap_or(0) % n.max(1)
+    }
+
+    fn pick<T: Copy>(&mut self, items: &[T]) -> T {
+        items[self.below(items.len())]
+    }
+}
+
+const FACETS: [Facet; 2] = [Facet::Felucca, Facet::Trammel];
+const LAYERS: [Layer; 4] = [Layer::OneHanded, Layer::Shoes, Layer::Ring, Layer::Backpack];
+const DIRECTIONS: [Direction; 4] = [
+    Direction::North,
+    Direction::East,
+    Direction::South,
+    Direction::Down,
+];
+const FACTIONS: [&str; 3] = ["Britain", "Miners", "Shadowlords"];
+
+fn tile(rng: &mut Lcg) -> Point3D {
+    // Mostly in bounds, sometimes outside every facet so `OutOfFacet` paths run too.
+    let x = if rng.below(20) == 0 {
+        u16::MAX - 1
+    } else {
+        u16::try_from(10 + rng.below(30)).unwrap_or(10)
+    };
+    let y = u16::try_from(10 + rng.below(30)).unwrap_or(10);
+    Point3D { x, y, z: 0 }
+}
+
+/// Runs one random mutation. Returns whether it succeeded and must therefore have emitted.
+fn step(
+    w: &mut EcsrWorld,
+    rng: &mut Lcg,
+    mobiles: &mut Vec<Serial>,
+    items: &mut Vec<Serial>,
+) -> bool {
+    let any = |rng: &mut Lcg, list: &[Serial]| -> Serial {
+        if list.is_empty() || rng.below(25) == 0 {
+            Serial::new(0x3FFF_0000) // unknown serial
+        } else {
+            list[rng.below(list.len())]
+        }
+    };
+    let mobile = any(rng, mobiles);
+    let mobile2 = any(rng, mobiles);
+    let item = any(rng, items);
+    let item2 = any(rng, items);
+    match rng.below(17) {
+        0 => {
+            let prefab = rng.pick(&[None, Some("Human"), Some("NoSuchPrefab")]);
+            let body = rng.pick(&[None, Some(0x0009u16)]);
+            let facet = rng.pick(&FACETS);
+            let pos = tile(rng);
+            let serial = w
+                .spawn_mobile("Mob", prefab, facet, pos, body)
+                .expect("spawn mobile");
+            mobiles.push(serial);
+            true
+        }
+        1 => {
+            let prefab = rng.pick(&[None, Some("IronLongsword")]);
+            let gfx = rng.pick(&[None, Some(0x0E75u16)]);
+            let serial = w.spawn_item("Thing", prefab, gfx).expect("spawn item");
+            items.push(serial);
+            true
+        }
+        2 => {
+            let target = if rng.below(2) == 0 { mobile } else { item };
+            let ok = w.despawn(target).is_ok();
+            if ok {
+                mobiles.retain(|&s| s != target);
+                items.retain(|&s| s != target);
+            }
+            ok
+        }
+        3 => w.put_in_container(item, item2).is_ok(),
+        4 => {
+            let layer = rng.pick(&LAYERS);
+            w.equip_item(item, mobile, layer).is_ok()
+        }
+        5 => w.set_hostile(mobile, mobile2).is_ok(),
+        6 => {
+            let faction = rng.pick(&FACTIONS);
+            w.join_faction(mobile, faction).is_ok()
+        }
+        7 => {
+            let active = rng.below(2) == 0;
+            w.set_war_mode(mobile, active).is_ok()
+        }
+        8 => {
+            let dir = rng.pick(&DIRECTIONS);
+            let running = rng.below(2) == 0;
+            w.move_mobile(mobile, dir, running).is_ok()
+        }
+        9 => {
+            let facet = rng.pick(&FACETS);
+            let pos = tile(rng);
+            w.place_item_on_ground(item, facet, pos).is_ok()
+        }
+        10 => {
+            let facet = rng.pick(&FACETS);
+            let pos = tile(rng);
+            w.set_mobile_position(mobile, facet, pos).is_ok()
+        }
+        11 => w.lift_item(mobile, item).is_ok(),
+        12 => {
+            let held = w.held_item(mobile).unwrap_or(item);
+            let facet = rng.pick(&FACETS);
+            let pos = tile(rng);
+            w.drop_item_on_ground(mobile, held, facet, pos).is_ok()
+        }
+        13 => {
+            let held = w.held_item(mobile).unwrap_or(item);
+            w.drop_item_in_container(mobile, held, item2).is_ok()
+        }
+        14 => {
+            let held = w.held_item(mobile).unwrap_or(item);
+            let layer = rng.pick(&LAYERS);
+            w.drop_item_equip(mobile, held, mobile2, layer).is_ok()
+        }
+        15 => matches!(w.rollback_held_item(mobile), Ok(Some(_))),
+        _ => {
+            // Only a new faction is a mutation; an existing one changes nothing.
+            let name = rng.pick(&["Guild", "Britain"]);
+            let new = !w.snapshot().factions.iter().any(|f| f == name);
+            w.ensure_faction(name);
+            new
+        }
+    }
+}
+
+fn replay(from: &uo_ecsr::WorldSnapshot, facts: &[Fact]) -> EcsrWorld {
+    let mut restored = EcsrWorld::from_snapshot(from).expect("restore checkpoint");
+    for fact in facts {
+        restored.apply_fact(fact).expect("apply fact");
+    }
+    restored
+}
+
+#[test]
+fn facts_replay_to_the_live_snapshot() {
+    for seed in [1_u64, 7, 42, 2026] {
+        let mut rng = Lcg(seed);
+        let mut w = EcsrWorld::new();
+        let (mut mobiles, mut items) = (Vec::new(), Vec::new());
+
+        // State before the first checkpoint is never recorded.
+        for _ in 0..40 {
+            step(&mut w, &mut rng, &mut mobiles, &mut items);
+        }
+        let checkpoint_a = w.snapshot();
+        w.set_fact_recording(true);
+        assert!(w.is_recording_facts());
+
+        let mut since_a = Vec::new();
+        let mut since_b = Vec::new();
+        let mut checkpoint_b = None;
+        for n in 0..600 {
+            let succeeded = step(&mut w, &mut rng, &mut mobiles, &mut items);
+            let facts = w.drain_facts();
+            if succeeded {
+                assert!(
+                    !facts.is_empty(),
+                    "seed {seed}, step {n}: a successful mutation emitted no fact (invariant 3)"
+                );
+            }
+            since_a.extend(facts.iter().cloned());
+            if checkpoint_b.is_some() {
+                since_b.extend(facts);
+            }
+            if n == 300 {
+                checkpoint_b = Some(w.snapshot());
+            }
+        }
+
+        let live = w.snapshot();
+        assert_eq!(
+            replay(&checkpoint_a, &since_a).snapshot(),
+            live,
+            "seed {seed} from A"
+        );
+        let checkpoint_b = checkpoint_b.expect("mid checkpoint");
+        assert_eq!(
+            replay(&checkpoint_b, &since_b).snapshot(),
+            live,
+            "seed {seed} from B"
+        );
+
+        // The replayed world keeps allocating after the live world's last serial.
+        let mut replayed = replay(&checkpoint_a, &since_a);
+        let next = replayed.spawn_item("After", None, None).expect("alloc");
+        assert!(items.iter().all(|&s| s.raw() < next.raw()));
+    }
+}
+
+#[test]
+fn recording_is_opt_in_and_apply_never_records() {
+    let mut w = EcsrWorld::new();
+    let hero = w
+        .spawn_mobile(
+            "Hero",
+            Some("Human"),
+            Facet::Trammel,
+            Point3D { x: 5, y: 5, z: 0 },
+            None,
+        )
+        .expect("spawn");
+    assert!(!w.is_recording_facts());
+    assert!(w.drain_facts().is_empty(), "nothing recorded while off");
+
+    w.set_fact_recording(true);
+    w.set_war_mode(hero, true).expect("war");
+    let facts = w.drain_facts();
+    assert_eq!(facts.len(), 1);
+    assert!(w.drain_facts().is_empty(), "drain empties the buffer");
+
+    let snapshot = w.snapshot();
+    let mut restored = EcsrWorld::from_snapshot(&snapshot).expect("restore");
+    assert!(
+        !restored.is_recording_facts(),
+        "a restored world does not record"
+    );
+    restored.set_fact_recording(true);
+    restored.apply_fact(&facts[0]).expect("idempotent set");
+    assert!(
+        restored.drain_facts().is_empty(),
+        "applying a fact emits nothing"
+    );
+
+    // Invalid facts are refused without touching the world.
+    let before = restored.snapshot();
+    assert!(
+        restored
+            .apply_fact(&Fact::Spawn {
+                serial: hero,
+                mobile: true,
+                prefab: None,
+            })
+            .is_err(),
+        "spawn of a live serial"
+    );
+    assert!(
+        restored
+            .apply_fact(&Fact::Despawn {
+                serial: Serial::new(0x0000_7777),
+            })
+            .is_err(),
+        "despawn of an unknown serial"
+    );
+    assert_eq!(restored.snapshot(), before);
+}

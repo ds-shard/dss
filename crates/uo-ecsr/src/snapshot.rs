@@ -47,19 +47,7 @@ impl SnapshotComponent {
     /// Stable storage key for this component type, independent of Rust item names.
     #[must_use]
     pub const fn type_name(&self) -> &'static str {
-        match self {
-            Self::Name(_) => "Name",
-            Self::Position(_) => "Position",
-            Self::Facing(_) => "Facing",
-            Self::Body(_) => "Body",
-            Self::Hue(_) => "Hue",
-            Self::EquipSlot(_) => "EquipSlot",
-            Self::Weight(_) => "Weight",
-            Self::Stats(_) => "Stats",
-            Self::Vitals(_) => "Vitals",
-            Self::WarMode(_) => "WarMode",
-            Self::LiftOrigin(_) => "LiftOrigin",
-        }
+        self.kind().as_str()
     }
 }
 

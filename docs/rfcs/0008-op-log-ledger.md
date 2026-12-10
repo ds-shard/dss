@@ -35,7 +35,7 @@ RFC-0006 settles that history is an append-only op-log with `WorldSnapshot` chec
 | Record | Written when | Content | Replayed by |
 | :--- | :--- | :--- | :--- |
 | `Command` | a queued command is applied | `tick`, `seq`, `actor: Serial` (or system id), payload (`GameCommand`), result (`Ok` / error code) | the simulation (re-executing game code) |
-| `Fact` | `EcsrWorld` mutates | `tick`, `seq`, `cause: Option<command seq>`, op: `Spawn`, `Despawn`, `SetComponent`, `RemoveComponent`, `AddRelation`, `RemoveRelation`, with targets as `Serial`, faction name or prefab name | a plain fact applier, with no game code |
+| `Fact` | `EcsrWorld` mutates | `tick`, `seq`, `cause: Option<command seq>`, op: `Spawn`, `Despawn`, `SetComponent`, `RemoveComponent`, `AddRelation`, `RemoveRelation`, `DefineFaction`, with targets as `Serial`, faction name or prefab name | a plain fact applier, with no game code |
 
 - **Facts are the source of truth for state.** Recovery and rewind replay facts. This stays valid across code changes, because the replay contains no rules.
 - **Commands are the source of truth for causality.** They answer "why did this happen" (pillar B5) and support deterministic reproduction of bugs on the same build.
@@ -74,7 +74,7 @@ RFC-0006 settles that history is an append-only op-log with `WorldSnapshot` chec
 ## Rollout
 
 1. **Phase 1 — tick discipline (no storage)** *(implemented)*: tick counter, inbox with `seq`, `biased;` select, bounded burst catch-up, hash-iteration guard. Behaviour change: ≤ 1 tick input latency. The smoke test must still pass.
-2. **Phase 2 — facts + checkpoints:** fact buffer in `EcsrWorld`, `ops` / `checkpoints` migration, recovery path, invariants 1, 3 and 5.
+2. **Phase 2 — facts + checkpoints:** fact buffer in `EcsrWorld` with invariants 1 and 3 *(implemented)*; `ops` / `checkpoints` migration, recovery path, invariant 5.
 3. **Phase 3 — commands + causality:** command records with `cause` links, replay tool, invariant 2.
 4. **Phase 4 — timeline:** branch ids, rewind as a diegetic verb (B3), retention / compaction policy.
 
