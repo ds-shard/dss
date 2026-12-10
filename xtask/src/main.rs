@@ -1,7 +1,7 @@
 //! Mechanical governance ratchets and local-CI parity runner for `notatree-uo`.
 //!
 //! Commands:
-//! - `cargo xtask guards` — fast structural ratchets (CLAUDE pointer, doc sizes, crate catalog, dependency boundaries)
+//! - `cargo xtask guards` — fast structural ratchets (CLAUDE pointer, doc sizes, crate catalog, dependency boundaries, ordered collections in sim crates)
 //! - `cargo xtask smoke` — real TCP ClassicUO wire-protocol end-to-end smoke test
 //! - `cargo xtask check [--skip-smoke]` — full local === CI parity gate
 
@@ -103,8 +103,47 @@ fn run_guards(root: &Path) -> Result<(), String> {
     guard_doc_sizes(root)?;
     guard_catalog_sync(root)?;
     guard_crate_boundaries(root)?;
+    guard_sim_ordered_collections(root)?;
     println!("[xtask] All structural ratchets passed.");
     Ok(())
+}
+
+/// Ratchet (RFC-0008 invariant 4): the simulation crates use ordered collections only, so no
+/// iteration order can depend on a per-process hash seed and leak into facts or commands.
+fn guard_sim_ordered_collections(root: &Path) -> Result<(), String> {
+    const SIM_CRATES: [&str; 2] = ["uo-ecsr", "uo-world"];
+    const BANNED: [&str; 2] = ["HashMap", "HashSet"];
+    let mut offenders = Vec::new();
+    for krate in SIM_CRATES {
+        let mut stack = vec![root.join("crates").join(krate).join("src")];
+        while let Some(dir) = stack.pop() {
+            let entries =
+                fs::read_dir(&dir).map_err(|e| format!("failed to read {}: {e}", dir.display()))?;
+            for entry in entries {
+                let path = entry.map_err(|e| e.to_string())?.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().is_some_and(|ext| ext == "rs") {
+                    let text = fs::read_to_string(&path)
+                        .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+                    for (n, line) in text.lines().enumerate() {
+                        if BANNED.iter().any(|b| line.contains(b)) {
+                            offenders.push(format!("{}:{}", path.display(), n + 1));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if offenders.is_empty() {
+        Ok(())
+    } else {
+        offenders.sort();
+        Err(format!(
+            "sim-ordered-collections-guard: use BTreeMap/BTreeSet (or a Vec) in uo-ecsr and uo-world, not HashMap/HashSet (RFC-0008):\n  {}",
+            offenders.join("\n  ")
+        ))
+    }
 }
 
 /// Ratchet 1 (Ardia pattern): `CLAUDE.md` must remain a single-line `@AGENTS.md` pointer.

@@ -4,7 +4,7 @@
 //! ECSR simulation loop so both `uo-server` and `uo-smoke --self-hosted` share the exact same
 //! login, relay, character spawn, movement, war-mode, and speech pipeline.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -13,6 +13,7 @@ use std::thread;
 use std::time::Duration;
 
 use tokio::sync::{mpsc, oneshot, watch};
+use tokio::time::Instant;
 use tracing::{debug, error, info, warn};
 pub use uo_data::ClientData;
 use uo_data::StepOutcome;
@@ -51,6 +52,9 @@ pub struct ShardConfig {
     pub advertise_ip: Option<Ipv4Addr>,
     /// Fixed deterministic simulation tick interval (default: 50 ms / 20 Hz).
     pub tick_interval: Duration,
+    /// Most ticks run back-to-back to catch up after the loop falls behind wall time; beyond
+    /// that the missed ticks are skipped and logged (RFC-0008 §1).
+    pub max_catch_up_ticks: u32,
     /// When `true`, accepts a non-zero `0x91` `auth_id` even if no prior `0xA0` relay issued it.
     pub dev_accept_any_auth: bool,
     /// Client terrain (map, statics, tiledata). `None` keeps the legacy flat world where every
@@ -73,6 +77,7 @@ impl Default for ShardConfig {
             net: NetConfig::default(),
             advertise_ip: None,
             tick_interval: Duration::from_millis(50),
+            max_catch_up_ticks: 5,
             dev_accept_any_auth: true,
             terrain: None,
             db_path: None,
@@ -125,7 +130,10 @@ fn open_world(db_path: Option<&Path>) -> io::Result<(Option<WorldDb>, EcsrWorld)
 ///
 /// Until characters are bound to accounts by an ECSR relation, a player mobile only lives as
 /// long as its session, so persisting it would leave unowned bodies behind on reload.
-fn without_session_mobiles(mut snapshot: WorldSnapshot, online: &HashSet<Serial>) -> WorldSnapshot {
+fn without_session_mobiles(
+    mut snapshot: WorldSnapshot,
+    online: &BTreeSet<Serial>,
+) -> WorldSnapshot {
     snapshot.entities.retain(|e| !online.contains(&e.serial));
     snapshot.relations.retain(|r| {
         !online.contains(&r.subject)
@@ -243,12 +251,17 @@ struct ShardState {
     advertise_ip: Ipv4Addr,
     world: EcsrWorld,
     db: Option<WorldDb>,
-    sessions: HashMap<SessionId, SessionState>,
-    pending_auth: HashMap<u32, PendingAuth>,
-    session_to_serial: HashMap<SessionId, Serial>,
-    serial_to_session: HashMap<Serial, SessionId>,
+    sessions: BTreeMap<SessionId, SessionState>,
+    pending_auth: BTreeMap<u32, PendingAuth>,
+    session_to_serial: BTreeMap<SessionId, Serial>,
+    serial_to_session: BTreeMap<Serial, SessionId>,
     auth_counter: u32,
     commands_tx: mpsc::Sender<NetCommand>,
+    /// Simulation clock: ticks completed since the world was created (RFC-0008 §1).
+    tick: u64,
+    /// Events received since the last tick, in arrival order, each with its arrival `seq`.
+    inbox: VecDeque<(u64, NetEvent)>,
+    next_seq: u64,
 }
 
 impl ShardState {
@@ -265,18 +278,21 @@ impl ShardState {
             advertise_ip,
             world,
             db,
-            sessions: HashMap::new(),
-            pending_auth: HashMap::new(),
-            session_to_serial: HashMap::new(),
-            serial_to_session: HashMap::new(),
+            sessions: BTreeMap::new(),
+            pending_auth: BTreeMap::new(),
+            session_to_serial: BTreeMap::new(),
+            serial_to_session: BTreeMap::new(),
             auth_counter: 0,
             commands_tx,
+            tick: 0,
+            inbox: VecDeque::new(),
+            next_seq: 0,
         }
     }
 
     /// Saves the world (minus online players) when a database is configured.
     fn save_world(&mut self) {
-        let online: HashSet<Serial> = self.serial_to_session.keys().copied().collect();
+        let online: BTreeSet<Serial> = self.serial_to_session.keys().copied().collect();
         let snapshot = without_session_mobiles(self.world.snapshot(), &online);
         if let Some(db) = self.db.as_mut() {
             match db.save_world(&snapshot) {
@@ -344,6 +360,22 @@ impl ShardState {
                 reason: reason.into(),
             })
             .await;
+    }
+
+    /// Queues an event for the next tick, stamping its arrival order. Never touches the world.
+    fn enqueue(&mut self, event: NetEvent) {
+        self.inbox.push_back((self.next_seq, event));
+        self.next_seq += 1;
+    }
+
+    /// Runs one simulation tick: applies every queued event in arrival order, then advances
+    /// the Flecs world by the fixed `dt_secs` (RFC-0008 §2).
+    async fn run_tick(&mut self, dt_secs: f32) {
+        while let Some((_seq, event)) = self.inbox.pop_front() {
+            self.handle_event(event).await;
+        }
+        self.world.progress(dt_secs);
+        self.tick += 1;
     }
 
     async fn handle_event(&mut self, event: NetEvent) {
@@ -928,43 +960,85 @@ async fn run_shard_loop(
     persistence: (Option<WorldDb>, EcsrWorld),
 ) {
     let dt_secs = config.tick_interval.as_secs_f32().max(0.001);
-    let mut tick = tokio::time::interval(config.tick_interval);
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let tick_interval = config.tick_interval.max(Duration::from_millis(1));
+    let max_catch_up = config.max_catch_up_ticks;
     let mut autosave = tokio::time::interval(config.autosave_interval.max(Duration::from_secs(1)));
     autosave.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     autosave.tick().await; // the first tick fires immediately
 
     let commands_tx = net_handle.commands_tx.clone();
     let mut state = ShardState::new(config, local_addr, advertise_ip, commands_tx, persistence);
+    let mut deadline = Instant::now() + tick_interval;
 
+    // `biased;` polls in a fixed order (shutdown, tick, events, autosave) instead of tokio's
+    // random pick, and events only enter the inbox: the world changes only inside `run_tick`.
     loop {
         tokio::select! {
+            biased;
             _ = shutdown_rx.changed() => {
                 if *shutdown_rx.borrow() {
                     info!("uo-world shard loop shutting down");
                     break;
                 }
             }
-            _ = tick.tick() => {
-                state.world.progress(dt_secs);
-            }
-            _ = autosave.tick(), if state.db.is_some() => {
-                state.save_world();
+            () = tokio::time::sleep_until(deadline) => {
+                state.run_tick(dt_secs).await;
+                let (next, skipped) =
+                    next_tick_deadline(deadline, Instant::now(), tick_interval, max_catch_up);
+                if skipped > 0 {
+                    warn!(tick = state.tick, skipped, "shard loop fell behind; skipped ticks");
+                }
+                deadline = next;
             }
             maybe_event = net_handle.events_rx.recv() => {
                 match maybe_event {
-                    Some(event) => state.handle_event(event).await,
+                    Some(event) => state.enqueue(event),
                     None => {
                         info!("uo-net event channel closed; exiting shard loop");
                         break;
                     }
                 }
             }
+            _ = autosave.tick(), if state.db.is_some() => {
+                state.save_world();
+            }
         }
     }
 
+    // Apply what already arrived (disconnects especially) before the final save.
+    if !state.inbox.is_empty() {
+        state.run_tick(dt_secs).await;
+    }
     state.save_world();
     net_handle.shutdown();
+}
+
+/// Deadline of the tick after the one due at `deadline`, given that it finished at `now`.
+///
+/// A late loop runs the following ticks back-to-back (their deadlines are already past) until
+/// it is at most `max_catch_up` ticks behind; ticks beyond that are skipped, and the count is
+/// returned so the skip is visible. Simulation time is the tick count, so skipping only slows
+/// the world relative to wall time and never changes what a replay computes.
+fn next_tick_deadline(
+    deadline: Instant,
+    now: Instant,
+    interval: Duration,
+    max_catch_up: u32,
+) -> (Instant, u64) {
+    let next = deadline + interval;
+    let behind = now.saturating_duration_since(next);
+    let allowed = interval.saturating_mul(max_catch_up);
+    if behind <= allowed {
+        return (next, 0);
+    }
+    let excess = behind - allowed;
+    let interval_nanos = interval.as_nanos().max(1);
+    let skipped = excess.as_nanos().div_ceil(interval_nanos);
+    let skipped_u32 = u32::try_from(skipped).unwrap_or(u32::MAX);
+    (
+        next + interval.saturating_mul(skipped_u32),
+        u64::try_from(skipped).unwrap_or(u64::MAX),
+    )
 }
 
 const fn mobile_flags(snapshot: &MobileSnapshot) -> u8 {
@@ -1004,6 +1078,74 @@ mod tests {
     use uo_protocol::{decode_server_packet, encode_client_packet};
     use uo_types::Notoriety;
     use uo_types::packet_table::{PacketLength, PacketLengthTable};
+
+    #[test]
+    fn tick_deadline_on_time_and_within_catch_up_budget() {
+        let start = Instant::now();
+        let tick = Duration::from_millis(50);
+        // Finished before the next deadline: no skip.
+        assert_eq!(
+            next_tick_deadline(start, start + Duration::from_millis(10), tick, 5),
+            (start + tick, 0)
+        );
+        // Three ticks late is inside the budget of five: the next deadlines are in the past and
+        // run back-to-back.
+        assert_eq!(
+            next_tick_deadline(start, start + tick * 4, tick, 5),
+            (start + tick, 0)
+        );
+    }
+
+    #[test]
+    fn tick_deadline_skips_beyond_catch_up_budget() {
+        let start = Instant::now();
+        let tick = Duration::from_millis(50);
+        let now = start + tick * 20; // 19 ticks behind the next deadline
+        let (next, skipped) = next_tick_deadline(start, now, tick, 5);
+        assert_eq!(skipped, 14);
+        assert!(now.saturating_duration_since(next) <= tick * 5);
+        // No catch-up budget at all: everything past the next deadline is skipped.
+        let (next, skipped) = next_tick_deadline(start, now, tick, 0);
+        assert_eq!(skipped, 19);
+        assert_eq!(next, now);
+    }
+
+    #[tokio::test]
+    async fn events_apply_only_at_tick_boundaries_in_arrival_order() {
+        let (tx, _rx) = mpsc::channel(8);
+        let mut state = ShardState::new(
+            ShardConfig::default(),
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            (None, EcsrWorld::new()),
+        );
+        let peer = SocketAddr::from(([127, 0, 0, 1], 40_000));
+        state.enqueue(NetEvent::Connected {
+            session: SessionId(1),
+            peer,
+        });
+        state.enqueue(NetEvent::Disconnected {
+            session: SessionId(1),
+            reason: "bye".to_string(),
+        });
+        state.enqueue(NetEvent::Connected {
+            session: SessionId(2),
+            peer,
+        });
+        // Queued, not applied.
+        assert!(state.sessions.is_empty());
+        assert_eq!(state.tick, 0);
+        let seqs: Vec<u64> = state.inbox.iter().map(|(seq, _)| *seq).collect();
+        assert_eq!(seqs, vec![0, 1, 2]);
+
+        state.run_tick(0.05).await;
+        // Session 1 connected then disconnected; session 2 is still connected.
+        assert_eq!(state.tick, 1);
+        assert!(state.inbox.is_empty());
+        assert!(!state.sessions.contains_key(&SessionId(1)));
+        assert!(state.sessions.contains_key(&SessionId(2)));
+    }
 
     struct GameReader {
         stream: TcpStream,
@@ -1688,7 +1830,7 @@ mod tests {
             tx,
             (None, EcsrWorld::new()),
         );
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = std::collections::BTreeSet::new();
         for _ in 0..10_000 {
             let id = state.next_auth_id();
             assert!(is_valid_auth_id(id));

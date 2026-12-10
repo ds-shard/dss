@@ -8,7 +8,7 @@
 //! carry no position and are therefore never indexed.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use uo_types::{Facet, Point3D, Serial};
 
@@ -82,7 +82,7 @@ struct Cell {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SpatialGrid {
     cells: BTreeMap<GridCell, Cell>,
-    cell_of: HashMap<Serial, GridCell>,
+    cell_of: BTreeMap<Serial, GridCell>,
 }
 
 impl SpatialGrid {
@@ -91,7 +91,7 @@ impl SpatialGrid {
     pub fn new() -> Self {
         Self {
             cells: BTreeMap::new(),
-            cell_of: HashMap::new(),
+            cell_of: BTreeMap::new(),
         }
     }
 

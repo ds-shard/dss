@@ -1,6 +1,6 @@
 //! Flecs v4 world wrapper implementing Not-a-Tree relational RPG operations and Serial indexing.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use flecs_ecs::prelude::*;
@@ -177,10 +177,10 @@ pub struct MobileSnapshot {
 pub struct EcsrWorld {
     world: World,
     serials: SerialAllocator,
-    by_serial: HashMap<Serial, Entity>,
-    facets: HashMap<Facet, Entity>,
-    factions: HashMap<String, Entity>,
-    prefabs: HashMap<String, Entity>,
+    by_serial: BTreeMap<Serial, Entity>,
+    facets: BTreeMap<Facet, Entity>,
+    factions: BTreeMap<String, Entity>,
+    prefabs: BTreeMap<String, Entity>,
     grid: SpatialGrid,
 }
 
@@ -221,7 +221,7 @@ impl EcsrWorld {
         world.component::<AlliedWith>().add(flecs::Symmetric);
 
         // Create facet entities so `(InFacet, facet_entity)` is a real Entity-Entity pair.
-        let mut facets = HashMap::new();
+        let mut facets = BTreeMap::new();
         for facet in [
             Facet::Felucca,
             Facet::Trammel,
@@ -235,7 +235,7 @@ impl EcsrWorld {
         }
 
         // Seed archetype prefabs using Flecs `Prefab` + `IsA` inheritance (no OOP trees!).
-        let mut prefabs = HashMap::new();
+        let mut prefabs = BTreeMap::new();
         let human_prefab = world
             .prefab_named("Prefab::Human")
             .set(Body(0x0190))
@@ -260,9 +260,9 @@ impl EcsrWorld {
         Self {
             world,
             serials: SerialAllocator::new(),
-            by_serial: HashMap::new(),
+            by_serial: BTreeMap::new(),
             facets,
-            factions: HashMap::new(),
+            factions: BTreeMap::new(),
             prefabs,
             grid: SpatialGrid::new(),
         }
