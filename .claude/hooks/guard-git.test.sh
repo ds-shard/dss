@@ -66,6 +66,12 @@ expect block "$S" "cd $O || true; git switch main"
 expect block "$S" 'cd /nonexistent/zz; git switch main'
 expect block "$S" "cd $O && git status; cd -; git switch main"
 expect allow "$S" "(cd $O && git switch -c z)"
+expect block "$S" "cd $O && git status; git switch main"
+expect block "$S" "cd $O && git status && git log; git switch main"
+expect block "$S" "cd $O && ls || git switch main"
+expect block "$S" "{ cd $O && ls; }; git switch main"
+expect block "$S" "cd $O && (git status); git switch main"
+expect allow "$S" "cd $O && git status && git switch -c w2"
 expect block "$S" 'gh pr checkout 5'
 expect allow "$S" 'gh pr view 5 && gh pr list'
 expect allow "$S" 'cat docs/git-rebase.md'

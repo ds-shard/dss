@@ -96,6 +96,7 @@ def main():
     # Every directory the shell may be in at this point; None means unknown.
     here = [cwd]
     stack = []  # saved `here` at each "(" (subshell `cd` does not leak out)
+    chain_base = None  # `here` before a `cd x && ...` chain narrowed it
     out = []
 
     def emit(targets):
@@ -118,7 +119,12 @@ def main():
             moved = [None if arg == "-" else resolve(d, arg) for d in here]
             # Only `cd x && ...` is sure to run the next command in x; after `;`, `||`
             # or `&` a failed cd leaves the shell where it was.
-            here = moved if sep == "&&" else here + moved
+            if sep == "&&":
+                if chain_base is None:
+                    chain_base = list(here)
+                here = moved
+            else:
+                here = here + moved
         elif head in ("pushd", "popd"):
             here = [None]
         elif head == "git":
@@ -152,6 +158,10 @@ def main():
             stack.append(list(here))
         elif sep == ")" and stack:
             here = stack.pop()
+        elif sep != "&&" and chain_base is not None:
+            # The `&&` chain ends here; the `cd` that narrowed it may have failed.
+            here = chain_base + here
+            chain_base = None
 
     print("\n".join(dict.fromkeys(out)))
 
