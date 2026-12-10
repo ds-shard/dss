@@ -1,0 +1,34 @@
+---
+name: swarm
+description: Playbook for driving a goal to merged PRs with many parallel agents in notatree-uo — decompose along the crate DAG into issues, fan out crate-worker subagents (or an agent team) in isolated worktrees, review, land, and run doc-keeper. Use when the user asks for a swarm, team, parallel agents, autonomous or "keep going until done" development.
+---
+
+# Swarm: Goal → Issues → Parallel PRs → Landed
+
+Rules: `.agents/guides/parallel-agents.md`. Rationale: `docs/rfcs/0007-autonomous-agent-swarm.md`.
+
+## 1. Decompose (the lead does this, without spawning anything)
+1. Restate the goal as a measurable target, for example "smoke bot walks 50 tiles and speaks", or `cargo xtask check` green with feature X.
+2. Map the target onto the crate DAG (`AGENTS.md` §2). One slice is one crate (or one tightly coupled pair) and becomes one issue. Shared contracts (`uo-types`, `packet_table.rs`, `uo-protocol` types) form **wave 0**, and their dependants form later waves.
+3. Read `gh issue list` and `gh pr list` first, and skip anything already in flight. Create the missing issues with `gh issue create` (title `<crate>: <outcome>`, with acceptance criteria and the files expected to change).
+4. Two slices that would edit the same file belong in the same wave only if one agent owns that file.
+
+## 2. Fan out
+Pick the mechanism that fits:
+- **Subagents** (the default, cheapest): send one `Agent` call per issue with `subagent_type: crate-worker`, all in **one message** so they run in parallel. Give each one the issue number, the crate, its acceptance criteria and its base branch (stacked waves pass `--base`).
+- **Agent team** (peers that must negotiate, such as a protocol change touching uo-protocol, uo-net and uo-smoke together): ask Claude to "create an agent team" with one teammate per crate. Teammates share a task list and message each other. This needs `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`, which `.claude/settings.json` sets.
+- **Workflow** (deterministic, resumable fan-out across many slices): say "use a workflow" or include `ultracode`, and pipeline implement → `boundary-reviewer` → fix per slice.
+
+Keep about **5 concurrent builders** per machine. Every worktree compiles Flecs and the workspace, so more agents than that thrash the CPU and disk.
+
+## 3. Review & land (per PR, as each worker reports)
+1. Run a `boundary-reviewer` on the PR, plus a `wire-verifier` if any packet changed. Send blockers back to the same worker with `SendMessage`, not to a new agent.
+2. When the PR is approved and green, run `scripts/agent/land <pr>`. Then run `scripts/agent/land --watch <pr>` in the background.
+3. Exit code 3 means it needs you: fix it in the worker's worktree (`git merge origin/main` on a conflict) and watch again.
+4. After a wave merges, start the next wave from a fresh `origin/main`.
+
+## 4. Close the loop
+- Run `doc-keeper` once per wave over the merged PRs.
+- Every failure the swarm hit (a guard false-positive, a lock collision, a misleading doc) becomes a fix to a hook, script or guide in a follow-up PR.
+- Report to the user: the target's status, the merged PRs, open PRs with their blockers, and new follow-up issues.
+- For unattended runs, use `/loop` with no interval to keep the swarm going until the target is met. The loop pauses only on a decision that belongs to the user.

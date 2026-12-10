@@ -19,6 +19,7 @@ Per-crate `crates/<crate>/AGENTS.md` files carry local hard facts and take **pre
 | Network Runtime | `tokio` async TCP with `TCP_NODELAY = true`, channel-bridged to deterministic ECSR tick loop | [RFC-0002](docs/rfcs/0002-uo-network-protocol-quirks.md) |
 | Automation & Merge | Local `/check` === `cargo xtask check` === `ci.yml`; autonomous merge via `land` label + auditable waivers | [RFC-0003](docs/rfcs/0003-agent-governance-and-land.md) |
 | Design Pillars | Procedural worlds (streaming + offline), rootless ECSR, AI/ML/JEV actors behind one `GameCommand → ObservationDigest` bus, material physics (no item-vs-item branches), flat-ontology actants, op-log deep time, legible AI causality | [RFC-0006](docs/rfcs/0006-design-pillars.md) |
+| Parallel Agents | One issue → branch → worktree → PR; guarded shared root; specialist subagents; agent teams for cross-crate work; `land` + watch | [RFC-0007](docs/rfcs/0007-autonomous-agent-swarm.md) |
 
 ---
 
@@ -75,6 +76,17 @@ Every crate listed here MUST have its own `crates/<name>/AGENTS.md`.
 - Guards only (fast, <1s): `cargo xtask guards` — `CLAUDE.md` is exactly `@AGENTS.md`; doc budgets (root `AGENTS.md` ≤ 14 KiB, crate `AGENTS.md` ≤ 8 KiB); every §2 crate is a workspace member with its own `AGENTS.md`; §2 dependency boundaries. A new crate needs its §2 row, its `AGENTS.md` and its workspace entry in the same change.
 - One crate / one test: `cargo test -p <crate>` / `cargo test -p <crate> <test_name_substring>`
 - End-to-end wire smoke test: `cargo xtask smoke`
-- Run shard server locally: `cargo run -p uo-server` (reads `./uo-server.toml`; flags override)
-- Runtime flow: `uo-net` (tokio, one `NetState` per connection) → `NetEvent` channel → `uo-world` deterministic 50 ms tick → mutates/queries the Flecs world in `uo-ecsr` (autosaves via `uo-db`) → `NetCommand` channel → `uo-net`. Only the shard loop owns the Flecs world; `uo-net` never sees it.
-- Playbooks in `.agents/skills/`: `uo-packet` (add/modify a wire packet), `ecsr-relation` (design a mechanic as Flecs relationships). Read the matching one before starting such a change.
+- Run shard server locally: `cargo run -p uo-server -- --bind 127.0.0.1:2593`
+- Playbooks for agents live in `.agents/skills/` (`.claude/skills` symlinks here); engineering guides in `.agents/guides/`.
+- Toolchain wrapper (uses `nix develop` when cargo is off PATH): `scripts/agent/run <cmd>`
+
+## 5. Parallel Agents (Swarm)
+
+Read `.agents/guides/parallel-agents.md` before running more than one agent. Drive a goal with the `swarm` skill.
+
+- **One issue → one branch → one worktree → one PR**: `scripts/agent/wt <type>/<crate>-<topic>`. Never switch branches in the shared root checkout (`guard-git.sh` blocks it while worktrees exist).
+- **Stage only your own hunks.** No force-push, no push to `main`, no bare `git stash`, no pattern kills.
+- **Specialists** (`.claude/agents/`): `crate-worker` (implements, own worktree), `boundary-reviewer` (invariants), `wire-verifier` (packets vs ModernUO/ClassicUO), `doc-keeper` (one-owner-per-fact).
+- **Land**: `scripts/agent/land <pr>` only when truly done; `scripts/agent/land --watch <pr>` in the background. Never poll the API in a loop.
+- **Reviews shrink PRs**: ≤ 5 rounds, stop and split past ~3× the first reviewed diff; every bug fix answers *why it happened, why nothing caught it, where its siblings are*.
+- **The system heals itself**: a failure the swarm hits is fixed at its root (code, guard, hook, guide) in the same PR — never retried away.

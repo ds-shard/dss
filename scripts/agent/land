@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Opt a PR into the autonomous Land pipeline (.github/workflows/land.yml) and,
+# optionally, wait for the outcome without hammering the GitHub API.
+#
+#   scripts/agent/land <pr>                         # add `land` (only when truly ready)
+#   scripts/agent/land --watch <pr> [--deadline s]  # run with run_in_background
+#   scripts/agent/land --status <pr>                # one-shot verdict
+#
+# --watch exit codes: 0 merged, 3 needs you (failed check, conflict, draft,
+# blocking label, no `land`), 4 closed unmerged, 124 deadline.
+# Polls every 90 s: one GraphQL call per poll, ~40 calls an hour per PR.
+
+set -euo pipefail
+
+mode=add
+case "${1:-}" in
+  --watch) mode=watch; shift ;;
+  --status) mode=status; shift ;;
+esac
+pr=${1:?usage: scripts/agent/land [--watch|--status] <pr> [--deadline seconds]}
+deadline=3600
+[ "${2:-}" = "--deadline" ] && deadline=${3:?}
+
+if [ "$mode" = add ]; then
+  gh pr edit "$pr" --add-label land >/dev/null
+  echo "#$pr labelled land; land.yml squash-merges it once guards, check and smoke are green."
+  echo "Watch it: scripts/agent/land --watch $pr  (run_in_background)"
+  exit 0
+fi
+
+verdict() {
+  gh pr view "$pr" --json state,isDraft,mergeable,labels,statusCheckRollup | python3 -c '
+import json, sys
+p = json.load(sys.stdin)
+labels = {l["name"] for l in p["labels"]}
+if p["state"] == "MERGED": print("0 merged"); sys.exit()
+if p["state"] == "CLOSED": print("4 closed without landing"); sys.exit()
+if p["isDraft"]: print("3 draft: mark it ready"); sys.exit()
+if "land" not in labels: print("3 no land label"); sys.exit()
+blocking = labels & {"incomplete", "hold"}
+if blocking: print("3 blocked by label: " + ", ".join(sorted(blocking))); sys.exit()
+if p["mergeable"] == "CONFLICTING": print("3 conflict: merge origin/main into the branch (no rebase, no force-push)"); sys.exit()
+failed = [c.get("name") or c.get("context") for c in p["statusCheckRollup"]
+          if (c.get("conclusion") or c.get("state") or "").upper() in ("FAILURE", "ERROR", "TIMED_OUT", "CANCELLED")]
+if failed: print("3 failed checks: " + ", ".join(failed)); sys.exit()
+pending = [c.get("name") or c.get("context") for c in p["statusCheckRollup"]
+           if (c.get("status") or "").upper() not in ("COMPLETED", "") or (c.get("state") or "").upper() == "PENDING"]
+print("1 waiting on: " + (", ".join(pending) if pending else "land.yml merge"))
+'
+}
+
+if [ "$mode" = status ]; then
+  verdict
+  exit 0
+fi
+
+end=$(( $(date +%s) + deadline ))
+while :; do
+  line=$(verdict)
+  code=${line%% *}
+  echo "$(date +%H:%M:%S) #$pr ${line#* }"
+  [ "$code" != 1 ] && exit "$code"
+  [ "$(date +%s)" -ge "$end" ] && exit 124
+  sleep 90
+done

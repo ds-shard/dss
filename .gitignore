@@ -9,6 +9,10 @@ result-*
 *.db-shm
 *.db-wal
 packets.log
+.claude/worktrees/
+.claude/settings.local.json
+.serena/
+.claude/.cc-writes/
 
 # Local uo-server config (see uo-server.example.toml)
 /uo-server.toml
