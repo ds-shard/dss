@@ -1,19 +1,21 @@
-# RFC-0010: Server-Driven UI, Authoring Tools and the Navrey Client Fork
+# RFC-0010: Server-Driven UI, Authoring Tools and the Shard Client Fork
 
 - **Status:** Proposed
-- **Owner:** `uo-protocol` (codecs), `uo-ecsr` (UI entities), `uo-world` (UI trees, responses, authoring commands); Navrey fork (client side)
+- **Owner:** `uo-protocol` (codecs), `uo-ecsr` (UI entities), `uo-world` (UI trees, responses, authoring commands); the shard client fork (client side)
 - **Depends on:** RFC-0002 (wire safety), RFC-0004 (projection boundary), RFC-0006 (B2, B5, B6), RFC-0008 (op-log), RFC-0009 (terrain)
 
 ## Context
 
-Most systems here are not OSI-like (limb injuries, body temperature, material quality, polities, contracts), and we are not bound by the old client's ways: **Navrey is ours**. Legacy surfaces stay as a compatibility floor, not as the design target.
+Most systems here are not OSI-like (limb injuries, body temperature, material quality, polities, contracts), and we are not bound by the old client's ways: the shard ships its own **client soft fork**, based on **Navrey** (`johnpwrs/navrey`, a third-party agent-friendly ClassicUO fork). We control the fork, not Navrey upstream. Legacy surfaces stay as a compatibility floor, not as the design target.
+
+The fork is kept a *soft* fork: shard features live in isolated additions (new packet handlers, new UI renderer, patch fetcher) so Navrey and ClassicUO upstream changes keep merging cleanly. Changes that are useful to everyone (for example the `0x10` merge) are offered upstream rather than kept in the fork.
 
 ### Client survey (2026-12-09)
 
 | Client | Relevant for this shard | Server-driven? |
 | :--- | :--- | :--- |
 | **ClassicUO** (upstream) | UltimaLive `0x3F` live map streaming, maintained (#1917, `0x10` map definitions); standard gumps and OPL | yes |
-| **Navrey** (our fork, from ClassicUO, 2026-09) | In-process command engine for agents; has #1917; lacks `0x10` | yes, and extensible by us |
+| **Navrey** (`johnpwrs/navrey`, from ClassicUO, 2026-09) | In-process command engine for agents; has #1917; lacks `0x10`. Base of our soft fork | yes, and extensible in our fork |
 | **TazUO** (ClassicUO fork, diverged) | Grid containers, XML gumps with live bindings (`updates="true"`), modern nine-slice windows, Python / Legion scripting, `0xEC` | no: XML and modern gumps are local files and client scripts |
 | **CrossUO** (C++, independent) | Web / WASM client, HTTP-streamed client data per shard, art replacer, `--packet-dump`; `0x3F` unverified | partly: data streaming |
 
@@ -28,23 +30,23 @@ Most systems here are not OSI-like (limb injuries, body temperature, material qu
 
 | Tier | Clients | Surface |
 | :--- | :--- | :--- |
-| **Rich (primary)** | Navrey | A declarative UI tree protocol (§2) |
+| **Rich (primary)** | Shard client fork | A declarative UI tree protocol (§2) |
 | **Compatibility floor** | ClassicUO, TazUO, CrossUO | Standard gumps (`0xB0` / `0xDD`, replies `0xB1`) and OPL (`0xD6` / `0xDC`), generated from the same UI tree |
 
 Every UI is authored once, as a UI tree. A lowering step turns the tree into a legacy gump for clients without the rich tier. Unsupported widgets degrade to text, and lost interactivity is acceptable. Gameplay must never require the rich tier.
 
-### 2. The UI tree protocol (Navrey)
+### 2. The UI tree protocol (client fork)
 
 - **Model:** a tree of typed nodes (panel, stack and grid layout with anchors, text, image or gump art, nine-slice, progress bar, button, text input, list, item slot, map view), each with a stable node id.
 - **Bindings:** a node property can be bound to `(serial, property)`. The server sends compact **value updates** for bound properties, and **tree patches** (insert, remove or replace node by id) for structure. A temperature tick is a few bytes, never a re-sent window.
 - **Events:** clicks, inputs and drags come back as `(ui instance, node id, event, payload)`. They enter the tick inbox as commands, are validated against the open UI entity (node exists, UI is `ShownTo` that player), and are logged (RFC-0008, B5).
-- **Wire:** one new packet family, negotiated. Navrey announces a capability bitset after `0x91`, and the server never sends rich-tier packets to a client that did not announce them. IDs are registered in `crates/uo-types/src/packet_table.rs` and documented in RFC-0002. Payloads use one compact binary encoding with length limits on every list and string.
+- **Wire:** one new packet family, negotiated. The client fork announces a capability bitset after `0x91`, and the server never sends rich-tier packets to a client that did not announce them. IDs are registered in `crates/uo-types/src/packet_table.rs` and documented in RFC-0002. Payloads use one compact binary encoding with length limits on every list and string.
 - **Server model:** an open UI is an entity with `(ShownTo, player)` and `(Displays, subject)`. Its tree is a pure function of displayed components. The server diffs the new tree against the last one sent and emits patches.
-- **Authoring:** UI trees come from data files (RON first; Flecs Script templates are an option once the `flecs_ecs` 4.2 upgrade lands), hot-reloaded in dev. Navrey shows a **designer overlay** in dev builds: node outlines, ids and bindings, plus live reload, so a window is designed against the running shard.
+- **Authoring:** UI trees come from data files (RON first; Flecs Script templates are an option once the `flecs_ecs` 4.2 upgrade lands), hot-reloaded in dev. The client fork shows a **designer overlay** in dev builds: node outlines, ids and bindings, plus live reload, so a window is designed against the running shard.
 
 ### 3. Property lists
 
-`0xD6` / `0xDC` remain the hover surface for every client, generated from components. Navrey may render them through the rich tier (bound tooltip nodes).
+`0xD6` / `0xDC` remain the hover surface for every client, generated from components. The client fork may render them through the rich tier (bound tooltip nodes).
 
 ### 4. Map authoring with CentrED#
 
@@ -56,9 +58,9 @@ Every UI is authored once, as a UI tree. A lowering step turns the tree into a l
 ### 5. Art pipeline with UOFiddler
 
 - New art (biome transition tiles, mark overlays, UI art) is authored in UOFiddler into client files.
-- **Navrey fetches client-data patches from the shard** (HTTP, content-addressed by hash, verified before use), on the model of CrossUO's streamed installs. New art then needs no manual install. Other clients get the same files as a downloadable patch.
+- **The client fork fetches client-data patches from the shard** (HTTP, content-addressed by hash, verified before use), on the model of CrossUO's streamed installs. New art then needs no manual install. Other clients get the same files as a downloadable patch.
 
-### 6. Navrey roadmap (priority order)
+### 6. Client fork roadmap (priority order)
 
 1. Merge upstream `0x10` server map definitions (needed by RFC-0009).
 2. Capability announcement packet, then the UI tree renderer (layout, bindings, patches, events).
@@ -87,7 +89,7 @@ Every UI is authored once, as a UI tree. A lowering step turns the tree into a l
 ## Rollout
 
 1. `0xB1` decoder, UI tree model and legacy lowering, `0xD6` / `0xDC`, and a first non-OSI window (body temperature) on vanilla clients.
-2. Capability packet and Navrey UI tree renderer with bindings. The same window, rich tier.
+2. Capability packet and the client fork's UI tree renderer with bindings. The same window, rich tier.
 3. CentrED# authoring listener (read-only first: block serving; then edits as commands).
 4. Client-data patch fetching, then terrain field streaming.
 

@@ -9,7 +9,7 @@
 The land itself changes in this shard: seasons and climate move continuously everywhere, biomes grow, shrink, merge and split (desertification, flooding, reforestation), and actors leave deeds on the ground (a burned field, salted soil, a dug trench). Constraints:
 
 1. **Clients draw terrain from local files, in 8×8-tile blocks.** A change is invisible until it is sent.
-2. **Live block streaming exists.** ClassicUO implements UltimaLive `0x3F`: the client reports Fletcher-16 CRCs of the 5×5 blocks around the player, and the server pushes the blocks that differ. Upstream maintains it (#1917 chunk-reload fix, `0x10` server map definitions). Navrey has the reload fix. We own Navrey, so we can also go beyond it (§8).
+2. **Live block streaming exists.** ClassicUO implements UltimaLive `0x3F`: the client reports Fletcher-16 CRCs of the 5×5 blocks around the player, and the server pushes the blocks that differ. Upstream maintains it (#1917 chunk-reload fix, `0x10` server map definitions). Navrey, the base of our client soft fork, has the reload fix. Our fork can go beyond it (§8).
 3. **Tiles cannot be simulation entities.** Felucca has ≈ 29 M tiles. One entity or `(AtTile, tile)` pair per tile explodes Flecs tables.
 4. **Initial state is seeded.** Every cell's starting state is a pure function of the facet seed, as for the `uo-data` generators.
 
@@ -23,7 +23,7 @@ The land itself changes in this shard: seasons and climate move continuously eve
 | :--- | :--- | :--- | :--- |
 | **Base** | Seeded generator or files | `uo-data` `TerrainSource` | no (seed) |
 | **Authored** | Designer edits (CentrED#, RFC-0010) | `uo-data` authored overlay | yes (facts) |
-| **Cell** | 16×16-tile patch with material state | `uo-ecsr` entity | derived; transitions as facts (§6) |
+| **Cell** | 8×8- or 16×16-tile patch with material state (§3) | `uo-ecsr` entity | derived; transitions as facts (§6) |
 | **Biome** | Actant entity grouping cells | `uo-ecsr` entity | yes (facts) |
 | **Mark** | A deed's footprint on the ground (burn, salt, trench) | `uo-ecsr` entity | yes (facts) |
 | **Tiles** | What the client draws | `uo-data` projection overlay | no: derived |
@@ -48,31 +48,31 @@ Small, sharp-edged features come from **marks**, not from smaller cells. A deed 
 
 They are sparse, existing only where something happened, so fine detail costs nothing where nothing happened.
 
-### 3. Cell size: 16×16 by default, 8×8 behind a benchmark gate
+### 3. Cell size: 8×8 or 16×16, chosen by benchmark
 
 `CELL_TILES` is one constant, a multiple of 8, so cells always align to blocks.
 
-| Cell size | Felucca cells | Cells per tick (all cells every 100 ticks) | Memory at ~128 B/cell¹ | Blocks per cell change |
+| Cell size | Felucca cells | Cells per tick (every 1 200 ticks = 60 s) | Memory at ~128 B/cell¹ | Blocks per cell change |
 | :--- | ---: | ---: | ---: | ---: |
-| 8×8 | 458 752 | ~4 600 | ~59 MB | 1 |
-| **16×16** | **114 688** | **~1 150** | **~15 MB** | **4** |
-| 32×32 | 28 672 | ~290 | ~4 MB | 16 |
+| 8×8 | 458 752 | ~380 | ~59 MB | 1 |
+| 16×16 | 114 688 | ~96 | ~15 MB | 4 |
+| 32×32 | 28 672 | ~24 | ~4 MB | 16 |
 
 ¹ Estimates. Per-cell update cost is unknown until a real rule exists.
 
-- **Start at 16×16.** Phase 2 benchmarks the real cell rule at both sizes on a full Felucca. Switch to 8×8 if all facets at 8×8 stay under 10% of the 50 ms tick budget.
+- **At a 60 s cadence, per-tick work is small at either size**, so the choice is mostly memory and simulation resolution. Phase 2 benchmarks the real cell rule on a full Felucca. **8×8 is preferred** (finer climate areas, one block per change) if all facets at 8×8 stay under 10% of the 50 ms tick budget and memory is acceptable. Otherwise use 16×16.
 - 32×32 is rejected: one change dirties 16 blocks, wider than the client's 5×5 query window.
 - Tokuno (1448 tiles) is not a multiple of 16: its last row and column of cells cover one block.
 
-### 4. Cells always update (no dormancy)
+### 4. Cells always update (no dormancy), slowly
 
-Seasons, climate and remote deeds act everywhere, and biomes (actants) must observe and act on unseen land. Therefore:
+Seasons, climate and remote deeds act everywhere, and biomes (actants) must observe and act on unseen land. Climate is slow, so the cell cadence is slow too:
 
-- **Every cell updates on a fixed cadence**, default every 100 ticks (5 s), whether or not a player is near.
-- **Updates are staggered:** cell *i* updates on ticks where `tick % 100 == hash(CellPos_i) % 100`, so the work is even across ticks (≈ 1 150 cells per tick at 16×16).
-- **Observed cells may refine.** Cells inside a player's AOI (plus one cell margin) can run a finer sub-step for responsiveness, but only if that keeps results identical to the coarse step (same rule, same integration order). Otherwise they do not refine. Determinism wins over smoothness.
+- **Every cell updates every 1 200 ticks (60 s) by default**, whether or not a player is near. The cadence is a config value (`cell_period_ticks`); slower worlds may use several minutes.
+- **Updates are staggered:** cell *i* updates on ticks where `tick % period == hash(CellPos_i) % period`, so the work is even across ticks.
+- **Fast phenomena are not cell updates.** Fire spreading, a flood front or a spell scorching the ground run as **marks** with their own fast rules (seconds), local to where they happen. They write into cell fields, and the slow cell update integrates the result. The cell cadence is the climate clock, not the action clock.
 - Seasons and climate are pure functions of tick and facet seed (a forcing curve), so they need no log entries. Climate *events* (a drought declared by an actant, a ritual) are commands.
-- Biome-level checks (merge, split, connectivity) run every 1 200 ticks (60 s), staggered by biome.
+- Biome-level checks (merge, split, connectivity) run every 12 000 ticks (10 min), staggered by biome.
 
 ### 5. Biomes are actants, not polygons
 
@@ -82,11 +82,11 @@ Seasons, climate and remote deeds act everywhere, and biomes (actants) must obse
 
 ### 6. Op-log volume: continuous fields are derived
 
-Logging every cell step would write ~23 000 facts/s on Felucca alone, too much for one week of history (RFC-0008 B3). Therefore:
+Logging every cell step would still write ~1 900 facts/s on Felucca at 16×16 and a 60 s cadence (~7 600/s at 8×8): over a billion rows per week, too much for one week of history (RFC-0008 B3). Therefore:
 
 - **Continuous cell fields are derived state:** a pure function of the previous cell layer, tick, facet seed, marks and logged inputs. They are not logged per step.
 - **Discrete changes are facts:** biome transitions, marks created or removed, authored edits, and climate commands. These are what history, rewind UI and causality (B5) need.
-- **Cell-layer checkpoints:** every 12 000 ticks (10 min), the cell layer (≈ 115 k × ~16 B ≈ 1.8 MB before compression) is written with the build id. Recovery and rewind load the nearest cell checkpoint and re-run the cell rule up to the target tick.
+- **Cell-layer checkpoints:** every 12 000 ticks (10 min, i.e. every 10 cell steps), the cell layer (~16 B per cell: ≈ 1.8 MB at 16×16, ≈ 7.3 MB at 8×8, before compression) is written with the build id. Re-simulating from a checkpoint is at most 10 steps per cell. Recovery and rewind load the nearest cell checkpoint and re-run the cell rule up to the target tick.
 - **Build changes:** if the running build differs from the checkpoint's build, re-simulation would diverge from what players saw. Rewind then snaps to checkpoint granularity, and a clean shutdown always writes a checkpoint. This is the one place where RFC-0008 facts are not the full state, and it is bounded to cell fields.
 
 ### 7. Tile projection
@@ -98,7 +98,7 @@ Logging every cell step would write ~23 000 facts/s on Felucca alone, too much f
 ### 8. Delivery to clients
 
 1. **UltimaLive `0x3F` (all ClassicUO-based clients):** block query, CRC compare against cached CRCs of projected blocks (invalidated by the dirty set), push mismatched blocks. `0x10` map definitions advertise facet sizes for generated facets of any size.
-2. **Navrey field streaming (extension, RFC-0010):** instead of 4 projected blocks (≈ 800 B or more with statics), send the changed cell's fields (tens of bytes), and let Navrey run the same `project_block`, shipped as a Rust library Navrey loads natively, so both sides compute identical tiles. The server stays authoritative for walk and LOS and still answers `0x3F` CRC checks, so any divergence self-heals.
+2. **Client-fork field streaming (extension, RFC-0010):** instead of the projected blocks (≈ 200 B or more each, with statics), send the changed cell's fields (tens of bytes), and let the client fork run the same `project_block`, shipped as a Rust library it loads natively, so both sides compute identical tiles. The server stays authoritative for walk and LOS and still answers `0x3F` CRC checks, so any divergence self-heals.
 3. **Item fallback (any client):** vegetation and rocks as world items in AOI.
 4. **Offline:** `export_facet` writes base + authored + projection to MUL / UOP for installs and patches.
 
@@ -116,16 +116,17 @@ Clients without (1)–(4) see the base map. Gameplay stays correct because walk 
 
 - **Tile entities or `(AtTile, tile)` pairs:** tens of millions of entities.
 - **Dormant cells with catch-up on observation:** breaks neighbour diffusion (a front cannot cross unobserved land) and hides land from biome actants.
-- **Logging every cell step:** about 14 billion rows per week (≈ 23 000 facts/s × 604 800 s).
+- **A fast (5 s) cell cadence:** 12× the work for climate that moves over minutes and days. Fast effects belong to marks.
+- **Logging every cell step:** over a billion rows per week even at a 60 s cadence.
 - **Biomes as fixed polygons:** they cannot move, merge or be contested (B2).
 - **Smaller cells for looks:** the projection already gives per-tile detail; marks give sharp local detail.
 
 ## Rollout
 
 1. `0x3F` codec (block query, terrain, statics, map definitions), CRC cache, fuzz tests.
-2. Cells, biomes and marks, seeded initial state, staggered cadence, a first rule (moisture → desert), benchmark at 8×8 and 16×16.
+2. Cells, biomes and marks, seeded initial state, staggered 60 s cadence, a first rule (moisture → desert), benchmark at 8×8 and 16×16.
 3. `project_block` with interpolation, noise and marks, golden tests. Cell checkpoints.
-4. End to end in Navrey via `0x3F`. Then the field-streaming extension.
+4. End to end in our client fork via `0x3F`. Then the field-streaming extension.
 
 ## Open questions
 
