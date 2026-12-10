@@ -97,14 +97,20 @@ jobs:
                   `query($owner: String!, $repo: String!, $number: Int!) {
                     repository(owner: $owner, name: $repo) {
                       pullRequest(number: $number) {
-                        closingIssuesReferences(first: 20) { nodes { number state } }
+                        closingIssuesReferences(first: 20) {
+                          nodes { number state repository { nameWithOwner } }
+                        }
                       }
                     }
                   }`,
                   { owner, repo, number: pr.number },
                 );
+                // A closing reference may point at another repository (`Closes other/repo#N`).
+                // Only this repository's issues are closed here: closing by bare number would
+                // hit an unrelated local issue with the same number.
+                const here = `${owner}/${repo}`.toLowerCase();
                 const issues = linked.repository.pullRequest.closingIssuesReferences.nodes
-                  .filter((i) => i.state === 'OPEN');
+                  .filter((i) => i.state === 'OPEN' && i.repository.nameWithOwner.toLowerCase() === here);
                 for (const { number: issue_number } of issues) {
                   await github.rest.issues.createComment({
                     owner, repo, issue_number,

@@ -12,6 +12,7 @@ fail=0
 while IFS=$'\t' read -r want cmd; do
   [ -z "$want" ] && continue
   case "$want" in \#*) continue ;; esac
+  cmd=${cmd//\\n/$'\n'}  # `\n` in a case stands for a newline
   json=$(python3 -c 'import json,sys; print(json.dumps({"tool_input":{"command":sys.argv[1]},"cwd":sys.argv[2]}))' "$cmd" "$tmp")
   if printf '%s' "$json" | NOTATREE_AGENT_GUARDS=1 bash "$hook" 2>/dev/null; then got=allow; else got=block; fi
   if [ "$got" != "$want" ]; then
@@ -39,6 +40,32 @@ allow	git commit -m "a +b" ; git push
 allow	git push -u origin feat/x; ls | tail -1
 allow	git push
 allow	git push -u origin fix/ci-land-close-linked-issues
+# redirections do not end the push command (review of #26)
+block	git push origin feat/x 2>&1 --force
+block	git push origin feat/x &>log --force
+block	git push origin feat/x 2>&1 +feat/x
+block	git push 2>&1 --force origin feat/x
+block	git push 2>&1 origin main
+block	git push origin feat/x >push.log 2>&1 --force-with-lease
+allow	git push -u origin feat/x 2>&1 | tee push.log
+block	git push origin feat/x 2>&1 | tail -2
+# other force and main forms
+block	git push -fu origin feat/x
+block	git push --mirror
+block	git push origin :main
+block	git push origin feat/x:refs/heads/main
+block	cd /x\ngit push -f origin feat/x
+# shells and eval are checked recursively
+block	bash -c 'git push --force origin feat/x'
+block	sh -c "cd /x && git push origin main"
+block	eval git push -f
+# quoted text and heredoc bodies are not commands
+allow	gh pr create --body 'Explain why git push --force origin feat/x is forbidden'
+allow	git commit -m "never run git push origin main"
+allow	git commit -F - <<'EOF'\ngit push --force is forbidden\nEOF\ngit push -u origin feat/x
+block	git commit -F - <<'EOF'\nmsg\nEOF\ngit push --force origin feat/x
+# unparseable commands fall back to the strict whole-string rules
+block	git push --force origin "feat/x
 # other rules still hold
 block	pkill -f cargo
 block	git stash
