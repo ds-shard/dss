@@ -1,73 +1,100 @@
-# RFC-0010: Server-Driven UI (Gumps, Property Lists) and the Navrey Client Fork
+# RFC-0010: Server-Driven UI, Authoring Tools and the Shard Client Fork
 
 - **Status:** Proposed
-- **Owner:** `uo-protocol` (codecs), `uo-ecsr` (UI entities), `uo-world` (layout, responses); Navrey fork (client side)
-- **Depends on:** RFC-0004 (projection boundary), RFC-0006 (B2, B5, B6), RFC-0008 (op-log), RFC-0009 (terrain streaming)
+- **Owner:** `uo-protocol` (codecs), `uo-ecsr` (UI entities), `uo-world` (UI trees, responses, authoring commands); the shard client fork (client side)
+- **Depends on:** RFC-0002 (wire safety), RFC-0004 (projection boundary), RFC-0006 (B2, B5, B6), RFC-0008 (op-log), RFC-0009 (terrain)
 
 ## Context
 
-Most systems in this shard are not OSI-like: limb injuries, body temperature, material quality, polities, contracts. The OSI paperdoll, status bar and skill window cannot show them. UO gives the server two generic surfaces that every client renders:
+Most systems here are not OSI-like (limb injuries, body temperature, material quality, polities, contracts), and we are not bound by the old client's ways: the shard ships its own **client soft fork**, based on **Navrey** (`johnpwrs/navrey`, a third-party agent-friendly ClassicUO fork). We control the fork, not Navrey upstream. Legacy surfaces stay as a compatibility floor, not as the design target.
 
-- **Gumps** (`0xB0`, and `0xDD` compressed): a layout string plus a text table. The client replies with `0xB1` (button, checked switches, text entries).
-- **Object property lists** (`0xD6`, revision hash `0xDC`): the rich tooltip of any item or mobile.
-
-Today `uo-protocol` can encode `0xDD`, but it cannot decode `0xB1`, and it has no `0xD6` / `0xDC`.
+The fork is kept a *soft* fork: shard features live in isolated additions (new packet handlers, new UI renderer, patch fetcher) so Navrey and ClassicUO upstream changes keep merging cleanly. Changes that are useful to everyone (for example the `0x10` merge) are offered upstream rather than kept in the fork.
 
 ### Client survey (2026-12-09)
 
 | Client | Relevant for this shard | Server-driven? |
 | :--- | :--- | :--- |
-| **ClassicUO** (upstream) | UltimaLive `0x3F` live map streaming, actively maintained (#1917 chunk-reload fix; `0x10` server map definitions); standard gumps and OPL | yes |
-| **Navrey** (our fork, from ClassicUO, 2026-09) | In-process command engine (`/tmp/cuocmd`, `/tmp/cuostate.json`, `/tmp/cuoworld.json`) for agents; has the #1917 fix; lacks `0x10` map definitions | yes |
-| **TazUO** (ClassicUO fork, diverged) | Grid containers (search, bands), XML gumps with live `{hp}`-style bindings, modern nine-slice gumps, Python / Legion scripting, `0xEC` KR equip packet | **no**: its XML and modern gumps are local files and client scripts; the server cannot send them |
-| **CrossUO** (C++, independent) | Web / WASM client, HTTP-streamed client data (per-shard VFS installs), art replacer, `--packet-dump`; `0x3F` support unverified | partly: data streaming is server-hosted |
+| **ClassicUO** (upstream) | UltimaLive `0x3F` live map streaming, maintained (#1917, `0x10` map definitions); standard gumps and OPL | yes |
+| **Navrey** (`johnpwrs/navrey`, from ClassicUO, 2026-09) | In-process command engine for agents; has #1917; lacks `0x10`. Base of our soft fork | yes, and extensible in our fork |
+| **TazUO** (ClassicUO fork, diverged) | Grid containers, XML gumps with live bindings (`updates="true"`), modern nine-slice windows, Python / Legion scripting, `0xEC` | no: XML and modern gumps are local files and client scripts |
+| **CrossUO** (C++, independent) | Web / WASM client, HTTP-streamed client data per shard, art replacer, `--packet-dump`; `0x3F` unverified | partly: data streaming |
 
-Conclusion: the standard gump and OPL packets are the only UI path every client shares. Richer UI (live-bound values, modern widgets) exists only as client-local features in TazUO, so it needs our fork to become server-driven.
+### Authoring tools
+
+- **CentrED#** (kaczy93, MIT, maintained in 2026): collaborative map editor. Its own TCP protocol (little-endian; block requests, draw land, insert / delete / move / elevate / hue static, large-scale operations, block subscriptions, undo by packet inversion).
+- **UOFiddler:** art, gump art, tiledata, hues, multis and animations in client files.
 
 ## Decision
 
-### 1. Gumps are entities
+### 1. Two UI tiers
 
-- An open gump is an entity with `(ShownTo, player)` (`Exclusive`), a `GumpKind` (which layout function) and `(Displays, subject)` pairs to the entities it shows.
-- Its layout is a **pure function** `layout(kind, observed component values) -> GumpLayout`, built with a typed Rust builder in `uo-protocol` (never hand-concatenated layout strings).
-- **Re-render on change:** when a displayed component changes, the gump is re-sent with the same gump id; the client replaces it. Re-sends are rate-limited per gump (at most one per 10 ticks) and only happen if the layout bytes changed.
-- **Responses are commands.** `0xB1` is decoded in `uo-protocol` (bounds-checked: switch count, text entry count and lengths) and enters the tick inbox (RFC-0008). It is validated against the open gump entity: the button must exist in the last layout sent, and the gump must be `ShownTo` that player. Then it is applied and logged with its cause, so every UI action is a replayable, legible command (B5).
-- Closing (`0xB1` button 0, or server close `0xBF` sub `0x04`) despawns the gump entity.
+| Tier | Clients | Surface |
+| :--- | :--- | :--- |
+| **Rich (primary)** | Shard client fork | A declarative UI tree protocol (§2) |
+| **Compatibility floor** | ClassicUO, TazUO, CrossUO | Standard gumps (`0xB0` / `0xDD`, replies `0xB1`) and OPL (`0xD6` / `0xDC`), generated from the same UI tree |
 
-### 2. Property lists for everything inspectable
+Every UI is authored once, as a UI tree. A lowering step turns the tree into a legacy gump for clients without the rich tier. Unsupported widgets degrade to text, and lost interactivity is acceptable. Gameplay must never require the rich tier.
 
-- `0xD6` is the default way to show non-OSI state on hover (injury, temperature, quality, ownership deeds). Each list is a projection of components, with a revision hash in `0xDC` so clients refetch only on change.
+### 2. The UI tree protocol (client fork)
 
-### 3. Navrey enhancements (client fork, in priority order)
+- **Model:** a tree of typed nodes (panel, stack and grid layout with anchors, text, image or gump art, nine-slice, progress bar, button, text input, list, item slot, map view), each with a stable node id.
+- **Bindings:** a node property can be bound to `(serial, property)`. The server sends compact **value updates** for bound properties, and **tree patches** (insert, remove or replace node by id) for structure. A temperature tick is a few bytes, never a re-sent window.
+- **Events:** clicks, inputs and drags come back as `(ui instance, node id, event, payload)`. They enter the tick inbox as commands, are validated against the open UI entity (node exists, UI is `ShownTo` that player), and are logged (RFC-0008, B5).
+- **Wire:** one new packet family, negotiated. The client fork announces a capability bitset after `0x91`, and the server never sends rich-tier packets to a client that did not announce them. IDs are registered in `crates/uo-types/src/packet_table.rs` and documented in RFC-0002. Payloads use one compact binary encoding with length limits on every list and string.
+- **Server model:** an open UI is an entity with `(ShownTo, player)` and `(Displays, subject)`. Its tree is a pure function of displayed components. The server diffs the new tree against the last one sent and emits patches.
+- **Authoring:** UI trees come from data files (RON first; Flecs Script templates are an option once the `flecs_ecs` 4.2 upgrade lands), hot-reloaded in dev. The client fork shows a **designer overlay** in dev builds: node outlines, ids and bindings, plus live reload, so a window is designed against the running shard.
 
-1. **Track upstream UltimaLive:** merge the `0x10` server map definitions so generated facets of any size load without client flags (needed by RFC-0009).
-2. **Server-driven live bindings (extension, opt-in):** a new `0xBF` sub-command that declares a gump control as bound to `(serial, property id)`, so the client updates that value in place when the server sends a compact value update. This replaces full re-sends for fast-changing values (temperature, stamina), on the model of TazUO's `updates="true"` XML text, but server-sent. It is negotiated: the server uses it only after the client announces support, and otherwise falls back to full re-sends.
-3. **Grid containers from TazUO**, client-only quality of life with no protocol change. Port only if players ask for it.
-4. **Agent surface:** expose open gumps (id, buttons, text) in `/tmp/cuostate.json` and a `gump <id> <button>` command, so agents and `uo-smoke` can drive the same UI players see (pillar B6).
+### 3. Property lists
 
-Extensions must never be required: vanilla ClassicUO, TazUO and CrossUO must stay playable through standard gumps and OPL.
+`0xD6` / `0xDC` remain the hover surface for every client, generated from components. The client fork may render them through the rich tier (bound tooltip nodes).
+
+### 4. Map authoring with CentrED#
+
+- `uo-server` gains an optional **CentrED#-compatible authoring listener** (separate port, off by default, admin accounts only). It serves blocks of base + authored + projection, and turns CentrED# edits into **authored-layer commands**: logged, attributable, undoable through the op-log (RFC-0009 §1).
+- Designers paint the world **while it runs**, with the same tool they already know. Players see the result through `0x3F` (RFC-0009 §8).
+- It lives in a new crate, not in `uo-net`, with its own codec and the same wire-safety rules (bounds checks, length caps, no `unsafe`). The crate catalog and boundary guard are updated when it is added.
+- Large-scale operations are applied in bounded chunks per tick, so painting a region never stalls the shard.
+
+### 5. Art pipeline with UOFiddler
+
+- New art (biome transition tiles, mark overlays, UI art) is authored in UOFiddler into client files.
+- **The client fork fetches client-data patches from the shard** (HTTP, content-addressed by hash, verified before use), on the model of CrossUO's streamed installs. New art then needs no manual install. Other clients get the same files as a downloadable patch.
+
+### 6. Client fork roadmap (priority order)
+
+1. Merge upstream `0x10` server map definitions (needed by RFC-0009).
+2. Capability announcement packet, then the UI tree renderer (layout, bindings, patches, events).
+3. Agent surface: open UIs (nodes, bindings, values) in `/tmp/cuostate.json` and a `ui <instance> <node> <event>` command, so agents and `uo-smoke` drive the same UI players see (B6).
+4. Client-data patch fetching (§5).
+5. Terrain field streaming with the shared `project_block` library (RFC-0009 §8).
+6. Designer overlay (§2).
+7. Grid containers from TazUO, if players ask for them.
 
 ## Invariants
 
-1. Every gump and OPL is a projection of components. No gameplay state lives only in a gump.
-2. `0xB1` replies are untrusted: decoded with bounds checks, validated against the open gump entity, and applied only inside a tick.
-3. Custom packets are opt-in per session after a capability announcement, and every custom packet ID or sub-command is registered in `crates/uo-types/src/packet_table.rs`.
-4. Layouts are built with the typed builder, never by string concatenation of user-controlled text (escaping happens in one place).
+1. Every UI, gump and OPL is a projection of components. No gameplay state lives only in a UI.
+2. UI events, `0xB1` replies and authoring edits are untrusted: bounds-checked, validated against server state, applied only inside a tick, and logged.
+3. Rich-tier and authoring packets are sent only after a capability announcement (rich tier) or an admin login (authoring). Every ID is registered in `packet_table.rs`.
+4. Every UI also lowers to a legacy gump. Vanilla ClassicUO, TazUO and CrossUO stay playable.
+5. Legacy layout strings are produced only by the lowering step, never by concatenating user-controlled text (escaping happens in one place).
 
 ## Alternatives rejected
 
-- **TazUO XML gumps as the UI path:** local files only, with no server channel, and one client only.
-- **A separate web UI beside the game:** splits the player's attention and duplicates state, and contradicts one bus (B6). It stays possible later as one more projection, for spectators or admins.
-- **Flecs 4.2 UI addons:** they render in Flecs' own renderer, not in UO clients. The server is headless (B6).
+- **Legacy gumps as the design target:** fixed layouts, full re-sends, no bindings. This is the floor, not the ceiling.
+- **TazUO XML gumps:** local files only, with no server channel, and one client only.
+- **A separate web UI beside the game:** splits attention and duplicates state. It may come later as one more projection, for spectators or admins.
+- **Flecs 4.2 UI addons on the server:** they render in Flecs' own renderer. The server is headless (B6). Flecs Script may still author UI trees as data.
+- **A custom map editor from scratch:** CentrED# is maintained, MIT-licensed and known to designers. Speaking its protocol costs one codec.
 
 ## Rollout
 
-1. `0xB1` decoder, typed gump layout builder, `0xD6` / `0xDC` codecs (with fuzz tests).
-2. Gump entities, the layout-function registry, the response command path, and a first non-OSI gump (body temperature) end to end in Navrey.
-3. Navrey: `0x10` map definitions merge, then the gump agent surface.
-4. Live-binding extension (design note first, then client and server behind a capability flag).
+1. `0xB1` decoder, UI tree model and legacy lowering, `0xD6` / `0xDC`, and a first non-OSI window (body temperature) on vanilla clients.
+2. Capability packet and the client fork's UI tree renderer with bindings. The same window, rich tier.
+3. CentrED# authoring listener (read-only first: block serving; then edits as commands).
+4. Client-data patch fetching, then terrain field streaming.
 
 ## Open questions
 
-- Layout functions: Rust only, or data-authored templates (RON / Flecs Script) compiled to the builder?
-- Is the `0xBF` sub-command range for extensions safe from collisions with known server emulators? Pick from an unused range and document it in RFC-0002.
+- UI data format: RON, or Flecs Script templates after the 4.2 upgrade?
+- Which CentrED# protocol version to target (CentrED vs CentrED+ fields), and how its accounts map onto shard admin accounts.
+- Packet ID range for the rich tier: a dedicated unused ID, or `0xBF` sub-commands. Pick from a range unused by known emulators and record it in RFC-0002.
