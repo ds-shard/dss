@@ -11,6 +11,7 @@ permissions:
   contents: write
   pull-requests: write
   checks: read
+  actions: write
 
 jobs:
   land:
@@ -37,6 +38,7 @@ jobs:
               prs = res.data;
             }
 
+            const landed = [];
             for (const pr of prs) {
               const labels = new Set((pr.labels || []).map(l => l.name));
               if (!labels.has('land')) continue;
@@ -80,7 +82,31 @@ jobs:
                   sha,
                   merge_method: 'squash',
                 });
+                landed.push(pr.number);
               } catch (err) {
                 core.warning(`Could not merge PR #${pr.number}: ${err.message}`);
+              }
+            }
+
+            // A merge made with GITHUB_TOKEN raises no `push` event, so the `push`
+            // triggers in ci.yml and smoke.yml never run for a landed PR. Start both
+            // explicitly: once per run, so a run that lands several PRs gates the
+            // tree the last merge left.
+            if (landed.length > 0) {
+              const ref = context.payload.repository?.default_branch || 'main';
+              const notDispatched = [];
+              for (const workflow_id of ['ci.yml', 'smoke.yml']) {
+                try {
+                  await github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id, ref });
+                  core.info(`Dispatched ${workflow_id} on ${ref} after landing PR ${landed.join(', ')}.`);
+                } catch (err) {
+                  notDispatched.push(workflow_id);
+                  core.warning(`Could not dispatch ${workflow_id} on ${ref}: ${err.message}`);
+                }
+              }
+              if (notDispatched.length > 0) {
+                core.setFailed(
+                  `Landed PR ${landed.join(', ')} but could not re-gate ${ref}: ${notDispatched.join(', ')}`,
+                );
               }
             }
