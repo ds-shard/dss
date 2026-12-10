@@ -6,7 +6,8 @@ set -uo pipefail
 hook="$(cd "$(dirname "$0")" && pwd)/guard-git.sh"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/guard-git-test.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
-export HOME="$tmp" GIT_CONFIG_NOSYSTEM=1 NOTATREE_AGENT_GUARDS=1
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
+export HOME="$tmp" XDG_CONFIG_HOME="$tmp" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 NOTATREE_AGENT_GUARDS=1
 g() { git -c user.name=t -c user.email=t@t -c init.defaultBranch=main "$@" >/dev/null 2>&1; }
 for r in swarm other; do g init "$tmp/$r" && g -C "$tmp/$r" commit --allow-empty -m init; done
 g -C "$tmp/swarm" worktree add "$tmp/swarm/.claude/worktrees/w" -b w
@@ -24,6 +25,7 @@ expect() { # expect <allow|block> <cwd> <command>
 }
 
 S="$tmp/swarm" O="$tmp/other"
+export CLAUDE_PROJECT_DIR="$S"  # the project the hook guards
 expect block "$S" 'git switch main'
 expect block "$S" 'git checkout -b x'
 expect block "$S" 'git reset --hard HEAD'
@@ -39,6 +41,24 @@ expect allow "$S" "git -C $O checkout main"
 expect allow "$S" "cd $S/.claude/worktrees/w && git switch -c y"
 expect allow "$S" 'echo "git checkout is blocked"'
 expect allow "$O" 'git switch main'
+# Fail closed: wrappers, compound commands, unresolved targets, repo options.
+expect block "$S" "bash -c 'git switch main'"
+expect block "$S" 'eval "git switch main"'
+expect block "$S" 'env FOO=1 git switch main'
+expect block "$S" 'command git switch main'
+expect block "$S" 'sudo git switch main'
+expect block "$S" 'echo x | xargs git switch'
+expect block "$S" 'if true; then git switch main; fi'
+expect block "$S" 'for i in 1; do git switch main; done'
+expect block "$S" '{ git switch main; }'
+expect block "$S" 'git -C "$PWD" switch main'
+expect block "$O" "R=$S; git -C \$R switch main"
+expect block "$O" 'cd "$(git rev-parse --show-toplevel)" && git switch main'
+expect block "$S" 'git --git-dir .git switch main'
+expect block "$S" 'git --no-pager checkout main'
+expect block "$S" 'git checkout -- .'
+expect allow "$S" "bash -c 'git status'"
+expect allow "$S" 'git --git-dir .git log'
 expect block "$S" 'git push --force origin x'
 expect block "$O" 'git push origin main'
 expect block "$S" 'git stash'

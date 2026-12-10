@@ -5,7 +5,7 @@ Rules for running many agents on one machine at once. Rationale: [RFC-0007](../.
 ## Isolation
 
 - **One issue → one branch → one worktree → one PR.** Create it with `scripts/agent/wt <type>/<crate>-<topic>` (or let a `crate-worker` subagent's `isolation: worktree` do it). Worktrees live under `.claude/worktrees/` (git-ignored).
-- **The shared root checkout is read-only while a swarm runs.** `.claude/hooks/guard-git.sh` blocks `checkout`, `switch`, `restore`, `reset --hard`, `clean -f`, `rebase` and `pull --rebase` there whenever any worktree under `.claude/worktrees/` exists. It judges the repository the command runs in, following `cd` and `git -C`, so other repositories are not affected; `cargo xtask guards` runs its self-test (`guard-git.test.sh`). Undo your own edits by editing.
+- **The shared root checkout is read-only while a swarm runs.** `.claude/hooks/guard-git.sh` blocks `checkout`, `switch`, `restore`, `reset --hard`, `clean -f`, `rebase` and `pull --rebase` there whenever any worktree under `.claude/worktrees/` exists. It judges the repository the command runs in (following `cd` and `git -C`, failing closed when unsure), so other repositories are not affected. Undo your own edits by editing.
 - **Each worktree builds into its own `./target`** through `scripts/agent/run` (it wraps `nix develop`). Never point two agents at one `CARGO_TARGET_DIR`, because they would serialize on its lock.
 - **Record and kill only your own PIDs.** Pattern kills (`pkill -f`, `killall`) are blocked.
 - **Bound every wait.** Background long jobs with `run_in_background`. Never write `until …; do sleep; done` without a deadline.

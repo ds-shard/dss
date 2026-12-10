@@ -49,10 +49,11 @@ fi
 # Rule 1 judges the repository each tree-switching git command really runs in:
 # guard_git_targets.py follows `cd <dir>` and `git -C <dir>`, so a branch switch in
 # another repository is not blocked by this one's swarm, and `git -C <root> switch`
-# is not missed. If the command does not tokenize, fall back to a pattern match on
+# is not missed. A target it cannot resolve is checked in both the session cwd and
+# $CLAUDE_PROJECT_DIR. If the command does not tokenize, fall back to a pattern match on
 # the session cwd.
 base="${cwd:-${CLAUDE_PROJECT_DIR:-.}}"
-targets=$(printf '%s' "$cmd" | python3 -I "$(dirname "$0")/guard_git_targets.py" "$base")
+targets=$(printf '%s' "$cmd" | python3 -I "$(dirname "$0")/guard_git_targets.py" "$base" "${CLAUDE_PROJECT_DIR:-}")
 status=$?
 if [ "$status" -ne 0 ]; then
   has '(^|[;&|[:space:]])git([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(checkout|switch|restore|reset[[:space:]]+--hard|clean[[:space:]]+-[a-zA-Z]*f|rebase|pull[[:space:]]+--rebase)([[:space:]]|$)' \
