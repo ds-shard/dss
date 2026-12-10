@@ -122,8 +122,13 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             let decision = route(&records, branch, &evidence);
             print!("{}", decision.render());
             if record {
-                append(&ledger, &decision.ledger_line(now()))?;
-                println!("recorded route in {}", ledger.display());
+                if decision.handoff.is_some() {
+                    // No worker prediction was made, so there is nothing to calibrate.
+                    println!("not recorded: owner handoff");
+                } else {
+                    append(&ledger, &decision.ledger_line(now()))?;
+                    println!("recorded route in {}", ledger.display());
+                }
             }
             Ok(())
         }
@@ -426,6 +431,8 @@ struct Decision {
     estimator: String,
     evidence_note: Option<String>,
     options: Vec<Candidate>,
+    /// Why the slice goes back to the owner instead of to a worker, if it does.
+    handoff: Option<String>,
 }
 
 /// Choose the worker model and attempt count with the lowest expected cost.
@@ -490,16 +497,34 @@ fn route(records: &[Record], branch: &str, evidence: &Evidence) -> Decision {
     }
     options.sort_by(|a, b| a.cost.total_cmp(&b.cost));
 
+    // The ladder ends at the owner: the costs above assume a slice Claude failed goes back to
+    // the owner, so the router says so instead of recommending another worker.
+    let claude_failed = records.iter().any(|r| {
+        matches!(r, Record::Outcome { task: t, model: m, passed: false, .. }
+            if *t == task && m == "claude")
+    });
+    let handoff = if claude_failed {
+        Some("Claude already failed this task; the worker ladder is exhausted".to_string())
+    } else if options[0].cost >= OWNER_COST {
+        Some(format!(
+            "every worker option costs at least the owner handoff ({OWNER_COST:.1})"
+        ))
+    } else {
+        None
+    };
+
     Decision {
         task,
         bucket,
         estimator,
         evidence_note,
         options,
+        handoff,
     }
 }
 
 impl Decision {
+    /// The cheapest worker candidate. Only a dispatch when [`Decision::handoff`] is `None`.
     fn chosen(&self) -> &Candidate {
         &self.options[0]
     }
@@ -513,7 +538,7 @@ impl Decision {
             self.task, self.bucket, self.estimator
         );
         let _ = writeln!(s, "  model   n  p(pass)  α      β      p(all fail)  cost");
-        for o in self.options.iter().take(6) {
+        for o in &self.options {
             let _ = writeln!(
                 s,
                 "  {:<7} {}  {:>7.2}  {:>5.1}  {:>5.1}  {:>11.2}  {:>5.1}",
@@ -525,6 +550,14 @@ impl Decision {
                 o.all_fail,
                 o.cost
             );
+        }
+        if let Some(why) = &self.handoff {
+            let _ = writeln!(s, "route: hand back to the owner ({why})");
+            if let Some(note) = &self.evidence_note {
+                let _ = writeln!(s, "{note}");
+            }
+            let _ = writeln!(s, "dispatch: none; stop and report the slice to the owner");
+            return s;
         }
         let _ = writeln!(
             s,
@@ -620,12 +653,13 @@ struct Calibration {
     outcomes: usize,
 }
 
-/// Join each outcome to the latest route of its task for the same model, made before it.
+/// Join each outcome to the latest route of its task for the same model that precedes it in
+/// the ledger. The ledger is append-only, so position is the order of events; timestamps have
+/// one-second resolution and cannot order a route recorded in the same second as an outcome.
 fn calibrate(records: &[Record]) -> Calibration {
     let mut cal = Calibration::default();
-    for r in records {
+    for (i, r) in records.iter().enumerate() {
         let Record::Outcome {
-            ts,
             task,
             model,
             passed,
@@ -635,16 +669,15 @@ fn calibrate(records: &[Record]) -> Calibration {
             continue;
         };
         cal.outcomes += 1;
-        let route = records.iter().rev().find_map(|q| match q {
+        let route = records[..i].iter().rev().find_map(|q| match q {
             Record::Route {
-                ts: rts,
                 task: rt,
                 model: rm,
                 predicted,
                 estimator,
                 ledger_predicted,
                 ..
-            } if rt == task && rm == model && rts <= ts => {
+            } if rt == task && rm == model => {
                 Some((*predicted, *ledger_predicted, estimator.clone()))
             }
             _ => None,
@@ -1117,6 +1150,57 @@ mod tests {
             Some(&vec![(0.3, 0.5, false), (0.9, 0.5, true)])
         );
         assert!(cal.render().contains("not yet calibrated"));
+    }
+
+    #[test]
+    fn calibration_ignores_a_route_recorded_after_the_outcome_in_the_same_second() {
+        // `swarm record` then `swarm route --record` within one second share a timestamp.
+        let records = vec![
+            route_line(10, "feat/uo-net-x", "flash", 0.3, "ledger"),
+            outcome(20, "feat/uo-net-x", "flash", false),
+            route_line(20, "feat/uo-net-x", "flash", 0.9, "ledger+jev"),
+        ];
+        let cal = calibrate(&records);
+        assert_eq!(cal.pairs.get("ledger"), Some(&vec![(0.3, 0.5, false)]));
+        assert_eq!(cal.pairs.get("ledger+jev"), None);
+
+        // With no earlier route, the same-second later route is not joined either.
+        let cal = calibrate(&records[1..]);
+        assert!(cal.pairs.is_empty());
+    }
+
+    #[test]
+    fn a_failed_claude_attempt_hands_the_slice_to_the_owner() {
+        let none = Evidence::default();
+        let open = route(&[], "feat/uo-net-x", &none);
+        assert!(open.handoff.is_none());
+
+        let failed = [outcome(1, "feat/uo-net-x", "claude", false)];
+        let d = route(&failed, "feat/uo-net-x-try2", &none);
+        assert!(d.handoff.is_some());
+        let text = d.render();
+        assert!(text.contains("route: hand back to the owner"));
+        assert!(!text.contains("dispatch: DEEPSEEK"));
+
+        // Another task in the bucket is unaffected.
+        assert!(route(&failed, "feat/uo-net-y", &none).handoff.is_none());
+    }
+
+    #[test]
+    fn render_lists_every_candidate() {
+        let d = route(&[], "feat/uo-net-x", &Evidence::default());
+        let expected: usize = MODELS
+            .iter()
+            .map(|m| if m.parallel { MAX_ATTEMPTS as usize } else { 1 })
+            .sum();
+        assert_eq!(d.options.len(), expected);
+        let text = d.render();
+        let rows = text
+            .lines()
+            .filter(|l| MODELS.iter().any(|m| l.trim_start().starts_with(m.name)))
+            .count();
+        assert_eq!(rows, expected);
+        assert!(text.lines().any(|l| l.trim_start().starts_with("claude")));
     }
 
     #[test]
