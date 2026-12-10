@@ -108,8 +108,29 @@ fn run_guards(root: &Path) -> Result<(), String> {
     guard_catalog_sync(root)?;
     guard_crate_boundaries(root)?;
     guard_sim_ordered_collections(root)?;
+    guard_agent_hooks(root)?;
     println!("[xtask] All structural ratchets passed.");
     Ok(())
+}
+
+/// Ratchet: the agent git guard blocks tree switches in the shared root and only there
+/// (`.claude/hooks/guard-git.test.sh` builds throwaway repos under the temp dir).
+fn guard_agent_hooks(root: &Path) -> Result<(), String> {
+    let script = root.join(".claude/hooks/guard-git.test.sh");
+    let out = Command::new("bash")
+        .arg(&script)
+        .current_dir(root)
+        .output()
+        .map_err(|e| format!("failed to run {}: {e}", script.display()))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "agent-hooks-guard: {} failed:\n{}",
+            script.display(),
+            String::from_utf8_lossy(&out.stderr)
+        ))
+    }
 }
 
 /// Ratchet (RFC-0008 invariant 4): the simulation crates use ordered collections only, so no

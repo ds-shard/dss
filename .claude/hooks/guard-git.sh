@@ -2,7 +2,8 @@
 # PreToolUse(Bash) guard for parallel agents (Ardia `guard-git` pattern).
 #
 # Blocks (exit 2, reason on stderr) shell commands that corrupt other agents' work:
-#   1. Branch/tree-switching commands in the SHARED ROOT checkout while a swarm is
+#   1. Branch/tree-switching commands run in a SHARED ROOT checkout (resolved through
+#      `cd` and `git -C`, see guard_git_targets.py) while a swarm is
 #      active (any linked worktree exists under .claude/worktrees/). Another agent's
 #      session is reading that tree; switch branches in your own worktree instead.
 #   2. Force pushes and pushes to main (history rewrites are never allowed; after a
@@ -45,17 +46,31 @@ if has '(^|[;&|[:space:]])git[[:space:]]+stash([[:space:]]*($|[;&|])|[[:space:]]
   block "the stash stack is shared across worktrees; commit WIP or use 'git stash push -u -m <unique-tag>' + 'git stash apply <sha>'"
 fi
 
-cd "${cwd:-${CLAUDE_PROJECT_DIR:-.}}" 2>/dev/null || exit 0
-git_dir=$(git rev-parse --git-dir 2>/dev/null) || exit 0
-common_dir=$(git rev-parse --git-common-dir 2>/dev/null) || exit 0
-[ "$(cd "$git_dir" && pwd)" != "$(cd "$common_dir" && pwd)" ] && exit 0
-
-swarm_active=$(git worktree list --porcelain 2>/dev/null | grep -c '^worktree .*/\.claude/worktrees/')
-[ "${swarm_active:-0}" -eq 0 ] && exit 0
-
-if has '(^|[;&|[:space:]])git[[:space:]]+(checkout|switch|restore|reset[[:space:]]+--hard|clean[[:space:]]+-[a-zA-Z]*f|rebase|pull[[:space:]]+--rebase)([[:space:]]|$)'; then
-  has 'cd[[:space:]]+[^;&|]*\.claude/worktrees/' && exit 0
-  block "a swarm is active (${swarm_active} worktrees); never switch or reset the shared root checkout. Use scripts/agent/wt <name> and work there"
+# Rule 1 judges the repository each tree-switching git command really runs in:
+# guard_git_targets.py follows `cd <dir>` and `git -C <dir>`, so a branch switch in
+# another repository is not blocked by this one's swarm, and `git -C <root> switch`
+# is not missed. A target it cannot resolve is checked in both the session cwd and
+# $CLAUDE_PROJECT_DIR. If the command does not tokenize, fall back to a pattern match on
+# the session cwd.
+base="${cwd:-${CLAUDE_PROJECT_DIR:-.}}"
+targets=$(printf '%s' "$cmd" | python3 -I "$(dirname "$0")/guard_git_targets.py" "$base" "${CLAUDE_PROJECT_DIR:-}")
+status=$?
+if [ "$status" -ne 0 ]; then
+  has '(^|[;&|[:space:]])git([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(checkout|switch|restore|reset[[:space:]]+--hard|clean[[:space:]]+-[a-zA-Z]*f|rebase|pull[[:space:]]+--rebase)([[:space:]]|$)' \
+    || exit 0
+  targets="$base"
 fi
+
+while IFS= read -r dir; do
+  [ -n "$dir" ] || continue
+  # A directory that does not exist yet cannot be a shared root.
+  git_dir=$(realpath "$(git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null)" 2>/dev/null) || continue
+  common_dir=$(cd "$dir" && realpath "$(git rev-parse --git-common-dir)") || continue
+  # A linked worktree (its own git dir) is where switching belongs.
+  [ "$git_dir" != "$common_dir" ] && continue
+  swarm_active=$(git -C "$dir" worktree list --porcelain 2>/dev/null | grep -c '^worktree .*/\.claude/worktrees/')
+  [ "${swarm_active:-0}" -eq 0 ] && continue
+  block "a swarm is active in $dir (${swarm_active} worktrees); never switch or reset the shared root checkout. Use scripts/agent/wt <name> and work there"
+done <<< "$targets"
 
 exit 0
