@@ -4,6 +4,9 @@
 //! - `cargo xtask guards` — fast structural ratchets (CLAUDE pointer, doc sizes, crate catalog, dependency boundaries, ordered collections in sim crates)
 //! - `cargo xtask smoke` — real TCP ClassicUO wire-protocol end-to-end smoke test
 //! - `cargo xtask check [--skip-smoke]` — full local === CI parity gate
+//! - `cargo xtask swarm route|record|calibrate` — confidence-gated worker routing (RFC-0011)
+
+mod swarm;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -31,8 +34,9 @@ fn main() -> ExitCode {
         "guards" => run_guards(&root),
         "smoke" => run_smoke(&root),
         "check" => run_check(&root, skip_smoke),
+        "swarm" => swarm::run(&args[1..]),
         other => Err(format!(
-            "unknown xtask command '{other}'. Expected: check [--skip-smoke] | guards | smoke"
+            "unknown xtask command '{other}'. Expected: check [--skip-smoke] | guards | smoke | swarm"
         )),
     };
 

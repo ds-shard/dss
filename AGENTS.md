@@ -88,6 +88,7 @@ Read `.agents/guides/parallel-agents.md` before running more than one agent. Dri
 - **Stage only your own hunks.** No force-push, no push to `main`, no bare `git stash`, no pattern kills.
 - **Specialists** (`.claude/agents/`): `crate-worker` (implements, own worktree), `boundary-reviewer` (invariants), `wire-verifier` (packets vs ModernUO/ClassicUO), `doc-keeper` (one-owner-per-fact).
 - **External worker**: DeepSeek via `scripts/agent/deepseek` for well-specified slices; it never pushes, the lead gates, reviews and lands (guide: "External workers").
+- **Routing**: `cargo xtask swarm route <branch> --record` picks flash/pro/Claude and the attempt count from calibrated confidence; `swarm record` logs every outcome. Confidence never skips a gate or review ([RFC-0011](docs/rfcs/0011-confidence-gated-swarm-routing.md)).
 - **Land**: `scripts/agent/land <pr>` only when truly done; `scripts/agent/land --watch <pr>` in the background. Never poll the API in a loop.
 - **Reviews shrink PRs**: ≤ 5 rounds, stop and split past ~3× the first reviewed diff; every bug fix answers *why it happened, why nothing caught it, where its siblings are*.
 - **The system heals itself**: a failure the swarm hits is fixed at its root (code, guard, hook, guide) in the same PR — never retried away.

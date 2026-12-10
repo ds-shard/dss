@@ -41,7 +41,17 @@ A cheap worker for well-specified, gate-checkable tasks: it costs far less than 
 - **The worker cannot leave its worktree.** Its rules (`.agents/workers/deepseek/opencode.jsonc`, read from the root checkout, so a worker cannot loosen them) deny every shell command except `scripts/agent/run cargo …` and local git (`status`, `diff`, `log`, `show`, `add <paths>`, `commit`), deny reads outside the worktree, web access, subagents and every MCP server, and deny edits to `.git`, `.github`, `.claude`, `scripts/agent`, `xtask` and the worker config.
 - **The lead owns the result.** The worker commits locally and never pushes. The lead re-runs `scripts/agent/run cargo xtask check` itself (never trusts the report), runs `boundary-reviewer` (plus `wire-verifier` for packets), then pushes, opens the PR and lands it.
 - **Good tasks:** one crate, a written acceptance test, clear files. **Not for:** design, RFCs, cross-crate contracts, wire-protocol decisions, or anything needing secrets.
-- `DEEPSEEK_MODEL` picks the model (default `deepseek/deepseek-v4-pro`; `deepseek/deepseek-flash` is cheaper), `DEEPSEEK_TIMEOUT` the deadline (default `60m`).
+- `DEEPSEEK_MODEL` picks the model (default `deepseek/deepseek-flash`, DeepSeek v4.1 Flash; `deepseek/deepseek-v4-pro` only when `swarm route` picks the pro tier), `DEEPSEEK_TIMEOUT` the deadline (default `60m`).
+
+### Routing by confidence (RFC-0011)
+
+- **Before dispatch:** `scripts/agent/run cargo xtask swarm route <branch> --record` prints the model (flash, pro or Claude) and the number of parallel attempts with the lowest expected cost, and records the prediction. Follow it unless you write down why not.
+- **Parallel attempts** run on `<branch>`, `<branch>-try2` … `<branch>-tryN`, one worktree each. Keep the smallest green diff that stays inside the task's files, open the PR from it, and remove the rest with `scripts/agent/wt --rm`.
+- **After every attempt:** `scripts/agent/run cargo xtask swarm record <attempt-branch> flash|pro|claude pass|fail [note]`. Use *pass* only when its commits land without code you wrote (follow-ups through the same worker are fine). Red gate, discarded, rewritten or escalated counts as *fail*. Don't record green attempts you didn't keep.
+- **A failed route is re-routed, not retried:** run `swarm route` again. The task's own failures raise the next rung.
+- **External decision models** contribute through `--source <name> --evidence <model>=<successes>:<failures>` or `--tiers flash=p,pro=p,claude=p,none=p`. They are capped at 2 pseudo-observations until `swarm calibrate` shows them beating the ledger alone over 30 outcomes.
+- **Jev:** `swarm route <branch> --record $(scripts/agent/jev <task-file>)` asks Jev for the tier distribution (needs `TYPESAFE_API_KEY`; the task file is sent to TypeSafe, so keep secrets out). It pins `jev-1.14.0` (`JEV_MODEL` overrides it); upgrading is a deliberate change, and each release earns calibration on its own.
+- **Confidence never removes a step.** The gate, your re-run of it, the review rounds and push-by-lead apply to every route.
 
 ## Review loop
 

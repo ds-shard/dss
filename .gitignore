@@ -11,6 +11,7 @@ result-*
 packets.log
 .claude/worktrees/
 .claude/settings.local.json
+.claude/swarm-ledger.tsv
 .serena/
 .claude/.cc-writes/
 

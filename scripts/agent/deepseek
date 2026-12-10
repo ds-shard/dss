@@ -40,7 +40,7 @@ branch=$(git -C "$dir" symbolic-ref --short HEAD) || { echo "deepseek: worktree 
 cfg=${DEEPSEEK_WORKER_DIR:-$root/.agents/workers/deepseek}
 [ -f "$cfg/opencode.jsonc" ] && [ -f "$cfg/PROMPT.md" ] || { echo "deepseek: missing $cfg/{opencode.jsonc,PROMPT.md}" >&2; exit 65; }
 
-model=${DEEPSEEK_MODEL:-deepseek/deepseek-v4-pro}
+model=${DEEPSEEK_MODEL:-deepseek/deepseek-flash}
 session="ses_deepseek_${branch//[^A-Za-z0-9]/_}"
 log="$root/.claude/worktrees/${branch//\//-}.deepseek.log"
 prompt="$(cat "$cfg/PROMPT.md")
@@ -61,4 +61,6 @@ status=$?
 set -e
 echo "deepseek: exit $status; commits on $branch since origin/main:" >&2
 git -C "$dir" log --oneline origin/main..HEAD >&2 || true
+case "$model" in *flash*) tier=flash ;; *) tier=pro ;; esac
+echo "deepseek: once judged, record it (RFC-0011): scripts/agent/run cargo xtask swarm record $branch $tier pass|fail [note]" >&2
 exit "$status"

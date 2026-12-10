@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Ask TypeSafe's Jev (a System One model) which worker tier a slice needs, and print the
+# `cargo xtask swarm route` arguments that feed its answer in as evidence (RFC-0011 §4).
+#
+#   scripts/agent/run cargo xtask swarm route <branch> --record $(scripts/agent/jev <task-file>)
+#   JEV_RESPONSE=saved.json scripts/agent/jev <task-file>   # parse a saved response, no API call
+#   JEV_MODEL=jev-1.15.0 scripts/agent/jev <task-file>       # try another release on purpose
+#
+# One Choice question: the cheapest tier (flash, pro, claude, none) whose change would pass the
+# gate and review. The router turns the `probabilities` into cumulative pseudo-counts; Jev's
+# `confidence` is not used (it measures how peaked the answer is, not whether it is right).
+# The release is pinned (JEV_MODEL, default jev-1.14.0) so calibration accrues on one fixed
+# model; upgrading is a deliberate change here. The source is still named after the release
+# that answered, so a different release never inherits another's calibration.
+#
+# Needs TYPESAFE_API_KEY. The task file is sent to api.typesafe.ai: never put secrets in it.
+# Exit codes: 64 usage; 65 no API key; curl's code on transport errors; 1 bad response.
+
+set -euo pipefail
+
+[ $# -eq 1 ] || { echo "usage: scripts/agent/jev <task-file>" >&2; exit 64; }
+task=$1
+[ -f "$task" ] || { echo "jev: no such task file: $task" >&2; exit 64; }
+
+if [ -n "${JEV_RESPONSE:-}" ]; then
+  response=$(cat "$JEV_RESPONSE")
+else
+  [ -n "${TYPESAFE_API_KEY:-}" ] || { echo "jev: set TYPESAFE_API_KEY (console.typesafe.ai/keys)" >&2; exit 65; }
+  body=$(python3 -I - "$task" "${JEV_MODEL:-jev-1.14.0}" <<'PY'
+import json, sys
+task, model = open(sys.argv[1], encoding="utf-8").read(), sys.argv[2]
+print(json.dumps({
+    "model": model,
+    "state": {"repository": "Rust workspace (Flecs ECS, Ultima Online wire protocol), strict lint and test gate",
+              "task": task},
+    "questions": {"tier": {
+        "type": "choice",
+        "instructions": "Which is the cheapest coding agent that would deliver a change for this task "
+                        "that passes the full lint, test and smoke gate and a strict invariant review "
+                        "without the lead rewriting it?",
+        "criteria": {
+            "flash": "A fast low-cost model: mechanical, single-file or well-specified single-crate work with a written acceptance test.",
+            "pro": "A stronger low-cost model: multi-file work in one crate, needs reading surrounding code and some judgement.",
+            "claude": "A frontier agent: cross-crate contracts, design choices, subtle invariants or protocol quirks.",
+            "none": "No agent alone: the task is underspecified or needs an owner decision first.",
+        },
+    }},
+}))
+PY
+)
+  response=$(curl -sS --fail-with-body --max-time 60 https://api.typesafe.ai/v1/systemone \
+    -H @<(printf 'Authorization: Bearer %s\n' "$TYPESAFE_API_KEY") \
+    -H 'Content-Type: application/json' --data-binary @<(printf '%s' "$body"))
+fi
+
+python3 -I -c '
+import json, re, sys
+r = json.loads(sys.stdin.read())
+a = r["answers"]["tier"]
+probs = a["probabilities"]
+version = re.sub(r"[^A-Za-z0-9._-]", "-", r.get("model", "jev"))
+tiers = ",".join(f"{t}={probs.get(t, 0.0):.4f}" for t in ("flash", "pro", "claude", "none"))
+print(f"--source {version} --tiers {tiers}")
+choice = a.get("choice")
+print(f"jev: {version} picks {choice} ({tiers})", file=sys.stderr)
+' <<<"$response" || { echo "jev: unexpected response: $response" >&2; exit 1; }
