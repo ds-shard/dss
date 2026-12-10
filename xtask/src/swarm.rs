@@ -113,9 +113,8 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     let ledger = ledger_path()?;
     match args.first().map(String::as_str) {
         Some("route") => {
-            let branch = args.get(1).ok_or(
-                "usage: swarm route <branch> [--record] [--source name] [--evidence model=s:f]... [--tiers flash=p,pro=p,claude=p,none=p [--strength k]]",
-            )?;
+            let usage = "usage: swarm route <branch> [--record] [--source name] [--evidence model=s:f]... [--tiers flash=p,pro=p,claude=p,none=p [--strength k]]";
+            let branch = args.get(1).filter(|b| !b.starts_with('-')).ok_or(usage)?;
             let record = args.iter().any(|a| a == "--record");
             let evidence = parse_evidence(&args[2..])?;
             let records = read_ledger(&ledger)?;
@@ -360,7 +359,12 @@ fn parse_evidence(args: &[String]) -> Result<Evidence, String> {
                     .filter(|k: &f64| k.is_finite() && *k > 0.0)
                     .ok_or_else(|| format!("bad --strength '{k}': expected a positive number"))?;
             }
-            _ => {}
+            "--record" => {}
+            other => {
+                return Err(format!(
+                    "unknown route argument '{other}' (a typo here would silently change the route)"
+                ));
+            }
         }
     }
     if let Some(spec) = tiers {
@@ -1100,6 +1104,10 @@ mod tests {
             );
         }
         assert!(parse_evidence(&["--evidence".into()]).is_err());
+        for typo in ["--recrod", "--evidence=flash=1:0", "stray"] {
+            assert!(parse_evidence(&[typo.into()]).is_err(), "{typo}");
+        }
+        assert!(parse_evidence(&["--record".into()]).is_ok());
         assert!(parse_evidence(&["--source".into(), "a\tb".into()]).is_err());
     }
 
