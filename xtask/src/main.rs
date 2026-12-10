@@ -205,7 +205,14 @@ fn guard_crate_boundaries(root: &Path) -> Result<(), String> {
         ("uo-ecsr", &["uo-types"][..]),
         (
             "uo-world",
-            &["uo-types", "uo-protocol", "uo-net", "uo-ecsr"][..],
+            &[
+                "uo-types",
+                "uo-protocol",
+                "uo-net",
+                "uo-ecsr",
+                "uo-data",
+                "uo-db",
+            ][..],
         ),
         ("uo-server", &["uo-types", "uo-net", "uo-world"][..]),
         (

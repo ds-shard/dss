@@ -37,7 +37,7 @@ Every crate listed here MUST have its own `crates/<name>/AGENTS.md`.
 | `uo-protocol` | Safe big-endian/mixed-endian `PacketReader`/`PacketWriter` and typed UO login & game packets | `uo-types` |
 | `uo-net` | Async TCP listener, `NetState` protocol state machine, seed detection, framing, backpressure, Huffman hook | `uo-types`, `uo-crypto`, `uo-protocol` |
 | `uo-ecsr` | Flecs v4 world, components, Entity-Entity relationships, `Serial <-> Entity` index, movement & AOI queries | `uo-types` |
-| `uo-world` | Deterministic shard loop bridging `NetEvent` <-> ECSR world <-> `NetCommand` (auth, login, movement, speech) | `uo-types`, `uo-protocol`, `uo-net`, `uo-ecsr` |
+| `uo-world` | Deterministic shard loop bridging `NetEvent` <-> ECSR world <-> `NetCommand` (auth, login, terrain-resolved movement, speech, persistence) | `uo-types`, `uo-protocol`, `uo-net`, `uo-ecsr`, `uo-data`, `uo-db` |
 | `uo-server` | Thin CLI binary wiring config, tracing, `uo-net`, and `uo-world` | `uo-types`, `uo-net`, `uo-world` |
 | `uo-smoke` | Headless ClassicUO wire-protocol smoke client used in local checks and `smoke.yml` | `uo-types`, `uo-crypto`, `uo-protocol`, `uo-net`, `uo-world` |
 

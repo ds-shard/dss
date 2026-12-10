@@ -3,7 +3,10 @@
 
 use std::path::PathBuf;
 
-use uo_data::{ClientData, DataError, StepOutcome, TileDataLayout};
+use uo_data::{
+    BlockPos, ClientData, DataError, FacetImages, LandBlock, StaticTile, StepOutcome,
+    TerrainSource, TileDataLayout, encode_land_block, write_map_mul, write_statics_mul,
+};
 use uo_types::{Direction, Facet, Point3D};
 
 fn data_dir() -> Option<PathBuf> {
@@ -63,5 +66,85 @@ fn deep_sea_is_never_walkable() -> Result<(), DataError> {
     ] {
         assert!(data.resolve_step(Facet::Felucca, sea, dir)?.is_blocked());
     }
+    Ok(())
+}
+
+/// A `width`x`height` window of another source, with block `origin` moved to `(0, 0)`.
+#[derive(Debug)]
+struct Window<'a> {
+    inner: &'a dyn TerrainSource,
+    origin: BlockPos,
+    size: (u16, u16),
+}
+
+impl Window<'_> {
+    fn shift(&self, pos: BlockPos) -> BlockPos {
+        BlockPos::new(self.origin.x + pos.x, self.origin.y + pos.y)
+    }
+}
+
+impl TerrainSource for Window<'_> {
+    fn dimensions(&self) -> (u16, u16) {
+        self.size
+    }
+
+    fn land_block(&self, pos: BlockPos) -> Result<LandBlock, DataError> {
+        self.inner.land_block(self.shift(pos))
+    }
+
+    fn static_block(&self, pos: BlockPos) -> Result<Vec<StaticTile>, DataError> {
+        self.inner.static_block(self.shift(pos))
+    }
+}
+
+#[test]
+fn britain_round_trips_byte_for_byte_through_the_writers() -> Result<(), DataError> {
+    let Some(dir) = data_dir() else {
+        return Ok(());
+    };
+    let data = ClientData::open(&dir, &[Facet::Felucca])?;
+    let felucca = data.terrain(Facet::Felucca)?;
+    // 128 x 128 tiles around the West Britain bank, with its buildings and statics.
+    let window = Window {
+        inner: &felucca,
+        origin: BlockPos::of_tile(1432, 1568),
+        size: (128, 128),
+    };
+    let (mut map, mut staidx, mut statics) = (Vec::new(), Vec::new(), Vec::new());
+    write_map_mul(&window, &mut map)?;
+    let records = write_statics_mul(&window, &mut staidx, &mut statics)?;
+    assert!(records > 100, "Britain is full of statics ({records})");
+
+    let tiledata = std::fs::read(dir.join("tiledata.mul")).map_err(|source| DataError::Io {
+        path: dir.join("tiledata.mul"),
+        source,
+    })?;
+    let copy = ClientData::from_memory(
+        &tiledata,
+        vec![FacetImages {
+            facet: Facet::Malas,
+            width: 128,
+            height: 128,
+            map: map.clone(),
+            staidx,
+            statics,
+        }],
+    )?;
+    let (ox, oy) = window.origin.origin();
+    for y in 0..128u16 {
+        for x in 0..128u16 {
+            assert_eq!(
+                copy.land(Facet::Malas, x, y)?,
+                data.land(Facet::Felucca, ox + x, oy + y)?
+            );
+            assert_eq!(
+                copy.statics(Facet::Malas, x, y)?,
+                data.statics(Facet::Felucca, ox + x, oy + y)?
+            );
+        }
+    }
+    // Land blocks keep their header, so the written map is the client's bytes verbatim.
+    let first = felucca.land_block(window.origin)?;
+    assert_eq!(map[..196], encode_land_block(&first));
     Ok(())
 }

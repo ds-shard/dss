@@ -1231,6 +1231,8 @@ dependencies = [
  "tokio",
  "tracing",
  "uo-crypto",
+ "uo-data",
+ "uo-db",
  "uo-ecsr",
  "uo-net",
  "uo-protocol",

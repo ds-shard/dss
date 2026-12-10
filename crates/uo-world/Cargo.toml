@@ -7,6 +7,8 @@ license.workspace = true
 [dependencies]
 tokio.workspace = true
 tracing.workspace = true
+uo-data.workspace = true
+uo-db.workspace = true
 uo-ecsr.workspace = true
 uo-net.workspace = true
 uo-protocol.workspace = true

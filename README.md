@@ -41,6 +41,28 @@ cargo run -p uo-server -- --bind 127.0.0.1:2593
 
 Connect **ClassicUO** with `ip: 127.0.0.1`, `port: 2593`, `encryption: 0` (unencrypted), any username/password (dev auto-account mode).
 
+### Client & Agent One-Liners (after `cargo run -p uo-server ...`)
+
+```bash
+# CrossUO (GUI on asteria, unencrypted local shard)
+crossuo -s 127.0.0.1 -p 2593 -l test -w test --autologin 1 --fastlogin 1 --nocrypt
+
+# CrossUO (headless + packet hex-dump for protocol debugging)
+crossuo --headless --packet-dump -s 127.0.0.1 -p 2593 -l test -w test --autologin 1 --nocrypt
+
+# Anima: one-shot login + 3s perception probe
+anima-login 127.0.0.1 2593 animatest animatest
+
+# Anima: headless NDJSON brain<->body bridge (observe & quit)
+printf '{"cmd":"observe"}\n{"cmd":"quit"}\n' | anima-bridge 127.0.0.1 2593 animatest animatest
+
+# Anima: headless NDJSON bridge + read-only web spectator (http://127.0.0.1:8080/)
+ANIMA_MONITOR_PORT=8080 anima-agent 127.0.0.1 2593 animatest animatest
+
+# Navrey (ClassicUO agent fork, headless on aarch64-linux via navrey-env)
+navrey-env cli/navrey --headless
+```
+
 ## Agent-First Engineering Governance
 
 This repository combines **Ardia's macro automation** (single `@AGENTS.md` pointer, `.agents/` skills, smoke-gated PRs, autonomous `land` merge workflow with auditable waivers) with **outl.app's constitutional micro-governance** (fractal per-crate `AGENTS.md`, `docs/rfcs/` rationale, `one-owner-per-fact`, Staff Engineer Copilot review instructions, and mechanical ratchets enforced identically locally and in CI via `cargo xtask check`).
