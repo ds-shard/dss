@@ -3,6 +3,7 @@
 - **Single-threaded deterministic simulation**:
   - Own the `EcsrWorld` exclusively inside the shard loop thread/task; communicate with `uo-net` strictly via `NetEvent` and `NetCommand` channels.
   - Never expose raw Flecs entities or TCP sockets across the public boundary.
+- **Tick discipline (RFC-0008 §1–2)**: `NetEvent`s only enter `ShardState::inbox` (stamped with an arrival `seq`); the world changes only inside `run_tick`, which applies the inbox in `seq` order and then calls `progress` with the constant `dt`. `ShardState::tick` is the simulation clock; wall time never reaches the simulation. The loop's `select!` is `biased;`. Falling behind is caught up for at most `max_catch_up_ticks` ticks, then skipped with a `warn!`.
 - **Session & Auth invariants**:
   - Track `ClientVersion` from `0xEF` / `0xBD` and carry it across the `0x8C` -> `0x91` relay via one-time `auth_id` tokens (forbidding `0x0000_0000`, `0xFFFF_FFFF`, and `0xEFxx_xxxx`).
   - Own per-session wire `MoveSequence` tracking (`255 -> 1` wrap) inside `SessionState` — never leak wire sequence state into `uo-ecsr`; atomically reset `expected_move_seq = 0` whenever sending `0x20` DrawGamePlayer or `0x21` MoveReject.

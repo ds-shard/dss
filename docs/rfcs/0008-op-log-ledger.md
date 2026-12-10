@@ -25,7 +25,7 @@ RFC-0006 settles that history is an append-only op-log with `WorldSnapshot` chec
 
 ### 2. Inputs are queued and applied at tick boundaries
 
-- An arriving `NetEvent` that mutates the world is translated into a `GameCommand` and appended to an **inbox** with a monotonically increasing `seq: u64`. Arrival order is the one non-deterministic input. Recording it makes everything downstream deterministic.
+- An arriving `NetEvent` is appended to an **inbox** (Phase 1 queues every `NetEvent` as is; Phase 3 translates world-changing ones into `GameCommand`s) with a monotonically increasing `seq: u64`. Arrival order is the one non-deterministic input. Recording it makes everything downstream deterministic.
 - At each tick: drain the inbox in `seq` order, apply each command, then `progress(dt)`, then flush records.
 - Connection plumbing (ping, seed, auth relay, Huffman toggling) is not a command and is not logged. It does not change world state.
 - Latency cost: at most one tick (50 ms). Walk acks (`0x22`) are sent when the move is applied. Client-side prediction already absorbs this.
@@ -60,7 +60,7 @@ RFC-0006 settles that history is an append-only op-log with `WorldSnapshot` chec
 1. **Fact replay round-trip:** checkpoint *N* + facts until checkpoint *N+1* reproduces snapshot *N+1* exactly (extends `tests/ecsr_round_trip.rs`).
 2. **Command determinism:** recorded commands replayed on the same build from the same checkpoint produce a byte-identical fact stream.
 3. **No unlogged mutation:** every `&mut self` mutator in `EcsrWorld` emits at least one fact or returns an error (a test per mutator, or a guard).
-4. **Deterministic iteration in simulation crates:** `uo-ecsr` and `uo-world` must not iterate `HashMap` / `HashSet` where order can reach a fact or command. Enforced with `clippy::disallowed_methods` on hash-collection iteration in those crates, or by switching them to `BTreeMap` / `IndexMap`.
+4. **Deterministic iteration in simulation crates:** `uo-ecsr` and `uo-world` must not iterate `HashMap` / `HashSet` where order can reach a fact or command. Enforced by the `sim-ordered-collections` guard in `cargo xtask guards`: those crates use `BTreeMap` / `BTreeSet` only.
 5. **Single writer:** only the shard loop appends to `ops` (unchanged `uo-db` rule).
 
 ## Alternatives rejected
@@ -73,7 +73,7 @@ RFC-0006 settles that history is an append-only op-log with `WorldSnapshot` chec
 
 ## Rollout
 
-1. **Phase 1 — tick discipline (no storage):** tick counter, inbox with `seq`, `biased;` select, bounded burst catch-up, hash-iteration guard. Behaviour change: ≤ 1 tick input latency. The smoke test must still pass.
+1. **Phase 1 — tick discipline (no storage)** *(implemented)*: tick counter, inbox with `seq`, `biased;` select, bounded burst catch-up, hash-iteration guard. Behaviour change: ≤ 1 tick input latency. The smoke test must still pass.
 2. **Phase 2 — facts + checkpoints:** fact buffer in `EcsrWorld`, `ops` / `checkpoints` migration, recovery path, invariants 1, 3 and 5.
 3. **Phase 3 — commands + causality:** command records with `cause` links, replay tool, invariant 2.
 4. **Phase 4 — timeline:** branch ids, rewind as a diegetic verb (B3), retention / compaction policy.

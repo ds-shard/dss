@@ -174,7 +174,7 @@ impl Direction {
 }
 
 /// Standard Ultima Online map facets.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 #[repr(u8)]
 pub enum Facet {
     /// Map 0 (Felucca).
