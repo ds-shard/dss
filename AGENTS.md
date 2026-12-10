@@ -73,7 +73,7 @@ Every crate listed here MUST have its own `crates/<name>/AGENTS.md`.
 - Toolchain: run everything inside `nix develop` (outside it, builds fail with `linker cc not found`).
 - Full gate (mirrors CI): `cargo xtask check` — runs, in order: guards → `cargo fmt --all -- --check` → `cargo clippy --workspace --all-targets -- -D warnings` → `cargo test --workspace` → `cargo doc --workspace --no-deps` → smoke. Re-run only the failing step while iterating.
 - Gate without the TCP smoke: `cargo xtask check --skip-smoke`
-- Guards only (fast, <1s): `cargo xtask guards` — `CLAUDE.md` is exactly `@AGENTS.md`; doc budgets (root `AGENTS.md` ≤ 14 KiB, crate `AGENTS.md` ≤ 8 KiB); every §2 crate is a workspace member with its own `AGENTS.md`; §2 dependency boundaries. A new crate needs its §2 row, its `AGENTS.md` and its workspace entry in the same change.
+- Guards only (fast, <1s): `cargo xtask guards` — `CLAUDE.md` is exactly `@AGENTS.md`; doc budgets (root `AGENTS.md` ≤ 14 KiB, crate `AGENTS.md` ≤ 8 KiB); every §2 crate is a workspace member with its own `AGENTS.md`; §2 dependency boundaries; no `HashMap`/`HashSet` in `uo-ecsr`/`uo-world` (RFC-0008). A new crate needs its §2 row, its `AGENTS.md` and its workspace entry in the same change.
 - One crate / one test: `cargo test -p <crate>` / `cargo test -p <crate> <test_name_substring>`
 - End-to-end wire smoke test: `cargo xtask smoke`
 - Run shard server locally: `cargo run -p uo-server -- --bind 127.0.0.1:2593`
