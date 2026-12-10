@@ -50,11 +50,11 @@ P          = E[(1 − p)^n] = Π_{i<n} (β + i) / (α + β + i)
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1 | 3 | 25 | 0.5 | 4 | 6 | 100 |
 
-With an empty ledger the router sends 3 parallel flash attempts. After a dozen flash failures in a bucket it moves to pro. Flash still remains a cheap gamble at 1/25 of Claude's cost, until failures *on the task itself* push the slice up to Claude.
+With an empty ledger the router sends 3 parallel flash attempts. After a dozen flash failures in a bucket it moves to pro. Flash still remains a cheap gamble at 1/25 of Claude's cost, until failures *on the task itself* push the slice up to Claude. Once Claude has failed a task, or when every worker option costs at least the owner handoff, the router stops and hands the slice back to the owner instead of naming another worker; it prints every candidate it weighed either way.
 
 ### 4. External decision models earn their weight
 
-`swarm route <branch> --source jev --evidence flash=8:1 --evidence pro=5:2` adds an external model's pseudo-counts at the task level. Each route records both the combined prediction and the ledger-alone prediction. `swarm calibrate` joins every outcome to the latest earlier route of its task and model, then reports per source:
+`swarm route <branch> --source jev --evidence flash=8:1 --evidence pro=5:2` adds an external model's pseudo-counts at the task level. Each route records both the combined prediction and the ledger-alone prediction. `swarm calibrate` joins every outcome to the latest route of its task and model that precedes it in the ledger (position, not the one-second timestamp, orders a route recorded in the same second), then reports per source:
 
 - the Brier score against the base-rate predictor and against the ledger alone on the same slices, and
 - a five-bin reliability table.
