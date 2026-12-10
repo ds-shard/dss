@@ -93,6 +93,7 @@ Confidence chooses the worker model, the number of attempts, and the escalation 
 - The lead runs `swarm route --record` before each dispatch and `swarm record` after each attempt. Neither command touches the network or the GitHub API.
 - Priors and costs are guesses until the ledger has data. `swarm calibrate` makes it visible when the ledger alone is still no better than the base rate.
 - Parallel attempts use branches `<branch>-try2 … -tryN`, each with its own worktree and OpenCode session. Only the kept attempt becomes the PR; the others are removed with `scripts/agent/wt --rm`.
+- Green attempts that were not kept are not recorded, because nobody reviewed them, while every red attempt is. The per-attempt pass rate is therefore biased low. This is accepted on purpose: the bias pushes routes toward stronger tiers, never toward a weaker gate.
 
 ## Open questions
 
