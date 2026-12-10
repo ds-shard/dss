@@ -9,3 +9,6 @@ result-*
 *.db-shm
 *.db-wal
 packets.log
+
+# Local uo-server config (see uo-server.example.toml)
+/uo-server.toml

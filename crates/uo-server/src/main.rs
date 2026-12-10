@@ -1,84 +1,122 @@
 //! Thin CLI entrypoint for the `notatree-uo` Ultima Online shard server.
 //!
-//! Usage:
-//! `uo-server [--bind <ip:port>] [--name <shard-name>] [--data-dir <path>] [--db-path <file>]`
+//! Settings are layered: built-in defaults, then a TOML config file, then CLI flags.
+//! The config file is `--config <file>` or, when present, `uo-server.toml` in the working
+//! directory (see `uo-server.example.toml`). Relative paths in it resolve against its directory.
 
 use std::env;
-use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::fs;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use serde::Deserialize;
 use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
 use uo_net::NetConfig;
 use uo_types::ClientVersion;
 use uo_world::{ShardConfig, open_client_data, spawn_shard};
 
-const DEFAULT_BIND_ADDR: &str = "127.0.0.1:2593";
+const DEFAULT_IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+const DEFAULT_PORT: u16 = 2593;
+const DEFAULT_SHARD_NAME: &str = "NotATree UO";
+const DEFAULT_CONFIG_FILE: &str = "uo-server.toml";
 
+/// Contents of the TOML config file; every key is optional.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileConfig {
+    name: Option<String>,
+    ip: Option<IpAddr>,
+    port: Option<u16>,
+    data_dir: Option<PathBuf>,
+    db_path: Option<PathBuf>,
+}
+
+impl FileConfig {
+    fn parse(text: &str, base_dir: &Path) -> Result<Self, String> {
+        let mut cfg: Self = toml::from_str(text).map_err(|e| e.to_string())?;
+        cfg.data_dir = cfg.data_dir.map(|p| base_dir.join(p));
+        cfg.db_path = cfg.db_path.map(|p| base_dir.join(p));
+        Ok(cfg)
+    }
+
+    fn load(path: &Path) -> Result<Self, String> {
+        let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
+        Self::parse(&text, base_dir).map_err(|e| format!("{}: {e}", path.display()))
+    }
+}
+
+/// Flags given on the command line; `None` means "not given".
+#[derive(Debug, Default)]
+struct CliArgs {
+    config: Option<PathBuf>,
+    bind: Option<SocketAddr>,
+    ip: Option<IpAddr>,
+    port: Option<u16>,
+    name: Option<String>,
+    data_dir: Option<PathBuf>,
+    db_path: Option<PathBuf>,
+    flat: bool,
+    show_help: bool,
+}
+
+/// Fully resolved settings the shard boots with.
+#[derive(Debug, PartialEq)]
 struct CliOptions {
     bind_addr: SocketAddr,
     shard_name: String,
     data_dir: Option<PathBuf>,
     db_path: Option<PathBuf>,
-    show_help: bool,
 }
 
-fn parse_args<I>(args: I) -> Result<CliOptions, String>
+fn parse_args<I>(args: I) -> Result<CliArgs, String>
 where
     I: IntoIterator<Item = String>,
 {
-    let mut bind_raw = DEFAULT_BIND_ADDR.to_string();
-    let mut shard_name = "NotATree UO".to_string();
-    let mut data_dir: Option<PathBuf> = None;
-    let mut db_path: Option<PathBuf> = None;
+    let mut cli = CliArgs::default();
     let mut iter = args.into_iter();
 
     while let Some(arg) = iter.next() {
-        match arg.as_str() {
-            "-h" | "--help" => {
-                return Ok(CliOptions {
-                    bind_addr: SocketAddr::from(([127, 0, 0, 1], 2593)),
-                    shard_name,
-                    data_dir,
-                    db_path,
-                    show_help: true,
-                });
-            }
+        let (flag, inline) = match arg.split_once('=') {
+            Some((f, v)) if f.starts_with("--") => (f.to_string(), Some(v.to_string())),
+            _ => (arg.clone(), None),
+        };
+        let mut value = |what: &str| {
+            inline
+                .clone()
+                .or_else(|| iter.next())
+                .ok_or_else(|| format!("missing value for {flag} <{what}>"))
+        };
+        match flag.as_str() {
+            "-h" | "--help" => cli.show_help = true,
+            "--flat" => cli.flat = true,
+            "-c" | "--config" => cli.config = Some(PathBuf::from(value("file")?)),
             "-b" | "--bind" => {
-                bind_raw = iter
-                    .next()
-                    .ok_or_else(|| "missing value for --bind <ip:port>".to_string())?;
+                let raw = value("ip:port")?;
+                cli.bind = Some(
+                    raw.parse()
+                        .map_err(|e| format!("invalid --bind address '{raw}': {e}"))?,
+                );
             }
-            "--name" => {
-                shard_name = iter
-                    .next()
-                    .ok_or_else(|| "missing value for --name <shard-name>".to_string())?;
+            "--ip" => {
+                let raw = value("ip")?;
+                cli.ip = Some(
+                    raw.parse()
+                        .map_err(|e| format!("invalid --ip '{raw}': {e}"))?,
+                );
             }
-            "--data-dir" => {
-                data_dir =
-                    Some(PathBuf::from(iter.next().ok_or_else(|| {
-                        "missing value for --data-dir <path>".to_string()
-                    })?));
+            "--port" => {
+                let raw = value("port")?;
+                cli.port = Some(
+                    raw.parse()
+                        .map_err(|e| format!("invalid --port '{raw}': {e}"))?,
+                );
             }
-            "--db-path" => {
-                db_path =
-                    Some(PathBuf::from(iter.next().ok_or_else(|| {
-                        "missing value for --db-path <file>".to_string()
-                    })?));
-            }
-            other if other.starts_with("--data-dir=") => {
-                data_dir = Some(PathBuf::from(other.trim_start_matches("--data-dir=")));
-            }
-            other if other.starts_with("--db-path=") => {
-                db_path = Some(PathBuf::from(other.trim_start_matches("--db-path=")));
-            }
-            other if other.starts_with("--bind=") => {
-                bind_raw = other.trim_start_matches("--bind=").to_string();
-            }
-            other if other.starts_with("--name=") => {
-                shard_name = other.trim_start_matches("--name=").to_string();
-            }
+            "--name" => cli.name = Some(value("shard-name")?),
+            "--data-dir" => cli.data_dir = Some(PathBuf::from(value("path")?)),
+            "--db-path" => cli.db_path = Some(PathBuf::from(value("file")?)),
             other => {
                 return Err(format!(
                     "unknown argument '{other}'. Run with --help for usage."
@@ -86,33 +124,64 @@ where
             }
         }
     }
+    Ok(cli)
+}
 
-    let bind_addr: SocketAddr = bind_raw
-        .parse()
-        .map_err(|e| format!("invalid --bind address '{bind_raw}': {e}"))?;
-
-    Ok(CliOptions {
-        bind_addr,
-        shard_name,
+/// Layers CLI flags over the config file over built-in defaults.
+fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
+    let ip = cli.ip.or(file.ip).unwrap_or(DEFAULT_IP);
+    let port = cli.port.or(file.port).unwrap_or(DEFAULT_PORT);
+    let data_dir = if cli.flat {
+        None
+    } else {
+        cli.data_dir.or(file.data_dir)
+    };
+    CliOptions {
+        bind_addr: cli.bind.unwrap_or(SocketAddr::new(ip, port)),
+        shard_name: cli
+            .name
+            .or(file.name)
+            .unwrap_or_else(|| DEFAULT_SHARD_NAME.to_string()),
         data_dir,
-        db_path,
-        show_help: false,
-    })
+        db_path: cli.db_path.or(file.db_path),
+    }
+}
+
+/// Loads `--config`, or `uo-server.toml` from the working directory when it exists.
+fn load_config(cli: &CliArgs) -> Result<(Option<PathBuf>, FileConfig), String> {
+    let path = match &cli.config {
+        Some(path) => path.clone(),
+        None => {
+            let path = PathBuf::from(DEFAULT_CONFIG_FILE);
+            if !path.is_file() {
+                return Ok((None, FileConfig::default()));
+            }
+            path
+        }
+    };
+    let cfg = FileConfig::load(&path)?;
+    Ok((Some(path), cfg))
 }
 
 fn print_usage() {
     println!("notatree-uo shard server");
     println!();
     println!("USAGE:");
-    println!(
-        "    uo-server [--bind <ip:port>] [--name <shard-name>] [--data-dir <path>] [--db-path <file>]"
-    );
+    println!("    uo-server [OPTIONS]");
+    println!();
+    println!("Settings come from built-in defaults, then the config file, then these flags.");
     println!();
     println!("OPTIONS:");
-    println!("    -b, --bind <ip:port>      TCP address to bind (default: {DEFAULT_BIND_ADDR})");
-    println!("        --name <shard-name>   Shard display name (default: NotATree UO)");
+    println!(
+        "    -c, --config <file>       TOML config (default: ./{DEFAULT_CONFIG_FILE} if present)"
+    );
+    println!("        --ip <ip>             Address to bind (default: {DEFAULT_IP})");
+    println!("        --port <port>         TCP port to bind (default: {DEFAULT_PORT})");
+    println!("    -b, --bind <ip:port>      Shorthand for --ip and --port");
+    println!("        --name <shard-name>   Shard display name (default: {DEFAULT_SHARD_NAME})");
     println!("        --data-dir <path>     UO client data dir (map0, statics0, tiledata);");
     println!("                              enables terrain Z and walkability (default: flat)");
+    println!("        --flat                Ignore any data_dir and run a flat world");
     println!("        --db-path <file>      SQLite world database: loaded at boot, autosaved,");
     println!("                              saved on shutdown (default: no persistence)");
     println!("    -h, --help                Print help information");
@@ -120,18 +189,27 @@ fn print_usage() {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    let opts = match parse_args(env::args().skip(1)) {
-        Ok(opts) => opts,
+    let cli = match parse_args(env::args().skip(1)) {
+        Ok(cli) => cli,
         Err(err) => {
             eprintln!("error: {err}");
             return ExitCode::FAILURE;
         }
     };
 
-    if opts.show_help {
+    if cli.show_help {
         print_usage();
         return ExitCode::SUCCESS;
     }
+
+    let (config_path, file) = match load_config(&cli) {
+        Ok(loaded) => loaded,
+        Err(err) => {
+            eprintln!("error: config: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let opts = resolve(cli, file);
 
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     tracing_subscriber::fmt().with_env_filter(filter).init();
@@ -171,8 +249,10 @@ async fn main() -> ExitCode {
         }
     };
 
+    let config = config_path.map_or_else(|| "none".to_string(), |p| p.display().to_string());
     info!(
         local_addr = %shard.local_addr,
+        config,
         baseline_client = %ClientVersion::DEFAULT_CLASSIC_UO,
         terrain,
         persistence,
@@ -189,4 +269,66 @@ async fn main() -> ExitCode {
     shard.shutdown_and_wait().await;
     info!("uo-server stopped cleanly");
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Result<CliArgs, String> {
+        parse_args(list.iter().map(ToString::to_string))
+    }
+
+    #[test]
+    fn defaults_without_config_or_flags() -> Result<(), String> {
+        let opts = resolve(args(&[])?, FileConfig::default());
+        assert_eq!(opts.bind_addr, SocketAddr::new(DEFAULT_IP, DEFAULT_PORT));
+        assert_eq!(opts.shard_name, DEFAULT_SHARD_NAME);
+        assert_eq!(opts.data_dir, None);
+        assert_eq!(opts.db_path, None);
+        Ok(())
+    }
+
+    #[test]
+    fn file_values_resolve_relative_paths_against_its_directory() -> Result<(), String> {
+        let file = FileConfig::parse(
+            "name = \"Dev\"\nip = \"0.0.0.0\"\nport = 2600\ndata_dir = \"../UO\"\ndb_path = \"/abs/w.db\"\n",
+            Path::new("/repo"),
+        )?;
+        let opts = resolve(args(&[])?, file);
+        assert_eq!(
+            opts.bind_addr,
+            "0.0.0.0:2600"
+                .parse::<SocketAddr>()
+                .map_err(|e| e.to_string())?
+        );
+        assert_eq!(opts.shard_name, "Dev");
+        assert_eq!(opts.data_dir, Some(PathBuf::from("/repo/../UO")));
+        assert_eq!(opts.db_path, Some(PathBuf::from("/abs/w.db")));
+        Ok(())
+    }
+
+    #[test]
+    fn flags_override_file() -> Result<(), String> {
+        let file = FileConfig::parse(
+            "port = 2600\ndata_dir = \"/uo\"\nname = \"File\"\n",
+            Path::new("."),
+        )?;
+        let opts = resolve(args(&["--port=2700", "--name", "Flag", "--flat"])?, file);
+        assert_eq!(opts.bind_addr.port(), 2700);
+        assert_eq!(opts.shard_name, "Flag");
+        assert_eq!(opts.data_dir, None);
+
+        let file = FileConfig::parse("ip = \"10.0.0.1\"\nport = 2600\n", Path::new("."))?;
+        let opts = resolve(args(&["--bind", "127.0.0.1:2593"])?, file);
+        assert_eq!(opts.bind_addr.to_string(), "127.0.0.1:2593");
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_unknown_keys_and_flags() {
+        assert!(FileConfig::parse("bnid = \"x\"\n", Path::new(".")).is_err());
+        assert!(args(&["--nope"]).is_err());
+        assert!(args(&["--port"]).is_err());
+    }
 }

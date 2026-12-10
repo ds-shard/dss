@@ -72,5 +72,5 @@ Every crate listed here MUST have its own `crates/<name>/AGENTS.md`.
 - Full gate (mirrors CI): `cargo xtask check`
 - Guards only (fast, <1s): `cargo xtask guards`
 - End-to-end wire smoke test: `cargo xtask smoke`
-- Run shard server locally: `cargo run -p uo-server -- --bind 127.0.0.1:2593`
+- Run shard server locally: `cargo run -p uo-server` (reads `./uo-server.toml`; flags override)
 - Playbooks for agents live in `.agents/skills/`.
