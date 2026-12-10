@@ -1,7 +1,7 @@
 # AGENTS.md — `uo-world`
 
 - **Single-threaded deterministic simulation**:
-  - Own the `EcsrWorld` exclusively inside the shard loop thread/task; communicate with `uo-net` strictly via `NetEvent` and `NetCommand` channels.
+  - Own the `EcsrWorld` exclusively inside the shard loop thread/task; communicate with `uo-net` strictly via `NetEvent` and `NetCommand` channels. `spawn_shard` loads the snapshot on the caller and builds the world on the shard thread (`World` is `!Send`).
   - Never expose raw Flecs entities or TCP sockets across the public boundary.
 - **Tick discipline (RFC-0008 §1–2)**: `NetEvent`s only enter `ShardState::inbox` (stamped with an arrival `seq`); the world changes only inside `run_tick`, which applies the inbox in `seq` order and then calls `progress` with the constant `dt`. `ShardState::tick` is the simulation clock; wall time never reaches the simulation. The loop's `select!` is `biased;`. Falling behind is caught up for at most `max_catch_up_ticks` ticks, then skipped with a `warn!`.
 - **Session & Auth invariants**:
