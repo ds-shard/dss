@@ -36,7 +36,8 @@ expect block "$O" "cd $S && git checkout main"
 expect block "$S" "cd $O; cd $S; git switch main"
 expect allow "$S" 'git status && git log --oneline'
 expect allow "$S" 'git reset --soft HEAD~1'
-expect allow "$S" "cd $O; git switch -c x"
+expect allow "$S" "cd $O && git switch -c x"
+expect block "$S" "cd $O; git switch -c x"
 expect allow "$S" "git -C $O checkout main"
 expect allow "$S" "cd $S/.claude/worktrees/w && git switch -c y"
 expect allow "$S" 'echo "git checkout is blocked"'
@@ -59,6 +60,17 @@ expect block "$S" 'git --no-pager checkout main'
 expect block "$S" 'git checkout -- .'
 expect allow "$S" "bash -c 'git status'"
 expect allow "$S" 'git --git-dir .git log'
+# A cd that may fail, or runs in a subshell, does not move the target.
+expect block "$S" "(cd $O && git status); git switch main"
+expect block "$S" "cd $O || true; git switch main"
+expect block "$S" 'cd /nonexistent/zz; git switch main'
+expect block "$S" "cd $O && git status; cd -; git switch main"
+expect allow "$S" "(cd $O && git switch -c z)"
+expect block "$S" 'gh pr checkout 5'
+expect allow "$S" 'gh pr view 5 && gh pr list'
+expect allow "$S" 'cat docs/git-rebase.md'
+expect allow "$S" 'echo hi | tee git-restore.log'
+expect block "$S" 'ssh h "git checkout x"'
 expect block "$S" 'git push --force origin x'
 expect block "$O" 'git push origin main'
 expect block "$S" 'git stash'

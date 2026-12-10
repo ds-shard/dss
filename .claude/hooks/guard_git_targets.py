@@ -26,7 +26,7 @@ SEPARATORS = {";", "&&", "||", "|", "&", "(", ")"}
 # Words that may precede the command itself in a segment.
 PREFIXES = {"then", "do", "else", "elif", "{", "}", "!", "time", "nohup", "command", "exec"}
 # Commands whose arguments are data, not commands that run.
-DATA_COMMANDS = {"echo", "printf", "grep", "rg", "gh", "printenv", "true", "false", "#"}
+DATA_COMMANDS = {"echo", "printf", "grep", "rg", "printenv", "true", "false", "#"}
 # Global git options that take a separate value.
 VALUE_OPTS = {"-c", "--namespace", "--config-env", "--super-prefix", "--list-cmds", "--attr-source"}
 # Global git options that pick another repository: the target is unknown.
@@ -35,6 +35,8 @@ SWITCHING = re.compile(
     r"\b(checkout|switch|restore|rebase)\b|\breset\b.*--hard|\bclean\b.*(\s-[a-zA-Z]*f|--force)|\bpull\b.*(--rebase|\s-r\b)"
 )
 UNRESOLVED = re.compile(r"[$`*?~]")
+# `git` as a word of its own (not git-rebase.md), possibly a path (/usr/bin/git).
+GIT_WORD = re.compile(r"(?:^|[\s'\"`/(])git\s")
 
 
 def is_switching(sub, args):
@@ -61,7 +63,8 @@ def resolve(base, path):
 
 
 def tokenize(cmd):
-    segments = []
+    """Yield (words, separator) per simple command; separators include "(" and ")"."""
+    items = []
     for line in cmd.splitlines():
         try:
             lex = shlex.shlex(line, posix=True, punctuation_chars=";&|()")
@@ -76,55 +79,55 @@ def tokenize(cmd):
         current = []
         for tok in tokens:
             if tok in SEPARATORS or set(tok) <= set(";&|()"):
-                if current:
-                    segments.append(current)
-                current = []
+                # "((" or ");" arrive as one token: split parentheses out.
+                for part in re.findall(r"\(|\)|[;&|]+", tok):
+                    items.append((current, part))
+                    current = []
             else:
                 current.append(tok)
-        if current:
-            segments.append(current)
-    return segments
+        items.append((current, ";"))
+    return items
 
 
 def main():
     cmd = sys.stdin.read()
     cwd = sys.argv[1] if len(sys.argv) > 1 else os.getcwd()
     project = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else cwd
-    here = cwd  # None once a `cd` target is unknown
+    # Every directory the shell may be in at this point; None means unknown.
+    here = [cwd]
+    stack = []  # saved `here` at each "(" (subshell `cd` does not leak out)
     out = []
 
-    def emit(target):
-        if target is not None:
-            out.append(target)
-        else:
-            out.extend(dict.fromkeys([cwd, project]))
+    def emit(targets):
+        for t in targets:
+            out.extend([t] if t is not None else [cwd, project])
 
-    for seg in tokenize(cmd):
+    for words, sep in tokenize(cmd):
         i = 0
-        while i < len(seg) and (seg[i] in PREFIXES or re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", seg[i])):
+        while i < len(words) and (words[i] in PREFIXES or re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[i])):
             i += 1
-        words = seg[i:]
-        if not words:
-            continue
-        head = words[0]
+        words = words[i:]
+        head = words[0] if words else ""
         if head == "env":  # env [-i] [NAME=value]... git ...
             j = 1
             while j < len(words) and (words[j].startswith("-") or "=" in words[j]):
                 j += 1
             words, head = words[j:], (words[j] if j < len(words) else "")
         if head == "cd":
-            here = resolve(here, words[1]) if len(words) > 1 else os.path.expanduser("~")
-            continue
-        if head in ("pushd", "popd"):
-            here = None
-            continue
-        if head == "git":
-            target, j, known = here, 1, True
+            arg = words[1] if len(words) > 1 else "~"
+            moved = [None if arg == "-" else resolve(d, arg) for d in here]
+            # Only `cd x && ...` is sure to run the next command in x; after `;`, `||`
+            # or `&` a failed cd leaves the shell where it was.
+            here = moved if sep == "&&" else here + moved
+        elif head in ("pushd", "popd"):
+            here = [None]
+        elif head == "git":
+            targets, j, known = list(here), 1, True
             while j < len(words) and words[j].startswith("-"):
                 opt = words[j].split("=", 1)[0]
                 takes_value = "=" not in words[j]
                 if opt == "-C" and j + 1 < len(words):
-                    target = resolve(target, words[j + 1])
+                    targets = [resolve(t, words[j + 1]) for t in targets]
                     j += 2
                 elif opt in REPO_OPTS:
                     known = False
@@ -134,16 +137,23 @@ def main():
                 else:
                     j += 1
             if j < len(words) and is_switching(words[j], words[j + 1 :]):
-                emit(target if known else None)
-            continue
-        if head in DATA_COMMANDS:
-            continue
-        # git behind a wrapper (bash -c, eval, xargs, sudo, ...): judge it by its text.
-        text = " ".join(words)
-        if re.search(r"\bgit\b", text) and SWITCHING.search(text):
-            emit(here)
+                emit(targets if known else [None])
+        elif head == "gh":
+            # gh pr checkout / gh co / gh repo sync run git checkout in the cwd.
+            rest = words[1:3]
+            if rest[:2] == ["pr", "checkout"] or rest[:1] == ["co"] or rest[:2] == ["repo", "sync"]:
+                emit(here)
+        elif head and head not in DATA_COMMANDS:
+            # git behind a wrapper (bash -c, eval, xargs, sudo, ssh, ...): judge it by its text.
+            text = " ".join(words)
+            if GIT_WORD.search(text) and SWITCHING.search(text):
+                emit(here)
+        if sep == "(":
+            stack.append(list(here))
+        elif sep == ")" and stack:
+            here = stack.pop()
 
-    print("\n".join(out))
+    print("\n".join(dict.fromkeys(out)))
 
 
 if __name__ == "__main__":
