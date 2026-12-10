@@ -14,6 +14,7 @@ Combine two complementary operating models adapted for a small core team:
 ### Macro Automation (from `ardia-browser/ardia`)
 - **Single Root Pointer:** `AGENTS.md` is the canonical rulebook; `CLAUDE.md` contains strictly `@AGENTS.md`. Unified playbooks live in `.agents/skills/`.
 - **Autonomous `land` Pipeline:** `.github/workflows/land.yml` listens to check completions and PR label events. When a PR carries the `land` label, does NOT carry `incomplete`, and satisfies `ci` + `smoke` (or explicit auditable waivers `smoke-waived` / `review-waived`), `land.yml` squash-merges it automatically.
+- **Post-Merge Gate:** A merge made by `land.yml` uses `GITHUB_TOKEN`, which raises no `push` event, so the `push` triggers in `ci.yml` / `smoke.yml` never fire for it. After its merges, `land.yml` dispatches `CI` and `Smoke` on the default branch (`workflow_dispatch`). Their `cancel-in-progress` keeps only the newest run, so the tree a burst of landings leaves behind is the one that gets gated.
 - **Cut What Does Not Fit:** Omit `vouch:*` / CLA gates and prebuilt Chromium binary manifests (unnecessary for a focused repo).
 
 ### Micro Constitution & Ratchets (from `outlmd/outl`)
