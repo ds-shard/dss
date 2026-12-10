@@ -1,0 +1,159 @@
+//! Facts: the semantic state changes an `EcsrWorld` makes, recorded for the op-log (RFC-0008).
+//!
+//! Every `&mut self` mutator of `EcsrWorld` emits facts into an internal buffer while recording
+//! is on, and `EcsrWorld::apply_fact` replays them with no game rules. Facts address entities by
+//! [`Serial`], factions and prefabs by name, and never carry a Flecs `Entity` id, so a fact
+//! stream stays valid across restarts and code changes. Tick and sequence stamping is the
+//! shard loop's job (`uo-world`); `uo-ecsr` stays free of clocks and I/O.
+
+use uo_types::Serial;
+
+use crate::snapshot::{SnapshotComponent, SnapshotRelation};
+
+/// Which component a [`Fact::RemoveComponent`] removes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ComponentKind {
+    /// Display name.
+    Name,
+    /// 3D tile position.
+    Position,
+    /// Facing direction and running state.
+    Facing,
+    /// Art/body graphic.
+    Body,
+    /// Color hue.
+    Hue,
+    /// Equipment layer.
+    EquipSlot,
+    /// Weight in stones.
+    Weight,
+    /// Strength, dexterity, and intelligence.
+    Stats,
+    /// Hit, stamina, and mana pools.
+    Vitals,
+    /// War mode state and notoriety.
+    WarMode,
+    /// Pre-lift placement of a held item.
+    LiftOrigin,
+}
+
+impl ComponentKind {
+    /// Every kind, in declaration order.
+    pub const ALL: [Self; 11] = [
+        Self::Name,
+        Self::Position,
+        Self::Facing,
+        Self::Body,
+        Self::Hue,
+        Self::EquipSlot,
+        Self::Weight,
+        Self::Stats,
+        Self::Vitals,
+        Self::WarMode,
+        Self::LiftOrigin,
+    ];
+
+    /// Stable storage key, identical to [`SnapshotComponent::type_name`] for the same type.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Name => "Name",
+            Self::Position => "Position",
+            Self::Facing => "Facing",
+            Self::Body => "Body",
+            Self::Hue => "Hue",
+            Self::EquipSlot => "EquipSlot",
+            Self::Weight => "Weight",
+            Self::Stats => "Stats",
+            Self::Vitals => "Vitals",
+            Self::WarMode => "WarMode",
+            Self::LiftOrigin => "LiftOrigin",
+        }
+    }
+
+    /// Parses a key produced by [`ComponentKind::as_str`].
+    #[must_use]
+    pub fn parse(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == key)
+    }
+}
+
+/// One semantic state change of an `EcsrWorld`.
+///
+/// Applying a world's facts, in order, to a world restored from an earlier snapshot of it
+/// reproduces its current snapshot exactly (RFC-0008 invariant 1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fact {
+    /// A new serialised entity, with its marker tag and optional `IsA` prefab.
+    Spawn {
+        /// Serial allocated for it.
+        serial: Serial,
+        /// `true` for a mobile, `false` for an item.
+        mobile: bool,
+        /// Name of the prefab it inherits from, if any.
+        prefab: Option<String>,
+    },
+    /// An entity left the world (pairs pointing at it are cleaned up by Flecs as on the live
+    /// world).
+    Despawn {
+        /// Its serial.
+        serial: Serial,
+    },
+    /// A component set to a new value on an entity (an instance-owned override).
+    SetComponent {
+        /// Entity.
+        serial: Serial,
+        /// New value.
+        component: SnapshotComponent,
+    },
+    /// An instance-owned component removed from an entity.
+    RemoveComponent {
+        /// Entity.
+        serial: Serial,
+        /// Removed component type.
+        kind: ComponentKind,
+    },
+    /// A relationship pair added (exclusive relations replace their previous target, and
+    /// symmetric ones gain their mirror edge, exactly as on the live world).
+    AddRelation(SnapshotRelation),
+    /// A relationship pair removed.
+    RemoveRelation(SnapshotRelation),
+    /// A named faction or guild created.
+    DefineFaction {
+        /// Faction name.
+        name: String,
+    },
+}
+
+impl SnapshotComponent {
+    /// The component's type.
+    #[must_use]
+    pub const fn kind(&self) -> ComponentKind {
+        match self {
+            Self::Name(_) => ComponentKind::Name,
+            Self::Position(_) => ComponentKind::Position,
+            Self::Facing(_) => ComponentKind::Facing,
+            Self::Body(_) => ComponentKind::Body,
+            Self::Hue(_) => ComponentKind::Hue,
+            Self::EquipSlot(_) => ComponentKind::EquipSlot,
+            Self::Weight(_) => ComponentKind::Weight,
+            Self::Stats(_) => ComponentKind::Stats,
+            Self::Vitals(_) => ComponentKind::Vitals,
+            Self::WarMode(_) => ComponentKind::WarMode,
+            Self::LiftOrigin(_) => ComponentKind::LiftOrigin,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn component_keys_round_trip() {
+        for kind in ComponentKind::ALL {
+            assert_eq!(ComponentKind::parse(kind.as_str()), Some(kind));
+        }
+        assert_eq!(ComponentKind::parse("Nope"), None);
+    }
+}
