@@ -35,8 +35,9 @@ nix develop
 # Run full mechanical check suite (guards, fmt, clippy, tests, docs, E2E smoke)
 cargo xtask check
 
-# Run the shard server on default UO port 2593
-cargo run -p uo-server -- --bind 127.0.0.1:2593
+# Run the shard server (settings: ./uo-server.toml, see uo-server.example.toml; flags override)
+cp -n uo-server.example.toml uo-server.toml   # once; set data_dir for real terrain
+cargo run -p uo-server
 ```
 
 Connect **ClassicUO** with `ip: 127.0.0.1`, `port: 2593`, `encryption: 0` (unencrypted), any username/password (dev auto-account mode).
@@ -59,8 +60,10 @@ printf '{"cmd":"observe"}\n{"cmd":"quit"}\n' | anima-bridge 127.0.0.1 2593 anima
 # Anima: headless NDJSON bridge + read-only web spectator (http://127.0.0.1:8080/)
 ANIMA_MONITOR_PORT=8080 anima-agent 127.0.0.1 2593 animatest animatest
 
-# Navrey (ClassicUO agent fork, headless on aarch64-linux via navrey-env)
-navrey-env cli/navrey --headless
+# Navrey (ClassicUO agent fork; nixos-config `navrey` pkg manages ~/.local/share/navrey,
+# whose settings.json/.env point at this shard: 127.0.0.1:2593, client 7.0.116.0, user navrey)
+navrey --headless
+navrey help        # one-shot command against the running client
 ```
 
 ## Agent-First Engineering Governance
