@@ -32,6 +32,17 @@ Rules for running many agents on one machine at once. Rationale: [RFC-0007](../.
 4. Run `scripts/agent/land --watch <pr>` with `run_in_background` (exit 0 merged, 3 needs you, 4 closed, 124 deadline). Never poll the API in a tight loop: every agent shares the owner's 5,000 calls an hour.
 - Labels: `land` opts in; `incomplete` and `hold` block; `smoke-waived` needs a one-line reason in the PR body.
 
+## External workers (DeepSeek)
+
+A cheap worker for well-specified, gate-checkable tasks: it costs far less than a Claude builder, so the limit is orchestration, not budget. The code it reads is sent to DeepSeek's API; the owner approved this for this repository.
+
+- **Dispatch:** create the worktree (`scripts/agent/wt <branch>`), write the task to a file (issue text, files to touch, acceptance criteria), then run `scripts/agent/deepseek <worktree> <task-file>` with `run_in_background`. The log goes to `.claude/worktrees/<branch>.deepseek.log`.
+- **Follow-ups** (review findings, a red gate) are a second call on the same worktree: it continues the same OpenCode session (`ses_deepseek_<branch>`).
+- **The worker cannot leave its worktree.** Its rules (`.agents/workers/deepseek/opencode.jsonc`, read from the root checkout, so a worker cannot loosen them) deny every shell command except `scripts/agent/run cargo …` and local git (`status`, `diff`, `log`, `show`, `add <paths>`, `commit`), deny reads outside the worktree, web access, subagents and every MCP server, and deny edits to `.git`, `.github`, `.claude`, `scripts/agent`, `xtask` and the worker config.
+- **The lead owns the result.** The worker commits locally and never pushes. The lead re-runs `scripts/agent/run cargo xtask check` itself (never trusts the report), runs `boundary-reviewer` (plus `wire-verifier` for packets), then pushes, opens the PR and lands it.
+- **Good tasks:** one crate, a written acceptance test, clear files. **Not for:** design, RFCs, cross-crate contracts, wire-protocol decisions, or anything needing secrets.
+- `DEEPSEEK_MODEL` picks the model (default `deepseek/deepseek-v4-pro`; `deepseek/deepseek-flash` is cheaper), `DEEPSEEK_TIMEOUT` the deadline (default `60m`).
+
 ## Review loop
 
 - A review fixes regressions in the intended change and nothing else. Hardening for other paths goes to follow-up issues.

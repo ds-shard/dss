@@ -87,6 +87,7 @@ Read `.agents/guides/parallel-agents.md` before running more than one agent. Dri
 - **One issue → one branch → one worktree → one PR**: `scripts/agent/wt <type>/<crate>-<topic>`. Never switch branches in the shared root checkout (`guard-git.sh` blocks it while worktrees exist).
 - **Stage only your own hunks.** No force-push, no push to `main`, no bare `git stash`, no pattern kills.
 - **Specialists** (`.claude/agents/`): `crate-worker` (implements, own worktree), `boundary-reviewer` (invariants), `wire-verifier` (packets vs ModernUO/ClassicUO), `doc-keeper` (one-owner-per-fact).
+- **External worker**: DeepSeek via `scripts/agent/deepseek` for well-specified slices; it never pushes, the lead gates, reviews and lands (guide: "External workers").
 - **Land**: `scripts/agent/land <pr>` only when truly done; `scripts/agent/land --watch <pr>` in the background. Never poll the API in a loop.
 - **Reviews shrink PRs**: ≤ 5 rounds, stop and split past ~3× the first reviewed diff; every bug fix answers *why it happened, why nothing caught it, where its siblings are*.
 - **The system heals itself**: a failure the swarm hits is fixed at its root (code, guard, hook, guide) in the same PR — never retried away.

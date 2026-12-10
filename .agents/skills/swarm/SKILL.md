@@ -19,6 +19,8 @@ Pick the mechanism that fits:
 - **Agent team** (peers that must negotiate, such as a protocol change touching uo-protocol, uo-net and uo-smoke together): ask Claude to "create an agent team" with one teammate per crate. Teammates share a task list and message each other. This needs `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`, which `.claude/settings.json` sets.
 - **Workflow** (deterministic, resumable fan-out across many slices): say "use a workflow" or include `ultracode`, and pipeline implement → `boundary-reviewer` → fix per slice.
 
+- **DeepSeek worker** (cheapest, for slices with a written acceptance test): `scripts/agent/wt <branch>`, write the task file, then `scripts/agent/deepseek <worktree> <task-file>` in the background, one per slice. The lead then re-runs the gate, reviews, pushes and lands (`.agents/guides/parallel-agents.md`, "External workers").
+
 Keep about **5 concurrent builders** per machine. Every worktree compiles Flecs and the workspace, so more agents than that thrash the CPU and disk.
 
 ## 3. Review & land (per PR, as each worker reports)

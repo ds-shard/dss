@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Run a command with the project toolchain: directly when cargo is on PATH,
-# otherwise inside `nix develop`. Each worktree builds into its own ./target,
-# so parallel agents never contend for one cargo lock.
+# Run a command with the project toolchain: directly inside the dev shell, otherwise
+# inside `nix develop` (directly only when nix is absent). Each worktree builds into
+# its own ./target, so parallel agents never contend for one cargo lock.
 #
 #   scripts/agent/run cargo xtask check
 #   scripts/agent/run sh -c 'cargo fmt --all && cargo xtask guards'
@@ -13,7 +13,13 @@ root=$(git rev-parse --show-toplevel)
 cd "$root"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target}"
 
-if command -v cargo >/dev/null 2>&1; then
+# Already inside the dev shell: run directly. Otherwise always enter it when nix exists:
+# a cargo on PATH alone is not enough (a system cargo without the shell's C toolchain
+# fails to link with "linker cc not found"; found by a DeepSeek worker, 2026-12-10).
+if [ -n "${IN_NIX_SHELL:-}" ]; then
   exec "$@"
 fi
-exec nix develop "$root" --command "$@"
+if command -v nix >/dev/null 2>&1; then
+  exec nix develop "$root" --command "$@"
+fi
+exec "$@"
