@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Dispatch one task to a DeepSeek worker (OpenCode + DeepSeek API) inside an agent worktree.
+#
+#   scripts/agent/deepseek <worktree-dir> <task-file>      # new task, or follow-up on the same branch
+#   DEEPSEEK_MODEL=deepseek/deepseek-flash scripts/agent/deepseek ...
+#   DEEPSEEK_TIMEOUT=90m scripts/agent/deepseek ...
+#
+# The worker edits and commits locally. It never pushes: the lead reruns the gate, reviews,
+# pushes and opens the PR. Its permissions live in .agents/workers/deepseek/opencode.jsonc.
+# One OpenCode session per branch (`ses_deepseek_<branch>`), so a second call with review
+# feedback continues the same conversation.
+#
+# Exit codes: the worker's exit code; 124 on timeout; 64 usage; 65 refused target.
+
+set -euo pipefail
+
+usage() { echo "usage: scripts/agent/deepseek <worktree-dir> <task-file>" >&2; exit 64; }
+[ $# -eq 2 ] || usage
+dir=$(cd "$1" 2>/dev/null && pwd -P) || { echo "deepseek: no such directory: $1" >&2; exit 64; }
+task=$(cd "$(dirname "$2")" 2>/dev/null && pwd -P)/$(basename "$2")
+[ -f "$task" ] || { echo "deepseek: no such task file: $2" >&2; exit 64; }
+
+common=$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir)
+root=$(dirname "$common")
+toplevel=$(git -C "$dir" rev-parse --show-toplevel)
+
+# Only agent worktrees: never the shared root checkout, never a subdirectory.
+case "$dir" in
+  "$root"/.claude/worktrees/*) ;;
+  *) echo "deepseek: refusing $dir: workers run only in $root/.claude/worktrees/<name> (scripts/agent/wt)" >&2; exit 65 ;;
+esac
+[ "$dir" = "$toplevel" ] || { echo "deepseek: pass the worktree root ($toplevel), not a subdirectory" >&2; exit 65; }
+
+branch=$(git -C "$dir" symbolic-ref --short HEAD) || { echo "deepseek: worktree has a detached HEAD" >&2; exit 65; }
+[ "$branch" != main ] || { echo "deepseek: refusing to work on main" >&2; exit 65; }
+
+# Config and instructions come from the shared root's checkout (main), never from the
+# worker's own worktree, so a worker cannot loosen its permissions by editing them.
+# DEEPSEEK_WORKER_DIR overrides this only to test changes to the worker itself.
+cfg=${DEEPSEEK_WORKER_DIR:-$root/.agents/workers/deepseek}
+[ -f "$cfg/opencode.jsonc" ] && [ -f "$cfg/PROMPT.md" ] || { echo "deepseek: missing $cfg/{opencode.jsonc,PROMPT.md}" >&2; exit 65; }
+
+model=${DEEPSEEK_MODEL:-deepseek/deepseek-v4-pro}
+session="ses_deepseek_${branch//[^A-Za-z0-9]/_}"
+log="$root/.claude/worktrees/${branch//\//-}.deepseek.log"
+prompt="$(cat "$cfg/PROMPT.md")
+
+# Task (branch: $branch)
+
+$(cat "$task")"
+
+echo "deepseek: $model on $branch (session $session), log: $log" >&2
+cd "$dir"
+set +e
+OPENCODE_CONFIG="$cfg/opencode.jsonc" \
+OPENCODE_DISABLE_AUTOUPDATE=1 \
+  timeout "${DEEPSEEK_TIMEOUT:-60m}" \
+  opencode run --standalone --archived --model "$model" --session "$session" \
+    --title "deepseek: $branch" "$prompt" >>"$log" 2>&1
+status=$?
+set -e
+echo "deepseek: exit $status; commits on $branch since origin/main:" >&2
+git -C "$dir" log --oneline origin/main..HEAD >&2 || true
+exit "$status"

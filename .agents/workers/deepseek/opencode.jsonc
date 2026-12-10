@@ -1,0 +1,53 @@
+// Config layered over the user's global OpenCode config for DeepSeek worker runs only.
+// Loaded by scripts/agent/deepseek through OPENCODE_CONFIG; never picked up by normal
+// OpenCode sessions in this repo. Rules: last matching rule wins (OpenCode V2 permissions).
+{
+  "$schema": "https://opencode.ai/config.json",
+
+  // No MCP server is reachable from a worker: the global config carries GitHub, git,
+  // docker and browser servers that run with the owner's credentials.
+  "policies": [
+    { "action": "mcp.use", "resource": "*", "effect": "deny" },
+    { "action": "plugin.use", "resource": "*", "effect": "deny" }
+  ],
+
+  "permissions": [
+    // Deny everything not listed below. A non-interactive run cannot ask, so "ask" would
+    // also be a refusal; "deny" makes the refusal explicit in the run log.
+    { "action": "shell", "resource": "*", "effect": "deny" },
+    { "action": "webfetch", "resource": "*", "effect": "deny" },
+    { "action": "websearch", "resource": "*", "effect": "deny" },
+    { "action": "subagent", "resource": "*", "effect": "deny" },
+    { "action": "question", "resource": "*", "effect": "deny" },
+    { "action": "external_directory", "resource": "*", "effect": "deny" },
+
+    // Inside the worktree: read, search and edit freely.
+    { "action": "read", "resource": "*", "effect": "allow" },
+    { "action": "glob", "resource": "*", "effect": "allow" },
+    { "action": "grep", "resource": "*", "effect": "allow" },
+    { "action": "edit", "resource": "*", "effect": "allow" },
+
+    // Build and test only through the toolchain wrapper, and only cargo.
+    { "action": "shell", "resource": "scripts/agent/run cargo *", "effect": "allow" },
+
+    // Local, read-mostly git. Commits stay local; the orchestrator pushes.
+    { "action": "shell", "resource": "git status*", "effect": "allow" },
+    { "action": "shell", "resource": "git diff*", "effect": "allow" },
+    { "action": "shell", "resource": "git log*", "effect": "allow" },
+    { "action": "shell", "resource": "git show*", "effect": "allow" },
+    { "action": "shell", "resource": "git add *", "effect": "allow" },
+    { "action": "shell", "resource": "git commit *", "effect": "allow" },
+
+    // Explicit denials after the allows, so no pattern above can widen into them.
+    { "action": "shell", "resource": "git push*", "effect": "deny" },
+    { "action": "shell", "resource": "git commit --amend*", "effect": "deny" },
+    { "action": "shell", "resource": "git add -A*", "effect": "deny" },
+    { "action": "shell", "resource": "git add .*", "effect": "deny" },
+    { "action": "edit", "resource": ".git/*", "effect": "deny" },
+    { "action": "edit", "resource": ".github/*", "effect": "deny" },
+    { "action": "edit", "resource": ".claude/*", "effect": "deny" },
+    { "action": "edit", "resource": ".agents/workers/*", "effect": "deny" },
+    { "action": "edit", "resource": "scripts/agent/*", "effect": "deny" },
+    { "action": "edit", "resource": "xtask/*", "effect": "deny" }
+  ]
+}
