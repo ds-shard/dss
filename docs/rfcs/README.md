@@ -16,4 +16,6 @@ If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same
 | [0005](0005-pol-lessons-for-rhizomatic-ecsr.md) | Lessons from POL Server for a Rhizomatic ECSR Shard | Proposed |
 | [0006](0006-design-pillars.md) | Design Pillars: Rhizomatic Simulation, Procedural Worlds & Legible AI | Accepted |
 | [0007](0007-autonomous-agent-swarm.md) | Autonomous Agent Swarm (Parallel Worktrees, Teams, Land) | Accepted |
-| [0008](0008-op-log-ledger.md) | Op-Log Ledger: Tick-Stamped Commands, Facts and Checkpoints | Proposed |
+| [0008](0008-op-log-ledger.md) | Op-Log Ledger: Tick-Stamped Commands, Facts and Checkpoints | Accepted |
+| [0009](0009-terrain-cells-biomes.md) | Terrain Cells, Biomes and Tile Projection | Proposed |
+| [0010](0010-server-driven-ui-and-client-fork.md) | Server-Driven UI (Gumps, Property Lists) and the Navrey Client Fork | Proposed |
