@@ -24,7 +24,7 @@ bytes = "1.10"
 flate2 = "1.1"
 md-5 = "0.10"
 # Flecs 4.2 fork (native stage model); see FORK.md there. Pinned by commit.
-flecs_ecs = { git = "https://github.com/wramalho/Flecs-Rust", rev = "1b5d395169e3c863e9ba49f85f1c77a760ad1490" }
+flecs_ecs = { git = "https://github.com/wramalho/Flecs-Rust", rev = "94ef140efadb05d0281d4da3409d1eecc220f076" }
 thiserror = "2.0"
 tokio = { version = "1.45", features = ["full"] }
 tracing = "0.1"

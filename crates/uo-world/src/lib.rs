@@ -108,7 +108,6 @@ pub fn open_client_data(dir: &Path) -> io::Result<Arc<ClientData>> {
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.to_string()))
 }
 
-/// Opens the world database and the world saved in it (a fresh world when none was saved).
 /// Opens the database and loads its snapshot. The Flecs world itself is built on the shard
 /// thread (`build_world`): `World` is `!Send`, so it never crosses threads.
 fn open_db(db_path: Option<&Path>) -> io::Result<(Option<WorldDb>, Option<WorldSnapshot>)> {
@@ -199,41 +198,45 @@ pub async fn spawn_shard(config: ShardConfig) -> io::Result<ShardHandle> {
     thread::Builder::new()
         .name("uo-world-loop".to_string())
         .spawn(move || {
-            let world = match build_world(snapshot.as_ref(), shard_config.db_path.as_deref()) {
-                Ok(world) => {
-                    drop(snapshot);
+            // Build everything the loop needs before reporting ready, so a failure here
+            // is reported before the caller boots the network.
+            let built = tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .build()
+                .map_err(|err| io::Error::other(format!("uo-world runtime: {err}")))
+                .and_then(|rt| {
+                    build_world(snapshot.as_ref(), shard_config.db_path.as_deref())
+                        .map(|world| (rt, world))
+                });
+            drop(snapshot);
+            let (rt, world) = match built {
+                Ok(built) => {
                     let _ = ready_tx.send(Ok(()));
-                    world
+                    built
                 }
                 Err(err) => {
+                    // Close the database before the caller sees the error.
+                    drop(db);
                     let _ = ready_tx.send(Err(err));
                     let _ = done_tx.send(());
                     return;
                 }
             };
-            match tokio::runtime::Builder::new_current_thread()
-                .enable_time()
-                .build()
-            {
-                Ok(rt) => rt.block_on(async move {
-                    // The caller drops `start_tx` if the network fails to boot.
-                    let Ok((net_handle, local_addr, advertise_ip)) = start_rx.await else {
-                        return;
-                    };
-                    run_shard_loop(
-                        shard_config,
-                        local_addr,
-                        advertise_ip,
-                        net_handle,
-                        shutdown_rx,
-                        (db, world),
-                    )
-                    .await;
-                }),
-                Err(err) => {
-                    error!(%err, "failed to build uo-world current_thread runtime");
-                }
-            }
+            rt.block_on(async move {
+                // The caller drops `start_tx` if the network fails to boot.
+                let Ok((net_handle, local_addr, advertise_ip)) = start_rx.await else {
+                    return;
+                };
+                run_shard_loop(
+                    shard_config,
+                    local_addr,
+                    advertise_ip,
+                    net_handle,
+                    shutdown_rx,
+                    (db, world),
+                )
+                .await;
+            });
             let _ = done_tx.send(());
         })?;
 
