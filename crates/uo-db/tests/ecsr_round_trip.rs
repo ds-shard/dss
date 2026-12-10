@@ -70,3 +70,92 @@ fn live_world_survives_a_save_and_reload_from_disk() {
 
     std::fs::remove_dir_all(&dir).expect("cleanup");
 }
+
+/// RFC-0008 invariant 1 through SQLite: the newest checkpoint plus the facts logged after it,
+/// read back from disk, rebuild the live world exactly.
+#[test]
+fn recovery_replays_logged_facts_onto_the_newest_checkpoint() {
+    let dir = std::env::temp_dir().join(format!("uo-db-oplog-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("world.db");
+    let mut db = WorldDb::open(&path).expect("open");
+
+    let mut world = EcsrWorld::new();
+    db.save_checkpoint(&world.snapshot(), 0)
+        .expect("first checkpoint");
+    world.set_fact_recording(true);
+
+    // Tick 1: a hero and a backpack.
+    let hero = world
+        .spawn_mobile(
+            "Hero",
+            Some("Human"),
+            Facet::Felucca,
+            Point3D::new(1495, 1629, 10),
+            None,
+        )
+        .expect("hero");
+    let pack = world.spawn_item("Pack", None, Some(0x0E75)).expect("pack");
+    world
+        .equip_item(pack, hero, Layer::Backpack)
+        .expect("equip");
+    db.append_facts(1, &world.drain_facts()).expect("tick 1");
+
+    // Tick 2: a foe, a faction and a sword. Then a checkpoint mid-way through the log.
+    let foe = world
+        .spawn_mobile(
+            "Foe",
+            None,
+            Facet::Felucca,
+            Point3D::new(1497, 1629, 10),
+            Some(0x0009),
+        )
+        .expect("foe");
+    world.join_faction(hero, "Britain").expect("faction");
+    let sword = world
+        .spawn_item("Sword", Some("IronLongsword"), None)
+        .expect("sword");
+    world.put_in_container(sword, pack).expect("contain");
+    db.append_facts(2, &world.drain_facts()).expect("tick 2");
+    let checkpoint = db
+        .save_checkpoint(&world.snapshot(), 3)
+        .expect("second checkpoint");
+
+    // Ticks 5 and 8: changes only the log knows about.
+    world.set_hostile(hero, foe).expect("hostile");
+    world.set_war_mode(hero, true).expect("war mode");
+    db.append_facts(5, &world.drain_facts()).expect("tick 5");
+    let gem = world.spawn_item("Gem", None, Some(0x0F10)).expect("gem");
+    world
+        .place_item_on_ground(gem, Facet::Felucca, Point3D::new(1496, 1629, 10))
+        .expect("ground");
+    world.lift_item(hero, gem).expect("lift");
+    world.despawn(foe).expect("despawn");
+    db.append_facts(8, &world.drain_facts()).expect("tick 8");
+    db.checkpoint().expect("wal checkpoint");
+    drop(db);
+
+    let recovery = WorldDb::open(&path)
+        .expect("reopen")
+        .load_recovery()
+        .expect("load")
+        .expect("something to recover");
+    assert_eq!(recovery.checkpoint, checkpoint);
+    assert_eq!(recovery.tick(), 8);
+    assert!(
+        recovery
+            .facts
+            .iter()
+            .all(|op| op.id > checkpoint.last_op_id),
+        "facts already in the checkpoint are not replayed"
+    );
+
+    let mut restored = EcsrWorld::from_snapshot(&recovery.snapshot).expect("restore");
+    for op in &recovery.facts {
+        restored.apply_fact(&op.fact).expect("apply");
+    }
+    assert_eq!(restored.snapshot(), world.snapshot());
+    assert_eq!(restored.held_item(hero), Some(gem));
+
+    std::fs::remove_dir_all(&dir).expect("cleanup");
+}

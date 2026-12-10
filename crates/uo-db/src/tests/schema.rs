@@ -63,6 +63,8 @@ fn fresh_database_reaches_the_latest_schema_version() -> Result<(), DbError> {
         "prefabs",
         "factions",
         "accounts",
+        "ops",
+        "checkpoints",
     ] {
         assert!(
             tables.iter().any(|found| found == table),

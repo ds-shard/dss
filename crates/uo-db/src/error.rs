@@ -53,6 +53,10 @@ pub enum DbError {
         /// Snapshot format version this build reads and writes.
         supported: u32,
     },
+    /// The op-log is malformed or was asked to move backwards: a row this build cannot read,
+    /// a tick older than one already recorded, facts without a checkpoint to replay them on.
+    #[error("invalid op log: {0}")]
+    InvalidOpLog(String),
     /// The named account does not exist.
     #[error("account not found: {0}")]
     NotFound(String),

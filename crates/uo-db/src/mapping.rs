@@ -455,7 +455,7 @@ impl ComponentJson for LiftOriginJson {
 }
 
 /// Parses the hexadecimal text form of a [`Serial`] (`"0x40000001"`).
-fn parse_serial(text: &str, context: &str) -> Result<Serial, DbError> {
+pub(crate) fn parse_serial(text: &str, context: &str) -> Result<Serial, DbError> {
     let digits = text
         .strip_prefix("0x")
         .or_else(|| text.strip_prefix("0X"))

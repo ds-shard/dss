@@ -13,6 +13,7 @@ use uo_types::Serial;
 use crate::WorldDb;
 use crate::error::DbError;
 use crate::mapping::{decode_component, decode_components, encode_component, encode_components};
+use crate::oplog::checkpoint_at_head;
 
 /// Removes the previously saved world. Accounts are not part of the world and are kept.
 const CLEAR_WORLD_SQL: &str = "
@@ -37,6 +38,10 @@ impl WorldDb {
     /// subject has no entity, ...) are reported as [`DbError::InvalidSnapshot`] naming the
     /// rejected row.
     ///
+    /// The save is also recorded as a checkpoint ([`WorldDb::latest_checkpoint`]) at the
+    /// newest tick the op-log has reached, containing every fact logged so far. Use
+    /// [`WorldDb::save_checkpoint`] to name the tick explicitly.
+    ///
     /// # Errors
     ///
     /// Returns an error if the snapshot uses another format version, if the database rejects
@@ -46,12 +51,8 @@ impl WorldDb {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute_batch(CLEAR_WORLD_SQL)?;
-        write_meta(&tx, snapshot)?;
-        write_factions(&tx, &snapshot.factions)?;
-        write_prefabs(&tx, &snapshot.prefabs)?;
-        write_entities(&tx, &snapshot.entities)?;
-        write_relations(&tx, &snapshot.relations)?;
+        write_world(&tx, snapshot)?;
+        checkpoint_at_head(&tx)?;
         tx.commit().map_err(DbError::from)
     }
 
@@ -72,33 +73,51 @@ impl WorldDb {
         // One deferred transaction keeps every SELECT below on the same consistent view, so
         // a save committing concurrently can never be observed half-applied.
         let tx = self.conn.unchecked_transaction()?;
-        let Some(meta) = read_meta(&tx)? else {
-            return Ok(None);
-        };
-        check_format_version(meta.format_version)?;
-
-        let factions = read_factions(&tx)?;
-        let prefabs = read_prefabs(&tx)?;
-        let mut components = read_components(&tx)?;
-        let entities = read_entities(&tx, &mut components)?;
-        if !components.is_empty() {
-            return Err(DbError::InvalidSnapshot(format!(
-                "{} component rows belong to no entity",
-                components.len()
-            )));
-        }
-        let relations = read_relations(&tx)?;
+        let snapshot = read_world(&tx)?;
         tx.commit().map_err(DbError::from)?;
-
-        Ok(Some(WorldSnapshot {
-            format_version: meta.format_version,
-            prefabs,
-            factions,
-            entities,
-            relations,
-            cursors: meta.cursors,
-        }))
+        Ok(snapshot)
     }
+}
+
+/// Replaces the stored world tables with `snapshot`. The caller owns the transaction and has
+/// already checked the format version.
+pub(crate) fn write_world(conn: &Connection, snapshot: &WorldSnapshot) -> Result<(), DbError> {
+    conn.execute_batch(CLEAR_WORLD_SQL)?;
+    write_meta(conn, snapshot)?;
+    write_factions(conn, &snapshot.factions)?;
+    write_prefabs(conn, &snapshot.prefabs)?;
+    write_entities(conn, &snapshot.entities)?;
+    write_relations(conn, &snapshot.relations)
+}
+
+/// Reads the stored world tables, or `None` if no world was saved. The caller owns the
+/// transaction that keeps the reads consistent.
+pub(crate) fn read_world(conn: &Connection) -> Result<Option<WorldSnapshot>, DbError> {
+    let Some(meta) = read_meta(conn)? else {
+        return Ok(None);
+    };
+    check_format_version(meta.format_version)?;
+
+    let factions = read_factions(conn)?;
+    let prefabs = read_prefabs(conn)?;
+    let mut components = read_components(conn)?;
+    let entities = read_entities(conn, &mut components)?;
+    if !components.is_empty() {
+        return Err(DbError::InvalidSnapshot(format!(
+            "{} component rows belong to no entity",
+            components.len()
+        )));
+    }
+    let relations = read_relations(conn)?;
+
+    Ok(Some(WorldSnapshot {
+        format_version: meta.format_version,
+        prefabs,
+        factions,
+        entities,
+        relations,
+        cursors: meta.cursors,
+    }))
 }
 
 /// The single `world_meta` row. Its presence is what makes a database count as "a world was
@@ -109,7 +128,7 @@ struct WorldMeta {
 }
 
 /// Rejects every snapshot format but the one this build reads and writes.
-fn check_format_version(found: u32) -> Result<(), DbError> {
+pub(crate) fn check_format_version(found: u32) -> Result<(), DbError> {
     if found == SNAPSHOT_FORMAT_VERSION {
         Ok(())
     } else {
