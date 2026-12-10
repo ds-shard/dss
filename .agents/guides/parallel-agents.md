@@ -50,7 +50,7 @@ A cheap worker for well-specified, gate-checkable tasks: it costs far less than 
 - **After every attempt:** `scripts/agent/run cargo xtask swarm record <attempt-branch> flash|pro|claude pass|fail [note]`. Use *pass* only when its commits land without code you wrote (follow-ups through the same worker are fine). Red gate, discarded, rewritten or escalated counts as *fail*. Don't record green attempts you didn't keep.
 - **A failed route is re-routed, not retried:** run `swarm route` again. The task's own failures raise the next rung.
 - **External decision models** contribute through `--source <name> --evidence <model>=<successes>:<failures>` or `--tiers flash=p,pro=p,claude=p,none=p`. They are capped at 2 pseudo-observations until `swarm calibrate` shows them beating the ledger alone over 30 outcomes.
-- **Jev:** `swarm route <branch> --record $(scripts/agent/jev <task-file>)` asks Jev for the tier distribution (needs `TYPESAFE_API_KEY`; the task file is sent to TypeSafe, so keep secrets out). Its source is named after the Jev release, so each release earns calibration on its own.
+- **Jev:** `swarm route <branch> --record $(scripts/agent/jev <task-file>)` asks Jev for the tier distribution (needs `TYPESAFE_API_KEY`; the task file is sent to TypeSafe, so keep secrets out). It pins `jev-1.14.0` (`JEV_MODEL` overrides it); upgrading is a deliberate change, and each release earns calibration on its own.
 - **Confidence never removes a step.** The gate, your re-run of it, the review rounds and push-by-lead apply to every route.
 
 ## Review loop
