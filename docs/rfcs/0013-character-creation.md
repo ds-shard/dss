@@ -36,7 +36,7 @@ RFC-0012 bound one character to each account. Its first `0x5D` made the characte
 
 ### 4. Deleting a character (`0x83`)
 
-- The request carries the account password, which must match the digest the login checked (`0x85` `PasswordInvalid` otherwise). For the relay path the `0x91` password, already matched to the `0x80` one, is kept as that digest.
+- The request carries a password field. A typed password must match the digest the login checked (`0x85` `PasswordInvalid` otherwise); for the relay path the `0x91` password, already matched to the `0x80` one, is kept as that digest. A blank field is accepted, because ClassicUO always sends it blank and the session already proved the password at login and is the account's only one in the game.
 - An empty slot gets `CharacterNotFound`; the session's own character in the world gets `BeingPlayed`.
 - Otherwise `DeleteCharacter` (op-log code 107, payload `{"mobile", "result"}`) removes the character with everything it wears and everything inside those items. Its actor is the character, so it replays like `LogOut`.
 - The client always gets `0x86` with the slots as they are now, after the `0x85` if there is one.

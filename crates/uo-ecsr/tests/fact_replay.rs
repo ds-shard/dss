@@ -417,3 +417,35 @@ fn a_dressed_character_replays_and_is_deleted_with_its_clothes() {
     let replayed = replay(&start, &w.drain_facts());
     assert_eq!(replayed.snapshot(), w.snapshot());
 }
+
+#[test]
+fn a_deletion_replayed_after_a_restore_despawns_in_the_same_order() {
+    let mut w = EcsrWorld::new();
+    let pos = Point3D { x: 30, y: 30, z: 0 };
+    let hero = w
+        .spawn_character(9, 0, "Hero", Facet::Felucca, pos)
+        .expect("spawn character");
+    // Worn in an order that differs from serial order, with two items in a pack.
+    let shirt = w
+        .spawn_worn(hero, "Shirt", Layer::Shirt, 0x1517, 0x30)
+        .expect("shirt");
+    w.spawn_worn(hero, "Hair", Layer::Hair, 0x203B, 1120)
+        .expect("hair");
+    w.spawn_worn(hero, "Pants", Layer::Pants, 0x1539, 0x40)
+        .expect("pants");
+    for name in ["Gem", "Coin"] {
+        let item = w.spawn_item(name, None, None).expect("item");
+        w.put_in_container(item, shirt).expect("in the shirt");
+    }
+    let before = w.snapshot();
+
+    w.set_fact_recording(true);
+    w.delete_character(hero).expect("live delete");
+    let live = w.drain_facts();
+
+    let mut restored = EcsrWorld::from_snapshot(&before).expect("restore");
+    restored.set_fact_recording(true);
+    restored.delete_character(hero).expect("replayed delete");
+    assert_eq!(restored.drain_facts(), live);
+    assert_eq!(restored.snapshot(), w.snapshot());
+}

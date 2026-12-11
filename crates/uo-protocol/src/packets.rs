@@ -575,7 +575,7 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
                 client_ip,
             })
         }
-        0x00 | 0xF8 => decode_create_character(&mut r, frame.len()),
+        0x00 | 0xF8 => decode_create_character(&mut r, id),
         0x83 => {
             let password = r.read_latin1_fixed(30)?;
             let index = r.read_u32_be()?;
@@ -631,15 +631,13 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
 
 /// Decodes `0x00` / `0xF8` Create Character. The frame length tells the layout: the 106-byte
 /// one carries four skills, the 104-byte one three (`uo_types::packet_table`).
+/// `0xF8` always carries four skills and `0x00` three; the id decides, so a cut-off `0xF8`
+/// fails as truncated instead of being read as a three-skill `0x00`.
 fn decode_create_character(
     r: &mut PacketReader<'_>,
-    frame_len: usize,
+    id: u8,
 ) -> Result<ClientPacket, ProtocolError> {
-    let skill_count = if frame_len >= CREATE_CHARACTER_EXTENDED_LENGTH {
-        4
-    } else {
-        3
-    };
+    let skill_count = if id == 0xF8 { 4 } else { 3 };
     let _pattern = r.read_u32_be()?; // 0xEDEDEDED
     let _unknown = r.read_u32_be()?; // 0xFFFFFFFF
     let _zero = r.read_u8()?;
@@ -1747,7 +1745,7 @@ mod tests {
     }
 
     #[test]
-    fn create_character_0xf8_and_0x00_roundtrip_by_length() {
+    fn create_character_0xf8_and_0x00_roundtrip_by_id() {
         let new = ClientPacket::CreateCharacter(creation(vec![(1, 50), (2, 30), (3, 20), (4, 0)]));
         let wire = encode_client_packet(&new).expect("encode 0xF8");
         assert_eq!(wire.len(), CREATE_CHARACTER_EXTENDED_LENGTH);
@@ -1827,6 +1825,120 @@ mod tests {
         .expect("encode 0x2E");
         assert_eq!(worn.len(), 15);
         assert_eq!(worn[8], 0x0B);
+    }
+
+    #[test]
+    fn character_packets_reject_truncated_frames() {
+        let v = ClientVersion::DEFAULT_CLASSIC_UO;
+        let client = [
+            encode_client_packet(&ClientPacket::CreateCharacter(creation(vec![
+                (1, 50),
+                (2, 50),
+                (3, 0),
+                (4, 0),
+            ])))
+            .expect("encode 0xF8"),
+            encode_client_packet(&ClientPacket::CreateCharacter(creation(vec![
+                (1, 50),
+                (2, 50),
+                (3, 0),
+            ])))
+            .expect("encode 0x00"),
+            encode_client_packet(&ClientPacket::DeleteCharacter {
+                password: String::new(),
+                index: 1,
+                client_ip: 0x7F00_0001,
+            })
+            .expect("encode 0x83"),
+        ];
+        for wire in &client {
+            // Every cut before the last byte loses a field the decoder needs.
+            for cut in 1..wire.len() {
+                let err = decode_client_packet(&wire[..cut])
+                    .expect_err("a truncated character request must err");
+                assert!(
+                    matches!(err, ProtocolError::UnexpectedEof { .. }),
+                    "0x{:02X} cut at {cut}: {err:?}",
+                    wire[0]
+                );
+            }
+        }
+
+        let server = [
+            encode_server_packet(&ServerPacket::CharacterListUpdate {
+                characters: vec![CharacterSlot { name: "Ann".into() }; 5],
+            })
+            .expect("encode 0x86"),
+            encode_server_packet(&ServerPacket::CharacterDeleteRefused {
+                reason: DeleteCharacterRefusal::BeingPlayed,
+            })
+            .expect("encode 0x85"),
+            encode_server_packet(&ServerPacket::PopupMessage {
+                popup: LoginPopup::CharacterExists,
+            })
+            .expect("encode 0x53"),
+            encode_server_packet(&ServerPacket::WornItem {
+                serial: Serial::new(0x4000_0001),
+                graphic: 0x1517,
+                layer: Layer::Shirt,
+                mobile: Serial::new(0x0000_0001),
+                hue: 0x30,
+            })
+            .expect("encode 0x2E"),
+        ];
+        for wire in &server {
+            for cut in 1..wire.len() {
+                let err = decode_server_packet(&wire[..cut], v)
+                    .expect_err("a truncated character reply must err");
+                assert!(
+                    matches!(err, ProtocolError::UnexpectedEof { .. }),
+                    "0x{:02X} cut at {cut}: {err:?}",
+                    wire[0]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn character_packets_handle_malformed_values() {
+        let v = ClientVersion::DEFAULT_CLASSIC_UO;
+        // A worn item on a layer the client does not know is refused, not guessed.
+        let mut worn = encode_server_packet(&ServerPacket::WornItem {
+            serial: Serial::new(0x4000_0001),
+            graphic: 0x1517,
+            layer: Layer::Shirt,
+            mobile: Serial::new(0x0000_0001),
+            hue: 0x30,
+        })
+        .expect("encode 0x2E");
+        worn[8] = 0xFF;
+        assert!(decode_server_packet(&worn, v).is_err());
+
+        // Unknown refusal and popup codes keep a safe meaning instead of failing.
+        assert_eq!(
+            decode_server_packet(&[0x85, 0x7F], v).expect("decode 0x85"),
+            ServerPacket::CharacterDeleteRefused {
+                reason: DeleteCharacterRefusal::BadRequest
+            }
+        );
+        assert_eq!(
+            decode_server_packet(&[0x53, 0x7F], v).expect("decode 0x53"),
+            ServerPacket::PopupMessage {
+                popup: LoginPopup::Other(0x7F)
+            }
+        );
+
+        // A character list that claims more slots than it carries is cut short.
+        let list = encode_server_packet(&ServerPacket::CharacterListUpdate {
+            characters: vec![CharacterSlot { name: "Ann".into() }],
+        })
+        .expect("encode 0x86");
+        let mut lying = list;
+        lying[3] = 7; // five slots on the wire, seven claimed
+        assert!(matches!(
+            decode_server_packet(&lying, v),
+            Err(ProtocolError::UnexpectedEof { .. })
+        ));
     }
 
     #[test]

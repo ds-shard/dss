@@ -1550,9 +1550,13 @@ impl ShardState {
             .await;
             return;
         };
-        let password_ok = state
-            .and_then(|s| s.login_digest)
-            .is_some_and(|digest| digests_match(&digest, &password_digest(password)));
+        // ClassicUO sends the password field blank; the session already proved the password
+        // at login and is the account's only one in the game, so a blank field is accepted.
+        // A password that is typed must still be the account's.
+        let password_ok = password.is_empty()
+            || state
+                .and_then(|s| s.login_digest)
+                .is_some_and(|digest| digests_match(&digest, &password_digest(password)));
         let character = self
             .world
             .characters_of(id)
@@ -3160,7 +3164,7 @@ mod tests {
         }
         drop(reader);
 
-        // Deleting asks for the password and a slot with a character in it.
+        // Deleting needs a slot with a character in it; a typed password must be the account's.
         let (mut reader, _) = login_retry(addr, "Ann", "secret", ver).await?;
         let delete = |password: &str, index: u32| ClientPacket::DeleteCharacter {
             password: password.to_string(),
@@ -3183,7 +3187,8 @@ mod tests {
                 other => return Err(format!("expected 0x86, got {other:?}")),
             }
         }
-        send(&mut reader, &delete("secret", 1)).await?;
+        // ClassicUO leaves the password field blank, which the logged-in session may do.
+        send(&mut reader, &delete("", 1)).await?;
         match reader.read_packet().await? {
             ServerPacket::CharacterListUpdate { characters } => {
                 assert_eq!(names(&characters), ["Ann the Bold", "", "", "", ""]);

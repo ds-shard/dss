@@ -654,15 +654,24 @@ impl EcsrWorld {
         if character.online {
             return Err(EcsrError::CharacterOnline(mobile));
         }
-        for (item, _) in self.equipped_items(mobile)? {
+        // Serial order, not storage order, so a replayed deletion despawns in the same order.
+        let mut worn: Vec<Serial> = self
+            .equipped_items(mobile)?
+            .into_iter()
+            .map(|(item, _)| item)
+            .collect();
+        worn.sort_unstable();
+        for item in worn {
             self.despawn_with_contents(item)?;
         }
         self.despawn(mobile)
     }
 
-    /// Despawns `item` and, first, everything inside it.
+    /// Despawns `item` and, first, everything inside it, in serial order.
     fn despawn_with_contents(&mut self, item: Serial) -> Result<(), EcsrError> {
-        for inner in self.items_in_container(item)? {
+        let mut inside = self.items_in_container(item)?;
+        inside.sort_unstable();
+        for inner in inside {
             self.despawn_with_contents(inner)?;
         }
         self.despawn(item)
