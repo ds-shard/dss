@@ -28,11 +28,11 @@ use serde::{Deserialize, Serialize};
 use uo_ecsr::{PrefabSnapshot, SerialCursors, SnapshotEntity, WorldSnapshot};
 
 use crate::WorldDb;
+use crate::branch::{active_branch, branch_holding};
 use crate::error::DbError;
 use crate::mapping::{decode_components, encode_components, parse_serial};
 use crate::oplog::{
-    Checkpoint, LoggedFact, MAIN_BRANCH, RelationJson, from_sql_int, read_facts_through, read_head,
-    to_sql_int,
+    Checkpoint, LoggedFact, RelationJson, from_sql_int, read_facts_through, read_head, to_sql_int,
 };
 use crate::world::check_format_version;
 
@@ -81,8 +81,9 @@ struct EntityJson {
 }
 
 impl WorldDb {
-    /// The checkpoints that keep a copy of their world, oldest first. Each one is a point the
-    /// world can be rebuilt from; checkpoints saved before copies were kept are left out.
+    /// The checkpoints of the active branch that keep a copy of their world, oldest first. Each
+    /// one is a point the world can be rebuilt from; checkpoints saved before copies were kept
+    /// are left out.
     ///
     /// # Errors
     ///
@@ -93,7 +94,7 @@ impl WorldDb {
              JOIN checkpoint_worlds w ON w.checkpoint_id = c.id \
              WHERE c.branch = ?1 ORDER BY c.id",
         )?;
-        let rows = stmt.query_map([MAIN_BRANCH], |row| {
+        let rows = stmt.query_map([active_branch(&self.conn)?], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?))
         })?;
         let mut checkpoints = Vec::new();
@@ -113,9 +114,12 @@ impl WorldDb {
         read_checkpoint_world(&self.conn, checkpoint_id)
     }
 
-    /// What rebuilding the world as it was at the end of tick `tick` needs: the newest
-    /// checkpoint at or before it that keeps its world, that world, and the facts logged after
-    /// it up to and including tick `tick`.
+    /// What rebuilding the world as it was at the end of tick `tick` of the active branch's
+    /// history needs: the newest checkpoint at or before it that keeps its world, that world,
+    /// and the facts logged after it up to and including tick `tick`.
+    ///
+    /// A tick before the active branch's fork point is read from the branch it was forked
+    /// from, so the history of a branch reaches back through its ancestors.
     ///
     /// Everything is read in one transaction, so it can run beside the shard writing the log.
     ///
@@ -126,19 +130,21 @@ impl WorldDb {
     /// [`WorldDb::checkpoint_world`] and [`WorldDb::facts_after`].
     pub fn load_at_tick(&self, tick: u64) -> Result<PastWorld, DbError> {
         let tx = self.conn.unchecked_transaction()?;
-        let head = read_head(&tx)?;
+        let active = active_branch(&tx)?;
+        let head = read_head(&tx, active)?;
         if tick > head.tick {
             return Err(DbError::OutOfHistory(format!(
                 "tick {tick} is after the newest tick {} recorded",
                 head.tick
             )));
         }
-        let checkpoint = kept_checkpoint_at_or_before(&tx, tick)?
-            .ok_or_else(|| no_kept_checkpoint(&tx, tick))?;
+        let branch = branch_holding(&tx, active, tick)?;
+        let checkpoint = kept_checkpoint_at_or_before(&tx, branch, tick)?
+            .ok_or_else(|| no_kept_checkpoint(&tx, branch, tick))?;
         let snapshot = read_checkpoint_world(&tx, checkpoint.id)?.ok_or_else(|| {
             DbError::InvalidOpLog(format!("checkpoint {} lost its world", checkpoint.id))
         })?;
-        let facts = read_facts_through(&tx, checkpoint.last_op_id, Some(tick))?;
+        let facts = read_facts_through(&tx, branch, checkpoint.last_op_id, Some(tick))?;
         tx.commit()?;
         Ok(PastWorld {
             tick,
@@ -164,7 +170,7 @@ pub(crate) fn write_checkpoint_world(
     Ok(())
 }
 
-fn read_checkpoint_world(
+pub(crate) fn read_checkpoint_world(
     conn: &Connection,
     checkpoint_id: u64,
 ) -> Result<Option<WorldSnapshot>, DbError> {
@@ -182,13 +188,14 @@ fn read_checkpoint_world(
 
 fn kept_checkpoint_at_or_before(
     conn: &Connection,
+    branch: i64,
     tick: u64,
 ) -> Result<Option<Checkpoint>, DbError> {
     conn.query_row(
         "SELECT c.id, c.tick, c.last_op_id FROM checkpoints c \
          JOIN checkpoint_worlds w ON w.checkpoint_id = c.id \
          WHERE c.branch = ?1 AND c.tick <= ?2 ORDER BY c.id DESC LIMIT 1",
-        params![MAIN_BRANCH, to_sql_int(tick, "tick")?],
+        params![branch, to_sql_int(tick, "tick")?],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )
     .optional()?
@@ -197,13 +204,13 @@ fn kept_checkpoint_at_or_before(
 }
 
 /// Says why no checkpoint at or before `tick` can be rebuilt from.
-fn no_kept_checkpoint(conn: &Connection, tick: u64) -> DbError {
+fn no_kept_checkpoint(conn: &Connection, branch: i64, tick: u64) -> DbError {
     let oldest: Result<Option<i64>, _> = conn
         .query_row(
             "SELECT c.tick FROM checkpoints c \
              JOIN checkpoint_worlds w ON w.checkpoint_id = c.id \
              WHERE c.branch = ?1 ORDER BY c.id LIMIT 1",
-            [MAIN_BRANCH],
+            [branch],
             |row| row.get(0),
         )
         .optional();
