@@ -330,7 +330,9 @@ mod tests {
     use uo_types::{Direction, Facet, Point3D, Serial};
 
     use super::*;
-    use crate::{Persistence, ShardState, build_world, open_db, without_session_mobiles};
+    use crate::{
+        Persistence, ShardState, TimelineStart, build_world, open_db, without_session_mobiles,
+    };
 
     fn rules(config: &ShardConfig) -> CommandRules<'_> {
         CommandRules {
@@ -582,7 +584,8 @@ mod tests {
         let path = dir.join("world.db");
         let _ = std::fs::remove_file(&path);
 
-        let (mut db, recovery) = open_db(Some(&path)).map_err(|e| e.to_string())?;
+        let (mut db, recovery) =
+            open_db(Some(&path), TimelineStart::default()).map_err(|e| e.to_string())?;
         let (world, tick) =
             build_world(db.as_mut(), recovery.as_ref(), Some(&path)).map_err(|e| e.to_string())?;
         let mut state = shard(db.ok_or("a database")?, world, tick);
@@ -610,7 +613,8 @@ mod tests {
 
         // A restart saves a checkpoint of the world it boots into, so the next replay starts
         // after the restart and has nothing before it to re-run.
-        let (mut db, recovery) = open_db(Some(&path)).map_err(|e| e.to_string())?;
+        let (mut db, recovery) =
+            open_db(Some(&path), TimelineStart::default()).map_err(|e| e.to_string())?;
         build_world(db.as_mut(), recovery.as_ref(), Some(&path)).map_err(|e| e.to_string())?;
         drop(db);
         let report = replay_op_log(&config).map_err(|e| e.to_string())?;

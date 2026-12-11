@@ -52,7 +52,7 @@ RFC-0006 settles that history is an append-only op-log with `WorldSnapshot` chec
 
 ### 5. Rewind and branching (deferred, but the schema is ready now)
 
-- `branch` and checkpoint parentage form the Timeline DAG from RFC-0006 B3. Rewinding to tick *t* = nearest checkpoint ≤ *t*, then facts up to *t*. Every checkpoint keeps a copy of its world (`checkpoint_worlds`, phase 4), so this works for any tick after the oldest kept copy, not only after the newest checkpoint. Forking = new `branch` id whose parent is `(branch, op id)`.
+- `branch` and checkpoint parentage form the Timeline DAG from RFC-0006 B3. Rewinding to tick *t* = nearest checkpoint ≤ *t*, then facts up to *t*. Every checkpoint keeps a copy of its world (`checkpoint_worlds`, phase 4), so this works for any tick after the oldest kept copy, not only after the newest checkpoint. Forking = new `branch` id whose parent is `(branch, op id)` (`branches`, phase 4b); the parent is the branch that holds tick *t*, so a branch's history reaches back through its ancestors. `timeline` records the branch the shard writes, and only the shard process forks or switches, at boot.
 - Retention target is ≥ 1 week of live history (B3). Compaction (dropping facts older than a kept checkpoint) is a later decision, recorded here when made.
 
 ## Invariants (to become tests and guards)
@@ -78,7 +78,7 @@ RFC-0006 settles that history is an append-only op-log with `WorldSnapshot` chec
 3. **Phase 3 — commands + causality:** `GameCommand` in `uo-ecsr` (`EnterWorld`, `LeaveWorld`, `Move`, `SetWarMode`), applied by `uo-world` only through a network-free executor and logged by `WorldDb::append_tick` before the facts it caused, which store its op id in `cause` *(implemented)*; replay tool (`uo-server --replay`, `uo_world::replay_op_log`) and invariant 2 *(implemented)*. Commands about online player mobiles are logged even though their facts are not. Boot saves a checkpoint of the world it starts from, so a replay never spans a restart, and resumes at the newest tick of any op, a tick that logged only refused commands included.
 4. **Phase 4 — timeline:**
    - **4a — kept history:** every checkpoint keeps a copy of its world; `WorldDb::load_at_tick`, `uo_world::world_at_tick` and `uo-server --at-tick` rebuild the world at any kept tick, read-only *(implemented)*. Building it showed that a session mobile's serial was never logged, so a world rebuilt across a login handed it out again: the shard now logs `ReserveSerial` in place of that spawn.
-   - **4b — branches:** branch ids and forking a new branch from `(branch, op id)`, so rewinding continues on a new branch instead of erasing history.
+   - **4b — branches:** branch ids and forking a new branch from `(branch, op id)`, so rewinding continues on a new branch instead of erasing history. `WorldDb::fork_at` / `switch_branch` / `branches`, `ShardConfig::timeline`, and `uo-server --rewind-to`, `--branch` and `--branches` *(implemented)*. A rewind restarts the shard; doing it live is part of 4d.
    - **4c — retention / compaction:** how long facts and world copies are kept (target ≥ 1 week, B3) and what is dropped after that.
    - **4d — rewind as a diegetic verb (B3):** how a rewind is triggered and shown in the game.
    - **4e — session bound:** a bound on how much one session can append to the log (deferred from phase 3: with accounts and passwords, anonymous sessions can no longer grow it).

@@ -20,6 +20,8 @@
 //! | `ops` | The op-log: `(id, branch, tick, seq, kind, cause, payload)` per command or fact. Append-only. |
 //! | `checkpoints` | `(id, branch, tick, last_op_id)` for every save of the world tables. |
 //! | `checkpoint_worlds` | A JSON copy of the world each checkpoint saved, so older ticks can be rebuilt. |
+//! | `branches` | Timeline branches: branch 0 is the main timeline; a fork names its parent, op and tick. |
+//! | `timeline` | One row: the branch every read and write uses. |
 //!
 //! Component and relation rows cascade when their entity is deleted.
 //!
@@ -39,6 +41,8 @@
 //!   newest checkpoint with the facts logged after it. Recovery never re-runs commands.
 //! * Every checkpoint keeps a copy of the world it saved, so [`WorldDb::load_at_tick`] can
 //!   rebuild the world at any tick from the newest copy at or before it.
+//! * Rewinding never deletes: [`WorldDb::fork_at`] starts a new branch at a past tick and makes
+//!   it the one written, and [`WorldDb::switch_branch`] goes back to any branch.
 //! * Every connection enables foreign keys and a busy timeout; every file database also uses
 //!   WAL journaling. [`WorldDb::open_read_only`] opens an existing database for a sidecar
 //!   reader (a replay tool, an inspector) that never migrates or writes it.
@@ -49,6 +53,7 @@
 //! format versions and schema problems are all reported as [`DbError`].
 
 mod accounts;
+mod branch;
 mod error;
 mod history;
 mod mapping;
@@ -65,6 +70,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, OpenFlags};
 
 pub use accounts::Account;
+pub use branch::{Branch, Fork};
 pub use error::DbError;
 pub use history::PastWorld;
 pub use oplog::{
