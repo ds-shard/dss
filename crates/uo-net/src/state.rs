@@ -407,7 +407,7 @@ mod tests {
     use super::*;
     use uo_crypto::huffman::HuffmanDecoder;
     use uo_crypto::login_cipher::LoginKeys;
-    use uo_protocol::{decode_server_packet, encode_client_packet};
+    use uo_protocol::{CharacterCreation, decode_server_packet, encode_client_packet};
     use uo_types::{Direction, Notoriety};
 
     #[test]
@@ -555,5 +555,45 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn character_creation_frames_cleanly_between_other_packets() {
+        let mut sm = NetStateMachine::new(EncryptionPolicy::UnencryptedOnly);
+        let auth = 0x0506_0708u32;
+        let mut buf = auth.to_be_bytes().to_vec();
+        buf.extend(
+            encode_client_packet(&ClientPacket::GameServerLogin {
+                auth_id: auth,
+                username: "u".to_string(),
+                password: "p".to_string(),
+            })
+            .expect("encode"),
+        );
+        let creation = CharacterCreation {
+            name: "Ann".to_string(),
+            strength: 45,
+            dexterity: 35,
+            intelligence: 10,
+            skills: vec![(1, 50), (2, 50), (3, 0), (4, 0)],
+            ..CharacterCreation::default()
+        };
+        let f8 = encode_client_packet(&ClientPacket::CreateCharacter(creation.clone()))
+            .expect("encode 0xF8");
+        // The same bytes under 0x00: the form a 7.0.18.0+ connection frames as 106 bytes.
+        let mut legacy = f8.clone();
+        legacy[0] = 0x00;
+        let ping = encode_client_packet(&ClientPacket::Ping { sequence: 7 }).expect("ping");
+        for wire in [&f8, &legacy] {
+            buf.extend_from_slice(wire);
+            buf.extend_from_slice(&ping);
+        }
+
+        let pkts = sm.feed_bytes(&buf).expect("coalesced creation");
+        assert_eq!(pkts.len(), 5);
+        for i in [1, 3] {
+            assert_eq!(pkts[i], ClientPacket::CreateCharacter(creation.clone()));
+            assert!(matches!(pkts[i + 1], ClientPacket::Ping { sequence: 7 }));
+        }
     }
 }

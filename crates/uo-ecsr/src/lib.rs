@@ -10,7 +10,7 @@ pub mod spatial;
 pub mod visibility;
 pub mod world;
 
-pub use command::{CommandRejection, GameCommand};
+pub use command::{CharacterLook, CommandRejection, GameCommand, WornLook};
 pub use components::{
     AlliedWith, Body, ContainedIn, EquipSlot, EquippedBy, Facing, HeldBy, HostileTo, Hue, InFacet,
     ItemTag, LiftOrigin, MemberOf, MobileTag, Name, PlayerCharacter, Position, SerialComponent,
@@ -23,4 +23,4 @@ pub use snapshot::{
 };
 pub use spatial::{CELL_SIZE, GridCell, GridEntry, GridKind, SpatialGrid};
 pub use visibility::{ViewDiff, VisibilityTracker};
-pub use world::{EcsrError, EcsrWorld, MobileSnapshot, SerialAllocator};
+pub use world::{EcsrError, EcsrWorld, MobileSnapshot, SerialAllocator, WornItem};

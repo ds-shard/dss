@@ -86,7 +86,7 @@ Argon2id is slow by design, so password checks are rationed (`login_guard`, in m
 
 ## Follow-ups
 
-- Character creation screen: slots, name and appearance (`0xF8`, `0x00`), several characters per account.
+- Character creation screen: slots, name and appearance (`0xF8`, `0x00`), several characters per account. Done in RFC-0013, which replaces the automatic creation on the first `0x5D`.
 - RFC-0008 phase 4e: a bound on how much one session can append to the log, now that sessions belong to accounts.
 - A GM role on accounts, for in-game account commands.
 - Login limits that outlive a restart, and configurable ones, if the in-memory defaults prove too strict or too loose.

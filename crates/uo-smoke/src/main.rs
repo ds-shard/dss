@@ -14,7 +14,10 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 use uo_crypto::huffman::HuffmanDecoder;
-use uo_protocol::{ClientPacket, ServerPacket, decode_server_packet, encode_client_packet};
+use uo_protocol::{
+    CharacterCreation, ClientPacket, LoginRejectReason, ServerPacket, decode_server_packet,
+    encode_client_packet,
+};
 use uo_types::packet_table::{PacketLength, PacketLengthTable};
 use uo_types::{ClientVersion, Direction, Facet, MAX_PACKET_SIZE, Point3D, Serial};
 use uo_world::{ShardConfig, spawn_shard};
@@ -25,6 +28,24 @@ const SMOKE_USERNAME: &str = "smoke";
 const SMOKE_PASSWORD: &str = "smoke";
 const SMOKE_SPEECH: &str = "Hail NotATree!";
 const PING_SEQ: u8 = 42;
+/// Name the smoke gives the character it creates when the account has none yet.
+const SMOKE_CHARACTER: &str = "Smoke Tester";
+/// Start of the error a run returns when the shard still holds the account from the run
+/// before it; only that error is retried.
+const ACCOUNT_IN_USE: &str = "account still in use";
+/// How many times, 100 ms apart, the second account run waits for the first to be released.
+const IN_USE_RETRIES: u32 = 50;
+
+/// What the character list must hold for a run to pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CharacterStep {
+    /// Pick the first populated slot, or create a character when there is none.
+    Any,
+    /// The list must be empty, so the run creates a character.
+    Create,
+    /// The list must hold a character, which the run picks.
+    Pick,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum SmokeMode {
@@ -221,7 +242,27 @@ where
     }
 }
 
-async fn run_smoke_protocol(login_addr: SocketAddr) -> Result<(), String> {
+/// The character the smoke creates on an account with an empty character list: a male human
+/// with four skills, as a 7.0.13.0+ client sends it.
+fn smoke_character(client_ip: u32) -> CharacterCreation {
+    CharacterCreation {
+        name: SMOKE_CHARACTER.to_string(),
+        client_flags: 0x0000_001F,
+        strength: 45,
+        dexterity: 35,
+        intelligence: 10,
+        skills: vec![(1, 50), (2, 50), (3, 0), (4, 0)],
+        skin_hue: 1020,
+        hair_graphic: 0x203B,
+        hair_hue: 1120,
+        client_ip,
+        shirt_hue: 0x30,
+        pants_hue: 0x40,
+        ..CharacterCreation::default()
+    }
+}
+
+async fn run_smoke_protocol(login_addr: SocketAddr, expect: CharacterStep) -> Result<(), String> {
     let version = ClientVersion::DEFAULT_CLASSIC_UO;
     let is_loopback_v4 = login_addr.ip() == IpAddr::V4(Ipv4Addr::LOCALHOST);
 
@@ -254,6 +295,12 @@ async fn run_smoke_protocol(login_addr: SocketAddr) -> Result<(), String> {
 
     // Step (b): Read raw uncompressed 0xA8 ServerList and verify REVERSED IPv4 bytes on wire.
     let (a8_raw, a8_pkt) = login_client.next_packet().await?;
+    if let ServerPacket::AccountLoginRejected {
+        reason: LoginRejectReason::InUse,
+    } = a8_pkt
+    {
+        return Err(format!("{ACCOUNT_IN_USE} at 0x80"));
+    }
     if a8_raw.first().copied() != Some(0xA8) {
         return Err(format!(
             "expected raw 0xA8 ServerList, got 0x{:02X}",
@@ -371,7 +418,8 @@ async fn run_smoke_protocol(login_addr: SocketAddr) -> Result<(), String> {
     );
 
     let mut saw_features: Option<u32> = None;
-    let mut selected_char: Option<(String, usize)> = None;
+    // The first populated slot, or `None` when the account has no character yet.
+    let mut selected_char: Option<(Option<(String, u32)>, usize)> = None;
     while saw_features.is_none() || selected_char.is_none() {
         let (frame, pkt) = game_client.next_game_packet().await?;
         match pkt {
@@ -393,17 +441,35 @@ async fn run_smoke_protocol(login_addr: SocketAddr) -> Result<(), String> {
                 if !new_format {
                     return Err("expected 7.0.13.0+ new_format 0xA9 CharacterList".to_string());
                 }
-                let first_char =
-                    characters
-                        .iter()
-                        .find(|c| !c.name.is_empty())
-                        .ok_or_else(|| {
-                            "0xA9 CharacterList contained no populated character".to_string()
-                        })?;
+                if characters.is_empty() {
+                    return Err("0xA9 CharacterList contained no slots".to_string());
+                }
+                let first_char = characters
+                    .iter()
+                    .zip(0u32..)
+                    .find(|(c, _)| !c.name.is_empty())
+                    .map(|(c, slot)| (c.name.clone(), slot));
                 if cities.is_empty() {
                     return Err("0xA9 CharacterList contained zero starting cities".to_string());
                 }
-                selected_char = Some((first_char.name.clone(), cities.len()));
+                match (expect, &first_char) {
+                    (CharacterStep::Create, Some((name, _))) => {
+                        return Err(format!(
+                            "expected an empty 0xA9 list on a fresh database, found '{name}'"
+                        ));
+                    }
+                    (CharacterStep::Pick, None) => {
+                        return Err("expected the character created by the previous run in 0xA9"
+                            .to_string());
+                    }
+                    _ => {}
+                }
+                selected_char = Some((first_char, cities.len()));
+            }
+            ServerPacket::AccountLoginRejected {
+                reason: LoginRejectReason::InUse,
+            } => {
+                return Err(format!("{ACCOUNT_IN_USE} at 0x91"));
             }
             other => {
                 return Err(format!(
@@ -413,30 +479,52 @@ async fn run_smoke_protocol(login_addr: SocketAddr) -> Result<(), String> {
         }
     }
     let features = saw_features.ok_or_else(|| "missing 0xB9 SupportedFeatures".to_string())?;
-    let (char_name, city_count) =
+    let (first_char, city_count) =
         selected_char.ok_or_else(|| "missing 0xA9 CharacterList".to_string())?;
+    let shown = first_char
+        .as_ref()
+        .map_or("<no character yet>", |(name, _)| name.as_str());
     println!(
-        "[smoke] (e) Huffman-decoded 0xB9 (5B extended, flags=0x{features:08X}) + 0xA9 (7.0.13.0+, char='{char_name}', cities={city_count})"
+        "[smoke] (e) Huffman-decoded 0xB9 (5B extended, flags=0x{features:08X}) + 0xA9 (7.0.13.0+, char='{shown}', cities={city_count})"
     );
 
-    // Step (f): Send 0x5D LoginCharacter -> verify 0x1B, 0xBF(0x08), 0x20, 0x55, welcome 0xAE.
-    let login_char_len = game_client
-        .send_packet(&ClientPacket::LoginCharacter {
-            name: char_name.clone(),
-            client_flags: 0x0000_001F,
-            slot: 0,
-            client_ip: seed,
-        })
-        .await?;
-    if login_char_len != 73 {
-        return Err(format!(
-            "expected 73-byte 0x5D LoginCharacter, encoded {login_char_len} bytes"
-        ));
+    // Step (f): Send 0x5D LoginCharacter for the first populated slot, or 0xF8 CreateCharacter
+    // when the account has none -> verify 0x1B, 0xBF(0x08), 0x20, 0x2E*, 0x55, welcome 0xAE.
+    match &first_char {
+        Some((name, slot)) => {
+            let login_char_len = game_client
+                .send_packet(&ClientPacket::LoginCharacter {
+                    name: name.clone(),
+                    client_flags: 0x0000_001F,
+                    slot: *slot,
+                    client_ip: seed,
+                })
+                .await?;
+            if login_char_len != 73 {
+                return Err(format!(
+                    "expected 73-byte 0x5D LoginCharacter, encoded {login_char_len} bytes"
+                ));
+            }
+        }
+        None => {
+            let create_len = game_client
+                .send_packet(&ClientPacket::CreateCharacter(smoke_character(seed)))
+                .await?;
+            if create_len != 106 {
+                return Err(format!(
+                    "expected 106-byte 0xF8 CreateCharacter, encoded {create_len} bytes"
+                ));
+            }
+            println!(
+                "[smoke] (f) Account had no character; sent 0xF8 CreateCharacter '{SMOKE_CHARACTER}'"
+            );
+        }
     }
 
     let mut login_confirm: Option<(Serial, Point3D)> = None;
     let mut map_change: Option<Facet> = None;
     let mut draw_player: Option<(Serial, Point3D)> = None;
+    let mut facing: Option<Direction> = None;
     let mut login_complete = false;
     let mut welcome_msg: Option<String> = None;
 
@@ -470,11 +558,30 @@ async fn run_smoke_protocol(login_addr: SocketAddr) -> Result<(), String> {
             ServerPacket::MapChange { facet } => {
                 map_change = Some(facet);
             }
-            ServerPacket::DrawGamePlayer { serial, pos, .. } => {
+            ServerPacket::DrawGamePlayer {
+                serial,
+                pos,
+                direction,
+                ..
+            } => {
                 draw_player = Some((serial, pos));
+                facing = Some(direction);
             }
             ServerPacket::LoginComplete => {
                 login_complete = true;
+            }
+            ServerPacket::WornItem { mobile, .. } => {
+                // A dressed character's clothes and hair arrive before 0x55.
+                if login_complete || draw_player.is_none_or(|(serial, _)| serial != mobile) {
+                    return Err(format!(
+                        "0x2E WornItem for {mobile} arrived outside the player's world entry"
+                    ));
+                }
+            }
+            ServerPacket::PopupMessage { popup } => {
+                return Err(format!(
+                    "the shard refused the smoke character with popup {popup:?}"
+                ));
             }
             ServerPacket::UnicodeMessage { text, .. } => {
                 if text.is_empty() {
@@ -565,7 +672,14 @@ async fn run_smoke_protocol(login_addr: SocketAddr) -> Result<(), String> {
             pos,
             direction,
         } => {
-            let expected_x = spawn_pos.x.saturating_add(1);
+            // A move East while facing East is a step; otherwise the first move only turns.
+            // A character picked again may already face East from an earlier session.
+            let steps = if facing == Some(Direction::East) {
+                2
+            } else {
+                1
+            };
+            let expected_x = spawn_pos.x.saturating_add(steps);
             if pos.x != expected_x || pos.y != spawn_pos.y || direction != Direction::East {
                 return Err(format!(
                     "0x21 MoveReject state mismatch: expected ({expected_x}, {}, East), got ({}, {}, {direction:?})",
@@ -593,7 +707,7 @@ async fn run_smoke_protocol(login_addr: SocketAddr) -> Result<(), String> {
         }
     }
     println!(
-        "[smoke] (h) Verified 0x02 movement: turn(0)+step(1) -> 2x 0x22, bad(99) -> 0x21 @ ({},{},{}), recovery(0) -> 0x22",
+        "[smoke] (h) Verified 0x02 movement: moves(0,1) -> 2x 0x22, bad(99) -> 0x21 @ ({},{},{}), recovery(0) -> 0x22",
         reject_pos.x, reject_pos.y, reject_pos.z
     );
 
@@ -625,6 +739,71 @@ async fn run_smoke_protocol(login_addr: SocketAddr) -> Result<(), String> {
     Ok(())
 }
 
+/// Runs the protocol twice more against a shard with a fresh database: the first login finds
+/// an empty character list and creates a character, the second picks that character.
+async fn run_with_accounts() -> Result<(), String> {
+    let dir = private_temp_dir()?;
+    let mut cfg = ShardConfig::for_bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));
+    cfg.db_path = Some(dir.join("world.db"));
+    let result = async {
+        let shard = spawn_shard(cfg)
+            .await
+            .map_err(|e| format!("failed to boot self-hosted shard with accounts: {e}"))?;
+        let addr = shard.local_addr;
+        println!("[smoke] Booted self-hosted shard with an account database on {addr}");
+        let mut result = run_smoke_protocol(addr, CharacterStep::Create).await;
+        if result.is_ok() {
+            println!("[smoke] Logging in again to pick the character just created");
+            // The shard lets go of the account only after it reads the first client's close,
+            // which can come after this client is already back at the login server.
+            for _ in 0..IN_USE_RETRIES {
+                result = run_smoke_protocol(addr, CharacterStep::Pick).await;
+                match &result {
+                    Err(e) if e.starts_with(ACCOUNT_IN_USE) => {
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                    _ => break,
+                }
+            }
+        }
+        shard.shutdown_and_wait().await;
+        result
+    }
+    .await;
+    // Best effort: a leftover directory in the temp dir harms nothing.
+    let _ = std::fs::remove_dir_all(&dir);
+    result?;
+    println!("[smoke] Created and then picked a character on a shard with accounts — PASS");
+    Ok(())
+}
+
+/// Makes a new directory for this run's database that nobody else could have prepared.
+///
+/// `create_dir` fails when the path already exists, symlinks included, so a name another
+/// user guessed ahead of time is skipped rather than reused; on Unix the directory is
+/// readable by its owner only.
+fn private_temp_dir() -> Result<std::path::PathBuf, String> {
+    let base = env::temp_dir();
+    for attempt in 0..16u32 {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos());
+        let dir = base.join(format!(
+            "uo-smoke-{}-{nanos:08x}-{attempt}",
+            std::process::id()
+        ));
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        match builder.create(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("failed to create {}: {e}", dir.display())),
+        }
+    }
+    Err("failed to create a fresh temp directory for the smoke database".to_string())
+}
+
 async fn run(mode: SmokeMode) -> Result<(), String> {
     match mode {
         SmokeMode::SelfHosted => {
@@ -634,15 +813,15 @@ async fn run(mode: SmokeMode) -> Result<(), String> {
                 .map_err(|e| format!("failed to boot self-hosted uo-world shard: {e}"))?;
             let addr = shard.local_addr;
             println!("[smoke] Booted self-hosted uo-world shard on {addr}");
-            let result = run_smoke_protocol(addr).await;
+            let result = run_smoke_protocol(addr, CharacterStep::Any).await;
             shard.shutdown_and_wait().await;
             result?;
             println!("[smoke] (j) Cleanly shut down client & self-hosted shard — PASS");
-            Ok(())
+            run_with_accounts().await
         }
         SmokeMode::External(addr) => {
             println!("[smoke] Targeting external uo-server at {addr}");
-            run_smoke_protocol(addr).await?;
+            run_smoke_protocol(addr, CharacterStep::Any).await?;
             println!("[smoke] (j) Cleanly shut down client — PASS");
             Ok(())
         }
