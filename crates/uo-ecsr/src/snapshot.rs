@@ -10,7 +10,8 @@
 use uo_types::{Facet, Serial};
 
 use crate::components::{
-    Body, EquipSlot, Facing, Hue, LiftOrigin, Name, Position, Stats, Vitals, WarMode, Weight,
+    Body, EquipSlot, Facing, Hue, LiftOrigin, Name, PlayerCharacter, Position, Stats, Vitals,
+    WarMode, Weight,
 };
 
 /// Snapshot format version carried by [`WorldSnapshot::format_version`].
@@ -41,6 +42,8 @@ pub enum SnapshotComponent {
     WarMode(WarMode),
     /// Pre-lift placement of a currently held item.
     LiftOrigin(LiftOrigin),
+    /// The account that plays this mobile.
+    PlayerCharacter(PlayerCharacter),
 }
 
 impl SnapshotComponent {

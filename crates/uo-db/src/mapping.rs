@@ -16,8 +16,8 @@
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uo_ecsr::{
-    Body, EquipSlot, Facing, Hue, LiftOrigin, Name, Position, SnapshotComponent, Stats, Vitals,
-    WarMode, Weight,
+    Body, EquipSlot, Facing, Hue, LiftOrigin, Name, PlayerCharacter, Position, SnapshotComponent,
+    Stats, Vitals, WarMode, Weight,
 };
 use uo_types::{Direction, Layer, Notoriety, Point3D, Serial};
 
@@ -183,6 +183,15 @@ struct VitalsJson {
 struct WarModeJson {
     active: bool,
     notoriety: String,
+}
+
+/// `{"account": 7, "slot": 0, "online": false}`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlayerCharacterJson {
+    account: u64,
+    slot: u8,
+    online: bool,
 }
 
 /// `{"Ground": {"pos": {...}}}`, `{"Container": {"container": "0x40000001"}}` or
@@ -419,6 +428,26 @@ impl ComponentJson for WarModeJson {
     }
 }
 
+impl ComponentJson for PlayerCharacterJson {
+    type Domain = PlayerCharacter;
+
+    fn from_domain(value: &PlayerCharacter) -> Self {
+        Self {
+            account: value.account,
+            slot: value.slot,
+            online: value.online,
+        }
+    }
+
+    fn into_domain(self, _context: &str) -> Result<PlayerCharacter, DbError> {
+        Ok(PlayerCharacter {
+            account: self.account,
+            slot: self.slot,
+            online: self.online,
+        })
+    }
+}
+
 impl ComponentJson for LiftOriginJson {
     type Domain = LiftOrigin;
 
@@ -505,6 +534,7 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::Vitals(value) => encode::<VitalsJson>(value),
         SnapshotComponent::WarMode(value) => encode::<WarModeJson>(value),
         SnapshotComponent::LiftOrigin(value) => encode::<LiftOriginJson>(value),
+        SnapshotComponent::PlayerCharacter(value) => encode::<PlayerCharacterJson>(value),
     }
 }
 
@@ -529,6 +559,9 @@ pub(crate) fn decode_component(
         "Vitals" => decode::<VitalsJson>(json, context).map(SnapshotComponent::Vitals),
         "WarMode" => decode::<WarModeJson>(json, context).map(SnapshotComponent::WarMode),
         "LiftOrigin" => decode::<LiftOriginJson>(json, context).map(SnapshotComponent::LiftOrigin),
+        "PlayerCharacter" => {
+            decode::<PlayerCharacterJson>(json, context).map(SnapshotComponent::PlayerCharacter)
+        }
         other => Err(DbError::invalid(
             context,
             format_args!("unknown component type {other:?}"),

@@ -62,7 +62,7 @@ impl CommandRules<'_> {
 }
 
 /// Applies `command` to `world` and returns the mobile it created
-/// ([`GameCommand::EnterWorld`]), if any. A rejected command leaves the world unchanged, except
+/// ([`GameCommand::EnterWorld`] or [`GameCommand::CreateCharacter`]), if any. A rejected command leaves the world unchanged, except
 /// that a terrain step the world refuses halfway may already have turned the mobile.
 pub(crate) fn execute(
     world: &mut EcsrWorld,
@@ -100,6 +100,25 @@ pub(crate) fn execute(
             }
             Ok(None)
         }
+        GameCommand::CreateCharacter {
+            account,
+            slot,
+            name,
+        } => {
+            let (facet, pos) = rules.spawn_point();
+            world
+                .spawn_character(*account, *slot, name.clone(), facet, pos)
+                .map(Some)
+                .map_err(|err| failed(command, &err))
+        }
+        GameCommand::LogIn { mobile } => world
+            .set_character_online(*mobile, true)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::LogOut { mobile } => world
+            .set_character_online(*mobile, false)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::SetWarMode { mobile, war_mode } => world
             .set_war_mode(*mobile, *war_mode)
             .map(|()| None)

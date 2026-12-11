@@ -20,6 +20,7 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
+argon2 = { version = "0.5", features = ["std"] }
 bytes = "1.10"
 flate2 = "1.1"
 md-5 = "0.10"
@@ -58,3 +59,10 @@ todo = "warn"
 dbg_macro = "deny"
 large_futures = "warn"
 
+
+# Password hashing is slow on purpose; unoptimised it makes every debug login and test crawl.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3

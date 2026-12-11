@@ -13,8 +13,8 @@ pub mod world;
 pub use command::{CommandRejection, GameCommand};
 pub use components::{
     AlliedWith, Body, ContainedIn, EquipSlot, EquippedBy, Facing, HeldBy, HostileTo, Hue, InFacet,
-    ItemTag, LiftOrigin, MemberOf, MobileTag, Name, Position, SerialComponent, Stats, Targeting,
-    Vitals, WarMode, Weight,
+    ItemTag, LiftOrigin, MemberOf, MobileTag, Name, PlayerCharacter, Position, SerialComponent,
+    Stats, Targeting, Vitals, WarMode, Weight,
 };
 pub use fact::{ComponentKind, Fact};
 pub use snapshot::{

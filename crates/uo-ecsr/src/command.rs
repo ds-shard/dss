@@ -32,6 +32,25 @@ pub enum GameCommand {
         /// Whether the client asked to run.
         running: bool,
     },
+    /// An account creates a player character, offline at the shard's spawn point.
+    CreateCharacter {
+        /// The account that owns it.
+        account: u64,
+        /// Character slot on that account.
+        slot: u8,
+        /// Character name shown to other players.
+        name: String,
+    },
+    /// A player character comes into the world, where it was when it logged out.
+    LogIn {
+        /// The character.
+        mobile: Serial,
+    },
+    /// A player character leaves the world and stays saved, offline, where it stood.
+    LogOut {
+        /// The character.
+        mobile: Serial,
+    },
     /// A mobile enters or leaves war mode.
     SetWarMode {
         /// The mobile whose war mode changes.
@@ -43,12 +62,14 @@ pub enum GameCommand {
 
 impl GameCommand {
     /// The mobile that issued the command, or `None` when it has none yet
-    /// ([`GameCommand::EnterWorld`] creates its mobile).
+    /// ([`GameCommand::EnterWorld`] and [`GameCommand::CreateCharacter`] create their mobile).
     #[must_use]
     pub const fn actor(&self) -> Option<Serial> {
         match self {
-            Self::EnterWorld { .. } => None,
+            Self::EnterWorld { .. } | Self::CreateCharacter { .. } => None,
             Self::LeaveWorld { mobile }
+            | Self::LogIn { mobile }
+            | Self::LogOut { mobile }
             | Self::Move { mobile, .. }
             | Self::SetWarMode { mobile, .. } => Some(*mobile),
         }

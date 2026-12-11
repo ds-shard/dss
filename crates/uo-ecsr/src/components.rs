@@ -157,3 +157,18 @@ pub struct WarMode {
     /// Base notoriety.
     pub notoriety: Notoriety,
 }
+
+/// Binds a mobile to the login account that plays it: a player character.
+///
+/// The binding lives in the world, so it is saved, logged and rewound with the character. An
+/// offline character keeps its place in its facet but is left out of the spatial index, so
+/// nobody sees it or meets it until its account logs in again.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlayerCharacter {
+    /// Identifier of the account that owns the character.
+    pub account: u64,
+    /// Character slot on that account.
+    pub slot: u8,
+    /// Whether a session is playing the character now.
+    pub online: bool,
+}

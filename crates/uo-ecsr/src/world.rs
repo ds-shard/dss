@@ -9,8 +9,8 @@ use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial};
 
 use crate::components::{
     AlliedWith, Body, ContainedIn, EquipSlot, EquippedBy, Facing, HeldBy, HostileTo, Hue, InFacet,
-    ItemTag, LiftOrigin, MemberOf, MobileTag, Name, Position, SerialComponent, Stats, Targeting,
-    Vitals, WarMode, Weight,
+    ItemTag, LiftOrigin, MemberOf, MobileTag, Name, PlayerCharacter, Position, SerialComponent,
+    Stats, Targeting, Vitals, WarMode, Weight,
 };
 use crate::fact::{ComponentKind, Fact};
 use crate::snapshot::{
@@ -718,6 +718,95 @@ impl EcsrWorld {
         Ok(())
     }
 
+    /// Spawns a new player character of `account` in `slot`, offline at `pos`: it is saved and
+    /// logged like any mobile, and appears once [`Self::set_character_online`] brings it in.
+    pub fn spawn_character(
+        &mut self,
+        account: u64,
+        slot: u8,
+        name: impl Into<String>,
+        facet: Facet,
+        pos: Point3D,
+    ) -> Result<Serial, EcsrError> {
+        let serial = self.spawn_mobile(name, Some("Human"), facet, pos, None)?;
+        let id = self.lookup_id(serial)?;
+        self.set_component(
+            serial,
+            id,
+            SnapshotComponent::PlayerCharacter(PlayerCharacter {
+                account,
+                slot,
+                online: false,
+            }),
+        );
+        self.sync_grid(serial, id);
+        Ok(serial)
+    }
+
+    /// Brings a player character into the world (`online`) or takes it out. Going offline
+    /// first rolls back a drag in progress, so nothing stays on its cursor.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `mobile` is not a player character.
+    pub fn set_character_online(&mut self, mobile: Serial, online: bool) -> Result<(), EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        let character = self
+            .world
+            .entity_from_id(id)
+            .try_get::<&PlayerCharacter>(|c| *c)
+            .ok_or(EcsrError::UnknownSerial(mobile))?;
+        if !online && self.held_item(mobile).is_some() {
+            self.rollback_held_item(mobile)?;
+        }
+        if character.online != online {
+            self.set_component(
+                mobile,
+                id,
+                SnapshotComponent::PlayerCharacter(PlayerCharacter {
+                    online,
+                    ..character
+                }),
+            );
+            self.sync_grid(mobile, id);
+        }
+        Ok(())
+    }
+
+    /// The account binding of `mobile`, if it is a player character.
+    #[must_use]
+    pub fn player_character(&self, mobile: Serial) -> Option<PlayerCharacter> {
+        let id = self.by_serial.get(&mobile).copied()?;
+        self.world
+            .entity_from_id(id)
+            .try_get::<&PlayerCharacter>(|c| *c)
+    }
+
+    /// Every player character, sorted by serial.
+    #[must_use]
+    pub fn characters(&self) -> Vec<(Serial, PlayerCharacter)> {
+        let mut out = Vec::new();
+        self.world
+            .query::<(&SerialComponent, &PlayerCharacter)>()
+            .build()
+            .each(|(serial, character)| out.push((serial.0, *character)));
+        out.sort_by_key(|(serial, _)| *serial);
+        out
+    }
+
+    /// The characters of `account` as `(slot, serial)`, sorted by slot then serial.
+    #[must_use]
+    pub fn characters_of(&self, account: u64) -> Vec<(u8, Serial)> {
+        let mut out: Vec<(u8, Serial)> = self
+            .characters()
+            .into_iter()
+            .filter(|(_, c)| c.account == account)
+            .map(|(serial, c)| (c.slot, serial))
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
     /// The item on `mobile`'s cursor, if any.
     #[must_use]
     pub fn held_item(&self, mobile: Serial) -> Option<Serial> {
@@ -1213,12 +1302,16 @@ impl EcsrWorld {
     }
 
     /// The single choke-point keeping the [`SpatialGrid`] in step with the ECS: an entity is
-    /// indexed exactly when it has a `Position`, a facet, and no container, wearer or holder.
+    /// indexed exactly when it has a `Position`, a facet, no container, wearer or holder, and
+    /// is not an offline [`PlayerCharacter`].
     fn sync_grid(&mut self, serial: Serial, id: Entity) {
         let view = self.world.entity_from_id(id);
         let parented = view.has((ContainedIn::id(), flecs::Wildcard::id()))
             || view.has((EquippedBy::id(), flecs::Wildcard::id()))
-            || view.has((HeldBy::id(), flecs::Wildcard::id()));
+            || view.has((HeldBy::id(), flecs::Wildcard::id()))
+            || view
+                .try_get::<&PlayerCharacter>(|c| !c.online)
+                .unwrap_or(false);
         let kind = if view.has(MobileTag::id()) {
             Some(GridKind::Mobile)
         } else if view.has(ItemTag::id()) {
@@ -1357,6 +1450,7 @@ fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) -> bool {
         ComponentKind::Vitals => remove_owned!(Vitals),
         ComponentKind::WarMode => remove_owned!(WarMode),
         ComponentKind::LiftOrigin => remove_owned!(LiftOrigin),
+        ComponentKind::PlayerCharacter => remove_owned!(PlayerCharacter),
     }
 }
 
@@ -1396,6 +1490,7 @@ fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(Vitals);
     owned!(WarMode);
     owned!(LiftOrigin);
+    owned!(PlayerCharacter);
     out.sort_by_key(SnapshotComponent::type_name);
     out
 }
@@ -1414,6 +1509,7 @@ fn apply_components(view: EntityView<'_>, components: &[SnapshotComponent]) {
             SnapshotComponent::Vitals(c) => view.set(c),
             SnapshotComponent::WarMode(c) => view.set(c),
             SnapshotComponent::LiftOrigin(c) => view.set(c),
+            SnapshotComponent::PlayerCharacter(c) => view.set(c),
         };
     }
 }

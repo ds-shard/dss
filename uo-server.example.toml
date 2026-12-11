@@ -19,3 +19,8 @@ port = 2593
 # Days of whole op-log history to keep (any tick can be rebuilt or rewound to). Older history
 # keeps one world per day and drops the rest. Default 7.
 # history_days = 7
+
+# Whether a login with an unknown account name creates that account with the password it gave
+# (needs db_path). Set to false to allow only accounts made beforehand with
+# `uo-server --add-account <name>` (password on stdin, shard stopped). Default true.
+# auto_create_accounts = true

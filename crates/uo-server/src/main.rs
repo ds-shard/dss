@@ -6,6 +6,7 @@
 
 use std::env;
 use std::fs;
+use std::io::{self, BufRead};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -17,8 +18,8 @@ use tracing_subscriber::EnvFilter;
 use uo_net::NetConfig;
 use uo_types::ClientVersion;
 use uo_world::{
-    Branch, Retention, ShardConfig, TimelineStart, branches, open_client_data, replay_op_log,
-    spawn_shard, world_at_tick,
+    Branch, Retention, ShardConfig, TimelineStart, add_account, branches, open_client_data,
+    replay_op_log, reset_password, spawn_shard, world_at_tick,
 };
 
 const DEFAULT_IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -37,6 +38,8 @@ struct FileConfig {
     db_path: Option<PathBuf>,
     /// Days of whole op-log history to keep; older history keeps one world per day.
     history_days: Option<u16>,
+    /// Whether a login with an unknown account name creates the account (default `true`).
+    auto_create_accounts: Option<bool>,
 }
 
 impl FileConfig {
@@ -70,7 +73,17 @@ struct CliArgs {
     branches: bool,
     branch: Option<u64>,
     rewind_to: Option<u64>,
+    account: Option<AccountAction>,
     show_help: bool,
+}
+
+/// An account change made with the shard stopped; the password is read from stdin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum AccountAction {
+    /// `--add-account <name>`.
+    Add(String),
+    /// `--reset-password <name>`.
+    ResetPassword(String),
 }
 
 /// Fully resolved settings the shard boots with.
@@ -90,6 +103,10 @@ struct CliOptions {
     timeline: TimelineStart,
     /// How much op-log history the shard keeps.
     history_retention: Retention,
+    /// Whether a login with an unknown account name creates the account.
+    auto_create_accounts: bool,
+    /// Change an account in `db_path` and exit instead of serving.
+    account: Option<AccountAction>,
 }
 
 fn parse_args<I>(args: I) -> Result<CliArgs, String>
@@ -143,11 +160,36 @@ where
             "--at-tick" => cli.at_tick = Some(number(&flag, &value("tick")?)?),
             "--branch" => cli.branch = Some(number(&flag, &value("id")?)?),
             "--rewind-to" => cli.rewind_to = Some(number(&flag, &value("tick")?)?),
+            "--add-account" => {
+                cli.account = Some(AccountAction::Add(value("name")?));
+            }
+            "--reset-password" => {
+                cli.account = Some(AccountAction::ResetPassword(value("name")?));
+            }
             other => {
                 return Err(format!(
                     "unknown argument '{other}'. Run with --help for usage."
                 ));
             }
+        }
+    }
+    if let Some(action) = &cli.account {
+        let flag = match action {
+            AccountAction::Add(_) => "--add-account",
+            AccountAction::ResetPassword(_) => "--reset-password",
+        };
+        let other = [
+            cli.replay.then_some("--replay"),
+            cli.at_tick.map(|_| "--at-tick"),
+            cli.branches.then_some("--branches"),
+            cli.branch.map(|_| "--branch"),
+            cli.rewind_to.map(|_| "--rewind-to"),
+        ]
+        .into_iter()
+        .flatten()
+        .next();
+        if let Some(other) = other {
+            return Err(format!("{flag} cannot be used with {other}"));
         }
     }
     let readers: Vec<&str> = [
@@ -210,6 +252,8 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
             },
             None => Retention::WEEK_THEN_DAILY,
         },
+        auto_create_accounts: file.auto_create_accounts.unwrap_or(true),
+        account: cli.account,
     }
 }
 
@@ -266,6 +310,11 @@ fn print_usage() {
         "        --rewind-to <tick>    Boot from the world as it was at the end of <tick>, on"
     );
     println!("                              a new timeline branch; the branch it leaves is kept");
+    println!("        --add-account <name>  Create an account in the database, with the password");
+    println!("                              read from stdin, and exit. The shard must be stopped");
+    println!("        --reset-password <name>");
+    println!("                              Replace an account's password, read from stdin, and");
+    println!("                              exit. The shard must be stopped");
     println!("    -h, --help                Print help information");
 }
 
@@ -305,6 +354,10 @@ async fn main() -> ExitCode {
     config.db_path = opts.db_path;
     config.timeline = opts.timeline;
     config.history_retention = Some(opts.history_retention);
+    config.auto_create_accounts = opts.auto_create_accounts;
+    if let Some(action) = &opts.account {
+        return run_account(&config, action);
+    }
     // These read only the database, so they need no client data.
     if let Some(tick) = opts.at_tick {
         return run_at_tick(&config, tick);
@@ -363,6 +416,33 @@ async fn main() -> ExitCode {
     shard.shutdown_and_wait().await;
     info!("uo-server stopped cleanly");
     ExitCode::SUCCESS
+}
+
+/// Creates an account or replaces its password, with the password read from one line of stdin.
+fn run_account(config: &ShardConfig, action: &AccountAction) -> ExitCode {
+    let mut line = String::new();
+    if let Err(err) = io::stdin().lock().read_line(&mut line) {
+        eprintln!("error: reading the password from stdin: {err}");
+        return ExitCode::FAILURE;
+    }
+    let password = line.trim_end_matches(['\r', '\n']);
+    let (result, done) = match action {
+        AccountAction::Add(name) => (add_account(config, name, password), "created"),
+        AccountAction::ResetPassword(name) => {
+            (reset_password(config, name, password), "password replaced")
+        }
+    };
+    match result {
+        Ok(()) => {
+            let (AccountAction::Add(name) | AccountAction::ResetPassword(name)) = action;
+            println!("account '{}': {done}", name.trim());
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// Replays the op-log of the configured database (RFC-0008 invariant 2) and prints the report.
@@ -462,6 +542,9 @@ mod tests {
         assert_eq!(opts.data_dir, Some(PathBuf::from("/repo/../UO")));
         assert_eq!(opts.db_path, Some(PathBuf::from("/abs/w.db")));
         assert_eq!(opts.history_retention, Retention::WEEK_THEN_DAILY);
+        assert!(opts.auto_create_accounts);
+        let file = FileConfig::parse("auto_create_accounts = false\n", Path::new("/repo"))?;
+        assert!(!resolve(args(&[])?, file).auto_create_accounts);
         let file = FileConfig::parse("history_days = 30\n", Path::new("/repo"))?;
         assert_eq!(
             resolve(args(&[])?, file).history_retention.full,
@@ -510,6 +593,16 @@ mod tests {
                 rewind_to: Some(120)
             }
         );
+        let opts = resolve(
+            args(&["--add-account", "Ann", "--db-path", "w.db"])?,
+            FileConfig::default(),
+        );
+        assert_eq!(opts.account, Some(AccountAction::Add("Ann".to_string())));
+        let opts = resolve(args(&["--reset-password=Ann"])?, FileConfig::default());
+        assert_eq!(
+            opts.account,
+            Some(AccountAction::ResetPassword("Ann".to_string()))
+        );
         let opts = resolve(args(&["--branches"])?, FileConfig::default());
         assert!(opts.branches);
         assert_eq!(opts.timeline, TimelineStart::default());
@@ -555,5 +648,8 @@ mod tests {
         assert!(args(&["--branch", "main"]).is_err());
         assert!(args(&["--rewind-to", "3", "--at-tick", "3"]).is_err());
         assert!(args(&["--branch", "1", "--branches"]).is_err());
+        assert!(args(&["--add-account"]).is_err());
+        assert!(args(&["--add-account", "Ann", "--replay"]).is_err());
+        assert!(args(&["--reset-password", "Ann", "--rewind-to", "3"]).is_err());
     }
 }

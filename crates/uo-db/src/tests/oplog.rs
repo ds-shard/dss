@@ -37,6 +37,10 @@ fn every_kind_of_fact() -> Vec<Fact> {
     let ring = world.spawn_item("Ring", None, Some(0x108A)).expect("ring");
     world.put_in_container(ring, pouch).expect("contain");
     world.equip_item(ring, hero, Layer::Ring).expect("equip");
+    let ann = world
+        .spawn_character(7, 0, "Ann", Facet::Felucca, Point3D::new(1497, 1629, 10))
+        .expect("character");
+    world.set_character_online(ann, true).expect("log in");
     let mut facts = world.drain_facts();
     // Written by the shard for a session mobile, never by a world method.
     facts.push(Fact::ReserveSerial {
@@ -486,6 +490,19 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             GameCommand::LeaveWorld { mobile },
             Err(CommandRejection::Failed),
         ),
+        record(
+            GameCommand::CreateCharacter {
+                account: 7,
+                slot: 0,
+                name: "Ann".to_string(),
+            },
+            Ok(()),
+        ),
+        record(GameCommand::LogIn { mobile }, Ok(())),
+        record(
+            GameCommand::LogOut { mobile },
+            Err(CommandRejection::Failed),
+        ),
     ]
 }
 
@@ -568,7 +585,7 @@ fn every_command_kind_round_trips_through_the_log() -> Result<(), DbError> {
     assert!(db.facts_after(0)?.is_empty(), "commands are not facts");
     assert_eq!(
         db.commands_after(3)?.len(),
-        2,
+        5,
         "commands_after starts after the given op"
     );
     Ok(())
@@ -590,8 +607,8 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
         stmt.query_map([], |row| row.get(0))?
             .collect::<Result<_, _>>()?
     };
-    assert_eq!(kinds, [100, 102, 102, 103, 101]);
-    let payloads: Vec<String> = (1..=5).map(|id| payload_of(&db, id)).collect();
+    assert_eq!(kinds, [100, 102, 102, 103, 101, 104, 105, 106]);
+    let payloads: Vec<String> = (1..=8).map(|id| payload_of(&db, id)).collect();
     assert_eq!(
         payloads,
         [
@@ -599,6 +616,9 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             r#"{"mobile":"0x00000001","direction":7,"running":true,"result":"ok"}"#,
             r#"{"mobile":"0x00000001","direction":0,"running":false,"result":"blocked"}"#,
             r#"{"mobile":"0x00000001","war_mode":true,"result":"ok"}"#,
+            r#"{"mobile":"0x00000001","result":"failed"}"#,
+            r#"{"account":7,"slot":0,"name":"Ann","result":"ok"}"#,
+            r#"{"mobile":"0x00000001","result":"ok"}"#,
             r#"{"mobile":"0x00000001","result":"failed"}"#,
         ]
     );
