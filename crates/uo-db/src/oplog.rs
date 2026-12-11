@@ -1,24 +1,33 @@
-//! The op-log (RFC-0008): tick-stamped facts and the checkpoints they are replayed from.
+//! The op-log (RFC-0008): tick-stamped commands and facts, and the checkpoints facts are
+//! replayed from.
 //!
-//! Every [`Fact`] an `EcsrWorld` emits is appended to the `ops` table, one transaction per tick
-//! batch. A checkpoint is the saved world (the relational tables) plus the id of the newest
-//! fact it already contains, so recovery is "load the newest checkpoint, then apply every fact
-//! after it" ([`WorldDb::load_recovery`]).
+//! Each tick is appended to the `ops` table in one transaction ([`WorldDb::append_tick`]): every
+//! [`GameCommand`] the shard applied, with its outcome, followed by the [`Fact`]s it caused, and
+//! then the facts no command caused. A checkpoint is the saved world (the relational tables) plus
+//! the id of the newest op it already reflects, so recovery is "load the newest checkpoint, then
+//! apply every fact after it" ([`WorldDb::load_recovery`]). Recovery never re-runs commands:
+//! facts are the source of truth for state, commands for causality.
 //!
 //! # Storage format
 //!
-//! * `ops.kind` says which [`Fact`] variant a row holds ([`OpKind`]); `ops.payload` is that
-//!   fact's JSON document as UTF-8 bytes. Component values reuse the snapshot's component
-//!   encoding (`crate::mapping`), so the world has one encoder.
-//! * Only branch `0` is written today. `ops.cause` stays `NULL` until commands are logged
-//!   (RFC-0008 phase 3).
+//! * `ops.kind` says what a row holds: a [`Fact`] variant ([`OpKind`], codes 1 to 99) or a
+//!   [`GameCommand`] variant ([`CommandKind`], codes from 100). `ops.payload` is the row's JSON
+//!   document as UTF-8 bytes. Component values reuse the snapshot's component encoding
+//!   (`crate::mapping`), so the world has one encoder.
+//! * A fact's `ops.cause` is the id of the command row that caused it, or `NULL`. A command's
+//!   `ops.cause` is always `NULL`.
+//! * Only branch `0` is written today.
 //! * `ops` is append-only: triggers reject every `UPDATE` and `DELETE`.
 
 use std::fmt;
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use uo_ecsr::{ComponentKind, Fact, RelationKind, RelationTarget, SnapshotRelation, WorldSnapshot};
+use uo_ecsr::{
+    CommandRejection, ComponentKind, Fact, GameCommand, RelationKind, RelationTarget,
+    SnapshotRelation, WorldSnapshot,
+};
+use uo_types::Direction;
 
 use crate::WorldDb;
 use crate::error::DbError;
@@ -28,6 +37,41 @@ use crate::world::{check_format_version, read_world, write_world};
 /// The only timeline branch written before rewind exists (RFC-0008 phase 4).
 const MAIN_BRANCH: i64 = 0;
 
+/// `ops.kind` codes below this hold facts; codes from it hold commands.
+const FIRST_COMMAND_KIND: i64 = 100;
+
+/// A command the shard applied, with its outcome.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandRecord {
+    /// What was asked.
+    pub command: GameCommand,
+    /// `Ok` if the world applied it, or why it refused.
+    pub result: Result<(), CommandRejection>,
+}
+
+/// One part of a tick batch for [`WorldDb::append_tick`]: a command and the facts it caused, or
+/// (with no command) facts that no command caused.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LogEntry {
+    /// The command applied, if any.
+    pub command: Option<CommandRecord>,
+    /// The facts it caused, in the order they happened.
+    pub facts: Vec<Fact>,
+}
+
+/// One command read back from the op-log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoggedCommand {
+    /// Position in the log, shared with facts. Ids only grow and are never reused.
+    pub id: u64,
+    /// Simulation tick the command was applied in.
+    pub tick: u64,
+    /// Order of the row within its tick, from `0`.
+    pub seq: u32,
+    /// The command and its outcome.
+    pub record: CommandRecord,
+}
+
 /// One fact read back from the op-log.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoggedFact {
@@ -35,8 +79,10 @@ pub struct LoggedFact {
     pub id: u64,
     /// Simulation tick the fact happened in.
     pub tick: u64,
-    /// Order of the fact within its tick, from `0`.
+    /// Order of the row within its tick, from `0`. Commands and facts share the numbering.
     pub seq: u32,
+    /// Id of the command that caused the fact, or `None` when no command did.
+    pub cause: Option<u64>,
     /// The state change itself.
     pub fact: Fact,
 }
@@ -85,8 +131,8 @@ struct LogHead {
 
 /// The stored code of each [`Fact`] variant in `ops.kind`.
 ///
-/// Codes are part of the on-disk format: never renumber one. Command records (phase 3) will
-/// use codes from 100 upwards.
+/// Codes are part of the on-disk format: never renumber one. Fact codes stay below
+/// [`FIRST_COMMAND_KIND`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OpKind {
     Spawn = 1,
@@ -127,6 +173,82 @@ impl OpKind {
             _ => return None,
         })
     }
+}
+
+/// The stored code of each [`GameCommand`] variant in `ops.kind`.
+///
+/// Codes are part of the on-disk format: never renumber one. Command codes start at
+/// [`FIRST_COMMAND_KIND`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CommandKind {
+    EnterWorld = 100,
+    LeaveWorld = 101,
+    Move = 102,
+    SetWarMode = 103,
+}
+
+impl CommandKind {
+    const fn of(command: &GameCommand) -> Self {
+        match command {
+            GameCommand::EnterWorld { .. } => Self::EnterWorld,
+            GameCommand::LeaveWorld { .. } => Self::LeaveWorld,
+            GameCommand::Move { .. } => Self::Move,
+            GameCommand::SetWarMode { .. } => Self::SetWarMode,
+        }
+    }
+
+    const fn code(self) -> i64 {
+        self as i64
+    }
+
+    const fn from_code(code: i64) -> Option<Self> {
+        Some(match code {
+            100 => Self::EnterWorld,
+            101 => Self::LeaveWorld,
+            102 => Self::Move,
+            103 => Self::SetWarMode,
+            _ => return None,
+        })
+    }
+}
+
+/// `ok` for an applied command, otherwise the [`CommandRejection`] code.
+const RESULT_OK: &str = "ok";
+
+/// `{"name": "Ann", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EnterWorldJson {
+    name: String,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LeaveWorldJson {
+    mobile: String,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "direction": 2, "running": false, "result": "blocked"}`;
+/// `direction` is the facing code `0` (north) to `7`.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MoveJson {
+    mobile: String,
+    direction: u8,
+    running: bool,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "war_mode": true, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetWarModeJson {
+    mobile: String,
+    war_mode: bool,
+    result: String,
 }
 
 /// `{"serial": "0x00000001", "mobile": true, "prefab": "Human"}` (`prefab` may be `null`).
@@ -183,27 +305,50 @@ struct FactionJson {
 }
 
 impl WorldDb {
-    /// Appends the facts of one tick to the op-log, all or nothing, and returns the id of the
-    /// last one (`None`, without touching the database, when `facts` is empty).
-    ///
-    /// Facts are numbered `seq = 0, 1, ...` in the order given. A second batch for the same
-    /// tick continues that numbering.
+    /// Appends the facts of one tick that no command caused, all or nothing; see
+    /// [`WorldDb::append_tick`].
     ///
     /// # Errors
     ///
-    /// Returns [`DbError::InvalidOpLog`] if `tick` is older than a fact or checkpoint already
+    /// As for [`WorldDb::append_tick`].
+    pub fn append_facts(&mut self, tick: u64, facts: &[Fact]) -> Result<Option<u64>, DbError> {
+        let rows = facts
+            .iter()
+            .map(|fact| Row::fact(fact, false))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.append_rows(tick, &rows)
+    }
+
+    /// Appends one tick batch to the op-log, all or nothing, and returns the id of the last row
+    /// written (`None`, without touching the database, when the batch holds nothing).
+    ///
+    /// Entries are written in the order given: each command first, then the facts it caused,
+    /// whose `cause` is the command's id. Rows are numbered `seq = 0, 1, ...` within the tick;
+    /// a second batch for the same tick continues that numbering.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbError::InvalidOpLog`] if `tick` is older than an op or checkpoint already
     /// recorded (the log only moves forward), or does not fit SQLite's integer range, and
     /// [`DbError::Sqlite`] if the write fails.
-    pub fn append_facts(&mut self, tick: u64, facts: &[Fact]) -> Result<Option<u64>, DbError> {
-        if facts.is_empty() {
+    pub fn append_tick(&mut self, tick: u64, entries: &[LogEntry]) -> Result<Option<u64>, DbError> {
+        let mut rows = Vec::new();
+        for entry in entries {
+            if let Some(record) = &entry.command {
+                rows.push(Row::command(record)?);
+            }
+            for fact in &entry.facts {
+                rows.push(Row::fact(fact, entry.command.is_some())?);
+            }
+        }
+        self.append_rows(tick, &rows)
+    }
+
+    fn append_rows(&mut self, tick: u64, rows: &[Row]) -> Result<Option<u64>, DbError> {
+        if rows.is_empty() {
             return Ok(None);
         }
         let stored_tick = to_sql_int(tick, "tick")?;
-        let mut rows = Vec::with_capacity(facts.len());
-        for fact in facts {
-            rows.push((OpKind::of(fact).code(), encode_fact(fact)?));
-        }
-
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -214,14 +359,26 @@ impl WorldDb {
             |row| row.get(0),
         )?;
         let mut last_id = 0;
+        let mut last_command = None;
         {
             let mut stmt = tx.prepare_cached(
                 "INSERT INTO ops (branch, tick, seq, kind, cause, payload) \
-                 VALUES (?1, ?2, ?3, ?4, NULL, ?5)",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             )?;
-            for (seq, (kind, payload)) in (first_seq..).zip(&rows) {
-                stmt.execute(params![MAIN_BRANCH, stored_tick, seq, kind, payload])?;
+            for (seq, row) in (first_seq..).zip(rows) {
+                let cause = if row.caused { last_command } else { None };
+                stmt.execute(params![
+                    MAIN_BRANCH,
+                    stored_tick,
+                    seq,
+                    row.kind,
+                    cause,
+                    row.payload
+                ])?;
                 last_id = tx.last_insert_rowid();
+                if row.kind >= FIRST_COMMAND_KIND {
+                    last_command = Some(last_id);
+                }
             }
         }
         tx.commit()?;
@@ -264,8 +421,8 @@ impl WorldDb {
         read_latest_checkpoint(&self.conn)
     }
 
-    /// Every fact logged after the fact with id `op_id`, in log order. `facts_after(0)` is the
-    /// whole log.
+    /// Every fact logged after the op with id `op_id`, in log order, without the commands.
+    /// `facts_after(0)` is every fact in the log.
     ///
     /// # Errors
     ///
@@ -273,6 +430,40 @@ impl WorldDb {
     /// kind, a payload this build cannot decode, numbers out of range).
     pub fn facts_after(&self, op_id: u64) -> Result<Vec<LoggedFact>, DbError> {
         read_facts_after(&self.conn, op_id)
+    }
+
+    /// Every command logged after the op with id `op_id`, in log order, without the facts.
+    /// `commands_after(0)` is every command in the log.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbError::InvalidOpLog`] naming the first row that is malformed (an unknown
+    /// kind, a payload this build cannot decode, numbers out of range).
+    pub fn commands_after(&self, op_id: u64) -> Result<Vec<LoggedCommand>, DbError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, tick, seq, kind, payload FROM ops \
+             WHERE branch = ?1 AND id > ?2 AND kind >= ?3 ORDER BY id",
+        )?;
+        let mut rows = stmt.query(params![
+            MAIN_BRANCH,
+            to_sql_int(op_id, "op id")?,
+            FIRST_COMMAND_KIND
+        ])?;
+        let mut commands = Vec::new();
+        while let Some(row) = rows.next()? {
+            let id: i64 = row.get(0)?;
+            let context = OpContext(id);
+            let (tick, seq) = read_position(row, context)?;
+            let kind: i64 = row.get(3)?;
+            let payload: Vec<u8> = row.get(4)?;
+            commands.push(LoggedCommand {
+                id: from_sql_int(id, "ops.id")?,
+                tick,
+                seq,
+                record: decode_command(kind, &payload, context)?,
+            });
+        }
+        Ok(commands)
     }
 
     /// The newest checkpoint with its world and the facts logged after it, or `None` for a
@@ -396,26 +587,68 @@ fn read_latest_checkpoint(conn: &Connection) -> Result<Option<Checkpoint>, DbErr
 
 fn read_facts_after(conn: &Connection, op_id: u64) -> Result<Vec<LoggedFact>, DbError> {
     let mut stmt = conn.prepare(
-        "SELECT id, tick, seq, kind, payload FROM ops WHERE branch = ?1 AND id > ?2 ORDER BY id",
+        "SELECT id, tick, seq, kind, payload, cause FROM ops \
+         WHERE branch = ?1 AND id > ?2 AND kind < ?3 ORDER BY id",
     )?;
-    let mut rows = stmt.query(params![MAIN_BRANCH, to_sql_int(op_id, "op id")?])?;
+    let mut rows = stmt.query(params![
+        MAIN_BRANCH,
+        to_sql_int(op_id, "op id")?,
+        FIRST_COMMAND_KIND
+    ])?;
     let mut facts = Vec::new();
     while let Some(row) = rows.next()? {
         let id: i64 = row.get(0)?;
         let context = OpContext(id);
-        let tick: i64 = row.get(1)?;
-        let seq: i64 = row.get(2)?;
+        let (tick, seq) = read_position(row, context)?;
         let kind: i64 = row.get(3)?;
         let payload: Vec<u8> = row.get(4)?;
+        let cause: Option<i64> = row.get(5)?;
         facts.push(LoggedFact {
             id: from_sql_int(id, "ops.id")?,
-            tick: from_sql_int(tick, "ops.tick")?,
-            seq: u32::try_from(seq)
-                .map_err(|_| context.error(format_args!("seq {seq} is outside the u32 range")))?,
+            tick,
+            seq,
+            cause: cause.map(|c| from_sql_int(c, "ops.cause")).transpose()?,
             fact: decode_fact(kind, &payload, context)?,
         });
     }
     Ok(facts)
+}
+
+/// Reads the `tick` (column 1) and `seq` (column 2) of an `ops` row.
+fn read_position(row: &rusqlite::Row<'_>, context: OpContext) -> Result<(u64, u32), DbError> {
+    let tick: i64 = row.get(1)?;
+    let seq: i64 = row.get(2)?;
+    Ok((
+        from_sql_int(tick, "ops.tick")?,
+        u32::try_from(seq)
+            .map_err(|_| context.error(format_args!("seq {seq} is outside the u32 range")))?,
+    ))
+}
+
+/// One `ops` row ready to insert.
+struct Row {
+    kind: i64,
+    payload: Vec<u8>,
+    /// Whether the row is a fact caused by the command written just before it.
+    caused: bool,
+}
+
+impl Row {
+    fn fact(fact: &Fact, caused: bool) -> Result<Self, DbError> {
+        Ok(Self {
+            kind: OpKind::of(fact).code(),
+            payload: encode_fact(fact)?,
+            caused,
+        })
+    }
+
+    fn command(record: &CommandRecord) -> Result<Self, DbError> {
+        Ok(Self {
+            kind: CommandKind::of(&record.command).code(),
+            payload: encode_command(record)?,
+            caused: false,
+        })
+    }
 }
 
 /// Names one `ops` row in error messages.
@@ -547,6 +780,98 @@ fn parse_payload<J: DeserializeOwned>(payload: &[u8], context: OpContext) -> Res
     }
     serde_json::from_slice(payload)
         .map_err(|err| context.error(format_args!("malformed payload ({err})")))
+}
+
+/// The JSON payload of a command record, as stored in `ops.payload`.
+fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
+    let result = match record.result {
+        Ok(()) => RESULT_OK.to_string(),
+        Err(rejection) => rejection.as_str().to_string(),
+    };
+    let json = match &record.command {
+        GameCommand::EnterWorld { name } => serde_json::to_vec(&EnterWorldJson {
+            name: name.clone(),
+            result,
+        }),
+        GameCommand::LeaveWorld { mobile } => serde_json::to_vec(&LeaveWorldJson {
+            mobile: mobile.to_string(),
+            result,
+        }),
+        GameCommand::Move {
+            mobile,
+            direction,
+            running,
+        } => serde_json::to_vec(&MoveJson {
+            mobile: mobile.to_string(),
+            direction: *direction as u8,
+            running: *running,
+            result,
+        }),
+        GameCommand::SetWarMode { mobile, war_mode } => serde_json::to_vec(&SetWarModeJson {
+            mobile: mobile.to_string(),
+            war_mode: *war_mode,
+            result,
+        }),
+    };
+    json.map_err(DbError::from)
+}
+
+/// Rebuilds the command record stored with `kind` and `payload`.
+fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<CommandRecord, DbError> {
+    let kind = CommandKind::from_code(kind)
+        .ok_or_else(|| context.error(format_args!("unknown op kind {kind}")))?;
+    let serial =
+        |text: &str| parse_serial(text, &context.to_string()).map_err(|err| context.wrap(err));
+    let result = |code: &str| -> Result<Result<(), CommandRejection>, DbError> {
+        if code == RESULT_OK {
+            return Ok(Ok(()));
+        }
+        CommandRejection::parse(code)
+            .map(Err)
+            .ok_or_else(|| context.error(format_args!("unknown command result {code:?}")))
+    };
+    Ok(match kind {
+        CommandKind::EnterWorld => {
+            let json: EnterWorldJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::EnterWorld { name: json.name },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::LeaveWorld => {
+            let json: LeaveWorldJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::LeaveWorld {
+                    mobile: serial(&json.mobile)?,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::Move => {
+            let json: MoveJson = parse_payload(payload, context)?;
+            if json.direction > Direction::FACING_MASK {
+                return Err(context.error(format_args!("unknown direction {}", json.direction)));
+            }
+            CommandRecord {
+                command: GameCommand::Move {
+                    mobile: serial(&json.mobile)?,
+                    direction: Direction::from_wire(json.direction).0,
+                    running: json.running,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::SetWarMode => {
+            let json: SetWarModeJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::SetWarMode {
+                    mobile: serial(&json.mobile)?,
+                    war_mode: json.war_mode,
+                },
+                result: result(&json.result)?,
+            }
+        }
+    })
 }
 
 /// Stores an unsigned counter in an SQLite integer column.

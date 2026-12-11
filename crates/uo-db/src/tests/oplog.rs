@@ -2,14 +2,14 @@
 
 use rusqlite::Connection;
 use uo_ecsr::{
-    ComponentKind, EcsrWorld, Fact, Hue, RelationKind, RelationTarget, SnapshotComponent,
-    SnapshotRelation,
+    CommandRejection, ComponentKind, EcsrWorld, Fact, GameCommand, Hue, RelationKind,
+    RelationTarget, SnapshotComponent, SnapshotRelation,
 };
-use uo_types::{Facet, Layer, Point3D, Serial};
+use uo_types::{Direction, Facet, Layer, Point3D, Serial};
 
 use super::{count, empty_snapshot, raw, rich_snapshot};
 use crate::schema::{MIGRATIONS, migrate};
-use crate::{Checkpoint, DbError, WorldDb};
+use crate::{Checkpoint, CommandRecord, DbError, LogEntry, WorldDb};
 
 /// Facts from a live world that cover every [`Fact`] variant.
 fn every_kind_of_fact() -> Vec<Fact> {
@@ -428,5 +428,241 @@ fn a_world_saved_before_the_op_log_becomes_the_first_checkpoint() -> Result<(), 
     // Without a saved world there is nothing to turn into a checkpoint.
     let fresh = WorldDb::open_in_memory()?;
     assert_eq!(count(&fresh.conn, "checkpoints")?, 0);
+    Ok(())
+}
+
+fn record(command: GameCommand, result: Result<(), CommandRejection>) -> CommandRecord {
+    CommandRecord { command, result }
+}
+
+/// One record of every [`GameCommand`] variant, covering both outcomes and every rejection.
+fn every_kind_of_command() -> Vec<CommandRecord> {
+    let mobile = Serial::new(1);
+    vec![
+        record(
+            GameCommand::EnterWorld {
+                name: "Ann \"the Bold\"".to_string(),
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::Move {
+                mobile,
+                direction: Direction::Up,
+                running: true,
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::Move {
+                mobile,
+                direction: Direction::North,
+                running: false,
+            },
+            Err(CommandRejection::Blocked),
+        ),
+        record(
+            GameCommand::SetWarMode {
+                mobile,
+                war_mode: true,
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::LeaveWorld { mobile },
+            Err(CommandRejection::Failed),
+        ),
+    ]
+}
+
+#[test]
+fn commands_and_the_facts_they_caused_share_one_tick_batch() -> Result<(), DbError> {
+    let mut db = WorldDb::open_in_memory()?;
+    db.save_checkpoint(&empty_snapshot(), 0)?;
+    let commands = every_kind_of_command();
+    let entries = vec![
+        LogEntry {
+            command: Some(commands[0].clone()),
+            facts: vec![hue(1, 1), hue(1, 2)],
+        },
+        LogEntry {
+            command: Some(commands[2].clone()),
+            facts: Vec::new(),
+        },
+        LogEntry {
+            command: None,
+            facts: vec![hue(2, 3)],
+        },
+        LogEntry {
+            command: Some(commands[3].clone()),
+            facts: vec![hue(1, 4)],
+        },
+    ];
+    let last = db.append_tick(5, &entries)?;
+    assert_eq!(last, Some(7), "4 facts and 3 commands");
+
+    let logged_commands = db.commands_after(0)?;
+    assert_eq!(
+        logged_commands
+            .iter()
+            .map(|c| (c.id, c.seq, c.record.clone()))
+            .collect::<Vec<_>>(),
+        [
+            (1, 0, commands[0].clone()),
+            (4, 3, commands[2].clone()),
+            (6, 5, commands[3].clone()),
+        ]
+    );
+    assert!(logged_commands.iter().all(|c| c.tick == 5));
+
+    let facts = db.facts_after(0)?;
+    assert_eq!(
+        facts
+            .iter()
+            .map(|f| (f.id, f.seq, f.cause, f.fact.clone()))
+            .collect::<Vec<_>>(),
+        [
+            (2, 1, Some(1), hue(1, 1)),
+            (3, 2, Some(1), hue(1, 2)),
+            (5, 4, None, hue(2, 3)),
+            (7, 6, Some(6), hue(1, 4)),
+        ],
+        "a fact points at the command logged before it in its entry; others have no cause"
+    );
+    Ok(())
+}
+
+#[test]
+fn every_command_kind_round_trips_through_the_log() -> Result<(), DbError> {
+    let mut db = WorldDb::open_in_memory()?;
+    let commands = every_kind_of_command();
+    let entries: Vec<LogEntry> = commands
+        .iter()
+        .map(|record| LogEntry {
+            command: Some(record.clone()),
+            facts: Vec::new(),
+        })
+        .collect();
+    db.append_tick(1, &entries)?;
+    assert_eq!(
+        db.commands_after(0)?
+            .into_iter()
+            .map(|c| c.record)
+            .collect::<Vec<_>>(),
+        commands
+    );
+    assert!(db.facts_after(0)?.is_empty(), "commands are not facts");
+    assert_eq!(
+        db.commands_after(3)?.len(),
+        2,
+        "commands_after starts after the given op"
+    );
+    Ok(())
+}
+
+#[test]
+fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
+    let mut db = WorldDb::open_in_memory()?;
+    let entries: Vec<LogEntry> = every_kind_of_command()
+        .into_iter()
+        .map(|record| LogEntry {
+            command: Some(record),
+            facts: Vec::new(),
+        })
+        .collect();
+    db.append_tick(1, &entries)?;
+    let kinds: Vec<i64> = {
+        let mut stmt = db.conn.prepare("SELECT kind FROM ops ORDER BY id")?;
+        stmt.query_map([], |row| row.get(0))?
+            .collect::<Result<_, _>>()?
+    };
+    assert_eq!(kinds, [100, 102, 102, 103, 101]);
+    let payloads: Vec<String> = (1..=5).map(|id| payload_of(&db, id)).collect();
+    assert_eq!(
+        payloads,
+        [
+            r#"{"name":"Ann \"the Bold\"","result":"ok"}"#,
+            r#"{"mobile":"0x00000001","direction":7,"running":true,"result":"ok"}"#,
+            r#"{"mobile":"0x00000001","direction":0,"running":false,"result":"blocked"}"#,
+            r#"{"mobile":"0x00000001","war_mode":true,"result":"ok"}"#,
+            r#"{"mobile":"0x00000001","result":"failed"}"#,
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_batch_of_commands_alone_is_written_and_counts_toward_the_checkpoint() -> Result<(), DbError> {
+    let mut db = WorldDb::open_in_memory()?;
+    db.save_checkpoint(&empty_snapshot(), 0)?;
+    assert_eq!(db.append_tick(1, &[LogEntry::default()])?, None);
+    assert_eq!(count(&db.conn, "ops")?, 0, "an empty entry writes nothing");
+
+    let enter = every_kind_of_command().swap_remove(0);
+    db.append_tick(
+        2,
+        &[LogEntry {
+            command: Some(enter),
+            facts: Vec::new(),
+        }],
+    )?;
+    let checkpoint = db.save_checkpoint(&empty_snapshot(), 2)?;
+    assert_eq!(checkpoint.last_op_id, 1);
+    db.append_facts(3, &[hue(1, 1)])?;
+
+    let recovery = db.load_recovery()?.expect("something to recover");
+    assert_eq!(
+        recovery
+            .facts
+            .iter()
+            .map(|op| (op.id, op.cause, op.fact.clone()))
+            .collect::<Vec<_>>(),
+        [(2, None, hue(1, 1))],
+        "recovery replays facts only"
+    );
+    Ok(())
+}
+
+#[test]
+fn malformed_command_rows_are_errors_that_name_the_row() -> Result<(), DbError> {
+    let planted = [
+        (
+            "150",
+            r#"{"mobile":"0x00000001","result":"ok"}"#,
+            "unknown op kind 150",
+        ),
+        ("101", r#"{"mobile":"0x00000001"}"#, "malformed payload"),
+        (
+            "101",
+            r#"{"mobile":"0x00000001","result":"nope"}"#,
+            "unknown command result",
+        ),
+        (
+            "102",
+            r#"{"mobile":"0x00000001","direction":8,"running":false,"result":"ok"}"#,
+            "unknown direction 8",
+        ),
+        (
+            "103",
+            r#"{"mobile":"zz","war_mode":true,"result":"ok"}"#,
+            "invalid serial",
+        ),
+    ];
+    for (kind, json, expected) in planted {
+        let db = WorldDb::open_in_memory()?;
+        raw(
+            &db,
+            &format!(
+                "INSERT INTO ops (tick, seq, kind, payload) VALUES (1, 0, {kind}, CAST('{json}' AS BLOB));"
+            ),
+        );
+        assert!(db.facts_after(0)?.is_empty(), "{json}: not a fact row");
+        let err = db.commands_after(0).expect_err(json);
+        let DbError::InvalidOpLog(message) = &err else {
+            panic!("{json}: expected InvalidOpLog, got {err:?}");
+        };
+        assert!(message.starts_with("op 1: "), "{json}: {message}");
+        assert!(message.contains(expected), "{json}: {message}");
+    }
     Ok(())
 }

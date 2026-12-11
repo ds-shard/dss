@@ -75,7 +75,7 @@ RFC-0006 settles that history is an append-only op-log with `WorldSnapshot` chec
 
 1. **Phase 1 — tick discipline (no storage)** *(implemented)*: tick counter, inbox with `seq`, `biased;` select, bounded burst catch-up, hash-iteration guard. Behaviour change: ≤ 1 tick input latency. The smoke test must still pass.
 2. **Phase 2 — facts + checkpoints:** fact buffer in `EcsrWorld` with invariants 1 and 3 *(implemented)*; `ops` / `checkpoints` migration with `WorldDb::append_facts`, `save_checkpoint` and `load_recovery` *(implemented)*; recovery path in `uo-world` (facts flushed at the end of each tick, autosave as checkpoint, boot replays the log) and invariant 5 *(implemented)*. Facts about online player mobiles are not logged, matching snapshots, until characters are bound to accounts.
-3. **Phase 3 — commands + causality:** command records with `cause` links, replay tool, invariant 2.
+3. **Phase 3 — commands + causality:** `GameCommand` in `uo-ecsr` (`EnterWorld`, `LeaveWorld`, `Move`, `SetWarMode`), applied by `uo-world` only through a network-free executor and logged by `WorldDb::append_tick` before the facts it caused, which store its op id in `cause` *(implemented)*; replay tool and invariant 2 (next). Commands about online player mobiles are logged even though their facts are not.
 4. **Phase 4 — timeline:** branch ids, rewind as a diegetic verb (B3), retention / compaction policy.
 
 ## Open questions
@@ -83,4 +83,5 @@ RFC-0006 settles that history is an append-only op-log with `WorldSnapshot` chec
 - Payload encoding: reuse the snapshot's SQLite column encoding, or a compact binary such as `postcard` per op? This decides on-disk size at 20 Hz × N players. *Phase 2 decision:* JSON (UTF-8 in the `payload` BLOB), with component values in the snapshot encoding, so there is one encoder; `ops.kind` holds a fixed code per `Fact` variant. Revisit with measured sizes once `uo-world` logs real ticks.
 - Checkpoint storage: phase 2 keeps only the newest world, in the relational tables; `checkpoints` rows record `tick` and `last_op_id` but no snapshot copy. Keeping older snapshots (needed to rewind past the newest checkpoint) is decided with phase 4 retention.
 - RNG: when randomness arrives, seed it per `(tick, system)` from a world seed stored in the checkpoint, so replays reproduce it.
-- Should a rejected command (for example a failed move) still be logged? Proposed: yes, with its error code. Rejections are causality too.
+- Should a rejected command (for example a failed move) still be logged? *Phase 3 decision:* yes, with its `CommandRejection` code (`blocked`, `failed`). Rejections are causality too. A wire move-sequence mismatch is connection plumbing and is not a command.
+- Cause links: a fact's `cause` is the op id of its command row (not the inbox `seq`, which restarts at every boot). Command codes in `ops.kind` start at 100; the actor is the mobile the command names (`GameCommand::actor`), `None` for `EnterWorld`.
