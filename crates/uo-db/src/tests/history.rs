@@ -139,7 +139,10 @@ fn the_history_starts_at_the_oldest_checkpoint_that_keeps_its_world() -> Result<
          VALUES (1, 1, 1, 1073741824);",
     )?;
     migrate(&mut conn, MIGRATIONS)?;
-    let mut db = WorldDb { conn };
+    let mut db = WorldDb {
+        conn,
+        writer_lock: None,
+    };
     assert_eq!(count(&db.conn, "checkpoints")?, 1);
     assert_eq!(count(&db.conn, "checkpoint_worlds")?, 0);
     assert!(db.kept_checkpoints()?.is_empty());
@@ -194,5 +197,36 @@ fn malformed_world_copies_are_errors_that_name_the_checkpoint() -> Result<(), Db
         );
         assert!(db.load_at_tick(0).is_err());
     }
+    Ok(())
+}
+
+/// Ticks whose batches were lost before a checkpoint are missing from the history: rebuilding
+/// them from the copy before the gap would silently leave out what they changed.
+#[test]
+fn ticks_lost_before_a_checkpoint_are_not_rebuilt() -> Result<(), DbError> {
+    let mut db = WorldDb::open_in_memory()?;
+    db.save_checkpoint(&empty_snapshot(), 0)?;
+    db.append_facts(1, &[hue(1, 1)])?;
+    // Ticks 2 and 3 could not be logged; the shard resumed with a checkpoint at tick 4.
+    let resumed = db.save_checkpoint_after_lost_ticks(&canonicalize(rich_snapshot()), 4, 2)?;
+    db.append_facts(5, &[hue(1, 5)])?;
+
+    assert_eq!(facts_of(&db.load_at_tick(1)?), [(1, hue(1, 1))]);
+    for lost in [2, 3] {
+        let err = db.load_at_tick(lost).expect_err("a lost tick");
+        assert!(
+            matches!(&err, DbError::OutOfHistory(reason)
+                if reason.contains(&format!("tick {lost} was not logged"))
+                    && reason.contains("lost ticks 2 to 3")),
+            "got {err:?}"
+        );
+    }
+    assert_eq!(db.load_at_tick(4)?.checkpoint, resumed);
+    assert_eq!(facts_of(&db.load_at_tick(5)?), [(5, hue(1, 5))]);
+
+    // A checkpoint at the tick that failed loses nothing before it, so nothing is marked.
+    db.save_checkpoint_after_lost_ticks(&empty_snapshot(), 6, 6)?;
+    assert_eq!(count(&db.conn, "history_gaps")?, 1);
+    assert!(db.load_at_tick(5).is_ok());
     Ok(())
 }

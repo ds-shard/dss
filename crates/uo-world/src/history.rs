@@ -6,13 +6,19 @@
 //! reads the log, not only the one that wrote it. Like the shard's checkpoints, a past world
 //! leaves out the players who were online at that tick.
 //!
-//! This is the read side of rewind: [`world_at_tick`] opens the database read-only and never
-//! writes, so it can run beside a live shard.
+//! [`world_at_tick`] is the read side of rewind: it opens the database read-only and never
+//! writes, so it can run beside a live shard. The write side runs when the shard boots
+//! ([`TimelineStart`]): rewinding forks a new timeline branch at the tick, from the world rebuilt
+//! there, and the shard goes on from it. Nothing is erased, so the shard can be booted on the
+//! old branch again later. Only the shard process writes the database, so a rewind needs the
+//! shard to restart.
 
 use std::fmt;
 use std::io;
+use std::path::Path;
 
-use uo_db::{DbError, PastWorld, WorldDb};
+use tracing::info;
+use uo_db::{Branch, DbError, PastWorld, WorldDb};
 use uo_ecsr::{EcsrWorld, WorldSnapshot};
 
 use crate::{ShardConfig, invalid_data};
@@ -79,6 +85,78 @@ pub fn world_at_tick(config: &ShardConfig, tick: u64) -> io::Result<WorldAtTick>
         facts: past.facts.len(),
         world: world.snapshot(),
     })
+}
+
+/// Where the shard's timeline starts when it boots (RFC-0008 phase 4b).
+///
+/// The default boots on the branch the database was last moved to, from its newest checkpoint.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TimelineStart {
+    /// Move to this branch first. Its newest checkpoint becomes the saved world.
+    pub branch: Option<u64>,
+    /// Then fork a new branch at the end of this tick of the branch's history and boot on it,
+    /// from the world as it was at that tick.
+    pub rewind_to: Option<u64>,
+}
+
+/// Every timeline branch of the database at `config.db_path`, oldest first. Opens it
+/// read-only.
+///
+/// # Errors
+///
+/// [`io::ErrorKind::InvalidInput`] when `config.db_path` is `None`, and
+/// [`io::ErrorKind::InvalidData`] when the database cannot be opened or read.
+pub fn branches(config: &ShardConfig) -> io::Result<Vec<Branch>> {
+    let path = config.db_path.as_deref().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "listing timeline branches needs a database path",
+        )
+    })?;
+    let db = WorldDb::open_read_only(path)
+        .map_err(|e| invalid_data(format!("open {}: {e}", path.display())))?;
+    db.branches()
+        .map_err(|e| invalid_data(format!("read {}: {e}", path.display())))
+}
+
+/// Moves `db` to the timeline `start` asks for, before the shard recovers from it.
+pub(crate) fn start_timeline(
+    db: &mut WorldDb,
+    start: TimelineStart,
+    path: &Path,
+) -> io::Result<()> {
+    let at = |e: DbError| match e {
+        DbError::OutOfHistory(_) | DbError::NoSuchBranch(_) => io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{}: {e}", path.display()),
+        ),
+        other => invalid_data(format!("{}: {other}", path.display())),
+    };
+    let Some(tick) = start.rewind_to else {
+        if let Some(branch) = start.branch {
+            db.switch_branch(branch).map_err(at)?;
+            info!(branch, "booting on timeline branch");
+        }
+        return Ok(());
+    };
+    // Rewinding forks from `--branch` (or the active branch) without switching to it first,
+    // so a rewind that fails leaves the active branch and the saved world untouched.
+    let from = match start.branch {
+        Some(branch) => branch,
+        None => db.active_branch().map_err(at)?,
+    };
+    let past = db.load_at_tick_on_branch(from, tick).map_err(at)?;
+    let world = rebuild(&past).map_err(|e| invalid_data(format!("{}: {e}", path.display())))?;
+    let branch = db
+        .fork_branch_at(from, tick, &world.snapshot())
+        .map_err(at)?;
+    info!(
+        tick,
+        branch = branch.id,
+        parent = branch.fork.map(|fork| fork.parent),
+        "rewound: forked a new timeline branch"
+    );
+    Ok(())
 }
 
 /// Restores the checkpoint world of `past` and applies its facts in log order.
@@ -263,7 +341,8 @@ mod tests {
         let path = dir.join("world.db");
         let _ = std::fs::remove_file(&path);
 
-        let (mut db, recovery) = open_db(Some(&path)).map_err(|e| e.to_string())?;
+        let (mut db, recovery) =
+            open_db(Some(&path), TimelineStart::default()).map_err(|e| e.to_string())?;
         let (world, tick) =
             build_world(db.as_mut(), recovery.as_ref(), Some(&path)).map_err(|e| e.to_string())?;
         let mut state = shard(db.ok_or("a database")?, world, tick);
@@ -301,6 +380,167 @@ mod tests {
             Err(io::ErrorKind::InvalidInput)
         );
         drop(state);
+        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Boots the shard on the database at `path` the way `spawn_shard` does.
+    fn boot(path: &Path, timeline: TimelineStart) -> Result<ShardState, String> {
+        let (mut db, recovery) = open_db(Some(path), timeline).map_err(|e| e.to_string())?;
+        let (world, tick) =
+            build_world(db.as_mut(), recovery.as_ref(), Some(path)).map_err(|e| e.to_string())?;
+        Ok(shard(db.ok_or("a database")?, world, tick))
+    }
+
+    /// Rewinding boots the shard from the world it had at the tick, on a new branch that goes
+    /// on from there, and the timeline it left can be booted again, whole.
+    #[tokio::test]
+    async fn a_rewound_shard_goes_on_from_the_past_and_keeps_the_old_timeline() -> Result<(), String>
+    {
+        let dir = std::env::temp_dir().join(format!("uo-world-rewind-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = dir.join("world.db");
+        let _ = std::fs::remove_file(&path);
+        let config = ShardConfig {
+            db_path: Some(path.clone()),
+            ..ShardConfig::default()
+        };
+
+        let mut state = boot(&path, TimelineStart::default())?;
+        let main = play(&mut state).await?;
+        drop(state);
+
+        let mut state = boot(
+            &path,
+            TimelineStart {
+                branch: None,
+                rewind_to: Some(3),
+            },
+        )?;
+        assert_eq!(state.tick, 3);
+        assert_eq!(Some(&saved_view(&state)), main.get(3));
+        let horse = state
+            .world
+            .spawn_mobile(
+                "Horse",
+                None,
+                Facet::Felucca,
+                Point3D::new(1490, 1629, 10),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        state.run_tick(0.05).await;
+        let rewound = saved_view(&state);
+        assert!(rewound.entities.iter().any(|e| e.serial == horse));
+        drop(state);
+
+        let listed = branches(&config).map_err(|e| e.to_string())?;
+        assert_eq!(
+            listed
+                .iter()
+                .map(|b| (
+                    b.id,
+                    b.fork.map(|f| (f.parent, f.tick)),
+                    b.head_tick,
+                    b.active
+                ))
+                .collect::<Vec<_>>(),
+            [(0, None, 5, false), (1, Some((0, 3)), 4, true)]
+        );
+
+        // Booting again stays on the new branch.
+        let state = boot(&path, TimelineStart::default())?;
+        assert_eq!((state.tick, saved_view(&state)), (4, rewound.clone()));
+        drop(state);
+
+        // The main timeline is still there, up to its last tick.
+        let state = boot(
+            &path,
+            TimelineStart {
+                branch: Some(0),
+                rewind_to: None,
+            },
+        )?;
+        assert_eq!(state.tick, 5);
+        assert_eq!(Some(&saved_view(&state)), main.get(5));
+        drop(state);
+
+        // And a past tick of the other branch can be rebuilt from it.
+        let mut on_one = config.clone();
+        on_one.timeline.branch = Some(1);
+        let state = boot(&path, on_one.timeline)?;
+        drop(state);
+        assert_eq!(
+            world_at_tick(&config, 4).map_err(|e| e.to_string())?.world,
+            rewound
+        );
+
+        // A timeline that cannot be reached fails the boot and moves nothing: branch 1 stays
+        // active even when the switch to branch 0 is asked for with a rewind it cannot make.
+        let before = branches(&config).map_err(|e| e.to_string())?;
+        for timeline in [
+            TimelineStart {
+                branch: Some(9),
+                rewind_to: None,
+            },
+            TimelineStart {
+                branch: None,
+                rewind_to: Some(99),
+            },
+            TimelineStart {
+                branch: Some(0),
+                rewind_to: Some(99),
+            },
+            TimelineStart {
+                branch: Some(9),
+                rewind_to: Some(1),
+            },
+        ] {
+            let err = open_db(Some(&path), timeline).map(|_| ());
+            assert_eq!(
+                err.map_err(|e| e.kind()),
+                Err(io::ErrorKind::InvalidInput),
+                "{timeline:?}"
+            );
+            assert_eq!(
+                branches(&config).map_err(|e| e.to_string())?,
+                before,
+                "{timeline:?}"
+            );
+        }
+
+        // While a shard holds the database, a second one cannot boot (nor rewind) on it, and
+        // the read-only listing still works.
+        let state = boot(&path, TimelineStart::default())?;
+        let busy = open_db(
+            Some(&path),
+            TimelineStart {
+                branch: None,
+                rewind_to: Some(1),
+            },
+        )
+        .map(|_| ());
+        assert_eq!(busy.map_err(|e| e.kind()), Err(io::ErrorKind::ResourceBusy));
+        assert_eq!(branches(&config).map_err(|e| e.to_string())?, before);
+        drop(state);
+        let no_path = open_db(
+            None,
+            TimelineStart {
+                branch: Some(0),
+                rewind_to: None,
+            },
+        )
+        .map(|_| ());
+        assert_eq!(
+            no_path.map_err(|e| e.kind()),
+            Err(io::ErrorKind::InvalidInput)
+        );
+        assert_eq!(
+            branches(&ShardConfig::default())
+                .map(|_| ())
+                .map_err(|e| e.kind()),
+            Err(io::ErrorKind::InvalidInput)
+        );
         std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
         Ok(())
     }

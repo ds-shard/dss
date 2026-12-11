@@ -411,3 +411,34 @@ fn a_read_only_open_never_creates_or_migrates() -> Result<(), DbError> {
     assert!(matches!(err, DbError::SchemaTooNew { .. }), "got {err:?}");
     dir.cleanup()
 }
+
+/// One shard writes a database at a time: a second writer fails before it writes anything, a
+/// reader still works beside the writer, and dropping the writer frees the database.
+#[test]
+fn a_database_has_one_writer_at_a_time() -> Result<(), DbError> {
+    let mut dir = TempDir::new("one-writer")?;
+    let path = dir.db_path();
+    let mut writer = WorldDb::open_writer(&path)?;
+    writer.save_world(&rich_snapshot())?;
+
+    let err = WorldDb::open_writer(&path).expect_err("the database already has a writer");
+    assert!(
+        matches!(&err, DbError::InUse(held) if held == &path.display().to_string()),
+        "got {err:?}"
+    );
+    let reader = WorldDb::open_read_only(&path)?;
+    assert_eq!(
+        reader.load_world()?.map(canonicalize),
+        Some(canonicalize(rich_snapshot()))
+    );
+    drop(reader);
+
+    drop(writer);
+    let again = WorldDb::open_writer(&path)?;
+    assert_eq!(
+        again.load_world()?.map(canonicalize),
+        Some(canonicalize(rich_snapshot()))
+    );
+    drop(again);
+    dir.cleanup()
+}

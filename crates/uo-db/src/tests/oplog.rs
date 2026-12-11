@@ -426,7 +426,10 @@ fn a_world_saved_before_the_op_log_becomes_the_first_checkpoint() -> Result<(), 
          VALUES (1, 1, 1, 1073741824);",
     )?;
     migrate(&mut conn, MIGRATIONS)?;
-    let db = WorldDb { conn };
+    let db = WorldDb {
+        conn,
+        writer_lock: None,
+    };
     assert_eq!(
         db.latest_checkpoint()?,
         Some(Checkpoint {

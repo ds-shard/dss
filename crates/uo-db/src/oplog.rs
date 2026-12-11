@@ -34,13 +34,11 @@ use uo_ecsr::{
 use uo_types::Direction;
 
 use crate::WorldDb;
+use crate::branch::active_branch;
 use crate::error::DbError;
 use crate::history::write_checkpoint_world;
 use crate::mapping::{decode_component, encode_component, parse_serial};
 use crate::world::{check_format_version, read_world, write_world};
-
-/// The only timeline branch written before rewind exists (RFC-0008 phase 4).
-pub(crate) const MAIN_BRANCH: i64 = 0;
 
 /// `ops.kind` codes below this hold facts; codes from it hold commands.
 const FIRST_COMMAND_KIND: i64 = 100;
@@ -432,10 +430,11 @@ impl WorldDb {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        reject_tick_before_head(&tx, tick)?;
+        let branch = active_branch(&tx)?;
+        reject_tick_before_head(&tx, branch, tick)?;
         let first_seq: i64 = tx.query_row(
             "SELECT COALESCE(MAX(seq) + 1, 0) FROM ops WHERE branch = ?1 AND tick = ?2",
-            params![MAIN_BRANCH, stored_tick],
+            params![branch, stored_tick],
             |row| row.get(0),
         )?;
         let mut last_id = 0;
@@ -448,7 +447,7 @@ impl WorldDb {
             for (seq, row) in (first_seq..).zip(rows) {
                 let cause = if row.caused { last_command } else { None };
                 stmt.execute(params![
-                    MAIN_BRANCH,
+                    branch,
                     stored_tick,
                     seq,
                     row.kind,
@@ -481,13 +480,53 @@ impl WorldDb {
         snapshot: &WorldSnapshot,
         tick: u64,
     ) -> Result<Checkpoint, DbError> {
+        self.write_checkpoint(snapshot, tick, None)
+    }
+
+    /// Saves `snapshot` as a checkpoint at `tick`, like [`WorldDb::save_checkpoint`], after
+    /// the facts of the ticks from `first_lost_tick` on could not be logged. The checkpoint
+    /// holds the world those ticks made, but the world during them cannot be rebuilt:
+    /// [`WorldDb::load_at_tick`] reports them as [`DbError::OutOfHistory`] instead of
+    /// rebuilding them from an older checkpoint without their facts.
+    ///
+    /// When `first_lost_tick` is `tick` itself, no tick before the checkpoint was lost and
+    /// nothing is marked.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`WorldDb::save_checkpoint`].
+    pub fn save_checkpoint_after_lost_ticks(
+        &mut self,
+        snapshot: &WorldSnapshot,
+        tick: u64,
+        first_lost_tick: u64,
+    ) -> Result<Checkpoint, DbError> {
+        self.write_checkpoint(snapshot, tick, Some(first_lost_tick))
+    }
+
+    fn write_checkpoint(
+        &mut self,
+        snapshot: &WorldSnapshot,
+        tick: u64,
+        first_lost_tick: Option<u64>,
+    ) -> Result<Checkpoint, DbError> {
         check_format_version(snapshot.format_version)?;
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let head = reject_tick_before_head(&tx, tick)?;
+        let branch = active_branch(&tx)?;
+        let head = reject_tick_before_head(&tx, branch, tick)?;
         write_world(&tx, snapshot)?;
-        let checkpoint = insert_checkpoint(&tx, snapshot, tick, head.last_op_id)?;
+        let checkpoint = insert_checkpoint(&tx, branch, snapshot, tick, head.last_op_id)?;
+        if let Some(first) = first_lost_tick.filter(|&first| first < tick) {
+            tx.execute(
+                "INSERT INTO history_gaps (checkpoint_id, first_lost_tick) VALUES (?1, ?2)",
+                params![
+                    to_sql_int(checkpoint.id, "checkpoint id")?,
+                    to_sql_int(first, "tick")?
+                ],
+            )?;
+        }
         tx.commit()?;
         Ok(checkpoint)
     }
@@ -498,7 +537,7 @@ impl WorldDb {
     ///
     /// Returns an error if a stored number is out of range or SQLite fails.
     pub fn latest_checkpoint(&self) -> Result<Option<Checkpoint>, DbError> {
-        read_latest_checkpoint(&self.conn)
+        read_latest_checkpoint(&self.conn, active_branch(&self.conn)?)
     }
 
     /// Every fact logged after the op with id `op_id`, in log order, without the commands.
@@ -509,7 +548,7 @@ impl WorldDb {
     /// Returns [`DbError::InvalidOpLog`] naming the first row that is malformed (an unknown
     /// kind, a payload this build cannot decode, numbers out of range).
     pub fn facts_after(&self, op_id: u64) -> Result<Vec<LoggedFact>, DbError> {
-        read_facts_after(&self.conn, op_id)
+        read_facts_after(&self.conn, active_branch(&self.conn)?, op_id)
     }
 
     /// Every command logged after the op with id `op_id`, in log order, without the facts.
@@ -520,13 +559,16 @@ impl WorldDb {
     /// Returns [`DbError::InvalidOpLog`] naming the first row that is malformed (an unknown
     /// kind, a payload this build cannot decode, numbers out of range).
     pub fn commands_after(&self, op_id: u64) -> Result<Vec<LoggedCommand>, DbError> {
-        Ok(read_ops(&self.conn, op_id, OpFilter::Commands, None)?
-            .into_iter()
-            .filter_map(|op| match op {
-                LoggedOp::Command(command) => Some(command),
-                LoggedOp::Fact(_) => None,
-            })
-            .collect())
+        let branch = active_branch(&self.conn)?;
+        Ok(
+            read_ops(&self.conn, branch, op_id, OpFilter::Commands, None)?
+                .into_iter()
+                .filter_map(|op| match op {
+                    LoggedOp::Command(command) => Some(command),
+                    LoggedOp::Fact(_) => None,
+                })
+                .collect(),
+        )
     }
 
     /// Every command and fact logged after the op with id `op_id`, in log order.
@@ -537,7 +579,13 @@ impl WorldDb {
     /// Returns [`DbError::InvalidOpLog`] naming the first row that is malformed (an unknown
     /// kind, a payload this build cannot decode, numbers out of range).
     pub fn ops_after(&self, op_id: u64) -> Result<Vec<LoggedOp>, DbError> {
-        read_ops(&self.conn, op_id, OpFilter::All, None)
+        read_ops(
+            &self.conn,
+            active_branch(&self.conn)?,
+            op_id,
+            OpFilter::All,
+            None,
+        )
     }
 
     /// The newest checkpoint with its world and the facts logged after it, or `None` for a
@@ -574,7 +622,9 @@ impl WorldDb {
     /// [`WorldDb::facts_after`].
     pub fn load_replay(&self) -> Result<Option<ReplaySource>, DbError> {
         Ok(self
-            .load_from_checkpoint(|conn, op_id| read_ops(conn, op_id, OpFilter::All, None))?
+            .load_from_checkpoint(|conn, branch, op_id| {
+                read_ops(conn, branch, op_id, OpFilter::All, None)
+            })?
             .map(|loaded| ReplaySource {
                 checkpoint: loaded.checkpoint,
                 snapshot: loaded.snapshot,
@@ -586,14 +636,15 @@ impl WorldDb {
     /// and the newest tick recorded, in one transaction.
     fn load_from_checkpoint<T>(
         &self,
-        read_after: impl FnOnce(&Connection, u64) -> Result<Vec<T>, DbError>,
+        read_after: impl FnOnce(&Connection, i64, u64) -> Result<Vec<T>, DbError>,
     ) -> Result<Option<FromCheckpoint<T>>, DbError> {
         let tx = self.conn.unchecked_transaction()?;
+        let branch = active_branch(&tx)?;
         let snapshot = read_world(&tx)?;
-        let checkpoint = read_latest_checkpoint(&tx)?;
+        let checkpoint = read_latest_checkpoint(&tx, branch)?;
         let loaded = match (snapshot, checkpoint) {
             (None, None) => {
-                let head = read_head(&tx)?;
+                let head = read_head(&tx, branch)?;
                 if head.last_op_id != 0 {
                     return Err(DbError::InvalidOpLog(
                         "facts are logged but no checkpoint was ever saved".to_string(),
@@ -602,8 +653,8 @@ impl WorldDb {
                 None
             }
             (Some(snapshot), Some(checkpoint)) => {
-                let after = read_after(&tx, checkpoint.last_op_id)?;
-                let tick = read_head(&tx)?.tick;
+                let after = read_after(&tx, branch, checkpoint.last_op_id)?;
+                let tick = read_head(&tx, branch)?.tick;
                 Some(FromCheckpoint {
                     checkpoint,
                     snapshot,
@@ -633,14 +684,16 @@ pub(crate) fn checkpoint_at_head(
     conn: &Connection,
     snapshot: &WorldSnapshot,
 ) -> Result<Checkpoint, DbError> {
-    let head = read_head(conn)?;
-    insert_checkpoint(conn, snapshot, head.tick, head.last_op_id)
+    let branch = active_branch(conn)?;
+    let head = read_head(conn, branch)?;
+    insert_checkpoint(conn, branch, snapshot, head.tick, head.last_op_id)
 }
 
 /// Records a checkpoint of `snapshot` and keeps a copy of it, so the world can later be
 /// rebuilt from this checkpoint even after newer saves replace the world tables.
-fn insert_checkpoint(
+pub(crate) fn insert_checkpoint(
     conn: &Connection,
+    branch: i64,
     snapshot: &WorldSnapshot,
     tick: u64,
     last_op_id: u64,
@@ -648,7 +701,7 @@ fn insert_checkpoint(
     conn.execute(
         "INSERT INTO checkpoints (branch, tick, last_op_id, created_at) VALUES (?1, ?2, ?3, ?4)",
         params![
-            MAIN_BRANCH,
+            branch,
             to_sql_int(tick, "tick")?,
             to_sql_int(last_op_id, "last_op_id")?,
             crate::now_unix(),
@@ -664,8 +717,8 @@ fn insert_checkpoint(
 }
 
 /// Fails unless `tick` is at or after every fact and checkpoint already recorded.
-fn reject_tick_before_head(conn: &Connection, tick: u64) -> Result<LogHead, DbError> {
-    let head = read_head(conn)?;
+fn reject_tick_before_head(conn: &Connection, branch: i64, tick: u64) -> Result<LogHead, DbError> {
+    let head = read_head(conn, branch)?;
     if tick < head.tick {
         return Err(DbError::InvalidOpLog(format!(
             "tick {tick} is older than tick {} already recorded",
@@ -675,27 +728,36 @@ fn reject_tick_before_head(conn: &Connection, tick: u64) -> Result<LogHead, DbEr
     Ok(head)
 }
 
-pub(crate) fn read_head(conn: &Connection) -> Result<LogHead, DbError> {
-    let (last_op_id, op_tick, checkpoint_tick): (i64, i64, i64) = conn.query_row(
-        "SELECT \
+/// The newest op and tick of `branch`.
+///
+/// A branch forked by rewind starts with a checkpoint whose `last_op_id` is an op of its parent,
+/// so the newest op of a branch is the newer of its own newest op and that.
+pub(crate) fn read_head(conn: &Connection, branch: i64) -> Result<LogHead, DbError> {
+    let (op_id, checkpoint_op_id, op_tick, checkpoint_tick): (i64, i64, i64, i64) = conn
+        .query_row(
+            "SELECT \
             (SELECT COALESCE(MAX(id), 0) FROM ops WHERE branch = ?1), \
+            (SELECT COALESCE(MAX(last_op_id), 0) FROM checkpoints WHERE branch = ?1), \
             (SELECT COALESCE(MAX(tick), 0) FROM ops WHERE branch = ?1), \
             (SELECT COALESCE(MAX(tick), 0) FROM checkpoints WHERE branch = ?1)",
-        [MAIN_BRANCH],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    )?;
+            [branch],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )?;
     Ok(LogHead {
-        last_op_id: from_sql_int(last_op_id, "ops.id")?,
+        last_op_id: from_sql_int(op_id.max(checkpoint_op_id), "ops.id")?,
         tick: from_sql_int(op_tick.max(checkpoint_tick), "tick")?,
     })
 }
 
-fn read_latest_checkpoint(conn: &Connection) -> Result<Option<Checkpoint>, DbError> {
+pub(crate) fn read_latest_checkpoint(
+    conn: &Connection,
+    branch: i64,
+) -> Result<Option<Checkpoint>, DbError> {
     let row: Option<(i64, i64, i64)> = conn
         .query_row(
             "SELECT id, tick, last_op_id FROM checkpoints WHERE branch = ?1 \
              ORDER BY id DESC LIMIT 1",
-            [MAIN_BRANCH],
+            [branch],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
@@ -709,24 +771,31 @@ fn read_latest_checkpoint(conn: &Connection) -> Result<Option<Checkpoint>, DbErr
     .transpose()
 }
 
-fn read_facts_after(conn: &Connection, op_id: u64) -> Result<Vec<LoggedFact>, DbError> {
-    read_facts_through(conn, op_id, None)
+fn read_facts_after(
+    conn: &Connection,
+    branch: i64,
+    op_id: u64,
+) -> Result<Vec<LoggedFact>, DbError> {
+    read_facts_through(conn, branch, op_id, None)
 }
 
-/// Every fact after the op with id `op_id`, in log order, up to and including the facts of
-/// tick `through_tick` when one is given.
+/// Every fact of `branch` after the op with id `op_id`, in log order, up to and including the
+/// facts of tick `through_tick` when one is given.
 pub(crate) fn read_facts_through(
     conn: &Connection,
+    branch: i64,
     op_id: u64,
     through_tick: Option<u64>,
 ) -> Result<Vec<LoggedFact>, DbError> {
-    Ok(read_ops(conn, op_id, OpFilter::Facts, through_tick)?
-        .into_iter()
-        .filter_map(|op| match op {
-            LoggedOp::Fact(fact) => Some(fact),
-            LoggedOp::Command(_) => None,
-        })
-        .collect())
+    Ok(
+        read_ops(conn, branch, op_id, OpFilter::Facts, through_tick)?
+            .into_iter()
+            .filter_map(|op| match op {
+                LoggedOp::Fact(fact) => Some(fact),
+                LoggedOp::Command(_) => None,
+            })
+            .collect(),
+    )
 }
 
 /// Which `ops` rows [`read_ops`] returns.
@@ -748,10 +817,11 @@ impl OpFilter {
     }
 }
 
-/// Every row after the op with id `op_id` that `filter` keeps, decoded, in log order. With
-/// `through_tick`, rows of later ticks are left out.
+/// Every row of `branch` after the op with id `op_id` that `filter` keeps, decoded, in log
+/// order. With `through_tick`, rows of later ticks are left out.
 fn read_ops(
     conn: &Connection,
+    branch: i64,
     op_id: u64,
     filter: OpFilter,
     through_tick: Option<u64>,
@@ -763,7 +833,7 @@ fn read_ops(
          WHERE branch = ?1 AND id > ?2 AND kind BETWEEN ?3 AND ?4 AND tick <= ?5 ORDER BY id",
     )?;
     let mut rows = stmt.query(params![
-        MAIN_BRANCH,
+        branch,
         to_sql_int(op_id, "op id")?,
         min_kind,
         max_kind,

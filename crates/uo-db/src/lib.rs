@@ -20,6 +20,9 @@
 //! | `ops` | The op-log: `(id, branch, tick, seq, kind, cause, payload)` per command or fact. Append-only. |
 //! | `checkpoints` | `(id, branch, tick, last_op_id)` for every save of the world tables. |
 //! | `checkpoint_worlds` | A JSON copy of the world each checkpoint saved, so older ticks can be rebuilt. |
+//! | `branches` | Timeline branches: branch 0 is the main timeline; a fork names its parent, op and tick. |
+//! | `timeline` | One row: the branch every read and write uses. |
+//! | `history_gaps` | For a checkpoint saved after lost tick batches, the first tick that was not logged. |
 //!
 //! Component and relation rows cascade when their entity is deleted.
 //!
@@ -38,7 +41,16 @@
 //!   facts it caused), ticks never move backwards, and [`WorldDb::load_recovery`] returns the
 //!   newest checkpoint with the facts logged after it. Recovery never re-runs commands.
 //! * Every checkpoint keeps a copy of the world it saved, so [`WorldDb::load_at_tick`] can
-//!   rebuild the world at any tick from the newest copy at or before it.
+//!   rebuild the world at any tick from the newest copy at or before it. Ticks whose batches
+//!   were lost before a checkpoint ([`WorldDb::save_checkpoint_after_lost_ticks`]) are reported
+//!   as missing, never rebuilt without their facts.
+//! * Rewinding never deletes: [`WorldDb::fork_at`] starts a new branch at a past tick and makes
+//!   it the one written, and [`WorldDb::switch_branch`] goes back to any branch.
+//!   [`WorldDb::fork_branch_at`] forks another branch than the active one in the same single
+//!   transaction, so a rewind that fails moves nothing.
+//! * [`WorldDb::open_writer`] holds a lock file beside the database for as long as the handle
+//!   lives, so a second shard cannot write the same database (and cannot fork it from under the
+//!   running one).
 //! * Every connection enables foreign keys and a busy timeout; every file database also uses
 //!   WAL journaling. [`WorldDb::open_read_only`] opens an existing database for a sidecar
 //!   reader (a replay tool, an inspector) that never migrates or writes it.
@@ -49,6 +61,7 @@
 //! format versions and schema problems are all reported as [`DbError`].
 
 mod accounts;
+mod branch;
 mod error;
 mod history;
 mod mapping;
@@ -59,18 +72,27 @@ mod tests;
 mod world;
 
 use std::fmt;
-use std::path::Path;
+use std::fs::{File, OpenOptions, TryLockError};
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OpenFlags};
 
 pub use accounts::Account;
+pub use branch::{Branch, Fork};
 pub use error::DbError;
 pub use history::PastWorld;
 pub use oplog::{
     Checkpoint, CommandRecord, LogEntry, LoggedCommand, LoggedFact, LoggedOp, Recovery,
     ReplaySource,
 };
+
+/// The lock file [`WorldDb::open_writer`] holds beside the database at `path`.
+fn lock_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".lock");
+    PathBuf::from(name)
+}
 
 /// How long a connection waits for a competing connection before failing with
 /// [`DbError::Sqlite`].
@@ -82,6 +104,8 @@ const BUSY_TIMEOUT_MS: i64 = 5_000;
 /// there. All world and account operations go through this one connection.
 pub struct WorldDb {
     conn: Connection,
+    /// The lock file held by [`WorldDb::open_writer`] for as long as this handle lives.
+    writer_lock: Option<File>,
 }
 
 impl fmt::Debug for WorldDb {
@@ -104,6 +128,37 @@ impl WorldDb {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, DbError> {
         let conn = Connection::open(path)?;
         Self::initialize(conn)
+    }
+
+    /// Opens or creates the database at `path` like [`WorldDb::open`], as its one writer.
+    ///
+    /// The handle holds an exclusive lock on the file `<path>.lock` (created beside the
+    /// database) until it is dropped, so a second shard started on the same database fails
+    /// here, before it writes anything, instead of writing beside the running one. Readers
+    /// opened with [`WorldDb::open_read_only`] take no lock and still work beside the writer.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`DbError::InUse`] while another writer holds the database, with
+    /// [`DbError::Io`] if the lock file cannot be created or locked, and with the errors of
+    /// [`WorldDb::open`].
+    pub fn open_writer(path: impl AsRef<Path>) -> Result<Self, DbError> {
+        let path = path.as_ref();
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(lock_path(path))?;
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => {
+                return Err(DbError::InUse(path.display().to_string()));
+            }
+            Err(TryLockError::Error(err)) => return Err(DbError::Io(err)),
+        }
+        let mut db = Self::open(path)?;
+        db.writer_lock = Some(lock);
+        Ok(db)
     }
 
     /// Opens an existing database at `path` for reading only, as a sidecar reader beside the
@@ -138,7 +193,10 @@ impl WorldDb {
                 path.display()
             )));
         }
-        Ok(Self { conn })
+        Ok(Self {
+            conn,
+            writer_lock: None,
+        })
     }
 
     /// Opens a private in-memory database with the same schema and migration rules.
@@ -191,7 +249,10 @@ impl WorldDb {
     fn initialize(mut conn: Connection) -> Result<Self, DbError> {
         apply_connection_pragmas(&conn)?;
         schema::migrate(&mut conn, schema::MIGRATIONS)?;
-        Ok(Self { conn })
+        Ok(Self {
+            conn,
+            writer_lock: None,
+        })
     }
 }
 

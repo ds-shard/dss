@@ -16,7 +16,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 use tracing::{debug, error, info, warn};
 pub use uo_data::ClientData;
-use uo_db::{CommandRecord, LogEntry, Recovery, WorldDb};
+use uo_db::{CommandRecord, DbError, LogEntry, Recovery, WorldDb};
 use uo_ecsr::{
     CommandRejection, EcsrWorld, Fact, GameCommand, MobileSnapshot, RelationTarget, WorldSnapshot,
 };
@@ -31,8 +31,9 @@ mod history;
 mod replay;
 
 use command::CommandRules;
-pub use history::{WorldAtTick, world_at_tick};
+pub use history::{TimelineStart, WorldAtTick, branches, world_at_tick};
 pub use replay::{Divergence, ReplayReport, replay_op_log};
+pub use uo_db::{Branch, Fork};
 
 /// Default Felucca spawn point (Britain / New Haven plaza).
 pub const DEFAULT_SPAWN_POS: Point3D = Point3D::new(1495, 1629, 10);
@@ -77,6 +78,9 @@ pub struct ShardConfig {
     /// Facet and tile where new characters appear. With terrain, Z is snapped to the highest
     /// standable surface of that tile.
     pub spawn: (Facet, Point3D),
+    /// Which timeline branch the shard boots on, and whether it first rewinds to a past tick
+    /// (RFC-0008 phase 4b). Needs [`Self::db_path`] when anything is set.
+    pub timeline: TimelineStart,
 }
 
 impl Default for ShardConfig {
@@ -92,6 +96,7 @@ impl Default for ShardConfig {
             db_path: None,
             autosave_interval: Duration::from_secs(300),
             spawn: (Facet::Felucca, DEFAULT_SPAWN_POS),
+            timeline: TimelineStart::default(),
         }
     }
 }
@@ -120,12 +125,26 @@ pub fn open_client_data(dir: &Path) -> io::Result<Arc<ClientData>> {
 /// Opens the database and reads what recovery needs: the newest checkpoint and the facts
 /// logged after it. The Flecs world itself is built on the shard thread (`build_world`):
 /// `World` is `!Send`, so it never crosses threads.
-fn open_db(db_path: Option<&Path>) -> io::Result<(Option<WorldDb>, Option<Recovery>)> {
+/// Opens the world database, moves it to the timeline `timeline` asks for, and reads what
+/// recovery needs.
+fn open_db(
+    db_path: Option<&Path>,
+    timeline: TimelineStart,
+) -> io::Result<(Option<WorldDb>, Option<Recovery>)> {
     let Some(path) = db_path else {
-        return Ok((None, None));
+        if timeline == TimelineStart::default() {
+            return Ok((None, None));
+        }
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "choosing a timeline branch or rewinding needs a database path",
+        ));
     };
-    let db =
-        WorldDb::open(path).map_err(|e| invalid_data(format!("open {}: {e}", path.display())))?;
+    let mut db = WorldDb::open_writer(path).map_err(|e| match e {
+        DbError::InUse(_) => io::Error::new(io::ErrorKind::ResourceBusy, e.to_string()),
+        e => invalid_data(format!("open {}: {e}", path.display())),
+    })?;
+    history::start_timeline(&mut db, timeline, path)?;
     let recovery = db
         .load_recovery()
         .map_err(|e| invalid_data(format!("load {}: {e}", path.display())))?;
@@ -287,7 +306,7 @@ impl Drop for ShardHandle {
 
 /// Boots `uo-net` and spawns the deterministic `uo-world` ECSR shard loop on a dedicated thread.
 pub async fn spawn_shard(config: ShardConfig) -> io::Result<ShardHandle> {
-    let (mut db, recovery) = open_db(config.db_path.as_deref())?;
+    let (mut db, recovery) = open_db(config.db_path.as_deref(), config.timeline)?;
 
     // The shard thread builds the world first and reports the result, so a restore error
     // still fails `spawn_shard` before the network boots; it then waits for the network.
@@ -423,9 +442,10 @@ struct ShardState {
     tick: u64,
     /// Player mobiles spawned for a session, whose facts are not logged.
     session_mobiles: SessionMobiles,
-    /// Set when a tick batch could be neither appended nor covered by a checkpoint. Nothing is
-    /// appended until a checkpoint is written again.
-    log_broken: bool,
+    /// The first tick whose batch could be neither appended nor covered by a checkpoint. While
+    /// set, nothing is appended until a checkpoint is written again, and that checkpoint marks
+    /// the ticks from this one on as lost from the history.
+    lost_since: Option<u64>,
     /// The running tick's op-log batch: each applied command with the facts it caused, and the
     /// facts no command caused. Written at the end of the tick; empty without a database.
     pending: Vec<LogEntry>,
@@ -456,7 +476,7 @@ impl ShardState {
             commands_tx,
             tick,
             session_mobiles: SessionMobiles::default(),
-            log_broken: false,
+            lost_since: None,
             pending: Vec::new(),
             inbox: VecDeque::new(),
             next_seq: 0,
@@ -466,14 +486,21 @@ impl ShardState {
     /// Saves the world (minus online players) as a checkpoint at the current tick when a
     /// database is configured, and reports whether it was written. Facts are flushed at the
     /// end of every tick, so the checkpoint contains every fact logged so far. A written
-    /// checkpoint also ends a gap in the log (`log_broken`).
+    /// checkpoint also ends a gap in the log (`lost_since`) and records it, so the lost ticks
+    /// are never rebuilt without their facts.
     fn save_world(&mut self) -> bool {
         let Some(db) = self.db.as_mut() else {
             return false;
         };
         let online: BTreeSet<Serial> = self.serial_to_session.keys().copied().collect();
         let snapshot = without_session_mobiles(self.world.snapshot(), &online);
-        match db.save_checkpoint(&snapshot, self.tick) {
+        let saved = match self.lost_since {
+            Some(first_lost) => {
+                db.save_checkpoint_after_lost_ticks(&snapshot, self.tick, first_lost)
+            }
+            None => db.save_checkpoint(&snapshot, self.tick),
+        };
+        match saved {
             Ok(checkpoint) => {
                 debug!(
                     entities = snapshot.entities.len(),
@@ -481,15 +508,17 @@ impl ShardState {
                     last_op = checkpoint.last_op_id,
                     "world checkpoint saved"
                 );
-                if self.log_broken {
-                    info!(tick = checkpoint.tick, "op-log resumed after a checkpoint");
-                    self.log_broken = false;
+                if let Some(first_lost) = self.lost_since.take() {
+                    info!(
+                        tick = checkpoint.tick,
+                        first_lost, "op-log resumed after a checkpoint"
+                    );
                 }
                 true
             }
             Err(err) => {
                 // While the log is broken this is retried every tick: report it only once.
-                if !self.log_broken {
+                if self.lost_since.is_none() {
                     error!(%err, "world save failed");
                 }
                 false
@@ -557,7 +586,7 @@ impl ShardState {
         let Some(db) = self.db.as_mut() else {
             return;
         };
-        if self.log_broken {
+        if self.lost_since.is_some() {
             self.save_world();
             return;
         }
@@ -568,7 +597,7 @@ impl ShardState {
                     tick = self.tick,
                     "op-log stopped until a checkpoint can be saved; retrying every tick"
                 );
-                self.log_broken = true;
+                self.lost_since = Some(self.tick);
             }
         }
     }
@@ -1375,7 +1404,8 @@ mod tests {
         let path = dir.join("world.db");
         let _ = std::fs::remove_file(&path);
 
-        let (mut db, recovery) = open_db(Some(&path)).map_err(|e| e.to_string())?;
+        let (mut db, recovery) =
+            open_db(Some(&path), TimelineStart::default()).map_err(|e| e.to_string())?;
         assert!(recovery.is_none(), "a new database has nothing to recover");
         let (world, tick) =
             build_world(db.as_mut(), None, Some(&path)).map_err(|e| e.to_string())?;
@@ -1452,7 +1482,8 @@ mod tests {
         let expected = state.world.snapshot();
         drop(state);
 
-        let (mut db, recovery) = open_db(Some(&path)).map_err(|e| e.to_string())?;
+        let (mut db, recovery) =
+            open_db(Some(&path), TimelineStart::default()).map_err(|e| e.to_string())?;
         let recovery = recovery.ok_or("the database must have something to recover")?;
         assert_eq!(recovery.checkpoint.tick, 2);
         assert!(
@@ -1611,7 +1642,8 @@ mod tests {
         let path = dir.join("world.db");
         let _ = std::fs::remove_file(&path);
 
-        let (mut db, recovery) = open_db(Some(&path)).map_err(|e| e.to_string())?;
+        let (mut db, recovery) =
+            open_db(Some(&path), TimelineStart::default()).map_err(|e| e.to_string())?;
         let (world, tick) =
             build_world(db.as_mut(), recovery.as_ref(), Some(&path)).map_err(|e| e.to_string())?;
         let (tx, _rx) = mpsc::channel(8);
@@ -1647,7 +1679,11 @@ mod tests {
             .spawn_item("Gem", None, Some(0x0F10))
             .map_err(|e| e.to_string())?;
         state.run_tick(0.05).await;
-        assert!(state.log_broken, "the lost batch stops the log");
+        assert_eq!(
+            state.lost_since,
+            Some(state.tick),
+            "the lost batch stops the log"
+        );
 
         // While broken nothing is appended; the next written checkpoint resumes the log.
         state.tick = 5;
@@ -1656,7 +1692,7 @@ mod tests {
             .spawn_item("Coin", None, Some(0x0EED))
             .map_err(|e| e.to_string())?;
         state.run_tick(0.05).await;
-        assert!(!state.log_broken, "a checkpoint resumed the log");
+        assert_eq!(state.lost_since, None, "a checkpoint resumed the log");
         assert_eq!(ops(&state)?, logged, "nothing was appended while broken");
         state
             .world
@@ -1667,7 +1703,8 @@ mod tests {
 
         let expected = state.world.snapshot();
         drop(state);
-        let (mut db, recovery) = open_db(Some(&path)).map_err(|e| e.to_string())?;
+        let (mut db, recovery) =
+            open_db(Some(&path), TimelineStart::default()).map_err(|e| e.to_string())?;
         let (world, tick) =
             build_world(db.as_mut(), recovery.as_ref(), Some(&path)).map_err(|e| e.to_string())?;
         assert_eq!(tick, 7);

@@ -15,7 +15,10 @@ use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
 use uo_net::NetConfig;
 use uo_types::ClientVersion;
-use uo_world::{ShardConfig, open_client_data, replay_op_log, spawn_shard, world_at_tick};
+use uo_world::{
+    Branch, ShardConfig, TimelineStart, branches, open_client_data, replay_op_log, spawn_shard,
+    world_at_tick,
+};
 
 const DEFAULT_IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 const DEFAULT_PORT: u16 = 2593;
@@ -61,6 +64,9 @@ struct CliArgs {
     flat: bool,
     replay: bool,
     at_tick: Option<u64>,
+    branches: bool,
+    branch: Option<u64>,
+    rewind_to: Option<u64>,
     show_help: bool,
 }
 
@@ -75,6 +81,10 @@ struct CliOptions {
     replay: bool,
     /// Rebuild the world of `db_path` at this tick, print it and exit instead of serving.
     at_tick: Option<u64>,
+    /// List the timeline branches of `db_path` and exit instead of serving.
+    branches: bool,
+    /// Timeline branch to boot on, and tick to rewind to first.
+    timeline: TimelineStart,
 }
 
 fn parse_args<I>(args: I) -> Result<CliArgs, String>
@@ -99,6 +109,7 @@ where
             "-h" | "--help" => cli.show_help = true,
             "--flat" => cli.flat = true,
             "--replay" => cli.replay = true,
+            "--branches" => cli.branches = true,
             "-c" | "--config" => cli.config = Some(PathBuf::from(value("file")?)),
             "-b" | "--bind" => {
                 let raw = value("ip:port")?;
@@ -124,13 +135,9 @@ where
             "--name" => cli.name = Some(value("shard-name")?),
             "--data-dir" => cli.data_dir = Some(PathBuf::from(value("path")?)),
             "--db-path" => cli.db_path = Some(PathBuf::from(value("file")?)),
-            "--at-tick" => {
-                let raw = value("tick")?;
-                cli.at_tick = Some(
-                    raw.parse()
-                        .map_err(|e| format!("invalid --at-tick '{raw}': {e}"))?,
-                );
-            }
+            "--at-tick" => cli.at_tick = Some(number(&flag, &value("tick")?)?),
+            "--branch" => cli.branch = Some(number(&flag, &value("id")?)?),
+            "--rewind-to" => cli.rewind_to = Some(number(&flag, &value("tick")?)?),
             other => {
                 return Err(format!(
                     "unknown argument '{other}'. Run with --help for usage."
@@ -138,10 +145,33 @@ where
             }
         }
     }
-    if cli.replay && cli.at_tick.is_some() {
-        return Err("--replay and --at-tick cannot be used together".to_string());
+    let readers: Vec<&str> = [
+        cli.replay.then_some("--replay"),
+        cli.at_tick.map(|_| "--at-tick"),
+        cli.branches.then_some("--branches"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if let [first, second, ..] = readers[..] {
+        return Err(format!("{first} and {second} cannot be used together"));
+    }
+    let boot_flag = cli
+        .branch
+        .map(|_| "--branch")
+        .or(cli.rewind_to.map(|_| "--rewind-to"));
+    if let (Some(reader), Some(boot_flag)) = (readers.first(), boot_flag) {
+        return Err(format!(
+            "{boot_flag} chooses where the shard boots and cannot be used with {reader}, which \
+             only reads the database"
+        ));
     }
     Ok(cli)
+}
+
+fn number(flag: &str, raw: &str) -> Result<u64, String> {
+    raw.parse()
+        .map_err(|e| format!("invalid {flag} '{raw}': {e}"))
 }
 
 /// Layers CLI flags over the config file over built-in defaults.
@@ -163,6 +193,11 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
         db_path: cli.db_path.or(file.db_path),
         replay: cli.replay,
         at_tick: cli.at_tick,
+        branches: cli.branches,
+        timeline: TimelineStart {
+            branch: cli.branch,
+            rewind_to: cli.rewind_to,
+        },
     }
 }
 
@@ -212,6 +247,13 @@ fn print_usage() {
     );
     println!("                              of <tick> from its kept history, print a summary and");
     println!("                              exit. Reads the database only");
+    println!("        --branches            List the timeline branches in the database and exit.");
+    println!("                              Reads the database only");
+    println!("        --branch <id>         Boot on this timeline branch, from its newest save");
+    println!(
+        "        --rewind-to <tick>    Boot from the world as it was at the end of <tick>, on"
+    );
+    println!("                              a new timeline branch; the branch it leaves is kept");
     println!("    -h, --help                Print help information");
 }
 
@@ -249,6 +291,14 @@ async fn main() -> ExitCode {
     };
     config.net.bind_addr = opts.bind_addr;
     config.db_path = opts.db_path;
+    config.timeline = opts.timeline;
+    // These read only the database, so they need no client data.
+    if let Some(tick) = opts.at_tick {
+        return run_at_tick(&config, tick);
+    }
+    if opts.branches {
+        return run_branches(&config);
+    }
     if let Some(dir) = &opts.data_dir {
         match open_client_data(dir) {
             Ok(terrain) => config.terrain = Some(terrain),
@@ -260,9 +310,6 @@ async fn main() -> ExitCode {
     }
     if opts.replay {
         return run_replay(&config);
-    }
-    if let Some(tick) = opts.at_tick {
-        return run_at_tick(&config, tick);
     }
     let terrain = if config.terrain.is_some() {
         "client-data"
@@ -337,6 +384,34 @@ fn run_at_tick(config: &ShardConfig, tick: u64) -> ExitCode {
     }
 }
 
+/// Lists the timeline branches of the configured database.
+fn run_branches(config: &ShardConfig) -> ExitCode {
+    match branches(config) {
+        Ok(list) => {
+            for branch in &list {
+                println!("{}", describe_branch(branch));
+            }
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("error: branches: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn describe_branch(branch: &Branch) -> String {
+    let origin = branch.fork.map_or_else(
+        || "main timeline".to_string(),
+        |fork| format!("forked from branch {} at tick {}", fork.parent, fork.tick),
+    );
+    let active = if branch.active { ", active" } else { "" };
+    format!(
+        "branch {}: {origin}, up to tick {}{active}",
+        branch.id, branch.head_tick
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -404,7 +479,50 @@ mod tests {
         );
         assert_eq!(opts.at_tick, Some(40));
         assert!(!opts.replay);
+
+        let opts = resolve(
+            args(&["--rewind-to", "120", "--branch=2", "--db-path", "w.db"])?,
+            FileConfig::default(),
+        );
+        assert_eq!(
+            opts.timeline,
+            TimelineStart {
+                branch: Some(2),
+                rewind_to: Some(120)
+            }
+        );
+        let opts = resolve(args(&["--branches"])?, FileConfig::default());
+        assert!(opts.branches);
+        assert_eq!(opts.timeline, TimelineStart::default());
         Ok(())
+    }
+
+    #[test]
+    fn describes_branches() {
+        let main = Branch {
+            id: 0,
+            fork: None,
+            head_tick: 412,
+            active: false,
+        };
+        assert_eq!(
+            describe_branch(&main),
+            "branch 0: main timeline, up to tick 412"
+        );
+        let fork = Branch {
+            id: 3,
+            fork: Some(uo_world::Fork {
+                parent: 0,
+                op_id: 900,
+                tick: 300,
+            }),
+            head_tick: 350,
+            active: true,
+        };
+        assert_eq!(
+            describe_branch(&fork),
+            "branch 3: forked from branch 0 at tick 300, up to tick 350, active"
+        );
     }
 
     #[test]
@@ -414,5 +532,9 @@ mod tests {
         assert!(args(&["--port"]).is_err());
         assert!(args(&["--at-tick", "soon"]).is_err());
         assert!(args(&["--replay", "--at-tick", "3"]).is_err());
+        assert!(args(&["--branches", "--replay"]).is_err());
+        assert!(args(&["--branch", "main"]).is_err());
+        assert!(args(&["--rewind-to", "3", "--at-tick", "3"]).is_err());
+        assert!(args(&["--branch", "1", "--branches"]).is_err());
     }
 }

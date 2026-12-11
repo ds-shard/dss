@@ -45,6 +45,12 @@ cargo run -p uo-server -- --replay
 
 # Rebuild the saved world as it was at the end of tick 1200 and print a summary (read-only)
 cargo run -p uo-server -- --at-tick 1200
+
+# Rewind: boot from the world at tick 1200 on a new timeline branch; the old one is kept
+cargo run -p uo-server -- --rewind-to 1200
+cargo run -p uo-server -- --branches     # list branches (read-only)
+cargo run -p uo-server -- --branch 0     # boot on the main timeline again
+cargo run -p uo-server -- --branch 0 --rewind-to 900   # fork tick 900 of branch 0
 ```
 
 Connect **ClassicUO** with `ip: 127.0.0.1`, `port: 2593`, `encryption: 0` (unencrypted), any username/password (dev auto-account mode).
