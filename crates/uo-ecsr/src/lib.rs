@@ -2,6 +2,7 @@
 //!
 //! Completely decoupled from `uo-net` and `tokio`.
 
+pub mod command;
 pub mod components;
 pub mod fact;
 pub mod snapshot;
@@ -9,6 +10,7 @@ pub mod spatial;
 pub mod visibility;
 pub mod world;
 
+pub use command::{CommandRejection, GameCommand};
 pub use components::{
     AlliedWith, Body, ContainedIn, EquipSlot, EquippedBy, Facing, HeldBy, HostileTo, Hue, InFacet,
     ItemTag, LiftOrigin, MemberOf, MobileTag, Name, Position, SerialComponent, Stats, Targeting,

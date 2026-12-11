@@ -16,14 +16,19 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 use tracing::{debug, error, info, warn};
 pub use uo_data::ClientData;
-use uo_data::StepOutcome;
-use uo_db::{Recovery, WorldDb};
-use uo_ecsr::{EcsrWorld, Fact, MobileSnapshot, RelationTarget, WorldSnapshot};
+use uo_db::{CommandRecord, LogEntry, Recovery, WorldDb};
+use uo_ecsr::{
+    CommandRejection, EcsrWorld, Fact, GameCommand, MobileSnapshot, RelationTarget, WorldSnapshot,
+};
 use uo_net::{NetCommand, NetConfig, NetEvent, SessionId, spawn_network_server};
 use uo_protocol::{
     CharacterSlot, CityEntry, ClientPacket, LoginRejectReason, ServerPacket, ShardEntry,
 };
 use uo_types::{ClientVersion, Direction, Facet, MoveSequence, Point3D, Serial};
+
+mod command;
+
+use command::CommandRules;
 
 /// Default Felucca spawn point (Britain / New Haven plaza).
 pub const DEFAULT_SPAWN_POS: Point3D = Point3D::new(1495, 1629, 10);
@@ -370,9 +375,12 @@ struct ShardState {
     /// Player mobiles spawned for a session. They are never persisted (see
     /// `without_session_mobiles`), so their facts are not logged either.
     session_mobiles: BTreeSet<Serial>,
-    /// Set when a tick's facts could be neither appended nor covered by a checkpoint. No fact
-    /// is appended until a checkpoint is written again.
+    /// Set when a tick batch could be neither appended nor covered by a checkpoint. Nothing is
+    /// appended until a checkpoint is written again.
     log_broken: bool,
+    /// The running tick's op-log batch: each applied command with the facts it caused, and the
+    /// facts no command caused. Written at the end of the tick; empty without a database.
+    pending: Vec<LogEntry>,
     /// Events received since the last tick, in arrival order, each with its arrival `seq`.
     inbox: VecDeque<(u64, NetEvent)>,
     next_seq: u64,
@@ -401,6 +409,7 @@ impl ShardState {
             tick,
             session_mobiles: BTreeSet::new(),
             log_broken: false,
+            pending: Vec::new(),
             inbox: VecDeque::new(),
             next_seq: 0,
         }
@@ -440,37 +449,82 @@ impl ShardState {
         }
     }
 
-    /// Appends the facts of the tick that just ran to the op-log, leaving out those about
-    /// session mobiles.
-    ///
-    /// If the append fails, a checkpoint is saved instead, so recovery never replays a log
-    /// with a gap in it. If that fails too, the log is marked broken: nothing more is appended
-    /// (a later fact could depend on the lost batch) and every tick retries the checkpoint
-    /// until one is written. Recovery meanwhile still finds a consistent prefix of the log.
-    fn flush_facts(&mut self) {
-        let facts = self.world.drain_facts();
-        let Some(db) = self.db.as_mut() else {
-            return;
+    /// Applies `command` to the world and adds it, with its outcome and the facts it caused, to
+    /// the running tick's op-log batch. Returns the mobile it created, if any. This and
+    /// `progress` are the only ways the shard changes the world.
+    fn apply_command(&mut self, command: GameCommand) -> Result<Option<Serial>, CommandRejection> {
+        // Facts recorded before the command are not its effects.
+        self.collect_uncaused_facts();
+        let rules = CommandRules {
+            terrain: self.config.terrain.as_deref(),
+            spawn: self.config.spawn,
         };
-        let mut logged = Vec::with_capacity(facts.len());
-        let mut gone = Vec::new();
-        for fact in facts {
+        let result = command::execute(&mut self.world, rules, &command);
+        if self.db.is_none() {
+            return result;
+        }
+        if let (GameCommand::EnterWorld { .. }, Ok(Some(serial))) = (&command, result) {
+            self.session_mobiles.insert(serial);
+        }
+        let facts = self.take_logged_facts();
+        self.pending.push(LogEntry {
+            command: Some(CommandRecord {
+                command,
+                result: result.map(|_| ()),
+            }),
+            facts,
+        });
+        result
+    }
+
+    /// Adds the facts recorded since the last command (if any) to the batch, with no cause.
+    fn collect_uncaused_facts(&mut self) {
+        if self.db.is_none() {
+            return;
+        }
+        let facts = self.take_logged_facts();
+        if !facts.is_empty() {
+            self.pending.push(LogEntry {
+                command: None,
+                facts,
+            });
+        }
+    }
+
+    /// Drains the recorded facts, leaving out those about session mobiles. A session mobile's
+    /// despawn also removes it from `session_mobiles`.
+    fn take_logged_facts(&mut self) -> Vec<Fact> {
+        let mut logged = Vec::new();
+        for fact in self.world.drain_facts() {
             if touches_any(&fact, &self.session_mobiles) {
                 if let Fact::Despawn { serial } = fact {
-                    gone.push(serial);
+                    self.session_mobiles.remove(&serial);
                 }
             } else {
                 logged.push(fact);
             }
         }
-        for serial in gone {
-            self.session_mobiles.remove(&serial);
-        }
+        logged
+    }
+
+    /// Appends the batch of the tick that just ran (its commands, the facts they caused, then
+    /// the facts no command caused) to the op-log.
+    ///
+    /// If the append fails, a checkpoint is saved instead, so recovery never replays a log
+    /// with a gap in it. If that fails too, the log is marked broken: nothing more is appended
+    /// (a later fact could depend on the lost batch) and every tick retries the checkpoint
+    /// until one is written. Recovery meanwhile still finds a consistent prefix of the log.
+    fn flush_tick(&mut self) {
+        self.collect_uncaused_facts();
+        let entries = std::mem::take(&mut self.pending);
+        let Some(db) = self.db.as_mut() else {
+            return;
+        };
         if self.log_broken {
             self.save_world();
             return;
         }
-        if let Err(err) = db.append_facts(self.tick, &logged) {
+        if let Err(err) = db.append_tick(self.tick, &entries) {
             error!(%err, tick = self.tick, "op-log append failed; saving a checkpoint instead");
             if !self.save_world() {
                 error!(
@@ -480,18 +534,6 @@ impl ShardState {
                 self.log_broken = true;
             }
         }
-    }
-
-    /// Where a new character appears: the configured spawn, Z-snapped to terrain if loaded.
-    fn spawn_point(&self) -> (Facet, Point3D) {
-        let (facet, pos) = self.config.spawn;
-        let z = self
-            .config
-            .terrain
-            .as_ref()
-            .and_then(|terrain| terrain.top_z(facet, pos.x, pos.y).ok().flatten())
-            .unwrap_or(pos.z);
-        (facet, Point3D::new(pos.x, pos.y, z))
     }
 
     fn next_auth_id(&mut self) -> u32 {
@@ -556,7 +598,7 @@ impl ShardState {
         }
         self.world.progress(dt_secs);
         self.tick += 1;
-        self.flush_facts();
+        self.flush_tick();
     }
 
     async fn handle_event(&mut self, event: NetEvent) {
@@ -817,7 +859,9 @@ impl ShardState {
     ) {
         if let Some(prev_serial) = self.session_to_serial.remove(&session) {
             self.serial_to_session.remove(&prev_serial);
-            let _ = self.world.despawn(prev_serial);
+            let _ = self.apply_command(GameCommand::LeaveWorld {
+                mobile: prev_serial,
+            });
         }
 
         let fallback_name = self
@@ -833,23 +877,15 @@ impl ShardState {
             requested_name
         };
 
-        let (spawn_facet, spawn_pos) = self.spawn_point();
-        let serial =
-            match self
-                .world
-                .spawn_mobile(char_name, Some("Human"), spawn_facet, spawn_pos, None)
-            {
-                Ok(s) => s,
-                Err(err) => {
-                    error!(?session, %err, "failed to spawn player mobile");
-                    self.disconnect(session, "failed to spawn player").await;
-                    return;
-                }
-            };
+        let serial = match self.apply_command(GameCommand::EnterWorld { name: char_name }) {
+            Ok(Some(serial)) => serial,
+            Ok(None) | Err(_) => {
+                error!(?session, "failed to spawn player mobile");
+                self.disconnect(session, "failed to spawn player").await;
+                return;
+            }
+        };
 
-        if self.db.is_some() {
-            self.session_mobiles.insert(serial);
-        }
         self.session_to_serial.insert(session, serial);
         self.serial_to_session.insert(serial, session);
 
@@ -951,26 +987,13 @@ impl ShardState {
             return;
         }
 
-        if let Some(resolved) = self.resolve_terrain_step(serial, direction) {
-            let Some(position) = resolved else {
-                self.reject_move(session, serial, sequence).await;
-                return;
-            };
-            let stepped = self
-                .world
-                .move_mobile(serial, direction, running)
-                .and_then(|snap| {
-                    self.world
-                        .set_mobile_position(serial, snap.facet, position)?;
-                    self.world.mobile_snapshot(serial)
-                });
-            if let Err(err) = stepped {
-                warn!(?session, %serial, %err, "terrain step failed");
-                self.reject_move(session, serial, sequence).await;
-                return;
-            }
-        } else if let Err(err) = self.world.move_mobile(serial, direction, running) {
-            warn!(?session, %serial, %err, "move_mobile failed");
+        let moved = self.apply_command(GameCommand::Move {
+            mobile: serial,
+            direction,
+            running,
+        });
+        if moved.is_err() {
+            self.reject_move(session, serial, sequence).await;
             return;
         }
 
@@ -1015,34 +1038,6 @@ impl ShardState {
         }
     }
 
-    /// With terrain loaded, resolves a *step* (facing already matches `direction`).
-    ///
-    /// Returns `None` for turns or without terrain (the ECS handles those), `Some(None)` when
-    /// terrain blocks the step, and `Some(Some(pos))` with the terrain Z otherwise. A diagonal
-    /// that would slide along a wall is rejected: the client predicted the diagonal tile, so
-    /// silently moving elsewhere would desync its walker.
-    fn resolve_terrain_step(
-        &self,
-        serial: Serial,
-        direction: Direction,
-    ) -> Option<Option<Point3D>> {
-        let terrain = self.config.terrain.as_ref()?;
-        let snapshot = self.world.mobile_snapshot(serial).ok()?;
-        if snapshot.direction != direction {
-            return None;
-        }
-        let outcome = terrain
-            .resolve_step(snapshot.facet, snapshot.pos, direction)
-            .unwrap_or(StepOutcome::Blocked);
-        Some(match outcome {
-            StepOutcome::Stepped {
-                position,
-                direction: walked,
-            } if walked == direction => Some(position),
-            _ => None,
-        })
-    }
-
     async fn reject_move(&mut self, session: SessionId, serial: Serial, sequence: u8) {
         self.sessions.entry(session).or_default().expected_move_seq = MoveSequence::INITIAL;
         if let Ok(snapshot) = self.world.mobile_snapshot(serial) {
@@ -1059,10 +1054,11 @@ impl ShardState {
     }
 
     async fn handle_war_mode(&mut self, session: SessionId, war_mode: bool) {
-        if let Some(&serial) = self.session_to_serial.get(&session)
-            && let Err(err) = self.world.set_war_mode(serial, war_mode)
-        {
-            warn!(?session, %serial, %err, "set_war_mode failed");
+        if let Some(&serial) = self.session_to_serial.get(&session) {
+            let _ = self.apply_command(GameCommand::SetWarMode {
+                mobile: serial,
+                war_mode,
+            });
         }
         self.send_packet(session, ServerPacket::WarModeAck { war_mode })
             .await;
@@ -1124,9 +1120,7 @@ impl ShardState {
             Err(_) => Vec::new(),
         };
 
-        if let Err(err) = self.world.despawn(serial) {
-            warn!(?session, %serial, %err, "failed to despawn mobile on disconnect");
-        }
+        let _ = self.apply_command(GameCommand::LeaveWorld { mobile: serial });
 
         let remove_pkt = ServerPacket::RemoveEntity { serial };
         for other_session in nearby_sessions {
@@ -1444,6 +1438,129 @@ mod tests {
 
     /// A tick whose facts can be neither appended nor checkpointed stops the log until a
     /// checkpoint succeeds, so recovery never replays across the lost batch.
+    /// RFC-0008 phase 3: every world-changing request is logged as a command with its
+    /// outcome, in the tick it was applied, and each fact names the command that caused it.
+    /// Facts about session mobiles stay out of the log; their commands do not.
+    #[tokio::test]
+    async fn commands_are_logged_with_the_facts_they_caused() -> Result<(), String> {
+        let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+        let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+        let (tx, _rx) = mpsc::channel(64);
+        let mut state = ShardState::new(
+            ShardConfig::default(),
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence {
+                db: Some(db),
+                world,
+                tick,
+            },
+        );
+
+        // Before any command: a guard appears (no command caused it).
+        let guard = state
+            .world
+            .spawn_mobile(
+                "Guard",
+                None,
+                Facet::Felucca,
+                Point3D::new(1497, 1629, 10),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        // A player logs in, turns, enters war mode and leaves.
+        let session = SessionId(3);
+        state
+            .handle_login_character(session, "Ann".to_string(), 0)
+            .await;
+        let player = *state
+            .session_to_serial
+            .get(&session)
+            .ok_or("the player is in the world")?;
+        state
+            .handle_move_request(session, Direction::East, false, 0)
+            .await;
+        state.handle_war_mode(session, true).await;
+        state.handle_disconnect(session).await;
+        // The guard turns, and a command for a mobile that does not exist is refused.
+        let guard_turn = GameCommand::Move {
+            mobile: guard,
+            direction: Direction::West,
+            running: false,
+        };
+        state
+            .apply_command(guard_turn.clone())
+            .map_err(|e| format!("{e:?}"))?;
+        let ghost = GameCommand::SetWarMode {
+            mobile: Serial::new(0x0000_7777),
+            war_mode: true,
+        };
+        assert_eq!(
+            state.apply_command(ghost.clone()),
+            Err(CommandRejection::Failed)
+        );
+        state.run_tick(0.05).await;
+
+        let db = state.db.as_ref().ok_or("a database")?;
+        let commands = db.commands_after(0).map_err(|e| e.to_string())?;
+        let ok = |command| CommandRecord {
+            command,
+            result: Ok(()),
+        };
+        assert_eq!(
+            commands
+                .iter()
+                .map(|c| c.record.clone())
+                .collect::<Vec<_>>(),
+            [
+                ok(GameCommand::EnterWorld {
+                    name: "Ann".to_string()
+                }),
+                ok(GameCommand::Move {
+                    mobile: player,
+                    direction: Direction::East,
+                    running: false,
+                }),
+                ok(GameCommand::SetWarMode {
+                    mobile: player,
+                    war_mode: true,
+                }),
+                ok(GameCommand::LeaveWorld { mobile: player }),
+                ok(guard_turn),
+                CommandRecord {
+                    command: ghost,
+                    result: Err(CommandRejection::Failed),
+                },
+            ]
+        );
+        assert!(commands.iter().all(|c| c.tick == 1));
+
+        let facts = db.facts_after(0).map_err(|e| e.to_string())?;
+        assert!(
+            facts
+                .iter()
+                .all(|logged| !touches_any(&logged.fact, &BTreeSet::from([player]))),
+            "facts about the session mobile are not logged"
+        );
+        let first_command = commands.first().map(|c| c.id).ok_or("commands")?;
+        let (before, after): (Vec<_>, Vec<_>) =
+            facts.iter().partition(|logged| logged.id < first_command);
+        assert!(
+            !before.is_empty() && before.iter().all(|logged| logged.cause.is_none()),
+            "the guard's spawn came before any command"
+        );
+        let guard_turn_id = commands[4].id;
+        assert!(
+            !after.is_empty()
+                && after
+                    .iter()
+                    .all(|logged| logged.cause == Some(guard_turn_id)),
+            "every later fact is the guard's turn: {after:?}"
+        );
+        Ok(())
+    }
+
     #[tokio::test]
     async fn a_failed_write_stops_the_log_until_a_checkpoint() -> Result<(), String> {
         let dir = std::env::temp_dir().join(format!("uo-world-oplog-gap-{}", std::process::id()));
