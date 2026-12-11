@@ -51,6 +51,8 @@ cargo run -p uo-server -- --rewind-to 1200
 cargo run -p uo-server -- --branches     # list branches (read-only)
 cargo run -p uo-server -- --branch 0     # boot on the main timeline again
 cargo run -p uo-server -- --branch 0 --rewind-to 900   # fork tick 900 of branch 0
+# Every tick of the last 7 days can be rebuilt; older days keep one world each
+# (set history_days in uo-server.toml to keep more).
 ```
 
 Connect **ClassicUO** with `ip: 127.0.0.1`, `port: 2593`, `encryption: 0` (unencrypted), any username/password (dev auto-account mode).

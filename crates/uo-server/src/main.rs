@@ -9,6 +9,7 @@ use std::fs;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Duration;
 
 use serde::Deserialize;
 use tracing::{error, info};
@@ -16,8 +17,8 @@ use tracing_subscriber::EnvFilter;
 use uo_net::NetConfig;
 use uo_types::ClientVersion;
 use uo_world::{
-    Branch, ShardConfig, TimelineStart, branches, open_client_data, replay_op_log, spawn_shard,
-    world_at_tick,
+    Branch, Retention, ShardConfig, TimelineStart, branches, open_client_data, replay_op_log,
+    spawn_shard, world_at_tick,
 };
 
 const DEFAULT_IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -34,6 +35,8 @@ struct FileConfig {
     port: Option<u16>,
     data_dir: Option<PathBuf>,
     db_path: Option<PathBuf>,
+    /// Days of whole op-log history to keep; older history keeps one world per day.
+    history_days: Option<u16>,
 }
 
 impl FileConfig {
@@ -85,6 +88,8 @@ struct CliOptions {
     branches: bool,
     /// Timeline branch to boot on, and tick to rewind to first.
     timeline: TimelineStart,
+    /// How much op-log history the shard keeps.
+    history_retention: Retention,
 }
 
 fn parse_args<I>(args: I) -> Result<CliArgs, String>
@@ -198,6 +203,13 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
             branch: cli.branch,
             rewind_to: cli.rewind_to,
         },
+        history_retention: match file.history_days {
+            Some(days) => Retention {
+                full: Duration::from_secs(u64::from(days) * 24 * 60 * 60),
+                ..Retention::WEEK_THEN_DAILY
+            },
+            None => Retention::WEEK_THEN_DAILY,
+        },
     }
 }
 
@@ -292,6 +304,7 @@ async fn main() -> ExitCode {
     config.net.bind_addr = opts.bind_addr;
     config.db_path = opts.db_path;
     config.timeline = opts.timeline;
+    config.history_retention = Some(opts.history_retention);
     // These read only the database, so they need no client data.
     if let Some(tick) = opts.at_tick {
         return run_at_tick(&config, tick);
@@ -448,6 +461,12 @@ mod tests {
         assert_eq!(opts.shard_name, "Dev");
         assert_eq!(opts.data_dir, Some(PathBuf::from("/repo/../UO")));
         assert_eq!(opts.db_path, Some(PathBuf::from("/abs/w.db")));
+        assert_eq!(opts.history_retention, Retention::WEEK_THEN_DAILY);
+        let file = FileConfig::parse("history_days = 30\n", Path::new("/repo"))?;
+        assert_eq!(
+            resolve(args(&[])?, file).history_retention.full,
+            Duration::from_secs(30 * 24 * 60 * 60)
+        );
         Ok(())
     }
 

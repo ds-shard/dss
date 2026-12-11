@@ -20,8 +20,9 @@
 //!   (`crate::mapping`), so the world has one encoder.
 //! * A fact's `ops.cause` is the id of the command row that caused it, or `NULL`. A command's
 //!   `ops.cause` is always `NULL`.
-//! * Only branch `0` is written today.
-//! * `ops` is append-only: triggers reject every `UPDATE` and `DELETE`.
+//! * Each op belongs to the branch that was active when it was written (see `branch.rs`).
+//! * `ops` is append-only: triggers reject every `UPDATE`, and every `DELETE` past the
+//!   branch's history horizon (see `retention.rs`).
 
 use std::fmt;
 
