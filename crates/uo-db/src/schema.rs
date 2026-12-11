@@ -35,6 +35,10 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "checkpoint worlds",
         sql: SCHEMA_V3,
     },
+    Migration {
+        name: "timeline branches",
+        sql: SCHEMA_V4,
+    },
 ];
 
 /// Version 1: the relational graph tables described in the crate documentation.
@@ -135,6 +139,33 @@ const SCHEMA_V3: &str = "
         checkpoint_id INTEGER PRIMARY KEY REFERENCES checkpoints (id) ON DELETE CASCADE,
         payload       BLOB NOT NULL
     );
+";
+
+/// Version 4: timeline branches (RFC-0008 phase 4b). Branch 0 is the main timeline every
+/// earlier op and checkpoint belongs to. A branch forked by rewind names its parent, the
+/// parent's last op it keeps (`fork_op_id`) and the tick it starts after (`fork_tick`).
+/// `timeline` holds the one branch the shard writes to.
+const SCHEMA_V4: &str = "
+    CREATE TABLE branches (
+        id         INTEGER PRIMARY KEY CHECK (id >= 0),
+        parent     INTEGER REFERENCES branches (id),
+        fork_op_id INTEGER CHECK (fork_op_id >= 0),
+        fork_tick  INTEGER CHECK (fork_tick >= 0),
+        created_at INTEGER NOT NULL,
+        CHECK ((id = 0) = (parent IS NULL)),
+        CHECK ((parent IS NULL) = (fork_op_id IS NULL)),
+        CHECK ((parent IS NULL) = (fork_tick IS NULL))
+    );
+
+    INSERT INTO branches (id, parent, fork_op_id, fork_tick, created_at)
+    VALUES (0, NULL, NULL, NULL, CAST(strftime('%s', 'now') AS INTEGER));
+
+    CREATE TABLE timeline (
+        id     INTEGER PRIMARY KEY CHECK (id = 1),
+        branch INTEGER NOT NULL REFERENCES branches (id)
+    );
+
+    INSERT INTO timeline (id, branch) VALUES (1, 0);
 ";
 
 /// One forward-only schema change.

@@ -31,8 +31,9 @@ mod history;
 mod replay;
 
 use command::CommandRules;
-pub use history::{WorldAtTick, world_at_tick};
+pub use history::{TimelineStart, WorldAtTick, branches, world_at_tick};
 pub use replay::{Divergence, ReplayReport, replay_op_log};
+pub use uo_db::{Branch, Fork};
 
 /// Default Felucca spawn point (Britain / New Haven plaza).
 pub const DEFAULT_SPAWN_POS: Point3D = Point3D::new(1495, 1629, 10);
@@ -77,6 +78,9 @@ pub struct ShardConfig {
     /// Facet and tile where new characters appear. With terrain, Z is snapped to the highest
     /// standable surface of that tile.
     pub spawn: (Facet, Point3D),
+    /// Which timeline branch the shard boots on, and whether it first rewinds to a past tick
+    /// (RFC-0008 phase 4b). Needs [`Self::db_path`] when anything is set.
+    pub timeline: TimelineStart,
 }
 
 impl Default for ShardConfig {
@@ -92,6 +96,7 @@ impl Default for ShardConfig {
             db_path: None,
             autosave_interval: Duration::from_secs(300),
             spawn: (Facet::Felucca, DEFAULT_SPAWN_POS),
+            timeline: TimelineStart::default(),
         }
     }
 }
@@ -120,12 +125,24 @@ pub fn open_client_data(dir: &Path) -> io::Result<Arc<ClientData>> {
 /// Opens the database and reads what recovery needs: the newest checkpoint and the facts
 /// logged after it. The Flecs world itself is built on the shard thread (`build_world`):
 /// `World` is `!Send`, so it never crosses threads.
-fn open_db(db_path: Option<&Path>) -> io::Result<(Option<WorldDb>, Option<Recovery>)> {
+/// Opens the world database, moves it to the timeline `timeline` asks for, and reads what
+/// recovery needs.
+fn open_db(
+    db_path: Option<&Path>,
+    timeline: TimelineStart,
+) -> io::Result<(Option<WorldDb>, Option<Recovery>)> {
     let Some(path) = db_path else {
-        return Ok((None, None));
+        if timeline == TimelineStart::default() {
+            return Ok((None, None));
+        }
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "choosing a timeline branch or rewinding needs a database path",
+        ));
     };
-    let db =
+    let mut db =
         WorldDb::open(path).map_err(|e| invalid_data(format!("open {}: {e}", path.display())))?;
+    history::start_timeline(&mut db, timeline, path)?;
     let recovery = db
         .load_recovery()
         .map_err(|e| invalid_data(format!("load {}: {e}", path.display())))?;
@@ -287,7 +304,7 @@ impl Drop for ShardHandle {
 
 /// Boots `uo-net` and spawns the deterministic `uo-world` ECSR shard loop on a dedicated thread.
 pub async fn spawn_shard(config: ShardConfig) -> io::Result<ShardHandle> {
-    let (mut db, recovery) = open_db(config.db_path.as_deref())?;
+    let (mut db, recovery) = open_db(config.db_path.as_deref(), config.timeline)?;
 
     // The shard thread builds the world first and reports the result, so a restore error
     // still fails `spawn_shard` before the network boots; it then waits for the network.
@@ -1375,7 +1392,8 @@ mod tests {
         let path = dir.join("world.db");
         let _ = std::fs::remove_file(&path);
 
-        let (mut db, recovery) = open_db(Some(&path)).map_err(|e| e.to_string())?;
+        let (mut db, recovery) =
+            open_db(Some(&path), TimelineStart::default()).map_err(|e| e.to_string())?;
         assert!(recovery.is_none(), "a new database has nothing to recover");
         let (world, tick) =
             build_world(db.as_mut(), None, Some(&path)).map_err(|e| e.to_string())?;
@@ -1452,7 +1470,8 @@ mod tests {
         let expected = state.world.snapshot();
         drop(state);
 
-        let (mut db, recovery) = open_db(Some(&path)).map_err(|e| e.to_string())?;
+        let (mut db, recovery) =
+            open_db(Some(&path), TimelineStart::default()).map_err(|e| e.to_string())?;
         let recovery = recovery.ok_or("the database must have something to recover")?;
         assert_eq!(recovery.checkpoint.tick, 2);
         assert!(
@@ -1611,7 +1630,8 @@ mod tests {
         let path = dir.join("world.db");
         let _ = std::fs::remove_file(&path);
 
-        let (mut db, recovery) = open_db(Some(&path)).map_err(|e| e.to_string())?;
+        let (mut db, recovery) =
+            open_db(Some(&path), TimelineStart::default()).map_err(|e| e.to_string())?;
         let (world, tick) =
             build_world(db.as_mut(), recovery.as_ref(), Some(&path)).map_err(|e| e.to_string())?;
         let (tx, _rx) = mpsc::channel(8);
@@ -1667,7 +1687,8 @@ mod tests {
 
         let expected = state.world.snapshot();
         drop(state);
-        let (mut db, recovery) = open_db(Some(&path)).map_err(|e| e.to_string())?;
+        let (mut db, recovery) =
+            open_db(Some(&path), TimelineStart::default()).map_err(|e| e.to_string())?;
         let (world, tick) =
             build_world(db.as_mut(), recovery.as_ref(), Some(&path)).map_err(|e| e.to_string())?;
         assert_eq!(tick, 7);

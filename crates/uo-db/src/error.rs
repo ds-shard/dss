@@ -61,6 +61,9 @@ pub enum DbError {
     /// recorded, or before the oldest checkpoint that keeps its world.
     #[error("not in the kept history: {0}")]
     OutOfHistory(String),
+    /// No timeline branch has this id.
+    #[error("no timeline branch has id {0}")]
+    NoSuchBranch(u64),
     /// The named account does not exist.
     #[error("account not found: {0}")]
     NotFound(String),
