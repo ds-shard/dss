@@ -15,7 +15,7 @@ use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
 use uo_net::NetConfig;
 use uo_types::ClientVersion;
-use uo_world::{ShardConfig, open_client_data, spawn_shard};
+use uo_world::{ShardConfig, open_client_data, replay_op_log, spawn_shard};
 
 const DEFAULT_IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 const DEFAULT_PORT: u16 = 2593;
@@ -59,6 +59,7 @@ struct CliArgs {
     data_dir: Option<PathBuf>,
     db_path: Option<PathBuf>,
     flat: bool,
+    replay: bool,
     show_help: bool,
 }
 
@@ -69,6 +70,8 @@ struct CliOptions {
     shard_name: String,
     data_dir: Option<PathBuf>,
     db_path: Option<PathBuf>,
+    /// Replay the op-log of `db_path` and exit instead of serving.
+    replay: bool,
 }
 
 fn parse_args<I>(args: I) -> Result<CliArgs, String>
@@ -92,6 +95,7 @@ where
         match flag.as_str() {
             "-h" | "--help" => cli.show_help = true,
             "--flat" => cli.flat = true,
+            "--replay" => cli.replay = true,
             "-c" | "--config" => cli.config = Some(PathBuf::from(value("file")?)),
             "-b" | "--bind" => {
                 let raw = value("ip:port")?;
@@ -144,6 +148,7 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
             .unwrap_or_else(|| DEFAULT_SHARD_NAME.to_string()),
         data_dir,
         db_path: cli.db_path.or(file.db_path),
+        replay: cli.replay,
     }
 }
 
@@ -184,6 +189,10 @@ fn print_usage() {
     println!("        --flat                Ignore any data_dir and run a flat world");
     println!("        --db-path <file>      SQLite world database: loaded at boot, autosaved,");
     println!("                              saved on shutdown (default: no persistence)");
+    println!("        --replay              Re-run the commands logged in the database since its");
+    println!("                              newest checkpoint and check that they cause the");
+    println!("                              logged facts again, then exit (0 when they do).");
+    println!("                              Reads the database only; safe beside a running shard");
     println!("    -h, --help                Print help information");
 }
 
@@ -230,6 +239,9 @@ async fn main() -> ExitCode {
             }
         }
     }
+    if opts.replay {
+        return run_replay(&config);
+    }
     let terrain = if config.terrain.is_some() {
         "client-data"
     } else {
@@ -271,6 +283,24 @@ async fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// Replays the op-log of the configured database (RFC-0008 invariant 2) and prints the report.
+fn run_replay(config: &ShardConfig) -> ExitCode {
+    match replay_op_log(config) {
+        Ok(report) => {
+            println!("{report}");
+            if report.divergence.is_none() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Err(err) => {
+            eprintln!("error: replay: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -286,6 +316,7 @@ mod tests {
         assert_eq!(opts.shard_name, DEFAULT_SHARD_NAME);
         assert_eq!(opts.data_dir, None);
         assert_eq!(opts.db_path, None);
+        assert!(!opts.replay);
         Ok(())
     }
 
@@ -322,6 +353,13 @@ mod tests {
         let file = FileConfig::parse("ip = \"10.0.0.1\"\nport = 2600\n", Path::new("."))?;
         let opts = resolve(args(&["--bind", "127.0.0.1:2593"])?, file);
         assert_eq!(opts.bind_addr.to_string(), "127.0.0.1:2593");
+
+        let opts = resolve(
+            args(&["--replay", "--db-path", "w.db"])?,
+            FileConfig::default(),
+        );
+        assert!(opts.replay);
+        assert_eq!(opts.db_path, Some(PathBuf::from("w.db")));
         Ok(())
     }
 

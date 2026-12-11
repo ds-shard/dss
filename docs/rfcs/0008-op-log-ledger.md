@@ -58,7 +58,7 @@ RFC-0006 settles that history is an append-only op-log with `WorldSnapshot` chec
 ## Invariants (to become tests and guards)
 
 1. **Fact replay round-trip:** checkpoint *N* + facts until checkpoint *N+1* reproduces snapshot *N+1* exactly (extends `tests/ecsr_round_trip.rs`).
-2. **Command determinism:** recorded commands replayed on the same build from the same checkpoint produce a byte-identical fact stream.
+2. **Command determinism:** recorded commands replayed on the same build from the same checkpoint produce a byte-identical fact stream (`uo-world` `replay::tests`, and `uo-server --replay` on a real database).
 3. **No unlogged mutation:** every `&mut self` mutator in `EcsrWorld` emits at least one fact or returns an error (a test per mutator, or a guard).
 4. **Deterministic iteration in simulation crates:** `uo-ecsr` and `uo-world` must not iterate `HashMap` / `HashSet` where order can reach a fact or command. Enforced by the `sim-ordered-collections` guard in `cargo xtask guards`: those crates use `BTreeMap` / `BTreeSet` only.
 5. **Single writer:** only the shard loop appends to `ops` (unchanged `uo-db` rule).
@@ -75,8 +75,8 @@ RFC-0006 settles that history is an append-only op-log with `WorldSnapshot` chec
 
 1. **Phase 1 — tick discipline (no storage)** *(implemented)*: tick counter, inbox with `seq`, `biased;` select, bounded burst catch-up, hash-iteration guard. Behaviour change: ≤ 1 tick input latency. The smoke test must still pass.
 2. **Phase 2 — facts + checkpoints:** fact buffer in `EcsrWorld` with invariants 1 and 3 *(implemented)*; `ops` / `checkpoints` migration with `WorldDb::append_facts`, `save_checkpoint` and `load_recovery` *(implemented)*; recovery path in `uo-world` (facts flushed at the end of each tick, autosave as checkpoint, boot replays the log) and invariant 5 *(implemented)*. Facts about online player mobiles are not logged, matching snapshots, until characters are bound to accounts.
-3. **Phase 3 — commands + causality:** `GameCommand` in `uo-ecsr` (`EnterWorld`, `LeaveWorld`, `Move`, `SetWarMode`), applied by `uo-world` only through a network-free executor and logged by `WorldDb::append_tick` before the facts it caused, which store its op id in `cause` *(implemented)*; replay tool and invariant 2 (next). Commands about online player mobiles are logged even though their facts are not.
-4. **Phase 4 — timeline:** branch ids, rewind as a diegetic verb (B3), retention / compaction policy.
+3. **Phase 3 — commands + causality:** `GameCommand` in `uo-ecsr` (`EnterWorld`, `LeaveWorld`, `Move`, `SetWarMode`), applied by `uo-world` only through a network-free executor and logged by `WorldDb::append_tick` before the facts it caused, which store its op id in `cause` *(implemented)*; replay tool (`uo-server --replay`, `uo_world::replay_op_log`) and invariant 2 *(implemented)*. Commands about online player mobiles are logged even though their facts are not. Boot saves a checkpoint of the world it starts from, so a replay never spans a restart, and resumes at the newest tick of any op, a tick that logged only refused commands included.
+4. **Phase 4 — timeline:** branch ids, rewind as a diegetic verb (B3), retention / compaction policy, and a bound on how much one session can append to the log (deferred from phase 3: with accounts and passwords, anonymous sessions can no longer grow it).
 
 ## Open questions
 
@@ -84,4 +84,5 @@ RFC-0006 settles that history is an append-only op-log with `WorldSnapshot` chec
 - Checkpoint storage: phase 2 keeps only the newest world, in the relational tables; `checkpoints` rows record `tick` and `last_op_id` but no snapshot copy. Keeping older snapshots (needed to rewind past the newest checkpoint) is decided with phase 4 retention.
 - RNG: when randomness arrives, seed it per `(tick, system)` from a world seed stored in the checkpoint, so replays reproduce it.
 - Should a rejected command (for example a failed move) still be logged? *Phase 3 decision:* yes, with its `CommandRejection` code (`blocked`, `failed`). Rejections are causality too. A wire move-sequence mismatch is connection plumbing and is not a command.
+- Command replay (invariant 2): the replay starts from the newest checkpoint (the only one kept) and compares each command's outcome and caused facts with the log, stopping at the first divergence. *Phase 3 decisions:* facts no command caused are applied as logged (nothing in `progress` mutates the world yet; when a system does, the replay must run `progress` per tick too); a command by a player who was online at the checkpoint cannot be re-run, because checkpoints leave session mobiles out, so its logged facts are applied and it is reported as skipped; the replay opens the database read-only (`WorldDb::open_read_only`).
 - Cause links: a fact's `cause` is the op id of its command row (not the inbox `seq`, which restarts at every boot). Command codes in `ops.kind` start at 100; the actor is the mobile the command names (`GameCommand::actor`), `None` for `EnterWorld`.

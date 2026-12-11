@@ -9,7 +9,7 @@ use uo_types::{Direction, Facet, Layer, Point3D, Serial};
 
 use super::{count, empty_snapshot, raw, rich_snapshot};
 use crate::schema::{MIGRATIONS, migrate};
-use crate::{Checkpoint, CommandRecord, DbError, LogEntry, WorldDb};
+use crate::{Checkpoint, CommandRecord, DbError, LogEntry, LoggedOp, WorldDb};
 
 /// Facts from a live world that cover every [`Fact`] variant.
 fn every_kind_of_fact() -> Vec<Fact> {
@@ -270,7 +270,7 @@ fn a_checkpoint_contains_every_fact_logged_before_it() -> Result<(), DbError> {
         [hue(1, 3), hue(1, 4)],
         "only facts after the checkpoint are replayed"
     );
-    assert_eq!(recovery.tick(), 7);
+    assert_eq!(recovery.tick, 7);
     Ok(())
 }
 
@@ -281,7 +281,7 @@ fn a_recovery_without_later_facts_resumes_at_the_checkpoint_tick() -> Result<(),
     db.save_checkpoint(&empty_snapshot(), 9)?;
     let recovery = db.load_recovery()?.expect("something to recover");
     assert!(recovery.facts.is_empty());
-    assert_eq!(recovery.tick(), 9);
+    assert_eq!(recovery.tick, 9);
     Ok(())
 }
 
@@ -620,6 +620,21 @@ fn a_batch_of_commands_alone_is_written_and_counts_toward_the_checkpoint() -> Re
         [(2, None, hue(1, 1))],
         "recovery replays facts only"
     );
+    assert_eq!(recovery.tick, 3);
+
+    // A later tick that logged only a refused command still moves the recovered tick on, so
+    // the shard never resumes behind a tick it already recorded.
+    let refused = every_kind_of_command().swap_remove(4);
+    db.append_tick(
+        4,
+        &[LogEntry {
+            command: Some(refused),
+            facts: Vec::new(),
+        }],
+    )?;
+    let recovery = db.load_recovery()?.expect("something to recover");
+    assert_eq!(recovery.tick, 4);
+    db.save_checkpoint(&empty_snapshot(), recovery.tick)?;
     Ok(())
 }
 
@@ -664,5 +679,88 @@ fn malformed_command_rows_are_errors_that_name_the_row() -> Result<(), DbError> 
         assert!(message.starts_with("op 1: "), "{json}: {message}");
         assert!(message.contains(expected), "{json}: {message}");
     }
+    Ok(())
+}
+
+#[test]
+fn ops_after_reads_commands_and_facts_together_in_log_order() -> Result<(), DbError> {
+    let mut db = WorldDb::open_in_memory()?;
+    let commands = every_kind_of_command();
+    db.append_tick(
+        3,
+        &[
+            LogEntry {
+                command: Some(commands[0].clone()),
+                facts: vec![hue(1, 1)],
+            },
+            LogEntry {
+                command: None,
+                facts: vec![hue(2, 2)],
+            },
+            LogEntry {
+                command: Some(commands[2].clone()),
+                facts: Vec::new(),
+            },
+        ],
+    )?;
+    let ops = db.ops_after(0)?;
+    let ids: Vec<u64> = ops.iter().map(LoggedOp::id).collect();
+    assert_eq!(ids, [1, 2, 3, 4]);
+    assert!(ops.iter().all(|op| op.tick() == 3));
+    assert!(matches!(&ops[0], LoggedOp::Command(c) if c.record == commands[0]));
+    assert!(matches!(&ops[1], LoggedOp::Fact(f) if f.cause == Some(1) && f.fact == hue(1, 1)));
+    assert!(matches!(&ops[2], LoggedOp::Fact(f) if f.cause.is_none() && f.fact == hue(2, 2)));
+    assert!(matches!(&ops[3], LoggedOp::Command(c) if c.record == commands[2]));
+    assert_eq!(
+        db.ops_after(2)?.len(),
+        2,
+        "ops_after starts after the given op"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_replay_starts_after_the_newest_checkpoint() -> Result<(), DbError> {
+    let mut db = WorldDb::open_in_memory()?;
+    assert_eq!(
+        db.load_replay()?,
+        None,
+        "a fresh database has nothing to replay"
+    );
+
+    let commands = every_kind_of_command();
+    db.save_checkpoint(&empty_snapshot(), 0)?;
+    db.append_tick(
+        1,
+        &[LogEntry {
+            command: Some(commands[0].clone()),
+            facts: vec![hue(1, 1)],
+        }],
+    )?;
+    let checkpoint = db.save_checkpoint(&rich_snapshot(), 1)?;
+    db.append_tick(
+        2,
+        &[LogEntry {
+            command: Some(commands[3].clone()),
+            facts: vec![hue(1, 2)],
+        }],
+    )?;
+
+    let replay = db.load_replay()?.expect("a checkpoint was saved");
+    assert_eq!(replay.checkpoint, checkpoint);
+    assert_eq!(
+        replay.snapshot,
+        db.load_world()?.expect("the checkpoint world")
+    );
+    assert_eq!(
+        replay.ops.iter().map(LoggedOp::id).collect::<Vec<_>>(),
+        [3, 4],
+        "only the ops after the newest checkpoint"
+    );
+    assert_eq!(
+        replay.ops,
+        db.ops_after(checkpoint.last_op_id)?,
+        "the same rows ops_after reads"
+    );
     Ok(())
 }

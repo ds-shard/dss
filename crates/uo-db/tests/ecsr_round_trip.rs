@@ -141,7 +141,7 @@ fn recovery_replays_logged_facts_onto_the_newest_checkpoint() {
         .expect("load")
         .expect("something to recover");
     assert_eq!(recovery.checkpoint, checkpoint);
-    assert_eq!(recovery.tick(), 8);
+    assert_eq!(recovery.tick, 8);
     assert!(
         recovery
             .facts

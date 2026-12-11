@@ -27,8 +27,10 @@ use uo_protocol::{
 use uo_types::{ClientVersion, Direction, Facet, MoveSequence, Point3D, Serial};
 
 mod command;
+mod replay;
 
 use command::CommandRules;
+pub use replay::{Divergence, ReplayReport, replay_op_log};
 
 /// Default Felucca spawn point (Britain / New Haven plaza).
 pub const DEFAULT_SPAWN_POS: Point3D = Point3D::new(1495, 1629, 10);
@@ -131,9 +133,11 @@ fn open_db(db_path: Option<&Path>) -> io::Result<(Option<WorldDb>, Option<Recove
 /// Builds the ECSR world on the shard thread and returns it with the tick it is at.
 ///
 /// With a database, the newest checkpoint is restored and every fact logged after it is
-/// replayed (RFC-0008 recovery), so a crash loses at most the tick that was running. Fact
-/// recording is then switched on. A database with no world yet gets a checkpoint of the new
-/// world at tick 0 first, so every logged fact has a world to replay onto.
+/// replayed (RFC-0008 recovery), so a crash loses at most the tick that was running. The world
+/// the shard starts from is then saved as a checkpoint (at tick 0 for a new database) and fact
+/// recording is switched on. So every logged fact has a world to replay onto, and the ops after
+/// the newest checkpoint never span a restart: a command replay ([`replay_op_log`]) never meets
+/// a player who was online before a crash and is gone from the restarted world.
 fn build_world(
     db: Option<&mut WorldDb>,
     recovery: Option<&Recovery>,
@@ -149,15 +153,13 @@ fn build_world(
                     invalid_data(format!("replay op {} of {}: {e}", logged.id, path()))
                 })?;
             }
-            (world, recovery.tick())
+            (world, recovery.tick)
         }
         None => (EcsrWorld::new(), 0),
     };
     if let Some(db) = db {
-        if recovery.is_none() {
-            db.save_checkpoint(&world.snapshot(), tick)
-                .map_err(|e| invalid_data(format!("first checkpoint of {}: {e}", path())))?;
-        }
+        db.save_checkpoint(&world.snapshot(), tick)
+            .map_err(|e| invalid_data(format!("boot checkpoint of {}: {e}", path())))?;
         world.set_fact_recording(true);
     }
     if let Some(recovery) = recovery {
@@ -187,6 +189,46 @@ fn touches_any(fact: &Fact, mobiles: &BTreeSet<Serial>) -> bool {
                 || matches!(relation.target, RelationTarget::Entity(target) if mobiles.contains(&target))
         }
         Fact::DefineFaction { .. } => false,
+    }
+}
+
+/// Player mobiles that live only as long as their session. They are never persisted (see
+/// `without_session_mobiles`), so their facts stay out of the op-log; their commands do not.
+/// The shard and the command replay filter facts with the same rules.
+#[derive(Debug, Default)]
+struct SessionMobiles(BTreeSet<Serial>);
+
+impl SessionMobiles {
+    fn insert(&mut self, serial: Serial) {
+        self.0.insert(serial);
+    }
+
+    #[cfg(test)]
+    fn contains(&self, serial: &Serial) -> bool {
+        self.0.contains(serial)
+    }
+
+    /// Starts tracking the mobile that an applied [`GameCommand::EnterWorld`] created.
+    fn note(&mut self, command: &GameCommand, outcome: Result<Option<Serial>, CommandRejection>) {
+        if let (GameCommand::EnterWorld { .. }, Ok(Some(serial))) = (command, outcome) {
+            self.insert(serial);
+        }
+    }
+
+    /// `facts` without those about session mobiles, which is what the op-log keeps. A session
+    /// mobile's despawn also ends its tracking.
+    fn loggable(&mut self, facts: Vec<Fact>) -> Vec<Fact> {
+        let mut logged = Vec::new();
+        for fact in facts {
+            if touches_any(&fact, &self.0) {
+                if let Fact::Despawn { serial } = fact {
+                    self.0.remove(&serial);
+                }
+            } else {
+                logged.push(fact);
+            }
+        }
+        logged
     }
 }
 
@@ -372,9 +414,8 @@ struct ShardState {
     /// Simulation clock: ticks completed since the world was created (RFC-0008 §1). Facts
     /// are logged with the number of the tick they happened in.
     tick: u64,
-    /// Player mobiles spawned for a session. They are never persisted (see
-    /// `without_session_mobiles`), so their facts are not logged either.
-    session_mobiles: BTreeSet<Serial>,
+    /// Player mobiles spawned for a session, whose facts are not logged.
+    session_mobiles: SessionMobiles,
     /// Set when a tick batch could be neither appended nor covered by a checkpoint. Nothing is
     /// appended until a checkpoint is written again.
     log_broken: bool,
@@ -407,7 +448,7 @@ impl ShardState {
             auth_counter: 0,
             commands_tx,
             tick,
-            session_mobiles: BTreeSet::new(),
+            session_mobiles: SessionMobiles::default(),
             log_broken: false,
             pending: Vec::new(),
             inbox: VecDeque::new(),
@@ -463,9 +504,7 @@ impl ShardState {
         if self.db.is_none() {
             return result;
         }
-        if let (GameCommand::EnterWorld { .. }, Ok(Some(serial))) = (&command, result) {
-            self.session_mobiles.insert(serial);
-        }
+        self.session_mobiles.note(&command, result);
         let facts = self.take_logged_facts();
         self.pending.push(LogEntry {
             command: Some(CommandRecord {
@@ -494,17 +533,8 @@ impl ShardState {
     /// Drains the recorded facts, leaving out those about session mobiles. A session mobile's
     /// despawn also removes it from `session_mobiles`.
     fn take_logged_facts(&mut self) -> Vec<Fact> {
-        let mut logged = Vec::new();
-        for fact in self.world.drain_facts() {
-            if touches_any(&fact, &self.session_mobiles) {
-                if let Fact::Despawn { serial } = fact {
-                    self.session_mobiles.remove(&serial);
-                }
-            } else {
-                logged.push(fact);
-            }
-        }
-        logged
+        let facts = self.world.drain_facts();
+        self.session_mobiles.loggable(facts)
     }
 
     /// Appends the batch of the tick that just ran (its commands, the facts they caused, then
