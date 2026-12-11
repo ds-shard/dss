@@ -17,8 +17,8 @@ use tokio::time::Instant;
 use tracing::{debug, error, info, warn};
 pub use uo_data::ClientData;
 use uo_data::StepOutcome;
-use uo_db::WorldDb;
-use uo_ecsr::{EcsrWorld, MobileSnapshot, RelationTarget, WorldSnapshot};
+use uo_db::{Recovery, WorldDb};
+use uo_ecsr::{EcsrWorld, Fact, MobileSnapshot, RelationTarget, WorldSnapshot};
 use uo_net::{NetCommand, NetConfig, NetEvent, SessionId, spawn_network_server};
 use uo_protocol::{
     CharacterSlot, CityEntry, ClientPacket, LoginRejectReason, ServerPacket, ShardEntry,
@@ -108,33 +108,81 @@ pub fn open_client_data(dir: &Path) -> io::Result<Arc<ClientData>> {
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.to_string()))
 }
 
-/// Opens the database and loads its snapshot. The Flecs world itself is built on the shard
-/// thread (`build_world`): `World` is `!Send`, so it never crosses threads.
-fn open_db(db_path: Option<&Path>) -> io::Result<(Option<WorldDb>, Option<WorldSnapshot>)> {
+/// Opens the database and reads what recovery needs: the newest checkpoint and the facts
+/// logged after it. The Flecs world itself is built on the shard thread (`build_world`):
+/// `World` is `!Send`, so it never crosses threads.
+fn open_db(db_path: Option<&Path>) -> io::Result<(Option<WorldDb>, Option<Recovery>)> {
     let Some(path) = db_path else {
         return Ok((None, None));
     };
     let db =
         WorldDb::open(path).map_err(|e| invalid_data(format!("open {}: {e}", path.display())))?;
-    let snapshot = db
-        .load_world()
+    let recovery = db
+        .load_recovery()
         .map_err(|e| invalid_data(format!("load {}: {e}", path.display())))?;
-    Ok((Some(db), snapshot))
+    Ok((Some(db), recovery))
 }
 
-/// Builds the ECSR world from a loaded snapshot (or empty). Runs on the shard thread.
-fn build_world(snapshot: Option<&WorldSnapshot>, db_path: Option<&Path>) -> io::Result<EcsrWorld> {
-    match snapshot {
-        Some(snapshot) => EcsrWorld::from_snapshot(snapshot).map_err(|e| {
-            let path = db_path.map(|p| p.display().to_string()).unwrap_or_default();
-            invalid_data(format!("restore {path}: {e}"))
-        }),
-        None => Ok(EcsrWorld::new()),
+/// Builds the ECSR world on the shard thread and returns it with the tick it is at.
+///
+/// With a database, the newest checkpoint is restored and every fact logged after it is
+/// replayed (RFC-0008 recovery), so a crash loses at most the tick that was running. Fact
+/// recording is then switched on. A database with no world yet gets a checkpoint of the new
+/// world at tick 0 first, so every logged fact has a world to replay onto.
+fn build_world(
+    db: Option<&mut WorldDb>,
+    recovery: Option<&Recovery>,
+    db_path: Option<&Path>,
+) -> io::Result<(EcsrWorld, u64)> {
+    let path = || db_path.map(|p| p.display().to_string()).unwrap_or_default();
+    let (mut world, tick) = match recovery {
+        Some(recovery) => {
+            let mut world = EcsrWorld::from_snapshot(&recovery.snapshot)
+                .map_err(|e| invalid_data(format!("restore {}: {e}", path())))?;
+            for logged in &recovery.facts {
+                world.apply_fact(&logged.fact).map_err(|e| {
+                    invalid_data(format!("replay op {} of {}: {e}", logged.id, path()))
+                })?;
+            }
+            (world, recovery.tick())
+        }
+        None => (EcsrWorld::new(), 0),
+    };
+    if let Some(db) = db {
+        if recovery.is_none() {
+            db.save_checkpoint(&world.snapshot(), tick)
+                .map_err(|e| invalid_data(format!("first checkpoint of {}: {e}", path())))?;
+        }
+        world.set_fact_recording(true);
     }
+    if let Some(recovery) = recovery {
+        info!(
+            tick,
+            checkpoint_tick = recovery.checkpoint.tick,
+            replayed = recovery.facts.len(),
+            "world recovered from the op-log"
+        );
+    }
+    Ok((world, tick))
 }
 
 fn invalid_data(what: String) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, what)
+}
+
+/// Whether `fact` concerns one of `mobiles` (as its subject or as a relation's target).
+fn touches_any(fact: &Fact, mobiles: &BTreeSet<Serial>) -> bool {
+    match fact {
+        Fact::Spawn { serial, .. }
+        | Fact::Despawn { serial }
+        | Fact::SetComponent { serial, .. }
+        | Fact::RemoveComponent { serial, .. } => mobiles.contains(serial),
+        Fact::AddRelation(relation) | Fact::RemoveRelation(relation) => {
+            mobiles.contains(&relation.subject)
+                || matches!(relation.target, RelationTarget::Entity(target) if mobiles.contains(&target))
+        }
+        Fact::DefineFaction { .. } => false,
+    }
 }
 
 /// Removes online players (and every relation touching them) from a snapshot.
@@ -185,7 +233,7 @@ impl Drop for ShardHandle {
 
 /// Boots `uo-net` and spawns the deterministic `uo-world` ECSR shard loop on a dedicated thread.
 pub async fn spawn_shard(config: ShardConfig) -> io::Result<ShardHandle> {
-    let (db, snapshot) = open_db(config.db_path.as_deref())?;
+    let (mut db, recovery) = open_db(config.db_path.as_deref())?;
 
     // The shard thread builds the world first and reports the result, so a restore error
     // still fails `spawn_shard` before the network boots; it then waits for the network.
@@ -205,11 +253,15 @@ pub async fn spawn_shard(config: ShardConfig) -> io::Result<ShardHandle> {
                 .build()
                 .map_err(|err| io::Error::other(format!("uo-world runtime: {err}")))
                 .and_then(|rt| {
-                    build_world(snapshot.as_ref(), shard_config.db_path.as_deref())
-                        .map(|world| (rt, world))
+                    build_world(
+                        db.as_mut(),
+                        recovery.as_ref(),
+                        shard_config.db_path.as_deref(),
+                    )
+                    .map(|world| (rt, world))
                 });
-            drop(snapshot);
-            let (rt, world) = match built {
+            drop(recovery);
+            let (rt, (world, tick)) = match built {
                 Ok(built) => {
                     let _ = ready_tx.send(Ok(()));
                     built
@@ -233,7 +285,7 @@ pub async fn spawn_shard(config: ShardConfig) -> io::Result<ShardHandle> {
                     advertise_ip,
                     net_handle,
                     shutdown_rx,
-                    (db, world),
+                    Persistence { db, world, tick },
                 )
                 .await;
             });
@@ -292,6 +344,14 @@ struct PendingAuth {
     client_version: ClientVersion,
 }
 
+/// What the shard loop starts from: the database (if any), the world built on the shard
+/// thread, and the tick that world is at.
+struct Persistence {
+    db: Option<WorldDb>,
+    world: EcsrWorld,
+    tick: u64,
+}
+
 struct ShardState {
     config: ShardConfig,
     local_addr: SocketAddr,
@@ -304,8 +364,12 @@ struct ShardState {
     serial_to_session: BTreeMap<Serial, SessionId>,
     auth_counter: u32,
     commands_tx: mpsc::Sender<NetCommand>,
-    /// Simulation clock: ticks completed since the world was created (RFC-0008 §1).
+    /// Simulation clock: ticks completed since the world was created (RFC-0008 §1). Facts
+    /// are logged with the number of the tick they happened in.
     tick: u64,
+    /// Player mobiles spawned for a session. They are never persisted (see
+    /// `without_session_mobiles`), so their facts are not logged either.
+    session_mobiles: BTreeSet<Serial>,
     /// Events received since the last tick, in arrival order, each with its arrival `seq`.
     inbox: VecDeque<(u64, NetEvent)>,
     next_seq: u64,
@@ -317,7 +381,7 @@ impl ShardState {
         local_addr: SocketAddr,
         advertise_ip: Ipv4Addr,
         commands_tx: mpsc::Sender<NetCommand>,
-        (db, world): (Option<WorldDb>, EcsrWorld),
+        Persistence { db, world, tick }: Persistence,
     ) -> Self {
         Self {
             config,
@@ -331,21 +395,58 @@ impl ShardState {
             serial_to_session: BTreeMap::new(),
             auth_counter: 0,
             commands_tx,
-            tick: 0,
+            tick,
+            session_mobiles: BTreeSet::new(),
             inbox: VecDeque::new(),
             next_seq: 0,
         }
     }
 
-    /// Saves the world (minus online players) when a database is configured.
+    /// Saves the world (minus online players) as a checkpoint at the current tick when a
+    /// database is configured. Facts are flushed at the end of every tick, so the checkpoint
+    /// contains every fact logged so far.
     fn save_world(&mut self) {
+        let Some(db) = self.db.as_mut() else {
+            return;
+        };
         let online: BTreeSet<Serial> = self.serial_to_session.keys().copied().collect();
         let snapshot = without_session_mobiles(self.world.snapshot(), &online);
-        if let Some(db) = self.db.as_mut() {
-            match db.save_world(&snapshot) {
-                Ok(()) => debug!(entities = snapshot.entities.len(), "world saved"),
-                Err(err) => error!(%err, "world save failed"),
+        match db.save_checkpoint(&snapshot, self.tick) {
+            Ok(checkpoint) => debug!(
+                entities = snapshot.entities.len(),
+                tick = checkpoint.tick,
+                last_op = checkpoint.last_op_id,
+                "world checkpoint saved"
+            ),
+            Err(err) => error!(%err, "world save failed"),
+        }
+    }
+
+    /// Appends the facts of the tick that just ran to the op-log, leaving out those about
+    /// session mobiles. If the append fails, a checkpoint is saved instead, so recovery never
+    /// replays a log with a gap in it.
+    fn flush_facts(&mut self) {
+        let facts = self.world.drain_facts();
+        let Some(db) = self.db.as_mut() else {
+            return;
+        };
+        let mut logged = Vec::with_capacity(facts.len());
+        let mut gone = Vec::new();
+        for fact in facts {
+            if touches_any(&fact, &self.session_mobiles) {
+                if let Fact::Despawn { serial } = fact {
+                    gone.push(serial);
+                }
+            } else {
+                logged.push(fact);
             }
+        }
+        for serial in gone {
+            self.session_mobiles.remove(&serial);
+        }
+        if let Err(err) = db.append_facts(self.tick, &logged) {
+            error!(%err, tick = self.tick, "op-log append failed; saving a checkpoint instead");
+            self.save_world();
         }
     }
 
@@ -423,6 +524,7 @@ impl ShardState {
         }
         self.world.progress(dt_secs);
         self.tick += 1;
+        self.flush_facts();
     }
 
     async fn handle_event(&mut self, event: NetEvent) {
@@ -713,6 +815,7 @@ impl ShardState {
                 }
             };
 
+        self.session_mobiles.insert(serial);
         self.session_to_serial.insert(session, serial);
         self.serial_to_session.insert(serial, session);
 
@@ -1004,7 +1107,7 @@ async fn run_shard_loop(
     advertise_ip: Ipv4Addr,
     mut net_handle: uo_net::NetHandle,
     mut shutdown_rx: watch::Receiver<bool>,
-    persistence: (Option<WorldDb>, EcsrWorld),
+    persistence: Persistence,
 ) {
     let dt_secs = config.tick_interval.as_secs_f32().max(0.001);
     let tick_interval = config.tick_interval.max(Duration::from_millis(1));
@@ -1165,7 +1268,11 @@ mod tests {
             SocketAddr::from(([127, 0, 0, 1], 2593)),
             Ipv4Addr::LOCALHOST,
             tx,
-            (None, EcsrWorld::new()),
+            Persistence {
+                db: None,
+                world: EcsrWorld::new(),
+                tick: 0,
+            },
         );
         let peer = SocketAddr::from(([127, 0, 0, 1], 40_000));
         state.enqueue(NetEvent::Connected {
@@ -1192,6 +1299,113 @@ mod tests {
         assert!(state.inbox.is_empty());
         assert!(!state.sessions.contains_key(&SessionId(1)));
         assert!(state.sessions.contains_key(&SessionId(2)));
+    }
+
+    /// RFC-0008 recovery: a shard that stops without saving comes back with every fact
+    /// logged up to its last tick, and facts about session mobiles are never logged.
+    #[tokio::test]
+    async fn a_crash_loses_at_most_the_running_tick() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!("uo-world-oplog-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = dir.join("world.db");
+        let _ = std::fs::remove_file(&path);
+
+        let (mut db, recovery) = open_db(Some(&path)).map_err(|e| e.to_string())?;
+        assert!(recovery.is_none(), "a new database has nothing to recover");
+        let (world, tick) =
+            build_world(db.as_mut(), None, Some(&path)).map_err(|e| e.to_string())?;
+        assert_eq!(tick, 0);
+        let (tx, _rx) = mpsc::channel(8);
+        let mut state = ShardState::new(
+            ShardConfig::default(),
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence { db, world, tick },
+        );
+
+        // Tick 1: a lantern on the ground and a guard.
+        let lantern = state
+            .world
+            .spawn_item("Lantern", None, Some(0x0A25))
+            .map_err(|e| e.to_string())?;
+        state
+            .world
+            .place_item_on_ground(lantern, Facet::Felucca, Point3D::new(1496, 1629, 10))
+            .map_err(|e| e.to_string())?;
+        let guard = state
+            .world
+            .spawn_mobile(
+                "Guard",
+                None,
+                Facet::Felucca,
+                Point3D::new(1497, 1629, 10),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        state.run_tick(0.05).await;
+
+        // Tick 2: a player logs in and the guard turns hostile to them; then an autosave.
+        let player = state
+            .world
+            .spawn_mobile(
+                "Player",
+                Some("Human"),
+                Facet::Felucca,
+                DEFAULT_SPAWN_POS,
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        state.session_mobiles.insert(player);
+        state.serial_to_session.insert(player, SessionId(7));
+        state
+            .world
+            .set_hostile(guard, player)
+            .map_err(|e| e.to_string())?;
+        state.run_tick(0.05).await;
+        state.save_world();
+
+        // Tick 3: a gem appears and the player leaves. Tick 4 changes nothing.
+        let gem = state
+            .world
+            .spawn_item("Gem", None, Some(0x0F10))
+            .map_err(|e| e.to_string())?;
+        state
+            .world
+            .place_item_on_ground(gem, Facet::Felucca, Point3D::new(1495, 1630, 10))
+            .map_err(|e| e.to_string())?;
+        state.serial_to_session.remove(&player);
+        state.world.despawn(player).map_err(|e| e.to_string())?;
+        state.run_tick(0.05).await;
+        state.run_tick(0.05).await;
+        assert!(
+            !state.session_mobiles.contains(&player),
+            "a despawned session mobile is forgotten"
+        );
+
+        // Crash: no final save.
+        let expected = state.world.snapshot();
+        drop(state);
+
+        let (mut db, recovery) = open_db(Some(&path)).map_err(|e| e.to_string())?;
+        let recovery = recovery.ok_or("the database must have something to recover")?;
+        assert_eq!(recovery.checkpoint.tick, 2);
+        assert!(
+            recovery
+                .facts
+                .iter()
+                .all(|logged| !touches_any(&logged.fact, &BTreeSet::from([player]))),
+            "facts about the player were not logged"
+        );
+        let (world, tick) =
+            build_world(db.as_mut(), Some(&recovery), Some(&path)).map_err(|e| e.to_string())?;
+        assert_eq!(tick, 3, "resumes at the tick of the newest fact");
+        assert_eq!(world.snapshot(), expected, "nothing logged was lost");
+        assert!(world.is_recording_facts());
+
+        drop(db);
+        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(())
     }
 
     struct GameReader {
@@ -1875,7 +2089,11 @@ mod tests {
             SocketAddr::from(([127, 0, 0, 1], 2593)),
             Ipv4Addr::LOCALHOST,
             tx,
-            (None, EcsrWorld::new()),
+            Persistence {
+                db: None,
+                world: EcsrWorld::new(),
+                tick: 0,
+            },
         );
         let mut seen = std::collections::BTreeSet::new();
         for _ in 0..10_000 {

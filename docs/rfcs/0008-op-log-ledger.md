@@ -74,7 +74,7 @@ RFC-0006 settles that history is an append-only op-log with `WorldSnapshot` chec
 ## Rollout
 
 1. **Phase 1 — tick discipline (no storage)** *(implemented)*: tick counter, inbox with `seq`, `biased;` select, bounded burst catch-up, hash-iteration guard. Behaviour change: ≤ 1 tick input latency. The smoke test must still pass.
-2. **Phase 2 — facts + checkpoints:** fact buffer in `EcsrWorld` with invariants 1 and 3 *(implemented)*; `ops` / `checkpoints` migration with `WorldDb::append_facts`, `save_checkpoint` and `load_recovery` *(implemented)*; recovery path in `uo-world`, invariant 5.
+2. **Phase 2 — facts + checkpoints:** fact buffer in `EcsrWorld` with invariants 1 and 3 *(implemented)*; `ops` / `checkpoints` migration with `WorldDb::append_facts`, `save_checkpoint` and `load_recovery` *(implemented)*; recovery path in `uo-world` (facts flushed at the end of each tick, autosave as checkpoint, boot replays the log) and invariant 5 *(implemented)*. Facts about online player mobiles are not logged, matching snapshots, until characters are bound to accounts.
 3. **Phase 3 — commands + causality:** command records with `cause` links, replay tool, invariant 2.
 4. **Phase 4 — timeline:** branch ids, rewind as a diegetic verb (B3), retention / compaction policy.
 
