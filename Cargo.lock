@@ -340,7 +340,7 @@ dependencies = [
 [[package]]
 name = "flecs_ecs"
 version = "0.3.0-flecs4.2.0"
-source = "git+https://github.com/wramalho/Flecs-Rust?rev=94ef140efadb05d0281d4da3409d1eecc220f076#94ef140efadb05d0281d4da3409d1eecc220f076"
+source = "git+https://github.com/wramalho/Flecs-Rust?rev=76d6504b0f320fa60ba37c8289dc0897e923686a#76d6504b0f320fa60ba37c8289dc0897e923686a"
 dependencies = [
  "bitflags",
  "compact_str",
@@ -354,7 +354,7 @@ dependencies = [
 [[package]]
 name = "flecs_ecs_derive"
 version = "0.2.0"
-source = "git+https://github.com/wramalho/Flecs-Rust?rev=94ef140efadb05d0281d4da3409d1eecc220f076#94ef140efadb05d0281d4da3409d1eecc220f076"
+source = "git+https://github.com/wramalho/Flecs-Rust?rev=76d6504b0f320fa60ba37c8289dc0897e923686a#76d6504b0f320fa60ba37c8289dc0897e923686a"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -364,7 +364,7 @@ dependencies = [
 [[package]]
 name = "flecs_ecs_sys"
 version = "0.3.0-flecs4.2.0"
-source = "git+https://github.com/wramalho/Flecs-Rust?rev=94ef140efadb05d0281d4da3409d1eecc220f076#94ef140efadb05d0281d4da3409d1eecc220f076"
+source = "git+https://github.com/wramalho/Flecs-Rust?rev=76d6504b0f320fa60ba37c8289dc0897e923686a#76d6504b0f320fa60ba37c8289dc0897e923686a"
 dependencies = [
  "bindgen",
  "cc",
