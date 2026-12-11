@@ -699,6 +699,48 @@ pub enum Layer {
     Bank = 0x1D,
 }
 
+impl Layer {
+    /// Every layer, in wire order.
+    pub const ALL: [Self; 24] = [
+        Self::OneHanded,
+        Self::TwoHanded,
+        Self::Shoes,
+        Self::Pants,
+        Self::Shirt,
+        Self::Helm,
+        Self::Gloves,
+        Self::Ring,
+        Self::Talisman,
+        Self::Neck,
+        Self::Hair,
+        Self::Waist,
+        Self::InnerTorso,
+        Self::Bracelet,
+        Self::FacialHair,
+        Self::MiddleTorso,
+        Self::Earrings,
+        Self::Arms,
+        Self::Cloak,
+        Self::Backpack,
+        Self::OuterTorso,
+        Self::OuterLegs,
+        Self::Mount,
+        Self::Bank,
+    ];
+
+    /// The layer byte on the wire.
+    #[must_use]
+    pub const fn to_wire(self) -> u8 {
+        self as u8
+    }
+
+    /// The layer for a wire byte, or `None` for a byte this enum does not name.
+    #[must_use]
+    pub fn from_wire(raw: u8) -> Option<Self> {
+        Self::ALL.into_iter().find(|layer| layer.to_wire() == raw)
+    }
+}
+
 /// Strongly-typed UO movement sequence byte enforcing UO's infamous `255 -> 1` wrap quirk.
 ///
 /// UO clients begin at sequence `0` on login/resync, then cycle `1..=255`, skipping `0`
@@ -747,6 +789,15 @@ mod tests {
         assert!(Serial::new(0x4000_0000).is_item());
         assert!(Serial::new(0x7FFF_FFFF).is_item());
         assert!(!Serial::MINUS_ONE.is_valid());
+    }
+
+    #[test]
+    fn layer_wire_roundtrip() {
+        for layer in Layer::ALL {
+            assert_eq!(Layer::from_wire(layer.to_wire()), Some(layer));
+        }
+        assert_eq!(Layer::from_wire(0x0F), None);
+        assert_eq!(Layer::from_wire(0x00), None);
     }
 
     #[test]

@@ -7,6 +7,7 @@ pub mod packets;
 
 pub use codec::{PacketReader, PacketWriter, ProtocolError};
 pub use packets::{
-    CharacterSlot, CityEntry, ClientPacket, LoginRejectReason, ServerPacket, ShardEntry,
-    decode_client_packet, decode_server_packet, encode_client_packet, encode_server_packet,
+    CharacterCreation, CharacterSlot, CityEntry, ClientPacket, DeleteCharacterRefusal, LoginPopup,
+    LoginRejectReason, ServerPacket, ShardEntry, decode_client_packet, decode_server_packet,
+    encode_client_packet, encode_server_packet,
 };

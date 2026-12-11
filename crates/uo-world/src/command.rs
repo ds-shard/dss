@@ -7,7 +7,7 @@
 
 use tracing::warn;
 use uo_data::{ClientData, StepOutcome};
-use uo_ecsr::{CommandRejection, EcsrWorld, GameCommand};
+use uo_ecsr::{CharacterLook, CommandRejection, EcsrWorld, GameCommand};
 use uo_types::{Direction, Facet, Point3D, Serial};
 
 /// What a command needs to know about the shard besides the world: the terrain (if loaded) and
@@ -104,13 +104,30 @@ pub(crate) fn execute(
             account,
             slot,
             name,
+            look,
         } => {
+            if let Some(look) = look
+                && !layers_are_distinct(look)
+            {
+                return Err(failed(command, &"two worn items share a layer"));
+            }
             let (facet, pos) = rules.spawn_point();
-            world
+            let mobile = world
                 .spawn_character(*account, *slot, name.clone(), facet, pos)
-                .map(Some)
-                .map_err(|err| failed(command, &err))
+                .map_err(|err| failed(command, &err))?;
+            if let Some(look) = look
+                && let Err(err) = dress(world, mobile, look)
+            {
+                // Undo the half-made character, so a rejection still leaves nothing behind.
+                let _ = world.delete_character(mobile);
+                return Err(failed(command, &err));
+            }
+            Ok(Some(mobile))
         }
+        GameCommand::DeleteCharacter { mobile } => world
+            .delete_character(*mobile)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::LogIn { mobile } => world
             .set_character_online(*mobile, true)
             .map(|()| None)
@@ -124,6 +141,33 @@ pub(crate) fn execute(
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
     }
+}
+
+/// Whether every item of `look` goes on its own layer.
+fn layers_are_distinct(look: &CharacterLook) -> bool {
+    let mut layers: Vec<u8> = look.worn.iter().map(|w| w.layer.to_wire()).collect();
+    layers.sort_unstable();
+    layers.windows(2).all(|pair| pair[0] != pair[1])
+}
+
+/// Gives a new character its body, hue, stats and starting clothes.
+fn dress(
+    world: &mut EcsrWorld,
+    mobile: Serial,
+    look: &CharacterLook,
+) -> Result<(), uo_ecsr::EcsrError> {
+    world.set_body(mobile, look.body, look.hue)?;
+    world.set_stats(mobile, look.stats)?;
+    for worn in &look.worn {
+        world.spawn_worn(
+            mobile,
+            format!("{:?}", worn.layer),
+            worn.layer,
+            worn.graphic,
+            worn.hue,
+        )?;
+    }
+    Ok(())
 }
 
 fn failed(command: &GameCommand, err: &dyn std::fmt::Display) -> CommandRejection {

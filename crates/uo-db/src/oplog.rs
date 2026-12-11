@@ -29,10 +29,10 @@ use std::fmt;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uo_ecsr::{
-    CommandRejection, ComponentKind, Fact, GameCommand, RelationKind, RelationTarget,
-    SnapshotRelation, WorldSnapshot,
+    CharacterLook, CommandRejection, ComponentKind, Fact, GameCommand, RelationKind,
+    RelationTarget, SnapshotRelation, Stats, WorldSnapshot, WornLook,
 };
-use uo_types::Direction;
+use uo_types::{Direction, Layer};
 
 use crate::WorldDb;
 use crate::branch::active_branch;
@@ -238,6 +238,7 @@ enum CommandKind {
     CreateCharacter = 104,
     LogIn = 105,
     LogOut = 106,
+    DeleteCharacter = 107,
 }
 
 impl CommandKind {
@@ -250,6 +251,7 @@ impl CommandKind {
             GameCommand::CreateCharacter { .. } => Self::CreateCharacter,
             GameCommand::LogIn { .. } => Self::LogIn,
             GameCommand::LogOut { .. } => Self::LogOut,
+            GameCommand::DeleteCharacter { .. } => Self::DeleteCharacter,
         }
     }
 
@@ -266,6 +268,7 @@ impl CommandKind {
             104 => Self::CreateCharacter,
             105 => Self::LogIn,
             106 => Self::LogOut,
+            107 => Self::DeleteCharacter,
             _ => return None,
         })
     }
@@ -290,14 +293,90 @@ struct LeaveWorldJson {
     result: String,
 }
 
-/// `{"account": 7, "slot": 0, "name": "Ann", "result": "ok"}`
+/// `{"account": 7, "slot": 0, "name": "Ann", "look": {...}, "result": "ok"}`; `look` is left
+/// out for a character with the prefab's defaults (and in records older than it).
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CreateCharacterJson {
     account: u64,
     slot: u8,
     name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    look: Option<CharacterLookJson>,
     result: String,
+}
+
+/// `{"body": 400, "hue": 33770, "str": 60, "dex": 10, "int": 20, "worn": [...]}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CharacterLookJson {
+    body: u16,
+    hue: u16,
+    #[serde(rename = "str")]
+    strength: u16,
+    #[serde(rename = "dex")]
+    dexterity: u16,
+    #[serde(rename = "int")]
+    intelligence: u16,
+    worn: Vec<WornLookJson>,
+}
+
+/// `{"layer": 11, "graphic": 8251, "hue": 1102}`; `layer` is the wire code.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WornLookJson {
+    layer: u8,
+    graphic: u16,
+    hue: u16,
+}
+
+impl From<&CharacterLook> for CharacterLookJson {
+    fn from(look: &CharacterLook) -> Self {
+        Self {
+            body: look.body,
+            hue: look.hue,
+            strength: look.stats.str_val,
+            dexterity: look.stats.dex_val,
+            intelligence: look.stats.int_val,
+            worn: look
+                .worn
+                .iter()
+                .map(|worn| WornLookJson {
+                    layer: worn.layer.to_wire(),
+                    graphic: worn.graphic,
+                    hue: worn.hue,
+                })
+                .collect(),
+        }
+    }
+}
+
+impl CharacterLookJson {
+    fn into_look(self) -> Result<CharacterLook, String> {
+        let worn = self
+            .worn
+            .into_iter()
+            .map(|worn| {
+                Layer::from_wire(worn.layer)
+                    .map(|layer| WornLook {
+                        layer,
+                        graphic: worn.graphic,
+                        hue: worn.hue,
+                    })
+                    .ok_or_else(|| format!("unknown layer {}", worn.layer))
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(CharacterLook {
+            body: self.body,
+            hue: self.hue,
+            stats: Stats {
+                str_val: self.strength,
+                dex_val: self.dexterity,
+                int_val: self.intelligence,
+            },
+            worn,
+        })
+    }
 }
 
 /// `{"mobile": "0x00000001", "direction": 2, "running": false, "result": "blocked"}`;
@@ -1086,19 +1165,21 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             account,
             slot,
             name,
+            look,
         } => serde_json::to_vec(&CreateCharacterJson {
             account: *account,
             slot: *slot,
             name: name.clone(),
+            look: look.as_ref().map(CharacterLookJson::from),
             result,
         }),
         // Same payload shape as `LeaveWorld`: a mobile and a result.
-        GameCommand::LogIn { mobile } | GameCommand::LogOut { mobile } => {
-            serde_json::to_vec(&LeaveWorldJson {
-                mobile: mobile.to_string(),
-                result,
-            })
-        }
+        GameCommand::LogIn { mobile }
+        | GameCommand::LogOut { mobile }
+        | GameCommand::DeleteCharacter { mobile } => serde_json::to_vec(&LeaveWorldJson {
+            mobile: mobile.to_string(),
+            result,
+        }),
     };
     json.map_err(DbError::from)
 }
@@ -1165,18 +1246,23 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                     account: json.account,
                     slot: json.slot,
                     name: json.name,
+                    look: json
+                        .look
+                        .map(CharacterLookJson::into_look)
+                        .transpose()
+                        .map_err(|err| context.error(err))?,
                 },
                 result: result(&json.result)?,
             }
         }
-        CommandKind::LogIn | CommandKind::LogOut => {
+        CommandKind::LogIn | CommandKind::LogOut | CommandKind::DeleteCharacter => {
             let json: LeaveWorldJson = parse_payload(payload, context)?;
             let mobile = serial(&json.mobile)?;
             CommandRecord {
-                command: if matches!(kind, CommandKind::LogIn) {
-                    GameCommand::LogIn { mobile }
-                } else {
-                    GameCommand::LogOut { mobile }
+                command: match kind {
+                    CommandKind::LogIn => GameCommand::LogIn { mobile },
+                    CommandKind::LogOut => GameCommand::LogOut { mobile },
+                    _ => GameCommand::DeleteCharacter { mobile },
                 },
                 result: result(&json.result)?,
             }
