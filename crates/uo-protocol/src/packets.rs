@@ -61,6 +61,19 @@ pub struct ShardEntry {
     pub address: Ipv4Addr,
 }
 
+/// An item drawn on a mobile in packet `0x78` (Mobile Incoming).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MobileItem {
+    /// Item serial.
+    pub serial: Serial,
+    /// Item graphic. Below `0x8000`, because older clients use that bit to flag a hue.
+    pub graphic: u16,
+    /// Layer it is worn on.
+    pub layer: Layer,
+    /// Item hue.
+    pub hue: u16,
+}
+
 /// One character slot in packet `0xA9` (Character List).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CharacterSlot {
@@ -470,6 +483,28 @@ pub enum ServerPacket {
         flags: u8,
         /// Notoriety.
         notoriety: Notoriety,
+    },
+    /// `0x78` (dynamic): Mobile Incoming, a mobile entering the client's view with what it wears.
+    MobileIncoming {
+        /// Mobile serial.
+        serial: Serial,
+        /// Body graphic ID.
+        body: u16,
+        /// Coordinate.
+        pos: Point3D,
+        /// Facing.
+        direction: Direction,
+        /// Body hue.
+        hue: u16,
+        /// Mobile flags.
+        flags: u8,
+        /// Notoriety.
+        notoriety: Notoriety,
+        /// Worn items, in wire order.
+        items: Vec<MobileItem>,
+        /// `true` for clients `>= 7.0.33.1`, which read a hue for every item. Older clients read
+        /// one only when the graphic has bit `0x8000` set.
+        item_hues: bool,
     },
     /// `0x1D` (5 bytes): Remove Entity from client view.
     RemoveEntity {
@@ -1139,6 +1174,51 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
             w.write_u8(*notoriety as u8);
             w.finish()
         }
+        ServerPacket::MobileIncoming {
+            serial,
+            body,
+            pos,
+            direction,
+            hue,
+            flags,
+            notoriety,
+            items,
+            item_hues,
+        } => {
+            let mut w = PacketWriter::dynamic(0x78, 23 + items.len() * 9);
+            w.write_serial(*serial);
+            w.write_u16_be(*body);
+            w.write_u16_be(pos.x);
+            w.write_u16_be(pos.y);
+            w.write_i8(pos.z);
+            w.write_u8(direction.to_wire(false));
+            w.write_u16_be(*hue);
+            w.write_u8(*flags);
+            w.write_u8(*notoriety as u8);
+            for item in items {
+                if item.graphic & MOBILE_ITEM_HUE_FLAG != 0 {
+                    return Err(ProtocolError::FieldOutOfRange {
+                        field: "0x78 item graphic",
+                        value: u32::from(item.graphic),
+                    });
+                }
+                w.write_serial(item.serial);
+                if *item_hues {
+                    w.write_u16_be(item.graphic);
+                    w.write_u8(item.layer.to_wire());
+                    w.write_u16_be(item.hue);
+                } else if item.hue != 0 {
+                    w.write_u16_be(item.graphic | MOBILE_ITEM_HUE_FLAG);
+                    w.write_u8(item.layer.to_wire());
+                    w.write_u16_be(item.hue);
+                } else {
+                    w.write_u16_be(item.graphic);
+                    w.write_u8(item.layer.to_wire());
+                }
+            }
+            w.write_u32_be(0); // end of the item list
+            w.finish()
+        }
         ServerPacket::CharacterListUpdate { characters } => {
             let count = characters.len().max(5);
             let mut w = PacketWriter::dynamic(0x86, 4 + count * 60);
@@ -1258,6 +1338,22 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
             }
             w.finish()
         }
+    }
+}
+
+/// Bit `0x8000` of an item graphic in `0x78`: on clients before `7.0.33.1` it says a hue follows.
+const MOBILE_ITEM_HUE_FLAG: u16 = 0x8000;
+
+/// Reads a notoriety byte; unknown values are innocent (blue), as ClassicUO draws them.
+const fn notoriety_from_wire(raw: u8) -> Notoriety {
+    match raw {
+        2 => Notoriety::Ally,
+        3 => Notoriety::CanBeAttacked,
+        4 => Notoriety::Criminal,
+        5 => Notoriety::Enemy,
+        6 => Notoriety::Murderer,
+        7 => Notoriety::Invulnerable,
+        _ => Notoriety::Innocent,
     }
 }
 
@@ -1460,15 +1556,7 @@ pub fn decode_server_packet(
             let (direction, running) = Direction::from_wire(r.read_u8()?);
             let hue = r.read_u16_be()?;
             let flags = r.read_u8()?;
-            let notoriety = match r.read_u8()? {
-                2 => Notoriety::Ally,
-                3 => Notoriety::CanBeAttacked,
-                4 => Notoriety::Criminal,
-                5 => Notoriety::Enemy,
-                6 => Notoriety::Murderer,
-                7 => Notoriety::Invulnerable,
-                _ => Notoriety::Innocent,
-            };
+            let notoriety = notoriety_from_wire(r.read_u8()?);
             Ok(ServerPacket::MobileMoving {
                 serial,
                 body,
@@ -1478,6 +1566,56 @@ pub fn decode_server_packet(
                 hue,
                 flags,
                 notoriety,
+            })
+        }
+        0x78 => {
+            let _len = r.read_u16_be()?;
+            let serial = r.read_serial()?;
+            let body = r.read_u16_be()?;
+            let x = r.read_u16_be()?;
+            let y = r.read_u16_be()?;
+            let z = r.read_i8()?;
+            let (direction, _running) = Direction::from_wire(r.read_u8()?);
+            let hue = r.read_u16_be()?;
+            let flags = r.read_u8()?;
+            let notoriety = notoriety_from_wire(r.read_u8()?);
+            let item_hues = version.new_mobile_incoming();
+            let mut items = Vec::new();
+            loop {
+                let item_serial = r.read_serial()?;
+                if item_serial == Serial::ZERO {
+                    break;
+                }
+                let mut graphic = r.read_u16_be()?;
+                let raw_layer = r.read_u8()?;
+                let mut item_hue = 0;
+                if item_hues {
+                    item_hue = r.read_u16_be()?;
+                } else if graphic & MOBILE_ITEM_HUE_FLAG != 0 {
+                    graphic &= !MOBILE_ITEM_HUE_FLAG;
+                    item_hue = r.read_u16_be()?;
+                }
+                let layer = Layer::from_wire(raw_layer).ok_or(ProtocolError::FieldOutOfRange {
+                    field: "0x78 item layer",
+                    value: u32::from(raw_layer),
+                })?;
+                items.push(MobileItem {
+                    serial: item_serial,
+                    graphic,
+                    layer,
+                    hue: item_hue,
+                });
+            }
+            Ok(ServerPacket::MobileIncoming {
+                serial,
+                body,
+                pos: Point3D::new(x, y, z),
+                direction,
+                hue,
+                flags,
+                notoriety,
+                items,
+                item_hues,
             })
         }
         0x86 => {
@@ -1952,5 +2090,101 @@ mod tests {
     fn truncated_packet_returns_clean_error_without_panic() {
         let err = decode_client_packet(&[0xEF, 0x01, 0x02]).expect_err("truncated 0xEF must err");
         assert!(matches!(err, ProtocolError::UnexpectedEof { .. }));
+    }
+
+    fn mobile_incoming(item_hues: bool) -> ServerPacket {
+        ServerPacket::MobileIncoming {
+            serial: Serial::new(0x0000_0002),
+            body: 0x0191,
+            pos: Point3D::new(1495, 1629, 10),
+            direction: Direction::East,
+            hue: 0x83EA,
+            flags: 0x40,
+            notoriety: Notoriety::Innocent,
+            items: vec![
+                MobileItem {
+                    serial: Serial::new(0x4000_0001),
+                    graphic: 0x203B,
+                    layer: Layer::Hair,
+                    hue: 0x044E,
+                },
+                MobileItem {
+                    serial: Serial::new(0x4000_0002),
+                    graphic: 0x1517,
+                    layer: Layer::Shirt,
+                    hue: 0,
+                },
+            ],
+            item_hues,
+        }
+    }
+
+    #[test]
+    fn mobile_incoming_roundtrips_in_both_item_formats() {
+        let new = ClientVersion::DEFAULT_CLASSIC_UO;
+        let old = ClientVersion::CV_70300;
+        let wire = encode_server_packet(&mobile_incoming(true)).expect("encode new 0x78");
+        // 19-byte header, two 9-byte items, 4-byte terminator.
+        assert_eq!(wire.len(), 19 + 2 * 9 + 4);
+        assert_eq!(&wire[..3], &[0x78, 0x00, 41]);
+        assert_eq!(&wire[wire.len() - 4..], &[0, 0, 0, 0]);
+        assert_eq!(decode_server_packet(&wire, new), Ok(mobile_incoming(true)));
+
+        // Before 7.0.33.1 a hue follows only an item whose graphic has bit 0x8000.
+        let wire = encode_server_packet(&mobile_incoming(false)).expect("encode old 0x78");
+        assert_eq!(wire.len(), 19 + 9 + 7 + 4);
+        assert_eq!(&wire[23..25], &[0xA0, 0x3B], "hued hair carries the flag");
+        assert_eq!(&wire[32..34], &[0x15, 0x17], "an unhued shirt does not");
+        assert_eq!(decode_server_packet(&wire, old), Ok(mobile_incoming(false)));
+    }
+
+    #[test]
+    fn mobile_incoming_rejects_bad_items_and_truncation() {
+        let mut flagged = mobile_incoming(true);
+        if let ServerPacket::MobileIncoming { items, .. } = &mut flagged {
+            items[0].graphic = 0x8001;
+        }
+        assert!(matches!(
+            encode_server_packet(&flagged),
+            Err(ProtocolError::FieldOutOfRange { .. })
+        ));
+
+        let wire = encode_server_packet(&mobile_incoming(true)).expect("encode 0x78");
+        for cut in 1..wire.len() {
+            let err = decode_server_packet(&wire[..cut], ClientVersion::DEFAULT_CLASSIC_UO)
+                .expect_err("a truncated 0x78 must err");
+            assert!(
+                matches!(err, ProtocolError::UnexpectedEof { .. }),
+                "cut {cut}: {err:?}"
+            );
+        }
+
+        let mut bad_layer = wire.clone();
+        bad_layer[25] = 0xEE;
+        assert!(matches!(
+            decode_server_packet(&bad_layer, ClientVersion::DEFAULT_CLASSIC_UO),
+            Err(ProtocolError::FieldOutOfRange { .. })
+        ));
+    }
+
+    #[test]
+    fn mobile_incoming_with_nothing_worn_is_header_and_terminator() {
+        let naked = ServerPacket::MobileIncoming {
+            serial: Serial::new(0x0000_0003),
+            body: 0x0190,
+            pos: Point3D::new(1, 2, -5),
+            direction: Direction::North,
+            hue: 0,
+            flags: 0,
+            notoriety: Notoriety::Murderer,
+            items: Vec::new(),
+            item_hues: true,
+        };
+        let wire = encode_server_packet(&naked).expect("encode 0x78");
+        assert_eq!(wire.len(), 23);
+        assert_eq!(
+            decode_server_packet(&wire, ClientVersion::DEFAULT_CLASSIC_UO),
+            Ok(naked)
+        );
     }
 }
