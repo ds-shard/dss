@@ -370,6 +370,9 @@ struct ShardState {
     /// Player mobiles spawned for a session. They are never persisted (see
     /// `without_session_mobiles`), so their facts are not logged either.
     session_mobiles: BTreeSet<Serial>,
+    /// Set when a tick's facts could be neither appended nor covered by a checkpoint. No fact
+    /// is appended until a checkpoint is written again.
+    log_broken: bool,
     /// Events received since the last tick, in arrival order, each with its arrival `seq`.
     inbox: VecDeque<(u64, NetEvent)>,
     next_seq: u64,
@@ -397,34 +400,53 @@ impl ShardState {
             commands_tx,
             tick,
             session_mobiles: BTreeSet::new(),
+            log_broken: false,
             inbox: VecDeque::new(),
             next_seq: 0,
         }
     }
 
     /// Saves the world (minus online players) as a checkpoint at the current tick when a
-    /// database is configured. Facts are flushed at the end of every tick, so the checkpoint
-    /// contains every fact logged so far.
-    fn save_world(&mut self) {
+    /// database is configured, and reports whether it was written. Facts are flushed at the
+    /// end of every tick, so the checkpoint contains every fact logged so far. A written
+    /// checkpoint also ends a gap in the log (`log_broken`).
+    fn save_world(&mut self) -> bool {
         let Some(db) = self.db.as_mut() else {
-            return;
+            return false;
         };
         let online: BTreeSet<Serial> = self.serial_to_session.keys().copied().collect();
         let snapshot = without_session_mobiles(self.world.snapshot(), &online);
         match db.save_checkpoint(&snapshot, self.tick) {
-            Ok(checkpoint) => debug!(
-                entities = snapshot.entities.len(),
-                tick = checkpoint.tick,
-                last_op = checkpoint.last_op_id,
-                "world checkpoint saved"
-            ),
-            Err(err) => error!(%err, "world save failed"),
+            Ok(checkpoint) => {
+                debug!(
+                    entities = snapshot.entities.len(),
+                    tick = checkpoint.tick,
+                    last_op = checkpoint.last_op_id,
+                    "world checkpoint saved"
+                );
+                if self.log_broken {
+                    info!(tick = checkpoint.tick, "op-log resumed after a checkpoint");
+                    self.log_broken = false;
+                }
+                true
+            }
+            Err(err) => {
+                // While the log is broken this is retried every tick: report it only once.
+                if !self.log_broken {
+                    error!(%err, "world save failed");
+                }
+                false
+            }
         }
     }
 
     /// Appends the facts of the tick that just ran to the op-log, leaving out those about
-    /// session mobiles. If the append fails, a checkpoint is saved instead, so recovery never
-    /// replays a log with a gap in it.
+    /// session mobiles.
+    ///
+    /// If the append fails, a checkpoint is saved instead, so recovery never replays a log
+    /// with a gap in it. If that fails too, the log is marked broken: nothing more is appended
+    /// (a later fact could depend on the lost batch) and every tick retries the checkpoint
+    /// until one is written. Recovery meanwhile still finds a consistent prefix of the log.
     fn flush_facts(&mut self) {
         let facts = self.world.drain_facts();
         let Some(db) = self.db.as_mut() else {
@@ -444,9 +466,19 @@ impl ShardState {
         for serial in gone {
             self.session_mobiles.remove(&serial);
         }
+        if self.log_broken {
+            self.save_world();
+            return;
+        }
         if let Err(err) = db.append_facts(self.tick, &logged) {
             error!(%err, tick = self.tick, "op-log append failed; saving a checkpoint instead");
-            self.save_world();
+            if !self.save_world() {
+                error!(
+                    tick = self.tick,
+                    "op-log stopped until a checkpoint can be saved; retrying every tick"
+                );
+                self.log_broken = true;
+            }
         }
     }
 
@@ -815,7 +847,9 @@ impl ShardState {
                 }
             };
 
-        self.session_mobiles.insert(serial);
+        if self.db.is_some() {
+            self.session_mobiles.insert(serial);
+        }
         self.session_to_serial.insert(session, serial);
         self.serial_to_session.insert(serial, session);
 
@@ -1402,6 +1436,86 @@ mod tests {
         assert_eq!(tick, 3, "resumes at the tick of the newest fact");
         assert_eq!(world.snapshot(), expected, "nothing logged was lost");
         assert!(world.is_recording_facts());
+
+        drop(db);
+        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// A tick whose facts can be neither appended nor checkpointed stops the log until a
+    /// checkpoint succeeds, so recovery never replays across the lost batch.
+    #[tokio::test]
+    async fn a_failed_write_stops_the_log_until_a_checkpoint() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!("uo-world-oplog-gap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = dir.join("world.db");
+        let _ = std::fs::remove_file(&path);
+
+        let (mut db, recovery) = open_db(Some(&path)).map_err(|e| e.to_string())?;
+        let (world, tick) =
+            build_world(db.as_mut(), recovery.as_ref(), Some(&path)).map_err(|e| e.to_string())?;
+        let (tx, _rx) = mpsc::channel(8);
+        let mut state = ShardState::new(
+            ShardConfig::default(),
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence { db, world, tick },
+        );
+        let ops = |state: &ShardState| -> Result<usize, String> {
+            state
+                .db
+                .as_ref()
+                .ok_or("a database")?
+                .facts_after(0)
+                .map(|facts| facts.len())
+                .map_err(|e| e.to_string())
+        };
+
+        state
+            .world
+            .spawn_item("Lantern", None, Some(0x0A25))
+            .map_err(|e| e.to_string())?;
+        state.run_tick(0.05).await;
+        let logged = ops(&state)?;
+        assert!(logged > 0);
+
+        // A tick number SQLite cannot store makes both the append and the checkpoint fail.
+        state.tick = u64::MAX - 1;
+        state
+            .world
+            .spawn_item("Gem", None, Some(0x0F10))
+            .map_err(|e| e.to_string())?;
+        state.run_tick(0.05).await;
+        assert!(state.log_broken, "the lost batch stops the log");
+
+        // While broken nothing is appended; the next written checkpoint resumes the log.
+        state.tick = 5;
+        state
+            .world
+            .spawn_item("Coin", None, Some(0x0EED))
+            .map_err(|e| e.to_string())?;
+        state.run_tick(0.05).await;
+        assert!(!state.log_broken, "a checkpoint resumed the log");
+        assert_eq!(ops(&state)?, logged, "nothing was appended while broken");
+        state
+            .world
+            .spawn_item("Ring", None, Some(0x108A))
+            .map_err(|e| e.to_string())?;
+        state.run_tick(0.05).await;
+        assert!(ops(&state)? > logged, "appends resume after the checkpoint");
+
+        let expected = state.world.snapshot();
+        drop(state);
+        let (mut db, recovery) = open_db(Some(&path)).map_err(|e| e.to_string())?;
+        let (world, tick) =
+            build_world(db.as_mut(), recovery.as_ref(), Some(&path)).map_err(|e| e.to_string())?;
+        assert_eq!(tick, 7);
+        assert_eq!(
+            world.snapshot(),
+            expected,
+            "gem and coin survive via the checkpoint"
+        );
 
         drop(db);
         std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
