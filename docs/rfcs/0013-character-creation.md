@@ -41,6 +41,10 @@ RFC-0012 bound one character to each account. Its first `0x5D` made the characte
 - Otherwise `DeleteCharacter` (op-log code 107, payload `{"mobile", "result"}`) removes the character with everything it wears and everything inside those items. Its actor is the character, so it replays like `LogOut`.
 - The client always gets `0x86` with the slots as they are now, after the `0x85` if there is one.
 
+### 5. Refused requests close the connection
+
+- A refused name or deletion changes nothing, but its checks scan every character on the shard. So a connection may have at most three refused creations or deletions (`MAX_REFUSED_CHARACTER_REQUESTS`); the third closes it, and packets already queued from it are ignored. A real client goes back to the login screen after a popup anyway, and a new connection has to pass the login limits of RFC-0012 §2a again.
+
 ## Invariants
 
 1. A character's look is decided once, by the shard, and logged with its creation.
