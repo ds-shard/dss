@@ -34,6 +34,7 @@ use crate::mapping::{decode_components, encode_components, parse_serial};
 use crate::oplog::{
     Checkpoint, LoggedFact, RelationJson, from_sql_int, read_facts_through, read_head, to_sql_int,
 };
+use crate::retention::read_horizon;
 use crate::world::check_format_version;
 
 /// Everything needed to rebuild the world as it was at the end of one tick.
@@ -162,6 +163,11 @@ fn past_world(tx: &Connection, from: i64, tick: u64) -> Result<PastWorld, DbErro
         )));
     }
     let branch = branch_holding(tx, from, tick)?;
+    if let Some(horizon) = read_horizon(tx, branch)?
+        && tick < horizon.base_tick
+    {
+        return compacted_world(tx, branch, tick, horizon.base_tick);
+    }
     reject_lost_tick(tx, branch, tick)?;
     let checkpoint = kept_checkpoint_at_or_before(tx, branch, tick)?
         .ok_or_else(|| no_kept_checkpoint(tx, branch, tick))?;
@@ -175,6 +181,52 @@ fn past_world(tx: &Connection, from: i64, tick: u64) -> Result<PastWorld, DbErro
         snapshot,
         facts,
     })
+}
+
+/// The world at tick `tick` of `branch`, before its history horizon at `base_tick`: only a
+/// kept checkpoint of exactly that tick holds it, because the ops around it were deleted.
+/// Compaction keeps only checkpoints no op of their tick was logged after.
+fn compacted_world(
+    conn: &Connection,
+    branch: i64,
+    tick: u64,
+    base_tick: u64,
+) -> Result<PastWorld, DbError> {
+    let sql_tick = to_sql_int(tick, "tick")?;
+    let kept = |sql: &str| -> Result<Option<(i64, i64, i64)>, DbError> {
+        Ok(conn
+            .query_row(sql, params![branch, sql_tick], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .optional()?)
+    };
+    let select = "SELECT c.id, c.tick, c.last_op_id FROM checkpoints c \
+                  JOIN checkpoint_worlds w ON w.checkpoint_id = c.id WHERE c.branch = ?1 AND ";
+    if let Some(row) = kept(&format!("{select} c.tick = ?2 ORDER BY c.id DESC LIMIT 1"))? {
+        let checkpoint = checkpoint_from(row)?;
+        let snapshot = read_checkpoint_world(conn, checkpoint.id)?.ok_or_else(|| {
+            DbError::InvalidOpLog(format!("checkpoint {} lost its world", checkpoint.id))
+        })?;
+        return Ok(PastWorld {
+            tick,
+            checkpoint,
+            snapshot,
+            facts: Vec::new(),
+        });
+    }
+    let before = kept(&format!("{select} c.tick < ?2 ORDER BY c.id DESC LIMIT 1"))?;
+    let after = kept(&format!("{select} c.tick > ?2 ORDER BY c.id LIMIT 1"))?;
+    let nearest = match (before, after) {
+        (Some(before), Some(after)) => {
+            format!("the nearest are ticks {} and {}", before.1, after.1)
+        }
+        (Some(only), None) | (None, Some(only)) => format!("the nearest is tick {}", only.1),
+        (None, None) => "none is kept".to_string(),
+    };
+    Err(DbError::OutOfHistory(format!(
+        "tick {tick} was compacted: before tick {base_tick} only some checkpoints keep their \
+         world, and {nearest}"
+    )))
 }
 
 /// Stores the copy of the world a checkpoint saved. The caller owns the transaction and has

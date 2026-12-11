@@ -15,3 +15,7 @@ port = 2593
 
 # SQLite world database: loaded at boot, autosaved, saved on shutdown. Omit for no persistence.
 # db_path = "world.db"
+
+# Days of whole op-log history to keep (any tick can be rebuilt or rewound to). Older history
+# keeps one world per day and drops the rest. Default 7.
+# history_days = 7

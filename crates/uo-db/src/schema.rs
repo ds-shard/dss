@@ -43,6 +43,10 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "history gaps",
         sql: SCHEMA_V5,
     },
+    Migration {
+        name: "history retention",
+        sql: SCHEMA_V6,
+    },
 ];
 
 /// Version 1: the relational graph tables described in the crate documentation.
@@ -180,6 +184,43 @@ const SCHEMA_V5: &str = "
         checkpoint_id   INTEGER PRIMARY KEY REFERENCES checkpoints (id) ON DELETE CASCADE,
         first_lost_tick INTEGER NOT NULL CHECK (first_lost_tick >= 0)
     );
+";
+
+/// Version 6: history retention (RFC-0008 phase 4c). `history_horizons` records, per branch,
+/// the checkpoint compaction last kept whole history from (`base_checkpoint`, at `base_tick`):
+/// its ops up to `through_op_id` may be deleted, and before `base_tick` only the checkpoints
+/// that still keep their world can be rebuilt. A horizon only moves forward and is never
+/// removed, and `ops` stays append-only past it.
+const SCHEMA_V6: &str = "
+    CREATE TABLE history_horizons (
+        branch          INTEGER PRIMARY KEY REFERENCES branches (id),
+        base_checkpoint INTEGER NOT NULL REFERENCES checkpoints (id),
+        base_tick       INTEGER NOT NULL CHECK (base_tick >= 0),
+        through_op_id   INTEGER NOT NULL CHECK (through_op_id >= 0)
+    );
+
+    CREATE TRIGGER history_horizons_forward BEFORE UPDATE ON history_horizons
+    WHEN NEW.branch <> OLD.branch
+        OR NEW.base_checkpoint < OLD.base_checkpoint
+        OR NEW.base_tick < OLD.base_tick
+        OR NEW.through_op_id < OLD.through_op_id
+    BEGIN
+        SELECT RAISE(ABORT, 'a history horizon only moves forward');
+    END;
+
+    CREATE TRIGGER history_horizons_no_delete BEFORE DELETE ON history_horizons
+    BEGIN
+        SELECT RAISE(ABORT, 'a history horizon is never removed');
+    END;
+
+    DROP TRIGGER ops_no_delete;
+
+    CREATE TRIGGER ops_no_delete BEFORE DELETE ON ops
+    WHEN OLD.id > COALESCE(
+        (SELECT through_op_id FROM history_horizons WHERE branch = OLD.branch), -1)
+    BEGIN
+        SELECT RAISE(ABORT, 'ops is append-only past its history horizon');
+    END;
 ";
 
 /// One forward-only schema change.

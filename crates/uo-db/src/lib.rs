@@ -23,6 +23,7 @@
 //! | `branches` | Timeline branches: branch 0 is the main timeline; a fork names its parent, op and tick. |
 //! | `timeline` | One row: the branch every read and write uses. |
 //! | `history_gaps` | For a checkpoint saved after lost tick batches, the first tick that was not logged. |
+//! | `history_horizons` | Per branch, where whole history starts after compaction: ops up to it may be deleted. |
 //!
 //! Component and relation rows cascade when their entity is deleted.
 //!
@@ -48,6 +49,10 @@
 //!   it the one written, and [`WorldDb::switch_branch`] goes back to any branch.
 //!   [`WorldDb::fork_branch_at`] forks another branch than the active one in the same single
 //!   transaction, so a rewind that fails moves nothing.
+//! * [`WorldDb::compact_history`] keeps whole history for a [`Retention`] window and one
+//!   checkpoint world per period before it. Before the window, [`WorldDb::load_at_tick`]
+//!   rebuilds only the ticks of the checkpoints it kept and reports any other tick as
+//!   compacted; it never rebuilds a tick without its facts.
 //! * [`WorldDb::open_writer`] holds a lock file beside the database for as long as the handle
 //!   lives, so a second shard cannot write the same database (and cannot fork it from under the
 //!   running one).
@@ -66,6 +71,7 @@ mod error;
 mod history;
 mod mapping;
 mod oplog;
+mod retention;
 mod schema;
 #[cfg(test)]
 mod tests;
@@ -86,6 +92,7 @@ pub use oplog::{
     Checkpoint, CommandRecord, LogEntry, LoggedCommand, LoggedFact, LoggedOp, Recovery,
     ReplaySource,
 };
+pub use retention::{Compaction, Retention};
 
 /// The lock file [`WorldDb::open_writer`] holds beside the database at `path`.
 fn lock_path(path: &Path) -> PathBuf {

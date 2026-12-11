@@ -10,6 +10,7 @@ mod accounts;
 mod branch;
 mod history;
 mod oplog;
+mod retention;
 mod schema;
 mod world;
 

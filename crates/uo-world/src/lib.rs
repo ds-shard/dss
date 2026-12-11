@@ -33,7 +33,7 @@ mod replay;
 use command::CommandRules;
 pub use history::{TimelineStart, WorldAtTick, branches, world_at_tick};
 pub use replay::{Divergence, ReplayReport, replay_op_log};
-pub use uo_db::{Branch, Fork};
+pub use uo_db::{Branch, Fork, Retention};
 
 /// Default Felucca spawn point (Britain / New Haven plaza).
 pub const DEFAULT_SPAWN_POS: Point3D = Point3D::new(1495, 1629, 10);
@@ -81,6 +81,10 @@ pub struct ShardConfig {
     /// Which timeline branch the shard boots on, and whether it first rewinds to a past tick
     /// (RFC-0008 phase 4b). Needs [`Self::db_path`] when anything is set.
     pub timeline: TimelineStart,
+    /// How much op-log history the shard keeps (RFC-0008 phase 4c): applied at boot and after
+    /// every autosave. `None` keeps everything. Defaults to a week of whole history, then one
+    /// checkpoint world per day.
+    pub history_retention: Option<Retention>,
 }
 
 impl Default for ShardConfig {
@@ -97,6 +101,7 @@ impl Default for ShardConfig {
             autosave_interval: Duration::from_secs(300),
             spawn: (Facet::Felucca, DEFAULT_SPAWN_POS),
             timeline: TimelineStart::default(),
+            history_retention: Some(Retention::WEEK_THEN_DAILY),
         }
     }
 }
@@ -192,6 +197,19 @@ fn build_world(
         );
     }
     Ok((world, tick))
+}
+
+/// Applies `retention` to `db` and logs what it deleted, or why it could not.
+fn compact(db: &mut WorldDb, retention: &Retention) {
+    match db.compact_history(retention) {
+        Ok(done) if done == uo_db::Compaction::default() => {}
+        Ok(done) => info!(
+            ops = done.ops_deleted,
+            worlds = done.worlds_deleted,
+            "old op-log history compacted"
+        ),
+        Err(err) => warn!(%err, "op-log history compaction failed"),
+    }
 }
 
 fn invalid_data(what: String) -> io::Error {
@@ -347,6 +365,10 @@ pub async fn spawn_shard(config: ShardConfig) -> io::Result<ShardHandle> {
                     return;
                 }
             };
+            // Boot runs the retention too: a shard that was down for a while catches up here.
+            if let (Some(db), Some(retention)) = (db.as_mut(), shard_config.history_retention) {
+                compact(db, &retention);
+            }
             rt.block_on(async move {
                 // The caller drops `start_tx` if the network fails to boot.
                 let Ok((net_handle, local_addr, advertise_ip)) = start_rx.await else {
@@ -524,6 +546,16 @@ impl ShardState {
                 false
             }
         }
+    }
+
+    /// Applies the configured history retention to the database, if any. Each run after an
+    /// autosave deletes only what aged out since the last one, so it stays short. A failure is
+    /// logged and retried after the next autosave: it never stops the shard.
+    fn compact_history(&mut self) {
+        let (Some(db), Some(retention)) = (self.db.as_mut(), self.config.history_retention) else {
+            return;
+        };
+        compact(db, &retention);
     }
 
     /// Applies `command` to the world and adds it, with its outcome and the facts it caused, to
@@ -1244,7 +1276,9 @@ async fn run_shard_loop(
                 }
             }
             _ = autosave.tick(), if state.db.is_some() => {
-                state.save_world();
+                if state.save_world() {
+                    state.compact_history();
+                }
             }
         }
     }
