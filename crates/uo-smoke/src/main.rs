@@ -15,7 +15,8 @@ use tokio::net::TcpStream;
 use tokio::time::timeout;
 use uo_crypto::huffman::HuffmanDecoder;
 use uo_protocol::{
-    CharacterCreation, ClientPacket, ServerPacket, decode_server_packet, encode_client_packet,
+    CharacterCreation, ClientPacket, LoginRejectReason, ServerPacket, decode_server_packet,
+    encode_client_packet,
 };
 use uo_types::packet_table::{PacketLength, PacketLengthTable};
 use uo_types::{ClientVersion, Direction, Facet, MAX_PACKET_SIZE, Point3D, Serial};
@@ -29,6 +30,22 @@ const SMOKE_SPEECH: &str = "Hail NotATree!";
 const PING_SEQ: u8 = 42;
 /// Name the smoke gives the character it creates when the account has none yet.
 const SMOKE_CHARACTER: &str = "Smoke Tester";
+/// Start of the error a run returns when the shard still holds the account from the run
+/// before it; only that error is retried.
+const ACCOUNT_IN_USE: &str = "account still in use";
+/// How many times, 100 ms apart, the second account run waits for the first to be released.
+const IN_USE_RETRIES: u32 = 50;
+
+/// What the character list must hold for a run to pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CharacterStep {
+    /// Pick the first populated slot, or create a character when there is none.
+    Any,
+    /// The list must be empty, so the run creates a character.
+    Create,
+    /// The list must hold a character, which the run picks.
+    Pick,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum SmokeMode {
@@ -245,7 +262,7 @@ fn smoke_character(client_ip: u32) -> CharacterCreation {
     }
 }
 
-async fn run_smoke_protocol(login_addr: SocketAddr) -> Result<(), String> {
+async fn run_smoke_protocol(login_addr: SocketAddr, expect: CharacterStep) -> Result<(), String> {
     let version = ClientVersion::DEFAULT_CLASSIC_UO;
     let is_loopback_v4 = login_addr.ip() == IpAddr::V4(Ipv4Addr::LOCALHOST);
 
@@ -278,6 +295,12 @@ async fn run_smoke_protocol(login_addr: SocketAddr) -> Result<(), String> {
 
     // Step (b): Read raw uncompressed 0xA8 ServerList and verify REVERSED IPv4 bytes on wire.
     let (a8_raw, a8_pkt) = login_client.next_packet().await?;
+    if let ServerPacket::AccountLoginRejected {
+        reason: LoginRejectReason::InUse,
+    } = a8_pkt
+    {
+        return Err(format!("{ACCOUNT_IN_USE} at 0x80"));
+    }
     if a8_raw.first().copied() != Some(0xA8) {
         return Err(format!(
             "expected raw 0xA8 ServerList, got 0x{:02X}",
@@ -429,7 +452,24 @@ async fn run_smoke_protocol(login_addr: SocketAddr) -> Result<(), String> {
                 if cities.is_empty() {
                     return Err("0xA9 CharacterList contained zero starting cities".to_string());
                 }
+                match (expect, &first_char) {
+                    (CharacterStep::Create, Some((name, _))) => {
+                        return Err(format!(
+                            "expected an empty 0xA9 list on a fresh database, found '{name}'"
+                        ));
+                    }
+                    (CharacterStep::Pick, None) => {
+                        return Err("expected the character created by the previous run in 0xA9"
+                            .to_string());
+                    }
+                    _ => {}
+                }
                 selected_char = Some((first_char, cities.len()));
+            }
+            ServerPacket::AccountLoginRejected {
+                reason: LoginRejectReason::InUse,
+            } => {
+                return Err(format!("{ACCOUNT_IN_USE} at 0x91"));
             }
             other => {
                 return Err(format!(
@@ -711,10 +751,20 @@ async fn run_with_accounts() -> Result<(), String> {
             .map_err(|e| format!("failed to boot self-hosted shard with accounts: {e}"))?;
         let addr = shard.local_addr;
         println!("[smoke] Booted self-hosted shard with an account database on {addr}");
-        let mut result = run_smoke_protocol(addr).await;
+        let mut result = run_smoke_protocol(addr, CharacterStep::Create).await;
         if result.is_ok() {
             println!("[smoke] Logging in again to pick the character just created");
-            result = run_smoke_protocol(addr).await;
+            // The shard lets go of the account only after it reads the first client's close,
+            // which can come after this client is already back at the login server.
+            for _ in 0..IN_USE_RETRIES {
+                result = run_smoke_protocol(addr, CharacterStep::Pick).await;
+                match &result {
+                    Err(e) if e.starts_with(ACCOUNT_IN_USE) => {
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                    _ => break,
+                }
+            }
         }
         shard.shutdown_and_wait().await;
         result
@@ -763,7 +813,7 @@ async fn run(mode: SmokeMode) -> Result<(), String> {
                 .map_err(|e| format!("failed to boot self-hosted uo-world shard: {e}"))?;
             let addr = shard.local_addr;
             println!("[smoke] Booted self-hosted uo-world shard on {addr}");
-            let result = run_smoke_protocol(addr).await;
+            let result = run_smoke_protocol(addr, CharacterStep::Any).await;
             shard.shutdown_and_wait().await;
             result?;
             println!("[smoke] (j) Cleanly shut down client & self-hosted shard — PASS");
@@ -771,7 +821,7 @@ async fn run(mode: SmokeMode) -> Result<(), String> {
         }
         SmokeMode::External(addr) => {
             println!("[smoke] Targeting external uo-server at {addr}");
-            run_smoke_protocol(addr).await?;
+            run_smoke_protocol(addr, CharacterStep::Any).await?;
             println!("[smoke] (j) Cleanly shut down client — PASS");
             Ok(())
         }

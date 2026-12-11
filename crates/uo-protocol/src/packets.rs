@@ -575,7 +575,7 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
                 client_ip,
             })
         }
-        0x00 | 0xF8 => decode_create_character(&mut r, id),
+        0x00 | 0xF8 => decode_create_character(&mut r, id, frame.len()),
         0x83 => {
             let password = r.read_latin1_fixed(30)?;
             let index = r.read_u32_be()?;
@@ -629,15 +629,20 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
     }
 }
 
-/// Decodes `0x00` / `0xF8` Create Character. The frame length tells the layout: the 106-byte
-/// one carries four skills, the 104-byte one three (`uo_types::packet_table`).
-/// `0xF8` always carries four skills and `0x00` three; the id decides, so a cut-off `0xF8`
-/// fails as truncated instead of being read as a three-skill `0x00`.
+/// Decodes `0x00` / `0xF8` Create Character. `0xF8` always carries four skills, so a cut-off
+/// `0xF8` fails as truncated instead of being read with three. `0x00` carries three skills in
+/// its 104-byte form and four in the 106-byte form that the length table frames from
+/// `7.0.18.0` on (`uo_types::packet_table`).
 fn decode_create_character(
     r: &mut PacketReader<'_>,
     id: u8,
+    frame_len: usize,
 ) -> Result<ClientPacket, ProtocolError> {
-    let skill_count = if id == 0xF8 { 4 } else { 3 };
+    let skill_count = if id == 0xF8 || frame_len >= CREATE_CHARACTER_EXTENDED_LENGTH {
+        4
+    } else {
+        3
+    };
     let _pattern = r.read_u32_be()?; // 0xEDEDEDED
     let _unknown = r.read_u32_be()?; // 0xFFFFFFFF
     let _zero = r.read_u8()?;
@@ -813,7 +818,9 @@ pub fn encode_client_packet(pkt: &ClientPacket) -> Result<Vec<u8>, ProtocolError
             w.finish()
         }
         ClientPacket::CreateCharacter(c) => {
-            // `0xF8` with four skills, `0x00` with three, as ClassicUO sends them.
+            // `0xF8` with four skills, as clients from 7.0.16.0 send it. Three skills give the
+            // 104-byte `0x00` that older clients send; connections from 7.0.18.0 on frame `0x00`
+            // as 106 bytes, so it must not be sent to them.
             let (id, len) = if c.skills.len() >= 4 {
                 (0xF8, CREATE_CHARACTER_EXTENDED_LENGTH)
             } else {
@@ -1745,7 +1752,7 @@ mod tests {
     }
 
     #[test]
-    fn create_character_0xf8_and_0x00_roundtrip_by_id() {
+    fn create_character_0xf8_and_0x00_roundtrip() {
         let new = ClientPacket::CreateCharacter(creation(vec![(1, 50), (2, 30), (3, 20), (4, 0)]));
         let wire = encode_client_packet(&new).expect("encode 0xF8");
         assert_eq!(wire.len(), CREATE_CHARACTER_EXTENDED_LENGTH);
