@@ -16,7 +16,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 use tracing::{debug, error, info, warn};
 pub use uo_data::ClientData;
-use uo_db::{CommandRecord, LogEntry, Recovery, WorldDb};
+use uo_db::{CommandRecord, DbError, LogEntry, Recovery, WorldDb};
 use uo_ecsr::{
     CommandRejection, EcsrWorld, Fact, GameCommand, MobileSnapshot, RelationTarget, WorldSnapshot,
 };
@@ -140,8 +140,10 @@ fn open_db(
             "choosing a timeline branch or rewinding needs a database path",
         ));
     };
-    let mut db =
-        WorldDb::open(path).map_err(|e| invalid_data(format!("open {}: {e}", path.display())))?;
+    let mut db = WorldDb::open_writer(path).map_err(|e| match e {
+        DbError::InUse(_) => io::Error::new(io::ErrorKind::ResourceBusy, e.to_string()),
+        e => invalid_data(format!("open {}: {e}", path.display())),
+    })?;
     history::start_timeline(&mut db, timeline, path)?;
     let recovery = db
         .load_recovery()

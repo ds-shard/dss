@@ -139,7 +139,10 @@ fn the_history_starts_at_the_oldest_checkpoint_that_keeps_its_world() -> Result<
          VALUES (1, 1, 1, 1073741824);",
     )?;
     migrate(&mut conn, MIGRATIONS)?;
-    let mut db = WorldDb { conn };
+    let mut db = WorldDb {
+        conn,
+        writer_lock: None,
+    };
     assert_eq!(count(&db.conn, "checkpoints")?, 1);
     assert_eq!(count(&db.conn, "checkpoint_worlds")?, 0);
     assert!(db.kept_checkpoints()?.is_empty());

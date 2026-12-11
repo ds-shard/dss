@@ -132,21 +132,30 @@ pub(crate) fn start_timeline(
         ),
         other => invalid_data(format!("{}: {other}", path.display())),
     };
-    if let Some(branch) = start.branch {
-        db.switch_branch(branch).map_err(at)?;
-        info!(branch, "booting on timeline branch");
-    }
-    if let Some(tick) = start.rewind_to {
-        let past = db.load_at_tick(tick).map_err(at)?;
-        let world = rebuild(&past).map_err(|e| invalid_data(format!("{}: {e}", path.display())))?;
-        let branch = db.fork_at(tick, &world.snapshot()).map_err(at)?;
-        info!(
-            tick,
-            branch = branch.id,
-            parent = branch.fork.map(|fork| fork.parent),
-            "rewound: forked a new timeline branch"
-        );
-    }
+    let Some(tick) = start.rewind_to else {
+        if let Some(branch) = start.branch {
+            db.switch_branch(branch).map_err(at)?;
+            info!(branch, "booting on timeline branch");
+        }
+        return Ok(());
+    };
+    // Rewinding forks from `--branch` (or the active branch) without switching to it first,
+    // so a rewind that fails leaves the active branch and the saved world untouched.
+    let from = match start.branch {
+        Some(branch) => branch,
+        None => db.active_branch().map_err(at)?,
+    };
+    let past = db.load_at_tick_on_branch(from, tick).map_err(at)?;
+    let world = rebuild(&past).map_err(|e| invalid_data(format!("{}: {e}", path.display())))?;
+    let branch = db
+        .fork_branch_at(from, tick, &world.snapshot())
+        .map_err(at)?;
+    info!(
+        tick,
+        branch = branch.id,
+        parent = branch.fork.map(|fork| fork.parent),
+        "rewound: forked a new timeline branch"
+    );
     Ok(())
 }
 
@@ -466,6 +475,9 @@ mod tests {
             rewound
         );
 
+        // A timeline that cannot be reached fails the boot and moves nothing: branch 1 stays
+        // active even when the switch to branch 0 is asked for with a rewind it cannot make.
+        let before = branches(&config).map_err(|e| e.to_string())?;
         for timeline in [
             TimelineStart {
                 branch: Some(9),
@@ -475,6 +487,14 @@ mod tests {
                 branch: None,
                 rewind_to: Some(99),
             },
+            TimelineStart {
+                branch: Some(0),
+                rewind_to: Some(99),
+            },
+            TimelineStart {
+                branch: Some(9),
+                rewind_to: Some(1),
+            },
         ] {
             let err = open_db(Some(&path), timeline).map(|_| ());
             assert_eq!(
@@ -482,7 +502,27 @@ mod tests {
                 Err(io::ErrorKind::InvalidInput),
                 "{timeline:?}"
             );
+            assert_eq!(
+                branches(&config).map_err(|e| e.to_string())?,
+                before,
+                "{timeline:?}"
+            );
         }
+
+        // While a shard holds the database, a second one cannot boot (nor rewind) on it, and
+        // the read-only listing still works.
+        let state = boot(&path, TimelineStart::default())?;
+        let busy = open_db(
+            Some(&path),
+            TimelineStart {
+                branch: None,
+                rewind_to: Some(1),
+            },
+        )
+        .map(|_| ());
+        assert_eq!(busy.map_err(|e| e.kind()), Err(io::ErrorKind::ResourceBusy));
+        assert_eq!(branches(&config).map_err(|e| e.to_string())?, before);
+        drop(state);
         let no_path = open_db(
             None,
             TimelineStart {

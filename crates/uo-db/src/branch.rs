@@ -100,19 +100,38 @@ impl WorldDb {
     /// the errors of [`WorldDb::save_world`] for a malformed snapshot, and an error if SQLite
     /// fails.
     pub fn fork_at(&mut self, tick: u64, snapshot: &WorldSnapshot) -> Result<Branch, DbError> {
+        let active = self.active_branch()?;
+        self.fork_branch_at(active, tick, snapshot)
+    }
+
+    /// Like [`WorldDb::fork_at`], but forks tick `tick` of branch `from`'s history, which
+    /// need not be the active branch; `snapshot` comes from
+    /// [`WorldDb::load_at_tick_on_branch`]. The new branch becomes the active branch in the
+    /// same transaction, so a failure leaves the active branch and the saved world as they were.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbError::NoSuchBranch`] for an unknown `from`, and the errors of
+    /// [`WorldDb::fork_at`].
+    pub fn fork_branch_at(
+        &mut self,
+        from: u64,
+        tick: u64,
+        snapshot: &WorldSnapshot,
+    ) -> Result<Branch, DbError> {
         check_format_version(snapshot.format_version)?;
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let active = active_branch(&tx)?;
-        let head = read_head(&tx, active)?;
+        let from = existing_branch(&tx, from)?;
+        let head = read_head(&tx, from)?;
         if tick > head.tick {
             return Err(DbError::OutOfHistory(format!(
                 "tick {tick} is after the newest tick {} recorded",
                 head.tick
             )));
         }
-        let parent = branch_holding(&tx, active, tick)?;
+        let parent = branch_holding(&tx, from, tick)?;
         let op_id = last_op_through(&tx, parent, tick)?;
         tx.execute(
             "INSERT INTO branches (parent, fork_op_id, fork_tick, created_at) \
@@ -155,15 +174,7 @@ impl WorldDb {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let branch = to_sql_int(id, "branch id")?;
-        let exists: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM branches WHERE id = ?1)",
-            [branch],
-            |row| row.get(0),
-        )?;
-        if !exists {
-            return Err(DbError::NoSuchBranch(id));
-        }
+        let branch = existing_branch(&tx, id)?;
         if active_branch(&tx)? == branch {
             return Ok(());
         }
@@ -190,6 +201,21 @@ pub(crate) fn active_branch(conn: &Connection) -> Result<i64, DbError> {
     })
     .optional()?
     .ok_or_else(|| DbError::Schema("the timeline row is missing".to_string()))
+}
+
+/// `id` as a SQL value, once a branch with that id is known to exist.
+pub(crate) fn existing_branch(conn: &Connection, id: u64) -> Result<i64, DbError> {
+    let branch = to_sql_int(id, "branch id")?;
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM branches WHERE id = ?1)",
+        [branch],
+        |row| row.get(0),
+    )?;
+    if exists {
+        Ok(branch)
+    } else {
+        Err(DbError::NoSuchBranch(id))
+    }
 }
 
 fn set_active_branch(conn: &Connection, branch: i64) -> Result<(), DbError> {

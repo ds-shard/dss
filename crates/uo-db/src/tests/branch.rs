@@ -261,7 +261,10 @@ fn switching_needs_a_copy_of_the_branchs_newest_world() -> Result<(), DbError> {
          VALUES (1, 1, 1, 1073741824);",
     )?;
     migrate(&mut conn, MIGRATIONS)?;
-    let mut db = WorldDb { conn };
+    let mut db = WorldDb {
+        conn,
+        writer_lock: None,
+    };
     log(&mut db, 1, 1);
 
     db.fork_at(1, &empty_snapshot())?;
@@ -273,5 +276,53 @@ fn switching_needs_a_copy_of_the_branchs_newest_world() -> Result<(), DbError> {
         "got {err:?}"
     );
     assert_eq!(db.active_branch()?, 1, "a failed switch changes nothing");
+    Ok(())
+}
+
+/// Forking another branch than the active one (a rewind of `--branch N`) reads and forks that
+/// branch's history, and when it fails the active branch and the saved world stay as they were.
+#[test]
+fn a_fork_of_another_branch_changes_nothing_until_it_succeeds() -> Result<(), DbError> {
+    let mut db = WorldDb::open_in_memory()?;
+    db.save_checkpoint(&empty_snapshot(), 0)?;
+    log(&mut db, 1, 1);
+    log(&mut db, 2, 2);
+    let main_3 = log(&mut db, 3, 3);
+    db.fork_at(1, &world_with_faction("One"))?;
+    log(&mut db, 2, 20);
+    let saved = db.load_world()?;
+
+    // Branch 0's tick 3 is read from branch 0, though branch 1 is active.
+    let past = db.load_at_tick_on_branch(0, 3)?;
+    assert_eq!(hues(&past.facts), [(1, hue(1)), (2, hue(2)), (3, hue(3))]);
+    assert!(matches!(
+        db.load_at_tick_on_branch(9, 1),
+        Err(DbError::NoSuchBranch(9))
+    ));
+
+    // Failed forks leave branch 1 active and its world saved.
+    assert!(matches!(
+        db.fork_branch_at(0, 4, &world_with_faction("Late")),
+        Err(DbError::OutOfHistory(_))
+    ));
+    assert!(matches!(
+        db.fork_branch_at(9, 1, &world_with_faction("Nowhere")),
+        Err(DbError::NoSuchBranch(9))
+    ));
+    assert_eq!(db.active_branch()?, 1);
+    assert_eq!(db.load_world()?, saved);
+    assert_eq!(db.branches()?.len(), 2);
+
+    let two = db.fork_branch_at(0, 3, &world_with_faction("Two"))?;
+    assert_eq!(
+        two.fork,
+        Some(Fork {
+            parent: 0,
+            op_id: main_3,
+            tick: 3
+        })
+    );
+    assert_eq!(db.active_branch()?, two.id);
+    assert_eq!(db.load_world()?, Some(world_with_faction("Two")));
     Ok(())
 }

@@ -64,6 +64,10 @@ pub enum DbError {
     /// No timeline branch has this id.
     #[error("no timeline branch has id {0}")]
     NoSuchBranch(u64),
+    /// Another writer, usually a running shard, holds the database at this path
+    /// (see [`crate::WorldDb::open_writer`]).
+    #[error("another shard is already writing the database {0}")]
+    InUse(String),
     /// The named account does not exist.
     #[error("account not found: {0}")]
     NotFound(String),

@@ -8,6 +8,7 @@ result-*
 *.db
 *.db-shm
 *.db-wal
+*.db.lock
 packets.log
 .claude/worktrees/
 .claude/settings.local.json

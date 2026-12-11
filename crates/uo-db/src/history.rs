@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use uo_ecsr::{PrefabSnapshot, SerialCursors, SnapshotEntity, WorldSnapshot};
 
 use crate::WorldDb;
-use crate::branch::{active_branch, branch_holding};
+use crate::branch::{active_branch, branch_holding, existing_branch};
 use crate::error::DbError;
 use crate::mapping::{decode_components, encode_components, parse_serial};
 use crate::oplog::{
@@ -131,29 +131,50 @@ impl WorldDb {
     pub fn load_at_tick(&self, tick: u64) -> Result<PastWorld, DbError> {
         let tx = self.conn.unchecked_transaction()?;
         let active = active_branch(&tx)?;
-        let head = read_head(&tx, active)?;
-        if tick > head.tick {
-            return Err(DbError::OutOfHistory(format!(
-                "tick {tick} is after the newest tick {} recorded",
-                head.tick
-            )));
-        }
-        let branch = branch_holding(&tx, active, tick)?;
-        reject_lost_tick(&tx, branch, tick)?;
-        let checkpoint = kept_checkpoint_at_or_before(&tx, branch, tick)?
-            .ok_or_else(|| no_kept_checkpoint(&tx, branch, tick))?;
-        let snapshot = read_checkpoint_world(&tx, checkpoint.id)?.ok_or_else(|| {
-            DbError::InvalidOpLog(format!("checkpoint {} lost its world", checkpoint.id))
-        })?;
-        let facts = read_facts_through(&tx, branch, checkpoint.last_op_id, Some(tick))?;
+        let past = past_world(&tx, active, tick)?;
         tx.commit()?;
-        Ok(PastWorld {
-            tick,
-            checkpoint,
-            snapshot,
-            facts,
-        })
+        Ok(past)
     }
+
+    /// Like [`WorldDb::load_at_tick`], but reads tick `tick` of branch `branch`'s history,
+    /// which need not be the active branch. Nothing is written.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbError::NoSuchBranch`] for an unknown `branch`, and the errors of
+    /// [`WorldDb::load_at_tick`].
+    pub fn load_at_tick_on_branch(&self, branch: u64, tick: u64) -> Result<PastWorld, DbError> {
+        let tx = self.conn.unchecked_transaction()?;
+        let branch = existing_branch(&tx, branch)?;
+        let past = past_world(&tx, branch, tick)?;
+        tx.commit()?;
+        Ok(past)
+    }
+}
+
+/// The world at the end of tick `tick` of `from`'s history.
+fn past_world(tx: &Connection, from: i64, tick: u64) -> Result<PastWorld, DbError> {
+    let head = read_head(tx, from)?;
+    if tick > head.tick {
+        return Err(DbError::OutOfHistory(format!(
+            "tick {tick} is after the newest tick {} recorded",
+            head.tick
+        )));
+    }
+    let branch = branch_holding(tx, from, tick)?;
+    reject_lost_tick(tx, branch, tick)?;
+    let checkpoint = kept_checkpoint_at_or_before(tx, branch, tick)?
+        .ok_or_else(|| no_kept_checkpoint(tx, branch, tick))?;
+    let snapshot = read_checkpoint_world(tx, checkpoint.id)?.ok_or_else(|| {
+        DbError::InvalidOpLog(format!("checkpoint {} lost its world", checkpoint.id))
+    })?;
+    let facts = read_facts_through(tx, branch, checkpoint.last_op_id, Some(tick))?;
+    Ok(PastWorld {
+        tick,
+        checkpoint,
+        snapshot,
+        facts,
+    })
 }
 
 /// Stores the copy of the world a checkpoint saved. The caller owns the transaction and has
