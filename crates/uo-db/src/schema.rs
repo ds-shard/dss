@@ -22,10 +22,16 @@ const BOOTSTRAP_SQL: &str = "
 ///
 /// Append only: never edit an entry that has shipped, because existing databases record it
 /// as applied and would never see the change.
-pub(crate) const MIGRATIONS: &[Migration] = &[Migration {
-    name: "relational world graph and accounts",
-    sql: SCHEMA_V1,
-}];
+pub(crate) const MIGRATIONS: &[Migration] = &[
+    Migration {
+        name: "relational world graph and accounts",
+        sql: SCHEMA_V1,
+    },
+    Migration {
+        name: "op-log facts and checkpoints",
+        sql: SCHEMA_V2,
+    },
+];
 
 /// Version 1: the relational graph tables described in the crate documentation.
 const SCHEMA_V1: &str = "
@@ -78,6 +84,43 @@ const SCHEMA_V1: &str = "
         created_at    INTEGER NOT NULL,
         last_login_at INTEGER
     );
+";
+
+/// Version 2: the RFC-0008 op-log. `ops` holds tick-stamped facts and is append-only;
+/// `checkpoints` records each saved world with the newest fact it contains. A world saved
+/// before this migration becomes the first checkpoint, at tick 0 with no facts.
+const SCHEMA_V2: &str = "
+    CREATE TABLE ops (
+        id      INTEGER PRIMARY KEY AUTOINCREMENT,
+        branch  INTEGER NOT NULL DEFAULT 0 CHECK (branch >= 0),
+        tick    INTEGER NOT NULL CHECK (tick >= 0),
+        seq     INTEGER NOT NULL CHECK (seq >= 0),
+        kind    INTEGER NOT NULL,
+        cause   INTEGER,
+        payload BLOB NOT NULL,
+        UNIQUE (branch, tick, seq)
+    );
+
+    CREATE TRIGGER ops_no_update BEFORE UPDATE ON ops
+    BEGIN
+        SELECT RAISE(ABORT, 'ops is append-only');
+    END;
+
+    CREATE TRIGGER ops_no_delete BEFORE DELETE ON ops
+    BEGIN
+        SELECT RAISE(ABORT, 'ops is append-only');
+    END;
+
+    CREATE TABLE checkpoints (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        branch     INTEGER NOT NULL DEFAULT 0 CHECK (branch >= 0),
+        tick       INTEGER NOT NULL CHECK (tick >= 0),
+        last_op_id INTEGER NOT NULL CHECK (last_op_id >= 0),
+        created_at INTEGER NOT NULL
+    );
+
+    INSERT INTO checkpoints (branch, tick, last_op_id, created_at)
+    SELECT 0, 0, 0, CAST(strftime('%s', 'now') AS INTEGER) FROM world_meta;
 ";
 
 /// One forward-only schema change.

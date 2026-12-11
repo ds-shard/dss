@@ -1,7 +1,9 @@
 //! Relational-graph persistence (SQLite WAL) for `notatree-uo`.
 //!
-//! `uo-db` maps a [`uo_ecsr::WorldSnapshot`] to SQLite tables and back. It contains no gameplay
-//! rules and is synchronous so it can run on the deterministic shard thread.
+//! `uo-db` maps a [`uo_ecsr::WorldSnapshot`] to SQLite tables and back, and keeps the RFC-0008
+//! op-log: the [`uo_ecsr::Fact`]s logged since a checkpoint, so a crash loses at most one tick
+//! batch. It contains no gameplay rules and is synchronous so it can run on the deterministic
+//! shard thread.
 //!
 //! # Layout
 //!
@@ -15,6 +17,8 @@
 //! | `prefabs` | A prefab's name and its components as one JSON array. |
 //! | `factions` | The faction names. |
 //! | `accounts` | Login accounts. Not part of the world; never replaced by a save. |
+//! | `ops` | The op-log: `(id, branch, tick, seq, kind, cause, payload)` per fact. Append-only. |
+//! | `checkpoints` | `(id, branch, tick, last_op_id)` for every save of the world tables. |
 //!
 //! Component and relation rows cascade when their entity is deleted.
 //!
@@ -28,6 +32,10 @@
 //! * The world is stored losslessly. `uo-db` does not judge the graph it is given beyond what
 //!   the schema enforces, and anything it cannot read back exactly is an error, never a
 //!   silently dropped value.
+//! * Every save of the world is a checkpoint that contains every fact logged before it.
+//!   [`WorldDb::append_facts`] writes one tick batch per transaction, ticks never move
+//!   backwards, and [`WorldDb::load_recovery`] returns the newest checkpoint with the facts
+//!   logged after it.
 //! * Every connection enables foreign keys and a busy timeout; every file database also uses
 //!   WAL journaling.
 //!
@@ -39,6 +47,7 @@
 mod accounts;
 mod error;
 mod mapping;
+mod oplog;
 mod schema;
 #[cfg(test)]
 mod tests;
@@ -52,6 +61,7 @@ use rusqlite::Connection;
 
 pub use accounts::Account;
 pub use error::DbError;
+pub use oplog::{Checkpoint, LoggedFact, Recovery};
 
 /// How long a connection waits for a competing connection before failing with
 /// [`DbError::Sqlite`].

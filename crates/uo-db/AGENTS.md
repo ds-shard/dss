@@ -5,3 +5,4 @@
 - **Single writer**: one `WorldDb` per shard thread; never shared across threads.
 - **Tests**: write ONLY inside `std::env::temp_dir()` (or use the in-memory database).
 - **Contract**: `uo_ecsr::EcsrWorld::snapshot()` → `WorldDb::save_world` → `load_world` → `EcsrWorld::from_snapshot` MUST round-trip to an identical snapshot (`tests/ecsr_round_trip.rs`). Bump `SNAPSHOT_FORMAT_VERSION` and add a migration together, never one without the other.
+- **Op-log (RFC-0008)**: `ops` is append-only (triggers abort `UPDATE`/`DELETE`); never edit or delete facts outside a dedicated compaction migration. Fact payloads reuse the component JSON in `mapping.rs`; `OpKind` codes are on-disk format, never renumber. Every world save writes a `checkpoints` row in the same transaction.
