@@ -2,8 +2,8 @@
 
 use rusqlite::Connection;
 use uo_ecsr::{
-    CommandRejection, ComponentKind, EcsrWorld, Fact, GameCommand, Hue, RelationKind,
-    RelationTarget, SnapshotComponent, SnapshotRelation,
+    CharacterLook, CommandRejection, ComponentKind, EcsrWorld, Fact, GameCommand, Hue,
+    RelationKind, RelationTarget, SnapshotComponent, SnapshotRelation, Stats, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, Point3D, Serial};
 
@@ -495,6 +495,7 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
                 account: 7,
                 slot: 0,
                 name: "Ann".to_string(),
+                look: None,
             },
             Ok(()),
         ),
@@ -503,6 +504,29 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             GameCommand::LogOut { mobile },
             Err(CommandRejection::Failed),
         ),
+        record(
+            GameCommand::CreateCharacter {
+                account: 7,
+                slot: 1,
+                name: "Bo".to_string(),
+                look: Some(CharacterLook {
+                    body: 0x0191,
+                    hue: 0x83EA,
+                    stats: Stats {
+                        str_val: 40,
+                        dex_val: 30,
+                        int_val: 20,
+                    },
+                    worn: vec![WornLook {
+                        layer: Layer::Hair,
+                        graphic: 0x203B,
+                        hue: 0x044E,
+                    }],
+                }),
+            },
+            Ok(()),
+        ),
+        record(GameCommand::DeleteCharacter { mobile }, Ok(())),
     ]
 }
 
@@ -585,7 +609,7 @@ fn every_command_kind_round_trips_through_the_log() -> Result<(), DbError> {
     assert!(db.facts_after(0)?.is_empty(), "commands are not facts");
     assert_eq!(
         db.commands_after(3)?.len(),
-        5,
+        commands.len() - 3,
         "commands_after starts after the given op"
     );
     Ok(())
@@ -607,8 +631,8 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
         stmt.query_map([], |row| row.get(0))?
             .collect::<Result<_, _>>()?
     };
-    assert_eq!(kinds, [100, 102, 102, 103, 101, 104, 105, 106]);
-    let payloads: Vec<String> = (1..=8).map(|id| payload_of(&db, id)).collect();
+    assert_eq!(kinds, [100, 102, 102, 103, 101, 104, 105, 106, 104, 107]);
+    let payloads: Vec<String> = (1..=10).map(|id| payload_of(&db, id)).collect();
     assert_eq!(
         payloads,
         [
@@ -620,6 +644,12 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             r#"{"account":7,"slot":0,"name":"Ann","result":"ok"}"#,
             r#"{"mobile":"0x00000001","result":"ok"}"#,
             r#"{"mobile":"0x00000001","result":"failed"}"#,
+            concat!(
+                r#"{"account":7,"slot":1,"name":"Bo","look":{"body":401,"hue":33770,"#,
+                r#""str":40,"dex":30,"int":20,"worn":[{"layer":11,"graphic":8251,"hue":1102}]},"#,
+                r#""result":"ok"}"#
+            ),
+            r#"{"mobile":"0x00000001","result":"ok"}"#,
         ]
     );
     Ok(())

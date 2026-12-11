@@ -22,11 +22,13 @@ use uo_ecsr::{
 };
 use uo_net::{NetCommand, NetConfig, NetEvent, SessionId, spawn_network_server};
 use uo_protocol::{
-    CharacterSlot, CityEntry, ClientPacket, LoginRejectReason, ServerPacket, ShardEntry,
+    CharacterCreation, CharacterSlot, CityEntry, ClientPacket, DeleteCharacterRefusal, LoginPopup,
+    LoginRejectReason, ServerPacket, ShardEntry,
 };
 use uo_types::{ClientVersion, Direction, Facet, MoveSequence, Point3D, Serial};
 
 mod accounts;
+mod appearance;
 mod command;
 mod history;
 mod login_guard;
@@ -54,6 +56,10 @@ pub const DEFAULT_SPEECH_RANGE: u16 = 18;
 const SUPPORTED_FEATURES_FLAGS: u32 = 0x0003_801F;
 /// Standard character list flags sent in `0xA9`.
 const CHARACTER_LIST_FLAGS: u32 = 0x0000_0010;
+/// Character slots per account, as the `0xA9` list shows them (RFC-0013).
+const CHARACTER_SLOTS: u8 = 5;
+/// Refused creations or deletions a connection may have before it is closed (RFC-0013 §5).
+const MAX_REFUSED_CHARACTER_REQUESTS: u8 = 3;
 /// Mobile status flag bit for War Mode (`0x40`).
 const MOBILE_FLAG_WAR_MODE: u8 = 0x40;
 
@@ -441,6 +447,8 @@ struct SessionState {
     peer: Option<IpAddr>,
     /// Digest of the password the `0x80` login checked, handed on to the `0x91` (RFC-0012).
     login_digest: Option<PasswordDigest>,
+    /// Character creations and deletions this connection had refused (RFC-0013 §5).
+    refused_character_requests: u8,
     /// Wire movement sequence tracker (`255 -> 1` wrap; resets to `0` on `0x20` or `0x21`).
     expected_move_seq: MoveSequence,
 }
@@ -455,6 +463,7 @@ impl Default for SessionState {
             checking_password: false,
             peer: None,
             login_digest: None,
+            refused_character_requests: 0,
             expected_move_seq: MoveSequence::INITIAL,
         }
     }
@@ -942,10 +951,7 @@ impl ShardState {
                 slot,
                 client_ip: _,
             } => {
-                let account = self.sessions.get(&session).and_then(|s| s.account);
-                let plays_account =
-                    account.is_some_and(|id| self.online_accounts.get(&id) == Some(&session));
-                if self.db.is_some() && !plays_account {
+                if !self.plays_account_or_guest(session) {
                     warn!(
                         ?session,
                         "rejected 0x5D before a game login for the account"
@@ -954,6 +960,27 @@ impl ShardState {
                     return;
                 }
                 self.handle_login_character(session, name, slot).await;
+            }
+            ClientPacket::CreateCharacter(request) => {
+                if !self.plays_account_or_guest(session) {
+                    warn!(?session, "rejected character creation before a game login");
+                    self.disconnect(session, "no account login").await;
+                    return;
+                }
+                self.handle_create_character(session, request).await;
+            }
+            ClientPacket::DeleteCharacter {
+                password,
+                index,
+                client_ip: _,
+            } => {
+                if !self.plays_account_or_guest(session) {
+                    warn!(?session, "rejected character deletion before a game login");
+                    self.disconnect(session, "no account login").await;
+                    return;
+                }
+                self.handle_delete_character(session, &password, index)
+                    .await;
             }
             ClientPacket::Ping { sequence } => {
                 self.send_packet(session, ServerPacket::PingAck { sequence })
@@ -1062,6 +1089,11 @@ impl ShardState {
             None
         };
 
+        if self.db.is_some() && resolved.is_some() {
+            // The relay matched the `0x80` password; deleting a character asks for it again.
+            self.sessions.entry(session).or_default().login_digest =
+                Some(password_digest(&password));
+        }
         let Some((account_name, version, account)) = resolved else {
             warn!(
                 ?session,
@@ -1360,21 +1392,17 @@ impl ShardState {
             description_cliloc: 1_150_168,
         }];
 
-        // One character per account for now (RFC-0012): its own name once it exists.
-        let slot_name = account
-            .and_then(|id| {
-                self.world
-                    .characters_of(id)
-                    .first()
-                    .map(|&(_, serial)| serial)
-            })
-            .and_then(|serial| self.world.mobile_snapshot(serial).ok())
-            .map_or(account_name, |snapshot| snapshot.name);
+        // A guest has one slot named after the login; an account lists its characters by slot,
+        // and an empty list sends the client to the creation screen (RFC-0013).
+        let characters = match account {
+            Some(id) => self.character_slots(id),
+            None => vec![CharacterSlot { name: account_name }],
+        };
 
         self.send_packet(
             session,
             ServerPacket::CharacterList {
-                characters: vec![CharacterSlot { name: slot_name }],
+                characters,
                 cities,
                 flags: CHARACTER_LIST_FLAGS,
                 new_format: version.new_character_list(),
@@ -1393,28 +1421,246 @@ impl ShardState {
         slot: u32,
     ) {
         let account = self.sessions.get(&session).and_then(|s| s.account);
-        if let Some(prev_serial) = self.session_to_serial.remove(&session) {
-            self.serial_to_session.remove(&prev_serial);
-            let _ = self.apply_command(leave_command(account, prev_serial));
+        let Some(id) = account else {
+            // A guest's mobile is made on each login and named as asked.
+            if let Some(prev_serial) = self.session_to_serial.remove(&session) {
+                self.serial_to_session.remove(&prev_serial);
+                let _ = self.apply_command(leave_command(account, prev_serial));
+            }
+            let name = if requested_name.trim().is_empty() {
+                self.guest_name(session)
+            } else {
+                requested_name
+            };
+            let entered = self.apply_command(GameCommand::EnterWorld { name });
+            self.enter_world(session, entered, slot).await;
+            return;
+        };
+        if self.session_to_serial.contains_key(&session) {
+            warn!(
+                ?session,
+                "ignored 0x5D: a character is already in the world"
+            );
+            return;
         }
+        let character = self
+            .world
+            .characters_of(id)
+            .into_iter()
+            .find(|&(s, _)| u32::from(s) == slot)
+            .map(|(_, serial)| serial);
+        let Some(mobile) = character else {
+            info!(?session, slot, "0x5D names an empty slot");
+            self.send_packet(
+                session,
+                ServerPacket::PopupMessage {
+                    popup: LoginPopup::CharacterNotFound,
+                },
+            )
+            .await;
+            return;
+        };
+        let entered = self
+            .apply_command(GameCommand::LogIn { mobile })
+            .map(|_| Some(mobile));
+        self.enter_world(session, entered, slot).await;
+    }
 
-        let fallback_name = self
-            .sessions
+    /// Answers a creation request (`0x00`/`0xF8`): makes the character in the first empty slot
+    /// and brings it into the world (RFC-0013).
+    async fn handle_create_character(&mut self, session: SessionId, request: CharacterCreation) {
+        if self.too_many_refused_character_requests(session) {
+            return;
+        }
+        if self.session_to_serial.contains_key(&session) {
+            warn!(?session, "ignored character creation: already in the world");
+            return;
+        }
+        let state = self.sessions.get(&session);
+        let account = state.and_then(|s| s.account);
+        let version = state.map_or(ClientVersion::DEFAULT_CLASSIC_UO, |s| s.client_version);
+        let name = appearance::tidy_name(&request.name);
+
+        let Some(id) = account else {
+            let name = if name.is_empty() {
+                self.guest_name(session)
+            } else {
+                name
+            };
+            let entered = self.apply_command(GameCommand::EnterWorld { name });
+            self.enter_world(session, entered, 0).await;
+            return;
+        };
+
+        let refusal = appearance::name_refusal(&name).or_else(|| {
+            self.name_taken(&name)
+                .then_some(LoginPopup::CharacterExists)
+        });
+        if let Some(popup) = refusal {
+            info!(?session, %name, ?popup, "refused a character name");
+            self.send_packet(session, ServerPacket::PopupMessage { popup })
+                .await;
+            self.note_refused_character_request(session).await;
+            return;
+        }
+        let used: BTreeSet<u8> = self
+            .world
+            .characters_of(id)
+            .into_iter()
+            .map(|(slot, _)| slot)
+            .collect();
+        let Some(slot) = (0..CHARACTER_SLOTS).find(|slot| !used.contains(slot)) else {
+            warn!(?session, "character creation with every slot taken");
+            self.disconnect(session, "no free character slot").await;
+            return;
+        };
+
+        let look = appearance::settle_look(&request, version);
+        let entered = self
+            .apply_command(GameCommand::CreateCharacter {
+                account: id,
+                slot,
+                name,
+                look: Some(look),
+            })
+            .and_then(|created| match created {
+                Some(mobile) => self
+                    .apply_command(GameCommand::LogIn { mobile })
+                    .map(|_| Some(mobile)),
+                None => Ok(None),
+            });
+        self.enter_world(session, entered, u32::from(slot)).await;
+    }
+
+    /// Answers a delete request (`0x83`): an offline character of the account goes, with what
+    /// it wears; the client always gets the updated list (`0x86`), after the refusal (`0x85`)
+    /// if there is one.
+    async fn handle_delete_character(&mut self, session: SessionId, password: &str, index: u32) {
+        if self.too_many_refused_character_requests(session) {
+            return;
+        }
+        let state = self.sessions.get(&session);
+        let Some(id) = state.and_then(|s| s.account) else {
+            self.send_packet(
+                session,
+                ServerPacket::CharacterDeleteRefused {
+                    reason: DeleteCharacterRefusal::BadRequest,
+                },
+            )
+            .await;
+            return;
+        };
+        let password_ok = state
+            .and_then(|s| s.login_digest)
+            .is_some_and(|digest| digests_match(&digest, &password_digest(password)));
+        let character = self
+            .world
+            .characters_of(id)
+            .into_iter()
+            .find(|&(slot, _)| u32::from(slot) == index)
+            .map(|(_, serial)| serial);
+        let refusal = match character {
+            _ if !password_ok => Some(DeleteCharacterRefusal::PasswordInvalid),
+            None => Some(DeleteCharacterRefusal::CharacterNotFound),
+            Some(mobile) if self.serial_to_session.contains_key(&mobile) => {
+                Some(DeleteCharacterRefusal::BeingPlayed)
+            }
+            Some(mobile) => match self.apply_command(GameCommand::DeleteCharacter { mobile }) {
+                Ok(_) => {
+                    info!(?session, %mobile, slot = index, "character deleted");
+                    None
+                }
+                Err(_) => Some(DeleteCharacterRefusal::BadRequest),
+            },
+        };
+        if let Some(reason) = refusal {
+            info!(
+                ?session,
+                slot = index,
+                ?reason,
+                "refused a character deletion"
+            );
+            self.send_packet(session, ServerPacket::CharacterDeleteRefused { reason })
+                .await;
+        }
+        let characters = self.character_slots(id);
+        self.send_packet(session, ServerPacket::CharacterListUpdate { characters })
+            .await;
+        if refusal.is_some() {
+            self.note_refused_character_request(session).await;
+        }
+    }
+
+    /// Whether this connection already used up its refused character requests; it is being
+    /// closed, so its queued packets cost no more world scans.
+    fn too_many_refused_character_requests(&self, session: SessionId) -> bool {
+        self.sessions
+            .get(&session)
+            .is_some_and(|s| s.refused_character_requests >= MAX_REFUSED_CHARACTER_REQUESTS)
+    }
+
+    /// Counts a refused creation or deletion and closes the connection at the limit, so one
+    /// connection cannot keep the loop scanning every character.
+    async fn note_refused_character_request(&mut self, session: SessionId) {
+        let state = self.sessions.entry(session).or_default();
+        state.refused_character_requests = state.refused_character_requests.saturating_add(1);
+        if state.refused_character_requests >= MAX_REFUSED_CHARACTER_REQUESTS {
+            warn!(?session, "too many refused character requests");
+            self.disconnect(session, "too many refused character requests")
+                .await;
+        }
+    }
+
+    /// The account's characters by slot, for `0xA9` and `0x86`; an empty name is a free slot.
+    fn character_slots(&self, account: u64) -> Vec<CharacterSlot> {
+        let mut slots = vec![CharacterSlot::default(); usize::from(CHARACTER_SLOTS)];
+        for (slot, serial) in self.world.characters_of(account) {
+            if let (Some(entry), Ok(snapshot)) = (
+                slots.get_mut(usize::from(slot)),
+                self.world.mobile_snapshot(serial),
+            ) {
+                entry.name = snapshot.name;
+            }
+        }
+        slots
+    }
+
+    /// Whether some character on the shard already has `name`, ignoring case.
+    fn name_taken(&self, name: &str) -> bool {
+        self.world.characters().into_iter().any(|(serial, _)| {
+            self.world
+                .mobile_snapshot(serial)
+                .is_ok_and(|snapshot| snapshot.name.eq_ignore_ascii_case(name))
+        })
+    }
+
+    /// The name a guest gets when it asks for none: its login, or "Adventurer".
+    fn guest_name(&self, session: SessionId) -> String {
+        self.sessions
             .get(&session)
             .map(|s| s.username.clone())
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "Adventurer".to_string());
+            .unwrap_or_else(|| "Adventurer".to_string())
+    }
 
-        let char_name = if requested_name.trim().is_empty() {
-            fallback_name
-        } else {
-            requested_name
-        };
+    /// Whether a session may pick, make or delete characters: it played the `0x91` that holds
+    /// its account, or, without a database, it is a guest.
+    fn plays_account_or_guest(&self, session: SessionId) -> bool {
+        if self.db.is_none() {
+            return true;
+        }
+        let account = self.sessions.get(&session).and_then(|s| s.account);
+        account.is_some_and(|id| self.online_accounts.get(&id) == Some(&session))
+    }
 
-        let entered = match account {
-            Some(id) => self.enter_character(id, char_name),
-            None => self.apply_command(GameCommand::EnterWorld { name: char_name }),
-        };
+    /// Sends the packets that put a mobile that just came into the world on the client's
+    /// screen, or disconnects if bringing it in failed.
+    async fn enter_world(
+        &mut self,
+        session: SessionId,
+        entered: Result<Option<Serial>, CommandRejection>,
+        slot: u32,
+    ) {
         let serial = match entered {
             Ok(Some(serial)) => serial,
             Ok(None) | Err(_) => {
@@ -1467,6 +1713,19 @@ impl ShardState {
         .await;
 
         self.send_draw_game_player(session, &snapshot).await;
+        for worn in self.world.worn_items(serial).unwrap_or_default() {
+            self.send_packet(
+                session,
+                ServerPacket::WornItem {
+                    serial: worn.serial,
+                    graphic: worn.graphic,
+                    layer: worn.layer,
+                    mobile: serial,
+                    hue: worn.hue,
+                },
+            )
+            .await;
+        }
 
         self.send_packet(session, ServerPacket::LoginComplete).await;
 
@@ -1638,27 +1897,6 @@ impl ShardState {
                 self.send_packet(target_session, message.clone()).await;
             }
         }
-    }
-
-    /// Brings the account's character into the world, creating it on its first login.
-    fn enter_character(
-        &mut self,
-        account: u64,
-        name: String,
-    ) -> Result<Option<Serial>, CommandRejection> {
-        let mobile = match self.world.characters_of(account).first() {
-            Some(&(_, serial)) => serial,
-            None => match self.apply_command(GameCommand::CreateCharacter {
-                account,
-                slot: 0,
-                name,
-            })? {
-                Some(serial) => serial,
-                None => return Ok(None),
-            },
-        };
-        self.apply_command(GameCommand::LogIn { mobile })?;
-        Ok(Some(mobile))
     }
 
     async fn handle_disconnect(&mut self, session: SessionId) {
@@ -1847,8 +2085,8 @@ mod tests {
     use uo_data::FacetImages;
     use uo_ecsr::{PlayerCharacter, SnapshotComponent};
     use uo_protocol::{decode_server_packet, encode_client_packet};
-    use uo_types::Notoriety;
     use uo_types::packet_table::{PacketLength, PacketLengthTable};
+    use uo_types::{Layer, Notoriety};
 
     #[test]
     fn tick_deadline_on_time_and_within_catch_up_budget() {
@@ -2617,13 +2855,108 @@ mod tests {
         Ok((login_stream, reply))
     }
 
-    /// Logs in all the way into the world; returns the player and where it entered.
+    /// Logs in all the way into the world; returns the player and where it entered. An account
+    /// with no character first makes one named after the login, with the default look.
     async fn login_as(
         addr: SocketAddr,
         username: &str,
         password: &str,
         ver: ClientVersion,
     ) -> Result<(GameReader, Serial, Point3D), String> {
+        let (mut reader, characters) = game_login(addr, username, password, ver).await?;
+        let packet = if characters.first().is_none_or(|slot| slot.name.is_empty()) {
+            ClientPacket::CreateCharacter(creation(username))
+        } else {
+            ClientPacket::LoginCharacter {
+                name: username.to_string(),
+                client_flags: 0,
+                slot: 0,
+                client_ip: 0x7F00_0001,
+            }
+        };
+        send(&mut reader, &packet).await?;
+        let entered = read_entry(&mut reader).await?;
+        Ok((reader, entered.serial, entered.pos))
+    }
+
+    /// A creation request for a man with short hair, as the screen sends it.
+    fn creation(name: &str) -> CharacterCreation {
+        CharacterCreation {
+            name: name.to_string(),
+            gender_race: 0,
+            strength: 45,
+            dexterity: 35,
+            intelligence: 10,
+            skills: vec![(0, 50), (1, 50), (2, 0), (3, 0)],
+            skin_hue: 1020,
+            hair_graphic: 0x203B,
+            hair_hue: 1120,
+            shirt_hue: 0x0030,
+            pants_hue: 0x0040,
+            ..CharacterCreation::default()
+        }
+    }
+
+    async fn send(reader: &mut GameReader, packet: &ClientPacket) -> Result<(), String> {
+        let bytes = encode_client_packet(packet).map_err(|e| e.to_string())?;
+        reader
+            .stream
+            .write_all(&bytes)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    /// What a client learns when its character comes into the world.
+    struct Entry {
+        serial: Serial,
+        pos: Point3D,
+        body: u16,
+        hue: u16,
+        worn: Vec<(Layer, u16, u16)>,
+    }
+
+    /// Reads `0x1B`, `0xBF`, `0x20`, the worn items and `0x55`, then the welcome text.
+    async fn read_entry(reader: &mut GameReader) -> Result<Entry, String> {
+        let (serial, pos) = match reader.read_packet().await? {
+            ServerPacket::LoginConfirm { serial, pos, .. } => (serial, pos),
+            other => return Err(format!("expected 0x1B, got {other:?}")),
+        };
+        let _ = reader.read_packet().await?; // 0xBF MapChange
+        let (body, hue) = match reader.read_packet().await? {
+            ServerPacket::DrawGamePlayer { body, hue, .. } => (body, hue),
+            other => return Err(format!("expected 0x20, got {other:?}")),
+        };
+        let mut worn = Vec::new();
+        loop {
+            match reader.read_packet().await? {
+                ServerPacket::WornItem {
+                    layer,
+                    graphic,
+                    hue,
+                    mobile,
+                    ..
+                } if mobile == serial => worn.push((layer, graphic, hue)),
+                ServerPacket::LoginComplete => break,
+                other => return Err(format!("expected 0x2E or 0x55, got {other:?}")),
+            }
+        }
+        let _ = reader.read_packet().await?; // 0xAE Welcome
+        Ok(Entry {
+            serial,
+            pos,
+            body,
+            hue,
+            worn,
+        })
+    }
+
+    /// Logs in up to the character list; returns the game connection and the list.
+    async fn game_login(
+        addr: SocketAddr,
+        username: &str,
+        password: &str,
+        ver: ClientVersion,
+    ) -> Result<(GameReader, Vec<CharacterSlot>), String> {
         let (mut login_stream, reply) = account_login(addr, username, password, ver).await?;
         if !matches!(reply, ServerPacket::ServerList { .. }) {
             return Err(format!("expected 0xA8, got {reply:?}"));
@@ -2666,40 +2999,19 @@ mod tests {
             ServerPacket::SupportedFeatures { extended, .. }
             if extended == ver.extended_supported_features()
         ));
-        let a9 = reader.read_packet().await?;
-        assert!(matches!(
-            a9,
-            ServerPacket::CharacterList { new_format, .. }
-            if new_format == ver.new_character_list()
-        ));
+        let characters = match reader.read_packet().await? {
+            ServerPacket::CharacterList {
+                characters,
+                new_format,
+                ..
+            } if new_format == ver.new_character_list() => characters,
+            other => return Err(format!("expected 0xA9, got {other:?}")),
+        };
         assert_eq!(
             reader.read_packet().await?,
             ServerPacket::ClientVersionRequest
         );
-
-        let login_char = encode_client_packet(&ClientPacket::LoginCharacter {
-            name: username.to_string(),
-            client_flags: 0,
-            slot: 0,
-            client_ip: 0x7F00_0001,
-        })
-        .map_err(|e| e.to_string())?;
-        reader
-            .stream
-            .write_all(&login_char)
-            .await
-            .map_err(|e| e.to_string())?;
-
-        let (serial, pos) = match reader.read_packet().await? {
-            ServerPacket::LoginConfirm { serial, pos, .. } => (serial, pos),
-            other => return Err(format!("expected 0x1B, got {other:?}")),
-        };
-        let _ = reader.read_packet().await?; // 0xBF MapChange
-        let _ = reader.read_packet().await?; // 0x20 DrawGamePlayer
-        assert_eq!(reader.read_packet().await?, ServerPacket::LoginComplete);
-        let _ = reader.read_packet().await?; // 0xAE Welcome
-
-        Ok((reader, serial, pos))
+        Ok((reader, characters))
     }
 
     /// [`login_as`], retried while the shard still has the account's last session in the
@@ -2789,6 +3101,177 @@ mod tests {
         drop(db);
         std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
         Ok(())
+    }
+
+    /// RFC-0013: an account makes characters on the creation screen, each dressed as asked and
+    /// in its own slot, picks any of them from the list, and deletes one that is not playing.
+    #[tokio::test]
+    async fn an_account_makes_picks_and_deletes_its_characters() -> Result<(), String> {
+        let (dir, path) = temp_db("creation")?;
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.db_path = Some(path);
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let addr = shard.local_addr;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        let names = |slots: &[CharacterSlot]| -> Vec<String> {
+            slots.iter().map(|slot| slot.name.clone()).collect()
+        };
+
+        // A new account sees five empty slots and makes a woman.
+        let (mut reader, slots) = game_login(addr, "Ann", "secret", ver).await?;
+        assert_eq!(names(&slots), ["", "", "", "", ""]);
+        let mut ann = creation("  Ann   the Bold ");
+        ann.gender_race = 1;
+        send(&mut reader, &ClientPacket::CreateCharacter(ann)).await?;
+        let entry = read_entry(&mut reader).await?;
+        assert_eq!((entry.body, entry.hue), (0x0191, 1020 | 0x8000));
+        assert_eq!(
+            entry.worn,
+            [
+                (Layer::Shirt, 0x1517, 0x0030),
+                (Layer::Hair, 0x203B, 1120),
+                (Layer::OuterLegs, 0x1516, 0x0040),
+            ]
+        );
+        let first = entry.serial;
+        drop(reader);
+
+        // The second character goes in the next slot; the first keeps its clothes.
+        let (mut reader, slots) = login_retry(addr, "Ann", "secret", ver).await?;
+        assert_eq!(names(&slots), ["Ann the Bold", "", "", "", ""]);
+        send(&mut reader, &ClientPacket::CreateCharacter(creation("Bo"))).await?;
+        let bo = read_entry(&mut reader).await?;
+        assert_ne!(bo.serial, first);
+        assert_eq!(bo.body, 0x0190);
+        drop(reader);
+
+        let (mut reader, slots) = login_retry(addr, "Ann", "secret", ver).await?;
+        assert_eq!(names(&slots), ["Ann the Bold", "Bo", "", "", ""]);
+        for (name, popup) in [
+            ("ann THE bold", LoginPopup::CharacterExists),
+            ("B0", LoginPopup::NameInvalid),
+        ] {
+            send(&mut reader, &ClientPacket::CreateCharacter(creation(name))).await?;
+            assert_eq!(
+                reader.read_packet().await?,
+                ServerPacket::PopupMessage { popup },
+                "{name}"
+            );
+        }
+        drop(reader);
+
+        // Deleting asks for the password and a slot with a character in it.
+        let (mut reader, _) = login_retry(addr, "Ann", "secret", ver).await?;
+        let delete = |password: &str, index: u32| ClientPacket::DeleteCharacter {
+            password: password.to_string(),
+            index,
+            client_ip: 0x7F00_0001,
+        };
+        for (password, index, reason) in [
+            ("guess", 1, DeleteCharacterRefusal::PasswordInvalid),
+            ("secret", 3, DeleteCharacterRefusal::CharacterNotFound),
+        ] {
+            send(&mut reader, &delete(password, index)).await?;
+            assert_eq!(
+                reader.read_packet().await?,
+                ServerPacket::CharacterDeleteRefused { reason }
+            );
+            match reader.read_packet().await? {
+                ServerPacket::CharacterListUpdate { characters } => {
+                    assert_eq!(names(&characters), ["Ann the Bold", "Bo", "", "", ""]);
+                }
+                other => return Err(format!("expected 0x86, got {other:?}")),
+            }
+        }
+        send(&mut reader, &delete("secret", 1)).await?;
+        match reader.read_packet().await? {
+            ServerPacket::CharacterListUpdate { characters } => {
+                assert_eq!(names(&characters), ["Ann the Bold", "", "", "", ""]);
+            }
+            other => return Err(format!("expected 0x86, got {other:?}")),
+        }
+
+        // The freed slot holds nobody now; the first character comes back dressed.
+        send(
+            &mut reader,
+            &ClientPacket::LoginCharacter {
+                name: "Bo".to_string(),
+                client_flags: 0,
+                slot: 1,
+                client_ip: 0x7F00_0001,
+            },
+        )
+        .await?;
+        assert_eq!(
+            reader.read_packet().await?,
+            ServerPacket::PopupMessage {
+                popup: LoginPopup::CharacterNotFound
+            }
+        );
+        send(
+            &mut reader,
+            &ClientPacket::LoginCharacter {
+                name: "Ann the Bold".to_string(),
+                client_flags: 0,
+                slot: 0,
+                client_ip: 0x7F00_0001,
+            },
+        )
+        .await?;
+        let again = read_entry(&mut reader).await?;
+        assert_eq!(again.serial, first);
+        assert_eq!(again.worn, entry.worn);
+
+        // A character in the world cannot be deleted.
+        send(&mut reader, &delete("secret", 0)).await?;
+        assert_eq!(
+            reader.read_packet().await?,
+            ServerPacket::CharacterDeleteRefused {
+                reason: DeleteCharacterRefusal::BeingPlayed
+            }
+        );
+        assert!(matches!(
+            reader.read_packet().await?,
+            ServerPacket::CharacterListUpdate { .. }
+        ));
+        drop(reader);
+
+        // The third refused request on one connection closes it.
+        let (mut reader, _) = login_retry(addr, "Ann", "secret", ver).await?;
+        for _ in 0..3 {
+            send(&mut reader, &ClientPacket::CreateCharacter(creation("B0"))).await?;
+            assert_eq!(
+                reader.read_packet().await?,
+                ServerPacket::PopupMessage {
+                    popup: LoginPopup::NameInvalid
+                }
+            );
+        }
+        assert!(
+            reader.read_packet().await.is_err(),
+            "the connection is closed"
+        );
+        shard.shutdown_and_wait().await;
+        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// [`game_login`], retried while the shard still has the account's last session.
+    async fn login_retry(
+        addr: SocketAddr,
+        username: &str,
+        password: &str,
+        ver: ClientVersion,
+    ) -> Result<(GameReader, Vec<CharacterSlot>), String> {
+        let mut last = String::new();
+        for _ in 0..40 {
+            match game_login(addr, username, password, ver).await {
+                Ok(done) => return Ok(done),
+                Err(err) => last = err,
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        Err(last)
     }
 
     /// The `0x80` and `0xA0` half of a login: returns the relay's port and `auth_id`.

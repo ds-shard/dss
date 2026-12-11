@@ -25,6 +25,9 @@ pub enum EcsrError {
     /// Target serial was not found in the world index.
     #[error("unknown entity serial {0}")]
     UnknownSerial(Serial),
+    /// The player character is in the world, so it cannot be deleted.
+    #[error("{0} is in the world")]
+    CharacterOnline(Serial),
     /// Moving a container into itself or one of its descendants would violate acyclicity.
     #[error("containment cycle rejected: cannot place {item} inside {container}")]
     ContainmentCycle {
@@ -186,6 +189,19 @@ pub struct MobileSnapshot {
     pub war_mode: bool,
     /// Notoriety.
     pub notoriety: Notoriety,
+}
+
+/// An item a mobile wears, for the wire (`0x2E`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WornItem {
+    /// Item serial.
+    pub serial: Serial,
+    /// Where it is worn.
+    pub layer: Layer,
+    /// Item graphic.
+    pub graphic: u16,
+    /// Item hue.
+    pub hue: u16,
 }
 
 /// Flecs v4 ECSR world encapsulating all entities, relationships, prefabs, and serial lookups.
@@ -564,6 +580,92 @@ impl EcsrWorld {
             .build();
         q.each(|(s, slot)| results.push((s.0, slot.0)));
         Ok(results)
+    }
+
+    /// What `mobile` wears, sorted by layer then serial.
+    pub fn worn_items(&self, mobile: Serial) -> Result<Vec<WornItem>, EcsrError> {
+        let mut worn = Vec::new();
+        for (serial, layer) in self.equipped_items(mobile)? {
+            let view = self.world.entity_from_id(self.lookup_id(serial)?);
+            worn.push(WornItem {
+                serial,
+                layer,
+                graphic: view.try_get::<&Body>(|b| b.0).unwrap_or(0),
+                hue: view.try_get::<&Hue>(|h| h.0).unwrap_or(0),
+            });
+        }
+        worn.sort_by_key(|w| (w.layer.to_wire(), w.serial));
+        Ok(worn)
+    }
+
+    /// Sets a mobile's body graphic and skin hue.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `mobile` is not a mobile in this world.
+    pub fn set_body(&mut self, mobile: Serial, body: u16, hue: u16) -> Result<(), EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        self.set_component(mobile, id, SnapshotComponent::Body(Body(body)));
+        self.set_component(mobile, id, SnapshotComponent::Hue(Hue(hue)));
+        Ok(())
+    }
+
+    /// Sets a mobile's own [`Stats`], over its prefab's.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `mobile` is not a mobile in this world.
+    pub fn set_stats(&mut self, mobile: Serial, stats: Stats) -> Result<(), EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        self.set_component(mobile, id, SnapshotComponent::Stats(stats));
+        Ok(())
+    }
+
+    /// Spawns an item with `graphic` and `hue` and has `mobile` wear it at `layer`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `mobile` is not a mobile in this world or no item serial is left.
+    pub fn spawn_worn(
+        &mut self,
+        mobile: Serial,
+        name: impl Into<String>,
+        layer: Layer,
+        graphic: u16,
+        hue: u16,
+    ) -> Result<Serial, EcsrError> {
+        self.require_mobile(mobile)?;
+        let item = self.spawn_item(name, None, Some(graphic))?;
+        let id = self.lookup_id(item)?;
+        self.set_component(item, id, SnapshotComponent::Hue(Hue(hue)));
+        self.equip_item(item, mobile, layer)?;
+        Ok(item)
+    }
+
+    /// Deletes an offline player character with everything it wears and carries.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `mobile` is not a player character or is online.
+    pub fn delete_character(&mut self, mobile: Serial) -> Result<(), EcsrError> {
+        let character = self
+            .player_character(mobile)
+            .ok_or(EcsrError::UnknownSerial(mobile))?;
+        if character.online {
+            return Err(EcsrError::CharacterOnline(mobile));
+        }
+        for (item, _) in self.equipped_items(mobile)? {
+            self.despawn_with_contents(item)?;
+        }
+        self.despawn(mobile)
+    }
+
+    /// Despawns `item` and, first, everything inside it.
+    fn despawn_with_contents(&mut self, item: Serial) -> Result<(), EcsrError> {
+        for inner in self.items_in_container(item)? {
+            self.despawn_with_contents(inner)?;
+        }
+        self.despawn(item)
     }
 
     /// Whether an entity with `serial` is alive in this world.
