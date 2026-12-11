@@ -21,6 +21,7 @@ license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
 argon2 = { version = "0.5", features = ["std"] }
+blake2 = "0.10"
 bytes = "1.10"
 flate2 = "1.1"
 md-5 = "0.10"

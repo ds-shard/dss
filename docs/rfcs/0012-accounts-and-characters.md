@@ -26,11 +26,28 @@ Until now (2026-12-11) the shard had no real login:
 | :--- | :--- | :--- |
 | `0x80` account login | check the password; send `0xA8` only after it passes | `0xA8` at once (guest) |
 | `0xA0` select server | refused unless the `0x80` check passed; the one-time `auth_id` carries the account | as before |
-| `0x91` game login via relay | the account comes from the `auth_id` | as before |
+| `0x91` game login via relay | the `auth_id` must be live and the `0x91` must carry the same account name and password as the `0x80` | as before |
 | `0x91` without relay (`dev_accept_any_auth`) | check the `0x91` password | accepted (guest) |
-| `0x5D` play character | refused unless the session has an account | as before |
+| `0x5D` play character | refused unless the session is the account's game session | as before |
 
-Rejections use `0x82`: `BadPassword` for a wrong password, `Invalid` for an unknown account (with auto-creation off) or an empty new password, `InUse` when the account is already playing, `BadComm` for internal errors.
+Rejections use `0x82`: `BadPassword` for a wrong password (or a `0x91` that does not match its `0x80`), `Invalid` for an unknown account (with auto-creation off), an empty new password or a name a client cannot send, `InUse` when the account is already playing, `Blocked` after too many wrong passwords or new accounts, `BadComm` when the shard is busy checking passwords or for internal errors.
+
+The relay `auth_id` is not a credential on its own:
+
+- It is drawn from the operating system's random source, so one client's id says nothing about any other.
+- It is good for one use within 30 seconds; expired ids are dropped whenever a new one is handed out or a `0x91` arrives.
+- With a database, the `0x80` check keeps a fast digest (BLAKE2s) of the password in memory, and the `0x91` must carry the same account name and a password with the same digest. This costs no second Argon2 run.
+
+A connection logs in once: a `0x80` or `0x91` on a connection that already has an account or is in the game closes it. So a game connection cannot switch accounts, and `online_accounts` stays the one record of who plays which account.
+
+### 2a. Login limits
+
+Argon2id is slow by design, so password checks are rationed (`login_guard`, in memory, reset at boot):
+
+- At most 4 checks run at once on the shard, and one per address. A login over the limit gets `BadComm` and can try again.
+- 5 wrong passwords for an account, or from an address, within 10 minutes refuse that account or address with `Blocked` until 10 minutes after the first of them. A right password clears the account's count, not the address's.
+- An address creates at most 3 accounts per hour on first login (`auto_create_accounts`).
+- `--add-account` and `--reset-password` refuse a name or password a client cannot send: longer than 30 characters, outside Latin-1, or with a control character.
 
 ### 3. A new account is created on its first login, unless switched off
 
@@ -63,7 +80,7 @@ Rejections use `0x82`: `BadPassword` for a wrong password, `Invalid` for an unkn
 
 1. The shard never stores, logs or sends a plain password; only the Argon2id hash is stored.
 2. No password is hashed or verified on the shard loop.
-3. With a database, no session reaches the world without a checked password.
+3. With a database, no session reaches the world without a checked password, and a relay `auth_id` alone never logs in.
 4. An account has at most one session in the world.
 5. An offline character is in every save and never in the spatial grid.
 
@@ -72,4 +89,4 @@ Rejections use `0x82`: `BadPassword` for a wrong password, `Invalid` for an unkn
 - Character creation screen: slots, name and appearance (`0xF8`, `0x00`), several characters per account.
 - RFC-0008 phase 4e: a bound on how much one session can append to the log, now that sessions belong to accounts.
 - A GM role on accounts, for in-game account commands.
-- A limit on failed logins per account and per address; today a wrong password only costs the client a new connection.
+- Login limits that outlive a restart, and configurable ones, if the in-memory defaults prove too strict or too loose.

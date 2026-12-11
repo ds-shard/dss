@@ -7,10 +7,12 @@
 //! any other event.
 
 use std::io;
+use std::net::IpAddr;
 
 use argon2::Argon2;
-use argon2::password_hash::rand_core::OsRng;
+use argon2::password_hash::rand_core::{OsRng, RngCore};
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
+use blake2::{Blake2s256, Digest};
 use tokio::sync::mpsc;
 use uo_db::{DbError, WorldDb};
 use uo_net::SessionId;
@@ -26,7 +28,8 @@ use crate::ShardConfig;
 /// # Errors
 ///
 /// [`io::ErrorKind::InvalidInput`] when there is no database path, the name or password is
-/// empty, or the account already exists; [`io::ErrorKind::ResourceBusy`] while a shard has
+/// not one a client can send (empty, longer than 30 characters, outside Latin-1 or with a
+/// control character), or the account already exists; [`io::ErrorKind::ResourceBusy`] while a shard has
 /// the database open; [`io::ErrorKind::InvalidData`] when the database cannot be written.
 pub fn add_account(config: &ShardConfig, username: &str, password: &str) -> io::Result<()> {
     let (db, username) = open_for_accounts(config, username, password)?;
@@ -68,17 +71,57 @@ fn open_for_accounts<'a>(
         .as_deref()
         .ok_or_else(|| invalid_input("accounts need a database path".to_string()))?;
     let username = username.trim();
-    if username.is_empty() {
-        return Err(invalid_input("the account name is empty".to_string()));
+    if let Some(problem) = credential_problem(username) {
+        return Err(invalid_input(format!("the account name {problem}")));
     }
-    if password.is_empty() {
-        return Err(invalid_input("the password is empty".to_string()));
+    if let Some(problem) = credential_problem(password) {
+        return Err(invalid_input(format!("the password {problem}")));
     }
     let db = WorldDb::open_writer(path).map_err(|e| match e {
         DbError::InUse(_) => io::Error::new(io::ErrorKind::ResourceBusy, e.to_string()),
         e => invalid_data(format!("open {}: {e}", path.display())),
     })?;
     Ok((db, username))
+}
+
+/// The longest account name or password a login packet carries (`0x80` and `0x91` give each
+/// 30 bytes).
+pub(crate) const MAX_CREDENTIAL_LEN: usize = 30;
+
+/// Why `value` cannot be an account name or password a client sends, or `None` if it can:
+/// login packets carry at most [`MAX_CREDENTIAL_LEN`] Latin-1 characters, and control
+/// characters (NUL ends the field) do not come through.
+pub(crate) fn credential_problem(value: &str) -> Option<&'static str> {
+    if value.is_empty() {
+        Some("is empty")
+    } else if value.chars().count() > MAX_CREDENTIAL_LEN {
+        Some("is longer than 30 characters")
+    } else if value.chars().any(|c| u32::from(c) > 0xFF) {
+        Some("has a character outside Latin-1")
+    } else if value.chars().any(char::is_control) {
+        Some("has a control character")
+    } else {
+        None
+    }
+}
+
+/// A fast digest of a password, kept in memory between a `0x80` login and its `0x91` so the
+/// game login proves the same password without a second Argon2 run.
+pub(crate) type PasswordDigest = [u8; 32];
+
+/// The [`PasswordDigest`] of `password`.
+pub(crate) fn password_digest(password: &str) -> PasswordDigest {
+    Blake2s256::digest(password.as_bytes()).into()
+}
+
+/// Whether two digests are equal, comparing every byte.
+pub(crate) fn digests_match(a: &PasswordDigest, b: &PasswordDigest) -> bool {
+    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// A random `u32` from the operating system, for relay `auth_id`s.
+pub(crate) fn random_u32() -> u32 {
+    OsRng.next_u32()
 }
 
 fn invalid_input(message: String) -> io::Error {
@@ -158,6 +201,8 @@ pub(crate) enum CheckOutcome {
 pub(crate) struct PasswordCheck {
     /// The session that logged in.
     pub session: SessionId,
+    /// The session's address, for the login limits.
+    pub address: Option<IpAddr>,
     /// The account name, trimmed.
     pub username: String,
     /// What to do next.
@@ -170,6 +215,7 @@ pub(crate) struct PasswordCheck {
 pub(crate) fn spawn_check(
     results: mpsc::UnboundedSender<PasswordCheck>,
     session: SessionId,
+    address: Option<IpAddr>,
     username: String,
     password: String,
     after: AfterCheck,
@@ -180,6 +226,7 @@ pub(crate) fn spawn_check(
         // The loop may have shut down meanwhile; the check is then moot.
         let _ = results.send(PasswordCheck {
             session,
+            address,
             username,
             after,
             outcome,
@@ -233,6 +280,22 @@ mod tests {
             kind(add_account(&config, "Bob", "")),
             Some(io::ErrorKind::InvalidInput)
         );
+        for bad in [
+            "a".repeat(31),
+            "naïve€".to_string(),
+            "tab\there".to_string(),
+        ] {
+            assert_eq!(
+                kind(reset_password(&config, "Ann", &bad)),
+                Some(io::ErrorKind::InvalidInput),
+                "{bad:?} cannot be sent by a client"
+            );
+        }
+        assert_eq!(
+            kind(add_account(&config, &"b".repeat(31), "pw")),
+            Some(io::ErrorKind::InvalidInput)
+        );
+        add_account(&config, "Zoë", &"p".repeat(30)).map_err(|e| e.to_string())?;
         reset_password(&config, "Ann", "three").map_err(|e| e.to_string())?;
         {
             let _shard = WorldDb::open_writer(dir.join("world.db")).map_err(|e| e.to_string())?;
