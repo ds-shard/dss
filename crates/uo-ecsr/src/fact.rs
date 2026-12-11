@@ -35,11 +35,13 @@ pub enum ComponentKind {
     WarMode,
     /// Pre-lift placement of a held item.
     LiftOrigin,
+    /// Account binding of a player character.
+    PlayerCharacter,
 }
 
 impl ComponentKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Name,
         Self::Position,
         Self::Facing,
@@ -51,6 +53,7 @@ impl ComponentKind {
         Self::Vitals,
         Self::WarMode,
         Self::LiftOrigin,
+        Self::PlayerCharacter,
     ];
 
     /// Stable storage key, identical to [`SnapshotComponent::type_name`] for the same type.
@@ -68,6 +71,7 @@ impl ComponentKind {
             Self::Vitals => "Vitals",
             Self::WarMode => "WarMode",
             Self::LiftOrigin => "LiftOrigin",
+            Self::PlayerCharacter => "PlayerCharacter",
         }
     }
 
@@ -149,6 +153,7 @@ impl SnapshotComponent {
             Self::Vitals(_) => ComponentKind::Vitals,
             Self::WarMode(_) => ComponentKind::WarMode,
             Self::LiftOrigin(_) => ComponentKind::LiftOrigin,
+            Self::PlayerCharacter(_) => ComponentKind::PlayerCharacter,
         }
     }
 }

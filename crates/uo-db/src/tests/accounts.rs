@@ -247,3 +247,32 @@ fn the_io_error_variant_propagates_file_system_failures() -> Result<(), DbError>
     assert!(err.to_string().starts_with("io error:"), "{err}");
     Ok(())
 }
+
+#[test]
+fn create_never_touches_an_existing_account() -> Result<(), DbError> {
+    let db = WorldDb::open_in_memory()?;
+    let alice = db.create_account_at("alice", "hash-a", 1_000)?;
+    assert_eq!(
+        alice,
+        Some(account(1, "alice", Some("hash-a"), 1_000, Some(1_000)))
+    );
+    assert_eq!(db.create_account_at("alice", "hash-b", 2_000)?, None);
+    assert_eq!(
+        db.find_account("alice")?.and_then(|a| a.password_hash),
+        Some("hash-a".to_string())
+    );
+
+    let changed = db.set_password_hash("alice", "hash-c")?;
+    assert_eq!(changed.password_hash.as_deref(), Some("hash-c"));
+    assert_eq!(
+        changed.last_login_at,
+        Some(1_000),
+        "a new password is not a login"
+    );
+    assert!(matches!(
+        db.set_password_hash("bob", "x"),
+        Err(DbError::NotFound(_))
+    ));
+    assert!(db.create_account_at("", "x", 3_000).is_err());
+    Ok(())
+}

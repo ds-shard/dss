@@ -20,9 +20,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, params};
 use uo_ecsr::{
-    Body, EquipSlot, Facing, Hue, LiftOrigin, Name, Position, PrefabSnapshot, RelationKind,
-    RelationTarget, SNAPSHOT_FORMAT_VERSION, SerialCursors, SnapshotComponent, SnapshotEntity,
-    SnapshotRelation, Stats, Vitals, WarMode, Weight, WorldSnapshot,
+    Body, EquipSlot, Facing, Hue, LiftOrigin, Name, PlayerCharacter, Position, PrefabSnapshot,
+    RelationKind, RelationTarget, SNAPSHOT_FORMAT_VERSION, SerialCursors, SnapshotComponent,
+    SnapshotEntity, SnapshotRelation, Stats, Vitals, WarMode, Weight, WorldSnapshot,
 };
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial};
 
@@ -196,6 +196,11 @@ fn rich_snapshot() -> WorldSnapshot {
                         layer: Layer::Cloak,
                     }),
                     name("Kitchen Sink"),
+                    SnapshotComponent::PlayerCharacter(PlayerCharacter {
+                        account: u64::MAX,
+                        slot: 255,
+                        online: true,
+                    }),
                     position(1, 2, -3),
                     stats(1, 2, 3),
                     vitals(1, 2, 3, 4, 5, 6),
@@ -220,6 +225,11 @@ fn rich_snapshot() -> WorldSnapshot {
                     stats(60, 50, 40),
                     vitals(90, 100, 80, 100, 50, 100),
                     war_mode(true, Notoriety::Murderer),
+                    SnapshotComponent::PlayerCharacter(PlayerCharacter {
+                        account: 1,
+                        slot: 0,
+                        online: false,
+                    }),
                 ],
             ),
             entity(

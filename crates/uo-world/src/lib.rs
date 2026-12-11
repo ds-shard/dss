@@ -26,12 +26,20 @@ use uo_protocol::{
 };
 use uo_types::{ClientVersion, Direction, Facet, MoveSequence, Point3D, Serial};
 
+mod accounts;
 mod command;
 mod history;
+mod login_guard;
 mod replay;
 
+use accounts::{
+    AfterCheck, CheckOutcome, CheckRequest, PasswordCheck, PasswordDigest, credential_problem,
+    digests_match, password_digest,
+};
+pub use accounts::{add_account, reset_password};
 use command::CommandRules;
 pub use history::{TimelineStart, WorldAtTick, branches, world_at_tick};
+use login_guard::{LoginGuard, Refusal};
 pub use replay::{Divergence, ReplayReport, replay_op_log};
 pub use uo_db::{Branch, Fork, Retention};
 
@@ -66,7 +74,13 @@ pub struct ShardConfig {
     /// that the missed ticks are skipped and logged (RFC-0008 §1).
     pub max_catch_up_ticks: u32,
     /// When `true`, accepts a non-zero `0x91` `auth_id` even if no prior `0xA0` relay issued it.
+    /// With a database the password is still checked, on that `0x91`.
     pub dev_accept_any_auth: bool,
+    /// With a database, whether a login with an unknown account name creates that account with
+    /// the password it gave (RFC-0012). When `false`, only accounts created beforehand (for
+    /// example with `uo-server --add-account`) can log in. Without a database there are no
+    /// accounts: any name and password enter as a guest whose character leaves with its session.
+    pub auto_create_accounts: bool,
     /// Client terrain (map, statics, tiledata). `None` keeps the legacy flat world where every
     /// step is accepted at constant Z.
     pub terrain: Option<Arc<ClientData>>,
@@ -96,6 +110,7 @@ impl Default for ShardConfig {
             tick_interval: Duration::from_millis(50),
             max_catch_up_ticks: 5,
             dev_accept_any_auth: true,
+            auto_create_accounts: true,
             terrain: None,
             db_path: None,
             autosave_interval: Duration::from_secs(300),
@@ -418,6 +433,14 @@ struct SessionState {
     username: String,
     client_version: ClientVersion,
     authenticated: bool,
+    /// The logged-in account, with a database (RFC-0012); `None` for a guest.
+    account: Option<u64>,
+    /// Whether a password check for this session is running off the loop.
+    checking_password: bool,
+    /// The client's address, for the login limits.
+    peer: Option<IpAddr>,
+    /// Digest of the password the `0x80` login checked, handed on to the `0x91` (RFC-0012).
+    login_digest: Option<PasswordDigest>,
     /// Wire movement sequence tracker (`255 -> 1` wrap; resets to `0` on `0x20` or `0x21`).
     expected_move_seq: MoveSequence,
 }
@@ -428,6 +451,10 @@ impl Default for SessionState {
             username: String::new(),
             client_version: ClientVersion::DEFAULT_CLASSIC_UO,
             authenticated: false,
+            account: None,
+            checking_password: false,
+            peer: None,
+            login_digest: None,
             expected_move_seq: MoveSequence::INITIAL,
         }
     }
@@ -437,6 +464,24 @@ impl Default for SessionState {
 struct PendingAuth {
     username: String,
     client_version: ClientVersion,
+    /// The account whose password the `0x80` login checked, with a database.
+    account: Option<u64>,
+    /// Digest of that password: the `0x91` must carry the same one.
+    digest: Option<PasswordDigest>,
+    /// When the relay was handed out; it is good for [`AUTH_ID_TTL`].
+    issued: Instant,
+}
+
+/// How long a relay `auth_id` handed out by `0xA0` may be used for the `0x91` game login.
+const AUTH_ID_TTL: Duration = Duration::from_secs(30);
+
+/// Something the shard loop applies between ticks, in arrival order.
+#[derive(Debug)]
+enum ShardEvent {
+    /// A connection, packet or disconnection from `uo-net`.
+    Net(NetEvent),
+    /// A password check that finished off the loop.
+    Password(PasswordCheck),
 }
 
 /// What the shard loop starts from: the database (if any), the world built on the shard
@@ -457,7 +502,6 @@ struct ShardState {
     pending_auth: BTreeMap<u32, PendingAuth>,
     session_to_serial: BTreeMap<SessionId, Serial>,
     serial_to_session: BTreeMap<Serial, SessionId>,
-    auth_counter: u32,
     commands_tx: mpsc::Sender<NetCommand>,
     /// Simulation clock: ticks completed since the world was created (RFC-0008 §1). Facts
     /// are logged with the number of the tick they happened in.
@@ -472,8 +516,16 @@ struct ShardState {
     /// facts no command caused. Written at the end of the tick; empty without a database.
     pending: Vec<LogEntry>,
     /// Events received since the last tick, in arrival order, each with its arrival `seq`.
-    inbox: VecDeque<(u64, NetEvent)>,
+    inbox: VecDeque<(u64, ShardEvent)>,
     next_seq: u64,
+    /// Accounts with a character in the world, and the game session playing it. One session
+    /// per account (RFC-0012).
+    online_accounts: BTreeMap<u64, SessionId>,
+    /// Where finished password checks are sent; the loop owns the receiver.
+    checks_tx: mpsc::UnboundedSender<PasswordCheck>,
+    checks_rx: mpsc::UnboundedReceiver<PasswordCheck>,
+    /// Limits on password checks and account creation (RFC-0012).
+    login_guard: LoginGuard,
 }
 
 impl ShardState {
@@ -484,6 +536,7 @@ impl ShardState {
         commands_tx: mpsc::Sender<NetCommand>,
         Persistence { db, world, tick }: Persistence,
     ) -> Self {
+        let (checks_tx, checks_rx) = mpsc::unbounded_channel();
         Self {
             config,
             local_addr,
@@ -494,7 +547,6 @@ impl ShardState {
             pending_auth: BTreeMap::new(),
             session_to_serial: BTreeMap::new(),
             serial_to_session: BTreeMap::new(),
-            auth_counter: 0,
             commands_tx,
             tick,
             session_mobiles: SessionMobiles::default(),
@@ -502,10 +554,14 @@ impl ShardState {
             pending: Vec::new(),
             inbox: VecDeque::new(),
             next_seq: 0,
+            online_accounts: BTreeMap::new(),
+            checks_tx,
+            checks_rx,
+            login_guard: LoginGuard::default(),
         }
     }
 
-    /// Saves the world (minus online players) as a checkpoint at the current tick when a
+    /// Saves the world (minus guest mobiles) as a checkpoint at the current tick when a
     /// database is configured, and reports whether it was written. Facts are flushed at the
     /// end of every tick, so the checkpoint contains every fact logged so far. A written
     /// checkpoint also ends a gap in the log (`lost_since`) and records it, so the lost ticks
@@ -514,8 +570,7 @@ impl ShardState {
         let Some(db) = self.db.as_mut() else {
             return false;
         };
-        let online: BTreeSet<Serial> = self.serial_to_session.keys().copied().collect();
-        let snapshot = without_session_mobiles(self.world.snapshot(), &online);
+        let snapshot = without_session_mobiles(self.world.snapshot(), &self.session_mobiles.0);
         let saved = match self.lost_since {
             Some(first_lost) => {
                 db.save_checkpoint_after_lost_ticks(&snapshot, self.tick, first_lost)
@@ -634,14 +689,22 @@ impl ShardState {
         }
     }
 
+    /// A fresh relay `auth_id`: random, so one client's id says nothing about another's
+    /// (RFC-0012). Expired relays are dropped first.
     fn next_auth_id(&mut self) -> u32 {
+        self.forget_expired_auth();
         loop {
-            self.auth_counter = self.auth_counter.wrapping_add(1);
-            let candidate = mix_auth_id(self.auth_counter);
+            let candidate = accounts::random_u32();
             if is_valid_auth_id(candidate) && !self.pending_auth.contains_key(&candidate) {
                 return candidate;
             }
         }
+    }
+
+    fn forget_expired_auth(&mut self) {
+        let now = Instant::now();
+        self.pending_auth
+            .retain(|_, p| now.saturating_duration_since(p.issued) < AUTH_ID_TTL);
     }
 
     /// Sends `0x20` DrawGamePlayer and atomically resets the session's expected move sequence to `0`
@@ -684,15 +747,45 @@ impl ShardState {
 
     /// Queues an event for the next tick, stamping its arrival order. Never touches the world.
     fn enqueue(&mut self, event: NetEvent) {
+        self.push_event(ShardEvent::Net(event));
+    }
+
+    /// Queues a finished password check, like a network event.
+    fn enqueue_check(&mut self, check: PasswordCheck) {
+        self.push_event(ShardEvent::Password(check));
+    }
+
+    fn push_event(&mut self, event: ShardEvent) {
         self.inbox.push_back((self.next_seq, event));
         self.next_seq += 1;
+    }
+
+    /// Logs out every character the world has online, and returns how many there were. At
+    /// boot, only a shard that stopped without logging its players out (a crash) leaves any,
+    /// and nobody plays them now; at shutdown, it saves everyone logged out.
+    fn log_out_characters(&mut self) -> usize {
+        let online: Vec<Serial> = self
+            .world
+            .characters()
+            .into_iter()
+            .filter(|(_, character)| character.online)
+            .map(|(serial, _)| serial)
+            .collect();
+        for &mobile in &online {
+            info!(%mobile, "logging out a character");
+            let _ = self.apply_command(GameCommand::LogOut { mobile });
+        }
+        online.len()
     }
 
     /// Runs one simulation tick: applies every queued event in arrival order, then advances
     /// the Flecs world by the fixed `dt_secs` (RFC-0008 §2).
     async fn run_tick(&mut self, dt_secs: f32) {
         while let Some((_seq, event)) = self.inbox.pop_front() {
-            self.handle_event(event).await;
+            match event {
+                ShardEvent::Net(event) => self.handle_event(event).await,
+                ShardEvent::Password(check) => self.handle_password_check(check).await,
+            }
         }
         self.world.progress(dt_secs);
         self.tick += 1;
@@ -703,7 +796,13 @@ impl ShardState {
         match event {
             NetEvent::Connected { session, peer } => {
                 debug!(?session, %peer, "shard registered session");
-                self.sessions.insert(session, SessionState::default());
+                self.sessions.insert(
+                    session,
+                    SessionState {
+                        peer: Some(peer.ip()),
+                        ..SessionState::default()
+                    },
+                );
             }
             NetEvent::Packet {
                 session,
@@ -733,7 +832,7 @@ impl ShardState {
             }
             ClientPacket::AccountLogin {
                 username,
-                password: _,
+                password,
                 next_login_key: _,
             } => {
                 let effective_user = username.trim().to_string();
@@ -753,28 +852,46 @@ impl ShardState {
                     return;
                 }
                 debug!(?session, username = %effective_user, "0x80 account login");
+                if self.has_logged_in(session) {
+                    warn!(?session, "rejected a second login on one connection");
+                    self.disconnect(session, "second login").await;
+                    return;
+                }
                 let state = self.sessions.entry(session).or_default();
-                state.username = effective_user;
+                state.username = effective_user.clone();
 
-                let server_list = ServerPacket::ServerList {
-                    flags: 0x5D,
-                    servers: vec![ShardEntry {
-                        index: 0,
-                        name: self.config.shard_name.clone(),
-                        full_percent: 0,
-                        time_zone: 0,
-                        address: self.advertise_ip,
-                    }],
-                };
-                self.send_packet(session, server_list).await;
+                if self.db.is_some() {
+                    self.begin_password_check(
+                        session,
+                        effective_user,
+                        password,
+                        AfterCheck::ServerList,
+                    )
+                    .await;
+                } else {
+                    self.send_server_list(session).await;
+                }
             }
             ClientPacket::SelectServer { shard_index } => {
                 debug!(?session, shard_index, "0xA0 select server");
-                let (username, client_version) = self
+                let (username, client_version, account, digest) = self
                     .sessions
                     .get(&session)
-                    .map(|s| (s.username.clone(), s.client_version))
-                    .unwrap_or_else(|| ("Adventurer".to_string(), net_client_version));
+                    .map(|s| {
+                        (
+                            s.username.clone(),
+                            s.client_version,
+                            s.account,
+                            s.login_digest,
+                        )
+                    })
+                    .unwrap_or_else(|| ("Adventurer".to_string(), net_client_version, None, None));
+                if self.db.is_some() && account.is_none() {
+                    warn!(?session, "rejected 0xA0 before the account login passed");
+                    self.reject_login(session, LoginRejectReason::Invalid, "no account login")
+                        .await;
+                    return;
+                }
 
                 let auth_id = self.next_auth_id();
                 self.pending_auth.insert(
@@ -782,6 +899,9 @@ impl ShardState {
                     PendingAuth {
                         username,
                         client_version,
+                        account,
+                        digest,
+                        issued: Instant::now(),
                     },
                 );
 
@@ -798,10 +918,16 @@ impl ShardState {
             ClientPacket::GameServerLogin {
                 auth_id,
                 username,
-                password: _,
+                password,
             } => {
-                self.handle_game_server_login(session, auth_id, username, net_client_version)
-                    .await;
+                self.handle_game_server_login(
+                    session,
+                    auth_id,
+                    username,
+                    password,
+                    net_client_version,
+                )
+                .await;
             }
             ClientPacket::ClientVersionReport { version } => {
                 if let Ok(parsed) = version.parse::<ClientVersion>() {
@@ -816,6 +942,17 @@ impl ShardState {
                 slot,
                 client_ip: _,
             } => {
+                let account = self.sessions.get(&session).and_then(|s| s.account);
+                let plays_account =
+                    account.is_some_and(|id| self.online_accounts.get(&id) == Some(&session));
+                if self.db.is_some() && !plays_account {
+                    warn!(
+                        ?session,
+                        "rejected 0x5D before a game login for the account"
+                    );
+                    self.disconnect(session, "no account login").await;
+                    return;
+                }
                 self.handle_login_character(session, name, slot).await;
             }
             ClientPacket::Ping { sequence } => {
@@ -872,9 +1009,25 @@ impl ShardState {
         session: SessionId,
         auth_id: u32,
         username: String,
+        password: String,
         net_client_version: ClientVersion,
     ) {
+        if self.has_logged_in(session) {
+            warn!(?session, "rejected a second game login on one connection");
+            self.disconnect(session, "second login").await;
+            return;
+        }
+        self.forget_expired_auth();
         let resolved = if let Some(pending) = self.pending_auth.remove(&auth_id) {
+            if self.db.is_some() && !relay_matches(&pending, &username, &password) {
+                warn!(
+                    ?session,
+                    "rejected 0x91: account or password differs from the 0x80 login"
+                );
+                self.reject_login(session, LoginRejectReason::BadPassword, "relay mismatch")
+                    .await;
+                return;
+            }
             let final_user = if !pending.username.trim().is_empty() {
                 Some(pending.username)
             } else if !username.trim().is_empty() {
@@ -882,40 +1035,313 @@ impl ShardState {
             } else {
                 None
             };
-            final_user.map(|user| (user, pending.client_version))
+            final_user
+                .filter(|_| self.db.is_none() || pending.account.is_some())
+                .map(|user| (user, pending.client_version, pending.account))
         } else if self.config.dev_accept_any_auth && auth_id != 0 {
             let trimmed = username.trim();
             if trimmed.is_empty() {
                 None
+            } else if self.db.is_some() {
+                // No `0x80` checked a password on this path, so this login does.
+                self.sessions.entry(session).or_default().username = trimmed.to_string();
+                self.begin_password_check(
+                    session,
+                    trimmed.to_string(),
+                    password,
+                    AfterCheck::GameLogin {
+                        client_version: net_client_version,
+                    },
+                )
+                .await;
+                return;
             } else {
-                Some((trimmed.to_string(), net_client_version))
+                Some((trimmed.to_string(), net_client_version, None))
             }
         } else {
             None
         };
 
-        let Some((account_name, version)) = resolved else {
+        let Some((account_name, version, account)) = resolved else {
             warn!(
                 ?session,
                 auth_id = format_args!("0x{auth_id:08X}"),
                 "rejected invalid 0x91 auth_id"
             );
-            self.send_packet(
-                session,
-                ServerPacket::AccountLoginRejected {
-                    reason: LoginRejectReason::BadComm,
-                },
-            )
-            .await;
-            self.disconnect(session, "invalid auth_id").await;
+            self.reject_login(session, LoginRejectReason::BadComm, "invalid auth_id")
+                .await;
             return;
         };
+
+        self.finish_game_login(session, account_name, version, account)
+            .await;
+    }
+
+    /// Answers a `0x80` login with the server list (`0xA8`).
+    async fn send_server_list(&mut self, session: SessionId) {
+        let server_list = ServerPacket::ServerList {
+            flags: 0x5D,
+            servers: vec![ShardEntry {
+                index: 0,
+                name: self.config.shard_name.clone(),
+                full_percent: 0,
+                time_zone: 0,
+                address: self.advertise_ip,
+            }],
+        };
+        self.send_packet(session, server_list).await;
+    }
+
+    /// Rejects a login with `reason` (`0x82`) and closes the session.
+    async fn reject_login(
+        &mut self,
+        session: SessionId,
+        reason: LoginRejectReason,
+        why: &'static str,
+    ) {
+        self.send_packet(session, ServerPacket::AccountLoginRejected { reason })
+            .await;
+        self.disconnect(session, why).await;
+    }
+
+    /// Looks `username` up and starts the password work its login needs, off the loop
+    /// (RFC-0012). The result comes back as a [`PasswordCheck`]; see
+    /// [`ShardState::handle_password_check`]. Needs a database.
+    /// Whether `session` already logged in to an account or the game: a connection logs in
+    /// once (RFC-0012).
+    fn has_logged_in(&self, session: SessionId) -> bool {
+        self.sessions
+            .get(&session)
+            .is_some_and(|s| s.account.is_some() || s.authenticated)
+            || self.session_to_serial.contains_key(&session)
+    }
+
+    async fn begin_password_check(
+        &mut self,
+        session: SessionId,
+        username: String,
+        password: String,
+        after: AfterCheck,
+    ) {
+        let Some(db) = self.db.as_ref() else {
+            return;
+        };
+        if self.has_logged_in(session) {
+            warn!(?session, "rejected a second login on one connection");
+            self.disconnect(session, "second login").await;
+            return;
+        }
+        if self
+            .sessions
+            .get(&session)
+            .is_some_and(|s| s.checking_password)
+        {
+            debug!(
+                ?session,
+                "ignored a second login while a password check runs"
+            );
+            return;
+        }
+        let address = self.sessions.get(&session).and_then(|s| s.peer);
+        let now = std::time::Instant::now();
+        match self.login_guard.admit(&username, address, now) {
+            Ok(()) => {}
+            Err(Refusal::Busy) => {
+                info!(?session, %username, "rejected login: too many password checks running");
+                self.reject_login(session, LoginRejectReason::BadComm, "login busy")
+                    .await;
+                return;
+            }
+            Err(Refusal::TooManyFailures) => {
+                info!(?session, %username, "rejected login: too many wrong passwords");
+                self.reject_login(session, LoginRejectReason::Blocked, "too many failures")
+                    .await;
+                return;
+            }
+        }
+        let request = match db.find_account(&username) {
+            Ok(Some(account)) => {
+                if account_id(&account).is_some_and(|id| self.online_accounts.contains_key(&id)) {
+                    info!(?session, %username, "rejected login: account already in the world");
+                    self.reject_login(session, LoginRejectReason::InUse, "account in use")
+                        .await;
+                    return;
+                }
+                match account.password_hash {
+                    Some(hash) => CheckRequest::Verify { hash },
+                    None => CheckRequest::SetPassword,
+                }
+            }
+            Ok(None) if self.config.auto_create_accounts => {
+                if let Some(problem) = credential_problem(&username) {
+                    info!(?session, %username, problem, "rejected new account name");
+                    self.reject_login(session, LoginRejectReason::Invalid, "bad account name")
+                        .await;
+                    return;
+                }
+                if !self.login_guard.may_create(address, now) {
+                    info!(?session, %username, "rejected login: address created enough accounts");
+                    self.reject_login(session, LoginRejectReason::Blocked, "too many accounts")
+                        .await;
+                    return;
+                }
+                CheckRequest::Create
+            }
+            Ok(None) => {
+                info!(?session, %username, "rejected login: no such account");
+                self.reject_login(session, LoginRejectReason::Invalid, "no such account")
+                    .await;
+                return;
+            }
+            Err(err) => {
+                error!(?session, %username, %err, "account lookup failed");
+                self.reject_login(session, LoginRejectReason::BadComm, "account lookup failed")
+                    .await;
+                return;
+            }
+        };
+        if password.is_empty() && !matches!(request, CheckRequest::Verify { .. }) {
+            info!(?session, %username, "rejected login: a new password cannot be empty");
+            self.reject_login(session, LoginRejectReason::Invalid, "empty password")
+                .await;
+            return;
+        }
+        let state = self.sessions.entry(session).or_default();
+        state.checking_password = true;
+        state.login_digest = Some(password_digest(&password));
+        self.login_guard.started(address);
+        accounts::spawn_check(
+            self.checks_tx.clone(),
+            session,
+            address,
+            username,
+            password,
+            after,
+            request,
+        );
+    }
+
+    /// Applies a finished password check: records the login (creating the account or setting
+    /// its first password if that is what the check was for), then carries the login on.
+    async fn handle_password_check(&mut self, check: PasswordCheck) {
+        let PasswordCheck {
+            session,
+            address,
+            username,
+            after,
+            outcome,
+        } = check;
+        self.login_guard.finished(address);
+        let now = std::time::Instant::now();
+        match &outcome {
+            CheckOutcome::WrongPassword => self.login_guard.failed(&username, address, now),
+            CheckOutcome::Verified | CheckOutcome::NewPassword(_) => {
+                self.login_guard.succeeded(&username);
+            }
+            CheckOutcome::NewAccount(_) | CheckOutcome::Failed(_) => {}
+        }
+        let Some(state) = self.sessions.get_mut(&session) else {
+            return; // the client left meanwhile
+        };
+        state.checking_password = false;
+        let Some(db) = self.db.as_ref() else {
+            return;
+        };
+        let recorded = match outcome {
+            CheckOutcome::Verified => db.record_login(&username).map(Some),
+            CheckOutcome::NewPassword(hash) => match db.find_account(&username) {
+                // Only this loop writes accounts, so the row is as the check saw it unless the
+                // account changed in between; then the login starts over.
+                Ok(Some(account)) if account.password_hash.is_none() => db
+                    .set_password_hash(&username, &hash)
+                    .and_then(|_| db.record_login(&username))
+                    .map(Some),
+                Ok(_) => Ok(None),
+                Err(err) => Err(err),
+            },
+            CheckOutcome::NewAccount(hash) => match db.create_account(&username, &hash) {
+                Ok(Some(_)) => {
+                    info!(?session, %username, "created account on first login");
+                    self.login_guard.created(address, now);
+                    db.record_login(&username).map(Some)
+                }
+                other => other,
+            },
+            CheckOutcome::WrongPassword => {
+                info!(?session, %username, "rejected login: wrong password");
+                self.reject_login(session, LoginRejectReason::BadPassword, "wrong password")
+                    .await;
+                return;
+            }
+            CheckOutcome::Failed(err) => {
+                error!(?session, %username, %err, "password hashing failed");
+                self.reject_login(session, LoginRejectReason::BadComm, "password check failed")
+                    .await;
+                return;
+            }
+        };
+        let account = match recorded {
+            Ok(Some(account)) => account,
+            Ok(None) => {
+                info!(?session, %username, "rejected login: account changed during the check");
+                self.reject_login(session, LoginRejectReason::Invalid, "account changed")
+                    .await;
+                return;
+            }
+            Err(err) => {
+                error!(?session, %username, %err, "recording the login failed");
+                self.reject_login(session, LoginRejectReason::BadComm, "account update failed")
+                    .await;
+                return;
+            }
+        };
+        let Some(id) = account_id(&account) else {
+            error!(?session, %username, id = account.id, "account id out of range");
+            self.reject_login(session, LoginRejectReason::BadComm, "bad account id")
+                .await;
+            return;
+        };
+        if let Some(state) = self.sessions.get_mut(&session) {
+            state.account = Some(id);
+        }
+        match after {
+            AfterCheck::ServerList => self.send_server_list(session).await,
+            AfterCheck::GameLogin { client_version } => {
+                self.finish_game_login(session, username, client_version, Some(id))
+                    .await;
+            }
+        }
+    }
+
+    /// Accepts a game login (`0x91`): sends the features and the character list. With an
+    /// account, the session becomes the account's one session in the world.
+    async fn finish_game_login(
+        &mut self,
+        session: SessionId,
+        account_name: String,
+        version: ClientVersion,
+        account: Option<u64>,
+    ) {
+        if let Some(id) = account {
+            if self
+                .online_accounts
+                .get(&id)
+                .is_some_and(|&other| other != session)
+            {
+                info!(?session, account = %account_name, "rejected game login: account in use");
+                self.reject_login(session, LoginRejectReason::InUse, "account in use")
+                    .await;
+                return;
+            }
+            self.online_accounts.insert(id, session);
+        }
 
         debug!(?session, account = %account_name, %version, "0x91 game server login accepted");
         let state = self.sessions.entry(session).or_default();
         state.username = account_name.clone();
         state.client_version = version;
         state.authenticated = true;
+        state.account = account;
 
         self.send_packet(
             session,
@@ -934,10 +1360,21 @@ impl ShardState {
             description_cliloc: 1_150_168,
         }];
 
+        // One character per account for now (RFC-0012): its own name once it exists.
+        let slot_name = account
+            .and_then(|id| {
+                self.world
+                    .characters_of(id)
+                    .first()
+                    .map(|&(_, serial)| serial)
+            })
+            .and_then(|serial| self.world.mobile_snapshot(serial).ok())
+            .map_or(account_name, |snapshot| snapshot.name);
+
         self.send_packet(
             session,
             ServerPacket::CharacterList {
-                characters: vec![CharacterSlot { name: account_name }],
+                characters: vec![CharacterSlot { name: slot_name }],
                 cities,
                 flags: CHARACTER_LIST_FLAGS,
                 new_format: version.new_character_list(),
@@ -955,11 +1392,10 @@ impl ShardState {
         requested_name: String,
         slot: u32,
     ) {
+        let account = self.sessions.get(&session).and_then(|s| s.account);
         if let Some(prev_serial) = self.session_to_serial.remove(&session) {
             self.serial_to_session.remove(&prev_serial);
-            let _ = self.apply_command(GameCommand::LeaveWorld {
-                mobile: prev_serial,
-            });
+            let _ = self.apply_command(leave_command(account, prev_serial));
         }
 
         let fallback_name = self
@@ -975,7 +1411,11 @@ impl ShardState {
             requested_name
         };
 
-        let serial = match self.apply_command(GameCommand::EnterWorld { name: char_name }) {
+        let entered = match account {
+            Some(id) => self.enter_character(id, char_name),
+            None => self.apply_command(GameCommand::EnterWorld { name: char_name }),
+        };
+        let serial = match entered {
             Ok(Some(serial)) => serial,
             Ok(None) | Err(_) => {
                 error!(?session, "failed to spawn player mobile");
@@ -1200,8 +1640,34 @@ impl ShardState {
         }
     }
 
+    /// Brings the account's character into the world, creating it on its first login.
+    fn enter_character(
+        &mut self,
+        account: u64,
+        name: String,
+    ) -> Result<Option<Serial>, CommandRejection> {
+        let mobile = match self.world.characters_of(account).first() {
+            Some(&(_, serial)) => serial,
+            None => match self.apply_command(GameCommand::CreateCharacter {
+                account,
+                slot: 0,
+                name,
+            })? {
+                Some(serial) => serial,
+                None => return Ok(None),
+            },
+        };
+        self.apply_command(GameCommand::LogIn { mobile })?;
+        Ok(Some(mobile))
+    }
+
     async fn handle_disconnect(&mut self, session: SessionId) {
-        self.sessions.remove(&session);
+        let account = self.sessions.remove(&session).and_then(|s| s.account);
+        if let Some(id) = account
+            && self.online_accounts.get(&id) == Some(&session)
+        {
+            self.online_accounts.remove(&id);
+        }
         let Some(serial) = self.session_to_serial.remove(&session) else {
             return;
         };
@@ -1218,12 +1684,27 @@ impl ShardState {
             Err(_) => Vec::new(),
         };
 
-        let _ = self.apply_command(GameCommand::LeaveWorld { mobile: serial });
+        let _ = self.apply_command(leave_command(account, serial));
 
         let remove_pkt = ServerPacket::RemoveEntity { serial };
         for other_session in nearby_sessions {
             self.send_packet(other_session, remove_pkt.clone()).await;
         }
+    }
+}
+
+/// An account's id as the world stores it. Ids are SQLite rowids, so never negative.
+fn account_id(account: &uo_db::Account) -> Option<u64> {
+    u64::try_from(account.id).ok()
+}
+
+/// How a session's mobile leaves: an account's character is logged out and stays in the world;
+/// a guest's mobile is removed.
+fn leave_command(account: Option<u64>, mobile: Serial) -> GameCommand {
+    if account.is_some() {
+        GameCommand::LogOut { mobile }
+    } else {
+        GameCommand::LeaveWorld { mobile }
     }
 }
 
@@ -1244,6 +1725,7 @@ async fn run_shard_loop(
 
     let commands_tx = net_handle.commands_tx.clone();
     let mut state = ShardState::new(config, local_addr, advertise_ip, commands_tx, persistence);
+    state.log_out_characters();
     let mut deadline = Instant::now() + tick_interval;
 
     // `biased;` polls in a fixed order (shutdown, tick, events, autosave) instead of tokio's
@@ -1275,6 +1757,7 @@ async fn run_shard_loop(
                     }
                 }
             }
+            Some(check) = state.checks_rx.recv() => state.enqueue_check(check),
             _ = autosave.tick(), if state.db.is_some() => {
                 if state.save_world() {
                     state.compact_history();
@@ -1283,8 +1766,12 @@ async fn run_shard_loop(
         }
     }
 
-    // Apply what already arrived (disconnects especially) before the final save.
+    // Apply what already arrived (disconnects especially), then log out whoever is still
+    // playing, in a tick of its own so the op-log has it, before the final save.
     if !state.inbox.is_empty() {
+        state.run_tick(dt_secs).await;
+    }
+    if state.log_out_characters() > 0 {
         state.run_tick(dt_secs).await;
     }
     state.save_world();
@@ -1327,8 +1814,13 @@ const fn mobile_flags(snapshot: &MobileSnapshot) -> u8 {
     }
 }
 
-const fn mix_auth_id(counter: u32) -> u32 {
-    counter.wrapping_mul(0x9E37_79B1) ^ 0x5A3C_96F1
+/// Whether a relayed `0x91` is the same account and password as the `0x80` that earned the
+/// relay. With a database the relay alone is not enough to log in (RFC-0012).
+fn relay_matches(pending: &PendingAuth, username: &str, password: &str) -> bool {
+    pending.username == username.trim()
+        && pending
+            .digest
+            .is_some_and(|d| digests_match(&d, &password_digest(password)))
 }
 
 /// Validates a relay `auth_id` against UO wire seed collisions (RFC-0002 / RFC-0005):
@@ -1353,6 +1845,7 @@ mod tests {
     use tokio::net::TcpStream;
     use uo_crypto::huffman::HuffmanDecoder;
     use uo_data::FacetImages;
+    use uo_ecsr::{PlayerCharacter, SnapshotComponent};
     use uo_protocol::{decode_server_packet, encode_client_packet};
     use uo_types::Notoriety;
     use uo_types::packet_table::{PacketLength, PacketLengthTable};
@@ -2086,6 +2579,18 @@ mod tests {
         username: &str,
         ver: ClientVersion,
     ) -> Result<(GameReader, Serial), String> {
+        login_as(addr, username, "pw", ver)
+            .await
+            .map(|(reader, serial, _)| (reader, serial))
+    }
+
+    /// Sends `0xEF` + `0x80` on a new login socket and returns the socket and the reply.
+    async fn account_login(
+        addr: SocketAddr,
+        username: &str,
+        password: &str,
+        ver: ClientVersion,
+    ) -> Result<(TcpStream, ServerPacket), String> {
         let mut login_stream = TcpStream::connect(addr)
             .await
             .map_err(|e| format!("login connect failed: {e}"))?;
@@ -2096,7 +2601,7 @@ mod tests {
         .map_err(|e| e.to_string())?;
         let acc = encode_client_packet(&ClientPacket::AccountLogin {
             username: username.to_string(),
-            password: "pw".to_string(),
+            password: password.to_string(),
             next_login_key: 0,
         })
         .map_err(|e| e.to_string())?;
@@ -2108,7 +2613,21 @@ mod tests {
             .write_all(&acc)
             .await
             .map_err(|e| e.to_string())?;
-        let _ = read_raw_packet(&mut login_stream, ver).await?;
+        let (_, reply) = read_raw_packet(&mut login_stream, ver).await?;
+        Ok((login_stream, reply))
+    }
+
+    /// Logs in all the way into the world; returns the player and where it entered.
+    async fn login_as(
+        addr: SocketAddr,
+        username: &str,
+        password: &str,
+        ver: ClientVersion,
+    ) -> Result<(GameReader, Serial, Point3D), String> {
+        let (mut login_stream, reply) = account_login(addr, username, password, ver).await?;
+        if !matches!(reply, ServerPacket::ServerList { .. }) {
+            return Err(format!("expected 0xA8, got {reply:?}"));
+        }
 
         let sel = encode_client_packet(&ClientPacket::SelectServer { shard_index: 0 })
             .map_err(|e| e.to_string())?;
@@ -2131,7 +2650,7 @@ mod tests {
             encode_client_packet(&ClientPacket::GameServerLogin {
                 auth_id,
                 username: username.to_string(),
-                password: "pw".to_string(),
+                password: password.to_string(),
             })
             .map_err(|e| e.to_string())?,
         );
@@ -2171,8 +2690,8 @@ mod tests {
             .await
             .map_err(|e| e.to_string())?;
 
-        let serial = match reader.read_packet().await? {
-            ServerPacket::LoginConfirm { serial, .. } => serial,
+        let (serial, pos) = match reader.read_packet().await? {
+            ServerPacket::LoginConfirm { serial, pos, .. } => (serial, pos),
             other => return Err(format!("expected 0x1B, got {other:?}")),
         };
         let _ = reader.read_packet().await?; // 0xBF MapChange
@@ -2180,7 +2699,320 @@ mod tests {
         assert_eq!(reader.read_packet().await?, ServerPacket::LoginComplete);
         let _ = reader.read_packet().await?; // 0xAE Welcome
 
-        Ok((reader, serial))
+        Ok((reader, serial, pos))
+    }
+
+    /// [`login_as`], retried while the shard still has the account's last session in the
+    /// world (it learns of a disconnect only on its next tick).
+    async fn login_again(
+        addr: SocketAddr,
+        username: &str,
+        password: &str,
+        ver: ClientVersion,
+    ) -> Result<(GameReader, Serial, Point3D), String> {
+        let mut last = String::new();
+        for _ in 0..40 {
+            match login_as(addr, username, password, ver).await {
+                Ok(done) => return Ok(done),
+                Err(err) => last = err,
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        Err(last)
+    }
+
+    fn temp_db(name: &str) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
+        let dir = std::env::temp_dir().join(format!("uo-world-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = dir.join("world.db");
+        Ok((dir, path))
+    }
+
+    /// RFC-0012: the first login creates the account with its password; the character it gets
+    /// stays in the world, logged out, and comes back where it left. Another password is
+    /// refused, and so is a second session for an account already playing.
+    #[tokio::test]
+    async fn an_account_keeps_its_password_and_its_character() -> Result<(), String> {
+        let (dir, path) = temp_db("accounts")?;
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.db_path = Some(path.clone());
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+
+        let (mut ann, serial, start) = login_as(shard.local_addr, "Ann", "secret", ver).await?;
+        let (_, reply) = account_login(shard.local_addr, "Ann", "secret", ver).await?;
+        assert_eq!(
+            reply,
+            ServerPacket::AccountLoginRejected {
+                reason: LoginRejectReason::InUse
+            },
+            "one session per account"
+        );
+        // Turn east, then step east.
+        assert!(matches!(
+            send_move(&mut ann, Direction::East, 0).await?,
+            ServerPacket::MoveAck { .. }
+        ));
+        assert!(matches!(
+            send_move(&mut ann, Direction::East, 1).await?,
+            ServerPacket::MoveAck { .. }
+        ));
+        drop(ann);
+
+        let (_, reply) = account_login(shard.local_addr, "Ann", "guess", ver).await?;
+        assert_eq!(
+            reply,
+            ServerPacket::AccountLoginRejected {
+                reason: LoginRejectReason::BadPassword
+            }
+        );
+        let (_ann, again, pos) = login_again(shard.local_addr, "Ann", "secret", ver).await?;
+        assert_eq!(again, serial, "the same character");
+        assert_eq!(
+            pos,
+            Point3D::new(start.x + 1, start.y, start.z),
+            "where it left"
+        );
+        shard.shutdown_and_wait().await;
+
+        let db = WorldDb::open(&path).map_err(|e| e.to_string())?;
+        let account = db
+            .find_account("Ann")
+            .map_err(|e| e.to_string())?
+            .ok_or("the account was created")?;
+        let hash = account.password_hash.ok_or("with a password")?;
+        assert!(
+            hash.starts_with("$argon2id$") && !hash.contains("secret"),
+            "{hash}"
+        );
+        drop(db);
+        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// The `0x80` and `0xA0` half of a login: returns the relay's port and `auth_id`.
+    async fn relay_for(
+        addr: SocketAddr,
+        username: &str,
+        password: &str,
+        ver: ClientVersion,
+    ) -> Result<(u16, u32), String> {
+        let (mut login_stream, reply) = account_login(addr, username, password, ver).await?;
+        if !matches!(reply, ServerPacket::ServerList { .. }) {
+            return Err(format!("expected 0xA8, got {reply:?}"));
+        }
+        let sel = encode_client_packet(&ClientPacket::SelectServer { shard_index: 0 })
+            .map_err(|e| e.to_string())?;
+        login_stream
+            .write_all(&sel)
+            .await
+            .map_err(|e| e.to_string())?;
+        match read_raw_packet(&mut login_stream, ver).await?.1 {
+            ServerPacket::PlayServerRelay { port, auth_id, .. } => Ok((port, auth_id)),
+            other => Err(format!("expected 0x8C, got {other:?}")),
+        }
+    }
+
+    /// Sends a `0x91` game login on a new connection and returns the first packet back.
+    async fn game_login_reply(
+        port: u16,
+        auth_id: u32,
+        username: &str,
+        password: &str,
+        ver: ClientVersion,
+    ) -> Result<ServerPacket, String> {
+        let stream = TcpStream::connect(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
+            .await
+            .map_err(|e| format!("game connect failed: {e}"))?;
+        let mut init = auth_id.to_be_bytes().to_vec();
+        init.extend(
+            encode_client_packet(&ClientPacket::GameServerLogin {
+                auth_id,
+                username: username.to_string(),
+                password: password.to_string(),
+            })
+            .map_err(|e| e.to_string())?,
+        );
+        let mut reader = GameReader::new(stream, ver);
+        reader
+            .stream
+            .write_all(&init)
+            .await
+            .map_err(|e| e.to_string())?;
+        reader.read_packet().await
+    }
+
+    /// RFC-0012: a relay `auth_id` logs in only with the account and password of the `0x80`
+    /// that earned it, and a connection already in the game cannot log in again.
+    #[tokio::test]
+    async fn a_relay_needs_the_login_password_and_a_connection_logs_in_once() -> Result<(), String>
+    {
+        let (dir, path) = temp_db("relay-bound")?;
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.db_path = Some(path);
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+
+        let (port, auth_id) = relay_for(shard.local_addr, "Ann", "secret", ver).await?;
+        let bad_password = ServerPacket::AccountLoginRejected {
+            reason: LoginRejectReason::BadPassword,
+        };
+        assert_eq!(
+            game_login_reply(port, auth_id, "Ann", "guess", ver).await?,
+            bad_password,
+            "the auth_id alone does not log in"
+        );
+        let (port, auth_id) = relay_for(shard.local_addr, "Ann", "secret", ver).await?;
+        assert_eq!(
+            game_login_reply(port, auth_id, "Bob", "secret", ver).await?,
+            bad_password,
+            "nor with another account's name"
+        );
+
+        let (mut ann, _, _) = login_again(shard.local_addr, "Ann", "secret", ver).await?;
+        let again = encode_client_packet(&ClientPacket::AccountLogin {
+            username: "Bob".to_string(),
+            password: "other".to_string(),
+            next_login_key: 0,
+        })
+        .map_err(|e| e.to_string())?;
+        ann.stream
+            .write_all(&again)
+            .await
+            .map_err(|e| e.to_string())?;
+        let mut closed = false;
+        for _ in 0..20 {
+            if ann.read_packet().await.is_err() {
+                closed = true;
+                break;
+            }
+        }
+        assert!(closed, "a second login on a game connection closes it");
+
+        shard.shutdown_and_wait().await;
+        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// RFC-0012: after a few wrong passwords the account is refused for a while, even with the
+    /// right one.
+    #[tokio::test]
+    async fn wrong_passwords_block_the_account_for_a_while() -> Result<(), String> {
+        let (dir, path) = temp_db("login-limit")?;
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.db_path = Some(path);
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+
+        let (_, reply) = account_login(shard.local_addr, "Ann", "secret", ver).await?;
+        assert!(
+            matches!(reply, ServerPacket::ServerList { .. }),
+            "{reply:?}"
+        );
+        for _ in 0..login_guard::MAX_FAILURES {
+            let (_, reply) = account_login(shard.local_addr, "Ann", "guess", ver).await?;
+            assert_eq!(
+                reply,
+                ServerPacket::AccountLoginRejected {
+                    reason: LoginRejectReason::BadPassword
+                }
+            );
+        }
+        let (_, reply) = account_login(shard.local_addr, "Ann", "secret", ver).await?;
+        assert_eq!(
+            reply,
+            ServerPacket::AccountLoginRejected {
+                reason: LoginRejectReason::Blocked
+            }
+        );
+
+        shard.shutdown_and_wait().await;
+        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// RFC-0012: with auto-creation off, only accounts made beforehand log in; an account made
+    /// without a password takes the one its first login gives.
+    #[tokio::test]
+    async fn without_auto_create_only_known_accounts_log_in() -> Result<(), String> {
+        let (dir, path) = temp_db("no-auto-create")?;
+        WorldDb::open(&path)
+            .and_then(|db| db.upsert_account("Bob", None).map(|_| ()))
+            .map_err(|e| e.to_string())?;
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.db_path = Some(path.clone());
+        cfg.auto_create_accounts = false;
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+
+        let (_, reply) = account_login(shard.local_addr, "Stranger", "pw", ver).await?;
+        assert_eq!(
+            reply,
+            ServerPacket::AccountLoginRejected {
+                reason: LoginRejectReason::Invalid
+            }
+        );
+        let (_, reply) = account_login(shard.local_addr, "Bob", "", ver).await?;
+        assert_eq!(
+            reply,
+            ServerPacket::AccountLoginRejected {
+                reason: LoginRejectReason::Invalid
+            },
+            "a first password cannot be empty"
+        );
+        let (bob, _, _) = login_as(shard.local_addr, "Bob", "hunter2", ver).await?;
+        drop(bob);
+        let (_, reply) = account_login(shard.local_addr, "Bob", "other", ver).await?;
+        assert_eq!(
+            reply,
+            ServerPacket::AccountLoginRejected {
+                reason: LoginRejectReason::BadPassword
+            },
+            "the first login set the password"
+        );
+        shard.shutdown_and_wait().await;
+        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// A shard that stopped without logging its players out finds them online at boot; nobody
+    /// plays them, so they are logged out before the first tick.
+    #[tokio::test]
+    async fn characters_left_online_are_logged_out_at_boot() -> Result<(), String> {
+        let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+        let (mut world, tick) =
+            build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+        let ann = world
+            .spawn_character(1, 0, "Ann", Facet::Felucca, DEFAULT_SPAWN_POS)
+            .map_err(|e| e.to_string())?;
+        world
+            .set_character_online(ann, true)
+            .map_err(|e| e.to_string())?;
+        let (tx, _rx) = mpsc::channel(8);
+        let mut state = ShardState::new(
+            ShardConfig::default(),
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence {
+                db: Some(db),
+                world,
+                tick,
+            },
+        );
+        state.log_out_characters();
+        assert_eq!(
+            state.world.player_character(ann).map(|c| c.online),
+            Some(false)
+        );
+        assert!(
+            state
+                .world
+                .mobiles_in_range(Facet::Felucca, DEFAULT_SPAWN_POS, 5)
+                .is_empty()
+        );
+        Ok(())
     }
 
     #[tokio::test]
@@ -2440,11 +3272,20 @@ mod tests {
                 tick: 0,
             },
         );
-        let mut seen = std::collections::BTreeSet::new();
         for _ in 0..10_000 {
             let id = state.next_auth_id();
             assert!(is_valid_auth_id(id));
-            assert!(seen.insert(id));
+            let issued = state.pending_auth.insert(
+                id,
+                PendingAuth {
+                    username: String::new(),
+                    client_version: ClientVersion::DEFAULT_CLASSIC_UO,
+                    account: None,
+                    digest: None,
+                    issued: Instant::now(),
+                },
+            );
+            assert!(issued.is_none(), "auth_id 0x{id:08X} handed out twice");
         }
     }
 
@@ -2555,7 +3396,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn world_is_loaded_and_saved_without_online_players() -> Result<(), String> {
+    async fn world_is_loaded_and_saved_with_offline_characters() -> Result<(), String> {
         let dir = std::env::temp_dir().join(format!("uo-world-db-{}", std::process::id()));
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let path = dir.join("world.db");
@@ -2585,9 +3426,18 @@ mod tests {
             .ok_or("a world must have been saved")?;
         let serials: Vec<Serial> = saved.entities.iter().map(|e| e.serial).collect();
         assert!(serials.contains(&lantern), "loaded world was saved back");
+        let keeper = saved
+            .entities
+            .iter()
+            .find(|e| e.serial == player)
+            .ok_or("the account's character is saved")?;
         assert!(
-            !serials.contains(&player),
-            "online players are not persisted"
+            keeper.components.iter().any(|c| matches!(
+                c,
+                SnapshotComponent::PlayerCharacter(PlayerCharacter { online: false, .. })
+            )),
+            "it was saved logged out: {:?}",
+            keeper.components
         );
         assert!(
             saved.cursors.next_mobile > player.raw(),

@@ -235,6 +235,9 @@ enum CommandKind {
     LeaveWorld = 101,
     Move = 102,
     SetWarMode = 103,
+    CreateCharacter = 104,
+    LogIn = 105,
+    LogOut = 106,
 }
 
 impl CommandKind {
@@ -244,6 +247,9 @@ impl CommandKind {
             GameCommand::LeaveWorld { .. } => Self::LeaveWorld,
             GameCommand::Move { .. } => Self::Move,
             GameCommand::SetWarMode { .. } => Self::SetWarMode,
+            GameCommand::CreateCharacter { .. } => Self::CreateCharacter,
+            GameCommand::LogIn { .. } => Self::LogIn,
+            GameCommand::LogOut { .. } => Self::LogOut,
         }
     }
 
@@ -257,6 +263,9 @@ impl CommandKind {
             101 => Self::LeaveWorld,
             102 => Self::Move,
             103 => Self::SetWarMode,
+            104 => Self::CreateCharacter,
+            105 => Self::LogIn,
+            106 => Self::LogOut,
             _ => return None,
         })
     }
@@ -278,6 +287,16 @@ struct EnterWorldJson {
 #[serde(deny_unknown_fields)]
 struct LeaveWorldJson {
     mobile: String,
+    result: String,
+}
+
+/// `{"account": 7, "slot": 0, "name": "Ann", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateCharacterJson {
+    account: u64,
+    slot: u8,
+    name: String,
     result: String,
 }
 
@@ -1063,6 +1082,23 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             war_mode: *war_mode,
             result,
         }),
+        GameCommand::CreateCharacter {
+            account,
+            slot,
+            name,
+        } => serde_json::to_vec(&CreateCharacterJson {
+            account: *account,
+            slot: *slot,
+            name: name.clone(),
+            result,
+        }),
+        // Same payload shape as `LeaveWorld`: a mobile and a result.
+        GameCommand::LogIn { mobile } | GameCommand::LogOut { mobile } => {
+            serde_json::to_vec(&LeaveWorldJson {
+                mobile: mobile.to_string(),
+                result,
+            })
+        }
     };
     json.map_err(DbError::from)
 }
@@ -1118,6 +1154,29 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                 command: GameCommand::SetWarMode {
                     mobile: serial(&json.mobile)?,
                     war_mode: json.war_mode,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::CreateCharacter => {
+            let json: CreateCharacterJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::CreateCharacter {
+                    account: json.account,
+                    slot: json.slot,
+                    name: json.name,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::LogIn | CommandKind::LogOut => {
+            let json: LeaveWorldJson = parse_payload(payload, context)?;
+            let mobile = serial(&json.mobile)?;
+            CommandRecord {
+                command: if matches!(kind, CommandKind::LogIn) {
+                    GameCommand::LogIn { mobile }
+                } else {
+                    GameCommand::LogOut { mobile }
                 },
                 result: result(&json.result)?,
             }

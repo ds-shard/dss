@@ -69,7 +69,7 @@ fn step(
     let mobile2 = any(rng, mobiles);
     let item = any(rng, items);
     let item2 = any(rng, items);
-    match rng.below(17) {
+    match rng.below(19) {
         0 => {
             let prefab = rng.pick(&[None, Some("Human"), Some("NoSuchPrefab")]);
             let body = rng.pick(&[None, Some(0x0009u16)]);
@@ -143,6 +143,26 @@ fn step(
             w.drop_item_equip(mobile, held, mobile2, layer).is_ok()
         }
         15 => matches!(w.rollback_held_item(mobile), Ok(Some(_))),
+        16 => {
+            let account = u64::try_from(rng.below(3)).unwrap_or(0);
+            let facet = rng.pick(&FACETS);
+            let pos = tile(rng);
+            match w.spawn_character(account, 0, "Hero", facet, pos) {
+                Ok(serial) => {
+                    mobiles.push(serial);
+                    true
+                }
+                Err(_) => false,
+            }
+        }
+        17 => {
+            // Only a change of state is a mutation; asking for the current one changes nothing.
+            let online = rng.below(2) == 0;
+            let changes = w
+                .player_character(mobile)
+                .is_some_and(|c| c.online != online);
+            w.set_character_online(mobile, online).is_ok() && changes
+        }
         _ => {
             // Only a new faction is a mutation; an existing one changes nothing.
             let name = rng.pick(&["Guild", "Britain"]);
@@ -305,4 +325,40 @@ fn a_reserved_serial_moves_the_allocator_past_it() {
         })
         .expect("reserve");
     assert_eq!(world.snapshot().cursors.next_mobile, 0x0000_0007);
+}
+
+#[test]
+fn an_offline_character_is_saved_but_not_seen() {
+    let mut w = EcsrWorld::new();
+    w.set_fact_recording(true);
+    let start = w.snapshot();
+    let pos = Point3D { x: 20, y: 20, z: 0 };
+    let hero = w
+        .spawn_character(7, 0, "Hero", Facet::Felucca, pos)
+        .expect("spawn character");
+    assert!(w.mobiles_in_range(Facet::Felucca, pos, 5).is_empty());
+    assert_eq!(w.characters_of(7), [(0, hero)]);
+    assert!(w.characters_of(8).is_empty());
+
+    w.set_character_online(hero, true).expect("log in");
+    assert_eq!(w.mobiles_in_range(Facet::Felucca, pos, 5), [hero]);
+    w.move_mobile(hero, Direction::East, false).expect("turn");
+    w.move_mobile(hero, Direction::East, false).expect("step");
+    w.set_character_online(hero, false).expect("log out");
+    assert!(w.mobiles_in_range(Facet::Felucca, pos, 5).is_empty());
+
+    // The binding and the last position survive a save and a replay of the facts.
+    let saved = EcsrWorld::from_snapshot(&w.snapshot()).expect("restore");
+    assert_eq!(saved.characters(), w.characters());
+    assert!(saved.mobiles_in_range(Facet::Felucca, pos, 5).is_empty());
+    let replayed = replay(&start, &w.drain_facts());
+    assert_eq!(replayed.snapshot(), w.snapshot());
+    let at = replayed.mobile_snapshot(hero).expect("hero").pos;
+    assert_eq!(at, Point3D { x: 21, y: 20, z: 0 });
+
+    // A mobile that is not a character cannot log in.
+    let npc = w
+        .spawn_mobile("Guard", Some("Human"), Facet::Felucca, pos, None)
+        .expect("spawn");
+    assert!(w.set_character_online(npc, true).is_err());
 }
