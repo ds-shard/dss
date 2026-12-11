@@ -1,0 +1,630 @@
+//! Re-running the logged commands to check that they cause the logged facts again (RFC-0008
+//! invariant 2).
+//!
+//! A replay starts from the newest checkpoint and walks every op logged after it, in order:
+//!
+//! * A command is executed again with the same rules the shard used ([`command::execute`]), and
+//!   its outcome and the facts it caused (filtered like the shard filters them) must equal the
+//!   logged outcome and the logged facts whose `cause` is that command.
+//! * A fact no command caused is applied as logged. Nothing in `progress` changes the world
+//!   yet, so such facts come from code outside the command executor and are inputs here.
+//! * A command whose actor had a serial before the checkpoint but is not in its world, and
+//!   whose logged outcome is not `failed`, was sent by a player who was online when the
+//!   checkpoint was saved: checkpoints leave session mobiles out, so it cannot be executed. Its
+//!   logged facts are applied instead and it is counted as skipped. Any other command about a
+//!   missing mobile is executed and must fail as logged.
+//!
+//! The replay stops at the first difference and reports it. It reads the database through a
+//! read-only handle, so it can run beside a live shard, and it never writes.
+
+use std::fmt;
+use std::io;
+
+use uo_db::{LoggedCommand, LoggedFact, LoggedOp, ReplaySource, WorldDb};
+use uo_ecsr::{CommandRejection, EcsrWorld, Fact, WorldSnapshot};
+use uo_types::Serial;
+
+use crate::command::{self, CommandRules};
+use crate::{SessionMobiles, ShardConfig, invalid_data};
+
+/// What a command replay found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplayReport {
+    /// Tick of the checkpoint the replay started from.
+    pub checkpoint_tick: u64,
+    /// Commands executed again and checked.
+    pub commands: usize,
+    /// Logged facts those commands caused again.
+    pub facts: usize,
+    /// Facts no command caused, applied as logged.
+    pub inputs: usize,
+    /// Commands of players who were online at the checkpoint, applied through their logged
+    /// facts instead of being executed.
+    pub skipped: usize,
+    /// The first op where the replay differs from the log, or `None` when it reproduced every
+    /// op after the checkpoint.
+    pub divergence: Option<Divergence>,
+}
+
+impl ReplayReport {
+    const fn starting_at(checkpoint_tick: u64) -> Self {
+        Self {
+            checkpoint_tick,
+            commands: 0,
+            facts: 0,
+            inputs: 0,
+            skipped: 0,
+            divergence: None,
+        }
+    }
+}
+
+impl fmt::Display for ReplayReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "replayed from the checkpoint at tick {}: {} commands caused {} logged facts again; \
+             {} uncaused facts applied; {} commands of players online at the checkpoint skipped",
+            self.checkpoint_tick, self.commands, self.facts, self.inputs, self.skipped
+        )?;
+        match &self.divergence {
+            None => write!(f, "\nthe op-log is reproduced"),
+            Some(divergence) => write!(f, "\n{divergence}"),
+        }
+    }
+}
+
+/// Where and how a replay differs from the op-log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Divergence {
+    /// The op where the difference shows: the command whose outcome differs, the logged fact
+    /// that was not caused again, or the command that caused a fact the log does not have.
+    pub op_id: u64,
+    /// The tick of that op.
+    pub tick: u64,
+    /// What differs.
+    pub reason: String,
+}
+
+impl fmt::Display for Divergence {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "diverged at op {} (tick {}): {}",
+            self.op_id, self.tick, self.reason
+        )
+    }
+}
+
+/// Replays the commands logged in the database at `config.db_path` since its newest
+/// checkpoint, with the terrain and spawn point of `config`, and reports whether they cause
+/// the logged facts again (RFC-0008 invariant 2). Only a replay on the build that wrote the
+/// log is expected to match.
+///
+/// # Errors
+///
+/// [`io::ErrorKind::InvalidInput`] when `config.db_path` is `None`, and
+/// [`io::ErrorKind::InvalidData`] when the database cannot be opened read-only, holds no
+/// checkpoint, or its checkpoint world cannot be restored. A replay that differs from the log
+/// is not an error: it is reported in [`ReplayReport::divergence`].
+pub fn replay_op_log(config: &ShardConfig) -> io::Result<ReplayReport> {
+    let path = config.db_path.as_deref().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a command replay needs a database path",
+        )
+    })?;
+    let db = WorldDb::open_read_only(path)
+        .map_err(|e| invalid_data(format!("open {}: {e}", path.display())))?;
+    let source = db
+        .load_replay()
+        .map_err(|e| invalid_data(format!("load {}: {e}", path.display())))?
+        .ok_or_else(|| {
+            invalid_data(format!(
+                "{} has no checkpoint to replay from",
+                path.display()
+            ))
+        })?;
+    let rules = CommandRules {
+        terrain: config.terrain.as_deref(),
+        spawn: config.spawn,
+    };
+    replay(&source, rules)
+        .map(|(report, _world)| report)
+        .map_err(|e| invalid_data(format!("replay {}: {e}", path.display())))
+}
+
+/// Replays `source` and returns the report with the world the replay ended with.
+///
+/// # Errors
+///
+/// A message when the checkpoint world cannot be restored.
+pub(crate) fn replay(
+    source: &ReplaySource,
+    rules: CommandRules<'_>,
+) -> Result<(ReplayReport, EcsrWorld), String> {
+    let mut world = EcsrWorld::from_snapshot(&source.snapshot)
+        .map_err(|e| format!("restore checkpoint {}: {e}", source.checkpoint.id))?;
+    world.set_fact_recording(true);
+    let mut replay = Replay {
+        world,
+        checkpoint: &source.snapshot,
+        rules,
+        session_mobiles: SessionMobiles::default(),
+        report: ReplayReport::starting_at(source.checkpoint.tick),
+    };
+    let mut ops = source.ops.iter().peekable();
+    while let Some(op) = ops.next() {
+        let outcome = match op {
+            LoggedOp::Fact(logged) => replay.input(logged),
+            LoggedOp::Command(command) => {
+                let mut caused = Vec::new();
+                while let Some(LoggedOp::Fact(fact)) = ops.peek()
+                    && fact.cause == Some(command.id)
+                {
+                    caused.push(fact);
+                    ops.next();
+                }
+                replay.command(command, &caused)
+            }
+        };
+        if let Err(divergence) = outcome {
+            replay.report.divergence = Some(divergence);
+            break;
+        }
+    }
+    Ok((replay.report, replay.world))
+}
+
+struct Replay<'a> {
+    world: EcsrWorld,
+    checkpoint: &'a WorldSnapshot,
+    rules: CommandRules<'a>,
+    session_mobiles: SessionMobiles,
+    report: ReplayReport,
+}
+
+impl Replay<'_> {
+    /// Applies a fact that no command caused.
+    fn input(&mut self, logged: &LoggedFact) -> Result<(), Divergence> {
+        if let Some(cause) = logged.cause {
+            return Err(diverged_at_fact(
+                logged,
+                format!(
+                    "the fact names op {cause} as its cause, which is not the command before it"
+                ),
+            ));
+        }
+        self.apply(logged)?;
+        self.report.inputs += 1;
+        Ok(())
+    }
+
+    /// Executes a logged command again and compares its outcome and facts with the log.
+    fn command(
+        &mut self,
+        logged: &LoggedCommand,
+        caused: &[&LoggedFact],
+    ) -> Result<(), Divergence> {
+        let record = &logged.record;
+        let online_at_checkpoint = record
+            .command
+            .actor()
+            .is_some_and(|actor| !self.world.contains(actor) && self.left_out_of_checkpoint(actor));
+        if online_at_checkpoint && record.result != Err(CommandRejection::Failed) {
+            for fact in caused {
+                self.apply(fact)?;
+            }
+            self.report.skipped += 1;
+            return Ok(());
+        }
+
+        let outcome = command::execute(&mut self.world, self.rules, &record.command);
+        self.session_mobiles.note(&record.command, outcome);
+        let replayed = self.session_mobiles.loggable(self.world.drain_facts());
+        let result = outcome.map(|_| ());
+        if result != record.result {
+            return Err(diverged_at_command(
+                logged,
+                format!(
+                    "{:?} was logged as {} but replays as {}",
+                    record.command,
+                    describe(record.result),
+                    describe(result)
+                ),
+            ));
+        }
+        compare_facts(logged, caused, &replayed)?;
+        self.report.commands += 1;
+        self.report.facts += caused.len();
+        Ok(())
+    }
+
+    /// Whether `serial` was handed out before the checkpoint but is not in its world: a mobile
+    /// that was online then, or one already gone.
+    fn left_out_of_checkpoint(&self, serial: Serial) -> bool {
+        serial.is_mobile()
+            && serial.raw() < self.checkpoint.cursors.next_mobile
+            && self
+                .checkpoint
+                .entities
+                .binary_search_by_key(&serial, |entity| entity.serial)
+                .is_err()
+    }
+
+    fn apply(&mut self, logged: &LoggedFact) -> Result<(), Divergence> {
+        self.world.apply_fact(&logged.fact).map_err(|e| {
+            diverged_at_fact(logged, format!("the logged fact no longer applies: {e}"))
+        })
+    }
+}
+
+/// Compares, in order, the facts a command caused in the log with those it caused again.
+fn compare_facts(
+    command: &LoggedCommand,
+    logged: &[&LoggedFact],
+    replayed: &[Fact],
+) -> Result<(), Divergence> {
+    for (index, replayed_fact) in replayed.iter().enumerate() {
+        match logged.get(index) {
+            Some(logged_fact) if logged_fact.fact == *replayed_fact => {}
+            Some(logged_fact) => {
+                return Err(diverged_at_fact(
+                    logged_fact,
+                    format!(
+                        "op {} logged {:?} but replays {replayed_fact:?}",
+                        command.id, logged_fact.fact
+                    ),
+                ));
+            }
+            None => {
+                return Err(diverged_at_command(
+                    command,
+                    format!("replays an extra fact the log does not have: {replayed_fact:?}"),
+                ));
+            }
+        }
+    }
+    match logged.get(replayed.len()) {
+        Some(missing) => Err(diverged_at_fact(
+            missing,
+            format!(
+                "op {} logged {:?} but no longer causes it",
+                command.id, missing.fact
+            ),
+        )),
+        None => Ok(()),
+    }
+}
+
+fn describe(result: Result<(), CommandRejection>) -> &'static str {
+    match result {
+        Ok(()) => "ok",
+        Err(rejection) => rejection.as_str(),
+    }
+}
+
+fn diverged_at_command(command: &LoggedCommand, reason: String) -> Divergence {
+    Divergence {
+        op_id: command.id,
+        tick: command.tick,
+        reason,
+    }
+}
+
+fn diverged_at_fact(fact: &LoggedFact, reason: String) -> Divergence {
+    Divergence {
+        op_id: fact.id,
+        tick: fact.tick,
+        reason,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{Ipv4Addr, SocketAddr};
+
+    use tokio::sync::mpsc;
+    use uo_ecsr::GameCommand;
+    use uo_net::SessionId;
+    use uo_types::{Direction, Facet, Point3D, Serial};
+
+    use super::*;
+    use crate::{Persistence, ShardState, build_world, open_db, without_session_mobiles};
+
+    fn rules(config: &ShardConfig) -> CommandRules<'_> {
+        CommandRules {
+            terrain: config.terrain.as_deref(),
+            spawn: config.spawn,
+        }
+    }
+
+    fn shard(db: WorldDb, world: EcsrWorld, tick: u64) -> ShardState {
+        let (tx, _rx) = mpsc::channel(256);
+        ShardState::new(
+            ShardConfig::default(),
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence {
+                db: Some(db),
+                world,
+                tick,
+            },
+        )
+    }
+
+    /// Three ticks of play with a checkpoint after the first, while Ann is online:
+    /// * tick 1: a guard appears, Ann logs in and steps east; then the checkpoint.
+    /// * tick 2: Ann enters war mode, Bob logs in, steps east and turns north, the guard turns,
+    ///   a lantern appears with no command, a command about a missing mobile fails, Ann leaves.
+    /// * tick 3: Bob enters war mode and leaves, and the guard steps west.
+    ///
+    /// Returns the shard and the guard's serial.
+    async fn play(state: &mut ShardState) -> Result<Serial, String> {
+        let guard = state
+            .world
+            .spawn_mobile(
+                "Guard",
+                None,
+                Facet::Felucca,
+                Point3D::new(1497, 1629, 10),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        let (ann, bob) = (SessionId(1), SessionId(2));
+        state
+            .handle_login_character(ann, "Ann".to_string(), 0)
+            .await;
+        state
+            .handle_move_request(ann, Direction::East, false, 0)
+            .await;
+        state.run_tick(0.05).await;
+        if !state.save_world() {
+            return Err("the checkpoint was not saved".to_string());
+        }
+
+        state.handle_war_mode(ann, true).await;
+        state
+            .handle_login_character(bob, "Bob".to_string(), 0)
+            .await;
+        state
+            .handle_move_request(bob, Direction::East, false, 0)
+            .await;
+        state
+            .handle_move_request(bob, Direction::North, false, 1)
+            .await;
+        state
+            .apply_command(GameCommand::Move {
+                mobile: guard,
+                direction: Direction::West,
+                running: false,
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        let lantern = state
+            .world
+            .spawn_item("Lantern", None, Some(0x0A25))
+            .map_err(|e| e.to_string())?;
+        state
+            .world
+            .place_item_on_ground(lantern, Facet::Felucca, Point3D::new(1496, 1629, 10))
+            .map_err(|e| e.to_string())?;
+        let ghost = GameCommand::SetWarMode {
+            mobile: Serial::new(0x0000_7777),
+            war_mode: true,
+        };
+        if state.apply_command(ghost) != Err(CommandRejection::Failed) {
+            return Err("a command about a missing mobile must fail".to_string());
+        }
+        state.handle_disconnect(ann).await;
+        state.run_tick(0.05).await;
+
+        state.handle_war_mode(bob, true).await;
+        state.handle_disconnect(bob).await;
+        state
+            .apply_command(GameCommand::Move {
+                mobile: guard,
+                direction: Direction::West,
+                running: false,
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        state.run_tick(0.05).await;
+        Ok(guard)
+    }
+
+    async fn played() -> Result<(ShardState, ReplaySource), String> {
+        let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+        let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+        let mut state = shard(db, world, tick);
+        play(&mut state).await?;
+        let source = state
+            .db
+            .as_ref()
+            .ok_or("a database")?
+            .load_replay()
+            .map_err(|e| e.to_string())?
+            .ok_or("a checkpoint")?;
+        Ok((state, source))
+    }
+
+    /// RFC-0008 invariant 2: on the same build, the commands logged after a checkpoint cause
+    /// the logged facts again, and the replayed world ends where the shard's did.
+    #[tokio::test]
+    async fn replayed_commands_cause_the_logged_facts_again() -> Result<(), String> {
+        let (state, source) = played().await?;
+        assert_eq!(source.checkpoint.tick, 1);
+
+        let (report, world) = replay(&source, rules(&state.config))?;
+        assert_eq!(report.divergence, None, "{report}");
+        assert_eq!(report.checkpoint_tick, 1);
+        assert_eq!(
+            report.skipped, 2,
+            "Ann was online at the checkpoint: her war mode and her leaving are skipped"
+        );
+        assert_eq!(
+            report.commands, 8,
+            "Bob's five commands, the guard's two and the failed one"
+        );
+        assert!(report.facts > 0, "the guard's turn and step caused facts");
+        assert!(report.inputs > 0, "the lantern appeared with no command");
+
+        let online = state.serial_to_session.keys().copied().collect();
+        assert!(state.serial_to_session.is_empty(), "everyone left");
+        assert_eq!(
+            world.snapshot(),
+            without_session_mobiles(state.world.snapshot(), &online),
+            "the replay ends in the world the shard reached"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_changed_fact_is_reported_where_the_replay_differs() -> Result<(), String> {
+        let (state, mut source) = played().await?;
+        let tampered = source
+            .ops
+            .iter_mut()
+            .find_map(|op| match op {
+                LoggedOp::Fact(fact) if fact.cause.is_some() => Some(fact),
+                _ => None,
+            })
+            .ok_or("a caused fact")?;
+        tampered.fact = Fact::DefineFaction {
+            name: "Tampered".to_string(),
+        };
+        let tampered_id = tampered.id;
+
+        let (report, _) = replay(&source, rules(&state.config))?;
+        let divergence = report.divergence.ok_or("the change is found")?;
+        assert_eq!(divergence.op_id, tampered_id);
+        assert!(divergence.reason.contains("Tampered"), "{divergence}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_changed_outcome_is_reported_at_its_command() -> Result<(), String> {
+        let (state, mut source) = played().await?;
+        let failed = source
+            .ops
+            .iter_mut()
+            .find_map(|op| match op {
+                LoggedOp::Command(command)
+                    if command.record.result == Err(CommandRejection::Failed) =>
+                {
+                    Some(command)
+                }
+                _ => None,
+            })
+            .ok_or("the failed command")?;
+        failed.record.result = Err(CommandRejection::Blocked);
+        let failed_id = failed.id;
+
+        let (report, _) = replay(&source, rules(&state.config))?;
+        let divergence = report.divergence.ok_or("the change is found")?;
+        assert_eq!(divergence.op_id, failed_id);
+        assert!(
+            divergence
+                .reason
+                .contains("logged as blocked but replays as failed"),
+            "{divergence}"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_missing_or_extra_fact_is_reported() -> Result<(), String> {
+        let (state, source) = played().await?;
+        let cause = source
+            .ops
+            .iter()
+            .find_map(|op| match op {
+                LoggedOp::Fact(fact) => fact.cause,
+                LoggedOp::Command(_) => None,
+            })
+            .ok_or("a caused fact")?;
+        let last_caused = source
+            .ops
+            .iter()
+            .rposition(|op| matches!(op, LoggedOp::Fact(fact) if fact.cause == Some(cause)))
+            .ok_or("the command's last fact")?;
+
+        // The log lost the command's last fact: the replay causes one more than it has.
+        let mut missing = source.clone();
+        missing.ops.remove(last_caused);
+        let (report, _) = replay(&missing, rules(&state.config))?;
+        let divergence = report.divergence.ok_or("the lost fact is found")?;
+        assert_eq!(divergence.op_id, cause, "{divergence}");
+        assert!(divergence.reason.contains("extra fact"), "{divergence}");
+
+        // The log has one more fact for the command than it causes.
+        let mut extra = source.clone();
+        let LoggedOp::Fact(mut planted) = source.ops[last_caused].clone() else {
+            return Err("not a fact".to_string());
+        };
+        planted.id = u64::MAX;
+        extra.ops.insert(last_caused + 1, LoggedOp::Fact(planted));
+        let (report, _) = replay(&extra, rules(&state.config))?;
+        let divergence = report.divergence.ok_or("the planted fact is found")?;
+        assert_eq!(divergence.op_id, u64::MAX, "{divergence}");
+        assert!(
+            divergence.reason.contains("no longer causes"),
+            "{divergence}"
+        );
+        Ok(())
+    }
+
+    /// The replay tool reads a database file beside the shard without writing to it, and the
+    /// boot checkpoint keeps every replay inside one run of the shard.
+    #[tokio::test]
+    async fn the_replay_tool_reads_a_database_file_and_changes_nothing() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!("uo-world-replay-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = dir.join("world.db");
+        let _ = std::fs::remove_file(&path);
+
+        let (mut db, recovery) = open_db(Some(&path)).map_err(|e| e.to_string())?;
+        let (world, tick) =
+            build_world(db.as_mut(), recovery.as_ref(), Some(&path)).map_err(|e| e.to_string())?;
+        let mut state = shard(db.ok_or("a database")?, world, tick);
+        play(&mut state).await?;
+        let config = ShardConfig {
+            db_path: Some(path.clone()),
+            ..ShardConfig::default()
+        };
+        let logged_ops = || -> Result<usize, String> {
+            let reader = WorldDb::open_read_only(&path).map_err(|e| e.to_string())?;
+            Ok(reader.ops_after(0).map_err(|e| e.to_string())?.len())
+        };
+        let before = logged_ops()?;
+
+        // The shard is still running: the replay is a sidecar reader.
+        let report = replay_op_log(&config).map_err(|e| e.to_string())?;
+        assert_eq!(report.divergence, None, "{report}");
+        assert_eq!((report.commands, report.skipped), (8, 2));
+        assert!(
+            report.to_string().contains("the op-log is reproduced"),
+            "{report}"
+        );
+        assert_eq!(logged_ops()?, before, "the replay logged nothing");
+        drop(state);
+
+        // A restart saves a checkpoint of the world it boots into, so the next replay starts
+        // after the restart and has nothing before it to re-run.
+        let (mut db, recovery) = open_db(Some(&path)).map_err(|e| e.to_string())?;
+        build_world(db.as_mut(), recovery.as_ref(), Some(&path)).map_err(|e| e.to_string())?;
+        drop(db);
+        let report = replay_op_log(&config).map_err(|e| e.to_string())?;
+        assert_eq!(
+            (report.checkpoint_tick, report.commands, report.divergence),
+            (3, 0, None)
+        );
+
+        let no_path = replay_op_log(&ShardConfig::default()).map(|_| ());
+        assert_eq!(
+            no_path.map_err(|e| e.kind()),
+            Err(io::ErrorKind::InvalidInput)
+        );
+        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}

@@ -6,7 +6,9 @@
 //! then the facts no command caused. A checkpoint is the saved world (the relational tables) plus
 //! the id of the newest op it already reflects, so recovery is "load the newest checkpoint, then
 //! apply every fact after it" ([`WorldDb::load_recovery`]). Recovery never re-runs commands:
-//! facts are the source of truth for state, commands for causality.
+//! facts are the source of truth for state, commands for causality. Re-running the commands on
+//! the same build, to check that they cause the same facts again (invariant 2), starts from
+//! [`WorldDb::load_replay`]: the newest checkpoint with every command and fact after it.
 //!
 //! # Storage format
 //!
@@ -108,17 +110,60 @@ pub struct Recovery {
     /// Every fact logged after the checkpoint, in log order. Applying them to a world restored
     /// from `snapshot` rebuilds the newest logged state (RFC-0008 invariant 1).
     pub facts: Vec<LoggedFact>,
+    /// The tick the recovered world is at: the newest tick of any logged command, fact or
+    /// checkpoint. A tick whose batch held only commands that changed nothing still counts, so
+    /// the shard resumes at or after every tick already recorded.
+    pub tick: u64,
 }
 
-impl Recovery {
-    /// The tick the recovered world is at: the tick of the newest fact, or the checkpoint's
-    /// tick when no fact followed it.
+/// One row of the op-log read back in log order: a command or a fact.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoggedOp {
+    /// A command the shard applied, with its outcome.
+    Command(LoggedCommand),
+    /// A state change; its `cause` names the command before it that caused it, if any.
+    Fact(LoggedFact),
+}
+
+impl LoggedOp {
+    /// Position of the op in the log.
     #[must_use]
-    pub fn tick(&self) -> u64 {
-        self.facts
-            .last()
-            .map_or(self.checkpoint.tick, |logged| logged.tick)
+    pub const fn id(&self) -> u64 {
+        match self {
+            Self::Command(command) => command.id,
+            Self::Fact(fact) => fact.id,
+        }
     }
+
+    /// Simulation tick of the op.
+    #[must_use]
+    pub const fn tick(&self) -> u64 {
+        match self {
+            Self::Command(command) => command.tick,
+            Self::Fact(fact) => fact.tick,
+        }
+    }
+}
+
+/// Everything needed to re-run the commands logged since the newest checkpoint (RFC-0008
+/// invariant 2): the checkpoint, its world, and every op after it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplaySource {
+    /// The newest checkpoint.
+    pub checkpoint: Checkpoint,
+    /// The world saved by that checkpoint.
+    pub snapshot: WorldSnapshot,
+    /// Every command and fact logged after the checkpoint, in log order.
+    pub ops: Vec<LoggedOp>,
+}
+
+/// What [`WorldDb::load_recovery`] and [`WorldDb::load_replay`] both read: the newest
+/// checkpoint, its world, the ops after it and the newest tick recorded.
+struct FromCheckpoint<T> {
+    checkpoint: Checkpoint,
+    snapshot: WorldSnapshot,
+    after: Vec<T>,
+    tick: u64,
 }
 
 /// How far the log has got: the newest fact id and the newest tick that any fact or
@@ -440,30 +485,24 @@ impl WorldDb {
     /// Returns [`DbError::InvalidOpLog`] naming the first row that is malformed (an unknown
     /// kind, a payload this build cannot decode, numbers out of range).
     pub fn commands_after(&self, op_id: u64) -> Result<Vec<LoggedCommand>, DbError> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, tick, seq, kind, payload FROM ops \
-             WHERE branch = ?1 AND id > ?2 AND kind >= ?3 ORDER BY id",
-        )?;
-        let mut rows = stmt.query(params![
-            MAIN_BRANCH,
-            to_sql_int(op_id, "op id")?,
-            FIRST_COMMAND_KIND
-        ])?;
-        let mut commands = Vec::new();
-        while let Some(row) = rows.next()? {
-            let id: i64 = row.get(0)?;
-            let context = OpContext(id);
-            let (tick, seq) = read_position(row, context)?;
-            let kind: i64 = row.get(3)?;
-            let payload: Vec<u8> = row.get(4)?;
-            commands.push(LoggedCommand {
-                id: from_sql_int(id, "ops.id")?,
-                tick,
-                seq,
-                record: decode_command(kind, &payload, context)?,
-            });
-        }
-        Ok(commands)
+        Ok(read_ops(&self.conn, op_id, OpFilter::Commands)?
+            .into_iter()
+            .filter_map(|op| match op {
+                LoggedOp::Command(command) => Some(command),
+                LoggedOp::Fact(_) => None,
+            })
+            .collect())
+    }
+
+    /// Every command and fact logged after the op with id `op_id`, in log order.
+    /// `ops_after(0)` is the whole log.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbError::InvalidOpLog`] naming the first row that is malformed (an unknown
+    /// kind, a payload this build cannot decode, numbers out of range).
+    pub fn ops_after(&self, op_id: u64) -> Result<Vec<LoggedOp>, DbError> {
+        read_ops(&self.conn, op_id, OpFilter::All)
     }
 
     /// The newest checkpoint with its world and the facts logged after it, or `None` for a
@@ -478,10 +517,46 @@ impl WorldDb {
     /// [`DbError::InvalidOpLog`] if facts are logged but no checkpoint was ever saved, or a
     /// world is stored without a checkpoint.
     pub fn load_recovery(&self) -> Result<Option<Recovery>, DbError> {
+        Ok(self
+            .load_from_checkpoint(read_facts_after)?
+            .map(|loaded| Recovery {
+                checkpoint: loaded.checkpoint,
+                snapshot: loaded.snapshot,
+                facts: loaded.after,
+                tick: loaded.tick,
+            }))
+    }
+
+    /// The newest checkpoint with its world and every command and fact logged after it, or
+    /// `None` for a database that has neither. This is what re-running the logged commands
+    /// needs (RFC-0008 invariant 2); recovery only needs [`WorldDb::load_recovery`].
+    ///
+    /// Everything is read in one transaction, like [`WorldDb::load_recovery`].
+    ///
+    /// # Errors
+    ///
+    /// The same as [`WorldDb::load_recovery`], with [`WorldDb::ops_after`] in place of
+    /// [`WorldDb::facts_after`].
+    pub fn load_replay(&self) -> Result<Option<ReplaySource>, DbError> {
+        Ok(self
+            .load_from_checkpoint(|conn, op_id| read_ops(conn, op_id, OpFilter::All))?
+            .map(|loaded| ReplaySource {
+                checkpoint: loaded.checkpoint,
+                snapshot: loaded.snapshot,
+                ops: loaded.after,
+            }))
+    }
+
+    /// Reads the newest checkpoint, its world, what `read_after` returns for the ops after it
+    /// and the newest tick recorded, in one transaction.
+    fn load_from_checkpoint<T>(
+        &self,
+        read_after: impl FnOnce(&Connection, u64) -> Result<Vec<T>, DbError>,
+    ) -> Result<Option<FromCheckpoint<T>>, DbError> {
         let tx = self.conn.unchecked_transaction()?;
         let snapshot = read_world(&tx)?;
         let checkpoint = read_latest_checkpoint(&tx)?;
-        let recovery = match (snapshot, checkpoint) {
+        let loaded = match (snapshot, checkpoint) {
             (None, None) => {
                 let head = read_head(&tx)?;
                 if head.last_op_id != 0 {
@@ -492,11 +567,13 @@ impl WorldDb {
                 None
             }
             (Some(snapshot), Some(checkpoint)) => {
-                let facts = read_facts_after(&tx, checkpoint.last_op_id)?;
-                Some(Recovery {
+                let after = read_after(&tx, checkpoint.last_op_id)?;
+                let tick = read_head(&tx)?.tick;
+                Some(FromCheckpoint {
                     checkpoint,
                     snapshot,
-                    facts,
+                    after,
+                    tick,
                 })
             }
             (Some(_), None) => {
@@ -512,7 +589,7 @@ impl WorldDb {
             }
         };
         tx.commit()?;
-        Ok(recovery)
+        Ok(loaded)
     }
 }
 
@@ -586,32 +663,74 @@ fn read_latest_checkpoint(conn: &Connection) -> Result<Option<Checkpoint>, DbErr
 }
 
 fn read_facts_after(conn: &Connection, op_id: u64) -> Result<Vec<LoggedFact>, DbError> {
+    Ok(read_ops(conn, op_id, OpFilter::Facts)?
+        .into_iter()
+        .filter_map(|op| match op {
+            LoggedOp::Fact(fact) => Some(fact),
+            LoggedOp::Command(_) => None,
+        })
+        .collect())
+}
+
+/// Which `ops` rows [`read_ops`] returns.
+#[derive(Debug, Clone, Copy)]
+enum OpFilter {
+    Facts,
+    Commands,
+    All,
+}
+
+impl OpFilter {
+    /// The inclusive range of `ops.kind` codes the filter keeps.
+    const fn kinds(self) -> (i64, i64) {
+        match self {
+            Self::Facts => (i64::MIN, FIRST_COMMAND_KIND - 1),
+            Self::Commands => (FIRST_COMMAND_KIND, i64::MAX),
+            Self::All => (i64::MIN, i64::MAX),
+        }
+    }
+}
+
+/// Every row after the op with id `op_id` that `filter` keeps, decoded, in log order.
+fn read_ops(conn: &Connection, op_id: u64, filter: OpFilter) -> Result<Vec<LoggedOp>, DbError> {
+    let (min_kind, max_kind) = filter.kinds();
     let mut stmt = conn.prepare(
         "SELECT id, tick, seq, kind, payload, cause FROM ops \
-         WHERE branch = ?1 AND id > ?2 AND kind < ?3 ORDER BY id",
+         WHERE branch = ?1 AND id > ?2 AND kind BETWEEN ?3 AND ?4 ORDER BY id",
     )?;
     let mut rows = stmt.query(params![
         MAIN_BRANCH,
         to_sql_int(op_id, "op id")?,
-        FIRST_COMMAND_KIND
+        min_kind,
+        max_kind
     ])?;
-    let mut facts = Vec::new();
+    let mut ops = Vec::new();
     while let Some(row) = rows.next()? {
-        let id: i64 = row.get(0)?;
-        let context = OpContext(id);
+        let raw_id: i64 = row.get(0)?;
+        let context = OpContext(raw_id);
+        let id = from_sql_int(raw_id, "ops.id")?;
         let (tick, seq) = read_position(row, context)?;
         let kind: i64 = row.get(3)?;
         let payload: Vec<u8> = row.get(4)?;
-        let cause: Option<i64> = row.get(5)?;
-        facts.push(LoggedFact {
-            id: from_sql_int(id, "ops.id")?,
-            tick,
-            seq,
-            cause: cause.map(|c| from_sql_int(c, "ops.cause")).transpose()?,
-            fact: decode_fact(kind, &payload, context)?,
+        ops.push(if kind >= FIRST_COMMAND_KIND {
+            LoggedOp::Command(LoggedCommand {
+                id,
+                tick,
+                seq,
+                record: decode_command(kind, &payload, context)?,
+            })
+        } else {
+            let cause: Option<i64> = row.get(5)?;
+            LoggedOp::Fact(LoggedFact {
+                id,
+                tick,
+                seq,
+                cause: cause.map(|c| from_sql_int(c, "ops.cause")).transpose()?,
+                fact: decode_fact(kind, &payload, context)?,
+            })
         });
     }
-    Ok(facts)
+    Ok(ops)
 }
 
 /// Reads the `tick` (column 1) and `seq` (column 2) of an `ops` row.

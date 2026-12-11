@@ -37,7 +37,8 @@
 //!   facts it caused), ticks never move backwards, and [`WorldDb::load_recovery`] returns the
 //!   newest checkpoint with the facts logged after it. Recovery never re-runs commands.
 //! * Every connection enables foreign keys and a busy timeout; every file database also uses
-//!   WAL journaling.
+//!   WAL journaling. [`WorldDb::open_read_only`] opens an existing database for a sidecar
+//!   reader (a replay tool, an inspector) that never migrates or writes it.
 //!
 //! # Errors
 //!
@@ -57,11 +58,14 @@ use std::fmt;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags};
 
 pub use accounts::Account;
 pub use error::DbError;
-pub use oplog::{Checkpoint, CommandRecord, LogEntry, LoggedCommand, LoggedFact, Recovery};
+pub use oplog::{
+    Checkpoint, CommandRecord, LogEntry, LoggedCommand, LoggedFact, LoggedOp, Recovery,
+    ReplaySource,
+};
 
 /// How long a connection waits for a competing connection before failing with
 /// [`DbError::Sqlite`].
@@ -95,6 +99,41 @@ impl WorldDb {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, DbError> {
         let conn = Connection::open(path)?;
         Self::initialize(conn)
+    }
+
+    /// Opens an existing database at `path` for reading only, as a sidecar reader beside the
+    /// running shard (RFC-0008 §4): nothing is created, migrated or written through this
+    /// handle, and every write it is asked for fails.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`DbError::Sqlite`] if `path` does not exist or is not a SQLite database,
+    /// with [`DbError::SchemaTooNew`] if the database was migrated by a newer build, and with
+    /// [`DbError::Schema`] if it is not a `uo-db` database or is still at an older schema
+    /// version (opening it once with [`WorldDb::open`] migrates it).
+    pub fn open_read_only(path: impl AsRef<Path>) -> Result<Self, DbError> {
+        let path = path.as_ref();
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        conn.pragma_update(None, "busy_timeout", BUSY_TIMEOUT_MS)?;
+        let current = schema::current_version(&conn)?;
+        let latest = schema::latest_version(schema::MIGRATIONS)?;
+        if current > latest {
+            return Err(DbError::SchemaTooNew {
+                found: current,
+                supported: latest,
+            });
+        }
+        if current < latest {
+            return Err(DbError::Schema(format!(
+                "database {} is at schema version {current} but this build reads version \
+                 {latest}; open it once with the shard to migrate it",
+                path.display()
+            )));
+        }
+        Ok(Self { conn })
     }
 
     /// Opens a private in-memory database with the same schema and migration rules.

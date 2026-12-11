@@ -345,3 +345,69 @@ fn debug_output_names_the_database_without_leaking_the_connection() -> Result<()
     assert!(!rendered.contains("InnerConnection"), "{rendered}");
     dir.cleanup()
 }
+
+#[test]
+fn a_read_only_handle_follows_a_live_database_and_writes_nothing() -> Result<(), DbError> {
+    let mut dir = TempDir::new("read-only")?;
+    let path = dir.db_path();
+    let mut writer = WorldDb::open(&path)?;
+    writer.save_world(&rich_snapshot())?;
+
+    let mut reader = WorldDb::open_read_only(&path)?;
+    assert_eq!(reader.schema_version()?, latest_version());
+    assert_eq!(
+        reader.load_world()?.map(canonicalize),
+        Some(canonicalize(rich_snapshot()))
+    );
+
+    let err = reader
+        .save_world(&rich_snapshot())
+        .expect_err("a read-only handle cannot write");
+    assert!(matches!(err, DbError::Sqlite(_)), "got {err:?}");
+
+    // The writer is unaffected and the reader sees what it commits next.
+    let before = reader.latest_checkpoint()?.map(|c| c.id);
+    writer.save_world(&rich_snapshot())?;
+    let after = reader.latest_checkpoint()?.map(|c| c.id);
+    assert_ne!(before, after, "the reader follows the writer's commits");
+
+    drop(reader);
+    drop(writer);
+    dir.cleanup()
+}
+
+#[test]
+fn a_read_only_open_never_creates_or_migrates() -> Result<(), DbError> {
+    let mut dir = TempDir::new("read-only-refusals")?;
+
+    let missing = dir.path().join("missing.db");
+    let err = WorldDb::open_read_only(&missing).expect_err("nothing is created");
+    assert!(matches!(err, DbError::Sqlite(_)), "got {err:?}");
+    assert!(!missing.exists());
+
+    let older = dir.path().join("older.db");
+    let older_version = latest_version() - 1;
+    {
+        let mut conn = Connection::open(&older)?;
+        migrate(&mut conn, &MIGRATIONS[..MIGRATIONS.len() - 1])?;
+    }
+    let err = WorldDb::open_read_only(&older).expect_err("an older schema is not migrated");
+    assert!(
+        matches!(&err, DbError::Schema(message) if message.contains("open it once with the shard")),
+        "got {err:?}"
+    );
+    assert_eq!(current_version(&Connection::open(&older)?)?, older_version);
+
+    let newer = dir.db_path();
+    {
+        let db = WorldDb::open(&newer)?;
+        db.conn.execute(
+            "INSERT INTO schema_migrations (version, name, applied_at) \
+             VALUES (?1, 'from the future', 0)",
+            [i64::from(latest_version()) + 1],
+        )?;
+    }
+    let err = WorldDb::open_read_only(&newer).expect_err("a newer schema is rejected");
+    assert!(matches!(err, DbError::SchemaTooNew { .. }), "got {err:?}");
+    dir.cleanup()
+}

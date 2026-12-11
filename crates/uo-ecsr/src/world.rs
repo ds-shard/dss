@@ -558,6 +558,12 @@ impl EcsrWorld {
         Ok(results)
     }
 
+    /// Whether an entity with `serial` is alive in this world.
+    #[must_use]
+    pub fn contains(&self, serial: Serial) -> bool {
+        self.by_serial.contains_key(&serial)
+    }
+
     /// Reads inherited-or-overridden [`Stats`] for `entity` (demonstrating Flecs `IsA` traversal).
     pub fn stats_of(&self, serial: Serial) -> Result<Option<Stats>, EcsrError> {
         let id = self.lookup_id(serial)?;
@@ -1557,6 +1563,7 @@ mod tests {
         let bag = w.spawn_item("Bag", None, Some(0x0E75)).expect("bag");
         let coin = w.spawn_item("Coin", None, Some(0x0EED)).expect("coin");
         assert!(!w.grid().contains(bag), "unplaced items are not indexed");
+        assert!(w.contains(bag), "but they are alive");
 
         w.place_item_on_ground(bag, Facet::Felucca, felucca(101, 100))
             .expect("ground");
@@ -1588,8 +1595,10 @@ mod tests {
             w.mobiles_in_range(Facet::Felucca, felucca(100, 100), 18),
             vec![hero, far]
         );
+        assert!(w.contains(far));
         w.despawn(far).expect("despawn");
         assert!(!w.grid().contains(far));
+        assert!(!w.contains(far), "a despawned serial is gone");
         assert!(
             w.set_mobile_position(hero, Facet::Malas, felucca(9000, 0))
                 .is_err()

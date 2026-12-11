@@ -213,7 +213,7 @@ fn version_of(index: usize) -> Result<u32, DbError> {
 }
 
 /// The newest version in `migrations`, which is `0` when the list is empty.
-fn latest_version(migrations: &[Migration]) -> Result<u32, DbError> {
+pub(crate) fn latest_version(migrations: &[Migration]) -> Result<u32, DbError> {
     u32::try_from(migrations.len())
         .map_err(|_| DbError::Schema("too many migrations to number".into()))
 }

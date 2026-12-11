@@ -38,6 +38,10 @@ cargo xtask check
 # Run the shard server (settings: ./uo-server.toml, see uo-server.example.toml; flags override)
 cp -n uo-server.example.toml uo-server.toml   # once; set data_dir for real terrain
 cargo run -p uo-server
+
+# Re-run the commands logged since the newest checkpoint and check they cause the same facts
+# (RFC-0008 invariant 2; read-only, safe beside a running shard)
+cargo run -p uo-server -- --replay
 ```
 
 Connect **ClassicUO** with `ip: 127.0.0.1`, `port: 2593`, `encryption: 0` (unencrypted), any username/password (dev auto-account mode).
