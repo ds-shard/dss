@@ -1425,6 +1425,7 @@ impl ShardState {
             // A guest's mobile is made on each login and named as asked.
             if let Some(prev_serial) = self.session_to_serial.remove(&session) {
                 self.serial_to_session.remove(&prev_serial);
+                self.remove_from_others_view(prev_serial).await;
                 let _ = self.apply_command(leave_command(account, prev_serial));
             }
             let name = if requested_name.trim().is_empty() {
@@ -1997,23 +1998,21 @@ impl ShardState {
             return;
         };
         self.serial_to_session.remove(&serial);
-
-        let nearby_sessions: Vec<SessionId> = match self.world.mobile_snapshot(serial) {
-            Ok(snapshot) => self
-                .world
-                .mobiles_in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE)
-                .into_iter()
-                .filter(|&other| other != serial)
-                .filter_map(|other| self.serial_to_session.get(&other).copied())
-                .collect(),
-            Err(_) => Vec::new(),
-        };
-
+        self.remove_from_others_view(serial).await;
         let _ = self.apply_command(leave_command(account, serial));
+    }
 
-        let remove_pkt = ServerPacket::RemoveEntity { serial };
-        for other_session in nearby_sessions {
-            self.send_packet(other_session, remove_pkt.clone()).await;
+    /// Sends `0x1D` for `serial` to every player who has it in view. Call it while the mobile is
+    /// still where they see it, before it leaves the world.
+    async fn remove_from_others_view(&self, serial: Serial) {
+        let Ok(snapshot) = self.world.mobile_snapshot(serial) else {
+            return;
+        };
+        for other in self.others_in_view(&snapshot) {
+            if let Some(&other_session) = self.serial_to_session.get(&other) {
+                self.send_packet(other_session, ServerPacket::RemoveEntity { serial })
+                    .await;
+            }
         }
     }
 }
@@ -3710,6 +3709,50 @@ mod tests {
             ServerPacket::RemoveEntity {
                 serial: alice_serial
             }
+        );
+
+        shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
+    /// A guest who picks a character again gets a new mobile: players in view see the old one
+    /// removed before the new one arrives (RFC-0014).
+    #[tokio::test]
+    async fn a_guest_logging_in_again_is_replaced_in_view() -> Result<(), String> {
+        let cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        let (mut alice, _) = login_entry(shard.local_addr, "Alice", "pw", ver).await?;
+        let (mut bob, first) = login_entry(shard.local_addr, "Bob", "pw", ver).await?;
+        let arrived = alice.read_packet().await?;
+        assert!(
+            incoming_items(&arrived, first.serial).is_some(),
+            "{arrived:?}"
+        );
+
+        send(
+            &mut bob,
+            &ClientPacket::LoginCharacter {
+                name: "Bob".to_string(),
+                client_flags: 0,
+                slot: 0,
+                client_ip: 0x7F00_0001,
+            },
+        )
+        .await?;
+        let second = read_entry(&mut bob).await?;
+        assert_ne!(second.serial, first.serial);
+
+        assert_eq!(
+            alice.read_packet().await?,
+            ServerPacket::RemoveEntity {
+                serial: first.serial
+            }
+        );
+        let arrived = alice.read_packet().await?;
+        assert!(
+            incoming_items(&arrived, second.serial).is_some(),
+            "{arrived:?}"
         );
 
         shard.shutdown_and_wait().await;

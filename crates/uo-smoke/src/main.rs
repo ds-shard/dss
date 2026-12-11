@@ -578,6 +578,14 @@ async fn run_smoke_protocol(login_addr: SocketAddr, expect: CharacterStep) -> Re
                     ));
                 }
             }
+            ServerPacket::MobileIncoming { serial, .. } => {
+                // Players already in view arrive before 0x55 (RFC-0014).
+                if login_complete || draw_player.is_none_or(|(own, _)| own == serial) {
+                    return Err(format!(
+                        "0x78 MobileIncoming for {serial} arrived outside the player's world entry"
+                    ));
+                }
+            }
             ServerPacket::PopupMessage { popup } => {
                 return Err(format!(
                     "the shard refused the smoke character with popup {popup:?}"

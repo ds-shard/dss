@@ -26,6 +26,7 @@ The view range is `DEFAULT_AOI_RANGE` (18 tiles, Chebyshev), the same for both s
   - Newly in view: the mover gets `0x78` for each, and each of them that is a player gets `0x78` for the mover.
   - No longer in view: the mover gets `0x1D` for each, and each of them that is a player gets `0x1D` for the mover.
 - **Leaving the game**: players in view get `0x1D`, as before.
+- **A guest picking a character again**: the guest gets a new mobile, so players in view get `0x1D` for the old one before the new one enters as above.
 
 A turn changes no position, so it changes no one's view and only sends `0x77`.
 
