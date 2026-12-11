@@ -58,6 +58,8 @@ const SUPPORTED_FEATURES_FLAGS: u32 = 0x0003_801F;
 const CHARACTER_LIST_FLAGS: u32 = 0x0000_0010;
 /// Character slots per account, as the `0xA9` list shows them (RFC-0013).
 const CHARACTER_SLOTS: u8 = 5;
+/// Refused creations or deletions a connection may have before it is closed (RFC-0013 §5).
+const MAX_REFUSED_CHARACTER_REQUESTS: u8 = 3;
 /// Mobile status flag bit for War Mode (`0x40`).
 const MOBILE_FLAG_WAR_MODE: u8 = 0x40;
 
@@ -445,6 +447,8 @@ struct SessionState {
     peer: Option<IpAddr>,
     /// Digest of the password the `0x80` login checked, handed on to the `0x91` (RFC-0012).
     login_digest: Option<PasswordDigest>,
+    /// Character creations and deletions this connection had refused (RFC-0013 §5).
+    refused_character_requests: u8,
     /// Wire movement sequence tracker (`255 -> 1` wrap; resets to `0` on `0x20` or `0x21`).
     expected_move_seq: MoveSequence,
 }
@@ -459,6 +463,7 @@ impl Default for SessionState {
             checking_password: false,
             peer: None,
             login_digest: None,
+            refused_character_requests: 0,
             expected_move_seq: MoveSequence::INITIAL,
         }
     }
@@ -1464,6 +1469,9 @@ impl ShardState {
     /// Answers a creation request (`0x00`/`0xF8`): makes the character in the first empty slot
     /// and brings it into the world (RFC-0013).
     async fn handle_create_character(&mut self, session: SessionId, request: CharacterCreation) {
+        if self.too_many_refused_character_requests(session) {
+            return;
+        }
         if self.session_to_serial.contains_key(&session) {
             warn!(?session, "ignored character creation: already in the world");
             return;
@@ -1492,6 +1500,7 @@ impl ShardState {
             info!(?session, %name, ?popup, "refused a character name");
             self.send_packet(session, ServerPacket::PopupMessage { popup })
                 .await;
+            self.note_refused_character_request(session).await;
             return;
         }
         let used: BTreeSet<u8> = self
@@ -1527,6 +1536,9 @@ impl ShardState {
     /// it wears; the client always gets the updated list (`0x86`), after the refusal (`0x85`)
     /// if there is one.
     async fn handle_delete_character(&mut self, session: SessionId, password: &str, index: u32) {
+        if self.too_many_refused_character_requests(session) {
+            return;
+        }
         let state = self.sessions.get(&session);
         let Some(id) = state.and_then(|s| s.account) else {
             self.send_packet(
@@ -1574,6 +1586,29 @@ impl ShardState {
         let characters = self.character_slots(id);
         self.send_packet(session, ServerPacket::CharacterListUpdate { characters })
             .await;
+        if refusal.is_some() {
+            self.note_refused_character_request(session).await;
+        }
+    }
+
+    /// Whether this connection already used up its refused character requests; it is being
+    /// closed, so its queued packets cost no more world scans.
+    fn too_many_refused_character_requests(&self, session: SessionId) -> bool {
+        self.sessions
+            .get(&session)
+            .is_some_and(|s| s.refused_character_requests >= MAX_REFUSED_CHARACTER_REQUESTS)
+    }
+
+    /// Counts a refused creation or deletion and closes the connection at the limit, so one
+    /// connection cannot keep the loop scanning every character.
+    async fn note_refused_character_request(&mut self, session: SessionId) {
+        let state = self.sessions.entry(session).or_default();
+        state.refused_character_requests = state.refused_character_requests.saturating_add(1);
+        if state.refused_character_requests >= MAX_REFUSED_CHARACTER_REQUESTS {
+            warn!(?session, "too many refused character requests");
+            self.disconnect(session, "too many refused character requests")
+                .await;
+        }
     }
 
     /// The account's characters by slot, for `0xA9` and `0x86`; an empty name is a free slot.
@@ -3123,8 +3158,10 @@ mod tests {
                 "{name}"
             );
         }
+        drop(reader);
 
         // Deleting asks for the password and a slot with a character in it.
+        let (mut reader, _) = login_retry(addr, "Ann", "secret", ver).await?;
         let delete = |password: &str, index: u32| ClientPacket::DeleteCharacter {
             password: password.to_string(),
             index,
@@ -3198,6 +3235,22 @@ mod tests {
             ServerPacket::CharacterListUpdate { .. }
         ));
         drop(reader);
+
+        // The third refused request on one connection closes it.
+        let (mut reader, _) = login_retry(addr, "Ann", "secret", ver).await?;
+        for _ in 0..3 {
+            send(&mut reader, &ClientPacket::CreateCharacter(creation("B0"))).await?;
+            assert_eq!(
+                reader.read_packet().await?,
+                ServerPacket::PopupMessage {
+                    popup: LoginPopup::NameInvalid
+                }
+            );
+        }
+        assert!(
+            reader.read_packet().await.is_err(),
+            "the connection is closed"
+        );
         shard.shutdown_and_wait().await;
         std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
         Ok(())
