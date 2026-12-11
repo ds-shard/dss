@@ -319,7 +319,7 @@ impl EcsrWorld {
     ///
     /// # Errors
     /// [`EcsrError::InvalidFact`] for a spawn of a live or out-of-range serial or an unknown
-    /// prefab, and [`EcsrError::UnknownSerial`] for a fact about an entity this world lacks.
+    /// prefab, or a reserved serial outside the mobile and item ranges, and [`EcsrError::UnknownSerial`] for a fact about an entity this world lacks.
     pub fn apply_fact(&mut self, fact: &Fact) -> Result<(), EcsrError> {
         let recording = self.facts.take();
         let result = self.apply_fact_unrecorded(fact);
@@ -381,6 +381,14 @@ impl EcsrWorld {
             }
             Fact::DefineFaction { name } => {
                 self.ensure_faction(name);
+            }
+            Fact::ReserveSerial { serial } => {
+                if !serial.is_mobile() && !serial.is_item() {
+                    return Err(EcsrError::InvalidFact(format!(
+                        "reserve of {serial} (outside the mobile and item ranges)"
+                    )));
+                }
+                self.serials.observe(*serial);
             }
         }
         Ok(())

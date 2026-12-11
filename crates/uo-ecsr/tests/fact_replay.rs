@@ -271,5 +271,38 @@ fn recording_is_opt_in_and_apply_never_records() {
             .is_err(),
         "despawn of an unknown serial"
     );
+    assert!(
+        restored
+            .apply_fact(&Fact::ReserveSerial {
+                serial: Serial::new(0),
+            })
+            .is_err(),
+        "reserve of a serial outside both ranges"
+    );
     assert_eq!(restored.snapshot(), before);
+}
+
+/// A reserved serial is never handed out again, though no entity carries it.
+#[test]
+fn a_reserved_serial_moves_the_allocator_past_it() {
+    let mut world = EcsrWorld::new();
+    let reserved = Serial::new(0x0000_0005);
+    world
+        .apply_fact(&Fact::ReserveSerial { serial: reserved })
+        .expect("reserve");
+    assert!(!world.contains(reserved), "no entity is spawned");
+    assert_eq!(world.snapshot().cursors.next_mobile, 0x0000_0006);
+
+    let next = world
+        .spawn_mobile("Next", None, Facet::Felucca, Point3D::new(1, 1, 0), None)
+        .expect("spawn");
+    assert_eq!(next, Serial::new(0x0000_0006));
+
+    // Reserving an older serial moves nothing back.
+    world
+        .apply_fact(&Fact::ReserveSerial {
+            serial: Serial::new(0x0000_0002),
+        })
+        .expect("reserve");
+    assert_eq!(world.snapshot().cursors.next_mobile, 0x0000_0007);
 }

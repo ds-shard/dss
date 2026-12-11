@@ -52,7 +52,7 @@ impl WorldDb {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         write_world(&tx, snapshot)?;
-        checkpoint_at_head(&tx)?;
+        checkpoint_at_head(&tx, snapshot)?;
         tx.commit().map_err(DbError::from)
     }
 

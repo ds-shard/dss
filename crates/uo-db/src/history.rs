@@ -1,0 +1,307 @@
+//! The kept history of the world (RFC-0008 phase 4): a copy of the world each checkpoint saved,
+//! and the world rebuilt at any tick from the copy before it and the facts logged since.
+//!
+//! The world tables only ever hold the newest save. Each checkpoint therefore also writes its
+//! world to `checkpoint_worlds` as one JSON document, in the same transaction. To rebuild the
+//! world at the end of tick *t* ([`WorldDb::load_at_tick`]), the newest checkpoint at or before
+//! *t* that keeps a copy is loaded, and every fact logged after it up to and including tick *t*
+//! is applied on top (by the caller, which owns the world type).
+//!
+//! # Storage format
+//!
+//! `checkpoint_worlds.payload` is a [`WorldSnapshot`] as UTF-8 JSON:
+//!
+//! ```json
+//! {"format_version": 1, "next_mobile": 2, "next_item": 1073741825,
+//!  "factions": ["Britain"],
+//!  "prefabs": [{"name": "Human", "components": [{"type": "Body", "data": {"body": 400}}]}],
+//!  "entities": [{"serial": "0x00000001", "mobile": true, "item": false, "prefab": "Human",
+//!                "components": [{"type": "Hue", "data": {"hue": 1002}}]}],
+//!  "relations": [{"subject": "0x00000001", "relation": "MemberOf", "object": "faction:Britain"}]}
+//! ```
+//!
+//! Components use the snapshot's component encoding and relations the op-log's relation
+//! encoding, so the world still has one encoder.
+
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use uo_ecsr::{PrefabSnapshot, SerialCursors, SnapshotEntity, WorldSnapshot};
+
+use crate::WorldDb;
+use crate::error::DbError;
+use crate::mapping::{decode_components, encode_components, parse_serial};
+use crate::oplog::{
+    Checkpoint, LoggedFact, MAIN_BRANCH, RelationJson, from_sql_int, read_facts_through, read_head,
+    to_sql_int,
+};
+use crate::world::check_format_version;
+
+/// Everything needed to rebuild the world as it was at the end of one tick.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PastWorld {
+    /// The tick asked for.
+    pub tick: u64,
+    /// The newest checkpoint at or before `tick` that keeps a copy of its world.
+    pub checkpoint: Checkpoint,
+    /// The world that checkpoint saved.
+    pub snapshot: WorldSnapshot,
+    /// Every fact logged after the checkpoint, up to and including tick `tick`, in log order.
+    /// Applying them to a world restored from `snapshot` rebuilds the world at `tick`.
+    pub facts: Vec<LoggedFact>,
+}
+
+/// A stored world copy, as JSON.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorldJson {
+    format_version: u32,
+    next_mobile: u32,
+    next_item: u32,
+    factions: Vec<String>,
+    prefabs: Vec<PrefabJson>,
+    entities: Vec<EntityJson>,
+    relations: Vec<RelationJson>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PrefabJson {
+    name: String,
+    components: serde_json::Value,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EntityJson {
+    serial: String,
+    mobile: bool,
+    item: bool,
+    prefab: Option<String>,
+    components: serde_json::Value,
+}
+
+impl WorldDb {
+    /// The checkpoints that keep a copy of their world, oldest first. Each one is a point the
+    /// world can be rebuilt from; checkpoints saved before copies were kept are left out.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a stored number is out of range or SQLite fails.
+    pub fn kept_checkpoints(&self) -> Result<Vec<Checkpoint>, DbError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT c.id, c.tick, c.last_op_id FROM checkpoints c \
+             JOIN checkpoint_worlds w ON w.checkpoint_id = c.id \
+             WHERE c.branch = ?1 ORDER BY c.id",
+        )?;
+        let rows = stmt.query_map([MAIN_BRANCH], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?;
+        let mut checkpoints = Vec::new();
+        for row in rows {
+            checkpoints.push(checkpoint_from(row?)?);
+        }
+        Ok(checkpoints)
+    }
+
+    /// The world the checkpoint with id `checkpoint_id` saved, or `None` if it keeps no copy.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbError::InvalidSnapshot`] naming the checkpoint if its copy cannot be read
+    /// back exactly, and [`DbError::UnsupportedFormatVersion`] for a copy in another format.
+    pub fn checkpoint_world(&self, checkpoint_id: u64) -> Result<Option<WorldSnapshot>, DbError> {
+        read_checkpoint_world(&self.conn, checkpoint_id)
+    }
+
+    /// What rebuilding the world as it was at the end of tick `tick` needs: the newest
+    /// checkpoint at or before it that keeps its world, that world, and the facts logged after
+    /// it up to and including tick `tick`.
+    ///
+    /// Everything is read in one transaction, so it can run beside the shard writing the log.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbError::OutOfHistory`] if `tick` is after the newest tick recorded or no
+    /// checkpoint at or before it keeps its world, and the errors of
+    /// [`WorldDb::checkpoint_world`] and [`WorldDb::facts_after`].
+    pub fn load_at_tick(&self, tick: u64) -> Result<PastWorld, DbError> {
+        let tx = self.conn.unchecked_transaction()?;
+        let head = read_head(&tx)?;
+        if tick > head.tick {
+            return Err(DbError::OutOfHistory(format!(
+                "tick {tick} is after the newest tick {} recorded",
+                head.tick
+            )));
+        }
+        let checkpoint = kept_checkpoint_at_or_before(&tx, tick)?
+            .ok_or_else(|| no_kept_checkpoint(&tx, tick))?;
+        let snapshot = read_checkpoint_world(&tx, checkpoint.id)?.ok_or_else(|| {
+            DbError::InvalidOpLog(format!("checkpoint {} lost its world", checkpoint.id))
+        })?;
+        let facts = read_facts_through(&tx, checkpoint.last_op_id, Some(tick))?;
+        tx.commit()?;
+        Ok(PastWorld {
+            tick,
+            checkpoint,
+            snapshot,
+            facts,
+        })
+    }
+}
+
+/// Stores the copy of the world a checkpoint saved. The caller owns the transaction and has
+/// already checked the format version.
+pub(crate) fn write_checkpoint_world(
+    conn: &Connection,
+    checkpoint_id: u64,
+    snapshot: &WorldSnapshot,
+) -> Result<(), DbError> {
+    let payload = serde_json::to_vec(&encode_world(snapshot)?)?;
+    conn.execute(
+        "INSERT INTO checkpoint_worlds (checkpoint_id, payload) VALUES (?1, ?2)",
+        params![to_sql_int(checkpoint_id, "checkpoint id")?, payload],
+    )?;
+    Ok(())
+}
+
+fn read_checkpoint_world(
+    conn: &Connection,
+    checkpoint_id: u64,
+) -> Result<Option<WorldSnapshot>, DbError> {
+    let payload: Option<Vec<u8>> = conn
+        .query_row(
+            "SELECT payload FROM checkpoint_worlds WHERE checkpoint_id = ?1",
+            [to_sql_int(checkpoint_id, "checkpoint id")?],
+            |row| row.get(0),
+        )
+        .optional()?;
+    payload
+        .map(|payload| decode_world(&payload, &format!("world of checkpoint {checkpoint_id}")))
+        .transpose()
+}
+
+fn kept_checkpoint_at_or_before(
+    conn: &Connection,
+    tick: u64,
+) -> Result<Option<Checkpoint>, DbError> {
+    conn.query_row(
+        "SELECT c.id, c.tick, c.last_op_id FROM checkpoints c \
+         JOIN checkpoint_worlds w ON w.checkpoint_id = c.id \
+         WHERE c.branch = ?1 AND c.tick <= ?2 ORDER BY c.id DESC LIMIT 1",
+        params![MAIN_BRANCH, to_sql_int(tick, "tick")?],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )
+    .optional()?
+    .map(checkpoint_from)
+    .transpose()
+}
+
+/// Says why no checkpoint at or before `tick` can be rebuilt from.
+fn no_kept_checkpoint(conn: &Connection, tick: u64) -> DbError {
+    let oldest: Result<Option<i64>, _> = conn
+        .query_row(
+            "SELECT c.tick FROM checkpoints c \
+             JOIN checkpoint_worlds w ON w.checkpoint_id = c.id \
+             WHERE c.branch = ?1 ORDER BY c.id LIMIT 1",
+            [MAIN_BRANCH],
+            |row| row.get(0),
+        )
+        .optional();
+    match oldest {
+        Ok(Some(oldest)) => DbError::OutOfHistory(format!(
+            "tick {tick} is before tick {oldest}, the oldest checkpoint that keeps its world"
+        )),
+        Ok(None) => DbError::OutOfHistory(
+            "no checkpoint keeps its world yet; the shard saves one when it boots".to_string(),
+        ),
+        Err(err) => err.into(),
+    }
+}
+
+fn checkpoint_from((id, tick, last_op_id): (i64, i64, i64)) -> Result<Checkpoint, DbError> {
+    Ok(Checkpoint {
+        id: from_sql_int(id, "checkpoints.id")?,
+        tick: from_sql_int(tick, "checkpoints.tick")?,
+        last_op_id: from_sql_int(last_op_id, "checkpoints.last_op_id")?,
+    })
+}
+
+fn encode_world(snapshot: &WorldSnapshot) -> Result<WorldJson, DbError> {
+    let mut prefabs = Vec::with_capacity(snapshot.prefabs.len());
+    for prefab in &snapshot.prefabs {
+        let context = format!("prefab {:?}", prefab.name);
+        prefabs.push(PrefabJson {
+            name: prefab.name.clone(),
+            components: serde_json::from_str(&encode_components(&prefab.components, &context)?)?,
+        });
+    }
+    let mut entities = Vec::with_capacity(snapshot.entities.len());
+    for entity in &snapshot.entities {
+        let context = format!("entity {}", entity.serial);
+        entities.push(EntityJson {
+            serial: entity.serial.to_string(),
+            mobile: entity.mobile,
+            item: entity.item,
+            prefab: entity.prefab.clone(),
+            components: serde_json::from_str(&encode_components(&entity.components, &context)?)?,
+        });
+    }
+    Ok(WorldJson {
+        format_version: snapshot.format_version,
+        next_mobile: snapshot.cursors.next_mobile,
+        next_item: snapshot.cursors.next_item,
+        factions: snapshot.factions.clone(),
+        prefabs,
+        entities,
+        relations: snapshot.relations.iter().map(RelationJson::of).collect(),
+    })
+}
+
+/// Rebuilds a stored world copy; `context` names it in error messages.
+fn decode_world(payload: &[u8], context: &str) -> Result<WorldSnapshot, DbError> {
+    if payload.trim_ascii_start().first() != Some(&b'{') {
+        return Err(DbError::invalid(
+            context,
+            "malformed JSON (expected an object)",
+        ));
+    }
+    let json: WorldJson = serde_json::from_slice(payload)
+        .map_err(|err| DbError::invalid(context, format_args!("malformed JSON ({err})")))?;
+    check_format_version(json.format_version)?;
+    let mut prefabs = Vec::with_capacity(json.prefabs.len());
+    for prefab in json.prefabs {
+        let where_ = format!("{context}, prefab {:?}", prefab.name);
+        prefabs.push(PrefabSnapshot {
+            components: decode_components(&prefab.components.to_string(), &where_)?,
+            name: prefab.name,
+        });
+    }
+    let mut entities = Vec::with_capacity(json.entities.len());
+    for entity in json.entities {
+        let serial = parse_serial(&entity.serial, context)?;
+        let where_ = format!("{context}, entity {serial}");
+        entities.push(SnapshotEntity {
+            serial,
+            mobile: entity.mobile,
+            item: entity.item,
+            prefab: entity.prefab,
+            components: decode_components(&entity.components.to_string(), &where_)?,
+        });
+    }
+    let relations = json
+        .relations
+        .into_iter()
+        .map(|relation| relation.into_relation(context))
+        .collect::<Result<_, _>>()?;
+    Ok(WorldSnapshot {
+        format_version: json.format_version,
+        prefabs,
+        factions: json.factions,
+        entities,
+        relations,
+        cursors: SerialCursors {
+            next_mobile: json.next_mobile,
+            next_item: json.next_item,
+        },
+    })
+}

@@ -1,0 +1,307 @@
+//! The world as it was at a past tick (RFC-0008 phase 4).
+//!
+//! Every checkpoint keeps a copy of the world it saved, so the world at the end of any tick
+//! after the oldest copy is that copy plus the facts logged since, up to and including the
+//! tick. Facts are applied with no game code, so a past world can be rebuilt by any build that
+//! reads the log, not only the one that wrote it. Like the shard's checkpoints, a past world
+//! leaves out the players who were online at that tick.
+//!
+//! This is the read side of rewind: [`world_at_tick`] opens the database read-only and never
+//! writes, so it can run beside a live shard.
+
+use std::fmt;
+use std::io;
+
+use uo_db::{DbError, PastWorld, WorldDb};
+use uo_ecsr::{EcsrWorld, WorldSnapshot};
+
+use crate::{ShardConfig, invalid_data};
+
+/// A world rebuilt at a past tick.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorldAtTick {
+    /// The tick the world was rebuilt at: the end of that tick.
+    pub tick: u64,
+    /// Tick of the checkpoint the rebuild started from.
+    pub checkpoint_tick: u64,
+    /// Facts applied on top of that checkpoint's world.
+    pub facts: usize,
+    /// The rebuilt world.
+    pub world: WorldSnapshot,
+}
+
+impl fmt::Display for WorldAtTick {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mobiles = self.world.entities.iter().filter(|e| e.mobile).count();
+        let items = self.world.entities.iter().filter(|e| e.item).count();
+        write!(
+            f,
+            "world at tick {}, rebuilt from the checkpoint at tick {} and {} facts: \
+             {mobiles} mobiles, {items} items, {} relations, {} factions",
+            self.tick,
+            self.checkpoint_tick,
+            self.facts,
+            self.world.relations.len(),
+            self.world.factions.len()
+        )
+    }
+}
+
+/// Rebuilds the world kept in the database at `config.db_path` as it was at the end of tick
+/// `tick`.
+///
+/// # Errors
+///
+/// [`io::ErrorKind::InvalidInput`] when `config.db_path` is `None` or the history does not
+/// reach `tick` (it is after the newest tick recorded, or before the oldest checkpoint that
+/// keeps its world), and [`io::ErrorKind::InvalidData`] when the database cannot be opened
+/// read-only or its history cannot be read or applied.
+pub fn world_at_tick(config: &ShardConfig, tick: u64) -> io::Result<WorldAtTick> {
+    let path = config.db_path.as_deref().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "rebuilding a past world needs a database path",
+        )
+    })?;
+    let db = WorldDb::open_read_only(path)
+        .map_err(|e| invalid_data(format!("open {}: {e}", path.display())))?;
+    let past = db.load_at_tick(tick).map_err(|e| match e {
+        DbError::OutOfHistory(_) => io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{}: {e}", path.display()),
+        ),
+        other => invalid_data(format!("load {}: {other}", path.display())),
+    })?;
+    let world = rebuild(&past).map_err(|e| invalid_data(format!("{}: {e}", path.display())))?;
+    Ok(WorldAtTick {
+        tick,
+        checkpoint_tick: past.checkpoint.tick,
+        facts: past.facts.len(),
+        world: world.snapshot(),
+    })
+}
+
+/// Restores the checkpoint world of `past` and applies its facts in log order.
+///
+/// # Errors
+///
+/// Names the checkpoint whose world cannot be restored, or the op that cannot be applied.
+pub(crate) fn rebuild(past: &PastWorld) -> Result<EcsrWorld, String> {
+    let mut world = EcsrWorld::from_snapshot(&past.snapshot).map_err(|e| {
+        format!(
+            "restore the checkpoint at tick {}: {e}",
+            past.checkpoint.tick
+        )
+    })?;
+    for logged in &past.facts {
+        world
+            .apply_fact(&logged.fact)
+            .map_err(|e| format!("apply op {} (tick {}): {e}", logged.id, logged.tick))?;
+    }
+    Ok(world)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+    use std::net::{Ipv4Addr, SocketAddr};
+
+    use tokio::sync::mpsc;
+    use uo_ecsr::GameCommand;
+    use uo_net::SessionId;
+    use uo_types::{Direction, Facet, Point3D, Serial};
+
+    use super::*;
+    use crate::{Persistence, ShardState, build_world, open_db, without_session_mobiles};
+
+    fn shard(db: WorldDb, world: EcsrWorld, tick: u64) -> ShardState {
+        let (tx, _rx) = mpsc::channel(256);
+        ShardState::new(
+            ShardConfig::default(),
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence {
+                db: Some(db),
+                world,
+                tick,
+            },
+        )
+    }
+
+    /// The world as the shard would save it now: without the players online.
+    fn saved_view(state: &ShardState) -> WorldSnapshot {
+        let online: BTreeSet<Serial> = state.serial_to_session.keys().copied().collect();
+        without_session_mobiles(state.world.snapshot(), &online)
+    }
+
+    fn step(state: &mut ShardState, mobile: Serial, direction: Direction) -> Result<(), String> {
+        state
+            .apply_command(GameCommand::Move {
+                mobile,
+                direction,
+                running: false,
+            })
+            .map(|_| ())
+            .map_err(|e| format!("{e:?}"))
+    }
+
+    /// Five ticks of play with checkpoints after ticks 2 and 4, while players come and go.
+    /// Returns the world the shard would have saved at the end of each tick, from tick 0.
+    async fn play(state: &mut ShardState) -> Result<Vec<WorldSnapshot>, String> {
+        let (ann, bob) = (SessionId(1), SessionId(2));
+        let mut ticks = vec![saved_view(state)];
+
+        let guard = state
+            .world
+            .spawn_mobile(
+                "Guard",
+                None,
+                Facet::Felucca,
+                Point3D::new(1497, 1629, 10),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        state.run_tick(0.05).await;
+        ticks.push(saved_view(state));
+
+        state
+            .handle_login_character(ann, "Ann".to_string(), 0)
+            .await;
+        state
+            .handle_move_request(ann, Direction::East, false, 0)
+            .await;
+        step(state, guard, Direction::West)?;
+        state.run_tick(0.05).await;
+        ticks.push(saved_view(state));
+        if !state.save_world() {
+            return Err("the checkpoint at tick 2 was not saved".to_string());
+        }
+
+        let lantern = state
+            .world
+            .spawn_item("Lantern", None, Some(0x0A25))
+            .map_err(|e| e.to_string())?;
+        state
+            .world
+            .place_item_on_ground(lantern, Facet::Felucca, Point3D::new(1496, 1629, 10))
+            .map_err(|e| e.to_string())?;
+        state.handle_disconnect(ann).await;
+        state.run_tick(0.05).await;
+        ticks.push(saved_view(state));
+
+        step(state, guard, Direction::West)?;
+        state
+            .handle_login_character(bob, "Bob".to_string(), 0)
+            .await;
+        state.run_tick(0.05).await;
+        ticks.push(saved_view(state));
+        if !state.save_world() {
+            return Err("the checkpoint at tick 4 was not saved".to_string());
+        }
+
+        state.handle_war_mode(bob, true).await;
+        state.world.despawn(lantern).map_err(|e| e.to_string())?;
+        state.run_tick(0.05).await;
+        ticks.push(saved_view(state));
+        Ok(ticks)
+    }
+
+    /// The world rebuilt at every tick is the world the shard would have saved at that tick,
+    /// whichever checkpoint the rebuild starts from.
+    #[tokio::test]
+    async fn the_world_at_every_tick_is_the_world_the_shard_had() -> Result<(), String> {
+        let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+        let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+        let mut state = shard(db, world, tick);
+        let ticks = play(&mut state).await?;
+        let db = state.db.as_ref().ok_or("a database")?;
+
+        let starts: Vec<u64> = db
+            .kept_checkpoints()
+            .map_err(|e| e.to_string())?
+            .iter()
+            .map(|checkpoint| checkpoint.tick)
+            .collect();
+        assert_eq!(starts, [0, 2, 4], "the boot checkpoint and two autosaves");
+
+        for (tick, expected) in (0..).zip(&ticks) {
+            let past = db.load_at_tick(tick).map_err(|e| e.to_string())?;
+            let rebuilt = rebuild(&past)?.snapshot();
+            assert_eq!(&rebuilt, expected, "tick {tick}");
+        }
+
+        // A checkpoint's world is also what the copy before it and the facts since rebuild.
+        let kept = db.kept_checkpoints().map_err(|e| e.to_string())?;
+        for pair in kept.windows(2) {
+            let [earlier, later] = pair else { continue };
+            let mut past = db.load_at_tick(later.tick).map_err(|e| e.to_string())?;
+            past.snapshot = db
+                .checkpoint_world(earlier.id)
+                .map_err(|e| e.to_string())?
+                .ok_or("a kept world")?;
+            past.facts = db
+                .facts_after(earlier.last_op_id)
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .filter(|fact| fact.id <= later.last_op_id)
+                .collect();
+            let stored = db
+                .checkpoint_world(later.id)
+                .map_err(|e| e.to_string())?
+                .ok_or("a kept world")?;
+            assert_eq!(rebuild(&past)?.snapshot(), stored, "{later:?}");
+        }
+        Ok(())
+    }
+
+    /// The tool reads a database file beside the shard and changes nothing.
+    #[tokio::test]
+    async fn a_past_world_is_read_from_a_database_file() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!("uo-world-history-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = dir.join("world.db");
+        let _ = std::fs::remove_file(&path);
+
+        let (mut db, recovery) = open_db(Some(&path)).map_err(|e| e.to_string())?;
+        let (world, tick) =
+            build_world(db.as_mut(), recovery.as_ref(), Some(&path)).map_err(|e| e.to_string())?;
+        let mut state = shard(db.ok_or("a database")?, world, tick);
+        let ticks = play(&mut state).await?;
+        let config = ShardConfig {
+            db_path: Some(path.clone()),
+            ..ShardConfig::default()
+        };
+        let logged_ops = || -> Result<usize, String> {
+            let reader = WorldDb::open_read_only(&path).map_err(|e| e.to_string())?;
+            Ok(reader.ops_after(0).map_err(|e| e.to_string())?.len())
+        };
+        let before = logged_ops()?;
+
+        let at_3 = world_at_tick(&config, 3).map_err(|e| e.to_string())?;
+        assert_eq!((at_3.tick, at_3.checkpoint_tick), (3, 2));
+        assert_eq!(Some(&at_3.world), ticks.get(3));
+        assert!(at_3.facts > 0, "the lantern appeared after the checkpoint");
+        let text = at_3.to_string();
+        assert!(
+            text.starts_with("world at tick 3, rebuilt from the checkpoint at tick 2"),
+            "{text}"
+        );
+        assert!(text.contains("1 mobiles, 1 items"), "{text}");
+        assert_eq!(logged_ops()?, before, "reading changed nothing");
+
+        let too_late = world_at_tick(&config, 6).map(|_| ());
+        assert_eq!(
+            too_late.map_err(|e| e.kind()),
+            Err(io::ErrorKind::InvalidInput)
+        );
+        let no_path = world_at_tick(&ShardConfig::default(), 0).map(|_| ());
+        assert_eq!(
+            no_path.map_err(|e| e.kind()),
+            Err(io::ErrorKind::InvalidInput)
+        );
+        drop(state);
+        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}
