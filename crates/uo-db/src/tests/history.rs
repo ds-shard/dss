@@ -1,0 +1,198 @@
+//! Tests for the kept history: the world copy of every checkpoint and the world at a tick.
+
+use rusqlite::Connection;
+use uo_ecsr::{Fact, GameCommand, Hue, SnapshotComponent};
+use uo_types::{Direction, Serial};
+
+use super::{canonicalize, count, empty_snapshot, raw, rich_snapshot};
+use crate::schema::{MIGRATIONS, migrate};
+use crate::{Checkpoint, CommandRecord, DbError, LogEntry, WorldDb};
+
+fn hue(serial: u32, value: u16) -> Fact {
+    Fact::SetComponent {
+        serial: Serial::new(serial),
+        component: SnapshotComponent::Hue(Hue(value)),
+    }
+}
+
+fn facts_of(past: &crate::PastWorld) -> Vec<(u64, Fact)> {
+    past.facts
+        .iter()
+        .map(|logged| (logged.tick, logged.fact.clone()))
+        .collect()
+}
+
+#[test]
+fn every_checkpoint_keeps_the_world_it_saved() -> Result<(), DbError> {
+    let mut db = WorldDb::open_in_memory()?;
+    let rich = canonicalize(rich_snapshot());
+    let first = db.save_checkpoint(&rich, 1)?;
+    db.save_world(&empty_snapshot())?;
+    let second = db
+        .latest_checkpoint()?
+        .expect("save_world records a checkpoint");
+
+    assert_eq!(db.kept_checkpoints()?, [first, second]);
+    assert_eq!(db.checkpoint_world(first.id)?, Some(rich));
+    assert_eq!(db.checkpoint_world(second.id)?, Some(empty_snapshot()));
+    assert_eq!(
+        db.load_world()?,
+        Some(empty_snapshot()),
+        "the tables hold the newest"
+    );
+    assert_eq!(db.checkpoint_world(99)?, None);
+    Ok(())
+}
+
+#[test]
+fn world_copies_keep_their_pinned_json_shape() -> Result<(), DbError> {
+    let mut db = WorldDb::open_in_memory()?;
+    let mut snapshot = empty_snapshot();
+    snapshot.factions.push("Britain".to_string());
+    let checkpoint = db.save_checkpoint(&snapshot, 0)?;
+    let payload: Vec<u8> = db.conn.query_row(
+        "SELECT payload FROM checkpoint_worlds WHERE checkpoint_id = ?1",
+        [i64::try_from(checkpoint.id).expect("small id")],
+        |row| row.get(0),
+    )?;
+    assert_eq!(
+        String::from_utf8(payload).expect("utf-8"),
+        r#"{"format_version":1,"next_mobile":1,"next_item":1073741824,"factions":["Britain"],"prefabs":[],"entities":[],"relations":[]}"#
+    );
+    Ok(())
+}
+
+/// The world at a tick is the newest kept copy at or before it, plus the facts of the ticks
+/// after that copy up to and including the tick asked for, commands left out.
+#[test]
+fn the_world_at_a_tick_is_the_newest_copy_and_the_facts_after_it() -> Result<(), DbError> {
+    let mut db = WorldDb::open_in_memory()?;
+    let start = db.save_checkpoint(&empty_snapshot(), 0)?;
+    db.append_facts(1, &[hue(1, 1)])?;
+    db.append_facts(2, &[hue(1, 2)])?;
+    let middle = db.save_checkpoint(&canonicalize(rich_snapshot()), 2)?;
+    // A tick can keep logging after a checkpoint saved during it.
+    db.append_facts(2, &[hue(1, 3)])?;
+    db.append_tick(
+        3,
+        &[LogEntry {
+            command: Some(CommandRecord {
+                command: GameCommand::Move {
+                    mobile: Serial::new(1),
+                    direction: Direction::East,
+                    running: false,
+                },
+                result: Ok(()),
+            }),
+            facts: vec![hue(1, 4)],
+        }],
+    )?;
+    db.append_facts(5, &[hue(1, 5)])?;
+
+    let at_0 = db.load_at_tick(0)?;
+    assert_eq!((at_0.tick, at_0.checkpoint), (0, start));
+    assert_eq!(at_0.snapshot, empty_snapshot());
+    assert!(at_0.facts.is_empty());
+
+    let at_1 = db.load_at_tick(1)?;
+    assert_eq!(at_1.checkpoint, start);
+    assert_eq!(facts_of(&at_1), [(1, hue(1, 1))]);
+
+    let at_2 = db.load_at_tick(2)?;
+    assert_eq!(at_2.checkpoint, middle);
+    assert_eq!(at_2.snapshot, canonicalize(rich_snapshot()));
+    assert_eq!(facts_of(&at_2), [(2, hue(1, 3))]);
+
+    let at_4 = db.load_at_tick(4)?;
+    assert_eq!(at_4.checkpoint, middle);
+    assert_eq!(
+        facts_of(&at_4),
+        [(2, hue(1, 3)), (3, hue(1, 4))],
+        "tick 4 logged nothing; the command of tick 3 is not a fact"
+    );
+
+    let at_5 = db.load_at_tick(5)?;
+    assert_eq!(facts_of(&at_5).len(), 3);
+
+    let err = db.load_at_tick(6).expect_err("tick 6 was never reached");
+    assert!(
+        matches!(&err, DbError::OutOfHistory(reason) if reason.contains("newest tick 5")),
+        "got {err:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_history_starts_at_the_oldest_checkpoint_that_keeps_its_world() -> Result<(), DbError> {
+    let fresh = WorldDb::open_in_memory()?;
+    let err = fresh.load_at_tick(0).expect_err("nothing was saved");
+    assert!(
+        matches!(&err, DbError::OutOfHistory(reason) if reason.contains("no checkpoint keeps")),
+        "got {err:?}"
+    );
+
+    // A world saved before copies were kept becomes a checkpoint without one.
+    let mut conn = Connection::open_in_memory()?;
+    migrate(&mut conn, &MIGRATIONS[..1])?;
+    conn.execute_batch(
+        "INSERT INTO world_meta (id, format_version, next_mobile, next_item) \
+         VALUES (1, 1, 1, 1073741824);",
+    )?;
+    migrate(&mut conn, MIGRATIONS)?;
+    let mut db = WorldDb { conn };
+    assert_eq!(count(&db.conn, "checkpoints")?, 1);
+    assert_eq!(count(&db.conn, "checkpoint_worlds")?, 0);
+    assert!(db.kept_checkpoints()?.is_empty());
+
+    db.append_facts(1, &[hue(1, 1)])?;
+    let kept = db.save_checkpoint(&empty_snapshot(), 3)?;
+    assert_eq!(
+        kept,
+        Checkpoint {
+            id: 2,
+            tick: 3,
+            last_op_id: 1
+        }
+    );
+    assert_eq!(db.kept_checkpoints()?, [kept]);
+    let err = db.load_at_tick(2).expect_err("no copy at or before tick 2");
+    assert!(
+        matches!(&err, DbError::OutOfHistory(reason) if reason.contains("before tick 3")),
+        "got {err:?}"
+    );
+    assert_eq!(db.load_at_tick(3)?.checkpoint, kept);
+    Ok(())
+}
+
+#[test]
+fn malformed_world_copies_are_errors_that_name_the_checkpoint() -> Result<(), DbError> {
+    let mut db = WorldDb::open_in_memory()?;
+    let checkpoint = db.save_checkpoint(&empty_snapshot(), 0)?;
+    for (payload, expected) in [
+        ("[]", "expected an object"),
+        ("{}", "malformed JSON"),
+        (
+            r#"{"format_version":1,"next_mobile":1,"next_item":1073741824,"factions":[],"prefabs":[],"entities":[{"serial":"0x00000001","mobile":true,"item":false,"prefab":null,"components":[{"type":"Mood","data":{}}]}],"relations":[]}"#,
+            "unknown component type",
+        ),
+    ] {
+        raw(
+            &db,
+            &format!(
+                "UPDATE checkpoint_worlds SET payload = CAST('{payload}' AS BLOB) \
+                 WHERE checkpoint_id = {}",
+                checkpoint.id
+            ),
+        );
+        let err = db
+            .checkpoint_world(checkpoint.id)
+            .expect_err("a malformed copy");
+        let reason = err.to_string();
+        assert!(
+            reason.contains(&format!("checkpoint {}", checkpoint.id)) && reason.contains(expected),
+            "{payload}: {reason}"
+        );
+        assert!(db.load_at_tick(0).is_err());
+    }
+    Ok(())
+}

@@ -15,7 +15,7 @@ use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
 use uo_net::NetConfig;
 use uo_types::ClientVersion;
-use uo_world::{ShardConfig, open_client_data, replay_op_log, spawn_shard};
+use uo_world::{ShardConfig, open_client_data, replay_op_log, spawn_shard, world_at_tick};
 
 const DEFAULT_IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 const DEFAULT_PORT: u16 = 2593;
@@ -60,6 +60,7 @@ struct CliArgs {
     db_path: Option<PathBuf>,
     flat: bool,
     replay: bool,
+    at_tick: Option<u64>,
     show_help: bool,
 }
 
@@ -72,6 +73,8 @@ struct CliOptions {
     db_path: Option<PathBuf>,
     /// Replay the op-log of `db_path` and exit instead of serving.
     replay: bool,
+    /// Rebuild the world of `db_path` at this tick, print it and exit instead of serving.
+    at_tick: Option<u64>,
 }
 
 fn parse_args<I>(args: I) -> Result<CliArgs, String>
@@ -121,12 +124,22 @@ where
             "--name" => cli.name = Some(value("shard-name")?),
             "--data-dir" => cli.data_dir = Some(PathBuf::from(value("path")?)),
             "--db-path" => cli.db_path = Some(PathBuf::from(value("file")?)),
+            "--at-tick" => {
+                let raw = value("tick")?;
+                cli.at_tick = Some(
+                    raw.parse()
+                        .map_err(|e| format!("invalid --at-tick '{raw}': {e}"))?,
+                );
+            }
             other => {
                 return Err(format!(
                     "unknown argument '{other}'. Run with --help for usage."
                 ));
             }
         }
+    }
+    if cli.replay && cli.at_tick.is_some() {
+        return Err("--replay and --at-tick cannot be used together".to_string());
     }
     Ok(cli)
 }
@@ -149,6 +162,7 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
         data_dir,
         db_path: cli.db_path.or(file.db_path),
         replay: cli.replay,
+        at_tick: cli.at_tick,
     }
 }
 
@@ -193,6 +207,11 @@ fn print_usage() {
     println!("                              newest checkpoint and check that they cause the");
     println!("                              logged facts again, then exit (0 when they do).");
     println!("                              Reads the database only; safe beside a running shard");
+    println!(
+        "        --at-tick <tick>      Rebuild the world in the database as it was at the end"
+    );
+    println!("                              of <tick> from its kept history, print a summary and");
+    println!("                              exit. Reads the database only");
     println!("    -h, --help                Print help information");
 }
 
@@ -241,6 +260,9 @@ async fn main() -> ExitCode {
     }
     if opts.replay {
         return run_replay(&config);
+    }
+    if let Some(tick) = opts.at_tick {
+        return run_at_tick(&config, tick);
     }
     let terrain = if config.terrain.is_some() {
         "client-data"
@@ -301,6 +323,20 @@ fn run_replay(config: &ShardConfig) -> ExitCode {
     }
 }
 
+/// Rebuilds the world of the configured database at `tick` and prints a summary of it.
+fn run_at_tick(config: &ShardConfig, tick: u64) -> ExitCode {
+    match world_at_tick(config, tick) {
+        Ok(world) => {
+            println!("{world}");
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("error: at tick {tick}: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -317,6 +353,7 @@ mod tests {
         assert_eq!(opts.data_dir, None);
         assert_eq!(opts.db_path, None);
         assert!(!opts.replay);
+        assert_eq!(opts.at_tick, None);
         Ok(())
     }
 
@@ -360,6 +397,13 @@ mod tests {
         );
         assert!(opts.replay);
         assert_eq!(opts.db_path, Some(PathBuf::from("w.db")));
+
+        let opts = resolve(
+            args(&["--at-tick=40", "--db-path", "w.db"])?,
+            FileConfig::default(),
+        );
+        assert_eq!(opts.at_tick, Some(40));
+        assert!(!opts.replay);
         Ok(())
     }
 
@@ -368,5 +412,7 @@ mod tests {
         assert!(FileConfig::parse("bnid = \"x\"\n", Path::new(".")).is_err());
         assert!(args(&["--nope"]).is_err());
         assert!(args(&["--port"]).is_err());
+        assert!(args(&["--at-tick", "soon"]).is_err());
+        assert!(args(&["--replay", "--at-tick", "3"]).is_err());
     }
 }

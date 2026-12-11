@@ -42,6 +42,9 @@ cargo run -p uo-server
 # Re-run the commands logged since the newest checkpoint and check they cause the same facts
 # (RFC-0008 invariant 2; read-only, safe beside a running shard)
 cargo run -p uo-server -- --replay
+
+# Rebuild the saved world as it was at the end of tick 1200 and print a summary (read-only)
+cargo run -p uo-server -- --at-tick 1200
 ```
 
 Connect **ClassicUO** with `ip: 127.0.0.1`, `port: 2593`, `encryption: 0` (unencrypted), any username/password (dev auto-account mode).

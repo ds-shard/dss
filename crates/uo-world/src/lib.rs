@@ -27,9 +27,11 @@ use uo_protocol::{
 use uo_types::{ClientVersion, Direction, Facet, MoveSequence, Point3D, Serial};
 
 mod command;
+mod history;
 mod replay;
 
 use command::CommandRules;
+pub use history::{WorldAtTick, world_at_tick};
 pub use replay::{Divergence, ReplayReport, replay_op_log};
 
 /// Default Felucca spawn point (Britain / New Haven plaza).
@@ -188,7 +190,7 @@ fn touches_any(fact: &Fact, mobiles: &BTreeSet<Serial>) -> bool {
             mobiles.contains(&relation.subject)
                 || matches!(relation.target, RelationTarget::Entity(target) if mobiles.contains(&target))
         }
-        Fact::DefineFaction { .. } => false,
+        Fact::DefineFaction { .. } | Fact::ReserveSerial { .. } => false,
     }
 }
 
@@ -216,13 +218,18 @@ impl SessionMobiles {
     }
 
     /// `facts` without those about session mobiles, which is what the op-log keeps. A session
-    /// mobile's despawn also ends its tracking.
+    /// mobile's spawn is kept as a [`Fact::ReserveSerial`], so a world rebuilt from the log
+    /// never hands its serial out again; its despawn ends its tracking.
     fn loggable(&mut self, facts: Vec<Fact>) -> Vec<Fact> {
         let mut logged = Vec::new();
         for fact in facts {
             if touches_any(&fact, &self.0) {
-                if let Fact::Despawn { serial } = fact {
-                    self.0.remove(&serial);
+                match fact {
+                    Fact::Spawn { serial, .. } => logged.push(Fact::ReserveSerial { serial }),
+                    Fact::Despawn { serial } => {
+                        self.0.remove(&serial);
+                    }
+                    _ => {}
                 }
             } else {
                 logged.push(fact);
@@ -1580,13 +1587,19 @@ mod tests {
             !before.is_empty() && before.iter().all(|logged| logged.cause.is_none()),
             "the guard's spawn came before any command"
         );
+        let (reserved, turn) = after.split_first().ok_or("facts after the first command")?;
+        assert_eq!(
+            (&reserved.fact, reserved.cause),
+            (&Fact::ReserveSerial { serial: player }, Some(first_command)),
+            "Ann's spawn is logged only as the serial it used"
+        );
         let guard_turn_id = commands[4].id;
         assert!(
-            !after.is_empty()
-                && after
+            !turn.is_empty()
+                && turn
                     .iter()
                     .all(|logged| logged.cause == Some(guard_turn_id)),
-            "every later fact is the guard's turn: {after:?}"
+            "every later fact is the guard's turn: {turn:?}"
         );
         Ok(())
     }

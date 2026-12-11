@@ -31,6 +31,10 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "op-log facts and checkpoints",
         sql: SCHEMA_V2,
     },
+    Migration {
+        name: "checkpoint worlds",
+        sql: SCHEMA_V3,
+    },
 ];
 
 /// Version 1: the relational graph tables described in the crate documentation.
@@ -121,6 +125,16 @@ const SCHEMA_V2: &str = "
 
     INSERT INTO checkpoints (branch, tick, last_op_id, created_at)
     SELECT 0, 0, 0, CAST(strftime('%s', 'now') AS INTEGER) FROM world_meta;
+";
+
+/// Version 3: a copy of the world each checkpoint saved (RFC-0008 phase 4), so the world can
+/// be rebuilt at any tick after the oldest kept copy. `payload` is the world as one JSON
+/// document in UTF-8. Checkpoints saved before this migration keep no copy.
+const SCHEMA_V3: &str = "
+    CREATE TABLE checkpoint_worlds (
+        checkpoint_id INTEGER PRIMARY KEY REFERENCES checkpoints (id) ON DELETE CASCADE,
+        payload       BLOB NOT NULL
+    );
 ";
 
 /// One forward-only schema change.

@@ -9,6 +9,8 @@
 //! facts are the source of truth for state, commands for causality. Re-running the commands on
 //! the same build, to check that they cause the same facts again (invariant 2), starts from
 //! [`WorldDb::load_replay`]: the newest checkpoint with every command and fact after it.
+//! Every checkpoint also keeps a copy of its world (`crate::history`), so the world at an
+//! older tick can be rebuilt from the copy before it ([`WorldDb::load_at_tick`]).
 //!
 //! # Storage format
 //!
@@ -33,11 +35,12 @@ use uo_types::Direction;
 
 use crate::WorldDb;
 use crate::error::DbError;
+use crate::history::write_checkpoint_world;
 use crate::mapping::{decode_component, encode_component, parse_serial};
 use crate::world::{check_format_version, read_world, write_world};
 
 /// The only timeline branch written before rewind exists (RFC-0008 phase 4).
-const MAIN_BRANCH: i64 = 0;
+pub(crate) const MAIN_BRANCH: i64 = 0;
 
 /// `ops.kind` codes below this hold facts; codes from it hold commands.
 const FIRST_COMMAND_KIND: i64 = 100;
@@ -169,9 +172,9 @@ struct FromCheckpoint<T> {
 /// How far the log has got: the newest fact id and the newest tick that any fact or
 /// checkpoint was recorded at.
 #[derive(Debug, Clone, Copy, Default)]
-struct LogHead {
-    last_op_id: u64,
-    tick: u64,
+pub(crate) struct LogHead {
+    pub(crate) last_op_id: u64,
+    pub(crate) tick: u64,
 }
 
 /// The stored code of each [`Fact`] variant in `ops.kind`.
@@ -187,6 +190,7 @@ enum OpKind {
     AddRelation = 5,
     RemoveRelation = 6,
     DefineFaction = 7,
+    ReserveSerial = 8,
 }
 
 impl OpKind {
@@ -199,6 +203,7 @@ impl OpKind {
             Fact::AddRelation(_) => Self::AddRelation,
             Fact::RemoveRelation(_) => Self::RemoveRelation,
             Fact::DefineFaction { .. } => Self::DefineFaction,
+            Fact::ReserveSerial { .. } => Self::ReserveSerial,
         }
     }
 
@@ -215,6 +220,7 @@ impl OpKind {
             5 => Self::AddRelation,
             6 => Self::RemoveRelation,
             7 => Self::DefineFaction,
+            8 => Self::ReserveSerial,
             _ => return None,
         })
     }
@@ -336,10 +342,39 @@ struct RemoveComponentJson {
 /// the same relation names and object keys as the `relations` table.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RelationJson {
+pub(crate) struct RelationJson {
     subject: String,
     relation: String,
     object: String,
+}
+
+impl RelationJson {
+    pub(crate) fn of(relation: &SnapshotRelation) -> Self {
+        Self {
+            subject: relation.subject.to_string(),
+            relation: relation.kind.as_str().to_string(),
+            object: relation.target.object_key(),
+        }
+    }
+
+    /// Rebuilds the relation; `context` names where it was stored in error messages.
+    pub(crate) fn into_relation(self, context: &str) -> Result<SnapshotRelation, DbError> {
+        Ok(SnapshotRelation {
+            subject: parse_serial(&self.subject, context)?,
+            kind: RelationKind::parse(&self.relation).ok_or_else(|| {
+                DbError::invalid(
+                    context,
+                    format_args!("unknown relation kind {:?}", self.relation),
+                )
+            })?,
+            target: RelationTarget::parse_object_key(&self.object).ok_or_else(|| {
+                DbError::invalid(
+                    context,
+                    format_args!("unknown relation target {:?}", self.object),
+                )
+            })?,
+        })
+    }
 }
 
 /// `{"name": "Britain"}`
@@ -452,7 +487,7 @@ impl WorldDb {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let head = reject_tick_before_head(&tx, tick)?;
         write_world(&tx, snapshot)?;
-        let checkpoint = insert_checkpoint(&tx, tick, head.last_op_id)?;
+        let checkpoint = insert_checkpoint(&tx, snapshot, tick, head.last_op_id)?;
         tx.commit()?;
         Ok(checkpoint)
     }
@@ -485,7 +520,7 @@ impl WorldDb {
     /// Returns [`DbError::InvalidOpLog`] naming the first row that is malformed (an unknown
     /// kind, a payload this build cannot decode, numbers out of range).
     pub fn commands_after(&self, op_id: u64) -> Result<Vec<LoggedCommand>, DbError> {
-        Ok(read_ops(&self.conn, op_id, OpFilter::Commands)?
+        Ok(read_ops(&self.conn, op_id, OpFilter::Commands, None)?
             .into_iter()
             .filter_map(|op| match op {
                 LoggedOp::Command(command) => Some(command),
@@ -502,7 +537,7 @@ impl WorldDb {
     /// Returns [`DbError::InvalidOpLog`] naming the first row that is malformed (an unknown
     /// kind, a payload this build cannot decode, numbers out of range).
     pub fn ops_after(&self, op_id: u64) -> Result<Vec<LoggedOp>, DbError> {
-        read_ops(&self.conn, op_id, OpFilter::All)
+        read_ops(&self.conn, op_id, OpFilter::All, None)
     }
 
     /// The newest checkpoint with its world and the facts logged after it, or `None` for a
@@ -539,7 +574,7 @@ impl WorldDb {
     /// [`WorldDb::facts_after`].
     pub fn load_replay(&self) -> Result<Option<ReplaySource>, DbError> {
         Ok(self
-            .load_from_checkpoint(|conn, op_id| read_ops(conn, op_id, OpFilter::All))?
+            .load_from_checkpoint(|conn, op_id| read_ops(conn, op_id, OpFilter::All, None))?
             .map(|loaded| ReplaySource {
                 checkpoint: loaded.checkpoint,
                 snapshot: loaded.snapshot,
@@ -594,12 +629,22 @@ impl WorldDb {
 }
 
 /// Records the checkpoint written by [`WorldDb::save_world`], at the tick the log has reached.
-pub(crate) fn checkpoint_at_head(conn: &Connection) -> Result<Checkpoint, DbError> {
+pub(crate) fn checkpoint_at_head(
+    conn: &Connection,
+    snapshot: &WorldSnapshot,
+) -> Result<Checkpoint, DbError> {
     let head = read_head(conn)?;
-    insert_checkpoint(conn, head.tick, head.last_op_id)
+    insert_checkpoint(conn, snapshot, head.tick, head.last_op_id)
 }
 
-fn insert_checkpoint(conn: &Connection, tick: u64, last_op_id: u64) -> Result<Checkpoint, DbError> {
+/// Records a checkpoint of `snapshot` and keeps a copy of it, so the world can later be
+/// rebuilt from this checkpoint even after newer saves replace the world tables.
+fn insert_checkpoint(
+    conn: &Connection,
+    snapshot: &WorldSnapshot,
+    tick: u64,
+    last_op_id: u64,
+) -> Result<Checkpoint, DbError> {
     conn.execute(
         "INSERT INTO checkpoints (branch, tick, last_op_id, created_at) VALUES (?1, ?2, ?3, ?4)",
         params![
@@ -609,11 +654,13 @@ fn insert_checkpoint(conn: &Connection, tick: u64, last_op_id: u64) -> Result<Ch
             crate::now_unix(),
         ],
     )?;
-    Ok(Checkpoint {
+    let checkpoint = Checkpoint {
         id: from_sql_int(conn.last_insert_rowid(), "checkpoints.id")?,
         tick,
         last_op_id,
-    })
+    };
+    write_checkpoint_world(conn, checkpoint.id, snapshot)?;
+    Ok(checkpoint)
 }
 
 /// Fails unless `tick` is at or after every fact and checkpoint already recorded.
@@ -628,7 +675,7 @@ fn reject_tick_before_head(conn: &Connection, tick: u64) -> Result<LogHead, DbEr
     Ok(head)
 }
 
-fn read_head(conn: &Connection) -> Result<LogHead, DbError> {
+pub(crate) fn read_head(conn: &Connection) -> Result<LogHead, DbError> {
     let (last_op_id, op_tick, checkpoint_tick): (i64, i64, i64) = conn.query_row(
         "SELECT \
             (SELECT COALESCE(MAX(id), 0) FROM ops WHERE branch = ?1), \
@@ -663,7 +710,17 @@ fn read_latest_checkpoint(conn: &Connection) -> Result<Option<Checkpoint>, DbErr
 }
 
 fn read_facts_after(conn: &Connection, op_id: u64) -> Result<Vec<LoggedFact>, DbError> {
-    Ok(read_ops(conn, op_id, OpFilter::Facts)?
+    read_facts_through(conn, op_id, None)
+}
+
+/// Every fact after the op with id `op_id`, in log order, up to and including the facts of
+/// tick `through_tick` when one is given.
+pub(crate) fn read_facts_through(
+    conn: &Connection,
+    op_id: u64,
+    through_tick: Option<u64>,
+) -> Result<Vec<LoggedFact>, DbError> {
+    Ok(read_ops(conn, op_id, OpFilter::Facts, through_tick)?
         .into_iter()
         .filter_map(|op| match op {
             LoggedOp::Fact(fact) => Some(fact),
@@ -691,18 +748,26 @@ impl OpFilter {
     }
 }
 
-/// Every row after the op with id `op_id` that `filter` keeps, decoded, in log order.
-fn read_ops(conn: &Connection, op_id: u64, filter: OpFilter) -> Result<Vec<LoggedOp>, DbError> {
+/// Every row after the op with id `op_id` that `filter` keeps, decoded, in log order. With
+/// `through_tick`, rows of later ticks are left out.
+fn read_ops(
+    conn: &Connection,
+    op_id: u64,
+    filter: OpFilter,
+    through_tick: Option<u64>,
+) -> Result<Vec<LoggedOp>, DbError> {
     let (min_kind, max_kind) = filter.kinds();
+    let max_tick = through_tick.map_or(Ok(i64::MAX), |tick| to_sql_int(tick, "tick"))?;
     let mut stmt = conn.prepare(
         "SELECT id, tick, seq, kind, payload, cause FROM ops \
-         WHERE branch = ?1 AND id > ?2 AND kind BETWEEN ?3 AND ?4 ORDER BY id",
+         WHERE branch = ?1 AND id > ?2 AND kind BETWEEN ?3 AND ?4 AND tick <= ?5 ORDER BY id",
     )?;
     let mut rows = stmt.query(params![
         MAIN_BRANCH,
         to_sql_int(op_id, "op id")?,
         min_kind,
-        max_kind
+        max_kind,
+        max_tick
     ])?;
     let mut ops = Vec::new();
     while let Some(row) = rows.next()? {
@@ -806,9 +871,11 @@ fn encode_fact(fact: &Fact) -> Result<Vec<u8>, DbError> {
             mobile: *mobile,
             prefab: prefab.clone(),
         }),
-        Fact::Despawn { serial } => serde_json::to_vec(&SerialJson {
-            serial: serial.to_string(),
-        }),
+        Fact::Despawn { serial } | Fact::ReserveSerial { serial } => {
+            serde_json::to_vec(&SerialJson {
+                serial: serial.to_string(),
+            })
+        }
         Fact::SetComponent { serial, component } => serde_json::to_vec(&SetComponentJson {
             serial: serial.to_string(),
             type_name: component.type_name().to_string(),
@@ -819,11 +886,7 @@ fn encode_fact(fact: &Fact) -> Result<Vec<u8>, DbError> {
             type_name: kind.as_str().to_string(),
         }),
         Fact::AddRelation(relation) | Fact::RemoveRelation(relation) => {
-            serde_json::to_vec(&RelationJson {
-                subject: relation.subject.to_string(),
-                relation: relation.kind.as_str().to_string(),
-                object: relation.target.object_key(),
-            })
+            serde_json::to_vec(&RelationJson::of(relation))
         }
         Fact::DefineFaction { name } => serde_json::to_vec(&FactionJson { name: name.clone() }),
     };
@@ -875,21 +938,19 @@ fn decode_fact(kind: i64, payload: &[u8], context: OpContext) -> Result<Fact, Db
             let json: FactionJson = parse_payload(payload, context)?;
             Fact::DefineFaction { name: json.name }
         }
+        OpKind::ReserveSerial => {
+            let json: SerialJson = parse_payload(payload, context)?;
+            Fact::ReserveSerial {
+                serial: serial(&json.serial)?,
+            }
+        }
     })
 }
 
 fn decode_relation(payload: &[u8], context: OpContext) -> Result<SnapshotRelation, DbError> {
     let json: RelationJson = parse_payload(payload, context)?;
-    Ok(SnapshotRelation {
-        subject: parse_serial(&json.subject, &context.to_string())
-            .map_err(|err| context.wrap(err))?,
-        kind: RelationKind::parse(&json.relation).ok_or_else(|| {
-            context.error(format_args!("unknown relation kind {:?}", json.relation))
-        })?,
-        target: RelationTarget::parse_object_key(&json.object).ok_or_else(|| {
-            context.error(format_args!("unknown relation target {:?}", json.object))
-        })?,
-    })
+    json.into_relation(&context.to_string())
+        .map_err(|err| context.wrap(err))
 }
 
 fn parse_payload<J: DeserializeOwned>(payload: &[u8], context: OpContext) -> Result<J, DbError> {
@@ -994,12 +1055,12 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
 }
 
 /// Stores an unsigned counter in an SQLite integer column.
-fn to_sql_int(value: u64, what: &str) -> Result<i64, DbError> {
+pub(crate) fn to_sql_int(value: u64, what: &str) -> Result<i64, DbError> {
     i64::try_from(value)
         .map_err(|_| DbError::InvalidOpLog(format!("{what} {value} does not fit SQLite's range")))
 }
 
 /// Reads an SQLite integer column that holds an unsigned counter.
-fn from_sql_int(value: i64, column: &str) -> Result<u64, DbError> {
+pub(crate) fn from_sql_int(value: i64, column: &str) -> Result<u64, DbError> {
     u64::try_from(value).map_err(|_| DbError::InvalidOpLog(format!("{column} {value} is negative")))
 }

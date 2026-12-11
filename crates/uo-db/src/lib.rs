@@ -19,6 +19,7 @@
 //! | `accounts` | Login accounts. Not part of the world; never replaced by a save. |
 //! | `ops` | The op-log: `(id, branch, tick, seq, kind, cause, payload)` per command or fact. Append-only. |
 //! | `checkpoints` | `(id, branch, tick, last_op_id)` for every save of the world tables. |
+//! | `checkpoint_worlds` | A JSON copy of the world each checkpoint saved, so older ticks can be rebuilt. |
 //!
 //! Component and relation rows cascade when their entity is deleted.
 //!
@@ -36,6 +37,8 @@
 //!   [`WorldDb::append_tick`] writes one tick batch per transaction (each command, then the
 //!   facts it caused), ticks never move backwards, and [`WorldDb::load_recovery`] returns the
 //!   newest checkpoint with the facts logged after it. Recovery never re-runs commands.
+//! * Every checkpoint keeps a copy of the world it saved, so [`WorldDb::load_at_tick`] can
+//!   rebuild the world at any tick from the newest copy at or before it.
 //! * Every connection enables foreign keys and a busy timeout; every file database also uses
 //!   WAL journaling. [`WorldDb::open_read_only`] opens an existing database for a sidecar
 //!   reader (a replay tool, an inspector) that never migrates or writes it.
@@ -47,6 +50,7 @@
 
 mod accounts;
 mod error;
+mod history;
 mod mapping;
 mod oplog;
 mod schema;
@@ -62,6 +66,7 @@ use rusqlite::{Connection, OpenFlags};
 
 pub use accounts::Account;
 pub use error::DbError;
+pub use history::PastWorld;
 pub use oplog::{
     Checkpoint, CommandRecord, LogEntry, LoggedCommand, LoggedFact, LoggedOp, Recovery,
     ReplaySource,

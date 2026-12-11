@@ -123,6 +123,14 @@ pub enum Fact {
         /// Faction name.
         name: String,
     },
+    /// A serial handed out to an entity whose own facts the log leaves out (a player mobile
+    /// that lives only as long as its session). No world method records it: the shard writes
+    /// it in place of that entity's `Spawn`, so a world rebuilt from facts never hands the
+    /// serial out again.
+    ReserveSerial {
+        /// The serial.
+        serial: Serial,
+    },
 }
 
 impl SnapshotComponent {

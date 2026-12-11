@@ -57,6 +57,10 @@ pub enum DbError {
     /// a tick older than one already recorded, facts without a checkpoint to replay them on.
     #[error("invalid op log: {0}")]
     InvalidOpLog(String),
+    /// A tick was asked for that the kept history cannot rebuild: it is after the newest tick
+    /// recorded, or before the oldest checkpoint that keeps its world.
+    #[error("not in the kept history: {0}")]
+    OutOfHistory(String),
     /// The named account does not exist.
     #[error("account not found: {0}")]
     NotFound(String),

@@ -7,6 +7,7 @@
 #![allow(clippy::expect_used)]
 
 mod accounts;
+mod history;
 mod oplog;
 mod schema;
 mod world;

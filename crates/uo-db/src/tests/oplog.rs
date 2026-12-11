@@ -37,7 +37,12 @@ fn every_kind_of_fact() -> Vec<Fact> {
     let ring = world.spawn_item("Ring", None, Some(0x108A)).expect("ring");
     world.put_in_container(ring, pouch).expect("contain");
     world.equip_item(ring, hero, Layer::Ring).expect("equip");
-    world.drain_facts()
+    let mut facts = world.drain_facts();
+    // Written by the shard for a session mobile, never by a world method.
+    facts.push(Fact::ReserveSerial {
+        serial: Serial::new(0x0000_0009),
+    });
+    facts
 }
 
 fn kinds(facts: &[Fact]) -> Vec<&'static str> {
@@ -51,6 +56,7 @@ fn kinds(facts: &[Fact]) -> Vec<&'static str> {
             Fact::AddRelation(_) => "AddRelation",
             Fact::RemoveRelation(_) => "RemoveRelation",
             Fact::DefineFaction { .. } => "DefineFaction",
+            Fact::ReserveSerial { .. } => "ReserveSerial",
         })
         .collect();
     kinds.sort_unstable();
@@ -88,6 +94,7 @@ fn every_fact_kind_round_trips_through_the_log() -> Result<(), DbError> {
             "Despawn",
             "RemoveComponent",
             "RemoveRelation",
+            "ReserveSerial",
             "SetComponent",
             "Spawn",
         ],
@@ -141,6 +148,9 @@ fn fact_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
         Fact::Despawn {
             serial: Serial::new(0x4000_0001),
         },
+        Fact::ReserveSerial {
+            serial: Serial::new(2),
+        },
     ];
     db.append_facts(0, &facts)?;
     let expected = [
@@ -160,6 +170,7 @@ fn fact_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
         ),
         (7, r#"{"name":"Britain"}"#),
         (2, r#"{"serial":"0x40000001"}"#),
+        (8, r#"{"serial":"0x00000002"}"#),
     ];
     for (index, (kind, json)) in expected.iter().enumerate() {
         let id = u64::try_from(index + 1).expect("small id");
