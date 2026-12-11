@@ -8,7 +8,8 @@ use std::net::Ipv4Addr;
 use flate2::Compression;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
-use uo_types::{ClientVersion, Direction, Facet, Notoriety, Point3D, Serial};
+use uo_types::packet_table::{CREATE_CHARACTER_EXTENDED_LENGTH, CREATE_CHARACTER_LENGTH};
+use uo_types::{ClientVersion, Direction, Facet, Layer, Notoriety, Point3D, Serial};
 
 use crate::codec::{PacketReader, PacketWriter, ProtocolError};
 
@@ -61,10 +62,137 @@ pub struct ShardEntry {
 }
 
 /// One character slot in packet `0xA9` (Character List).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CharacterSlot {
     /// Character name (empty string for unused slot).
     pub name: String,
+}
+
+/// What a client asks for in a character creation packet (`0x00` or `0xF8`), as sent. The
+/// shard decides what of it to honor.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CharacterCreation {
+    /// Requested character name (30 Latin-1 bytes).
+    pub name: String,
+    /// Client flags field.
+    pub client_flags: u32,
+    /// Preset profession (`0` for a custom template).
+    pub profession: u8,
+    /// Sex and race: even is male, odd is female; the race depends on the client version.
+    pub gender_race: u8,
+    /// Requested strength.
+    pub strength: u8,
+    /// Requested dexterity.
+    pub dexterity: u8,
+    /// Requested intelligence.
+    pub intelligence: u8,
+    /// Requested `(skill id, value)` pairs: three before `0xF8`, four with it.
+    pub skills: Vec<(u8, u8)>,
+    /// Skin hue.
+    pub skin_hue: u16,
+    /// Hair graphic (`0` for none).
+    pub hair_graphic: u16,
+    /// Hair hue.
+    pub hair_hue: u16,
+    /// Beard graphic (`0` for none).
+    pub beard_graphic: u16,
+    /// Beard hue.
+    pub beard_hue: u16,
+    /// Index of the chosen starting city in `0xA9`.
+    pub city_index: u16,
+    /// Slot the client fills (ClassicUO sends the first empty one).
+    pub slot: u32,
+    /// Client-reported IPv4.
+    pub client_ip: u32,
+    /// Shirt hue.
+    pub shirt_hue: u16,
+    /// Pants (or skirt) hue.
+    pub pants_hue: u16,
+}
+
+/// Why a character deletion (`0x83`) was refused, sent in `0x85` (ModernUO `DeleteResultType`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeleteCharacterRefusal {
+    /// Wrong password (`0x00`).
+    PasswordInvalid = 0,
+    /// No character in that slot (`0x01`).
+    CharacterNotFound = 1,
+    /// The character is in the world (`0x02`).
+    BeingPlayed = 2,
+    /// The character is too young to delete (`0x03`).
+    TooYoung = 3,
+    /// The character is queued for backup (`0x04`).
+    Queued = 4,
+    /// Any other refusal (`0x05`).
+    BadRequest = 5,
+}
+
+impl DeleteCharacterRefusal {
+    /// Converts a wire byte; unknown codes read as [`Self::BadRequest`].
+    #[must_use]
+    pub const fn from_wire(raw: u8) -> Self {
+        match raw {
+            0 => Self::PasswordInvalid,
+            1 => Self::CharacterNotFound,
+            2 => Self::BeingPlayed,
+            3 => Self::TooYoung,
+            4 => Self::Queued,
+            _ => Self::BadRequest,
+        }
+    }
+}
+
+/// Message shown by the client's login screens for `0x53` (ClassicUO's table).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoginPopup {
+    /// "Incorrect password" (`0x00`).
+    IncorrectPassword,
+    /// "That character does not exist" (`0x01`).
+    CharacterNotFound,
+    /// "That character already exists" (`0x02`).
+    CharacterExists,
+    /// "Another character from this account is in the world" (`0x05`).
+    AnotherCharacterOnline,
+    /// "Error in synchronization" (`0x06`).
+    SyncError,
+    /// "You have been idle too long" (`0x07`).
+    IdleTooLong,
+    /// "That name is not valid" (`0x0A`, ClassicUO).
+    NameInvalid,
+    /// Any other code.
+    Other(u8),
+}
+
+impl LoginPopup {
+    /// The wire byte.
+    #[must_use]
+    pub const fn to_wire(self) -> u8 {
+        match self {
+            Self::IncorrectPassword => 0x00,
+            Self::CharacterNotFound => 0x01,
+            Self::CharacterExists => 0x02,
+            Self::AnotherCharacterOnline => 0x05,
+            Self::SyncError => 0x06,
+            Self::IdleTooLong => 0x07,
+            Self::NameInvalid => 0x0A,
+            Self::Other(code) => code,
+        }
+    }
+
+    /// The popup for a wire byte.
+    #[must_use]
+    pub const fn from_wire(raw: u8) -> Self {
+        match raw {
+            0x00 => Self::IncorrectPassword,
+            0x01 => Self::CharacterNotFound,
+            0x02 => Self::CharacterExists,
+            0x05 => Self::AnotherCharacterOnline,
+            0x06 => Self::SyncError,
+            0x07 => Self::IdleTooLong,
+            0x0A => Self::NameInvalid,
+            other => Self::Other(other),
+        }
+    }
 }
 
 /// Starting city entry inside packet `0xA9`.
@@ -123,6 +251,17 @@ pub enum ClientPacket {
         client_flags: u32,
         /// Character slot index (`0..=6`).
         slot: u32,
+        /// Client-reported IPv4.
+        client_ip: u32,
+    },
+    /// `0xF8` (106 bytes, four skills) or `0x00` (104 bytes, three skills): Create Character.
+    CreateCharacter(CharacterCreation),
+    /// `0x83` (39 bytes): Delete Character.
+    DeleteCharacter {
+        /// Password field (ClassicUO sends it blank).
+        password: String,
+        /// Slot to delete.
+        index: u32,
         /// Client-reported IPv4.
         client_ip: u32,
     },
@@ -224,6 +363,34 @@ pub enum ServerPacket {
         flags: u32,
         /// `true` uses `7.0.13.0+` 32-byte city format + coordinates + trailing `-1`.
         new_format: bool,
+    },
+    /// `0x86` (dynamic): Character List Update, after a deletion (at least 5 slots).
+    CharacterListUpdate {
+        /// Character slots, by index; an empty name is a free slot.
+        characters: Vec<CharacterSlot>,
+    },
+    /// `0x85` (2 bytes): Character deletion refused.
+    CharacterDeleteRefused {
+        /// Why.
+        reason: DeleteCharacterRefusal,
+    },
+    /// `0x53` (2 bytes): Login-screen popup message.
+    PopupMessage {
+        /// Which message.
+        popup: LoginPopup,
+    },
+    /// `0x2E` (15 bytes): an item worn by a mobile.
+    WornItem {
+        /// Item serial.
+        serial: Serial,
+        /// Item graphic.
+        graphic: u16,
+        /// Layer it is worn on.
+        layer: Layer,
+        /// The mobile wearing it.
+        mobile: Serial,
+        /// Item hue.
+        hue: u16,
     },
     /// `0xBD` (3 bytes): Request Client Version string (`[0xBD, 0x00, 0x03]`).
     ClientVersionRequest,
@@ -408,6 +575,17 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
                 client_ip,
             })
         }
+        0x00 | 0xF8 => decode_create_character(&mut r, frame.len()),
+        0x83 => {
+            let password = r.read_latin1_fixed(30)?;
+            let index = r.read_u32_be()?;
+            let client_ip = r.read_u32_be()?;
+            Ok(ClientPacket::DeleteCharacter {
+                password,
+                index,
+                client_ip,
+            })
+        }
         0xBD => {
             let _len = r.read_u16_be()?;
             let version = r.read_utf8_null();
@@ -449,6 +627,69 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
             raw: frame.to_vec(),
         }),
     }
+}
+
+/// Decodes `0x00` / `0xF8` Create Character. The frame length tells the layout: the 106-byte
+/// one carries four skills, the 104-byte one three (`uo_types::packet_table`).
+fn decode_create_character(
+    r: &mut PacketReader<'_>,
+    frame_len: usize,
+) -> Result<ClientPacket, ProtocolError> {
+    let skill_count = if frame_len >= CREATE_CHARACTER_EXTENDED_LENGTH {
+        4
+    } else {
+        3
+    };
+    let _pattern = r.read_u32_be()?; // 0xEDEDEDED
+    let _unknown = r.read_u32_be()?; // 0xFFFFFFFF
+    let _zero = r.read_u8()?;
+    let name = r.read_latin1_fixed(30)?;
+    r.skip(2)?;
+    let client_flags = r.read_u32_be()?;
+    let _one = r.read_u32_be()?;
+    let _login_count = r.read_u32_be()?;
+    let profession = r.read_u8()?;
+    r.skip(15)?;
+    let gender_race = r.read_u8()?;
+    let strength = r.read_u8()?;
+    let dexterity = r.read_u8()?;
+    let intelligence = r.read_u8()?;
+    let mut skills = Vec::with_capacity(skill_count);
+    for _ in 0..skill_count {
+        let id = r.read_u8()?;
+        let value = r.read_u8()?;
+        skills.push((id, value));
+    }
+    let skin_hue = r.read_u16_be()?;
+    let hair_graphic = r.read_u16_be()?;
+    let hair_hue = r.read_u16_be()?;
+    let beard_graphic = r.read_u16_be()?;
+    let beard_hue = r.read_u16_be()?;
+    let city_index = r.read_u16_be()?;
+    let slot = r.read_u32_be()?; // two zero bytes, then the slot as a u16
+    let client_ip = r.read_u32_be()?;
+    let shirt_hue = r.read_u16_be()?;
+    let pants_hue = r.read_u16_be()?;
+    Ok(ClientPacket::CreateCharacter(CharacterCreation {
+        name,
+        client_flags,
+        profession,
+        gender_race,
+        strength,
+        dexterity,
+        intelligence,
+        skills,
+        skin_hue,
+        hair_graphic,
+        hair_hue,
+        beard_graphic,
+        beard_hue,
+        city_index,
+        slot,
+        client_ip,
+        shirt_hue,
+        pants_hue,
+    }))
 }
 
 /// Decodes packet `0xAD` handling UO's infamous `0xC0` encoded-keywords bitmask quirk.
@@ -570,6 +811,57 @@ pub fn encode_client_packet(pkt: &ClientPacket) -> Result<Vec<u8>, ProtocolError
             w.write_u32_be(0);
             w.write_zeros(16);
             w.write_u32_be(*slot);
+            w.write_u32_be(*client_ip);
+            w.finish()
+        }
+        ClientPacket::CreateCharacter(c) => {
+            // `0xF8` with four skills, `0x00` with three, as ClassicUO sends them.
+            let (id, len) = if c.skills.len() >= 4 {
+                (0xF8, CREATE_CHARACTER_EXTENDED_LENGTH)
+            } else {
+                (0x00, CREATE_CHARACTER_LENGTH)
+            };
+            let skill_count = if id == 0xF8 { 4 } else { 3 };
+            let mut w = PacketWriter::fixed(id, len);
+            w.write_u32_be(0xEDED_EDED);
+            w.write_u32_be(0xFFFF_FFFF);
+            w.write_u8(0);
+            w.write_latin1_fixed(&c.name, 30);
+            w.write_zeros(2);
+            w.write_u32_be(c.client_flags);
+            w.write_u32_be(1);
+            w.write_u32_be(0);
+            w.write_u8(c.profession);
+            w.write_zeros(15);
+            w.write_u8(c.gender_race);
+            w.write_u8(c.strength);
+            w.write_u8(c.dexterity);
+            w.write_u8(c.intelligence);
+            for i in 0..skill_count {
+                let (id, value) = c.skills.get(i).copied().unwrap_or((0, 0));
+                w.write_u8(id);
+                w.write_u8(value);
+            }
+            w.write_u16_be(c.skin_hue);
+            w.write_u16_be(c.hair_graphic);
+            w.write_u16_be(c.hair_hue);
+            w.write_u16_be(c.beard_graphic);
+            w.write_u16_be(c.beard_hue);
+            w.write_u16_be(c.city_index);
+            w.write_u32_be(c.slot);
+            w.write_u32_be(c.client_ip);
+            w.write_u16_be(c.shirt_hue);
+            w.write_u16_be(c.pants_hue);
+            w.finish()
+        }
+        ClientPacket::DeleteCharacter {
+            password,
+            index,
+            client_ip,
+        } => {
+            let mut w = PacketWriter::fixed(0x83, 39);
+            w.write_latin1_fixed(password, 30);
+            w.write_u32_be(*index);
             w.write_u32_be(*client_ip);
             w.finish()
         }
@@ -840,6 +1132,49 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
             w.write_u16_be(*hue);
             w.write_u8(*flags);
             w.write_u8(*notoriety as u8);
+            w.finish()
+        }
+        ServerPacket::CharacterListUpdate { characters } => {
+            let count = characters.len().max(5);
+            let mut w = PacketWriter::dynamic(0x86, 4 + count * 60);
+            w.write_u8(
+                u8::try_from(count).map_err(|_| ProtocolError::PacketTooLarge {
+                    len: 4 + count * 60,
+                })?,
+            );
+            for i in 0..count {
+                match characters.get(i) {
+                    Some(slot) => w.write_latin1_fixed(&slot.name, 30),
+                    None => w.write_zeros(30),
+                }
+                w.write_zeros(30); // password field always blank
+            }
+            w.finish()
+        }
+        ServerPacket::CharacterDeleteRefused { reason } => {
+            let mut w = PacketWriter::fixed(0x85, 2);
+            w.write_u8(*reason as u8);
+            w.finish()
+        }
+        ServerPacket::PopupMessage { popup } => {
+            let mut w = PacketWriter::fixed(0x53, 2);
+            w.write_u8(popup.to_wire());
+            w.finish()
+        }
+        ServerPacket::WornItem {
+            serial,
+            graphic,
+            layer,
+            mobile,
+            hue,
+        } => {
+            let mut w = PacketWriter::fixed(0x2E, 15);
+            w.write_serial(*serial);
+            w.write_u16_be(*graphic);
+            w.write_u8(0);
+            w.write_u8(layer.to_wire());
+            w.write_serial(*mobile);
+            w.write_u16_be(*hue);
             w.finish()
         }
         ServerPacket::RemoveEntity { serial } => {
@@ -1140,6 +1475,42 @@ pub fn decode_server_packet(
                 notoriety,
             })
         }
+        0x86 => {
+            let _len = r.read_u16_be()?;
+            let count = usize::from(r.read_u8()?);
+            let mut characters = Vec::with_capacity(count);
+            for _ in 0..count {
+                let name = r.read_latin1_fixed(30)?;
+                r.skip(30)?;
+                characters.push(CharacterSlot { name });
+            }
+            Ok(ServerPacket::CharacterListUpdate { characters })
+        }
+        0x85 => Ok(ServerPacket::CharacterDeleteRefused {
+            reason: DeleteCharacterRefusal::from_wire(r.read_u8()?),
+        }),
+        0x53 => Ok(ServerPacket::PopupMessage {
+            popup: LoginPopup::from_wire(r.read_u8()?),
+        }),
+        0x2E => {
+            let serial = r.read_serial()?;
+            let graphic = r.read_u16_be()?;
+            let _zero = r.read_u8()?;
+            let raw_layer = r.read_u8()?;
+            let mobile = r.read_serial()?;
+            let hue = r.read_u16_be()?;
+            let layer = Layer::from_wire(raw_layer).ok_or(ProtocolError::UnexpectedPacketId {
+                expected: 0x2E,
+                found: raw_layer,
+            })?;
+            Ok(ServerPacket::WornItem {
+                serial,
+                graphic,
+                layer,
+                mobile,
+                hue,
+            })
+        }
         0x1D => Ok(ServerPacket::RemoveEntity {
             serial: r.read_serial()?,
         }),
@@ -1350,6 +1721,112 @@ mod tests {
             decode_server_packet(&wire, ClientVersion::DEFAULT_CLASSIC_UO).expect("decode 0xDD"),
             gump
         );
+    }
+
+    fn creation(skills: Vec<(u8, u8)>) -> CharacterCreation {
+        CharacterCreation {
+            name: "Lady Ann".to_string(),
+            client_flags: 0x0000_00FF,
+            profession: 0,
+            gender_race: 3,
+            strength: 45,
+            dexterity: 35,
+            intelligence: 10,
+            skills,
+            skin_hue: 0x83EA,
+            hair_graphic: 0x203C,
+            hair_hue: 0x044E,
+            beard_graphic: 0,
+            beard_hue: 0,
+            city_index: 0,
+            slot: 2,
+            client_ip: 0x7F00_0001,
+            shirt_hue: 0x0035,
+            pants_hue: 0x0099,
+        }
+    }
+
+    #[test]
+    fn create_character_0xf8_and_0x00_roundtrip_by_length() {
+        let new = ClientPacket::CreateCharacter(creation(vec![(1, 50), (2, 30), (3, 20), (4, 0)]));
+        let wire = encode_client_packet(&new).expect("encode 0xF8");
+        assert_eq!(wire.len(), CREATE_CHARACTER_EXTENDED_LENGTH);
+        assert_eq!(wire[0], 0xF8);
+        // Name at byte 10; the slot is the low half of the u32 at byte 94.
+        assert_eq!(&wire[10..18], b"Lady Ann");
+        assert_eq!(&wire[94..98], &[0, 0, 0, 2]);
+        assert_eq!(decode_client_packet(&wire).expect("decode 0xF8"), new);
+
+        let old = ClientPacket::CreateCharacter(creation(vec![(1, 50), (2, 30), (3, 20)]));
+        let wire = encode_client_packet(&old).expect("encode 0x00");
+        assert_eq!(wire.len(), CREATE_CHARACTER_LENGTH);
+        assert_eq!(wire[0], 0x00);
+        assert_eq!(decode_client_packet(&wire).expect("decode 0x00"), old);
+    }
+
+    #[test]
+    fn delete_character_0x83_roundtrip() {
+        let pkt = ClientPacket::DeleteCharacter {
+            password: String::new(),
+            index: 3,
+            client_ip: 0x7F00_0001,
+        };
+        let wire = encode_client_packet(&pkt).expect("encode 0x83");
+        assert_eq!(wire.len(), 39);
+        assert_eq!(&wire[31..35], &[0, 0, 0, 3]);
+        assert_eq!(decode_client_packet(&wire).expect("decode 0x83"), pkt);
+    }
+
+    #[test]
+    fn character_screens_server_packets_roundtrip() {
+        let v = ClientVersion::DEFAULT_CLASSIC_UO;
+        let update = ServerPacket::CharacterListUpdate {
+            characters: vec![
+                CharacterSlot {
+                    name: "Ann".to_string(),
+                },
+                CharacterSlot {
+                    name: String::new(),
+                },
+                CharacterSlot {
+                    name: "Bea".to_string(),
+                },
+                CharacterSlot::default(),
+                CharacterSlot::default(),
+            ],
+        };
+        let wire = encode_server_packet(&update).expect("encode 0x86");
+        assert_eq!(wire.len(), 4 + 5 * 60);
+        assert_eq!(decode_server_packet(&wire, v).expect("decode 0x86"), update);
+
+        for pkt in [
+            ServerPacket::CharacterDeleteRefused {
+                reason: DeleteCharacterRefusal::BeingPlayed,
+            },
+            ServerPacket::PopupMessage {
+                popup: LoginPopup::NameInvalid,
+            },
+            ServerPacket::WornItem {
+                serial: Serial::new(0x4000_0001),
+                graphic: 0x203C,
+                layer: Layer::Hair,
+                mobile: Serial::new(0x0000_0001),
+                hue: 0x044E,
+            },
+        ] {
+            let wire = encode_server_packet(&pkt).expect("encode");
+            assert_eq!(decode_server_packet(&wire, v).expect("decode"), pkt);
+        }
+        let worn = encode_server_packet(&ServerPacket::WornItem {
+            serial: Serial::new(0x4000_0001),
+            graphic: 0x203C,
+            layer: Layer::Hair,
+            mobile: Serial::new(0x0000_0001),
+            hue: 0x044E,
+        })
+        .expect("encode 0x2E");
+        assert_eq!(worn.len(), 15);
+        assert_eq!(worn[8], 0x0B);
     }
 
     #[test]

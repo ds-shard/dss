@@ -8,7 +8,35 @@
 //! Commands address mobiles by [`Serial`] and never carry a Flecs `Entity` id or a network
 //! session. Connection plumbing (ping, seed, auth relay) is not a command.
 
-use uo_types::{Direction, Serial};
+use uo_types::{Direction, Layer, Serial};
+
+use crate::components::Stats;
+
+/// What a new character looks like, as the shard settled it from the creation screen. Logged
+/// with its command, so a replay builds the same character whatever the shard's rules are by
+/// then.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CharacterLook {
+    /// Body graphic (sex and race).
+    pub body: u16,
+    /// Skin hue.
+    pub hue: u16,
+    /// Strength, dexterity and intelligence.
+    pub stats: Stats,
+    /// Items the character starts wearing (hair, beard, clothes).
+    pub worn: Vec<WornLook>,
+}
+
+/// One item a new character starts wearing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WornLook {
+    /// Where it is worn.
+    pub layer: Layer,
+    /// Item graphic.
+    pub graphic: u16,
+    /// Item hue.
+    pub hue: u16,
+}
 
 /// A world-changing intent, applied at a tick boundary.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +68,13 @@ pub enum GameCommand {
         slot: u8,
         /// Character name shown to other players.
         name: String,
+        /// How it looks; `None` keeps the `"Human"` prefab's defaults and wears nothing.
+        look: Option<CharacterLook>,
+    },
+    /// An account deletes one of its characters, offline, with everything it wears.
+    DeleteCharacter {
+        /// The character.
+        mobile: Serial,
     },
     /// A player character comes into the world, where it was when it logged out.
     LogIn {
@@ -68,6 +103,7 @@ impl GameCommand {
         match self {
             Self::EnterWorld { .. } | Self::CreateCharacter { .. } => None,
             Self::LeaveWorld { mobile }
+            | Self::DeleteCharacter { mobile }
             | Self::LogIn { mobile }
             | Self::LogOut { mobile }
             | Self::Move { mobile, .. }
@@ -121,6 +157,10 @@ mod tests {
             None
         );
         assert_eq!(GameCommand::LeaveWorld { mobile }.actor(), Some(mobile));
+        assert_eq!(
+            GameCommand::DeleteCharacter { mobile }.actor(),
+            Some(mobile)
+        );
         assert_eq!(
             GameCommand::Move {
                 mobile,

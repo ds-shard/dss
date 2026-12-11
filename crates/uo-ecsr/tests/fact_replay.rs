@@ -362,3 +362,58 @@ fn an_offline_character_is_saved_but_not_seen() {
         .expect("spawn");
     assert!(w.set_character_online(npc, true).is_err());
 }
+
+#[test]
+fn a_dressed_character_replays_and_is_deleted_with_its_clothes() {
+    let mut w = EcsrWorld::new();
+    w.set_fact_recording(true);
+    let start = w.snapshot();
+    let pos = Point3D { x: 20, y: 20, z: 0 };
+    let hero = w
+        .spawn_character(7, 1, "Hero", Facet::Felucca, pos)
+        .expect("spawn character");
+    w.set_body(hero, 0x0191, 0x83F4).expect("body");
+    w.set_stats(
+        hero,
+        uo_ecsr::Stats {
+            str_val: 60,
+            dex_val: 20,
+            int_val: 10,
+        },
+    )
+    .expect("stats");
+    let hair = w
+        .spawn_worn(hero, "Hair", Layer::Hair, 0x203B, 1120)
+        .expect("hair");
+    let shirt = w
+        .spawn_worn(hero, "Shirt", Layer::Shirt, 0x1517, 0x30)
+        .expect("shirt");
+    let ring = w.spawn_item("Ring", None, None).expect("ring");
+    w.put_in_container(ring, shirt).expect("in the shirt");
+
+    let worn = w.worn_items(hero).expect("worn");
+    assert_eq!(
+        worn.iter()
+            .map(|i| (i.serial, i.layer, i.graphic, i.hue))
+            .collect::<Vec<_>>(),
+        [
+            (shirt, Layer::Shirt, 0x1517, 0x30),
+            (hair, Layer::Hair, 0x203B, 1120)
+        ]
+    );
+    let snap = w.mobile_snapshot(hero).expect("hero");
+    assert_eq!((snap.body, snap.hue), (0x0191, 0x83F4));
+
+    // An online character stays; an offline one goes with what it wears and holds.
+    w.set_character_online(hero, true).expect("log in");
+    assert!(w.delete_character(hero).is_err());
+    w.set_character_online(hero, false).expect("log out");
+    w.delete_character(hero).expect("delete");
+    for gone in [hero, hair, shirt, ring] {
+        assert!(!w.contains(gone), "{gone} is gone");
+    }
+    assert!(w.characters_of(7).is_empty());
+
+    let replayed = replay(&start, &w.drain_facts());
+    assert_eq!(replayed.snapshot(), w.snapshot());
+}
