@@ -440,9 +440,10 @@ struct ShardState {
     tick: u64,
     /// Player mobiles spawned for a session, whose facts are not logged.
     session_mobiles: SessionMobiles,
-    /// Set when a tick batch could be neither appended nor covered by a checkpoint. Nothing is
-    /// appended until a checkpoint is written again.
-    log_broken: bool,
+    /// The first tick whose batch could be neither appended nor covered by a checkpoint. While
+    /// set, nothing is appended until a checkpoint is written again, and that checkpoint marks
+    /// the ticks from this one on as lost from the history.
+    lost_since: Option<u64>,
     /// The running tick's op-log batch: each applied command with the facts it caused, and the
     /// facts no command caused. Written at the end of the tick; empty without a database.
     pending: Vec<LogEntry>,
@@ -473,7 +474,7 @@ impl ShardState {
             commands_tx,
             tick,
             session_mobiles: SessionMobiles::default(),
-            log_broken: false,
+            lost_since: None,
             pending: Vec::new(),
             inbox: VecDeque::new(),
             next_seq: 0,
@@ -483,14 +484,21 @@ impl ShardState {
     /// Saves the world (minus online players) as a checkpoint at the current tick when a
     /// database is configured, and reports whether it was written. Facts are flushed at the
     /// end of every tick, so the checkpoint contains every fact logged so far. A written
-    /// checkpoint also ends a gap in the log (`log_broken`).
+    /// checkpoint also ends a gap in the log (`lost_since`) and records it, so the lost ticks
+    /// are never rebuilt without their facts.
     fn save_world(&mut self) -> bool {
         let Some(db) = self.db.as_mut() else {
             return false;
         };
         let online: BTreeSet<Serial> = self.serial_to_session.keys().copied().collect();
         let snapshot = without_session_mobiles(self.world.snapshot(), &online);
-        match db.save_checkpoint(&snapshot, self.tick) {
+        let saved = match self.lost_since {
+            Some(first_lost) => {
+                db.save_checkpoint_after_lost_ticks(&snapshot, self.tick, first_lost)
+            }
+            None => db.save_checkpoint(&snapshot, self.tick),
+        };
+        match saved {
             Ok(checkpoint) => {
                 debug!(
                     entities = snapshot.entities.len(),
@@ -498,15 +506,17 @@ impl ShardState {
                     last_op = checkpoint.last_op_id,
                     "world checkpoint saved"
                 );
-                if self.log_broken {
-                    info!(tick = checkpoint.tick, "op-log resumed after a checkpoint");
-                    self.log_broken = false;
+                if let Some(first_lost) = self.lost_since.take() {
+                    info!(
+                        tick = checkpoint.tick,
+                        first_lost, "op-log resumed after a checkpoint"
+                    );
                 }
                 true
             }
             Err(err) => {
                 // While the log is broken this is retried every tick: report it only once.
-                if !self.log_broken {
+                if self.lost_since.is_none() {
                     error!(%err, "world save failed");
                 }
                 false
@@ -574,7 +584,7 @@ impl ShardState {
         let Some(db) = self.db.as_mut() else {
             return;
         };
-        if self.log_broken {
+        if self.lost_since.is_some() {
             self.save_world();
             return;
         }
@@ -585,7 +595,7 @@ impl ShardState {
                     tick = self.tick,
                     "op-log stopped until a checkpoint can be saved; retrying every tick"
                 );
-                self.log_broken = true;
+                self.lost_since = Some(self.tick);
             }
         }
     }
@@ -1667,7 +1677,11 @@ mod tests {
             .spawn_item("Gem", None, Some(0x0F10))
             .map_err(|e| e.to_string())?;
         state.run_tick(0.05).await;
-        assert!(state.log_broken, "the lost batch stops the log");
+        assert_eq!(
+            state.lost_since,
+            Some(state.tick),
+            "the lost batch stops the log"
+        );
 
         // While broken nothing is appended; the next written checkpoint resumes the log.
         state.tick = 5;
@@ -1676,7 +1690,7 @@ mod tests {
             .spawn_item("Coin", None, Some(0x0EED))
             .map_err(|e| e.to_string())?;
         state.run_tick(0.05).await;
-        assert!(!state.log_broken, "a checkpoint resumed the log");
+        assert_eq!(state.lost_since, None, "a checkpoint resumed the log");
         assert_eq!(ops(&state)?, logged, "nothing was appended while broken");
         state
             .world

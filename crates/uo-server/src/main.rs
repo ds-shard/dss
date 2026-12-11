@@ -292,6 +292,13 @@ async fn main() -> ExitCode {
     config.net.bind_addr = opts.bind_addr;
     config.db_path = opts.db_path;
     config.timeline = opts.timeline;
+    // These read only the database, so they need no client data.
+    if let Some(tick) = opts.at_tick {
+        return run_at_tick(&config, tick);
+    }
+    if opts.branches {
+        return run_branches(&config);
+    }
     if let Some(dir) = &opts.data_dir {
         match open_client_data(dir) {
             Ok(terrain) => config.terrain = Some(terrain),
@@ -303,12 +310,6 @@ async fn main() -> ExitCode {
     }
     if opts.replay {
         return run_replay(&config);
-    }
-    if let Some(tick) = opts.at_tick {
-        return run_at_tick(&config, tick);
-    }
-    if opts.branches {
-        return run_branches(&config);
     }
     let terrain = if config.terrain.is_some() {
         "client-data"

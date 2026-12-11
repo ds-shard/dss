@@ -39,6 +39,10 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "timeline branches",
         sql: SCHEMA_V4,
     },
+    Migration {
+        name: "history gaps",
+        sql: SCHEMA_V5,
+    },
 ];
 
 /// Version 1: the relational graph tables described in the crate documentation.
@@ -166,6 +170,16 @@ const SCHEMA_V4: &str = "
     );
 
     INSERT INTO timeline (id, branch) VALUES (1, 0);
+";
+
+/// Version 5: `history_gaps` marks a checkpoint the shard wrote after it lost tick batches:
+/// the ticks from `first_lost_tick` up to the checkpoint's own tick were never logged, so the
+/// world at those ticks cannot be rebuilt.
+const SCHEMA_V5: &str = "
+    CREATE TABLE history_gaps (
+        checkpoint_id   INTEGER PRIMARY KEY REFERENCES checkpoints (id) ON DELETE CASCADE,
+        first_lost_tick INTEGER NOT NULL CHECK (first_lost_tick >= 0)
+    );
 ";
 
 /// One forward-only schema change.

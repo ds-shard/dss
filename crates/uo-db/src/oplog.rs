@@ -480,6 +480,36 @@ impl WorldDb {
         snapshot: &WorldSnapshot,
         tick: u64,
     ) -> Result<Checkpoint, DbError> {
+        self.write_checkpoint(snapshot, tick, None)
+    }
+
+    /// Saves `snapshot` as a checkpoint at `tick`, like [`WorldDb::save_checkpoint`], after
+    /// the facts of the ticks from `first_lost_tick` on could not be logged. The checkpoint
+    /// holds the world those ticks made, but the world during them cannot be rebuilt:
+    /// [`WorldDb::load_at_tick`] reports them as [`DbError::OutOfHistory`] instead of
+    /// rebuilding them from an older checkpoint without their facts.
+    ///
+    /// When `first_lost_tick` is `tick` itself, no tick before the checkpoint was lost and
+    /// nothing is marked.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`WorldDb::save_checkpoint`].
+    pub fn save_checkpoint_after_lost_ticks(
+        &mut self,
+        snapshot: &WorldSnapshot,
+        tick: u64,
+        first_lost_tick: u64,
+    ) -> Result<Checkpoint, DbError> {
+        self.write_checkpoint(snapshot, tick, Some(first_lost_tick))
+    }
+
+    fn write_checkpoint(
+        &mut self,
+        snapshot: &WorldSnapshot,
+        tick: u64,
+        first_lost_tick: Option<u64>,
+    ) -> Result<Checkpoint, DbError> {
         check_format_version(snapshot.format_version)?;
         let tx = self
             .conn
@@ -488,6 +518,15 @@ impl WorldDb {
         let head = reject_tick_before_head(&tx, branch, tick)?;
         write_world(&tx, snapshot)?;
         let checkpoint = insert_checkpoint(&tx, branch, snapshot, tick, head.last_op_id)?;
+        if let Some(first) = first_lost_tick.filter(|&first| first < tick) {
+            tx.execute(
+                "INSERT INTO history_gaps (checkpoint_id, first_lost_tick) VALUES (?1, ?2)",
+                params![
+                    to_sql_int(checkpoint.id, "checkpoint id")?,
+                    to_sql_int(first, "tick")?
+                ],
+            )?;
+        }
         tx.commit()?;
         Ok(checkpoint)
     }

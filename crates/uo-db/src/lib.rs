@@ -22,6 +22,7 @@
 //! | `checkpoint_worlds` | A JSON copy of the world each checkpoint saved, so older ticks can be rebuilt. |
 //! | `branches` | Timeline branches: branch 0 is the main timeline; a fork names its parent, op and tick. |
 //! | `timeline` | One row: the branch every read and write uses. |
+//! | `history_gaps` | For a checkpoint saved after lost tick batches, the first tick that was not logged. |
 //!
 //! Component and relation rows cascade when their entity is deleted.
 //!
@@ -40,7 +41,9 @@
 //!   facts it caused), ticks never move backwards, and [`WorldDb::load_recovery`] returns the
 //!   newest checkpoint with the facts logged after it. Recovery never re-runs commands.
 //! * Every checkpoint keeps a copy of the world it saved, so [`WorldDb::load_at_tick`] can
-//!   rebuild the world at any tick from the newest copy at or before it.
+//!   rebuild the world at any tick from the newest copy at or before it. Ticks whose batches
+//!   were lost before a checkpoint ([`WorldDb::save_checkpoint_after_lost_ticks`]) are reported
+//!   as missing, never rebuilt without their facts.
 //! * Rewinding never deletes: [`WorldDb::fork_at`] starts a new branch at a past tick and makes
 //!   it the one written, and [`WorldDb::switch_branch`] goes back to any branch.
 //! * Every connection enables foreign keys and a busy timeout; every file database also uses

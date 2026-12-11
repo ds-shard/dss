@@ -139,6 +139,7 @@ impl WorldDb {
             )));
         }
         let branch = branch_holding(&tx, active, tick)?;
+        reject_lost_tick(&tx, branch, tick)?;
         let checkpoint = kept_checkpoint_at_or_before(&tx, branch, tick)?
             .ok_or_else(|| no_kept_checkpoint(&tx, branch, tick))?;
         let snapshot = read_checkpoint_world(&tx, checkpoint.id)?.ok_or_else(|| {
@@ -201,6 +202,29 @@ fn kept_checkpoint_at_or_before(
     .optional()?
     .map(checkpoint_from)
     .transpose()
+}
+
+/// Rejects a tick whose facts were never logged: one in the gap before a checkpoint saved
+/// after lost tick batches ([`WorldDb::save_checkpoint_after_lost_ticks`]).
+fn reject_lost_tick(conn: &Connection, branch: i64, tick: u64) -> Result<(), DbError> {
+    let gap: Option<(i64, i64)> = conn
+        .query_row(
+            "SELECT g.first_lost_tick, c.tick FROM history_gaps g \
+             JOIN checkpoints c ON c.id = g.checkpoint_id \
+             WHERE c.branch = ?1 AND g.first_lost_tick <= ?2 AND c.tick > ?2 \
+             ORDER BY c.id LIMIT 1",
+            params![branch, to_sql_int(tick, "tick")?],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    match gap {
+        Some((first, checkpoint_tick)) => Err(DbError::OutOfHistory(format!(
+            "tick {tick} was not logged: the log lost ticks {first} to {} and resumed at the \
+             checkpoint at tick {checkpoint_tick}",
+            checkpoint_tick - 1
+        ))),
+        None => Ok(()),
+    }
 }
 
 /// Says why no checkpoint at or before `tick` can be rebuilt from.
