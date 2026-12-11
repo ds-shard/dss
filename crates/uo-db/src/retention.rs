@@ -140,35 +140,53 @@ fn compact_branch(
     let Some(base) = base else {
         return Ok(Compaction::default());
     };
-    let previous_base: i64 = conn
+    let (previous_base, previous_tick): (i64, i64) = conn
         .query_row(
-            "SELECT base_checkpoint FROM history_horizons WHERE branch = ?1",
+            "SELECT base_checkpoint, base_tick FROM history_horizons WHERE branch = ?1",
             [branch],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?
-        .unwrap_or(-1);
+        .unwrap_or((-1, -1));
     if previous_base >= base.id {
         return Ok(Compaction::default());
     }
 
-    let older: Vec<KeptCheckpoint> = {
+    // A kept checkpoint from before the previous base, at a tick before the previous base's tick,
+    // is settled: an earlier compaction checked it while its ops were still there, and no op can
+    // be logged at its tick any more. Settled checkpoints never change, so only the newest one's
+    // period matters here. A checkpoint at the previous base's own tick is not settled, because
+    // more ops may have been logged at that tick since, so it is checked again with the rest.
+    let mut periods = BTreeSet::new();
+    let newest_settled: Option<i64> = conn
+        .query_row(
+            "SELECT c.created_at FROM checkpoints c \
+             JOIN checkpoint_worlds w ON w.checkpoint_id = c.id \
+             WHERE c.branch = ?1 AND c.id < ?2 AND c.tick < ?3 ORDER BY c.id DESC LIMIT 1",
+            params![branch, previous_base, previous_tick],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(created_at) = newest_settled {
+        periods.insert(created_at.div_euclid(period));
+    }
+
+    let unsettled: Vec<KeptCheckpoint> = {
         let mut stmt = conn.prepare(
             "SELECT c.id, c.tick, c.last_op_id, c.created_at FROM checkpoints c \
              JOIN checkpoint_worlds w ON w.checkpoint_id = c.id \
-             WHERE c.branch = ?1 AND c.id < ?2 ORDER BY c.id",
+             WHERE c.branch = ?1 AND c.id < ?2 AND (c.id >= ?3 OR c.tick >= ?4) ORDER BY c.id",
         )?;
-        let rows = stmt.query_map(params![branch, base.id], kept_checkpoint)?;
+        let rows = stmt.query_map(
+            params![branch, base.id, previous_base, previous_tick],
+            kept_checkpoint,
+        )?;
         rows.collect::<Result<_, _>>()?
     };
-    let mut periods = BTreeSet::new();
     let mut dropped = Vec::new();
-    for checkpoint in older {
+    for checkpoint in unsettled {
         let period_of = checkpoint.created_at.div_euclid(period);
-        // A checkpoint older than the previous base was kept by an earlier compaction, which
-        // checked it while its ops were still there.
-        let keep = !periods.contains(&period_of)
-            && (checkpoint.id < previous_base || is_whole(conn, branch, &checkpoint)?);
+        let keep = !periods.contains(&period_of) && is_whole(conn, branch, &checkpoint)?;
         if keep {
             periods.insert(period_of);
         } else {

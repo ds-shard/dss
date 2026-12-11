@@ -191,3 +191,27 @@ fn a_zero_window_keeps_recovery_whole() -> Result<(), DbError> {
     assert_eq!(count(&db.conn, "ops")?, 0);
     Ok(())
 }
+
+/// A tick can gain facts after compaction made one of its checkpoints the base. A checkpoint
+/// of that tick that an earlier compaction kept is checked again, so the compacted past never
+/// answers with a world that misses those facts.
+#[test]
+fn a_tick_that_grew_after_compaction_is_checked_again() -> Result<(), DbError> {
+    let mut db = WorldDb::open_in_memory()?;
+    db.append_facts(5, &[hue(1)])?;
+    checkpoint(&mut db, 5, DAY0)?;
+    checkpoint(&mut db, 5, DAY0 + HOUR)?;
+    db.compact_history_at(DAY0 + HOUR + 7 * DAY, &Retention::WEEK_THEN_DAILY)?;
+    assert_eq!(kept_ticks(&db)?, [5, 5]);
+
+    // Tick 5 is still the head, so it can gain a fact after both checkpoints.
+    db.append_facts(5, &[hue(2)])?;
+    db.append_facts(9, &[hue(3)])?;
+    checkpoint(&mut db, 9, DAY0 + 2 * DAY)?;
+    db.compact_history_at(DAY0 + 9 * DAY, &Retention::WEEK_THEN_DAILY)?;
+
+    assert_eq!(kept_ticks(&db)?, [9]);
+    assert!(db.load_at_tick(5).is_err());
+    assert_eq!(db.load_at_tick(9)?.snapshot, world(9));
+    Ok(())
+}
