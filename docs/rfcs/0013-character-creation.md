@@ -53,6 +53,6 @@ RFC-0012 bound one character to each account. Its first `0x5D` made the characte
 
 ## Follow-ups
 
-- Show what other players wear (`0x78` with equipment), now that characters wear things.
+- ~~Show what other players wear (`0x78` with equipment)~~: RFC-0014.
 - A skill system, to keep the skills chosen at creation.
 - Starting cities and professions.

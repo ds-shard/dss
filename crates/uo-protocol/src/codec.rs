@@ -38,6 +38,14 @@ pub enum ProtocolError {
     /// Invalid or corrupt compressed payload (e.g., zlib inside `0xDD`).
     #[error("invalid compressed packet payload: {0}")]
     InvalidCompression(String),
+    /// A field holds a value its wire form cannot carry or that the protocol does not define.
+    #[error("{field} out of range: 0x{value:X}")]
+    FieldOutOfRange {
+        /// Which field.
+        field: &'static str,
+        /// The offending value.
+        value: u32,
+    },
 }
 
 /// Zero-copy, bounds-checked binary reader over a single UO packet frame.

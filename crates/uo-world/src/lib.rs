@@ -23,7 +23,7 @@ use uo_ecsr::{
 use uo_net::{NetCommand, NetConfig, NetEvent, SessionId, spawn_network_server};
 use uo_protocol::{
     CharacterCreation, CharacterSlot, CityEntry, ClientPacket, DeleteCharacterRefusal, LoginPopup,
-    LoginRejectReason, ServerPacket, ShardEntry,
+    LoginRejectReason, MobileItem, ServerPacket, ShardEntry,
 };
 use uo_types::{ClientVersion, Direction, Facet, MoveSequence, Point3D, Serial};
 
@@ -1425,6 +1425,7 @@ impl ShardState {
             // A guest's mobile is made on each login and named as asked.
             if let Some(prev_serial) = self.session_to_serial.remove(&session) {
                 self.serial_to_session.remove(&prev_serial);
+                self.remove_from_others_view(prev_serial).await;
                 let _ = self.apply_command(leave_command(account, prev_serial));
             }
             let name = if requested_name.trim().is_empty() {
@@ -1731,6 +1732,12 @@ impl ShardState {
             .await;
         }
 
+        // Everyone already in view appears to the newcomer, and the newcomer to them (RFC-0014).
+        let nearby = self.others_in_view(&snapshot);
+        for &other in &nearby {
+            self.send_mobile_incoming(session, other).await;
+        }
+
         self.send_packet(session, ServerPacket::LoginComplete).await;
 
         self.send_packet(
@@ -1744,6 +1751,65 @@ impl ShardState {
                 lang: "ENU".to_string(),
                 name: "System".to_string(),
                 text: format!("Welcome to {}, {}!", self.config.shard_name, snapshot.name),
+            },
+        )
+        .await;
+
+        for other in nearby {
+            if let Some(&other_session) = self.serial_to_session.get(&other) {
+                self.send_mobile_incoming(other_session, serial).await;
+            }
+        }
+    }
+
+    /// Mobiles other than `snapshot`'s own within its view range, sorted by serial.
+    fn others_in_view(&self, snapshot: &MobileSnapshot) -> BTreeSet<Serial> {
+        self.world
+            .mobiles_in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE)
+            .into_iter()
+            .filter(|&other| other != snapshot.serial)
+            .collect()
+    }
+
+    /// Sends `0x78` MobileIncoming for `mobile`, with what it wears, in the item format the
+    /// session's client reads.
+    async fn send_mobile_incoming(&self, session: SessionId, mobile: Serial) {
+        let snapshot = match self.world.mobile_snapshot(mobile) {
+            Ok(snapshot) => snapshot,
+            Err(err) => {
+                warn!(?session, %mobile, %err, "mobile_snapshot failed for 0x78");
+                return;
+            }
+        };
+        let item_hues = self
+            .sessions
+            .get(&session)
+            .is_none_or(|s| s.client_version.new_mobile_incoming());
+        let items = self
+            .world
+            .worn_items(mobile)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|worn| worn.graphic & 0x8000 == 0)
+            .map(|worn| MobileItem {
+                serial: worn.serial,
+                graphic: worn.graphic,
+                layer: worn.layer,
+                hue: worn.hue,
+            })
+            .collect();
+        self.send_packet(
+            session,
+            ServerPacket::MobileIncoming {
+                serial: snapshot.serial,
+                body: snapshot.body,
+                pos: snapshot.pos,
+                direction: snapshot.direction,
+                hue: snapshot.hue,
+                flags: mobile_flags(&snapshot),
+                notoriety: snapshot.notoriety,
+                items,
+                item_hues,
             },
         )
         .await;
@@ -1788,6 +1854,11 @@ impl ShardState {
             return;
         }
 
+        let in_view_before = self
+            .world
+            .mobile_snapshot(serial)
+            .map(|before| self.others_in_view(&before))
+            .unwrap_or_default();
         let moved = self.apply_command(GameCommand::Move {
             mobile: serial,
             direction,
@@ -1811,9 +1882,7 @@ impl ShardState {
                 )
                 .await;
 
-                let nearby =
-                    self.world
-                        .mobiles_in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE);
+                let in_view = self.others_in_view(&snapshot);
                 let moving_pkt = ServerPacket::MobileMoving {
                     serial: snapshot.serial,
                     body: snapshot.body,
@@ -1824,12 +1893,27 @@ impl ShardState {
                     flags: mobile_flags(&snapshot),
                     notoriety: snapshot.notoriety,
                 };
-                for other_serial in nearby {
-                    if other_serial == serial {
-                        continue;
+                // Who stayed in view sees the step; who came into view, mover and other each see
+                // the other arrive; who left view, each sees the other removed (RFC-0014).
+                for &other in &in_view {
+                    let other_session = self.serial_to_session.get(&other).copied();
+                    if in_view_before.contains(&other) {
+                        if let Some(other_session) = other_session {
+                            self.send_packet(other_session, moving_pkt.clone()).await;
+                        }
+                    } else {
+                        self.send_mobile_incoming(session, other).await;
+                        if let Some(other_session) = other_session {
+                            self.send_mobile_incoming(other_session, serial).await;
+                        }
                     }
-                    if let Some(&other_session) = self.serial_to_session.get(&other_serial) {
-                        self.send_packet(other_session, moving_pkt.clone()).await;
+                }
+                for &other in in_view_before.difference(&in_view) {
+                    self.send_packet(session, ServerPacket::RemoveEntity { serial: other })
+                        .await;
+                    if let Some(&other_session) = self.serial_to_session.get(&other) {
+                        self.send_packet(other_session, ServerPacket::RemoveEntity { serial })
+                            .await;
                     }
                 }
             }
@@ -1914,23 +1998,21 @@ impl ShardState {
             return;
         };
         self.serial_to_session.remove(&serial);
-
-        let nearby_sessions: Vec<SessionId> = match self.world.mobile_snapshot(serial) {
-            Ok(snapshot) => self
-                .world
-                .mobiles_in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE)
-                .into_iter()
-                .filter(|&other| other != serial)
-                .filter_map(|other| self.serial_to_session.get(&other).copied())
-                .collect(),
-            Err(_) => Vec::new(),
-        };
-
+        self.remove_from_others_view(serial).await;
         let _ = self.apply_command(leave_command(account, serial));
+    }
 
-        let remove_pkt = ServerPacket::RemoveEntity { serial };
-        for other_session in nearby_sessions {
-            self.send_packet(other_session, remove_pkt.clone()).await;
+    /// Sends `0x1D` for `serial` to every player who has it in view. Call it while the mobile is
+    /// still where they see it, before it leaves the world.
+    async fn remove_from_others_view(&self, serial: Serial) {
+        let Ok(snapshot) = self.world.mobile_snapshot(serial) else {
+            return;
+        };
+        for other in self.others_in_view(&snapshot) {
+            if let Some(&other_session) = self.serial_to_session.get(&other) {
+                self.send_packet(other_session, ServerPacket::RemoveEntity { serial })
+                    .await;
+            }
         }
     }
 }
@@ -2867,6 +2949,17 @@ mod tests {
         password: &str,
         ver: ClientVersion,
     ) -> Result<(GameReader, Serial, Point3D), String> {
+        let (reader, entered) = login_entry(addr, username, password, ver).await?;
+        Ok((reader, entered.serial, entered.pos))
+    }
+
+    /// As [`login_as`], returning everything entry showed.
+    async fn login_entry(
+        addr: SocketAddr,
+        username: &str,
+        password: &str,
+        ver: ClientVersion,
+    ) -> Result<(GameReader, Entry), String> {
         let (mut reader, characters) = game_login(addr, username, password, ver).await?;
         let packet = if characters.first().is_none_or(|slot| slot.name.is_empty()) {
             ClientPacket::CreateCharacter(creation(username))
@@ -2880,7 +2973,7 @@ mod tests {
         };
         send(&mut reader, &packet).await?;
         let entered = read_entry(&mut reader).await?;
-        Ok((reader, entered.serial, entered.pos))
+        Ok((reader, entered))
     }
 
     /// A creation request for a man with short hair, as the screen sends it.
@@ -2916,10 +3009,29 @@ mod tests {
         pos: Point3D,
         body: u16,
         hue: u16,
-        worn: Vec<(Layer, u16, u16)>,
+        worn: Vec<Worn>,
+        /// Mobiles shown with `0x78` during entry: serial and their items as `worn` lists them.
+        others: Vec<(Serial, Vec<Worn>)>,
     }
 
-    /// Reads `0x1B`, `0xBF`, `0x20`, the worn items and `0x55`, then the welcome text.
+    /// A worn item as a test compares it: layer, graphic, hue.
+    type Worn = (Layer, u16, u16);
+
+    /// The `(layer, graphic, hue)` of each item in a `0x78`, if `packet` is one for `mobile`.
+    fn incoming_items(packet: &ServerPacket, mobile: Serial) -> Option<Vec<Worn>> {
+        match packet {
+            ServerPacket::MobileIncoming { serial, items, .. } if *serial == mobile => Some(
+                items
+                    .iter()
+                    .map(|item| (item.layer, item.graphic, item.hue))
+                    .collect(),
+            ),
+            _ => None,
+        }
+    }
+
+    /// Reads `0x1B`, `0xBF`, `0x20`, the worn items, the `0x78` of mobiles in view and `0x55`,
+    /// then the welcome text.
     async fn read_entry(reader: &mut GameReader) -> Result<Entry, String> {
         let (serial, pos) = match reader.read_packet().await? {
             ServerPacket::LoginConfirm { serial, pos, .. } => (serial, pos),
@@ -2931,17 +3043,26 @@ mod tests {
             other => return Err(format!("expected 0x20, got {other:?}")),
         };
         let mut worn = Vec::new();
+        let mut others = Vec::new();
         loop {
-            match reader.read_packet().await? {
+            let packet = reader.read_packet().await?;
+            if let ServerPacket::MobileIncoming { serial: other, .. } = packet
+                && let Some(items) = incoming_items(&packet, other)
+                && other != serial
+            {
+                others.push((other, items));
+                continue;
+            }
+            match packet {
                 ServerPacket::WornItem {
                     layer,
                     graphic,
                     hue,
                     mobile,
                     ..
-                } if mobile == serial => worn.push((layer, graphic, hue)),
+                } if mobile == serial && others.is_empty() => worn.push((layer, graphic, hue)),
                 ServerPacket::LoginComplete => break,
-                other => return Err(format!("expected 0x2E or 0x55, got {other:?}")),
+                other => return Err(format!("expected 0x2E, 0x78 or 0x55, got {other:?}")),
             }
         }
         let _ = reader.read_packet().await?; // 0xAE Welcome
@@ -2951,6 +3072,7 @@ mod tests {
             body,
             hue,
             worn,
+            others,
         })
     }
 
@@ -3510,8 +3632,21 @@ mod tests {
         let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
         let ver = ClientVersion::DEFAULT_CLASSIC_UO;
 
-        let (mut alice, alice_serial) = login_player(shard.local_addr, "Alice", ver).await?;
-        let (mut bob, _bob_serial) = login_player(shard.local_addr, "Bob", ver).await?;
+        let (mut alice, alice_entry) = login_entry(shard.local_addr, "Alice", "pw", ver).await?;
+        let alice_serial = alice_entry.serial;
+        let (mut bob, bob_entry) = login_entry(shard.local_addr, "Bob", "pw", ver).await?;
+
+        // Each sees the other arrive with what they wear (RFC-0014).
+        assert_eq!(
+            bob_entry.others,
+            vec![(alice_serial, alice_entry.worn.clone())]
+        );
+        let arrived = alice.read_packet().await?;
+        assert_eq!(
+            incoming_items(&arrived, bob_entry.serial),
+            Some(bob_entry.worn.clone()),
+            "Alice sees Bob arrive: {arrived:?}"
+        );
 
         // Alice turns East -> Alice gets MoveAck, Bob gets MobileMoving(alice_serial).
         let mv = encode_client_packet(&ClientPacket::MoveRequest {
@@ -3577,6 +3712,132 @@ mod tests {
         );
 
         shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
+    /// A guest who picks a character again gets a new mobile: players in view see the old one
+    /// removed before the new one arrives (RFC-0014).
+    #[tokio::test]
+    async fn a_guest_logging_in_again_is_replaced_in_view() -> Result<(), String> {
+        let cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        let (mut alice, _) = login_entry(shard.local_addr, "Alice", "pw", ver).await?;
+        let (mut bob, first) = login_entry(shard.local_addr, "Bob", "pw", ver).await?;
+        let arrived = alice.read_packet().await?;
+        assert!(
+            incoming_items(&arrived, first.serial).is_some(),
+            "{arrived:?}"
+        );
+
+        send(
+            &mut bob,
+            &ClientPacket::LoginCharacter {
+                name: "Bob".to_string(),
+                client_flags: 0,
+                slot: 0,
+                client_ip: 0x7F00_0001,
+            },
+        )
+        .await?;
+        let second = read_entry(&mut bob).await?;
+        assert_ne!(second.serial, first.serial);
+
+        assert_eq!(
+            alice.read_packet().await?,
+            ServerPacket::RemoveEntity {
+                serial: first.serial
+            }
+        );
+        let arrived = alice.read_packet().await?;
+        assert!(
+            incoming_items(&arrived, second.serial).is_some(),
+            "{arrived:?}"
+        );
+
+        shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
+    /// Reads `reader`'s next packet if one arrives within a short wait.
+    async fn maybe_packet(reader: &mut GameReader) -> Result<Option<ServerPacket>, String> {
+        match tokio::time::timeout(Duration::from_millis(150), reader.read_packet()).await {
+            Ok(packet) => packet.map(Some),
+            Err(_) => Ok(None),
+        }
+    }
+
+    #[tokio::test]
+    async fn walking_out_of_view_and_back_removes_and_shows_both() -> Result<(), String> {
+        // With accounts, characters come from the creation screen and wear what it chose.
+        let (dir, path) = temp_db("view")?;
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.db_path = Some(path);
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let (mut alice_reader, alice) = login_entry(
+            shard.local_addr,
+            "Alice",
+            "pw",
+            ClientVersion::DEFAULT_CLASSIC_UO,
+        )
+        .await?;
+        // Bob plays a client older than 7.0.33.1, which reads item hues only when flagged.
+        let (mut bob_reader, bob) =
+            login_entry(shard.local_addr, "Bob", "pw", ClientVersion::CV_70300).await?;
+        assert!(
+            alice.worn.iter().any(|&(_, _, hue)| hue != 0),
+            "something worn has a hue: {:?}",
+            alice.worn
+        );
+        let arrived = alice_reader.read_packet().await?;
+        assert_eq!(incoming_items(&arrived, bob.serial), Some(bob.worn.clone()));
+        assert_eq!(bob.others, vec![(alice.serial, alice.worn.clone())]);
+
+        // Alice walks East until Bob is out of her view: each is removed from the other's.
+        let mut sequence = 0u8;
+        let mut steps = 0;
+        loop {
+            if steps > 40 {
+                return Err("Bob never left Alice's view".to_string());
+            }
+            let ack = send_move(&mut alice_reader, Direction::East, sequence).await?;
+            if !matches!(ack, ServerPacket::MoveAck { .. }) {
+                return Err(format!("expected 0x22, got {ack:?}"));
+            }
+            sequence += 1;
+            steps += 1;
+            match maybe_packet(&mut alice_reader).await? {
+                None => {}
+                Some(ServerPacket::RemoveEntity { serial }) if serial == bob.serial => break,
+                Some(other) => return Err(format!("unexpected packet for Alice: {other:?}")),
+            }
+        }
+        loop {
+            match bob_reader.read_packet().await? {
+                ServerPacket::MobileMoving { serial, .. } if serial == alice.serial => {}
+                ServerPacket::RemoveEntity { serial } if serial == alice.serial => break,
+                other => return Err(format!("unexpected packet for Bob: {other:?}")),
+            }
+        }
+
+        // Alice turns back West (no step, still out of view), then steps into view again.
+        for _ in 0..2 {
+            let ack = send_move(&mut alice_reader, Direction::West, sequence).await?;
+            if !matches!(ack, ServerPacket::MoveAck { .. }) {
+                return Err(format!("expected 0x22, got {ack:?}"));
+            }
+            sequence += 1;
+        }
+        let back = alice_reader.read_packet().await?;
+        assert_eq!(incoming_items(&back, bob.serial), Some(bob.worn.clone()));
+        let back = bob_reader.read_packet().await?;
+        assert_eq!(
+            incoming_items(&back, alice.serial),
+            Some(alice.worn.clone())
+        );
+
+        shard.shutdown_and_wait().await;
+        let _ = std::fs::remove_dir_all(&dir);
         Ok(())
     }
 

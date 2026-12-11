@@ -22,3 +22,4 @@ If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same
 | [0011](0011-confidence-gated-swarm-routing.md) | Confidence-Gated Routing of Flash Worker Swarms | Proposed |
 | [0012](0012-accounts-and-characters.md) | Accounts with Passwords and Characters That Stay in the World | Accepted |
 | [0013](0013-character-creation.md) | Character Creation, Slots and Deletion | Accepted |
+| [0014](0014-mobiles-in-view.md) | Mobiles in View and What They Wear | Accepted |
