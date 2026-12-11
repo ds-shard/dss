@@ -702,9 +702,9 @@ async fn run_smoke_protocol(login_addr: SocketAddr) -> Result<(), String> {
 /// Runs the protocol twice more against a shard with a fresh database: the first login finds
 /// an empty character list and creates a character, the second picks that character.
 async fn run_with_accounts() -> Result<(), String> {
-    let db_path = env::temp_dir().join(format!("uo-smoke-{}.db", std::process::id()));
+    let dir = private_temp_dir()?;
     let mut cfg = ShardConfig::for_bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));
-    cfg.db_path = Some(db_path.clone());
+    cfg.db_path = Some(dir.join("world.db"));
     let result = async {
         let shard = spawn_shard(cfg)
             .await
@@ -720,15 +720,38 @@ async fn run_with_accounts() -> Result<(), String> {
         result
     }
     .await;
-    for suffix in ["", "-wal", "-shm"] {
-        let mut path = db_path.clone().into_os_string();
-        path.push(suffix);
-        // Best effort: a leftover file in the temp dir harms nothing.
-        let _ = std::fs::remove_file(path);
-    }
+    // Best effort: a leftover directory in the temp dir harms nothing.
+    let _ = std::fs::remove_dir_all(&dir);
     result?;
     println!("[smoke] Created and then picked a character on a shard with accounts — PASS");
     Ok(())
+}
+
+/// Makes a new directory for this run's database that nobody else could have prepared.
+///
+/// `create_dir` fails when the path already exists, symlinks included, so a name another
+/// user guessed ahead of time is skipped rather than reused; on Unix the directory is
+/// readable by its owner only.
+fn private_temp_dir() -> Result<std::path::PathBuf, String> {
+    let base = env::temp_dir();
+    for attempt in 0..16u32 {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos());
+        let dir = base.join(format!(
+            "uo-smoke-{}-{nanos:08x}-{attempt}",
+            std::process::id()
+        ));
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        match builder.create(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("failed to create {}: {e}", dir.display())),
+        }
+    }
+    Err("failed to create a fresh temp directory for the smoke database".to_string())
 }
 
 async fn run(mode: SmokeMode) -> Result<(), String> {
