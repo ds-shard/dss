@@ -1,0 +1,148 @@
+# RFC-0017: The Shard Client: a ClassicUO Soft Fork Now, a Rust Client Next
+
+- **Status:** Proposed
+- **Owner:** the shard client (client side); `uo-protocol` and `uo-types` (shared codec and limits); `uo-world` (capability gating)
+- **Depends on:** RFC-0002 (wire safety), RFC-0006 (B6), RFC-0009 (terrain), RFC-0010 (UI tiers, capability bitset, patch fetching), RFC-0015 (skills), RFC-0016 (status)
+- **Refines:** RFC-0010 §6 (client fork roadmap)
+
+## Context
+
+RFC-0010 settled that the shard ships its own client soft fork based on Navrey. This RFC says what goes into that client and in which order. The fork takes the best of TazUO, Navrey and five newer community projects, changes only what helps this shard, raises the vanilla limits the shard is going to hit, and puts a modern GUI where it pays off.
+
+"Modern GUI" needs a hard constraint stated first. **GPUI** (Zed's GPU UI framework, split out of Zed into its own repository on 2026-12-09; Apache-2.0; macOS, Windows, Linux, experimental web) is a Rust library. ClassicUO, Navrey and TazUO are C# on FNA. GPUI cannot be grafted onto them. Using GPUI therefore means a Rust client, and a Rust client is also what the server's own crates (`uo-protocol`, `uo-types`) make cheap.
+
+### Survey (2026-12-12)
+
+| Project | What it is | License | What we take | How |
+| :--- | :--- | :--- | :--- | :--- |
+| **ClassicUO** | Reference C# / FNA client | BSD-2 | The base of track A, via Navrey | Code |
+| **Navrey** (`johnpwrs/navrey`) | ClassicUO fork with an in-process command engine (`/tmp/cuocmd`, `/tmp/cuolog`), continuously written `/tmp/cuostate.json` and `/tmp/cuoworld.json`, headless mode, door-aware route planning; ClassicUO itself touched in only a handful of places | BSD-2 | The base of track A; the "few isolated directories" discipline; the agent surface | Code |
+| **TazUO** (`PlayTazUO/TazUO`) | Diverged ClassicUO fork: grid containers and highlighting, reworked journal, cooldown and buff bars, tooltip overrides, controller support, TTF fonts, Python / Legion scripting, built-in auto loot and vendor helpers, multi-profile launcher | BSD-2 | Grid containers, journal, buff and cooldown bars, TTF fonts, controller support, launcher profiles. Not the scripting or auto loot (§4) | Cherry-picked code |
+| **anima-client** (`uotavern/anima-client`) | Rust client: sans-IO headless core (protocol, world state, A*, Observation/Action contract), `.mul`/`.uop` asset reader, NDJSON bridge for external brains, Tauri desktop shell, PixiJS renderer with WebGPU and WebGL2; v0.6, validated against ServUO | MIT or Apache-2.0 | The shape of track B: sans-IO core, asset crate, versioned Observation/Action contract, spectator port. Its asset reader is a candidate dependency | Code or ideas |
+| **UOTerm** (`PikkonMG/UOTerm`) | Rust headless client for agents: HTTP API, MCP server (`observe`, `say`, `move_to`), TOML personas and goals, a "populate" mode running many sessions from a manifest, a shared view-rules crate used by an egui window and a WASM web page | AGPL-3.0 | The MCP tool surface, persona files and populate mode as a load-test idea | Ideas only (AGPL) |
+| **UOMapWeaver** (`UOCursedSouls/UOMapWeaver`) | .NET 10 / Avalonia map tool: `map*.mul` ⇄ BMP terrain and altitude, procedural statics, map region copy, UOP pack and extract, custom map sizes up to 24000 × 20000 | GPL-3.0, plugin exception | A desktop tool beside CentrED# for making new facets and checking large maps in the client | Used as a separate tool |
+| **uo-offline** (`Klein187/uo-offline`) | ModernUO with a PlayerBots system (weighted behaviors, waypoint graph, daily population curve, 500+ bots online) plus stock ClassicUO and Razor, packaged for Linux, Steam Deck and Windows | GPL-3.0 | Evidence that a populated world can run its bots server-side without clients; Linux and Steam Deck packaging as a target | Ideas only (GPL) |
+| **UOnyx** (`abnr/UOnyx`) | Private repository: a C server with Lua scripting and a Godot client speaking a reduced packet set | None published | Nothing yet; the reduced-packet idea is worth a conversation with its author | Ask first |
+| **GPUI** + `gpui-component` | Rust GPU UI framework; component kit with virtual lists, data tables, docks, Markdown, charts, accessibility | Apache-2.0 | The windowing and UI layer of track B | Dependency |
+
+The protocol and asset details of anima-client, UOTerm and UOMapWeaver were read from their READMEs on 2026-12-12; nothing in them was verified against this shard yet.
+
+## Decision
+
+### 1. Two tracks, one protocol
+
+| | Track A: `notatree-cuo` | Track B: `notatree-client` |
+| :--- | :--- | :--- |
+| Language | C# / FNA (ClassicUO via Navrey) | Rust |
+| Purpose | A playable shard client soon, with raised limits and the rich UI tier | The long-term client: shares the server's codec, runs headless for agents and tests, GPUI for windows |
+| Starts | Now | After track A renders the rich UI tier (§6) |
+| Ends | When track B reaches gameplay parity for this shard's systems | Never, it becomes the client |
+
+Both tracks speak the same wire protocol and announce the same capability bits (§3). The server never knows which track a session runs, only which bits it announced. Vanilla ClassicUO, TazUO and CrossUO stay playable at the vanilla limits (RFC-0010 invariant 4).
+
+### 2. Limits the shard raises
+
+Each raised limit is a capability bit. Without the bit, the server clamps to the vanilla value.
+
+| Limit | Vanilla | Shard target | What changes |
+| :--- | :--- | :--- | :--- |
+| Skills | 58 (`SKILL_COUNT`) | Up to 255 | Skill names, groups and icons come from a shard patch (RFC-0010 §5), not `skills.mul`. `0x3A` already carries a `u16` id. Server: `SKILL_COUNT` becomes a per-session cap |
+| Skill and stat values | 100.0 skill, 225 stat cap | Data-driven | Already `u16` on the wire and in the database; the client stops drawing caps it assumes |
+| View range | 18, `0xC8` clamped by the client (24 in ClassicUO, to verify in the fork) | 24 to 32 | Client clamp and draw distance; server `DEFAULT_AOI_RANGE` becomes per session. Cost is bandwidth and server AOI work, measured before raising |
+| Facets and map sizes | 6 facets with built-in sizes | Server-declared facets and sizes | Upstream `0x10` map definitions (RFC-0010 §6 item 1); facets made in CentrED# or UOMapWeaver |
+| Character slots | 5 to 7 | Server-declared | `0xA9` count and the selection screen layout |
+| Names and labels | 30-byte name fields, Latin-1 in `0x11` and `0x88` | Unicode names | New packets inside the capability family; old packets keep the 30-byte form |
+| Graphic, body and hue ids | `u16` on the wire | Unchanged for now | Raising them touches every item and mobile packet; deferred until art needs it (open question) |
+| Packet size | 64 KiB | Unchanged | UI trees and patches are split into chunks instead |
+
+### 3. Capabilities
+
+RFC-0010 §2 introduced a capability bitset sent after `0x91`. This RFC names the first bits; the packet ID stays RFC-0010's open question.
+
+| Bit | Name | Meaning |
+| :--- | :--- | :--- |
+| 0 | `ui_tree` | Renders the rich UI tier |
+| 1 | `map_defs` | Accepts `0x10` server map definitions |
+| 2 | `patches` | Fetches content-addressed client-data patches |
+| 3 | `skills_ext` | Accepts skill ids ≥ 58 from the skills patch |
+| 4 | `view_ext` | Accepts a view range above 18 |
+| 5 | `unicode_names` | Accepts the Unicode name packets |
+| 6 | `agent_surface` | Exposes state and commands to a local agent (§5) |
+
+The server records the announced bits on the session, clamps every limit for missing bits, and logs the set once per login.
+
+### 4. What the shard client leaves out
+
+Client-side automation (TazUO's auto loot, auto buy and sell, Python and Legion scripts; Razor) is not shipped in either track. On this shard automation belongs to the agents the server already plans for (RFC-0006 B6, RFC-0007), where it is visible, rate-limited and logged. Players who want macros get them from the server-driven UI, not from client scripts the server cannot see. Vanilla clients with Razor still connect; the server does not try to detect them.
+
+### 5. Agents and the headless client
+
+The long-term goal of about 200 AI-driven mobiles is met server-side: they are mobiles in the world, not client sessions, the same way uo-offline runs hundreds of bots inside ModernUO. A client per AI mobile would multiply sockets, AOI work and memory for nothing.
+
+The headless client exists for three other uses:
+
+- **Smoke and load tests.** `uo-smoke` moves onto track B's headless core, and a "populate" mode (the idea from UOTerm) logs in hundreds of scripted sessions to measure the server at the 100-player target.
+- **External agents.** A versioned Observation/Action contract (anima-client's idea), over NDJSON and as MCP tools (UOTerm's idea), lets an outside model play a character the way a player does.
+- **The agent surface in track A.** Navrey's state and command files, extended with open UIs (RFC-0010 §6 item 3), until track B replaces them.
+
+### 6. Track B architecture
+
+| Crate | Role | Source |
+| :--- | :--- | :--- |
+| `uo-protocol`, `uo-types` | The server's existing codec and limits, extended to encode client packets and decode server packets | This repository |
+| `client-core` | Sans-IO world state, movement prediction, pathing, the Observation/Action contract | New, shaped like anima-core |
+| `client-assets` | `.mul` / `.uop` readers and shard patches | anima-assets if it fits, otherwise new |
+| `client-render` | Isometric world renderer on `wgpu`: atlases, hues as a palette lookup in the shader, lighting, depth sorting | New |
+| `client-ui` | GPUI windows: the rich UI tier, journal, paperdoll, containers, skills, chat; built on `gpui-component` | New |
+| `client-headless` | Core plus net, no window; NDJSON bridge and MCP server | New |
+
+GPUI draws quads, paths, text and atlas sprites but does not expose custom shaders. The world view needs them (hue lookups, light maps), so the world is drawn by `client-render` and shown inside a GPUI window. Whether GPUI can show an external `wgpu` texture without a copy is the first spike; if it cannot, the fallback is GPUI for windows over a `wgpu` world pass in the same OS window, and egui stays a second fallback. Every view rule (what a gump shows, how a container sorts) lives in `client-core` so the GPUI client, the headless client and a later web build share it, as UOTerm does with its view crate.
+
+Sharing `uo-protocol` means a packet layout is written once and tested once for both directions, and the wire tests already pinned on the server cover the client.
+
+### 7. Track A changes, in order
+
+This replaces RFC-0010 §6.
+
+1. Merge upstream `0x10` map definitions.
+2. Capability packet with bits 0 to 6, then the UI tree renderer (layout, bindings, patches, events).
+3. Agent surface: open UIs in `/tmp/cuostate.json` and a `ui <instance> <node> <event>` command.
+4. Client-data patch fetching, then the skills patch (bit 3).
+5. View range and Unicode names (bits 4 and 5).
+6. TazUO cherry-picks: grid containers, journal, buff and cooldown bars, TTF fonts, controller support, launcher profiles.
+7. Terrain field streaming (RFC-0009 §8) and the designer overlay.
+8. Linux and Steam Deck builds, following uo-offline's packaging.
+
+## Invariants
+
+1. Every raised limit and every non-vanilla packet sits behind a capability bit; without it the server clamps or stays silent.
+2. Vanilla ClassicUO, TazUO and CrossUO stay playable at vanilla limits.
+3. Track A changes live in isolated directories, so Navrey and ClassicUO upstream merges stay routine.
+4. Neither track ships EA client data. Patches carry only content the shard made.
+5. No AGPL, GPL or unlicensed code is copied into either track. BSD, MIT and Apache-2.0 code keeps its notices.
+6. The client is untrusted (RFC-0002): capability bits widen what the server sends, never what it accepts without validation.
+
+## Alternatives rejected
+
+- **TazUO as the base.** It no longer merges upstream ClassicUO and its features are spread through the code; cherry-picking a few onto Navrey is cheaper than rebasing a diverged fork.
+- **GPUI inside ClassicUO.** Different language and runtime; there is no bridge worth maintaining.
+- **A GPUI-only client now.** Months of rendering and UI work before the shard has the systems to show in it. Track A gives players a client while track B grows.
+- **anima-client as track B's base.** Its core is the right shape, but its renderer is JavaScript and its protocol code duplicates `uo-protocol`. We take its structure and possibly its asset crate, not the whole client.
+- **A Godot client** (as in UOnyx or the Godot ClassicUO port). A second engine and scripting language beside Rust, for no gain over `wgpu` plus GPUI.
+- **One client per AI mobile.** See §5.
+
+## Rollout
+
+1. Track A items 1 and 2, with the RFC-0010 rollout's first rich window.
+2. Track B spike: GPUI window showing a `wgpu` world texture, and `uo-protocol` encoding client packets.
+3. `client-headless` replaces the smoke client's login and walk; populate mode measures 100 sessions.
+4. Track A items 3 to 6 as shard systems need them.
+5. Track B reaches parity for character creation, movement, mobiles in view, skills and status, then replaces track A for new players.
+
+## Open questions
+
+- Can GPUI show an external `wgpu` texture without a copy, on all three desktop platforms?
+- Fork anima-core or build `client-core` on `uo-protocol`? Leaning to the second, borrowing the Observation/Action contract.
+- When do graphic and hue ids above `0xFFFF` become necessary, and which packets would carry them?
+- Is a browser build worth it (GPUI's web target, or `wgpu` on WebGPU), given anima-client dropped its WASM client?
+- Would UOnyx's author share its reduced packet set, and under which license?
