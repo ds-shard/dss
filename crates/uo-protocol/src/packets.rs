@@ -9,7 +9,7 @@ use flate2::Compression;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 use uo_types::packet_table::{CREATE_CHARACTER_EXTENDED_LENGTH, CREATE_CHARACTER_LENGTH};
-use uo_types::{ClientVersion, Direction, Facet, Layer, Notoriety, Point3D, Serial};
+use uo_types::{ClientVersion, Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock};
 
 use crate::codec::{PacketReader, PacketWriter, ProtocolError};
 
@@ -73,6 +73,57 @@ pub struct MobileItem {
     /// Item hue.
     pub hue: u16,
 }
+
+/// One skill as packet `0x3A` (Skill List / Skill Update) carries it to the client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SkillEntry {
+    /// Zero-based skill id. The full list (`0x3A` type `0x02`) writes it plus one on the wire.
+    pub id: u16,
+    /// Displayed value in tenths, with modifiers.
+    pub value: u16,
+    /// Base value in tenths.
+    pub base: u16,
+    /// Which way the skill may move.
+    pub lock: SkillLock,
+    /// Cap in tenths.
+    pub cap: u16,
+}
+
+/// What a `0x34` (Get Player Status) asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusRequest {
+    /// The status bar, `0x11` (type `0x04`).
+    Status,
+    /// The skill list, `0x3A` (type `0x05`).
+    Skills,
+    /// A type no known client sends.
+    Other(u8),
+}
+
+impl StatusRequest {
+    const fn from_wire(raw: u8) -> Self {
+        match raw {
+            0x04 => Self::Status,
+            0x05 => Self::Skills,
+            other => Self::Other(other),
+        }
+    }
+
+    const fn to_wire(self) -> u8 {
+        match self {
+            Self::Status => 0x04,
+            Self::Skills => 0x05,
+            Self::Other(raw) => raw,
+        }
+    }
+}
+
+/// `0x3A` type of the full skill list with caps (ModernUO `SkillUpdate`).
+const SKILL_LIST_WITH_CAPS: u8 = 0x02;
+/// `0x3A` type of one skill's update with its cap (ModernUO `SkillChange`).
+const SKILL_UPDATE_WITH_CAP: u8 = 0xDF;
+/// The pattern every `0x34` starts with.
+const STATUS_REQUEST_PATTERN: u32 = 0xEDED_EDED;
 
 /// One character slot in packet `0xA9` (Character List).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -299,6 +350,20 @@ pub enum ClientPacket {
         /// Fastwalk prevention key.
         fastwalk_key: u32,
     },
+    /// `0x34` (10 bytes): Get Player Status, the status bar or the skill list of a mobile.
+    StatusRequest {
+        /// What is asked for.
+        request: StatusRequest,
+        /// The mobile it is asked for.
+        serial: Serial,
+    },
+    /// `0x3A` (dynamic, 6 bytes): the arrow beside a skill in the skill window was changed.
+    SkillLockRequest {
+        /// Zero-based skill id.
+        skill: u16,
+        /// The new lock.
+        lock: SkillLock,
+    },
     /// `0x72` (5 bytes): Request War/Peace Mode toggle.
     WarModeRequest {
         /// `true` for combat/war mode, `false` for peace mode.
@@ -511,6 +576,16 @@ pub enum ServerPacket {
         /// Serial to remove.
         serial: Serial,
     },
+    /// `0x3A` type `0x02` (dynamic): every skill of the player, with caps. Ends with a `0` id.
+    SkillList {
+        /// The skills, in wire order.
+        skills: Vec<SkillEntry>,
+    },
+    /// `0x3A` type `0xDF` (13 bytes): one skill of the player changed, with its cap.
+    SkillUpdate {
+        /// The skill.
+        skill: SkillEntry,
+    },
     /// `0x72` (5 bytes): War Mode confirmation.
     WarModeAck {
         /// Current war mode state.
@@ -550,6 +625,33 @@ pub enum ServerPacket {
         /// Indexed text strings (UTF-16BE length-prefixed inside zlib block).
         texts: Vec<String>,
     },
+}
+
+/// Writes the part of a `0x3A` skill after its id: value, base, lock and cap.
+fn write_skill_values(w: &mut PacketWriter, skill: &SkillEntry) {
+    w.write_u16_be(skill.value);
+    w.write_u16_be(skill.base);
+    w.write_u8(skill.lock.to_wire());
+    w.write_u16_be(skill.cap);
+}
+
+/// Reads the part of a `0x3A` skill after its id, for the skill with zero-based `id`.
+fn read_skill_values(r: &mut PacketReader<'_>, id: u16) -> Result<SkillEntry, ProtocolError> {
+    let value = r.read_u16_be()?;
+    let base = r.read_u16_be()?;
+    let raw_lock = r.read_u8()?;
+    let lock = SkillLock::from_wire(raw_lock).ok_or(ProtocolError::FieldOutOfRange {
+        field: "0x3A skill lock",
+        value: u32::from(raw_lock),
+    })?;
+    let cap = r.read_u16_be()?;
+    Ok(SkillEntry {
+        id,
+        value,
+        base,
+        lock,
+        cap,
+    })
 }
 
 /// Decodes a complete framed Client -> Server packet slice.
@@ -646,6 +748,22 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
             let war_mode = r.read_u8()? != 0;
             r.skip(3)?; // 0x00, 0x32, 0x00
             Ok(ClientPacket::WarModeRequest { war_mode })
+        }
+        0x34 => {
+            let _pattern = r.read_u32_be()?; // 0xEDEDEDED
+            let request = StatusRequest::from_wire(r.read_u8()?);
+            let serial = r.read_serial()?;
+            Ok(ClientPacket::StatusRequest { request, serial })
+        }
+        0x3A => {
+            let _len = r.read_u16_be()?;
+            let skill = r.read_u16_be()?;
+            let raw_lock = r.read_u8()?;
+            let lock = SkillLock::from_wire(raw_lock).ok_or(ProtocolError::FieldOutOfRange {
+                field: "0x3A skill lock",
+                value: u32::from(raw_lock),
+            })?;
+            Ok(ClientPacket::SkillLockRequest { skill, lock })
         }
         0xAD => decode_unicode_speech_request(&mut r),
         0xBF => {
@@ -932,6 +1050,19 @@ pub fn encode_client_packet(pkt: &ClientPacket) -> Result<Vec<u8>, ProtocolError
             let mut w = PacketWriter::fixed(0x72, 5);
             w.write_u8(u8::from(*war_mode));
             w.write_bytes(&[0x00, 0x32, 0x00]);
+            w.finish()
+        }
+        ClientPacket::StatusRequest { request, serial } => {
+            let mut w = PacketWriter::fixed(0x34, 10);
+            w.write_u32_be(STATUS_REQUEST_PATTERN);
+            w.write_u8(request.to_wire());
+            w.write_serial(*serial);
+            w.finish()
+        }
+        ClientPacket::SkillLockRequest { skill, lock } => {
+            let mut w = PacketWriter::dynamic(0x3A, 6);
+            w.write_u16_be(*skill);
+            w.write_u8(lock.to_wire());
             w.finish()
         }
         ClientPacket::UnicodeSpeechRequest {
@@ -1271,6 +1402,31 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
             let mut w = PacketWriter::fixed(0x72, 5);
             w.write_u8(u8::from(*war_mode));
             w.write_bytes(&[0x00, 0x32, 0x00]);
+            w.finish()
+        }
+        ServerPacket::SkillList { skills } => {
+            let mut w = PacketWriter::dynamic(0x3A, 6 + skills.len() * 9);
+            w.write_u8(SKILL_LIST_WITH_CAPS);
+            for skill in skills {
+                // The full list counts skills from one, so a `0` id can end it.
+                let wire_id = skill
+                    .id
+                    .checked_add(1)
+                    .ok_or(ProtocolError::FieldOutOfRange {
+                        field: "0x3A skill id",
+                        value: u32::from(skill.id),
+                    })?;
+                w.write_u16_be(wire_id);
+                write_skill_values(&mut w, skill);
+            }
+            w.write_u16_be(0); // end of the list
+            w.finish()
+        }
+        ServerPacket::SkillUpdate { skill } => {
+            let mut w = PacketWriter::dynamic(0x3A, 13);
+            w.write_u8(SKILL_UPDATE_WITH_CAP);
+            w.write_u16_be(skill.id);
+            write_skill_values(&mut w, skill);
             w.finish()
         }
         ServerPacket::UnicodeMessage {
@@ -1661,6 +1817,32 @@ pub fn decode_server_packet(
             let war_mode = r.read_u8()? != 0;
             r.skip(3)?;
             Ok(ServerPacket::WarModeAck { war_mode })
+        }
+        0x3A => {
+            let _len = r.read_u16_be()?;
+            match r.read_u8()? {
+                SKILL_LIST_WITH_CAPS => {
+                    let mut skills = Vec::new();
+                    loop {
+                        let wire_id = r.read_u16_be()?;
+                        if wire_id == 0 {
+                            break;
+                        }
+                        skills.push(read_skill_values(&mut r, wire_id - 1)?);
+                    }
+                    Ok(ServerPacket::SkillList { skills })
+                }
+                SKILL_UPDATE_WITH_CAP => {
+                    let id = r.read_u16_be()?;
+                    Ok(ServerPacket::SkillUpdate {
+                        skill: read_skill_values(&mut r, id)?,
+                    })
+                }
+                other => Err(ProtocolError::FieldOutOfRange {
+                    field: "0x3A skill list type",
+                    value: u32::from(other),
+                }),
+            }
         }
         0xAE => {
             let _len = r.read_u16_be()?;
@@ -2185,6 +2367,140 @@ mod tests {
         assert_eq!(
             decode_server_packet(&wire, ClientVersion::DEFAULT_CLASSIC_UO),
             Ok(naked)
+        );
+    }
+
+    fn skill(id: u16, base: u16, lock: SkillLock) -> SkillEntry {
+        SkillEntry {
+            id,
+            value: base,
+            base,
+            lock,
+            cap: 1000,
+        }
+    }
+
+    #[test]
+    fn skill_list_0x3a_counts_ids_from_one_and_ends_with_zero() {
+        let list = ServerPacket::SkillList {
+            skills: vec![
+                skill(0, 500, SkillLock::Up),
+                skill(57, 300, SkillLock::Locked),
+            ],
+        };
+        let wire = encode_server_packet(&list).expect("encode 0x3A list");
+        assert_eq!(
+            wire,
+            [
+                0x3A, 0x00, 0x18, 0x02, // id, length, full list with caps
+                0x00, 0x01, 0x01, 0xF4, 0x01, 0xF4, 0x00, 0x03, 0xE8, // skill 0 as 1
+                0x00, 0x3A, 0x01, 0x2C, 0x01, 0x2C, 0x02, 0x03, 0xE8, // skill 57 as 58
+                0x00, 0x00, // end
+            ]
+        );
+        assert_eq!(
+            decode_server_packet(&wire, ClientVersion::DEFAULT_CLASSIC_UO),
+            Ok(list)
+        );
+
+        for cut in 1..wire.len() {
+            assert!(
+                decode_server_packet(&wire[..cut], ClientVersion::DEFAULT_CLASSIC_UO).is_err(),
+                "a 0x3A cut at {cut} must err"
+            );
+        }
+
+        let unsendable = ServerPacket::SkillList {
+            skills: vec![skill(u16::MAX, 0, SkillLock::Up)],
+        };
+        assert!(matches!(
+            encode_server_packet(&unsendable),
+            Err(ProtocolError::FieldOutOfRange { .. })
+        ));
+    }
+
+    #[test]
+    fn skill_update_0x3a_keeps_the_id_zero_based() {
+        let update = ServerPacket::SkillUpdate {
+            skill: skill(25, 300, SkillLock::Down),
+        };
+        let wire = encode_server_packet(&update).expect("encode 0x3A update");
+        assert_eq!(
+            wire,
+            [
+                0x3A, 0x00, 0x0D, 0xDF, 0x00, 0x19, 0x01, 0x2C, 0x01, 0x2C, 0x01, 0x03, 0xE8
+            ]
+        );
+        assert_eq!(
+            decode_server_packet(&wire, ClientVersion::DEFAULT_CLASSIC_UO),
+            Ok(update)
+        );
+
+        let mut bad_lock = wire.clone();
+        bad_lock[10] = 0x03;
+        assert!(matches!(
+            decode_server_packet(&bad_lock, ClientVersion::DEFAULT_CLASSIC_UO),
+            Err(ProtocolError::FieldOutOfRange { .. })
+        ));
+        let mut bad_type = wire;
+        bad_type[3] = 0x05;
+        assert!(matches!(
+            decode_server_packet(&bad_type, ClientVersion::DEFAULT_CLASSIC_UO),
+            Err(ProtocolError::FieldOutOfRange { .. })
+        ));
+    }
+
+    #[test]
+    fn skill_lock_request_0x3a_round_trips_and_rejects_unknown_locks() {
+        let request = ClientPacket::SkillLockRequest {
+            skill: 25,
+            lock: SkillLock::Locked,
+        };
+        let wire = encode_client_packet(&request).expect("encode 0x3A request");
+        assert_eq!(wire, [0x3A, 0x00, 0x06, 0x00, 0x19, 0x02]);
+        assert_eq!(decode_client_packet(&wire), Ok(request));
+
+        assert!(matches!(
+            decode_client_packet(&[0x3A, 0x00, 0x06, 0x00, 0x19, 0x07]),
+            Err(ProtocolError::FieldOutOfRange { .. })
+        ));
+        for cut in 1..wire.len() {
+            assert!(decode_client_packet(&wire[..cut]).is_err(), "cut {cut}");
+        }
+    }
+
+    #[test]
+    fn status_request_0x34_reads_the_type_and_serial() {
+        let wire = [0x34, 0xED, 0xED, 0xED, 0xED, 0x05, 0x00, 0x00, 0x00, 0x01];
+        let skills = ClientPacket::StatusRequest {
+            request: StatusRequest::Skills,
+            serial: Serial(1),
+        };
+        assert_eq!(decode_client_packet(&wire), Ok(skills.clone()));
+        assert_eq!(encode_client_packet(&skills).expect("encode 0x34"), wire);
+
+        let mut status = wire;
+        status[5] = 0x04;
+        assert_eq!(
+            decode_client_packet(&status),
+            Ok(ClientPacket::StatusRequest {
+                request: StatusRequest::Status,
+                serial: Serial(1),
+            })
+        );
+        let mut odd = wire;
+        odd[5] = 0x09;
+        let decoded = decode_client_packet(&odd);
+        assert_eq!(
+            decoded,
+            Ok(ClientPacket::StatusRequest {
+                request: StatusRequest::Other(0x09),
+                serial: Serial(1),
+            })
+        );
+        assert_eq!(
+            encode_client_packet(&decoded.expect("decoded")).expect("encode"),
+            odd
         );
     }
 }

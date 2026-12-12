@@ -21,10 +21,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, params};
 use uo_ecsr::{
     Body, EquipSlot, Facing, Hue, LiftOrigin, Name, PlayerCharacter, Position, PrefabSnapshot,
-    RelationKind, RelationTarget, SNAPSHOT_FORMAT_VERSION, SerialCursors, SnapshotComponent,
-    SnapshotEntity, SnapshotRelation, Stats, Vitals, WarMode, Weight, WorldSnapshot,
+    RelationKind, RelationTarget, SNAPSHOT_FORMAT_VERSION, SerialCursors, SkillValue, Skills,
+    SnapshotComponent, SnapshotEntity, SnapshotRelation, Stats, Vitals, WarMode, Weight,
+    WorldSnapshot,
 };
-use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial};
+use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock};
 
 use crate::WorldDb;
 use crate::error::DbError;
@@ -202,6 +203,7 @@ fn rich_snapshot() -> WorldSnapshot {
                         online: true,
                     }),
                     position(1, 2, -3),
+                    skills(&[(57, u16::MAX, SkillLock::Locked)]),
                     stats(1, 2, 3),
                     vitals(1, 2, 3, 4, 5, 6),
                     war_mode(false, Notoriety::Invulnerable),
@@ -230,6 +232,11 @@ fn rich_snapshot() -> WorldSnapshot {
                         slot: 0,
                         online: false,
                     }),
+                    skills(&[
+                        (1, 500, SkillLock::Up),
+                        (25, 300, SkillLock::Locked),
+                        (40, 0, SkillLock::Down),
+                    ]),
                 ],
             ),
             entity(
@@ -481,6 +488,15 @@ fn lift(origin: LiftOrigin) -> SnapshotComponent {
 
 fn weight(value: u16) -> SnapshotComponent {
     SnapshotComponent::Weight(Weight(value))
+}
+
+/// Skills with the given `(zero-based id, base, lock)` entries; every other skill at `0.0`, `Up`.
+fn skills(entries: &[(u8, u16, SkillLock)]) -> SnapshotComponent {
+    let mut skills = Skills::default();
+    for &(skill, base, lock) in entries {
+        skills.0[usize::from(skill)] = SkillValue { base, lock };
+    }
+    SnapshotComponent::Skills(Box::new(skills))
 }
 
 fn stats(str_val: u16, dex_val: u16, int_val: u16) -> SnapshotComponent {

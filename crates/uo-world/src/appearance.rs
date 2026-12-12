@@ -8,7 +8,7 @@
 
 use uo_ecsr::{CharacterLook, Stats, WornLook};
 use uo_protocol::{CharacterCreation, LoginPopup};
-use uo_types::{ClientVersion, Layer};
+use uo_types::{ClientVersion, Layer, SKILL_COUNT};
 
 /// Shortest character name.
 pub(crate) const MIN_NAME_LEN: usize = 2;
@@ -86,7 +86,38 @@ pub(crate) fn settle_look(request: &CharacterCreation, version: ClientVersion) -
         hue,
         stats: settle_stats(request),
         worn,
+        skills: settle_skills(request),
     }
+}
+
+/// Highest value one starting skill may take on the creation screen.
+const MAX_STARTING_SKILL: u8 = 50;
+
+/// The starting skills asked for, as `(skill id, base in tenths)` without the zero ones, when
+/// they are ones the screen could have sent: each at most 50, no skill twice, adding up to 100
+/// (three-skill screens) or 120 (four-skill screens), as ModernUO checks them. Otherwise none
+/// (RFC-0015).
+fn settle_skills(request: &CharacterCreation) -> Vec<(u8, u16)> {
+    let chosen: Vec<(u8, u8)> = request
+        .skills
+        .iter()
+        .copied()
+        .filter(|&(_, value)| value > 0)
+        .collect();
+    let in_range = chosen
+        .iter()
+        .all(|&(skill, value)| usize::from(skill) < SKILL_COUNT && value <= MAX_STARTING_SKILL);
+    let mut ids: Vec<u8> = chosen.iter().map(|&(skill, _)| skill).collect();
+    ids.sort_unstable();
+    let distinct = ids.windows(2).all(|pair| pair[0] != pair[1]);
+    let total: u16 = chosen.iter().map(|&(_, value)| u16::from(value)).sum();
+    if !(in_range && distinct && (total == 100 || total == 120)) {
+        return Vec::new();
+    }
+    chosen
+        .into_iter()
+        .map(|(skill, value)| (skill, u16::from(value) * 10))
+        .collect()
 }
 
 /// Reads the race and sex the screen packs into one byte. Clients from 7.0.0.0 on count humans
@@ -332,6 +363,36 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn starting_skills_are_kept_only_when_the_screen_could_send_them() {
+        let skills = |skills: Vec<(u8, u8)>| {
+            settle_skills(&CharacterCreation {
+                skills,
+                ..request()
+            })
+        };
+        assert_eq!(
+            skills(vec![(1, 50), (2, 50), (3, 0), (4, 0)]),
+            [(1, 500), (2, 500)]
+        );
+        assert_eq!(
+            skills(vec![(0, 50), (25, 30), (43, 40)]),
+            [(0, 500), (25, 300), (43, 400)]
+        );
+        assert_eq!(
+            skills(vec![(1, 50), (2, 30), (3, 30), (4, 10)]),
+            [(1, 500), (2, 300), (3, 300), (4, 100)]
+        );
+        // A skill past 50, the same skill twice, an unknown skill or a wrong total gives none.
+        assert!(skills(vec![(1, 60), (2, 40), (3, 0), (4, 0)]).is_empty());
+        assert!(skills(vec![(1, 50), (1, 50), (3, 0), (4, 0)]).is_empty());
+        assert!(skills(vec![(58, 50), (2, 50), (3, 0), (4, 0)]).is_empty());
+        assert!(skills(vec![(1, 50), (2, 40), (3, 0), (4, 0)]).is_empty());
+        assert!(skills(Vec::new()).is_empty());
+        // A zero skill may repeat another's id, as the screen leaves unused slots at zero.
+        assert_eq!(skills(vec![(1, 50), (2, 50), (1, 0)]), [(1, 500), (2, 500)]);
     }
 
     #[test]

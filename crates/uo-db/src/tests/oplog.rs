@@ -5,7 +5,7 @@ use uo_ecsr::{
     CharacterLook, CommandRejection, ComponentKind, EcsrWorld, Fact, GameCommand, Hue,
     RelationKind, RelationTarget, SnapshotComponent, SnapshotRelation, Stats, WornLook,
 };
-use uo_types::{Direction, Facet, Layer, Point3D, Serial};
+use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock};
 
 use super::{count, empty_snapshot, raw, rich_snapshot};
 use crate::schema::{MIGRATIONS, migrate};
@@ -522,11 +522,20 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
                         graphic: 0x203B,
                         hue: 0x044E,
                     }],
+                    skills: vec![(1, 500), (25, 300)],
                 }),
             },
             Ok(()),
         ),
         record(GameCommand::DeleteCharacter { mobile }, Ok(())),
+        record(
+            GameCommand::SetSkillLock {
+                mobile,
+                skill: 25,
+                lock: SkillLock::Locked,
+            },
+            Ok(()),
+        ),
     ]
 }
 
@@ -616,6 +625,33 @@ fn every_command_kind_round_trips_through_the_log() -> Result<(), DbError> {
 }
 
 #[test]
+fn a_look_logged_before_starting_skills_replays_with_none() -> Result<(), DbError> {
+    let db = WorldDb::open_in_memory()?;
+    let json = concat!(
+        r#"{"account":7,"slot":1,"name":"Bo","look":{"body":401,"hue":33770,"#,
+        r#""str":40,"dex":30,"int":20,"worn":[]},"result":"ok"}"#
+    );
+    raw(
+        &db,
+        &format!(
+            "INSERT INTO ops (tick, seq, kind, payload) VALUES (1, 0, 104, CAST('{json}' AS BLOB));"
+        ),
+    );
+    let commands = db.commands_after(0)?;
+    let [command] = commands.as_slice() else {
+        panic!("one command, got {commands:?}");
+    };
+    let GameCommand::CreateCharacter {
+        look: Some(look), ..
+    } = &command.record.command
+    else {
+        panic!("a creation with a look, got {command:?}");
+    };
+    assert!(look.skills.is_empty());
+    Ok(())
+}
+
+#[test]
 fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
     let mut db = WorldDb::open_in_memory()?;
     let entries: Vec<LogEntry> = every_kind_of_command()
@@ -631,8 +667,11 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
         stmt.query_map([], |row| row.get(0))?
             .collect::<Result<_, _>>()?
     };
-    assert_eq!(kinds, [100, 102, 102, 103, 101, 104, 105, 106, 104, 107]);
-    let payloads: Vec<String> = (1..=10).map(|id| payload_of(&db, id)).collect();
+    assert_eq!(
+        kinds,
+        [100, 102, 102, 103, 101, 104, 105, 106, 104, 107, 108]
+    );
+    let payloads: Vec<String> = (1..=11).map(|id| payload_of(&db, id)).collect();
     assert_eq!(
         payloads,
         [
@@ -646,10 +685,11 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             r#"{"mobile":"0x00000001","result":"failed"}"#,
             concat!(
                 r#"{"account":7,"slot":1,"name":"Bo","look":{"body":401,"hue":33770,"#,
-                r#""str":40,"dex":30,"int":20,"worn":[{"layer":11,"graphic":8251,"hue":1102}]},"#,
-                r#""result":"ok"}"#
+                r#""str":40,"dex":30,"int":20,"worn":[{"layer":11,"graphic":8251,"hue":1102}],"#,
+                r#""skills":[{"skill":1,"base":500},{"skill":25,"base":300}]},"result":"ok"}"#
             ),
             r#"{"mobile":"0x00000001","result":"ok"}"#,
+            r#"{"mobile":"0x00000001","skill":25,"lock":2,"result":"ok"}"#,
         ]
     );
     Ok(())
@@ -725,6 +765,20 @@ fn malformed_command_rows_are_errors_that_name_the_row() -> Result<(), DbError> 
             "103",
             r#"{"mobile":"zz","war_mode":true,"result":"ok"}"#,
             "invalid serial",
+        ),
+        (
+            "104",
+            concat!(
+                r#"{"account":7,"slot":1,"name":"Bo","look":{"body":401,"hue":33770,"#,
+                r#""str":40,"dex":30,"int":20,"worn":[],"skills":[{"skill":58,"base":500}]},"#,
+                r#""result":"ok"}"#
+            ),
+            "unknown skill 58",
+        ),
+        (
+            "108",
+            r#"{"mobile":"0x00000001","skill":1,"lock":3,"result":"ok"}"#,
+            "unknown skill lock 3",
         ),
     ];
     for (kind, json, expected) in planted {

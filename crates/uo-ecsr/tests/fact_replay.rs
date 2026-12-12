@@ -7,7 +7,7 @@
 #![allow(clippy::expect_used)]
 
 use uo_ecsr::{EcsrWorld, Fact};
-use uo_types::{Direction, Facet, Layer, Point3D, Serial};
+use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock};
 
 /// Small deterministic generator (64-bit LCG); no `rand` dependency, same walk on every run.
 struct Lcg(u64);
@@ -69,7 +69,7 @@ fn step(
     let mobile2 = any(rng, mobiles);
     let item = any(rng, items);
     let item2 = any(rng, items);
-    match rng.below(19) {
+    match rng.below(20) {
         0 => {
             let prefab = rng.pick(&[None, Some("Human"), Some("NoSuchPrefab")]);
             let body = rng.pick(&[None, Some(0x0009u16)]);
@@ -162,6 +162,12 @@ fn step(
                 .player_character(mobile)
                 .is_some_and(|c| c.online != online);
             w.set_character_online(mobile, online).is_ok() && changes
+        }
+        18 => {
+            // Skill ids past the last skill (57) are refused.
+            let skill = u8::try_from(rng.below(60)).unwrap_or(0);
+            let lock = rng.pick(&SkillLock::ALL);
+            w.set_skill_lock(mobile, skill, lock).is_ok()
         }
         _ => {
             // Only a new faction is a mutation; an existing one changes nothing.
@@ -413,6 +419,57 @@ fn a_dressed_character_replays_and_is_deleted_with_its_clothes() {
         assert!(!w.contains(gone), "{gone} is gone");
     }
     assert!(w.characters_of(7).is_empty());
+
+    let replayed = replay(&start, &w.drain_facts());
+    assert_eq!(replayed.snapshot(), w.snapshot());
+}
+
+#[test]
+fn skills_and_their_locks_replay() {
+    let mut w = EcsrWorld::new();
+    w.set_fact_recording(true);
+    let start = w.snapshot();
+    let pos = Point3D { x: 20, y: 20, z: 0 };
+    let hero = w
+        .spawn_character(7, 0, "Hero", Facet::Felucca, pos)
+        .expect("spawn character");
+    assert_eq!(
+        w.skills_of(hero).expect("skills"),
+        uo_ecsr::Skills::default(),
+        "a mobile without skills of its own has every skill at 0.0, free to rise"
+    );
+
+    let mut skills = uo_ecsr::Skills::default();
+    skills.0[1].base = 500;
+    skills.0[25].base = 300;
+    w.set_skills(hero, skills).expect("skills");
+    w.set_skill_lock(hero, 25, SkillLock::Locked).expect("lock");
+    w.set_skill_lock(hero, 40, SkillLock::Down).expect("lock");
+    assert!(
+        w.set_skill_lock(hero, 58, SkillLock::Up).is_err(),
+        "no skill 58"
+    );
+    let item = w.spawn_item("Thing", None, None).expect("item");
+    assert!(
+        w.set_skill_lock(item, 1, SkillLock::Up).is_err(),
+        "items have no skills"
+    );
+
+    let now = w.skills_of(hero).expect("skills");
+    assert_eq!(
+        now.get(1).map(|s| (s.base, s.lock)),
+        Some((500, SkillLock::Up))
+    );
+    assert_eq!(
+        now.get(25).map(|s| (s.base, s.lock)),
+        Some((300, SkillLock::Locked))
+    );
+    assert_eq!(
+        now.get(40).map(|s| (s.base, s.lock)),
+        Some((0, SkillLock::Down))
+    );
+    assert_eq!(now.get(58), None);
+    assert_eq!(now.total(), 800);
 
     let replayed = replay(&start, &w.drain_facts());
     assert_eq!(replayed.snapshot(), w.snapshot());

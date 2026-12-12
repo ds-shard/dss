@@ -32,7 +32,7 @@ use uo_ecsr::{
     CharacterLook, CommandRejection, ComponentKind, Fact, GameCommand, RelationKind,
     RelationTarget, SnapshotRelation, Stats, WorldSnapshot, WornLook,
 };
-use uo_types::{Direction, Layer};
+use uo_types::{Direction, Layer, SKILL_COUNT, SkillLock};
 
 use crate::WorldDb;
 use crate::branch::active_branch;
@@ -239,6 +239,7 @@ enum CommandKind {
     LogIn = 105,
     LogOut = 106,
     DeleteCharacter = 107,
+    SetSkillLock = 108,
 }
 
 impl CommandKind {
@@ -252,6 +253,7 @@ impl CommandKind {
             GameCommand::LogIn { .. } => Self::LogIn,
             GameCommand::LogOut { .. } => Self::LogOut,
             GameCommand::DeleteCharacter { .. } => Self::DeleteCharacter,
+            GameCommand::SetSkillLock { .. } => Self::SetSkillLock,
         }
     }
 
@@ -269,6 +271,7 @@ impl CommandKind {
             105 => Self::LogIn,
             106 => Self::LogOut,
             107 => Self::DeleteCharacter,
+            108 => Self::SetSkillLock,
             _ => return None,
         })
     }
@@ -306,7 +309,8 @@ struct CreateCharacterJson {
     result: String,
 }
 
-/// `{"body": 400, "hue": 33770, "str": 60, "dex": 10, "int": 20, "worn": [...]}`
+/// `{"body": 400, "hue": 33770, "str": 60, "dex": 10, "int": 20, "worn": [...], "skills": [...]}`;
+/// `skills` is left out when the character starts with none (and in records older than it).
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CharacterLookJson {
@@ -319,6 +323,26 @@ struct CharacterLookJson {
     #[serde(rename = "int")]
     intelligence: u16,
     worn: Vec<WornLookJson>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    skills: Vec<StartingSkillJson>,
+}
+
+/// `{"skill": 1, "base": 500}`: a zero-based skill id and its base value in tenths.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StartingSkillJson {
+    skill: u8,
+    base: u16,
+}
+
+/// `{"mobile": "0x00000001", "skill": 1, "lock": 2, "result": "ok"}`; `lock` is the wire code.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetSkillLockJson {
+    mobile: String,
+    skill: u8,
+    lock: u8,
+    result: String,
 }
 
 /// `{"layer": 11, "graphic": 8251, "hue": 1102}`; `layer` is the wire code.
@@ -347,6 +371,11 @@ impl From<&CharacterLook> for CharacterLookJson {
                     hue: worn.hue,
                 })
                 .collect(),
+            skills: look
+                .skills
+                .iter()
+                .map(|&(skill, base)| StartingSkillJson { skill, base })
+                .collect(),
         }
     }
 }
@@ -366,6 +395,17 @@ impl CharacterLookJson {
                     .ok_or_else(|| format!("unknown layer {}", worn.layer))
             })
             .collect::<Result<_, _>>()?;
+        let skills = self
+            .skills
+            .into_iter()
+            .map(|entry| {
+                if usize::from(entry.skill) < SKILL_COUNT {
+                    Ok((entry.skill, entry.base))
+                } else {
+                    Err(format!("unknown skill {}", entry.skill))
+                }
+            })
+            .collect::<Result<_, _>>()?;
         Ok(CharacterLook {
             body: self.body,
             hue: self.hue,
@@ -375,6 +415,7 @@ impl CharacterLookJson {
                 int_val: self.intelligence,
             },
             worn,
+            skills,
         })
     }
 }
@@ -1173,6 +1214,16 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             look: look.as_ref().map(CharacterLookJson::from),
             result,
         }),
+        GameCommand::SetSkillLock {
+            mobile,
+            skill,
+            lock,
+        } => serde_json::to_vec(&SetSkillLockJson {
+            mobile: mobile.to_string(),
+            skill: *skill,
+            lock: lock.to_wire(),
+            result,
+        }),
         // Same payload shape as `LeaveWorld`: a mobile and a result.
         GameCommand::LogIn { mobile }
         | GameCommand::LogOut { mobile }
@@ -1251,6 +1302,19 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                         .map(CharacterLookJson::into_look)
                         .transpose()
                         .map_err(|err| context.error(err))?,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::SetSkillLock => {
+            let json: SetSkillLockJson = parse_payload(payload, context)?;
+            let lock = SkillLock::from_wire(json.lock)
+                .ok_or_else(|| context.error(format_args!("unknown skill lock {}", json.lock)))?;
+            CommandRecord {
+                command: GameCommand::SetSkillLock {
+                    mobile: serial(&json.mobile)?,
+                    skill: json.skill,
+                    lock,
                 },
                 result: result(&json.result)?,
             }

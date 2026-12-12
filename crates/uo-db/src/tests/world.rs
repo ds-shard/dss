@@ -190,6 +190,20 @@ fn saved_rows_follow_the_relational_layout() -> Result<(), DbError> {
         )
     );
 
+    let skills: String = db.conn.query_row(
+        "SELECT data_json FROM components WHERE serial = ?1 AND component_type = 'Skills'",
+        [ALDRIC],
+        |row| row.get(0),
+    )?;
+    assert_eq!(
+        skills,
+        concat!(
+            r#"{"skills":[{"skill":1,"base":500,"lock":"Up"},"#,
+            r#"{"skill":25,"base":300,"lock":"Locked"},{"skill":40,"base":0,"lock":"Down"}]}"#
+        ),
+        "only skills that differ from 0.0 and Up are stored"
+    );
+
     let stored_relation: (i64, String, String, Option<String>) = db.conn.query_row(
         "SELECT subject_serial, relation, object_key, payload_json FROM relations \
          WHERE subject_serial = ?1 AND relation = 'ContainedIn'",
@@ -581,6 +595,24 @@ fn unknown_uo_types_enum_names_are_rejected() -> Result<(), DbError> {
             DAGGER,
             r#"{"Equipped": {"mobile": "0x00000002", "layer": "Hat"}}"#,
             "unknown layer \"Hat\"",
+        ),
+        (
+            "Skills",
+            ALDRIC,
+            r#"{"skills": [{"skill": 1, "base": 500, "lock": "Sideways"}]}"#,
+            "unknown skill lock \"Sideways\"",
+        ),
+        (
+            "Skills",
+            ALDRIC,
+            r#"{"skills": [{"skill": 58, "base": 500, "lock": "Up"}]}"#,
+            "unknown skill 58",
+        ),
+        (
+            "Skills",
+            ALDRIC,
+            r#"{"skills": [{"skill": 1, "base": 5, "lock": "Up"}, {"skill": 1, "base": 6, "lock": "Up"}]}"#,
+            "skill 1 listed twice",
         ),
     ];
     for (type_name, serial, json, fragment) in cases {

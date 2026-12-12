@@ -8,7 +8,7 @@
 //! Commands address mobiles by [`Serial`] and never carry a Flecs `Entity` id or a network
 //! session. Connection plumbing (ping, seed, auth relay) is not a command.
 
-use uo_types::{Direction, Layer, Serial};
+use uo_types::{Direction, Layer, Serial, SkillLock};
 
 use crate::components::Stats;
 
@@ -25,6 +25,9 @@ pub struct CharacterLook {
     pub stats: Stats,
     /// Items the character starts wearing (hair, beard, clothes).
     pub worn: Vec<WornLook>,
+    /// Starting skills as `(zero-based skill id, base in tenths)`; every other skill starts at
+    /// `0.0` (RFC-0015).
+    pub skills: Vec<(u8, u16)>,
 }
 
 /// One item a new character starts wearing.
@@ -86,6 +89,15 @@ pub enum GameCommand {
         /// The character.
         mobile: Serial,
     },
+    /// A mobile sets which way one of its skills may move (RFC-0015).
+    SetSkillLock {
+        /// The mobile.
+        mobile: Serial,
+        /// Zero-based skill id.
+        skill: u8,
+        /// The new lock.
+        lock: SkillLock,
+    },
     /// A mobile enters or leaves war mode.
     SetWarMode {
         /// The mobile whose war mode changes.
@@ -107,6 +119,7 @@ impl GameCommand {
             | Self::LogIn { mobile }
             | Self::LogOut { mobile }
             | Self::Move { mobile, .. }
+            | Self::SetSkillLock { mobile, .. }
             | Self::SetWarMode { mobile, .. } => Some(*mobile),
         }
     }
