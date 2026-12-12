@@ -2435,6 +2435,12 @@ mod tests {
             decode_server_packet(&wire, ClientVersion::DEFAULT_CLASSIC_UO),
             Ok(update)
         );
+        for cut in 1..wire.len() {
+            assert!(
+                decode_server_packet(&wire[..cut], ClientVersion::DEFAULT_CLASSIC_UO).is_err(),
+                "a 0x3A update cut at {cut} must err"
+            );
+        }
 
         let mut bad_lock = wire.clone();
         bad_lock[10] = 0x03;
@@ -2478,6 +2484,12 @@ mod tests {
         };
         assert_eq!(decode_client_packet(&wire), Ok(skills.clone()));
         assert_eq!(encode_client_packet(&skills).expect("encode 0x34"), wire);
+        for cut in 1..wire.len() {
+            assert!(
+                decode_client_packet(&wire[..cut]).is_err(),
+                "a 0x34 cut at {cut} must err"
+            );
+        }
 
         let mut status = wire;
         status[5] = 0x04;
