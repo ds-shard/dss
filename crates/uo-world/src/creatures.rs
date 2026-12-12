@@ -53,6 +53,9 @@ pub(crate) const MAX_SEARCHES_PER_TICK: usize = 4;
 pub(crate) const WANDER_PATH_NODES: usize = 256;
 /// Node budget of the check that a new creature's tile can be walked to from its home.
 const SPAWN_PATH_NODES: usize = 128;
+/// Most creatures spawned in one tick, each with one path check: a boot or a large refill is
+/// spread over the next ticks instead of holding up player commands.
+pub(crate) const MAX_SPAWNS_PER_TICK: usize = 8;
 /// A creature rests between `REST_MIN` and `REST_MIN + REST_SPAN - 1` ticks between walks.
 const REST_MIN: u64 = 20;
 const REST_SPAN: u64 = 80;
@@ -181,14 +184,18 @@ pub(crate) fn step_commands(
 ///
 /// A rule counts the creatures whose home tile, facet, name and body are its own, so changing
 /// a rule in the config leaves the creatures of the old rule where they are. Each new one
-/// appears on a tile picked within the rule's range, Z-snapped to terrain, or on the home tile
-/// when that tile cannot be walked to from home.
+/// appears on a tile picked within the rule's range and the facet, Z-snapped to terrain, or on
+/// the home tile when that tile cannot be walked to from home. A rule whose home has no place
+/// to stand spawns nothing and is reported.
+///
+/// At most [`MAX_SPAWNS_PER_TICK`] commands come back; the second value is `true` when rules
+/// are still short after them, so the shard calls again on the next tick.
 pub(crate) fn spawn_commands(
     world: &EcsrWorld,
     terrain: Option<&ClientData>,
     rules: &[CreatureSpawn],
     tick: u64,
-) -> Vec<GameCommand> {
+) -> (Vec<GameCommand>, bool) {
     let living: Vec<_> = world
         .creatures()
         .into_iter()
@@ -199,6 +206,21 @@ pub(crate) fn spawn_commands(
         .collect();
     let mut commands = Vec::new();
     for (index, rule) in rules.iter().enumerate() {
+        if let Some(data) = terrain
+            && !matches!(
+                data.top_z(rule.facet, rule.home.x, rule.home.y),
+                Ok(Some(_))
+            )
+        {
+            tracing::warn!(
+                creature = %rule.name,
+                facet = ?rule.facet,
+                x = rule.home.x,
+                y = rule.home.y,
+                "creature home has no place to stand; nothing spawned"
+            );
+            continue;
+        }
         let home = snapped(terrain, rule.facet, rule.home);
         let alive = living
             .iter()
@@ -210,8 +232,15 @@ pub(crate) fn spawn_commands(
             })
             .count();
         for k in alive..usize::from(rule.count) {
+            if commands.len() == MAX_SPAWNS_PER_TICK {
+                return (commands, true);
+            }
             let seed = mix(mix(tick) ^ ((index as u64) << 32) ^ k as u64);
-            let candidate = snapped(terrain, rule.facet, offset(home, rule.range, seed));
+            let candidate = snapped(
+                terrain,
+                rule.facet,
+                offset(home, rule.range, rule.facet, seed),
+            );
             let at = match terrain {
                 Some(data) => match data.find_path(rule.facet, home, candidate, SPAWN_PATH_NODES) {
                     Ok(Some(_)) => candidate,
@@ -230,7 +259,7 @@ pub(crate) fn spawn_commands(
             });
         }
     }
-    commands
+    (commands, false)
 }
 
 /// `pos` with Z on the highest standable surface of its tile, when terrain is loaded and the
@@ -251,7 +280,11 @@ fn wander_goal(
     terrain: Option<&ClientData>,
 ) -> Point3D {
     let seed = mix(u64::from(serial.raw()) ^ mix(tick));
-    snapped(terrain, facet, offset(creature.home, creature.range, seed))
+    snapped(
+        terrain,
+        facet,
+        offset(creature.home, creature.range, facet, seed),
+    )
 }
 
 /// The directions that walk from `from` to `goal`: an A* path with terrain, a straight line on
@@ -303,15 +336,16 @@ const fn direction_of(dx: i32, dy: i32) -> Option<Direction> {
     })
 }
 
-/// A tile within `range` of `center` (Chebyshev) picked by `seed`, kept on the map's
-/// coordinates (it never wraps below 0 or past `u16::MAX`).
-fn offset(center: Point3D, range: u8, seed: u64) -> Point3D {
+/// A tile within `range` of `center` (Chebyshev) picked by `seed`, kept inside `facet`'s
+/// tiles (clamped at its edges, never wrapped).
+fn offset(center: Point3D, range: u8, facet: Facet, seed: u64) -> Point3D {
     let span = 2 * u64::from(range) + 1;
     let pick = |bits: u64| -> i32 { (bits % span) as i32 - i32::from(range) };
-    let x = i32::from(center.x) + pick(seed);
-    let y = i32::from(center.y) + pick(seed >> 32);
-    let clamp = |v: i32| v.clamp(0, i32::from(u16::MAX)) as u16;
-    Point3D::new(clamp(x), clamp(y), center.z)
+    let (width, height) = facet.dimensions();
+    let clamp = |v: i32, size: u16| v.clamp(0, i32::from(size) - 1) as u16;
+    let x = clamp(i32::from(center.x) + pick(seed), width);
+    let y = clamp(i32::from(center.y) + pick(seed >> 32), height);
+    Point3D::new(x, y, center.z)
 }
 
 /// How long `serial` rests when it starts resting at `tick`.
@@ -362,7 +396,7 @@ mod tests {
 
     /// Spawns what `rules` are missing at tick 0.
     fn spawn(world: &mut EcsrWorld, rules: &[CreatureSpawn]) -> Vec<Serial> {
-        let commands = spawn_commands(world, None, rules, 0);
+        let (commands, _) = spawn_commands(world, None, rules, 0);
         apply(world, &commands)
     }
 
@@ -370,7 +404,8 @@ mod tests {
     fn the_spawner_tops_each_rule_up_to_its_count() -> Result<(), String> {
         let mut world = EcsrWorld::new();
         let rule = rabbits(3);
-        let first = spawn_commands(&world, None, std::slice::from_ref(&rule), 0);
+        let (first, more) = spawn_commands(&world, None, std::slice::from_ref(&rule), 0);
+        assert!(!more);
         assert_eq!(first.len(), 3);
         let spawned = apply(&mut world, &first);
         assert_eq!(spawned.len(), 3);
@@ -390,12 +425,14 @@ mod tests {
             );
         }
         assert!(
-            spawn_commands(&world, None, std::slice::from_ref(&rule), 1).is_empty(),
+            spawn_commands(&world, None, std::slice::from_ref(&rule), 1)
+                .0
+                .is_empty(),
             "a full rule spawns nothing"
         );
 
         world.despawn(spawned[1]).map_err(|e| e.to_string())?;
-        let again = spawn_commands(&world, None, std::slice::from_ref(&rule), 2);
+        let (again, _) = spawn_commands(&world, None, std::slice::from_ref(&rule), 2);
         assert_eq!(again.len(), 1, "one died, one comes back");
 
         let other = CreatureSpawn {
@@ -404,11 +441,24 @@ mod tests {
             ..rabbits(2)
         };
         assert_eq!(
-            spawn_commands(&world, None, &[rule, other], 3).len(),
+            spawn_commands(&world, None, &[rule, other], 3).0.len(),
             3,
             "a rule only counts its own kind"
         );
         Ok(())
+    }
+
+    #[test]
+    fn a_large_rule_is_spawned_a_few_per_tick() {
+        let mut world = EcsrWorld::new();
+        let rules = [rabbits(20)];
+        let mut counts = Vec::new();
+        for tick in 0..4 {
+            let (commands, more) = spawn_commands(&world, None, &rules, tick);
+            counts.push((commands.len(), more));
+            apply(&mut world, &commands);
+        }
+        assert_eq!(counts, [(8, true), (8, true), (4, false), (0, false)]);
     }
 
     #[test]
@@ -537,10 +587,16 @@ mod tests {
 
     #[test]
     fn offsets_stay_in_range_and_on_the_map() {
-        for seed in 0..1_000u64 {
-            let center = Point3D::new(2, 65_534, 0);
-            let pos = offset(center, 5, mix(seed));
-            assert!(pos.chebyshev_distance(center) <= 5);
+        let (width, height) = Facet::Tokuno.dimensions();
+        for center in [
+            Point3D::new(2, 1, 0),
+            Point3D::new(width - 2, height - 1, 0),
+        ] {
+            for seed in 0..1_000u64 {
+                let pos = offset(center, 5, Facet::Tokuno, mix(seed));
+                assert!(pos.chebyshev_distance(center) <= 5);
+                assert!(pos.x < width && pos.y < height, "{pos:?} is off the map");
+            }
         }
     }
 }

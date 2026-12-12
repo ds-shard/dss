@@ -1973,20 +1973,24 @@ impl ShardState {
     }
 
     /// Plays the creatures for one tick (RFC-0019): tops the spawn rules up every
-    /// [`creatures::SPAWN_PERIOD`] ticks, then takes the steps the wander planner has due. Both
-    /// go through [`Self::apply_command`], so they are logged and replayed like a player's,
-    /// and players in view are shown what changed.
+    /// [`creatures::SPAWN_PERIOD`] ticks (a few per tick while a rule is short), then takes the
+    /// steps the wander planner has due. Both go through [`Self::apply_command`], so they are
+    /// logged and replayed like a player's, and players in view are shown what changed.
     async fn run_creatures(&mut self) {
         let tick = self.tick;
         let terrain = self.config.terrain.clone();
         if !self.config.creatures.is_empty() && tick >= self.next_spawn_check {
-            self.next_spawn_check = tick + creatures::SPAWN_PERIOD;
-            let spawns = creatures::spawn_commands(
+            let (spawns, more) = creatures::spawn_commands(
                 &self.world,
                 terrain.as_deref(),
                 &self.config.creatures,
                 tick,
             );
+            self.next_spawn_check = if more {
+                tick + 1
+            } else {
+                tick + creatures::SPAWN_PERIOD
+            };
             for command in spawns {
                 if let Ok(Some(creature)) = self.apply_command(command) {
                     self.announce_arrival(creature).await;
@@ -4729,6 +4733,34 @@ mod tests {
         ));
         let _ = serial;
         shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
+    /// RFC-0019: a rule whose home tile has no place to stand spawns nothing, and the others
+    /// are unaffected.
+    #[test]
+    fn a_creature_home_with_no_place_to_stand_spawns_nothing() -> Result<(), String> {
+        let terrain = tiny_terrain()?;
+        let rule = |x, y| CreatureSpawn {
+            name: "a rabbit".to_string(),
+            body: 0x00CD,
+            hue: 0,
+            facet: Facet::Felucca,
+            home: Point3D::new(x, y, 0),
+            range: 2,
+            count: 2,
+        };
+        let world = EcsrWorld::new();
+        let (commands, more) =
+            creatures::spawn_commands(&world, Some(&terrain), &[rule(11, 10), rule(20, 20)], 0);
+        assert!(!more);
+        assert_eq!(commands.len(), 2, "only the standable home spawns");
+        for command in commands {
+            let GameCommand::SpawnCreature { home, .. } = command else {
+                return Err(format!("unexpected {command:?}"));
+            };
+            assert_eq!((home.x, home.y), (20, 20));
+        }
         Ok(())
     }
 
