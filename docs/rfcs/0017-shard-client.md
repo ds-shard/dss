@@ -47,13 +47,15 @@ Each raised limit is a capability bit. Without the bit, the server clamps to the
 | Limit | Vanilla | Shard target | What changes |
 | :--- | :--- | :--- | :--- |
 | Skills | 58 (`SKILL_COUNT`) | Up to 255 | Skill names, groups and icons come from a shard patch (RFC-0010 §5), not `skills.mul`. `0x3A` already carries a `u16` id. Server: `SKILL_COUNT` becomes a per-session cap |
-| Skill and stat values | 100.0 skill, 225 stat cap | Data-driven | Already `u16` on the wire and in the database; the client stops drawing caps it assumes |
-| View range | 18, `0xC8` clamped by the client (24 in ClassicUO, to verify in the fork) | 24 to 32 | Client clamp and draw distance; server `DEFAULT_AOI_RANGE` becomes per session. Cost is bandwidth and server AOI work, measured before raising |
+| Skill and stat values | 100.0 skill, 225 stat cap | Data-driven | Already `u16` on the wire and in the database, and vanilla clients show values above 100.0 (power scrolls) and the cap the server sends in `0x11`. No capability bit |
+| View range | 18, `0xC8` clamped by the client (24 in ClassicUO, to verify in the fork) | 24 to 32 | Client clamp and draw distance; server `DEFAULT_AOI_RANGE` becomes per session, and a pair of mobiles uses the smaller of their two ranges (below). Cost is bandwidth and server AOI work, measured before raising |
 | Facets and map sizes | 6 facets with built-in sizes | Server-declared facets and sizes | Upstream `0x10` map definitions (RFC-0010 §6 item 1); facets made in CentrED# or UOMapWeaver |
-| Character slots | 5 to 7 | Server-declared | `0xA9` count and the selection screen layout |
+| Character slots | 5 (`CHARACTER_SLOTS`); vanilla clients show up to 7 | Server-declared | Up to 7 needs no bit: `0xA9` already carries the count. More than 7 needs the selection screen relaid, behind `slots_ext` |
 | Names and labels | 30-byte name fields, Latin-1 in `0x11` and `0x88` | Unicode names | New packets inside the capability family; old packets keep the 30-byte form |
 | Graphic, body and hue ids | `u16` on the wire | Unchanged for now | Raising them touches every item and mobile packet; deferred until art needs it (open question) |
 | Packet size | 64 KiB | Unchanged | UI trees and patches are split into chunks instead |
+
+**Mixed view ranges.** RFC-0014 keeps seeing mutual: the shard never shows A to B without showing B to A. That rule stays. When two sessions have different ranges, the pair uses the smaller one, so a player at 32 and a player at 18 see each other at 18 tiles or less. A wider range then never shows one player something the other cannot see back; the extra tiles show terrain, items and mobiles that are not sessions with a shorter range. The arrival and departure code keeps one range check per pair, now with `min(range_a, range_b)` in place of `DEFAULT_AOI_RANGE`.
 
 ### 3. Capabilities
 
@@ -68,6 +70,7 @@ RFC-0010 §2 introduced a capability bitset sent after `0x91`. This RFC names th
 | 4 | `view_ext` | Accepts a view range above 18 |
 | 5 | `unicode_names` | Accepts the Unicode name packets |
 | 6 | `agent_surface` | Exposes state and commands to a local agent (§5) |
+| 7 | `slots_ext` | Accepts more than 7 character slots |
 
 The server records the announced bits on the session, clamps every limit for missing bits, and logs the set once per login.
 
@@ -105,10 +108,10 @@ Sharing `uo-protocol` means a packet layout is written once and tested once for 
 This replaces RFC-0010 §6.
 
 1. Merge upstream `0x10` map definitions.
-2. Capability packet with bits 0 to 6, then the UI tree renderer (layout, bindings, patches, events).
+2. Capability packet with bits 0 to 7, then the UI tree renderer (layout, bindings, patches, events).
 3. Agent surface: open UIs in `/tmp/cuostate.json` and a `ui <instance> <node> <event>` command.
 4. Client-data patch fetching, then the skills patch (bit 3).
-5. View range and Unicode names (bits 4 and 5).
+5. View range, Unicode names and more character slots (bits 4, 5 and 7).
 6. TazUO cherry-picks: grid containers, journal, buff and cooldown bars, TTF fonts, controller support, launcher profiles.
 7. Terrain field streaming (RFC-0009 §8) and the designer overlay.
 8. Linux and Steam Deck builds, following uo-offline's packaging.
