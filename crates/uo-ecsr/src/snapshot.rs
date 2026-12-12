@@ -10,8 +10,8 @@
 use uo_types::{Facet, Serial};
 
 use crate::components::{
-    Body, EquipSlot, Facing, Hue, LiftOrigin, Name, PlayerCharacter, Position, Stats, Vitals,
-    WarMode, Weight,
+    Body, EquipSlot, Facing, Hue, LiftOrigin, Name, PlayerCharacter, Position, Skills, Stats,
+    Vitals, WarMode, Weight,
 };
 
 /// Snapshot format version carried by [`WorldSnapshot::format_version`].
@@ -44,6 +44,8 @@ pub enum SnapshotComponent {
     LiftOrigin(LiftOrigin),
     /// The account that plays this mobile.
     PlayerCharacter(PlayerCharacter),
+    /// Skill values and locks.
+    Skills(Box<Skills>),
 }
 
 impl SnapshotComponent {

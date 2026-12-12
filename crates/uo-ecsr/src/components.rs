@@ -1,7 +1,7 @@
 //! Flecs v4 components and Entity-Entity relationship markers for `notatree-uo`.
 
 use flecs_ecs::prelude::*;
-use uo_types::{Direction, Layer, Notoriety, Point3D, Serial};
+use uo_types::{Direction, Layer, Notoriety, Point3D, SKILL_COUNT, Serial, SkillLock};
 
 /// Marker tag identifying a Mobile entity.
 #[derive(Component, Debug, Default, Clone, Copy)]
@@ -156,6 +156,40 @@ pub struct WarMode {
     pub active: bool,
     /// Base notoriety.
     pub notoriety: Notoriety,
+}
+
+/// One skill of a mobile: its base value and which way it may move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SkillValue {
+    /// Base value in tenths (`505` is `50.5`), at most [`uo_types::SKILL_CAP`].
+    pub base: u16,
+    /// Which way the skill may move.
+    pub lock: SkillLock,
+}
+
+/// A mobile's skills, indexed by zero-based skill id (RFC-0015). A mobile without its own
+/// `Skills` has every skill at `0.0`, free to rise.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Skills(pub [SkillValue; SKILL_COUNT]);
+
+impl Default for Skills {
+    fn default() -> Self {
+        Self([SkillValue::default(); SKILL_COUNT])
+    }
+}
+
+impl Skills {
+    /// The skill with zero-based id `skill`, or `None` past the last skill.
+    #[must_use]
+    pub fn get(&self, skill: u8) -> Option<SkillValue> {
+        self.0.get(usize::from(skill)).copied()
+    }
+
+    /// Sum of every base value, in tenths.
+    #[must_use]
+    pub fn total(&self) -> u32 {
+        self.0.iter().map(|s| u32::from(s.base)).sum()
+    }
 }
 
 /// Binds a mobile to the login account that plays it: a player character.

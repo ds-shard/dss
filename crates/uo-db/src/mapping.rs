@@ -16,10 +16,10 @@
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uo_ecsr::{
-    Body, EquipSlot, Facing, Hue, LiftOrigin, Name, PlayerCharacter, Position, SnapshotComponent,
-    Stats, Vitals, WarMode, Weight,
+    Body, EquipSlot, Facing, Hue, LiftOrigin, Name, PlayerCharacter, Position, SkillValue, Skills,
+    SnapshotComponent, Stats, Vitals, WarMode, Weight,
 };
-use uo_types::{Direction, Layer, Notoriety, Point3D, Serial};
+use uo_types::{Direction, Layer, Notoriety, Point3D, SKILL_COUNT, Serial, SkillLock};
 
 use crate::error::DbError;
 
@@ -104,6 +104,16 @@ storage_names!(
     }
 );
 
+storage_names!(
+    skill_lock_name,
+    skill_lock_from_name,
+    SkillLock {
+        SkillLock::Up => "Up",
+        SkillLock::Down => "Down",
+        SkillLock::Locked => "Locked",
+    }
+);
+
 /// A [`Point3D`]: `{"x": 1495, "y": 1629, "z": 10}`. Doubles as the mirror of [`Position`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -183,6 +193,23 @@ struct VitalsJson {
 struct WarModeJson {
     active: bool,
     notoriety: String,
+}
+
+/// `{"skills": [{"skill": 1, "base": 500, "lock": "Up"}]}`: only the skills that differ from
+/// `0.0` and `Up`, by ascending zero-based id; every skill left out is `0.0` and `Up`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SkillsJson {
+    skills: Vec<SkillEntryJson>,
+}
+
+/// One entry of [`SkillsJson`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SkillEntryJson {
+    skill: u8,
+    base: u16,
+    lock: String,
 }
 
 /// `{"account": 7, "slot": 0, "online": false}`
@@ -448,6 +475,53 @@ impl ComponentJson for PlayerCharacterJson {
     }
 }
 
+impl ComponentJson for SkillsJson {
+    type Domain = Skills;
+
+    fn from_domain(value: &Skills) -> Self {
+        let skills = value
+            .0
+            .iter()
+            .zip(0u8..)
+            .filter(|(entry, _)| **entry != SkillValue::default())
+            .map(|(entry, skill)| SkillEntryJson {
+                skill,
+                base: entry.base,
+                lock: skill_lock_name(entry.lock).to_string(),
+            })
+            .collect();
+        Self { skills }
+    }
+
+    fn into_domain(self, context: &str) -> Result<Skills, DbError> {
+        let mut skills = Skills::default();
+        let mut seen = [false; SKILL_COUNT];
+        for entry in self.skills {
+            let index = usize::from(entry.skill);
+            let Some(seen) = seen.get_mut(index) else {
+                return Err(DbError::invalid(
+                    context,
+                    format_args!("unknown skill {}", entry.skill),
+                ));
+            };
+            if std::mem::replace(seen, true) {
+                return Err(DbError::invalid(
+                    context,
+                    format_args!("skill {} listed twice", entry.skill),
+                ));
+            }
+            let lock = skill_lock_from_name(&entry.lock).ok_or_else(|| {
+                DbError::invalid(context, format_args!("unknown skill lock {:?}", entry.lock))
+            })?;
+            skills.0[index] = SkillValue {
+                base: entry.base,
+                lock,
+            };
+        }
+        Ok(skills)
+    }
+}
+
 impl ComponentJson for LiftOriginJson {
     type Domain = LiftOrigin;
 
@@ -535,6 +609,7 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::WarMode(value) => encode::<WarModeJson>(value),
         SnapshotComponent::LiftOrigin(value) => encode::<LiftOriginJson>(value),
         SnapshotComponent::PlayerCharacter(value) => encode::<PlayerCharacterJson>(value),
+        SnapshotComponent::Skills(value) => encode::<SkillsJson>(value.as_ref()),
     }
 }
 
@@ -562,6 +637,8 @@ pub(crate) fn decode_component(
         "PlayerCharacter" => {
             decode::<PlayerCharacterJson>(json, context).map(SnapshotComponent::PlayerCharacter)
         }
+        "Skills" => decode::<SkillsJson>(json, context)
+            .map(|skills| SnapshotComponent::Skills(Box::new(skills))),
         other => Err(DbError::invalid(
             context,
             format_args!("unknown component type {other:?}"),

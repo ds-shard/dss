@@ -5,12 +5,12 @@ use std::fmt;
 
 use flecs_ecs::prelude::*;
 use thiserror::Error;
-use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial};
+use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock};
 
 use crate::components::{
     AlliedWith, Body, ContainedIn, EquipSlot, EquippedBy, Facing, HeldBy, HostileTo, Hue, InFacet,
     ItemTag, LiftOrigin, MemberOf, MobileTag, Name, PlayerCharacter, Position, SerialComponent,
-    Stats, Targeting, Vitals, WarMode, Weight,
+    Skills, Stats, Targeting, Vitals, WarMode, Weight,
 };
 use crate::fact::{ComponentKind, Fact};
 use crate::snapshot::{
@@ -91,6 +91,9 @@ pub enum EcsrError {
     /// A fact cannot be applied to this world.
     #[error("invalid fact: {0}")]
     InvalidFact(String),
+    /// No skill has this id.
+    #[error("no skill has id {0}")]
+    UnknownSkill(u8),
 }
 
 /// Monotonic allocator respecting UO's strict Mobile vs. Item serial ranges.
@@ -619,6 +622,48 @@ impl EcsrWorld {
         let id = self.require_mobile(mobile)?;
         self.set_component(mobile, id, SnapshotComponent::Stats(stats));
         Ok(())
+    }
+
+    /// Sets a mobile's own [`Skills`], over its prefab's.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `mobile` is not a mobile in this world.
+    pub fn set_skills(&mut self, mobile: Serial, skills: Skills) -> Result<(), EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        self.set_component(mobile, id, SnapshotComponent::Skills(Box::new(skills)));
+        Ok(())
+    }
+
+    /// Reads a mobile's [`Skills`]: its own, else its prefab's, else every skill at `0.0`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `mobile` is not a mobile in this world.
+    pub fn skills_of(&self, mobile: Serial) -> Result<Skills, EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        let view = self.world.entity_from_id(id);
+        Ok(view.try_get::<&Skills>(|s| *s).unwrap_or_default())
+    }
+
+    /// Sets which way one of a mobile's skills may move.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `mobile` is not a mobile in this world or no skill has id `skill`.
+    pub fn set_skill_lock(
+        &mut self,
+        mobile: Serial,
+        skill: u8,
+        lock: SkillLock,
+    ) -> Result<(), EcsrError> {
+        let mut skills = self.skills_of(mobile)?;
+        let entry = skills
+            .0
+            .get_mut(usize::from(skill))
+            .ok_or(EcsrError::UnknownSkill(skill))?;
+        entry.lock = lock;
+        self.set_skills(mobile, skills)
     }
 
     /// Spawns an item with `graphic` and `hue` and has `mobile` wear it at `layer`.
@@ -1562,6 +1607,7 @@ fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) -> bool {
         ComponentKind::WarMode => remove_owned!(WarMode),
         ComponentKind::LiftOrigin => remove_owned!(LiftOrigin),
         ComponentKind::PlayerCharacter => remove_owned!(PlayerCharacter),
+        ComponentKind::Skills => remove_owned!(Skills),
     }
 }
 
@@ -1602,6 +1648,11 @@ fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(WarMode);
     owned!(LiftOrigin);
     owned!(PlayerCharacter);
+    if view.owns(<Skills>::id())
+        && let Some(value) = view.try_get::<&Skills>(|c| *c)
+    {
+        out.push(SnapshotComponent::Skills(Box::new(value)));
+    }
     out.sort_by_key(SnapshotComponent::type_name);
     out
 }
@@ -1621,6 +1672,7 @@ fn apply_components(view: EntityView<'_>, components: &[SnapshotComponent]) {
             SnapshotComponent::WarMode(c) => view.set(c),
             SnapshotComponent::LiftOrigin(c) => view.set(c),
             SnapshotComponent::PlayerCharacter(c) => view.set(c),
+            SnapshotComponent::Skills(c) => view.set(*c),
         };
     }
 }

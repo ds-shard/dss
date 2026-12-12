@@ -741,6 +741,45 @@ impl Layer {
     }
 }
 
+/// Number of skills a character has: `0` (Alchemy) to `57` (Throwing), the skill list of
+/// clients from Stygian Abyss on. A skill is addressed by its zero-based id everywhere except
+/// the full skill list of `0x3A`, which counts from one.
+pub const SKILL_COUNT: usize = 58;
+
+/// Highest base value a skill reaches without a power scroll, in tenths (`100.0`).
+pub const SKILL_CAP: u16 = 1000;
+
+/// Which way a skill may move, as the client's skill window sets it (the arrow beside each
+/// skill).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[repr(u8)]
+pub enum SkillLock {
+    /// The skill may rise (`0x00`).
+    #[default]
+    Up = 0x00,
+    /// The skill may fall, to make room for others under the total cap (`0x01`).
+    Down = 0x01,
+    /// The skill stays where it is (`0x02`).
+    Locked = 0x02,
+}
+
+impl SkillLock {
+    /// Every lock, in wire order.
+    pub const ALL: [Self; 3] = [Self::Up, Self::Down, Self::Locked];
+
+    /// The lock byte on the wire.
+    #[must_use]
+    pub const fn to_wire(self) -> u8 {
+        self as u8
+    }
+
+    /// The lock for a wire byte, or `None` for a byte no client sends.
+    #[must_use]
+    pub fn from_wire(raw: u8) -> Option<Self> {
+        Self::ALL.into_iter().find(|lock| lock.to_wire() == raw)
+    }
+}
+
 /// Strongly-typed UO movement sequence byte enforcing UO's infamous `255 -> 1` wrap quirk.
 ///
 /// UO clients begin at sequence `0` on login/resync, then cycle `1..=255`, skipping `0`
@@ -798,6 +837,15 @@ mod tests {
         }
         assert_eq!(Layer::from_wire(0x0F), None);
         assert_eq!(Layer::from_wire(0x00), None);
+    }
+
+    #[test]
+    fn skill_lock_wire_roundtrip() {
+        for lock in SkillLock::ALL {
+            assert_eq!(SkillLock::from_wire(lock.to_wire()), Some(lock));
+        }
+        assert_eq!(SkillLock::from_wire(0x03), None);
+        assert_eq!(SkillLock::default(), SkillLock::Up);
     }
 
     #[test]

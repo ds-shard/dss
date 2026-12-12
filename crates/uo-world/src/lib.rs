@@ -18,14 +18,18 @@ use tracing::{debug, error, info, warn};
 pub use uo_data::ClientData;
 use uo_db::{CommandRecord, DbError, LogEntry, Recovery, WorldDb};
 use uo_ecsr::{
-    CommandRejection, EcsrWorld, Fact, GameCommand, MobileSnapshot, RelationTarget, WorldSnapshot,
+    CommandRejection, EcsrWorld, Fact, GameCommand, MobileSnapshot, RelationTarget, SkillValue,
+    WorldSnapshot,
 };
 use uo_net::{NetCommand, NetConfig, NetEvent, SessionId, spawn_network_server};
 use uo_protocol::{
     CharacterCreation, CharacterSlot, CityEntry, ClientPacket, DeleteCharacterRefusal, LoginPopup,
-    LoginRejectReason, MobileItem, ServerPacket, ShardEntry,
+    LoginRejectReason, MobileItem, ServerPacket, ShardEntry, SkillEntry, StatusRequest,
 };
-use uo_types::{ClientVersion, Direction, Facet, MoveSequence, Point3D, Serial};
+use uo_types::{
+    ClientVersion, Direction, Facet, MoveSequence, Point3D, SKILL_CAP, SKILL_COUNT, Serial,
+    SkillLock,
+};
 
 mod accounts;
 mod appearance;
@@ -998,6 +1002,12 @@ impl ShardState {
             ClientPacket::WarModeRequest { war_mode } => {
                 self.handle_war_mode(session, war_mode).await;
             }
+            ClientPacket::StatusRequest { request, serial } => {
+                self.handle_status_request(session, request, serial).await;
+            }
+            ClientPacket::SkillLockRequest { skill, lock } => {
+                self.handle_skill_lock(session, skill, lock).await;
+            }
             ClientPacket::UnicodeSpeechRequest {
                 speech_type,
                 hue,
@@ -1949,6 +1959,73 @@ impl ShardState {
             .await;
     }
 
+    /// `0x34`: the client asks for a mobile's status or skills. Only the player's own skills
+    /// are answered, with the full `0x3A` list (RFC-0015).
+    async fn handle_status_request(
+        &mut self,
+        session: SessionId,
+        request: StatusRequest,
+        serial: Serial,
+    ) {
+        let Some(&own) = self.session_to_serial.get(&session) else {
+            return;
+        };
+        if request != StatusRequest::Skills || serial != own {
+            debug!(?session, ?request, %serial, "0x34 status request ignored");
+            return;
+        }
+        let Ok(skills) = self.world.skills_of(own) else {
+            return;
+        };
+        let skills = skills
+            .0
+            .iter()
+            .zip(0u16..)
+            .map(|(value, id)| skill_entry(id, *value))
+            .collect();
+        self.send_packet(session, ServerPacket::SkillList { skills })
+            .await;
+    }
+
+    /// `0x3A`: the player changed the arrow beside one of their skills.
+    async fn handle_skill_lock(&mut self, session: SessionId, skill: u16, lock: SkillLock) {
+        let Some(&mobile) = self.session_to_serial.get(&session) else {
+            return;
+        };
+        let Some(skill) = u8::try_from(skill)
+            .ok()
+            .filter(|&id| usize::from(id) < SKILL_COUNT)
+        else {
+            warn!(
+                ?session,
+                skill, "0x3A lock change for an unknown skill ignored"
+            );
+            return;
+        };
+        if self
+            .apply_command(GameCommand::SetSkillLock {
+                mobile,
+                skill,
+                lock,
+            })
+            .is_err()
+        {
+            return;
+        }
+        let Ok(skills) = self.world.skills_of(mobile) else {
+            return;
+        };
+        if let Some(value) = skills.get(skill) {
+            self.send_packet(
+                session,
+                ServerPacket::SkillUpdate {
+                    skill: skill_entry(u16::from(skill), value),
+                },
+            )
+            .await;
+        }
+    }
+
     async fn handle_unicode_speech(
         &mut self,
         session: SessionId,
@@ -2159,6 +2236,17 @@ fn advertise_ipv4_for(addr: SocketAddr) -> Ipv4Addr {
     match addr.ip() {
         IpAddr::V4(v4) if !v4.is_unspecified() => v4,
         _ => Ipv4Addr::LOCALHOST,
+    }
+}
+
+/// One skill as the client's skill window shows it: no modifiers yet, so the value is the base.
+fn skill_entry(id: u16, value: SkillValue) -> SkillEntry {
+    SkillEntry {
+        id,
+        value: value.base,
+        base: value.base,
+        lock: value.lock,
+        cap: SKILL_CAP,
     }
 }
 
@@ -3225,6 +3313,99 @@ mod tests {
             "{hash}"
         );
         drop(db);
+        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Asks for the player's skills with `0x34` and reads the `0x3A` full list.
+    async fn request_skills(
+        reader: &mut GameReader,
+        serial: Serial,
+    ) -> Result<Vec<SkillEntry>, String> {
+        send(
+            reader,
+            &ClientPacket::StatusRequest {
+                request: StatusRequest::Skills,
+                serial,
+            },
+        )
+        .await?;
+        match reader.read_packet().await? {
+            ServerPacket::SkillList { skills } => Ok(skills),
+            other => Err(format!("expected a 0x3A skill list, got {other:?}")),
+        }
+    }
+
+    /// RFC-0015: the skills picked on the creation screen show in the skill window, a lock
+    /// changed there is answered with that one skill, and both outlast a reconnect and a
+    /// restart of the shard.
+    #[tokio::test]
+    async fn starting_skills_and_their_locks_reach_the_skill_window() -> Result<(), String> {
+        let (dir, path) = temp_db("skills")?;
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.db_path = Some(path.clone());
+        let shard = spawn_shard(cfg.clone()).await.map_err(|e| e.to_string())?;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+
+        // `creation` picks skills 0 and 1 at 50 each.
+        let (mut sam, serial, _) = login_as(shard.local_addr, "Sam", "pw", ver).await?;
+        let skills = request_skills(&mut sam, serial).await?;
+        assert_eq!(skills.len(), SKILL_COUNT);
+        let entry = |id: u16, base: u16, lock: SkillLock| SkillEntry {
+            id,
+            value: base,
+            base,
+            lock,
+            cap: SKILL_CAP,
+        };
+        assert_eq!(skills[0], entry(0, 500, SkillLock::Up));
+        assert_eq!(skills[1], entry(1, 500, SkillLock::Up));
+        assert_eq!(skills[57], entry(57, 0, SkillLock::Up));
+
+        send(
+            &mut sam,
+            &ClientPacket::SkillLockRequest {
+                skill: 1,
+                lock: SkillLock::Locked,
+            },
+        )
+        .await?;
+        assert_eq!(
+            sam.read_packet().await?,
+            ServerPacket::SkillUpdate {
+                skill: entry(1, 500, SkillLock::Locked)
+            }
+        );
+        // A skill that does not exist changes nothing and gets no answer.
+        send(
+            &mut sam,
+            &ClientPacket::SkillLockRequest {
+                skill: 99,
+                lock: SkillLock::Down,
+            },
+        )
+        .await?;
+        let skills = request_skills(&mut sam, serial).await?;
+        assert_eq!(skills[1].lock, SkillLock::Locked);
+        drop(sam);
+
+        let (mut sam, again, _) = login_again(shard.local_addr, "Sam", "pw", ver).await?;
+        assert_eq!(again, serial);
+        assert_eq!(
+            request_skills(&mut sam, serial).await?[1],
+            entry(1, 500, SkillLock::Locked)
+        );
+        drop(sam);
+        shard.shutdown_and_wait().await;
+
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let (mut sam, again, _) = login_again(shard.local_addr, "Sam", "pw", ver).await?;
+        assert_eq!(again, serial);
+        let skills = request_skills(&mut sam, serial).await?;
+        assert_eq!(skills[0], entry(0, 500, SkillLock::Up));
+        assert_eq!(skills[1], entry(1, 500, SkillLock::Locked));
+        drop(sam);
+        shard.shutdown_and_wait().await;
         std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
         Ok(())
     }

@@ -7,8 +7,8 @@
 
 use tracing::warn;
 use uo_data::{ClientData, StepOutcome};
-use uo_ecsr::{CharacterLook, CommandRejection, EcsrWorld, GameCommand};
-use uo_types::{Direction, Facet, Point3D, Serial};
+use uo_ecsr::{CharacterLook, CommandRejection, EcsrWorld, GameCommand, Skills};
+use uo_types::{Direction, Facet, Point3D, SKILL_COUNT, Serial};
 
 /// What a command needs to know about the shard besides the world: the terrain (if loaded) and
 /// where new characters appear.
@@ -111,12 +111,16 @@ pub(crate) fn execute(
             {
                 return Err(failed(command, &"two worn items share a layer"));
             }
+            let skills = match look.as_ref().map(starting_skills).transpose() {
+                Ok(skills) => skills.flatten(),
+                Err(err) => return Err(failed(command, &err)),
+            };
             let (facet, pos) = rules.spawn_point();
             let mobile = world
                 .spawn_character(*account, *slot, name.clone(), facet, pos)
                 .map_err(|err| failed(command, &err))?;
             if let Some(look) = look
-                && let Err(err) = dress(world, mobile, look)
+                && let Err(err) = dress(world, mobile, look, skills)
             {
                 // Undo the half-made character, so a rejection still leaves nothing behind.
                 let _ = world.delete_character(mobile);
@@ -136,6 +140,14 @@ pub(crate) fn execute(
             .set_character_online(*mobile, false)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::SetSkillLock {
+            mobile,
+            skill,
+            lock,
+        } => world
+            .set_skill_lock(*mobile, *skill, *lock)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::SetWarMode { mobile, war_mode } => world
             .set_war_mode(*mobile, *war_mode)
             .map(|()| None)
@@ -150,14 +162,38 @@ fn layers_are_distinct(look: &CharacterLook) -> bool {
     layers.windows(2).all(|pair| pair[0] != pair[1])
 }
 
-/// Gives a new character its body, hue, stats and starting clothes.
+/// The [`Skills`] a new character starts with, or why `look` cannot give them: a skill id past
+/// the last skill or the same skill twice.
+fn starting_skills(look: &CharacterLook) -> Result<Option<Skills>, String> {
+    if look.skills.is_empty() {
+        return Ok(None);
+    }
+    let mut skills = Skills::default();
+    let mut seen = [false; SKILL_COUNT];
+    for &(skill, base) in &look.skills {
+        let index = usize::from(skill);
+        match seen.get_mut(index) {
+            None => return Err(format!("no skill has id {skill}")),
+            Some(true) => return Err(format!("skill {skill} given twice")),
+            Some(seen) => *seen = true,
+        }
+        skills.0[index].base = base;
+    }
+    Ok(Some(skills))
+}
+
+/// Gives a new character its body, hue, stats, starting clothes and starting skills.
 fn dress(
     world: &mut EcsrWorld,
     mobile: Serial,
     look: &CharacterLook,
+    skills: Option<Skills>,
 ) -> Result<(), uo_ecsr::EcsrError> {
     world.set_body(mobile, look.body, look.hue)?;
     world.set_stats(mobile, look.stats)?;
+    if let Some(skills) = skills {
+        world.set_skills(mobile, skills)?;
+    }
     for worn in &look.worn {
         world.spawn_worn(
             mobile,
