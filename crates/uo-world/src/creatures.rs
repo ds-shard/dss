@@ -133,30 +133,12 @@ impl Wander {
         self.plans.retain(|serial, _| alive(serial));
         self.startled.retain(|serial, _| alive(serial));
         let mut searches = 0;
+        self.serve_wakes(world, &creatures, terrain, tick, &mut searches);
         let mut due = Vec::new();
         for (serial, creature) in creatures {
             let Ok(snapshot) = world.mobile_snapshot(serial) else {
                 continue;
             };
-            if searches < MAX_SEARCHES_PER_TICK
-                && let Some(threat) = self.startled.remove(&serial)
-                && let Some(from) = threat_near(world, threat, snapshot.facet, snapshot.pos)
-            {
-                searches += 1;
-                let flight = flee_goal(&creature, snapshot.facet, snapshot.pos, from, terrain)
-                    .and_then(|goal| walk(terrain, snapshot.facet, snapshot.pos, goal))
-                    .filter(|steps| !steps.is_empty());
-                if let Some(steps) = flight {
-                    self.plans.insert(
-                        serial,
-                        Plan::Walking {
-                            steps: steps.into(),
-                            next: tick,
-                            running: true,
-                        },
-                    );
-                }
-            }
             if !awake(snapshot.facet, snapshot.pos) {
                 continue;
             }
@@ -206,6 +188,61 @@ impl Wander {
             }
         }
         due
+    }
+
+    /// Serves the queued wakes by ascending serial, before any ordinary wander search, so a
+    /// startled creature never waits behind creatures that are only wandering. Each path
+    /// search counts against `searches`: a wake still queued when the budget runs out waits
+    /// for the next tick. A stale wake (the player went away, logged out or is gone) is
+    /// dropped; so is one none of whose flight goals the budget left could reach.
+    fn serve_wakes(
+        &mut self,
+        world: &EcsrWorld,
+        creatures: &[(Serial, Creature)],
+        terrain: Option<&ClientData>,
+        tick: u64,
+        searches: &mut usize,
+    ) {
+        while *searches < MAX_SEARCHES_PER_TICK {
+            let Some((serial, threat)) = self.startled.pop_first() else {
+                break;
+            };
+            let Ok(index) = creatures.binary_search_by_key(&serial, |(s, _)| *s) else {
+                continue;
+            };
+            let Ok(snapshot) = world.mobile_snapshot(serial) else {
+                continue;
+            };
+            let Some(from) = threat_near(world, threat, snapshot.facet, snapshot.pos) else {
+                continue;
+            };
+            let goals = flee_goals(
+                &creatures[index].1,
+                snapshot.facet,
+                snapshot.pos,
+                from,
+                terrain,
+            );
+            for goal in goals {
+                if *searches == MAX_SEARCHES_PER_TICK {
+                    break;
+                }
+                *searches += 1;
+                let flight = walk(terrain, snapshot.facet, snapshot.pos, goal)
+                    .filter(|steps| !steps.is_empty());
+                if let Some(steps) = flight {
+                    self.plans.insert(
+                        serial,
+                        Plan::Walking {
+                            steps: steps.into(),
+                            next: tick,
+                            running: true,
+                        },
+                    );
+                    break;
+                }
+            }
+        }
     }
 
     /// The world refused a step of `mobile` (terrain changed, or it is no longer there): it
@@ -287,24 +324,30 @@ pub(crate) fn startled_by(
 }
 
 /// Where `threat` stands, if it is still in the world on `facet` within [`FLEE_RANGE`] of
-/// `pos`: a wake whose player went away is stale and dropped.
+/// `pos`: a wake whose player went away, logged out (an offline character keeps its place but
+/// leaves the spatial grid) or is gone is stale and dropped.
 fn threat_near(world: &EcsrWorld, threat: Serial, facet: Facet, pos: Point3D) -> Option<Point3D> {
-    let snapshot = world.mobile_snapshot(threat).ok()?;
-    (snapshot.facet == facet && snapshot.pos.chebyshev_distance(pos) <= FLEE_RANGE)
-        .then_some(snapshot.pos)
+    if !world
+        .mobiles_in_range(facet, pos, FLEE_RANGE)
+        .contains(&threat)
+    {
+        return None;
+    }
+    Some(world.mobile_snapshot(threat).ok()?.pos)
 }
 
-/// Where a creature at `pos` runs to from a player at `from`: of the eight tiles
+/// Where a creature at `pos` may run to from a player at `from`, best first: of the eight tiles
 /// [`FLEE_DISTANCE`] away in each direction, kept within its home range plus that distance and
-/// inside the facet, the one furthest from the player (the first in direction order on a tie).
-/// `None` when none is further from the player than `pos` is: the creature is cornered.
-fn flee_goal(
+/// inside the facet, those further from the player than `pos` is, furthest first (direction
+/// order on a tie, duplicates dropped). The caller tries them in turn until one is reachable.
+/// Empty when none is further: the creature is cornered.
+fn flee_goals(
     creature: &Creature,
     facet: Facet,
     pos: Point3D,
     from: Point3D,
     terrain: Option<&ClientData>,
-) -> Option<Point3D> {
+) -> Vec<Point3D> {
     let leash = i32::from(creature.range) + FLEE_DISTANCE;
     let (width, height) = facet.dimensions();
     let keep = |v: i32, home: u16, size: u16| {
@@ -312,7 +355,7 @@ fn flee_goal(
             .clamp(0, i32::from(size) - 1) as u16
     };
     let now = pos.chebyshev_distance(from);
-    [
+    let mut goals = [
         (0, -1),
         (1, -1),
         (1, 0),
@@ -337,10 +380,14 @@ fn flee_goal(
         snapped(terrain, facet, Point3D::new(x, y, pos.z))
     })
     .filter(|goal| goal.chebyshev_distance(from) > now)
-    .fold(None, |best: Option<Point3D>, goal| match best {
-        Some(b) if b.chebyshev_distance(from) >= goal.chebyshev_distance(from) => Some(b),
-        _ => Some(goal),
-    })
+    .fold(Vec::new(), |mut goals: Vec<Point3D>, goal| {
+        if !goals.contains(&goal) {
+            goals.push(goal);
+        }
+        goals
+    });
+    goals.sort_by_key(|goal| std::cmp::Reverse(goal.chebyshev_distance(from)));
+    goals
 }
 
 /// The commands that take `step.mobile` one step towards `step.direction`: a turn first when
@@ -930,6 +977,80 @@ mod tests {
     }
 
     #[test]
+    fn a_wake_is_served_before_creatures_that_only_wander() -> Result<(), String> {
+        let mut world = EcsrWorld::new();
+        let home = rule_home();
+        let calm = spawn(&mut world, &[rabbits(8)]);
+        let rabbit = spawn(&mut world, &[timid_rabbits(1)])[0];
+        assert!(calm.iter().all(|&serial| serial < rabbit));
+        world
+            .set_mobile_position(rabbit, Facet::Felucca, home)
+            .map_err(|e| e.to_string())?;
+        let ann = world
+            .spawn_mobile(
+                "Ann",
+                None,
+                Facet::Felucca,
+                Point3D::new(home.x + 2, home.y, 0),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        let mut wander = Wander::default();
+        wander.due_steps(&world, None, 0, |_, _| true);
+        wander.startle(rabbit, ann);
+        // Every calm rabbit's rest is over by now, more of them than one tick's searches.
+        wander.due_steps(&world, None, 100_000, |_, _| true);
+        assert!(wander.is_fleeing(rabbit), "the wake went first");
+        let wandering = calm.iter().filter(|&&s| wander.is_walking(s)).count();
+        assert_eq!(
+            wandering,
+            MAX_SEARCHES_PER_TICK - 1,
+            "the rest shared the budget"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_wake_from_a_player_who_logged_out_is_dropped() -> Result<(), String> {
+        let mut world = EcsrWorld::new();
+        let home = rule_home();
+        let rabbit = spawn(&mut world, &[timid_rabbits(1)])[0];
+        world
+            .set_mobile_position(rabbit, Facet::Felucca, home)
+            .map_err(|e| e.to_string())?;
+        let ann = world
+            .spawn_character(
+                1,
+                0,
+                "Ann",
+                Facet::Felucca,
+                Point3D::new(home.x + 2, home.y, 0),
+            )
+            .map_err(|e| e.to_string())?;
+        world
+            .set_character_online(ann, true)
+            .map_err(|e| e.to_string())?;
+        let mut wander = Wander::default();
+        play(&mut world, &mut wander, 0, 1);
+
+        wander.startle(rabbit, ann);
+        world
+            .set_character_online(ann, false)
+            .map_err(|e| e.to_string())?;
+        play(&mut world, &mut wander, 1, 2);
+        assert!(!wander.is_fleeing(rabbit), "Ann logged out where she stood");
+        assert!(wander.startled.is_empty());
+
+        world
+            .set_character_online(ann, true)
+            .map_err(|e| e.to_string())?;
+        wander.startle(rabbit, ann);
+        play(&mut world, &mut wander, 2, 3);
+        assert!(wander.is_fleeing(rabbit), "back online, she startles it");
+        Ok(())
+    }
+
+    #[test]
     fn a_cornered_creature_does_not_run() {
         let creature = Creature {
             home: Point3D::new(10, 10, 0),
@@ -937,30 +1058,37 @@ mod tests {
             temper: Temper::Timid,
         };
         // At the edge of its leash with the player just past it, it can only run back across
-        // its home; of the tiles 7 away from the player, the first in direction order wins.
+        // its home: the tiles 7 away from the player first, in direction order, then those 6
+        // away, each once.
         assert_eq!(
-            flee_goal(
+            flee_goals(
                 &creature,
                 Facet::Felucca,
                 Point3D::new(16, 10, 0),
                 Point3D::new(17, 10, 0),
                 None,
             ),
-            Some(Point3D::new(10, 16, 0))
+            vec![
+                Point3D::new(10, 16, 0),
+                Point3D::new(10, 10, 0),
+                Point3D::new(10, 4, 0),
+                Point3D::new(16, 4, 0),
+                Point3D::new(16, 16, 0),
+            ]
         );
         let pinned = Creature {
             home: Point3D::new(0, 0, 0),
             ..creature
         };
         assert_eq!(
-            flee_goal(
+            flee_goals(
                 &pinned,
                 Facet::Felucca,
                 Point3D::new(0, 0, 0),
                 Point3D::new(6, 6, 0),
                 None,
             ),
-            None,
+            Vec::<Point3D>::new(),
             "in the map's corner, every tile its leash allows is as close to the player"
         );
     }

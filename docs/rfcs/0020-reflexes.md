@@ -26,9 +26,9 @@ A creature already running away is not queued again.
 
 ### 3. Serving a wake
 
-On the next tick the planner serves wakes before wandering, sharing the wander's `MAX_SEARCHES_PER_TICK` path searches; a wake the budget leaves waits a tick. A wake is stale, and dropped, when the player is gone or no longer within `FLEE_RANGE` (RFC-0018 §5's re-check, on the planner's side).
+On the next tick the planner serves every queued wake, by serial, before any creature's ordinary wander search, sharing the wander's `MAX_SEARCHES_PER_TICK` path searches; a wake the budget leaves waits a tick. A wake is stale, and dropped, when the player is gone, logged out (an offline character keeps its place but leaves the spatial grid) or no longer within `FLEE_RANGE` (RFC-0018 §5's re-check, on the planner's side).
 
-A served wake picks, of the eight tiles `FLEE_DISTANCE` (6) away in each direction, the one furthest from the player, kept within the creature's home range plus that distance and inside the facet. A creature with no tile further than where it stands is cornered and stays. It then runs there: one step every `RUN_PERIOD` (4 ticks, a player's running pace), each a logged `Move` with `running: true`. When the run ends it rests and its next wander goal brings it back towards home.
+A served wake ranks the eight tiles `FLEE_DISTANCE` (6) away in each direction, kept within the creature's home range plus that distance and inside the facet, furthest from the player first, and tries them in that order, one path search each, until one is reachable; if none is within the budget the wake is dropped. A creature with no tile further than where it stands is cornered and stays. It then runs there: one step every `RUN_PERIOD` (4 ticks, a player's running pace), each a logged `Move` with `running: true`. When the run ends it rests and its next wander goal brings it back towards home.
 
 ### 4. Nothing new in the log
 
