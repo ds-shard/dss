@@ -1,6 +1,7 @@
 //! [`ClientData`]: the facade that ties tiledata, land and statics together and answers the
 //! terrain questions the shard asks (tile contents, walk Z, line of sight).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
@@ -519,6 +520,18 @@ impl ClientData {
         })
     }
 
+    /// A [`Walker`] for `facet`: the single-step rules, keeping every tile it reads.
+    ///
+    /// # Errors
+    /// Unknown facet.
+    pub(crate) fn walker(&self, facet: Facet) -> Result<Walker<'_>, DataError> {
+        Ok(Walker {
+            client: self,
+            data: self.facet(facet)?,
+            tiles: BTreeMap::new(),
+        })
+    }
+
     /// Highest surface with headroom on tile `(x, y)`, or `None` when nothing is standable.
     ///
     /// # Errors
@@ -673,6 +686,72 @@ fn pick_width(
                 .map_err(|_| err),
             None => Err(err),
         },
+    }
+}
+
+/// The walk rules of one facet with the tiles already read kept, for searches that ask
+/// about the same tiles many times ([`ClientData::find_path`]). Gives the same answers as
+/// [`ClientData::resolve_step`] for steps that land as asked.
+pub(crate) struct Walker<'a> {
+    client: &'a ClientData,
+    data: &'a FacetData,
+    tiles: BTreeMap<(u16, u16), Vec<WalkObject>>,
+}
+
+impl Walker<'_> {
+    /// Where each of the eight steps from `from` lands, in wire order of `Direction`, or
+    /// `None` when that step is blocked or would slide along a wall instead (a diagonal
+    /// lands as asked only when both cardinal steps beside it land too).
+    ///
+    /// # Errors
+    /// Malformed data.
+    pub(crate) fn steps(&mut self, from: Point3D) -> Result<[Option<Point3D>; 8], DataError> {
+        let mut landed = [None; 8];
+        if !self.data.contains(i32::from(from.x), i32::from(from.y)) {
+            return Ok(landed);
+        }
+        for i in (0..8).step_by(2) {
+            landed[i] = self.try_direction(from, Direction::from_wire(i as u8).0)?;
+        }
+        for i in (1..8).step_by(2) {
+            if landed[i - 1].is_some() && landed[(i + 1) & 7].is_some() {
+                landed[i] = self.try_direction(from, Direction::from_wire(i as u8).0)?;
+            }
+        }
+        Ok(landed)
+    }
+
+    fn try_direction(
+        &mut self,
+        from: Point3D,
+        direction: Direction,
+    ) -> Result<Option<Point3D>, DataError> {
+        let (dx, dy) = direction.delta();
+        let tx = i32::from(from.x) + i32::from(dx);
+        let ty = i32::from(from.y) + i32::from(dy);
+        if !self.data.contains(tx, ty) {
+            return Ok(None);
+        }
+        let (tx, ty) = (tx as u16, ty as u16);
+        self.load(from.x, from.y)?;
+        self.load(tx, ty)?;
+        let (Some(current), Some(target)) =
+            (self.tiles.get(&(from.x, from.y)), self.tiles.get(&(tx, ty)))
+        else {
+            return Ok(None);
+        };
+        Ok(
+            physics::calculate_new_z(current, target, i32::from(from.z), direction)
+                .map(|z| Point3D::new(tx, ty, z as i8)),
+        )
+    }
+
+    fn load(&mut self, x: u16, y: u16) -> Result<(), DataError> {
+        if !self.tiles.contains_key(&(x, y)) {
+            let objects = self.client.walk_objects(self.data, x, y)?;
+            self.tiles.insert((x, y), objects);
+        }
+        Ok(())
     }
 }
 
