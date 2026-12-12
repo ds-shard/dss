@@ -14,7 +14,7 @@ pub use command::{CharacterLook, CommandRejection, GameCommand, WornLook};
 pub use components::{
     AlliedWith, Body, ContainedIn, Creature, EquipSlot, EquippedBy, Facing, HeldBy, HostileTo, Hue,
     InFacet, ItemTag, LiftOrigin, MemberOf, MobileTag, Name, PlayerCharacter, Position,
-    SerialComponent, SkillValue, Skills, Stats, Targeting, Vitals, WarMode, Weight,
+    SerialComponent, SkillValue, Skills, Stats, Targeting, Temper, Vitals, WarMode, Weight,
 };
 pub use fact::{ComponentKind, Fact};
 pub use snapshot::{

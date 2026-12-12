@@ -1,0 +1,45 @@
+# RFC-0020: Reflexes — Creatures That Notice Players
+
+- **Status:** Accepted (2026-12-12)
+- **Owner:** `uo-world` (wake queue in the wander planner, fleeing), `uo-ecsr` (`Temper`), `uo-db` (storage), `uo-server` (`temper` key)
+- **Depends on:** RFC-0018 §2 (wake-ups, not polling), RFC-0019 (creatures, the wander planner)
+
+## Context
+
+RFC-0019 gave the shard creatures that wander, but they pay no mind to anyone: a player can walk up to a rabbit and it keeps grazing. RFC-0018 plans minds that think when something wakes them, never by polling. This RFC is the first slice of that: a rule-only reaction (the `Inert` tier's "rules only"), woken by the moves the shard already handles, so the wake-up machinery is real before any model is plugged in.
+
+## Decision
+
+### 1. A temper on every creature
+
+`Creature` gains `temper: Temper`, `Calm` (the default) or `Timid`. It is world state like the rest of the component. Its JSON (`{"home", "range", "temper": "timid"}`) leaves `temper` out for a calm creature, so rows written before this RFC read as calm. `SpawnCreature` (`CommandKind` 109) carries the temper the same way. A spawn rule's temper is part of what a rule counts as its own, with home, facet, name and body.
+
+### 2. Wakes come from moves, not polls
+
+When a player moves or enters the world, or a timid creature steps, the shard asks `creatures::startled_by` which timid creatures and players are now within `FLEE_RANGE` (4 tiles) of each other, through the spatial grid. Each pair goes into the planner's wake queue (`Wander::startle`). The queue follows RFC-0018 §2:
+
+- it is not world state: never saved, logged or replayed;
+- it holds at most one entry per creature (the newest player that startled it), so it is bounded by the number of creatures;
+- marking a creature never touches the world.
+
+A creature already running away is not queued again.
+
+### 3. Serving a wake
+
+On the next tick the planner serves wakes before wandering, sharing the wander's `MAX_SEARCHES_PER_TICK` path searches; a wake the budget leaves waits a tick. A wake is stale, and dropped, when the player is gone or no longer within `FLEE_RANGE` (RFC-0018 §5's re-check, on the planner's side).
+
+A served wake picks, of the eight tiles `FLEE_DISTANCE` (6) away in each direction, the one furthest from the player, kept within the creature's home range plus that distance and inside the facet. A creature with no tile further than where it stands is cornered and stays. It then runs there: one step every `RUN_PERIOD` (4 ticks, a player's running pace), each a logged `Move` with `running: true`. When the run ends it rests and its next wander goal brings it back towards home.
+
+### 4. Nothing new in the log
+
+Fleeing adds no command kind: the creature's steps are `Move` commands like any other, so replay re-runs them without the planner (RFC-0008 invariant 2).
+
+## Alternatives rejected
+
+- **Scanning for players near every timid creature each tick:** the polling RFC-0018 rules out, and wasted work while nobody is near.
+- **A `Mind` component now:** no tier above `Inert` exists yet, so it would hold nothing. It comes with RFC-0018 phase 1, and the wake queue here is the seed of its scheduler.
+
+## Follow-ups
+
+- More tempers: curious (follows at a distance), aggressive (needs combat).
+- Wakes from the tick's facts (RFC-0018 §2) once minds need more than moves.

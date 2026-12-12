@@ -201,6 +201,40 @@ pub struct Creature {
     pub home: Point3D,
     /// How far from `home` it may pick a place to walk to, in tiles (Chebyshev).
     pub range: u8,
+    /// How it reacts to a player coming near (RFC-0020).
+    pub temper: Temper,
+}
+
+/// How a creature reacts to a player coming near (RFC-0020): its reflex, a rule with no model
+/// behind it.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Temper {
+    /// Pays players no mind and keeps wandering.
+    #[default]
+    Calm,
+    /// Runs away from a player who comes near.
+    Timid,
+}
+
+impl Temper {
+    /// The name used in config files and the op-log (`"calm"`, `"timid"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Calm => "calm",
+            Self::Timid => "timid",
+        }
+    }
+
+    /// The temper named `name` (see [`Self::as_str`]).
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "calm" => Some(Self::Calm),
+            "timid" => Some(Self::Timid),
+            _ => None,
+        }
+    }
 }
 
 /// Binds a mobile to the login account that plays it: a player character.

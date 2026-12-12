@@ -52,6 +52,7 @@ pub use history::{TimelineStart, WorldAtTick, branches, world_at_tick};
 use login_guard::{LoginGuard, Refusal};
 pub use replay::{Divergence, ReplayReport, replay_op_log};
 pub use uo_db::{Branch, Fork, Retention};
+pub use uo_ecsr::Temper;
 
 /// Default Felucca spawn point (Britain / New Haven plaza).
 pub const DEFAULT_SPAWN_POS: Point3D = Point3D::new(1495, 1629, 10);
@@ -1790,6 +1791,7 @@ impl ShardState {
                 self.send_mobile_incoming(other_session, serial).await;
             }
         }
+        self.startle_near(serial);
     }
 
     /// Mobiles other than `snapshot`'s own within its view range, sorted by serial.
@@ -1970,6 +1972,19 @@ impl ShardState {
                     .await;
             }
         }
+        self.startle_near(mobile);
+    }
+
+    /// Queues the reflexes `mover`'s move or entry sets off (RFC-0020): timid creatures it
+    /// came near, or the player near the timid creature it is. Only marks the wander planner;
+    /// the creatures act on the next tick, through logged commands.
+    fn startle_near(&mut self, mover: Serial) {
+        let sessions = &self.serial_to_session;
+        for (creature, threat) in
+            creatures::startled_by(&self.world, mover, |serial| sessions.contains_key(&serial))
+        {
+            self.wander.startle(creature, threat);
+        }
     }
 
     /// Plays the creatures for one tick (RFC-0019): tops the spawn rules up every
@@ -2008,13 +2023,14 @@ impl ShardState {
                         .any(|mobile| sessions.contains_key(mobile))
                 })
         };
-        for (mobile, direction) in due {
+        for step in due {
+            let mobile = step.mobile;
             let in_view_before = self
                 .world
                 .mobile_snapshot(mobile)
                 .map(|before| self.others_in_view(&before))
                 .unwrap_or_default();
-            for command in creatures::step_commands(&self.world, mobile, direction) {
+            for command in creatures::step_commands(&self.world, step) {
                 if self.apply_command(command).is_err() {
                     self.wander.refused(mobile, tick);
                     break;
@@ -2540,7 +2556,7 @@ mod tests {
     use tokio::net::TcpStream;
     use uo_crypto::huffman::HuffmanDecoder;
     use uo_data::FacetImages;
-    use uo_ecsr::{PlayerCharacter, SnapshotComponent};
+    use uo_ecsr::{PlayerCharacter, SnapshotComponent, Temper};
     use uo_protocol::{decode_server_packet, encode_client_packet};
     use uo_types::packet_table::{PacketLength, PacketLengthTable};
     use uo_types::{Layer, Notoriety};
@@ -4745,6 +4761,7 @@ mod tests {
             name: "a rabbit".to_string(),
             body: 0x00CD,
             hue: 0,
+            temper: Temper::Calm,
             facet: Facet::Felucca,
             home: Point3D::new(x, y, 0),
             range: 2,
@@ -4776,6 +4793,7 @@ mod tests {
             name: "a rabbit".to_string(),
             body: 0x00CD,
             hue: 0,
+            temper: Temper::Calm,
             facet: Facet::Felucca,
             home: Point3D::new(12, 11, 0),
             range: 3,
@@ -4820,6 +4838,70 @@ mod tests {
             }
         }
         assert!(moved.len() > 1, "more than one rabbit walked: {moved:?}");
+        shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
+    /// RFC-0020: timid rabbits next to where a player enters run away from them, at a run,
+    /// and the player sees them go.
+    #[tokio::test]
+    async fn timid_creatures_run_from_a_player_who_enters_near_them() -> Result<(), String> {
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.terrain = Some(tiny_terrain()?);
+        cfg.spawn = (Facet::Felucca, Point3D::new(10, 10, 25));
+        cfg.tick_interval = Duration::from_millis(5);
+        cfg.creatures = vec![CreatureSpawn {
+            name: "a rabbit".to_string(),
+            body: 0x00CD,
+            hue: 0,
+            temper: Temper::Timid,
+            facet: Facet::Felucca,
+            home: Point3D::new(12, 12, 0),
+            range: 1,
+            count: 3,
+        }];
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let (mut reader, entered) = login_entry(
+            shard.local_addr,
+            "Watcher",
+            "pw",
+            ClientVersion::DEFAULT_CLASSIC_UO,
+        )
+        .await?;
+        let me = Point3D::new(10, 10, 0);
+        let rabbits: BTreeSet<Serial> = entered.others.iter().map(|(serial, _)| *serial).collect();
+        assert_eq!(rabbits.len(), 3, "the rabbits are in view on entry");
+
+        // Every rabbit runs until it is out of reach; the walk home comes only after a rest.
+        let mut away = BTreeSet::new();
+        let fled = tokio::time::timeout(Duration::from_secs(10), async {
+            while away.len() < 3 {
+                match reader.read_packet().await? {
+                    ServerPacket::MobileMoving {
+                        serial,
+                        pos,
+                        running,
+                        ..
+                    } => {
+                        assert!(rabbits.contains(&serial), "only rabbits move: {serial}");
+                        if !away.contains(&serial) {
+                            assert!(running, "{serial} ran");
+                        }
+                        if pos.chebyshev_distance(me) > creatures::FLEE_RANGE {
+                            away.insert(serial);
+                        }
+                    }
+                    ServerPacket::RemoveEntity { serial } => {
+                        assert!(rabbits.contains(&serial), "{serial} left view");
+                        away.insert(serial);
+                    }
+                    other => return Err(format!("unexpected packet: {other:?}")),
+                }
+            }
+            Ok::<(), String>(())
+        })
+        .await;
+        fled.map_err(|_| "the rabbits never got away".to_string())??;
         shard.shutdown_and_wait().await;
         Ok(())
     }

@@ -480,8 +480,9 @@ mod tests {
         Ok(())
     }
 
-    /// RFC-0019: creatures appear and walk through logged commands, so a replay of the log
-    /// spawns them on the same tiles and walks them the same way.
+    /// RFC-0019 and RFC-0020: creatures appear, walk and run from players through logged
+    /// commands, so a replay of the log spawns them on the same tiles and moves them the same
+    /// way.
     #[tokio::test]
     async fn creatures_spawn_and_walk_again_in_a_replay() -> Result<(), String> {
         let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
@@ -491,6 +492,7 @@ mod tests {
             name: "a rabbit".to_string(),
             body: 0x00CD,
             hue: 0,
+            temper: uo_ecsr::Temper::Timid,
             facet: Facet::Felucca,
             home: Point3D::new(1500, 1629, 10),
             range: 4,
@@ -535,6 +537,20 @@ mod tests {
             .load_replay()
             .map_err(|e| e.to_string())?
             .ok_or("a checkpoint")?;
+        let ran = source
+            .ops
+            .iter()
+            .filter(|op| {
+                matches!(
+                    op,
+                    LoggedOp::Command(logged) if matches!(
+                        logged.record.command,
+                        GameCommand::Move { running: true, .. }
+                    )
+                )
+            })
+            .count();
+        assert!(ran > 0, "the timid rabbits ran from Ann");
         let (report, world) = replay(&source, rules(&state.config))?;
         assert_eq!(report.divergence, None, "{report}");
         assert!(report.commands > 10, "{report}");
