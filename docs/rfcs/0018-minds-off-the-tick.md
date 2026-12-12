@@ -41,11 +41,11 @@ A mind is a `Mind { tier, plan_due_tick }` component on a mobile (or on a collec
 
 No mind is asked "did anything change?" every tick. A mind thinks when something marks it:
 
-- **The tick's own facts.** `EcsrWorld::drain_facts` already hands the shard loop every fact of the tick. The mind scheduler in `uo-world` reads that stream and wakes the minds it concerns: a hostile entered range (grid diff), an ally or leader died, a relation to it changed, its crisis changed stage.
+- **The tick's own facts.** `EcsrWorld::drain_facts` hands the shard loop every fact of the tick. The mind scheduler in `uo-world` reads that stream and wakes the minds it concerns: a hostile entered range (grid diff), an ally or leader died, a relation to it changed, its crisis changed stage. Today `build_world` turns fact recording on only when a database is configured, and `take_logged_facts` drops facts about guest mobiles before logging. So minds turn recording on whether or not the shard persists, and the scheduler reads each drained batch before that filter; persistence still logs only the filtered facts.
 - **Flecs observers and custom events** for in-world signals that are not facts (for example a perceived fight nearby). An observer only appends `(mind, reason)` to the in-memory wake queue.
 - **Cadence.** `plan_due_tick` wakes `Prominent` and `Slow` minds on schedule.
 
-Rules for observers and wake hooks: they never mutate the world, never do I/O and never call a model. The wake queue is not world state: nothing in the world depends on it except through logged commands, so it is neither snapshotted nor replayed. Several wakes of one mind before it is served coalesce into one, with all reasons kept.
+Rules for observers and wake hooks: they never mutate the world, never do I/O and never call a model. The wake queue is not world state: nothing in the world depends on it except through logged commands, so it is neither snapshotted nor replayed. Several wakes of one mind before it is served coalesce into one entry, and the queue never grows without bound: at most one entry per mind, each holding one count per reason kind (a fixed set) and the newest tick and the few most notable subjects per kind (capped, oldest dropped). The digest reads that summary, not a list of every event.
 
 ### 3. Digests are plain data copied off the world
 
@@ -113,6 +113,7 @@ An illustration of the owner's budgets, assuming the window is one real day, 20 
 3. **Every mind command carries its causal record** (provider, release, question, digest hash).
 4. **Budgets are hard caps.** Exhaustion degrades a request to a cheaper provider; it never blocks and never grows a queue without bound.
 5. **Wake hooks are pure.** Observers and the scheduler never mutate the world or do I/O.
+6. **The wake queue is bounded:** one entry per mind, with a fixed-size summary of its reasons.
 
 ## Alternatives rejected
 
