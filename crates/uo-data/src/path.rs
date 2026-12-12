@@ -64,7 +64,7 @@ impl ClientData {
     /// Z less than [`MOBILE_HEIGHT`] from `to.z`. `from == to` gives an empty walk.
     ///
     /// # Errors
-    /// Unknown facet or malformed data. A goal off the map is simply not found.
+    /// Unknown facet or malformed data. A start or goal off the map is simply not found.
     pub fn find_path(
         &self,
         facet: Facet,
@@ -73,6 +73,9 @@ impl ClientData {
         max_nodes: usize,
     ) -> Result<Option<Vec<Direction>>, DataError> {
         let mut walker = self.walker(facet)?;
+        if !walker.contains(from.x, from.y) || !walker.contains(to.x, to.y) {
+            return Ok(None);
+        }
         let start = node(from);
         if arrived(start, to) {
             return Ok(Some(Vec::new()));
@@ -286,6 +289,46 @@ mod tests {
     }
 
     #[test]
+    fn a_bridge_and_the_road_under_it_are_different_places() {
+        let map = MapGrid::flat(32, 16, GRASS, 0);
+        let mut statics = StaticsGrid::new(32, 16);
+        // A deck at Z 20 over x = 2..=12 on row 10, with room to stand under it.
+        for x in 2..=12 {
+            statics.add(x, 10, FLOOR, 20);
+        }
+        // Walls beside and behind the road under the deck, so the way out is under it.
+        for x in 1..=12 {
+            statics.add(x, 9, WALL, 0);
+            statics.add(x, 11, WALL, 0);
+        }
+        statics.add(1, 10, WALL, 0);
+        // A ramp east of it: walk Z 20 at x = 13 down to walk Z 2 at x = 22.
+        for k in 0..10u8 {
+            statics.add(22 - usize::from(k), 10, STAIR, (2 * k) as i8);
+        }
+        let d = data(&map, &statics);
+        let from = Point3D::new(3, 10, 0);
+        let to = Point3D::new(3, 10, 20);
+        let path = find(&d, from, to).unwrap_or_else(|| panic!("round by the ramp"));
+        assert_eq!(replay(&d, from, &path), to);
+        // Out to the foot of the ramp and back over the deck: the same tiles twice.
+        assert!(path.len() >= 36, "took {} steps", path.len());
+        let mut at = from;
+        let mut seen = Vec::new();
+        for &direction in &path {
+            if let Ok(StepOutcome::Stepped { position, .. }) =
+                d.resolve_step(Facet::Felucca, at, direction)
+            {
+                at = position;
+                seen.push(position);
+            }
+        }
+        let both =
+            seen.contains(&Point3D::new(8, 10, 0)) && seen.contains(&Point3D::new(8, 10, 20));
+        assert!(both, "tile (8, 10) walked on both levels: {seen:?}");
+    }
+
+    #[test]
     fn an_enclosed_goal_is_not_found_and_the_budget_is_kept() {
         let map = MapGrid::flat(32, 32, GRASS, 0);
         let mut statics = StaticsGrid::new(32, 32);
@@ -302,7 +345,9 @@ mod tests {
         let far = Point3D::new(30, 30, 0);
         assert_eq!(d.find_path(Facet::Felucca, from, far, 5).ok(), Some(None));
         // Off the map is never reached; an unknown facet is an error.
-        assert_eq!(find(&d, from, Point3D::new(40, 2, 0)), None);
+        let off = Point3D::new(40, 2, 0);
+        assert_eq!(find(&d, from, off), None);
+        assert_eq!(find(&d, off, off), None);
         assert!(d.find_path(Facet::Trammel, from, far, 5).is_err());
     }
 }

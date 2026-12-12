@@ -699,6 +699,11 @@ pub(crate) struct Walker<'a> {
 }
 
 impl Walker<'_> {
+    /// Whether `(x, y)` is on the facet.
+    pub(crate) fn contains(&self, x: u16, y: u16) -> bool {
+        self.data.contains(i32::from(x), i32::from(y))
+    }
+
     /// Where each of the eight steps from `from` lands, in wire order of `Direction`, or
     /// `None` when that step is blocked or would slide along a wall instead (a diagonal
     /// lands as asked only when both cardinal steps beside it land too).
