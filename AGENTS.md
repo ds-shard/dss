@@ -4,7 +4,7 @@ This file is the **single root source of truth** for human contributors and AI a
 `CLAUDE.md` MUST remain a single-line pointer (`@AGENTS.md`).
 Per-crate `crates/<crate>/AGENTS.md` files carry local hard facts and take **precedence** over generic Rust conventions inside that crate.
 
-> **Rules live in `AGENTS.md`. Rationale lives in `docs/rfcs/`.**
+> **Rules live in `AGENTS.md`. Rationale lives in `docs/rfcs/`. World design lives in `docs/design/`.**
 > Never duplicate a fact across two files (`one-owner-per-fact`).
 
 ---

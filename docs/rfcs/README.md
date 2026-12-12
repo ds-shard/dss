@@ -1,6 +1,7 @@
 # Architecture RFCs — `notatree-uo`
 
 > **Rules live in `AGENTS.md`. Rationale lives here.**
+> World design (what the game is: protagonism, crises, collectives) lives in [`docs/design/`](../design/README.md).
 
 RFCs record *why* a non-obvious design decision was made, what alternatives were rejected, and what invariants must hold.
 If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same commit/PR.
@@ -25,4 +26,5 @@ If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same
 | [0014](0014-mobiles-in-view.md) | Mobiles in View and What They Wear | Accepted |
 | [0015](0015-skills.md) | Skills, Phase 1: Starting Skills, the Skill Window and Locks | Accepted |
 | [0016](0016-names-paperdolls-status.md) | Names, Paperdolls and Status Bars | Accepted |
+| [0018](0018-minds-off-the-tick.md) | Minds Off the Tick: Tiered AI Actors, Wake-Ups and Dense Relations | Proposed |
 | [0017](0017-shard-client.md) | The Shard Client: a ClassicUO Soft Fork Now, a Rust Client Next | Proposed |
