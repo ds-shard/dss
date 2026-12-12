@@ -24,3 +24,26 @@ port = 2593
 # (needs db_path). Set to false to allow only accounts made beforehand with
 # `uo-server --add-account <name>` (password on stdin, shard stopped). Default true.
 # auto_create_accounts = true
+
+# Creatures the shard plays by itself (RFC-0019). Each [[creatures]] table keeps `count` of
+# one kind alive within `range` tiles of its home (x, y on map `facet`, 0 = Felucca). They
+# appear at boot and come back within 10 s when one is gone, and walk around their home while
+# a player is near. `hue` (default 0) colours the body; `z` is snapped to terrain when
+# data_dir is set. Delete these tables for an empty world.
+[[creatures]]
+name = "a rabbit"
+body = 205
+x = 1500
+y = 1622
+z = 10
+range = 6
+count = 4
+
+[[creatures]]
+name = "a cat"
+body = 201
+x = 1490
+y = 1634
+z = 10
+range = 4
+count = 2

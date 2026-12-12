@@ -32,12 +32,13 @@ use uo_ecsr::{
     CharacterLook, CommandRejection, ComponentKind, Fact, GameCommand, RelationKind,
     RelationTarget, SnapshotRelation, Stats, WorldSnapshot, WornLook,
 };
-use uo_types::{Direction, Layer, SKILL_COUNT, SkillLock};
+use uo_types::{Direction, Facet, Layer, SKILL_COUNT, SkillLock};
 
 use crate::WorldDb;
 use crate::branch::active_branch;
 use crate::error::DbError;
 use crate::history::write_checkpoint_world;
+use crate::mapping::PointJson;
 use crate::mapping::{decode_component, encode_component, parse_serial};
 use crate::world::{check_format_version, read_world, write_world};
 
@@ -240,6 +241,7 @@ enum CommandKind {
     LogOut = 106,
     DeleteCharacter = 107,
     SetSkillLock = 108,
+    SpawnCreature = 109,
 }
 
 impl CommandKind {
@@ -254,6 +256,7 @@ impl CommandKind {
             GameCommand::LogOut { .. } => Self::LogOut,
             GameCommand::DeleteCharacter { .. } => Self::DeleteCharacter,
             GameCommand::SetSkillLock { .. } => Self::SetSkillLock,
+            GameCommand::SpawnCreature { .. } => Self::SpawnCreature,
         }
     }
 
@@ -272,6 +275,7 @@ impl CommandKind {
             106 => Self::LogOut,
             107 => Self::DeleteCharacter,
             108 => Self::SetSkillLock,
+            109 => Self::SpawnCreature,
             _ => return None,
         })
     }
@@ -342,6 +346,21 @@ struct SetSkillLockJson {
     mobile: String,
     skill: u8,
     lock: u8,
+    result: String,
+}
+
+/// `{"name": "a rabbit", "body": 205, "hue": 0, "facet": 0, "at": {...}, "home": {...},
+/// "range": 8, "result": "ok"}`; `facet` is the map id.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SpawnCreatureJson {
+    name: String,
+    body: u16,
+    hue: u16,
+    facet: u8,
+    at: PointJson,
+    home: PointJson,
+    range: u8,
     result: String,
 }
 
@@ -1224,6 +1243,24 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             lock: lock.to_wire(),
             result,
         }),
+        GameCommand::SpawnCreature {
+            name,
+            body,
+            hue,
+            facet,
+            at,
+            home,
+            range,
+        } => serde_json::to_vec(&SpawnCreatureJson {
+            name: name.clone(),
+            body: *body,
+            hue: *hue,
+            facet: facet.id(),
+            at: (*at).into(),
+            home: (*home).into(),
+            range: *range,
+            result,
+        }),
         // Same payload shape as `LeaveWorld`: a mobile and a result.
         GameCommand::LogIn { mobile }
         | GameCommand::LogOut { mobile }
@@ -1315,6 +1352,23 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                     mobile: serial(&json.mobile)?,
                     skill: json.skill,
                     lock,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::SpawnCreature => {
+            let json: SpawnCreatureJson = parse_payload(payload, context)?;
+            let facet = Facet::from_id(json.facet)
+                .ok_or_else(|| context.error(format_args!("unknown facet {}", json.facet)))?;
+            CommandRecord {
+                command: GameCommand::SpawnCreature {
+                    name: json.name,
+                    body: json.body,
+                    hue: json.hue,
+                    facet,
+                    at: json.at.into(),
+                    home: json.home.into(),
+                    range: json.range,
                 },
                 result: result(&json.result)?,
             }

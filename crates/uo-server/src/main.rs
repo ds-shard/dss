@@ -16,10 +16,10 @@ use serde::Deserialize;
 use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
 use uo_net::NetConfig;
-use uo_types::ClientVersion;
+use uo_types::{ClientVersion, Facet, Point3D};
 use uo_world::{
-    Branch, Retention, ShardConfig, TimelineStart, add_account, branches, open_client_data,
-    replay_op_log, reset_password, spawn_shard, world_at_tick,
+    Branch, CreatureSpawn, Retention, ShardConfig, TimelineStart, add_account, branches,
+    open_client_data, replay_op_log, reset_password, spawn_shard, world_at_tick,
 };
 
 const DEFAULT_IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -40,6 +40,55 @@ struct FileConfig {
     history_days: Option<u16>,
     /// Whether a login with an unknown account name creates the account (default `true`).
     auto_create_accounts: Option<bool>,
+    /// `[[creatures]]` spawn rules (RFC-0019).
+    #[serde(default)]
+    creatures: Vec<CreatureFile>,
+    /// `creatures`, checked by [`FileConfig::parse`].
+    #[serde(skip)]
+    creature_spawns: Vec<CreatureSpawn>,
+}
+
+/// One `[[creatures]]` table: a spawn rule of creatures the shard plays by itself.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreatureFile {
+    name: String,
+    body: u16,
+    #[serde(default)]
+    hue: u16,
+    /// Map id (`0` Felucca to `5` Ter Mur).
+    #[serde(default)]
+    facet: u8,
+    x: u16,
+    y: u16,
+    /// Used as is on a flat world; with terrain each creature's Z is snapped to its tile.
+    #[serde(default)]
+    z: i8,
+    range: u8,
+    count: u16,
+}
+
+impl CreatureFile {
+    fn into_spawn(self) -> Result<CreatureSpawn, String> {
+        let facet = Facet::from_id(self.facet)
+            .ok_or_else(|| format!("creatures {:?}: unknown facet {}", self.name, self.facet))?;
+        let (width, height) = facet.dimensions();
+        if self.x >= width || self.y >= height {
+            return Err(format!(
+                "creatures {:?}: home ({}, {}) is off the {facet:?} map",
+                self.name, self.x, self.y
+            ));
+        }
+        Ok(CreatureSpawn {
+            name: self.name,
+            body: self.body,
+            hue: self.hue,
+            facet,
+            home: Point3D::new(self.x, self.y, self.z),
+            range: self.range,
+            count: self.count,
+        })
+    }
 }
 
 impl FileConfig {
@@ -47,6 +96,10 @@ impl FileConfig {
         let mut cfg: Self = toml::from_str(text).map_err(|e| e.to_string())?;
         cfg.data_dir = cfg.data_dir.map(|p| base_dir.join(p));
         cfg.db_path = cfg.db_path.map(|p| base_dir.join(p));
+        cfg.creature_spawns = std::mem::take(&mut cfg.creatures)
+            .into_iter()
+            .map(CreatureFile::into_spawn)
+            .collect::<Result<_, _>>()?;
         Ok(cfg)
     }
 
@@ -107,6 +160,8 @@ struct CliOptions {
     auto_create_accounts: bool,
     /// Change an account in `db_path` and exit instead of serving.
     account: Option<AccountAction>,
+    /// Creature spawn rules (RFC-0019).
+    creatures: Vec<CreatureSpawn>,
 }
 
 fn parse_args<I>(args: I) -> Result<CliArgs, String>
@@ -254,6 +309,7 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
         },
         auto_create_accounts: file.auto_create_accounts.unwrap_or(true),
         account: cli.account,
+        creatures: file.creature_spawns,
     }
 }
 
@@ -355,6 +411,7 @@ async fn main() -> ExitCode {
     config.timeline = opts.timeline;
     config.history_retention = Some(opts.history_retention);
     config.auto_create_accounts = opts.auto_create_accounts;
+    config.creatures = opts.creatures;
     if let Some(action) = &opts.account {
         return run_account(&config, action);
     }
@@ -545,6 +602,30 @@ mod tests {
         assert!(opts.auto_create_accounts);
         let file = FileConfig::parse("auto_create_accounts = false\n", Path::new("/repo"))?;
         assert!(!resolve(args(&[])?, file).auto_create_accounts);
+        let file = FileConfig::parse(
+            "[[creatures]]\nname = \"a rabbit\"\nbody = 205\nx = 1500\ny = 1625\nz = 10\n\
+             range = 8\ncount = 4\n",
+            Path::new("/repo"),
+        )?;
+        assert_eq!(
+            resolve(args(&[])?, file).creatures,
+            vec![CreatureSpawn {
+                name: "a rabbit".to_string(),
+                body: 205,
+                hue: 0,
+                facet: Facet::Felucca,
+                home: Point3D::new(1500, 1625, 10),
+                range: 8,
+                count: 4,
+            }]
+        );
+        for bad in [
+            "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\nfacet = 9\n",
+            "[[creatures]]\nname = \"a\"\nbody = 1\nx = 9000\ny = 1\nrange = 1\ncount = 1\n",
+            "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\n",
+        ] {
+            assert!(FileConfig::parse(bad, Path::new(".")).is_err(), "{bad}");
+        }
         let file = FileConfig::parse("history_days = 30\n", Path::new("/repo"))?;
         assert_eq!(
             resolve(args(&[])?, file).history_retention.full,

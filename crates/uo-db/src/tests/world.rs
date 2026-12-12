@@ -204,6 +204,13 @@ fn saved_rows_follow_the_relational_layout() -> Result<(), DbError> {
         "only skills that differ from 0.0 and Up are stored"
     );
 
+    let creature: String = db.conn.query_row(
+        "SELECT data_json FROM components WHERE serial = ?1 AND component_type = 'Creature'",
+        [GRISHNAK],
+        |row| row.get(0),
+    )?;
+    assert_eq!(creature, r#"{"home":{"x":1498,"y":1627,"z":10},"range":6}"#);
+
     let stored_relation: (i64, String, String, Option<String>) = db.conn.query_row(
         "SELECT subject_serial, relation, object_key, payload_json FROM relations \
          WHERE subject_serial = ?1 AND relation = 'ContainedIn'",

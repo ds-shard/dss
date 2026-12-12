@@ -35,6 +35,7 @@ use uo_types::{
 mod accounts;
 mod appearance;
 mod command;
+mod creatures;
 mod history;
 mod login_guard;
 mod replay;
@@ -45,6 +46,8 @@ use accounts::{
 };
 pub use accounts::{add_account, reset_password};
 use command::CommandRules;
+pub use creatures::CreatureSpawn;
+use creatures::Wander;
 pub use history::{TimelineStart, WorldAtTick, branches, world_at_tick};
 use login_guard::{LoginGuard, Refusal};
 pub use replay::{Divergence, ReplayReport, replay_op_log};
@@ -110,6 +113,8 @@ pub struct ShardConfig {
     /// every autosave. `None` keeps everything. Defaults to a week of whole history, then one
     /// checkpoint world per day.
     pub history_retention: Option<Retention>,
+    /// Spawn rules of the creatures the shard plays by itself (RFC-0019). Empty by default.
+    pub creatures: Vec<CreatureSpawn>,
 }
 
 impl Default for ShardConfig {
@@ -128,6 +133,7 @@ impl Default for ShardConfig {
             spawn: (Facet::Felucca, DEFAULT_SPAWN_POS),
             timeline: TimelineStart::default(),
             history_retention: Some(Retention::WEEK_THEN_DAILY),
+            creatures: Vec::new(),
         }
     }
 }
@@ -540,6 +546,10 @@ struct ShardState {
     checks_rx: mpsc::UnboundedReceiver<PasswordCheck>,
     /// Limits on password checks and account creation (RFC-0012).
     login_guard: LoginGuard,
+    /// Where each creature is walking to (RFC-0019). Not world state: never saved or logged.
+    wander: Wander,
+    /// The tick at which the spawner next tops the creature rules up.
+    next_spawn_check: u64,
 }
 
 impl ShardState {
@@ -572,6 +582,8 @@ impl ShardState {
             checks_tx,
             checks_rx,
             login_guard: LoginGuard::default(),
+            wander: Wander::default(),
+            next_spawn_check: 0,
         }
     }
 
@@ -801,6 +813,7 @@ impl ShardState {
                 ShardEvent::Password(check) => self.handle_password_check(check).await,
             }
         }
+        self.run_creatures().await;
         self.world.progress(dt_secs);
         self.tick += 1;
         self.flush_tick();
@@ -1899,43 +1912,122 @@ impl ShardState {
                 )
                 .await;
 
-                let in_view = self.others_in_view(&snapshot);
-                let moving_pkt = ServerPacket::MobileMoving {
-                    serial: snapshot.serial,
-                    body: snapshot.body,
-                    pos: snapshot.pos,
-                    direction: snapshot.direction,
-                    running: snapshot.running,
-                    hue: snapshot.hue,
-                    flags: mobile_flags(&snapshot),
-                    notoriety: snapshot.notoriety,
-                };
-                // Who stayed in view sees the step; who came into view, mover and other each see
-                // the other arrive; who left view, each sees the other removed (RFC-0014).
-                for &other in &in_view {
-                    let other_session = self.serial_to_session.get(&other).copied();
-                    if in_view_before.contains(&other) {
-                        if let Some(other_session) = other_session {
-                            self.send_packet(other_session, moving_pkt.clone()).await;
-                        }
-                    } else {
-                        self.send_mobile_incoming(session, other).await;
-                        if let Some(other_session) = other_session {
-                            self.send_mobile_incoming(other_session, serial).await;
-                        }
-                    }
-                }
-                for &other in in_view_before.difference(&in_view) {
-                    self.send_packet(session, ServerPacket::RemoveEntity { serial: other })
-                        .await;
-                    if let Some(&other_session) = self.serial_to_session.get(&other) {
-                        self.send_packet(other_session, ServerPacket::RemoveEntity { serial })
-                            .await;
-                    }
-                }
+                self.announce_move(serial, &in_view_before).await;
             }
             Err(err) => {
                 warn!(?session, %serial, %err, "mobile_snapshot failed after move");
+            }
+        }
+    }
+
+    /// Shows a turn or a step of `mobile` to everyone it concerns (RFC-0014). `in_view_before`
+    /// is [`Self::others_in_view`] from before the move. Who stayed in view sees the step
+    /// (`0x77`); who came into view, mover and other each see the other arrive (`0x78`); who
+    /// left view, each sees the other removed (`0x1D`). A mobile with no session (a creature,
+    /// RFC-0019) is only shown, never sent anything.
+    async fn announce_move(&mut self, mobile: Serial, in_view_before: &BTreeSet<Serial>) {
+        let snapshot = match self.world.mobile_snapshot(mobile) {
+            Ok(snapshot) => snapshot,
+            Err(err) => {
+                warn!(%mobile, %err, "mobile_snapshot failed after move");
+                return;
+            }
+        };
+        let own_session = self.serial_to_session.get(&mobile).copied();
+        let in_view = self.others_in_view(&snapshot);
+        let moving_pkt = ServerPacket::MobileMoving {
+            serial: snapshot.serial,
+            body: snapshot.body,
+            pos: snapshot.pos,
+            direction: snapshot.direction,
+            running: snapshot.running,
+            hue: snapshot.hue,
+            flags: mobile_flags(&snapshot),
+            notoriety: snapshot.notoriety,
+        };
+        for &other in &in_view {
+            let other_session = self.serial_to_session.get(&other).copied();
+            if in_view_before.contains(&other) {
+                if let Some(other_session) = other_session {
+                    self.send_packet(other_session, moving_pkt.clone()).await;
+                }
+            } else {
+                if let Some(own_session) = own_session {
+                    self.send_mobile_incoming(own_session, other).await;
+                }
+                if let Some(other_session) = other_session {
+                    self.send_mobile_incoming(other_session, mobile).await;
+                }
+            }
+        }
+        for &other in in_view_before.difference(&in_view) {
+            if let Some(own_session) = own_session {
+                self.send_packet(own_session, ServerPacket::RemoveEntity { serial: other })
+                    .await;
+            }
+            if let Some(&other_session) = self.serial_to_session.get(&other) {
+                self.send_packet(other_session, ServerPacket::RemoveEntity { serial: mobile })
+                    .await;
+            }
+        }
+    }
+
+    /// Plays the creatures for one tick (RFC-0019): tops the spawn rules up every
+    /// [`creatures::SPAWN_PERIOD`] ticks, then takes the steps the wander planner has due. Both
+    /// go through [`Self::apply_command`], so they are logged and replayed like a player's,
+    /// and players in view are shown what changed.
+    async fn run_creatures(&mut self) {
+        let tick = self.tick;
+        let terrain = self.config.terrain.clone();
+        if !self.config.creatures.is_empty() && tick >= self.next_spawn_check {
+            self.next_spawn_check = tick + creatures::SPAWN_PERIOD;
+            let spawns = creatures::spawn_commands(
+                &self.world,
+                terrain.as_deref(),
+                &self.config.creatures,
+                tick,
+            );
+            for command in spawns {
+                if let Ok(Some(creature)) = self.apply_command(command) {
+                    self.announce_arrival(creature).await;
+                }
+            }
+        }
+        let due = {
+            let world = &self.world;
+            let sessions = &self.serial_to_session;
+            self.wander
+                .due_steps(world, terrain.as_deref(), tick, |facet, pos| {
+                    world
+                        .mobiles_in_range(facet, pos, creatures::WAKE_RANGE)
+                        .iter()
+                        .any(|mobile| sessions.contains_key(mobile))
+                })
+        };
+        for (mobile, direction) in due {
+            let in_view_before = self
+                .world
+                .mobile_snapshot(mobile)
+                .map(|before| self.others_in_view(&before))
+                .unwrap_or_default();
+            for command in creatures::step_commands(&self.world, mobile, direction) {
+                if self.apply_command(command).is_err() {
+                    self.wander.refused(mobile, tick);
+                    break;
+                }
+            }
+            self.announce_move(mobile, &in_view_before).await;
+        }
+    }
+
+    /// Shows a mobile that just appeared to the players who have it in view (`0x78`).
+    async fn announce_arrival(&mut self, mobile: Serial) {
+        let Ok(snapshot) = self.world.mobile_snapshot(mobile) else {
+            return;
+        };
+        for other in self.others_in_view(&snapshot) {
+            if let Some(&session) = self.serial_to_session.get(&other) {
+                self.send_mobile_incoming(session, mobile).await;
             }
         }
     }
@@ -4636,6 +4728,66 @@ mod tests {
             ServerPacket::MoveAck { sequence: 1, .. }
         ));
         let _ = serial;
+        shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
+    /// RFC-0019: creatures from the spawn rules are shown on entry and walk around their home
+    /// on terrain, never onto an impassable tile.
+    #[tokio::test]
+    async fn creatures_appear_in_view_and_wander_around_the_blocked_tile() -> Result<(), String> {
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.terrain = Some(tiny_terrain()?);
+        cfg.spawn = (Facet::Felucca, Point3D::new(10, 10, 25));
+        cfg.tick_interval = Duration::from_millis(5);
+        cfg.creatures = vec![CreatureSpawn {
+            name: "a rabbit".to_string(),
+            body: 0x00CD,
+            hue: 0,
+            facet: Facet::Felucca,
+            home: Point3D::new(12, 11, 0),
+            range: 3,
+            count: 3,
+        }];
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let (mut reader, entered) = login_entry(
+            shard.local_addr,
+            "Watcher",
+            "pw",
+            ClientVersion::DEFAULT_CLASSIC_UO,
+        )
+        .await?;
+        let rabbits: BTreeSet<Serial> = entered.others.iter().map(|(serial, _)| *serial).collect();
+        assert_eq!(rabbits.len(), 3, "the rabbits are in view on entry");
+
+        let mut steps = 0;
+        let mut moved = BTreeSet::new();
+        while steps < 40 {
+            match reader.read_packet().await? {
+                ServerPacket::MobileMoving {
+                    serial, body, pos, ..
+                } => {
+                    assert!(rabbits.contains(&serial), "only rabbits move: {serial}");
+                    assert_eq!(body, 0x00CD);
+                    assert_ne!(
+                        (pos.x, pos.y),
+                        (11, 10),
+                        "{serial} stood on the blocked tile"
+                    );
+                    // Goals are within range 3; a shortest path between two of them may cut
+                    // a tile or two past it.
+                    assert!(
+                        pos.chebyshev_distance(Point3D::new(12, 11, 0)) <= 5,
+                        "{serial} wandered off to {pos:?}"
+                    );
+                    assert_eq!(pos.z, 0, "flat grass at Z 0");
+                    moved.insert(serial);
+                    steps += 1;
+                }
+                other => return Err(format!("unexpected packet: {other:?}")),
+            }
+        }
+        assert!(moved.len() > 1, "more than one rabbit walked: {moved:?}");
         shard.shutdown_and_wait().await;
         Ok(())
     }

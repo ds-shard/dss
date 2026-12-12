@@ -39,11 +39,13 @@ pub enum ComponentKind {
     PlayerCharacter,
     /// Skill values and locks.
     Skills,
+    /// Home and range of a creature the shard plays.
+    Creature,
 }
 
 impl ComponentKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Name,
         Self::Position,
         Self::Facing,
@@ -57,6 +59,7 @@ impl ComponentKind {
         Self::LiftOrigin,
         Self::PlayerCharacter,
         Self::Skills,
+        Self::Creature,
     ];
 
     /// Stable storage key, identical to [`SnapshotComponent::type_name`] for the same type.
@@ -76,6 +79,7 @@ impl ComponentKind {
             Self::LiftOrigin => "LiftOrigin",
             Self::PlayerCharacter => "PlayerCharacter",
             Self::Skills => "Skills",
+            Self::Creature => "Creature",
         }
     }
 
@@ -159,6 +163,7 @@ impl SnapshotComponent {
             Self::LiftOrigin(_) => ComponentKind::LiftOrigin,
             Self::PlayerCharacter(_) => ComponentKind::PlayerCharacter,
             Self::Skills(_) => ComponentKind::Skills,
+            Self::Creature(_) => ComponentKind::Creature,
         }
     }
 }

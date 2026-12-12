@@ -8,7 +8,7 @@
 //! Commands address mobiles by [`Serial`] and never carry a Flecs `Entity` id or a network
 //! session. Connection plumbing (ping, seed, auth relay) is not a command.
 
-use uo_types::{Direction, Layer, Serial, SkillLock};
+use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock};
 
 use crate::components::Stats;
 
@@ -98,6 +98,24 @@ pub enum GameCommand {
         /// The new lock.
         lock: SkillLock,
     },
+    /// The shard spawns a creature it plays by itself (RFC-0019). The spawn rule already chose
+    /// the tile (Z included), so a replay puts it in the same place whatever terrain it has.
+    SpawnCreature {
+        /// Name shown when the creature is clicked.
+        name: String,
+        /// Body graphic.
+        body: u16,
+        /// Body hue.
+        hue: u16,
+        /// Facet it appears in.
+        facet: Facet,
+        /// Tile it appears on.
+        at: Point3D,
+        /// Tile it wanders around.
+        home: Point3D,
+        /// How far from `home` it wanders, in tiles.
+        range: u8,
+    },
     /// A mobile enters or leaves war mode.
     SetWarMode {
         /// The mobile whose war mode changes.
@@ -109,11 +127,14 @@ pub enum GameCommand {
 
 impl GameCommand {
     /// The mobile that issued the command, or `None` when it has none yet
-    /// ([`GameCommand::EnterWorld`] and [`GameCommand::CreateCharacter`] create their mobile).
+    /// ([`GameCommand::EnterWorld`], [`GameCommand::CreateCharacter`] and
+    /// [`GameCommand::SpawnCreature`] create their mobile).
     #[must_use]
     pub const fn actor(&self) -> Option<Serial> {
         match self {
-            Self::EnterWorld { .. } | Self::CreateCharacter { .. } => None,
+            Self::EnterWorld { .. } | Self::CreateCharacter { .. } | Self::SpawnCreature { .. } => {
+                None
+            }
             Self::LeaveWorld { mobile }
             | Self::DeleteCharacter { mobile }
             | Self::LogIn { mobile }
@@ -165,6 +186,19 @@ mod tests {
         assert_eq!(
             GameCommand::EnterWorld {
                 name: "Ann".to_string()
+            }
+            .actor(),
+            None
+        );
+        assert_eq!(
+            GameCommand::SpawnCreature {
+                name: "a rabbit".to_string(),
+                body: 0x00CD,
+                hue: 0,
+                facet: Facet::Felucca,
+                at: Point3D::new(1, 2, 0),
+                home: Point3D::new(1, 2, 0),
+                range: 4,
             }
             .actor(),
             None
