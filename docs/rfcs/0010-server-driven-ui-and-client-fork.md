@@ -3,6 +3,7 @@
 - **Status:** Proposed
 - **Owner:** `uo-protocol` (codecs), `uo-ecsr` (UI entities), `uo-world` (UI trees, responses, authoring commands); the shard client fork (client side)
 - **Depends on:** RFC-0002 (wire safety), RFC-0004 (projection boundary), RFC-0006 (B2, B5, B6), RFC-0008 (op-log), RFC-0009 (terrain)
+- **Refined by:** RFC-0017 (what goes into the shard client, raised limits, capability bits, the Rust client track)
 
 ## Context
 
@@ -61,6 +62,8 @@ Every UI is authored once, as a UI tree. A lowering step turns the tree into a l
 - **The client fork fetches client-data patches from the shard** (HTTP, content-addressed by hash, verified before use), on the model of CrossUO's streamed installs. New art then needs no manual install. Other clients get the same files as a downloadable patch.
 
 ### 6. Client fork roadmap (priority order)
+
+Superseded by RFC-0017 §7, which keeps these items and adds raised limits and TazUO cherry-picks. Kept here for history.
 
 1. Merge upstream `0x10` server map definitions (needed by RFC-0009).
 2. Capability announcement packet, then the UI tree renderer (layout, bindings, patches, events).
