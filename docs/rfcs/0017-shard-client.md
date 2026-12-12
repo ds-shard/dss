@@ -19,9 +19,9 @@ RFC-0010 settled that the shard ships its own client soft fork based on Navrey. 
 | **Navrey** (`johnpwrs/navrey`) | ClassicUO fork with an in-process command engine (`/tmp/cuocmd`, `/tmp/cuolog`), continuously written `/tmp/cuostate.json` and `/tmp/cuoworld.json`, headless mode, door-aware route planning; ClassicUO itself touched in only a handful of places | BSD-2 | The base of track A; the "few isolated directories" discipline; the agent surface | Code |
 | **TazUO** (`PlayTazUO/TazUO`) | Diverged ClassicUO fork: grid containers and highlighting, reworked journal, cooldown and buff bars, tooltip overrides, controller support, TTF fonts, Python / Legion scripting, built-in auto loot and vendor helpers, multi-profile launcher | BSD-2 | Grid containers, journal, buff and cooldown bars, TTF fonts, controller support, launcher profiles. Not the scripting or auto loot (§4) | Cherry-picked code |
 | **anima-client** (`uotavern/anima-client`) | Rust client: sans-IO headless core (protocol, world state, A*, Observation/Action contract), `.mul`/`.uop` asset reader, NDJSON bridge for external brains, Tauri desktop shell, PixiJS renderer with WebGPU and WebGL2; v0.6, validated against ServUO | MIT or Apache-2.0 | The shape of track B: sans-IO core, asset crate, versioned Observation/Action contract, spectator port. Its asset reader is a candidate dependency | Code or ideas |
-| **UOTerm** (`PikkonMG/UOTerm`) | Rust headless client for agents: HTTP API, MCP server (`observe`, `say`, `move_to`), TOML personas and goals, a "populate" mode running many sessions from a manifest, a shared view-rules crate used by an egui window and a WASM web page | AGPL-3.0 | The MCP tool surface, persona files and populate mode as a load-test idea | Ideas only (AGPL) |
+| **UOTerm** (`PikkonMG/UOTerm`) | Rust headless client for agents: HTTP API, MCP server (`observe`, `say`, `move_to`), TOML personas and goals, a "populate" mode running many sessions from a manifest, a shared view-rules crate used by an egui window and a WASM web page | AGPL-3.0 | The MCP tool surface, persona files and populate mode as a load-test idea | Code, client crates only (§8) |
 | **UOMapWeaver** (`UOCursedSouls/UOMapWeaver`) | .NET 10 / Avalonia map tool: `map*.mul` ⇄ BMP terrain and altitude, procedural statics, map region copy, UOP pack and extract, custom map sizes up to 24000 × 20000 | GPL-3.0, plugin exception | A desktop tool beside CentrED# for making new facets and checking large maps in the client | Used as a separate tool |
-| **uo-offline** (`Klein187/uo-offline`) | ModernUO with a PlayerBots system (weighted behaviors, waypoint graph, daily population curve, 500+ bots online) plus stock ClassicUO and Razor, packaged for Linux, Steam Deck and Windows | GPL-3.0 | Evidence that a populated world can run its bots server-side without clients; Linux and Steam Deck packaging as a target | Ideas only (GPL) |
+| **uo-offline** (`Klein187/uo-offline`) | ModernUO with a PlayerBots system (weighted behaviors, waypoint graph, daily population curve, 500+ bots online) plus stock ClassicUO and Razor, packaged for Linux, Steam Deck and Windows | GPL-3.0 | Evidence that a populated world can run its bots server-side without clients; Linux and Steam Deck packaging as a target | Ideas |
 | **UOnyx** (`abnr/UOnyx`) | Private repository: a C server with Lua scripting and a Godot client speaking a reduced packet set | None published | Nothing yet; the reduced-packet idea is worth a conversation with its author | Ask first |
 | **GPUI** + `gpui-component` | Rust GPU UI framework; component kit with virtual lists, data tables, docks, Markdown, charts, accessibility | Apache-2.0 | The windowing and UI layer of track B | Dependency |
 
@@ -34,7 +34,7 @@ The protocol and asset details of anima-client, UOTerm and UOMapWeaver were read
 | | Track A: `notatree-cuo` | Track B: `notatree-client` |
 | :--- | :--- | :--- |
 | Language | C# / FNA (ClassicUO via Navrey) | Rust |
-| Purpose | A playable shard client soon, with raised limits and the rich UI tier | The long-term client: shares the server's codec, runs headless for agents and tests, GPUI for windows |
+| Purpose | A playable shard client soon, with raised limits and the rich UI tier | The long-term client: shares the server's codec, runs headless for agents and tests, GPUI for windows. Scope is the client machinery and the classic assets, not OSI's game systems (§9) |
 | Starts | Now | After track A renders the rich UI tier (§6) |
 | Ends | When track B reaches gameplay parity for this shard's systems | Never, it becomes the client |
 
@@ -116,13 +116,25 @@ This replaces RFC-0010 §6.
 7. Terrain field streaming (RFC-0009 §8) and the designer overlay.
 8. Linux and Steam Deck builds, following uo-offline's packaging.
 
+### 8. Licenses
+
+The shard is a community hobby project and its owner prefers copyleft (decided 2026-12-12).
+
+- **Client code** (track A's fork and track B's `client-*` crates) is AGPL-3.0-or-later. Code from ClassicUO, Navrey, TazUO (BSD-2), anima-client (MIT or Apache-2.0), UOTerm (AGPL-3.0) and GPL-3.0 projects may be copied or translated into it, keeping each project's notices.
+- **Server crates** stay MIT OR Apache-2.0 and take no copyleft code. The client may depend on them (`uo-protocol`, `uo-types`); they never depend on client crates.
+- **Unlicensed code** (UOnyx today) is not copied until its author publishes a license.
+
+### 9. Track B scope
+
+Track B ports the client machinery and the classic assets: `.mul` / `.uop` readers, hues, art, gumps art, animations, multis, map and statics, the isometric renderer with depth sorting and lights, movement and pathing, effects, text, sound and music, containers, drag and drop, targeting and the legacy gump renderer. It does not port OSI's game systems (spell tables, abilities, OSI-specific windows, assistant features): this shard's systems reach the client through the server-driven UI tree (RFC-0010).
+
 ## Invariants
 
 1. Every raised limit and every non-vanilla packet sits behind a capability bit; without it the server clamps or stays silent.
 2. Vanilla ClassicUO, TazUO and CrossUO stay playable at vanilla limits.
 3. Track A changes live in isolated directories, so Navrey and ClassicUO upstream merges stay routine.
 4. Neither track ships EA client data. Patches carry only content the shard made.
-5. No AGPL, GPL or unlicensed code is copied into either track. BSD, MIT and Apache-2.0 code keeps its notices.
+5. Licenses follow §8: copyleft code goes only into client code, never into server crates, and unlicensed code goes nowhere.
 6. The client is untrusted (RFC-0002): capability bits widen what the server sends, never what it accepts without validation.
 
 ## Alternatives rejected
