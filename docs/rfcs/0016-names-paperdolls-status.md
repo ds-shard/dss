@@ -1,0 +1,44 @@
+# RFC-0016: Names, Paperdolls and Status Bars
+
+- **Status:** Accepted (2026-12-12)
+- **Owner:** `uo-world` (who may look at what), `uo-protocol` (`0x06`, `0x09`, `0x88`, `0x11`)
+- **Depends on:** RFC-0014 (mobiles in view), RFC-0015 (`0x34`)
+
+## Context
+
+Since RFC-0014 players see each other, but clicking another player showed no name, double-clicking opened nothing, and the status bar stayed empty: the shard ignored `0x09`, `0x06` and `0x34` type `4`. ClassicUO also asks for the player's own status right after `0x55`.
+
+## Decision
+
+### 1. Who may be looked at
+
+The player's own mobile, or a mobile on the same facet within `DEFAULT_AOI_RANGE` of it, the same range that decides who appears (RFC-0014). Requests about anything else are ignored, not answered with an error.
+
+### 2. Names (`0x09` → `0xAE`)
+
+A single click on a mobile is answered with a `0xAE` from that mobile: type `0x06` (label), font `3`, its name, in its notoriety color (ModernUO `Notoriety.Hues`: innocent `0x59`, ally `0x3F`, attackable and criminal `0x3B2`, enemy `0x90`, murderer `0x22`, invulnerable `0x35`). Titles and guild tags come later.
+
+### 3. Paperdolls (`0x06` → `0x88`)
+
+- `0x06` with bit `0x80000000` set is the paperdoll button: it opens the player's own paperdoll whatever the rest of the serial says. Without the bit it is a double click on that serial.
+- A double click on a mobile whose body has a paperdoll (the six bodies the creation screen makes) sends `0x88`: 66 bytes, the serial, 60 bytes of Latin-1 text (the name), and flags `0x01` war mode, `0x02` may take items off (only on the player's own).
+- The client draws the paperdoll from the items it already knows from `0x2E` and `0x78`.
+
+### 4. Status bars (`0x34` type `4` → `0x11`)
+
+- **The player's own bar** is status version `5` (ModernUO's Mondain's Legacy layout, 91 bytes): name, hits, then sex, the three stats, stamina, mana, gold, armor, weight, max weight, race, stat cap, followers, resistances, luck, damage and tithing.
+- What the world does not model yet reads `0`: gold, armor, resistances, luck, damage, tithing, followers. Weight is the body's 14 stones; max weight is `40 + 3.5 × strength`; the stat cap is 225 and max followers 5 (ModernUO defaults).
+- **Another mobile's bar** is version `0` (43 bytes): name and hits counted out of 25, rounded up so a living mobile never reads as dead. ModernUO does the same, so players cannot read each other's real hits.
+
+None of these change the world, so none is a `GameCommand` or goes in the op-log.
+
+## Invariants
+
+1. No name, paperdoll or status bar is sent for a mobile the player cannot see.
+2. Only the player's own status bar carries real hits and details.
+
+## Follow-ups
+
+- Titles and guild tags in names and paperdolls; names of items.
+- Pushing `0x11` when hits, stats or mana change, instead of waiting for the client to ask.
+- Gold, weight from carried items, armor and resistances once items have them.

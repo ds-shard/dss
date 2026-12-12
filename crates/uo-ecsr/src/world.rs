@@ -735,6 +735,13 @@ impl EcsrWorld {
         Ok(view.try_get::<&Stats>(|s| *s))
     }
 
+    /// Reads inherited-or-overridden [`Vitals`] for a mobile, or the defaults when it has none.
+    pub fn vitals_of(&self, mobile: Serial) -> Result<Vitals, EcsrError> {
+        let id = self.lookup_id(mobile)?;
+        let view = self.world.entity_from_id(id);
+        Ok(view.try_get::<&Vitals>(|v| *v).unwrap_or_default())
+    }
+
     /// Builds a [`MobileSnapshot`] for wire serialization.
     pub fn mobile_snapshot(&self, serial: Serial) -> Result<MobileSnapshot, EcsrError> {
         let id = self.lookup_id(serial)?;

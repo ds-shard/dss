@@ -19,16 +19,17 @@ pub use uo_data::ClientData;
 use uo_db::{CommandRecord, DbError, LogEntry, Recovery, WorldDb};
 use uo_ecsr::{
     CommandRejection, EcsrWorld, Fact, GameCommand, MobileSnapshot, RelationTarget, SkillValue,
-    WorldSnapshot,
+    Stats, WorldSnapshot,
 };
 use uo_net::{NetCommand, NetConfig, NetEvent, SessionId, spawn_network_server};
 use uo_protocol::{
     CharacterCreation, CharacterSlot, CityEntry, ClientPacket, DeleteCharacterRefusal, LoginPopup,
-    LoginRejectReason, MobileItem, ServerPacket, ShardEntry, SkillEntry, StatusRequest,
+    LoginRejectReason, MobileItem, ServerPacket, ShardEntry, SkillEntry, StatusDetails,
+    StatusRequest,
 };
 use uo_types::{
-    ClientVersion, Direction, Facet, MoveSequence, Point3D, SKILL_CAP, SKILL_COUNT, Serial,
-    SkillLock,
+    ClientVersion, Direction, Facet, MoveSequence, Notoriety, Point3D, SKILL_CAP, SKILL_COUNT,
+    Serial, SkillLock,
 };
 
 mod accounts;
@@ -1008,6 +1009,12 @@ impl ShardState {
             ClientPacket::SkillLockRequest { skill, lock } => {
                 self.handle_skill_lock(session, skill, lock).await;
             }
+            ClientPacket::SingleClick { serial } => {
+                self.handle_single_click(session, serial).await;
+            }
+            ClientPacket::DoubleClick { serial, paperdoll } => {
+                self.handle_double_click(session, serial, paperdoll).await;
+            }
             ClientPacket::UnicodeSpeechRequest {
                 speech_type,
                 hue,
@@ -1970,6 +1977,10 @@ impl ShardState {
         let Some(&own) = self.session_to_serial.get(&session) else {
             return;
         };
+        if request == StatusRequest::Status {
+            self.send_status(session, own, serial).await;
+            return;
+        }
         if request != StatusRequest::Skills || serial != own {
             debug!(?session, ?request, %serial, "0x34 status request ignored");
             return;
@@ -1985,6 +1996,113 @@ impl ShardState {
             .collect();
         self.send_packet(session, ServerPacket::SkillList { skills })
             .await;
+    }
+
+    /// The player's own mobile and `target`, if the player may look at it: itself, or a mobile
+    /// in view (RFC-0016).
+    fn visible_to(&self, session: SessionId, target: Serial) -> Option<(Serial, MobileSnapshot)> {
+        let own = *self.session_to_serial.get(&session)?;
+        let seen = self.world.mobile_snapshot(target).ok()?;
+        if target != own {
+            let viewer = self.world.mobile_snapshot(own).ok()?;
+            if viewer.facet != seen.facet
+                || viewer.pos.chebyshev_distance(seen.pos) > DEFAULT_AOI_RANGE
+            {
+                return None;
+            }
+        }
+        Some((own, seen))
+    }
+
+    /// `0x34` type `4`: the status bar. The player's own has every detail; another mobile's
+    /// has its name and hits out of 25, as ModernUO hides real hits (RFC-0016).
+    async fn send_status(&mut self, session: SessionId, own: Serial, target: Serial) {
+        let Some((_, seen)) = self.visible_to(session, target) else {
+            debug!(?session, %target, "0x34 status request for a mobile out of view ignored");
+            return;
+        };
+        let Ok(vitals) = self.world.vitals_of(target) else {
+            return;
+        };
+        let packet = if target == own {
+            let stats = self
+                .world
+                .stats_of(target)
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            ServerPacket::MobileStatus {
+                serial: target,
+                name: seen.name,
+                hits: vitals.hits,
+                hits_max: vitals.hits_max,
+                can_rename: false,
+                details: Some(status_details(seen.body, stats, &vitals)),
+            }
+        } else {
+            let (hits, hits_max) = hidden_hits(vitals.hits, vitals.hits_max);
+            ServerPacket::MobileStatus {
+                serial: target,
+                name: seen.name,
+                hits,
+                hits_max,
+                can_rename: false,
+                details: None,
+            }
+        };
+        self.send_packet(session, packet).await;
+    }
+
+    /// `0x09`: the name of a mobile in view, over its head, in its notoriety color.
+    async fn handle_single_click(&mut self, session: SessionId, serial: Serial) {
+        let Some((_, seen)) = self.visible_to(session, serial) else {
+            debug!(?session, %serial, "0x09 click on nothing in view ignored");
+            return;
+        };
+        self.send_packet(
+            session,
+            ServerPacket::UnicodeMessage {
+                serial,
+                graphic: seen.body,
+                msg_type: LABEL_MESSAGE,
+                hue: notoriety_hue(seen.notoriety),
+                font: 3,
+                lang: "ENU".to_string(),
+                name: seen.name.clone(),
+                text: seen.name,
+            },
+        )
+        .await;
+    }
+
+    /// `0x06`: double-clicking a person in view, or the paperdoll button, opens a paperdoll.
+    async fn handle_double_click(&mut self, session: SessionId, serial: Serial, paperdoll: bool) {
+        let target = if paperdoll {
+            match self.session_to_serial.get(&session) {
+                Some(&own) => own,
+                None => return,
+            }
+        } else {
+            serial
+        };
+        let Some((own, seen)) = self.visible_to(session, target) else {
+            debug!(?session, %target, "0x06 double click on nothing in view ignored");
+            return;
+        };
+        if !has_paperdoll(seen.body) {
+            debug!(?session, %target, body = seen.body, "0x06 on a body with no paperdoll");
+            return;
+        }
+        self.send_packet(
+            session,
+            ServerPacket::OpenPaperdoll {
+                serial: target,
+                text: seen.name,
+                war_mode: seen.war_mode,
+                can_lift: target == own,
+            },
+        )
+        .await;
     }
 
     /// `0x3A`: the player changed the arrow beside one of their skills.
@@ -2236,6 +2354,75 @@ fn advertise_ipv4_for(addr: SocketAddr) -> Ipv4Addr {
     match addr.ip() {
         IpAddr::V4(v4) if !v4.is_unspecified() => v4,
         _ => Ipv4Addr::LOCALHOST,
+    }
+}
+
+/// `0xAE` message type of a name shown over an object.
+const LABEL_MESSAGE: u8 = 0x06;
+/// What another player's status bar counts hits out of (ModernUO `AttributeNormalizer`).
+const HIDDEN_HITS_MAX: u16 = 25;
+/// Weight of the body itself (ModernUO `Mobile.BodyWeight`).
+const BODY_WEIGHT: u16 = 14;
+/// Total the three stats may reach (ModernUO's default `StatCap`).
+const STAT_CAP: u16 = 225;
+/// Pet control slots a player has (ModernUO's default `FollowersMax`).
+const FOLLOWERS_MAX: u8 = 5;
+
+/// Hits as another player's status bar shows them: out of 25, rounded up so a living mobile
+/// never shows as dead.
+fn hidden_hits(hits: u16, hits_max: u16) -> (u16, u16) {
+    if hits_max == 0 {
+        return (0, HIDDEN_HITS_MAX);
+    }
+    let scaled =
+        (u32::from(hits.min(hits_max)) * u32::from(HIDDEN_HITS_MAX)).div_ceil(u32::from(hits_max));
+    (
+        u16::try_from(scaled).unwrap_or(HIDDEN_HITS_MAX),
+        HIDDEN_HITS_MAX,
+    )
+}
+
+/// The details of the player's own status bar. Gold, armor, resistances and carried items are
+/// not modeled yet, so they read `0` and the weight is the body's.
+fn status_details(body: u16, stats: Stats, vitals: &uo_ecsr::Vitals) -> StatusDetails {
+    // ModernUO (Mondain's Legacy on): 40 + 3.5 per point of strength.
+    let weight_max = 40 + u32::from(stats.str_val) * 7 / 2;
+    StatusDetails {
+        female: matches!(body, 0x0191 | 0x025E | 0x029B),
+        strength: stats.str_val,
+        dexterity: stats.dex_val,
+        intelligence: stats.int_val,
+        stamina: vitals.stam,
+        stamina_max: vitals.stam_max,
+        mana: vitals.mana,
+        mana_max: vitals.mana_max,
+        weight: BODY_WEIGHT,
+        weight_max: u16::try_from(weight_max).unwrap_or(u16::MAX),
+        race: match body {
+            0x025D | 0x025E => 2,
+            0x029A | 0x029B => 3,
+            _ => 1,
+        },
+        stat_cap: STAT_CAP,
+        followers_max: FOLLOWERS_MAX,
+        ..StatusDetails::default()
+    }
+}
+
+/// Whether a body is one of the people the creation screen makes, the bodies with a paperdoll.
+const fn has_paperdoll(body: u16) -> bool {
+    matches!(body, 0x0190 | 0x0191 | 0x025D | 0x025E | 0x029A | 0x029B)
+}
+
+/// The color of a name shown over a mobile (ModernUO `Notoriety.Hues`).
+const fn notoriety_hue(notoriety: Notoriety) -> u16 {
+    match notoriety {
+        Notoriety::Innocent => 0x0059,
+        Notoriety::Ally => 0x003F,
+        Notoriety::CanBeAttacked | Notoriety::Criminal => 0x03B2,
+        Notoriety::Enemy => 0x0090,
+        Notoriety::Murderer => 0x0022,
+        Notoriety::Invulnerable => 0x0035,
     }
 }
 
@@ -3408,6 +3595,134 @@ mod tests {
         shard.shutdown_and_wait().await;
         std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
         Ok(())
+    }
+
+    /// RFC-0016: a click shows a name, a double click opens a paperdoll and `0x34` type `4`
+    /// fills a status bar, for the player and for others in view, never for what is not.
+    #[tokio::test]
+    async fn names_paperdolls_and_status_bars_answer_what_is_in_view() -> Result<(), String> {
+        let (dir, path) = temp_db("names")?;
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.db_path = Some(path);
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+
+        let (mut ann, ann_entry) = login_entry(shard.local_addr, "Ann", "pw", ver).await?;
+        let (_bo, bo_entry) = login_entry(shard.local_addr, "Bo", "pw", ver).await?;
+        let (ann_serial, bo_serial) = (ann_entry.serial, bo_entry.serial);
+        assert!(incoming_items(&ann.read_packet().await?, bo_serial).is_some());
+
+        send(&mut ann, &ClientPacket::SingleClick { serial: bo_serial }).await?;
+        assert_eq!(
+            ann.read_packet().await?,
+            ServerPacket::UnicodeMessage {
+                serial: bo_serial,
+                graphic: bo_entry.body,
+                msg_type: 0x06,
+                hue: 0x0059,
+                font: 3,
+                lang: "ENU".to_string(),
+                name: "Bo".to_string(),
+                text: "Bo".to_string(),
+            }
+        );
+
+        send(
+            &mut ann,
+            &ClientPacket::DoubleClick {
+                serial: bo_serial,
+                paperdoll: false,
+            },
+        )
+        .await?;
+        assert_eq!(
+            ann.read_packet().await?,
+            ServerPacket::OpenPaperdoll {
+                serial: bo_serial,
+                text: "Bo".to_string(),
+                war_mode: false,
+                can_lift: false,
+            }
+        );
+        // The paperdoll button sends the bit, whatever serial it carries.
+        send(
+            &mut ann,
+            &ClientPacket::DoubleClick {
+                serial: Serial(0),
+                paperdoll: true,
+            },
+        )
+        .await?;
+        assert_eq!(
+            ann.read_packet().await?,
+            ServerPacket::OpenPaperdoll {
+                serial: ann_serial,
+                text: "Ann".to_string(),
+                war_mode: false,
+                can_lift: true,
+            }
+        );
+
+        let status = |serial| ClientPacket::StatusRequest {
+            request: StatusRequest::Status,
+            serial,
+        };
+        send(&mut ann, &status(bo_serial)).await?;
+        assert_eq!(
+            ann.read_packet().await?,
+            ServerPacket::MobileStatus {
+                serial: bo_serial,
+                name: "Bo".to_string(),
+                hits: 25,
+                hits_max: 25,
+                can_rename: false,
+                details: None,
+            }
+        );
+
+        // Nothing answers a click on a serial that is not in view.
+        send(
+            &mut ann,
+            &ClientPacket::SingleClick {
+                serial: Serial(0x7FFF_FFF0),
+            },
+        )
+        .await?;
+        send(&mut ann, &status(ann_serial)).await?;
+        let ServerPacket::MobileStatus {
+            serial,
+            name,
+            details: Some(details),
+            ..
+        } = ann.read_packet().await?
+        else {
+            return Err("expected Ann's own status with details".to_string());
+        };
+        assert_eq!((serial, name.as_str()), (ann_serial, "Ann"));
+        // `creation` asks for a man with 45 / 35 / 10.
+        assert_eq!(
+            (details.strength, details.dexterity, details.intelligence),
+            (45, 35, 10)
+        );
+        assert!(!details.female);
+        assert_eq!(details.race, 1);
+        assert_eq!(details.weight_max, 40 + 45 * 7 / 2);
+        assert_eq!(details.stat_cap, 225);
+
+        drop(ann);
+        shard.shutdown_and_wait().await;
+        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    #[test]
+    fn hidden_hits_count_out_of_25_and_never_show_a_living_mobile_dead() {
+        assert_eq!(hidden_hits(100, 100), (25, 25));
+        assert_eq!(hidden_hits(1, 100), (1, 25));
+        assert_eq!(hidden_hits(0, 100), (0, 25));
+        assert_eq!(hidden_hits(50, 100), (13, 25));
+        assert_eq!(hidden_hits(150, 100), (25, 25));
+        assert_eq!(hidden_hits(0, 0), (0, 25));
     }
 
     /// RFC-0013: an account makes characters on the creation screen, each dressed as asked and

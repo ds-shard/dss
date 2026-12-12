@@ -118,6 +118,76 @@ impl StatusRequest {
     }
 }
 
+/// What a `0x11` (Mobile Status) shows beyond name and hits: the player's own status bar.
+///
+/// The shard writes it as status version `5` (ModernUO, Mondain's Legacy layout).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StatusDetails {
+    /// Female body.
+    pub female: bool,
+    /// Strength.
+    pub strength: u16,
+    /// Dexterity.
+    pub dexterity: u16,
+    /// Intelligence.
+    pub intelligence: u16,
+    /// Current stamina.
+    pub stamina: u16,
+    /// Max stamina.
+    pub stamina_max: u16,
+    /// Current mana.
+    pub mana: u16,
+    /// Max mana.
+    pub mana_max: u16,
+    /// Gold carried.
+    pub gold: u32,
+    /// Physical resistance (armor rating before AOS).
+    pub armor: u16,
+    /// Weight carried, body included.
+    pub weight: u16,
+    /// Max weight.
+    pub weight_max: u16,
+    /// Race as the client counts it: `1` human, `2` elf, `3` gargoyle.
+    pub race: u8,
+    /// Total of the three stats a player may reach.
+    pub stat_cap: u16,
+    /// Pet control slots in use.
+    pub followers: u8,
+    /// Pet control slots available.
+    pub followers_max: u8,
+    /// Fire resistance.
+    pub fire_resist: u16,
+    /// Cold resistance.
+    pub cold_resist: u16,
+    /// Poison resistance.
+    pub poison_resist: u16,
+    /// Energy resistance.
+    pub energy_resist: u16,
+    /// Luck.
+    pub luck: u16,
+    /// Weapon damage, low end.
+    pub damage_min: u16,
+    /// Weapon damage, high end.
+    pub damage_max: u16,
+    /// Tithing points.
+    pub tithing: u32,
+}
+
+/// `0x11` status version with no details: name and hits only (another mobile's bar).
+const STATUS_COMPACT: u8 = 0x00;
+/// `0x11` status version the shard writes for the player's own bar.
+const STATUS_WITH_DETAILS: u8 = 0x05;
+/// Width of the name in `0x11`.
+const STATUS_NAME_WIDTH: usize = 30;
+/// Width of the text in `0x88`.
+const PAPERDOLL_TEXT_WIDTH: usize = 60;
+/// `0x06` serial bit that asks for the player's own paperdoll.
+const PAPERDOLL_REQUEST_BIT: u32 = 0x8000_0000;
+/// `0x88` flag: the mobile is in war mode.
+const PAPERDOLL_WAR_MODE: u8 = 0x01;
+/// `0x88` flag: the viewer may take items off the paperdoll.
+const PAPERDOLL_CAN_LIFT: u8 = 0x02;
+
 /// `0x3A` type of the full skill list with caps (ModernUO `SkillUpdate`).
 const SKILL_LIST_WITH_CAPS: u8 = 0x02;
 /// `0x3A` type of one skill's update with its cap (ModernUO `SkillChange`).
@@ -357,6 +427,18 @@ pub enum ClientPacket {
         /// The mobile it is asked for.
         serial: Serial,
     },
+    /// `0x06` (5 bytes): Double Click on an object.
+    DoubleClick {
+        /// What was double-clicked (the serial with the paperdoll bit cleared).
+        serial: Serial,
+        /// Bit `0x80000000` was set: the player asks for their own paperdoll.
+        paperdoll: bool,
+    },
+    /// `0x09` (5 bytes): Single Click on an object, asking for its name.
+    SingleClick {
+        /// What was clicked.
+        serial: Serial,
+    },
     /// `0x3A` (dynamic, 6 bytes): the arrow beside a skill in the skill window was changed.
     SkillLockRequest {
         /// Zero-based skill id.
@@ -586,6 +668,32 @@ pub enum ServerPacket {
         /// The skill.
         skill: SkillEntry,
     },
+    /// `0x88` (66 bytes): Open Paperdoll.
+    OpenPaperdoll {
+        /// Whose paperdoll.
+        serial: Serial,
+        /// The line at the top, up to 60 Latin-1 bytes.
+        text: String,
+        /// The mobile is in war mode.
+        war_mode: bool,
+        /// The viewer may take items off it (their own paperdoll).
+        can_lift: bool,
+    },
+    /// `0x11` (dynamic): Mobile Status, the status bar. Version `0` without details, `5` with.
+    MobileStatus {
+        /// Whose status.
+        serial: Serial,
+        /// Name, up to 30 Latin-1 bytes.
+        name: String,
+        /// Current hits.
+        hits: u16,
+        /// Max hits.
+        hits_max: u16,
+        /// The viewer may rename the mobile (a pet).
+        can_rename: bool,
+        /// The player's own bar; `None` for another mobile's.
+        details: Option<StatusDetails>,
+    },
     /// `0x72` (5 bytes): War Mode confirmation.
     WarModeAck {
         /// Current war mode state.
@@ -625,6 +733,36 @@ pub enum ServerPacket {
         /// Indexed text strings (UTF-16BE length-prefixed inside zlib block).
         texts: Vec<String>,
     },
+}
+
+/// Reads the version-`5` part of a `0x11` after the version byte.
+fn read_status_details(r: &mut PacketReader<'_>) -> Result<StatusDetails, ProtocolError> {
+    Ok(StatusDetails {
+        female: r.read_u8()? != 0,
+        strength: r.read_u16_be()?,
+        dexterity: r.read_u16_be()?,
+        intelligence: r.read_u16_be()?,
+        stamina: r.read_u16_be()?,
+        stamina_max: r.read_u16_be()?,
+        mana: r.read_u16_be()?,
+        mana_max: r.read_u16_be()?,
+        gold: r.read_u32_be()?,
+        armor: r.read_u16_be()?,
+        weight: r.read_u16_be()?,
+        weight_max: r.read_u16_be()?,
+        race: r.read_u8()?,
+        stat_cap: r.read_u16_be()?,
+        followers: r.read_u8()?,
+        followers_max: r.read_u8()?,
+        fire_resist: r.read_u16_be()?,
+        cold_resist: r.read_u16_be()?,
+        poison_resist: r.read_u16_be()?,
+        energy_resist: r.read_u16_be()?,
+        luck: r.read_u16_be()?,
+        damage_min: r.read_u16_be()?,
+        damage_max: r.read_u16_be()?,
+        tithing: r.read_u32_be()?,
+    })
 }
 
 /// Writes the part of a `0x3A` skill after its id: value, base, lock and cap.
@@ -755,6 +893,16 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
             let serial = r.read_serial()?;
             Ok(ClientPacket::StatusRequest { request, serial })
         }
+        0x06 => {
+            let raw = r.read_u32_be()?;
+            Ok(ClientPacket::DoubleClick {
+                serial: Serial(raw & !PAPERDOLL_REQUEST_BIT),
+                paperdoll: raw & PAPERDOLL_REQUEST_BIT != 0,
+            })
+        }
+        0x09 => Ok(ClientPacket::SingleClick {
+            serial: r.read_serial()?,
+        }),
         0x3A => {
             let _len = r.read_u16_be()?;
             let skill = r.read_u16_be()?;
@@ -1056,6 +1204,17 @@ pub fn encode_client_packet(pkt: &ClientPacket) -> Result<Vec<u8>, ProtocolError
             let mut w = PacketWriter::fixed(0x34, 10);
             w.write_u32_be(STATUS_REQUEST_PATTERN);
             w.write_u8(request.to_wire());
+            w.write_serial(*serial);
+            w.finish()
+        }
+        ClientPacket::DoubleClick { serial, paperdoll } => {
+            let mut w = PacketWriter::fixed(0x06, 5);
+            let bit = if *paperdoll { PAPERDOLL_REQUEST_BIT } else { 0 };
+            w.write_u32_be(serial.0 | bit);
+            w.finish()
+        }
+        ClientPacket::SingleClick { serial } => {
+            let mut w = PacketWriter::fixed(0x09, 5);
             w.write_serial(*serial);
             w.finish()
         }
@@ -1420,6 +1579,79 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
                 write_skill_values(&mut w, skill);
             }
             w.write_u16_be(0); // end of the list
+            w.finish()
+        }
+        ServerPacket::OpenPaperdoll {
+            serial,
+            text,
+            war_mode,
+            can_lift,
+        } => {
+            let mut w = PacketWriter::fixed(0x88, 66);
+            w.write_serial(*serial);
+            w.write_latin1_fixed(text, PAPERDOLL_TEXT_WIDTH);
+            let mut flags = 0;
+            if *war_mode {
+                flags |= PAPERDOLL_WAR_MODE;
+            }
+            if *can_lift {
+                flags |= PAPERDOLL_CAN_LIFT;
+            }
+            w.write_u8(flags);
+            w.finish()
+        }
+        ServerPacket::MobileStatus {
+            serial,
+            name,
+            hits,
+            hits_max,
+            can_rename,
+            details,
+        } => {
+            let mut w = PacketWriter::dynamic(0x11, 91);
+            w.write_serial(*serial);
+            w.write_latin1_fixed(name, STATUS_NAME_WIDTH);
+            w.write_u16_be(*hits);
+            w.write_u16_be(*hits_max);
+            w.write_u8(u8::from(*can_rename));
+            match details {
+                None => w.write_u8(STATUS_COMPACT),
+                Some(d) => {
+                    w.write_u8(STATUS_WITH_DETAILS);
+                    w.write_u8(u8::from(d.female));
+                    for v in [
+                        d.strength,
+                        d.dexterity,
+                        d.intelligence,
+                        d.stamina,
+                        d.stamina_max,
+                        d.mana,
+                        d.mana_max,
+                    ] {
+                        w.write_u16_be(v);
+                    }
+                    w.write_u32_be(d.gold);
+                    w.write_u16_be(d.armor);
+                    w.write_u16_be(d.weight);
+                    w.write_u16_be(d.weight_max);
+                    w.write_u8(d.race);
+                    w.write_u16_be(d.stat_cap);
+                    w.write_u8(d.followers);
+                    w.write_u8(d.followers_max);
+                    for v in [
+                        d.fire_resist,
+                        d.cold_resist,
+                        d.poison_resist,
+                        d.energy_resist,
+                        d.luck,
+                        d.damage_min,
+                        d.damage_max,
+                    ] {
+                        w.write_u16_be(v);
+                    }
+                    w.write_u32_be(d.tithing);
+                }
+            }
             w.finish()
         }
         ServerPacket::SkillUpdate { skill } => {
@@ -1817,6 +2049,43 @@ pub fn decode_server_packet(
             let war_mode = r.read_u8()? != 0;
             r.skip(3)?;
             Ok(ServerPacket::WarModeAck { war_mode })
+        }
+        0x88 => {
+            let serial = r.read_serial()?;
+            let text = r.read_latin1_fixed(PAPERDOLL_TEXT_WIDTH)?;
+            let flags = r.read_u8()?;
+            Ok(ServerPacket::OpenPaperdoll {
+                serial,
+                text,
+                war_mode: flags & PAPERDOLL_WAR_MODE != 0,
+                can_lift: flags & PAPERDOLL_CAN_LIFT != 0,
+            })
+        }
+        0x11 => {
+            let _len = r.read_u16_be()?;
+            let serial = r.read_serial()?;
+            let name = r.read_latin1_fixed(STATUS_NAME_WIDTH)?;
+            let hits = r.read_u16_be()?;
+            let hits_max = r.read_u16_be()?;
+            let can_rename = r.read_u8()? != 0;
+            let details = match r.read_u8()? {
+                STATUS_COMPACT => None,
+                STATUS_WITH_DETAILS => Some(read_status_details(&mut r)?),
+                other => {
+                    return Err(ProtocolError::FieldOutOfRange {
+                        field: "0x11 status version",
+                        value: u32::from(other),
+                    });
+                }
+            };
+            Ok(ServerPacket::MobileStatus {
+                serial,
+                name,
+                hits,
+                hits_max,
+                can_rename,
+                details,
+            })
         }
         0x3A => {
             let _len = r.read_u16_be()?;
@@ -2514,5 +2783,168 @@ mod tests {
             encode_client_packet(&decoded.expect("decoded")).expect("encode"),
             odd
         );
+    }
+
+    #[test]
+    fn double_click_0x06_splits_off_the_paperdoll_bit() {
+        let plain = [0x06, 0x00, 0x00, 0x00, 0x05];
+        let use_it = ClientPacket::DoubleClick {
+            serial: Serial(5),
+            paperdoll: false,
+        };
+        assert_eq!(decode_client_packet(&plain), Ok(use_it.clone()));
+        assert_eq!(encode_client_packet(&use_it).expect("encode 0x06"), plain);
+
+        let own = [0x06, 0x80, 0x00, 0x00, 0x01];
+        let paperdoll = ClientPacket::DoubleClick {
+            serial: Serial(1),
+            paperdoll: true,
+        };
+        assert_eq!(decode_client_packet(&own), Ok(paperdoll.clone()));
+        assert_eq!(encode_client_packet(&paperdoll).expect("encode 0x06"), own);
+
+        for cut in 1..plain.len() {
+            assert!(
+                decode_client_packet(&plain[..cut]).is_err(),
+                "0x06 cut {cut}"
+            );
+        }
+    }
+
+    #[test]
+    fn single_click_0x09_round_trips() {
+        let wire = [0x09, 0x00, 0x00, 0x00, 0x2A];
+        let click = ClientPacket::SingleClick { serial: Serial(42) };
+        assert_eq!(decode_client_packet(&wire), Ok(click.clone()));
+        assert_eq!(encode_client_packet(&click).expect("encode 0x09"), wire);
+        for cut in 1..wire.len() {
+            assert!(
+                decode_client_packet(&wire[..cut]).is_err(),
+                "0x09 cut {cut}"
+            );
+        }
+    }
+
+    #[test]
+    fn open_paperdoll_0x88_is_66_bytes_with_flags_last() {
+        let paperdoll = ServerPacket::OpenPaperdoll {
+            serial: Serial(1),
+            text: "Aldric".to_string(),
+            war_mode: true,
+            can_lift: true,
+        };
+        let wire = encode_server_packet(&paperdoll).expect("encode 0x88");
+        assert_eq!(wire.len(), 66);
+        assert_eq!(&wire[..5], &[0x88, 0x00, 0x00, 0x00, 0x01]);
+        assert_eq!(&wire[5..11], b"Aldric");
+        assert!(wire[11..65].iter().all(|&b| b == 0));
+        assert_eq!(wire[65], 0x03);
+        assert_eq!(
+            decode_server_packet(&wire, ClientVersion::DEFAULT_CLASSIC_UO),
+            Ok(paperdoll)
+        );
+
+        let long = ServerPacket::OpenPaperdoll {
+            serial: Serial(1),
+            text: "x".repeat(80),
+            war_mode: false,
+            can_lift: false,
+        };
+        let wire = encode_server_packet(&long).expect("encode a long 0x88");
+        assert_eq!(wire.len(), 66, "the text is cut at 60 bytes");
+        assert_eq!(wire[65], 0x00);
+        for cut in 1..wire.len() {
+            assert!(
+                decode_server_packet(&wire[..cut], ClientVersion::DEFAULT_CLASSIC_UO).is_err(),
+                "0x88 cut {cut}"
+            );
+        }
+    }
+
+    fn own_status() -> ServerPacket {
+        ServerPacket::MobileStatus {
+            serial: Serial(1),
+            name: "Aldric".to_string(),
+            hits: 60,
+            hits_max: 70,
+            can_rename: false,
+            details: Some(StatusDetails {
+                female: true,
+                strength: 45,
+                dexterity: 35,
+                intelligence: 10,
+                stamina: 35,
+                stamina_max: 35,
+                mana: 10,
+                mana_max: 10,
+                gold: 0x0102_0304,
+                weight_max: 197,
+                race: 1,
+                stat_cap: 225,
+                followers_max: 5,
+                ..StatusDetails::default()
+            }),
+        }
+    }
+
+    #[test]
+    fn mobile_status_0x11_writes_version_5_for_the_own_bar() {
+        let status = own_status();
+        let wire = encode_server_packet(&status).expect("encode 0x11");
+        assert_eq!(wire.len(), 91, "ModernUO's version-5 length");
+        assert_eq!(&wire[..3], &[0x11, 0x00, 0x5B]);
+        assert_eq!(&wire[7..13], b"Aldric");
+        assert_eq!(&wire[37..43], &[0x00, 0x3C, 0x00, 0x46, 0x00, 0x05]);
+        assert_eq!(wire[43], 0x01, "female");
+        assert_eq!(&wire[44..46], &[0x00, 45], "strength");
+        assert_eq!(&wire[58..62], &[0x01, 0x02, 0x03, 0x04], "gold");
+        assert_eq!(&wire[66..69], &[0x00, 197, 0x01], "max weight, race");
+        assert_eq!(
+            &wire[69..73],
+            &[0x00, 225, 0x00, 0x05],
+            "stat cap, followers"
+        );
+        assert_eq!(
+            decode_server_packet(&wire, ClientVersion::DEFAULT_CLASSIC_UO),
+            Ok(status)
+        );
+        for cut in 1..wire.len() {
+            assert!(
+                decode_server_packet(&wire[..cut], ClientVersion::DEFAULT_CLASSIC_UO).is_err(),
+                "0x11 cut {cut}"
+            );
+        }
+        let mut odd_version = wire;
+        odd_version[42] = 0x03;
+        assert!(matches!(
+            decode_server_packet(&odd_version, ClientVersion::DEFAULT_CLASSIC_UO),
+            Err(ProtocolError::FieldOutOfRange { .. })
+        ));
+    }
+
+    #[test]
+    fn mobile_status_0x11_writes_version_0_for_another_bar() {
+        let other = ServerPacket::MobileStatus {
+            serial: Serial(2),
+            name: "Bo".to_string(),
+            hits: 25,
+            hits_max: 25,
+            can_rename: false,
+            details: None,
+        };
+        let wire = encode_server_packet(&other).expect("encode compact 0x11");
+        assert_eq!(wire.len(), 43);
+        assert_eq!(&wire[..3], &[0x11, 0x00, 0x2B]);
+        assert_eq!(wire[42], 0x00);
+        assert_eq!(
+            decode_server_packet(&wire, ClientVersion::DEFAULT_CLASSIC_UO),
+            Ok(other)
+        );
+        for cut in 1..wire.len() {
+            assert!(
+                decode_server_packet(&wire[..cut], ClientVersion::DEFAULT_CLASSIC_UO).is_err(),
+                "compact 0x11 cut {cut}"
+            );
+        }
     }
 }
