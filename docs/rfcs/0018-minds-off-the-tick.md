@@ -22,7 +22,7 @@ Pillar B6 already fixes the interface: minds read an observation digest and writ
 
 ### 1. Tiers decide how often a mind may think and with what
 
-A mind is a `Mind { tier, plan_due_tick }` component on a mobile (or on a collective entity, see §6). Tiers, with the owner's budgets per budget window:
+What each tier means in the game, and how promotion works as a story, is design and lives in [the social world](../design/social-world.md); this section owns only the engineering. A mind is a `Mind { tier, plan_due_tick }` component on a mobile (or on a collective entity, see §6). Tiers, with the owner's budgets per budget window:
 
 | Tier | Examples | Wakes on | Models | Budget per mind |
 | :--- | :--- | :--- | :--- | :--- |

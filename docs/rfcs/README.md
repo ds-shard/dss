@@ -1,6 +1,7 @@
 # Architecture RFCs — `notatree-uo`
 
 > **Rules live in `AGENTS.md`. Rationale lives here.**
+> World design (what the game is: protagonism, crises, collectives) lives in [`docs/design/`](../design/README.md).
 
 RFCs record *why* a non-obvious design decision was made, what alternatives were rejected, and what invariants must hold.
 If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same commit/PR.
