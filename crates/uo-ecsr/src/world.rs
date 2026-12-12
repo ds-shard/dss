@@ -8,9 +8,9 @@ use thiserror::Error;
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock};
 
 use crate::components::{
-    AlliedWith, Body, ContainedIn, EquipSlot, EquippedBy, Facing, HeldBy, HostileTo, Hue, InFacet,
-    ItemTag, LiftOrigin, MemberOf, MobileTag, Name, PlayerCharacter, Position, SerialComponent,
-    Skills, Stats, Targeting, Vitals, WarMode, Weight,
+    AlliedWith, Body, ContainedIn, Creature, EquipSlot, EquippedBy, Facing, HeldBy, HostileTo, Hue,
+    InFacet, ItemTag, LiftOrigin, MemberOf, MobileTag, Name, PlayerCharacter, Position,
+    SerialComponent, Skills, Stats, Targeting, Vitals, WarMode, Weight,
 };
 use crate::fact::{ComponentKind, Fact};
 use crate::snapshot::{
@@ -957,6 +957,36 @@ impl EcsrWorld {
         out
     }
 
+    /// Makes `mobile` a creature the shard plays, wandering around `creature.home` (RFC-0019).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `mobile` is not a mobile in this world.
+    pub fn set_creature(&mut self, mobile: Serial, creature: Creature) -> Result<(), EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        self.set_component(mobile, id, SnapshotComponent::Creature(creature));
+        Ok(())
+    }
+
+    /// The home and range of `mobile`, if it is a creature.
+    #[must_use]
+    pub fn creature(&self, mobile: Serial) -> Option<Creature> {
+        let id = self.by_serial.get(&mobile).copied()?;
+        self.world.entity_from_id(id).try_get::<&Creature>(|c| *c)
+    }
+
+    /// Every creature, sorted by serial.
+    #[must_use]
+    pub fn creatures(&self) -> Vec<(Serial, Creature)> {
+        let mut out = Vec::new();
+        self.world
+            .query::<(&SerialComponent, &Creature)>()
+            .build()
+            .each(|(serial, creature)| out.push((serial.0, *creature)));
+        out.sort_by_key(|(serial, _)| *serial);
+        out
+    }
+
     /// The characters of `account` as `(slot, serial)`, sorted by slot then serial.
     #[must_use]
     pub fn characters_of(&self, account: u64) -> Vec<(u8, Serial)> {
@@ -1615,6 +1645,7 @@ fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) -> bool {
         ComponentKind::LiftOrigin => remove_owned!(LiftOrigin),
         ComponentKind::PlayerCharacter => remove_owned!(PlayerCharacter),
         ComponentKind::Skills => remove_owned!(Skills),
+        ComponentKind::Creature => remove_owned!(Creature),
     }
 }
 
@@ -1655,6 +1686,7 @@ fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(WarMode);
     owned!(LiftOrigin);
     owned!(PlayerCharacter);
+    owned!(Creature);
     if view.owns(<Skills>::id())
         && let Some(value) = view.try_get::<&Skills>(|c| *c)
     {
@@ -1680,6 +1712,7 @@ fn apply_components(view: EntityView<'_>, components: &[SnapshotComponent]) {
             SnapshotComponent::LiftOrigin(c) => view.set(c),
             SnapshotComponent::PlayerCharacter(c) => view.set(c),
             SnapshotComponent::Skills(c) => view.set(*c),
+            SnapshotComponent::Creature(c) => view.set(c),
         };
     }
 }

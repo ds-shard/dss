@@ -476,6 +476,55 @@ fn skills_and_their_locks_replay() {
 }
 
 #[test]
+fn creatures_replay_and_are_listed_by_serial() {
+    let mut w = EcsrWorld::new();
+    w.set_fact_recording(true);
+    let start = w.snapshot();
+    let home = Point3D { x: 30, y: 30, z: 0 };
+    let player = w
+        .spawn_mobile("Ann", None, Facet::Felucca, home, None)
+        .expect("player");
+    let rabbit = w
+        .spawn_mobile("a rabbit", None, Facet::Felucca, home, Some(0x00CD))
+        .expect("rabbit");
+    let bird = w
+        .spawn_mobile("a bird", None, Facet::Felucca, home, Some(0x0006))
+        .expect("bird");
+    let wanders = uo_ecsr::Creature { home, range: 5 };
+    w.set_creature(bird, wanders).expect("bird is a mobile");
+    w.set_creature(
+        rabbit,
+        uo_ecsr::Creature {
+            range: 3,
+            ..wanders
+        },
+    )
+    .expect("rabbit is a mobile");
+    let item = w.spawn_item("Thing", None, None).expect("item");
+    assert!(w.set_creature(item, wanders).is_err(), "items never wander");
+
+    assert_eq!(w.creature(player), None, "a player is not a creature");
+    assert_eq!(w.creature(bird), Some(wanders));
+    assert_eq!(
+        w.creatures(),
+        vec![
+            (
+                rabbit,
+                uo_ecsr::Creature {
+                    range: 3,
+                    ..wanders
+                }
+            ),
+            (bird, wanders)
+        ]
+    );
+
+    let replayed = replay(&start, &w.drain_facts());
+    assert_eq!(replayed.snapshot(), w.snapshot());
+    assert_eq!(replayed.creatures(), w.creatures());
+}
+
+#[test]
 fn a_deletion_replayed_after_a_restore_despawns_in_the_same_order() {
     let mut w = EcsrWorld::new();
     let pos = Point3D { x: 30, y: 30, z: 0 };

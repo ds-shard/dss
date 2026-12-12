@@ -536,6 +536,18 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             },
             Ok(()),
         ),
+        record(
+            GameCommand::SpawnCreature {
+                name: "a rabbit".to_string(),
+                body: 0x00CD,
+                hue: 0,
+                facet: Facet::Trammel,
+                at: Point3D::new(1497, 1630, 10),
+                home: Point3D::new(1495, 1629, 10),
+                range: 8,
+            },
+            Ok(()),
+        ),
     ]
 }
 
@@ -669,9 +681,9 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
     };
     assert_eq!(
         kinds,
-        [100, 102, 102, 103, 101, 104, 105, 106, 104, 107, 108]
+        [100, 102, 102, 103, 101, 104, 105, 106, 104, 107, 108, 109]
     );
-    let payloads: Vec<String> = (1..=11).map(|id| payload_of(&db, id)).collect();
+    let payloads: Vec<String> = (1..=12).map(|id| payload_of(&db, id)).collect();
     assert_eq!(
         payloads,
         [
@@ -690,6 +702,11 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             ),
             r#"{"mobile":"0x00000001","result":"ok"}"#,
             r#"{"mobile":"0x00000001","skill":25,"lock":2,"result":"ok"}"#,
+            concat!(
+                r#"{"name":"a rabbit","body":205,"hue":0,"facet":1,"#,
+                r#""at":{"x":1497,"y":1630,"z":10},"home":{"x":1495,"y":1629,"z":10},"#,
+                r#""range":8,"result":"ok"}"#
+            ),
         ]
     );
     Ok(())
@@ -779,6 +796,14 @@ fn malformed_command_rows_are_errors_that_name_the_row() -> Result<(), DbError> 
             "108",
             r#"{"mobile":"0x00000001","skill":1,"lock":3,"result":"ok"}"#,
             "unknown skill lock 3",
+        ),
+        (
+            "109",
+            concat!(
+                r#"{"name":"a rabbit","body":205,"hue":0,"facet":9,"#,
+                r#""at":{"x":1,"y":2,"z":0},"home":{"x":1,"y":2,"z":0},"range":8,"result":"ok"}"#
+            ),
+            "unknown facet 9",
         ),
     ];
     for (kind, json, expected) in planted {

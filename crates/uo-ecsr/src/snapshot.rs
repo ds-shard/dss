@@ -10,8 +10,8 @@
 use uo_types::{Facet, Serial};
 
 use crate::components::{
-    Body, EquipSlot, Facing, Hue, LiftOrigin, Name, PlayerCharacter, Position, Skills, Stats,
-    Vitals, WarMode, Weight,
+    Body, Creature, EquipSlot, Facing, Hue, LiftOrigin, Name, PlayerCharacter, Position, Skills,
+    Stats, Vitals, WarMode, Weight,
 };
 
 /// Snapshot format version carried by [`WorldSnapshot::format_version`].
@@ -46,6 +46,8 @@ pub enum SnapshotComponent {
     PlayerCharacter(PlayerCharacter),
     /// Skill values and locks.
     Skills(Box<Skills>),
+    /// Home and range of a creature the shard plays (RFC-0019).
+    Creature(Creature),
 }
 
 impl SnapshotComponent {

@@ -192,6 +192,17 @@ impl Skills {
     }
 }
 
+/// Marks a mobile the shard plays by itself: a creature (RFC-0019). It wanders within
+/// `range` tiles of `home`, where its spawn rule placed it. Saved, logged and rewound with the
+/// creature, so a creature keeps its home across restarts and replays.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Creature {
+    /// The tile the creature wanders around.
+    pub home: Point3D,
+    /// How far from `home` it may pick a place to walk to, in tiles (Chebyshev).
+    pub range: u8,
+}
+
 /// Binds a mobile to the login account that plays it: a player character.
 ///
 /// The binding lives in the world, so it is saved, logged and rewound with the character. An

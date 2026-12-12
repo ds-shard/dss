@@ -7,7 +7,7 @@
 
 use tracing::warn;
 use uo_data::{ClientData, StepOutcome};
-use uo_ecsr::{CharacterLook, CommandRejection, EcsrWorld, GameCommand, Skills};
+use uo_ecsr::{CharacterLook, CommandRejection, Creature, EcsrWorld, GameCommand, Skills};
 use uo_types::{Direction, Facet, Point3D, SKILL_COUNT, Serial};
 
 /// What a command needs to know about the shard besides the world: the terrain (if loaded) and
@@ -62,8 +62,9 @@ impl CommandRules<'_> {
 }
 
 /// Applies `command` to `world` and returns the mobile it created
-/// ([`GameCommand::EnterWorld`] or [`GameCommand::CreateCharacter`]), if any. A rejected command leaves the world unchanged, except
-/// that a terrain step the world refuses halfway may already have turned the mobile.
+/// ([`GameCommand::EnterWorld`], [`GameCommand::CreateCharacter`] or
+/// [`GameCommand::SpawnCreature`]), if any. A rejected command leaves the world unchanged,
+/// except that a terrain step the world refuses halfway may already have turned the mobile.
 pub(crate) fn execute(
     world: &mut EcsrWorld,
     rules: CommandRules<'_>,
@@ -148,6 +149,31 @@ pub(crate) fn execute(
             .set_skill_lock(*mobile, *skill, *lock)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::SpawnCreature {
+            name,
+            body,
+            hue,
+            facet,
+            at,
+            home,
+            range,
+        } => {
+            let mobile = world
+                .spawn_mobile(name.clone(), None, *facet, *at, Some(*body))
+                .map_err(|err| failed(command, &err))?;
+            let creature = Creature {
+                home: *home,
+                range: *range,
+            };
+            if let Err(err) = world
+                .set_body(mobile, *body, *hue)
+                .and_then(|()| world.set_creature(mobile, creature))
+            {
+                let _ = world.despawn(mobile);
+                return Err(failed(command, &err));
+            }
+            Ok(Some(mobile))
+        }
         GameCommand::SetWarMode { mobile, war_mode } => world
             .set_war_mode(*mobile, *war_mode)
             .map(|()| None)

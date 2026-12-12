@@ -20,10 +20,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, params};
 use uo_ecsr::{
-    Body, EquipSlot, Facing, Hue, LiftOrigin, Name, PlayerCharacter, Position, PrefabSnapshot,
-    RelationKind, RelationTarget, SNAPSHOT_FORMAT_VERSION, SerialCursors, SkillValue, Skills,
-    SnapshotComponent, SnapshotEntity, SnapshotRelation, Stats, Vitals, WarMode, Weight,
-    WorldSnapshot,
+    Body, Creature, EquipSlot, Facing, Hue, LiftOrigin, Name, PlayerCharacter, Position,
+    PrefabSnapshot, RelationKind, RelationTarget, SNAPSHOT_FORMAT_VERSION, SerialCursors,
+    SkillValue, Skills, SnapshotComponent, SnapshotEntity, SnapshotRelation, Stats, Vitals,
+    WarMode, Weight, WorldSnapshot,
 };
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock};
 
@@ -189,6 +189,10 @@ fn rich_snapshot() -> WorldSnapshot {
                 "KitchenSink",
                 vec![
                     body(0x0E75),
+                    SnapshotComponent::Creature(Creature {
+                        home: Point3D::new(u16::MAX, 0, -128),
+                        range: u8::MAX,
+                    }),
                     equip_slot(Layer::Backpack),
                     facing(Direction::Down, false),
                     hue(0x0001),
@@ -253,6 +257,10 @@ fn rich_snapshot() -> WorldSnapshot {
                     stats(90, 70, 20),
                     vitals(120, 120, 100, 100, 30, 60),
                     war_mode(false, Notoriety::Innocent),
+                    SnapshotComponent::Creature(Creature {
+                        home: Point3D::new(1498, 1627, 10),
+                        range: 6,
+                    }),
                 ],
             ),
             entity(

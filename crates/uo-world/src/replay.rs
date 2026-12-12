@@ -480,6 +480,72 @@ mod tests {
         Ok(())
     }
 
+    /// RFC-0019: creatures appear and walk through logged commands, so a replay of the log
+    /// spawns them on the same tiles and walks them the same way.
+    #[tokio::test]
+    async fn creatures_spawn_and_walk_again_in_a_replay() -> Result<(), String> {
+        let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+        let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+        let mut state = shard(db, world, tick);
+        state.config.creatures = vec![crate::CreatureSpawn {
+            name: "a rabbit".to_string(),
+            body: 0x00CD,
+            hue: 0,
+            facet: Facet::Felucca,
+            home: Point3D::new(1500, 1629, 10),
+            range: 4,
+            count: 3,
+        }];
+        // Nobody near: they appear, but stand still.
+        state.run_tick(0.05).await;
+        let rabbits = state.world.creatures();
+        assert_eq!(rabbits.len(), 3);
+        let stand: Vec<_> = rabbits
+            .iter()
+            .map(|(serial, _)| state.world.mobile_snapshot(*serial).map(|s| s.pos))
+            .collect();
+        for _ in 0..100 {
+            state.run_tick(0.05).await;
+        }
+        let still: Vec<_> = rabbits
+            .iter()
+            .map(|(serial, _)| state.world.mobile_snapshot(*serial).map(|s| s.pos))
+            .collect();
+        assert_eq!(stand, still, "nobody to see them, nobody moves");
+
+        // Ann comes near: they wake up and wander.
+        state
+            .handle_login_character(SessionId(1), "Ann".to_string(), 0)
+            .await;
+        for _ in 0..400 {
+            state.run_tick(0.05).await;
+        }
+        let walked: Vec<_> = rabbits
+            .iter()
+            .map(|(serial, _)| state.world.mobile_snapshot(*serial).map(|s| s.pos))
+            .collect();
+        assert_ne!(walked, still, "with Ann near they walked");
+        state.handle_disconnect(SessionId(1)).await;
+        state.run_tick(0.05).await;
+
+        let source = state
+            .db
+            .as_ref()
+            .ok_or("a database")?
+            .load_replay()
+            .map_err(|e| e.to_string())?
+            .ok_or("a checkpoint")?;
+        let (report, world) = replay(&source, rules(&state.config))?;
+        assert_eq!(report.divergence, None, "{report}");
+        assert!(report.commands > 10, "{report}");
+        assert_eq!(
+            world.snapshot(),
+            state.world.snapshot(),
+            "the replay ends with every rabbit where the shard left it"
+        );
+        Ok(())
+    }
+
     #[tokio::test]
     async fn a_changed_fact_is_reported_where_the_replay_differs() -> Result<(), String> {
         let (state, mut source) = played().await?;
