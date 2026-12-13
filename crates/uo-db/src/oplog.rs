@@ -38,7 +38,7 @@ use crate::WorldDb;
 use crate::branch::active_branch;
 use crate::error::DbError;
 use crate::history::write_checkpoint_world;
-use crate::mapping::PointJson;
+use crate::mapping::{PointJson, temper_from_json, temper_json};
 use crate::mapping::{decode_component, encode_component, parse_serial};
 use crate::world::{check_format_version, read_world, write_world};
 
@@ -350,7 +350,8 @@ struct SetSkillLockJson {
 }
 
 /// `{"name": "a rabbit", "body": 205, "hue": 0, "facet": 0, "at": {...}, "home": {...},
-/// "range": 8, "result": "ok"}`; `facet` is the map id.
+/// "range": 8, "temper": "timid", "result": "ok"}`; `facet` is the map id, and `temper` is
+/// left out for a calm creature (rows from before RFC-0020 read as calm).
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SpawnCreatureJson {
@@ -361,6 +362,8 @@ struct SpawnCreatureJson {
     at: PointJson,
     home: PointJson,
     range: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    temper: Option<String>,
     result: String,
 }
 
@@ -1251,6 +1254,7 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             at,
             home,
             range,
+            temper,
         } => serde_json::to_vec(&SpawnCreatureJson {
             name: name.clone(),
             body: *body,
@@ -1259,6 +1263,7 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             at: (*at).into(),
             home: (*home).into(),
             range: *range,
+            temper: temper_json(*temper),
             result,
         }),
         // Same payload shape as `LeaveWorld`: a mobile and a result.
@@ -1360,6 +1365,8 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
             let json: SpawnCreatureJson = parse_payload(payload, context)?;
             let facet = Facet::from_id(json.facet)
                 .ok_or_else(|| context.error(format_args!("unknown facet {}", json.facet)))?;
+            let temper = temper_from_json(json.temper.as_deref(), "temper")
+                .map_err(|err| context.wrap(err))?;
             CommandRecord {
                 command: GameCommand::SpawnCreature {
                     name: json.name,
@@ -1369,6 +1376,7 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                     at: json.at.into(),
                     home: json.home.into(),
                     range: json.range,
+                    temper,
                 },
                 result: result(&json.result)?,
             }

@@ -10,7 +10,7 @@
 
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock};
 
-use crate::components::Stats;
+use crate::components::{Stats, Temper};
 
 /// What a new character looks like, as the shard settled it from the creation screen. Logged
 /// with its command, so a replay builds the same character whatever the shard's rules are by
@@ -115,6 +115,8 @@ pub enum GameCommand {
         home: Point3D,
         /// How far from `home` it wanders, in tiles.
         range: u8,
+        /// How it reacts to a player coming near (RFC-0020).
+        temper: Temper,
     },
     /// A mobile enters or leaves war mode.
     SetWarMode {
@@ -199,6 +201,7 @@ mod tests {
                 at: Point3D::new(1, 2, 0),
                 home: Point3D::new(1, 2, 0),
                 range: 4,
+                temper: Temper::Timid,
             }
             .actor(),
             None

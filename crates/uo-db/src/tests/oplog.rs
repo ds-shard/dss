@@ -3,7 +3,7 @@
 use rusqlite::Connection;
 use uo_ecsr::{
     CharacterLook, CommandRejection, ComponentKind, EcsrWorld, Fact, GameCommand, Hue,
-    RelationKind, RelationTarget, SnapshotComponent, SnapshotRelation, Stats, WornLook,
+    RelationKind, RelationTarget, SnapshotComponent, SnapshotRelation, Stats, Temper, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock};
 
@@ -545,6 +545,7 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
                 at: Point3D::new(1497, 1630, 10),
                 home: Point3D::new(1495, 1629, 10),
                 range: 8,
+                temper: Temper::Timid,
             },
             Ok(()),
         ),
@@ -705,7 +706,7 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             concat!(
                 r#"{"name":"a rabbit","body":205,"hue":0,"facet":1,"#,
                 r#""at":{"x":1497,"y":1630,"z":10},"home":{"x":1495,"y":1629,"z":10},"#,
-                r#""range":8,"result":"ok"}"#
+                r#""range":8,"temper":"timid","result":"ok"}"#
             ),
         ]
     );
@@ -805,6 +806,14 @@ fn malformed_command_rows_are_errors_that_name_the_row() -> Result<(), DbError> 
             ),
             "unknown facet 9",
         ),
+        (
+            "109",
+            concat!(
+                r#"{"name":"a rabbit","body":205,"hue":0,"facet":1,"at":{"x":1,"y":2,"z":0},"#,
+                r#""home":{"x":1,"y":2,"z":0},"range":8,"temper":"angry","result":"ok"}"#
+            ),
+            "unknown temper \"angry\"",
+        ),
     ];
     for (kind, json, expected) in planted {
         let db = WorldDb::open_in_memory()?;
@@ -822,6 +831,31 @@ fn malformed_command_rows_are_errors_that_name_the_row() -> Result<(), DbError> 
         assert!(message.starts_with("op 1: "), "{json}: {message}");
         assert!(message.contains(expected), "{json}: {message}");
     }
+    Ok(())
+}
+
+/// RFC-0020: a spawn row written before creatures had a temper reads as a calm creature.
+#[test]
+fn a_spawn_row_without_a_temper_is_a_calm_creature() -> Result<(), DbError> {
+    let db = WorldDb::open_in_memory()?;
+    let json = concat!(
+        r#"{"name":"a cat","body":201,"hue":0,"facet":1,"at":{"x":1,"y":2,"z":0},"#,
+        r#""home":{"x":1,"y":2,"z":0},"range":4,"result":"ok"}"#
+    );
+    raw(
+        &db,
+        &format!(
+            "INSERT INTO ops (tick, seq, kind, payload) VALUES (1, 0, 109, CAST('{json}' AS BLOB));"
+        ),
+    );
+    let commands = db.commands_after(0)?;
+    assert!(matches!(
+        commands.as_slice(),
+        [entry] if matches!(
+            entry.record.command,
+            GameCommand::SpawnCreature { temper: Temper::Calm, .. }
+        )
+    ));
     Ok(())
 }
 

@@ -490,12 +490,17 @@ fn creatures_replay_and_are_listed_by_serial() {
     let bird = w
         .spawn_mobile("a bird", None, Facet::Felucca, home, Some(0x0006))
         .expect("bird");
-    let wanders = uo_ecsr::Creature { home, range: 5 };
+    let wanders = uo_ecsr::Creature {
+        home,
+        range: 5,
+        temper: uo_ecsr::Temper::Calm,
+    };
     w.set_creature(bird, wanders).expect("bird is a mobile");
     w.set_creature(
         rabbit,
         uo_ecsr::Creature {
             range: 3,
+            temper: uo_ecsr::Temper::Timid,
             ..wanders
         },
     )
@@ -512,6 +517,7 @@ fn creatures_replay_and_are_listed_by_serial() {
                 rabbit,
                 uo_ecsr::Creature {
                     range: 3,
+                    temper: uo_ecsr::Temper::Timid,
                     ..wanders
                 }
             ),

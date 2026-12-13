@@ -10,11 +10,17 @@
 //! state: it is never saved or logged, and a restart simply starts every creature resting. It
 //! is still deterministic for a given world and tick, because its only randomness is a hash of
 //! the creature's serial and the tick.
+//!
+//! Reflexes (RFC-0020) are the first wake-ups of RFC-0018 §2: when a player and a timid
+//! creature come within [`FLEE_RANGE`] of each other, the shard marks the creature in the
+//! planner's wake queue ([`Wander::startle`]); the next tick the planner serves the wake by
+//! running the creature away. Nothing polls for players: a wake only comes from a move or an
+//! entry the shard already handles.
 
 use std::collections::{BTreeMap, VecDeque};
 
 use uo_data::ClientData;
-use uo_ecsr::{Creature, EcsrWorld, GameCommand};
+use uo_ecsr::{Creature, EcsrWorld, GameCommand, Temper};
 use uo_types::{Direction, Facet, Point3D, Serial};
 
 /// A spawn rule: keep `count` creatures of one kind wandering within `range` tiles of `home`.
@@ -26,6 +32,8 @@ pub struct CreatureSpawn {
     pub body: u16,
     /// Body hue (`0` keeps the body's own colours).
     pub hue: u16,
+    /// How the creatures react to a player coming near (RFC-0020).
+    pub temper: Temper,
     /// Facet of the home tile.
     pub facet: Facet,
     /// Tile the creatures wander around. With terrain, Z is snapped to the highest standable
@@ -56,6 +64,13 @@ const SPAWN_PATH_NODES: usize = 128;
 /// Most creatures spawned in one tick, each with one path check: a boot or a large refill is
 /// spread over the next ticks instead of holding up player commands.
 pub(crate) const MAX_SPAWNS_PER_TICK: usize = 8;
+/// A timid creature runs from a player who comes this close, in tiles (Chebyshev).
+pub(crate) const FLEE_RANGE: u16 = 4;
+/// How far a fleeing creature aims to get from where it was startled, in tiles. It may run
+/// this far past its home range; once it has rested it wanders back.
+const FLEE_DISTANCE: i32 = 6;
+/// Ticks between two steps of a running creature: 200 ms a tile, a player's running pace.
+pub(crate) const RUN_PERIOD: u64 = 4;
 /// A creature rests between `REST_MIN` and `REST_MIN + REST_SPAN - 1` ticks between walks.
 const REST_MIN: u64 = 20;
 const REST_SPAN: u64 = 80;
@@ -65,17 +80,33 @@ const REST_SPAN: u64 = 80;
 enum Plan {
     /// Resting until the tick `until`, then it picks a new place to walk to.
     Resting { until: u64 },
-    /// Walking: the steps still to take, and the tick of the next one.
+    /// Walking (or running, when fleeing): the steps still to take, and the tick of the next
+    /// one.
     Walking {
         steps: VecDeque<Direction>,
         next: u64,
+        running: bool,
     },
 }
 
-/// The wander planner: one [`Plan`] per creature it has seen.
+/// One step the planner wants taken this tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Step {
+    /// The creature that steps.
+    pub mobile: Serial,
+    /// Where it steps to.
+    pub direction: Direction,
+    /// Whether it runs (it is fleeing).
+    pub running: bool,
+}
+
+/// The wander planner: one [`Plan`] per creature it has seen, and the wake queue of the
+/// creatures startled since it last ran (RFC-0020). The queue holds one entry per creature,
+/// the newest player that startled it, so it never grows past the number of creatures.
 #[derive(Debug, Default)]
 pub(crate) struct Wander {
     plans: BTreeMap<Serial, Plan>,
+    startled: BTreeMap<Serial, Serial>,
 }
 
 impl Wander {
@@ -85,17 +116,24 @@ impl Wander {
     /// creature nobody can see keeps its plan and waits. Resting creatures whose rest is over
     /// pick a goal within their range and search a path to it, at most
     /// [`MAX_SEARCHES_PER_TICK`] of them per tick (the others try again next tick).
+    ///
+    /// Startled creatures are served first, sharing that search budget: one still within
+    /// [`FLEE_RANGE`] of the player that startled it runs to the tile around it furthest from
+    /// that player. A wake the budget leaves unserved waits for the next tick; a stale one
+    /// (the player went away or is gone) is dropped.
     pub(crate) fn due_steps(
         &mut self,
         world: &EcsrWorld,
         terrain: Option<&ClientData>,
         tick: u64,
         awake: impl Fn(Facet, Point3D) -> bool,
-    ) -> Vec<(Serial, Direction)> {
+    ) -> Vec<Step> {
         let creatures = world.creatures();
-        self.plans
-            .retain(|serial, _| creatures.binary_search_by_key(serial, |(s, _)| *s).is_ok());
+        let alive = |serial: &Serial| creatures.binary_search_by_key(serial, |(s, _)| *s).is_ok();
+        self.plans.retain(|serial, _| alive(serial));
+        self.startled.retain(|serial, _| alive(serial));
         let mut searches = 0;
+        self.serve_wakes(world, &creatures, terrain, tick, &mut searches);
         let mut due = Vec::new();
         for (serial, creature) in creatures {
             let Ok(snapshot) = world.mobile_snapshot(serial) else {
@@ -118,19 +156,28 @@ impl Wander {
                     Some(steps) if !steps.is_empty() => Plan::Walking {
                         steps: steps.into(),
                         next: tick,
+                        running: false,
                     },
                     _ => Plan::Resting {
                         until: tick + rest(serial, tick),
                     },
                 };
             }
-            if let Plan::Walking { steps, next } = plan
+            if let Plan::Walking {
+                steps,
+                next,
+                running,
+            } = plan
                 && tick >= *next
             {
                 match steps.pop_front() {
                     Some(direction) => {
-                        *next = tick + STEP_PERIOD;
-                        due.push((serial, direction));
+                        *next = tick + if *running { RUN_PERIOD } else { STEP_PERIOD };
+                        due.push(Step {
+                            mobile: serial,
+                            direction,
+                            running: *running,
+                        });
                     }
                     None => {
                         *plan = Plan::Resting {
@@ -141,6 +188,61 @@ impl Wander {
             }
         }
         due
+    }
+
+    /// Serves the queued wakes by ascending serial, before any ordinary wander search, so a
+    /// startled creature never waits behind creatures that are only wandering. Each path
+    /// search counts against `searches`: a wake still queued when the budget runs out waits
+    /// for the next tick. A stale wake (the player went away, logged out or is gone) is
+    /// dropped; so is one none of whose flight goals the budget left could reach.
+    fn serve_wakes(
+        &mut self,
+        world: &EcsrWorld,
+        creatures: &[(Serial, Creature)],
+        terrain: Option<&ClientData>,
+        tick: u64,
+        searches: &mut usize,
+    ) {
+        while *searches < MAX_SEARCHES_PER_TICK {
+            let Some((serial, threat)) = self.startled.pop_first() else {
+                break;
+            };
+            let Ok(index) = creatures.binary_search_by_key(&serial, |(s, _)| *s) else {
+                continue;
+            };
+            let Ok(snapshot) = world.mobile_snapshot(serial) else {
+                continue;
+            };
+            let Some(from) = threat_near(world, threat, snapshot.facet, snapshot.pos) else {
+                continue;
+            };
+            let goals = flee_goals(
+                &creatures[index].1,
+                snapshot.facet,
+                snapshot.pos,
+                from,
+                terrain,
+            );
+            for goal in goals {
+                if *searches == MAX_SEARCHES_PER_TICK {
+                    break;
+                }
+                *searches += 1;
+                let flight = walk(terrain, snapshot.facet, snapshot.pos, goal)
+                    .filter(|steps| !steps.is_empty());
+                if let Some(steps) = flight {
+                    self.plans.insert(
+                        serial,
+                        Plan::Walking {
+                            steps: steps.into(),
+                            next: tick,
+                            running: true,
+                        },
+                    );
+                    break;
+                }
+            }
+        }
     }
 
     /// The world refused a step of `mobile` (terrain changed, or it is no longer there): it
@@ -154,25 +256,153 @@ impl Wander {
         );
     }
 
+    /// A player (`threat`) came within [`FLEE_RANGE`] of `creature`: queue a wake for the
+    /// next tick. A creature already running away keeps running; a newer threat replaces an
+    /// older one that is not served yet.
+    pub(crate) fn startle(&mut self, creature: Serial, threat: Serial) {
+        if !matches!(
+            self.plans.get(&creature),
+            Some(Plan::Walking { running: true, .. })
+        ) {
+            self.startled.insert(creature, threat);
+        }
+    }
+
     /// Whether `mobile` is walking somewhere now.
     #[cfg(test)]
     pub(crate) fn is_walking(&self, mobile: Serial) -> bool {
         matches!(self.plans.get(&mobile), Some(Plan::Walking { .. }))
     }
+
+    /// Whether `mobile` is running away now.
+    #[cfg(test)]
+    pub(crate) fn is_fleeing(&self, mobile: Serial) -> bool {
+        matches!(
+            self.plans.get(&mobile),
+            Some(Plan::Walking { running: true, .. })
+        )
+    }
 }
 
-/// The commands that take `mobile` one step towards `direction`: a turn first when it faces
-/// elsewhere (a [`GameCommand::Move`] only turns a mobile that faces another way), then the
-/// step.
-pub(crate) fn step_commands(
+/// The timid creatures startled because `mover` moved or appeared, each with the player that
+/// startled it: when `mover` is a player, every timid creature within [`FLEE_RANGE`]; when it
+/// is a timid creature, itself and the nearest player in that range. `is_player` tells players
+/// from the other mobiles.
+pub(crate) fn startled_by(
     world: &EcsrWorld,
-    mobile: Serial,
-    direction: Direction,
-) -> Vec<GameCommand> {
+    mover: Serial,
+    is_player: impl Fn(Serial) -> bool,
+) -> Vec<(Serial, Serial)> {
+    let Ok(snapshot) = world.mobile_snapshot(mover) else {
+        return Vec::new();
+    };
+    let timid = |serial: Serial| {
+        world
+            .creature(serial)
+            .is_some_and(|creature| creature.temper == Temper::Timid)
+    };
+    let near = world
+        .mobiles_in_range(snapshot.facet, snapshot.pos, FLEE_RANGE)
+        .into_iter()
+        .filter(|&other| other != mover);
+    if is_player(mover) {
+        near.filter(|&other| timid(other))
+            .map(|creature| (creature, mover))
+            .collect()
+    } else if timid(mover) {
+        near.filter(|&other| is_player(other))
+            .filter_map(|player| {
+                let pos = world.mobile_snapshot(player).ok()?.pos;
+                Some((pos.chebyshev_distance(snapshot.pos), player))
+            })
+            .min()
+            .map(|(_, player)| vec![(mover, player)])
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    }
+}
+
+/// Where `threat` stands, if it is still in the world on `facet` within [`FLEE_RANGE`] of
+/// `pos`: a wake whose player went away, logged out (an offline character keeps its place but
+/// leaves the spatial grid) or is gone is stale and dropped.
+fn threat_near(world: &EcsrWorld, threat: Serial, facet: Facet, pos: Point3D) -> Option<Point3D> {
+    if !world
+        .mobiles_in_range(facet, pos, FLEE_RANGE)
+        .contains(&threat)
+    {
+        return None;
+    }
+    Some(world.mobile_snapshot(threat).ok()?.pos)
+}
+
+/// Where a creature at `pos` may run to from a player at `from`, best first: of the eight tiles
+/// [`FLEE_DISTANCE`] away in each direction, kept within its home range plus that distance and
+/// inside the facet, those further from the player than `pos` is, furthest first (direction
+/// order on a tie, duplicates dropped). The caller tries them in turn until one is reachable.
+/// Empty when none is further: the creature is cornered.
+fn flee_goals(
+    creature: &Creature,
+    facet: Facet,
+    pos: Point3D,
+    from: Point3D,
+    terrain: Option<&ClientData>,
+) -> Vec<Point3D> {
+    let leash = i32::from(creature.range) + FLEE_DISTANCE;
+    let (width, height) = facet.dimensions();
+    let keep = |v: i32, home: u16, size: u16| {
+        v.clamp(i32::from(home) - leash, i32::from(home) + leash)
+            .clamp(0, i32::from(size) - 1) as u16
+    };
+    let now = pos.chebyshev_distance(from);
+    let mut goals = [
+        (0, -1),
+        (1, -1),
+        (1, 0),
+        (1, 1),
+        (0, 1),
+        (-1, 1),
+        (-1, 0),
+        (-1, -1),
+    ]
+    .into_iter()
+    .map(|(dx, dy)| {
+        let x = keep(
+            i32::from(pos.x) + dx * FLEE_DISTANCE,
+            creature.home.x,
+            width,
+        );
+        let y = keep(
+            i32::from(pos.y) + dy * FLEE_DISTANCE,
+            creature.home.y,
+            height,
+        );
+        snapped(terrain, facet, Point3D::new(x, y, pos.z))
+    })
+    .filter(|goal| goal.chebyshev_distance(from) > now)
+    .fold(Vec::new(), |mut goals: Vec<Point3D>, goal| {
+        if !goals.contains(&goal) {
+            goals.push(goal);
+        }
+        goals
+    });
+    goals.sort_by_key(|goal| std::cmp::Reverse(goal.chebyshev_distance(from)));
+    goals
+}
+
+/// The commands that take `step.mobile` one step towards `step.direction`: a turn first when
+/// it faces elsewhere (a [`GameCommand::Move`] only turns a mobile that faces another way),
+/// then the step, running when it flees.
+pub(crate) fn step_commands(world: &EcsrWorld, step: Step) -> Vec<GameCommand> {
+    let Step {
+        mobile,
+        direction,
+        running,
+    } = step;
     let step = GameCommand::Move {
         mobile,
         direction,
-        running: false,
+        running,
     };
     match world.mobile_snapshot(mobile) {
         Ok(snapshot) if snapshot.direction != direction => vec![step.clone(), step],
@@ -182,7 +412,7 @@ pub(crate) fn step_commands(
 
 /// The [`GameCommand::SpawnCreature`]s that bring every rule back to its count at `tick`.
 ///
-/// A rule counts the creatures whose home tile, facet, name and body are its own, so changing
+/// A rule counts the creatures whose home tile, temper, facet, name and body are its own, so changing
 /// a rule in the config leaves the creatures of the old rule where they are. Each new one
 /// appears on a tile picked within the rule's range and the facet, Z-snapped to terrain, or on
 /// the home tile when that tile cannot be walked to from home. A rule whose home has no place
@@ -201,7 +431,13 @@ pub(crate) fn spawn_commands(
         .into_iter()
         .filter_map(|(serial, creature)| {
             let snapshot = world.mobile_snapshot(serial).ok()?;
-            Some((creature.home, snapshot.facet, snapshot.name, snapshot.body))
+            Some((
+                creature.home,
+                creature.temper,
+                snapshot.facet,
+                snapshot.name,
+                snapshot.body,
+            ))
         })
         .collect();
     let mut commands = Vec::new();
@@ -224,8 +460,9 @@ pub(crate) fn spawn_commands(
         let home = snapped(terrain, rule.facet, rule.home);
         let alive = living
             .iter()
-            .filter(|(at, facet, name, body)| {
+            .filter(|(at, temper, facet, name, body)| {
                 (at.x, at.y) == (rule.home.x, rule.home.y)
+                    && *temper == rule.temper
                     && *facet == rule.facet
                     && *name == rule.name
                     && *body == rule.body
@@ -256,6 +493,7 @@ pub(crate) fn spawn_commands(
                 at,
                 home,
                 range: rule.range,
+                temper: rule.temper,
             });
         }
     }
@@ -371,10 +609,18 @@ mod tests {
             name: "a rabbit".to_string(),
             body: 0x00CD,
             hue: 0,
+            temper: Temper::Calm,
             facet: Facet::Felucca,
             home: Point3D::new(100, 100, 0),
             range: 5,
             count,
+        }
+    }
+
+    fn timid_rabbits(count: u16) -> CreatureSpawn {
+        CreatureSpawn {
+            temper: Temper::Timid,
+            ..rabbits(count)
         }
     }
 
@@ -420,7 +666,8 @@ mod tests {
                 world.creature(serial),
                 Some(Creature {
                     home: rule.home,
-                    range: 5
+                    range: 5,
+                    temper: Temper::Calm,
                 })
             );
         }
@@ -482,13 +729,15 @@ mod tests {
         let mut wander = Wander::default();
         let mut steps_by: BTreeMap<Serial, Vec<u64>> = BTreeMap::new();
         for tick in 0..2_000 {
-            for (mobile, direction) in wander.due_steps(&world, None, tick, |_, _| true) {
+            for step in wander.due_steps(&world, None, tick, |_, _| true) {
+                let mobile = step.mobile;
                 assert_ne!(mobile, player, "players are never moved");
+                assert!(!step.running, "nobody startled them");
                 let before = world
                     .mobile_snapshot(mobile)
                     .map_err(|e| e.to_string())?
                     .pos;
-                let commands = step_commands(&world, mobile, direction);
+                let commands = step_commands(&world, step);
                 apply(&mut world, &commands);
                 let after = world
                     .mobile_snapshot(mobile)
@@ -574,6 +823,274 @@ mod tests {
         }
         wander.refused(spawned[0], tick);
         assert!(!wander.is_walking(spawned[0]));
+    }
+
+    /// Steps `wander` from `from` until (excluded) `to`, applying every step; returns the
+    /// steps taken.
+    fn play(world: &mut EcsrWorld, wander: &mut Wander, from: u64, to: u64) -> Vec<(u64, Step)> {
+        let mut taken = Vec::new();
+        for tick in from..to {
+            for step in wander.due_steps(world, None, tick, |_, _| true) {
+                let commands = step_commands(world, step);
+                apply(world, &commands);
+                taken.push((tick, step));
+            }
+        }
+        taken
+    }
+
+    #[test]
+    fn a_player_coming_near_startles_only_timid_creatures() -> Result<(), String> {
+        let mut world = EcsrWorld::new();
+        let home = rule_home();
+        let timid = spawn(&mut world, &[timid_rabbits(1)])[0];
+        let calm = spawn(&mut world, &[rabbits(1)])[0];
+        let near = Point3D::new(home.x + 2, home.y, 0);
+        world
+            .set_mobile_position(timid, Facet::Felucca, home)
+            .map_err(|e| e.to_string())?;
+        world
+            .set_mobile_position(calm, Facet::Felucca, home)
+            .map_err(|e| e.to_string())?;
+        let ann = world
+            .spawn_mobile("Ann", None, Facet::Felucca, near, None)
+            .map_err(|e| e.to_string())?;
+        let is_player = |serial| serial == ann;
+
+        assert_eq!(startled_by(&world, ann, is_player), vec![(timid, ann)]);
+        assert_eq!(
+            startled_by(&world, timid, is_player),
+            vec![(timid, ann)],
+            "a timid creature that walks up to a player is startled too"
+        );
+        assert!(startled_by(&world, calm, is_player).is_empty());
+
+        let far = world
+            .spawn_mobile(
+                "Bo",
+                None,
+                Facet::Felucca,
+                Point3D::new(home.x + 20, home.y, 0),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        assert!(startled_by(&world, far, |serial| serial == far).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_startled_creature_runs_away_then_rests_and_wanders_home() -> Result<(), String> {
+        let mut world = EcsrWorld::new();
+        let home = rule_home();
+        let rabbit = spawn(&mut world, &[timid_rabbits(1)])[0];
+        world
+            .set_mobile_position(rabbit, Facet::Felucca, home)
+            .map_err(|e| e.to_string())?;
+        let ann = world
+            .spawn_mobile(
+                "Ann",
+                None,
+                Facet::Felucca,
+                Point3D::new(home.x + 2, home.y, 0),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        let mut wander = Wander::default();
+        play(&mut world, &mut wander, 0, 1);
+        for (creature, threat) in startled_by(&world, ann, |serial| serial == ann) {
+            wander.startle(creature, threat);
+        }
+        let run = play(&mut world, &mut wander, 1, 40);
+        assert!(wander.is_walking(rabbit) || !run.is_empty());
+        let running: Vec<_> = run.iter().filter(|(_, step)| step.running).collect();
+        assert_eq!(
+            running.len(),
+            usize::try_from(FLEE_DISTANCE).map_err(|e| e.to_string())?,
+            "it runs the whole flee distance"
+        );
+        assert!(
+            running.windows(2).all(|w| w[1].0 - w[0].0 == RUN_PERIOD),
+            "at a run"
+        );
+        let after = world
+            .mobile_snapshot(rabbit)
+            .map_err(|e| e.to_string())?
+            .pos;
+        assert_eq!(
+            after.chebyshev_distance(Point3D::new(home.x + 2, home.y, 0)),
+            8,
+            "straight away from Ann"
+        );
+        assert!(!wander.is_fleeing(rabbit));
+
+        play(&mut world, &mut wander, 40, 2_000);
+        let back = world
+            .mobile_snapshot(rabbit)
+            .map_err(|e| e.to_string())?
+            .pos;
+        assert!(
+            back.chebyshev_distance(home) <= 5,
+            "it wandered back into its range, at {back:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_stale_wake_is_dropped_and_a_running_creature_keeps_running() -> Result<(), String> {
+        let mut world = EcsrWorld::new();
+        let home = rule_home();
+        let rabbit = spawn(&mut world, &[timid_rabbits(1)])[0];
+        world
+            .set_mobile_position(rabbit, Facet::Felucca, home)
+            .map_err(|e| e.to_string())?;
+        let ann = world
+            .spawn_mobile(
+                "Ann",
+                None,
+                Facet::Felucca,
+                Point3D::new(home.x + 3, home.y, 0),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        let mut wander = Wander::default();
+        play(&mut world, &mut wander, 0, 1);
+
+        wander.startle(rabbit, ann);
+        world
+            .set_mobile_position(ann, Facet::Felucca, Point3D::new(home.x + 30, home.y, 0))
+            .map_err(|e| e.to_string())?;
+        play(&mut world, &mut wander, 1, 2);
+        assert!(!wander.is_fleeing(rabbit), "Ann left before it noticed");
+
+        world
+            .set_mobile_position(ann, Facet::Felucca, Point3D::new(home.x + 3, home.y, 0))
+            .map_err(|e| e.to_string())?;
+        wander.startle(rabbit, ann);
+        play(&mut world, &mut wander, 2, 3);
+        assert!(wander.is_fleeing(rabbit));
+        wander.startle(rabbit, ann);
+        assert!(
+            wander.startled.is_empty(),
+            "already running, nothing queued"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_wake_is_served_before_creatures_that_only_wander() -> Result<(), String> {
+        let mut world = EcsrWorld::new();
+        let home = rule_home();
+        let calm = spawn(&mut world, &[rabbits(8)]);
+        let rabbit = spawn(&mut world, &[timid_rabbits(1)])[0];
+        assert!(calm.iter().all(|&serial| serial < rabbit));
+        world
+            .set_mobile_position(rabbit, Facet::Felucca, home)
+            .map_err(|e| e.to_string())?;
+        let ann = world
+            .spawn_mobile(
+                "Ann",
+                None,
+                Facet::Felucca,
+                Point3D::new(home.x + 2, home.y, 0),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        let mut wander = Wander::default();
+        wander.due_steps(&world, None, 0, |_, _| true);
+        wander.startle(rabbit, ann);
+        // Every calm rabbit's rest is over by now, more of them than one tick's searches.
+        wander.due_steps(&world, None, 100_000, |_, _| true);
+        assert!(wander.is_fleeing(rabbit), "the wake went first");
+        let wandering = calm.iter().filter(|&&s| wander.is_walking(s)).count();
+        assert_eq!(
+            wandering,
+            MAX_SEARCHES_PER_TICK - 1,
+            "the rest shared the budget"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_wake_from_a_player_who_logged_out_is_dropped() -> Result<(), String> {
+        let mut world = EcsrWorld::new();
+        let home = rule_home();
+        let rabbit = spawn(&mut world, &[timid_rabbits(1)])[0];
+        world
+            .set_mobile_position(rabbit, Facet::Felucca, home)
+            .map_err(|e| e.to_string())?;
+        let ann = world
+            .spawn_character(
+                1,
+                0,
+                "Ann",
+                Facet::Felucca,
+                Point3D::new(home.x + 2, home.y, 0),
+            )
+            .map_err(|e| e.to_string())?;
+        world
+            .set_character_online(ann, true)
+            .map_err(|e| e.to_string())?;
+        let mut wander = Wander::default();
+        play(&mut world, &mut wander, 0, 1);
+
+        wander.startle(rabbit, ann);
+        world
+            .set_character_online(ann, false)
+            .map_err(|e| e.to_string())?;
+        play(&mut world, &mut wander, 1, 2);
+        assert!(!wander.is_fleeing(rabbit), "Ann logged out where she stood");
+        assert!(wander.startled.is_empty());
+
+        world
+            .set_character_online(ann, true)
+            .map_err(|e| e.to_string())?;
+        wander.startle(rabbit, ann);
+        play(&mut world, &mut wander, 2, 3);
+        assert!(wander.is_fleeing(rabbit), "back online, she startles it");
+        Ok(())
+    }
+
+    #[test]
+    fn a_cornered_creature_does_not_run() {
+        let creature = Creature {
+            home: Point3D::new(10, 10, 0),
+            range: 0,
+            temper: Temper::Timid,
+        };
+        // At the edge of its leash with the player just past it, it can only run back across
+        // its home: the tiles 7 away from the player first, in direction order, then those 6
+        // away, each once.
+        assert_eq!(
+            flee_goals(
+                &creature,
+                Facet::Felucca,
+                Point3D::new(16, 10, 0),
+                Point3D::new(17, 10, 0),
+                None,
+            ),
+            vec![
+                Point3D::new(10, 16, 0),
+                Point3D::new(10, 10, 0),
+                Point3D::new(10, 4, 0),
+                Point3D::new(16, 4, 0),
+                Point3D::new(16, 16, 0),
+            ]
+        );
+        let pinned = Creature {
+            home: Point3D::new(0, 0, 0),
+            ..creature
+        };
+        assert_eq!(
+            flee_goals(
+                &pinned,
+                Facet::Felucca,
+                Point3D::new(0, 0, 0),
+                Point3D::new(6, 6, 0),
+                None,
+            ),
+            Vec::<Point3D>::new(),
+            "in the map's corner, every tile its leash allows is as close to the player"
+        );
     }
 
     #[test]

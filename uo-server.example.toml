@@ -29,7 +29,8 @@ port = 2593
 # one kind alive within `range` tiles of its home (x, y on map `facet`, 0 = Felucca). They
 # appear at boot and come back within 10 s when one is gone, and walk around their home while
 # a player is near. `hue` (default 0) colours the body; `z` is snapped to terrain when
-# data_dir is set. Delete these tables for an empty world.
+# data_dir is set. `temper = "timid"` makes them run from a player who comes within 4 tiles
+# (RFC-0020; the default is "calm"). Delete these tables for an empty world.
 [[creatures]]
 name = "a rabbit"
 body = 205
@@ -38,6 +39,7 @@ y = 1622
 z = 10
 range = 6
 count = 4
+temper = "timid"
 
 [[creatures]]
 name = "a cat"

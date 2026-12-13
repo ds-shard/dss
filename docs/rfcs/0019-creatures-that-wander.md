@@ -54,6 +54,7 @@ Creatures sit in the spatial grid like any mobile, so a player entering the worl
 ## Follow-ups
 
 - Minds (RFC-0018 phase 1): the `Inert` tier is exactly this planner; higher tiers will give creatures goals other than "somewhere near home".
+- Reflexes: timid creatures run from players (RFC-0020).
 - Stats, vitals and notoriety for creatures, then combat and death; a dead creature makes its rule spawn another.
 - Creatures blocking each other and players, and avoiding tiles another mobile stands on.
 - Spawn rules stored in the world (placed by staff in game) instead of the config file.

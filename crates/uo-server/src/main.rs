@@ -18,7 +18,7 @@ use tracing_subscriber::EnvFilter;
 use uo_net::NetConfig;
 use uo_types::{ClientVersion, Facet, Point3D};
 use uo_world::{
-    Branch, CreatureSpawn, Retention, ShardConfig, TimelineStart, add_account, branches,
+    Branch, CreatureSpawn, Retention, ShardConfig, Temper, TimelineStart, add_account, branches,
     open_client_data, replay_op_log, reset_password, spawn_shard, world_at_tick,
 };
 
@@ -66,6 +66,9 @@ struct CreatureFile {
     z: i8,
     range: u8,
     count: u16,
+    /// `"calm"` (the default) or `"timid"` (runs from players, RFC-0020).
+    #[serde(default)]
+    temper: Option<String>,
 }
 
 impl CreatureFile {
@@ -79,10 +82,20 @@ impl CreatureFile {
                 self.name, self.x, self.y
             ));
         }
+        let temper = match self.temper.as_deref() {
+            None => Temper::Calm,
+            Some(name) => Temper::from_name(name).ok_or_else(|| {
+                format!(
+                    "creatures {:?}: unknown temper {name:?} (calm or timid)",
+                    self.name
+                )
+            })?,
+        };
         Ok(CreatureSpawn {
             name: self.name,
             body: self.body,
             hue: self.hue,
+            temper,
             facet,
             home: Point3D::new(self.x, self.y, self.z),
             range: self.range,
@@ -604,7 +617,7 @@ mod tests {
         assert!(!resolve(args(&[])?, file).auto_create_accounts);
         let file = FileConfig::parse(
             "[[creatures]]\nname = \"a rabbit\"\nbody = 205\nx = 1500\ny = 1625\nz = 10\n\
-             range = 8\ncount = 4\n",
+             range = 8\ncount = 4\ntemper = \"timid\"\n",
             Path::new("/repo"),
         )?;
         assert_eq!(
@@ -613,6 +626,7 @@ mod tests {
                 name: "a rabbit".to_string(),
                 body: 205,
                 hue: 0,
+                temper: Temper::Timid,
                 facet: Facet::Felucca,
                 home: Point3D::new(1500, 1625, 10),
                 range: 8,
@@ -623,6 +637,7 @@ mod tests {
             "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\nfacet = 9\n",
             "[[creatures]]\nname = \"a\"\nbody = 1\nx = 9000\ny = 1\nrange = 1\ncount = 1\n",
             "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\n",
+            "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\ntemper = \"angry\"\n",
         ] {
             assert!(FileConfig::parse(bad, Path::new(".")).is_err(), "{bad}");
         }

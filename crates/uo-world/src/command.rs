@@ -157,6 +157,7 @@ pub(crate) fn execute(
             at,
             home,
             range,
+            temper,
         } => {
             let mobile = world
                 .spawn_mobile(name.clone(), None, *facet, *at, Some(*body))
@@ -164,6 +165,7 @@ pub(crate) fn execute(
             let creature = Creature {
                 home: *home,
                 range: *range,
+                temper: *temper,
             };
             if let Err(err) = world
                 .set_body(mobile, *body, *hue)

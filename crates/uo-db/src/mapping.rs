@@ -17,7 +17,7 @@
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uo_ecsr::{
     Body, Creature, EquipSlot, Facing, Hue, LiftOrigin, Name, PlayerCharacter, Position,
-    SkillValue, Skills, SnapshotComponent, Stats, Vitals, WarMode, Weight,
+    SkillValue, Skills, SnapshotComponent, Stats, Temper, Vitals, WarMode, Weight,
 };
 use uo_types::{Direction, Layer, Notoriety, Point3D, SKILL_COUNT, Serial, SkillLock};
 
@@ -221,12 +221,29 @@ struct PlayerCharacterJson {
     online: bool,
 }
 
-/// `{"home": {"x": 1495, "y": 1629, "z": 10}, "range": 8}`
+/// `{"home": {"x": 1495, "y": 1629, "z": 10}, "range": 8, "temper": "timid"}`; `temper` is
+/// left out for a calm creature, so rows written before RFC-0020 read as calm.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CreatureJson {
     home: PointJson,
     range: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    temper: Option<String>,
+}
+
+/// A [`Temper`] as stored in the database: `None` for calm (the default), its name otherwise.
+pub(crate) fn temper_json(temper: Temper) -> Option<String> {
+    (temper != Temper::Calm).then(|| temper.as_str().to_string())
+}
+
+/// The [`Temper`] stored as `name` (see [`temper_json`]).
+pub(crate) fn temper_from_json(name: Option<&str>, context: &str) -> Result<Temper, DbError> {
+    match name {
+        None => Ok(Temper::Calm),
+        Some(name) => Temper::from_name(name)
+            .ok_or_else(|| DbError::invalid(context, format_args!("unknown temper {name:?}"))),
+    }
 }
 
 /// `{"Ground": {"pos": {...}}}`, `{"Container": {"container": "0x40000001"}}` or
@@ -490,13 +507,15 @@ impl ComponentJson for CreatureJson {
         Self {
             home: value.home.into(),
             range: value.range,
+            temper: temper_json(value.temper),
         }
     }
 
-    fn into_domain(self, _context: &str) -> Result<Creature, DbError> {
+    fn into_domain(self, context: &str) -> Result<Creature, DbError> {
         Ok(Creature {
             home: self.home.into(),
             range: self.range,
+            temper: temper_from_json(self.temper.as_deref(), context)?,
         })
     }
 }
