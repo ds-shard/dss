@@ -78,7 +78,7 @@ Every crate listed here MUST have its own `crates/<name>/AGENTS.md`.
 - Guards only (fast, <1s): `cargo xtask guards` — `CLAUDE.md` is exactly `@AGENTS.md`; doc budgets (root `AGENTS.md` ≤ 14 KiB, crate `AGENTS.md` ≤ 8 KiB); every §2 crate is a workspace member with its own `AGENTS.md`; §2 dependency boundaries; no `HashMap`/`HashSet` in `uo-ecsr`/`uo-world` (RFC-0008); the agent git-guard hook self-test. A new crate needs its §2 row, its `AGENTS.md` and its workspace entry in the same change.
 - One crate / one test: `cargo test -p <crate>` / `cargo test -p <crate> <test_name_substring>`
 - End-to-end wire smoke test: `cargo xtask smoke`
-- Compare two revisions under load (RFC-0022): `cargo xtask perf --base <rev> [--head <rev>] [--scenario smoke|town|shard] [--repeat n]` — builds both, alternates runs and writes a Markdown table to `target/perf/runs/<time>/report.md`. On a PR, the `perf` label runs it in CI.
+- Compare two revisions under load (RFC-0022): `cargo xtask perf --base <rev> [--head <rev>] [--scenario smoke|town|items|shard] [--repeat n]` — builds both, alternates runs and writes a Markdown table to `target/perf/runs/<time>/report.md`. On a PR, the `perf` label runs it in CI.
 - Run shard server locally: `cargo run -p uo-server -- --bind 127.0.0.1:2593`
 - Playbooks for agents live in `.agents/skills/` (`.claude/skills` symlinks here); engineering guides in `.agents/guides/`.
 - Toolchain wrapper (uses `nix develop` when cargo is off PATH): `scripts/agent/run <cmd>`

@@ -562,6 +562,70 @@ mod tests {
         Ok(())
     }
 
+    /// RFC-0021: item types and the items placed on the ground come from logged commands, so
+    /// a replay defines the same types and places the same items, and a type redefined after
+    /// a restart reaches the items that share it.
+    #[tokio::test]
+    async fn item_types_and_ground_items_come_back_in_a_replay() -> Result<(), String> {
+        let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+        let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+        let mut state = shard(db, world, tick);
+        let gold = crate::ItemType {
+            item_type: "GoldCoin".to_string(),
+            name: "gold coin".to_string(),
+            graphic: 0x0EED,
+            hue: 0,
+            weight: 0,
+        };
+        state.config.item_types = vec![gold.clone()];
+        state.config.items = vec![crate::ItemPlacement {
+            item_type: "GoldCoin".to_string(),
+            facet: Facet::Felucca,
+            at: Point3D::new(1500, 1629, 10),
+            amount: 50,
+            hue: None,
+        }];
+        state.run_tick(0.05).await;
+        let placed = state
+            .world
+            .items_in_range(Facet::Felucca, Point3D::new(1500, 1629, 10), 0);
+        assert_eq!(placed.len(), 1);
+        for _ in 0..400 {
+            state.run_tick(0.05).await;
+        }
+        assert_eq!(
+            state
+                .world
+                .items_in_range(Facet::Felucca, Point3D::new(1500, 1629, 10), 0),
+            placed,
+            "a filled placement places nothing more"
+        );
+        state.config.item_types = vec![crate::ItemType {
+            graphic: 0x0EEE,
+            ..gold
+        }];
+        state.next_item_check = 0;
+        state.run_tick(0.05).await;
+        let pile = state
+            .world
+            .ground_item(placed[0])
+            .map_err(|e| e.to_string())?;
+        assert_eq!((pile.graphic, pile.amount), (0x0EEE, 50));
+
+        let source = state
+            .db
+            .as_ref()
+            .ok_or("a database")?
+            .load_replay()
+            .map_err(|e| e.to_string())?
+            .ok_or("a checkpoint")?;
+        let (report, world) = replay(&source, rules(&state.config))?;
+        assert_eq!(report.divergence, None, "{report}");
+        assert_eq!(report.commands, 3, "{report}");
+        assert_eq!(world.snapshot(), state.world.snapshot());
+        Ok(())
+    }
+
     #[tokio::test]
     async fn a_changed_fact_is_reported_where_the_replay_differs() -> Result<(), String> {
         let (state, mut source) = played().await?;

@@ -34,10 +34,11 @@ Phases are named, not fixed: a new step in `run_tick` (items, minds) gets its ow
 
 ### 3. Scenarios are files, load is simulated players
 
-A scenario (`crates/uo-bench/scenarios/*.toml`) holds three tables: `[run]` (warm-up, measured seconds, login timeout), `[load]` (number of bots, how far apart their homes are, how far they wander, how often they move, ping and speak) and `[server]`, which can name a plain `uo-server.toml` beside it (`*.server.toml`) and say whether the shard has a database. Creatures, and later items, therefore come from the same keys a real shard uses, and the file can be run by hand. The bench always adds `--ip`, `--port`, `--flat` and, with a database, `--db-path`, flags every revision has had. The bundled ones:
+A scenario (`crates/uo-bench/scenarios/*.toml`) holds three tables: `[run]` (warm-up, measured seconds, login timeout), `[load]` (number of bots, how far apart their homes are, how far they wander, how often they move, ping and speak) and `[server]`, which can name a plain `uo-server.toml` beside it (`*.server.toml`) and say whether the shard has a database. Creatures and items therefore come from the same keys a real shard uses, and the file can be run by hand. The bench always adds `--ip`, `--port`, `--flat` and, with a database, `--db-path`, flags every revision has had. The bundled ones:
 
 - `smoke`: 5 bots on an empty world, for a quick check of the pipeline itself;
 - `town`: 50 bots and 60 creatures crowded around the spawn point, the worst case for view broadcasts (every move is seen by every bot);
+- `items`: the town crowd with 100 ground items of 4 shared types (RFC-0021) in view, so every bot is sent every item on entry; older binaries reject its config;
 - `shard`: RFC-0018's target, 100 bots on a 10 × 10 grid 40 tiles apart and 1,000 creatures in 10 herds among them, of which those near a bot are awake.
 
 Bots reuse `uo-smoke`'s wire client (now a library, `WireClient`) and follow the real login: `0xEF`/`0x80` → `0xA0` → relay → `0x91` → character create or pick → `0x55`. With a database, each bot's account is created on its first login, so the Argon2 cost of a login is paid as on a real shard. Each bot connects from its own loopback address (`127.x.y.z`, Linux only), so the login guard sees separate hosts and its per-host limits on new accounts hold, and a busy refusal is retried with a back-off, as a real crowd would. Bots then travel to their home (fast, 100 ms a step) and wander around it (`wander`) at the scenario's pace. Their choices come from a generator seeded by their index, so two runs make the same moves.
@@ -67,7 +68,7 @@ Bots log in and travel home first; then the warm-up runs; then the window opens.
 
 ## Follow-ups
 
-- Scenarios with items (RFC-0021) once their keys are on `main`, and with minds once RFC-0018 phase 1 lands.
+- Scenarios with minds once RFC-0018 phase 1 lands, and with items carried and dropped by bots.
 - A persistence scenario that forces autosaves and history compaction into the window.
 - Terrain scenarios when CI can have client data (path searches cost differently on real maps).
 - A live view of `UO_METRICS_FILE` (`uo-bench watch`) or an endpoint for a running shard.

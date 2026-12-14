@@ -1,0 +1,666 @@
+# Ground items for the items scenario (RFC-0021): 100 items of 4 shared types in a 10 x 10
+# grid around the default spawn point (1495, 1629), plus the town scenario's creatures.
+
+[[item_types]]
+type = "GoldCoin"
+name = "gold coin"
+graphic = 0x0EED
+
+[[item_types]]
+type = "Apple"
+name = "apple"
+graphic = 0x09D0
+
+[[item_types]]
+type = "Dagger"
+name = "dagger"
+graphic = 0x0F52
+
+[[item_types]]
+type = "Bandage"
+name = "clean bandage"
+graphic = 0x0E21
+
+[[creatures]]
+name = "a rabbit"
+body = 205
+x = 1500
+y = 1622
+z = 10
+range = 10
+count = 30
+temper = "timid"
+
+[[creatures]]
+name = "a cat"
+body = 201
+x = 1490
+y = 1634
+z = 10
+range = 10
+count = 30
+
+[[items]]
+type = "GoldCoin"
+x = 1486
+y = 1620
+z = 10
+amount = 25
+
+[[items]]
+type = "Apple"
+x = 1488
+y = 1620
+z = 10
+
+[[items]]
+type = "Dagger"
+x = 1490
+y = 1620
+z = 10
+
+[[items]]
+type = "Bandage"
+x = 1492
+y = 1620
+z = 10
+
+[[items]]
+type = "GoldCoin"
+x = 1494
+y = 1620
+z = 10
+amount = 25
+
+[[items]]
+type = "Apple"
+x = 1496
+y = 1620
+z = 10
+
+[[items]]
+type = "Dagger"
+x = 1498
+y = 1620
+z = 10
+
+[[items]]
+type = "Bandage"
+x = 1500
+y = 1620
+z = 10
+
+[[items]]
+type = "GoldCoin"
+x = 1502
+y = 1620
+z = 10
+amount = 25
+
+[[items]]
+type = "Apple"
+x = 1504
+y = 1620
+z = 10
+
+[[items]]
+type = "Dagger"
+x = 1486
+y = 1622
+z = 10
+
+[[items]]
+type = "Bandage"
+x = 1488
+y = 1622
+z = 10
+
+[[items]]
+type = "GoldCoin"
+x = 1490
+y = 1622
+z = 10
+amount = 25
+
+[[items]]
+type = "Apple"
+x = 1492
+y = 1622
+z = 10
+
+[[items]]
+type = "Dagger"
+x = 1494
+y = 1622
+z = 10
+
+[[items]]
+type = "Bandage"
+x = 1496
+y = 1622
+z = 10
+
+[[items]]
+type = "GoldCoin"
+x = 1498
+y = 1622
+z = 10
+amount = 25
+
+[[items]]
+type = "Apple"
+x = 1500
+y = 1622
+z = 10
+
+[[items]]
+type = "Dagger"
+x = 1502
+y = 1622
+z = 10
+
+[[items]]
+type = "Bandage"
+x = 1504
+y = 1622
+z = 10
+
+[[items]]
+type = "GoldCoin"
+x = 1486
+y = 1624
+z = 10
+amount = 25
+
+[[items]]
+type = "Apple"
+x = 1488
+y = 1624
+z = 10
+
+[[items]]
+type = "Dagger"
+x = 1490
+y = 1624
+z = 10
+
+[[items]]
+type = "Bandage"
+x = 1492
+y = 1624
+z = 10
+
+[[items]]
+type = "GoldCoin"
+x = 1494
+y = 1624
+z = 10
+amount = 25
+
+[[items]]
+type = "Apple"
+x = 1496
+y = 1624
+z = 10
+
+[[items]]
+type = "Dagger"
+x = 1498
+y = 1624
+z = 10
+
+[[items]]
+type = "Bandage"
+x = 1500
+y = 1624
+z = 10
+
+[[items]]
+type = "GoldCoin"
+x = 1502
+y = 1624
+z = 10
+amount = 25
+
+[[items]]
+type = "Apple"
+x = 1504
+y = 1624
+z = 10
+
+[[items]]
+type = "Dagger"
+x = 1486
+y = 1626
+z = 10
+
+[[items]]
+type = "Bandage"
+x = 1488
+y = 1626
+z = 10
+
+[[items]]
+type = "GoldCoin"
+x = 1490
+y = 1626
+z = 10
+amount = 25
+
+[[items]]
+type = "Apple"
+x = 1492
+y = 1626
+z = 10
+
+[[items]]
+type = "Dagger"
+x = 1494
+y = 1626
+z = 10
+
+[[items]]
+type = "Bandage"
+x = 1496
+y = 1626
+z = 10
+
+[[items]]
+type = "GoldCoin"
+x = 1498
+y = 1626
+z = 10
+amount = 25
+
+[[items]]
+type = "Apple"
+x = 1500
+y = 1626
+z = 10
+
+[[items]]
+type = "Dagger"
+x = 1502
+y = 1626
+z = 10
+
+[[items]]
+type = "Bandage"
+x = 1504
+y = 1626
+z = 10
+
+[[items]]
+type = "GoldCoin"
+x = 1486
+y = 1628
+z = 10
+amount = 25
+
+[[items]]
+type = "Apple"
+x = 1488
+y = 1628
+z = 10
+
+[[items]]
+type = "Dagger"
+x = 1490
+y = 1628
+z = 10
+
+[[items]]
+type = "Bandage"
+x = 1492
+y = 1628
+z = 10
+
+[[items]]
+type = "GoldCoin"
+x = 1494
+y = 1628
+z = 10
+amount = 25
+
+[[items]]
+type = "Apple"
+x = 1496
+y = 1628
+z = 10
+
+[[items]]
+type = "Dagger"
+x = 1498
+y = 1628
+z = 10
+
+[[items]]
+type = "Bandage"
+x = 1500
+y = 1628
+z = 10
+
+[[items]]
+type = "GoldCoin"
+x = 1502
+y = 1628
+z = 10
+amount = 25
+
+[[items]]
+type = "Apple"
+x = 1504
+y = 1628
+z = 10
+
+[[items]]
+type = "Dagger"
+x = 1486
+y = 1630
+z = 10
+
+[[items]]
+type = "Bandage"
+x = 1488
+y = 1630
+z = 10
+
+[[items]]
+type = "GoldCoin"
+x = 1490
+y = 1630
+z = 10
+amount = 25
+
+[[items]]
+type = "Apple"
+x = 1492
+y = 1630
+z = 10
+
+[[items]]
+type = "Dagger"
+x = 1494
+y = 1630
+z = 10
+
+[[items]]
+type = "Bandage"
+x = 1496
+y = 1630
+z = 10
+
+[[items]]
+type = "GoldCoin"
+x = 1498
+y = 1630
+z = 10
+amount = 25
+
+[[items]]
+type = "Apple"
+x = 1500
+y = 1630
+z = 10
+
+[[items]]
+type = "Dagger"
+x = 1502
+y = 1630
+z = 10
+
+[[items]]
+type = "Bandage"
+x = 1504
+y = 1630
+z = 10
+
+[[items]]
+type = "GoldCoin"
+x = 1486
+y = 1632
+z = 10
+amount = 25
+
+[[items]]
+type = "Apple"
+x = 1488
+y = 1632
+z = 10
+
+[[items]]
+type = "Dagger"
+x = 1490
+y = 1632
+z = 10
+
+[[items]]
+type = "Bandage"
+x = 1492
+y = 1632
+z = 10
+
+[[items]]
+type = "GoldCoin"
+x = 1494
+y = 1632
+z = 10
+amount = 25
+
+[[items]]
+type = "Apple"
+x = 1496
+y = 1632
+z = 10
+
+[[items]]
+type = "Dagger"
+x = 1498
+y = 1632
+z = 10
+
+[[items]]
+type = "Bandage"
+x = 1500
+y = 1632
+z = 10
+
+[[items]]
+type = "GoldCoin"
+x = 1502
+y = 1632
+z = 10
+amount = 25
+
+[[items]]
+type = "Apple"
+x = 1504
+y = 1632
+z = 10
+
+[[items]]
+type = "Dagger"
+x = 1486
+y = 1634
+z = 10
+
+[[items]]
+type = "Bandage"
+x = 1488
+y = 1634
+z = 10
+
+[[items]]
+type = "GoldCoin"
+x = 1490
+y = 1634
+z = 10
+amount = 25
+
+[[items]]
+type = "Apple"
+x = 1492
+y = 1634
+z = 10
+
+[[items]]
+type = "Dagger"
+x = 1494
+y = 1634
+z = 10
+
+[[items]]
+type = "Bandage"
+x = 1496
+y = 1634
+z = 10
+
+[[items]]
+type = "GoldCoin"
+x = 1498
+y = 1634
+z = 10
+amount = 25
+
+[[items]]
+type = "Apple"
+x = 1500
+y = 1634
+z = 10
+
+[[items]]
+type = "Dagger"
+x = 1502
+y = 1634
+z = 10
+
+[[items]]
+type = "Bandage"
+x = 1504
+y = 1634
+z = 10
+
+[[items]]
+type = "GoldCoin"
+x = 1486
+y = 1636
+z = 10
+amount = 25
+
+[[items]]
+type = "Apple"
+x = 1488
+y = 1636
+z = 10
+
+[[items]]
+type = "Dagger"
+x = 1490
+y = 1636
+z = 10
+
+[[items]]
+type = "Bandage"
+x = 1492
+y = 1636
+z = 10
+
+[[items]]
+type = "GoldCoin"
+x = 1494
+y = 1636
+z = 10
+amount = 25
+
+[[items]]
+type = "Apple"
+x = 1496
+y = 1636
+z = 10
+
+[[items]]
+type = "Dagger"
+x = 1498
+y = 1636
+z = 10
+
+[[items]]
+type = "Bandage"
+x = 1500
+y = 1636
+z = 10
+
+[[items]]
+type = "GoldCoin"
+x = 1502
+y = 1636
+z = 10
+amount = 25
+
+[[items]]
+type = "Apple"
+x = 1504
+y = 1636
+z = 10
+
+[[items]]
+type = "Dagger"
+x = 1486
+y = 1638
+z = 10
+
+[[items]]
+type = "Bandage"
+x = 1488
+y = 1638
+z = 10
+
+[[items]]
+type = "GoldCoin"
+x = 1490
+y = 1638
+z = 10
+amount = 25
+
+[[items]]
+type = "Apple"
+x = 1492
+y = 1638
+z = 10
+
+[[items]]
+type = "Dagger"
+x = 1494
+y = 1638
+z = 10
+
+[[items]]
+type = "Bandage"
+x = 1496
+y = 1638
+z = 10
+
+[[items]]
+type = "GoldCoin"
+x = 1498
+y = 1638
+z = 10
+amount = 25
+
+[[items]]
+type = "Apple"
+x = 1500
+y = 1638
+z = 10
+
+[[items]]
+type = "Dagger"
+x = 1502
+y = 1638
+z = 10
+
+[[items]]
+type = "Bandage"
+x = 1504
+y = 1638
+z = 10

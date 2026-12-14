@@ -41,6 +41,24 @@ fn every_kind_of_fact() -> Vec<Fact> {
         .spawn_character(7, 0, "Ann", Facet::Felucca, Point3D::new(1497, 1629, 10))
         .expect("character");
     world.set_character_online(ann, true).expect("log in");
+    world
+        .define_prefab(
+            "GoldCoin",
+            &[
+                SnapshotComponent::Name(uo_ecsr::Name("gold coin".to_string())),
+                SnapshotComponent::Body(uo_ecsr::Body(0x0EED)),
+            ],
+        )
+        .expect("item type");
+    world
+        .spawn_ground_item(
+            "GoldCoin",
+            Facet::Felucca,
+            Point3D::new(1498, 1629, 10),
+            50,
+            Some(0x0035),
+        )
+        .expect("gold");
     let mut facts = world.drain_facts();
     // Written by the shard for a session mobile, never by a world method.
     facts.push(Fact::ReserveSerial {
@@ -60,6 +78,7 @@ fn kinds(facts: &[Fact]) -> Vec<&'static str> {
             Fact::AddRelation(_) => "AddRelation",
             Fact::RemoveRelation(_) => "RemoveRelation",
             Fact::DefineFaction { .. } => "DefineFaction",
+            Fact::DefinePrefab { .. } => "DefinePrefab",
             Fact::ReserveSerial { .. } => "ReserveSerial",
         })
         .collect();
@@ -95,6 +114,7 @@ fn every_fact_kind_round_trips_through_the_log() -> Result<(), DbError> {
         [
             "AddRelation",
             "DefineFaction",
+            "DefinePrefab",
             "Despawn",
             "RemoveComponent",
             "RemoveRelation",
@@ -155,6 +175,17 @@ fn fact_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
         Fact::ReserveSerial {
             serial: Serial::new(2),
         },
+        Fact::DefinePrefab {
+            name: "GoldCoin".to_string(),
+            components: vec![
+                SnapshotComponent::Body(uo_ecsr::Body(0x0EED)),
+                SnapshotComponent::Name(uo_ecsr::Name("gold coin".to_string())),
+            ],
+        },
+        Fact::SetComponent {
+            serial: Serial::new(0x4000_0002),
+            component: SnapshotComponent::Amount(uo_ecsr::Amount(50)),
+        },
     ];
     db.append_facts(0, &facts)?;
     let expected = [
@@ -175,6 +206,17 @@ fn fact_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
         (7, r#"{"name":"Britain"}"#),
         (2, r#"{"serial":"0x40000001"}"#),
         (8, r#"{"serial":"0x00000002"}"#),
+        (
+            9,
+            concat!(
+                r#"{"name":"GoldCoin","components":[{"type":"Body","data":{"body":3821}},"#,
+                r#"{"type":"Name","data":{"name":"gold coin"}}]}"#
+            ),
+        ),
+        (
+            3,
+            r#"{"serial":"0x40000002","type":"Amount","data":{"amount":50}}"#,
+        ),
     ];
     for (index, (kind, json)) in expected.iter().enumerate() {
         let id = u64::try_from(index + 1).expect("small id");
@@ -549,6 +591,36 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             },
             Ok(()),
         ),
+        record(
+            GameCommand::DefineItemType {
+                item_type: "GoldCoin".to_string(),
+                name: "gold coin".to_string(),
+                graphic: 0x0EED,
+                hue: 0,
+                weight: 0,
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::SpawnItem {
+                item_type: "GoldCoin".to_string(),
+                facet: Facet::Felucca,
+                at: Point3D::new(1498, 1629, 10),
+                amount: 50,
+                hue: Some(0x0035),
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::SpawnItem {
+                item_type: "Nowhere".to_string(),
+                facet: Facet::Malas,
+                at: Point3D::new(1, 2, 3),
+                amount: 1,
+                hue: None,
+            },
+            Err(CommandRejection::Failed),
+        ),
     ]
 }
 
@@ -682,9 +754,11 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
     };
     assert_eq!(
         kinds,
-        [100, 102, 102, 103, 101, 104, 105, 106, 104, 107, 108, 109]
+        [
+            100, 102, 102, 103, 101, 104, 105, 106, 104, 107, 108, 109, 110, 111, 111
+        ]
     );
-    let payloads: Vec<String> = (1..=12).map(|id| payload_of(&db, id)).collect();
+    let payloads: Vec<String> = (1..=15).map(|id| payload_of(&db, id)).collect();
     assert_eq!(
         payloads,
         [
@@ -707,6 +781,18 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
                 r#"{"name":"a rabbit","body":205,"hue":0,"facet":1,"#,
                 r#""at":{"x":1497,"y":1630,"z":10},"home":{"x":1495,"y":1629,"z":10},"#,
                 r#""range":8,"temper":"timid","result":"ok"}"#
+            ),
+            concat!(
+                r#"{"item_type":"GoldCoin","name":"gold coin","graphic":3821,"hue":0,"#,
+                r#""weight":0,"result":"ok"}"#
+            ),
+            concat!(
+                r#"{"item_type":"GoldCoin","facet":0,"at":{"x":1498,"y":1629,"z":10},"#,
+                r#""amount":50,"hue":53,"result":"ok"}"#
+            ),
+            concat!(
+                r#"{"item_type":"Nowhere","facet":3,"at":{"x":1,"y":2,"z":3},"amount":1,"#,
+                r#""result":"failed"}"#
             ),
         ]
     );

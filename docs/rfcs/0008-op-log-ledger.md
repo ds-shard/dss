@@ -35,7 +35,7 @@ RFC-0006 settles that history is an append-only op-log with `WorldSnapshot` chec
 | Record | Written when | Content | Replayed by |
 | :--- | :--- | :--- | :--- |
 | `Command` | a queued command is applied | `tick`, `seq`, `actor: Serial` (or system id), payload (`GameCommand`), result (`Ok` / error code) | the simulation (re-executing game code) |
-| `Fact` | `EcsrWorld` mutates | `tick`, `seq`, `cause: Option<command seq>`, op: `Spawn`, `Despawn`, `SetComponent`, `RemoveComponent`, `AddRelation`, `RemoveRelation`, `DefineFaction`, `ReserveSerial`, with targets as `Serial`, faction name or prefab name | a plain fact applier, with no game code |
+| `Fact` | `EcsrWorld` mutates | `tick`, `seq`, `cause: Option<command seq>`, op: `Spawn`, `Despawn`, `SetComponent`, `RemoveComponent`, `AddRelation`, `RemoveRelation`, `DefineFaction`, `ReserveSerial`, `DefinePrefab` (RFC-0021), with targets as `Serial`, faction name or prefab name | a plain fact applier, with no game code |
 
 - **Facts are the source of truth for state.** Recovery and rewind replay facts. This stays valid across code changes, because the replay contains no rules.
 - **Commands are the source of truth for causality.** They answer "why did this happen" (pillar B5) and support deterministic reproduction of bugs on the same build.

@@ -20,7 +20,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, params};
 use uo_ecsr::{
-    Body, Creature, EquipSlot, Facing, Hue, LiftOrigin, Name, PlayerCharacter, Position,
+    Amount, Body, Creature, EquipSlot, Facing, Hue, LiftOrigin, Name, PlayerCharacter, Position,
     PrefabSnapshot, RelationKind, RelationTarget, SNAPSHOT_FORMAT_VERSION, SerialCursors,
     SkillValue, Skills, SnapshotComponent, SnapshotEntity, SnapshotRelation, Stats, Temper, Vitals,
     WarMode, Weight, WorldSnapshot,
@@ -292,7 +292,17 @@ fn rich_snapshot() -> WorldSnapshot {
                 None,
                 vec![body(0x0E79), name("Pouch"), weight(1)],
             ),
-            entity(GOLD, false, true, None, vec![body(0x0EED), name("Gold")]),
+            entity(
+                GOLD,
+                false,
+                true,
+                None,
+                vec![
+                    SnapshotComponent::Amount(Amount(50)),
+                    body(0x0EED),
+                    name("Gold"),
+                ],
+            ),
             entity(
                 LONGSWORD,
                 false,

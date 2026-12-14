@@ -15,7 +15,7 @@ on:
         required: false
         default: ""
       scenarios:
-        description: "Scenarios, separated by spaces (smoke, town, shard)"
+        description: "Scenarios, separated by spaces (smoke, town, items, shard)"
         required: false
         default: "smoke town"
       repeat:

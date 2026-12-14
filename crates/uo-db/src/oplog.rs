@@ -38,7 +38,10 @@ use crate::WorldDb;
 use crate::branch::active_branch;
 use crate::error::DbError;
 use crate::history::write_checkpoint_world;
-use crate::mapping::{PointJson, temper_from_json, temper_json};
+use crate::mapping::{
+    ComponentEntryJson, PointJson, decode_components, encode_components, temper_from_json,
+    temper_json,
+};
 use crate::mapping::{decode_component, encode_component, parse_serial};
 use crate::world::{check_format_version, read_world, write_world};
 
@@ -191,6 +194,7 @@ enum OpKind {
     RemoveRelation = 6,
     DefineFaction = 7,
     ReserveSerial = 8,
+    DefinePrefab = 9,
 }
 
 impl OpKind {
@@ -204,6 +208,7 @@ impl OpKind {
             Fact::RemoveRelation(_) => Self::RemoveRelation,
             Fact::DefineFaction { .. } => Self::DefineFaction,
             Fact::ReserveSerial { .. } => Self::ReserveSerial,
+            Fact::DefinePrefab { .. } => Self::DefinePrefab,
         }
     }
 
@@ -221,6 +226,7 @@ impl OpKind {
             6 => Self::RemoveRelation,
             7 => Self::DefineFaction,
             8 => Self::ReserveSerial,
+            9 => Self::DefinePrefab,
             _ => return None,
         })
     }
@@ -242,6 +248,8 @@ enum CommandKind {
     DeleteCharacter = 107,
     SetSkillLock = 108,
     SpawnCreature = 109,
+    DefineItemType = 110,
+    SpawnItem = 111,
 }
 
 impl CommandKind {
@@ -257,6 +265,8 @@ impl CommandKind {
             GameCommand::DeleteCharacter { .. } => Self::DeleteCharacter,
             GameCommand::SetSkillLock { .. } => Self::SetSkillLock,
             GameCommand::SpawnCreature { .. } => Self::SpawnCreature,
+            GameCommand::DefineItemType { .. } => Self::DefineItemType,
+            GameCommand::SpawnItem { .. } => Self::SpawnItem,
         }
     }
 
@@ -276,6 +286,8 @@ impl CommandKind {
             107 => Self::DeleteCharacter,
             108 => Self::SetSkillLock,
             109 => Self::SpawnCreature,
+            110 => Self::DefineItemType,
+            111 => Self::SpawnItem,
             _ => return None,
         })
     }
@@ -365,6 +377,42 @@ struct SpawnCreatureJson {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     temper: Option<String>,
     result: String,
+}
+
+/// `{"item_type": "GoldCoin", "name": "gold coin", "graphic": 3821, "hue": 0, "weight": 0,
+/// "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DefineItemTypeJson {
+    item_type: String,
+    name: String,
+    graphic: u16,
+    hue: u16,
+    weight: u16,
+    result: String,
+}
+
+/// `{"item_type": "GoldCoin", "facet": 0, "at": {...}, "amount": 50, "hue": 53,
+/// "result": "ok"}`; `facet` is the map id, and `hue` is left out when the item has its
+/// type's.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SpawnItemJson {
+    item_type: String,
+    facet: u8,
+    at: PointJson,
+    amount: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hue: Option<u16>,
+    result: String,
+}
+
+/// `{"name": "GoldCoin", "components": [{"type": "Body", "data": {...}}, ...]}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DefinePrefabJson {
+    name: String,
+    components: Vec<ComponentEntryJson>,
 }
 
 /// `{"layer": 11, "graphic": 8251, "hue": 1102}`; `layer` is the wire code.
@@ -1121,6 +1169,10 @@ fn encode_fact(fact: &Fact) -> Result<Vec<u8>, DbError> {
             serde_json::to_vec(&RelationJson::of(relation))
         }
         Fact::DefineFaction { name } => serde_json::to_vec(&FactionJson { name: name.clone() }),
+        Fact::DefinePrefab { name, components } => serde_json::to_vec(&DefinePrefabJson {
+            name: name.clone(),
+            components: serde_json::from_str(&encode_components(components, name)?)?,
+        }),
     };
     json.map_err(DbError::from)
 }
@@ -1174,6 +1226,15 @@ fn decode_fact(kind: i64, payload: &[u8], context: OpContext) -> Result<Fact, Db
             let json: SerialJson = parse_payload(payload, context)?;
             Fact::ReserveSerial {
                 serial: serial(&json.serial)?,
+            }
+        }
+        OpKind::DefinePrefab => {
+            let json: DefinePrefabJson = parse_payload(payload, context)?;
+            let components = serde_json::to_string(&json.components)?;
+            Fact::DefinePrefab {
+                components: decode_components(&components, &context.to_string())
+                    .map_err(|err| context.wrap(err))?,
+                name: json.name,
             }
         }
     })
@@ -1264,6 +1325,34 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             home: (*home).into(),
             range: *range,
             temper: temper_json(*temper),
+            result,
+        }),
+        GameCommand::DefineItemType {
+            item_type,
+            name,
+            graphic,
+            hue,
+            weight,
+        } => serde_json::to_vec(&DefineItemTypeJson {
+            item_type: item_type.clone(),
+            name: name.clone(),
+            graphic: *graphic,
+            hue: *hue,
+            weight: *weight,
+            result,
+        }),
+        GameCommand::SpawnItem {
+            item_type,
+            facet,
+            at,
+            amount,
+            hue,
+        } => serde_json::to_vec(&SpawnItemJson {
+            item_type: item_type.clone(),
+            facet: facet.id(),
+            at: (*at).into(),
+            amount: *amount,
+            hue: *hue,
             result,
         }),
         // Same payload shape as `LeaveWorld`: a mobile and a result.
@@ -1377,6 +1466,34 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                     home: json.home.into(),
                     range: json.range,
                     temper,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::DefineItemType => {
+            let json: DefineItemTypeJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::DefineItemType {
+                    item_type: json.item_type,
+                    name: json.name,
+                    graphic: json.graphic,
+                    hue: json.hue,
+                    weight: json.weight,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::SpawnItem => {
+            let json: SpawnItemJson = parse_payload(payload, context)?;
+            let facet = Facet::from_id(json.facet)
+                .ok_or_else(|| context.error(format_args!("unknown facet {}", json.facet)))?;
+            CommandRecord {
+                command: GameCommand::SpawnItem {
+                    item_type: json.item_type,
+                    facet,
+                    at: json.at.into(),
+                    amount: json.amount,
+                    hue: json.hue,
                 },
                 result: result(&json.result)?,
             }

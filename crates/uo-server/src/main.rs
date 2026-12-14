@@ -18,9 +18,9 @@ use tracing_subscriber::EnvFilter;
 use uo_net::NetConfig;
 use uo_types::{ClientVersion, Facet, Point3D};
 use uo_world::{
-    Branch, CreatureSpawn, MetricsLine, Retention, ShardConfig, ShardMetrics, Temper,
-    TimelineStart, add_account, branches, open_client_data, replay_op_log, reset_password,
-    spawn_shard, world_at_tick,
+    Branch, CreatureSpawn, ItemPlacement, ItemType, MetricsLine, Retention, ShardConfig,
+    ShardMetrics, Temper, TimelineStart, add_account, branches, is_valid_prefab_name,
+    open_client_data, replay_op_log, reset_password, spawn_shard, world_at_tick,
 };
 
 const DEFAULT_IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -51,6 +51,127 @@ struct FileConfig {
     /// `creatures`, checked by [`FileConfig::parse`].
     #[serde(skip)]
     creature_spawns: Vec<CreatureSpawn>,
+    /// `[[item_types]]` (RFC-0021).
+    #[serde(default)]
+    item_types: Vec<ItemTypeFile>,
+    /// `[[items]]` placement rules (RFC-0021).
+    #[serde(default)]
+    items: Vec<ItemFile>,
+    /// `item_types` and `items`, checked by [`FileConfig::parse`].
+    #[serde(skip)]
+    ground_items: GroundItems,
+}
+
+/// The checked `[[item_types]]` and `[[items]]` of a config file.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct GroundItems {
+    types: Vec<ItemType>,
+    placements: Vec<ItemPlacement>,
+}
+
+/// One `[[item_types]]` table: what every item of a type shares (RFC-0021).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ItemTypeFile {
+    /// Type name placements use: ASCII letters, digits or `_`, starting with a letter.
+    #[serde(rename = "type")]
+    item_type: String,
+    name: String,
+    graphic: u16,
+    #[serde(default)]
+    hue: u16,
+    #[serde(default)]
+    weight: u16,
+}
+
+impl ItemTypeFile {
+    fn into_type(self) -> Result<ItemType, String> {
+        if !is_valid_prefab_name(&self.item_type) {
+            return Err(format!(
+                "item_types {:?}: a type is 1 to 64 ASCII letters, digits or _, starting with a letter",
+                self.item_type
+            ));
+        }
+        Ok(ItemType {
+            item_type: self.item_type,
+            name: self.name,
+            graphic: self.graphic,
+            hue: self.hue,
+            weight: self.weight,
+        })
+    }
+}
+
+/// One `[[items]]` table: keep an item of a type lying on a tile (RFC-0021).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ItemFile {
+    #[serde(rename = "type")]
+    item_type: String,
+    /// Map id (`0` Felucca to `5` Ter Mur).
+    #[serde(default)]
+    facet: u8,
+    x: u16,
+    y: u16,
+    /// Used as is on a flat world; with terrain the item's Z is snapped to its tile.
+    #[serde(default)]
+    z: i8,
+    #[serde(default = "one")]
+    amount: u16,
+    /// Hue of this item when it differs from its type's.
+    #[serde(default)]
+    hue: Option<u16>,
+}
+
+const fn one() -> u16 {
+    1
+}
+
+impl ItemFile {
+    fn into_placement(self, types: &[ItemType]) -> Result<ItemPlacement, String> {
+        let what = format!("items {:?} at ({}, {})", self.item_type, self.x, self.y);
+        if !types.iter().any(|t| t.item_type == self.item_type) {
+            return Err(format!("{what}: no [[item_types]] table defines this type"));
+        }
+        let facet = Facet::from_id(self.facet)
+            .ok_or_else(|| format!("{what}: unknown facet {}", self.facet))?;
+        let (width, height) = facet.dimensions();
+        if self.x >= width || self.y >= height {
+            return Err(format!("{what}: off the {facet:?} map"));
+        }
+        if self.amount == 0 {
+            return Err(format!("{what}: amount must be at least 1"));
+        }
+        Ok(ItemPlacement {
+            item_type: self.item_type,
+            facet,
+            at: Point3D::new(self.x, self.y, self.z),
+            amount: self.amount,
+            hue: self.hue,
+        })
+    }
+}
+
+impl GroundItems {
+    fn parse(types: Vec<ItemTypeFile>, items: Vec<ItemFile>) -> Result<Self, String> {
+        let types = types
+            .into_iter()
+            .map(ItemTypeFile::into_type)
+            .collect::<Result<Vec<_>, _>>()?;
+        for (i, t) in types.iter().enumerate() {
+            if types[..i]
+                .iter()
+                .any(|other| other.item_type == t.item_type)
+            {
+                return Err(format!("item_types {:?}: defined twice", t.item_type));
+            }
+        }
+        let placements = items
+            .into_iter()
+            .map(|item| item.into_placement(&types))
+            .collect::<Result<_, _>>()?;
+        Ok(Self { types, placements })
+    }
 }
 
 /// One `[[creatures]]` table: a spawn rule of creatures the shard plays by itself.
@@ -118,6 +239,10 @@ impl FileConfig {
             .into_iter()
             .map(CreatureFile::into_spawn)
             .collect::<Result<_, _>>()?;
+        cfg.ground_items = GroundItems::parse(
+            std::mem::take(&mut cfg.item_types),
+            std::mem::take(&mut cfg.items),
+        )?;
         Ok(cfg)
     }
 
@@ -180,6 +305,8 @@ struct CliOptions {
     account: Option<AccountAction>,
     /// Creature spawn rules (RFC-0019).
     creatures: Vec<CreatureSpawn>,
+    /// Item types and ground item placements (RFC-0021).
+    ground_items: GroundItems,
 }
 
 fn parse_args<I>(args: I) -> Result<CliArgs, String>
@@ -328,6 +455,7 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
         auto_create_accounts: file.auto_create_accounts.unwrap_or(true),
         account: cli.account,
         creatures: file.creature_spawns,
+        ground_items: file.ground_items,
     }
 }
 
@@ -434,6 +562,8 @@ async fn main() -> ExitCode {
     config.history_retention = Some(opts.history_retention);
     config.auto_create_accounts = opts.auto_create_accounts;
     config.creatures = opts.creatures;
+    config.item_types = opts.ground_items.types;
+    config.items = opts.ground_items.placements;
     if let Some(action) = &opts.account {
         return run_account(&config, action);
     }
@@ -695,11 +825,68 @@ mod tests {
         ] {
             assert!(FileConfig::parse(bad, Path::new(".")).is_err(), "{bad}");
         }
+        let file = FileConfig::parse(
+            "[[item_types]]\ntype = \"GoldCoin\"\nname = \"gold coin\"\ngraphic = 3821\n\
+             [[items]]\ntype = \"GoldCoin\"\nx = 1497\ny = 1630\nz = 10\namount = 50\n\
+             [[items]]\ntype = \"GoldCoin\"\nfacet = 3\nx = 10\ny = 20\nhue = 53\n",
+            Path::new("/repo"),
+        )?;
+        assert_eq!(
+            resolve(args(&[])?, file).ground_items,
+            GroundItems {
+                types: vec![ItemType {
+                    item_type: "GoldCoin".to_string(),
+                    name: "gold coin".to_string(),
+                    graphic: 3821,
+                    hue: 0,
+                    weight: 0,
+                }],
+                placements: vec![
+                    ItemPlacement {
+                        item_type: "GoldCoin".to_string(),
+                        facet: Facet::Felucca,
+                        at: Point3D::new(1497, 1630, 10),
+                        amount: 50,
+                        hue: None,
+                    },
+                    ItemPlacement {
+                        item_type: "GoldCoin".to_string(),
+                        facet: Facet::Malas,
+                        at: Point3D::new(10, 20, 0),
+                        amount: 1,
+                        hue: Some(53),
+                    },
+                ],
+            }
+        );
+        let coin = "[[item_types]]\ntype = \"Coin\"\nname = \"a\"\ngraphic = 1\n";
+        for bad in [
+            "[[item_types]]\ntype = \"gold coin\"\nname = \"a\"\ngraphic = 1\n".to_string(),
+            "[[item_types]]\ntype = \"\"\nname = \"a\"\ngraphic = 1\n".to_string(),
+            format!("{coin}{coin}"),
+            "[[items]]\ntype = \"Coin\"\nx = 1\ny = 1\n".to_string(),
+            format!("{coin}[[items]]\ntype = \"Coin\"\nx = 1\ny = 1\nfacet = 9\n"),
+            format!("{coin}[[items]]\ntype = \"Coin\"\nx = 9000\ny = 1\n"),
+            format!("{coin}[[items]]\ntype = \"Coin\"\nx = 1\ny = 1\namount = 0\n"),
+        ] {
+            assert!(FileConfig::parse(&bad, Path::new(".")).is_err(), "{bad}");
+        }
         let file = FileConfig::parse("history_days = 30\n", Path::new("/repo"))?;
         assert_eq!(
             resolve(args(&[])?, file).history_retention.full,
             Duration::from_secs(30 * 24 * 60 * 60)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn the_example_config_parses() -> Result<(), String> {
+        let file = FileConfig::parse(
+            include_str!("../../../uo-server.example.toml"),
+            Path::new("."),
+        )?;
+        assert!(!file.creature_spawns.is_empty());
+        assert!(!file.ground_items.placements.is_empty());
         Ok(())
     }
 

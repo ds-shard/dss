@@ -16,7 +16,7 @@
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uo_ecsr::{
-    Body, Creature, EquipSlot, Facing, Hue, LiftOrigin, Name, PlayerCharacter, Position,
+    Amount, Body, Creature, EquipSlot, Facing, Hue, LiftOrigin, Name, PlayerCharacter, Position,
     SkillValue, Skills, SnapshotComponent, Stats, Temper, Vitals, WarMode, Weight,
 };
 use uo_types::{Direction, Layer, Notoriety, Point3D, SKILL_COUNT, Serial, SkillLock};
@@ -166,6 +166,13 @@ struct WeightJson {
     weight: u16,
 }
 
+/// `{"amount": 50}`
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AmountJson {
+    amount: u16,
+}
+
 /// `{"str": 60, "dex": 50, "int": 40}`
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -273,7 +280,7 @@ enum LiftOriginJson {
 /// One element of a prefab's `components_json` array: `{"type": "Body", "data": {"body": 400}}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ComponentEntryJson {
+pub(crate) struct ComponentEntryJson {
     #[serde(rename = "type")]
     type_name: String,
     data: serde_json::Value,
@@ -407,6 +414,21 @@ impl ComponentJson for WeightJson {
 
     fn into_domain(self, _context: &str) -> Result<Weight, DbError> {
         Ok(Weight(self.weight))
+    }
+}
+
+impl ComponentJson for AmountJson {
+    type Domain = Amount;
+
+    fn from_domain(value: &Amount) -> Self {
+        Self { amount: value.0 }
+    }
+
+    fn into_domain(self, context: &str) -> Result<Amount, DbError> {
+        if self.amount == 0 {
+            return Err(DbError::invalid(context, "an item stack cannot be empty"));
+        }
+        Ok(Amount(self.amount))
     }
 }
 
@@ -656,6 +678,7 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::PlayerCharacter(value) => encode::<PlayerCharacterJson>(value),
         SnapshotComponent::Skills(value) => encode::<SkillsJson>(value.as_ref()),
         SnapshotComponent::Creature(value) => encode::<CreatureJson>(value),
+        SnapshotComponent::Amount(value) => encode::<AmountJson>(value),
     }
 }
 
@@ -686,6 +709,7 @@ pub(crate) fn decode_component(
         "Skills" => decode::<SkillsJson>(json, context)
             .map(|skills| SnapshotComponent::Skills(Box::new(skills))),
         "Creature" => decode::<CreatureJson>(json, context).map(SnapshotComponent::Creature),
+        "Amount" => decode::<AmountJson>(json, context).map(SnapshotComponent::Amount),
         other => Err(DbError::invalid(
             context,
             format_args!("unknown component type {other:?}"),

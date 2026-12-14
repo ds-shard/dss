@@ -561,3 +561,190 @@ fn a_deletion_replayed_after_a_restore_despawns_in_the_same_order() {
     assert_eq!(restored.drain_facts(), live);
     assert_eq!(restored.snapshot(), w.snapshot());
 }
+
+fn gold_coin(graphic: u16) -> Vec<uo_ecsr::SnapshotComponent> {
+    use uo_ecsr::SnapshotComponent as C;
+    vec![
+        C::Weight(uo_ecsr::Weight(0)),
+        C::Name(uo_ecsr::Name("gold coin".into())),
+        C::Body(uo_ecsr::Body(graphic)),
+        C::Hue(uo_ecsr::Hue(0)),
+    ]
+}
+
+#[test]
+fn ground_items_share_their_type_until_they_set_their_own() {
+    use uo_ecsr::SnapshotComponent as C;
+    let mut w = EcsrWorld::new();
+    w.set_fact_recording(true);
+    let start = w.snapshot();
+    let here = Point3D::new(100, 100, 5);
+
+    w.define_prefab("GoldCoin", &gold_coin(0x0EED))
+        .expect("define gold");
+    let single = w
+        .spawn_ground_item("GoldCoin", Facet::Felucca, here, 1, Some(0))
+        .expect("one coin");
+    let pile = w
+        .spawn_ground_item("GoldCoin", Facet::Felucca, here, 50, Some(0x0035))
+        .expect("a pile");
+
+    // The single coin owns only its place; the pile also owns its amount and its hue.
+    let owned = |serial| {
+        w.snapshot()
+            .entities
+            .into_iter()
+            .find(|e| e.serial == serial)
+            .expect("snapped")
+            .components
+    };
+    assert_eq!(owned(single), vec![C::Position(uo_ecsr::Position(here))]);
+    assert_eq!(
+        owned(pile),
+        vec![
+            C::Amount(uo_ecsr::Amount(50)),
+            C::Hue(uo_ecsr::Hue(0x0035)),
+            C::Position(uo_ecsr::Position(here)),
+        ]
+    );
+    let coin = w.ground_item(single).expect("on the ground");
+    assert_eq!(
+        (coin.item_type.as_deref(), coin.name.as_str(), coin.graphic),
+        (Some("GoldCoin"), "gold coin", 0x0EED)
+    );
+    assert_eq!(
+        (coin.amount, coin.hue, coin.facet, coin.pos),
+        (1, 0, Facet::Felucca, here)
+    );
+    let pile_view = w.ground_item(pile).expect("on the ground");
+    assert_eq!((pile_view.amount, pile_view.hue), (50, 0x0035));
+
+    // Redefining the type changes every coin that shares it, and the change replays.
+    w.define_prefab("GoldCoin", &gold_coin(0x0EEE))
+        .expect("redefine gold");
+    assert_eq!(w.ground_item(single).expect("coin").graphic, 0x0EEE);
+    assert_eq!(w.ground_item(pile).expect("pile").graphic, 0x0EEE);
+
+    // Redefining it as it already is records nothing.
+    let facts = w.drain_facts();
+    w.define_prefab("GoldCoin", &gold_coin(0x0EEE))
+        .expect("same definition");
+    assert!(w.drain_facts().is_empty());
+
+    let replayed = replay(&start, &facts);
+    assert_eq!(replayed.snapshot(), w.snapshot());
+    assert_eq!(replayed.ground_item(pile), w.ground_item(pile));
+    let restored = EcsrWorld::from_snapshot(&w.snapshot()).expect("restore");
+    assert_eq!(restored.ground_item(single), w.ground_item(single));
+}
+
+#[test]
+fn a_bad_item_type_or_ground_item_changes_nothing() {
+    use uo_ecsr::{EcsrError, SnapshotComponent as C};
+    let mut w = EcsrWorld::new();
+    w.set_fact_recording(true);
+    let here = Point3D::new(100, 100, 5);
+
+    for name in ["", "9Lives", "gold coin", "Prefab::Gold", &"A".repeat(65)] {
+        assert!(matches!(
+            w.define_prefab(name, &gold_coin(0x0EED)),
+            Err(EcsrError::InvalidPrefab(_))
+        ));
+    }
+    let mut twice = gold_coin(0x0EED);
+    twice.push(C::Body(uo_ecsr::Body(1)));
+    assert!(matches!(
+        w.define_prefab("Gold", &twice),
+        Err(EcsrError::InvalidPrefab(_))
+    ));
+    let mut placed = gold_coin(0x0EED);
+    placed.push(C::Position(uo_ecsr::Position(here)));
+    assert!(matches!(
+        w.define_prefab("Gold", &placed),
+        Err(EcsrError::InvalidPrefab(_))
+    ));
+    assert_eq!(
+        w.spawn_ground_item("Gold", Facet::Felucca, here, 1, None),
+        Err(EcsrError::UnknownPrefab("Gold".into()))
+    );
+    assert!(w.drain_facts().is_empty(), "refusals record nothing");
+
+    w.define_prefab("Gold", &gold_coin(0x0EED)).expect("define");
+    w.drain_facts();
+    assert_eq!(
+        w.spawn_ground_item("Gold", Facet::Felucca, here, 0, None),
+        Err(EcsrError::ZeroAmount)
+    );
+    assert!(matches!(
+        w.spawn_ground_item("Gold", Facet::Felucca, Point3D::new(60_000, 1, 0), 1, None),
+        Err(EcsrError::OutOfFacet { .. })
+    ));
+    assert!(w.drain_facts().is_empty(), "refusals record nothing");
+
+    let mut stacked = gold_coin(0x0EED);
+    stacked.push(C::Amount(uo_ecsr::Amount(50)));
+    assert!(matches!(
+        w.define_prefab("Gold", &stacked),
+        Err(EcsrError::InvalidPrefab(_))
+    ));
+    // An item type never takes over a prefab that owns more than an item's look.
+    assert_eq!(
+        w.define_item_type("Human", &gold_coin(0x0EED)),
+        Err(EcsrError::NotAnItemType("Human".into()))
+    );
+    assert!(matches!(
+        w.define_item_type("Gold", &[C::Stats(uo_ecsr::Stats::default())]),
+        Err(EcsrError::InvalidPrefab(_))
+    ));
+    assert_eq!(
+        w.spawn_ground_item("Human", Facet::Felucca, here, 1, None),
+        Err(EcsrError::NotAnItemType("Human".into()))
+    );
+    assert!(w.drain_facts().is_empty(), "refusals record nothing");
+
+    let bad = Fact::DefinePrefab {
+        name: "bad name".into(),
+        components: Vec::new(),
+    };
+    assert!(matches!(w.apply_fact(&bad), Err(EcsrError::InvalidFact(_))));
+}
+
+#[test]
+fn a_redefined_seeded_prefab_keeps_its_definition_through_a_snapshot() {
+    use uo_ecsr::SnapshotComponent as C;
+    let mut w = EcsrWorld::new();
+    w.define_item_type("IronLongsword", &[C::Body(uo_ecsr::Body(0x0F5E))])
+        .expect("redefine");
+    let snapshot = w.snapshot();
+    let restored = EcsrWorld::from_snapshot(&snapshot).expect("restore");
+    assert_eq!(
+        restored.prefab_definition("IronLongsword"),
+        Some(vec![C::Body(uo_ecsr::Body(0x0F5E))])
+    );
+    assert_eq!(restored.snapshot(), snapshot);
+}
+
+#[test]
+fn a_human_shares_its_look_and_copies_its_stats() {
+    use uo_ecsr::SnapshotComponent as C;
+    let mut w = EcsrWorld::new();
+    let ann = w
+        .spawn_mobile(
+            "Ann",
+            Some("Human"),
+            Facet::Felucca,
+            Point3D::new(5, 5, 0),
+            None,
+        )
+        .expect("ann");
+    let owned = w
+        .snapshot()
+        .entities
+        .into_iter()
+        .find(|e| e.serial == ann)
+        .expect("snapped")
+        .components;
+    assert!(!owned.iter().any(|c| matches!(c, C::Body(_) | C::Hue(_))));
+    assert!(owned.iter().any(|c| matches!(c, C::Stats(_))));
+    assert_eq!(w.mobile_snapshot(ann).expect("ann").body, 0x0190);
+}

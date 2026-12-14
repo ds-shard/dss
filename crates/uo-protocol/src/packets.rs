@@ -8,7 +8,10 @@ use std::net::Ipv4Addr;
 use flate2::Compression;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
-use uo_types::packet_table::{CREATE_CHARACTER_EXTENDED_LENGTH, CREATE_CHARACTER_LENGTH};
+use uo_types::packet_table::{
+    CREATE_CHARACTER_EXTENDED_LENGTH, CREATE_CHARACTER_LENGTH, WORLD_ITEM_HIGH_SEAS_LENGTH,
+    WORLD_ITEM_STYGIAN_ABYSS_LENGTH,
+};
 use uo_types::{ClientVersion, Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock};
 
 use crate::codec::{PacketReader, PacketWriter, ProtocolError};
@@ -72,6 +75,51 @@ pub struct MobileItem {
     pub layer: Layer,
     /// Item hue.
     pub hue: u16,
+}
+
+/// An item lying on the ground, as packets `0x1A` and `0xF3` (World Item) carry it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GroundItem {
+    /// Item serial. Below `0x8000_0000`, because `0x1A` uses that bit to flag an amount.
+    pub serial: Serial,
+    /// Item graphic. `0x1A` carries it only below `0x4000` (higher graphics are multis there).
+    pub graphic: u16,
+    /// Stack amount. `0x1A` always writes it; a `0x1A` without one reads as `1`.
+    pub amount: u16,
+    /// Where it lies. `x` below `0x8000` and `y` below `0x4000`: both layouts use the top bits
+    /// as flags.
+    pub pos: Point3D,
+    /// Facing or light byte. ClassicUO reads it as the item's direction (corpses use it).
+    pub direction: u8,
+    /// Item hue.
+    pub hue: u16,
+    /// Item flags (`0x20` movable, `0x80` hidden).
+    pub flags: u8,
+}
+
+/// Which World Item layout a client reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorldItemLayout {
+    /// `0x1A` (dynamic), with optional fields flagged in the serial and coordinates.
+    Legacy,
+    /// `0xF3` (24 bytes), from `7.0.0.0`.
+    StygianAbyss,
+    /// `0xF3` (26 bytes, two trailing zero bytes), from `7.0.9.0`.
+    HighSeas,
+}
+
+impl WorldItemLayout {
+    /// The layout a client of `version` reads.
+    #[must_use]
+    pub const fn for_version(version: ClientVersion) -> Self {
+        if version.high_seas() {
+            Self::HighSeas
+        } else if version.stygian_abyss() {
+            Self::StygianAbyss
+        } else {
+            Self::Legacy
+        }
+    }
 }
 
 /// One skill as packet `0x3A` (Skill List / Skill Update) carries it to the client.
@@ -652,6 +700,14 @@ pub enum ServerPacket {
         /// `true` for clients `>= 7.0.33.1`, which read a hue for every item. Older clients read
         /// one only when the graphic has bit `0x8000` set.
         item_hues: bool,
+    },
+    /// `0x1A` (dynamic) or `0xF3` (24 or 26 bytes): an item lying on the ground, entering the
+    /// client's view or changing there.
+    WorldItem {
+        /// The item.
+        item: GroundItem,
+        /// Which layout to write; [`WorldItemLayout::for_version`] picks it for a client.
+        layout: WorldItemLayout,
     },
     /// `0x1D` (5 bytes): Remove Entity from client view.
     RemoveEntity {
@@ -1552,6 +1608,7 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
             w.write_u16_be(*hue);
             w.finish()
         }
+        ServerPacket::WorldItem { item, layout } => encode_world_item(item, *layout),
         ServerPacket::RemoveEntity { serial } => {
             let mut w = PacketWriter::fixed(0x1D, 5);
             w.write_serial(*serial);
@@ -1731,6 +1788,207 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
 
 /// Bit `0x8000` of an item graphic in `0x78`: on clients before `7.0.33.1` it says a hue follows.
 const MOBILE_ITEM_HUE_FLAG: u16 = 0x8000;
+
+/// `0x1A`: serial bit that says an amount follows the graphic.
+const WORLD_ITEM_AMOUNT_FLAG: u32 = 0x8000_0000;
+/// `0x1A`: graphic bit that says a graphic increment byte follows.
+const WORLD_ITEM_GRAPHIC_INC_FLAG: u16 = 0x8000;
+/// `0x1A`: the lowest graphic ClassicUO treats as a multi.
+const WORLD_ITEM_MULTI_GRAPHIC: u16 = 0x4000;
+/// `0x1A`: `x` bit that says a direction byte follows; also the bound on `x` in both layouts.
+const WORLD_ITEM_DIRECTION_FLAG: u16 = 0x8000;
+/// `0x1A`: `y` bit that says a hue follows.
+const WORLD_ITEM_HUE_FLAG: u16 = 0x8000;
+/// `0x1A`: `y` bit that says a flags byte follows; with the hue bit, the bound on `y`.
+const WORLD_ITEM_FLAGS_FLAG: u16 = 0x4000;
+/// `0xF3`: the data type of an item (`0x02` is a multi).
+const WORLD_ITEM_TYPE_ITEM: u8 = 0x00;
+
+/// Checks what both World Item layouts need of an item before writing it.
+fn check_ground_item(item: &GroundItem, layout: WorldItemLayout) -> Result<(), ProtocolError> {
+    if item.pos.x >= WORLD_ITEM_DIRECTION_FLAG {
+        return Err(ProtocolError::FieldOutOfRange {
+            field: "world item x",
+            value: u32::from(item.pos.x),
+        });
+    }
+    if item.pos.y >= WORLD_ITEM_FLAGS_FLAG {
+        return Err(ProtocolError::FieldOutOfRange {
+            field: "world item y",
+            value: u32::from(item.pos.y),
+        });
+    }
+    if layout == WorldItemLayout::Legacy {
+        if item.serial.raw() & WORLD_ITEM_AMOUNT_FLAG != 0 {
+            return Err(ProtocolError::FieldOutOfRange {
+                field: "0x1A serial",
+                value: item.serial.raw(),
+            });
+        }
+        if item.graphic >= WORLD_ITEM_MULTI_GRAPHIC {
+            return Err(ProtocolError::FieldOutOfRange {
+                field: "0x1A graphic",
+                value: u32::from(item.graphic),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn encode_world_item(item: &GroundItem, layout: WorldItemLayout) -> Result<Vec<u8>, ProtocolError> {
+    check_ground_item(item, layout)?;
+    match layout {
+        WorldItemLayout::Legacy => {
+            let mut w = PacketWriter::dynamic(0x1A, 20);
+            w.write_u32_be(item.serial.raw() | WORLD_ITEM_AMOUNT_FLAG);
+            w.write_u16_be(item.graphic);
+            w.write_u16_be(item.amount);
+            let mut x = item.pos.x;
+            if item.direction != 0 {
+                x |= WORLD_ITEM_DIRECTION_FLAG;
+            }
+            w.write_u16_be(x);
+            let mut y = item.pos.y;
+            if item.hue != 0 {
+                y |= WORLD_ITEM_HUE_FLAG;
+            }
+            if item.flags != 0 {
+                y |= WORLD_ITEM_FLAGS_FLAG;
+            }
+            w.write_u16_be(y);
+            if item.direction != 0 {
+                w.write_u8(item.direction);
+            }
+            w.write_i8(item.pos.z);
+            if item.hue != 0 {
+                w.write_u16_be(item.hue);
+            }
+            if item.flags != 0 {
+                w.write_u8(item.flags);
+            }
+            w.finish()
+        }
+        WorldItemLayout::StygianAbyss | WorldItemLayout::HighSeas => {
+            let high_seas = layout == WorldItemLayout::HighSeas;
+            let len = if high_seas {
+                WORLD_ITEM_HIGH_SEAS_LENGTH
+            } else {
+                WORLD_ITEM_STYGIAN_ABYSS_LENGTH
+            };
+            let mut w = PacketWriter::fixed(0xF3, len);
+            w.write_u16_be(0x0001);
+            w.write_u8(WORLD_ITEM_TYPE_ITEM);
+            w.write_serial(item.serial);
+            w.write_u16_be(item.graphic);
+            w.write_u8(0); // graphic increment
+            w.write_u16_be(item.amount);
+            w.write_u16_be(item.amount); // the amount again
+            w.write_u16_be(item.pos.x);
+            w.write_u16_be(item.pos.y);
+            w.write_i8(item.pos.z);
+            w.write_u8(item.direction);
+            w.write_u16_be(item.hue);
+            w.write_u8(item.flags);
+            if high_seas {
+                w.write_u16_be(0);
+            }
+            w.finish()
+        }
+    }
+}
+
+fn decode_legacy_world_item(r: &mut PacketReader<'_>) -> Result<ServerPacket, ProtocolError> {
+    let _len = r.read_u16_be()?;
+    let raw_serial = r.read_u32_be()?;
+    let raw_graphic = r.read_u16_be()?;
+    let mut graphic = raw_graphic & !WORLD_ITEM_GRAPHIC_INC_FLAG;
+    if raw_graphic & WORLD_ITEM_GRAPHIC_INC_FLAG != 0 {
+        graphic = graphic.wrapping_add(u16::from(r.read_u8()?));
+    }
+    let amount = if raw_serial & WORLD_ITEM_AMOUNT_FLAG != 0 {
+        r.read_u16_be()?
+    } else {
+        1
+    };
+    let raw_x = r.read_u16_be()?;
+    let raw_y = r.read_u16_be()?;
+    let direction = if raw_x & WORLD_ITEM_DIRECTION_FLAG != 0 {
+        r.read_u8()?
+    } else {
+        0
+    };
+    let z = r.read_i8()?;
+    let hue = if raw_y & WORLD_ITEM_HUE_FLAG != 0 {
+        r.read_u16_be()?
+    } else {
+        0
+    };
+    let flags = if raw_y & WORLD_ITEM_FLAGS_FLAG != 0 {
+        r.read_u8()?
+    } else {
+        0
+    };
+    Ok(ServerPacket::WorldItem {
+        item: GroundItem {
+            serial: Serial::new(raw_serial & !WORLD_ITEM_AMOUNT_FLAG),
+            graphic,
+            amount,
+            pos: Point3D::new(
+                raw_x & !WORLD_ITEM_DIRECTION_FLAG,
+                raw_y & !(WORLD_ITEM_HUE_FLAG | WORLD_ITEM_FLAGS_FLAG),
+                z,
+            ),
+            direction,
+            hue,
+            flags,
+        },
+        layout: WorldItemLayout::Legacy,
+    })
+}
+
+fn decode_world_item_f3(
+    r: &mut PacketReader<'_>,
+    version: ClientVersion,
+) -> Result<ServerPacket, ProtocolError> {
+    r.skip(2)?; // 0x0001
+    let kind = r.read_u8()?;
+    if kind != WORLD_ITEM_TYPE_ITEM {
+        return Err(ProtocolError::FieldOutOfRange {
+            field: "0xF3 data type",
+            value: u32::from(kind),
+        });
+    }
+    let serial = r.read_serial()?;
+    let graphic = r.read_u16_be()?;
+    r.skip(1)?; // graphic increment
+    let amount = r.read_u16_be()?;
+    r.skip(2)?; // the amount again
+    let x = r.read_u16_be()?;
+    let y = r.read_u16_be()?;
+    let z = r.read_i8()?;
+    let direction = r.read_u8()?;
+    let hue = r.read_u16_be()?;
+    let flags = r.read_u8()?;
+    let layout = WorldItemLayout::for_version(version);
+    let layout = if layout == WorldItemLayout::HighSeas {
+        r.skip(2)?;
+        WorldItemLayout::HighSeas
+    } else {
+        WorldItemLayout::StygianAbyss
+    };
+    Ok(ServerPacket::WorldItem {
+        item: GroundItem {
+            serial,
+            graphic,
+            amount,
+            pos: Point3D::new(x, y, z),
+            direction,
+            hue,
+            flags,
+        },
+        layout,
+    })
+}
 
 /// Reads a notoriety byte; unknown values are innocent (blue), as ClassicUO draws them.
 const fn notoriety_from_wire(raw: u8) -> Notoriety {
@@ -2042,6 +2300,8 @@ pub fn decode_server_packet(
                 hue,
             })
         }
+        0x1A => decode_legacy_world_item(&mut r),
+        0xF3 => decode_world_item_f3(&mut r, version),
         0x1D => Ok(ServerPacket::RemoveEntity {
             serial: r.read_serial()?,
         }),
@@ -2946,5 +3206,246 @@ mod tests {
                 "compact 0x11 cut {cut}"
             );
         }
+    }
+
+    fn ground_item(direction: u8, hue: u16, flags: u8) -> GroundItem {
+        GroundItem {
+            serial: Serial::new(0x4000_0123),
+            graphic: 0x0EED,
+            amount: 250,
+            pos: Point3D::new(1434, 1699, -2),
+            direction,
+            hue,
+            flags,
+        }
+    }
+
+    #[test]
+    fn world_item_layout_follows_the_client_version() {
+        assert_eq!(
+            WorldItemLayout::for_version(ClientVersion::new(6, 0, 14, 2)),
+            WorldItemLayout::Legacy
+        );
+        assert_eq!(
+            WorldItemLayout::for_version(ClientVersion::CV_7000),
+            WorldItemLayout::StygianAbyss
+        );
+        assert_eq!(
+            WorldItemLayout::for_version(ClientVersion::new(7, 0, 8, 99)),
+            WorldItemLayout::StygianAbyss
+        );
+        assert_eq!(
+            WorldItemLayout::for_version(ClientVersion::CV_7090),
+            WorldItemLayout::HighSeas
+        );
+        assert_eq!(
+            WorldItemLayout::for_version(ClientVersion::DEFAULT_CLASSIC_UO),
+            WorldItemLayout::HighSeas
+        );
+    }
+
+    #[test]
+    fn world_item_round_trips_in_every_layout() {
+        for (layout, version) in [
+            (WorldItemLayout::Legacy, ClientVersion::new(6, 0, 14, 2)),
+            (WorldItemLayout::StygianAbyss, ClientVersion::CV_7000),
+            (WorldItemLayout::HighSeas, ClientVersion::DEFAULT_CLASSIC_UO),
+        ] {
+            for item in [ground_item(0, 0, 0), ground_item(3, 0x0481, 0x20)] {
+                let pkt = ServerPacket::WorldItem { item, layout };
+                let wire = encode_server_packet(&pkt).expect("encode world item");
+                assert_eq!(
+                    decode_server_packet(&wire, version).expect("decode world item"),
+                    pkt,
+                    "{layout:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn legacy_world_item_0x1a_flags_its_optional_fields() {
+        let bare = encode_server_packet(&ServerPacket::WorldItem {
+            item: ground_item(0, 0, 0),
+            layout: WorldItemLayout::Legacy,
+        })
+        .expect("encode bare 0x1A");
+        assert_eq!(
+            bare,
+            [
+                0x1A, 0x00, 0x10, // id, length 16
+                0xC0, 0x00, 0x01, 0x23, // serial with the amount bit
+                0x0E, 0xED, // graphic
+                0x00, 0xFA, // amount
+                0x05, 0x9A, // x, no direction
+                0x06, 0xA3, // y, no hue, no flags
+                0xFE, // z
+            ]
+        );
+
+        let full = encode_server_packet(&ServerPacket::WorldItem {
+            item: ground_item(3, 0x0481, 0x20),
+            layout: WorldItemLayout::Legacy,
+        })
+        .expect("encode full 0x1A");
+        assert_eq!(
+            full,
+            [
+                0x1A, 0x00, 0x14, // id, length 20
+                0xC0, 0x00, 0x01, 0x23, // serial with the amount bit
+                0x0E, 0xED, // graphic
+                0x00, 0xFA, // amount
+                0x85, 0x9A, // x with the direction bit
+                0xC6, 0xA3, // y with the hue and flags bits
+                0x03, // direction
+                0xFE, // z
+                0x04, 0x81, // hue
+                0x20, // flags
+            ]
+        );
+    }
+
+    #[test]
+    fn legacy_world_item_0x1a_reads_what_other_servers_write() {
+        // No amount (reads as one) and a graphic increment, as ClassicUO accepts.
+        let wire = [
+            0x1A, 0x00, 0x0F, // id, length 15
+            0x40, 0x00, 0x00, 0x07, // serial, no amount bit
+            0x8E, 0xE9, 0x02, // graphic 0x0EE9 with the increment bit, plus 2
+            0x00, 0x10, // x
+            0x00, 0x20, // y
+            0x05, // z
+        ];
+        let pkt = decode_server_packet(&wire, ClientVersion::new(5, 0, 9, 0)).expect("decode");
+        assert_eq!(
+            pkt,
+            ServerPacket::WorldItem {
+                item: GroundItem {
+                    serial: Serial::new(0x4000_0007),
+                    graphic: 0x0EEB,
+                    amount: 1,
+                    pos: Point3D::new(0x10, 0x20, 5),
+                    direction: 0,
+                    hue: 0,
+                    flags: 0,
+                },
+                layout: WorldItemLayout::Legacy,
+            }
+        );
+    }
+
+    #[test]
+    fn world_item_0xf3_lengths_come_from_the_packet_table() {
+        let item = ground_item(3, 0x0481, 0x20);
+        for (layout, version) in [
+            (WorldItemLayout::StygianAbyss, ClientVersion::CV_7000),
+            (WorldItemLayout::HighSeas, ClientVersion::CV_7090),
+        ] {
+            let wire = encode_server_packet(&ServerPacket::WorldItem { item, layout })
+                .expect("encode 0xF3");
+            assert_eq!(
+                uo_types::packet_table::PacketLengthTable::for_version(version).get(0xF3),
+                uo_types::packet_table::PacketLength::Fixed(wire.len()),
+                "{layout:?}"
+            );
+            assert_eq!(&wire[..4], &[0xF3, 0x00, 0x01, 0x00]);
+            assert_eq!(&wire[4..8], &[0x40, 0x00, 0x01, 0x23]);
+            // The amount is written twice.
+            assert_eq!(&wire[11..15], &[0x00, 0xFA, 0x00, 0xFA]);
+        }
+    }
+
+    #[test]
+    fn world_item_rejects_what_its_wire_cannot_carry() {
+        let cases = [
+            (
+                GroundItem {
+                    graphic: 0x4000,
+                    ..ground_item(0, 0, 0)
+                },
+                WorldItemLayout::Legacy,
+            ),
+            (
+                GroundItem {
+                    serial: Serial::new(0x8000_0001),
+                    ..ground_item(0, 0, 0)
+                },
+                WorldItemLayout::Legacy,
+            ),
+            (
+                GroundItem {
+                    pos: Point3D::new(0x8000, 10, 0),
+                    ..ground_item(0, 0, 0)
+                },
+                WorldItemLayout::HighSeas,
+            ),
+            (
+                GroundItem {
+                    pos: Point3D::new(10, 0x4000, 0),
+                    ..ground_item(0, 0, 0)
+                },
+                WorldItemLayout::StygianAbyss,
+            ),
+            (
+                GroundItem {
+                    pos: Point3D::new(10, 0x4000, 0),
+                    ..ground_item(0, 0, 0)
+                },
+                WorldItemLayout::Legacy,
+            ),
+        ];
+        for (item, layout) in cases {
+            assert!(
+                matches!(
+                    encode_server_packet(&ServerPacket::WorldItem { item, layout }),
+                    Err(ProtocolError::FieldOutOfRange { .. })
+                ),
+                "{item:?} {layout:?}"
+            );
+        }
+        // Graphics from 0x4000 need 0xF3.
+        let high = GroundItem {
+            graphic: 0x4000,
+            ..ground_item(0, 0, 0)
+        };
+        encode_server_packet(&ServerPacket::WorldItem {
+            item: high,
+            layout: WorldItemLayout::HighSeas,
+        })
+        .expect("0xF3 carries every graphic");
+    }
+
+    #[test]
+    fn world_item_rejects_truncation_and_multis() {
+        for (layout, version) in [
+            (WorldItemLayout::Legacy, ClientVersion::new(6, 0, 14, 2)),
+            (WorldItemLayout::StygianAbyss, ClientVersion::CV_7000),
+            (WorldItemLayout::HighSeas, ClientVersion::DEFAULT_CLASSIC_UO),
+        ] {
+            let wire = encode_server_packet(&ServerPacket::WorldItem {
+                item: ground_item(3, 0x0481, 0x20),
+                layout,
+            })
+            .expect("encode world item");
+            for cut in 1..wire.len() {
+                let err = decode_server_packet(&wire[..cut], version)
+                    .expect_err("a truncated world item must err");
+                assert!(
+                    matches!(err, ProtocolError::UnexpectedEof { .. }),
+                    "{layout:?} cut {cut}: {err:?}"
+                );
+            }
+        }
+
+        let mut multi = encode_server_packet(&ServerPacket::WorldItem {
+            item: ground_item(0, 0, 0),
+            layout: WorldItemLayout::HighSeas,
+        })
+        .expect("encode 0xF3");
+        multi[3] = 0x02;
+        assert!(matches!(
+            decode_server_packet(&multi, ClientVersion::DEFAULT_CLASSIC_UO),
+            Err(ProtocolError::FieldOutOfRange { .. })
+        ));
     }
 }
