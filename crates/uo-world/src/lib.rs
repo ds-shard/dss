@@ -5636,7 +5636,7 @@ mod tests {
         let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
         let (facet, spawn) = cfg.spawn;
         cfg.item_types = vec![ItemType {
-            item_type: "deed".to_string(),
+            item_type: "TestDeed".to_string(),
             name: "deed".to_string(),
             graphic: 0x14EF,
             hue: 0,
@@ -5645,7 +5645,7 @@ mod tests {
         let start_pos = Point3D::new(spawn.x + 1, spawn.y, spawn.z);
         let drop_pos = Point3D::new(spawn.x + 2, spawn.y + 1, spawn.z);
         cfg.items = vec![ItemPlacement {
-            item_type: "deed".to_string(),
+            item_type: "TestDeed".to_string(),
             facet,
             at: start_pos,
             amount: 1,

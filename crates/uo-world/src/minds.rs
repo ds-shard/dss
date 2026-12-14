@@ -5,11 +5,12 @@
 //! it reads snapshots/digests and produces [`GameCommand`]s applied at tick boundaries.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use uo_ecsr::{
-    CausalRecord, Collective, Crisis, CrisisStage, EcsrWorld, Fact, GameCommand, Mind, MindAction,
-    MindTier, RelationKind, RelationTarget, SnapshotComponent,
+    CausalRecord, ClaimControl, Collective, Crisis, CrisisStage, EcsrWorld, Fact, GameCommand,
+    MarkKind, Mind, MindAction, MindTier, MirrorPhase, RelationKind, RelationTarget,
+    SnapshotComponent,
 };
 use uo_types::{Direction, Facet, Point3D, Serial};
 
@@ -54,11 +55,17 @@ pub enum WakeReason {
     CadenceDue = 3,
     /// An extraordinary event (hostility, high-value debt, escalating crisis) occurred.
     ExtraordinaryEvent = 4,
+    /// A physical claim document was destroyed, forged, revoked, or had its seal broken.
+    ClaimAlert = 5,
+    /// A forensic terrain scar (`Scorch`, `Ash`, `MiasmaResidue`) appeared nearby.
+    ForensicHazard = 6,
+    /// An entangled `MirrorSpirit` shifted phase or ruptured across the veil.
+    MirrorShift = 7,
 }
 
 impl WakeReason {
     /// Number of distinct [`WakeReason`] variants.
-    pub const COUNT: usize = 5;
+    pub const COUNT: usize = 8;
 
     /// Stable label for diagnostics and digest hashes.
     #[must_use]
@@ -69,6 +76,9 @@ impl WakeReason {
             Self::CrisisShift => "crisis_shift",
             Self::CadenceDue => "cadence_due",
             Self::ExtraordinaryEvent => "extraordinary_event",
+            Self::ClaimAlert => "claim_alert",
+            Self::ForensicHazard => "forensic_hazard",
+            Self::MirrorShift => "mirror_shift",
         }
     }
 }
@@ -146,6 +156,9 @@ pub struct WakeMetrics {
 pub struct MindScheduler {
     queue: BTreeMap<Serial, WakeEntry>,
     recent_facts: VecDeque<FactNote>,
+    known_claims: BTreeMap<Serial, (Serial, Serial)>,
+    last_spirit_phases: BTreeMap<Serial, MirrorPhase>,
+    assemblage_synced: bool,
     next_homeostasis_tick: u64,
     next_aggregate_refresh_tick: u64,
     /// Quantitative wake queue observability counters.
@@ -168,6 +181,16 @@ impl MindScheduler {
     /// Observes a tick's raw [`Fact`] stream (before guest filtering) and enqueues bounded,
     /// coalesced wakes for affected minds. Pure: never mutates `world` or performs I/O.
     pub fn observe_facts(&mut self, facts: &[Fact], tick: u64, world: &EcsrWorld) {
+        if !self.assemblage_synced {
+            for (doc, claim) in world.claim_records() {
+                self.known_claims
+                    .insert(doc, (claim.subject, claim.beneficiary));
+            }
+            for (spirit_serial, spirit) in world.mirror_spirits() {
+                self.last_spirit_phases.insert(spirit_serial, spirit.phase);
+            }
+            self.assemblage_synced = true;
+        }
         if facts.is_empty() {
             return;
         }
@@ -231,6 +254,59 @@ impl MindScheduler {
                     ),
                 })
             }
+            Fact::SetComponent {
+                serial,
+                component: SnapshotComponent::ClaimRecord(claim),
+            } if claim.revoked => Some(FactNote {
+                tick,
+                subject: Some(*serial),
+                target: Some(claim.subject),
+                summary: format!("claim {serial} ({}) revoked", claim.claim_label),
+            }),
+            Fact::SetComponent {
+                serial,
+                component: SnapshotComponent::AuthoritySeal(seal),
+            } if seal.forged_quality.is_some() || !seal.intact => Some(FactNote {
+                tick,
+                subject: Some(*serial),
+                target: Some(seal.issuer),
+                summary: match seal.forged_quality {
+                    Some(q) => format!("forged seal on {serial} (quality {q})"),
+                    None => format!("seal broken on {serial}"),
+                },
+            }),
+            Fact::SetComponent {
+                serial,
+                component: SnapshotComponent::TerrainMark(mark),
+            } if matches!(
+                mark.mark_kind,
+                MarkKind::Scorch | MarkKind::Ash | MarkKind::MiasmaResidue
+            ) =>
+            {
+                Some(FactNote {
+                    tick,
+                    subject: Some(*serial),
+                    target: None,
+                    summary: format!(
+                        "forensic {} mark {serial} (intensity {})",
+                        mark.mark_kind.as_str(),
+                        mark.intensity
+                    ),
+                })
+            }
+            Fact::SetComponent {
+                serial,
+                component: SnapshotComponent::MirrorSpirit(spirit),
+            } if spirit.phase >= MirrorPhase::Resonant => Some(FactNote {
+                tick,
+                subject: Some(*serial),
+                target: None,
+                summary: format!(
+                    "mirror spirit {serial} -> {} (res={})",
+                    spirit.phase.as_str(),
+                    spirit.resonance
+                ),
+            }),
             Fact::Despawn { serial } => Some(FactNote {
                 tick,
                 subject: Some(*serial),
@@ -251,6 +327,30 @@ impl MindScheduler {
         match fact {
             Fact::Despawn { serial } => {
                 self.queue.remove(serial);
+                self.last_spirit_phases.remove(serial);
+                if let Some((subject, beneficiary)) = self.known_claims.remove(serial) {
+                    self.maybe_wake_for_social(
+                        world,
+                        subject,
+                        WakeReason::ClaimAlert,
+                        *serial,
+                        tick,
+                        true,
+                    );
+                    self.maybe_wake_for_social(
+                        world,
+                        beneficiary,
+                        WakeReason::ClaimAlert,
+                        *serial,
+                        tick,
+                        true,
+                    );
+                    for (mind_serial, mind) in world.minds() {
+                        if mind.tier == MindTier::Prominent {
+                            self.enqueue_wake(mind_serial, WakeReason::ClaimAlert, *serial, tick);
+                        }
+                    }
+                }
             }
             Fact::SetComponent {
                 serial,
@@ -343,6 +443,170 @@ impl MindScheduler {
             {
                 self.enqueue_wake(*serial, WakeReason::SocialChange, *serial, tick);
             }
+            Fact::SetComponent {
+                serial,
+                component: SnapshotComponent::ClaimRecord(claim),
+            } => {
+                self.known_claims
+                    .insert(*serial, (claim.subject, claim.beneficiary));
+                if claim.revoked {
+                    self.maybe_wake_for_social(
+                        world,
+                        claim.subject,
+                        WakeReason::ClaimAlert,
+                        *serial,
+                        tick,
+                        true,
+                    );
+                    self.maybe_wake_for_social(
+                        world,
+                        claim.beneficiary,
+                        WakeReason::ClaimAlert,
+                        *serial,
+                        tick,
+                        true,
+                    );
+                    self.wake_minds_near_document(
+                        world,
+                        *serial,
+                        WakeReason::ClaimAlert,
+                        tick,
+                        true,
+                    );
+                }
+            }
+            Fact::SetComponent {
+                serial,
+                component: SnapshotComponent::AuthoritySeal(seal),
+            } if seal.forged_quality.is_some() || !seal.intact => {
+                self.maybe_wake_for_social(
+                    world,
+                    seal.issuer,
+                    WakeReason::ClaimAlert,
+                    *serial,
+                    tick,
+                    true,
+                );
+                if let Ok(Some(claim)) = world.claim_record(*serial) {
+                    self.maybe_wake_for_social(
+                        world,
+                        claim.subject,
+                        WakeReason::ClaimAlert,
+                        *serial,
+                        tick,
+                        true,
+                    );
+                    self.maybe_wake_for_social(
+                        world,
+                        claim.beneficiary,
+                        WakeReason::ClaimAlert,
+                        *serial,
+                        tick,
+                        true,
+                    );
+                }
+                if let Ok(Some(issuer)) = world.issued_by(*serial) {
+                    self.maybe_wake_for_social(
+                        world,
+                        issuer,
+                        WakeReason::ClaimAlert,
+                        *serial,
+                        tick,
+                        false,
+                    );
+                }
+                self.wake_minds_near_document(world, *serial, WakeReason::ClaimAlert, tick, true);
+            }
+            Fact::SetComponent {
+                serial,
+                component: SnapshotComponent::TerrainMark(mark),
+            } if matches!(
+                mark.mark_kind,
+                MarkKind::Scorch | MarkKind::Ash | MarkKind::MiasmaResidue
+            ) =>
+            {
+                let extraordinary =
+                    mark.mark_kind == MarkKind::MiasmaResidue || mark.intensity >= 500;
+                if let Some((facet, pos)) = world.entity_placement(*serial) {
+                    self.wake_minds_in_range(
+                        world,
+                        facet,
+                        pos,
+                        WakeReason::ForensicHazard,
+                        *serial,
+                        tick,
+                        extraordinary,
+                    );
+                }
+            }
+            Fact::SetComponent {
+                serial,
+                component: SnapshotComponent::MirrorSpirit(spirit),
+            } => {
+                let prev = self.last_spirit_phases.insert(*serial, spirit.phase);
+                if prev != Some(spirit.phase) || spirit.phase == MirrorPhase::Ruptured {
+                    let extraordinary = spirit.phase >= MirrorPhase::Manifest;
+                    self.maybe_wake_for_social(
+                        world,
+                        *serial,
+                        WakeReason::MirrorShift,
+                        *serial,
+                        tick,
+                        extraordinary,
+                    );
+                    if let Ok(entangled) = world.entangled_entities(*serial) {
+                        for target in entangled {
+                            self.maybe_wake_for_social(
+                                world,
+                                target,
+                                WakeReason::MirrorShift,
+                                *serial,
+                                tick,
+                                extraordinary,
+                            );
+                            self.wake_minds_near_document(
+                                world,
+                                target,
+                                WakeReason::MirrorShift,
+                                tick,
+                                spirit.phase == MirrorPhase::Ruptured,
+                            );
+                        }
+                    }
+                    if let Some((mirror_facet, pos)) = world.entity_placement(*serial) {
+                        self.wake_minds_in_range(
+                            world,
+                            spirit.material_facet,
+                            pos,
+                            WakeReason::MirrorShift,
+                            *serial,
+                            tick,
+                            spirit.phase == MirrorPhase::Ruptured,
+                        );
+                        self.wake_minds_in_range(
+                            world,
+                            mirror_facet,
+                            pos,
+                            WakeReason::MirrorShift,
+                            *serial,
+                            tick,
+                            spirit.phase == MirrorPhase::Ruptured,
+                        );
+                    }
+                    if extraordinary {
+                        for (mind_serial, mind) in world.minds() {
+                            if mind.tier == MindTier::Prominent {
+                                self.enqueue_wake(
+                                    mind_serial,
+                                    WakeReason::MirrorShift,
+                                    *serial,
+                                    tick,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -366,6 +630,65 @@ impl MindScheduler {
         };
         if wakes {
             self.enqueue_wake(actor, reason, subject, tick);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn wake_minds_in_range(
+        &mut self,
+        world: &EcsrWorld,
+        facet: Facet,
+        pos: Point3D,
+        reason: WakeReason,
+        subject: Serial,
+        tick: u64,
+        extraordinary: bool,
+    ) {
+        for near in world.mobiles_in_range(facet, pos, WAKE_PROXIMITY_RANGE) {
+            self.maybe_wake_for_social(world, near, reason, subject, tick, extraordinary);
+        }
+    }
+
+    fn wake_minds_near_document(
+        &mut self,
+        world: &EcsrWorld,
+        entity: Serial,
+        reason: WakeReason,
+        tick: u64,
+        extraordinary: bool,
+    ) {
+        if let Ok(control) = world.effective_claim_holder(entity) {
+            match control {
+                ClaimControl::OnGround { facet, pos, .. } => {
+                    self.wake_minds_in_range(
+                        world,
+                        facet,
+                        pos,
+                        reason,
+                        entity,
+                        tick,
+                        extraordinary,
+                    );
+                }
+                ClaimControl::PossessedBy { mobile, .. }
+                | ClaimControl::HeldOnCursor { mobile, .. } => {
+                    self.maybe_wake_for_social(world, mobile, reason, entity, tick, extraordinary);
+                    if let Ok(snap) = world.mobile_snapshot(mobile) {
+                        self.wake_minds_in_range(
+                            world,
+                            snap.facet,
+                            snap.pos,
+                            reason,
+                            entity,
+                            tick,
+                            extraordinary,
+                        );
+                    }
+                }
+                ClaimControl::Unplaced => {}
+            }
+        } else if let Some((facet, pos)) = world.entity_placement(entity) {
+            self.wake_minds_in_range(world, facet, pos, reason, entity, tick, extraordinary);
         }
     }
 
@@ -588,6 +911,49 @@ pub struct DigestItem {
     pub pos: Point3D,
 }
 
+/// Compact forensic ground mark counts observed near the acting mind.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DigestForensicMarks {
+    /// Nearby `Scorch` marks.
+    pub scorch: u16,
+    /// Nearby `Ash` marks.
+    pub ash: u16,
+    /// Nearby `Puddle` marks.
+    pub puddle: u16,
+    /// Nearby `OilSlick` marks.
+    pub oil_slick: u16,
+    /// Nearby `SaltLine` marks.
+    pub salt_line: u16,
+    /// Nearby `MiasmaResidue` marks.
+    pub miasma_residue: u16,
+}
+
+impl DigestForensicMarks {
+    /// Total forensic marks across all kinds.
+    #[must_use]
+    pub const fn total(self) -> u32 {
+        self.scorch as u32
+            + self.ash as u32
+            + self.puddle as u32
+            + self.oil_slick as u32
+            + self.salt_line as u32
+            + self.miasma_residue as u32
+    }
+}
+
+/// Compact summary of entangled [`MirrorSpirit`](uo_ecsr::MirrorSpirit) echo near the acting mind.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DigestMirrorSummary {
+    /// Number of distinct entangled or congruent mirror spirits observed.
+    pub entangled_spirit_count: u16,
+    /// Peak resonance (`0..=1000`) among observed mirror spirits.
+    pub max_resonance: u16,
+    /// Highest [`MirrorPhase`] among observed mirror spirits.
+    pub max_phase: MirrorPhase,
+    /// Number of observed mirror spirits currently in [`MirrorPhase::Ruptured`].
+    pub ruptured_count: u16,
+}
+
 /// Compact representation of one social/economic relation in [`ObservationDigest`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DigestRelation {
@@ -633,6 +999,12 @@ pub struct ObservationDigest {
     pub collectives: Vec<(Serial, Collective)>,
     /// Active crises in the world, sorted by serial.
     pub crises: Vec<(Serial, Crisis)>,
+    /// Nearby intact physical claim documents (ground, nearby containers, or held/backed).
+    pub nearby_intact_claims: u16,
+    /// Local forensic [`TerrainMark`](uo_ecsr::TerrainMark) counts within [`WAKE_PROXIMITY_RANGE`].
+    pub local_forensic_marks: DigestForensicMarks,
+    /// Entangled / congruent [`MirrorSpirit`](uo_ecsr::MirrorSpirit) summary.
+    pub mirror_echo: DigestMirrorSummary,
     /// Recent relevant facts (capped at 8).
     pub recent_facts: Vec<String>,
     /// Deterministic 64-bit hash over the digest contents.
@@ -665,6 +1037,28 @@ impl ObservationDigest {
 
         let mut nearby_mobiles = Vec::new();
         let mut nearby_items = Vec::new();
+        let mut claim_candidates = BTreeSet::new();
+        let mut spirit_candidates = BTreeSet::new();
+        let mut local_forensic_marks = DigestForensicMarks::default();
+
+        if world.mirror_spirit(actor).is_some() {
+            spirit_candidates.insert(actor);
+        }
+        if let Ok(entangled) = world.entangled_entities(actor) {
+            spirit_candidates.extend(entangled);
+        }
+        if let Ok(backed) = world.claims_backing(actor) {
+            claim_candidates.extend(backed);
+        }
+        if let Ok(worn) = world.equipped_items(actor) {
+            for (item, _) in worn {
+                claim_candidates.insert(item);
+                if let Ok(nested) = world.items_in_container(item) {
+                    claim_candidates.extend(nested);
+                }
+            }
+        }
+
         if let (Some(f), Some(p)) = (facet, pos) {
             for other in world
                 .mobiles_in_range(f, p, WAKE_PROXIMITY_RANGE)
@@ -684,19 +1078,94 @@ impl ObservationDigest {
                         pos: snap.pos,
                         prominent,
                     });
+                    if let Ok(entangled) = world.entangled_entities(other) {
+                        spirit_candidates.extend(entangled);
+                    }
                 }
             }
-            for item in world
-                .items_in_range(f, p, WAKE_PROXIMITY_RANGE)
-                .into_iter()
-                .take(8)
-            {
-                if let Ok(ground) = world.ground_item(item) {
+            for item in world.items_in_range(f, p, WAKE_PROXIMITY_RANGE) {
+                claim_candidates.insert(item);
+                if let Ok(nested) = world.items_in_container(item) {
+                    for child in nested {
+                        claim_candidates.insert(child);
+                        if let Ok(entangled) = world.entangled_entities(child) {
+                            spirit_candidates.extend(entangled);
+                        }
+                    }
+                }
+                if let Ok(entangled) = world.entangled_entities(item) {
+                    spirit_candidates.extend(entangled);
+                }
+                if nearby_items.len() < 8
+                    && let Ok(ground) = world.ground_item(item)
+                {
                     nearby_items.push(DigestItem {
                         serial: item,
                         name: ground.name,
                         pos: ground.pos,
                     });
+                }
+            }
+            for (_, mark, _) in world.marks_in_range(f, p, WAKE_PROXIMITY_RANGE) {
+                match mark.mark_kind {
+                    MarkKind::Scorch => {
+                        local_forensic_marks.scorch = local_forensic_marks.scorch.saturating_add(1);
+                    }
+                    MarkKind::Ash => {
+                        local_forensic_marks.ash = local_forensic_marks.ash.saturating_add(1);
+                    }
+                    MarkKind::Puddle => {
+                        local_forensic_marks.puddle = local_forensic_marks.puddle.saturating_add(1);
+                    }
+                    MarkKind::OilSlick => {
+                        local_forensic_marks.oil_slick =
+                            local_forensic_marks.oil_slick.saturating_add(1);
+                    }
+                    MarkKind::SaltLine => {
+                        local_forensic_marks.salt_line =
+                            local_forensic_marks.salt_line.saturating_add(1);
+                    }
+                    MarkKind::MiasmaResidue => {
+                        local_forensic_marks.miasma_residue =
+                            local_forensic_marks.miasma_residue.saturating_add(1);
+                    }
+                }
+            }
+            let mirror_facet = if f == Facet::Felucca {
+                Facet::Malas
+            } else {
+                Facet::Felucca
+            };
+            for m in world.mobiles_in_range(mirror_facet, p, WAKE_PROXIMITY_RANGE) {
+                if world.mirror_spirit(m).is_some() {
+                    spirit_candidates.insert(m);
+                }
+            }
+        }
+
+        let mut nearby_intact_claims: u16 = 0;
+        for doc in claim_candidates {
+            if let Ok(Some(claim)) = world.claim_record(doc)
+                && !claim.revoked
+                && world
+                    .authority_seal(doc)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|seal| seal.intact)
+            {
+                nearby_intact_claims = nearby_intact_claims.saturating_add(1);
+            }
+        }
+
+        let mut mirror_echo = DigestMirrorSummary::default();
+        for candidate in spirit_candidates {
+            if let Some(spirit) = world.mirror_spirit(candidate) {
+                mirror_echo.entangled_spirit_count =
+                    mirror_echo.entangled_spirit_count.saturating_add(1);
+                mirror_echo.max_resonance = mirror_echo.max_resonance.max(spirit.resonance);
+                mirror_echo.max_phase = mirror_echo.max_phase.max(spirit.phase);
+                if spirit.phase == MirrorPhase::Ruptured {
+                    mirror_echo.ruptured_count = mirror_echo.ruptured_count.saturating_add(1);
                 }
             }
         }
@@ -772,6 +1241,9 @@ impl ObservationDigest {
             relations,
             collectives,
             crises,
+            nearby_intact_claims,
+            local_forensic_marks,
+            mirror_echo,
             recent_facts,
             digest_hash: 0,
         };
@@ -818,6 +1290,17 @@ impl ObservationDigest {
             h.write_str(c.stage.as_str());
             h.write_u16(c.intensity);
         }
+        h.write_u16(self.nearby_intact_claims);
+        h.write_u16(self.local_forensic_marks.scorch);
+        h.write_u16(self.local_forensic_marks.ash);
+        h.write_u16(self.local_forensic_marks.puddle);
+        h.write_u16(self.local_forensic_marks.oil_slick);
+        h.write_u16(self.local_forensic_marks.salt_line);
+        h.write_u16(self.local_forensic_marks.miasma_residue);
+        h.write_u16(self.mirror_echo.entangled_spirit_count);
+        h.write_u16(self.mirror_echo.max_resonance);
+        h.write_u16(self.mirror_echo.max_phase as u16);
+        h.write_u16(self.mirror_echo.ruptured_count);
         h.finish()
     }
 }
@@ -872,6 +1355,13 @@ fn decide_with_rules(
         .crises
         .iter()
         .find(|(_, c)| c.stage < CrisisStage::Aftermath);
+    let claim_alert = digest.wake_counts[WakeReason::ClaimAlert as usize] > 0;
+    let forensic_alert = digest.wake_counts[WakeReason::ForensicHazard as usize] > 0
+        || digest.local_forensic_marks.ash > 0
+        || digest.local_forensic_marks.scorch > 0
+        || digest.local_forensic_marks.miasma_residue > 0;
+    let mirror_alert = digest.wake_counts[WakeReason::MirrorShift as usize] > 0
+        || digest.mirror_echo.max_phase >= MirrorPhase::Manifest;
 
     let (action, question, distribution, summary, diegetic_signifier) = match digest.tier {
         MindTier::Slow => {
@@ -977,6 +1467,38 @@ fn decide_with_rules(
                         format!("{} raises a banner at the breach!", digest.name),
                     )
                 }
+            } else if claim_alert || forensic_alert || mirror_alert {
+                (
+                    MindAction::Proclaim {
+                        text: format!(
+                            "{} raises alarm: claims_intact={}, ash={}, scorch={}, miasma={}, mirror_res={}",
+                            digest.name,
+                            digest.nearby_intact_claims,
+                            digest.local_forensic_marks.ash,
+                            digest.local_forensic_marks.scorch,
+                            digest.local_forensic_marks.miasma_residue,
+                            digest.mirror_echo.max_resonance
+                        ),
+                    },
+                    "How does the protagonist respond to the physical-spiritual breach?",
+                    vec![
+                        ("Proclaim".to_string(), 8000),
+                        ("AdjustRenown".to_string(), 2000),
+                    ],
+                    format!(
+                        "{} responds to assemblage breach (claims={}, ash={}, miasma={}, mirror={}@{})",
+                        digest.name,
+                        digest.nearby_intact_claims,
+                        digest.local_forensic_marks.ash,
+                        digest.local_forensic_marks.miasma_residue,
+                        digest.mirror_echo.max_phase.as_str(),
+                        digest.mirror_echo.max_resonance
+                    ),
+                    format!(
+                        "{} demands inquiry over the guildhall signs (veil resonance {}/1000)",
+                        digest.name, digest.mirror_echo.max_resonance
+                    ),
+                )
             } else if let Some(ally) = digest.nearby_mobiles.first() {
                 (
                     MindAction::AdjustOpinion {
@@ -1007,7 +1529,40 @@ fn decide_with_rules(
             }
         }
         MindTier::Notable => {
-            if let Some(partner) = digest.nearby_mobiles.first() {
+            if claim_alert || forensic_alert || mirror_alert {
+                (
+                    MindAction::Proclaim {
+                        text: format!(
+                            "{} logs official inquiry: claims_intact={}, marks=(scorch:{},ash:{},miasma:{}), mirror={}({})",
+                            digest.name,
+                            digest.nearby_intact_claims,
+                            digest.local_forensic_marks.scorch,
+                            digest.local_forensic_marks.ash,
+                            digest.local_forensic_marks.miasma_residue,
+                            digest.mirror_echo.max_phase.as_str(),
+                            digest.mirror_echo.max_resonance
+                        ),
+                    },
+                    "What civic finding does the notable record from local claims, marks, and mirror echoes?",
+                    vec![
+                        ("Proclaim".to_string(), 8500),
+                        ("AdjustOpinion".to_string(), 1500),
+                    ],
+                    format!(
+                        "{} audits assemblage anomalies (claims={}, marks={}, mirror_res={})",
+                        digest.name,
+                        digest.nearby_intact_claims,
+                        digest.local_forensic_marks.total(),
+                        digest.mirror_echo.max_resonance
+                    ),
+                    format!(
+                        "{} seals an official writ citing {} intact claims and {} ash/scorch marks",
+                        digest.name,
+                        digest.nearby_intact_claims,
+                        digest.local_forensic_marks.ash + digest.local_forensic_marks.scorch
+                    ),
+                )
+            } else if let Some(partner) = digest.nearby_mobiles.first() {
                 let already_trading = digest.relations.iter().any(|r| {
                     r.kind == RelationKind::TradesWith
                         && r.target == RelationTarget::Entity(partner.serial)
@@ -1071,6 +1626,23 @@ fn decide_with_rules(
                     ],
                     format!("{} retreats {away:?} from crisis hazard", digest.name),
                     format!("{} flees {away:?} shouting a warning!", digest.name),
+                )
+            } else if digest.local_forensic_marks.miasma_residue > 0
+                || digest.mirror_echo.ruptured_count > 0
+            {
+                (
+                    MindAction::Proclaim {
+                        text: format!("{} cries alarm at the spreading blight!", digest.name),
+                    },
+                    "How does the townsfolk react to the extraordinary hazard?",
+                    vec![("Proclaim".to_string(), 10000)],
+                    format!(
+                        "{} witnesses miasma/veil anomaly (miasma={}, ruptures={})",
+                        digest.name,
+                        digest.local_forensic_marks.miasma_residue,
+                        digest.mirror_echo.ruptured_count
+                    ),
+                    format!("{} cries out at the noxious shroud!", digest.name),
                 )
             } else {
                 let neighbor = digest.nearby_mobiles.first()?;
@@ -1512,5 +2084,122 @@ mod tests {
         assert_eq!(provider.metrics.calibrated_calls, 2);
         assert_eq!(provider.metrics.degraded_to_rules, 1);
         assert_eq!(provider.metrics.exhausted_mind, 1);
+    }
+
+    #[test]
+    fn cross_assemblage_wakes_and_digest_hash_sensitivity() {
+        let mut world = EcsrWorld::new();
+        world.set_fact_recording(true);
+        let pos = Point3D::new(1495, 1629, 10);
+
+        let guildmaster = world
+            .spawn_mobile("Guildmaster", Some("Human"), Facet::Felucca, pos, None)
+            .expect("gm");
+        let bailiff = world
+            .spawn_mobile("Bailiff", Some("Human"), Facet::Felucca, pos, None)
+            .expect("bailiff");
+        let inert_guard = world
+            .spawn_mobile("Guard", Some("Human"), Facet::Felucca, pos, None)
+            .expect("guard");
+        world
+            .assign_mind(guildmaster, MindTier::Prominent, 10, 100)
+            .expect("gm mind");
+        world
+            .assign_mind(bailiff, MindTier::Notable, 10, 100)
+            .expect("bailiff mind");
+        world
+            .assign_mind(inert_guard, MindTier::Inert, 0, u64::MAX)
+            .expect("inert mind");
+
+        let charter = world
+            .issue_document(
+                guildmaster,
+                Some("charter"),
+                "Guild Charter",
+                uo_ecsr::ClaimRecord {
+                    subject: guildmaster,
+                    beneficiary: guildmaster,
+                    obligation_amount: 1000,
+                    claim_label: "Guild Charter".to_string(),
+                    revoked: false,
+                },
+                uo_ecsr::DocumentPlacement::Ground {
+                    facet: Facet::Felucca,
+                    pos,
+                },
+            )
+            .expect("charter");
+        world.seal_document(guildmaster, charter).expect("seal");
+
+        let wraith = world
+            .spawn_mirror_spirit(
+                "Charter Echo",
+                0x001A,
+                Facet::Felucca,
+                Facet::Malas,
+                pos,
+                MirrorPhase::Latent.spectral_hue(),
+                1000,
+            )
+            .expect("spirit");
+        world.entangle_entities(charter, wraith).expect("entangle");
+
+        let mut sched = MindScheduler::new();
+        let init_facts = world.drain_facts();
+        sched.observe_facts(&init_facts, 1, &world);
+        // Clear any initial queue entries.
+        let mut rules = RulesProvider;
+        let _ = sched.dispatch_due(&world, 1, &mut rules, 16);
+
+        let baseline_entry = WakeEntry::new(WakeReason::CadenceDue, guildmaster, 2);
+        let baseline_digest = ObservationDigest::from_world(
+            &world,
+            guildmaster,
+            &baseline_entry,
+            &sched.recent_facts,
+            2,
+        )
+        .expect("baseline digest");
+        assert_eq!(baseline_digest.nearby_intact_claims, 1);
+        assert_eq!(baseline_digest.mirror_echo.entangled_spirit_count, 1);
+        assert_eq!(baseline_digest.mirror_echo.max_resonance, 0);
+
+        // 1. Seal break + Ash mark + Mirror rupture must wake guildmaster & bailiff, never inert_guard.
+        world.break_seal(bailiff, charter).expect("break seal");
+        world
+            .place_terrain_mark(Facet::Felucca, pos, MarkKind::Ash, 700, 3, 0)
+            .expect("ash");
+        world
+            .propagate_mirror_perturbation(charter, 950)
+            .expect("rupture");
+        let facts = world.drain_facts();
+        sched.observe_facts(&facts, 3, &world);
+
+        assert!(sched.queue.contains_key(&guildmaster));
+        assert!(sched.queue.contains_key(&bailiff));
+        assert!(!sched.queue.contains_key(&inert_guard));
+
+        let post_entry = sched.queue.get(&guildmaster).expect("gm wake");
+        assert!(post_entry.counts[WakeReason::ClaimAlert as usize] >= 1);
+        assert!(post_entry.counts[WakeReason::ForensicHazard as usize] >= 1);
+        assert!(post_entry.counts[WakeReason::MirrorShift as usize] >= 1);
+
+        let post_digest =
+            ObservationDigest::from_world(&world, guildmaster, post_entry, &sched.recent_facts, 3)
+                .expect("post digest");
+        assert_eq!(post_digest.nearby_intact_claims, 0);
+        assert_eq!(post_digest.local_forensic_marks.ash, 1);
+        assert_eq!(post_digest.mirror_echo.max_phase, MirrorPhase::Ruptured);
+        assert_eq!(post_digest.mirror_echo.ruptured_count, 1);
+        assert_ne!(post_digest.digest_hash, baseline_digest.digest_hash);
+
+        let cmds = sched.dispatch_due(&world, 3, &mut rules, 16);
+        assert_eq!(cmds.len(), 2);
+
+        // 2. Claim destruction (Despawn) also wakes concerned minds.
+        world.destroy_document(bailiff, charter).expect("destroy");
+        let destroy_facts = world.drain_facts();
+        sched.observe_facts(&destroy_facts, 4, &world);
+        assert!(sched.queue.contains_key(&guildmaster));
     }
 }
