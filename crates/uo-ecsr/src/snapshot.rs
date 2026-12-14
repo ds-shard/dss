@@ -10,8 +10,8 @@
 use uo_types::{Facet, Serial};
 
 use crate::components::{
-    Amount, Body, Creature, EquipSlot, Facing, Hue, LiftOrigin, Name, PlayerCharacter, Position,
-    Skills, Stats, Vitals, WarMode, Weight,
+    Amount, AuthoritySeal, Body, ClaimRecord, Creature, EquipSlot, Facing, Hue, LiftOrigin, Name,
+    PlayerCharacter, Position, Skills, Stats, Vitals, WarMode, Weight,
 };
 
 /// Snapshot format version carried by [`WorldSnapshot::format_version`].
@@ -50,6 +50,10 @@ pub enum SnapshotComponent {
     Creature(Creature),
     /// Units in a stack of an item (RFC-0021).
     Amount(Amount),
+    /// Physical written claim on a document item (RFC-0006 B2).
+    ClaimRecord(ClaimRecord),
+    /// Physical wax or stamped seal on a document item (RFC-0006 B2).
+    AuthoritySeal(AuthoritySeal),
 }
 
 impl SnapshotComponent {
@@ -79,6 +83,10 @@ pub enum RelationKind {
     HeldBy,
     /// `(Targeting, Target)` aim.
     Targeting,
+    /// `(Entity, BackedBy, DocumentItem)` physical evidentiary backing.
+    BackedBy,
+    /// `(DocumentItem, IssuedBy, AuthorityEntity)` physical authorship/issuance.
+    IssuedBy,
 }
 
 impl RelationKind {
@@ -94,6 +102,8 @@ impl RelationKind {
             Self::MemberOf => "MemberOf",
             Self::HeldBy => "HeldBy",
             Self::Targeting => "Targeting",
+            Self::BackedBy => "BackedBy",
+            Self::IssuedBy => "IssuedBy",
         }
     }
 
@@ -109,6 +119,8 @@ impl RelationKind {
             Self::MemberOf,
             Self::HeldBy,
             Self::Targeting,
+            Self::BackedBy,
+            Self::IssuedBy,
         ]
         .into_iter()
         .find(|kind| kind.as_str() == key)

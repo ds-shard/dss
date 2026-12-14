@@ -6,7 +6,7 @@
 //! reproduces the live world's snapshot exactly.
 #![allow(clippy::expect_used)]
 
-use uo_ecsr::{EcsrWorld, Fact};
+use uo_ecsr::{ClaimRecord, DocumentPlacement, EcsrWorld, Fact};
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock};
 
 /// Small deterministic generator (64-bit LCG); no `rand` dependency, same walk on every run.
@@ -69,7 +69,7 @@ fn step(
     let mobile2 = any(rng, mobiles);
     let item = any(rng, items);
     let item2 = any(rng, items);
-    match rng.below(20) {
+    match rng.below(26) {
         0 => {
             let prefab = rng.pick(&[None, Some("Human"), Some("NoSuchPrefab")]);
             let body = rng.pick(&[None, Some(0x0009u16)]);
@@ -168,6 +168,69 @@ fn step(
             let skill = u8::try_from(rng.below(60)).unwrap_or(0);
             let lock = rng.pick(&SkillLock::ALL);
             w.set_skill_lock(mobile, skill, lock).is_ok()
+        }
+        19 => {
+            let prefab = rng.pick(&[Some("deed"), Some("contract"), Some("charter"), None]);
+            let pos = tile(rng);
+            let placement = DocumentPlacement::Ground {
+                facet: rng.pick(&FACETS),
+                pos,
+            };
+            match w.issue_document(
+                mobile,
+                prefab,
+                "Writ",
+                ClaimRecord {
+                    subject: mobile2,
+                    beneficiary: mobile,
+                    obligation_amount: 100,
+                    claim_label: "Writ".to_string(),
+                    revoked: false,
+                },
+                placement,
+            ) {
+                Ok(doc) => {
+                    items.push(doc);
+                    true
+                }
+                Err(_) => false,
+            }
+        }
+        20 => w.seal_document(mobile, item).is_ok(),
+        21 => {
+            let prefab = rng.pick(&[Some("deed"), Some("wax_seal"), None]);
+            let quality = u16::try_from(rng.below(1100)).unwrap_or(500);
+            let placement = DocumentPlacement::Container { container: item2 };
+            match w.forge_document(
+                mobile,
+                mobile2,
+                prefab,
+                "Forged Writ",
+                ClaimRecord {
+                    subject: mobile2,
+                    beneficiary: mobile,
+                    obligation_amount: 250,
+                    claim_label: "Forged Writ".to_string(),
+                    revoked: false,
+                },
+                quality,
+                placement,
+            ) {
+                Ok(doc) => {
+                    items.push(doc);
+                    true
+                }
+                Err(_) => false,
+            }
+        }
+        22 => w.break_seal(mobile, item).is_ok(),
+        23 => w.revoke_claim(mobile, item).is_ok(),
+        24 => {
+            let ok = w.destroy_item(item).is_ok();
+            if ok {
+                items.retain(|&s| s != item);
+            }
+            ok
         }
         _ => {
             // Only a new faction is a mutation; an existing one changes nothing.

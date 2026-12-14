@@ -2,7 +2,7 @@
 #![allow(clippy::expect_used)]
 
 use uo_db::WorldDb;
-use uo_ecsr::EcsrWorld;
+use uo_ecsr::{ClaimRecord, DocumentPlacement, EcsrWorld};
 use uo_types::{Facet, Layer, Point3D};
 
 #[test]
@@ -42,6 +42,44 @@ fn live_world_survives_a_save_and_reload_from_disk() {
     world.set_hostile(hero, foe).expect("hostile");
     world.join_faction(hero, "Britain").expect("faction");
 
+    let deed = world
+        .issue_document(
+            hero,
+            Some("deed"),
+            "Market Stall Deed",
+            ClaimRecord {
+                subject: foe,
+                beneficiary: hero,
+                obligation_amount: 500,
+                claim_label: "Market Stall #1".to_string(),
+                revoked: false,
+            },
+            DocumentPlacement::Container { container: pack },
+        )
+        .expect("issue deed");
+    world.seal_document(hero, deed).expect("seal deed");
+    let forged = world
+        .forge_document(
+            foe,
+            hero,
+            Some("contract"),
+            "Forged IOU",
+            ClaimRecord {
+                subject: hero,
+                beneficiary: foe,
+                obligation_amount: 900,
+                claim_label: "Forged Debt".to_string(),
+                revoked: false,
+            },
+            725,
+            DocumentPlacement::Ground {
+                facet: Facet::Felucca,
+                pos: Point3D::new(1498, 1629, 10),
+            },
+        )
+        .expect("forge iou");
+    world.break_seal(foe, forged).expect("break seal");
+
     let dir = std::env::temp_dir().join(format!("uo-db-ecsr-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
     let path = dir.join("world.db");
@@ -65,8 +103,13 @@ fn live_world_survives_a_save_and_reload_from_disk() {
     assert!(restored.are_hostile(foe, hero).expect("symmetric"));
     assert_eq!(
         restored.items_in_container(pack).expect("pack"),
-        vec![sword]
+        vec![sword, deed]
     );
+    assert_eq!(restored.claims_backing(foe).expect("backing"), vec![deed]);
+    assert_eq!(restored.issued_by(forged).expect("forged by"), Some(foe));
+    let forged_check = restored.inspect_claim(forged, 800).expect("inspect forged");
+    assert!(!forged_check.appears_enforceable);
+    assert!(!forged_check.seal_intact);
 
     std::fs::remove_dir_all(&dir).expect("cleanup");
 }

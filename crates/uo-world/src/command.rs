@@ -8,8 +8,8 @@
 use tracing::warn;
 use uo_data::{ClientData, StepOutcome};
 use uo_ecsr::{
-    Body, CharacterLook, CommandRejection, Creature, EcsrWorld, GameCommand, Hue, Name, Skills,
-    SnapshotComponent, Weight,
+    Body, CharacterLook, ClaimRecord, CommandRejection, Creature, DropTarget, EcsrWorld,
+    GameCommand, Hue, Name, Skills, SnapshotComponent, Weight,
 };
 use uo_types::{Direction, Facet, Point3D, SKILL_COUNT, Serial};
 
@@ -212,6 +212,113 @@ pub(crate) fn execute(
             .set_war_mode(*mobile, *war_mode)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::LiftItem { mobile, item } => world
+            .lift_item(*mobile, *item)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::DropItem {
+            mobile,
+            item,
+            target,
+        } => match *target {
+            DropTarget::Ground { facet, pos } => world
+                .drop_item_on_ground(*mobile, *item, facet, pos)
+                .map(|()| None)
+                .map_err(|err| failed(command, &err)),
+            DropTarget::Container { container } => world
+                .drop_item_in_container(*mobile, *item, container)
+                .map(|()| None)
+                .map_err(|err| failed(command, &err)),
+        },
+        GameCommand::EquipItem {
+            mobile,
+            item,
+            wearer,
+            layer,
+        } => world
+            .equip_item_as(*mobile, *item, *wearer, *layer)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::IssueDocument {
+            issuer,
+            prefab,
+            name,
+            subject,
+            beneficiary,
+            obligation_amount,
+            claim_label,
+            placement,
+        } => world
+            .issue_document(
+                *issuer,
+                prefab.as_deref(),
+                name.clone(),
+                ClaimRecord {
+                    subject: *subject,
+                    beneficiary: *beneficiary,
+                    obligation_amount: *obligation_amount,
+                    claim_label: claim_label.clone(),
+                    revoked: false,
+                },
+                *placement,
+            )
+            .map(Some)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::SealDocument { issuer, document } => world
+            .seal_document(*issuer, *document)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::ForgeDocument {
+            forger,
+            purported_issuer,
+            prefab,
+            name,
+            subject,
+            beneficiary,
+            obligation_amount,
+            claim_label,
+            forged_quality,
+            placement,
+        } => world
+            .forge_document(
+                *forger,
+                *purported_issuer,
+                prefab.as_deref(),
+                name.clone(),
+                ClaimRecord {
+                    subject: *subject,
+                    beneficiary: *beneficiary,
+                    obligation_amount: *obligation_amount,
+                    claim_label: claim_label.clone(),
+                    revoked: false,
+                },
+                *forged_quality,
+                *placement,
+            )
+            .map(Some)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::BreakSeal { actor, document } => world
+            .break_seal(*actor, *document)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::DestroyDocument { actor, document } => world
+            .destroy_document(*actor, *document)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::VerifyClaim {
+            verifier,
+            document,
+            scrutiny_skill,
+        } => {
+            if !world.contains(*verifier) {
+                return Err(failed(command, &"unknown verifier"));
+            }
+            match world.inspect_claim(*document, *scrutiny_skill) {
+                Ok(inspection) if inspection.appears_enforceable => Ok(None),
+                Ok(_) => Err(CommandRejection::Failed),
+                Err(err) => Err(failed(command, &err)),
+            }
+        }
     }
 }
 

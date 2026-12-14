@@ -43,11 +43,15 @@ pub enum ComponentKind {
     Creature,
     /// Units in a stack.
     Amount,
+    /// Physical written claim on a document item.
+    ClaimRecord,
+    /// Physical wax or stamped seal on a document item.
+    AuthoritySeal,
 }
 
 impl ComponentKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 17] = [
         Self::Name,
         Self::Position,
         Self::Facing,
@@ -63,6 +67,8 @@ impl ComponentKind {
         Self::Skills,
         Self::Creature,
         Self::Amount,
+        Self::ClaimRecord,
+        Self::AuthoritySeal,
     ];
 
     /// Stable storage key, identical to [`SnapshotComponent::type_name`] for the same type.
@@ -84,6 +90,8 @@ impl ComponentKind {
             Self::Skills => "Skills",
             Self::Creature => "Creature",
             Self::Amount => "Amount",
+            Self::ClaimRecord => "ClaimRecord",
+            Self::AuthoritySeal => "AuthoritySeal",
         }
     }
 
@@ -178,6 +186,8 @@ impl SnapshotComponent {
             Self::Skills(_) => ComponentKind::Skills,
             Self::Creature(_) => ComponentKind::Creature,
             Self::Amount(_) => ComponentKind::Amount,
+            Self::ClaimRecord(_) => ComponentKind::ClaimRecord,
+            Self::AuthoritySeal(_) => ComponentKind::AuthoritySeal,
         }
     }
 }
