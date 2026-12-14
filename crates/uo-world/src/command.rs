@@ -9,18 +9,24 @@ use tracing::warn;
 use uo_data::{ClientData, StepOutcome};
 use uo_ecsr::{
     Body, CharacterLook, ClaimRecord, CommandRejection, Creature, DropTarget, EcsrWorld,
-    GameCommand, Hue, Name, Skills, SnapshotComponent, Weight,
+    GameCommand, Hue, MindAction, Name, Skills, SnapshotComponent, Weight,
 };
 use uo_types::{Direction, Facet, Point3D, SKILL_COUNT, Serial};
 
-/// What a command needs to know about the shard besides the world: the terrain (if loaded) and
-/// where new characters appear.
+/// Maximum age (in simulation ticks) of an `ObservationDigest` before a [`GameCommand::MindAct`]
+/// is rejected as [`CommandRejection::StaleMindCommand`].
+pub const MAX_MIND_STALENESS_TICKS: u64 = 50;
+
+/// What a command needs to know about the shard besides the world: the terrain (if loaded),
+/// where new characters appear, and the deterministic simulation tick.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CommandRules<'a> {
     /// Client terrain; `None` keeps the flat world where every step is accepted at constant Z.
     pub terrain: Option<&'a ClientData>,
     /// Configured spawn facet and tile.
     pub spawn: (Facet, Point3D),
+    /// Current simulation tick (from `ShardState::tick` live or `LoggedCommand::tick` on replay).
+    pub tick: u64,
 }
 
 impl CommandRules<'_> {
@@ -212,6 +218,96 @@ pub(crate) fn execute(
             .set_war_mode(*mobile, *war_mode)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::SpawnCollective { name, kind } => world
+            .spawn_collective(name.clone(), kind.clone())
+            .map(Some)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::SpawnCrisis {
+            name,
+            facet,
+            center,
+            radius,
+            intensity,
+            stage,
+        } => world
+            .spawn_crisis(name.clone(), *facet, *center, *radius, *intensity, *stage)
+            .map(Some)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::SetSocialRelation {
+            subject,
+            target,
+            relation,
+        } => world
+            .set_social_relation(*subject, *target, *relation)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::RemoveSocialRelation {
+            subject,
+            target,
+            kind,
+        } => world
+            .remove_social_relation(*subject, *target, *kind)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::SetCrisisStage {
+            crisis,
+            stage,
+            intensity,
+        } => world
+            .set_crisis_stage(*crisis, *stage, *intensity)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::RecomputeCollectiveAggregates { collective } => world
+            .recompute_collective_aggregates(*collective)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::AssignMind {
+            mobile,
+            tier,
+            budget,
+            plan_due_tick,
+        } => world
+            .assign_mind(*mobile, *tier, *budget, *plan_due_tick)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::SetMindTier {
+            mobile, new_tier, ..
+        } => world
+            .set_mind_tier(*mobile, *new_tier)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::MindAct {
+            mobile,
+            based_on_tick,
+            action,
+            cause,
+        } => execute_mind_act(
+            world,
+            rules,
+            *mobile,
+            *based_on_tick,
+            action,
+            &cause.provider,
+        ),
+        GameCommand::RecordChronicle {
+            chronicler,
+            facet,
+            at,
+            title,
+            body,
+            source_op_id,
+        } => world
+            .spawn_chronicle_book(
+                *chronicler,
+                *facet,
+                *at,
+                title.clone(),
+                body.clone(),
+                rules.tick,
+                *source_op_id,
+            )
+            .map(Some)
+            .map_err(|err| failed(command, &err)),
         GameCommand::LiftItem { mobile, item } => world
             .lift_item(*mobile, *item)
             .map(|_| None)
@@ -320,6 +416,100 @@ pub(crate) fn execute(
             }
         }
     }
+}
+
+fn execute_mind_act(
+    world: &mut EcsrWorld,
+    rules: CommandRules<'_>,
+    mobile: Serial,
+    based_on_tick: u64,
+    action: &MindAction,
+    provider: &str,
+) -> Result<Option<Serial>, CommandRejection> {
+    if !world.contains(mobile) {
+        return Err(CommandRejection::StaleMindCommand);
+    }
+    let Ok(Some(_mind)) = world.mind(mobile) else {
+        return Err(CommandRejection::StaleMindCommand);
+    };
+    if based_on_tick > rules.tick
+        || rules.tick.saturating_sub(based_on_tick) > MAX_MIND_STALENESS_TICKS
+    {
+        return Err(CommandRejection::StaleMindCommand);
+    }
+
+    match action {
+        MindAction::AdjustOpinion { target, delta } => {
+            if *target == mobile || !world.contains(*target) {
+                return Err(CommandRejection::StaleMindCommand);
+            }
+            world
+                .adjust_opinion(mobile, *target, *delta)
+                .map_err(|err| {
+                    warn!(%mobile, %target, %err, "mind AdjustOpinion rejected");
+                    CommandRejection::StaleMindCommand
+                })?;
+        }
+        MindAction::SetTrade { target } => {
+            if *target == mobile || !world.contains(*target) {
+                return Err(CommandRejection::StaleMindCommand);
+            }
+            world.set_trades_with(mobile, *target).map_err(|err| {
+                warn!(%mobile, %target, %err, "mind SetTrade rejected");
+                CommandRejection::StaleMindCommand
+            })?;
+        }
+        MindAction::AdvanceCrisis { crisis, stage } => {
+            let Ok(Some(current)) = world.crisis(*crisis) else {
+                return Err(CommandRejection::StaleMindCommand);
+            };
+            if *stage <= current.stage {
+                return Err(CommandRejection::StaleMindCommand);
+            }
+            world
+                .set_crisis_stage(*crisis, *stage, None)
+                .map_err(|_| CommandRejection::StaleMindCommand)?;
+        }
+        MindAction::Proclaim { text } => {
+            if text.trim().is_empty() {
+                return Err(CommandRejection::Failed);
+            }
+        }
+        MindAction::AdjustRenown { target, delta } => {
+            if !world.contains(*target) || world.mind(*target).ok().flatten().is_none() {
+                return Err(CommandRejection::StaleMindCommand);
+            }
+            world
+                .adjust_renown(*target, *delta)
+                .map_err(|_| CommandRejection::StaleMindCommand)?;
+        }
+        MindAction::StepToward { direction, running } => {
+            match rules.resolve_terrain_step(world, mobile, *direction) {
+                Some(None) => return Err(CommandRejection::Blocked),
+                Some(Some(position)) => world
+                    .move_mobile(mobile, *direction, *running)
+                    .and_then(|snap| world.set_mobile_position(mobile, snap.facet, position))
+                    .map_err(|_| CommandRejection::StaleMindCommand)?,
+                None => {
+                    world
+                        .move_mobile(mobile, *direction, *running)
+                        .map_err(|_| CommandRejection::StaleMindCommand)?;
+                }
+            }
+        }
+    }
+
+    if let Ok(Some(mut updated)) = world.mind(mobile) {
+        updated.last_wake_tick = rules.tick;
+        updated.plan_due_tick = rules
+            .tick
+            .saturating_add(crate::minds::default_plan_cadence(updated.tier));
+        if provider != "rules" && updated.budget_remaining > 0 {
+            updated.budget_remaining -= 1;
+        }
+        let _ = world.set_mind(mobile, updated);
+    }
+    Ok(None)
 }
 
 /// Whether every item of `look` goes on its own layer.

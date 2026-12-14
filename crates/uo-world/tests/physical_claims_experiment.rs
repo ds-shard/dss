@@ -128,7 +128,7 @@ async fn forged_charter_and_stolen_debt_counterfactual_experiment() {
         })
         .expect("spawn strongbox")
         .expect("strongbox serial");
-    shard.step_tick().await; // Tick 1
+    shard.step_default_tick().await; // Tick 1
 
     // Tick 2: Issue & seal authentic physical claims.
     let mut claims_issued = 0usize;
@@ -214,7 +214,7 @@ async fn forged_charter_and_stolen_debt_counterfactual_experiment() {
             via_container: Some(strongbox),
         }
     );
-    shard.step_tick().await; // Tick 2
+    shard.step_default_tick().await; // Tick 2
 
     // Tick 3: Thief moves east toward strongbox, lifts the physical Debt IOU, stashes it in pack.
     shard
@@ -267,7 +267,7 @@ async fn forged_charter_and_stolen_debt_counterfactual_experiment() {
             via_container: Some(thief_pack),
         }
     );
-    shard.step_tick().await; // Tick 3 == Fork Point T!
+    shard.step_default_tick().await; // Tick 3 == Fork Point T!
 
     let fork_tick = shard.tick();
     assert_eq!(fork_tick, 3);
@@ -309,7 +309,7 @@ async fn forged_charter_and_stolen_debt_counterfactual_experiment() {
         branch_a_audit.is_err(),
         "Branch A: destroyed debt IOU makes debt unenforceable"
     );
-    shard.step_tick().await; // Tick 4 on Branch 0
+    shard.step_default_tick().await; // Tick 4 on Branch 0
     drop(shard);
 
     // Replay Branch 0 end-to-end and verify 0 divergence.
@@ -377,7 +377,7 @@ async fn forged_charter_and_stolen_debt_counterfactual_experiment() {
             .expect("forged doc serial");
         forged_docs.push((doc, quality, amount));
     }
-    fork_shard.step_tick().await; // Tick 4 on Branch 1
+    fork_shard.step_default_tick().await; // Tick 4 on Branch 1
 
     // Sweep Bailiff scrutiny across [200, 500, 800] via causal VerifyClaim commands.
     let scrutiny_levels = [200_u16, 500, 800];
@@ -430,7 +430,7 @@ async fn forged_charter_and_stolen_debt_counterfactual_experiment() {
         );
         sweep_metrics.push(stats);
     }
-    fork_shard.step_tick().await; // Tick 5 on Branch 1
+    fork_shard.step_default_tick().await; // Tick 5 on Branch 1
 
     let branch_b_intact_authentic = [guild_charter]
         .into_iter()

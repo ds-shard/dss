@@ -64,6 +64,7 @@ fn rich_snapshot_round_trips_exactly() -> Result<(), DbError> {
         uo_ecsr::SerialCursors {
             next_mobile: 7,
             next_item: 0x4000_0021,
+            next_social: 0x8000_0000,
         }
     );
     assert_eq!(loaded.entities.iter().filter(|e| e.mobile).count(), 3);
@@ -241,12 +242,29 @@ fn saved_rows_follow_the_relational_layout() -> Result<(), DbError> {
         )
     );
 
-    let meta: (i64, i64, i64, i64) = db.conn.query_row(
-        "SELECT id, format_version, next_mobile, next_item FROM world_meta",
+    let meta: (i64, i64, i64, i64, i64) = db.conn.query_row(
+        "SELECT id, format_version, next_mobile, next_item, next_social FROM world_meta",
         [],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
+        },
     )?;
-    assert_eq!(meta, (1, 1, 7, i64::from(0x4000_0021)));
+    assert_eq!(
+        meta,
+        (
+            1,
+            i64::from(SNAPSHOT_FORMAT_VERSION),
+            7,
+            i64::from(0x4000_0021),
+            i64::from(0x8000_0000u32),
+        )
+    );
     Ok(())
 }
 
@@ -421,7 +439,7 @@ fn rejected_save_leaves_the_previous_world_untouched() -> Result<(), DbError> {
 
 #[test]
 fn save_rejects_every_other_snapshot_format_version() -> Result<(), DbError> {
-    for found in [0, 2, u32::MAX] {
+    for found in [0, 1, 3, u32::MAX] {
         let mut db = WorldDb::open_in_memory()?;
         let mut snapshot = rich_snapshot();
         snapshot.format_version = found;
@@ -781,7 +799,7 @@ fn unknown_relation_rows_are_rejected() -> Result<(), DbError> {
 fn malformed_world_metadata_is_rejected() -> Result<(), DbError> {
     for (sql, found) in [
         ("UPDATE world_meta SET format_version = 0", 0),
-        ("UPDATE world_meta SET format_version = 2", 2),
+        ("UPDATE world_meta SET format_version = 1", 1),
         ("UPDATE world_meta SET format_version = 99", 99),
     ] {
         let db = saved()?;
@@ -817,6 +835,10 @@ fn malformed_world_metadata_is_rejected() -> Result<(), DbError> {
         (
             "UPDATE world_meta SET next_item = 4294967296",
             "world_meta.next_item",
+        ),
+        (
+            "UPDATE world_meta SET next_social = -1",
+            "world_meta.next_social",
         ),
     ] {
         let db = saved()?;

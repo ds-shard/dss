@@ -2,9 +2,10 @@
 
 use rusqlite::Connection;
 use uo_ecsr::{
-    CharacterLook, CommandRejection, ComponentKind, DocumentPlacement, DropTarget, EcsrWorld, Fact,
-    GameCommand, Hue, RelationKind, RelationTarget, SnapshotComponent, SnapshotRelation, Stats,
-    Temper, WornLook,
+    CausalRecord, CharacterLook, CollectiveRole, CommandRejection, ComponentKind, CrisisStage,
+    DocumentPlacement, DropTarget, EcsrWorld, Fact, GameCommand, Hue, MindAction, MindTier,
+    RelationData, RelationKind, RelationTarget, SnapshotComponent, SnapshotRelation,
+    SocialRelation, Stats, Temper, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock};
 
@@ -60,6 +61,17 @@ fn every_kind_of_fact() -> Vec<Fact> {
             Some(0x0035),
         )
         .expect("gold");
+    let guild = world
+        .spawn_collective("MerchantsGuild", "guild")
+        .expect("guild");
+    world
+        .join_collective(hero, guild, CollectiveRole::Founder)
+        .expect("join collective");
+    world.set_opinion(hero, ann, 500).expect("opinion");
+    world.set_owes(ann, guild, 200).expect("owes");
+    world
+        .recompute_collective_aggregates(guild)
+        .expect("recompute");
     let mut facts = world.drain_facts();
     // Written by the shard for a session mobile, never by a world method.
     facts.push(Fact::ReserveSerial {
@@ -73,6 +85,7 @@ fn kinds(facts: &[Fact]) -> Vec<&'static str> {
         .iter()
         .map(|fact| match fact {
             Fact::Spawn { .. } => "Spawn",
+            Fact::SpawnSocial { .. } => "SpawnSocial",
             Fact::Despawn { .. } => "Despawn",
             Fact::SetComponent { .. } => "SetComponent",
             Fact::RemoveComponent { .. } => "RemoveComponent",
@@ -122,6 +135,7 @@ fn every_fact_kind_round_trips_through_the_log() -> Result<(), DbError> {
             "ReserveSerial",
             "SetComponent",
             "Spawn",
+            "SpawnSocial",
         ],
         "the scenario covers every fact kind"
     );
@@ -166,7 +180,18 @@ fn fact_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             subject: Serial::new(0x4000_0001),
             kind: RelationKind::ContainedIn,
             target: RelationTarget::Entity(Serial::new(1)),
+            data: None,
         }),
+        Fact::AddRelation(SnapshotRelation {
+            subject: Serial::new(1),
+            kind: RelationKind::Opinion,
+            target: RelationTarget::Entity(Serial::new(2)),
+            data: Some(RelationData::Opinion(-250)),
+        }),
+        Fact::SpawnSocial {
+            serial: Serial::new(0x8000_0000),
+            prefab: None,
+        },
         Fact::DefineFaction {
             name: "Britain".to_string(),
         },
@@ -204,6 +229,11 @@ fn fact_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             5,
             r#"{"subject":"0x40000001","relation":"ContainedIn","object":"serial:0x00000001"}"#,
         ),
+        (
+            5,
+            r#"{"subject":"0x00000001","relation":"Opinion","object":"serial:0x00000002","payload":{"score":-250}}"#,
+        ),
+        (10, r#"{"serial":"0x80000000","prefab":null}"#),
         (7, r#"{"name":"Britain"}"#),
         (2, r#"{"serial":"0x40000001"}"#),
         (8, r#"{"serial":"0x00000002"}"#),
@@ -622,6 +652,106 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             },
             Err(CommandRejection::Failed),
         ),
+        record(
+            GameCommand::SpawnCollective {
+                name: "MerchantsGuild".to_string(),
+                kind: "guild".to_string(),
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::SetSocialRelation {
+                subject: mobile,
+                target: Serial::new(0x8000_0000),
+                relation: SocialRelation::CollectiveMember(CollectiveRole::Founder),
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::RemoveSocialRelation {
+                subject: mobile,
+                target: Serial::new(2),
+                kind: RelationKind::Knows,
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::SetCrisisStage {
+                crisis: Serial::new(0x8000_0001),
+                stage: CrisisStage::Peak,
+                intensity: Some(900),
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::RecomputeCollectiveAggregates {
+                collective: Serial::new(0x8000_0000),
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::SpawnCrisis {
+                name: "Miasma".to_string(),
+                facet: Some(Facet::Felucca),
+                center: Point3D::new(1500, 1620, 0),
+                radius: 24,
+                intensity: 300,
+                stage: CrisisStage::Seed,
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::AssignMind {
+                mobile: Serial::new(1),
+                tier: MindTier::Notable,
+                budget: 5,
+                plan_due_tick: 40,
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::SetMindTier {
+                mobile: Serial::new(1),
+                new_tier: MindTier::Prominent,
+                reason: "rallied militia".to_string(),
+                diegetic_signifier: "Herald proclaims hero".to_string(),
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::MindAct {
+                mobile: Serial::new(1),
+                based_on_tick: 10,
+                action: MindAction::AdjustOpinion {
+                    target: Serial::new(2),
+                    delta: 150,
+                },
+                cause: CausalRecord {
+                    provider: "jev-sim".to_string(),
+                    release: "jev-1.14.0-sim".to_string(),
+                    question: "How should hero respond?".to_string(),
+                    digest_hash: 0x1234_5678_9ABC_DEF0,
+                    distribution: vec![
+                        ("AdjustOpinion".to_string(), 7500),
+                        ("Proclaim".to_string(), 2500),
+                    ],
+                    summary: "Ally aided during skirmish".to_string(),
+                    diegetic_signifier: "Aldric salutes Brenna".to_string(),
+                },
+            },
+            Err(CommandRejection::StaleMindCommand),
+        ),
+        record(
+            GameCommand::RecordChronicle {
+                chronicler: Serial::new(3),
+                facet: Facet::Felucca,
+                at: Point3D::new(1495, 1629, 10),
+                title: "Chronicle of Britain".to_string(),
+                body: "Hero stood firm.".to_string(),
+                source_op_id: 99,
+            },
+            Ok(()),
+        ),
     ]
 }
 
@@ -756,10 +886,11 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
     assert_eq!(
         kinds,
         [
-            100, 102, 102, 103, 101, 104, 105, 106, 104, 107, 108, 109, 110, 111, 111
+            100, 102, 102, 103, 101, 104, 105, 106, 104, 107, 108, 109, 110, 111, 111, 120, 121,
+            122, 123, 124, 125, 150, 151, 152, 153
         ]
     );
-    let payloads: Vec<String> = (1..=15).map(|id| payload_of(&db, id)).collect();
+    let payloads: Vec<String> = (1..=25).map(|id| payload_of(&db, id)).collect();
     assert_eq!(
         payloads,
         [
@@ -795,6 +926,21 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
                 r#"{"item_type":"Nowhere","facet":3,"at":{"x":1,"y":2,"z":3},"amount":1,"#,
                 r#""result":"failed"}"#
             ),
+            r#"{"name":"MerchantsGuild","kind":"guild","result":"ok"}"#,
+            r#"{"subject":"0x00000001","target":"0x80000000","relation":"CollectiveMember","role":"founder","result":"ok"}"#,
+            r#"{"subject":"0x00000001","target":"0x00000002","relation":"Knows","result":"ok"}"#,
+            r#"{"crisis":"0x80000001","stage":"peak","intensity":900,"result":"ok"}"#,
+            r#"{"collective":"0x80000000","result":"ok"}"#,
+            r#"{"name":"Miasma","facet":0,"center":{"x":1500,"y":1620,"z":0},"radius":24,"intensity":300,"stage":"seed","result":"ok"}"#,
+            r#"{"mobile":"0x00000001","tier":"notable","budget":5,"plan_due_tick":40,"result":"ok"}"#,
+            r#"{"mobile":"0x00000001","new_tier":"prominent","reason":"rallied militia","diegetic_signifier":"Herald proclaims hero","result":"ok"}"#,
+            concat!(
+                r#"{"mobile":"0x00000001","based_on_tick":10,"action":{"type":"AdjustOpinion","target":"0x00000002","delta":150},"#,
+                r#""cause":{"provider":"jev-sim","release":"jev-1.14.0-sim","question":"How should hero respond?","#,
+                r#""digest_hash":1311768467463790320,"distribution":[{"label":"AdjustOpinion","bps":7500},{"label":"Proclaim","bps":2500}],"#,
+                r#""summary":"Ally aided during skirmish","diegetic_signifier":"Aldric salutes Brenna"},"result":"stale_mind_command"}"#
+            ),
+            r#"{"chronicler":"0x00000003","facet":0,"at":{"x":1495,"y":1629,"z":10},"title":"Chronicle of Britain","body":"Hero stood firm.","source_op_id":99,"result":"ok"}"#,
         ]
     );
     Ok(())
@@ -851,9 +997,9 @@ fn a_batch_of_commands_alone_is_written_and_counts_toward_the_checkpoint() -> Re
 fn malformed_command_rows_are_errors_that_name_the_row() -> Result<(), DbError> {
     let planted = [
         (
-            "150",
+            "199",
             r#"{"mobile":"0x00000001","result":"ok"}"#,
-            "unknown op kind 150",
+            "unknown op kind 199",
         ),
         ("101", r#"{"mobile":"0x00000001"}"#, "malformed payload"),
         (

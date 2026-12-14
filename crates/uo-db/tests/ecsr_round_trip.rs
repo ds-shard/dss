@@ -2,7 +2,7 @@
 #![allow(clippy::expect_used)]
 
 use uo_db::WorldDb;
-use uo_ecsr::{ClaimRecord, DocumentPlacement, EcsrWorld};
+use uo_ecsr::{ClaimRecord, CollectiveRole, CrisisStage, DocumentPlacement, EcsrWorld, MindTier};
 use uo_types::{Facet, Layer, Point3D};
 
 #[test]
@@ -200,5 +200,113 @@ fn recovery_replays_logged_facts_onto_the_newest_checkpoint() {
     assert_eq!(restored.snapshot(), world.snapshot());
     assert_eq!(restored.held_item(hero), Some(gem));
 
+    std::fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn dense_social_relations_collectives_and_crises_round_trip_through_sqlite() {
+    let dir = std::env::temp_dir().join(format!("uo-db-social-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("social.db");
+    let mut db = WorldDb::open(&path).expect("open");
+
+    let mut world = EcsrWorld::new();
+    db.save_checkpoint(&world.snapshot(), 0)
+        .expect("checkpoint 0");
+    world.set_fact_recording(true);
+
+    let alice = world
+        .spawn_mobile(
+            "Alice",
+            Some("Human"),
+            Facet::Felucca,
+            Point3D::new(1495, 1629, 10),
+            None,
+        )
+        .expect("alice");
+    let bob = world
+        .spawn_mobile(
+            "Bob",
+            Some("Human"),
+            Facet::Felucca,
+            Point3D::new(1497, 1629, 10),
+            None,
+        )
+        .expect("bob");
+    let guild = world
+        .spawn_collective("MerchantsGuild", "guild")
+        .expect("guild");
+    let polity = world
+        .spawn_collective("BritainPolity", "polity")
+        .expect("polity");
+    let crisis = world
+        .spawn_crisis(
+            "Miasma",
+            Some(Facet::Felucca),
+            Point3D::new(1500, 1630, 10),
+            20,
+            400,
+            CrisisStage::Escalation,
+        )
+        .expect("crisis");
+
+    world.set_knows(alice, bob).expect("knows");
+    world.set_opinion(alice, bob, -450).expect("opinion");
+    world.set_owes(bob, guild, 750).expect("owes");
+    world.set_trades_with(alice, bob).expect("trades");
+    world
+        .join_collective(alice, guild, CollectiveRole::Founder)
+        .expect("founder");
+    world
+        .join_collective(guild, polity, CollectiveRole::Agent)
+        .expect("nested");
+    world
+        .join_collective(guild, crisis, CollectiveRole::Dependent)
+        .expect("crisis link");
+    world
+        .recompute_collective_aggregates(guild)
+        .expect("recompute");
+    world
+        .assign_mind(alice, MindTier::Prominent, 20, 50)
+        .expect("assign mind");
+    world.adjust_renown(alice, 120).expect("renown");
+    world
+        .spawn_chronicle_book(
+            alice,
+            Facet::Felucca,
+            Point3D::new(1496, 1629, 10),
+            "Chronicle of Britain".to_string(),
+            "Alice founded the MerchantsGuild.".to_string(),
+            1,
+            10,
+        )
+        .expect("chronicle book");
+
+    db.append_facts(1, &world.drain_facts()).expect("append");
+    let snap = world.snapshot();
+    db.save_world(&snap).expect("save");
+    db.checkpoint().expect("wal");
+
+    let loaded = db.load_world().expect("load").expect("world");
+    assert_eq!(loaded, snap, "SQLite snapshot round-trip must be lossless");
+    let restored = EcsrWorld::from_snapshot(&loaded).expect("restore");
+    assert_eq!(restored.opinion_of(alice, bob).expect("op"), Some(-450));
+    assert_eq!(restored.owes(bob, guild).expect("owes"), Some(750));
+    assert_eq!(
+        restored.collective_role(guild, polity).expect("nested"),
+        Some(CollectiveRole::Agent)
+    );
+    assert_eq!(
+        restored
+            .collective(guild)
+            .expect("collective")
+            .map(|c| c.wealth),
+        Some(750)
+    );
+
+    let recovery = db.load_recovery().expect("recovery").expect("some");
+    assert_eq!(recovery.snapshot, snap);
+
+    drop(db);
     std::fs::remove_dir_all(&dir).expect("cleanup");
 }

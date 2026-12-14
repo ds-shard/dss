@@ -11,18 +11,21 @@ pub mod visibility;
 pub mod world;
 
 pub use command::{
-    CharacterLook, CommandRejection, DocumentPlacement, DropTarget, GameCommand, WornLook,
+    CausalRecord, CharacterLook, CommandRejection, DocumentPlacement, DropTarget, GameCommand,
+    MindAction, SocialRelation, WornLook,
 };
 pub use components::{
-    AlliedWith, Amount, AuthoritySeal, BackedBy, Body, ClaimRecord, ContainedIn, Creature,
-    EquipSlot, EquippedBy, Facing, HeldBy, HostileTo, Hue, InFacet, IssuedBy, ItemTag, LiftOrigin,
-    MemberOf, MobileTag, Name, PlayerCharacter, Position, SerialComponent, SkillValue, Skills,
-    Stats, Targeting, Temper, Vitals, WarMode, Weight,
+    AlliedWith, Amount, AuthoritySeal, BackedBy, Body, ChronicleEntry, ClaimRecord, Collective,
+    CollectiveMember, CollectiveRole, CollectiveTag, ContainedIn, Creature, Crisis, CrisisStage,
+    CrisisTag, EquipSlot, EquippedBy, Facing, HeldBy, HostileTo, Hue, InFacet, IssuedBy, ItemTag,
+    Knows, LiftOrigin, MemberOf, Mind, MindTier, MobileTag, Name, OPINION_MAX, OPINION_MIN,
+    Opinion, Owes, PlayerCharacter, Position, SerialComponent, SkillValue, Skills, Stats,
+    Targeting, Temper, TradesWith, Vitals, WarMode, Weight,
 };
 pub use fact::{ComponentKind, Fact};
 pub use snapshot::{
-    PrefabSnapshot, RelationKind, RelationTarget, SNAPSHOT_FORMAT_VERSION, SerialCursors,
-    SnapshotComponent, SnapshotEntity, SnapshotRelation, WorldSnapshot,
+    PrefabSnapshot, RelationData, RelationKind, RelationTarget, SNAPSHOT_FORMAT_VERSION,
+    SerialCursors, SnapshotComponent, SnapshotEntity, SnapshotRelation, WorldSnapshot,
 };
 pub use spatial::{CELL_SIZE, GridCell, GridEntry, GridKind, SpatialGrid};
 pub use visibility::{ViewDiff, VisibilityTracker};

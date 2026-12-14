@@ -10,12 +10,13 @@
 use uo_types::{Facet, Serial};
 
 use crate::components::{
-    Amount, AuthoritySeal, Body, ClaimRecord, Creature, EquipSlot, Facing, Hue, LiftOrigin, Name,
-    PlayerCharacter, Position, Skills, Stats, Vitals, WarMode, Weight,
+    Amount, AuthoritySeal, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveRole, Creature,
+    Crisis, EquipSlot, Facing, Hue, LiftOrigin, Mind, Name, PlayerCharacter, Position, Skills,
+    Stats, Vitals, WarMode, Weight,
 };
 
 /// Snapshot format version carried by [`WorldSnapshot::format_version`].
-pub const SNAPSHOT_FORMAT_VERSION: u32 = 1;
+pub const SNAPSHOT_FORMAT_VERSION: u32 = 2;
 
 /// One instance-owned (not prefab-inherited) component of a snapped entity or prefab.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +51,14 @@ pub enum SnapshotComponent {
     Creature(Creature),
     /// Units in a stack of an item (RFC-0021).
     Amount(Amount),
+    /// First-class flat-ontology collective entity and its cached aggregates.
+    Collective(Collective),
+    /// First-class crisis entity.
+    Crisis(Crisis),
+    /// Tiered cognitive agency component (RFC-0018).
+    Mind(Mind),
+    /// Physical readable chronicle entry on a book/scroll item (RFC-0018 §7).
+    ChronicleEntry(ChronicleEntry),
     /// Physical written claim on a document item (RFC-0006 B2).
     ClaimRecord(ClaimRecord),
     /// Physical wax or stamped seal on a document item (RFC-0006 B2).
@@ -83,6 +92,17 @@ pub enum RelationKind {
     HeldBy,
     /// `(Targeting, Target)` aim.
     Targeting,
+    /// `DontFragment` acquaintance tag relation `(Knows, Target)`.
+    Knows,
+    /// `DontFragment` signed opinion relation `(Opinion, Target)` with [`RelationData::Opinion`].
+    Opinion,
+    /// `DontFragment` debt relation `(Owes, Creditor)` with [`RelationData::Owes`].
+    Owes,
+    /// `DontFragment` commercial tie tag relation `(TradesWith, Partner)`.
+    TradesWith,
+    /// `DontFragment` collective membership `(CollectiveMember, Collective)` with
+    /// [`RelationData::CollectiveMember`].
+    CollectiveMember,
     /// `(Entity, BackedBy, DocumentItem)` physical evidentiary backing.
     BackedBy,
     /// `(DocumentItem, IssuedBy, AuthorityEntity)` physical authorship/issuance.
@@ -90,6 +110,40 @@ pub enum RelationKind {
 }
 
 impl RelationKind {
+    /// Every relationship kind, in canonical order.
+    pub const ALL: [Self; 15] = [
+        Self::InFacet,
+        Self::ContainedIn,
+        Self::EquippedBy,
+        Self::HostileTo,
+        Self::AlliedWith,
+        Self::MemberOf,
+        Self::HeldBy,
+        Self::Targeting,
+        Self::Knows,
+        Self::Opinion,
+        Self::Owes,
+        Self::TradesWith,
+        Self::CollectiveMember,
+        Self::BackedBy,
+        Self::IssuedBy,
+    ];
+
+    /// Whether this relation carries a [`RelationData`] payload.
+    #[must_use]
+    pub const fn has_data(self) -> bool {
+        matches!(self, Self::Opinion | Self::Owes | Self::CollectiveMember)
+    }
+
+    /// Whether this relation uses `DontFragment` sparse storage in Flecs.
+    #[must_use]
+    pub const fn is_dont_fragment(self) -> bool {
+        matches!(
+            self,
+            Self::Knows | Self::Opinion | Self::Owes | Self::TradesWith | Self::CollectiveMember
+        )
+    }
+
     /// Stable storage key for this relationship, independent of Rust item names.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -102,6 +156,11 @@ impl RelationKind {
             Self::MemberOf => "MemberOf",
             Self::HeldBy => "HeldBy",
             Self::Targeting => "Targeting",
+            Self::Knows => "Knows",
+            Self::Opinion => "Opinion",
+            Self::Owes => "Owes",
+            Self::TradesWith => "TradesWith",
+            Self::CollectiveMember => "CollectiveMember",
             Self::BackedBy => "BackedBy",
             Self::IssuedBy => "IssuedBy",
         }
@@ -110,20 +169,30 @@ impl RelationKind {
     /// Parses a key produced by [`RelationKind::as_str`].
     #[must_use]
     pub fn parse(key: &str) -> Option<Self> {
-        [
-            Self::InFacet,
-            Self::ContainedIn,
-            Self::EquippedBy,
-            Self::HostileTo,
-            Self::AlliedWith,
-            Self::MemberOf,
-            Self::HeldBy,
-            Self::Targeting,
-            Self::BackedBy,
-            Self::IssuedBy,
-        ]
-        .into_iter()
-        .find(|kind| kind.as_str() == key)
+        Self::ALL.into_iter().find(|kind| kind.as_str() == key)
+    }
+}
+
+/// Typed payload carried by a data-bearing [`SnapshotRelation`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum RelationData {
+    /// Signed opinion score (`-1000..=1000`) for [`RelationKind::Opinion`].
+    Opinion(i16),
+    /// Debt amount for [`RelationKind::Owes`].
+    Owes(u32),
+    /// Role held in a collective for [`RelationKind::CollectiveMember`].
+    CollectiveMember(CollectiveRole),
+}
+
+impl RelationData {
+    /// The [`RelationKind`] this payload belongs to.
+    #[must_use]
+    pub const fn kind(self) -> RelationKind {
+        match self {
+            Self::Opinion(_) => RelationKind::Opinion,
+            Self::Owes(_) => RelationKind::Owes,
+            Self::CollectiveMember(_) => RelationKind::CollectiveMember,
+        }
     }
 }
 
@@ -187,16 +256,20 @@ pub struct SnapshotRelation {
     pub kind: RelationKind,
     /// What it points at.
     pub target: RelationTarget,
+    /// Optional pair payload for data-bearing relations (`Opinion`, `Owes`, `CollectiveMember`).
+    pub data: Option<RelationData>,
 }
 
 impl SnapshotRelation {
-    /// Canonical ordering key: subject, then relationship, then [`RelationTarget::object_key`].
+    /// Canonical ordering key: subject, then relationship, then [`RelationTarget::object_key`],
+    /// then optional payload.
     #[must_use]
-    pub fn sort_key(&self) -> (u32, &'static str, String) {
+    pub fn sort_key(&self) -> (u32, &'static str, String, Option<RelationData>) {
         (
             self.subject.raw(),
             self.kind.as_str(),
             self.target.object_key(),
+            self.data,
         )
     }
 }
@@ -227,13 +300,15 @@ pub struct PrefabSnapshot {
     pub components: Vec<SnapshotComponent>,
 }
 
-/// Next free serial per UO serial range, so reloaded worlds never reuse a live serial.
+/// Next free serial per entity range, so reloaded worlds never reuse a live serial.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SerialCursors {
     /// Next mobile serial (`0x0000_0001..=0x3FFF_FFFF`).
     pub next_mobile: u32,
     /// Next item serial (`0x4000_0000..=0x7FFF_FFFF`).
     pub next_item: u32,
+    /// Next social/collective/crisis entity serial (`0x8000_0000..=0xFFFF_FFFE`).
+    pub next_social: u32,
 }
 
 /// A complete, self-describing snapshot of an `EcsrWorld`.
