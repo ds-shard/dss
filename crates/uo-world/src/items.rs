@@ -78,8 +78,8 @@ pub(crate) fn define_commands(world: &EcsrWorld, types: &[ItemType]) -> Vec<Game
 
 /// The [`GameCommand::SpawnItem`]s for every placement whose tile has no item of its type
 /// lying on it, at most [`MAX_PLACEMENTS_PER_TICK`]; the flag says whether more are due. A
-/// placement whose type the world does not define, or whose tile has no surface, places
-/// nothing.
+/// placement whose type the world does not define as an item type, or whose tile has no
+/// surface, places nothing.
 pub(crate) fn place_commands(
     world: &EcsrWorld,
     terrain: Option<&ClientData>,
@@ -87,7 +87,7 @@ pub(crate) fn place_commands(
 ) -> (Vec<GameCommand>, bool) {
     let mut commands = Vec::new();
     for placement in placements {
-        if world.prefab_definition(&placement.item_type).is_none() {
+        if !world.is_item_type(&placement.item_type) {
             continue;
         }
         let planned = commands.iter().any(|command| {

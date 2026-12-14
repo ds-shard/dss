@@ -107,6 +107,10 @@ pub enum EcsrError {
     /// The item is not lying on the ground.
     #[error("{0} is not on the ground")]
     NotOnGround(Serial),
+    /// The prefab is not an item type: it owns more than an item's look (the `Human` prefab
+    /// owns `Stats`, for one).
+    #[error("{0} is not an item type")]
+    NotAnItemType(String),
 }
 
 /// Monotonic allocator respecting UO's strict Mobile vs. Item serial ranges.
@@ -241,13 +245,30 @@ pub struct GroundItemSnapshot {
     pub pos: Point3D,
 }
 
-/// Components only an instance can have, never a prefab: where it is and who plays it.
-const INSTANCE_ONLY: [ComponentKind; 4] = [
+/// Components only an instance can have, never a prefab: where it is, who plays it and how
+/// many units its stack holds.
+const INSTANCE_ONLY: [ComponentKind; 5] = [
     ComponentKind::Position,
     ComponentKind::EquipSlot,
     ComponentKind::LiftOrigin,
     ComponentKind::PlayerCharacter,
+    ComponentKind::Amount,
 ];
+
+/// What an item type may own: the look its items share (RFC-0021).
+const ITEM_TYPE_KINDS: [ComponentKind; 4] = [
+    ComponentKind::Body,
+    ComponentKind::Hue,
+    ComponentKind::Name,
+    ComponentKind::Weight,
+];
+
+/// Whether a prefab owning `components` is an item type.
+fn is_item_type_definition(components: &[SnapshotComponent]) -> bool {
+    components
+        .iter()
+        .all(|c| ITEM_TYPE_KINDS.contains(&c.kind()))
+}
 
 /// Whether `name` can name a prefab: 1 to 64 ASCII letters, digits or underscores, starting
 /// with a letter. Prefab names are Flecs entity names and op-log keys, so they stay plain.
@@ -567,7 +588,7 @@ impl EcsrWorld {
     /// # Errors
     /// [`EcsrError::InvalidPrefab`] for a name [`is_valid_prefab_name`] refuses, a component
     /// listed twice, or a component only an instance can have (`Position`, `EquipSlot`,
-    /// `LiftOrigin`, `PlayerCharacter`).
+    /// `LiftOrigin`, `PlayerCharacter`, `Amount`).
     pub fn define_prefab(
         &mut self,
         name: &str,
@@ -585,6 +606,41 @@ impl EcsrWorld {
         Ok(())
     }
 
+    /// Defines item type `name` with `components` ([`Self::define_prefab`]), which may only
+    /// be an item's look: `Name`, `Body`, `Hue`, `Weight`. A prefab that already owns more,
+    /// like the `Human` the players spawn from, is never turned into an item type.
+    ///
+    /// # Errors
+    /// [`EcsrError::InvalidPrefab`] as for [`Self::define_prefab`] or for a component that is
+    /// not part of an item's look, and [`EcsrError::NotAnItemType`] for a prefab that is not
+    /// one; all before anything changes.
+    pub fn define_item_type(
+        &mut self,
+        name: &str,
+        components: &[SnapshotComponent],
+    ) -> Result<(), EcsrError> {
+        if let Some(component) = components
+            .iter()
+            .find(|c| !ITEM_TYPE_KINDS.contains(&c.kind()))
+        {
+            return Err(EcsrError::InvalidPrefab(format!(
+                "item type {name} cannot carry {}",
+                component.type_name()
+            )));
+        }
+        if self.prefabs.contains_key(name) && !self.is_item_type(name) {
+            return Err(EcsrError::NotAnItemType(name.to_string()));
+        }
+        self.define_prefab(name, components)
+    }
+
+    /// Whether prefab `name` exists and is an item type: it owns nothing but an item's look.
+    #[must_use]
+    pub fn is_item_type(&self, name: &str) -> bool {
+        self.prefab_definition(name)
+            .is_some_and(|components| is_item_type_definition(&components))
+    }
+
     /// The components prefab `name` owns, sorted by type name, or `None` if there is no such
     /// prefab.
     #[must_use]
@@ -599,8 +655,8 @@ impl EcsrWorld {
     /// other than the type's.
     ///
     /// # Errors
-    /// [`EcsrError::UnknownPrefab`], [`EcsrError::ZeroAmount`] or [`EcsrError::OutOfFacet`],
-    /// all before anything changes.
+    /// [`EcsrError::UnknownPrefab`], [`EcsrError::NotAnItemType`], [`EcsrError::ZeroAmount`]
+    /// or [`EcsrError::OutOfFacet`], all before anything changes.
     pub fn spawn_ground_item(
         &mut self,
         prefab: &str,
@@ -613,6 +669,9 @@ impl EcsrWorld {
             .prefabs
             .get(prefab)
             .ok_or_else(|| EcsrError::UnknownPrefab(prefab.to_string()))?;
+        if !self.is_item_type(prefab) {
+            return Err(EcsrError::NotAnItemType(prefab.to_string()));
+        }
         if amount == 0 {
             return Err(EcsrError::ZeroAmount);
         }
@@ -1428,19 +1487,10 @@ impl EcsrWorld {
             )));
         }
         let mut world = Self::new();
+        // A saved prefab owns exactly what it owned when saved, so a seeded one that was
+        // redefined does not get back what `new()` gave it.
         for prefab in &snapshot.prefabs {
-            let id = match world.prefabs.get(&prefab.name) {
-                Some(&id) => id,
-                None => {
-                    let id = world
-                        .world
-                        .prefab_named(&format!("Prefab::{}", prefab.name))
-                        .id();
-                    world.prefabs.insert(prefab.name.clone(), id);
-                    id
-                }
-            };
-            apply_components(world.world.entity_from_id(id), &prefab.components);
+            world.define_prefab_unrecorded(&prefab.name, &prefab.components);
         }
         for name in &snapshot.factions {
             world.ensure_faction(name);
@@ -1514,7 +1564,8 @@ impl EcsrWorld {
             .find_map(|(name, &pid)| (pid == prefab.id()).then(|| name.clone()))
     }
 
-    /// Creates or redefines a prefab with an already checked definition, recording nothing.
+    /// Creates or redefines a prefab with exactly `components` (already checked, or read from a
+    /// snapshot), recording nothing.
     fn define_prefab_unrecorded(&mut self, name: &str, components: &[SnapshotComponent]) {
         let id = match self.prefabs.get(name) {
             Some(&id) => id,

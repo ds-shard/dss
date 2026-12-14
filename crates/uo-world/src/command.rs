@@ -187,7 +187,7 @@ pub(crate) fn execute(
             hue,
             weight,
         } => world
-            .define_prefab(
+            .define_item_type(
                 item_type,
                 &[
                     SnapshotComponent::Name(Name(name.clone())),

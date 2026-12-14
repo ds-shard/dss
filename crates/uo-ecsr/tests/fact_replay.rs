@@ -681,11 +681,47 @@ fn a_bad_item_type_or_ground_item_changes_nothing() {
     ));
     assert!(w.drain_facts().is_empty(), "refusals record nothing");
 
+    let mut stacked = gold_coin(0x0EED);
+    stacked.push(C::Amount(uo_ecsr::Amount(50)));
+    assert!(matches!(
+        w.define_prefab("Gold", &stacked),
+        Err(EcsrError::InvalidPrefab(_))
+    ));
+    // An item type never takes over a prefab that owns more than an item's look.
+    assert_eq!(
+        w.define_item_type("Human", &gold_coin(0x0EED)),
+        Err(EcsrError::NotAnItemType("Human".into()))
+    );
+    assert!(matches!(
+        w.define_item_type("Gold", &[C::Stats(uo_ecsr::Stats::default())]),
+        Err(EcsrError::InvalidPrefab(_))
+    ));
+    assert_eq!(
+        w.spawn_ground_item("Human", Facet::Felucca, here, 1, None),
+        Err(EcsrError::NotAnItemType("Human".into()))
+    );
+    assert!(w.drain_facts().is_empty(), "refusals record nothing");
+
     let bad = Fact::DefinePrefab {
         name: "bad name".into(),
         components: Vec::new(),
     };
     assert!(matches!(w.apply_fact(&bad), Err(EcsrError::InvalidFact(_))));
+}
+
+#[test]
+fn a_redefined_seeded_prefab_keeps_its_definition_through_a_snapshot() {
+    use uo_ecsr::SnapshotComponent as C;
+    let mut w = EcsrWorld::new();
+    w.define_item_type("IronLongsword", &[C::Body(uo_ecsr::Body(0x0F5E))])
+        .expect("redefine");
+    let snapshot = w.snapshot();
+    let restored = EcsrWorld::from_snapshot(&snapshot).expect("restore");
+    assert_eq!(
+        restored.prefab_definition("IronLongsword"),
+        Some(vec![C::Body(uo_ecsr::Body(0x0F5E))])
+    );
+    assert_eq!(restored.snapshot(), snapshot);
 }
 
 #[test]

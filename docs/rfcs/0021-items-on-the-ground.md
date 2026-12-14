@@ -24,9 +24,9 @@ A ground item is a prefab instance that owns `Position`, `InFacet` and, when the
 
 ### 3. Defining a type is a fact and a command
 
-`Fact::DefinePrefab { name, components }` (`OpKind` 9) sets the components a prefab owns to exactly that list, sorted by kind, creating the prefab if it is missing and removing any owned kind left out. A name is 1 to 64 ASCII letters, digits or underscores, starting with a letter; a list with a repeated kind or an instance-only kind (`Position`, `EquipSlot`, `LiftOrigin`, `PlayerCharacter`) is refused before anything changes. The fact is logged only when the definition changes, so a shard that boots with the same types logs nothing.
+`Fact::DefinePrefab { name, components }` (`OpKind` 9) sets the components a prefab owns to exactly that list, sorted by kind, creating the prefab if it is missing and removing any owned kind left out. A name is 1 to 64 ASCII letters, digits or underscores, starting with a letter; a list with a repeated kind or an instance-only kind (`Position`, `EquipSlot`, `LiftOrigin`, `PlayerCharacter`, `Amount`) is refused before anything changes. Restoring a snapshot gives each prefab exactly the components it owned when saved, so a seeded prefab that was redefined does not get back what `EcsrWorld::new()` seeds it with. The fact is logged only when the definition changes, so a shard that boots with the same types logs nothing.
 
-`GameCommand::DefineItemType { item_type, name, graphic, hue, weight }` (`CommandKind` 110) defines an item type from those four values; `GameCommand::SpawnItem { item_type, facet, at, amount, hue }` (`CommandKind` 111) puts one item of a defined type on tile `at`, Z included. Neither has an actor. Like `SpawnCreature`, the placer settles Z from terrain before it makes the command, so a replay puts the item in the same place whatever terrain the replaying build has.
+`GameCommand::DefineItemType { item_type, name, graphic, hue, weight }` (`CommandKind` 110) defines an item type from those four values. An item type owns nothing but an item's look, so a prefab that owns more, like the `Human` players spawn from, can never be redefined as one, and `SpawnItem` refuses it (`NotAnItemType`); `GameCommand::SpawnItem { item_type, facet, at, amount, hue }` (`CommandKind` 111) puts one item of a defined type on tile `at`, Z included. Neither has an actor. Like `SpawnCreature`, the placer settles Z from terrain before it makes the command, so a replay puts the item in the same place whatever terrain the replaying build has.
 
 ### 4. Placements
 
@@ -42,6 +42,7 @@ A player entering the world is sent a World Item for each ground item in view, a
 2. Command replay re-runs them like any other command and reaches the same world (`replay::tests::item_types_and_ground_items_come_back_in_a_replay`).
 3. A shared value is stored once, on its prefab; an instance's snapshot holds only what it set for itself (`ground_items_share_their_type_until_they_set_their_own`).
 4. A refused definition or placement changes nothing and logs no fact (`a_bad_item_type_or_ground_item_changes_nothing`).
+5. A prefab restored from a snapshot owns exactly what it owned when saved (`a_redefined_seeded_prefab_keeps_its_definition_through_a_snapshot`).
 
 ## Alternatives rejected
 
