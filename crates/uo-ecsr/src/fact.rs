@@ -43,11 +43,13 @@ pub enum ComponentKind {
     Creature,
     /// Units in a stack.
     Amount,
+    /// Cross-realm mirror spirit state.
+    MirrorSpirit,
 }
 
 impl ComponentKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Name,
         Self::Position,
         Self::Facing,
@@ -63,6 +65,7 @@ impl ComponentKind {
         Self::Skills,
         Self::Creature,
         Self::Amount,
+        Self::MirrorSpirit,
     ];
 
     /// Stable storage key, identical to [`SnapshotComponent::type_name`] for the same type.
@@ -84,6 +87,7 @@ impl ComponentKind {
             Self::Skills => "Skills",
             Self::Creature => "Creature",
             Self::Amount => "Amount",
+            Self::MirrorSpirit => "MirrorSpirit",
         }
     }
 
@@ -178,6 +182,7 @@ impl SnapshotComponent {
             Self::Skills(_) => ComponentKind::Skills,
             Self::Creature(_) => ComponentKind::Creature,
             Self::Amount(_) => ComponentKind::Amount,
+            Self::MirrorSpirit(_) => ComponentKind::MirrorSpirit,
         }
     }
 }

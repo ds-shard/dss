@@ -16,10 +16,11 @@
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uo_ecsr::{
-    Amount, Body, Creature, EquipSlot, Facing, Hue, LiftOrigin, Name, PlayerCharacter, Position,
-    SkillValue, Skills, SnapshotComponent, Stats, Temper, Vitals, WarMode, Weight,
+    Amount, Body, Creature, EquipSlot, Facing, Hue, LiftOrigin, MirrorPhase, MirrorSpirit, Name,
+    PlayerCharacter, Position, SkillValue, Skills, SnapshotComponent, Stats, Temper, Vitals,
+    WarMode, Weight,
 };
-use uo_types::{Direction, Layer, Notoriety, Point3D, SKILL_COUNT, Serial, SkillLock};
+use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, SKILL_COUNT, Serial, SkillLock};
 
 use crate::error::DbError;
 
@@ -111,6 +112,30 @@ storage_names!(
         SkillLock::Up => "Up",
         SkillLock::Down => "Down",
         SkillLock::Locked => "Locked",
+    }
+);
+
+storage_names!(
+    mirror_phase_name,
+    mirror_phase_from_name,
+    MirrorPhase {
+        MirrorPhase::Latent => "Latent",
+        MirrorPhase::Resonant => "Resonant",
+        MirrorPhase::Manifest => "Manifest",
+        MirrorPhase::Ruptured => "Ruptured",
+    }
+);
+
+storage_names!(
+    facet_name,
+    facet_from_name,
+    Facet {
+        Facet::Felucca => "Felucca",
+        Facet::Trammel => "Trammel",
+        Facet::Ilshenar => "Ilshenar",
+        Facet::Malas => "Malas",
+        Facet::Tokuno => "Tokuno",
+        Facet::TerMur => "TerMur",
     }
 );
 
@@ -239,6 +264,18 @@ struct CreatureJson {
     temper: Option<String>,
 }
 
+/// `{"resonance": 420, "phase": "Resonant", "material_facet": "Felucca",
+/// "mirror_facet": "Malas", "phase_hue": 1170, "anchor_strength": 800}`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MirrorSpiritJson {
+    resonance: u16,
+    phase: String,
+    material_facet: String,
+    mirror_facet: String,
+    phase_hue: u16,
+    anchor_strength: u16,
+}
 /// A [`Temper`] as stored in the database: `None` for calm (the default), its name otherwise.
 pub(crate) fn temper_json(temper: Temper) -> Option<String> {
     (temper != Temper::Calm).then(|| temper.as_str().to_string())
@@ -542,6 +579,79 @@ impl ComponentJson for CreatureJson {
     }
 }
 
+impl ComponentJson for MirrorSpiritJson {
+    type Domain = MirrorSpirit;
+
+    fn from_domain(value: &MirrorSpirit) -> Self {
+        Self {
+            resonance: value.resonance,
+            phase: mirror_phase_name(value.phase).to_string(),
+            material_facet: facet_name(value.material_facet).to_string(),
+            mirror_facet: facet_name(value.mirror_facet).to_string(),
+            phase_hue: value.phase_hue,
+            anchor_strength: value.anchor_strength,
+        }
+    }
+
+    fn into_domain(self, context: &str) -> Result<MirrorSpirit, DbError> {
+        if self.resonance > MirrorSpirit::MAX_SCALE {
+            return Err(DbError::invalid(
+                context,
+                format_args!(
+                    "mirror resonance {} exceeds {}",
+                    self.resonance,
+                    MirrorSpirit::MAX_SCALE
+                ),
+            ));
+        }
+        if self.anchor_strength > MirrorSpirit::MAX_SCALE {
+            return Err(DbError::invalid(
+                context,
+                format_args!(
+                    "mirror anchor_strength {} exceeds {}",
+                    self.anchor_strength,
+                    MirrorSpirit::MAX_SCALE
+                ),
+            ));
+        }
+        let phase = mirror_phase_from_name(&self.phase).ok_or_else(|| {
+            DbError::invalid(
+                context,
+                format_args!("unknown mirror phase {:?}", self.phase),
+            )
+        })?;
+        if phase != MirrorPhase::from_resonance(self.resonance) {
+            return Err(DbError::invalid(
+                context,
+                format_args!(
+                    "mirror phase {:?} does not match resonance {}",
+                    self.phase, self.resonance
+                ),
+            ));
+        }
+        let material_facet = facet_from_name(&self.material_facet).ok_or_else(|| {
+            DbError::invalid(
+                context,
+                format_args!("unknown material_facet {:?}", self.material_facet),
+            )
+        })?;
+        let mirror_facet = facet_from_name(&self.mirror_facet).ok_or_else(|| {
+            DbError::invalid(
+                context,
+                format_args!("unknown mirror_facet {:?}", self.mirror_facet),
+            )
+        })?;
+        Ok(MirrorSpirit {
+            resonance: self.resonance,
+            phase,
+            material_facet,
+            mirror_facet,
+            phase_hue: self.phase_hue,
+            anchor_strength: self.anchor_strength,
+        })
+    }
+}
+
 impl ComponentJson for SkillsJson {
     type Domain = Skills;
 
@@ -679,6 +789,7 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::Skills(value) => encode::<SkillsJson>(value.as_ref()),
         SnapshotComponent::Creature(value) => encode::<CreatureJson>(value),
         SnapshotComponent::Amount(value) => encode::<AmountJson>(value),
+        SnapshotComponent::MirrorSpirit(value) => encode::<MirrorSpiritJson>(value),
     }
 }
 
@@ -710,6 +821,9 @@ pub(crate) fn decode_component(
             .map(|skills| SnapshotComponent::Skills(Box::new(skills))),
         "Creature" => decode::<CreatureJson>(json, context).map(SnapshotComponent::Creature),
         "Amount" => decode::<AmountJson>(json, context).map(SnapshotComponent::Amount),
+        "MirrorSpirit" => {
+            decode::<MirrorSpiritJson>(json, context).map(SnapshotComponent::MirrorSpirit)
+        }
         other => Err(DbError::invalid(
             context,
             format_args!("unknown component type {other:?}"),
@@ -779,7 +893,8 @@ mod tests {
     use super::*;
     use SnapshotComponent::{
         Body as BodyComponent, EquipSlot as EquipSlotComponent, Facing as FacingComponent,
-        Hue as HueComponent, LiftOrigin as LiftOriginComponent, Name as NameComponent,
+        Hue as HueComponent, LiftOrigin as LiftOriginComponent,
+        MirrorSpirit as MirrorSpiritComponent, Name as NameComponent,
         Position as PositionComponent, Stats as StatsComponent, Vitals as VitalsComponent,
         WarMode as WarModeComponent, Weight as WeightComponent,
     };
@@ -857,6 +972,17 @@ mod tests {
                 }),
                 r#"{"Equipped":{"mobile":"0x00000002","layer":"OneHanded"}}"#,
             ),
+            (
+                MirrorSpiritComponent(MirrorSpirit {
+                    resonance: 420,
+                    phase: MirrorPhase::Resonant,
+                    material_facet: Facet::Felucca,
+                    mirror_facet: Facet::Malas,
+                    phase_hue: 1170,
+                    anchor_strength: 800,
+                }),
+                r#"{"resonance":420,"phase":"Resonant","material_facet":"Felucca","mirror_facet":"Malas","phase_hue":1170,"anchor_strength":800}"#,
+            ),
         ]
     }
 
@@ -884,6 +1010,7 @@ mod tests {
                 "Facing",
                 "Hue",
                 "LiftOrigin",
+                "MirrorSpirit",
                 "Name",
                 "Position",
                 "Stats",
@@ -1042,5 +1169,24 @@ mod tests {
             Serial::new(0x4000_0001)
         );
         assert_eq!(parse_serial("1", "ctx").expect("no prefix"), Serial::new(1));
+
+        let err = decode_component(
+            "MirrorSpirit",
+            r#"{"resonance":1001,"phase":"Ruptured","material_facet":"Felucca","mirror_facet":"Malas","phase_hue":38,"anchor_strength":800}"#,
+            "ctx",
+        )
+        .expect_err("resonance above 1000 is rejected");
+        assert!(err.to_string().contains("exceeds 1000"), "{err}");
+
+        let err = decode_component(
+            "MirrorSpirit",
+            r#"{"resonance":420,"phase":"Latent","material_facet":"Felucca","mirror_facet":"Malas","phase_hue":1152,"anchor_strength":800}"#,
+            "ctx",
+        )
+        .expect_err("mismatched phase and resonance is rejected");
+        assert!(
+            err.to_string().contains("does not match resonance"),
+            "{err}"
+        );
     }
 }

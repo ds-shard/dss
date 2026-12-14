@@ -1,7 +1,7 @@
 //! Flecs v4 components and Entity-Entity relationship markers for `notatree-uo`.
 
 use flecs_ecs::prelude::*;
-use uo_types::{Direction, Layer, Notoriety, Point3D, SKILL_COUNT, Serial, SkillLock};
+use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, SKILL_COUNT, Serial, SkillLock};
 
 /// Marker tag identifying a Mobile entity.
 #[derive(Component, Debug, Default, Clone, Copy)]
@@ -47,6 +47,10 @@ pub struct HeldBy;
 /// Exclusive targeting relationship: `(Targeting, Target)` is what a mobile is aiming at.
 #[derive(Component, Debug, Default, Clone, Copy)]
 pub struct Targeting;
+
+/// Symmetric cross-realm entanglement relationship: `(EntityA, EntangledWith, EntityB)`.
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct EntangledWith;
 
 // ---- Core Components ----
 
@@ -261,4 +265,85 @@ pub struct PlayerCharacter {
     pub slot: u8,
     /// Whether a session is playing the character now.
     pub online: bool,
+}
+
+/// Resonance phase of a [`MirrorSpirit`] across the veil (RFC-0006 pillar B4).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum MirrorPhase {
+    /// `0..250`: dormant shimmer across the veil.
+    #[default]
+    Latent,
+    /// `250..600`: sympathetic trembling across entangled anchors.
+    Resonant,
+    /// `600..900`: active spectral manifestation in the mirror facet.
+    Manifest,
+    /// `900..=1000`: veil rupture with sustained cross-realm bleed.
+    Ruptured,
+}
+
+impl MirrorPhase {
+    /// Every phase, in ascending resonance order.
+    pub const ALL: [Self; 4] = [Self::Latent, Self::Resonant, Self::Manifest, Self::Ruptured];
+
+    /// Maps an integer resonance (`0..=1000`) to its [`MirrorPhase`].
+    #[must_use]
+    pub const fn from_resonance(resonance: u16) -> Self {
+        match resonance {
+            0..=249 => Self::Latent,
+            250..=599 => Self::Resonant,
+            600..=899 => Self::Manifest,
+            _ => Self::Ruptured,
+        }
+    }
+
+    /// Default UO palette hue shift for this phase (zero extra art assets).
+    #[must_use]
+    pub const fn spectral_hue(self) -> u16 {
+        match self {
+            Self::Latent => 0x0480,
+            Self::Resonant => 0x0492,
+            Self::Manifest => 0x04F2,
+            Self::Ruptured => 0x0026,
+        }
+    }
+
+    /// Stable storage name (`"Latent"`, `"Resonant"`, `"Manifest"`, `"Ruptured"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Latent => "Latent",
+            Self::Resonant => "Resonant",
+            Self::Manifest => "Manifest",
+            Self::Ruptured => "Ruptured",
+        }
+    }
+
+    /// Parses a phase name produced by [`Self::as_str`].
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| p.as_str() == name)
+    }
+}
+
+/// Cross-realm mirror spirit state attached to an ordinary `MobileTag` or `ItemTag` entity
+/// inhabiting a congruent UO mirror facet (RFC-0006 pillar B4).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MirrorSpirit {
+    /// Current accumulated resonance (`0..=1000`).
+    pub resonance: u16,
+    /// Resonance phase derived from `resonance`.
+    pub phase: MirrorPhase,
+    /// Material world facet mirrored by this spirit (e.g., `Facet::Felucca`).
+    pub material_facet: Facet,
+    /// Congruent mirror facet inhabited by this spirit (e.g., `Facet::Malas`).
+    pub mirror_facet: Facet,
+    /// UO palette hue shift applied to the entity's [`Hue`] on phase transitions.
+    pub phase_hue: u16,
+    /// Coupling weight (`0..=1000`, in thousandths) scaling incoming perturbations.
+    pub anchor_strength: u16,
+}
+
+impl MirrorSpirit {
+    /// Maximum resonance or anchor strength (`1000`).
+    pub const MAX_SCALE: u16 = 1000;
 }

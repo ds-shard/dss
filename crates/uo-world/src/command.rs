@@ -212,6 +212,46 @@ pub(crate) fn execute(
             .set_war_mode(*mobile, *war_mode)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::SpawnMirrorSpirit {
+            name,
+            body,
+            material_facet,
+            mirror_facet,
+            at,
+            phase_hue,
+            anchor_strength,
+        } => world
+            .spawn_mirror_spirit(
+                name.clone(),
+                *body,
+                *material_facet,
+                *mirror_facet,
+                *at,
+                *phase_hue,
+                *anchor_strength,
+            )
+            .map(Some)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::EntangleEntities { a, b } => world
+            .entangle_entities(*a, *b)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::SeverEntanglement { a, b } => world
+            .sever_entanglement(*a, *b)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::PerturbMirror {
+            anchor,
+            intensity,
+            reason: _,
+        } => world
+            .propagate_mirror_perturbation(*anchor, *intensity)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::StepMirrorPhase { decay } => {
+            let _ = world.step_mirror_resonance(*decay);
+            Ok(None)
+        }
     }
 }
 

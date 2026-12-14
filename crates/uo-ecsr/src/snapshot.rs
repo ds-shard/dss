@@ -10,8 +10,8 @@
 use uo_types::{Facet, Serial};
 
 use crate::components::{
-    Amount, Body, Creature, EquipSlot, Facing, Hue, LiftOrigin, Name, PlayerCharacter, Position,
-    Skills, Stats, Vitals, WarMode, Weight,
+    Amount, Body, Creature, EquipSlot, Facing, Hue, LiftOrigin, MirrorSpirit, Name,
+    PlayerCharacter, Position, Skills, Stats, Vitals, WarMode, Weight,
 };
 
 /// Snapshot format version carried by [`WorldSnapshot::format_version`].
@@ -50,6 +50,8 @@ pub enum SnapshotComponent {
     Creature(Creature),
     /// Units in a stack of an item (RFC-0021).
     Amount(Amount),
+    /// Cross-realm mirror spirit state (RFC-0006 pillar B4).
+    MirrorSpirit(MirrorSpirit),
 }
 
 impl SnapshotComponent {
@@ -79,6 +81,8 @@ pub enum RelationKind {
     HeldBy,
     /// `(Targeting, Target)` aim.
     Targeting,
+    /// Symmetric cross-realm entanglement `(EntityA, EntangledWith, EntityB)`.
+    EntangledWith,
 }
 
 impl RelationKind {
@@ -94,6 +98,7 @@ impl RelationKind {
             Self::MemberOf => "MemberOf",
             Self::HeldBy => "HeldBy",
             Self::Targeting => "Targeting",
+            Self::EntangledWith => "EntangledWith",
         }
     }
 
@@ -109,6 +114,7 @@ impl RelationKind {
             Self::MemberOf,
             Self::HeldBy,
             Self::Targeting,
+            Self::EntangledWith,
         ]
         .into_iter()
         .find(|kind| kind.as_str() == key)
@@ -166,7 +172,7 @@ impl RelationTarget {
 
 /// One directed Entity-Entity relationship.
 ///
-/// Symmetric relationships (`HostileTo`, `AlliedWith`) are stored as both directed edges.
+/// Symmetric relationships (`HostileTo`, `AlliedWith`, `EntangledWith`) are stored as both directed edges.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SnapshotRelation {
     /// Entity that holds the relationship.

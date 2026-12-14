@@ -621,6 +621,41 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             },
             Err(CommandRejection::Failed),
         ),
+        record(
+            GameCommand::SpawnMirrorSpirit {
+                name: "Shrine Wisp".to_string(),
+                body: 0x003A,
+                material_facet: Facet::Felucca,
+                mirror_facet: Facet::Malas,
+                at: Point3D::new(1495, 1629, 10),
+                phase_hue: 0x0480,
+                anchor_strength: 1000,
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::EntangleEntities {
+                a: Serial::new(0x4000_0001),
+                b: mobile,
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::SeverEntanglement {
+                a: Serial::new(0x4000_0001),
+                b: mobile,
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::PerturbMirror {
+                anchor: Serial::new(0x4000_0001),
+                intensity: 420,
+                reason: "cursed ritual".to_string(),
+            },
+            Ok(()),
+        ),
+        record(GameCommand::StepMirrorPhase { decay: 75 }, Ok(())),
     ]
 }
 
@@ -755,10 +790,11 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
     assert_eq!(
         kinds,
         [
-            100, 102, 102, 103, 101, 104, 105, 106, 104, 107, 108, 109, 110, 111, 111
+            100, 102, 102, 103, 101, 104, 105, 106, 104, 107, 108, 109, 110, 111, 111, 160, 161,
+            162, 163, 164
         ]
     );
-    let payloads: Vec<String> = (1..=15).map(|id| payload_of(&db, id)).collect();
+    let payloads: Vec<String> = (1..=20).map(|id| payload_of(&db, id)).collect();
     assert_eq!(
         payloads,
         [
@@ -794,6 +830,15 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
                 r#"{"item_type":"Nowhere","facet":3,"at":{"x":1,"y":2,"z":3},"amount":1,"#,
                 r#""result":"failed"}"#
             ),
+            concat!(
+                r#"{"name":"Shrine Wisp","body":58,"material_facet":0,"mirror_facet":3,"#,
+                r#""at":{"x":1495,"y":1629,"z":10},"phase_hue":1152,"anchor_strength":1000,"#,
+                r#""result":"ok"}"#
+            ),
+            r#"{"a":"0x40000001","b":"0x00000001","result":"ok"}"#,
+            r#"{"a":"0x40000001","b":"0x00000001","result":"ok"}"#,
+            r#"{"anchor":"0x40000001","intensity":420,"reason":"cursed ritual","result":"ok"}"#,
+            r#"{"decay":75,"result":"ok"}"#,
         ]
     );
     Ok(())

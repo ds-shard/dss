@@ -365,6 +365,105 @@ impl Drop for ShardHandle {
     }
 }
 
+/// Headless deterministic shard driver for offline experiments and command-bus integration
+/// (RFC-0006 pillar B6) without binding a TCP listener.
+pub struct HeadlessShard {
+    state: ShardState,
+    commands_rx: mpsc::Receiver<NetCommand>,
+}
+
+impl std::fmt::Debug for HeadlessShard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HeadlessShard")
+            .field("tick", &self.state.tick)
+            .field("has_db", &self.state.db.is_some())
+            .field("world", &self.state.world)
+            .finish()
+    }
+}
+
+impl HeadlessShard {
+    /// Opens or recovers the shard database according to `config` and builds a headless world
+    /// on the calling thread (`EcsrWorld` is `!Send`).
+    ///
+    /// # Errors
+    /// Propagates database open, timeline rewind/branch switch, recovery, or compaction errors
+    /// from [`ShardConfig::db_path`] and [`ShardConfig::timeline`].
+    pub fn open(config: ShardConfig) -> io::Result<Self> {
+        let (mut db, recovery) = open_db(config.db_path.as_deref(), config.timeline)?;
+        let (world, tick) = build_world(db.as_mut(), recovery.as_ref(), config.db_path.as_deref())?;
+        if let (Some(db), Some(retention)) = (db.as_mut(), config.history_retention) {
+            compact(db, &retention);
+        }
+        let (commands_tx, commands_rx) = mpsc::channel(256);
+        let state = ShardState::new(
+            config,
+            SocketAddr::from(([127, 0, 0, 1], 0)),
+            Ipv4Addr::LOCALHOST,
+            commands_tx,
+            Persistence { db, world, tick },
+        );
+        Ok(Self { state, commands_rx })
+    }
+
+    /// Read-only view of the live [`EcsrWorld`].
+    #[must_use]
+    pub fn world(&self) -> &EcsrWorld {
+        &self.state.world
+    }
+
+    /// Current deterministic simulation tick.
+    #[must_use]
+    pub const fn tick(&self) -> u64 {
+        self.state.tick
+    }
+
+    /// Applies one [`GameCommand`] through `command::execute` and queues its facts for the
+    /// running tick's op-log batch.
+    ///
+    /// # Errors
+    /// Returns [`CommandRejection`] when the world or rules refuse the command (the rejection
+    /// is still logged in the op-log).
+    pub fn apply_command(
+        &mut self,
+        command: GameCommand,
+    ) -> Result<Option<Serial>, CommandRejection> {
+        self.state.apply_command(command)
+    }
+
+    /// Advances the simulation by one deterministic tick (`dt_secs`) and flushes the op-log.
+    pub async fn step_tick(&mut self, dt_secs: f32) {
+        while self.commands_rx.try_recv().is_ok() {}
+        self.state.run_tick(dt_secs).await;
+    }
+
+    /// Writes a checkpoint of the current world at [`Self::tick`].
+    pub fn save_checkpoint(&mut self) -> bool {
+        self.state.save_world()
+    }
+
+    /// Active timeline branch id if a database is attached.
+    ///
+    /// # Errors
+    /// Returns [`io::ErrorKind::InvalidData`] if reading the timeline metadata fails.
+    pub fn active_branch(&self) -> io::Result<Option<u64>> {
+        self.state
+            .db
+            .as_ref()
+            .map(|db| {
+                db.active_branch()
+                    .map_err(|e| invalid_data(format!("read active branch: {e}")))
+            })
+            .transpose()
+    }
+
+    /// Persisted view of the current world (session mobiles omitted, matching checkpoints).
+    #[must_use]
+    pub fn saved_snapshot(&self) -> WorldSnapshot {
+        without_session_mobiles(self.state.world.snapshot(), &self.state.session_mobiles.0)
+    }
+}
+
 /// Boots `uo-net` and spawns the deterministic `uo-world` ECSR shard loop on a dedicated thread.
 pub async fn spawn_shard(config: ShardConfig) -> io::Result<ShardHandle> {
     let (mut db, recovery) = open_db(config.db_path.as_deref(), config.timeline)?;
