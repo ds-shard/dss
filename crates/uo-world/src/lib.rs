@@ -52,7 +52,7 @@ use creatures::Wander;
 pub use history::{TimelineStart, WorldAtTick, branches, world_at_tick};
 pub use items::{ItemPlacement, ItemType};
 use login_guard::{LoginGuard, Refusal};
-pub use replay::{Divergence, ReplayReport, replay_op_log};
+pub use replay::{Divergence, ReplayReport, replay_op_log, replay_op_log_from};
 pub use uo_db::{Branch, Fork, Retention};
 pub use uo_ecsr::{Temper, is_valid_prefab_name};
 

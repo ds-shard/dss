@@ -32,7 +32,8 @@ use crate::branch::{active_branch, branch_holding, existing_branch};
 use crate::error::DbError;
 use crate::mapping::{decode_components, encode_components, parse_serial};
 use crate::oplog::{
-    Checkpoint, LoggedFact, RelationJson, from_sql_int, read_facts_through, read_head, to_sql_int,
+    Checkpoint, LoggedFact, RelationJson, ReplaySource, from_sql_int, read_all_ops,
+    read_facts_through, read_head, read_latest_checkpoint, to_sql_int,
 };
 use crate::retention::read_horizon;
 use crate::world::check_format_version;
@@ -49,6 +50,18 @@ pub struct PastWorld {
     /// Every fact logged after the checkpoint, up to and including tick `tick`, in log order.
     /// Applying them to a world restored from `snapshot` rebuilds the world at `tick`.
     pub facts: Vec<LoggedFact>,
+}
+
+/// What re-running every command logged since a chosen tick needs, and where it must end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryReplay {
+    /// The newest kept checkpoint at or before the chosen tick, its world, and every command
+    /// and fact logged after it.
+    pub source: ReplaySource,
+    /// The newest checkpoint of the branch.
+    pub newest: Checkpoint,
+    /// The world the newest checkpoint saved: replaying `source` must rebuild it.
+    pub newest_world: WorldSnapshot,
 }
 
 /// A stored world copy, as JSON.
@@ -150,6 +163,54 @@ impl WorldDb {
         let past = past_world(&tx, branch, tick)?;
         tx.commit()?;
         Ok(past)
+    }
+
+    /// What re-running every command logged on the active branch since tick `tick` needs
+    /// (RFC-0008 invariant 2): the newest checkpoint at or before `tick` that keeps its world,
+    /// that world, every op after it, and the newest saved world, which replaying those ops
+    /// must rebuild (invariant 1). A test shard asks for tick 0, the checkpoint it saved when
+    /// it booted on a fresh database, so one replay covers its whole run.
+    ///
+    /// Only the active branch is read: a replay never crosses a fork. Everything is read in
+    /// one transaction, so it can run beside the shard writing the log.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbError::OutOfHistory`] if no kept checkpoint at or before `tick` is on the
+    /// branch, if `tick` was compacted away, or if the log lost tick batches after that
+    /// checkpoint (their commands were never logged, so no replay can cross them); and the
+    /// errors of [`WorldDb::checkpoint_world`] and [`WorldDb::ops_after`].
+    pub fn load_replay_from(&self, tick: u64) -> Result<HistoryReplay, DbError> {
+        let tx = self.conn.unchecked_transaction()?;
+        let branch = active_branch(&tx)?;
+        if let Some(horizon) = read_horizon(&tx, branch)?
+            && tick < horizon.base_tick
+        {
+            return Err(DbError::OutOfHistory(format!(
+                "tick {tick} was compacted: whole history starts at tick {}",
+                horizon.base_tick
+            )));
+        }
+        let checkpoint = kept_checkpoint_at_or_before(&tx, branch, tick)?
+            .ok_or_else(|| no_kept_checkpoint(&tx, branch, tick))?;
+        reject_gap_after(&tx, branch, checkpoint)?;
+        let lost_world = |id: u64| DbError::InvalidOpLog(format!("checkpoint {id} lost its world"));
+        let snapshot =
+            read_checkpoint_world(&tx, checkpoint.id)?.ok_or_else(|| lost_world(checkpoint.id))?;
+        let ops = read_all_ops(&tx, branch, checkpoint.last_op_id)?;
+        let newest = read_latest_checkpoint(&tx, branch)?.unwrap_or(checkpoint);
+        let newest_world =
+            read_checkpoint_world(&tx, newest.id)?.ok_or_else(|| lost_world(newest.id))?;
+        tx.commit()?;
+        Ok(HistoryReplay {
+            source: ReplaySource {
+                checkpoint,
+                snapshot,
+                ops,
+            },
+            newest,
+            newest_world,
+        })
     }
 }
 
@@ -295,6 +356,30 @@ fn reject_lost_tick(conn: &Connection, branch: i64, tick: u64) -> Result<(), DbE
             "tick {tick} was not logged: the log lost ticks {first} to {} and resumed at the \
              checkpoint at tick {checkpoint_tick}",
             checkpoint_tick - 1
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// Rejects a replay from `from` when the log of `branch` lost tick batches after it: a
+/// checkpoint saved after lost ticks ([`WorldDb::save_checkpoint_after_lost_ticks`]) marks
+/// commands that were never logged.
+fn reject_gap_after(conn: &Connection, branch: i64, from: Checkpoint) -> Result<(), DbError> {
+    let gap: Option<(i64, i64)> = conn
+        .query_row(
+            "SELECT g.first_lost_tick, c.tick FROM history_gaps g \
+             JOIN checkpoints c ON c.id = g.checkpoint_id \
+             WHERE c.branch = ?1 AND c.id > ?2 ORDER BY c.id LIMIT 1",
+            params![branch, to_sql_int(from.id, "checkpoint id")?],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    match gap {
+        Some((first, resumed)) => Err(DbError::OutOfHistory(format!(
+            "the log lost ticks {first} to {} after the checkpoint at tick {}, so no replay \
+             from it can cross them",
+            resumed - 1,
+            from.tick
         ))),
         None => Ok(()),
     }

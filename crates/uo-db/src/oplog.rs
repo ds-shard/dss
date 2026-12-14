@@ -1008,6 +1008,15 @@ pub(crate) fn read_facts_through(
     )
 }
 
+/// Every command and fact of `branch` after the op with id `op_id`, in log order.
+pub(crate) fn read_all_ops(
+    conn: &Connection,
+    branch: i64,
+    op_id: u64,
+) -> Result<Vec<LoggedOp>, DbError> {
+    read_ops(conn, branch, op_id, OpFilter::All, None)
+}
+
 /// Which `ops` rows [`read_ops`] returns.
 #[derive(Debug, Clone, Copy)]
 enum OpFilter {
