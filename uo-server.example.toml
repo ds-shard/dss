@@ -67,3 +67,15 @@ x = 1497
 y = 1631
 z = 10
 amount = 50
+
+# A test shard for automated testers (notatree-cuo RFC-0002 §4). With a [test] table the shard
+# binds only to loopback, starts on a fresh database (a new one under the temp dir when db_path
+# is not given; it refuses a db_path that exists), logs in only the accounts listed here and keeps
+# its whole op-log, so `uo-server --replay-from 0 --db-path <it>` can check the run afterwards.
+# Each account is made at boot with its characters, so a client logs straight into one. Keep it
+# in its own config file, never in the one of a shard people play on.
+# [test]
+# [[test.accounts]]
+# name = "tester1"
+# password = "tester1"
+# characters = ["Tester One"]
