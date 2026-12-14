@@ -83,6 +83,29 @@ pub(crate) struct SeededMaterial {
     pub props: MaterialProps,
 }
 
+/// Parchment-grade orthogonal material properties shared by scrolls, deeds, contracts,
+/// charters, and chronicle books (`RFC-0006` Pillar B1).
+pub(crate) const PARCHMENT_PROPS: MaterialProps = MaterialProps {
+    flammability: 900,
+    conductivity: 10,
+    brittleness: 400,
+    buoyancy: 750,
+    porosity: 850,
+    thermal_resistance: 50,
+    max_integrity: 30,
+};
+
+/// Wax-grade orthogonal material properties for seals (`RFC-0006` Pillar B1).
+pub(crate) const WAX_PROPS: MaterialProps = MaterialProps {
+    flammability: 700,
+    conductivity: 0,
+    brittleness: 600,
+    buoyancy: 400,
+    porosity: 50,
+    thermal_resistance: 20,
+    max_integrity: 20,
+};
+
 pub(crate) const SEEDED_MATERIALS: [SeededMaterial; 6] = [
     SeededMaterial {
         name: "parchment",
@@ -90,15 +113,7 @@ pub(crate) const SEEDED_MATERIALS: [SeededMaterial; 6] = [
         graphic: 0x14ED,
         hue: 0x0000,
         weight: 1,
-        props: MaterialProps {
-            flammability: 900,
-            conductivity: 10,
-            brittleness: 400,
-            buoyancy: 750,
-            porosity: 850,
-            thermal_resistance: 50,
-            max_integrity: 30,
-        },
+        props: PARCHMENT_PROPS,
     },
     SeededMaterial {
         name: "oak_chest",

@@ -7,7 +7,7 @@ use flecs_ecs::prelude::*;
 use thiserror::Error;
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock};
 
-use crate::chemistry::SEEDED_MATERIALS;
+use crate::chemistry::{PARCHMENT_PROPS, SEEDED_MATERIALS, WAX_PROPS};
 use crate::command::{DocumentPlacement, SocialRelation};
 use crate::components::{
     AlliedWith, Amount, AuthoritySeal, BackedBy, Body, ChronicleEntry, ClaimRecord, Collective,
@@ -619,11 +619,30 @@ impl EcsrWorld {
             prefabs.insert(mat.name.to_string(), mat_prefab);
         }
 
-        for (key, label, graphic, hue) in [
-            ("deed", "deed", 0x14EF_u16, 0x0000_u16),
-            ("contract", "contract", 0x14F0_u16, 0x0482_u16),
-            ("charter", "charter", 0x0EF3_u16, 0x0835_u16),
-            ("wax_seal", "wax seal", 0x14ED_u16, 0x0021_u16),
+        for (key, label, graphic, hue, props) in [
+            ("deed", "deed", 0x14EF_u16, 0x0000_u16, PARCHMENT_PROPS),
+            (
+                "contract",
+                "contract",
+                0x14F0_u16,
+                0x0482_u16,
+                PARCHMENT_PROPS,
+            ),
+            (
+                "charter",
+                "charter",
+                0x0EF3_u16,
+                0x0835_u16,
+                PARCHMENT_PROPS,
+            ),
+            (
+                "chronicle_book",
+                "Chronicle Book",
+                0x0FF2_u16,
+                0x0482_u16,
+                PARCHMENT_PROPS,
+            ),
+            ("wax_seal", "wax seal", 0x14ED_u16, 0x0021_u16, WAX_PROPS),
         ] {
             let id = world
                 .prefab_named(&format!("Prefab::{key}"))
@@ -631,6 +650,7 @@ impl EcsrWorld {
                 .set(Body(graphic))
                 .set(Hue(hue))
                 .set(Weight(1))
+                .set(props)
                 .id();
             prefabs.insert(key.to_string(), id);
         }
@@ -902,6 +922,14 @@ impl EcsrWorld {
             .is_some_and(|components| is_item_type_definition(&components))
     }
 
+    /// Whether prefab `name` exists and can be spawned as a ground item or document
+    /// (look components plus optional inherited [`MaterialProps`]).
+    #[must_use]
+    pub fn is_spawnable_item(&self, name: &str) -> bool {
+        self.prefab_definition(name)
+            .is_some_and(|components| is_spawnable_item_definition(&components))
+    }
+
     /// The components prefab `name` owns, sorted by type name, or `None` if there is no such
     /// prefab.
     #[must_use]
@@ -930,10 +958,7 @@ impl EcsrWorld {
             .prefabs
             .get(prefab)
             .ok_or_else(|| EcsrError::UnknownPrefab(prefab.to_string()))?;
-        let is_spawnable = self
-            .prefab_definition(prefab)
-            .is_some_and(|components| is_spawnable_item_definition(&components));
-        if !is_spawnable {
+        if !self.is_spawnable_item(prefab) {
             return Err(EcsrError::NotAnItemType(prefab.to_string()));
         }
         if amount == 0 {
@@ -1775,14 +1800,24 @@ impl EcsrWorld {
             .try_get::<&Collective>(|c| c.clone())
             .ok_or(EcsrError::NotACollective(collective))?;
 
-        let members: BTreeSet<Serial> = self
-            .collective_members(collective)?
-            .into_iter()
-            .map(|(s, _)| s)
-            .collect();
-        let member_count = u32::try_from(members.len()).unwrap_or(u32::MAX);
+        let mut member_ids: Vec<Entity> = Vec::new();
+        let q_members = self
+            .world
+            .query::<&SerialComponent>()
+            .with((CollectiveMember::id(), c_id))
+            .build();
+        q_members.run(|mut it| {
+            while it.next() {
+                for row in it.iter() {
+                    member_ids.push(it.entity(row).id());
+                }
+            }
+        });
+        member_ids.sort_unstable();
+        member_ids.dedup();
+        let member_count = u32::try_from(member_ids.len()).unwrap_or(u32::MAX);
 
-        // 1. Cohesion: average intra-collective opinions + hostile/allied signals + member->collective opinion.
+        // 1. Cohesion, wealth, reputation, and threat from Opinion, Owes, HostileTo, and AlliedWith.
         let mut cohesion_sum: i64 = 0;
         let mut cohesion_count: i64 = 0;
         let mut incoming_wealth: u64 = 0;
@@ -1791,94 +1826,167 @@ impl EcsrWorld {
         let mut rep_count: i64 = 0;
         let mut hostile_pressure: u32 = 0;
 
-        // Collect all Opinion, Owes, and HostileTo edges deterministically via snapshot-order queries.
-        let q_opinions = self
-            .world
-            .query::<&SerialComponent>()
-            .with((Opinion::id(), flecs::Wildcard::ID))
-            .build();
-        q_opinions.run(|mut it| {
-            while it.next() {
-                let target_id = it.pair(1).second_id().id();
-                let Some(target_serial) = self.serial_of(target_id) else {
-                    continue;
-                };
-                let tgt_is_collective = target_serial == collective;
-                let tgt_in = members.contains(&target_serial);
-                let serials = it.field::<SerialComponent>(0);
-                for row in it.iter() {
-                    let subj = serials[row].0;
-                    let subj_in = members.contains(&subj);
-                    if subj_in && (tgt_is_collective || (tgt_in && subj != target_serial)) {
-                        let score = i64::from(it.field_at::<Opinion>(1, row).score());
-                        cohesion_sum += score;
-                        cohesion_count += 1;
-                    } else if !subj_in && subj != collective && (tgt_is_collective || tgt_in) {
-                        let score = i64::from(it.field_at::<Opinion>(1, row).score());
-                        rep_sum += score;
-                        rep_count += 1;
+        let mut target_ids = Vec::with_capacity(member_ids.len() + 1);
+        target_ids.extend_from_slice(&member_ids);
+        target_ids.push(c_id);
+        target_ids.sort_unstable();
+        target_ids.dedup();
+
+        // For normal/medium collectives, query indexed incoming/outgoing edges per member/collective
+        // instead of scanning every DontFragment pair in the entire world.
+        if target_ids.len() <= 256 {
+            for &target_id in &target_ids {
+                let tgt_is_collective = target_id == c_id;
+
+                let q_op = self
+                    .world
+                    .query::<()>()
+                    .with((Opinion::id(), target_id))
+                    .build();
+                q_op.run(|mut it| {
+                    while it.next() {
+                        for row in it.iter() {
+                            let subj_id = it.entity(row).id();
+                            let subj_in = member_ids.binary_search(&subj_id).is_ok();
+                            if subj_in && (tgt_is_collective || subj_id != target_id) {
+                                let score = i64::from(it.field_at::<Opinion>(0, row).score());
+                                cohesion_sum += score;
+                                cohesion_count += 1;
+                            } else if !subj_in && subj_id != c_id {
+                                let score = i64::from(it.field_at::<Opinion>(0, row).score());
+                                rep_sum += score;
+                                rep_count += 1;
+                            }
+                        }
+                    }
+                });
+
+                let q_owes_in = self
+                    .world
+                    .query::<()>()
+                    .with((Owes::id(), target_id))
+                    .build();
+                q_owes_in.run(|mut it| {
+                    while it.next() {
+                        for row in it.iter() {
+                            let subj_id = it.entity(row).id();
+                            if subj_id != c_id
+                                && (tgt_is_collective
+                                    || member_ids.binary_search(&subj_id).is_err())
+                            {
+                                let amount = u64::from(it.field_at::<Owes>(0, row).amount());
+                                incoming_wealth = incoming_wealth.saturating_add(amount);
+                            }
+                        }
+                    }
+                });
+
+                let q_owes_out = self
+                    .world
+                    .query::<()>()
+                    .with((Owes::id(), flecs::Wildcard::ID))
+                    .set_src(target_id)
+                    .build();
+                q_owes_out.run(|mut it| {
+                    while it.next() {
+                        let out_target_id = it.pair(0).second_id().id();
+                        let out_is_member = member_ids.binary_search(&out_target_id).is_ok();
+                        let relevant = if tgt_is_collective {
+                            out_target_id != c_id
+                        } else {
+                            out_target_id != c_id && !out_is_member
+                        };
+                        if !relevant {
+                            continue;
+                        }
+                        let amount = u64::from(it.field_at::<Owes>(0, 0usize).amount());
+                        outgoing_wealth = outgoing_wealth.saturating_add(amount);
+                    }
+                });
+            }
+        } else {
+            let q_opinions = self
+                .world
+                .query::<()>()
+                .with((Opinion::id(), flecs::Wildcard::ID))
+                .build();
+            q_opinions.run(|mut it| {
+                while it.next() {
+                    let target_id = it.pair(0).second_id().id();
+                    let tgt_is_collective = target_id == c_id;
+                    let tgt_in = member_ids.binary_search(&target_id).is_ok();
+                    if !tgt_is_collective && !tgt_in {
+                        continue;
+                    }
+                    for row in it.iter() {
+                        let subj_id = it.entity(row).id();
+                        let subj_in = member_ids.binary_search(&subj_id).is_ok();
+                        if subj_in && (tgt_is_collective || (tgt_in && subj_id != target_id)) {
+                            let score = i64::from(it.field_at::<Opinion>(0, row).score());
+                            cohesion_sum += score;
+                            cohesion_count += 1;
+                        } else if !subj_in && subj_id != c_id {
+                            let score = i64::from(it.field_at::<Opinion>(0, row).score());
+                            rep_sum += score;
+                            rep_count += 1;
+                        }
                     }
                 }
-            }
-        });
+            });
 
-        let q_owes = self
-            .world
-            .query::<&SerialComponent>()
-            .with((Owes::id(), flecs::Wildcard::ID))
-            .build();
-        q_owes.run(|mut it| {
-            while it.next() {
-                let target_id = it.pair(1).second_id().id();
-                let Some(target_serial) = self.serial_of(target_id) else {
-                    continue;
-                };
-                let tgt_is_collective = target_serial == collective;
-                let tgt_in = members.contains(&target_serial);
-                let serials = it.field::<SerialComponent>(0);
-                for row in it.iter() {
-                    let subj = serials[row].0;
-                    let subj_in = members.contains(&subj);
-                    if tgt_is_collective && subj != collective {
-                        let amount = u64::from(it.field_at::<Owes>(1, row).amount());
-                        incoming_wealth = incoming_wealth.saturating_add(amount);
-                    } else if subj == collective && !tgt_is_collective {
-                        let amount = u64::from(it.field_at::<Owes>(1, row).amount());
-                        outgoing_wealth = outgoing_wealth.saturating_add(amount);
-                    } else if !subj_in && subj != collective && tgt_in {
-                        let amount = u64::from(it.field_at::<Owes>(1, row).amount());
-                        incoming_wealth = incoming_wealth.saturating_add(amount);
-                    } else if subj_in && !tgt_in && !tgt_is_collective {
-                        let amount = u64::from(it.field_at::<Owes>(1, row).amount());
-                        outgoing_wealth = outgoing_wealth.saturating_add(amount);
+            let q_owes = self
+                .world
+                .query::<()>()
+                .with((Owes::id(), flecs::Wildcard::ID))
+                .build();
+            q_owes.run(|mut it| {
+                while it.next() {
+                    let target_id = it.pair(0).second_id().id();
+                    let tgt_is_collective = target_id == c_id;
+                    let tgt_in = member_ids.binary_search(&target_id).is_ok();
+                    for row in it.iter() {
+                        let subj_id = it.entity(row).id();
+                        let subj_in = member_ids.binary_search(&subj_id).is_ok();
+                        if tgt_is_collective && subj_id != c_id {
+                            let amount = u64::from(it.field_at::<Owes>(0, row).amount());
+                            incoming_wealth = incoming_wealth.saturating_add(amount);
+                        } else if subj_id == c_id && !tgt_is_collective {
+                            let amount = u64::from(it.field_at::<Owes>(0, row).amount());
+                            outgoing_wealth = outgoing_wealth.saturating_add(amount);
+                        } else if !subj_in && subj_id != c_id && tgt_in {
+                            let amount = u64::from(it.field_at::<Owes>(0, row).amount());
+                            incoming_wealth = incoming_wealth.saturating_add(amount);
+                        } else if subj_in && !tgt_in && !tgt_is_collective {
+                            let amount = u64::from(it.field_at::<Owes>(0, row).amount());
+                            outgoing_wealth = outgoing_wealth.saturating_add(amount);
+                        }
                     }
                 }
-            }
-        });
+            });
+        }
 
+        // HostileTo and AlliedWith are sparse/fragmenting, so one wildcard query covers all
+        // matching tables cleanly without building per-member queries.
         let q_hostile = self
             .world
-            .query::<&SerialComponent>()
+            .query::<()>()
             .with((HostileTo::id(), flecs::Wildcard::ID))
             .build();
         q_hostile.run(|mut it| {
             while it.next() {
-                let target_id = it.pair(1).second_id().id();
-                let Some(target_serial) = self.serial_of(target_id) else {
+                let target_id = it.pair(0).second_id().id();
+                let tgt_is_collective = target_id == c_id;
+                let tgt_in = member_ids.binary_search(&target_id).is_ok();
+                if !tgt_is_collective && !tgt_in {
                     continue;
-                };
-                let serials = it.field::<SerialComponent>(0);
+                }
                 for row in it.iter() {
-                    let subj = serials[row].0;
-                    let subj_in = members.contains(&subj);
-                    let tgt_in = members.contains(&target_serial);
-                    if subj_in && tgt_in && subj != target_serial {
+                    let subj_id = it.entity(row).id();
+                    let subj_in = member_ids.binary_search(&subj_id).is_ok();
+                    if subj_in && tgt_in && subj_id != target_id {
                         cohesion_sum -= 500;
                         cohesion_count += 1;
-                    } else if !subj_in
-                        && subj != collective
-                        && (target_serial == collective || tgt_in)
-                    {
+                    } else if !subj_in && subj_id != c_id {
                         hostile_pressure = hostile_pressure.saturating_add(100);
                     }
                 }
@@ -1887,22 +1995,18 @@ impl EcsrWorld {
 
         let q_allied = self
             .world
-            .query::<&SerialComponent>()
+            .query::<()>()
             .with((AlliedWith::id(), flecs::Wildcard::ID))
             .build();
         q_allied.run(|mut it| {
             while it.next() {
-                let target_id = it.pair(1).second_id().id();
-                let Some(target_serial) = self.serial_of(target_id) else {
+                let target_id = it.pair(0).second_id().id();
+                if member_ids.binary_search(&target_id).is_err() {
                     continue;
-                };
-                let serials = it.field::<SerialComponent>(0);
+                }
                 for row in it.iter() {
-                    let subj = serials[row].0;
-                    if members.contains(&subj)
-                        && members.contains(&target_serial)
-                        && subj != target_serial
-                    {
+                    let subj_id = it.entity(row).id();
+                    if subj_id != target_id && member_ids.binary_search(&subj_id).is_ok() {
                         cohesion_sum += 250;
                         cohesion_count += 1;
                     }
@@ -1910,26 +2014,29 @@ impl EcsrWorld {
             }
         });
 
-        // Factor in nearby/linked active crises on threat.
-        for (crisis_serial, crisis) in self.crises() {
-            if crisis_serial == collective
-                || self
-                    .world
-                    .entity_from_id(c_id)
-                    .has((HostileTo::id(), self.lookup_id(crisis_serial)?))
-                || self
-                    .world
-                    .entity_from_id(c_id)
-                    .has((CollectiveMember::id(), self.lookup_id(crisis_serial)?))
-            {
-                let contrib = if crisis_serial == collective {
-                    u32::from(crisis.intensity)
-                } else {
-                    u32::from(crisis.intensity / 2)
-                };
-                hostile_pressure = hostile_pressure.saturating_add(contrib);
+        // Factor in nearby/linked active crises on threat without repeated serial lookups.
+        let c_view = self.world.entity_from_id(c_id);
+        let q_crises = self.world.query::<&Crisis>().build();
+        q_crises.run(|mut it| {
+            while it.next() {
+                let crises = it.field::<Crisis>(0);
+                for row in it.iter() {
+                    let crisis_id = it.entity(row).id();
+                    if crisis_id == c_id
+                        || c_view.has((HostileTo::id(), crisis_id))
+                        || c_view.has((CollectiveMember::id(), crisis_id))
+                    {
+                        let crisis = crises[row];
+                        let contrib = if crisis_id == c_id {
+                            u32::from(crisis.intensity)
+                        } else {
+                            u32::from(crisis.intensity / 2)
+                        };
+                        hostile_pressure = hostile_pressure.saturating_add(contrib);
+                    }
+                }
             }
-        }
+        });
 
         let cohesion = if cohesion_count > 0 {
             (cohesion_sum / cohesion_count).clamp(i64::from(OPINION_MIN), i64::from(OPINION_MAX))
@@ -2078,15 +2185,14 @@ impl EcsrWorld {
         source_op_id: i64,
     ) -> Result<Serial, EcsrError> {
         self.lookup_id(chronicler)?;
-        if !self.is_item_type("chronicle_book") {
-            self.define_item_type(
+        if !self.is_spawnable_item("chronicle_book") {
+            self.define_material_prefab(
                 "chronicle_book",
-                &[
-                    SnapshotComponent::Body(Body(0x0FF2)),
-                    SnapshotComponent::Hue(Hue(0x0482)),
-                    SnapshotComponent::Name(Name("Chronicle Book".to_string())),
-                    SnapshotComponent::Weight(Weight(1)),
-                ],
+                "Chronicle Book",
+                0x0FF2,
+                0x0482,
+                1,
+                PARCHMENT_PROPS,
             )?;
         }
         let item = self.spawn_ground_item("chronicle_book", facet, pos, 1, None)?;
@@ -2209,25 +2315,23 @@ impl EcsrWorld {
     {
         let q = self
             .world
-            .query::<&SerialComponent>()
+            .query::<()>()
             .with((T::entity_id(&self.world), flecs::Wildcard::ID))
             .set_src(subject_id)
             .build();
         q.run(|mut it| {
             while it.next() {
-                let target_id = it.pair(1).second_id().id();
+                let target_id = it.pair(0).second_id().id();
                 let Some(target_rel) = self.relation_target_of(target_id) else {
                     continue;
                 };
-                for row in it.iter() {
-                    let val = it.field_at::<T>(1, row);
-                    out.push(SnapshotRelation {
-                        subject,
-                        kind,
-                        target: target_rel.clone(),
-                        data: Some(extract(&*val)),
-                    });
-                }
+                let val = it.field_at::<T>(0, 0usize);
+                out.push(SnapshotRelation {
+                    subject,
+                    kind,
+                    target: target_rel,
+                    data: Some(extract(&*val)),
+                });
             }
         });
     }
@@ -3114,6 +3218,18 @@ impl EcsrWorld {
             .try_get::<&ClaimRecord>(|c| c.clone()))
     }
 
+    /// Every entity carrying a [`ClaimRecord`], sorted by serial.
+    #[must_use]
+    pub fn claim_records(&self) -> Vec<(Serial, ClaimRecord)> {
+        let mut out = Vec::new();
+        self.world
+            .query::<(&SerialComponent, &ClaimRecord)>()
+            .build()
+            .each(|(serial, claim)| out.push((serial.0, claim.clone())));
+        out.sort_by_key(|(serial, _)| *serial);
+        out
+    }
+
     /// Reads the [`AuthoritySeal`] on `doc_serial`, if it owns one.
     pub fn authority_seal(&self, doc_serial: Serial) -> Result<Option<AuthoritySeal>, EcsrError> {
         let id = self.require_item(doc_serial)?;
@@ -3320,7 +3436,7 @@ impl EcsrWorld {
             if !self.prefabs.contains_key(name) {
                 return Err(EcsrError::UnknownPrefab(name.to_string()));
             }
-            if !self.is_item_type(name) {
+            if !self.is_spawnable_item(name) {
                 return Err(EcsrError::NotAnItemType(name.to_string()));
             }
         }
