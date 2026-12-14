@@ -1,0 +1,395 @@
+//! RFC-0008 end to end: a long random game, played through the shard's own entry points,
+//! ends in the same world whichever way the world is rebuilt.
+//!
+//! Each seed plays a few hundred ticks of random commands (characters made, deleted, logged
+//! in and out, moved; creatures spawned; item types defined and items placed) while guests
+//! come and go and checkpoints are written now and then. Then the live world is compared with
+//! the world a restart recovers, the world a command replay reaches, the world rebuilt at every
+//! tick, and the world restored from its own snapshot. The comparison covers the snapshot, every
+//! read query ([`EcsrWorld::query_view`]) and the spatial grid, so an order or an index that
+//! only exists in memory shows up too.
+
+use std::collections::BTreeMap;
+use std::net::{Ipv4Addr, SocketAddr};
+
+use tokio::sync::mpsc;
+use uo_db::WorldDb;
+use uo_ecsr::{EcsrWorld, GameCommand, Temper, WorldSnapshot};
+use uo_net::SessionId;
+use uo_types::{Direction, Facet, Point3D, SKILL_COUNT, Serial, SkillLock};
+
+use crate::command::CommandRules;
+use crate::{Persistence, ShardConfig, ShardState, build_world, history, replay};
+
+/// A small deterministic generator (xorshift64*), so a failing seed replays exactly.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+
+    fn pick<T: Copy>(&mut self, items: &[T]) -> Option<T> {
+        let len = u64::try_from(items.len()).ok()?;
+        if len == 0 {
+            return None;
+        }
+        usize::try_from(self.below(len))
+            .ok()
+            .and_then(|i| items.get(i).copied())
+    }
+
+    fn coin(&mut self) -> bool {
+        self.below(2) == 0
+    }
+}
+
+const DIRECTIONS: [Direction; 8] = [
+    Direction::North,
+    Direction::Right,
+    Direction::East,
+    Direction::Down,
+    Direction::South,
+    Direction::Left,
+    Direction::West,
+    Direction::Up,
+];
+
+const ITEM_TYPES: [&str; 3] = ["Gold", "Gem", "Torch"];
+
+fn shard(db: WorldDb, world: EcsrWorld, tick: u64) -> ShardState {
+    let (tx, _rx) = mpsc::channel(256);
+    ShardState::new(
+        ShardConfig::default(),
+        SocketAddr::from(([127, 0, 0, 1], 2593)),
+        Ipv4Addr::LOCALHOST,
+        tx,
+        Persistence {
+            db: Some(db),
+            world,
+            tick,
+        },
+    )
+}
+
+fn rules(config: &ShardConfig) -> CommandRules<'_> {
+    CommandRules {
+        terrain: config.terrain.as_deref(),
+        spawn: config.spawn,
+    }
+}
+
+/// The world as the shard would save it now: without the guests online.
+fn saved_view(state: &ShardState) -> WorldSnapshot {
+    let online = state.serial_to_session.keys().copied().collect();
+    crate::without_session_mobiles(state.world.snapshot(), &online)
+}
+
+/// A tile near the spawn, so players and creatures meet.
+fn near(rng: &mut Rng) -> Point3D {
+    let dx = i32::try_from(rng.below(9)).unwrap_or(0) - 4;
+    let dy = i32::try_from(rng.below(9)).unwrap_or(0) - 4;
+    let x = u16::try_from(1496 + dx).unwrap_or(1496);
+    let y = u16::try_from(1624 + dy).unwrap_or(1624);
+    Point3D::new(x, y, 10)
+}
+
+/// What the walk has made so far. Serials that are gone stay listed: commands about them
+/// must fail the same way in the replay.
+#[derive(Default)]
+struct Cast {
+    characters: Vec<Serial>,
+    creatures: Vec<Serial>,
+    guests: BTreeMap<SessionId, u8>,
+    next_session: u64,
+    names: u32,
+}
+
+impl Cast {
+    fn name(&mut self, rng: &mut Rng) -> String {
+        self.names += 1;
+        // Some names clash on purpose: a second character with a taken name or slot is
+        // rejected, and the replay must reject it too.
+        if rng.below(8) == 0 {
+            "Twin".to_string()
+        } else {
+            format!("Hero{}", self.names)
+        }
+    }
+
+    fn mobiles(&self) -> Vec<Serial> {
+        self.characters
+            .iter()
+            .chain(&self.creatures)
+            .copied()
+            .collect()
+    }
+}
+
+/// One random action through the shard's entry points.
+async fn act(state: &mut ShardState, rng: &mut Rng, cast: &mut Cast) {
+    let command = match rng.below(15) {
+        0 | 1 => {
+            let name = cast.name(rng);
+            GameCommand::CreateCharacter {
+                account: rng.below(3) + 1,
+                slot: u8::try_from(rng.below(3)).unwrap_or(0),
+                name,
+                look: None,
+            }
+        }
+        2 => match rng.pick(&cast.characters) {
+            Some(mobile) => GameCommand::DeleteCharacter { mobile },
+            None => return,
+        },
+        3 => match rng.pick(&cast.characters) {
+            Some(mobile) => GameCommand::LogIn { mobile },
+            None => return,
+        },
+        4 => match rng.pick(&cast.characters) {
+            Some(mobile) => GameCommand::LogOut { mobile },
+            None => return,
+        },
+        5 | 6 => match rng.pick(&cast.mobiles()) {
+            Some(mobile) => GameCommand::Move {
+                mobile,
+                direction: rng.pick(&DIRECTIONS).unwrap_or_default(),
+                running: rng.coin(),
+            },
+            None => return,
+        },
+        7 => match rng.pick(&cast.mobiles()) {
+            Some(mobile) => GameCommand::SetWarMode {
+                mobile,
+                war_mode: rng.coin(),
+            },
+            None => return,
+        },
+        8 => match rng.pick(&cast.characters) {
+            Some(mobile) => GameCommand::SetSkillLock {
+                mobile,
+                skill: u8::try_from(rng.below(u64::try_from(SKILL_COUNT).unwrap_or(58) + 1))
+                    .unwrap_or(0),
+                lock: rng.pick(&SkillLock::ALL).unwrap_or_default(),
+            },
+            None => return,
+        },
+        9 => {
+            let home = near(rng);
+            GameCommand::SpawnCreature {
+                name: "a rabbit".to_string(),
+                body: 0x00CD,
+                hue: 0,
+                facet: Facet::Felucca,
+                at: home,
+                home,
+                range: u8::try_from(rng.below(6)).unwrap_or(0),
+                temper: if rng.coin() {
+                    Temper::Timid
+                } else {
+                    Temper::Calm
+                },
+            }
+        }
+        10 => GameCommand::DefineItemType {
+            item_type: rng.pick(&ITEM_TYPES).unwrap_or("Gold").to_string(),
+            name: format!("thing {}", rng.below(4)),
+            graphic: 0x0EED + u16::try_from(rng.below(3)).unwrap_or(0),
+            hue: u16::try_from(rng.below(3)).unwrap_or(0),
+            weight: u16::try_from(rng.below(5)).unwrap_or(0),
+        },
+        11 => GameCommand::SpawnItem {
+            item_type: rng.pick(&ITEM_TYPES).unwrap_or("Gold").to_string(),
+            facet: Facet::Felucca,
+            at: near(rng),
+            amount: rng.pick(&[0_u16, 1, 50]).unwrap_or(1),
+            hue: rng.pick(&[None, Some(0_u16), Some(0x35)]).unwrap_or(None),
+        },
+        12 => {
+            cast.next_session += 1;
+            let session = SessionId(cast.next_session);
+            let name = cast.name(rng);
+            state.handle_login_character(session, name, 0).await;
+            cast.guests.insert(session, 0);
+            return;
+        }
+        13 => {
+            let sessions: Vec<SessionId> = cast.guests.keys().copied().collect();
+            if let Some(session) = rng.pick(&sessions) {
+                let sequence = cast.guests.get(&session).copied().unwrap_or(0);
+                let direction = rng.pick(&DIRECTIONS).unwrap_or_default();
+                state
+                    .handle_move_request(session, direction, rng.coin(), sequence)
+                    .await;
+                cast.guests
+                    .insert(session, sequence.checked_add(1).unwrap_or(1));
+            }
+            return;
+        }
+        _ => {
+            let sessions: Vec<SessionId> = cast.guests.keys().copied().collect();
+            if let Some(session) = rng.pick(&sessions) {
+                state.handle_disconnect(session).await;
+                cast.guests.remove(&session);
+            }
+            return;
+        }
+    };
+    let made = matches!(
+        command,
+        GameCommand::CreateCharacter { .. } | GameCommand::SpawnCreature { .. }
+    );
+    let creature = matches!(command, GameCommand::SpawnCreature { .. });
+    if let (true, Ok(Some(serial))) = (made, state.apply_command(command)) {
+        if creature {
+            cast.creatures.push(serial);
+        } else {
+            cast.characters.push(serial);
+        }
+    }
+}
+
+/// Fails with the first line where `other`'s read queries answer differently from `live`'s.
+fn assert_same_world(live: &EcsrWorld, other: &EcsrWorld, what: &str) {
+    assert!(
+        live.snapshot() == other.snapshot(),
+        "{what}: the snapshots differ"
+    );
+    assert!(
+        other.grid() == live.grid(),
+        "{what}: the spatial grid differs"
+    );
+    let (live_view, other_view) = (live.query_view(), other.query_view());
+    if live_view != other_view {
+        let first = live_view
+            .lines()
+            .zip(other_view.lines())
+            .find(|(a, b)| a != b);
+        panic!("{what}: the read queries differ at {first:?} (live, other)");
+    }
+}
+
+/// A crash and a restart between two ticks: the shard is dropped with its guests online, and
+/// a new one boots from the op-log as `uo-server` does. Guests never survive a restart.
+fn restart(mut state: ShardState, cast: &mut Cast) -> Result<ShardState, String> {
+    let mut db = state.db.take().ok_or("a database")?;
+    let before = saved_view(&state);
+    drop(state);
+    let recovery = db
+        .load_recovery()
+        .map_err(|e| e.to_string())?
+        .ok_or("a checkpoint")?;
+    let (world, tick) =
+        build_world(Some(&mut db), Some(&recovery), None).map_err(|e| e.to_string())?;
+    assert!(
+        world.snapshot() == before,
+        "a restart recovers the world the shard would have saved"
+    );
+    cast.guests.clear();
+    Ok(shard(db, world, tick))
+}
+
+/// Plays `ticks` ticks from `seed`, with checkpoints and restarts now and then, and returns the
+/// shard and the world it would have saved at the end of each tick of the timeline it ended on.
+async fn play(seed: u64, ticks: u64) -> Result<(ShardState, BTreeMap<u64, WorldSnapshot>), String> {
+    let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+    let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+    let mut state = shard(db, world, tick);
+    let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    let mut cast = Cast::default();
+    let mut saved = BTreeMap::from([(state.tick, saved_view(&state))]);
+    for _ in 0..ticks {
+        for _ in 0..rng.below(5) {
+            act(&mut state, &mut rng, &mut cast).await;
+        }
+        state.run_tick(0.05).await;
+        saved.insert(state.tick, saved_view(&state));
+        match rng.below(40) {
+            0 | 1 if !state.save_world() => {
+                return Err("a checkpoint was not saved".to_string());
+            }
+            2 => {
+                state = restart(state, &mut cast)?;
+                // A restart resumes at the newest tick that logged something, so the idle
+                // ticks after it are lived again.
+                saved.retain(|&tick, _| tick <= state.tick);
+            }
+            _ => {}
+        }
+    }
+    // Everyone leaves, so the replay (which keeps guests it saw enter) ends with the same cast.
+    let sessions: Vec<SessionId> = cast.guests.keys().copied().collect();
+    for session in sessions {
+        state.handle_disconnect(session).await;
+    }
+    state.run_tick(0.05).await;
+    saved.insert(state.tick, saved_view(&state));
+    Ok((state, saved))
+}
+
+const SEEDS: [u64; 6] = [1, 7, 42, 2026, 31_337, 65_521];
+
+/// RFC-0008 invariants 1 and 2, end to end: whichever way the world is rebuilt from what the
+/// shard saved, it is the world the shard had, down to every query's answer.
+#[tokio::test]
+async fn every_rebuilt_world_is_the_live_world() -> Result<(), String> {
+    for seed in SEEDS {
+        let (state, saved) = play(seed, 250).await?;
+        let live = &state.world;
+        assert!(
+            state.serial_to_session.is_empty(),
+            "seed {seed}: everyone left"
+        );
+        let db = state.db.as_ref().ok_or("a database")?;
+
+        // A restart: the newest checkpoint and the facts after it.
+        let recovery = db
+            .load_recovery()
+            .map_err(|e| e.to_string())?
+            .ok_or("a checkpoint")?;
+        let (recovered, tick) =
+            build_world(None, Some(&recovery), None).map_err(|e| e.to_string())?;
+        assert_eq!(tick, recovery.tick);
+        assert_same_world(live, &recovered, &format!("seed {seed}: recovery"));
+
+        // The commands since the newest checkpoint, run again.
+        let source = db
+            .load_replay()
+            .map_err(|e| e.to_string())?
+            .ok_or("a checkpoint")?;
+        let (report, replayed) = replay::replay(&source, rules(&state.config))?;
+        assert_eq!(report.divergence, None, "seed {seed}: {report}");
+        assert_same_world(live, &replayed, &format!("seed {seed}: command replay"));
+
+        // The world at every tick, from whichever checkpoint comes before it. The history ends
+        // at the newest tick that logged something; the idle ticks after it changed nothing.
+        let head = recovery.tick;
+        for (&tick, expected) in &saved {
+            let past = db.load_at_tick(tick.min(head)).map_err(|e| e.to_string())?;
+            let rebuilt = history::rebuild(&past)?;
+            assert!(
+                &rebuilt.snapshot() == expected,
+                "seed {seed}: the world at tick {tick}"
+            );
+        }
+        let past = db.load_at_tick(head).map_err(|e| e.to_string())?;
+        let rebuilt = history::rebuild(&past)?;
+        assert_same_world(
+            live,
+            &rebuilt,
+            &format!("seed {seed}: world at the last tick"),
+        );
+
+        // The live world restored from its own snapshot.
+        let restored = EcsrWorld::from_snapshot(&live.snapshot()).map_err(|e| e.to_string())?;
+        assert_same_world(live, &restored, &format!("seed {seed}: restored snapshot"));
+    }
+    Ok(())
+}

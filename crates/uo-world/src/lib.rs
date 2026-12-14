@@ -36,6 +36,8 @@ mod accounts;
 mod appearance;
 mod command;
 mod creatures;
+#[cfg(test)]
+mod equivalence;
 mod history;
 mod items;
 mod login_guard;
