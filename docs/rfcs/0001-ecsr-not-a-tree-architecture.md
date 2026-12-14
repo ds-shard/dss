@@ -23,7 +23,7 @@ Pure Rust ECS engines (`hecs`, `bevy_ecs`) excel at flat component iteration, bu
    - Archetype templates / Prefabs: `(flecs::IsA, PrefabEntity)`. Flecs v4 copies a prefab's components into each instance unless the component has the `(OnInstantiate, Inherit)` trait; look components (`Name`, `Body`, `Hue`, `Weight`) have it, so an NPC or item shares them with its prefab and owns only what it sets for itself, while `Stats` and other per-mobile state are copied (RFC-0021).
 3. **Bi-directional `Serial <-> flecs::Entity` index:**
    - UO clients identify every mobile (`0x0000_0001..=0x3FFF_FFFF`) and item (`0x4000_0000..=0x7FFF_FFFF`) by a 32-bit big-endian `Serial`.
-   - `WorldState` maintains an O(1) bi-directional map between UO `Serial` and `flecs::EntityId` so network packets never expose raw Flecs 64-bit entity IDs.
+   - `EcsrWorld` keeps a `BTreeMap<Serial, Entity>` and each entity carries its `Serial`, so the map goes both ways, iterates in a fixed order (RFC-0008 invariant 4), and network packets and the op-log never expose raw Flecs 64-bit entity IDs.
 4. **Strict I/O Isolation:**
    - `uo-ecsr` MUST NEVER import `tokio`, sockets, or `uo-net`. All world ticks are deterministic and unit-testable without a network stack.
 
