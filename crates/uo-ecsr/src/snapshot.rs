@@ -10,8 +10,8 @@
 use uo_types::{Facet, Serial};
 
 use crate::components::{
-    Amount, Body, Collective, CollectiveRole, Creature, Crisis, EquipSlot, Facing, Hue, LiftOrigin,
-    Name, PlayerCharacter, Position, Skills, Stats, Vitals, WarMode, Weight,
+    Amount, Body, ChronicleEntry, Collective, CollectiveRole, Creature, Crisis, EquipSlot, Facing,
+    Hue, LiftOrigin, Mind, Name, PlayerCharacter, Position, Skills, Stats, Vitals, WarMode, Weight,
 };
 
 /// Snapshot format version carried by [`WorldSnapshot::format_version`].
@@ -54,6 +54,10 @@ pub enum SnapshotComponent {
     Collective(Collective),
     /// First-class crisis entity.
     Crisis(Crisis),
+    /// Tiered cognitive agency component (RFC-0018).
+    Mind(Mind),
+    /// Physical readable chronicle entry on a book/scroll item (RFC-0018 §7).
+    ChronicleEntry(ChronicleEntry),
 }
 
 impl SnapshotComponent {

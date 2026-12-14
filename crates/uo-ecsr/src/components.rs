@@ -477,3 +477,84 @@ pub struct Crisis {
     /// Affected tile radius.
     pub radius: u16,
 }
+
+// ---- Tiered Minds & Chronicles (RFC-0018) ----
+
+/// Agency tier governing wake cadence, decision provider, and budget (RFC-0018 §1).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum MindTier {
+    /// Routines and rules only; never wakes for decision models.
+    #[default]
+    Inert,
+    /// Townsfolk; wakes only on extraordinary events.
+    Common,
+    /// Named NPCs, merchants, captains; wakes on relevant events.
+    Notable,
+    /// Shard protagonists (target cast 3..=4) and active tactical leaders.
+    Prominent,
+    /// Macro-actants (gods, polities, grand crisis plans); cadence-driven from aggregates.
+    Slow,
+    /// Shard chroniclers reading history from the WAL op-log.
+    Chronicler,
+}
+
+impl MindTier {
+    /// Every tier, in ascending order of agency.
+    pub const ALL: [Self; 6] = [
+        Self::Inert,
+        Self::Common,
+        Self::Notable,
+        Self::Prominent,
+        Self::Slow,
+        Self::Chronicler,
+    ];
+
+    /// Stable storage name (`"inert"`, `"common"`, `"notable"`, `"prominent"`, `"slow"`,
+    /// `"chronicler"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Inert => "inert",
+            Self::Common => "common",
+            Self::Notable => "notable",
+            Self::Prominent => "prominent",
+            Self::Slow => "slow",
+            Self::Chronicler => "chronicler",
+        }
+    }
+
+    /// Parses a storage name produced by [`Self::as_str`].
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.as_str() == name)
+    }
+}
+
+/// Tiered cognitive agency component attached to a mobile, collective, or crisis entity
+/// (RFC-0018 §1).
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Mind {
+    /// Current protagonism tier.
+    pub tier: MindTier,
+    /// Simulation tick when the next scheduled cadence replan is due.
+    pub plan_due_tick: u64,
+    /// Simulation tick when this mind last acted or woke.
+    pub last_wake_tick: u64,
+    /// Remaining model calls in the current budget window.
+    pub budget_remaining: u16,
+    /// Accumulated renown driving protagonist homeostasis (`social-world.md` §2).
+    pub renown: u32,
+}
+
+/// Physical readable chronicle entry attached to a UO book/scroll item (RFC-0018 §7).
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
+pub struct ChronicleEntry {
+    /// Chronicle heading displayed on the item.
+    pub title: String,
+    /// Diegetic UO RP prose describing the recorded event and causality.
+    pub body: String,
+    /// Simulation tick when the chronicle item was recorded.
+    pub recorded_tick: u64,
+    /// Op-log `ops.id` that triggered or anchored this chronicle entry.
+    pub source_op_id: i64,
+}

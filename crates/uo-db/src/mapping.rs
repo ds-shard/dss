@@ -16,9 +16,10 @@
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uo_ecsr::{
-    Amount, Body, Collective, CollectiveRole, Creature, Crisis, CrisisStage, EquipSlot, Facing,
-    Hue, LiftOrigin, Name, OPINION_MAX, OPINION_MIN, PlayerCharacter, Position, RelationData,
-    RelationKind, SkillValue, Skills, SnapshotComponent, Stats, Temper, Vitals, WarMode, Weight,
+    Amount, Body, ChronicleEntry, Collective, CollectiveRole, Creature, Crisis, CrisisStage,
+    EquipSlot, Facing, Hue, LiftOrigin, Mind, MindTier, Name, OPINION_MAX, OPINION_MIN,
+    PlayerCharacter, Position, RelationData, RelationKind, SkillValue, Skills, SnapshotComponent,
+    Stats, Temper, Vitals, WarMode, Weight,
 };
 use uo_types::{Direction, Layer, Notoriety, Point3D, SKILL_COUNT, Serial, SkillLock};
 
@@ -136,6 +137,19 @@ storage_names!(
         CrisisStage::Peak => "peak",
         CrisisStage::Resolution => "resolution",
         CrisisStage::Aftermath => "aftermath",
+    }
+);
+
+storage_names!(
+    mind_tier_name,
+    mind_tier_from_name,
+    MindTier {
+        MindTier::Inert => "inert",
+        MindTier::Common => "common",
+        MindTier::Notable => "notable",
+        MindTier::Prominent => "prominent",
+        MindTier::Slow => "slow",
+        MindTier::Chronicler => "chronicler",
     }
 );
 
@@ -265,6 +279,27 @@ struct CrisisJson {
     intensity: u16,
     center: PointJson,
     radius: u16,
+}
+
+/// `{"tier": "prominent", "plan_due_tick": 120, "last_wake_tick": 100, "budget_remaining": 20, "renown": 50}`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MindJson {
+    tier: String,
+    plan_due_tick: u64,
+    last_wake_tick: u64,
+    budget_remaining: u16,
+    renown: u32,
+}
+
+/// `{"title": "Chronicle", "body": "...", "recorded_tick": 42, "source_op_id": 15}`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChronicleEntryJson {
+    title: String,
+    body: String,
+    recorded_tick: u64,
+    source_op_id: i64,
 }
 
 /// `{"score": 500}`
@@ -666,6 +701,55 @@ impl ComponentJson for CrisisJson {
     }
 }
 
+impl ComponentJson for MindJson {
+    type Domain = Mind;
+
+    fn from_domain(value: &Mind) -> Self {
+        Self {
+            tier: mind_tier_name(value.tier).to_string(),
+            plan_due_tick: value.plan_due_tick,
+            last_wake_tick: value.last_wake_tick,
+            budget_remaining: value.budget_remaining,
+            renown: value.renown,
+        }
+    }
+
+    fn into_domain(self, context: &str) -> Result<Mind, DbError> {
+        let tier = mind_tier_from_name(&self.tier).ok_or_else(|| {
+            DbError::invalid(context, format_args!("unknown mind tier {:?}", self.tier))
+        })?;
+        Ok(Mind {
+            tier,
+            plan_due_tick: self.plan_due_tick,
+            last_wake_tick: self.last_wake_tick,
+            budget_remaining: self.budget_remaining,
+            renown: self.renown,
+        })
+    }
+}
+
+impl ComponentJson for ChronicleEntryJson {
+    type Domain = ChronicleEntry;
+
+    fn from_domain(value: &ChronicleEntry) -> Self {
+        Self {
+            title: value.title.clone(),
+            body: value.body.clone(),
+            recorded_tick: value.recorded_tick,
+            source_op_id: value.source_op_id,
+        }
+    }
+
+    fn into_domain(self, _context: &str) -> Result<ChronicleEntry, DbError> {
+        Ok(ChronicleEntry {
+            title: self.title,
+            body: self.body,
+            recorded_tick: self.recorded_tick,
+            source_op_id: self.source_op_id,
+        })
+    }
+}
+
 impl ComponentJson for SkillsJson {
     type Domain = Skills;
 
@@ -805,6 +889,8 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::Amount(value) => encode::<AmountJson>(value),
         SnapshotComponent::Collective(value) => encode::<CollectiveJson>(value),
         SnapshotComponent::Crisis(value) => encode::<CrisisJson>(value),
+        SnapshotComponent::Mind(value) => encode::<MindJson>(value),
+        SnapshotComponent::ChronicleEntry(value) => encode::<ChronicleEntryJson>(value),
     }
 }
 
@@ -838,6 +924,10 @@ pub(crate) fn decode_component(
         "Amount" => decode::<AmountJson>(json, context).map(SnapshotComponent::Amount),
         "Collective" => decode::<CollectiveJson>(json, context).map(SnapshotComponent::Collective),
         "Crisis" => decode::<CrisisJson>(json, context).map(SnapshotComponent::Crisis),
+        "Mind" => decode::<MindJson>(json, context).map(SnapshotComponent::Mind),
+        "ChronicleEntry" => {
+            decode::<ChronicleEntryJson>(json, context).map(SnapshotComponent::ChronicleEntry)
+        }
         other => Err(DbError::invalid(
             context,
             format_args!("unknown component type {other:?}"),
@@ -1012,6 +1102,14 @@ pub(crate) fn crisis_stage_from_storage(name: &str) -> Option<CrisisStage> {
     crisis_stage_from_name(name)
 }
 
+pub(crate) fn mind_tier_storage_name(tier: MindTier) -> &'static str {
+    mind_tier_name(tier)
+}
+
+pub(crate) fn mind_tier_from_storage(name: &str) -> Option<MindTier> {
+    mind_tier_from_name(name)
+}
+
 /// Encodes a prefab's components as one JSON array, in the order they are given.
 pub(crate) fn encode_components(
     components: &[SnapshotComponent],
@@ -1173,6 +1271,25 @@ mod tests {
                 }),
                 r#"{"stage":"escalation","intensity":650,"center":{"x":1500,"y":1620,"z":0},"radius":24}"#,
             ),
+            (
+                SnapshotComponent::Mind(Mind {
+                    tier: MindTier::Prominent,
+                    plan_due_tick: 120,
+                    last_wake_tick: 100,
+                    budget_remaining: 20,
+                    renown: 50,
+                }),
+                r#"{"tier":"prominent","plan_due_tick":120,"last_wake_tick":100,"budget_remaining":20,"renown":50}"#,
+            ),
+            (
+                SnapshotComponent::ChronicleEntry(ChronicleEntry {
+                    title: "Chronicle of Britain".to_string(),
+                    body: "The militia rallied.".to_string(),
+                    recorded_tick: 42,
+                    source_op_id: 15,
+                }),
+                r#"{"title":"Chronicle of Britain","body":"The militia rallied.","recorded_tick":42,"source_op_id":15}"#,
+            ),
         ]
     }
 
@@ -1196,12 +1313,14 @@ mod tests {
             variants,
             [
                 "Body",
+                "ChronicleEntry",
                 "Collective",
                 "Crisis",
                 "EquipSlot",
                 "Facing",
                 "Hue",
                 "LiftOrigin",
+                "Mind",
                 "Name",
                 "Position",
                 "Stats",

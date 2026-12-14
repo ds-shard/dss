@@ -2,7 +2,7 @@
 #![allow(clippy::expect_used)]
 
 use uo_db::WorldDb;
-use uo_ecsr::{CollectiveRole, CrisisStage, EcsrWorld};
+use uo_ecsr::{CollectiveRole, CrisisStage, EcsrWorld, MindTier};
 use uo_types::{Facet, Layer, Point3D};
 
 #[test]
@@ -223,6 +223,21 @@ fn dense_social_relations_collectives_and_crises_round_trip_through_sqlite() {
     world
         .recompute_collective_aggregates(guild)
         .expect("recompute");
+    world
+        .assign_mind(alice, MindTier::Prominent, 20, 50)
+        .expect("assign mind");
+    world.adjust_renown(alice, 120).expect("renown");
+    world
+        .spawn_chronicle_book(
+            alice,
+            Facet::Felucca,
+            Point3D::new(1496, 1629, 10),
+            "Chronicle of Britain".to_string(),
+            "Alice founded the MerchantsGuild.".to_string(),
+            1,
+            10,
+        )
+        .expect("chronicle book");
 
     db.append_facts(1, &world.drain_facts()).expect("append");
     let snap = world.snapshot();

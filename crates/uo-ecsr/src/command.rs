@@ -10,7 +10,7 @@
 
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock};
 
-use crate::components::{CollectiveRole, CrisisStage, Stats, Temper};
+use crate::components::{CollectiveRole, CrisisStage, MindTier, Stats, Temper};
 use crate::snapshot::RelationKind;
 
 /// What a new character looks like, as the shard settled it from the creation screen. Logged
@@ -209,6 +209,119 @@ pub enum GameCommand {
         /// Collective entity serial.
         collective: Serial,
     },
+    /// Assigns or initializes a [`Mind`](crate::Mind) component on an entity (`CommandKind = 150`).
+    AssignMind {
+        /// Entity serial (mobile, collective, or crisis).
+        mobile: Serial,
+        /// Assigned agency tier.
+        tier: MindTier,
+        /// Initial per-window model call budget.
+        budget: u16,
+        /// Tick when the next cadence wake is due.
+        plan_due_tick: u64,
+    },
+    /// Promotes or demotes an entity's [`MindTier`] with an auditable reason and diegetic
+    /// signifier (`CommandKind = 151`).
+    SetMindTier {
+        /// Entity serial.
+        mobile: Serial,
+        /// New agency tier.
+        new_tier: MindTier,
+        /// Legible explanation of the promotion or demotion.
+        reason: String,
+        /// In-world signifier (proclamation, title, rumor).
+        diegetic_signifier: String,
+    },
+    /// Executes a mind-chosen action grounded at `based_on_tick` with its full [`CausalRecord`]
+    /// (`CommandKind = 152`).
+    MindAct {
+        /// Acting entity serial.
+        mobile: Serial,
+        /// Tick of the `ObservationDigest` this decision was made from.
+        based_on_tick: u64,
+        /// Chosen world action.
+        action: MindAction,
+        /// Legible causal record for audit and chronicling.
+        cause: CausalRecord,
+    },
+    /// Materializes a physical readable UO chronicle item (`chronicle_book`) in the world
+    /// (`CommandKind = 153`).
+    RecordChronicle {
+        /// Chronicler entity serial.
+        chronicler: Serial,
+        /// Facet where the chronicle item appears.
+        facet: Facet,
+        /// Tile where the chronicle item is placed.
+        at: Point3D,
+        /// Chronicle heading.
+        title: String,
+        /// Diegetic RP chronicle prose.
+        body: String,
+        /// Source op-log row id (`ops.id`).
+        source_op_id: i64,
+    },
+}
+
+/// Legible causal record attached to every AI/mind decision (`RFC-0006` B5, `RFC-0018` §5).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CausalRecord {
+    /// Decision provider identifier (e.g., `"rules"`, `"jev-sim"`).
+    pub provider: String,
+    /// Pinned provider release name (e.g., `"v1"`, `"jev-1.14.0-sim"`).
+    pub release: String,
+    /// Prompt/question posed to the provider.
+    pub question: String,
+    /// Deterministic hash of the `ObservationDigest` read by the provider.
+    pub digest_hash: u64,
+    /// Calibrated probability distribution in basis points (`0..=10000`), sorted/deterministic.
+    pub distribution: Vec<(String, u16)>,
+    /// Human-readable summary of why this action was chosen.
+    pub summary: String,
+    /// In-world signifier visible to players and chroniclers.
+    pub diegetic_signifier: String,
+}
+
+/// Typed world actions a mind may emit through [`GameCommand::MindAct`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MindAction {
+    /// Adjusts the acting mind's opinion of `target` by signed `delta` (clamped to `-1000..=1000`).
+    AdjustOpinion {
+        /// Target entity serial.
+        target: Serial,
+        /// Signed opinion delta.
+        delta: i16,
+    },
+    /// Establishes a commercial `TradesWith` relation with `target`.
+    SetTrade {
+        /// Partner entity serial.
+        target: Serial,
+    },
+    /// Advances a [`Crisis`](crate::Crisis) entity to `stage`.
+    AdvanceCrisis {
+        /// Crisis entity serial.
+        crisis: Serial,
+        /// New lifecycle stage.
+        stage: CrisisStage,
+    },
+    /// Makes a diegetic proclamation in the world.
+    Proclaim {
+        /// Spoken/heralded text.
+        text: String,
+    },
+    /// Adjusts `target`'s renown by signed `delta`.
+    AdjustRenown {
+        /// Target mind entity serial.
+        target: Serial,
+        /// Signed renown delta.
+        delta: i32,
+    },
+    /// Takes one turn or step in `direction`.
+    StepToward {
+        /// Requested facing or step direction.
+        direction: Direction,
+        /// Whether the mind runs.
+        running: bool,
+    },
 }
 
 /// Typed social/economic relationship update carried by [`GameCommand::SetSocialRelation`].
@@ -270,6 +383,22 @@ impl GameCommand {
                     None
                 }
             }
+            Self::AssignMind { mobile, .. }
+            | Self::SetMindTier { mobile, .. }
+            | Self::MindAct { mobile, .. } => {
+                if mobile.is_mobile() {
+                    Some(*mobile)
+                } else {
+                    None
+                }
+            }
+            Self::RecordChronicle { chronicler, .. } => {
+                if chronicler.is_mobile() {
+                    Some(*chronicler)
+                } else {
+                    None
+                }
+            }
             Self::LeaveWorld { mobile }
             | Self::DeleteCharacter { mobile }
             | Self::LogIn { mobile }
@@ -289,11 +418,13 @@ pub enum CommandRejection {
     Blocked,
     /// The world rejected the change (for example, the mobile is not in the world).
     Failed,
+    /// A mind command's digest was stale or its target/preconditions no longer hold (RFC-0018 §5).
+    StaleMindCommand,
 }
 
 impl CommandRejection {
     /// Every rejection, in declaration order.
-    pub const ALL: [Self; 2] = [Self::Blocked, Self::Failed];
+    pub const ALL: [Self; 3] = [Self::Blocked, Self::Failed, Self::StaleMindCommand];
 
     /// Stable storage code.
     #[must_use]
@@ -301,6 +432,7 @@ impl CommandRejection {
         match self {
             Self::Blocked => "blocked",
             Self::Failed => "failed",
+            Self::StaleMindCommand => "stale_mind_command",
         }
     }
 

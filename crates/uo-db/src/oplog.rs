@@ -29,8 +29,8 @@ use std::fmt;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uo_ecsr::{
-    CharacterLook, CommandRejection, ComponentKind, Fact, GameCommand, RelationKind,
-    RelationTarget, SnapshotRelation, SocialRelation, Stats, WorldSnapshot, WornLook,
+    CausalRecord, CharacterLook, CommandRejection, ComponentKind, Fact, GameCommand, MindAction,
+    RelationKind, RelationTarget, SnapshotRelation, SocialRelation, Stats, WorldSnapshot, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, SKILL_COUNT, SkillLock};
 
@@ -41,7 +41,8 @@ use crate::history::write_checkpoint_world;
 use crate::mapping::{
     ComponentEntryJson, PointJson, collective_role_from_storage, collective_role_storage_name,
     crisis_stage_from_storage, crisis_stage_storage_name, decode_components, decode_relation_data,
-    encode_components, encode_relation_data, temper_from_json, temper_json,
+    encode_components, encode_relation_data, mind_tier_from_storage, mind_tier_storage_name,
+    temper_from_json, temper_json,
 };
 use crate::mapping::{decode_component, encode_component, parse_serial};
 use crate::world::{check_format_version, read_world, write_world};
@@ -260,6 +261,10 @@ enum CommandKind {
     SetCrisisStage = 123,
     RecomputeCollectiveAggregates = 124,
     SpawnCrisis = 125,
+    AssignMind = 150,
+    SetMindTier = 151,
+    MindAct = 152,
+    RecordChronicle = 153,
 }
 
 impl CommandKind {
@@ -285,6 +290,10 @@ impl CommandKind {
                 Self::RecomputeCollectiveAggregates
             }
             GameCommand::SpawnCrisis { .. } => Self::SpawnCrisis,
+            GameCommand::AssignMind { .. } => Self::AssignMind,
+            GameCommand::SetMindTier { .. } => Self::SetMindTier,
+            GameCommand::MindAct { .. } => Self::MindAct,
+            GameCommand::RecordChronicle { .. } => Self::RecordChronicle,
         }
     }
 
@@ -312,6 +321,10 @@ impl CommandKind {
             123 => Self::SetCrisisStage,
             124 => Self::RecomputeCollectiveAggregates,
             125 => Self::SpawnCrisis,
+            150 => Self::AssignMind,
+            151 => Self::SetMindTier,
+            152 => Self::MindAct,
+            153 => Self::RecordChronicle,
             _ => return None,
         })
     }
@@ -616,6 +629,80 @@ struct SetCrisisStageJson {
 #[serde(deny_unknown_fields)]
 struct RecomputeCollectiveAggregatesJson {
     collective: String,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "tier": "notable", "budget": 5, "plan_due_tick": 100, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AssignMindJson {
+    mobile: String,
+    tier: String,
+    budget: u16,
+    plan_due_tick: u64,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "new_tier": "prominent", "reason": "...", "diegetic_signifier": "...", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetMindTierJson {
+    mobile: String,
+    new_tier: String,
+    reason: String,
+    diegetic_signifier: String,
+    result: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DistributionEntryJson {
+    label: String,
+    bps: u16,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CausalRecordJson {
+    provider: String,
+    release: String,
+    question: String,
+    digest_hash: u64,
+    distribution: Vec<DistributionEntryJson>,
+    summary: String,
+    diegetic_signifier: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "type", deny_unknown_fields)]
+enum MindActionJson {
+    AdjustOpinion { target: String, delta: i16 },
+    SetTrade { target: String },
+    AdvanceCrisis { crisis: String, stage: String },
+    Proclaim { text: String },
+    AdjustRenown { target: String, delta: i32 },
+    StepToward { direction: u8, running: bool },
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MindActJson {
+    mobile: String,
+    based_on_tick: u64,
+    action: MindActionJson,
+    cause: CausalRecordJson,
+    result: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecordChronicleJson {
+    chronicler: String,
+    facet: u8,
+    at: PointJson,
+    title: String,
+    body: String,
+    source_op_id: i64,
     result: String,
 }
 
@@ -1572,6 +1659,98 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
                 result,
             })
         }
+        GameCommand::AssignMind {
+            mobile,
+            tier,
+            budget,
+            plan_due_tick,
+        } => serde_json::to_vec(&AssignMindJson {
+            mobile: mobile.to_string(),
+            tier: mind_tier_storage_name(*tier).to_string(),
+            budget: *budget,
+            plan_due_tick: *plan_due_tick,
+            result,
+        }),
+        GameCommand::SetMindTier {
+            mobile,
+            new_tier,
+            reason,
+            diegetic_signifier,
+        } => serde_json::to_vec(&SetMindTierJson {
+            mobile: mobile.to_string(),
+            new_tier: mind_tier_storage_name(*new_tier).to_string(),
+            reason: reason.clone(),
+            diegetic_signifier: diegetic_signifier.clone(),
+            result,
+        }),
+        GameCommand::MindAct {
+            mobile,
+            based_on_tick,
+            action,
+            cause,
+        } => {
+            let action = match action {
+                MindAction::AdjustOpinion { target, delta } => MindActionJson::AdjustOpinion {
+                    target: target.to_string(),
+                    delta: *delta,
+                },
+                MindAction::SetTrade { target } => MindActionJson::SetTrade {
+                    target: target.to_string(),
+                },
+                MindAction::AdvanceCrisis { crisis, stage } => MindActionJson::AdvanceCrisis {
+                    crisis: crisis.to_string(),
+                    stage: crisis_stage_storage_name(*stage).to_string(),
+                },
+                MindAction::Proclaim { text } => MindActionJson::Proclaim { text: text.clone() },
+                MindAction::AdjustRenown { target, delta } => MindActionJson::AdjustRenown {
+                    target: target.to_string(),
+                    delta: *delta,
+                },
+                MindAction::StepToward { direction, running } => MindActionJson::StepToward {
+                    direction: *direction as u8,
+                    running: *running,
+                },
+            };
+            let cause = CausalRecordJson {
+                provider: cause.provider.clone(),
+                release: cause.release.clone(),
+                question: cause.question.clone(),
+                digest_hash: cause.digest_hash,
+                distribution: cause
+                    .distribution
+                    .iter()
+                    .map(|(label, bps)| DistributionEntryJson {
+                        label: label.clone(),
+                        bps: *bps,
+                    })
+                    .collect(),
+                summary: cause.summary.clone(),
+                diegetic_signifier: cause.diegetic_signifier.clone(),
+            };
+            serde_json::to_vec(&MindActJson {
+                mobile: mobile.to_string(),
+                based_on_tick: *based_on_tick,
+                action,
+                cause,
+                result,
+            })
+        }
+        GameCommand::RecordChronicle {
+            chronicler,
+            facet,
+            at,
+            title,
+            body,
+            source_op_id,
+        } => serde_json::to_vec(&RecordChronicleJson {
+            chronicler: chronicler.to_string(),
+            facet: facet.id(),
+            at: (*at).into(),
+            title: title.clone(),
+            body: body.clone(),
+            source_op_id: *source_op_id,
+            result,
+        }),
     };
     json.map_err(DbError::from)
 }
@@ -1848,6 +2027,109 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
             CommandRecord {
                 command: GameCommand::RecomputeCollectiveAggregates {
                     collective: serial(&json.collective)?,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::AssignMind => {
+            let json: AssignMindJson = parse_payload(payload, context)?;
+            let tier = mind_tier_from_storage(&json.tier)
+                .ok_or_else(|| context.error(format_args!("unknown mind tier {:?}", json.tier)))?;
+            CommandRecord {
+                command: GameCommand::AssignMind {
+                    mobile: serial(&json.mobile)?,
+                    tier,
+                    budget: json.budget,
+                    plan_due_tick: json.plan_due_tick,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::SetMindTier => {
+            let json: SetMindTierJson = parse_payload(payload, context)?;
+            let new_tier = mind_tier_from_storage(&json.new_tier).ok_or_else(|| {
+                context.error(format_args!("unknown mind tier {:?}", json.new_tier))
+            })?;
+            CommandRecord {
+                command: GameCommand::SetMindTier {
+                    mobile: serial(&json.mobile)?,
+                    new_tier,
+                    reason: json.reason,
+                    diegetic_signifier: json.diegetic_signifier,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::MindAct => {
+            let json: MindActJson = parse_payload(payload, context)?;
+            let action = match json.action {
+                MindActionJson::AdjustOpinion { target, delta } => MindAction::AdjustOpinion {
+                    target: serial(&target)?,
+                    delta,
+                },
+                MindActionJson::SetTrade { target } => MindAction::SetTrade {
+                    target: serial(&target)?,
+                },
+                MindActionJson::AdvanceCrisis { crisis, stage } => {
+                    let stage = crisis_stage_from_storage(&stage).ok_or_else(|| {
+                        context.error(format_args!("unknown crisis stage {stage:?}"))
+                    })?;
+                    MindAction::AdvanceCrisis {
+                        crisis: serial(&crisis)?,
+                        stage,
+                    }
+                }
+                MindActionJson::Proclaim { text } => MindAction::Proclaim { text },
+                MindActionJson::AdjustRenown { target, delta } => MindAction::AdjustRenown {
+                    target: serial(&target)?,
+                    delta,
+                },
+                MindActionJson::StepToward { direction, running } => {
+                    if direction > Direction::FACING_MASK {
+                        return Err(context.error(format_args!("unknown direction {direction}")));
+                    }
+                    MindAction::StepToward {
+                        direction: Direction::from_wire(direction).0,
+                        running,
+                    }
+                }
+            };
+            let cause = CausalRecord {
+                provider: json.cause.provider,
+                release: json.cause.release,
+                question: json.cause.question,
+                digest_hash: json.cause.digest_hash,
+                distribution: json
+                    .cause
+                    .distribution
+                    .into_iter()
+                    .map(|d| (d.label, d.bps))
+                    .collect(),
+                summary: json.cause.summary,
+                diegetic_signifier: json.cause.diegetic_signifier,
+            };
+            CommandRecord {
+                command: GameCommand::MindAct {
+                    mobile: serial(&json.mobile)?,
+                    based_on_tick: json.based_on_tick,
+                    action,
+                    cause,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::RecordChronicle => {
+            let json: RecordChronicleJson = parse_payload(payload, context)?;
+            let facet = Facet::from_id(json.facet)
+                .ok_or_else(|| context.error(format_args!("unknown facet {}", json.facet)))?;
+            CommandRecord {
+                command: GameCommand::RecordChronicle {
+                    chronicler: serial(&json.chronicler)?,
+                    facet,
+                    at: json.at.into(),
+                    title: json.title,
+                    body: json.body,
+                    source_op_id: json.source_op_id,
                 },
                 result: result(&json.result)?,
             }
