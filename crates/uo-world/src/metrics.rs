@@ -242,13 +242,13 @@ pub struct CensusMetrics {
 }
 
 impl CensusMetrics {
-    fn from_census(census: WorldCensus, creatures: usize) -> Self {
+    fn from_census(census: WorldCensus) -> Self {
         let n = |v: usize| u64::try_from(v).unwrap_or(u64::MAX);
         Self {
             serials: n(census.serials),
             in_grid: n(census.in_grid),
             prefabs: n(census.prefabs),
-            creatures: n(creatures),
+            creatures: n(census.creatures),
             tables: n(census.tables),
             pair_ids: n(census.pair_ids),
             component_ids: n(census.component_ids),
@@ -361,12 +361,11 @@ impl ShardMetrics {
         sessions: usize,
         players_in_world: usize,
         census: WorldCensus,
-        creatures: usize,
     ) {
         self.tick = tick;
         self.sessions = u64::try_from(sessions).unwrap_or(u64::MAX);
         self.players_in_world = u64::try_from(players_in_world).unwrap_or(u64::MAX);
-        self.census = CensusMetrics::from_census(census, creatures);
+        self.census = CensusMetrics::from_census(census);
     }
 
     /// What happened between `earlier` (an older snapshot of the same shard) and this one.

@@ -489,6 +489,8 @@ struct Bot {
     speech: VecDeque<(String, Instant)>,
     speech_n: u64,
     measuring: bool,
+    /// When the window opened: replies to requests sent before it are not timed.
+    measure_from: Option<Instant>,
     rx_bytes_at_start: u64,
     stats: BotStats,
 }
@@ -514,6 +516,7 @@ impl Bot {
             speech: VecDeque::new(),
             speech_n: 0,
             measuring: false,
+            measure_from: None,
             rx_bytes_at_start: 0,
             stats: BotStats::default(),
         }
@@ -586,6 +589,7 @@ impl Bot {
 
     fn start_measuring(&mut self) {
         self.measuring = true;
+        self.measure_from = Some(Instant::now());
         self.rx_bytes_at_start = self.client.wire_bytes_received();
     }
 
@@ -598,6 +602,11 @@ impl Bot {
         }
     }
 
+    /// Whether a reply to a request sent at `sent` belongs to the window: sent inside it.
+    fn timed(&self, sent: Instant) -> bool {
+        self.measure_from.is_some_and(|from| sent >= from)
+    }
+
     fn on_packet(&mut self, id: u8, pkt: Option<ServerPacket>) {
         let now = Instant::now();
         if self.measuring {
@@ -606,7 +615,7 @@ impl Bot {
         match pkt {
             Some(ServerPacket::MoveAck { sequence, .. }) => {
                 if let Some(sent) = self.pending_moves[usize::from(sequence)].take()
-                    && self.measuring
+                    && self.timed(sent)
                 {
                     self.stats.move_rtt_us.record_duration(now - sent);
                 }
@@ -617,7 +626,7 @@ impl Bot {
                 direction,
             }) => {
                 if let Some(sent) = self.pending_moves[usize::from(sequence)].take()
-                    && self.measuring
+                    && self.timed(sent)
                 {
                     self.stats.move_rtt_us.record_duration(now - sent);
                     self.stats.move_rejects += 1;
@@ -630,7 +639,7 @@ impl Bot {
             }
             Some(ServerPacket::PingAck { sequence }) => {
                 if let Some(sent) = self.pending_pings[usize::from(sequence)].take()
-                    && self.measuring
+                    && self.timed(sent)
                 {
                     self.stats.ping_rtt_us.record_duration(now - sent);
                 }
@@ -638,7 +647,7 @@ impl Bot {
             Some(ServerPacket::UnicodeMessage { serial, text, .. }) if serial == self.serial => {
                 if let Some(at) = self.speech.iter().position(|(said, _)| text.contains(said))
                     && let Some((_, sent)) = self.speech.remove(at)
-                    && self.measuring
+                    && self.timed(sent)
                 {
                     self.stats.speech_rtt_us.record_duration(now - sent);
                 }

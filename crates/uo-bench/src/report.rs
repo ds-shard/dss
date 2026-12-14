@@ -56,6 +56,10 @@ pub struct RunReport {
     pub metrics: BTreeMap<String, Metric>,
     /// Anything a reader should know: missing sources, failed bots.
     pub notes: Vec<String>,
+    /// Why the run did not carry the full load (bots that never got home or dropped out),
+    /// if it did not. `compare` leaves such runs out: less load can look faster.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub incomplete: Option<String>,
 }
 
 impl RunReport {
@@ -324,6 +328,7 @@ mod tests {
             started_unix_ms: 1,
             metrics: set.0,
             notes: vec![],
+            incomplete: None,
         };
         assert_eq!(report.metrics.len(), 1);
         let text = serde_json::to_string(&report).map_err(|e| e.to_string())?;

@@ -123,6 +123,30 @@ impl ServerSection {
     pub fn database(&self) -> bool {
         self.database.unwrap_or(true)
     }
+
+    /// Checks the server config the scenario names, if any: it must not name a database
+    /// itself, because the bench decides whether there is one and gives it a fresh file in
+    /// the run's directory. A `db_path` there would be used whenever the bench passes no
+    /// `--db-path` (`database = false`), writing bench accounts into someone's world.
+    ///
+    /// # Errors
+    /// The config cannot be read, is not TOML, or sets `db_path`.
+    pub fn check_config(&self) -> Result<(), String> {
+        let Some(path) = &self.config else {
+            return Ok(());
+        };
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| format!("server config {}: {e}", path.display()))?;
+        let table: toml::Table =
+            toml::from_str(&text).map_err(|e| format!("server config {}: {e}", path.display()))?;
+        if table.contains_key("db_path") {
+            return Err(format!(
+                "server config {}: remove `db_path`; the bench gives each run its own database (`[server] database`)",
+                path.display()
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl Scenario {
@@ -159,7 +183,12 @@ impl Scenario {
     pub fn load(path: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path)
             .map_err(|e| format!("reading {}: {e}", path.display()))?;
-        Self::parse(&text, path)
+        let scenario = Self::parse(&text, path)?;
+        scenario
+            .server
+            .check_config()
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(scenario)
     }
 
     fn validate(&self) -> Result<(), String> {
@@ -196,6 +225,27 @@ fn secs(value: f64) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_server_config_must_not_name_a_database() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!("uo-bench-db-path-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let config = dir.join("x.server.toml");
+        std::fs::write(&config, "db_path = \"live.db\"\n").map_err(|e| e.to_string())?;
+        let scenario = dir.join("x.toml");
+        std::fs::write(
+            &scenario,
+            "[server]\nconfig = \"x.server.toml\"\ndatabase = false\n",
+        )
+        .map_err(|e| e.to_string())?;
+        let refused = Scenario::load(&scenario);
+        std::fs::write(&config, "name = \"Bench\"\n").map_err(|e| e.to_string())?;
+        let accepted = Scenario::load(&scenario);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(refused.is_err_and(|e| e.contains("remove `db_path`")));
+        assert!(accepted.is_ok());
+        Ok(())
+    }
 
     #[test]
     fn defaults_fill_a_minimal_scenario() -> Result<(), String> {

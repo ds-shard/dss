@@ -47,11 +47,13 @@ Bots decode only the packets they act on and count every other one by id, so a s
 
 ### 4. Only the steady state is measured
 
-Bots log in and travel home first; then the warm-up runs; then the window opens. Client figures are recorded only inside the window; process figures are read at both ends of it, and RSS once a second inside it for the peak; shard figures are the difference between the last snapshot written at or before the window opens and the last written before it closes (the snapshot written at shutdown is left out). Argon2 logins, creature spawning and the boot checkpoint therefore stay out of the numbers, and rates are per second of the window.
+Bots log in and travel home first; then the warm-up runs; then the window opens. Client figures are recorded only inside the window, and a round trip is timed only when its request was sent inside it; process figures are read at both ends of it, and RSS once a second inside it for the peak; shard figures are the difference between the last snapshot written at or before the window opens and the last written before it closes (the snapshot written at shutdown is left out). Argon2 logins, creature spawning and the boot checkpoint therefore stay out of the numbers, and rates are per second of the window.
+
+Less load can look faster. A run in which any bot did not get home before the login timeout, or dropped out before the window closed, is marked incomplete (`incomplete` in its report, with the reason); `compare` leaves it out and says so. The scenario's server config may not set `db_path`: the bench decides whether there is a database and gives each run a fresh one, so a benchmark never writes into a real world.
 
 ### 5. Comparing two revisions
 
-`cargo xtask perf --base <rev> [--head <rev>] [--scenario <name>]… [--repeat <n>]` builds `uo-server` in release for each revision (a temporary `git worktree`, a shared target directory, the binary cached by commit), builds `uo-bench` once from the current tree, and runs the scenarios alternating base and head (A B B A …) so drift on the machine hits both sides alike. `--head` defaults to the working tree, uncommitted changes included.
+`cargo xtask perf --base <rev> [--head <rev>] [--scenario <name>]… [--repeat <n>]` builds `uo-server` in release for each revision (a temporary `git worktree` of its own, a shared target directory, the binary cached by commit and by a sum of the compiler version and `RUSTFLAGS`, so a toolchain change rebuilds the base as well), builds `uo-bench` once from the current tree, and runs the scenarios alternating base and head (A B B A …) so drift on the machine hits both sides alike. `--head` defaults to the working tree, uncommitted changes included.
 
 `uo-bench compare` turns the run reports (`*.json`, one per run) into a Markdown table per scenario: median of each side, change in percent, and the range over the repeats. A change is called out only when it exceeds the threshold (5 % by default) *and* the two ranges do not overlap; everything else reads as noise. Each metric knows whether lower or higher is better.
 

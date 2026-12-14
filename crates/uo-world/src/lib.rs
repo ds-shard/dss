@@ -621,13 +621,11 @@ impl ShardState {
 
     /// A snapshot of the metrics with the gauges set from the world as it is now.
     fn metrics_snapshot(&mut self) -> ShardMetrics {
-        let creatures = self.world.creatures().len();
         self.metrics.set_gauges(
             self.tick,
             self.sessions.len(),
             self.serial_to_session.len(),
             self.world.census(),
-            creatures,
         );
         self.metrics.clone()
     }

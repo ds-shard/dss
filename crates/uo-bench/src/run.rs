@@ -72,6 +72,7 @@ fn free_port() -> Result<u16, String> {
 }
 
 async fn start_server(options: &RunOptions, dir: &Path, port: u16) -> Result<Child, String> {
+    options.scenario.server.check_config()?;
     let server = std::fs::canonicalize(&options.server)
         .map_err(|e| format!("server binary {}: {e}", options.server.display()))?;
     let log = std::fs::File::create(dir.join("server.log")).map_err(|e| e.to_string())?;
@@ -313,6 +314,20 @@ async fn run_in(options: &RunOptions, dir: &Path) -> Result<RunReport, String> {
     }
     put_bots(&mut set, &stats, seconds);
 
+    // Less load can look faster: a run that measured fewer bots, or bots still travelling,
+    // is kept for reading but left out of comparisons.
+    let incomplete = (roll.home < load.bots || roll.failed > 0).then(|| {
+        format!(
+            "{} of {} bots were home, {} stopped early",
+            roll.home.min(load.bots),
+            load.bots,
+            roll.failed
+        )
+    });
+    if let Some(why) = &incomplete {
+        eprintln!("[bench] incomplete run, left out of comparisons: {why}");
+    }
+
     Ok(RunReport {
         schema: REPORT_SCHEMA,
         label: options.label.clone(),
@@ -323,6 +338,7 @@ async fn run_in(options: &RunOptions, dir: &Path) -> Result<RunReport, String> {
         started_unix_ms: window_start_ms,
         metrics: set.0,
         notes,
+        incomplete,
     })
 }
 

@@ -6,9 +6,10 @@
 //!                  [--threshold <percent>] [--out <dir>] [--fail-on-worse]
 //! ```
 //!
-//! Each revision is built in a temporary detached worktree under `target/perf/worktrees`
-//! (removed after the build) with a target directory shared between revisions, and the
-//! binary is cached by commit under `target/perf/bin/<sha>`. Without `--head` the head is
+//! Each revision is built in a temporary detached worktree of its own under
+//! `target/perf/worktrees` (removed after the build) with a target directory shared between
+//! revisions, and the binary is cached under `target/perf/bin/<sha>-<build>`, where `<build>`
+//! sums up the compiler and flags, so a new toolchain or `RUSTFLAGS` rebuilds the base too. Without `--head` the head is
 //! the working tree, changes included. Runs alternate base/head, then head/base, so drift on
 //! the machine falls on both sides. The Markdown report is written to `<out>/report.md`.
 
@@ -119,6 +120,61 @@ fn copy(from: &Path, to: &Path) -> Result<(), String> {
         .map_err(|e| format!("copying {} to {}: {e}", from.display(), to.display()))
 }
 
+/// Copies `from` to `to` through a temporary name beside it, so a concurrent run never
+/// reads a half-written cached binary.
+fn publish(from: &Path, to: &Path) -> Result<(), String> {
+    let partial = to.with_extension(format!("partial-{}", std::process::id()));
+    copy(from, &partial)?;
+    fs::rename(&partial, to)
+        .map_err(|e| format!("moving {} to {}: {e}", partial.display(), to.display()))
+}
+
+/// Where the working tree's own builds go: `CARGO_TARGET_DIR` if set, else `target`. Passed
+/// to cargo explicitly, so the binary is copied from where it was built.
+fn target_dir(root: &Path) -> PathBuf {
+    match std::env::var_os("CARGO_TARGET_DIR") {
+        Some(dir) if !dir.is_empty() => {
+            let dir = PathBuf::from(dir);
+            if dir.is_absolute() {
+                dir
+            } else {
+                root.join(dir)
+            }
+        }
+        _ => root.join("target"),
+    }
+}
+
+/// A short, stable sum of what besides the source decides a release binary: the compiler
+/// (`rustc -vV`) and the flags cargo passes it.
+fn build_key(root: &Path) -> Result<String, String> {
+    let mut input = capture(root, "rustc", &["-vV"])?;
+    for var in [
+        "RUSTFLAGS",
+        "CARGO_ENCODED_RUSTFLAGS",
+        "CARGO_BUILD_RUSTFLAGS",
+    ] {
+        input.push('\n');
+        input.push_str(var);
+        input.push('=');
+        input.push_str(&std::env::var(var).unwrap_or_default());
+    }
+    Ok(format!("{:016x}", fnv1a(input.as_bytes())))
+}
+
+/// FNV-1a, 64-bit: stable across Rust versions, unlike `DefaultHasher`.
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &b| {
+        (hash ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
+}
+
+fn unix_nanos() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos())
+}
+
 fn exe(name: &str) -> String {
     format!("{name}{}", std::env::consts::EXE_SUFFIX)
 }
@@ -144,7 +200,8 @@ fn build_revision(root: &Path, rev: &str) -> Result<Side, String> {
         format!("{rev} ({short})")
     };
     let perf = root.join("target/perf");
-    let cached = perf.join("bin").join(&sha).join(exe("uo-server"));
+    let key = format!("{sha}-{}", build_key(root)?);
+    let cached = perf.join("bin").join(&key).join(exe("uo-server"));
     if cached.exists() {
         println!("[perf] {name}: using cached {}", cached.display());
         return Ok(Side {
@@ -152,14 +209,13 @@ fn build_revision(root: &Path, rev: &str) -> Result<Side, String> {
             server: cached,
         });
     }
-    let worktree = perf.join("worktrees").join(&sha);
+    // A worktree of this run's own: two comparisons building the same commit at once must
+    // not remove each other's checkout.
+    let worktree =
+        perf.join("worktrees")
+            .join(format!("{short}-{}-{}", std::process::id(), unix_nanos()));
     let target_dir = perf.join("target");
     let worktree_str = worktree.to_string_lossy().to_string();
-    let _ = capture(
-        root,
-        "git",
-        &["worktree", "remove", "--force", &worktree_str],
-    );
     run(
         root,
         "git",
@@ -177,7 +233,7 @@ fn build_revision(root: &Path, rev: &str) -> Result<Side, String> {
             &target_dir.to_string_lossy(),
         ],
     )
-    .and_then(|()| copy(&target_dir.join("release").join(exe("uo-server")), &cached));
+    .and_then(|()| publish(&target_dir.join("release").join(exe("uo-server")), &cached));
     // Remove the worktree whatever happened: a linked worktree left behind blocks branch
     // switches in the shared checkout (.claude/hooks/guard-git.sh).
     let removed = run(
@@ -195,7 +251,19 @@ fn build_revision(root: &Path, rev: &str) -> Result<Side, String> {
 
 /// Builds `uo-server` from the working tree, changes included.
 fn build_working_tree(root: &Path, stamp: u64) -> Result<Side, String> {
-    run(root, "cargo", &["build", "--release", "-p", "uo-server"])?;
+    let target_dir = target_dir(root);
+    run(
+        root,
+        "cargo",
+        &[
+            "build",
+            "--release",
+            "-p",
+            "uo-server",
+            "--target-dir",
+            &target_dir.to_string_lossy(),
+        ],
+    )?;
     let short = capture(root, "git", &["rev-parse", "--short=10", "HEAD"])?;
     let dirty = !capture(root, "git", &["status", "--porcelain"])?.is_empty();
     let name = if dirty {
@@ -207,7 +275,7 @@ fn build_working_tree(root: &Path, stamp: u64) -> Result<Side, String> {
         .join("target/perf/bin")
         .join(format!("worktree-{stamp}"))
         .join(exe("uo-server"));
-    copy(&root.join("target/release").join(exe("uo-server")), &server)?;
+    copy(&target_dir.join("release").join(exe("uo-server")), &server)?;
     Ok(Side { name, server })
 }
 
@@ -250,8 +318,20 @@ pub(crate) fn run_perf(root: &Path, args: &[String]) -> Result<(), String> {
         Some(rev) => build_revision(root, rev)?,
         None => build_working_tree(root, stamp)?,
     };
-    run(root, "cargo", &["build", "--release", "-p", "uo-bench"])?;
-    let bench = root.join("target/release").join(exe("uo-bench"));
+    let target_dir = target_dir(root);
+    run(
+        root,
+        "cargo",
+        &[
+            "build",
+            "--release",
+            "-p",
+            "uo-bench",
+            "--target-dir",
+            &target_dir.to_string_lossy(),
+        ],
+    )?;
+    let bench = target_dir.join("release").join(exe("uo-bench"));
     let bench_copy = out.join(exe("uo-bench"));
     copy(&bench, &bench_copy)?;
 
@@ -362,6 +442,16 @@ mod tests {
         assert_eq!(args.repeat, 5);
         assert!(args.fail_on_worse);
         Ok(())
+    }
+
+    #[test]
+    fn the_cache_key_is_stable_and_follows_the_flags() {
+        assert_eq!(fnv1a(b""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(fnv1a(b"a"), 0xaf63_dc4c_8601_ec8c);
+        assert_ne!(
+            fnv1a(b"RUSTFLAGS="),
+            fnv1a(b"RUSTFLAGS=-C target-cpu=native")
+        );
     }
 
     #[test]

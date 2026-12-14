@@ -220,6 +220,17 @@ fn is_detail(name: &str) -> bool {
     name.starts_with("bots.rx_by_id.") || name.starts_with("shard.census.")
 }
 
+/// A side's runs of `scenario`, split into those that carried the full load and those that
+/// did not (left out: less load can look faster).
+fn complete_runs<'a>(
+    runs: &'a [RunReport],
+    scenario: &str,
+) -> (Vec<&'a RunReport>, Vec<&'a RunReport>) {
+    runs.iter()
+        .filter(|r| r.scenario == scenario)
+        .partition(|r| r.incomplete.is_none())
+}
+
 /// The Markdown report for every scenario found in the reports.
 #[must_use]
 pub fn markdown(base: &[RunReport], head: &[RunReport], options: &CompareOptions) -> String {
@@ -236,8 +247,8 @@ pub fn markdown(base: &[RunReport], head: &[RunReport], options: &CompareOptions
         .collect();
     let mut totals: BTreeMap<&str, usize> = BTreeMap::new();
     for scenario in &scenarios {
-        let b: Vec<&RunReport> = base.iter().filter(|r| r.scenario == *scenario).collect();
-        let h: Vec<&RunReport> = head.iter().filter(|r| r.scenario == *scenario).collect();
+        let (b, b_out) = complete_runs(base, scenario);
+        let (h, h_out) = complete_runs(head, scenario);
         let all = rows(&b, &h, options.threshold_pct);
         let worse = all.iter().filter(|r| r.verdict == Verdict::Worse).count();
         let better = all.iter().filter(|r| r.verdict == Verdict::Better).count();
@@ -251,7 +262,18 @@ pub fn markdown(base: &[RunReport], head: &[RunReport], options: &CompareOptions
             h.len(),
             options.threshold_pct
         );
-        if b.len() < 2 || h.len() < 2 {
+        for (side, left_out) in [("base", &b_out), ("head", &h_out)] {
+            for run in left_out {
+                let _ = writeln!(
+                    out,
+                    "Left out a {side} run that did not carry the full load ({}).\n",
+                    run.incomplete.as_deref().unwrap_or_default()
+                );
+            }
+        }
+        if b.is_empty() || h.is_empty() {
+            out.push_str("No complete run on one side: nothing to compare.\n\n");
+        } else if b.len() < 2 || h.len() < 2 {
             out.push_str(
                 "With one run on a side, noise between runs is not filtered out: run 3 or more a side before trusting a flag.\n\n",
             );
@@ -288,8 +310,8 @@ pub fn markdown(base: &[RunReport], head: &[RunReport], options: &CompareOptions
 pub fn any_worse(base: &[RunReport], head: &[RunReport], threshold_pct: f64) -> bool {
     let scenarios: BTreeSet<&str> = base.iter().map(|r| r.scenario.as_str()).collect();
     scenarios.into_iter().any(|scenario| {
-        let b: Vec<&RunReport> = base.iter().filter(|r| r.scenario == scenario).collect();
-        let h: Vec<&RunReport> = head.iter().filter(|r| r.scenario == scenario).collect();
+        let (b, _) = complete_runs(base, scenario);
+        let (h, _) = complete_runs(head, scenario);
         rows(&b, &h, threshold_pct)
             .iter()
             .any(|r| r.verdict == Verdict::Worse)
@@ -315,6 +337,7 @@ mod tests {
             started_unix_ms: 0,
             metrics: set.0,
             notes: vec![],
+            incomplete: None,
         }
     }
 
@@ -370,5 +393,28 @@ mod tests {
         assert!(md.contains("`shard.census.tables`"));
         assert!(any_worse(&base, &head, 5.0));
         assert!(!any_worse(&base, &base, 5.0));
+    }
+
+    #[test]
+    fn runs_without_the_full_load_are_left_out() {
+        let base = vec![report("base", 10.0, 300.0), report("base", 10.1, 300.0)];
+        // A head run that measured fewer bots looks cheaper, but is not compared.
+        let mut short = report("head", 2.0, 280.0);
+        short.incomplete = Some("3 of 5 bots were home, 2 stopped early".to_string());
+        let head = vec![report("head", 13.0, 280.0), short];
+        let md = markdown(&base, &head, &CompareOptions::default());
+        assert!(md.contains("Left out a head run that did not carry the full load (3 of 5 bots were home, 2 stopped early)."), "{md}");
+        assert!(md.contains("2 base run(s), 1 head run(s)"), "{md}");
+        assert!(!md.contains(" 2.00"), "{md}");
+        let all_short = vec![report("head", 2.0, 280.0)]
+            .into_iter()
+            .map(|mut r| {
+                r.incomplete = Some("no".to_string());
+                r
+            })
+            .collect::<Vec<_>>();
+        let md = markdown(&base, &all_short, &CompareOptions::default());
+        assert!(md.contains("No complete run on one side"), "{md}");
+        assert!(!any_worse(&base, &all_short, 5.0));
     }
 }

@@ -328,6 +328,8 @@ pub struct WorldCensus {
     pub in_grid: usize,
     /// Named prefabs (`Human`, creature and item kinds).
     pub prefabs: usize,
+    /// Creatures (mobiles the shard plays), counted without listing them.
+    pub creatures: usize,
     /// Flecs archetype tables.
     pub tables: usize,
     /// Distinct `(Relation, target)` pair ids Flecs knows.
@@ -545,6 +547,13 @@ impl EcsrWorld {
             serials: self.by_serial.len(),
             in_grid: self.grid.len(),
             prefabs: self.prefabs.len(),
+            creatures: usize::try_from(
+                self.world
+                    .query::<(&SerialComponent, &Creature)>()
+                    .build()
+                    .count(),
+            )
+            .unwrap_or(0),
             tables: usize::try_from(info.table_count).unwrap_or(0),
             pair_ids: usize::try_from(info.pair_id_count).unwrap_or(0),
             component_ids: usize::try_from(info.component_id_count).unwrap_or(0),
@@ -2031,20 +2040,37 @@ mod tests {
         assert_eq!(empty.in_grid, 0);
         assert!(empty.prefabs >= 1, "the Human prefab exists from the start");
         assert!(empty.tables > 0 && empty.component_ids > 0);
+        let mut spawned = Vec::new();
         for x in 0..3 {
+            spawned.push(
+                world
+                    .spawn_mobile(
+                        "Census",
+                        Some("Human"),
+                        Facet::Felucca,
+                        Point3D::new(1495 + x, 1629, 10),
+                        None,
+                    )
+                    .expect("spawn"),
+            );
+        }
+        for &mobile in &spawned[..2] {
             world
-                .spawn_mobile(
-                    "Census",
-                    Some("Human"),
-                    Facet::Felucca,
-                    Point3D::new(1495 + x, 1629, 10),
-                    None,
+                .set_creature(
+                    mobile,
+                    Creature {
+                        home: Point3D::new(1495, 1629, 10),
+                        range: 4,
+                        temper: crate::components::Temper::Calm,
+                    },
                 )
-                .expect("spawn");
+                .expect("creature");
         }
         let after = world.census();
         assert_eq!(after.serials, 3);
         assert_eq!(after.in_grid, 3);
+        assert_eq!(after.creatures, 2);
+        assert_eq!(after.creatures, world.creatures().len());
         assert!(after.tables >= empty.tables);
     }
 
