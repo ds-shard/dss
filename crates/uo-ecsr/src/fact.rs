@@ -43,11 +43,17 @@ pub enum ComponentKind {
     Creature,
     /// Units in a stack.
     Amount,
+    /// Orthogonal material properties (RFC-0006 Pillar B1).
+    MaterialProps,
+    /// Per-instance dynamic material state (RFC-0006 Pillar B1).
+    MaterialState,
+    /// Local forensic terrain mark (RFC-0009).
+    TerrainMark,
 }
 
 impl ComponentKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 18] = [
         Self::Name,
         Self::Position,
         Self::Facing,
@@ -63,6 +69,9 @@ impl ComponentKind {
         Self::Skills,
         Self::Creature,
         Self::Amount,
+        Self::MaterialProps,
+        Self::MaterialState,
+        Self::TerrainMark,
     ];
 
     /// Stable storage key, identical to [`SnapshotComponent::type_name`] for the same type.
@@ -84,6 +93,9 @@ impl ComponentKind {
             Self::Skills => "Skills",
             Self::Creature => "Creature",
             Self::Amount => "Amount",
+            Self::MaterialProps => "MaterialProps",
+            Self::MaterialState => "MaterialState",
+            Self::TerrainMark => "TerrainMark",
         }
     }
 
@@ -178,6 +190,9 @@ impl SnapshotComponent {
             Self::Skills(_) => ComponentKind::Skills,
             Self::Creature(_) => ComponentKind::Creature,
             Self::Amount(_) => ComponentKind::Amount,
+            Self::MaterialProps(_) => ComponentKind::MaterialProps,
+            Self::MaterialState(_) => ComponentKind::MaterialState,
+            Self::TerrainMark(_) => ComponentKind::TerrainMark,
         }
     }
 }

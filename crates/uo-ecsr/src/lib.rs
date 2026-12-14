@@ -2,6 +2,7 @@
 //!
 //! Completely decoupled from `uo-net` and `tokio`.
 
+pub mod chemistry;
 pub mod command;
 pub mod components;
 pub mod fact;
@@ -10,12 +11,16 @@ pub mod spatial;
 pub mod visibility;
 pub mod world;
 
+pub use chemistry::{
+    ChemistryStepReport, StimulusReport, effective_conductivity, effective_flammability,
+};
 pub use command::{CharacterLook, CommandRejection, GameCommand, WornLook};
 pub use components::{
-    AlliedWith, Amount, Body, ContainedIn, Creature, EquipSlot, EquippedBy, Facing, HeldBy,
-    HostileTo, Hue, InFacet, ItemTag, LiftOrigin, MemberOf, MobileTag, Name, PlayerCharacter,
-    Position, SerialComponent, SkillValue, Skills, Stats, Targeting, Temper, Vitals, WarMode,
-    Weight,
+    AMBIENT_TEMPERATURE_C, AlliedWith, Amount, Body, ContainedIn, Creature, EquipSlot, EquippedBy,
+    Facing, HeldBy, HostileTo, Hue, InFacet, ItemTag, LiftOrigin, MATERIAL_SCALE_MAX, MarkKind,
+    MaterialProps, MaterialState, MemberOf, MobileTag, Name, PlayerCharacter, Position,
+    SerialComponent, SkillValue, Skills, Stats, StimulusKind, Targeting, Temper, TerrainMark,
+    Vitals, WarMode, Weight,
 };
 pub use fact::{ComponentKind, Fact};
 pub use snapshot::{

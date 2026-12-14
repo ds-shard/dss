@@ -365,6 +365,80 @@ impl Drop for ShardHandle {
     }
 }
 
+/// Deterministic, network-free shard harness for headless simulation, replay, and experiments.
+///
+/// Uses the exact shard tick loop, command executor, and SQLite op-log writer as a live
+/// shard without binding any TCP sockets.
+pub struct HeadlessShard {
+    state: ShardState,
+    _net_rx: mpsc::Receiver<NetCommand>,
+}
+
+impl std::fmt::Debug for HeadlessShard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HeadlessShard")
+            .field("tick", &self.state.tick)
+            .field("world", &self.state.world)
+            .finish_non_exhaustive()
+    }
+}
+
+impl HeadlessShard {
+    /// Boots a headless shard from `config` (opening `config.db_path` if set).
+    ///
+    /// # Errors
+    /// Returns any database open or recovery error.
+    pub fn open(config: ShardConfig) -> io::Result<Self> {
+        let (mut db, recovery) = open_db(config.db_path.as_deref(), config.timeline)?;
+        let (world, tick) = build_world(db.as_mut(), recovery.as_ref(), config.db_path.as_deref())?;
+        let (tx, rx) = mpsc::channel(256);
+        let state = ShardState::new(
+            config,
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence { db, world, tick },
+        );
+        Ok(Self { state, _net_rx: rx })
+    }
+
+    /// Applies one [`GameCommand`] through the shard command executor (logged to the op-log).
+    pub fn apply_command(
+        &mut self,
+        command: GameCommand,
+    ) -> Result<Option<Serial>, CommandRejection> {
+        self.state.apply_command(command)
+    }
+
+    /// Runs one deterministic simulation tick (including active chemistry) and flushes the op-log.
+    pub async fn step_tick(&mut self) {
+        let dt = self.state.config.tick_interval.as_secs_f32();
+        self.state.run_tick(dt).await;
+    }
+
+    /// Saves a world checkpoint at the current tick (when a database is configured).
+    pub fn save_checkpoint(&mut self) -> bool {
+        self.state.save_world()
+    }
+
+    /// Current simulation tick.
+    #[must_use]
+    pub const fn tick(&self) -> u64 {
+        self.state.tick
+    }
+
+    /// Read-only view of the live ECSR world.
+    #[must_use]
+    pub const fn world(&self) -> &EcsrWorld {
+        &self.state.world
+    }
+
+    /// Mutable access to the ECSR world (for setup before recording or uncaused test inputs).
+    pub const fn world_mut(&mut self) -> &mut EcsrWorld {
+        &mut self.state.world
+    }
+}
+
 /// Boots `uo-net` and spawns the deterministic `uo-world` ECSR shard loop on a dedicated thread.
 pub async fn spawn_shard(config: ShardConfig) -> io::Result<ShardHandle> {
     let (mut db, recovery) = open_db(config.db_path.as_deref(), config.timeline)?;
@@ -829,9 +903,16 @@ impl ShardState {
         }
         self.run_items().await;
         self.run_creatures().await;
+        self.run_chemistry().await;
         self.world.progress(dt_secs);
         self.tick += 1;
         self.flush_tick();
+    }
+
+    async fn run_chemistry(&mut self) {
+        if self.world.has_active_chemistry() {
+            let _ = self.apply_command(GameCommand::StepChemistryTick { tick: self.tick });
+        }
     }
 
     async fn handle_event(&mut self, event: NetEvent) {

@@ -10,8 +10,8 @@
 use uo_types::{Facet, Serial};
 
 use crate::components::{
-    Amount, Body, Creature, EquipSlot, Facing, Hue, LiftOrigin, Name, PlayerCharacter, Position,
-    Skills, Stats, Vitals, WarMode, Weight,
+    Amount, Body, Creature, EquipSlot, Facing, Hue, LiftOrigin, MaterialProps, MaterialState, Name,
+    PlayerCharacter, Position, Skills, Stats, TerrainMark, Vitals, WarMode, Weight,
 };
 
 /// Snapshot format version carried by [`WorldSnapshot::format_version`].
@@ -50,6 +50,12 @@ pub enum SnapshotComponent {
     Creature(Creature),
     /// Units in a stack of an item (RFC-0021).
     Amount(Amount),
+    /// Orthogonal material properties (RFC-0006 Pillar B1).
+    MaterialProps(MaterialProps),
+    /// Per-instance dynamic material state (RFC-0006 Pillar B1).
+    MaterialState(MaterialState),
+    /// Local forensic terrain mark (RFC-0009).
+    TerrainMark(TerrainMark),
 }
 
 impl SnapshotComponent {

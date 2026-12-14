@@ -212,6 +212,51 @@ pub(crate) fn execute(
             .set_war_mode(*mobile, *war_mode)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::ApplyStimulus {
+            facet,
+            at,
+            radius,
+            target,
+            kind,
+            intensity,
+            tick,
+        } => world
+            .apply_stimulus(*facet, *at, *radius, *target, *kind, *intensity, *tick)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::StepChemistryTick { tick } => world
+            .step_chemistry(*tick)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::PlaceTerrainMark {
+            facet,
+            at,
+            mark_kind,
+            intensity,
+            created_tick,
+            decay_ticks,
+        } => world
+            .place_terrain_mark(
+                *facet,
+                *at,
+                *mark_kind,
+                *intensity,
+                *created_tick,
+                *decay_ticks,
+            )
+            .map(Some)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::DefineMaterialPrefab {
+            name,
+            display_name,
+            graphic,
+            hue,
+            weight,
+            props,
+        } => world
+            .define_material_prefab(name, display_name, *graphic, *hue, *weight, *props)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
     }
 }
 

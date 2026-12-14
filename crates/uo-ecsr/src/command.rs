@@ -10,7 +10,7 @@
 
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock};
 
-use crate::components::{Stats, Temper};
+use crate::components::{MarkKind, MaterialProps, Stats, StimulusKind, Temper};
 
 /// What a new character looks like, as the shard settled it from the creation screen. Logged
 /// with its command, so a replay builds the same character whatever the shard's rules are by
@@ -153,13 +153,65 @@ pub enum GameCommand {
         /// The requested war mode.
         war_mode: bool,
     },
+    /// Applies a physical stimulus to a tile/radius or target entity (`CommandKind` 140).
+    ApplyStimulus {
+        /// Facet of the stimulus.
+        facet: Facet,
+        /// Center tile.
+        at: Point3D,
+        /// Chebyshev radius in tiles (`0` = single tile).
+        radius: u16,
+        /// Optional specific target serial (when `None`, affects entities within `radius` of `at`).
+        target: Option<Serial>,
+        /// Stimulus kind.
+        kind: StimulusKind,
+        /// Base intensity (`0..=1000`).
+        intensity: u16,
+        /// Simulation tick for any forensic mark timestamps.
+        tick: u64,
+    },
+    /// Advances deterministic material chemistry by one simulation tick (`CommandKind` 141).
+    StepChemistryTick {
+        /// Current simulation tick.
+        tick: u64,
+    },
+    /// Places or strengthens a forensic ground mark on a tile (`CommandKind` 142).
+    PlaceTerrainMark {
+        /// Facet of the tile.
+        facet: Facet,
+        /// Tile coordinates.
+        at: Point3D,
+        /// Mark kind.
+        mark_kind: MarkKind,
+        /// Intensity (`0..=1000`).
+        intensity: u16,
+        /// Simulation tick when placed.
+        created_tick: u64,
+        /// Ticks until decay (`0` = permanent scar).
+        decay_ticks: u64,
+    },
+    /// Defines or redefines a material prefab with inheritable `MaterialProps` (`CommandKind` 143).
+    DefineMaterialPrefab {
+        /// Prefab name (letters, digits, underscores).
+        name: String,
+        /// Display name.
+        display_name: String,
+        /// UO item graphic.
+        graphic: u16,
+        /// UO hue.
+        hue: u16,
+        /// Weight in stones.
+        weight: u16,
+        /// Inheritable orthogonal material properties.
+        props: MaterialProps,
+    },
 }
 
 impl GameCommand {
     /// The mobile that issued the command, or `None` when it has none yet
     /// ([`GameCommand::EnterWorld`], [`GameCommand::CreateCharacter`] and
-    /// [`GameCommand::SpawnCreature`] create their mobile; the shard defines and places items
-    /// by itself).
+    /// [`GameCommand::SpawnCreature`] create their mobile; the shard defines and places items,
+    /// marks, and material stimuli by itself).
     #[must_use]
     pub const fn actor(&self) -> Option<Serial> {
         match self {
@@ -167,7 +219,11 @@ impl GameCommand {
             | Self::CreateCharacter { .. }
             | Self::SpawnCreature { .. }
             | Self::DefineItemType { .. }
-            | Self::SpawnItem { .. } => None,
+            | Self::SpawnItem { .. }
+            | Self::ApplyStimulus { .. }
+            | Self::StepChemistryTick { .. }
+            | Self::PlaceTerrainMark { .. }
+            | Self::DefineMaterialPrefab { .. } => None,
             Self::LeaveWorld { mobile }
             | Self::DeleteCharacter { mobile }
             | Self::LogIn { mobile }

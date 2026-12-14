@@ -29,8 +29,8 @@ use std::fmt;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uo_ecsr::{
-    CharacterLook, CommandRejection, ComponentKind, Fact, GameCommand, RelationKind,
-    RelationTarget, SnapshotRelation, Stats, WorldSnapshot, WornLook,
+    CharacterLook, CommandRejection, ComponentKind, Fact, GameCommand, MATERIAL_SCALE_MAX,
+    RelationKind, RelationTarget, SnapshotRelation, Stats, StimulusKind, WorldSnapshot, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, SKILL_COUNT, SkillLock};
 
@@ -39,8 +39,8 @@ use crate::branch::active_branch;
 use crate::error::DbError;
 use crate::history::write_checkpoint_world;
 use crate::mapping::{
-    ComponentEntryJson, PointJson, decode_components, encode_components, temper_from_json,
-    temper_json,
+    ComponentEntryJson, MaterialPropsJson, PointJson, decode_components, encode_components,
+    mark_kind_from_name, mark_kind_name, temper_from_json, temper_json,
 };
 use crate::mapping::{decode_component, encode_component, parse_serial};
 use crate::world::{check_format_version, read_world, write_world};
@@ -250,6 +250,10 @@ enum CommandKind {
     SpawnCreature = 109,
     DefineItemType = 110,
     SpawnItem = 111,
+    ApplyStimulus = 140,
+    StepChemistryTick = 141,
+    PlaceTerrainMark = 142,
+    DefineMaterialPrefab = 143,
 }
 
 impl CommandKind {
@@ -267,6 +271,10 @@ impl CommandKind {
             GameCommand::SpawnCreature { .. } => Self::SpawnCreature,
             GameCommand::DefineItemType { .. } => Self::DefineItemType,
             GameCommand::SpawnItem { .. } => Self::SpawnItem,
+            GameCommand::ApplyStimulus { .. } => Self::ApplyStimulus,
+            GameCommand::StepChemistryTick { .. } => Self::StepChemistryTick,
+            GameCommand::PlaceTerrainMark { .. } => Self::PlaceTerrainMark,
+            GameCommand::DefineMaterialPrefab { .. } => Self::DefineMaterialPrefab,
         }
     }
 
@@ -288,6 +296,10 @@ impl CommandKind {
             109 => Self::SpawnCreature,
             110 => Self::DefineItemType,
             111 => Self::SpawnItem,
+            140 => Self::ApplyStimulus,
+            141 => Self::StepChemistryTick,
+            142 => Self::PlaceTerrainMark,
+            143 => Self::DefineMaterialPrefab,
             _ => return None,
         })
     }
@@ -507,6 +519,55 @@ struct MoveJson {
 struct SetWarModeJson {
     mobile: String,
     war_mode: bool,
+    result: String,
+}
+
+/// `{"facet":0,"at":{"x":100,"y":100,"z":0},"radius":0,"kind":"Thermal","intensity":500,"tick":1,"result":"ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ApplyStimulusJson {
+    facet: u8,
+    at: PointJson,
+    radius: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    target: Option<String>,
+    kind: String,
+    intensity: u16,
+    tick: u64,
+    result: String,
+}
+
+/// `{"tick":1,"result":"ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StepChemistryTickJson {
+    tick: u64,
+    result: String,
+}
+
+/// `{"facet":0,"at":{"x":100,"y":100,"z":0},"mark_kind":"Puddle","intensity":800,"created_tick":1,"decay_ticks":40,"result":"ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlaceTerrainMarkJson {
+    facet: u8,
+    at: PointJson,
+    mark_kind: String,
+    intensity: u16,
+    created_tick: u64,
+    decay_ticks: u64,
+    result: String,
+}
+
+/// `{"name":"wax_seal","display_name":"wax seal","graphic":4100,"hue":33,"weight":1,"props":{...},"result":"ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DefineMaterialPrefabJson {
+    name: String,
+    display_name: String,
+    graphic: u16,
+    hue: u16,
+    weight: u16,
+    props: MaterialPropsJson,
     result: String,
 }
 
@@ -1362,6 +1423,60 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             mobile: mobile.to_string(),
             result,
         }),
+        GameCommand::ApplyStimulus {
+            facet,
+            at,
+            radius,
+            target,
+            kind,
+            intensity,
+            tick,
+        } => serde_json::to_vec(&ApplyStimulusJson {
+            facet: facet.id(),
+            at: (*at).into(),
+            radius: *radius,
+            target: target.map(|s| s.to_string()),
+            kind: kind.as_str().to_string(),
+            intensity: *intensity,
+            tick: *tick,
+            result,
+        }),
+        GameCommand::StepChemistryTick { tick } => serde_json::to_vec(&StepChemistryTickJson {
+            tick: *tick,
+            result,
+        }),
+        GameCommand::PlaceTerrainMark {
+            facet,
+            at,
+            mark_kind,
+            intensity,
+            created_tick,
+            decay_ticks,
+        } => serde_json::to_vec(&PlaceTerrainMarkJson {
+            facet: facet.id(),
+            at: (*at).into(),
+            mark_kind: mark_kind_name(*mark_kind).to_string(),
+            intensity: *intensity,
+            created_tick: *created_tick,
+            decay_ticks: *decay_ticks,
+            result,
+        }),
+        GameCommand::DefineMaterialPrefab {
+            name,
+            display_name,
+            graphic,
+            hue,
+            weight,
+            props,
+        } => serde_json::to_vec(&DefineMaterialPrefabJson {
+            name: name.clone(),
+            display_name: display_name.clone(),
+            graphic: *graphic,
+            hue: *hue,
+            weight: *weight,
+            props: MaterialPropsJson::from(props),
+            result,
+        }),
     };
     json.map_err(DbError::from)
 }
@@ -1506,6 +1621,76 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                     CommandKind::LogIn => GameCommand::LogIn { mobile },
                     CommandKind::LogOut => GameCommand::LogOut { mobile },
                     _ => GameCommand::DeleteCharacter { mobile },
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::ApplyStimulus => {
+            let json: ApplyStimulusJson = parse_payload(payload, context)?;
+            let facet = Facet::from_id(json.facet)
+                .ok_or_else(|| context.error(format_args!("unknown facet {}", json.facet)))?;
+            let kind = StimulusKind::parse(&json.kind)
+                .ok_or_else(|| context.error(format_args!("unknown stimulus {:?}", json.kind)))?;
+            let target = json.target.as_deref().map(serial).transpose()?;
+            CommandRecord {
+                command: GameCommand::ApplyStimulus {
+                    facet,
+                    at: json.at.into(),
+                    radius: json.radius,
+                    target,
+                    kind,
+                    intensity: json.intensity,
+                    tick: json.tick,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::StepChemistryTick => {
+            let json: StepChemistryTickJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::StepChemistryTick { tick: json.tick },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::PlaceTerrainMark => {
+            let json: PlaceTerrainMarkJson = parse_payload(payload, context)?;
+            let facet = Facet::from_id(json.facet)
+                .ok_or_else(|| context.error(format_args!("unknown facet {}", json.facet)))?;
+            let mark_kind = mark_kind_from_name(&json.mark_kind).ok_or_else(|| {
+                context.error(format_args!("unknown mark kind {:?}", json.mark_kind))
+            })?;
+            if json.intensity > MATERIAL_SCALE_MAX {
+                return Err(context.error(format_args!(
+                    "mark intensity {} exceeds {MATERIAL_SCALE_MAX}",
+                    json.intensity
+                )));
+            }
+            CommandRecord {
+                command: GameCommand::PlaceTerrainMark {
+                    facet,
+                    at: json.at.into(),
+                    mark_kind,
+                    intensity: json.intensity,
+                    created_tick: json.created_tick,
+                    decay_ticks: json.decay_ticks,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::DefineMaterialPrefab => {
+            let json: DefineMaterialPrefabJson = parse_payload(payload, context)?;
+            let props = json
+                .props
+                .into_props(&context.to_string())
+                .map_err(|err| context.wrap(err))?;
+            CommandRecord {
+                command: GameCommand::DefineMaterialPrefab {
+                    name: json.name,
+                    display_name: json.display_name,
+                    graphic: json.graphic,
+                    hue: json.hue,
+                    weight: json.weight,
+                    props,
                 },
                 result: result(&json.result)?,
             }

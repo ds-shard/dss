@@ -7,10 +7,12 @@ use flecs_ecs::prelude::*;
 use thiserror::Error;
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock};
 
+use crate::chemistry::SEEDED_MATERIALS;
 use crate::components::{
     AlliedWith, Amount, Body, ContainedIn, Creature, EquipSlot, EquippedBy, Facing, HeldBy,
-    HostileTo, Hue, InFacet, ItemTag, LiftOrigin, MemberOf, MobileTag, Name, PlayerCharacter,
-    Position, SerialComponent, Skills, Stats, Targeting, Vitals, WarMode, Weight,
+    HostileTo, Hue, InFacet, ItemTag, LiftOrigin, MaterialProps, MaterialState, MemberOf,
+    MobileTag, Name, PlayerCharacter, Position, SerialComponent, Skills, Stats, Targeting,
+    TerrainMark, Vitals, WarMode, Weight,
 };
 use crate::fact::{ComponentKind, Fact};
 use crate::snapshot::{
@@ -245,14 +247,16 @@ pub struct GroundItemSnapshot {
     pub pos: Point3D,
 }
 
-/// Components only an instance can have, never a prefab: where it is, who plays it and how
-/// many units its stack holds.
-const INSTANCE_ONLY: [ComponentKind; 5] = [
+/// Components only an instance can have, never a prefab: where it is, who plays it, how
+/// many units its stack holds, dynamic material state, and ground marks.
+const INSTANCE_ONLY: [ComponentKind; 7] = [
     ComponentKind::Position,
     ComponentKind::EquipSlot,
     ComponentKind::LiftOrigin,
     ComponentKind::PlayerCharacter,
     ComponentKind::Amount,
+    ComponentKind::MaterialState,
+    ComponentKind::TerrainMark,
 ];
 
 /// What an item type may own: the look its items share (RFC-0021).
@@ -263,11 +267,27 @@ const ITEM_TYPE_KINDS: [ComponentKind; 4] = [
     ComponentKind::Weight,
 ];
 
+/// What a spawnable ground item prefab may own (RFC-0021 look + RFC-0006 material properties).
+const ITEM_SPAWNABLE_KINDS: [ComponentKind; 5] = [
+    ComponentKind::Body,
+    ComponentKind::Hue,
+    ComponentKind::MaterialProps,
+    ComponentKind::Name,
+    ComponentKind::Weight,
+];
+
 /// Whether a prefab owning `components` is an item type.
 fn is_item_type_definition(components: &[SnapshotComponent]) -> bool {
     components
         .iter()
         .all(|c| ITEM_TYPE_KINDS.contains(&c.kind()))
+}
+
+/// Whether a prefab owning `components` can be spawned as a ground item.
+fn is_spawnable_item_definition(components: &[SnapshotComponent]) -> bool {
+    components
+        .iter()
+        .all(|c| ITEM_SPAWNABLE_KINDS.contains(&c.kind()))
 }
 
 /// Whether `name` can name a prefab: 1 to 64 ASCII letters, digits or underscores, starting
@@ -308,15 +328,15 @@ fn checked_prefab_definition(
 
 /// Flecs v4 ECSR world encapsulating all entities, relationships, prefabs, and serial lookups.
 pub struct EcsrWorld {
-    world: World,
-    serials: SerialAllocator,
-    by_serial: BTreeMap<Serial, Entity>,
-    facets: BTreeMap<Facet, Entity>,
-    factions: BTreeMap<String, Entity>,
-    prefabs: BTreeMap<String, Entity>,
-    grid: SpatialGrid,
+    pub(crate) world: World,
+    pub(crate) serials: SerialAllocator,
+    pub(crate) by_serial: BTreeMap<Serial, Entity>,
+    pub(crate) facets: BTreeMap<Facet, Entity>,
+    pub(crate) factions: BTreeMap<String, Entity>,
+    pub(crate) prefabs: BTreeMap<String, Entity>,
+    pub(crate) grid: SpatialGrid,
     /// Facts emitted since the last drain; `None` while recording is off.
-    facts: Option<Vec<Fact>>,
+    pub(crate) facts: Option<Vec<Fact>>,
 }
 
 impl fmt::Debug for EcsrWorld {
@@ -394,6 +414,18 @@ impl EcsrWorld {
             .set(Weight(7))
             .id();
         prefabs.insert("IronLongsword".to_string(), longsword_prefab);
+
+        for mat in SEEDED_MATERIALS {
+            let mat_prefab = world
+                .prefab_named(&format!("Prefab::{}", mat.name))
+                .set(Name(mat.display_name.to_string()))
+                .set(Body(mat.graphic))
+                .set(Hue(mat.hue))
+                .set(Weight(mat.weight))
+                .set(mat.props)
+                .id();
+            prefabs.insert(mat.name.to_string(), mat_prefab);
+        }
 
         Self {
             world,
@@ -577,6 +609,7 @@ impl EcsrWorld {
         if let Some(gfx) = graphic_override {
             self.set_component(serial, id, SnapshotComponent::Body(Body(gfx)));
         }
+        self.init_material_state_if_applicable(serial, id);
         Ok(serial)
     }
 
@@ -669,7 +702,10 @@ impl EcsrWorld {
             .prefabs
             .get(prefab)
             .ok_or_else(|| EcsrError::UnknownPrefab(prefab.to_string()))?;
-        if !self.is_item_type(prefab) {
+        let is_spawnable = self
+            .prefab_definition(prefab)
+            .is_some_and(|components| is_spawnable_item_definition(&components));
+        if !is_spawnable {
             return Err(EcsrError::NotAnItemType(prefab.to_string()));
         }
         if amount == 0 {
@@ -691,6 +727,7 @@ impl EcsrWorld {
         }
         self.set_component(serial, id, SnapshotComponent::Position(Position(pos)));
         self.relate(serial, id, RelationKind::InFacet, facet_id);
+        self.init_material_state_if_applicable(serial, id);
         self.sync_grid(serial, id);
         Ok(serial)
     }
@@ -1281,6 +1318,9 @@ impl EcsrWorld {
             return Err(EcsrError::AlreadyHolding { mobile, held });
         }
         let view = self.world.entity_from_id(item_id);
+        if view.has(TerrainMark::id()) {
+            return Err(EcsrError::NotLiftable(item));
+        }
         if view.has((HeldBy::id(), flecs::Wildcard::id())) {
             return Err(EcsrError::ItemAlreadyHeld(item));
         }
@@ -1612,7 +1652,7 @@ impl EcsrWorld {
         }
     }
 
-    fn facet_entity(&self, facet: Facet, pos: Point3D) -> Result<Entity, EcsrError> {
+    pub(crate) fn facet_entity(&self, facet: Facet, pos: Point3D) -> Result<Entity, EcsrError> {
         let (width, height) = facet.dimensions();
         if pos.x >= width || pos.y >= height {
             return Err(EcsrError::OutOfFacet {
@@ -1656,7 +1696,12 @@ impl EcsrWorld {
 
     /// Creates a serialised entity with its marker tag and `IsA` link, and indexes it.
     /// An unknown `prefab` is ignored, as the public spawners always did.
-    fn spawn_entity(&mut self, serial: Serial, mobile: bool, prefab: Option<&str>) -> Entity {
+    pub(crate) fn spawn_entity(
+        &mut self,
+        serial: Serial,
+        mobile: bool,
+        prefab: Option<&str>,
+    ) -> Entity {
         let view = self.world.entity().set(SerialComponent(serial));
         if mobile {
             view.add(MobileTag);
@@ -1692,7 +1737,12 @@ impl EcsrWorld {
         Ok(())
     }
 
-    fn set_component(&mut self, serial: Serial, id: Entity, component: SnapshotComponent) {
+    pub(crate) fn set_component(
+        &mut self,
+        serial: Serial,
+        id: Entity,
+        component: SnapshotComponent,
+    ) {
         apply_components(
             self.world.entity_from_id(id),
             core::slice::from_ref(&component),
@@ -1709,7 +1759,13 @@ impl EcsrWorld {
     }
 
     /// Adds `(kind, target)` to the entity.
-    fn relate(&mut self, serial: Serial, id: Entity, kind: RelationKind, target: Entity) {
+    pub(crate) fn relate(
+        &mut self,
+        serial: Serial,
+        id: Entity,
+        kind: RelationKind,
+        target: Entity,
+    ) {
         add_relation(self.world.entity_from_id(id), kind, target);
         if self.facts.is_some() {
             if let Some(target) = self.relation_target_of(target) {
@@ -1763,7 +1819,7 @@ impl EcsrWorld {
     /// The single choke-point keeping the [`SpatialGrid`] in step with the ECS: an entity is
     /// indexed exactly when it has a `Position`, a facet, no container, wearer or holder, and
     /// is not an offline [`PlayerCharacter`].
-    fn sync_grid(&mut self, serial: Serial, id: Entity) {
+    pub(crate) fn sync_grid(&mut self, serial: Serial, id: Entity) {
         let view = self.world.entity_from_id(id);
         let parented = view.has((ContainedIn::id(), flecs::Wildcard::id()))
             || view.has((EquippedBy::id(), flecs::Wildcard::id()))
@@ -1790,7 +1846,7 @@ impl EcsrWorld {
         }
     }
 
-    fn serial_of(&self, id: Entity) -> Option<Serial> {
+    pub(crate) fn serial_of(&self, id: Entity) -> Option<Serial> {
         self.world
             .entity_from_id(id)
             .try_get::<&SerialComponent>(|s| s.0)
@@ -1814,14 +1870,14 @@ impl EcsrWorld {
         self.serial_of(id).map(RelationTarget::Entity)
     }
 
-    fn lookup_id(&self, serial: Serial) -> Result<Entity, EcsrError> {
+    pub(crate) fn lookup_id(&self, serial: Serial) -> Result<Entity, EcsrError> {
         self.by_serial
             .get(&serial)
             .copied()
             .ok_or(EcsrError::UnknownSerial(serial))
     }
 
-    fn facet_of_entity(&self, id: Entity) -> Option<Facet> {
+    pub(crate) fn facet_of_entity(&self, id: Entity) -> Option<Facet> {
         let view = self.world.entity_from_id(id);
         let target = view.target(InFacet::id(), 0)?;
         self.facets
@@ -1913,6 +1969,9 @@ fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) -> bool {
         ComponentKind::Skills => remove_owned!(Skills),
         ComponentKind::Creature => remove_owned!(Creature),
         ComponentKind::Amount => remove_owned!(Amount),
+        ComponentKind::MaterialProps => remove_owned!(MaterialProps),
+        ComponentKind::MaterialState => remove_owned!(MaterialState),
+        ComponentKind::TerrainMark => remove_owned!(TerrainMark),
     }
 }
 
@@ -1927,6 +1986,10 @@ fn add_relation(view: EntityView<'_>, kind: RelationKind, target: Entity) {
         RelationKind::HeldBy => view.add((HeldBy::id(), target)),
         RelationKind::Targeting => view.add((Targeting::id(), target)),
     };
+}
+
+pub(crate) fn owned_components_for_prefab(view: EntityView<'_>) -> Vec<SnapshotComponent> {
+    owned_components(view)
 }
 
 /// Components the entity owns itself (not inherited through `IsA`), sorted by type name.
@@ -1955,6 +2018,9 @@ fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(PlayerCharacter);
     owned!(Creature);
     owned!(Amount);
+    owned!(MaterialProps);
+    owned!(MaterialState);
+    owned!(TerrainMark);
     if view.owns(<Skills>::id())
         && let Some(value) = view.try_get::<&Skills>(|c| *c)
     {
@@ -1982,6 +2048,9 @@ fn apply_components(view: EntityView<'_>, components: &[SnapshotComponent]) {
             SnapshotComponent::Skills(c) => view.set(*c),
             SnapshotComponent::Creature(c) => view.set(c),
             SnapshotComponent::Amount(c) => view.set(c),
+            SnapshotComponent::MaterialProps(c) => view.set(c),
+            SnapshotComponent::MaterialState(c) => view.set(c),
+            SnapshotComponent::TerrainMark(c) => view.set(c),
         };
     }
 }
