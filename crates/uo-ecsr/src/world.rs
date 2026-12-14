@@ -1410,8 +1410,9 @@ impl EcsrWorld {
         Ok(Some(item))
     }
 
-    /// Every answer the read queries give, as text, one line per prefab, entity and facet of
-    /// the spatial grid, in a fixed order. Two worlds with the same view read the same to game
+    /// Every answer the read queries give, as text, in a fixed order: each prefab, each entity
+    /// (with its factions and whom it is hostile to), the characters by account, the creatures
+    /// and the size of the spatial grid. Two worlds with the same view read the same to game
     /// code, which a snapshot alone does not show (what an instance shares from its prefab, or
     /// what the grid indexes). Tests compare a live world with a restored or replayed one with it.
     #[must_use]
@@ -1447,7 +1448,28 @@ impl EcsrWorld {
                 self.creature(s),
                 self.grid.entry_of(s),
             );
+            let factions: Vec<&String> = snapshot
+                .factions
+                .iter()
+                .filter(|faction| self.is_member_of(s, faction).unwrap_or(false))
+                .collect();
+            let hostile: Vec<Serial> = snapshot
+                .entities
+                .iter()
+                .map(|other| other.serial)
+                .filter(|&other| self.are_hostile(s, other).unwrap_or(false))
+                .collect();
+            let _ = writeln!(out, "{s} member_of={factions:?} hostile_to={hostile:?}");
         }
+        let characters = self.characters();
+        let _ = writeln!(out, "characters {characters:?}");
+        let mut accounts: Vec<u64> = characters.iter().map(|(_, c)| c.account).collect();
+        accounts.sort_unstable();
+        accounts.dedup();
+        for account in accounts {
+            let _ = writeln!(out, "account {account} {:?}", self.characters_of(account));
+        }
+        let _ = writeln!(out, "creatures {:?}", self.creatures());
         let _ = writeln!(out, "grid {} entries", self.grid.len());
         out
     }

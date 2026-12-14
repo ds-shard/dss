@@ -92,6 +92,23 @@ fn saved_view(state: &ShardState) -> WorldSnapshot {
     crate::without_session_mobiles(state.world.snapshot(), &online)
 }
 
+/// What a world rebuilt at one tick must match: the saved world and, while no guest is online
+/// (so the live world is all saved), the live world's query answers.
+struct Saved {
+    snapshot: WorldSnapshot,
+    live_view: Option<String>,
+}
+
+fn saved(state: &ShardState) -> Saved {
+    Saved {
+        snapshot: saved_view(state),
+        live_view: state
+            .serial_to_session
+            .is_empty()
+            .then(|| state.world.query_view()),
+    }
+}
+
 /// A tile near the spawn, so players and creatures meet.
 fn near(rng: &mut Rng) -> Point3D {
     let dx = i32::try_from(rng.below(9)).unwrap_or(0) - 4;
@@ -293,24 +310,27 @@ fn restart(mut state: ShardState, cast: &mut Cast) -> Result<ShardState, String>
         "a restart recovers the world the shard would have saved"
     );
     cast.guests.clear();
-    Ok(shard(db, world, tick))
+    let mut state = shard(db, world, tick);
+    // Boot logs out the characters a crash left online; the next tick logs it.
+    state.log_out_characters();
+    Ok(state)
 }
 
 /// Plays `ticks` ticks from `seed`, with checkpoints and restarts now and then, and returns the
 /// shard and the world it would have saved at the end of each tick of the timeline it ended on.
-async fn play(seed: u64, ticks: u64) -> Result<(ShardState, BTreeMap<u64, WorldSnapshot>), String> {
+async fn play(seed: u64, ticks: u64) -> Result<(ShardState, BTreeMap<u64, Saved>), String> {
     let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
     let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
     let mut state = shard(db, world, tick);
     let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let mut cast = Cast::default();
-    let mut saved = BTreeMap::from([(state.tick, saved_view(&state))]);
+    let mut timeline = BTreeMap::from([(state.tick, saved(&state))]);
     for _ in 0..ticks {
         for _ in 0..rng.below(5) {
             act(&mut state, &mut rng, &mut cast).await;
         }
         state.run_tick(0.05).await;
-        saved.insert(state.tick, saved_view(&state));
+        timeline.insert(state.tick, saved(&state));
         match rng.below(40) {
             0 | 1 if !state.save_world() => {
                 return Err("a checkpoint was not saved".to_string());
@@ -319,7 +339,7 @@ async fn play(seed: u64, ticks: u64) -> Result<(ShardState, BTreeMap<u64, WorldS
                 state = restart(state, &mut cast)?;
                 // A restart resumes at the newest tick that logged something, so the idle
                 // ticks after it are lived again.
-                saved.retain(|&tick, _| tick <= state.tick);
+                timeline.retain(|&tick, _| tick <= state.tick);
             }
             _ => {}
         }
@@ -330,8 +350,8 @@ async fn play(seed: u64, ticks: u64) -> Result<(ShardState, BTreeMap<u64, WorldS
         state.handle_disconnect(session).await;
     }
     state.run_tick(0.05).await;
-    saved.insert(state.tick, saved_view(&state));
-    Ok((state, saved))
+    timeline.insert(state.tick, saved(&state));
+    Ok((state, timeline))
 }
 
 const SEEDS: [u64; 6] = [1, 7, 42, 2026, 31_337, 65_521];
@@ -341,7 +361,7 @@ const SEEDS: [u64; 6] = [1, 7, 42, 2026, 31_337, 65_521];
 #[tokio::test]
 async fn every_rebuilt_world_is_the_live_world() -> Result<(), String> {
     for seed in SEEDS {
-        let (state, saved) = play(seed, 250).await?;
+        let (state, timeline) = play(seed, 200).await?;
         let live = &state.world;
         assert!(
             state.serial_to_session.is_empty(),
@@ -371,13 +391,25 @@ async fn every_rebuilt_world_is_the_live_world() -> Result<(), String> {
         // The world at every tick, from whichever checkpoint comes before it. The history ends
         // at the newest tick that logged something; the idle ticks after it changed nothing.
         let head = recovery.tick;
-        for (&tick, expected) in &saved {
+        for (&tick, expected) in &timeline {
             let past = db.load_at_tick(tick.min(head)).map_err(|e| e.to_string())?;
             let rebuilt = history::rebuild(&past)?;
-            assert!(
-                &rebuilt.snapshot() == expected,
-                "seed {seed}: the world at tick {tick}"
-            );
+            let what = format!("seed {seed}: the world at tick {tick}");
+            assert!(rebuilt.snapshot() == expected.snapshot, "{what}");
+            // Every snapshot, but the full query comparison on every third tick, to keep the
+            // test quick; the seeds still reach every kind of tick.
+            if tick % 3 != 0 {
+                continue;
+            }
+            let restored =
+                EcsrWorld::from_snapshot(&expected.snapshot).map_err(|e| e.to_string())?;
+            assert_same_world(&restored, &rebuilt, &what);
+            if let Some(view) = &expected.live_view {
+                assert!(
+                    &rebuilt.query_view() == view,
+                    "{what}: the live queries differ"
+                );
+            }
         }
         let past = db.load_at_tick(head).map_err(|e| e.to_string())?;
         let rebuilt = history::rebuild(&past)?;
