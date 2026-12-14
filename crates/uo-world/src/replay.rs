@@ -632,6 +632,89 @@ mod tests {
         Ok(())
     }
 
+    /// RFC-0006 pillar B4: mirror spirit spawns, symmetric entanglement, perturbations, decay,
+    /// and severing replay identically with zero divergence.
+    #[tokio::test]
+    async fn mirror_entanglement_commands_replay_without_divergence() -> Result<(), String> {
+        let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+        let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+        let mut state = shard(db, world, tick);
+        let pos = Point3D::new(1495, 1629, 10);
+
+        state
+            .apply_command(GameCommand::DefineItemType {
+                item_type: "ShrineObelisk".to_string(),
+                name: "shrine obelisk".to_string(),
+                graphic: 0x1183,
+                hue: 0,
+                weight: 100,
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        let obelisk = state
+            .apply_command(GameCommand::SpawnItem {
+                item_type: "ShrineObelisk".to_string(),
+                facet: Facet::Felucca,
+                at: pos,
+                amount: 1,
+                hue: None,
+            })
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("obelisk serial")?;
+        let wisp = state
+            .apply_command(GameCommand::SpawnMirrorSpirit {
+                name: "Obelisk Wisp".to_string(),
+                body: 0x003A,
+                material_facet: Facet::Felucca,
+                mirror_facet: Facet::Malas,
+                at: pos,
+                phase_hue: 0x0480,
+                anchor_strength: 1000,
+            })
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("wisp serial")?;
+        state
+            .apply_command(GameCommand::EntangleEntities {
+                a: obelisk,
+                b: wisp,
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        // Self-entanglement is refused and still logged deterministically.
+        assert_eq!(
+            state.apply_command(GameCommand::EntangleEntities { a: wisp, b: wisp }),
+            Err(CommandRejection::Failed)
+        );
+        state
+            .apply_command(GameCommand::PerturbMirror {
+                anchor: obelisk,
+                intensity: 400,
+                reason: "first tremor".to_string(),
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        state
+            .apply_command(GameCommand::StepMirrorPhase { decay: 100 })
+            .map_err(|e| format!("{e:?}"))?;
+        state
+            .apply_command(GameCommand::SeverEntanglement {
+                a: obelisk,
+                b: wisp,
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        state.run_tick(0.05).await;
+
+        let source = state
+            .db
+            .as_ref()
+            .ok_or("a database")?
+            .load_replay()
+            .map_err(|e| e.to_string())?
+            .ok_or("a checkpoint")?;
+        let (report, world) = replay(&source, rules(&state.config))?;
+        assert_eq!(report.divergence, None, "{report}");
+        assert_eq!(report.commands, 8, "{report}");
+        assert_eq!(world.snapshot(), state.world.snapshot());
+        Ok(())
+    }
+
     /// RFC-0018 Phase 0: dense social relations, nested collectives, crises, and aggregate
     /// recomputations execute through `GameCommand` and replay deterministically with zero
     /// divergence.

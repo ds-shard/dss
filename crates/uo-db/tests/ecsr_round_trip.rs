@@ -43,6 +43,21 @@ fn live_world_survives_a_save_and_reload_from_disk() {
     world.lift_item(hero, gem).expect("held across the save");
     world.set_hostile(hero, foe).expect("hostile");
     world.join_faction(hero, "Britain").expect("faction");
+    let wisp = world
+        .spawn_mirror_spirit(
+            "Shrine Wisp",
+            0x003A,
+            Facet::Felucca,
+            Facet::Malas,
+            Point3D::new(1495, 1629, 10),
+            0x0480,
+            900,
+        )
+        .expect("spawn mirror spirit");
+    world.entangle_entities(gem, wisp).expect("entangle");
+    world
+        .propagate_mirror_perturbation(gem, 450)
+        .expect("perturb");
 
     let deed = world
         .issue_document(
@@ -122,6 +137,8 @@ fn live_world_survives_a_save_and_reload_from_disk() {
     assert_eq!(restored.snapshot(), snapshot);
     assert_eq!(restored.held_item(hero), Some(gem));
     assert!(restored.are_hostile(foe, hero).expect("symmetric"));
+    assert!(restored.are_entangled(wisp, gem).expect("entangled"));
+    assert_eq!(restored.mirror_spirit(wisp).expect("spirit").resonance, 405);
     assert_eq!(
         restored.items_in_container(pack).expect("pack"),
         vec![sword, deed]

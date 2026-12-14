@@ -11,8 +11,8 @@ use uo_types::{Facet, Serial};
 
 use crate::components::{
     Amount, AuthoritySeal, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveRole, Creature,
-    Crisis, EquipSlot, Facing, Hue, LiftOrigin, MaterialProps, MaterialState, Mind, Name,
-    PlayerCharacter, Position, Skills, Stats, TerrainMark, Vitals, WarMode, Weight,
+    Crisis, EquipSlot, Facing, Hue, LiftOrigin, MaterialProps, MaterialState, Mind, MirrorSpirit,
+    Name, PlayerCharacter, Position, Skills, Stats, TerrainMark, Vitals, WarMode, Weight,
 };
 
 /// Snapshot format version carried by [`WorldSnapshot::format_version`].
@@ -69,6 +69,8 @@ pub enum SnapshotComponent {
     MaterialState(MaterialState),
     /// Local forensic terrain mark (RFC-0009).
     TerrainMark(TerrainMark),
+    /// Cross-realm mirror spirit state (RFC-0006 pillar B4).
+    MirrorSpirit(MirrorSpirit),
 }
 
 impl SnapshotComponent {
@@ -113,11 +115,13 @@ pub enum RelationKind {
     BackedBy,
     /// `(DocumentItem, IssuedBy, AuthorityEntity)` physical authorship/issuance.
     IssuedBy,
+    /// Symmetric cross-realm entanglement `(EntityA, EntangledWith, EntityB)`.
+    EntangledWith,
 }
 
 impl RelationKind {
     /// Every relationship kind, in canonical order.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::InFacet,
         Self::ContainedIn,
         Self::EquippedBy,
@@ -133,6 +137,7 @@ impl RelationKind {
         Self::CollectiveMember,
         Self::BackedBy,
         Self::IssuedBy,
+        Self::EntangledWith,
     ];
 
     /// Whether this relation carries a [`RelationData`] payload.
@@ -169,6 +174,7 @@ impl RelationKind {
             Self::CollectiveMember => "CollectiveMember",
             Self::BackedBy => "BackedBy",
             Self::IssuedBy => "IssuedBy",
+            Self::EntangledWith => "EntangledWith",
         }
     }
 
@@ -253,7 +259,7 @@ impl RelationTarget {
 
 /// One directed Entity-Entity relationship.
 ///
-/// Symmetric relationships (`HostileTo`, `AlliedWith`) are stored as both directed edges.
+/// Symmetric relationships (`HostileTo`, `AlliedWith`, `EntangledWith`) are stored as both directed edges.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SnapshotRelation {
     /// Entity that holds the relationship.

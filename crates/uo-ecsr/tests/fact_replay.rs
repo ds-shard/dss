@@ -911,6 +911,86 @@ fn a_human_shares_its_look_and_copies_its_stats() {
 }
 
 #[test]
+fn mirror_spirits_entanglement_and_despawn_replay_identically() {
+    let mut w = EcsrWorld::new();
+    w.set_fact_recording(true);
+    let start = w.snapshot();
+    let pos = Point3D::new(1495, 1629, 10);
+
+    let obelisk = w
+        .spawn_item("Shrine Obelisk", None, Some(0x1183))
+        .expect("obelisk");
+    w.place_item_on_ground(obelisk, Facet::Felucca, pos)
+        .expect("place obelisk");
+    let wisp = w
+        .spawn_mirror_spirit(
+            "Obelisk Wisp",
+            0x003A,
+            Facet::Felucca,
+            Facet::Malas,
+            pos,
+            0x0480,
+            1000,
+        )
+        .expect("wisp");
+    let shade = w
+        .spawn_mirror_spirit(
+            "Chain Shade",
+            0x001A,
+            Facet::Felucca,
+            Facet::Malas,
+            pos,
+            0x0480,
+            800,
+        )
+        .expect("shade");
+
+    w.entangle_entities(obelisk, wisp).expect("entangle 1");
+    w.entangle_entities(wisp, shade).expect("entangle 2");
+    // Idempotent re-entangle emits nothing.
+    let before_dup = w.drain_facts();
+    assert!(!before_dup.is_empty());
+    w.entangle_entities(obelisk, wisp)
+        .expect("idempotent entangle");
+    assert!(w.drain_facts().is_empty());
+
+    let c1 = w.propagate_mirror_perturbation(obelisk, 400).expect("p1");
+    assert_eq!(c1.affected_spirits, vec![wisp, shade]);
+    let f1 = w.drain_facts();
+    assert!(!f1.is_empty());
+
+    let c2 = w.propagate_mirror_perturbation(obelisk, 550).expect("p2");
+    assert_eq!(c2.ruptured_spirits, vec![wisp]);
+    let f2 = w.drain_facts();
+    assert!(!f2.is_empty());
+
+    let decayed = w.step_mirror_resonance(150);
+    assert_eq!(decayed.len(), 1);
+    let f3 = w.drain_facts();
+    assert!(!f3.is_empty());
+
+    w.sever_entanglement(wisp, shade).expect("sever");
+    let f4 = w.drain_facts();
+    assert_eq!(f4.len(), 1);
+
+    // Despawning the physical anchor automatically cleans up EntangledWith on replay too.
+    w.despawn(obelisk).expect("despawn");
+    let f5 = w.drain_facts();
+    assert_eq!(f5.len(), 1);
+
+    let mut all_facts = before_dup;
+    all_facts.extend(f1);
+    all_facts.extend(f2);
+    all_facts.extend(f3);
+    all_facts.extend(f4);
+    all_facts.extend(f5);
+
+    let replayed = replay(&start, &all_facts);
+    assert_eq!(replayed.snapshot(), w.snapshot());
+    assert!(replayed.entangled_entities(wisp).expect("wisp").is_empty());
+}
+
+#[test]
 fn material_chemistry_and_marks_replay_losslessly_and_inherit_props() {
     use uo_ecsr::{MarkKind, MaterialProps, SnapshotComponent as C, StimulusKind};
     let mut w = EcsrWorld::new();

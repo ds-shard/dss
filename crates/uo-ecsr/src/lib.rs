@@ -21,11 +21,12 @@ pub use command::{
 pub use components::{
     AMBIENT_TEMPERATURE_C, AlliedWith, Amount, AuthoritySeal, BackedBy, Body, ChronicleEntry,
     ClaimRecord, Collective, CollectiveMember, CollectiveRole, CollectiveTag, ContainedIn,
-    Creature, Crisis, CrisisStage, CrisisTag, EquipSlot, EquippedBy, Facing, HeldBy, HostileTo,
-    Hue, InFacet, IssuedBy, ItemTag, Knows, LiftOrigin, MATERIAL_SCALE_MAX, MarkKind,
-    MaterialProps, MaterialState, MemberOf, Mind, MindTier, MobileTag, Name, OPINION_MAX,
-    OPINION_MIN, Opinion, Owes, PlayerCharacter, Position, SerialComponent, SkillValue, Skills,
-    Stats, StimulusKind, Targeting, Temper, TerrainMark, TradesWith, Vitals, WarMode, Weight,
+    Creature, Crisis, CrisisStage, CrisisTag, EntangledWith, EquipSlot, EquippedBy, Facing, HeldBy,
+    HostileTo, Hue, InFacet, IssuedBy, ItemTag, Knows, LiftOrigin, MATERIAL_SCALE_MAX, MarkKind,
+    MaterialProps, MaterialState, MemberOf, Mind, MindTier, MirrorPhase, MirrorSpirit, MobileTag,
+    Name, OPINION_MAX, OPINION_MIN, Opinion, Owes, PlayerCharacter, Position, SerialComponent,
+    SkillValue, Skills, Stats, StimulusKind, Targeting, Temper, TerrainMark, TradesWith, Vitals,
+    WarMode, Weight,
 };
 pub use fact::{ComponentKind, Fact};
 pub use snapshot::{
@@ -36,5 +37,6 @@ pub use spatial::{CELL_SIZE, GridCell, GridEntry, GridKind, SpatialGrid};
 pub use visibility::{ViewDiff, VisibilityTracker};
 pub use world::{
     ClaimControl, ClaimInspection, EcsrError, EcsrWorld, GroundItemSnapshot, MAX_SEAL_QUALITY,
-    MobileSnapshot, SealVerdict, SerialAllocator, WornItem, is_valid_prefab_name,
+    MirrorCascadeSummary, MirrorPhaseTransition, MobileSnapshot, SealVerdict, SerialAllocator,
+    WornItem, is_valid_prefab_name,
 };

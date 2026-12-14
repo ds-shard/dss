@@ -197,6 +197,51 @@ pub enum GameCommand {
         /// The requested war mode.
         war_mode: bool,
     },
+    /// Spawns a Mirror Spirit entity at congruent coordinates `at` in `mirror_facet` (RFC-0006 B4).
+    SpawnMirrorSpirit {
+        /// Spirit name shown on click/inspection.
+        name: String,
+        /// UO body graphic ID (e.g., `0x003A` wisp, `0x001A` shade).
+        body: u16,
+        /// Material facet mirrored by this spirit.
+        material_facet: Facet,
+        /// Congruent mirror facet inhabited by this spirit.
+        mirror_facet: Facet,
+        /// Congruent coordinates in `mirror_facet`.
+        at: Point3D,
+        /// Initial UO palette hue shift.
+        phase_hue: u16,
+        /// Coupling strength (`0..=1000`).
+        anchor_strength: u16,
+    },
+    /// Adds a symmetric `EntangledWith` pair between two entities (refusing self-entanglement).
+    EntangleEntities {
+        /// First entity serial.
+        a: Serial,
+        /// Second entity serial.
+        b: Serial,
+    },
+    /// Removes a symmetric `EntangledWith` pair between two entities.
+    SeverEntanglement {
+        /// First entity serial.
+        a: Serial,
+        /// Second entity serial.
+        b: Serial,
+    },
+    /// Propagates a material perturbation across `EntangledWith` mirror spirits.
+    PerturbMirror {
+        /// Material anchor (or spirit) serial where the perturbation originates.
+        anchor: Serial,
+        /// Perturbation intensity.
+        intensity: u16,
+        /// Diegetic causal reason recorded in the op-log.
+        reason: String,
+    },
+    /// Steps deterministic resonance decay and phase updates across all mirror spirits.
+    StepMirrorPhase {
+        /// Resonance decay applied per step to non-ruptured spirits.
+        decay: u16,
+    },
     /// Applies a physical stimulus to a tile/radius or target entity (`CommandKind` 140).
     ApplyStimulus {
         /// Facet of the stimulus.
@@ -556,7 +601,8 @@ impl SocialRelation {
 impl GameCommand {
     /// The mobile that issued the command, or `None` when it has none yet
     /// ([`GameCommand::EnterWorld`], [`GameCommand::CreateCharacter`],
-    /// [`GameCommand::SpawnCreature`], collective/crisis/chemistry commands, or shard-defined items).
+    /// [`GameCommand::SpawnCreature`], mirror-world, collective/crisis/chemistry commands, or
+    /// shard-defined items).
     #[must_use]
     pub const fn actor(&self) -> Option<Serial> {
         match self {
@@ -565,6 +611,11 @@ impl GameCommand {
             | Self::SpawnCreature { .. }
             | Self::DefineItemType { .. }
             | Self::SpawnItem { .. }
+            | Self::SpawnMirrorSpirit { .. }
+            | Self::EntangleEntities { .. }
+            | Self::SeverEntanglement { .. }
+            | Self::PerturbMirror { .. }
+            | Self::StepMirrorPhase { .. }
             | Self::ApplyStimulus { .. }
             | Self::StepChemistryTick { .. }
             | Self::PlaceTerrainMark { .. }

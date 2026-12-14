@@ -2924,13 +2924,14 @@ fn skill_entry(id: u16, value: SkillValue) -> SkillEntry {
 /// persistence loop without binding a TCP listener (used for tests and offline simulations).
 pub struct HeadlessShard {
     state: ShardState,
-    _commands_rx: mpsc::Receiver<NetCommand>,
+    commands_rx: mpsc::Receiver<NetCommand>,
 }
 
 impl std::fmt::Debug for HeadlessShard {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HeadlessShard")
             .field("tick", &self.state.tick)
+            .field("has_db", &self.state.db.is_some())
             .field("entities", &self.state.world.snapshot().entities.len())
             .finish_non_exhaustive()
     }
@@ -2938,9 +2939,16 @@ impl std::fmt::Debug for HeadlessShard {
 
 impl HeadlessShard {
     /// Opens the database (if `config.db_path` is set) and builds a deterministic headless shard.
+    ///
+    /// # Errors
+    /// Propagates database open, timeline rewind/branch switch, recovery, or compaction errors
+    /// from [`ShardConfig::db_path`] and [`ShardConfig::timeline`].
     pub fn open(config: ShardConfig) -> io::Result<Self> {
         let (mut db, recovery) = open_db(config.db_path.as_deref(), config.timeline)?;
         let (world, tick) = build_world(db.as_mut(), recovery.as_ref(), config.db_path.as_deref())?;
+        if let (Some(db), Some(retention)) = (db.as_mut(), config.history_retention) {
+            compact(db, &retention);
+        }
         let (tx, rx) = mpsc::channel(256);
         let state = ShardState::new(
             config,
@@ -2951,17 +2959,21 @@ impl HeadlessShard {
         );
         Ok(Self {
             state,
-            _commands_rx: rx,
+            commands_rx: rx,
         })
     }
 
     /// Alias for [`Self::open`] used by physical claims and chemistry harnesses.
+    ///
+    /// # Errors
+    /// Propagates errors from [`Self::open`].
     pub fn boot(config: ShardConfig) -> io::Result<Self> {
         Self::open(config)
     }
 
     /// Advances one deterministic tick using `config.tick_interval`.
     pub async fn step_default_tick(&mut self) {
+        while self.commands_rx.try_recv().is_ok() {}
         let dt_secs = self.state.config.tick_interval.as_secs_f32();
         self.state.run_tick(dt_secs).await;
     }
@@ -2992,6 +3004,9 @@ impl HeadlessShard {
     }
 
     /// Applies one [`GameCommand`] through the shard's command executor and op-log batcher.
+    ///
+    /// # Errors
+    /// Returns [`CommandRejection`] when the world or rules refuse the command.
     pub fn apply_command(
         &mut self,
         command: GameCommand,
@@ -2999,9 +3014,10 @@ impl HeadlessShard {
         self.state.apply_command(command)
     }
 
-    /// Runs one deterministic simulation tick (`run_items`, `run_creatures`, `run_minds`,
-    /// `world.progress`, `tick += 1`, `flush_tick`).
+    /// Runs one deterministic simulation tick (`run_items`, `run_creatures`, `run_chemistry`,
+    /// `run_minds`, `world.progress`, `tick += 1`, `flush_tick`).
     pub async fn step_tick(&mut self, dt_secs: f32) {
+        while self.commands_rx.try_recv().is_ok() {}
         self.state.run_tick(dt_secs).await;
     }
 
@@ -3025,6 +3041,27 @@ impl HeadlessShard {
     #[must_use]
     pub const fn tick(&self) -> u64 {
         self.state.tick
+    }
+
+    /// Active timeline branch id if a database is attached.
+    ///
+    /// # Errors
+    /// Returns [`io::ErrorKind::InvalidData`] if reading the timeline metadata fails.
+    pub fn active_branch(&self) -> io::Result<Option<u64>> {
+        self.state
+            .db
+            .as_ref()
+            .map(|db| {
+                db.active_branch()
+                    .map_err(|e| invalid_data(format!("read active branch: {e}")))
+            })
+            .transpose()
+    }
+
+    /// Persisted view of the current world (session mobiles omitted, matching checkpoints).
+    #[must_use]
+    pub fn saved_snapshot(&self) -> WorldSnapshot {
+        without_session_mobiles(self.state.world.snapshot(), &self.state.session_mobiles.0)
     }
 
     /// Quantitative wake queue metrics from [`MindScheduler`].
