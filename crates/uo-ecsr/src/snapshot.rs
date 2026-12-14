@@ -10,8 +10,8 @@
 use uo_types::{Facet, Serial};
 
 use crate::components::{
-    Body, Creature, EquipSlot, Facing, Hue, LiftOrigin, Name, PlayerCharacter, Position, Skills,
-    Stats, Vitals, WarMode, Weight,
+    Amount, Body, Creature, EquipSlot, Facing, Hue, LiftOrigin, Name, PlayerCharacter, Position,
+    Skills, Stats, Vitals, WarMode, Weight,
 };
 
 /// Snapshot format version carried by [`WorldSnapshot::format_version`].
@@ -48,6 +48,8 @@ pub enum SnapshotComponent {
     Skills(Box<Skills>),
     /// Home and range of a creature the shard plays (RFC-0019).
     Creature(Creature),
+    /// Units in a stack of an item (RFC-0021).
+    Amount(Amount),
 }
 
 impl SnapshotComponent {
@@ -202,7 +204,9 @@ pub struct SnapshotEntity {
     pub components: Vec<SnapshotComponent>,
 }
 
-/// A snapped `flecs::IsA` prefab template and its own components.
+/// A snapped `flecs::IsA` prefab template and its own components. Instances share its `Name`,
+/// `Body`, `Hue` and `Weight` until they set their own, and get a copy of the rest when they
+/// spawn (RFC-0021).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrefabSnapshot {
     /// Prefab name (unique within a snapshot).

@@ -54,8 +54,9 @@ pub struct Targeting;
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SerialComponent(pub Serial);
 
-/// Display name of an entity.
+/// Display name of an entity. Shared from a prefab until an instance sets its own (RFC-0021).
 #[derive(Component, Debug, Clone, PartialEq, Eq)]
+#[flecs(traits((OnInstantiate, Inherit)))]
 pub struct Name(pub String);
 
 /// 3D tile coordinates inside the entity's `InFacet` target.
@@ -71,12 +72,15 @@ pub struct Facing {
     pub running: bool,
 }
 
-/// UO art/body graphic ID (e.g., `0x0190` human male, `0x0F61` longsword).
+/// UO art/body graphic ID (e.g., `0x0190` human male, `0x0F61` longsword). Shared from a
+/// prefab until an instance sets its own (RFC-0021).
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[flecs(traits((OnInstantiate, Inherit)))]
 pub struct Body(pub u16);
 
-/// UO color hue.
+/// UO color hue. Shared from a prefab until an instance sets its own (RFC-0021).
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[flecs(traits((OnInstantiate, Inherit)))]
 pub struct Hue(pub u16);
 
 /// Equipment layer slot attached alongside `(EquippedBy, Mobile)`.
@@ -94,9 +98,16 @@ pub enum LiftOrigin {
     Equipped { mobile: Serial, layer: Layer },
 }
 
-/// Item weight in stones.
+/// Item weight in stones, per unit of a stack. Shared from a prefab until an instance sets its
+/// own (RFC-0021).
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[flecs(traits((OnInstantiate, Inherit)))]
 pub struct Weight(pub u16);
+
+/// How many units a stack of an item holds. Owned by each instance and absent when it is 1,
+/// so a single item carries nothing its type does not (RFC-0021).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Amount(pub u16);
 
 /// Primary RPG attributes (inheritable from `flecs::IsA` prefabs and overridable per instance).
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]

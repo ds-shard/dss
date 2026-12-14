@@ -8,9 +8,9 @@ use thiserror::Error;
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock};
 
 use crate::components::{
-    AlliedWith, Body, ContainedIn, Creature, EquipSlot, EquippedBy, Facing, HeldBy, HostileTo, Hue,
-    InFacet, ItemTag, LiftOrigin, MemberOf, MobileTag, Name, PlayerCharacter, Position,
-    SerialComponent, Skills, Stats, Targeting, Vitals, WarMode, Weight,
+    AlliedWith, Amount, Body, ContainedIn, Creature, EquipSlot, EquippedBy, Facing, HeldBy,
+    HostileTo, Hue, InFacet, ItemTag, LiftOrigin, MemberOf, MobileTag, Name, PlayerCharacter,
+    Position, SerialComponent, Skills, Stats, Targeting, Vitals, WarMode, Weight,
 };
 use crate::fact::{ComponentKind, Fact};
 use crate::snapshot::{
@@ -94,6 +94,19 @@ pub enum EcsrError {
     /// No skill has this id.
     #[error("no skill has id {0}")]
     UnknownSkill(u8),
+    /// No prefab (item type) has this name.
+    #[error("no prefab is named {0}")]
+    UnknownPrefab(String),
+    /// A prefab definition is malformed: a bad name, a component twice, or a component that
+    /// only an instance can have.
+    #[error("invalid prefab: {0}")]
+    InvalidPrefab(String),
+    /// A stack of an item must hold at least one unit.
+    #[error("an item stack cannot be empty")]
+    ZeroAmount,
+    /// The item is not lying on the ground.
+    #[error("{0} is not on the ground")]
+    NotOnGround(Serial),
 }
 
 /// Monotonic allocator respecting UO's strict Mobile vs. Item serial ranges.
@@ -207,6 +220,71 @@ pub struct WornItem {
     pub hue: u16,
 }
 
+/// An item lying on the ground, for the wire (`0x1A`/`0xF3`, RFC-0021).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroundItemSnapshot {
+    /// Item serial.
+    pub serial: Serial,
+    /// The prefab (item type) it is an instance of, if any.
+    pub item_type: Option<String>,
+    /// Display name, its own or its type's.
+    pub name: String,
+    /// Item graphic, its own or its type's.
+    pub graphic: u16,
+    /// Hue, its own or its type's.
+    pub hue: u16,
+    /// Units in the stack (1 when the item owns no `Amount`).
+    pub amount: u16,
+    /// Facet it lies in.
+    pub facet: Facet,
+    /// Tile it lies on.
+    pub pos: Point3D,
+}
+
+/// Components only an instance can have, never a prefab: where it is and who plays it.
+const INSTANCE_ONLY: [ComponentKind; 4] = [
+    ComponentKind::Position,
+    ComponentKind::EquipSlot,
+    ComponentKind::LiftOrigin,
+    ComponentKind::PlayerCharacter,
+];
+
+/// Whether `name` can name a prefab: 1 to 64 ASCII letters, digits or underscores, starting
+/// with a letter. Prefab names are Flecs entity names and op-log keys, so they stay plain.
+#[must_use]
+pub fn is_valid_prefab_name(name: &str) -> bool {
+    name.len() <= 64
+        && name.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Checks a prefab definition and returns its components sorted by type name.
+fn checked_prefab_definition(
+    name: &str,
+    components: &[SnapshotComponent],
+) -> Result<Vec<SnapshotComponent>, EcsrError> {
+    if !is_valid_prefab_name(name) {
+        return Err(EcsrError::InvalidPrefab(format!("bad name {name:?}")));
+    }
+    let mut sorted = components.to_vec();
+    sorted.sort_by_key(SnapshotComponent::type_name);
+    for pair in sorted.windows(2) {
+        if pair[0].kind() == pair[1].kind() {
+            return Err(EcsrError::InvalidPrefab(format!(
+                "{name} sets {} twice",
+                pair[0].type_name()
+            )));
+        }
+    }
+    if let Some(component) = sorted.iter().find(|c| INSTANCE_ONLY.contains(&c.kind())) {
+        return Err(EcsrError::InvalidPrefab(format!(
+            "{name} cannot carry {}",
+            component.type_name()
+        )));
+    }
+    Ok(sorted)
+}
+
 /// Flecs v4 ECSR world encapsulating all entities, relationships, prefabs, and serial lookups.
 pub struct EcsrWorld {
     world: World,
@@ -271,7 +349,9 @@ impl EcsrWorld {
             facets.insert(facet, e);
         }
 
-        // Seed archetype prefabs using Flecs `Prefab` + `IsA` inheritance (no OOP trees!).
+        // Seed archetype prefabs (Flecs `Prefab` + `IsA`, no OOP trees). An instance shares the
+        // prefab's `Name`, `Body`, `Hue` and `Weight` (`(OnInstantiate, Inherit)`) until it sets
+        // its own, and gets its own copy of the rest, like `Stats`, when it spawns (RFC-0021).
         let mut prefabs = BTreeMap::new();
         let human_prefab = world
             .prefab_named("Prefab::Human")
@@ -401,6 +481,11 @@ impl EcsrWorld {
             Fact::DefineFaction { name } => {
                 self.ensure_faction(name);
             }
+            Fact::DefinePrefab { name, components } => {
+                let components = checked_prefab_definition(name, components)
+                    .map_err(|err| EcsrError::InvalidFact(err.to_string()))?;
+                self.define_prefab_unrecorded(name, &components);
+            }
             Fact::ReserveSerial { serial } => {
                 if !serial.is_mobile() && !serial.is_item() {
                     return Err(EcsrError::InvalidFact(format!(
@@ -472,6 +557,112 @@ impl EcsrWorld {
             self.set_component(serial, id, SnapshotComponent::Body(Body(gfx)));
         }
         Ok(serial)
+    }
+
+    /// Creates the prefab `name`, or redefines it, with exactly `components` (an item type,
+    /// RFC-0021). Components the prefab had and the list leaves out are removed. Instances see
+    /// the change for what they share (`Name`, `Body`, `Hue`, `Weight`) and keep their own copy
+    /// of the rest. Redefining a prefab as it already is changes nothing and records nothing.
+    ///
+    /// # Errors
+    /// [`EcsrError::InvalidPrefab`] for a name [`is_valid_prefab_name`] refuses, a component
+    /// listed twice, or a component only an instance can have (`Position`, `EquipSlot`,
+    /// `LiftOrigin`, `PlayerCharacter`).
+    pub fn define_prefab(
+        &mut self,
+        name: &str,
+        components: &[SnapshotComponent],
+    ) -> Result<(), EcsrError> {
+        let components = checked_prefab_definition(name, components)?;
+        if self.prefab_definition(name).as_ref() == Some(&components) {
+            return Ok(());
+        }
+        self.define_prefab_unrecorded(name, &components);
+        self.record(Fact::DefinePrefab {
+            name: name.to_string(),
+            components,
+        });
+        Ok(())
+    }
+
+    /// The components prefab `name` owns, sorted by type name, or `None` if there is no such
+    /// prefab.
+    #[must_use]
+    pub fn prefab_definition(&self, name: &str) -> Option<Vec<SnapshotComponent>> {
+        self.prefabs
+            .get(name)
+            .map(|&id| owned_components(self.world.entity_from_id(id)))
+    }
+
+    /// Spawns an instance of item type `prefab` lying on the ground at `pos` (RFC-0021). The
+    /// item owns only what differs from its type: its place, an `Amount` above 1, and a `hue`
+    /// other than the type's.
+    ///
+    /// # Errors
+    /// [`EcsrError::UnknownPrefab`], [`EcsrError::ZeroAmount`] or [`EcsrError::OutOfFacet`],
+    /// all before anything changes.
+    pub fn spawn_ground_item(
+        &mut self,
+        prefab: &str,
+        facet: Facet,
+        pos: Point3D,
+        amount: u16,
+        hue: Option<u16>,
+    ) -> Result<Serial, EcsrError> {
+        let &prefab_id = self
+            .prefabs
+            .get(prefab)
+            .ok_or_else(|| EcsrError::UnknownPrefab(prefab.to_string()))?;
+        if amount == 0 {
+            return Err(EcsrError::ZeroAmount);
+        }
+        let facet_id = self.facet_entity(facet, pos)?;
+        let type_hue = self
+            .world
+            .entity_from_id(prefab_id)
+            .try_get::<&Hue>(|h| h.0)
+            .unwrap_or(0);
+        let serial = self.serials.alloc_item()?;
+        let id = self.spawn_entity(serial, false, Some(prefab));
+        if amount != 1 {
+            self.set_component(serial, id, SnapshotComponent::Amount(Amount(amount)));
+        }
+        if let Some(hue) = hue.filter(|&hue| hue != type_hue) {
+            self.set_component(serial, id, SnapshotComponent::Hue(Hue(hue)));
+        }
+        self.set_component(serial, id, SnapshotComponent::Position(Position(pos)));
+        self.relate(serial, id, RelationKind::InFacet, facet_id);
+        self.sync_grid(serial, id);
+        Ok(serial)
+    }
+
+    /// What a client needs to draw `item` lying on the ground.
+    ///
+    /// # Errors
+    /// [`EcsrError::NotAnItem`] for a mobile or unknown serial, and [`EcsrError::NotOnGround`]
+    /// for an item in a container, worn, held or not placed.
+    pub fn ground_item(&self, item: Serial) -> Result<GroundItemSnapshot, EcsrError> {
+        let id = self.require_item(item)?;
+        if !self.grid.contains(item) {
+            return Err(EcsrError::NotOnGround(item));
+        }
+        let view = self.world.entity_from_id(id);
+        let pos = view
+            .try_get::<&Position>(|p| p.0)
+            .ok_or(EcsrError::NotOnGround(item))?;
+        let facet = self
+            .facet_of_entity(id)
+            .ok_or(EcsrError::NotOnGround(item))?;
+        Ok(GroundItemSnapshot {
+            serial: item,
+            item_type: self.prefab_name_of(view),
+            name: view.try_get::<&Name>(|n| n.0.clone()).unwrap_or_default(),
+            graphic: view.try_get::<&Body>(|b| b.0).unwrap_or(0),
+            hue: view.try_get::<&Hue>(|h| h.0).unwrap_or(0),
+            amount: view.try_get::<&Amount>(|a| a.0).unwrap_or(1),
+            facet,
+            pos,
+        })
     }
 
     /// Despawns an entity and removes its `Serial` from the bi-directional index.
@@ -1161,8 +1352,9 @@ impl EcsrWorld {
 
     /// Exports the whole world as a deterministic, lossless [`WorldSnapshot`].
     ///
-    /// Only instance-owned components are written; values inherited through `IsA` stay on the
-    /// prefab, so restoring re-links the instance instead of copying the template.
+    /// Only instance-owned components are written. What an instance shares through `IsA` stays
+    /// on the prefab, so restoring re-links the instance instead of copying the template; what
+    /// it copied when it spawned is its own and is written with it (RFC-0021).
     #[must_use]
     pub fn snapshot(&self) -> WorldSnapshot {
         let mut prefab_names: Vec<(&String, &Entity)> = self.prefabs.iter().collect();
@@ -1187,11 +1379,7 @@ impl EcsrWorld {
                 continue;
             };
             let view = self.world.entity_from_id(id);
-            let prefab = view.target(flecs::IsA::id(), 0).and_then(|p| {
-                self.prefabs
-                    .iter()
-                    .find_map(|(name, &pid)| (pid == p.id()).then(|| name.clone()))
-            });
+            let prefab = self.prefab_name_of(view);
             entities.push(SnapshotEntity {
                 serial,
                 mobile: view.has(MobileTag::id()),
@@ -1316,6 +1504,33 @@ impl EcsrWorld {
             world.sync_grid(serial, id);
         }
         Ok(world)
+    }
+
+    /// The name of the prefab `view` is an instance of, if any.
+    fn prefab_name_of(&self, view: EntityView<'_>) -> Option<String> {
+        let prefab = view.target(flecs::IsA::id(), 0)?;
+        self.prefabs
+            .iter()
+            .find_map(|(name, &pid)| (pid == prefab.id()).then(|| name.clone()))
+    }
+
+    /// Creates or redefines a prefab with an already checked definition, recording nothing.
+    fn define_prefab_unrecorded(&mut self, name: &str, components: &[SnapshotComponent]) {
+        let id = match self.prefabs.get(name) {
+            Some(&id) => id,
+            None => {
+                let id = self.world.prefab_named(&format!("Prefab::{name}")).id();
+                self.prefabs.insert(name.to_string(), id);
+                id
+            }
+        };
+        let view = self.world.entity_from_id(id);
+        for kind in ComponentKind::ALL {
+            if !components.iter().any(|c| c.kind() == kind) {
+                remove_owned_component(view, kind);
+            }
+        }
+        apply_components(view, components);
     }
 
     fn require_mobile(&self, serial: Serial) -> Result<Entity, EcsrError> {
@@ -1646,6 +1861,7 @@ fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) -> bool {
         ComponentKind::PlayerCharacter => remove_owned!(PlayerCharacter),
         ComponentKind::Skills => remove_owned!(Skills),
         ComponentKind::Creature => remove_owned!(Creature),
+        ComponentKind::Amount => remove_owned!(Amount),
     }
 }
 
@@ -1687,6 +1903,7 @@ fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(LiftOrigin);
     owned!(PlayerCharacter);
     owned!(Creature);
+    owned!(Amount);
     if view.owns(<Skills>::id())
         && let Some(value) = view.try_get::<&Skills>(|c| *c)
     {
@@ -1713,6 +1930,7 @@ fn apply_components(view: EntityView<'_>, components: &[SnapshotComponent]) {
             SnapshotComponent::PlayerCharacter(c) => view.set(c),
             SnapshotComponent::Skills(c) => view.set(*c),
             SnapshotComponent::Creature(c) => view.set(c),
+            SnapshotComponent::Amount(c) => view.set(c),
         };
     }
 }

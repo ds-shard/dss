@@ -7,7 +7,10 @@
 
 use tracing::warn;
 use uo_data::{ClientData, StepOutcome};
-use uo_ecsr::{CharacterLook, CommandRejection, Creature, EcsrWorld, GameCommand, Skills};
+use uo_ecsr::{
+    Body, CharacterLook, CommandRejection, Creature, EcsrWorld, GameCommand, Hue, Name, Skills,
+    SnapshotComponent, Weight,
+};
 use uo_types::{Direction, Facet, Point3D, SKILL_COUNT, Serial};
 
 /// What a command needs to know about the shard besides the world: the terrain (if loaded) and
@@ -63,8 +66,9 @@ impl CommandRules<'_> {
 
 /// Applies `command` to `world` and returns the mobile it created
 /// ([`GameCommand::EnterWorld`], [`GameCommand::CreateCharacter`] or
-/// [`GameCommand::SpawnCreature`]), if any. A rejected command leaves the world unchanged,
-/// except that a terrain step the world refuses halfway may already have turned the mobile.
+/// [`GameCommand::SpawnCreature`]) or the item it placed ([`GameCommand::SpawnItem`]), if any.
+/// A rejected command leaves the world unchanged, except that a terrain step the world refuses
+/// halfway may already have turned the mobile.
 pub(crate) fn execute(
     world: &mut EcsrWorld,
     rules: CommandRules<'_>,
@@ -176,6 +180,34 @@ pub(crate) fn execute(
             }
             Ok(Some(mobile))
         }
+        GameCommand::DefineItemType {
+            item_type,
+            name,
+            graphic,
+            hue,
+            weight,
+        } => world
+            .define_prefab(
+                item_type,
+                &[
+                    SnapshotComponent::Name(Name(name.clone())),
+                    SnapshotComponent::Body(Body(*graphic)),
+                    SnapshotComponent::Hue(Hue(*hue)),
+                    SnapshotComponent::Weight(Weight(*weight)),
+                ],
+            )
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::SpawnItem {
+            item_type,
+            facet,
+            at,
+            amount,
+            hue,
+        } => world
+            .spawn_ground_item(item_type, *facet, *at, *amount, *hue)
+            .map(Some)
+            .map_err(|err| failed(command, &err)),
         GameCommand::SetWarMode { mobile, war_mode } => world
             .set_war_mode(*mobile, *war_mode)
             .map(|()| None)

@@ -20,7 +20,7 @@ Pure Rust ECS engines (`hecs`, `bevy_ecs`) excel at flat component iteration, bu
    - Equipment: `(EquippedBy, MobileEntity)` + `EquipSlot(Layer)` (or pair `(EquippedSlot, LayerEntity)`).
    - Ownership & Session binding: `(ControlledBy, SessionEntity)`.
    - Social & Combat graphs: `(HostileTo, OtherEntity)` (`Symmetric`), `(AlliedWith, OtherEntity)` (`Symmetric`), `(MemberOf, FactionEntity)`.
-   - Archetype templates / Prefabs: `(flecs::IsA, PrefabEntity)` so an NPC or item inherits base `Body`, `Stats`, `Hue`, and overrides only instance-specific deltas.
+   - Archetype templates / Prefabs: `(flecs::IsA, PrefabEntity)`. Flecs v4 copies a prefab's components into each instance unless the component has the `(OnInstantiate, Inherit)` trait; look components (`Name`, `Body`, `Hue`, `Weight`) have it, so an NPC or item shares them with its prefab and owns only what it sets for itself, while `Stats` and other per-mobile state are copied (RFC-0021).
 3. **Bi-directional `Serial <-> flecs::Entity` index:**
    - UO clients identify every mobile (`0x0000_0001..=0x3FFF_FFFF`) and item (`0x4000_0000..=0x7FFF_FFFF`) by a 32-bit big-endian `Serial`.
    - `WorldState` maintains an O(1) bi-directional map between UO `Serial` and `flecs::EntityId` so network packets never expose raw Flecs 64-bit entity IDs.

@@ -30,3 +30,4 @@ If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same
 | [0017](0017-shard-client.md) | The Shard Client: a ClassicUO Soft Fork Now, a Rust Client Next | Proposed |
 | [0019](0019-creatures-that-wander.md) | Creatures That Spawn and Wander | Accepted |
 | [0020](0020-reflexes.md) | Reflexes: Creatures That Notice Players | Accepted |
+| [0021](0021-items-on-the-ground.md) | Items on the Ground | Accepted |

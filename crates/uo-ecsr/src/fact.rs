@@ -41,11 +41,13 @@ pub enum ComponentKind {
     Skills,
     /// Home and range of a creature the shard plays.
     Creature,
+    /// Units in a stack.
+    Amount,
 }
 
 impl ComponentKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Name,
         Self::Position,
         Self::Facing,
@@ -60,6 +62,7 @@ impl ComponentKind {
         Self::PlayerCharacter,
         Self::Skills,
         Self::Creature,
+        Self::Amount,
     ];
 
     /// Stable storage key, identical to [`SnapshotComponent::type_name`] for the same type.
@@ -80,6 +83,7 @@ impl ComponentKind {
             Self::PlayerCharacter => "PlayerCharacter",
             Self::Skills => "Skills",
             Self::Creature => "Creature",
+            Self::Amount => "Amount",
         }
     }
 
@@ -135,6 +139,15 @@ pub enum Fact {
         /// Faction name.
         name: String,
     },
+    /// A named prefab (an item type, RFC-0021) created or redefined with exactly these
+    /// components: ones it had and the list leaves out are removed. Instances see the change
+    /// for every component they share rather than own.
+    DefinePrefab {
+        /// Prefab name.
+        name: String,
+        /// Its components, sorted by [`SnapshotComponent::type_name`].
+        components: Vec<SnapshotComponent>,
+    },
     /// A serial handed out to an entity whose own facts the log leaves out (a player mobile
     /// that lives only as long as its session). No world method records it: the shard writes
     /// it in place of that entity's `Spawn`, so a world rebuilt from facts never hands the
@@ -164,6 +177,7 @@ impl SnapshotComponent {
             Self::PlayerCharacter(_) => ComponentKind::PlayerCharacter,
             Self::Skills(_) => ComponentKind::Skills,
             Self::Creature(_) => ComponentKind::Creature,
+            Self::Amount(_) => ComponentKind::Amount,
         }
     }
 }

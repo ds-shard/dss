@@ -49,3 +49,21 @@ y = 1634
 z = 10
 range = 4
 count = 2
+
+# Items lying on the ground (RFC-0021). An [[item_types]] table defines what every item of a
+# type shares (`name`, `graphic`, `hue`, `weight`); its items keep that until they set their
+# own. Each [[items]] table keeps one item of a type on a tile (x, y on map `facet`): it appears
+# at boot and comes back within 10 s when that tile has none. `amount` (default 1) makes a
+# stack; `hue` gives this item its own colour. `z` is snapped to terrain when data_dir is set.
+# Delete these tables for an empty floor.
+[[item_types]]
+type = "GoldCoin"
+name = "gold coin"
+graphic = 0x0EED
+
+[[items]]
+type = "GoldCoin"
+x = 1497
+y = 1631
+z = 10
+amount = 50
