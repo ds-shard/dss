@@ -118,6 +118,34 @@ pub enum GameCommand {
         /// How it reacts to a player coming near (RFC-0020).
         temper: Temper,
     },
+    /// The shard defines an item type, or redefines it, from its configuration (RFC-0021).
+    /// Every item of the type shares its name, graphic, hue and weight.
+    DefineItemType {
+        /// Type name, the prefab's name (letters, digits and underscores).
+        item_type: String,
+        /// Name shown when an item of the type is clicked.
+        name: String,
+        /// Item graphic.
+        graphic: u16,
+        /// Hue its items have unless they set their own.
+        hue: u16,
+        /// Weight of one unit, in stones.
+        weight: u16,
+    },
+    /// The shard places an item of a defined type on the ground (RFC-0021). The placement rule
+    /// already chose the tile (Z included), so a replay puts it in the same place.
+    SpawnItem {
+        /// Its type.
+        item_type: String,
+        /// Facet it lies in.
+        facet: Facet,
+        /// Tile it lies on.
+        at: Point3D,
+        /// Units in the stack (at least 1).
+        amount: u16,
+        /// Hue, when it differs from its type's.
+        hue: Option<u16>,
+    },
     /// A mobile enters or leaves war mode.
     SetWarMode {
         /// The mobile whose war mode changes.
@@ -130,13 +158,16 @@ pub enum GameCommand {
 impl GameCommand {
     /// The mobile that issued the command, or `None` when it has none yet
     /// ([`GameCommand::EnterWorld`], [`GameCommand::CreateCharacter`] and
-    /// [`GameCommand::SpawnCreature`] create their mobile).
+    /// [`GameCommand::SpawnCreature`] create their mobile; the shard defines and places items
+    /// by itself).
     #[must_use]
     pub const fn actor(&self) -> Option<Serial> {
         match self {
-            Self::EnterWorld { .. } | Self::CreateCharacter { .. } | Self::SpawnCreature { .. } => {
-                None
-            }
+            Self::EnterWorld { .. }
+            | Self::CreateCharacter { .. }
+            | Self::SpawnCreature { .. }
+            | Self::DefineItemType { .. }
+            | Self::SpawnItem { .. } => None,
             Self::LeaveWorld { mobile }
             | Self::DeleteCharacter { mobile }
             | Self::LogIn { mobile }

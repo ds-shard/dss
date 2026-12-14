@@ -23,9 +23,9 @@ use uo_ecsr::{
 };
 use uo_net::{NetCommand, NetConfig, NetEvent, SessionId, spawn_network_server};
 use uo_protocol::{
-    CharacterCreation, CharacterSlot, CityEntry, ClientPacket, DeleteCharacterRefusal, LoginPopup,
-    LoginRejectReason, MobileItem, ServerPacket, ShardEntry, SkillEntry, StatusDetails,
-    StatusRequest,
+    CharacterCreation, CharacterSlot, CityEntry, ClientPacket, DeleteCharacterRefusal, GroundItem,
+    LoginPopup, LoginRejectReason, MobileItem, ServerPacket, ShardEntry, SkillEntry, StatusDetails,
+    StatusRequest, WorldItemLayout,
 };
 use uo_types::{
     ClientVersion, Direction, Facet, MoveSequence, Notoriety, Point3D, SKILL_CAP, SKILL_COUNT,
@@ -37,6 +37,7 @@ mod appearance;
 mod command;
 mod creatures;
 mod history;
+mod items;
 mod login_guard;
 mod replay;
 
@@ -49,10 +50,11 @@ use command::CommandRules;
 pub use creatures::CreatureSpawn;
 use creatures::Wander;
 pub use history::{TimelineStart, WorldAtTick, branches, world_at_tick};
+pub use items::{ItemPlacement, ItemType};
 use login_guard::{LoginGuard, Refusal};
 pub use replay::{Divergence, ReplayReport, replay_op_log};
 pub use uo_db::{Branch, Fork, Retention};
-pub use uo_ecsr::Temper;
+pub use uo_ecsr::{Temper, is_valid_prefab_name};
 
 /// Default Felucca spawn point (Britain / New Haven plaza).
 pub const DEFAULT_SPAWN_POS: Point3D = Point3D::new(1495, 1629, 10);
@@ -116,6 +118,10 @@ pub struct ShardConfig {
     pub history_retention: Option<Retention>,
     /// Spawn rules of the creatures the shard plays by itself (RFC-0019). Empty by default.
     pub creatures: Vec<CreatureSpawn>,
+    /// Item types the shard defines (RFC-0021). Empty by default.
+    pub item_types: Vec<ItemType>,
+    /// Items the shard keeps lying on the ground, by type (RFC-0021). Empty by default.
+    pub items: Vec<ItemPlacement>,
 }
 
 impl Default for ShardConfig {
@@ -135,6 +141,8 @@ impl Default for ShardConfig {
             timeline: TimelineStart::default(),
             history_retention: Some(Retention::WEEK_THEN_DAILY),
             creatures: Vec::new(),
+            item_types: Vec::new(),
+            items: Vec::new(),
         }
     }
 }
@@ -260,7 +268,9 @@ fn touches_any(fact: &Fact, mobiles: &BTreeSet<Serial>) -> bool {
             mobiles.contains(&relation.subject)
                 || matches!(relation.target, RelationTarget::Entity(target) if mobiles.contains(&target))
         }
-        Fact::DefineFaction { .. } | Fact::ReserveSerial { .. } => false,
+        Fact::DefineFaction { .. } | Fact::DefinePrefab { .. } | Fact::ReserveSerial { .. } => {
+            false
+        }
     }
 }
 
@@ -551,6 +561,8 @@ struct ShardState {
     wander: Wander,
     /// The tick at which the spawner next tops the creature rules up.
     next_spawn_check: u64,
+    /// The tick at which the shard next defines its item types and fills its placements.
+    next_item_check: u64,
 }
 
 impl ShardState {
@@ -585,6 +597,7 @@ impl ShardState {
             login_guard: LoginGuard::default(),
             wander: Wander::default(),
             next_spawn_check: 0,
+            next_item_check: 0,
         }
     }
 
@@ -814,6 +827,7 @@ impl ShardState {
                 ShardEvent::Password(check) => self.handle_password_check(check).await,
             }
         }
+        self.run_items().await;
         self.run_creatures().await;
         self.world.progress(dt_secs);
         self.tick += 1;
@@ -1768,6 +1782,10 @@ impl ShardState {
         for &other in &nearby {
             self.send_mobile_incoming(session, other).await;
         }
+        // And what lies on the ground around it (RFC-0021).
+        for item in self.items_in_view(&snapshot) {
+            self.send_world_item(session, item).await;
+        }
 
         self.send_packet(session, ServerPacket::LoginComplete).await;
 
@@ -1886,10 +1904,10 @@ impl ShardState {
             return;
         }
 
-        let in_view_before = self
+        let (in_view_before, items_before) = self
             .world
             .mobile_snapshot(serial)
-            .map(|before| self.others_in_view(&before))
+            .map(|before| (self.others_in_view(&before), self.items_in_view(&before)))
             .unwrap_or_default();
         let moved = self.apply_command(GameCommand::Move {
             mobile: serial,
@@ -1915,6 +1933,8 @@ impl ShardState {
                 .await;
 
                 self.announce_move(serial, &in_view_before).await;
+                self.refresh_items_in_view(session, &items_before, &snapshot)
+                    .await;
             }
             Err(err) => {
                 warn!(?session, %serial, %err, "mobile_snapshot failed after move");
@@ -2037,6 +2057,119 @@ impl ShardState {
                 }
             }
             self.announce_move(mobile, &in_view_before).await;
+        }
+    }
+
+    /// Defines the configured item types and fills the placements whose tile lacks their item
+    /// (RFC-0021), on the creature spawner's cadence (a few placements per tick while many are
+    /// due). Both go through [`Self::apply_command`], so they are logged and replayed, and
+    /// players in view are shown each new item.
+    async fn run_items(&mut self) {
+        let tick = self.tick;
+        if (self.config.item_types.is_empty() && self.config.items.is_empty())
+            || tick < self.next_item_check
+        {
+            return;
+        }
+        for command in items::define_commands(&self.world, &self.config.item_types) {
+            if let Err(rejection) = self.apply_command(command.clone()) {
+                warn!(?command, ?rejection, "item type not defined");
+            }
+        }
+        let terrain = self.config.terrain.clone();
+        let (places, more) =
+            items::place_commands(&self.world, terrain.as_deref(), &self.config.items);
+        self.next_item_check = if more {
+            tick + 1
+        } else {
+            tick + creatures::SPAWN_PERIOD
+        };
+        for command in places {
+            match self.apply_command(command.clone()) {
+                Ok(Some(item)) => self.announce_item(item).await,
+                Ok(None) => {}
+                Err(rejection) => warn!(?command, ?rejection, "item not placed"),
+            }
+        }
+    }
+
+    /// Shows an item that just appeared on the ground to the players who have it in view.
+    async fn announce_item(&mut self, item: Serial) {
+        let Ok(ground) = self.world.ground_item(item) else {
+            return;
+        };
+        for mobile in self
+            .world
+            .mobiles_in_range(ground.facet, ground.pos, DEFAULT_AOI_RANGE)
+        {
+            if let Some(&session) = self.serial_to_session.get(&mobile) {
+                self.send_world_item(session, item).await;
+            }
+        }
+    }
+
+    /// Items lying on the ground within `snapshot`'s view range, sorted by serial.
+    fn items_in_view(&self, snapshot: &MobileSnapshot) -> BTreeSet<Serial> {
+        self.world
+            .items_in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE)
+            .into_iter()
+            .collect()
+    }
+
+    /// Sends a World Item (`0x1A`, or `0xF3` from 7.0.0.0) for an item lying on the ground,
+    /// in the layout the session's client reads (RFC-0021). A legacy client cannot be sent an
+    /// item graphic of `0x4000` or more, which its packet reads as a multi, so it is not sent.
+    async fn send_world_item(&self, session: SessionId, item: Serial) {
+        let ground = match self.world.ground_item(item) {
+            Ok(ground) => ground,
+            Err(err) => {
+                warn!(?session, %item, %err, "ground_item failed for World Item");
+                return;
+            }
+        };
+        let layout = self
+            .sessions
+            .get(&session)
+            .map_or(WorldItemLayout::Legacy, |s| {
+                WorldItemLayout::for_version(s.client_version)
+            });
+        if layout == WorldItemLayout::Legacy && ground.graphic >= 0x4000 {
+            debug!(?session, %item, graphic = ground.graphic, "item graphic past a legacy client");
+            return;
+        }
+        self.send_packet(
+            session,
+            ServerPacket::WorldItem {
+                item: GroundItem {
+                    serial: ground.serial,
+                    graphic: ground.graphic,
+                    amount: ground.amount,
+                    pos: ground.pos,
+                    direction: 0,
+                    hue: ground.hue,
+                    flags: 0,
+                },
+                layout,
+            },
+        )
+        .await;
+    }
+
+    /// Brings a player's view of the ground up to date after it moved: items that came into
+    /// view are sent, items that left it are removed (`0x1D`).
+    async fn refresh_items_in_view(
+        &self,
+        session: SessionId,
+        before: &BTreeSet<Serial>,
+        snapshot: &MobileSnapshot,
+    ) {
+        let now = self.items_in_view(snapshot);
+        for &item in now.difference(before) {
+            self.send_world_item(session, item).await;
+        }
+        for &item in before.difference(&now) {
+            self.send_packet(session, ServerPacket::RemoveEntity { serial: item })
+                .await;
         }
     }
 
@@ -3399,6 +3532,8 @@ mod tests {
         worn: Vec<Worn>,
         /// Mobiles shown with `0x78` during entry: serial and their items as `worn` lists them.
         others: Vec<(Serial, Vec<Worn>)>,
+        /// Items on the ground shown with `0x1A`/`0xF3` during entry, and their layout.
+        ground: Vec<(GroundItem, WorldItemLayout)>,
     }
 
     /// A worn item as a test compares it: layer, graphic, hue.
@@ -3431,6 +3566,7 @@ mod tests {
         };
         let mut worn = Vec::new();
         let mut others = Vec::new();
+        let mut ground = Vec::new();
         loop {
             let packet = reader.read_packet().await?;
             if let ServerPacket::MobileIncoming { serial: other, .. } = packet
@@ -3448,8 +3584,9 @@ mod tests {
                     mobile,
                     ..
                 } if mobile == serial && others.is_empty() => worn.push((layer, graphic, hue)),
+                ServerPacket::WorldItem { item, layout } => ground.push((item, layout)),
                 ServerPacket::LoginComplete => break,
-                other => return Err(format!("expected 0x2E, 0x78 or 0x55, got {other:?}")),
+                other => return Err(format!("expected 0x2E, 0x78, 0x1A or 0x55, got {other:?}")),
             }
         }
         let _ = reader.read_packet().await?; // 0xAE Welcome
@@ -3460,6 +3597,7 @@ mod tests {
             hue,
             worn,
             others,
+            ground,
         })
     }
 
@@ -4446,6 +4584,127 @@ mod tests {
 
         shard.shutdown_and_wait().await;
         let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    /// RFC-0021: items the configuration places are shown on entry in the layout each client
+    /// reads, leave a player's view as it walks away and come back as it returns.
+    #[tokio::test]
+    async fn items_on_the_ground_are_shown_on_entry_and_follow_the_view() -> Result<(), String> {
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.tick_interval = Duration::from_millis(5);
+        let (facet, spawn) = cfg.spawn;
+        cfg.item_types = vec![ItemType {
+            item_type: "GoldCoin".to_string(),
+            name: "gold coin".to_string(),
+            graphic: 0x0EED,
+            hue: 0,
+            weight: 0,
+        }];
+        let near = Point3D::new(spawn.x + 1, spawn.y + 1, spawn.z);
+        let far = Point3D::new(spawn.x + 2, spawn.y, spawn.z);
+        cfg.items = vec![
+            ItemPlacement {
+                item_type: "GoldCoin".to_string(),
+                facet,
+                at: near,
+                amount: 1,
+                hue: None,
+            },
+            ItemPlacement {
+                item_type: "GoldCoin".to_string(),
+                facet,
+                at: far,
+                amount: 50,
+                hue: Some(0x0035),
+            },
+        ];
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let (mut alice_reader, alice) = login_entry(
+            shard.local_addr,
+            "Alice",
+            "pw",
+            ClientVersion::DEFAULT_CLASSIC_UO,
+        )
+        .await?;
+        let shown = |entry: &Entry| -> Vec<(Point3D, u16, u16, u16, WorldItemLayout)> {
+            let mut shown: Vec<_> = entry
+                .ground
+                .iter()
+                .map(|(item, layout)| (item.pos, item.graphic, item.amount, item.hue, *layout))
+                .collect();
+            shown.sort_by_key(|(pos, ..)| (pos.x, pos.y));
+            shown
+        };
+        assert_eq!(
+            shown(&alice),
+            vec![
+                (near, 0x0EED, 1, 0, WorldItemLayout::HighSeas),
+                (far, 0x0EED, 50, 0x0035, WorldItemLayout::HighSeas),
+            ]
+        );
+        let serial_at = |entry: &Entry, pos: Point3D| {
+            entry
+                .ground
+                .iter()
+                .find(|(item, _)| item.pos == pos)
+                .map(|(item, _)| item.serial)
+        };
+        let (near_serial, far_serial) = (serial_at(&alice, near), serial_at(&alice, far));
+
+        // Alice walks East: the near coin leaves her view first, then the far pile.
+        let mut sequence = 0u8;
+        let mut removed = Vec::new();
+        while removed.len() < 2 {
+            if sequence > 40 {
+                return Err(format!("items never left Alice's view: {removed:?}"));
+            }
+            let ack = send_move(&mut alice_reader, Direction::East, sequence).await?;
+            if !matches!(ack, ServerPacket::MoveAck { .. }) {
+                return Err(format!("expected 0x22, got {ack:?}"));
+            }
+            sequence += 1;
+            while let Some(packet) = maybe_packet(&mut alice_reader).await? {
+                match packet {
+                    ServerPacket::RemoveEntity { serial } => removed.push(Some(serial)),
+                    other => return Err(format!("unexpected packet for Alice: {other:?}")),
+                }
+            }
+        }
+        assert_eq!(removed, vec![near_serial, far_serial]);
+
+        // A turn back West shows nothing; the first step back brings the far pile into view.
+        for _ in 0..2 {
+            let ack = send_move(&mut alice_reader, Direction::West, sequence).await?;
+            if !matches!(ack, ServerPacket::MoveAck { .. }) {
+                return Err(format!("expected 0x22, got {ack:?}"));
+            }
+            sequence += 1;
+        }
+        match alice_reader.read_packet().await? {
+            ServerPacket::WorldItem { item, .. } => {
+                assert_eq!((Some(item.serial), item.amount), (far_serial, 50));
+            }
+            other => return Err(format!("expected the pile again, got {other:?}")),
+        }
+
+        // A client older than 7.0.0.0 is sent the same items as `0x1A`.
+        let (_bob_reader, bob) = login_entry(
+            shard.local_addr,
+            "Bob",
+            "pw",
+            ClientVersion::new(6, 0, 5, 0),
+        )
+        .await?;
+        assert_eq!(
+            shown(&bob),
+            vec![
+                (near, 0x0EED, 1, 0, WorldItemLayout::Legacy),
+                (far, 0x0EED, 50, 0x0035, WorldItemLayout::Legacy),
+            ]
+        );
+
+        shard.shutdown_and_wait().await;
         Ok(())
     }
 

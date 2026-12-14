@@ -1,0 +1,59 @@
+# RFC-0021: Items on the Ground
+
+- **Status:** Accepted (2026-12-14)
+- **Owner:** `uo-ecsr` (shared item types, `Amount`, `DefinePrefab`, `DefineItemType`, `SpawnItem`), `uo-world` (placements, showing items to players), `uo-protocol` (World Item `0x1A` / `0xF3`), `uo-db` (storage, `OpKind` 9, `CommandKind` 110 and 111), `uo-server` (`[[item_types]]`, `[[items]]`)
+- **Depends on:** RFC-0001 (prefabs as `IsA`), RFC-0008 (op-log, command replay), RFC-0014 (what is in view), RFC-0019 (spawn rules as commands)
+
+## Context
+
+Until now the only items in the world were the clothes a character wears. The spatial grid already indexed items lying on the ground and `items_in_range` could list them, but nothing put one there and no client was ever told about one. Items on the ground (UO's "world items") come before everything that moves items around: picking up, dropping, containers, loot and crafting all start or end with an item lying somewhere.
+
+An item type is the other half. A shard has thousands of gold piles and only one idea of what gold looks like. RFC-0001 planned prefabs as `(IsA, prefab)` with instances "inheriting" base components, but Flecs v4 copies a prefab's components into each instance by default (`OnInstantiate` is `Override`): an instance owns its copy and a later change to the prefab does not reach it.
+
+## Decision
+
+### 1. Item types are shared prefabs
+
+`Name`, `Body`, `Hue` and `Weight` carry the Flecs trait `(OnInstantiate, Inherit)`. An instance of a prefab reads them from the prefab (`has` is true, `owns` is false) until it sets its own, which then shadows the prefab's for that instance only. Redefining a type changes every item of it that has not set its own value, with no fact per item. Snapshots keep only what an instance owns (as before), so a shared value lives once, on the prefab.
+
+The same trait applies to the `Human` prefab: players share its body, hue and name until they set their own. Stats, vitals, skills and the other components keep the default and stay copied, since each mobile changes them for itself.
+
+### 2. What an item owns
+
+A ground item is a prefab instance that owns `Position`, `InFacet` and, when they differ from its type's, `Amount` and `Hue`. `Amount(u16)` is the size of a stack; it is absent when the stack is one unit, and zero is refused. An item on the ground has no `EquipSlot` and is not `HeldBy` anyone; `sync_grid` puts it in its tile's cell, and `ground_item(serial)` reads it only while the grid has it there.
+
+### 3. Defining a type is a fact and a command
+
+`Fact::DefinePrefab { name, components }` (`OpKind` 9) sets the components a prefab owns to exactly that list, sorted by kind, creating the prefab if it is missing and removing any owned kind left out. A name is 1 to 64 ASCII letters, digits or underscores, starting with a letter; a list with a repeated kind or an instance-only kind (`Position`, `EquipSlot`, `LiftOrigin`, `PlayerCharacter`, `Amount`) is refused before anything changes. Restoring a snapshot gives each prefab exactly the components it owned when saved, so a seeded prefab that was redefined does not get back what `EcsrWorld::new()` seeds it with. The fact is logged only when the definition changes, so a shard that boots with the same types logs nothing.
+
+`GameCommand::DefineItemType { item_type, name, graphic, hue, weight }` (`CommandKind` 110) defines an item type from those four values. An item type owns nothing but an item's look, so a prefab that owns more, like the `Human` players spawn from, can never be redefined as one, and `SpawnItem` refuses it (`NotAnItemType`); `GameCommand::SpawnItem { item_type, facet, at, amount, hue }` (`CommandKind` 111) puts one item of a defined type on tile `at`, Z included. Neither has an actor. Like `SpawnCreature`, the placer settles Z from terrain before it makes the command, so a replay puts the item in the same place whatever terrain the replaying build has.
+
+### 4. Placements
+
+`ShardConfig::item_types` lists `ItemType { item_type, name, graphic, hue, weight }` and `ShardConfig::items` lists `ItemPlacement { item_type, facet, at, amount, hue }` (`[[item_types]]` and `[[items]]` in `uo-server.toml`; both empty by default). On the first tick after boot and then every `SPAWN_PERIOD` (200 ticks, 10 s), the shard first defines every listed type the world lacks or defines differently, then places an item for every placement whose tile has no item of that type lying on it. At most `MAX_PLACEMENTS_PER_TICK` (32) items appear in one tick; the rest come on the next tick. With terrain, Z is snapped to the tile's top surface, and a placement on a tile with no place to stand logs a warning and places nothing. Types the configuration stops listing stay in the world, since items may still be instances of them.
+
+### 5. Players see them
+
+A player entering the world is sent a World Item for each ground item in view, after the mobiles in view, and a new item is sent to every player who has its tile in view. A step that changes the player's view sends the items that came into view and a `0x1D` for those that left it. The packet follows the client's version: `0x1A` before 7.0.0.0, `0xF3` from it (24 bytes, or 26 from 7.0.9.0). A legacy `0x1A` reads graphics from `0x4000` up as multis, so a legacy client is not sent an item with such a graphic.
+
+## Invariants
+
+1. Types and ground items appear only through `DefineItemType` and `SpawnItem` commands applied by `apply_command`; the placer never touches the world.
+2. Command replay re-runs them like any other command and reaches the same world (`replay::tests::item_types_and_ground_items_come_back_in_a_replay`).
+3. A shared value is stored once, on its prefab; an instance's snapshot holds only what it set for itself (`ground_items_share_their_type_until_they_set_their_own`).
+4. A refused definition or placement changes nothing and logs no fact (`a_bad_item_type_or_ground_item_changes_nothing`).
+5. A prefab restored from a snapshot owns exactly what it owned when saved (`a_redefined_seeded_prefab_keeps_its_definition_through_a_snapshot`).
+
+## Alternatives rejected
+
+- **Copying a type's components into every item (the Flecs default).** A thousand gold piles would store a thousand names and graphics, every save would carry them, and changing what gold looks like would mean a fact per pile.
+- **An `ItemKind` enum or a type table outside the world.** It goes against RFC-0001's relations over enums, and the op-log could not say when a type changed.
+- **Placing items straight from the config at boot, without commands.** The facts would have no cause, and a replay could not re-create them.
+
+## Follow-ups
+
+- Picking up and dropping (`0x07`, `0x08`, `HeldBy`); a placement then decides whether it refills a tile a player emptied or is a one-off.
+- Containers (`ContainedIn`) and what they hold.
+- Item types and placements stored in the world (placed by staff in game) instead of the config file.
+- Decay: items a player drops disappearing after a while.
+- Telling players who see an item when its type changes while they look at it (today a redefinition reaches them on their next view).
