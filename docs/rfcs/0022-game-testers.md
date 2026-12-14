@@ -39,7 +39,7 @@ A tester is a folder with four parts:
 4. **Checks**, on both sides:
    - client side, from the state file, the world file and the log lines the skills already rely on;
    - server side, from the test shard's op-log: the facts and commands the run should have produced, and the ones it must not have;
-   - always, at the end: command replay of the run's own op-log gives the same facts (RFC-0008 invariant 2), and the world rebuilt from facts equals the saved one (invariant 1).
+   - always, at the end: command replay of the run's own op-log gives the same facts (RFC-0008 invariant 2), and the world rebuilt from facts equals the saved one (invariant 1). Both start from the checkpoint the test shard saved at boot and cover every command of the run. `replay_op_log` today starts at the newest checkpoint, and autosave and shutdown save newer ones, so used as it is after a run it could replay nothing; the runner needs a replay from a chosen checkpoint.
 
 ### 3. Deterministic in outcome, exact in history
 
@@ -55,7 +55,7 @@ Testers never touch players because they never run on the live shard:
 - **Test clients.** Each in its own working directory, whose `settings.json` points at the test shard and whose `.env` holds a test account, with its own four files. Never the player's default files in `/tmp`.
 - **Map, phase 1:** a known region of the real terrain, read from the same client data the client uses, on the isolated shard. It is the same map as the players', but a different world: nothing a tester does reaches the live shard.
 - **Map, later: micromaps.** A small facet (32 × 32 to 128 × 128) described as an ASCII grid (grass, walls, water, slopes, stairs, named marks), written as `map*.mul` and `statics*.mul` with `uo-data`'s writers and given to both the shard (as its terrain) and the clients (through a data directory that overrides those files). Every tester then starts on exactly the ground it needs.
-- **Shadow shard, later.** To reproduce a bug a player reported, a copy of the live database is booted on a forked timeline branch at the reported tick (RFC-0008 phase 4b), in the temporary directory. The live file is only read.
+- **Shadow shard, later.** To reproduce a bug a player reported, a copy of the live database is booted on a forked timeline branch at the reported tick (RFC-0008 phase 4b), in the temporary directory. The copy is a consistent SQLite snapshot taken while the live shard keeps writing (the online backup API or `VACUUM INTO`), never a file copy: the database runs in WAL mode, and copying the main file alone can miss committed history. The live file is only read.
 
 ### 5. Linking testers to commits
 
@@ -106,7 +106,7 @@ The performance pipeline (RAM, CPU and latency of the shard) is separate work. B
 
 1. Testers and agents run only against a test shard: loopback address, temporary database, test accounts. Nothing they run opens the live shard's database for writing or connects to its port.
 2. Each test client has its own working directory and its own four files.
-3. Every tester run ends with RFC-0008 invariants 1 and 2 checked on its own op-log.
+3. Every tester run ends with RFC-0008 invariants 1 and 2 checked on its own op-log, from the checkpoint saved at boot through the run's last command.
 4. Agents never decide a merge; their findings enter only as tester tools.
 
 ## Alternatives rejected
