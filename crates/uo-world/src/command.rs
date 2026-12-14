@@ -212,6 +212,49 @@ pub(crate) fn execute(
             .set_war_mode(*mobile, *war_mode)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::SpawnCollective { name, kind } => world
+            .spawn_collective(name.clone(), kind.clone())
+            .map(Some)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::SpawnCrisis {
+            name,
+            facet,
+            center,
+            radius,
+            intensity,
+            stage,
+        } => world
+            .spawn_crisis(name.clone(), *facet, *center, *radius, *intensity, *stage)
+            .map(Some)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::SetSocialRelation {
+            subject,
+            target,
+            relation,
+        } => world
+            .set_social_relation(*subject, *target, *relation)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::RemoveSocialRelation {
+            subject,
+            target,
+            kind,
+        } => world
+            .remove_social_relation(*subject, *target, *kind)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::SetCrisisStage {
+            crisis,
+            stage,
+            intensity,
+        } => world
+            .set_crisis_stage(*crisis, *stage, *intensity)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::RecomputeCollectiveAggregates { collective } => world
+            .recompute_collective_aggregates(*collective)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
     }
 }
 

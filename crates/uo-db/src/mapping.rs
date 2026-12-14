@@ -16,8 +16,9 @@
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uo_ecsr::{
-    Amount, Body, Creature, EquipSlot, Facing, Hue, LiftOrigin, Name, PlayerCharacter, Position,
-    SkillValue, Skills, SnapshotComponent, Stats, Temper, Vitals, WarMode, Weight,
+    Amount, Body, Collective, CollectiveRole, Creature, Crisis, CrisisStage, EquipSlot, Facing,
+    Hue, LiftOrigin, Name, OPINION_MAX, OPINION_MIN, PlayerCharacter, Position, RelationData,
+    RelationKind, SkillValue, Skills, SnapshotComponent, Stats, Temper, Vitals, WarMode, Weight,
 };
 use uo_types::{Direction, Layer, Notoriety, Point3D, SKILL_COUNT, Serial, SkillLock};
 
@@ -111,6 +112,30 @@ storage_names!(
         SkillLock::Up => "Up",
         SkillLock::Down => "Down",
         SkillLock::Locked => "Locked",
+    }
+);
+
+storage_names!(
+    collective_role_name,
+    collective_role_from_name,
+    CollectiveRole {
+        CollectiveRole::Founder => "founder",
+        CollectiveRole::Officer => "officer",
+        CollectiveRole::Member => "member",
+        CollectiveRole::Agent => "agent",
+        CollectiveRole::Dependent => "dependent",
+    }
+);
+
+storage_names!(
+    crisis_stage_name,
+    crisis_stage_from_name,
+    CrisisStage {
+        CrisisStage::Seed => "seed",
+        CrisisStage::Escalation => "escalation",
+        CrisisStage::Peak => "peak",
+        CrisisStage::Resolution => "resolution",
+        CrisisStage::Aftermath => "aftermath",
     }
 );
 
@@ -219,6 +244,49 @@ struct SkillEntryJson {
     lock: String,
 }
 
+/// `{"kind": "guild", "cohesion": 100, "wealth": 500, "reputation": 250, "threat": 0, "morale": 150, "member_count": 12}`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CollectiveJson {
+    kind: String,
+    cohesion: i16,
+    wealth: u64,
+    reputation: i16,
+    threat: u16,
+    morale: i16,
+    member_count: u32,
+}
+
+/// `{"stage": "escalation", "intensity": 650, "center": {"x": 1500, "y": 1620, "z": 0}, "radius": 24}`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CrisisJson {
+    stage: String,
+    intensity: u16,
+    center: PointJson,
+    radius: u16,
+}
+
+/// `{"score": 500}`
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OpinionPayloadJson {
+    score: i16,
+}
+
+/// `{"amount": 250}`
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OwesPayloadJson {
+    amount: u32,
+}
+
+/// `{"role": "founder"}`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CollectiveMemberPayloadJson {
+    role: String,
+}
 /// `{"account": 7, "slot": 0, "online": false}`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -542,6 +610,62 @@ impl ComponentJson for CreatureJson {
     }
 }
 
+impl ComponentJson for CollectiveJson {
+    type Domain = Collective;
+
+    fn from_domain(value: &Collective) -> Self {
+        Self {
+            kind: value.kind.clone(),
+            cohesion: value.cohesion,
+            wealth: value.wealth,
+            reputation: value.reputation,
+            threat: value.threat,
+            morale: value.morale,
+            member_count: value.member_count,
+        }
+    }
+
+    fn into_domain(self, _context: &str) -> Result<Collective, DbError> {
+        Ok(Collective {
+            kind: self.kind,
+            cohesion: self.cohesion,
+            wealth: self.wealth,
+            reputation: self.reputation,
+            threat: self.threat,
+            morale: self.morale,
+            member_count: self.member_count,
+        })
+    }
+}
+
+impl ComponentJson for CrisisJson {
+    type Domain = Crisis;
+
+    fn from_domain(value: &Crisis) -> Self {
+        Self {
+            stage: crisis_stage_name(value.stage).to_string(),
+            intensity: value.intensity,
+            center: value.center.into(),
+            radius: value.radius,
+        }
+    }
+
+    fn into_domain(self, context: &str) -> Result<Crisis, DbError> {
+        let stage = crisis_stage_from_name(&self.stage).ok_or_else(|| {
+            DbError::invalid(
+                context,
+                format_args!("unknown crisis stage {:?}", self.stage),
+            )
+        })?;
+        Ok(Crisis {
+            stage,
+            intensity: self.intensity,
+            center: self.center.into(),
+            radius: self.radius,
+        })
+    }
+}
+
 impl ComponentJson for SkillsJson {
     type Domain = Skills;
 
@@ -679,6 +803,8 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::Skills(value) => encode::<SkillsJson>(value.as_ref()),
         SnapshotComponent::Creature(value) => encode::<CreatureJson>(value),
         SnapshotComponent::Amount(value) => encode::<AmountJson>(value),
+        SnapshotComponent::Collective(value) => encode::<CollectiveJson>(value),
+        SnapshotComponent::Crisis(value) => encode::<CrisisJson>(value),
     }
 }
 
@@ -710,11 +836,180 @@ pub(crate) fn decode_component(
             .map(|skills| SnapshotComponent::Skills(Box::new(skills))),
         "Creature" => decode::<CreatureJson>(json, context).map(SnapshotComponent::Creature),
         "Amount" => decode::<AmountJson>(json, context).map(SnapshotComponent::Amount),
+        "Collective" => decode::<CollectiveJson>(json, context).map(SnapshotComponent::Collective),
+        "Crisis" => decode::<CrisisJson>(json, context).map(SnapshotComponent::Crisis),
         other => Err(DbError::invalid(
             context,
             format_args!("unknown component type {other:?}"),
         )),
     }
+}
+
+/// Encodes a [`RelationData`] payload as an optional JSON value for `RelationJson`.
+pub(crate) fn encode_relation_data(
+    kind: RelationKind,
+    data: Option<RelationData>,
+) -> Result<Option<serde_json::Value>, DbError> {
+    match (kind, data) {
+        (RelationKind::Opinion, Some(RelationData::Opinion(score))) => {
+            if !(OPINION_MIN..=OPINION_MAX).contains(&score) {
+                return Err(DbError::invalid(
+                    "Opinion",
+                    format_args!("score {score} outside {OPINION_MIN}..={OPINION_MAX}"),
+                ));
+            }
+            Ok(Some(serde_json::to_value(OpinionPayloadJson { score })?))
+        }
+        (RelationKind::Owes, Some(RelationData::Owes(amount))) => {
+            Ok(Some(serde_json::to_value(OwesPayloadJson { amount })?))
+        }
+        (RelationKind::CollectiveMember, Some(RelationData::CollectiveMember(role))) => {
+            Ok(Some(serde_json::to_value(CollectiveMemberPayloadJson {
+                role: collective_role_name(role).to_string(),
+            })?))
+        }
+        (k, None) if !k.has_data() => Ok(None),
+        (k, None) => Err(DbError::invalid(
+            k.as_str(),
+            "missing required relation payload",
+        )),
+        (k, Some(_)) => Err(DbError::invalid(
+            k.as_str(),
+            "relation payload kind mismatch",
+        )),
+    }
+}
+
+/// Encodes a [`RelationData`] payload as optional JSON text for the `relations.payload_json` column.
+pub(crate) fn encode_relation_payload_text(
+    kind: RelationKind,
+    data: Option<RelationData>,
+) -> Result<Option<String>, DbError> {
+    encode_relation_data(kind, data)?
+        .map(|val| serde_json::to_string(&val).map_err(DbError::from))
+        .transpose()
+}
+
+/// Decodes a [`RelationData`] payload from a `serde_json::Value`, validating relation kind and
+/// value bounds. When `require_data` is `false` (e.g. `RemoveRelation`), `None` is accepted for
+/// data-bearing relations.
+pub(crate) fn decode_relation_data(
+    kind: RelationKind,
+    payload: Option<serde_json::Value>,
+    require_data: bool,
+    context: &str,
+) -> Result<Option<RelationData>, DbError> {
+    match (kind, payload) {
+        (k, Some(_)) if !k.has_data() => Err(DbError::invalid(
+            context,
+            "this build cannot read a relation payload",
+        )),
+        (k, None) if !k.has_data() => Ok(None),
+        (k, None) => {
+            if require_data {
+                Err(DbError::invalid(
+                    context,
+                    format_args!("missing required relation payload for {}", k.as_str()),
+                ))
+            } else {
+                Ok(None)
+            }
+        }
+        (RelationKind::Opinion, Some(val)) => {
+            if !val.is_object() {
+                return Err(DbError::invalid(
+                    context,
+                    "malformed JSON (expected an object)",
+                ));
+            }
+            let parsed: OpinionPayloadJson = serde_json::from_value(val)
+                .map_err(|err| DbError::invalid(context, format_args!("malformed JSON ({err})")))?;
+            if !(OPINION_MIN..=OPINION_MAX).contains(&parsed.score) {
+                return Err(DbError::invalid(
+                    context,
+                    format_args!(
+                        "opinion score {} outside {OPINION_MIN}..={OPINION_MAX}",
+                        parsed.score
+                    ),
+                ));
+            }
+            Ok(Some(RelationData::Opinion(parsed.score)))
+        }
+        (RelationKind::Owes, Some(val)) => {
+            if !val.is_object() {
+                return Err(DbError::invalid(
+                    context,
+                    "malformed JSON (expected an object)",
+                ));
+            }
+            let parsed: OwesPayloadJson = serde_json::from_value(val)
+                .map_err(|err| DbError::invalid(context, format_args!("malformed JSON ({err})")))?;
+            Ok(Some(RelationData::Owes(parsed.amount)))
+        }
+        (RelationKind::CollectiveMember, Some(val)) => {
+            if !val.is_object() {
+                return Err(DbError::invalid(
+                    context,
+                    "malformed JSON (expected an object)",
+                ));
+            }
+            let parsed: CollectiveMemberPayloadJson = serde_json::from_value(val)
+                .map_err(|err| DbError::invalid(context, format_args!("malformed JSON ({err})")))?;
+            let role = collective_role_from_name(&parsed.role).ok_or_else(|| {
+                DbError::invalid(
+                    context,
+                    format_args!("unknown collective role {:?}", parsed.role),
+                )
+            })?;
+            Ok(Some(RelationData::CollectiveMember(role)))
+        }
+        _ => unreachable!("handled above"),
+    }
+}
+
+/// Decodes a [`RelationData`] payload from the `relations.payload_json` column.
+pub(crate) fn decode_relation_payload_text(
+    kind: RelationKind,
+    payload: Option<&str>,
+    context: &str,
+) -> Result<Option<RelationData>, DbError> {
+    let val = match payload {
+        None => None,
+        Some(text) => {
+            if !kind.has_data() {
+                return Err(DbError::invalid(
+                    context,
+                    "this build cannot read a relation payload",
+                ));
+            }
+            if !text.trim_start().starts_with('{') {
+                return Err(DbError::invalid(
+                    context,
+                    "malformed JSON (expected an object)",
+                ));
+            }
+            let parsed: serde_json::Value = serde_json::from_str(text)
+                .map_err(|err| DbError::invalid(context, format_args!("malformed JSON ({err})")))?;
+            Some(parsed)
+        }
+    };
+    decode_relation_data(kind, val, true, context)
+}
+
+pub(crate) fn collective_role_storage_name(role: CollectiveRole) -> &'static str {
+    collective_role_name(role)
+}
+
+pub(crate) fn collective_role_from_storage(name: &str) -> Option<CollectiveRole> {
+    collective_role_from_name(name)
+}
+
+pub(crate) fn crisis_stage_storage_name(stage: CrisisStage) -> &'static str {
+    crisis_stage_name(stage)
+}
+
+pub(crate) fn crisis_stage_from_storage(name: &str) -> Option<CrisisStage> {
+    crisis_stage_from_name(name)
 }
 
 /// Encodes a prefab's components as one JSON array, in the order they are given.
@@ -857,6 +1152,27 @@ mod tests {
                 }),
                 r#"{"Equipped":{"mobile":"0x00000002","layer":"OneHanded"}}"#,
             ),
+            (
+                SnapshotComponent::Collective(Collective {
+                    kind: "guild".to_string(),
+                    cohesion: 250,
+                    wealth: 1500,
+                    reputation: -50,
+                    threat: 100,
+                    morale: 175,
+                    member_count: 8,
+                }),
+                r#"{"kind":"guild","cohesion":250,"wealth":1500,"reputation":-50,"threat":100,"morale":175,"member_count":8}"#,
+            ),
+            (
+                SnapshotComponent::Crisis(Crisis {
+                    stage: CrisisStage::Escalation,
+                    intensity: 650,
+                    center: Point3D::new(1500, 1620, 0),
+                    radius: 24,
+                }),
+                r#"{"stage":"escalation","intensity":650,"center":{"x":1500,"y":1620,"z":0},"radius":24}"#,
+            ),
         ]
     }
 
@@ -880,6 +1196,8 @@ mod tests {
             variants,
             [
                 "Body",
+                "Collective",
+                "Crisis",
                 "EquipSlot",
                 "Facing",
                 "Hue",

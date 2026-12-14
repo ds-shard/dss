@@ -47,6 +47,10 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "history retention",
         sql: SCHEMA_V6,
     },
+    Migration {
+        name: "social entity serial cursor and format v2",
+        sql: SCHEMA_V7,
+    },
 ];
 
 /// Version 1: the relational graph tables described in the crate documentation.
@@ -221,6 +225,13 @@ const SCHEMA_V6: &str = "
     BEGIN
         SELECT RAISE(ABORT, 'ops is append-only past its history horizon');
     END;
+";
+
+/// Version 7: social/collective/crisis serial cursor (`0x8000_0000`) and snapshot format v2
+/// (dense `DontFragment` relation payloads + `Collective` / `Crisis` components).
+const SCHEMA_V7: &str = "
+    ALTER TABLE world_meta ADD COLUMN next_social INTEGER NOT NULL DEFAULT 2147483648;
+    UPDATE world_meta SET format_version = 2 WHERE format_version = 1;
 ";
 
 /// One forward-only schema change.

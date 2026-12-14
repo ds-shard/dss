@@ -30,7 +30,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uo_ecsr::{
     CharacterLook, CommandRejection, ComponentKind, Fact, GameCommand, RelationKind,
-    RelationTarget, SnapshotRelation, Stats, WorldSnapshot, WornLook,
+    RelationTarget, SnapshotRelation, SocialRelation, Stats, WorldSnapshot, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, SKILL_COUNT, SkillLock};
 
@@ -39,8 +39,9 @@ use crate::branch::active_branch;
 use crate::error::DbError;
 use crate::history::write_checkpoint_world;
 use crate::mapping::{
-    ComponentEntryJson, PointJson, decode_components, encode_components, temper_from_json,
-    temper_json,
+    ComponentEntryJson, PointJson, collective_role_from_storage, collective_role_storage_name,
+    crisis_stage_from_storage, crisis_stage_storage_name, decode_components, decode_relation_data,
+    encode_components, encode_relation_data, temper_from_json, temper_json,
 };
 use crate::mapping::{decode_component, encode_component, parse_serial};
 use crate::world::{check_format_version, read_world, write_world};
@@ -195,12 +196,14 @@ enum OpKind {
     DefineFaction = 7,
     ReserveSerial = 8,
     DefinePrefab = 9,
+    SpawnSocial = 10,
 }
 
 impl OpKind {
     const fn of(fact: &Fact) -> Self {
         match fact {
             Fact::Spawn { .. } => Self::Spawn,
+            Fact::SpawnSocial { .. } => Self::SpawnSocial,
             Fact::Despawn { .. } => Self::Despawn,
             Fact::SetComponent { .. } => Self::SetComponent,
             Fact::RemoveComponent { .. } => Self::RemoveComponent,
@@ -227,6 +230,7 @@ impl OpKind {
             7 => Self::DefineFaction,
             8 => Self::ReserveSerial,
             9 => Self::DefinePrefab,
+            10 => Self::SpawnSocial,
             _ => return None,
         })
     }
@@ -250,6 +254,12 @@ enum CommandKind {
     SpawnCreature = 109,
     DefineItemType = 110,
     SpawnItem = 111,
+    SpawnCollective = 120,
+    SetSocialRelation = 121,
+    RemoveSocialRelation = 122,
+    SetCrisisStage = 123,
+    RecomputeCollectiveAggregates = 124,
+    SpawnCrisis = 125,
 }
 
 impl CommandKind {
@@ -267,6 +277,14 @@ impl CommandKind {
             GameCommand::SpawnCreature { .. } => Self::SpawnCreature,
             GameCommand::DefineItemType { .. } => Self::DefineItemType,
             GameCommand::SpawnItem { .. } => Self::SpawnItem,
+            GameCommand::SpawnCollective { .. } => Self::SpawnCollective,
+            GameCommand::SetSocialRelation { .. } => Self::SetSocialRelation,
+            GameCommand::RemoveSocialRelation { .. } => Self::RemoveSocialRelation,
+            GameCommand::SetCrisisStage { .. } => Self::SetCrisisStage,
+            GameCommand::RecomputeCollectiveAggregates { .. } => {
+                Self::RecomputeCollectiveAggregates
+            }
+            GameCommand::SpawnCrisis { .. } => Self::SpawnCrisis,
         }
     }
 
@@ -288,6 +306,12 @@ impl CommandKind {
             109 => Self::SpawnCreature,
             110 => Self::DefineItemType,
             111 => Self::SpawnItem,
+            120 => Self::SpawnCollective,
+            121 => Self::SetSocialRelation,
+            122 => Self::RemoveSocialRelation,
+            123 => Self::SetCrisisStage,
+            124 => Self::RecomputeCollectiveAggregates,
+            125 => Self::SpawnCrisis,
             _ => return None,
         })
     }
@@ -519,6 +543,82 @@ struct SpawnJson {
     prefab: Option<String>,
 }
 
+/// `{"serial": "0x80000000", "prefab": null}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SpawnSocialJson {
+    serial: String,
+    prefab: Option<String>,
+}
+
+/// `{"name": "MerchantsGuild", "kind": "guild", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SpawnCollectiveJson {
+    name: String,
+    kind: String,
+    result: String,
+}
+
+/// `{"name": "GoblinIncursion", "facet": 0, "center": {...}, "radius": 24, "intensity": 300, "stage": "seed", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SpawnCrisisJson {
+    name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    facet: Option<u8>,
+    center: PointJson,
+    radius: u16,
+    intensity: u16,
+    stage: String,
+    result: String,
+}
+
+/// `{"subject": "0x00000001", "target": "0x00000002", "relation": "Opinion", "score": 500, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetSocialRelationJson {
+    subject: String,
+    target: String,
+    relation: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    score: Option<i16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    amount: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    role: Option<String>,
+    result: String,
+}
+
+/// `{"subject": "0x00000001", "target": "0x00000002", "relation": "Opinion", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RemoveSocialRelationJson {
+    subject: String,
+    target: String,
+    relation: String,
+    result: String,
+}
+
+/// `{"crisis": "0x80000001", "stage": "peak", "intensity": 800, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetCrisisStageJson {
+    crisis: String,
+    stage: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    intensity: Option<u16>,
+    result: String,
+}
+
+/// `{"collective": "0x80000000", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecomputeCollectiveAggregatesJson {
+    collective: String,
+    result: String,
+}
+
 /// `{"serial": "0x40000001"}`
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -547,40 +647,60 @@ struct RemoveComponentJson {
 }
 
 /// `{"subject": "0x40000002", "relation": "ContainedIn", "object": "serial:0x40000001"}`, with
-/// the same relation names and object keys as the `relations` table.
+/// the same relation names and object keys as the `relations` table, and an optional `payload`
+/// for data-bearing relations (`Opinion`, `Owes`, `CollectiveMember`).
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RelationJson {
     subject: String,
     relation: String,
     object: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    payload: Option<serde_json::Value>,
 }
 
 impl RelationJson {
-    pub(crate) fn of(relation: &SnapshotRelation) -> Self {
+    pub(crate) fn of(relation: &SnapshotRelation) -> Result<Self, DbError> {
+        Ok(Self {
+            subject: relation.subject.to_string(),
+            relation: relation.kind.as_str().to_string(),
+            object: relation.target.object_key(),
+            payload: encode_relation_data(relation.kind, relation.data)?,
+        })
+    }
+
+    pub(crate) fn of_removal(relation: &SnapshotRelation) -> Self {
         Self {
             subject: relation.subject.to_string(),
             relation: relation.kind.as_str().to_string(),
             object: relation.target.object_key(),
+            payload: None,
         }
     }
 
     /// Rebuilds the relation; `context` names where it was stored in error messages.
-    pub(crate) fn into_relation(self, context: &str) -> Result<SnapshotRelation, DbError> {
+    pub(crate) fn into_relation(
+        self,
+        require_data: bool,
+        context: &str,
+    ) -> Result<SnapshotRelation, DbError> {
+        let kind = RelationKind::parse(&self.relation).ok_or_else(|| {
+            DbError::invalid(
+                context,
+                format_args!("unknown relation kind {:?}", self.relation),
+            )
+        })?;
+        let data = decode_relation_data(kind, self.payload, require_data, context)?;
         Ok(SnapshotRelation {
             subject: parse_serial(&self.subject, context)?,
-            kind: RelationKind::parse(&self.relation).ok_or_else(|| {
-                DbError::invalid(
-                    context,
-                    format_args!("unknown relation kind {:?}", self.relation),
-                )
-            })?,
+            kind,
             target: RelationTarget::parse_object_key(&self.object).ok_or_else(|| {
                 DbError::invalid(
                     context,
                     format_args!("unknown relation target {:?}", self.object),
                 )
             })?,
+            data,
         })
     }
 }
@@ -1151,6 +1271,10 @@ fn encode_fact(fact: &Fact) -> Result<Vec<u8>, DbError> {
             mobile: *mobile,
             prefab: prefab.clone(),
         }),
+        Fact::SpawnSocial { serial, prefab } => serde_json::to_vec(&SpawnSocialJson {
+            serial: serial.to_string(),
+            prefab: prefab.clone(),
+        }),
         Fact::Despawn { serial } | Fact::ReserveSerial { serial } => {
             serde_json::to_vec(&SerialJson {
                 serial: serial.to_string(),
@@ -1165,9 +1289,8 @@ fn encode_fact(fact: &Fact) -> Result<Vec<u8>, DbError> {
             serial: serial.to_string(),
             type_name: kind.as_str().to_string(),
         }),
-        Fact::AddRelation(relation) | Fact::RemoveRelation(relation) => {
-            serde_json::to_vec(&RelationJson::of(relation))
-        }
+        Fact::AddRelation(relation) => serde_json::to_vec(&RelationJson::of(relation)?),
+        Fact::RemoveRelation(relation) => serde_json::to_vec(&RelationJson::of_removal(relation)),
         Fact::DefineFaction { name } => serde_json::to_vec(&FactionJson { name: name.clone() }),
         Fact::DefinePrefab { name, components } => serde_json::to_vec(&DefinePrefabJson {
             name: name.clone(),
@@ -1189,6 +1312,13 @@ fn decode_fact(kind: i64, payload: &[u8], context: OpContext) -> Result<Fact, Db
             Fact::Spawn {
                 serial: serial(&json.serial)?,
                 mobile: json.mobile,
+                prefab: json.prefab,
+            }
+        }
+        OpKind::SpawnSocial => {
+            let json: SpawnSocialJson = parse_payload(payload, context)?;
+            Fact::SpawnSocial {
+                serial: serial(&json.serial)?,
                 prefab: json.prefab,
             }
         }
@@ -1216,8 +1346,8 @@ fn decode_fact(kind: i64, payload: &[u8], context: OpContext) -> Result<Fact, Db
                 })?,
             }
         }
-        OpKind::AddRelation => Fact::AddRelation(decode_relation(payload, context)?),
-        OpKind::RemoveRelation => Fact::RemoveRelation(decode_relation(payload, context)?),
+        OpKind::AddRelation => Fact::AddRelation(decode_relation(payload, true, context)?),
+        OpKind::RemoveRelation => Fact::RemoveRelation(decode_relation(payload, false, context)?),
         OpKind::DefineFaction => {
             let json: FactionJson = parse_payload(payload, context)?;
             Fact::DefineFaction { name: json.name }
@@ -1240,9 +1370,13 @@ fn decode_fact(kind: i64, payload: &[u8], context: OpContext) -> Result<Fact, Db
     })
 }
 
-fn decode_relation(payload: &[u8], context: OpContext) -> Result<SnapshotRelation, DbError> {
+fn decode_relation(
+    payload: &[u8],
+    require_data: bool,
+    context: OpContext,
+) -> Result<SnapshotRelation, DbError> {
     let json: RelationJson = parse_payload(payload, context)?;
-    json.into_relation(&context.to_string())
+    json.into_relation(require_data, &context.to_string())
         .map_err(|err| context.wrap(err))
 }
 
@@ -1362,6 +1496,82 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             mobile: mobile.to_string(),
             result,
         }),
+        GameCommand::SpawnCollective { name, kind } => serde_json::to_vec(&SpawnCollectiveJson {
+            name: name.clone(),
+            kind: kind.clone(),
+            result,
+        }),
+        GameCommand::SpawnCrisis {
+            name,
+            facet,
+            center,
+            radius,
+            intensity,
+            stage,
+        } => serde_json::to_vec(&SpawnCrisisJson {
+            name: name.clone(),
+            facet: facet.map(Facet::id),
+            center: (*center).into(),
+            radius: *radius,
+            intensity: *intensity,
+            stage: crisis_stage_storage_name(*stage).to_string(),
+            result,
+        }),
+        GameCommand::SetSocialRelation {
+            subject,
+            target,
+            relation,
+        } => {
+            let (rel_name, score, amount, role) = match relation {
+                SocialRelation::Knows => ("Knows", None, None, None),
+                SocialRelation::Opinion(s) => ("Opinion", Some(*s), None, None),
+                SocialRelation::Owes(a) => ("Owes", None, Some(*a), None),
+                SocialRelation::TradesWith => ("TradesWith", None, None, None),
+                SocialRelation::CollectiveMember(r) => (
+                    "CollectiveMember",
+                    None,
+                    None,
+                    Some(collective_role_storage_name(*r).to_string()),
+                ),
+                SocialRelation::HostileTo => ("HostileTo", None, None, None),
+                SocialRelation::AlliedWith => ("AlliedWith", None, None, None),
+            };
+            serde_json::to_vec(&SetSocialRelationJson {
+                subject: subject.to_string(),
+                target: target.to_string(),
+                relation: rel_name.to_string(),
+                score,
+                amount,
+                role,
+                result,
+            })
+        }
+        GameCommand::RemoveSocialRelation {
+            subject,
+            target,
+            kind,
+        } => serde_json::to_vec(&RemoveSocialRelationJson {
+            subject: subject.to_string(),
+            target: target.to_string(),
+            relation: kind.as_str().to_string(),
+            result,
+        }),
+        GameCommand::SetCrisisStage {
+            crisis,
+            stage,
+            intensity,
+        } => serde_json::to_vec(&SetCrisisStageJson {
+            crisis: crisis.to_string(),
+            stage: crisis_stage_storage_name(*stage).to_string(),
+            intensity: *intensity,
+            result,
+        }),
+        GameCommand::RecomputeCollectiveAggregates { collective } => {
+            serde_json::to_vec(&RecomputeCollectiveAggregatesJson {
+                collective: collective.to_string(),
+                result,
+            })
+        }
     };
     json.map_err(DbError::from)
 }
@@ -1506,6 +1716,138 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                     CommandKind::LogIn => GameCommand::LogIn { mobile },
                     CommandKind::LogOut => GameCommand::LogOut { mobile },
                     _ => GameCommand::DeleteCharacter { mobile },
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::SpawnCollective => {
+            let json: SpawnCollectiveJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::SpawnCollective {
+                    name: json.name,
+                    kind: json.kind,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::SpawnCrisis => {
+            let json: SpawnCrisisJson = parse_payload(payload, context)?;
+            let facet = json
+                .facet
+                .map(|id| {
+                    Facet::from_id(id)
+                        .ok_or_else(|| context.error(format_args!("unknown facet {id}")))
+                })
+                .transpose()?;
+            let stage = crisis_stage_from_storage(&json.stage).ok_or_else(|| {
+                context.error(format_args!("unknown crisis stage {:?}", json.stage))
+            })?;
+            CommandRecord {
+                command: GameCommand::SpawnCrisis {
+                    name: json.name,
+                    facet,
+                    center: json.center.into(),
+                    radius: json.radius,
+                    intensity: json.intensity,
+                    stage,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::SetSocialRelation => {
+            let json: SetSocialRelationJson = parse_payload(payload, context)?;
+            let subject = serial(&json.subject)?;
+            let target = serial(&json.target)?;
+            let relation = match json.relation.as_str() {
+                "Knows" if json.score.is_none() && json.amount.is_none() && json.role.is_none() => {
+                    SocialRelation::Knows
+                }
+                "Opinion" if json.amount.is_none() && json.role.is_none() => {
+                    let score = json
+                        .score
+                        .ok_or_else(|| context.error("Opinion command missing score"))?;
+                    SocialRelation::Opinion(score)
+                }
+                "Owes" if json.score.is_none() && json.role.is_none() => {
+                    let amount = json
+                        .amount
+                        .ok_or_else(|| context.error("Owes command missing amount"))?;
+                    SocialRelation::Owes(amount)
+                }
+                "TradesWith"
+                    if json.score.is_none() && json.amount.is_none() && json.role.is_none() =>
+                {
+                    SocialRelation::TradesWith
+                }
+                "CollectiveMember" if json.score.is_none() && json.amount.is_none() => {
+                    let role_name = json
+                        .role
+                        .as_deref()
+                        .ok_or_else(|| context.error("CollectiveMember command missing role"))?;
+                    let role = collective_role_from_storage(role_name).ok_or_else(|| {
+                        context.error(format_args!("unknown collective role {role_name:?}"))
+                    })?;
+                    SocialRelation::CollectiveMember(role)
+                }
+                "HostileTo"
+                    if json.score.is_none() && json.amount.is_none() && json.role.is_none() =>
+                {
+                    SocialRelation::HostileTo
+                }
+                "AlliedWith"
+                    if json.score.is_none() && json.amount.is_none() && json.role.is_none() =>
+                {
+                    SocialRelation::AlliedWith
+                }
+                _ => {
+                    return Err(context.error(format_args!(
+                        "invalid social relation {:?} with mismatched payload",
+                        json.relation
+                    )));
+                }
+            };
+            CommandRecord {
+                command: GameCommand::SetSocialRelation {
+                    subject,
+                    target,
+                    relation,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::RemoveSocialRelation => {
+            let json: RemoveSocialRelationJson = parse_payload(payload, context)?;
+            let rel_kind = RelationKind::parse(&json.relation).ok_or_else(|| {
+                context.error(format_args!("unknown relation kind {:?}", json.relation))
+            })?;
+            CommandRecord {
+                command: GameCommand::RemoveSocialRelation {
+                    subject: serial(&json.subject)?,
+                    target: serial(&json.target)?,
+                    kind: rel_kind,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::SetCrisisStage => {
+            let json: SetCrisisStageJson = parse_payload(payload, context)?;
+            let stage = crisis_stage_from_storage(&json.stage).ok_or_else(|| {
+                context.error(format_args!("unknown crisis stage {:?}", json.stage))
+            })?;
+            CommandRecord {
+                command: GameCommand::SetCrisisStage {
+                    crisis: serial(&json.crisis)?,
+                    stage,
+                    intensity: json.intensity,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::RecomputeCollectiveAggregates => {
+            let json: RecomputeCollectiveAggregatesJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::RecomputeCollectiveAggregates {
+                    collective: serial(&json.collective)?,
                 },
                 result: result(&json.result)?,
             }

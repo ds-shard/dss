@@ -10,7 +10,8 @@
 
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock};
 
-use crate::components::{Stats, Temper};
+use crate::components::{CollectiveRole, CrisisStage, Stats, Temper};
+use crate::snapshot::RelationKind;
 
 /// What a new character looks like, as the shard settled it from the creation screen. Logged
 /// with its command, so a replay builds the same character whatever the shard's rules are by
@@ -153,13 +154,102 @@ pub enum GameCommand {
         /// The requested war mode.
         war_mode: bool,
     },
+    /// Spawns a first-class flat-ontology collective entity (guild, village, cult, market, polity).
+    SpawnCollective {
+        /// Display name of the collective.
+        name: String,
+        /// Kind classification (e.g., `"guild"`, `"village"`, `"polity"`).
+        kind: String,
+    },
+    /// Spawns a first-class crisis entity (invasion, miasma, plague, succession war).
+    SpawnCrisis {
+        /// Display name of the crisis.
+        name: String,
+        /// Optional facet where the crisis is centered.
+        facet: Option<Facet>,
+        /// Epicenter tile.
+        center: Point3D,
+        /// Affected tile radius.
+        radius: u16,
+        /// Initial severity/intensity.
+        intensity: u16,
+        /// Initial lifecycle stage.
+        stage: CrisisStage,
+    },
+    /// Sets or updates a social/economic relationship edge between two serialised entities.
+    SetSocialRelation {
+        /// Entity holding the relationship.
+        subject: Serial,
+        /// Target entity.
+        target: Serial,
+        /// Relationship kind and optional payload.
+        relation: SocialRelation,
+    },
+    /// Removes a social/economic relationship edge between two serialised entities.
+    RemoveSocialRelation {
+        /// Entity holding the relationship.
+        subject: Serial,
+        /// Target entity.
+        target: Serial,
+        /// Relationship kind to remove.
+        kind: RelationKind,
+    },
+    /// Transitions a crisis entity's lifecycle stage and optional intensity.
+    SetCrisisStage {
+        /// Crisis entity serial.
+        crisis: Serial,
+        /// New lifecycle stage.
+        stage: CrisisStage,
+        /// Optional updated intensity.
+        intensity: Option<u16>,
+    },
+    /// Recomputes cached aggregates (`cohesion`, `wealth`, `reputation`, `threat`, `morale`,
+    /// `member_count`) on a collective entity from the live relation graph.
+    RecomputeCollectiveAggregates {
+        /// Collective entity serial.
+        collective: Serial,
+    },
+}
+
+/// Typed social/economic relationship update carried by [`GameCommand::SetSocialRelation`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SocialRelation {
+    /// Acquaintance edge `(Knows, target)`.
+    Knows,
+    /// Signed opinion score `(Opinion, target)` clamped to `-1000..=1000`.
+    Opinion(i16),
+    /// Debt/obligation `(Owes, target)` with gold/favor amount.
+    Owes(u32),
+    /// Commercial tie `(TradesWith, target)`.
+    TradesWith,
+    /// Collective membership `(CollectiveMember, target)` with role.
+    CollectiveMember(CollectiveRole),
+    /// Symmetric combat hostility `(HostileTo, target)`.
+    HostileTo,
+    /// Symmetric alliance `(AlliedWith, target)`.
+    AlliedWith,
+}
+
+impl SocialRelation {
+    /// The [`RelationKind`] of this relation update.
+    #[must_use]
+    pub const fn kind(self) -> RelationKind {
+        match self {
+            Self::Knows => RelationKind::Knows,
+            Self::Opinion(_) => RelationKind::Opinion,
+            Self::Owes(_) => RelationKind::Owes,
+            Self::TradesWith => RelationKind::TradesWith,
+            Self::CollectiveMember(_) => RelationKind::CollectiveMember,
+            Self::HostileTo => RelationKind::HostileTo,
+            Self::AlliedWith => RelationKind::AlliedWith,
+        }
+    }
 }
 
 impl GameCommand {
     /// The mobile that issued the command, or `None` when it has none yet
-    /// ([`GameCommand::EnterWorld`], [`GameCommand::CreateCharacter`] and
-    /// [`GameCommand::SpawnCreature`] create their mobile; the shard defines and places items
-    /// by itself).
+    /// ([`GameCommand::EnterWorld`], [`GameCommand::CreateCharacter`],
+    /// [`GameCommand::SpawnCreature`], collective/crisis commands, or shard-defined items).
     #[must_use]
     pub const fn actor(&self) -> Option<Serial> {
         match self {
@@ -167,7 +257,19 @@ impl GameCommand {
             | Self::CreateCharacter { .. }
             | Self::SpawnCreature { .. }
             | Self::DefineItemType { .. }
-            | Self::SpawnItem { .. } => None,
+            | Self::SpawnItem { .. }
+            | Self::SpawnCollective { .. }
+            | Self::SpawnCrisis { .. }
+            | Self::SetCrisisStage { .. }
+            | Self::RecomputeCollectiveAggregates { .. } => None,
+            Self::SetSocialRelation { subject, .. }
+            | Self::RemoveSocialRelation { subject, .. } => {
+                if subject.is_mobile() {
+                    Some(*subject)
+                } else {
+                    None
+                }
+            }
             Self::LeaveWorld { mobile }
             | Self::DeleteCharacter { mobile }
             | Self::LogIn { mobile }
