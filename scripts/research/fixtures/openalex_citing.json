@@ -1,0 +1,10 @@
+{"results": [{
+  "id": "https://openalex.org/W2000000002",
+  "doi": "https://doi.org/10.1109/cog.2024.0002",
+  "title": "A Citing Chronicler Paper",
+  "publication_year": 2024,
+  "cited_by_count": 2,
+  "authorships": [{"author": {"display_name": "Cesar Cite"}}],
+  "primary_location": {"source": {"display_name": "IEEE Conference on Games (CoG)"}},
+  "referenced_works": []
+}]}

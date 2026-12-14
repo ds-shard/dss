@@ -1,0 +1,35 @@
+{
+  "meta": {"count": 3},
+  "results": [
+    {
+      "id": "https://openalex.org/W1000000001",
+      "doi": "https://doi.org/10.1609/aiide.v99i1.0001",
+      "title": "Empowerment as a Shard Health Metric",
+      "publication_year": 2023,
+      "cited_by_count": 12,
+      "authorships": [{"author": {"display_name": "Ada Example"}}, {"author": {"display_name": "Bruno Sample"}}],
+      "primary_location": {"source": {"display_name": "Proceedings of the AAAI Conference on Artificial Intelligence and Interactive Digital Entertainment"}},
+      "referenced_works": []
+    },
+    {
+      "id": "https://openalex.org/W1000000002",
+      "doi": "https://doi.org/10.1000/ALREADY.IN.BIB",
+      "title": "A Paper Already In The Bib",
+      "publication_year": 2021,
+      "cited_by_count": 99,
+      "authorships": [{"author": {"display_name": "Carla Dup"}}],
+      "primary_location": {"source": {"display_name": "Entropy"}},
+      "referenced_works": []
+    },
+    {
+      "id": "https://openalex.org/W1000000003",
+      "doi": null,
+      "title": "Old Paper Before The Cutoff",
+      "publication_year": 2015,
+      "cited_by_count": 500,
+      "authorships": [{"author": {"display_name": "Dora Old"}}],
+      "primary_location": {"source": {"display_name": "Some Journal"}},
+      "referenced_works": []
+    }
+  ]
+}
