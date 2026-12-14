@@ -1,0 +1,9 @@
+# AGENTS.md — `uo-bench`
+
+- **Role**: the performance pipeline's tool (RFC-0022). `uo-bench run` starts a `uo-server` binary, drives bots against it and writes one JSON `RunReport`; `uo-bench compare` turns two sides' reports into Markdown. `cargo xtask perf` (in `xtask/src/perf.rs`) builds the revisions and calls both; `.github/workflows/perf.yml` runs it on PRs labelled `perf`.
+- **Three vantage points, kept apart**: `procstat` reads `/proc/<pid>` (CPU of the process and of the `uo-world-loop` thread, RSS, threads, disk writes); `run::shard_window` reads the server's `UO_METRICS_FILE` (`uo_world::MetricsLine`) and diffs two snapshots; `bot` times what a client sees (move, ping and speech round trips, bytes and packets by id). A metric is named `proc.*`, `shard.*` or `bots.*` after its source, with a unit and a `Better` direction.
+- **Older binaries**: the base of a comparison may predate RFC-0022. Pass the server only flags it has always had (`--ip`, `--port`, `--flat`, `--config`, `--db-path`); a missing metrics file is a note in the report, not an error. Bots decode only the packets they read (`next_frame`), so packets they do not know never fail a run.
+- **Bots**: each connects from its own `127.x.y.z` (Linux) so the login guard sees separate hosts; accounts are created on first login. A bot travels home (grid `home_of`, `spread` tiles apart) at `TRAVEL_INTERVAL_MS`, then wanders. Nothing is recorded until `Phase::Measure`. Keep choices deterministic (`Rng` seeded by index) so runs are comparable.
+- **Scenarios** live in `scenarios/*.toml`; a `[server] config` names a plain `uo-server.toml` (`*.server.toml`) beside it. `scenario::tests::bundled_scenarios_parse` checks every bundled file.
+- **Comparison**: medians per side; a metric is flagged only past the threshold (default 5%) and when the sides' ranges do not overlap. Reports never gate a merge.
+- **Allowed internal deps**: `uo-types`, `uo-protocol`, `uo-smoke`, `uo-world`.

@@ -1,0 +1,19 @@
+# Creatures for the town scenario, all near the default spawn point (1495, 1629).
+[[creatures]]
+name = "a rabbit"
+body = 205
+x = 1500
+y = 1622
+z = 10
+range = 10
+count = 30
+temper = "timid"
+
+[[creatures]]
+name = "a cat"
+body = 201
+x = 1490
+y = 1634
+z = 10
+range = 10
+count = 30

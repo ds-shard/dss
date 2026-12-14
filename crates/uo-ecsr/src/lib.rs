@@ -23,4 +23,4 @@ pub use snapshot::{
 };
 pub use spatial::{CELL_SIZE, GridCell, GridEntry, GridKind, SpatialGrid};
 pub use visibility::{ViewDiff, VisibilityTracker};
-pub use world::{EcsrError, EcsrWorld, MobileSnapshot, SerialAllocator, WornItem};
+pub use world::{EcsrError, EcsrWorld, MobileSnapshot, SerialAllocator, WorldCensus, WornItem};

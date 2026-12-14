@@ -1,0 +1,93 @@
+# Creatures for the shard scenario: 10 herds of 100 spread over the bots' homes.
+# Bot homes sit on a 10 x 10 grid 40 tiles apart around the spawn point (1495, 1629);
+# only creatures within a player's wake range move, as on a real shard.
+
+[[creatures]]
+name = "a rabbit"
+body = 205
+x = 1295
+y = 1429
+z = 10
+range = 20
+count = 100
+
+[[creatures]]
+name = "a cat"
+body = 201
+x = 1415
+y = 1709
+z = 10
+range = 20
+count = 100
+
+[[creatures]]
+name = "a rabbit"
+body = 205
+x = 1535
+y = 1589
+z = 10
+range = 20
+count = 100
+
+[[creatures]]
+name = "a cat"
+body = 201
+x = 1655
+y = 1469
+z = 10
+range = 20
+count = 100
+
+[[creatures]]
+name = "a rabbit"
+body = 205
+x = 1375
+y = 1749
+z = 10
+range = 20
+count = 100
+
+[[creatures]]
+name = "a cat"
+body = 201
+x = 1495
+y = 1629
+z = 10
+range = 20
+count = 100
+
+[[creatures]]
+name = "a rabbit"
+body = 205
+x = 1615
+y = 1509
+z = 10
+range = 20
+count = 100
+
+[[creatures]]
+name = "a cat"
+body = 201
+x = 1335
+y = 1789
+z = 10
+range = 20
+count = 100
+
+[[creatures]]
+name = "a rabbit"
+body = 205
+x = 1455
+y = 1669
+z = 10
+range = 20
+count = 100
+
+[[creatures]]
+name = "a cat"
+body = 201
+x = 1575
+y = 1549
+z = 10
+range = 20
+count = 100

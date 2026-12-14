@@ -5,7 +5,9 @@
 //! - `cargo xtask smoke` — real TCP ClassicUO wire-protocol end-to-end smoke test
 //! - `cargo xtask check [--skip-smoke]` — full local === CI parity gate
 //! - `cargo xtask swarm route|record|calibrate` — confidence-gated worker routing (RFC-0011)
+//! - `cargo xtask perf --base <rev> [--head <rev>] [--scenario <name>]...` — compare two revisions under load (RFC-0022)
 
+mod perf;
 mod swarm;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -35,8 +37,9 @@ fn main() -> ExitCode {
         "smoke" => run_smoke(&root),
         "check" => run_check(&root, skip_smoke),
         "swarm" => swarm::run(&args[1..]),
+        "perf" => perf::run_perf(&root, &args[1..]),
         other => Err(format!(
-            "unknown xtask command '{other}'. Expected: check [--skip-smoke] | guards | smoke | swarm"
+            "unknown xtask command '{other}'. Expected: check [--skip-smoke] | guards | smoke | swarm | perf"
         )),
     };
 
@@ -282,6 +285,10 @@ fn guard_crate_boundaries(root: &Path) -> Result<(), String> {
         (
             "uo-smoke",
             &["uo-types", "uo-crypto", "uo-protocol", "uo-net", "uo-world"][..],
+        ),
+        (
+            "uo-bench",
+            &["uo-types", "uo-protocol", "uo-smoke", "uo-world"][..],
         ),
     ]);
 

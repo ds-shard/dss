@@ -1237,6 +1237,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
+name = "uo-bench"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tokio",
+ "toml",
+ "uo-protocol",
+ "uo-smoke",
+ "uo-types",
+ "uo-world",
+]
+
+[[package]]
 name = "uo-crypto"
 version = "0.1.0"
 dependencies = [
@@ -1304,6 +1318,7 @@ name = "uo-server"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_json",
  "tokio",
  "toml",
  "tracing",
@@ -1335,6 +1350,8 @@ version = "0.1.0"
 dependencies = [
  "argon2",
  "blake2",
+ "serde",
+ "serde_json",
  "tokio",
  "tracing",
  "uo-crypto",

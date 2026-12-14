@@ -1,0 +1,824 @@
+//! One simulated player (RFC-0022 §3): logs in, walks to its home, then wanders, pings and
+//! talks while timing every answer the shard gives it.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::time::{Duration, Instant};
+
+use tokio::sync::{mpsc, watch};
+use tokio::time::{Interval, MissedTickBehavior, interval_at, sleep};
+use uo_protocol::{CharacterCreation, ClientPacket, ServerPacket, decode_server_packet};
+use uo_smoke::WireClient;
+use uo_types::{ClientVersion, Direction, Point3D, Serial};
+use uo_world::Histogram;
+
+use crate::scenario::LoadSection;
+
+/// Most moves a bot leaves unanswered before it waits instead of sending another, as a
+/// client's fast-walk queue does.
+pub const MAX_PENDING_MOVES: usize = 4;
+/// Milliseconds between moves while a bot travels to its home, before measuring starts.
+pub const TRAVEL_INTERVAL_MS: u64 = 100;
+/// How long a bot keeps retrying a refused login before giving up.
+const LOGIN_RETRY_LIMIT: u32 = 50;
+/// Longest silence from the shard a bot accepts once in the world.
+const IDLE_READ_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// What the run is doing; every bot follows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    /// Logging in and travelling home; nothing is recorded.
+    Warmup,
+    /// The measured window.
+    Measure,
+    /// Log out.
+    Stop,
+}
+
+/// What a bot tells the runner on its way to steady state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BotEvent {
+    /// The bot is in the world after `login` (from its first connect to `0x55`).
+    Entered {
+        /// The bot.
+        index: u32,
+        /// Time from the first connect to `0x55` LoginComplete, retries included.
+        login: Duration,
+    },
+    /// The bot stands at its home and starts its steady-state behaviour.
+    Home {
+        /// The bot.
+        index: u32,
+    },
+    /// The bot stopped early.
+    Failed {
+        /// The bot.
+        index: u32,
+        /// Why.
+        error: String,
+    },
+}
+
+/// Everything one bot needs to know.
+#[derive(Debug, Clone)]
+pub struct BotPlan {
+    /// Index among the run's bots, from 0.
+    pub index: u32,
+    /// The shard's login address.
+    pub server: SocketAddr,
+    /// Local address to connect from, so each bot looks like its own host.
+    pub local_ip: Option<IpAddr>,
+    /// The tile the bot wanders around.
+    pub home: (u16, u16),
+    /// What the bot does.
+    pub load: LoadSection,
+}
+
+impl BotPlan {
+    /// The account the bot logs in with; the shard creates it on first login.
+    #[must_use]
+    pub fn username(&self) -> String {
+        format!("bench{}", self.index)
+    }
+}
+
+/// What one bot (or, merged, every bot) saw during the measured window.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BotStats {
+    /// Bots counted in these stats.
+    pub bots: u32,
+    /// Login times, in microseconds (recorded at login, not only in the window).
+    pub login_us: Histogram,
+    /// Move request to `0x22`/`0x21` answer, in microseconds.
+    pub move_rtt_us: Histogram,
+    /// `0x73` ping to its echo, in microseconds.
+    pub ping_rtt_us: Histogram,
+    /// `0xAD` speech to the shard's `0xAE` echo of it, in microseconds.
+    pub speech_rtt_us: Histogram,
+    /// Moves sent.
+    pub moves_sent: u64,
+    /// Moves the shard refused with `0x21`.
+    pub move_rejects: u64,
+    /// Moves not sent because [`MAX_PENDING_MOVES`] were unanswered.
+    pub move_stalls: u64,
+    /// Bytes received on the wire (Huffman-compressed).
+    pub rx_bytes: u64,
+    /// Packets received, by packet id.
+    pub rx_packets: BTreeMap<u8, u64>,
+    /// Bots that lost their connection during the window.
+    pub disconnects: u64,
+}
+
+impl BotStats {
+    /// Adds `other` into `self`.
+    pub fn merge(&mut self, other: &Self) {
+        self.bots += other.bots;
+        self.login_us.merge(&other.login_us);
+        self.move_rtt_us.merge(&other.move_rtt_us);
+        self.ping_rtt_us.merge(&other.ping_rtt_us);
+        self.speech_rtt_us.merge(&other.speech_rtt_us);
+        self.moves_sent += other.moves_sent;
+        self.move_rejects += other.move_rejects;
+        self.move_stalls += other.move_stalls;
+        self.rx_bytes += other.rx_bytes;
+        for (id, n) in &other.rx_packets {
+            *self.rx_packets.entry(*id).or_insert(0) += n;
+        }
+        self.disconnects += other.disconnects;
+    }
+
+    /// All packets received.
+    #[must_use]
+    pub fn rx_packet_total(&self) -> u64 {
+        self.rx_packets.values().sum()
+    }
+}
+
+/// How a bot's run ended.
+#[derive(Debug, Clone, Default)]
+pub struct BotOutcome {
+    /// Whether the bot reached the world.
+    pub entered: bool,
+    /// What it saw during the measured window.
+    pub stats: BotStats,
+    /// Why it stopped early, if it did.
+    pub error: Option<String>,
+}
+
+/// Drives one bot until the phase reaches [`Phase::Stop`].
+pub async fn run_bot(
+    plan: BotPlan,
+    mut phase: watch::Receiver<Phase>,
+    events: mpsc::UnboundedSender<BotEvent>,
+) -> BotOutcome {
+    let index = plan.index;
+    let started = Instant::now();
+    let mut outcome = BotOutcome::default();
+    let login = tokio::select! {
+        r = login_with_retries(&plan) => r,
+        () = wait_for_stop(&mut phase) => Err("stopped before entering the world".to_string()),
+    };
+    let entered = match login {
+        Ok(entered) => entered,
+        Err(error) => {
+            let _ = events.send(BotEvent::Failed {
+                index,
+                error: error.clone(),
+            });
+            outcome.error = Some(error);
+            return outcome;
+        }
+    };
+    let login = started.elapsed();
+    outcome.entered = true;
+    outcome.stats.bots = 1;
+    outcome.stats.login_us.record_duration(login);
+    let _ = events.send(BotEvent::Entered { index, login });
+
+    let mut bot = Bot::new(&plan, entered);
+    if let Err(error) = bot.play(&mut phase, &events).await {
+        if *phase.borrow() == Phase::Measure {
+            bot.stats.disconnects += 1;
+        }
+        let _ = events.send(BotEvent::Failed {
+            index,
+            error: error.clone(),
+        });
+        outcome.error = Some(error);
+    }
+    bot.finish();
+    outcome.stats.merge(&bot.stats);
+    outcome.stats.bots = 1;
+    outcome
+}
+
+async fn wait_for_stop(phase: &mut watch::Receiver<Phase>) {
+    let _ = phase.wait_for(|p| *p == Phase::Stop).await;
+}
+
+/// The connection and state a bot has once in the world.
+#[derive(Debug)]
+struct Entered {
+    client: WireClient,
+    serial: Serial,
+    pos: Point3D,
+    facing: Direction,
+}
+
+async fn login_with_retries(plan: &BotPlan) -> Result<Entered, String> {
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        match login(plan).await {
+            Ok(entered) => return Ok(entered),
+            Err(Login::Refused(why)) if attempt < LOGIN_RETRY_LIMIT => {
+                // Busy password checks are refused, not queued (login_guard); back off.
+                let wait = 50 * u64::from(attempt.min(20)) + u64::from(plan.index % 50);
+                let _ = why;
+                sleep(Duration::from_millis(wait)).await;
+            }
+            Err(Login::Refused(why) | Login::Failed(why)) => {
+                return Err(format!("login failed after {attempt} attempts: {why}"));
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+enum Login {
+    /// The shard refused this attempt; another may pass.
+    Refused(String),
+    /// Something is wrong that retrying will not fix.
+    Failed(String),
+}
+
+impl From<String> for Login {
+    fn from(error: String) -> Self {
+        Self::Failed(error)
+    }
+}
+
+/// The next frame and its decoded packet, decoding only the packets the bot reads.
+async fn next_frame(client: &mut WireClient) -> Result<(u8, Option<ServerPacket>), String> {
+    let frame = client.next_raw_frame().await?;
+    let id = frame.first().copied().unwrap_or(0);
+    let wanted = matches!(
+        id,
+        0x1B | 0x21 | 0x22 | 0x53 | 0x55 | 0x73 | 0x82 | 0x8C | 0xA8 | 0xA9 | 0xAE | 0xBD
+    );
+    if !wanted {
+        return Ok((id, None));
+    }
+    let pkt = decode_server_packet(&frame, client.version())
+        .map_err(|e| format!("failed to decode server packet 0x{id:02X}: {e}"))?;
+    if matches!(pkt, ServerPacket::ClientVersionRequest) {
+        let version = client.version().to_string();
+        client
+            .send_packet(&ClientPacket::ClientVersionReport { version })
+            .await?;
+    }
+    Ok((id, Some(pkt)))
+}
+
+async fn login(plan: &BotPlan) -> Result<Entered, Login> {
+    let version = ClientVersion::DEFAULT_CLASSIC_UO;
+    let username = plan.username();
+    let password = username.clone();
+    let seed = match plan.local_ip {
+        Some(IpAddr::V4(ip)) => u32::from(ip),
+        _ => u32::from(Ipv4Addr::LOCALHOST),
+    };
+
+    let mut client = WireClient::connect_from(plan.server, plan.local_ip, version).await?;
+    client
+        .send_packet(&ClientPacket::SeedExtended { seed, version })
+        .await?;
+    client
+        .send_packet(&ClientPacket::AccountLogin {
+            username: username.clone(),
+            password: password.clone(),
+            next_login_key: 0,
+        })
+        .await?;
+    loop {
+        match next_frame(&mut client).await? {
+            (_, Some(ServerPacket::ServerList { .. })) => break,
+            (_, Some(ServerPacket::AccountLoginRejected { reason })) => {
+                return Err(Login::Refused(format!("0x82 {reason:?} at 0x80")));
+            }
+            _ => {}
+        }
+    }
+    client
+        .send_packet(&ClientPacket::SelectServer { shard_index: 0 })
+        .await?;
+    let (address, port, auth_id) = loop {
+        match next_frame(&mut client).await? {
+            (
+                _,
+                Some(ServerPacket::PlayServerRelay {
+                    address,
+                    port,
+                    auth_id,
+                }),
+            ) => break (address, port, auth_id),
+            (_, Some(ServerPacket::AccountLoginRejected { reason })) => {
+                return Err(Login::Refused(format!("0x82 {reason:?} at 0xA0")));
+            }
+            _ => {}
+        }
+    };
+    client.shutdown().await;
+
+    let mut client =
+        WireClient::connect_from(SocketAddr::from((address, port)), plan.local_ip, version).await?;
+    let hello = uo_protocol::encode_client_packet(&ClientPacket::GameServerLogin {
+        auth_id,
+        username,
+        password,
+    })
+    .map_err(|e| format!("failed to encode 0x91: {e}"))?;
+    let mut bytes = auth_id.to_be_bytes().to_vec();
+    bytes.extend_from_slice(&hello);
+    client.write_raw(&bytes).await?;
+    client.enable_huffman();
+
+    let existing = loop {
+        match next_frame(&mut client).await? {
+            (_, Some(ServerPacket::CharacterList { characters, .. })) => {
+                break characters
+                    .iter()
+                    .zip(0u32..)
+                    .find(|(c, _)| !c.name.is_empty())
+                    .map(|(c, slot)| (c.name.clone(), slot));
+            }
+            (_, Some(ServerPacket::AccountLoginRejected { reason })) => {
+                return Err(Login::Refused(format!("0x82 {reason:?} at 0x91")));
+            }
+            _ => {}
+        }
+    };
+    match existing {
+        Some((name, slot)) => {
+            client
+                .send_packet(&ClientPacket::LoginCharacter {
+                    name,
+                    client_flags: 0x0000_001F,
+                    slot,
+                    client_ip: seed,
+                })
+                .await?;
+        }
+        None => {
+            client
+                .send_packet(&ClientPacket::CreateCharacter(bot_character(
+                    plan.index, seed,
+                )))
+                .await?;
+        }
+    }
+    let mut confirm = None;
+    loop {
+        match next_frame(&mut client).await? {
+            (
+                _,
+                Some(ServerPacket::LoginConfirm {
+                    serial,
+                    pos,
+                    direction,
+                    ..
+                }),
+            ) => confirm = Some((serial, pos, direction)),
+            (_, Some(ServerPacket::LoginComplete)) => break,
+            (_, Some(ServerPacket::PopupMessage { popup })) => {
+                return Err(Login::Failed(format!(
+                    "the shard refused the character: {popup:?}"
+                )));
+            }
+            _ => {}
+        }
+    }
+    let (serial, pos, facing) =
+        confirm.ok_or_else(|| "0x55 LoginComplete came before 0x1B LoginConfirm".to_string())?;
+    client.set_read_timeout(IDLE_READ_TIMEOUT);
+    Ok(Entered {
+        client,
+        serial,
+        pos,
+        facing,
+    })
+}
+
+fn bot_character(index: u32, client_ip: u32) -> CharacterCreation {
+    CharacterCreation {
+        name: character_name(index),
+        client_flags: 0x0000_001F,
+        strength: 45,
+        dexterity: 35,
+        intelligence: 10,
+        skills: vec![(1, 50), (2, 50), (3, 0), (4, 0)],
+        skin_hue: 1020,
+        hair_graphic: 0x203B,
+        hair_hue: 1120,
+        client_ip,
+        ..CharacterCreation::default()
+    }
+}
+
+/// A name the shard accepts (letters only): `Bench` and the index in base-26 letters.
+fn character_name(index: u32) -> String {
+    let mut letters = Vec::new();
+    let mut n = index;
+    loop {
+        letters.push(b'a' + u8::try_from(n % 26).unwrap_or(0));
+        n /= 26;
+        if n == 0 {
+            break;
+        }
+    }
+    letters.reverse();
+    if let Some(first) = letters.first_mut() {
+        first.make_ascii_uppercase();
+    }
+    format!("Bench {}", String::from_utf8_lossy(&letters))
+}
+
+/// Small deterministic generator, so two runs of a scenario make the same choices.
+#[derive(Debug, Clone)]
+struct Rng(u64);
+
+impl Rng {
+    fn new(seed: u32) -> Self {
+        Self(u64::from(seed).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
+    }
+
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+
+    /// A value in `-range..=range`.
+    fn offset(&mut self, range: u16) -> i32 {
+        let span = u64::from(range) * 2 + 1;
+        i32::try_from(self.next() % span).unwrap_or(0) - i32::from(range)
+    }
+}
+
+/// The direction of one step from `from` toward `to`, or `None` when already there.
+fn step_toward(from: (u16, u16), to: (u16, u16)) -> Option<Direction> {
+    let dx = i32::from(to.0) - i32::from(from.0);
+    let dy = i32::from(to.1) - i32::from(from.1);
+    Some(match (dx.signum(), dy.signum()) {
+        (0, 0) => return None,
+        (0, -1) => Direction::North,
+        (1, -1) => Direction::Right,
+        (1, 0) => Direction::East,
+        (1, 1) => Direction::Down,
+        (0, 1) => Direction::South,
+        (-1, 1) => Direction::Left,
+        (-1, 0) => Direction::West,
+        _ => Direction::Up,
+    })
+}
+
+fn add(coord: u16, delta: i32) -> u16 {
+    u16::try_from((i32::from(coord) + delta).max(0)).unwrap_or(u16::MAX)
+}
+
+/// The bot once in the world.
+#[derive(Debug)]
+struct Bot {
+    index: u32,
+    load: LoadSection,
+    client: WireClient,
+    serial: Serial,
+    pos: (u16, u16),
+    facing: Direction,
+    home: (u16, u16),
+    target: (u16, u16),
+    at_home: bool,
+    rng: Rng,
+    seq: u8,
+    pending_moves: [Option<Instant>; 256],
+    pending_pings: [Option<Instant>; 256],
+    ping_seq: u8,
+    speech: VecDeque<(String, Instant)>,
+    speech_n: u64,
+    measuring: bool,
+    rx_bytes_at_start: u64,
+    stats: BotStats,
+}
+
+impl Bot {
+    fn new(plan: &BotPlan, entered: Entered) -> Self {
+        let pos = (entered.pos.x, entered.pos.y);
+        Self {
+            index: plan.index,
+            load: plan.load,
+            client: entered.client,
+            serial: entered.serial,
+            pos,
+            facing: entered.facing,
+            home: plan.home,
+            target: plan.home,
+            at_home: false,
+            rng: Rng::new(plan.index),
+            seq: 0,
+            pending_moves: [None; 256],
+            pending_pings: [None; 256],
+            ping_seq: 0,
+            speech: VecDeque::new(),
+            speech_n: 0,
+            measuring: false,
+            rx_bytes_at_start: 0,
+            stats: BotStats::default(),
+        }
+    }
+
+    fn timer(&mut self, period_ms: u64) -> Option<Interval> {
+        if period_ms == 0 {
+            return None;
+        }
+        let period = Duration::from_millis(period_ms);
+        let jitter = Duration::from_millis(self.rng.next() % period_ms);
+        let mut timer = interval_at(tokio::time::Instant::now() + jitter, period);
+        timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        Some(timer)
+    }
+
+    async fn play(
+        &mut self,
+        phase: &mut watch::Receiver<Phase>,
+        events: &mpsc::UnboundedSender<BotEvent>,
+    ) -> Result<(), String> {
+        let mut travel = self.timer(TRAVEL_INTERVAL_MS);
+        let mut moves = None;
+        let mut pings = self.timer(self.load.ping_interval_ms);
+        let mut talk = self.timer(self.load.speech_interval_ms);
+        if self.at_home_now() {
+            self.reach_home(events);
+            travel = None;
+            moves = self.timer(self.load.move_interval_ms);
+        }
+        loop {
+            tokio::select! {
+                frame = next_frame(&mut self.client) => {
+                    let (id, pkt) = frame?;
+                    self.on_packet(id, pkt);
+                }
+                _ = tick(&mut travel) => {
+                    self.send_move().await?;
+                    if self.at_home_now() {
+                        self.reach_home(events);
+                        travel = None;
+                        moves = self.timer(self.load.move_interval_ms);
+                    }
+                }
+                _ = tick(&mut moves) => self.send_move().await?,
+                _ = tick(&mut pings) => self.send_ping().await?,
+                _ = tick(&mut talk) => self.send_speech().await?,
+                changed = phase.changed() => {
+                    let now = if changed.is_ok() { *phase.borrow_and_update() } else { Phase::Stop };
+                    match now {
+                        Phase::Warmup => {}
+                        Phase::Measure => self.start_measuring(),
+                        Phase::Stop => return Ok(()),
+                    }
+                }
+            }
+        }
+    }
+
+    fn at_home_now(&self) -> bool {
+        self.pos == self.home
+    }
+
+    fn reach_home(&mut self, events: &mpsc::UnboundedSender<BotEvent>) {
+        if !self.at_home {
+            self.at_home = true;
+            let _ = events.send(BotEvent::Home { index: self.index });
+        }
+    }
+
+    fn start_measuring(&mut self) {
+        self.measuring = true;
+        self.rx_bytes_at_start = self.client.wire_bytes_received();
+    }
+
+    fn finish(&mut self) {
+        if self.measuring {
+            self.stats.rx_bytes = self
+                .client
+                .wire_bytes_received()
+                .saturating_sub(self.rx_bytes_at_start);
+        }
+    }
+
+    fn on_packet(&mut self, id: u8, pkt: Option<ServerPacket>) {
+        let now = Instant::now();
+        if self.measuring {
+            *self.stats.rx_packets.entry(id).or_insert(0) += 1;
+        }
+        match pkt {
+            Some(ServerPacket::MoveAck { sequence, .. }) => {
+                if let Some(sent) = self.pending_moves[usize::from(sequence)].take()
+                    && self.measuring
+                {
+                    self.stats.move_rtt_us.record_duration(now - sent);
+                }
+            }
+            Some(ServerPacket::MoveReject {
+                sequence,
+                pos,
+                direction,
+            }) => {
+                if let Some(sent) = self.pending_moves[usize::from(sequence)].take()
+                    && self.measuring
+                {
+                    self.stats.move_rtt_us.record_duration(now - sent);
+                    self.stats.move_rejects += 1;
+                }
+                // A reject resets the sequence and every move still in flight.
+                self.pending_moves = [None; 256];
+                self.seq = 0;
+                self.pos = (pos.x, pos.y);
+                self.facing = direction;
+            }
+            Some(ServerPacket::PingAck { sequence }) => {
+                if let Some(sent) = self.pending_pings[usize::from(sequence)].take()
+                    && self.measuring
+                {
+                    self.stats.ping_rtt_us.record_duration(now - sent);
+                }
+            }
+            Some(ServerPacket::UnicodeMessage { serial, text, .. }) if serial == self.serial => {
+                if let Some(at) = self.speech.iter().position(|(said, _)| text.contains(said))
+                    && let Some((_, sent)) = self.speech.remove(at)
+                    && self.measuring
+                {
+                    self.stats.speech_rtt_us.record_duration(now - sent);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    async fn send_move(&mut self) -> Result<(), String> {
+        let pending = self.pending_moves.iter().filter(|p| p.is_some()).count();
+        if pending >= MAX_PENDING_MOVES {
+            if self.measuring {
+                self.stats.move_stalls += 1;
+            }
+            return Ok(());
+        }
+        let direction = match step_toward(self.pos, self.target) {
+            Some(direction) => direction,
+            None => {
+                let wander = self.load.wander;
+                self.target = (
+                    add(self.home.0, self.rng.offset(wander)),
+                    add(self.home.1, self.rng.offset(wander)),
+                );
+                match step_toward(self.pos, self.target) {
+                    Some(direction) => direction,
+                    None => return Ok(()),
+                }
+            }
+        };
+        let sequence = self.seq;
+        self.client
+            .send_packet(&ClientPacket::MoveRequest {
+                direction,
+                running: self.load.running,
+                sequence,
+                fastwalk_key: 0,
+            })
+            .await?;
+        self.pending_moves[usize::from(sequence)] = Some(Instant::now());
+        self.seq = if sequence == u8::MAX { 1 } else { sequence + 1 };
+        if self.measuring {
+            self.stats.moves_sent += 1;
+        }
+        // A move toward the way the bot faces is a step; any other only turns it.
+        if direction == self.facing {
+            let (dx, dy) = direction.delta();
+            self.pos = (
+                add(self.pos.0, i32::from(dx)),
+                add(self.pos.1, i32::from(dy)),
+            );
+        } else {
+            self.facing = direction;
+        }
+        Ok(())
+    }
+
+    async fn send_ping(&mut self) -> Result<(), String> {
+        self.ping_seq = self.ping_seq.wrapping_add(1);
+        let sequence = self.ping_seq;
+        self.client
+            .send_packet(&ClientPacket::Ping { sequence })
+            .await?;
+        self.pending_pings[usize::from(sequence)] = Some(Instant::now());
+        Ok(())
+    }
+
+    async fn send_speech(&mut self) -> Result<(), String> {
+        self.speech_n += 1;
+        let text = format!("bench {} says {}", self.index, self.speech_n);
+        self.client
+            .send_packet(&ClientPacket::UnicodeSpeechRequest {
+                speech_type: 0x00,
+                hue: 0x03B2,
+                font: 0x0003,
+                lang: "ENU".to_string(),
+                keywords: Vec::new(),
+                text: text.clone(),
+            })
+            .await?;
+        if self.speech.len() >= 16 {
+            self.speech.pop_front();
+        }
+        self.speech.push_back((text, Instant::now()));
+        Ok(())
+    }
+}
+
+/// Waits for the timer's next tick, or forever when there is no timer.
+async fn tick(timer: &mut Option<Interval>) {
+    match timer {
+        Some(timer) => {
+            timer.tick().await;
+        }
+        None => std::future::pending::<()>().await,
+    }
+}
+
+/// Where bot `index` of `bots` lives: a square grid `spread` tiles apart, centred on `spawn`.
+#[must_use]
+pub fn home_of(index: u32, bots: u32, spread: u16, spawn: (u16, u16)) -> (u16, u16) {
+    let mut side = 1u32;
+    while side * side < bots {
+        side += 1;
+    }
+    let half = i32::try_from(side / 2).unwrap_or(0);
+    let col = i32::try_from(index % side).unwrap_or(0) - half;
+    let row = i32::try_from(index / side).unwrap_or(0) - half;
+    let spread = i32::from(spread);
+    (add(spawn.0, col * spread), add(spawn.1, row * spread))
+}
+
+/// The loopback address bot `index` connects from: `127.x.y.z`, skipping `127.0.0.0/24`'s
+/// first address and every `.0`/`.255`, so each bot is its own host to the login guard.
+#[must_use]
+pub fn loopback_for(index: u32) -> IpAddr {
+    let n = index + 2;
+    let host = n % 254 + 1;
+    let rest = n / 254;
+    let [_, _, b, c] = rest.to_be_bytes();
+    IpAddr::V4(Ipv4Addr::new(127, b, c, u8::try_from(host).unwrap_or(1)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn homes_form_a_centred_grid() {
+        let spawn = (1495, 1629);
+        assert_eq!(home_of(0, 1, 40, spawn), spawn);
+        assert_eq!(home_of(0, 100, 40, spawn), (1295, 1429));
+        assert_eq!(home_of(99, 100, 40, spawn), (1655, 1789));
+        assert_eq!(home_of(7, 100, 0, spawn), spawn);
+    }
+
+    #[test]
+    fn character_names_are_letters_only() {
+        assert_eq!(character_name(0), "Bench A");
+        assert_eq!(character_name(27), "Bench Bb");
+        assert!(
+            (0..5_000)
+                .map(character_name)
+                .all(|n| n.chars().all(|c| c.is_ascii_alphabetic() || c == ' '))
+        );
+    }
+
+    #[test]
+    fn steps_point_at_the_target() {
+        assert_eq!(step_toward((5, 5), (5, 5)), None);
+        assert_eq!(step_toward((5, 5), (9, 5)), Some(Direction::East));
+        assert_eq!(step_toward((5, 5), (1, 1)), Some(Direction::Up));
+        assert_eq!(step_toward((5, 5), (5, 9)), Some(Direction::South));
+        assert_eq!(step_toward((5, 5), (9, 1)), Some(Direction::Right));
+    }
+
+    #[test]
+    fn every_bot_gets_its_own_loopback_address() {
+        let mut seen = std::collections::BTreeSet::new();
+        for i in 0..2_000 {
+            let ip = loopback_for(i);
+            let IpAddr::V4(v4) = ip else {
+                panic!("not v4");
+            };
+            assert_eq!(v4.octets()[0], 127);
+            assert_ne!(v4.octets()[3], 0);
+            assert_ne!(v4.octets()[3], 255);
+            assert_ne!(v4, Ipv4Addr::LOCALHOST);
+            assert!(seen.insert(ip));
+        }
+    }
+
+    #[test]
+    fn the_rng_stays_in_range_and_repeats() {
+        let mut a = Rng::new(3);
+        let mut b = Rng::new(3);
+        for _ in 0..1_000 {
+            let x = a.offset(5);
+            assert!((-5..=5).contains(&x));
+            assert_eq!(x, b.offset(5));
+        }
+    }
+}

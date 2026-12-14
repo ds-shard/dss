@@ -1,0 +1,15 @@
+# Everyone in one place: every move is seen by every other bot, so updates fan out N x N.
+description = "50 bots and 60 creatures crowded around the spawn point"
+
+[run]
+warmup_s = 5
+measure_s = 30
+
+[load]
+bots = 50
+spread = 0
+wander = 10
+speech_interval_ms = 10000
+
+[server]
+config = "town.server.toml"

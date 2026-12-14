@@ -11,6 +11,7 @@ members = [
     "crates/uo-world",
     "crates/uo-server",
     "crates/uo-smoke",
+    "crates/uo-bench",
     "xtask",
 ]
 
@@ -46,6 +47,7 @@ uo-protocol = { path = "crates/uo-protocol" }
 uo-net = { path = "crates/uo-net" }
 uo-ecsr = { path = "crates/uo-ecsr" }
 uo-world = { path = "crates/uo-world" }
+uo-smoke = { path = "crates/uo-smoke" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

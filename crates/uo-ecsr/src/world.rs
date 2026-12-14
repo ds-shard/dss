@@ -220,6 +220,23 @@ pub struct EcsrWorld {
     facts: Option<Vec<Fact>>,
 }
 
+/// Sizes of an [`EcsrWorld`] at one moment ([`EcsrWorld::census`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WorldCensus {
+    /// Entities with a UO serial (mobiles and items, online or not).
+    pub serials: usize,
+    /// Entries in the spatial grid (what range queries can see).
+    pub in_grid: usize,
+    /// Named prefabs (`Human`, creature and item kinds).
+    pub prefabs: usize,
+    /// Flecs archetype tables.
+    pub tables: usize,
+    /// Distinct `(Relation, target)` pair ids Flecs knows.
+    pub pair_ids: usize,
+    /// Component ids Flecs knows.
+    pub component_ids: usize,
+}
+
 impl fmt::Debug for EcsrWorld {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("EcsrWorld")
@@ -411,6 +428,21 @@ impl EcsrWorld {
             }
         }
         Ok(())
+    }
+
+    /// How big the world is right now, for measurements (RFC-0022). Reads counters only: no
+    /// query runs and nothing changes.
+    #[must_use]
+    pub fn census(&self) -> WorldCensus {
+        let info = self.world.info();
+        WorldCensus {
+            serials: self.by_serial.len(),
+            in_grid: self.grid.len(),
+            prefabs: self.prefabs.len(),
+            tables: usize::try_from(info.table_count).unwrap_or(0),
+            pair_ids: usize::try_from(info.pair_id_count).unwrap_or(0),
+            component_ids: usize::try_from(info.component_id_count).unwrap_or(0),
+        }
     }
 
     /// Advances the Flecs world by one deterministic simulation tick (`dt_secs`).
@@ -1721,6 +1753,31 @@ fn apply_components(view: EntityView<'_>, components: &[SnapshotComponent]) {
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn census_counts_serials_grid_and_tables() {
+        let mut world = EcsrWorld::new();
+        let empty = world.census();
+        assert_eq!(empty.serials, 0);
+        assert_eq!(empty.in_grid, 0);
+        assert!(empty.prefabs >= 1, "the Human prefab exists from the start");
+        assert!(empty.tables > 0 && empty.component_ids > 0);
+        for x in 0..3 {
+            world
+                .spawn_mobile(
+                    "Census",
+                    Some("Human"),
+                    Facet::Felucca,
+                    Point3D::new(1495 + x, 1629, 10),
+                    None,
+                )
+                .expect("spawn");
+        }
+        let after = world.census();
+        assert_eq!(after.serials, 3);
+        assert_eq!(after.in_grid, 3);
+        assert!(after.tables >= empty.tables);
+    }
 
     #[test]
     fn flecs_relationships_not_a_tree_semantics() {
