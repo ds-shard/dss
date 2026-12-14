@@ -155,6 +155,7 @@ fn empty_snapshot() -> WorldSnapshot {
         cursors: SerialCursors {
             next_mobile: 0x0000_0001,
             next_item: 0x4000_0000,
+            next_social: 0x8000_0000,
         },
     }
 }
@@ -403,6 +404,7 @@ fn rich_snapshot() -> WorldSnapshot {
         cursors: SerialCursors {
             next_mobile: 7,
             next_item: 0x4000_0021,
+            next_social: 0x8000_0000,
         },
     }
 }
@@ -467,6 +469,7 @@ fn relation(subject: u32, kind: RelationKind, target: RelationTarget) -> Snapsho
         subject: Serial::new(subject),
         kind,
         target,
+        data: None,
     }
 }
 

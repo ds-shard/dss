@@ -7,16 +7,21 @@ use flecs_ecs::prelude::*;
 use thiserror::Error;
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock};
 
+use crate::chemistry::SEEDED_MATERIALS;
+use crate::command::{DocumentPlacement, SocialRelation};
 use crate::components::{
-    AlliedWith, Amount, Body, ContainedIn, Creature, EntangledWith, EquipSlot, EquippedBy, Facing,
-    HeldBy, HostileTo, Hue, InFacet, ItemTag, LiftOrigin, MemberOf, MirrorPhase, MirrorSpirit,
-    MobileTag, Name, PlayerCharacter, Position, SerialComponent, Skills, Stats, Targeting, Vitals,
-    WarMode, Weight,
+    AlliedWith, Amount, AuthoritySeal, BackedBy, Body, ChronicleEntry, ClaimRecord, Collective,
+    CollectiveMember, CollectiveRole, CollectiveTag, ContainedIn, Creature, Crisis, CrisisStage,
+    CrisisTag, EntangledWith, EquipSlot, EquippedBy, Facing, HeldBy, HostileTo, Hue, InFacet,
+    IssuedBy, ItemTag, Knows, LiftOrigin, MaterialProps, MaterialState, MemberOf, Mind, MindTier,
+    MirrorPhase, MirrorSpirit, MobileTag, Name, OPINION_MAX, OPINION_MIN, Opinion, Owes,
+    PlayerCharacter, Position, SerialComponent, Skills, Stats, Targeting, TerrainMark, TradesWith,
+    Vitals, WarMode, Weight,
 };
 use crate::fact::{ComponentKind, Fact};
 use crate::snapshot::{
-    PrefabSnapshot, RelationKind, RelationTarget, SNAPSHOT_FORMAT_VERSION, SerialCursors,
-    SnapshotComponent, SnapshotEntity, SnapshotRelation, WorldSnapshot,
+    PrefabSnapshot, RelationData, RelationKind, RelationTarget, SNAPSHOT_FORMAT_VERSION,
+    SerialCursors, SnapshotComponent, SnapshotEntity, SnapshotRelation, WorldSnapshot,
 };
 use crate::spatial::{GridKind, SpatialGrid};
 
@@ -115,6 +120,33 @@ pub enum EcsrError {
     /// Cannot entangle or sever an entity with itself.
     #[error("cannot entangle {0} with itself")]
     SelfEntanglement(Serial),
+    /// The serial does not belong to a collective entity.
+    #[error("{0} is not a collective")]
+    NotACollective(Serial),
+    /// The serial does not belong to a crisis entity.
+    #[error("{0} is not a crisis")]
+    NotACrisis(Serial),
+    /// The entity does not carry a [`Mind`] component.
+    #[error("{0} does not have a Mind component")]
+    NotAMind(Serial),
+    /// A social or structural relationship operation was malformed.
+    #[error("invalid relation: {0}")]
+    InvalidRelation(String),
+    /// A forged seal's craftsmanship quality exceeds `MAX_SEAL_QUALITY` (1000).
+    #[error("forged seal quality {0} exceeds maximum 1000")]
+    InvalidForgedQuality(u16),
+    /// The document has no [`AuthoritySeal`].
+    #[error("{0} has no authority seal")]
+    MissingSeal(Serial),
+    /// The document's [`AuthoritySeal`] is already broken.
+    #[error("authority seal on {0} is already broken")]
+    SealAlreadyBroken(Serial),
+    /// The document has no [`ClaimRecord`].
+    #[error("{0} has no claim record")]
+    MissingClaim(Serial),
+    /// The document's [`ClaimRecord`] is already revoked.
+    #[error("claim on {0} is already revoked")]
+    ClaimAlreadyRevoked(Serial),
 }
 
 /// Phase transition recorded when a [`MirrorSpirit`] shifts across resonance thresholds.
@@ -149,11 +181,107 @@ pub struct MirrorCascadeSummary {
     pub inverted_echo_intensity: u32,
 }
 
-/// Monotonic allocator respecting UO's strict Mobile vs. Item serial ranges.
+/// Maximum forged seal craftsmanship quality (`0..=1000`, matching UO skill scale).
+pub const MAX_SEAL_QUALITY: u16 = 1000;
+
+/// Where and by whom a physical item/document is currently controlled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClaimControl {
+    /// Held on `mobile`'s cursor (`HeldBy`), optionally via an enclosing container.
+    HeldOnCursor {
+        /// Controlling mobile serial.
+        mobile: Serial,
+        /// Immediate container holding the item, if held inside a container.
+        via_container: Option<Serial>,
+    },
+    /// Equipped on `mobile` (`EquippedBy`), directly or inside a worn container (e.g. backpack).
+    PossessedBy {
+        /// Possessing mobile serial.
+        mobile: Serial,
+        /// Immediate container holding the item, if inside a worn container.
+        via_container: Option<Serial>,
+    },
+    /// Lying on the ground at `(facet, pos)`, directly or inside a ground container (e.g. chest).
+    OnGround {
+        /// Facet where the item or its root container rests.
+        facet: Facet,
+        /// Tile coordinates where the item or its root container rests.
+        pos: Point3D,
+        /// Immediate container holding the item, if inside a ground container.
+        via_container: Option<Serial>,
+    },
+    /// Unplaced in the world (no holder, container, wearer, or ground position).
+    Unplaced,
+}
+
+impl ClaimControl {
+    /// Returns the controlling mobile's serial if the item is held, equipped, or inside a
+    /// mobile's worn/held container.
+    #[must_use]
+    pub const fn controller(self) -> Option<Serial> {
+        match self {
+            Self::HeldOnCursor { mobile, .. } | Self::PossessedBy { mobile, .. } => Some(mobile),
+            Self::OnGround { .. } | Self::Unplaced => None,
+        }
+    }
+}
+
+/// Outcome of inspecting a document's [`AuthoritySeal`] against a verifier's scrutiny.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SealVerdict {
+    /// Document has no [`AuthoritySeal`] component.
+    Unsealed,
+    /// Authentic seal (`forged_quality == None`) and intact.
+    AuthenticIntact,
+    /// Authentic seal (`forged_quality == None`), but broken (`intact == false`).
+    AuthenticBroken,
+    /// Counterfeit seal caught by the inspector (`scrutiny_skill >= quality`).
+    DetectedForgery {
+        /// Counterfeit craftsmanship quality.
+        quality: u16,
+    },
+    /// Counterfeit seal that fooled the inspector (`scrutiny_skill < quality`).
+    ConvincingForgery {
+        /// Counterfeit craftsmanship quality.
+        quality: u16,
+    },
+}
+
+/// Deterministic inspection report for a physical claim document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaimInspection {
+    /// Serial of the inspected document item.
+    pub document: Serial,
+    /// Claim record on the document, if present.
+    pub claim: Option<ClaimRecord>,
+    /// Seal metadata on the document, if present.
+    pub seal: Option<AuthoritySeal>,
+    /// Entity recorded by `(document, IssuedBy, entity)`, if any.
+    pub issued_by: Option<Serial>,
+    /// Entities currently linked to this document via `(entity, BackedBy, document)`.
+    pub backed_entities: Vec<Serial>,
+    /// Physical custody/location chain of the document.
+    pub holder: ClaimControl,
+    /// Whether the seal is intact (`false` if missing or broken).
+    pub seal_intact: bool,
+    /// Outcome of comparing the seal against `scrutiny_skill`.
+    pub verdict: SealVerdict,
+    /// Whether the claim appears enforceable to this inspector (non-revoked `ClaimRecord`,
+    /// intact seal, and verdict is `AuthenticIntact` or `ConvincingForgery`).
+    pub appears_enforceable: bool,
+    /// Whether the claim is objectively authentic (`ClaimRecord` present, not revoked, and
+    /// `AuthenticIntact`).
+    pub objectively_authentic: bool,
+    /// Diegetic UO roleplay inspection description string.
+    pub description: String,
+}
+
+/// Monotonic allocator respecting strict Mobile, Item, and Social entity serial ranges.
 #[derive(Debug, Clone)]
 pub struct SerialAllocator {
     next_mobile: u32,
     next_item: u32,
+    next_social: u32,
 }
 
 impl Default for SerialAllocator {
@@ -163,12 +291,13 @@ impl Default for SerialAllocator {
 }
 
 impl SerialAllocator {
-    /// Creates an allocator starting at the first valid UO mobile & item serials.
+    /// Creates an allocator starting at the first valid Mobile, Item, and Social serials.
     #[must_use]
     pub const fn new() -> Self {
         Self {
             next_mobile: Serial::MOBILE_MIN,
             next_item: Serial::ITEM_MIN,
+            next_social: Serial::SOCIAL_MIN,
         }
     }
 
@@ -192,6 +321,16 @@ impl SerialAllocator {
         Ok(s)
     }
 
+    /// Allocates the next non-wire Social entity serial (`0x8000_0000..=0xFFFF_FFFE`).
+    pub fn alloc_social(&mut self) -> Result<Serial, EcsrError> {
+        if self.next_social > Serial::SOCIAL_MAX {
+            return Err(EcsrError::SerialSpaceExhausted);
+        }
+        let s = Serial::new(self.next_social);
+        self.next_social += 1;
+        Ok(s)
+    }
+
     /// Moves the cursor of `serial`'s range past it, so a replayed spawn is never handed out
     /// again.
     pub(crate) fn observe(&mut self, serial: Serial) {
@@ -200,6 +339,8 @@ impl SerialAllocator {
             self.next_mobile = self.next_mobile.max(next);
         } else if serial.is_item() {
             self.next_item = self.next_item.max(next);
+        } else if serial.is_social() {
+            self.next_social = self.next_social.max(next);
         }
     }
 
@@ -209,6 +350,7 @@ impl SerialAllocator {
         SerialCursors {
             next_mobile: self.next_mobile,
             next_item: self.next_item,
+            next_social: self.next_social,
         }
     }
 
@@ -218,6 +360,7 @@ impl SerialAllocator {
         Self {
             next_mobile: cursors.next_mobile,
             next_item: cursors.next_item,
+            next_social: cursors.next_social,
         }
     }
 }
@@ -281,14 +424,19 @@ pub struct GroundItemSnapshot {
     pub pos: Point3D,
 }
 
-/// Components only an instance can have, never a prefab: where it is, who plays it and how
-/// many units its stack holds.
-const INSTANCE_ONLY: [ComponentKind; 5] = [
+/// Components only an instance can have, never a prefab: where it is, who plays it, how
+/// many units its stack holds, dynamic material state, ground marks, and entity-specific
+/// claim/seal records.
+const INSTANCE_ONLY: [ComponentKind; 9] = [
     ComponentKind::Position,
     ComponentKind::EquipSlot,
     ComponentKind::LiftOrigin,
     ComponentKind::PlayerCharacter,
     ComponentKind::Amount,
+    ComponentKind::MaterialState,
+    ComponentKind::TerrainMark,
+    ComponentKind::ClaimRecord,
+    ComponentKind::AuthoritySeal,
 ];
 
 /// What an item type may own: the look its items share (RFC-0021).
@@ -299,11 +447,27 @@ const ITEM_TYPE_KINDS: [ComponentKind; 4] = [
     ComponentKind::Weight,
 ];
 
+/// What a spawnable ground item prefab may own (RFC-0021 look + RFC-0006 material properties).
+const ITEM_SPAWNABLE_KINDS: [ComponentKind; 5] = [
+    ComponentKind::Body,
+    ComponentKind::Hue,
+    ComponentKind::MaterialProps,
+    ComponentKind::Name,
+    ComponentKind::Weight,
+];
+
 /// Whether a prefab owning `components` is an item type.
 fn is_item_type_definition(components: &[SnapshotComponent]) -> bool {
     components
         .iter()
         .all(|c| ITEM_TYPE_KINDS.contains(&c.kind()))
+}
+
+/// Whether a prefab owning `components` can be spawned as a ground item.
+fn is_spawnable_item_definition(components: &[SnapshotComponent]) -> bool {
+    components
+        .iter()
+        .all(|c| ITEM_SPAWNABLE_KINDS.contains(&c.kind()))
 }
 
 /// Whether `name` can name a prefab: 1 to 64 ASCII letters, digits or underscores, starting
@@ -344,15 +508,15 @@ fn checked_prefab_definition(
 
 /// Flecs v4 ECSR world encapsulating all entities, relationships, prefabs, and serial lookups.
 pub struct EcsrWorld {
-    world: World,
-    serials: SerialAllocator,
-    by_serial: BTreeMap<Serial, Entity>,
-    facets: BTreeMap<Facet, Entity>,
-    factions: BTreeMap<String, Entity>,
-    prefabs: BTreeMap<String, Entity>,
-    grid: SpatialGrid,
+    pub(crate) world: World,
+    pub(crate) serials: SerialAllocator,
+    pub(crate) by_serial: BTreeMap<Serial, Entity>,
+    pub(crate) facets: BTreeMap<Facet, Entity>,
+    pub(crate) factions: BTreeMap<String, Entity>,
+    pub(crate) prefabs: BTreeMap<String, Entity>,
+    pub(crate) grid: SpatialGrid,
     /// Facts emitted since the last drain; `None` while recording is off.
-    facts: Option<Vec<Fact>>,
+    pub(crate) facts: Option<Vec<Fact>>,
 }
 
 impl fmt::Debug for EcsrWorld {
@@ -389,9 +553,20 @@ impl EcsrWorld {
         world.component::<EquippedBy>().add(flecs::Exclusive);
         world.component::<HeldBy>().add(flecs::Exclusive);
         world.component::<Targeting>().add(flecs::Exclusive);
+        world.component::<IssuedBy>().add(flecs::Exclusive);
         world.component::<HostileTo>().add(flecs::Symmetric);
         world.component::<AlliedWith>().add(flecs::Symmetric);
         world.component::<EntangledWith>().add(flecs::Symmetric);
+
+        // Dense social & economic relations (RFC-0018 §6): sparse non-fragmenting storage so
+        // thousands of pairs per mobile/collective never fragment archetype tables.
+        world.component::<Knows>().add(flecs::DontFragment);
+        world.component::<Opinion>().add(flecs::DontFragment);
+        world.component::<Owes>().add(flecs::DontFragment);
+        world.component::<TradesWith>().add(flecs::DontFragment);
+        world
+            .component::<CollectiveMember>()
+            .add(flecs::DontFragment);
 
         // Create facet entities so `(InFacet, facet_entity)` is a real Entity-Entity pair.
         let mut facets = BTreeMap::new();
@@ -431,6 +606,34 @@ impl EcsrWorld {
             .set(Weight(7))
             .id();
         prefabs.insert("IronLongsword".to_string(), longsword_prefab);
+
+        for mat in SEEDED_MATERIALS {
+            let mat_prefab = world
+                .prefab_named(&format!("Prefab::{}", mat.name))
+                .set(Name(mat.display_name.to_string()))
+                .set(Body(mat.graphic))
+                .set(Hue(mat.hue))
+                .set(Weight(mat.weight))
+                .set(mat.props)
+                .id();
+            prefabs.insert(mat.name.to_string(), mat_prefab);
+        }
+
+        for (key, label, graphic, hue) in [
+            ("deed", "deed", 0x14EF_u16, 0x0000_u16),
+            ("contract", "contract", 0x14F0_u16, 0x0482_u16),
+            ("charter", "charter", 0x0EF3_u16, 0x0835_u16),
+            ("wax_seal", "wax seal", 0x14ED_u16, 0x0021_u16),
+        ] {
+            let id = world
+                .prefab_named(&format!("Prefab::{key}"))
+                .set(Name(label.to_string()))
+                .set(Body(graphic))
+                .set(Hue(hue))
+                .set(Weight(1))
+                .id();
+            prefabs.insert(key.to_string(), id);
+        }
 
         Self {
             world,
@@ -513,6 +716,24 @@ impl EcsrWorld {
                 self.serials.observe(serial);
                 self.sync_grid(serial, id);
             }
+            Fact::SpawnSocial { serial, prefab } => {
+                let serial = *serial;
+                if !serial.is_social() || self.by_serial.contains_key(&serial) {
+                    return Err(EcsrError::InvalidFact(format!(
+                        "social spawn of {serial} (live or out of its range)"
+                    )));
+                }
+                if let Some(name) = prefab
+                    && !self.prefabs.contains_key(name)
+                {
+                    return Err(EcsrError::InvalidFact(format!(
+                        "social spawn of {serial} from unknown prefab {name}"
+                    )));
+                }
+                let id = self.spawn_social_entity(serial, prefab.as_deref());
+                self.serials.observe(serial);
+                self.sync_grid(serial, id);
+            }
             Fact::Despawn { serial } => self.despawn_entity(*serial)?,
             Fact::SetComponent { serial, component } => {
                 let id = self.lookup_id(*serial)?;
@@ -525,9 +746,11 @@ impl EcsrWorld {
                 self.sync_grid(*serial, id);
             }
             Fact::AddRelation(relation) => {
+                validate_relation_data(relation.kind, relation.data)
+                    .map_err(EcsrError::InvalidFact)?;
                 let id = self.lookup_id(relation.subject)?;
                 let target = self.resolve_target(&relation.target)?;
-                self.relate(relation.subject, id, relation.kind, target);
+                self.relate_with_data(relation.subject, id, relation.kind, target, relation.data);
                 self.sync_grid(relation.subject, id);
             }
             Fact::RemoveRelation(relation) => {
@@ -545,9 +768,9 @@ impl EcsrWorld {
                 self.define_prefab_unrecorded(name, &components);
             }
             Fact::ReserveSerial { serial } => {
-                if !serial.is_mobile() && !serial.is_item() {
+                if !serial.is_world_entity() {
                     return Err(EcsrError::InvalidFact(format!(
-                        "reserve of {serial} (outside the mobile and item ranges)"
+                        "reserve of {serial} (outside the mobile, item, and social ranges)"
                     )));
                 }
                 self.serials.observe(*serial);
@@ -614,6 +837,7 @@ impl EcsrWorld {
         if let Some(gfx) = graphic_override {
             self.set_component(serial, id, SnapshotComponent::Body(Body(gfx)));
         }
+        self.init_material_state_if_applicable(serial, id);
         Ok(serial)
     }
 
@@ -706,7 +930,10 @@ impl EcsrWorld {
             .prefabs
             .get(prefab)
             .ok_or_else(|| EcsrError::UnknownPrefab(prefab.to_string()))?;
-        if !self.is_item_type(prefab) {
+        let is_spawnable = self
+            .prefab_definition(prefab)
+            .is_some_and(|components| is_spawnable_item_definition(&components));
+        if !is_spawnable {
             return Err(EcsrError::NotAnItemType(prefab.to_string()));
         }
         if amount == 0 {
@@ -728,6 +955,7 @@ impl EcsrWorld {
         }
         self.set_component(serial, id, SnapshotComponent::Position(Position(pos)));
         self.relate(serial, id, RelationKind::InFacet, facet_id);
+        self.init_material_state_if_applicable(serial, id);
         self.sync_grid(serial, id);
         Ok(serial)
     }
@@ -1175,6 +1403,852 @@ impl EcsrWorld {
             .world
             .entity_from_id(entity_id)
             .has((MemberOf::id(), faction_id)))
+    }
+
+    // ---- Dense Social & Economic Relations (`DontFragment`, RFC-0018 §6) ----
+
+    /// Returns the live Flecs archetype table count (used to verify `DontFragment` prevents
+    /// table explosion in RFC-0018 §6 experiments).
+    #[must_use]
+    pub fn flecs_table_count(&self) -> i32 {
+        self.world.info().table_count
+    }
+
+    /// Spawns a first-class flat-ontology collective entity (guild, village, cult, market, polity)
+    /// in the social serial range (`0x8000_0000..=0xFFFF_FFFE`).
+    pub fn spawn_collective(
+        &mut self,
+        name: impl Into<String>,
+        kind: impl Into<String>,
+    ) -> Result<Serial, EcsrError> {
+        let serial = self.serials.alloc_social()?;
+        let id = self.spawn_social_entity(serial, None);
+        self.set_component(serial, id, SnapshotComponent::Name(Name(name.into())));
+        self.set_component(
+            serial,
+            id,
+            SnapshotComponent::Collective(Collective::new(kind)),
+        );
+        Ok(serial)
+    }
+
+    /// Spawns a first-class crisis entity (invasion, miasma, plague, succession war) in the
+    /// social serial range (`0x8000_0000..=0xFFFF_FFFE`).
+    pub fn spawn_crisis(
+        &mut self,
+        name: impl Into<String>,
+        facet: Option<Facet>,
+        center: Point3D,
+        radius: u16,
+        intensity: u16,
+        stage: CrisisStage,
+    ) -> Result<Serial, EcsrError> {
+        let facet_entity = match facet {
+            Some(f) => Some(self.facet_entity(f, center)?),
+            None => None,
+        };
+        let serial = self.serials.alloc_social()?;
+        let id = self.spawn_social_entity(serial, None);
+        self.set_component(serial, id, SnapshotComponent::Name(Name(name.into())));
+        self.set_component(
+            serial,
+            id,
+            SnapshotComponent::Crisis(Crisis {
+                stage,
+                intensity,
+                center,
+                radius,
+            }),
+        );
+        if let Some(facet_id) = facet_entity {
+            self.relate(serial, id, RelationKind::InFacet, facet_id);
+        }
+        Ok(serial)
+    }
+
+    /// Updates a [`Crisis`] entity's stage and optional intensity.
+    pub fn set_crisis_stage(
+        &mut self,
+        crisis: Serial,
+        stage: CrisisStage,
+        intensity: Option<u16>,
+    ) -> Result<(), EcsrError> {
+        let id = self.lookup_id(crisis)?;
+        let current = self
+            .world
+            .entity_from_id(id)
+            .try_get::<&Crisis>(|c| *c)
+            .ok_or(EcsrError::NotACrisis(crisis))?;
+        let next = Crisis {
+            stage,
+            intensity: intensity.unwrap_or(current.intensity),
+            ..current
+        };
+        self.set_component(crisis, id, SnapshotComponent::Crisis(next));
+        Ok(())
+    }
+
+    /// Reads the [`Crisis`] component of `serial`, if it has one.
+    pub fn crisis(&self, serial: Serial) -> Result<Option<Crisis>, EcsrError> {
+        let id = self.lookup_id(serial)?;
+        Ok(self.world.entity_from_id(id).try_get::<&Crisis>(|c| *c))
+    }
+
+    /// Reads the [`Collective`] component of `serial`, if it has one.
+    pub fn collective(&self, serial: Serial) -> Result<Option<Collective>, EcsrError> {
+        let id = self.lookup_id(serial)?;
+        Ok(self
+            .world
+            .entity_from_id(id)
+            .try_get::<&Collective>(|c| c.clone()))
+    }
+
+    /// Every collective entity and its cached aggregates, sorted by serial.
+    #[must_use]
+    pub fn collectives(&self) -> Vec<(Serial, Collective)> {
+        let mut out = Vec::new();
+        self.world
+            .query::<(&SerialComponent, &Collective)>()
+            .build()
+            .each(|(serial, collective)| out.push((serial.0, collective.clone())));
+        out.sort_by_key(|(serial, _)| *serial);
+        out
+    }
+
+    /// Every crisis entity, sorted by serial.
+    #[must_use]
+    pub fn crises(&self) -> Vec<(Serial, Crisis)> {
+        let mut out = Vec::new();
+        self.world
+            .query::<(&SerialComponent, &Crisis)>()
+            .build()
+            .each(|(serial, crisis)| out.push((serial.0, *crisis)));
+        out.sort_by_key(|(serial, _)| *serial);
+        out
+    }
+
+    /// Adds a non-fragmenting `(Knows, target)` acquaintance edge.
+    pub fn set_knows(&mut self, subject: Serial, target: Serial) -> Result<(), EcsrError> {
+        self.set_social_relation(subject, target, SocialRelation::Knows)
+    }
+
+    /// Returns `true` if `subject` has `(Knows, target)`.
+    pub fn knows(&self, subject: Serial, target: Serial) -> Result<bool, EcsrError> {
+        let s_id = self.lookup_id(subject)?;
+        let t_id = self.lookup_id(target)?;
+        Ok(self.world.entity_from_id(s_id).has((Knows::id(), t_id)))
+    }
+
+    /// Queries all entities `E` with `(Knows, target)` ("who knows X?"), sorted by serial.
+    pub fn who_knows(&self, target: Serial) -> Result<Vec<Serial>, EcsrError> {
+        let target_id = self.lookup_id(target)?;
+        let mut results = Vec::new();
+        self.world
+            .query::<&SerialComponent>()
+            .with((Knows::id(), target_id))
+            .build()
+            .each(|s| results.push(s.0));
+        results.sort_unstable();
+        Ok(results)
+    }
+
+    /// Queries all targets `T` where `subject` has `(Knows, T)` ("whom does X know?"), sorted
+    /// by serial.
+    pub fn known_by(&self, subject: Serial) -> Result<Vec<Serial>, EcsrError> {
+        let subject_id = self.lookup_id(subject)?;
+        let view = self.world.entity_from_id(subject_id);
+        let mut results = Vec::new();
+        let mut index = 0;
+        while let Some(target) = view.target(Knows::id(), index) {
+            index += 1;
+            if let Some(serial) = self.serial_of(target.id()) {
+                results.push(serial);
+            }
+        }
+        results.sort_unstable();
+        Ok(results)
+    }
+
+    /// Sets a non-fragmenting `(Opinion, target)` edge clamped to `-1000..=1000`.
+    pub fn set_opinion(
+        &mut self,
+        subject: Serial,
+        target: Serial,
+        score: i16,
+    ) -> Result<(), EcsrError> {
+        self.set_social_relation(subject, target, SocialRelation::Opinion(score))
+    }
+
+    /// Reads the signed opinion score `subject` holds of `target`, if any.
+    pub fn opinion_of(&self, subject: Serial, target: Serial) -> Result<Option<i16>, EcsrError> {
+        let s_id = self.lookup_id(subject)?;
+        let t_id = self.lookup_id(target)?;
+        if !self.world.entity_from_id(s_id).has((Opinion::id(), t_id)) {
+            return Ok(None);
+        }
+        Ok(self
+            .read_pair_data::<Opinion>(s_id, t_id)
+            .map(Opinion::score))
+    }
+
+    /// Sets a non-fragmenting `(Owes, creditor)` debt amount.
+    pub fn set_owes(
+        &mut self,
+        debtor: Serial,
+        creditor: Serial,
+        amount: u32,
+    ) -> Result<(), EcsrError> {
+        self.set_social_relation(debtor, creditor, SocialRelation::Owes(amount))
+    }
+
+    /// Reads how much `debtor` owes `creditor`, if any `(Owes, creditor)` pair exists.
+    pub fn owes(&self, debtor: Serial, creditor: Serial) -> Result<Option<u32>, EcsrError> {
+        let d_id = self.lookup_id(debtor)?;
+        let c_id = self.lookup_id(creditor)?;
+        if !self.world.entity_from_id(d_id).has((Owes::id(), c_id)) {
+            return Ok(None);
+        }
+        Ok(self.read_pair_data::<Owes>(d_id, c_id).map(Owes::amount))
+    }
+
+    /// Adds a non-fragmenting `(TradesWith, partner)` commercial tie.
+    pub fn set_trades_with(&mut self, subject: Serial, partner: Serial) -> Result<(), EcsrError> {
+        self.set_social_relation(subject, partner, SocialRelation::TradesWith)
+    }
+
+    /// Returns `true` if `subject` has `(TradesWith, partner)`.
+    pub fn trades_with(&self, subject: Serial, partner: Serial) -> Result<bool, EcsrError> {
+        let s_id = self.lookup_id(subject)?;
+        let p_id = self.lookup_id(partner)?;
+        Ok(self
+            .world
+            .entity_from_id(s_id)
+            .has((TradesWith::id(), p_id)))
+    }
+
+    /// Links `member` (mobile, item, or nested collective) to `collective` with `role` via
+    /// non-fragmenting `(CollectiveMember, collective)`.
+    pub fn join_collective(
+        &mut self,
+        member: Serial,
+        collective: Serial,
+        role: CollectiveRole,
+    ) -> Result<(), EcsrError> {
+        self.set_social_relation(member, collective, SocialRelation::CollectiveMember(role))
+    }
+
+    /// Reads `member`'s [`CollectiveRole`] in `collective`, if any.
+    pub fn collective_role(
+        &self,
+        member: Serial,
+        collective: Serial,
+    ) -> Result<Option<CollectiveRole>, EcsrError> {
+        let m_id = self.lookup_id(member)?;
+        let c_id = self.lookup_id(collective)?;
+        if !self
+            .world
+            .entity_from_id(m_id)
+            .has((CollectiveMember::id(), c_id))
+        {
+            return Ok(None);
+        }
+        Ok(self
+            .read_pair_data::<CollectiveMember>(m_id, c_id)
+            .map(|cm| cm.0))
+    }
+
+    /// Queries all direct `(member_serial, role)` pairs linked to `collective` via
+    /// `CollectiveMember`, sorted by serial.
+    pub fn collective_members(
+        &self,
+        collective: Serial,
+    ) -> Result<Vec<(Serial, CollectiveRole)>, EcsrError> {
+        let c_id = self.lookup_id(collective)?;
+        let mut results = Vec::new();
+        let q = self
+            .world
+            .query::<&SerialComponent>()
+            .with((CollectiveMember::id(), c_id))
+            .build();
+        q.run(|mut it| {
+            while it.next() {
+                let serials = it.field::<SerialComponent>(0);
+                for row in it.iter() {
+                    let role = it.field_at::<CollectiveMember>(1, row);
+                    results.push((serials[row].0, role.0));
+                }
+            }
+        });
+        results.sort_by_key(|(s, _)| *s);
+        Ok(results)
+    }
+
+    /// Sets or updates any social/economic relationship between `subject` and `target`.
+    pub fn set_social_relation(
+        &mut self,
+        subject: Serial,
+        target: Serial,
+        relation: SocialRelation,
+    ) -> Result<(), EcsrError> {
+        if subject == target {
+            return Err(EcsrError::InvalidRelation(format!(
+                "{subject} cannot hold {:?} with itself",
+                relation.kind()
+            )));
+        }
+        let s_id = self.lookup_id(subject)?;
+        let t_id = self.lookup_id(target)?;
+        let (kind, data) = match relation {
+            SocialRelation::Knows => (RelationKind::Knows, None),
+            SocialRelation::Opinion(score) => (
+                RelationKind::Opinion,
+                Some(RelationData::Opinion(Opinion::new(score).score())),
+            ),
+            SocialRelation::Owes(amount) => (RelationKind::Owes, Some(RelationData::Owes(amount))),
+            SocialRelation::TradesWith => (RelationKind::TradesWith, None),
+            SocialRelation::CollectiveMember(role) => (
+                RelationKind::CollectiveMember,
+                Some(RelationData::CollectiveMember(role)),
+            ),
+            SocialRelation::HostileTo => (RelationKind::HostileTo, None),
+            SocialRelation::AlliedWith => (RelationKind::AlliedWith, None),
+        };
+        self.relate_with_data(subject, s_id, kind, t_id, data);
+        Ok(())
+    }
+
+    /// Removes a social/economic relationship edge between `subject` and `target`.
+    ///
+    /// Returns `Ok(true)` if an edge existed and was removed, `Ok(false)` if none existed.
+    pub fn remove_social_relation(
+        &mut self,
+        subject: Serial,
+        target: Serial,
+        kind: RelationKind,
+    ) -> Result<bool, EcsrError> {
+        if !matches!(
+            kind,
+            RelationKind::Knows
+                | RelationKind::Opinion
+                | RelationKind::Owes
+                | RelationKind::TradesWith
+                | RelationKind::CollectiveMember
+                | RelationKind::HostileTo
+                | RelationKind::AlliedWith
+        ) {
+            return Err(EcsrError::InvalidRelation(format!(
+                "{} is not a social relation",
+                kind.as_str()
+            )));
+        }
+        let s_id = self.lookup_id(subject)?;
+        let t_id = self.lookup_id(target)?;
+        let view = self.world.entity_from_id(s_id);
+        if !has_relation(view, kind, t_id) {
+            return Ok(false);
+        }
+        remove_relation(view, kind, t_id);
+        if self.facts.is_some()
+            && let Some(target_rel) = self.relation_target_of(t_id)
+        {
+            self.record(Fact::RemoveRelation(SnapshotRelation {
+                subject,
+                kind,
+                target: target_rel,
+                data: None,
+            }));
+        }
+        Ok(true)
+    }
+
+    /// Deterministically recomputes and caches aggregates (`cohesion`, `wealth`, `reputation`,
+    /// `threat`, `morale`, `member_count`) on `collective` from the live `CollectiveMember`,
+    /// `Opinion`, `Owes`, and `HostileTo` graph, emitting `Fact::SetComponent`.
+    pub fn recompute_collective_aggregates(
+        &mut self,
+        collective: Serial,
+    ) -> Result<Collective, EcsrError> {
+        let c_id = self.lookup_id(collective)?;
+        let existing = self
+            .world
+            .entity_from_id(c_id)
+            .try_get::<&Collective>(|c| c.clone())
+            .ok_or(EcsrError::NotACollective(collective))?;
+
+        let members: BTreeSet<Serial> = self
+            .collective_members(collective)?
+            .into_iter()
+            .map(|(s, _)| s)
+            .collect();
+        let member_count = u32::try_from(members.len()).unwrap_or(u32::MAX);
+
+        // 1. Cohesion: average intra-collective opinions + hostile/allied signals + member->collective opinion.
+        let mut cohesion_sum: i64 = 0;
+        let mut cohesion_count: i64 = 0;
+        let mut incoming_wealth: u64 = 0;
+        let mut outgoing_wealth: u64 = 0;
+        let mut rep_sum: i64 = 0;
+        let mut rep_count: i64 = 0;
+        let mut hostile_pressure: u32 = 0;
+
+        // Collect all Opinion, Owes, and HostileTo edges deterministically via snapshot-order queries.
+        let q_opinions = self
+            .world
+            .query::<&SerialComponent>()
+            .with((Opinion::id(), flecs::Wildcard::ID))
+            .build();
+        q_opinions.run(|mut it| {
+            while it.next() {
+                let target_id = it.pair(1).second_id().id();
+                let Some(target_serial) = self.serial_of(target_id) else {
+                    continue;
+                };
+                let tgt_is_collective = target_serial == collective;
+                let tgt_in = members.contains(&target_serial);
+                let serials = it.field::<SerialComponent>(0);
+                for row in it.iter() {
+                    let subj = serials[row].0;
+                    let subj_in = members.contains(&subj);
+                    if subj_in && (tgt_is_collective || (tgt_in && subj != target_serial)) {
+                        let score = i64::from(it.field_at::<Opinion>(1, row).score());
+                        cohesion_sum += score;
+                        cohesion_count += 1;
+                    } else if !subj_in && subj != collective && (tgt_is_collective || tgt_in) {
+                        let score = i64::from(it.field_at::<Opinion>(1, row).score());
+                        rep_sum += score;
+                        rep_count += 1;
+                    }
+                }
+            }
+        });
+
+        let q_owes = self
+            .world
+            .query::<&SerialComponent>()
+            .with((Owes::id(), flecs::Wildcard::ID))
+            .build();
+        q_owes.run(|mut it| {
+            while it.next() {
+                let target_id = it.pair(1).second_id().id();
+                let Some(target_serial) = self.serial_of(target_id) else {
+                    continue;
+                };
+                let tgt_is_collective = target_serial == collective;
+                let tgt_in = members.contains(&target_serial);
+                let serials = it.field::<SerialComponent>(0);
+                for row in it.iter() {
+                    let subj = serials[row].0;
+                    let subj_in = members.contains(&subj);
+                    if tgt_is_collective && subj != collective {
+                        let amount = u64::from(it.field_at::<Owes>(1, row).amount());
+                        incoming_wealth = incoming_wealth.saturating_add(amount);
+                    } else if subj == collective && !tgt_is_collective {
+                        let amount = u64::from(it.field_at::<Owes>(1, row).amount());
+                        outgoing_wealth = outgoing_wealth.saturating_add(amount);
+                    } else if !subj_in && subj != collective && tgt_in {
+                        let amount = u64::from(it.field_at::<Owes>(1, row).amount());
+                        incoming_wealth = incoming_wealth.saturating_add(amount);
+                    } else if subj_in && !tgt_in && !tgt_is_collective {
+                        let amount = u64::from(it.field_at::<Owes>(1, row).amount());
+                        outgoing_wealth = outgoing_wealth.saturating_add(amount);
+                    }
+                }
+            }
+        });
+
+        let q_hostile = self
+            .world
+            .query::<&SerialComponent>()
+            .with((HostileTo::id(), flecs::Wildcard::ID))
+            .build();
+        q_hostile.run(|mut it| {
+            while it.next() {
+                let target_id = it.pair(1).second_id().id();
+                let Some(target_serial) = self.serial_of(target_id) else {
+                    continue;
+                };
+                let serials = it.field::<SerialComponent>(0);
+                for row in it.iter() {
+                    let subj = serials[row].0;
+                    let subj_in = members.contains(&subj);
+                    let tgt_in = members.contains(&target_serial);
+                    if subj_in && tgt_in && subj != target_serial {
+                        cohesion_sum -= 500;
+                        cohesion_count += 1;
+                    } else if !subj_in
+                        && subj != collective
+                        && (target_serial == collective || tgt_in)
+                    {
+                        hostile_pressure = hostile_pressure.saturating_add(100);
+                    }
+                }
+            }
+        });
+
+        let q_allied = self
+            .world
+            .query::<&SerialComponent>()
+            .with((AlliedWith::id(), flecs::Wildcard::ID))
+            .build();
+        q_allied.run(|mut it| {
+            while it.next() {
+                let target_id = it.pair(1).second_id().id();
+                let Some(target_serial) = self.serial_of(target_id) else {
+                    continue;
+                };
+                let serials = it.field::<SerialComponent>(0);
+                for row in it.iter() {
+                    let subj = serials[row].0;
+                    if members.contains(&subj)
+                        && members.contains(&target_serial)
+                        && subj != target_serial
+                    {
+                        cohesion_sum += 250;
+                        cohesion_count += 1;
+                    }
+                }
+            }
+        });
+
+        // Factor in nearby/linked active crises on threat.
+        for (crisis_serial, crisis) in self.crises() {
+            if crisis_serial == collective
+                || self
+                    .world
+                    .entity_from_id(c_id)
+                    .has((HostileTo::id(), self.lookup_id(crisis_serial)?))
+                || self
+                    .world
+                    .entity_from_id(c_id)
+                    .has((CollectiveMember::id(), self.lookup_id(crisis_serial)?))
+            {
+                let contrib = if crisis_serial == collective {
+                    u32::from(crisis.intensity)
+                } else {
+                    u32::from(crisis.intensity / 2)
+                };
+                hostile_pressure = hostile_pressure.saturating_add(contrib);
+            }
+        }
+
+        let cohesion = if cohesion_count > 0 {
+            (cohesion_sum / cohesion_count).clamp(i64::from(OPINION_MIN), i64::from(OPINION_MAX))
+                as i16
+        } else {
+            0
+        };
+        let reputation = if rep_count > 0 {
+            (rep_sum / rep_count).clamp(i64::from(OPINION_MIN), i64::from(OPINION_MAX)) as i16
+        } else {
+            0
+        };
+        let wealth = incoming_wealth.saturating_sub(outgoing_wealth);
+        let threat = u16::try_from(hostile_pressure).unwrap_or(u16::MAX);
+        let morale = (i32::from(cohesion) + i32::from(reputation) / 2
+            - i32::from(threat.min(1000)) / 2)
+            .clamp(i32::from(OPINION_MIN), i32::from(OPINION_MAX)) as i16;
+
+        let updated = Collective {
+            kind: existing.kind,
+            cohesion,
+            wealth,
+            reputation,
+            threat,
+            morale,
+            member_count,
+        };
+        self.set_component(
+            collective,
+            c_id,
+            SnapshotComponent::Collective(updated.clone()),
+        );
+        Ok(updated)
+    }
+
+    // ---- Tiered Minds & Chronicle Items (RFC-0018) ----
+
+    /// Assigns or initializes a [`Mind`] component on `serial` (mobile, collective, or crisis),
+    /// preserving any existing `renown` and `last_wake_tick`.
+    pub fn assign_mind(
+        &mut self,
+        serial: Serial,
+        tier: MindTier,
+        budget: u16,
+        plan_due_tick: u64,
+    ) -> Result<Mind, EcsrError> {
+        let id = self.lookup_id(serial)?;
+        let existing = self.world.entity_from_id(id).try_get::<&Mind>(|m| *m);
+        let mind = Mind {
+            tier,
+            plan_due_tick,
+            last_wake_tick: existing.map_or(0, |m| m.last_wake_tick),
+            budget_remaining: budget,
+            renown: existing.map_or(0, |m| m.renown),
+        };
+        self.set_component(serial, id, SnapshotComponent::Mind(mind));
+        Ok(mind)
+    }
+
+    /// Updates the [`MindTier`] of an existing [`Mind`] on `serial`.
+    pub fn set_mind_tier(&mut self, serial: Serial, new_tier: MindTier) -> Result<Mind, EcsrError> {
+        let id = self.lookup_id(serial)?;
+        let current = self
+            .world
+            .entity_from_id(id)
+            .try_get::<&Mind>(|m| *m)
+            .ok_or(EcsrError::NotAMind(serial))?;
+        let next = Mind {
+            tier: new_tier,
+            ..current
+        };
+        self.set_component(serial, id, SnapshotComponent::Mind(next));
+        Ok(next)
+    }
+
+    /// Writes `mind` onto `serial` through the fact-emitting primitive.
+    pub fn set_mind(&mut self, serial: Serial, mind: Mind) -> Result<(), EcsrError> {
+        let id = self.lookup_id(serial)?;
+        self.set_component(serial, id, SnapshotComponent::Mind(mind));
+        Ok(())
+    }
+
+    /// Reads the [`Mind`] component of `serial`, if it has one.
+    pub fn mind(&self, serial: Serial) -> Result<Option<Mind>, EcsrError> {
+        let id = self.lookup_id(serial)?;
+        Ok(self.world.entity_from_id(id).try_get::<&Mind>(|m| *m))
+    }
+
+    /// Every entity carrying a [`Mind`], sorted by serial.
+    #[must_use]
+    pub fn minds(&self) -> Vec<(Serial, Mind)> {
+        let mut out = Vec::new();
+        self.world
+            .query::<(&SerialComponent, &Mind)>()
+            .build()
+            .each(|(serial, mind)| out.push((serial.0, *mind)));
+        out.sort_by_key(|(serial, _)| *serial);
+        out
+    }
+
+    /// Adjusts `serial`'s [`Mind::renown`] by signed `delta`, saturating at `0..=u32::MAX`.
+    pub fn adjust_renown(&mut self, serial: Serial, delta: i32) -> Result<u32, EcsrError> {
+        let id = self.lookup_id(serial)?;
+        let current = self
+            .world
+            .entity_from_id(id)
+            .try_get::<&Mind>(|m| *m)
+            .ok_or(EcsrError::NotAMind(serial))?;
+        let renown = if delta >= 0 {
+            current.renown.saturating_add(delta.unsigned_abs())
+        } else {
+            current.renown.saturating_sub(delta.unsigned_abs())
+        };
+        let next = Mind { renown, ..current };
+        self.set_component(serial, id, SnapshotComponent::Mind(next));
+        Ok(renown)
+    }
+
+    /// Adjusts `subject`'s signed [`Opinion`] of `target` by `delta`, clamped to
+    /// `OPINION_MIN..=OPINION_MAX`.
+    pub fn adjust_opinion(
+        &mut self,
+        subject: Serial,
+        target: Serial,
+        delta: i16,
+    ) -> Result<i16, EcsrError> {
+        let current = self.opinion_of(subject, target)?.unwrap_or(0);
+        let next = current
+            .saturating_add(delta)
+            .clamp(OPINION_MIN, OPINION_MAX);
+        self.set_opinion(subject, target, next)?;
+        Ok(next)
+    }
+
+    /// Spawns a physical readable UO chronicle book item (`"chronicle_book"`, UO art graphic
+    /// `0x0FF2 < 0x4000`) on the ground at `pos` in `facet` carrying a [`ChronicleEntry`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn spawn_chronicle_book(
+        &mut self,
+        chronicler: Serial,
+        facet: Facet,
+        pos: Point3D,
+        title: String,
+        body: String,
+        recorded_tick: u64,
+        source_op_id: i64,
+    ) -> Result<Serial, EcsrError> {
+        self.lookup_id(chronicler)?;
+        if !self.is_item_type("chronicle_book") {
+            self.define_item_type(
+                "chronicle_book",
+                &[
+                    SnapshotComponent::Body(Body(0x0FF2)),
+                    SnapshotComponent::Hue(Hue(0x0482)),
+                    SnapshotComponent::Name(Name("Chronicle Book".to_string())),
+                    SnapshotComponent::Weight(Weight(1)),
+                ],
+            )?;
+        }
+        let item = self.spawn_ground_item("chronicle_book", facet, pos, 1, None)?;
+        let id = self.lookup_id(item)?;
+        self.set_component(item, id, SnapshotComponent::Name(Name(title.clone())));
+        self.set_component(
+            item,
+            id,
+            SnapshotComponent::ChronicleEntry(ChronicleEntry {
+                title,
+                body,
+                recorded_tick,
+                source_op_id,
+            }),
+        );
+        Ok(item)
+    }
+
+    /// Reads the [`ChronicleEntry`] of `item`, if it has one.
+    pub fn chronicle_entry(&self, item: Serial) -> Result<Option<ChronicleEntry>, EcsrError> {
+        let id = self.lookup_id(item)?;
+        Ok(self
+            .world
+            .entity_from_id(id)
+            .try_get::<&ChronicleEntry>(|c| c.clone()))
+    }
+
+    /// Every entity carrying a [`ChronicleEntry`], sorted by serial.
+    #[must_use]
+    pub fn chronicle_entries(&self) -> Vec<(Serial, ChronicleEntry)> {
+        let mut out = Vec::new();
+        self.world
+            .query::<(&SerialComponent, &ChronicleEntry)>()
+            .build()
+            .each(|(serial, entry)| out.push((serial.0, entry.clone())));
+        out.sort_by_key(|(serial, _)| *serial);
+        out
+    }
+
+    /// Display name of any entity, if set or inherited.
+    #[must_use]
+    pub fn entity_name(&self, serial: Serial) -> Option<String> {
+        let id = self.by_serial.get(&serial).copied()?;
+        self.world
+            .entity_from_id(id)
+            .try_get::<&Name>(|n| n.0.clone())
+    }
+
+    /// `(facet, pos)` of any positioned entity (mobile, item, or crisis).
+    #[must_use]
+    pub fn entity_placement(&self, serial: Serial) -> Option<(Facet, Point3D)> {
+        let id = self.by_serial.get(&serial).copied()?;
+        let view = self.world.entity_from_id(id);
+        let facet = self.facet_of_entity(id)?;
+        let pos = view.try_get::<&Position>(|p| p.0)?;
+        Some((facet, pos))
+    }
+
+    /// Direct social/economic relations held by `subject`, sorted deterministically by
+    /// [`SnapshotRelation::sort_key`]. Runs in `O(degree(subject))` without scanning the world.
+    pub fn social_relations_of(&self, subject: Serial) -> Result<Vec<SnapshotRelation>, EcsrError> {
+        let s_id = self.lookup_id(subject)?;
+        let view = self.world.entity_from_id(s_id);
+        let mut out = Vec::new();
+        for kind in [
+            RelationKind::Knows,
+            RelationKind::TradesWith,
+            RelationKind::HostileTo,
+            RelationKind::AlliedWith,
+        ] {
+            let mut index = 0;
+            while let Some(target) = relation_target(view, kind, index) {
+                index += 1;
+                if let Some(target_rel) = self.relation_target_of(target.id()) {
+                    out.push(SnapshotRelation {
+                        subject,
+                        kind,
+                        target: target_rel,
+                        data: None,
+                    });
+                }
+            }
+        }
+        self.collect_subject_pair_relations::<Opinion, _>(
+            s_id,
+            subject,
+            RelationKind::Opinion,
+            &mut out,
+            |op| RelationData::Opinion(op.score()),
+        );
+        self.collect_subject_pair_relations::<Owes, _>(
+            s_id,
+            subject,
+            RelationKind::Owes,
+            &mut out,
+            |ow| RelationData::Owes(ow.amount()),
+        );
+        self.collect_subject_pair_relations::<CollectiveMember, _>(
+            s_id,
+            subject,
+            RelationKind::CollectiveMember,
+            &mut out,
+            |cm| RelationData::CollectiveMember(cm.0),
+        );
+        out.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
+        out.dedup();
+        Ok(out)
+    }
+
+    fn collect_subject_pair_relations<T, F>(
+        &self,
+        subject_id: Entity,
+        subject: Serial,
+        kind: RelationKind,
+        out: &mut Vec<SnapshotRelation>,
+        extract: F,
+    ) where
+        T: ComponentId + ComponentType<Struct> + DataComponent,
+        F: Fn(&T::UnderlyingType) -> RelationData,
+    {
+        let q = self
+            .world
+            .query::<&SerialComponent>()
+            .with((T::entity_id(&self.world), flecs::Wildcard::ID))
+            .set_src(subject_id)
+            .build();
+        q.run(|mut it| {
+            while it.next() {
+                let target_id = it.pair(1).second_id().id();
+                let Some(target_rel) = self.relation_target_of(target_id) else {
+                    continue;
+                };
+                for row in it.iter() {
+                    let val = it.field_at::<T>(1, row);
+                    out.push(SnapshotRelation {
+                        subject,
+                        kind,
+                        target: target_rel.clone(),
+                        data: Some(extract(&*val)),
+                    });
+                }
+            }
+        });
+    }
+
+    fn read_pair_data<T>(&self, subject_id: Entity, target_id: Entity) -> Option<T>
+    where
+        T: ComponentId<UnderlyingType = T> + ComponentType<Struct> + DataComponent + Clone,
+    {
+        let q = self
+            .world
+            .query::<()>()
+            .with((T::entity_id(&self.world), target_id))
+            .set_src(subject_id)
+            .build();
+        let mut found = None;
+        q.run(|mut it| {
+            while it.next() {
+                found = Some((*it.field_at::<T>(0, 0usize)).clone());
+            }
+        });
+        found
     }
 
     /// Queries all item serials directly `(ContainedIn, container)`.
@@ -1649,6 +2723,9 @@ impl EcsrWorld {
             return Err(EcsrError::AlreadyHolding { mobile, held });
         }
         let view = self.world.entity_from_id(item_id);
+        if view.has(TerrainMark::id()) {
+            return Err(EcsrError::NotLiftable(item));
+        }
         if view.has((HeldBy::id(), flecs::Wildcard::id())) {
             return Err(EcsrError::ItemAlreadyHeld(item));
         }
@@ -1777,6 +2854,525 @@ impl EcsrWorld {
         Ok(Some(item))
     }
 
+    /// Destroys a physical item entity, despawning it from the world and cleaning up all
+    /// relationships pointing to or from it (such as `BackedBy`, `IssuedBy`, `ContainedIn`,
+    /// `EquippedBy`, `HeldBy`), emitting `Fact::Despawn`.
+    ///
+    /// # Errors
+    /// [`EcsrError::UnknownSerial`] or [`EcsrError::NotAnItem`] if `item` is not a live item.
+    pub fn destroy_item(&mut self, item: Serial) -> Result<(), EcsrError> {
+        self.require_item(item)?;
+        self.despawn(item)
+    }
+
+    /// Equips `item` onto `wearer` at `layer` on behalf of `mobile`.
+    ///
+    /// If `mobile` currently holds `item` on its cursor, performs [`Self::drop_item_equip`];
+    /// otherwise validates that `mobile` and `wearer` are mobiles, `item` is not held by
+    /// anyone else, and `layer` is free on `wearer`, then equips it.
+    pub fn equip_item_as(
+        &mut self,
+        mobile: Serial,
+        item: Serial,
+        wearer: Serial,
+        layer: Layer,
+    ) -> Result<(), EcsrError> {
+        if self.held_item(mobile) == Some(item) {
+            return self.drop_item_equip(mobile, item, wearer, layer);
+        }
+        self.require_mobile(mobile)?;
+        let item_id = self.require_item(item)?;
+        self.require_mobile(wearer)?;
+        if self
+            .world
+            .entity_from_id(item_id)
+            .has((HeldBy::id(), flecs::Wildcard::id()))
+        {
+            return Err(EcsrError::ItemAlreadyHeld(item));
+        }
+        if self
+            .equipped_items(wearer)?
+            .iter()
+            .any(|&(_, taken)| taken == layer)
+        {
+            return Err(EcsrError::LayerOccupied {
+                mobile: wearer,
+                layer,
+            });
+        }
+        self.equip_item(item, wearer, layer)
+    }
+
+    /// Issues an authentic (initially unsealed) physical claim document in the world.
+    ///
+    /// Links `(document, IssuedBy, issuer)` and `(claim.subject, BackedBy, document)` and
+    /// places the document at `placement`. Validates everything before mutating.
+    pub fn issue_document(
+        &mut self,
+        issuer: Serial,
+        prefab: Option<&str>,
+        name: impl Into<String>,
+        mut claim: ClaimRecord,
+        placement: DocumentPlacement,
+    ) -> Result<Serial, EcsrError> {
+        let issuer_id = self.lookup_id(issuer)?;
+        let subject_id = self.lookup_id(claim.subject)?;
+        self.lookup_id(claim.beneficiary)?;
+        self.validate_document_args(prefab, placement)?;
+
+        claim.revoked = false;
+        let doc = self.serials.alloc_item()?;
+        let doc_id = self.spawn_entity(doc, false, prefab);
+        self.set_component(doc, doc_id, SnapshotComponent::Name(Name(name.into())));
+        self.init_material_state_if_applicable(doc, doc_id);
+        self.set_component(doc, doc_id, SnapshotComponent::ClaimRecord(claim.clone()));
+        self.relate(doc, doc_id, RelationKind::IssuedBy, issuer_id);
+        self.relate(claim.subject, subject_id, RelationKind::BackedBy, doc_id);
+        self.apply_document_placement(doc, doc_id, placement)?;
+        Ok(doc)
+    }
+
+    /// Strikes an authentic intact [`AuthoritySeal`] from `issuer` onto `document` and updates
+    /// `(document, IssuedBy, issuer)`.
+    pub fn seal_document(&mut self, issuer: Serial, document: Serial) -> Result<(), EcsrError> {
+        let issuer_id = self.lookup_id(issuer)?;
+        let doc_id = self.require_item(document)?;
+        self.set_component(
+            document,
+            doc_id,
+            SnapshotComponent::AuthoritySeal(AuthoritySeal {
+                issuer,
+                intact: true,
+                forged_quality: None,
+            }),
+        );
+        self.relate(document, doc_id, RelationKind::IssuedBy, issuer_id);
+        Ok(())
+    }
+
+    /// Fabricates a counterfeit physical claim document with a forged [`AuthoritySeal`]
+    /// purporting to come from `purported_issuer` with craftsmanship `forged_quality` (`0..=1000`).
+    ///
+    /// Links `(document, IssuedBy, forger)` and `(claim.subject, BackedBy, document)` and places
+    /// the document at `placement`. Validates everything before mutating.
+    #[allow(clippy::too_many_arguments)]
+    pub fn forge_document(
+        &mut self,
+        forger: Serial,
+        purported_issuer: Serial,
+        prefab: Option<&str>,
+        name: impl Into<String>,
+        mut claim: ClaimRecord,
+        forged_quality: u16,
+        placement: DocumentPlacement,
+    ) -> Result<Serial, EcsrError> {
+        if forged_quality > MAX_SEAL_QUALITY {
+            return Err(EcsrError::InvalidForgedQuality(forged_quality));
+        }
+        let forger_id = self.lookup_id(forger)?;
+        self.lookup_id(purported_issuer)?;
+        let subject_id = self.lookup_id(claim.subject)?;
+        self.lookup_id(claim.beneficiary)?;
+        self.validate_document_args(prefab, placement)?;
+
+        claim.revoked = false;
+        let doc = self.serials.alloc_item()?;
+        let doc_id = self.spawn_entity(doc, false, prefab);
+        self.set_component(doc, doc_id, SnapshotComponent::Name(Name(name.into())));
+        self.init_material_state_if_applicable(doc, doc_id);
+        self.set_component(doc, doc_id, SnapshotComponent::ClaimRecord(claim.clone()));
+        self.set_component(
+            doc,
+            doc_id,
+            SnapshotComponent::AuthoritySeal(AuthoritySeal {
+                issuer: purported_issuer,
+                intact: true,
+                forged_quality: Some(forged_quality),
+            }),
+        );
+        self.relate(doc, doc_id, RelationKind::IssuedBy, forger_id);
+        self.relate(claim.subject, subject_id, RelationKind::BackedBy, doc_id);
+        self.apply_document_placement(doc, doc_id, placement)?;
+        Ok(doc)
+    }
+
+    /// Breaks the [`AuthoritySeal`] on `document`, rendering the seal no longer intact.
+    pub fn break_seal(&mut self, actor: Serial, document: Serial) -> Result<(), EcsrError> {
+        self.lookup_id(actor)?;
+        let doc_id = self.require_item(document)?;
+        let seal = self
+            .world
+            .entity_from_id(doc_id)
+            .try_get::<&AuthoritySeal>(|s| *s)
+            .ok_or(EcsrError::MissingSeal(document))?;
+        if !seal.intact {
+            return Err(EcsrError::SealAlreadyBroken(document));
+        }
+        self.set_component(
+            document,
+            doc_id,
+            SnapshotComponent::AuthoritySeal(AuthoritySeal {
+                intact: false,
+                ..seal
+            }),
+        );
+        Ok(())
+    }
+
+    /// Revokes the [`ClaimRecord`] on `document`.
+    pub fn revoke_claim(&mut self, actor: Serial, document: Serial) -> Result<(), EcsrError> {
+        self.lookup_id(actor)?;
+        let doc_id = self.require_item(document)?;
+        let mut claim = self
+            .world
+            .entity_from_id(doc_id)
+            .try_get::<&ClaimRecord>(|c| c.clone())
+            .ok_or(EcsrError::MissingClaim(document))?;
+        if claim.revoked {
+            return Err(EcsrError::ClaimAlreadyRevoked(document));
+        }
+        claim.revoked = true;
+        self.set_component(document, doc_id, SnapshotComponent::ClaimRecord(claim));
+        Ok(())
+    }
+
+    /// Destroys a physical document item on behalf of `actor`, despawning it and severing
+    /// `BackedBy` links automatically.
+    pub fn destroy_document(&mut self, actor: Serial, document: Serial) -> Result<(), EcsrError> {
+        self.lookup_id(actor)?;
+        self.destroy_item(document)
+    }
+
+    /// Resolves who physically controls `doc_serial` through `HeldBy`, `EquippedBy`,
+    /// `ContainedIn` chains, or `Position`/`InFacet`.
+    pub fn effective_claim_holder(&self, doc_serial: Serial) -> Result<ClaimControl, EcsrError> {
+        let mut current_id = self.require_item(doc_serial)?;
+        let mut via_container = None;
+        for _ in 0..128 {
+            let view = self.world.entity_from_id(current_id);
+            if let Some(holder) = view.target(HeldBy::id(), 0) {
+                return Ok(ClaimControl::HeldOnCursor {
+                    mobile: self
+                        .serial_of(holder.id())
+                        .ok_or(EcsrError::UnknownSerial(doc_serial))?,
+                    via_container,
+                });
+            }
+            if let Some(wearer) = view.target(EquippedBy::id(), 0) {
+                return Ok(ClaimControl::PossessedBy {
+                    mobile: self
+                        .serial_of(wearer.id())
+                        .ok_or(EcsrError::UnknownSerial(doc_serial))?,
+                    via_container,
+                });
+            }
+            if let Some(container) = view.target(ContainedIn::id(), 0) {
+                if via_container.is_none() {
+                    via_container = self.serial_of(container.id());
+                }
+                current_id = container.id();
+                continue;
+            }
+            if let (Some(facet), Some(pos)) = (
+                self.facet_of_entity(current_id),
+                view.try_get::<&Position>(|p| p.0),
+            ) {
+                return Ok(ClaimControl::OnGround {
+                    facet,
+                    pos,
+                    via_container,
+                });
+            }
+            return Ok(ClaimControl::Unplaced);
+        }
+        Ok(ClaimControl::Unplaced)
+    }
+
+    /// Returns all physical document serials currently backing `entity` via `(entity, BackedBy, doc)`,
+    /// sorted by serial.
+    pub fn claims_backing(&self, entity: Serial) -> Result<Vec<Serial>, EcsrError> {
+        let id = self.lookup_id(entity)?;
+        let view = self.world.entity_from_id(id);
+        let mut out = Vec::new();
+        let mut index = 0;
+        while let Some(target) = view.target(BackedBy::id(), index) {
+            index += 1;
+            if let Some(doc_serial) = self.serial_of(target.id()) {
+                out.push(doc_serial);
+            }
+        }
+        out.sort_unstable();
+        Ok(out)
+    }
+
+    /// Reads the [`ClaimRecord`] on `doc_serial`, if it owns one.
+    pub fn claim_record(&self, doc_serial: Serial) -> Result<Option<ClaimRecord>, EcsrError> {
+        let id = self.require_item(doc_serial)?;
+        Ok(self
+            .world
+            .entity_from_id(id)
+            .try_get::<&ClaimRecord>(|c| c.clone()))
+    }
+
+    /// Reads the [`AuthoritySeal`] on `doc_serial`, if it owns one.
+    pub fn authority_seal(&self, doc_serial: Serial) -> Result<Option<AuthoritySeal>, EcsrError> {
+        let id = self.require_item(doc_serial)?;
+        Ok(self
+            .world
+            .entity_from_id(id)
+            .try_get::<&AuthoritySeal>(|s| *s))
+    }
+
+    /// Reads the entity recorded by `(doc_serial, IssuedBy, entity)`, if any.
+    pub fn issued_by(&self, doc_serial: Serial) -> Result<Option<Serial>, EcsrError> {
+        let id = self.require_item(doc_serial)?;
+        let target = self.world.entity_from_id(id).target(IssuedBy::id(), 0);
+        Ok(target.and_then(|t| self.serial_of(t.id())))
+    }
+
+    /// Pure deterministic inspection of a physical claim document against `scrutiny_skill`.
+    ///
+    /// Evaluates seal authenticity (`None` vs `Some(quality)` vs `scrutiny_skill`), seal
+    /// intactness, revocation status, custody/control chain, `(entity, BackedBy, doc)` links,
+    /// and builds a diegetic UO RP description string.
+    pub fn inspect_claim(
+        &self,
+        doc_serial: Serial,
+        scrutiny_skill: u16,
+    ) -> Result<ClaimInspection, EcsrError> {
+        let doc_id = self.require_item(doc_serial)?;
+        let view = self.world.entity_from_id(doc_id);
+        let doc_name = view
+            .try_get::<&Name>(|n| n.0.clone())
+            .unwrap_or_else(|| "document".to_string());
+        let claim = view.try_get::<&ClaimRecord>(|c| c.clone());
+        let seal = view.try_get::<&AuthoritySeal>(|s| *s);
+        let issued_by = view
+            .target(IssuedBy::id(), 0)
+            .and_then(|t| self.serial_of(t.id()));
+        let mut backed_entities = Vec::new();
+        self.world
+            .query::<&SerialComponent>()
+            .with((BackedBy::id(), doc_id))
+            .build()
+            .each(|s| backed_entities.push(s.0));
+        backed_entities.sort_unstable();
+        let holder = self.effective_claim_holder(doc_serial)?;
+
+        let seal_intact = seal.is_some_and(|s| s.intact);
+        let verdict = match seal {
+            None => SealVerdict::Unsealed,
+            Some(AuthoritySeal {
+                forged_quality: None,
+                intact: true,
+                ..
+            }) => SealVerdict::AuthenticIntact,
+            Some(AuthoritySeal {
+                forged_quality: None,
+                intact: false,
+                ..
+            }) => SealVerdict::AuthenticBroken,
+            Some(AuthoritySeal {
+                forged_quality: Some(quality),
+                ..
+            }) => {
+                if scrutiny_skill >= quality {
+                    SealVerdict::DetectedForgery { quality }
+                } else {
+                    SealVerdict::ConvincingForgery { quality }
+                }
+            }
+        };
+
+        let active_claim = claim.as_ref().is_some_and(|c| !c.revoked);
+        let appears_enforceable = active_claim
+            && seal_intact
+            && matches!(
+                verdict,
+                SealVerdict::AuthenticIntact | SealVerdict::ConvincingForgery { .. }
+            );
+        let objectively_authentic = active_claim && verdict == SealVerdict::AuthenticIntact;
+
+        let description = self.format_claim_description(
+            doc_serial,
+            &doc_name,
+            claim.as_ref(),
+            seal.as_ref(),
+            verdict,
+            holder,
+            scrutiny_skill,
+        );
+
+        Ok(ClaimInspection {
+            document: doc_serial,
+            claim,
+            seal,
+            issued_by,
+            backed_entities,
+            holder,
+            seal_intact,
+            verdict,
+            appears_enforceable,
+            objectively_authentic,
+            description,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn format_claim_description(
+        &self,
+        doc_serial: Serial,
+        doc_name: &str,
+        claim: Option<&ClaimRecord>,
+        seal: Option<&AuthoritySeal>,
+        verdict: SealVerdict,
+        holder: ClaimControl,
+        scrutiny_skill: u16,
+    ) -> String {
+        let label_of = |serial: Serial| -> String {
+            self.by_serial
+                .get(&serial)
+                .and_then(|&id| {
+                    self.world
+                        .entity_from_id(id)
+                        .try_get::<&Name>(|n| n.0.clone())
+                })
+                .map_or_else(|| serial.to_string(), |name| format!("{name} ({serial})"))
+        };
+        let claim_part = match claim {
+            Some(c) => format!(
+                "'{}' [{} -> {}, {}gp{}]",
+                c.claim_label,
+                label_of(c.subject),
+                label_of(c.beneficiary),
+                c.obligation_amount,
+                if c.revoked { ", REVOKED" } else { "" }
+            ),
+            None => "no written claim".to_string(),
+        };
+        let seal_part = match (seal, verdict) {
+            (None, _) => "unsealed parchment".to_string(),
+            (Some(s), SealVerdict::AuthenticIntact) => {
+                format!("intact wax seal of {}", label_of(s.issuer))
+            }
+            (Some(s), SealVerdict::AuthenticBroken) => {
+                format!("BROKEN wax seal of {}", label_of(s.issuer))
+            }
+            (Some(s), SealVerdict::DetectedForgery { quality }) => format!(
+                "COUNTERFEIT seal purporting to be {} DETECTED (quality {quality} vs scrutiny {scrutiny_skill}{})",
+                label_of(s.issuer),
+                if s.intact { "" } else { ", seal broken" }
+            ),
+            (Some(s), SealVerdict::ConvincingForgery { quality }) => format!(
+                "{} wax seal purporting to be {} (passes scrutiny {scrutiny_skill}, forged quality {quality})",
+                if s.intact { "intact" } else { "BROKEN" },
+                label_of(s.issuer),
+            ),
+            (Some(s), SealVerdict::Unsealed) => format!("unsealed ({})", label_of(s.issuer)),
+        };
+        let custody_part = match holder {
+            ClaimControl::HeldOnCursor {
+                mobile,
+                via_container: Some(c),
+            } => format!("held on cursor by {} via container {c}", label_of(mobile)),
+            ClaimControl::HeldOnCursor {
+                mobile,
+                via_container: None,
+            } => format!("held on cursor by {}", label_of(mobile)),
+            ClaimControl::PossessedBy {
+                mobile,
+                via_container: Some(c),
+            } => format!("carried by {} inside {}", label_of(mobile), label_of(c)),
+            ClaimControl::PossessedBy {
+                mobile,
+                via_container: None,
+            } => format!("equipped by {}", label_of(mobile)),
+            ClaimControl::OnGround {
+                facet,
+                pos,
+                via_container: Some(c),
+            } => format!(
+                "resting in {} at {facet:?} ({}, {}, {})",
+                label_of(c),
+                pos.x,
+                pos.y,
+                pos.z
+            ),
+            ClaimControl::OnGround {
+                facet,
+                pos,
+                via_container: None,
+            } => format!(
+                "lying on ground at {facet:?} ({}, {}, {})",
+                pos.x, pos.y, pos.z
+            ),
+            ClaimControl::Unplaced => "unplaced".to_string(),
+        };
+        format!("{doc_name} ({doc_serial}): {claim_part}; {seal_part}; {custody_part}.")
+    }
+
+    fn validate_document_args(
+        &self,
+        prefab: Option<&str>,
+        placement: DocumentPlacement,
+    ) -> Result<(), EcsrError> {
+        if let Some(name) = prefab {
+            if !self.prefabs.contains_key(name) {
+                return Err(EcsrError::UnknownPrefab(name.to_string()));
+            }
+            if !self.is_item_type(name) {
+                return Err(EcsrError::NotAnItemType(name.to_string()));
+            }
+        }
+        match placement {
+            DocumentPlacement::Ground { facet, pos } => {
+                self.facet_entity(facet, pos)?;
+            }
+            DocumentPlacement::Container { container } => {
+                self.lookup_id(container)?;
+            }
+            DocumentPlacement::Equipped { mobile, layer } => {
+                self.require_mobile(mobile)?;
+                if self
+                    .equipped_items(mobile)?
+                    .iter()
+                    .any(|&(_, taken)| taken == layer)
+                {
+                    return Err(EcsrError::LayerOccupied { mobile, layer });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn apply_document_placement(
+        &mut self,
+        doc: Serial,
+        doc_id: Entity,
+        placement: DocumentPlacement,
+    ) -> Result<(), EcsrError> {
+        match placement {
+            DocumentPlacement::Ground { facet, pos } => {
+                let facet_id = self.facet_entity(facet, pos)?;
+                self.set_component(doc, doc_id, SnapshotComponent::Position(Position(pos)));
+                self.relate(doc, doc_id, RelationKind::InFacet, facet_id);
+                self.sync_grid(doc, doc_id);
+            }
+            DocumentPlacement::Container { container } => {
+                let container_id = self.lookup_id(container)?;
+                self.relate(doc, doc_id, RelationKind::ContainedIn, container_id);
+                self.sync_grid(doc, doc_id);
+            }
+            DocumentPlacement::Equipped { mobile, layer } => {
+                let mobile_id = self.require_mobile(mobile)?;
+                self.relate(doc, doc_id, RelationKind::EquippedBy, mobile_id);
+                self.set_component(doc, doc_id, SnapshotComponent::EquipSlot(EquipSlot(layer)));
+                self.sync_grid(doc, doc_id);
+            }
+        }
+        Ok(())
+    }
+
     /// Exports the whole world as a deterministic, lossless [`WorldSnapshot`].
     ///
     /// Only instance-owned components are written. What an instance shares through `IsA` stays
@@ -1814,7 +3410,7 @@ impl EcsrWorld {
                 prefab,
                 components: owned_components(view),
             });
-            for kind in ALL_RELATIONS {
+            for kind in TAG_RELATIONS {
                 let mut index = 0;
                 while let Some(target) = relation_target(view, kind, index) {
                     index += 1;
@@ -1823,11 +3419,23 @@ impl EcsrWorld {
                             subject: serial,
                             kind,
                             target,
+                            data: None,
                         });
                     }
                 }
             }
         }
+        self.collect_pair_relations::<Opinion, _>(RelationKind::Opinion, &mut relations, |op| {
+            RelationData::Opinion(op.score())
+        });
+        self.collect_pair_relations::<Owes, _>(RelationKind::Owes, &mut relations, |ow| {
+            RelationData::Owes(ow.amount())
+        });
+        self.collect_pair_relations::<CollectiveMember, _>(
+            RelationKind::CollectiveMember,
+            &mut relations,
+            |cm| RelationData::CollectiveMember(cm.0),
+        );
         relations.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
         relations.dedup();
 
@@ -1867,11 +3475,12 @@ impl EcsrWorld {
         let mut seen = BTreeSet::new();
         for entity in &snapshot.entities {
             let serial = entity.serial;
-            let range_ok =
-                (entity.mobile && serial.is_mobile()) || (entity.item && serial.is_item());
-            if !range_ok || entity.mobile == entity.item {
+            let range_ok = (entity.mobile && !entity.item && serial.is_mobile())
+                || (entity.item && !entity.mobile && serial.is_item())
+                || (!entity.mobile && !entity.item && serial.is_social());
+            if !range_ok {
                 return Err(invalid(format!(
-                    "{serial} has an inconsistent mobile/item kind"
+                    "{serial} has an inconsistent mobile/item/social kind"
                 )));
             }
             if !seen.insert(serial) {
@@ -1880,7 +3489,7 @@ impl EcsrWorld {
             let view = world.world.entity().set(SerialComponent(serial));
             if entity.mobile {
                 view.add(MobileTag);
-            } else {
+            } else if entity.item {
                 view.add(ItemTag);
             }
             if let Some(prefab) = &entity.prefab {
@@ -1895,6 +3504,7 @@ impl EcsrWorld {
         }
 
         for relation in &snapshot.relations {
+            validate_relation_data(relation.kind, relation.data).map_err(invalid)?;
             let subject = world
                 .by_serial
                 .get(&relation.subject)
@@ -1912,7 +3522,12 @@ impl EcsrWorld {
                     .ok_or_else(|| invalid(format!("unknown facet {facet:?}")))?,
                 RelationTarget::Faction(name) => world.ensure_faction(name),
             };
-            add_relation(world.world.entity_from_id(subject), relation.kind, target);
+            add_relation_with_data(
+                world.world.entity_from_id(subject),
+                relation.kind,
+                target,
+                relation.data,
+            );
         }
 
         world.serials = SerialAllocator::from_cursors(snapshot.cursors);
@@ -1980,7 +3595,7 @@ impl EcsrWorld {
         }
     }
 
-    fn facet_entity(&self, facet: Facet, pos: Point3D) -> Result<Entity, EcsrError> {
+    pub(crate) fn facet_entity(&self, facet: Facet, pos: Point3D) -> Result<Entity, EcsrError> {
         let (width, height) = facet.dimensions();
         if pos.x >= width || pos.y >= height {
             return Err(EcsrError::OutOfFacet {
@@ -2024,7 +3639,12 @@ impl EcsrWorld {
 
     /// Creates a serialised entity with its marker tag and `IsA` link, and indexes it.
     /// An unknown `prefab` is ignored, as the public spawners always did.
-    fn spawn_entity(&mut self, serial: Serial, mobile: bool, prefab: Option<&str>) -> Entity {
+    pub(crate) fn spawn_entity(
+        &mut self,
+        serial: Serial,
+        mobile: bool,
+        prefab: Option<&str>,
+    ) -> Entity {
         let view = self.world.entity().set(SerialComponent(serial));
         if mobile {
             view.add(MobileTag);
@@ -2049,6 +3669,26 @@ impl EcsrWorld {
         id
     }
 
+    /// Creates a serialised non-wire social entity (collective or crisis) and indexes it.
+    fn spawn_social_entity(&mut self, serial: Serial, prefab: Option<&str>) -> Entity {
+        let view = self.world.entity().set(SerialComponent(serial));
+        let prefab = prefab.and_then(|name| {
+            self.prefabs
+                .get_key_value(name)
+                .map(|(name, &id)| (name.clone(), id))
+        });
+        if let Some((_, prefab_id)) = &prefab {
+            view.is_a(*prefab_id);
+        }
+        let id = view.id();
+        self.by_serial.insert(serial, id);
+        self.record(Fact::SpawnSocial {
+            serial,
+            prefab: prefab.map(|(name, _)| name),
+        });
+        id
+    }
+
     /// Destroys an entity and unindexes it, emitting nothing (callers record the despawn).
     fn despawn_entity(&mut self, serial: Serial) -> Result<(), EcsrError> {
         let id = self
@@ -2060,7 +3700,12 @@ impl EcsrWorld {
         Ok(())
     }
 
-    fn set_component(&mut self, serial: Serial, id: Entity, component: SnapshotComponent) {
+    pub(crate) fn set_component(
+        &mut self,
+        serial: Serial,
+        id: Entity,
+        component: SnapshotComponent,
+    ) {
         apply_components(
             self.world.entity_from_id(id),
             core::slice::from_ref(&component),
@@ -2076,15 +3721,34 @@ impl EcsrWorld {
         }
     }
 
-    /// Adds `(kind, target)` to the entity.
-    fn relate(&mut self, serial: Serial, id: Entity, kind: RelationKind, target: Entity) {
-        add_relation(self.world.entity_from_id(id), kind, target);
+    /// Adds `(kind, target)` to the entity (without payload).
+    pub(crate) fn relate(
+        &mut self,
+        serial: Serial,
+        id: Entity,
+        kind: RelationKind,
+        target: Entity,
+    ) {
+        self.relate_with_data(serial, id, kind, target, None);
+    }
+
+    /// Adds `(kind, target)` with optional `data` payload to the entity.
+    fn relate_with_data(
+        &mut self,
+        serial: Serial,
+        id: Entity,
+        kind: RelationKind,
+        target: Entity,
+        data: Option<RelationData>,
+    ) {
+        add_relation_with_data(self.world.entity_from_id(id), kind, target, data);
         if self.facts.is_some() {
             if let Some(target) = self.relation_target_of(target) {
                 self.record(Fact::AddRelation(SnapshotRelation {
                     subject: serial,
                     kind,
                     target,
+                    data,
                 }));
             } else {
                 debug_assert!(false, "relation target of {serial} has no persistent id");
@@ -2114,6 +3778,7 @@ impl EcsrWorld {
                     subject: serial,
                     kind,
                     target,
+                    data: None,
                 }));
             } else {
                 debug_assert!(false, "relation target of {serial} has no persistent id");
@@ -2139,9 +3804,44 @@ impl EcsrWorld {
                     subject: serial,
                     kind,
                     target,
+                    data: None,
                 }));
             }
         }
+    }
+
+    fn collect_pair_relations<T, F>(
+        &self,
+        kind: RelationKind,
+        out: &mut Vec<SnapshotRelation>,
+        extract: F,
+    ) where
+        T: ComponentId + ComponentType<Struct> + DataComponent,
+        F: Fn(&T::UnderlyingType) -> RelationData,
+    {
+        let q = self
+            .world
+            .query::<&SerialComponent>()
+            .with((T::entity_id(&self.world), flecs::Wildcard::ID))
+            .build();
+        q.run(|mut it| {
+            while it.next() {
+                let target_id = it.pair(1).second_id().id();
+                let Some(target_rel) = self.relation_target_of(target_id) else {
+                    continue;
+                };
+                let serials = it.field::<SerialComponent>(0);
+                for row in it.iter() {
+                    let val = it.field_at::<T>(1, row);
+                    out.push(SnapshotRelation {
+                        subject: serials[row].0,
+                        kind,
+                        target: target_rel.clone(),
+                        data: Some(extract(&*val)),
+                    });
+                }
+            }
+        });
     }
 
     /// The live entity a persistent relation target names (creating a missing faction).
@@ -2160,7 +3860,7 @@ impl EcsrWorld {
     /// The single choke-point keeping the [`SpatialGrid`] in step with the ECS: an entity is
     /// indexed exactly when it has a `Position`, a facet, no container, wearer or holder, and
     /// is not an offline [`PlayerCharacter`].
-    fn sync_grid(&mut self, serial: Serial, id: Entity) {
+    pub(crate) fn sync_grid(&mut self, serial: Serial, id: Entity) {
         let view = self.world.entity_from_id(id);
         let parented = view.has((ContainedIn::id(), flecs::Wildcard::id()))
             || view.has((EquippedBy::id(), flecs::Wildcard::id()))
@@ -2187,7 +3887,7 @@ impl EcsrWorld {
         }
     }
 
-    fn serial_of(&self, id: Entity) -> Option<Serial> {
+    pub(crate) fn serial_of(&self, id: Entity) -> Option<Serial> {
         self.world
             .entity_from_id(id)
             .try_get::<&SerialComponent>(|s| s.0)
@@ -2211,14 +3911,14 @@ impl EcsrWorld {
         self.serial_of(id).map(RelationTarget::Entity)
     }
 
-    fn lookup_id(&self, serial: Serial) -> Result<Entity, EcsrError> {
+    pub(crate) fn lookup_id(&self, serial: Serial) -> Result<Entity, EcsrError> {
         self.by_serial
             .get(&serial)
             .copied()
             .ok_or(EcsrError::UnknownSerial(serial))
     }
 
-    fn facet_of_entity(&self, id: Entity) -> Option<Facet> {
+    pub(crate) fn facet_of_entity(&self, id: Entity) -> Option<Facet> {
         let view = self.world.entity_from_id(id);
         let target = view.target(InFacet::id(), 0)?;
         self.facets
@@ -2246,7 +3946,7 @@ impl EcsrWorld {
     }
 }
 
-const ALL_RELATIONS: [RelationKind; 9] = [
+const TAG_RELATIONS: [RelationKind; 13] = [
     RelationKind::InFacet,
     RelationKind::ContainedIn,
     RelationKind::EquippedBy,
@@ -2255,8 +3955,39 @@ const ALL_RELATIONS: [RelationKind; 9] = [
     RelationKind::MemberOf,
     RelationKind::HeldBy,
     RelationKind::Targeting,
+    RelationKind::Knows,
+    RelationKind::TradesWith,
+    RelationKind::BackedBy,
+    RelationKind::IssuedBy,
     RelationKind::EntangledWith,
 ];
+
+fn validate_relation_data(kind: RelationKind, data: Option<RelationData>) -> Result<(), String> {
+    match (kind, data) {
+        (RelationKind::Opinion, Some(RelationData::Opinion(score))) => {
+            if (OPINION_MIN..=OPINION_MAX).contains(&score) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "Opinion score {score} outside {OPINION_MIN}..={OPINION_MAX}"
+                ))
+            }
+        }
+        (RelationKind::Owes, Some(RelationData::Owes(_)))
+        | (RelationKind::CollectiveMember, Some(RelationData::CollectiveMember(_))) => Ok(()),
+        (k, Some(d)) if k.has_data() => Err(format!(
+            "relation {} expected its own payload, got {:?}",
+            k.as_str(),
+            d.kind().as_str()
+        )),
+        (k, None) if k.has_data() => Err(format!("relation {} requires a payload", k.as_str())),
+        (k, Some(_)) => Err(format!(
+            "tag relation {} cannot carry a payload",
+            k.as_str()
+        )),
+        (_, None) => Ok(()),
+    }
+}
 
 fn relation_target(view: EntityView<'_>, kind: RelationKind, index: i32) -> Option<EntityView<'_>> {
     match kind {
@@ -2268,7 +3999,35 @@ fn relation_target(view: EntityView<'_>, kind: RelationKind, index: i32) -> Opti
         RelationKind::MemberOf => view.target(MemberOf::id(), index),
         RelationKind::HeldBy => view.target(HeldBy::id(), index),
         RelationKind::Targeting => view.target(Targeting::id(), index),
+        RelationKind::Knows => view.target(Knows::id(), index),
+        RelationKind::Opinion => view.target(Opinion::id(), index),
+        RelationKind::Owes => view.target(Owes::id(), index),
+        RelationKind::TradesWith => view.target(TradesWith::id(), index),
+        RelationKind::CollectiveMember => view.target(CollectiveMember::id(), index),
+        RelationKind::BackedBy => view.target(BackedBy::id(), index),
+        RelationKind::IssuedBy => view.target(IssuedBy::id(), index),
         RelationKind::EntangledWith => view.target(EntangledWith::id(), index),
+    }
+}
+
+fn has_relation(view: EntityView<'_>, kind: RelationKind, target: Entity) -> bool {
+    match kind {
+        RelationKind::InFacet => view.has((InFacet::id(), target)),
+        RelationKind::ContainedIn => view.has((ContainedIn::id(), target)),
+        RelationKind::EquippedBy => view.has((EquippedBy::id(), target)),
+        RelationKind::HostileTo => view.has((HostileTo::id(), target)),
+        RelationKind::AlliedWith => view.has((AlliedWith::id(), target)),
+        RelationKind::MemberOf => view.has((MemberOf::id(), target)),
+        RelationKind::HeldBy => view.has((HeldBy::id(), target)),
+        RelationKind::Targeting => view.has((Targeting::id(), target)),
+        RelationKind::Knows => view.has((Knows::id(), target)),
+        RelationKind::Opinion => view.has((Opinion::id(), target)),
+        RelationKind::Owes => view.has((Owes::id(), target)),
+        RelationKind::TradesWith => view.has((TradesWith::id(), target)),
+        RelationKind::CollectiveMember => view.has((CollectiveMember::id(), target)),
+        RelationKind::BackedBy => view.has((BackedBy::id(), target)),
+        RelationKind::IssuedBy => view.has((IssuedBy::id(), target)),
+        RelationKind::EntangledWith => view.has((EntangledWith::id(), target)),
     }
 }
 
@@ -2282,6 +4041,13 @@ fn remove_relation(view: EntityView<'_>, kind: RelationKind, target: Entity) {
         RelationKind::MemberOf => view.remove((MemberOf::id(), target)),
         RelationKind::HeldBy => view.remove((HeldBy::id(), target)),
         RelationKind::Targeting => view.remove((Targeting::id(), target)),
+        RelationKind::Knows => view.remove((Knows::id(), target)),
+        RelationKind::Opinion => view.remove((Opinion::id(), target)),
+        RelationKind::Owes => view.remove((Owes::id(), target)),
+        RelationKind::TradesWith => view.remove((TradesWith::id(), target)),
+        RelationKind::CollectiveMember => view.remove((CollectiveMember::id(), target)),
+        RelationKind::BackedBy => view.remove((BackedBy::id(), target)),
+        RelationKind::IssuedBy => view.remove((IssuedBy::id(), target)),
         RelationKind::EntangledWith => view.remove((EntangledWith::id(), target)),
     };
 }
@@ -2313,22 +4079,100 @@ fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) -> bool {
         ComponentKind::Skills => remove_owned!(Skills),
         ComponentKind::Creature => remove_owned!(Creature),
         ComponentKind::Amount => remove_owned!(Amount),
+        ComponentKind::Collective => {
+            let removed = remove_owned!(Collective);
+            if removed {
+                view.remove(CollectiveTag::id());
+            }
+            removed
+        }
+        ComponentKind::Crisis => {
+            let removed = remove_owned!(Crisis);
+            if removed {
+                view.remove(CrisisTag::id());
+            }
+            removed
+        }
+        ComponentKind::Mind => remove_owned!(Mind),
+        ComponentKind::ChronicleEntry => remove_owned!(ChronicleEntry),
+        ComponentKind::ClaimRecord => remove_owned!(ClaimRecord),
+        ComponentKind::AuthoritySeal => remove_owned!(AuthoritySeal),
+        ComponentKind::MaterialProps => remove_owned!(MaterialProps),
+        ComponentKind::MaterialState => remove_owned!(MaterialState),
+        ComponentKind::TerrainMark => remove_owned!(TerrainMark),
         ComponentKind::MirrorSpirit => remove_owned!(MirrorSpirit),
     }
 }
 
-fn add_relation(view: EntityView<'_>, kind: RelationKind, target: Entity) {
-    match kind {
-        RelationKind::InFacet => view.add((InFacet::id(), target)),
-        RelationKind::ContainedIn => view.add((ContainedIn::id(), target)),
-        RelationKind::EquippedBy => view.add((EquippedBy::id(), target)),
-        RelationKind::HostileTo => view.add((HostileTo::id(), target)),
-        RelationKind::AlliedWith => view.add((AlliedWith::id(), target)),
-        RelationKind::MemberOf => view.add((MemberOf::id(), target)),
-        RelationKind::HeldBy => view.add((HeldBy::id(), target)),
-        RelationKind::Targeting => view.add((Targeting::id(), target)),
-        RelationKind::EntangledWith => view.add((EntangledWith::id(), target)),
-    };
+fn add_relation_with_data(
+    view: EntityView<'_>,
+    kind: RelationKind,
+    target: Entity,
+    data: Option<RelationData>,
+) {
+    match (kind, data) {
+        (RelationKind::InFacet, _) => {
+            view.add((InFacet::id(), target));
+        }
+        (RelationKind::ContainedIn, _) => {
+            view.add((ContainedIn::id(), target));
+        }
+        (RelationKind::EquippedBy, _) => {
+            view.add((EquippedBy::id(), target));
+        }
+        (RelationKind::HostileTo, _) => {
+            view.add((HostileTo::id(), target));
+        }
+        (RelationKind::AlliedWith, _) => {
+            view.add((AlliedWith::id(), target));
+        }
+        (RelationKind::MemberOf, _) => {
+            view.add((MemberOf::id(), target));
+        }
+        (RelationKind::HeldBy, _) => {
+            view.add((HeldBy::id(), target));
+        }
+        (RelationKind::Targeting, _) => {
+            view.add((Targeting::id(), target));
+        }
+        (RelationKind::Knows, _) => {
+            view.add((Knows::id(), target));
+        }
+        (RelationKind::Opinion, Some(RelationData::Opinion(score))) => {
+            view.set_first(Opinion::new(score), target);
+        }
+        (RelationKind::Opinion, _) => {
+            view.set_first(Opinion::default(), target);
+        }
+        (RelationKind::Owes, Some(RelationData::Owes(amount))) => {
+            view.set_first(Owes::new(amount), target);
+        }
+        (RelationKind::Owes, _) => {
+            view.set_first(Owes::default(), target);
+        }
+        (RelationKind::TradesWith, _) => {
+            view.add((TradesWith::id(), target));
+        }
+        (RelationKind::CollectiveMember, Some(RelationData::CollectiveMember(role))) => {
+            view.set_first(CollectiveMember(role), target);
+        }
+        (RelationKind::CollectiveMember, _) => {
+            view.set_first(CollectiveMember::default(), target);
+        }
+        (RelationKind::BackedBy, _) => {
+            view.add((BackedBy::id(), target));
+        }
+        (RelationKind::IssuedBy, _) => {
+            view.add((IssuedBy::id(), target));
+        }
+        (RelationKind::EntangledWith, _) => {
+            view.add((EntangledWith::id(), target));
+        }
+    }
+}
+
+pub(crate) fn owned_components_for_prefab(view: EntityView<'_>) -> Vec<SnapshotComponent> {
+    owned_components(view)
 }
 
 /// Components the entity owns itself (not inherited through `IsA`), sorted by type name.
@@ -2357,6 +4201,15 @@ fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(PlayerCharacter);
     owned!(Creature);
     owned!(Amount);
+    owned!(Collective);
+    owned!(Crisis);
+    owned!(Mind);
+    owned!(ChronicleEntry);
+    owned!(ClaimRecord);
+    owned!(AuthoritySeal);
+    owned!(MaterialProps);
+    owned!(MaterialState);
+    owned!(TerrainMark);
     owned!(MirrorSpirit);
     if view.owns(<Skills>::id())
         && let Some(value) = view.try_get::<&Skills>(|c| *c)
@@ -2370,22 +4223,81 @@ fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
 fn apply_components(view: EntityView<'_>, components: &[SnapshotComponent]) {
     for component in components {
         match component.clone() {
-            SnapshotComponent::Name(c) => view.set(c),
-            SnapshotComponent::Position(c) => view.set(c),
-            SnapshotComponent::Facing(c) => view.set(c),
-            SnapshotComponent::Body(c) => view.set(c),
-            SnapshotComponent::Hue(c) => view.set(c),
-            SnapshotComponent::EquipSlot(c) => view.set(c),
-            SnapshotComponent::Weight(c) => view.set(c),
-            SnapshotComponent::Stats(c) => view.set(c),
-            SnapshotComponent::Vitals(c) => view.set(c),
-            SnapshotComponent::WarMode(c) => view.set(c),
-            SnapshotComponent::LiftOrigin(c) => view.set(c),
-            SnapshotComponent::PlayerCharacter(c) => view.set(c),
-            SnapshotComponent::Skills(c) => view.set(*c),
-            SnapshotComponent::Creature(c) => view.set(c),
-            SnapshotComponent::Amount(c) => view.set(c),
-            SnapshotComponent::MirrorSpirit(c) => view.set(c),
+            SnapshotComponent::Name(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Position(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Facing(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Body(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Hue(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::EquipSlot(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Weight(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Stats(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Vitals(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::WarMode(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::LiftOrigin(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::PlayerCharacter(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Skills(c) => {
+                view.set(*c);
+            }
+            SnapshotComponent::Creature(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Amount(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Collective(c) => {
+                view.add(CollectiveTag).set(c);
+            }
+            SnapshotComponent::Crisis(c) => {
+                view.add(CrisisTag).set(c);
+            }
+            SnapshotComponent::Mind(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::ChronicleEntry(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::ClaimRecord(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::AuthoritySeal(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::MaterialProps(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::MaterialState(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::TerrainMark(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::MirrorSpirit(c) => {
+                view.set(c);
+            }
         };
     }
 }
@@ -2857,5 +4769,337 @@ mod tests {
         w.despawn(charter).expect("despawn charter");
         assert!(!w.contains(charter));
         assert!(w.entangled_entities(wisp).expect("wisp").is_empty());
+    }
+
+    #[test]
+    fn dense_social_relations_collectives_crises_and_despawn_round_trip() {
+        let mut w = EcsrWorld::new();
+        w.set_fact_recording(true);
+        let baseline_snap = w.snapshot();
+
+        let alice = w
+            .spawn_mobile(
+                "Alice",
+                Some("Human"),
+                Facet::Felucca,
+                felucca(100, 100),
+                None,
+            )
+            .expect("alice");
+        let bob = w
+            .spawn_mobile(
+                "Bob",
+                Some("Human"),
+                Facet::Felucca,
+                felucca(102, 100),
+                None,
+            )
+            .expect("bob");
+        let carol = w
+            .spawn_mobile(
+                "Carol",
+                Some("Human"),
+                Facet::Felucca,
+                felucca(104, 100),
+                None,
+            )
+            .expect("carol");
+        let charter = w
+            .spawn_item("GuildCharter", None, Some(0x14F0))
+            .expect("charter");
+
+        // First-class flat-ontology collectives (nested) & crisis.
+        let guild = w
+            .spawn_collective("MerchantsGuild", "guild")
+            .expect("guild");
+        let polity = w
+            .spawn_collective("BritainPolity", "polity")
+            .expect("polity");
+        assert!(guild.is_social());
+        assert!(polity.is_social());
+        assert!(w.require_mobile(guild).is_err());
+        assert!(w.require_item(guild).is_err());
+
+        let crisis = w
+            .spawn_crisis(
+                "GoblinIncursion",
+                Some(Facet::Felucca),
+                felucca(120, 120),
+                24,
+                300,
+                CrisisStage::Seed,
+            )
+            .expect("crisis");
+        assert!(crisis.is_social());
+        w.set_crisis_stage(crisis, CrisisStage::Escalation, Some(650))
+            .expect("stage");
+        assert_eq!(
+            w.crisis(crisis).expect("crisis"),
+            Some(Crisis {
+                stage: CrisisStage::Escalation,
+                intensity: 650,
+                center: felucca(120, 120),
+                radius: 24,
+            })
+        );
+
+        // Dense relations: Knows, Opinion (clamped), Owes, TradesWith, CollectiveMember.
+        w.set_knows(alice, bob).expect("knows");
+        w.set_knows(alice, carol).expect("knows");
+        assert!(w.knows(alice, bob).expect("alice knows bob"));
+        assert!(!w.knows(bob, alice).expect("directed"));
+        assert_eq!(w.who_knows(bob).expect("who knows bob"), vec![alice]);
+        assert_eq!(w.known_by(alice).expect("known by alice"), vec![bob, carol]);
+
+        w.set_opinion(alice, bob, 1500).expect("clamped max");
+        w.set_opinion(bob, alice, -1500).expect("clamped min");
+        w.set_opinion(carol, guild, 400).expect("external opinion");
+        assert_eq!(w.opinion_of(alice, bob).expect("op"), Some(1000));
+        assert_eq!(w.opinion_of(bob, alice).expect("op"), Some(-1000));
+
+        w.set_owes(bob, guild, 250).expect("owes");
+        w.set_owes(guild, polity, 100).expect("collective owes");
+        w.set_owes(carol, alice, 50).expect("external owes member");
+        assert_eq!(w.owes(bob, guild).expect("owes"), Some(250));
+        assert_eq!(w.owes(guild, polity).expect("owes"), Some(100));
+
+        w.set_trades_with(alice, bob).expect("trades");
+        assert!(w.trades_with(alice, bob).expect("trades"));
+
+        // Nested memberships: mobiles, an item (charter), and nested collective!
+        w.join_collective(alice, guild, CollectiveRole::Founder)
+            .expect("founder");
+        w.join_collective(bob, guild, CollectiveRole::Member)
+            .expect("member");
+        w.join_collective(charter, guild, CollectiveRole::Dependent)
+            .expect("item member");
+        w.join_collective(guild, polity, CollectiveRole::Agent)
+            .expect("nested collective");
+        w.set_hostile(carol, guild).expect("carol hostile to guild");
+        w.set_hostile(guild, crisis)
+            .expect("guild hostile to crisis");
+
+        assert_eq!(
+            w.collective_role(alice, guild).expect("role"),
+            Some(CollectiveRole::Founder)
+        );
+        assert_eq!(
+            w.collective_members(guild).expect("members"),
+            vec![
+                (alice, CollectiveRole::Founder),
+                (bob, CollectiveRole::Member),
+                (charter, CollectiveRole::Dependent),
+            ]
+        );
+
+        let agg = w
+            .recompute_collective_aggregates(guild)
+            .expect("aggregates");
+        assert_eq!(agg.member_count, 3);
+        // Alice->Bob (+1000) and Bob->Alice (-1000) cancel to 0 cohesion.
+        assert_eq!(agg.cohesion, 0);
+        // Bob owes guild (250) + Carol (non-member) owes Alice (50) - guild owes polity (100) = 200.
+        assert_eq!(agg.wealth, 200);
+        // Carol (non-member) opinion of guild is 400.
+        assert_eq!(agg.reputation, 400);
+        // Carol hostile to guild (100) + Crisis hostile to guild (100) + Crisis intensity 650 / 2 (325) = 525.
+        assert_eq!(agg.threat, 525);
+
+        // Snapshot & fact replay parity.
+        let facts = w.drain_facts();
+        let snap = w.snapshot();
+        let restored = EcsrWorld::from_snapshot(&snap).expect("restore");
+        assert_eq!(restored.snapshot(), snap);
+        assert_eq!(restored.opinion_of(alice, bob).expect("op"), Some(1000));
+        assert_eq!(restored.owes(guild, polity).expect("owes"), Some(100));
+        assert_eq!(
+            restored.collective_role(guild, polity).expect("nested"),
+            Some(CollectiveRole::Agent)
+        );
+
+        let mut replayed = EcsrWorld::from_snapshot(&baseline_snap).expect("baseline");
+        for f in &facts {
+            replayed.apply_fact(f).expect("apply fact");
+        }
+        assert_eq!(replayed.snapshot(), snap);
+
+        // Despawn a target of DontFragment pairs (bob) and verify clean cleanup & replay.
+        w.set_fact_recording(true);
+        w.despawn(bob).expect("despawn bob");
+        assert!(w.knows(alice, bob).is_err());
+        assert_eq!(w.known_by(alice).expect("known_by"), vec![carol]);
+        assert!(w.opinion_of(alice, bob).is_err());
+        assert_eq!(
+            w.collective_members(guild).expect("members"),
+            vec![
+                (alice, CollectiveRole::Founder),
+                (charter, CollectiveRole::Dependent),
+            ]
+        );
+
+        let post_despawn_facts = w.drain_facts();
+        let mut replayed2 = EcsrWorld::from_snapshot(&snap).expect("snap");
+        for f in &post_despawn_facts {
+            replayed2.apply_fact(f).expect("apply despawn");
+        }
+        assert_eq!(replayed2.snapshot(), w.snapshot());
+    }
+
+    #[test]
+    fn physical_claims_lifecycle_inspection_custody_and_destruction() {
+        let mut w = EcsrWorld::new();
+        w.set_fact_recording(true);
+        let start = w.snapshot();
+
+        let guildmaster = w
+            .spawn_mobile(
+                "Guildmaster",
+                Some("Human"),
+                Facet::Felucca,
+                felucca(100, 100),
+                None,
+            )
+            .expect("guildmaster");
+        let debtor = w
+            .spawn_mobile(
+                "Debtor",
+                Some("Human"),
+                Facet::Felucca,
+                felucca(102, 100),
+                None,
+            )
+            .expect("debtor");
+        let thief = w
+            .spawn_mobile(
+                "Thief",
+                Some("Human"),
+                Facet::Felucca,
+                felucca(104, 100),
+                None,
+            )
+            .expect("thief");
+        let chest = w
+            .spawn_item("Strongbox", None, Some(0x0E42))
+            .expect("chest");
+        w.place_item_on_ground(chest, Facet::Felucca, felucca(100, 101))
+            .expect("chest on ground");
+        let pack = w.spawn_item("Backpack", None, Some(0x0E75)).expect("pack");
+        w.equip_item(pack, thief, Layer::Backpack)
+            .expect("equip pack");
+
+        // Issue & seal an authentic debt IOU inside the strongbox.
+        let iou = w
+            .issue_document(
+                guildmaster,
+                Some("contract"),
+                "Debt IOU: 500gp",
+                ClaimRecord {
+                    subject: debtor,
+                    beneficiary: guildmaster,
+                    obligation_amount: 500,
+                    claim_label: "Debt IOU: 500gp".to_string(),
+                    revoked: false,
+                },
+                DocumentPlacement::Container { container: chest },
+            )
+            .expect("issue");
+        assert_eq!(w.claims_backing(debtor).expect("backing"), vec![iou]);
+        assert_eq!(w.issued_by(iou).expect("issued"), Some(guildmaster));
+
+        let unsealed = w.inspect_claim(iou, 500).expect("inspect unsealed");
+        assert_eq!(unsealed.verdict, SealVerdict::Unsealed);
+        assert!(!unsealed.appears_enforceable);
+        assert!(!unsealed.objectively_authentic);
+        assert_eq!(
+            unsealed.holder,
+            ClaimControl::OnGround {
+                facet: Facet::Felucca,
+                pos: felucca(100, 101),
+                via_container: Some(chest),
+            }
+        );
+
+        w.seal_document(guildmaster, iou).expect("seal");
+        let authentic = w.inspect_claim(iou, 200).expect("inspect sealed");
+        assert_eq!(authentic.verdict, SealVerdict::AuthenticIntact);
+        assert!(authentic.appears_enforceable);
+        assert!(authentic.objectively_authentic);
+
+        // Thief lifts IOU (held on cursor), then drops into backpack.
+        w.lift_item(thief, iou).expect("lift iou");
+        assert_eq!(
+            w.effective_claim_holder(iou).expect("cursor holder"),
+            ClaimControl::HeldOnCursor {
+                mobile: thief,
+                via_container: None,
+            }
+        );
+        w.drop_item_in_container(thief, iou, pack)
+            .expect("pack iou");
+        assert_eq!(
+            w.effective_claim_holder(iou).expect("pack holder"),
+            ClaimControl::PossessedBy {
+                mobile: thief,
+                via_container: Some(pack),
+            }
+        );
+
+        // Thief forges a replacement with quality 650.
+        let forged = w
+            .forge_document(
+                thief,
+                guildmaster,
+                Some("deed"),
+                "Forged Debt IOU: 500gp",
+                ClaimRecord {
+                    subject: debtor,
+                    beneficiary: thief,
+                    obligation_amount: 500,
+                    claim_label: "Forged Debt IOU: 500gp".to_string(),
+                    revoked: false,
+                },
+                650,
+                DocumentPlacement::Container { container: chest },
+            )
+            .expect("forge");
+        assert_eq!(w.issued_by(forged).expect("forged by"), Some(thief));
+        let fooled = w.inspect_claim(forged, 500).expect("fooled");
+        assert_eq!(
+            fooled.verdict,
+            SealVerdict::ConvincingForgery { quality: 650 }
+        );
+        assert!(fooled.appears_enforceable);
+        assert!(!fooled.objectively_authentic);
+
+        let caught = w.inspect_claim(forged, 800).expect("caught");
+        assert_eq!(
+            caught.verdict,
+            SealVerdict::DetectedForgery { quality: 650 }
+        );
+        assert!(!caught.appears_enforceable);
+        assert!(!caught.objectively_authentic);
+        assert!(caught.description.contains("COUNTERFEIT"));
+
+        // Breaking the authentic seal invalidates it; destroying the item clears BackedBy.
+        w.break_seal(thief, iou).expect("break seal");
+        let broken = w.inspect_claim(iou, 200).expect("broken");
+        assert_eq!(broken.verdict, SealVerdict::AuthenticBroken);
+        assert!(!broken.appears_enforceable);
+
+        w.destroy_item(iou).expect("destroy iou");
+        assert!(!w.contains(iou));
+        assert_eq!(w.claims_backing(debtor).expect("backing"), vec![forged]);
+
+        // Snapshot + fact replay round-trip identically.
+        let snap = w.snapshot();
+        let restored = EcsrWorld::from_snapshot(&snap).expect("restore");
+        assert_eq!(restored.snapshot(), snap);
+
+        let facts = w.drain_facts();
+        let mut replayed = EcsrWorld::from_snapshot(&start).expect("start");
+        for fact in &facts {
+            replayed.apply_fact(fact).expect("apply fact");
+        }
+        assert_eq!(replayed.snapshot(), snap);
     }
 }

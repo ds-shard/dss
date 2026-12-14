@@ -10,7 +10,51 @@
 
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock};
 
-use crate::components::{Stats, Temper};
+use crate::components::{
+    CollectiveRole, CrisisStage, MarkKind, MaterialProps, MindTier, Stats, StimulusKind, Temper,
+};
+use crate::snapshot::RelationKind;
+
+/// Where a held item is dropped by [`GameCommand::DropItem`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DropTarget {
+    /// On the ground at `pos` in `facet`.
+    Ground {
+        /// Facet of the tile.
+        facet: Facet,
+        /// Ground coordinates.
+        pos: Point3D,
+    },
+    /// Inside `container`.
+    Container {
+        /// Target container serial.
+        container: Serial,
+    },
+}
+
+/// Where a newly created physical claim document is placed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DocumentPlacement {
+    /// On the ground at `pos` in `facet`.
+    Ground {
+        /// Facet of the tile.
+        facet: Facet,
+        /// Ground coordinates.
+        pos: Point3D,
+    },
+    /// Inside `container` (for example, a strongbox, desk, or backpack).
+    Container {
+        /// Target container serial.
+        container: Serial,
+    },
+    /// Equipped by `mobile` on `layer`.
+    Equipped {
+        /// Wearing mobile serial.
+        mobile: Serial,
+        /// Equipment layer.
+        layer: Layer,
+    },
+}
 
 /// What a new character looks like, as the shard settled it from the creation screen. Logged
 /// with its command, so a replay builds the same character whatever the shard's rules are by
@@ -198,13 +242,367 @@ pub enum GameCommand {
         /// Resonance decay applied per step to non-ruptured spirits.
         decay: u16,
     },
+    /// Applies a physical stimulus to a tile/radius or target entity (`CommandKind` 140).
+    ApplyStimulus {
+        /// Facet of the stimulus.
+        facet: Facet,
+        /// Center tile.
+        at: Point3D,
+        /// Chebyshev radius in tiles (`0` = single tile).
+        radius: u16,
+        /// Optional specific target serial (when `None`, affects entities within `radius` of `at`).
+        target: Option<Serial>,
+        /// Stimulus kind.
+        kind: StimulusKind,
+        /// Base intensity (`0..=1000`).
+        intensity: u16,
+        /// Simulation tick for any forensic mark timestamps.
+        tick: u64,
+    },
+    /// Advances deterministic material chemistry by one simulation tick (`CommandKind` 141).
+    StepChemistryTick {
+        /// Current simulation tick.
+        tick: u64,
+    },
+    /// Places or strengthens a forensic ground mark on a tile (`CommandKind` 142).
+    PlaceTerrainMark {
+        /// Facet of the tile.
+        facet: Facet,
+        /// Tile coordinates.
+        at: Point3D,
+        /// Mark kind.
+        mark_kind: MarkKind,
+        /// Intensity (`0..=1000`).
+        intensity: u16,
+        /// Simulation tick when placed.
+        created_tick: u64,
+        /// Ticks until decay (`0` = permanent scar).
+        decay_ticks: u64,
+    },
+    /// Defines or redefines a material prefab with inheritable `MaterialProps` (`CommandKind` 143).
+    DefineMaterialPrefab {
+        /// Prefab name (letters, digits, underscores).
+        name: String,
+        /// Display name.
+        display_name: String,
+        /// UO item graphic.
+        graphic: u16,
+        /// UO hue.
+        hue: u16,
+        /// Weight in stones.
+        weight: u16,
+        /// Inheritable orthogonal material properties.
+        props: MaterialProps,
+    },
+    /// Spawns a first-class flat-ontology collective entity (guild, village, cult, market, polity).
+    SpawnCollective {
+        /// Display name of the collective.
+        name: String,
+        /// Kind classification (e.g., `"guild"`, `"village"`, `"polity"`).
+        kind: String,
+    },
+    /// Spawns a first-class crisis entity (invasion, miasma, plague, succession war).
+    SpawnCrisis {
+        /// Display name of the crisis.
+        name: String,
+        /// Optional facet where the crisis is centered.
+        facet: Option<Facet>,
+        /// Epicenter tile.
+        center: Point3D,
+        /// Affected tile radius.
+        radius: u16,
+        /// Initial severity/intensity.
+        intensity: u16,
+        /// Initial lifecycle stage.
+        stage: CrisisStage,
+    },
+    /// Sets or updates a social/economic relationship edge between two serialised entities.
+    SetSocialRelation {
+        /// Entity holding the relationship.
+        subject: Serial,
+        /// Target entity.
+        target: Serial,
+        /// Relationship kind and optional payload.
+        relation: SocialRelation,
+    },
+    /// Removes a social/economic relationship edge between two serialised entities.
+    RemoveSocialRelation {
+        /// Entity holding the relationship.
+        subject: Serial,
+        /// Target entity.
+        target: Serial,
+        /// Relationship kind to remove.
+        kind: RelationKind,
+    },
+    /// Transitions a crisis entity's lifecycle stage and optional intensity.
+    SetCrisisStage {
+        /// Crisis entity serial.
+        crisis: Serial,
+        /// New lifecycle stage.
+        stage: CrisisStage,
+        /// Optional updated intensity.
+        intensity: Option<u16>,
+    },
+    /// Recomputes cached aggregates (`cohesion`, `wealth`, `reputation`, `threat`, `morale`,
+    /// `member_count`) on a collective entity from the live relation graph.
+    RecomputeCollectiveAggregates {
+        /// Collective entity serial.
+        collective: Serial,
+    },
+    /// Assigns or initializes a [`Mind`](crate::Mind) component on an entity (`CommandKind = 150`).
+    AssignMind {
+        /// Entity serial (mobile, collective, or crisis).
+        mobile: Serial,
+        /// Assigned agency tier.
+        tier: MindTier,
+        /// Initial per-window model call budget.
+        budget: u16,
+        /// Tick when the next cadence wake is due.
+        plan_due_tick: u64,
+    },
+    /// Promotes or demotes an entity's [`MindTier`] with an auditable reason and diegetic
+    /// signifier (`CommandKind = 151`).
+    SetMindTier {
+        /// Entity serial.
+        mobile: Serial,
+        /// New agency tier.
+        new_tier: MindTier,
+        /// Legible explanation of the promotion or demotion.
+        reason: String,
+        /// In-world signifier (proclamation, title, rumor).
+        diegetic_signifier: String,
+    },
+    /// Executes a mind-chosen action grounded at `based_on_tick` with its full [`CausalRecord`]
+    /// (`CommandKind = 152`).
+    MindAct {
+        /// Acting entity serial.
+        mobile: Serial,
+        /// Tick of the `ObservationDigest` this decision was made from.
+        based_on_tick: u64,
+        /// Chosen world action.
+        action: MindAction,
+        /// Legible causal record for audit and chronicling.
+        cause: CausalRecord,
+    },
+    /// Materializes a physical readable UO chronicle item (`chronicle_book`) in the world
+    /// (`CommandKind = 153`).
+    RecordChronicle {
+        /// Chronicler entity serial.
+        chronicler: Serial,
+        /// Facet where the chronicle item appears.
+        facet: Facet,
+        /// Tile where the chronicle item is placed.
+        at: Point3D,
+        /// Chronicle heading.
+        title: String,
+        /// Diegetic RP chronicle prose.
+        body: String,
+        /// Source op-log row id (`ops.id`).
+        source_op_id: i64,
+    },
+    /// A mobile lifts an item onto its cursor (`0x07`).
+    LiftItem {
+        /// Mobile doing the lift.
+        mobile: Serial,
+        /// Item being lifted.
+        item: Serial,
+    },
+    /// A mobile drops its currently held item on the ground or into a container (`0x08`).
+    DropItem {
+        /// Mobile doing the drop.
+        mobile: Serial,
+        /// Item currently held on cursor.
+        item: Serial,
+        /// Destination ground tile or container.
+        target: DropTarget,
+    },
+    /// A mobile equips an item onto `wearer` at `layer`.
+    EquipItem {
+        /// Mobile performing the action.
+        mobile: Serial,
+        /// Item to equip.
+        item: Serial,
+        /// Mobile wearing the item.
+        wearer: Serial,
+        /// Target equipment layer.
+        layer: Layer,
+    },
+    /// An authority issues a physical written claim document, unsealed until [`Self::SealDocument`].
+    IssueDocument {
+        /// Authority entity issuing the document.
+        issuer: Serial,
+        /// Optional item-type prefab (e.g. `"deed"`, `"contract"`, `"charter"`).
+        prefab: Option<String>,
+        /// Display name of the document item.
+        name: String,
+        /// Entity bearing the obligation, property title, or office.
+        subject: Serial,
+        /// Entity receiving the benefit of the claim.
+        beneficiary: Serial,
+        /// Face value of the claim (0 for non-monetary titles/writs).
+        obligation_amount: u32,
+        /// Human-readable claim label.
+        claim_label: String,
+        /// Physical placement of the newly issued document.
+        placement: DocumentPlacement,
+    },
+    /// An authority strikes an authentic [`AuthoritySeal`](crate::AuthoritySeal) onto a document.
+    SealDocument {
+        /// Authority entity striking the seal.
+        issuer: Serial,
+        /// Document item receiving the seal.
+        document: Serial,
+    },
+    /// A forger fabricates a counterfeit physical claim document with a forged seal.
+    ForgeDocument {
+        /// Entity forging the document.
+        forger: Serial,
+        /// Authority entity the counterfeit seal purports to come from.
+        purported_issuer: Serial,
+        /// Optional item-type prefab (e.g. `"deed"`, `"contract"`, `"charter"`).
+        prefab: Option<String>,
+        /// Display name of the forged document item.
+        name: String,
+        /// Entity bearing the purported obligation or title.
+        subject: Serial,
+        /// Entity receiving the purported benefit.
+        beneficiary: Serial,
+        /// Purported face value.
+        obligation_amount: u32,
+        /// Human-readable claim label.
+        claim_label: String,
+        /// Counterfeit craftsmanship quality (`0..=1000`).
+        forged_quality: u16,
+        /// Physical placement of the forged document.
+        placement: DocumentPlacement,
+    },
+    /// An actor breaks the wax/authority seal on a physical document.
+    BreakSeal {
+        /// Entity breaking the seal.
+        actor: Serial,
+        /// Document whose seal is broken.
+        document: Serial,
+    },
+    /// An actor destroys a physical document item, despawning it and severing `BackedBy` links.
+    DestroyDocument {
+        /// Entity destroying the document.
+        actor: Serial,
+        /// Document item to destroy.
+        document: Serial,
+    },
+    /// A verifier audits a physical document against `scrutiny_skill` (causal op-log record).
+    VerifyClaim {
+        /// Verifying entity (e.g. bailiff).
+        verifier: Serial,
+        /// Document item being inspected.
+        document: Serial,
+        /// Inspector's scrutiny skill (`0..=1000`).
+        scrutiny_skill: u16,
+    },
+}
+
+/// Legible causal record attached to every AI/mind decision (`RFC-0006` B5, `RFC-0018` §5).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CausalRecord {
+    /// Decision provider identifier (e.g., `"rules"`, `"jev-sim"`).
+    pub provider: String,
+    /// Pinned provider release name (e.g., `"v1"`, `"jev-1.14.0-sim"`).
+    pub release: String,
+    /// Prompt/question posed to the provider.
+    pub question: String,
+    /// Deterministic hash of the `ObservationDigest` read by the provider.
+    pub digest_hash: u64,
+    /// Calibrated probability distribution in basis points (`0..=10000`), sorted/deterministic.
+    pub distribution: Vec<(String, u16)>,
+    /// Human-readable summary of why this action was chosen.
+    pub summary: String,
+    /// In-world signifier visible to players and chroniclers.
+    pub diegetic_signifier: String,
+}
+
+/// Typed world actions a mind may emit through [`GameCommand::MindAct`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MindAction {
+    /// Adjusts the acting mind's opinion of `target` by signed `delta` (clamped to `-1000..=1000`).
+    AdjustOpinion {
+        /// Target entity serial.
+        target: Serial,
+        /// Signed opinion delta.
+        delta: i16,
+    },
+    /// Establishes a commercial `TradesWith` relation with `target`.
+    SetTrade {
+        /// Partner entity serial.
+        target: Serial,
+    },
+    /// Advances a [`Crisis`](crate::Crisis) entity to `stage`.
+    AdvanceCrisis {
+        /// Crisis entity serial.
+        crisis: Serial,
+        /// New lifecycle stage.
+        stage: CrisisStage,
+    },
+    /// Makes a diegetic proclamation in the world.
+    Proclaim {
+        /// Spoken/heralded text.
+        text: String,
+    },
+    /// Adjusts `target`'s renown by signed `delta`.
+    AdjustRenown {
+        /// Target mind entity serial.
+        target: Serial,
+        /// Signed renown delta.
+        delta: i32,
+    },
+    /// Takes one turn or step in `direction`.
+    StepToward {
+        /// Requested facing or step direction.
+        direction: Direction,
+        /// Whether the mind runs.
+        running: bool,
+    },
+}
+
+/// Typed social/economic relationship update carried by [`GameCommand::SetSocialRelation`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SocialRelation {
+    /// Acquaintance edge `(Knows, target)`.
+    Knows,
+    /// Signed opinion score `(Opinion, target)` clamped to `-1000..=1000`.
+    Opinion(i16),
+    /// Debt/obligation `(Owes, target)` with gold/favor amount.
+    Owes(u32),
+    /// Commercial tie `(TradesWith, target)`.
+    TradesWith,
+    /// Collective membership `(CollectiveMember, target)` with role.
+    CollectiveMember(CollectiveRole),
+    /// Symmetric combat hostility `(HostileTo, target)`.
+    HostileTo,
+    /// Symmetric alliance `(AlliedWith, target)`.
+    AlliedWith,
+}
+
+impl SocialRelation {
+    /// The [`RelationKind`] of this relation update.
+    #[must_use]
+    pub const fn kind(self) -> RelationKind {
+        match self {
+            Self::Knows => RelationKind::Knows,
+            Self::Opinion(_) => RelationKind::Opinion,
+            Self::Owes(_) => RelationKind::Owes,
+            Self::TradesWith => RelationKind::TradesWith,
+            Self::CollectiveMember(_) => RelationKind::CollectiveMember,
+            Self::HostileTo => RelationKind::HostileTo,
+            Self::AlliedWith => RelationKind::AlliedWith,
+        }
+    }
 }
 
 impl GameCommand {
     /// The mobile that issued the command, or `None` when it has none yet
-    /// ([`GameCommand::EnterWorld`], [`GameCommand::CreateCharacter`] and
-    /// [`GameCommand::SpawnCreature`] create their mobile; the shard defines and places items
-    /// and drives mirror-world commands by itself).
+    /// ([`GameCommand::EnterWorld`], [`GameCommand::CreateCharacter`],
+    /// [`GameCommand::SpawnCreature`], mirror-world, collective/crisis/chemistry commands, or
+    /// shard-defined items).
     #[must_use]
     pub const fn actor(&self) -> Option<Serial> {
         match self {
@@ -217,14 +615,53 @@ impl GameCommand {
             | Self::EntangleEntities { .. }
             | Self::SeverEntanglement { .. }
             | Self::PerturbMirror { .. }
-            | Self::StepMirrorPhase { .. } => None,
+            | Self::StepMirrorPhase { .. }
+            | Self::ApplyStimulus { .. }
+            | Self::StepChemistryTick { .. }
+            | Self::PlaceTerrainMark { .. }
+            | Self::DefineMaterialPrefab { .. }
+            | Self::SpawnCollective { .. }
+            | Self::SpawnCrisis { .. }
+            | Self::SetCrisisStage { .. }
+            | Self::RecomputeCollectiveAggregates { .. } => None,
+            Self::SetSocialRelation { subject, .. }
+            | Self::RemoveSocialRelation { subject, .. } => {
+                if subject.is_mobile() {
+                    Some(*subject)
+                } else {
+                    None
+                }
+            }
+            Self::AssignMind { mobile, .. }
+            | Self::SetMindTier { mobile, .. }
+            | Self::MindAct { mobile, .. } => {
+                if mobile.is_mobile() {
+                    Some(*mobile)
+                } else {
+                    None
+                }
+            }
+            Self::RecordChronicle { chronicler, .. } => {
+                if chronicler.is_mobile() {
+                    Some(*chronicler)
+                } else {
+                    None
+                }
+            }
             Self::LeaveWorld { mobile }
             | Self::DeleteCharacter { mobile }
             | Self::LogIn { mobile }
             | Self::LogOut { mobile }
             | Self::Move { mobile, .. }
             | Self::SetSkillLock { mobile, .. }
-            | Self::SetWarMode { mobile, .. } => Some(*mobile),
+            | Self::SetWarMode { mobile, .. }
+            | Self::LiftItem { mobile, .. }
+            | Self::DropItem { mobile, .. }
+            | Self::EquipItem { mobile, .. } => Some(*mobile),
+            Self::IssueDocument { issuer, .. } | Self::SealDocument { issuer, .. } => Some(*issuer),
+            Self::ForgeDocument { forger, .. } => Some(*forger),
+            Self::BreakSeal { actor, .. } | Self::DestroyDocument { actor, .. } => Some(*actor),
+            Self::VerifyClaim { verifier, .. } => Some(*verifier),
         }
     }
 }
@@ -237,11 +674,13 @@ pub enum CommandRejection {
     Blocked,
     /// The world rejected the change (for example, the mobile is not in the world).
     Failed,
+    /// A mind command's digest was stale or its target/preconditions no longer hold (RFC-0018 §5).
+    StaleMindCommand,
 }
 
 impl CommandRejection {
     /// Every rejection, in declaration order.
-    pub const ALL: [Self; 2] = [Self::Blocked, Self::Failed];
+    pub const ALL: [Self; 3] = [Self::Blocked, Self::Failed, Self::StaleMindCommand];
 
     /// Stable storage code.
     #[must_use]
@@ -249,6 +688,7 @@ impl CommandRejection {
         match self {
             Self::Blocked => "blocked",
             Self::Failed => "failed",
+            Self::StaleMindCommand => "stale_mind_command",
         }
     }
 

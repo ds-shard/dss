@@ -43,13 +43,31 @@ pub enum ComponentKind {
     Creature,
     /// Units in a stack.
     Amount,
+    /// First-class collective entity and its cached aggregates.
+    Collective,
+    /// First-class crisis entity.
+    Crisis,
+    /// Tiered cognitive agency component.
+    Mind,
+    /// Physical readable chronicle entry.
+    ChronicleEntry,
+    /// Physical written claim on a document item.
+    ClaimRecord,
+    /// Physical wax or stamped seal on a document item.
+    AuthoritySeal,
+    /// Orthogonal material properties (RFC-0006 Pillar B1).
+    MaterialProps,
+    /// Per-instance dynamic material state (RFC-0006 Pillar B1).
+    MaterialState,
+    /// Local forensic terrain mark (RFC-0009).
+    TerrainMark,
     /// Cross-realm mirror spirit state.
     MirrorSpirit,
 }
 
 impl ComponentKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 25] = [
         Self::Name,
         Self::Position,
         Self::Facing,
@@ -65,6 +83,15 @@ impl ComponentKind {
         Self::Skills,
         Self::Creature,
         Self::Amount,
+        Self::Collective,
+        Self::Crisis,
+        Self::Mind,
+        Self::ChronicleEntry,
+        Self::ClaimRecord,
+        Self::AuthoritySeal,
+        Self::MaterialProps,
+        Self::MaterialState,
+        Self::TerrainMark,
         Self::MirrorSpirit,
     ];
 
@@ -87,6 +114,15 @@ impl ComponentKind {
             Self::Skills => "Skills",
             Self::Creature => "Creature",
             Self::Amount => "Amount",
+            Self::Collective => "Collective",
+            Self::Crisis => "Crisis",
+            Self::Mind => "Mind",
+            Self::ChronicleEntry => "ChronicleEntry",
+            Self::ClaimRecord => "ClaimRecord",
+            Self::AuthoritySeal => "AuthoritySeal",
+            Self::MaterialProps => "MaterialProps",
+            Self::MaterialState => "MaterialState",
+            Self::TerrainMark => "TerrainMark",
             Self::MirrorSpirit => "MirrorSpirit",
         }
     }
@@ -110,6 +146,13 @@ pub enum Fact {
         serial: Serial,
         /// `true` for a mobile, `false` for an item.
         mobile: bool,
+        /// Name of the prefab it inherits from, if any.
+        prefab: Option<String>,
+    },
+    /// A new non-wire social entity (collective or crisis) with its optional `IsA` prefab.
+    SpawnSocial {
+        /// Serial allocated for it in the social range (`0x8000_0000..=0xFFFF_FFFE`).
+        serial: Serial,
         /// Name of the prefab it inherits from, if any.
         prefab: Option<String>,
     },
@@ -182,6 +225,15 @@ impl SnapshotComponent {
             Self::Skills(_) => ComponentKind::Skills,
             Self::Creature(_) => ComponentKind::Creature,
             Self::Amount(_) => ComponentKind::Amount,
+            Self::Collective(_) => ComponentKind::Collective,
+            Self::Crisis(_) => ComponentKind::Crisis,
+            Self::Mind(_) => ComponentKind::Mind,
+            Self::ChronicleEntry(_) => ComponentKind::ChronicleEntry,
+            Self::ClaimRecord(_) => ComponentKind::ClaimRecord,
+            Self::AuthoritySeal(_) => ComponentKind::AuthoritySeal,
+            Self::MaterialProps(_) => ComponentKind::MaterialProps,
+            Self::MaterialState(_) => ComponentKind::MaterialState,
+            Self::TerrainMark(_) => ComponentKind::TerrainMark,
             Self::MirrorSpirit(_) => ComponentKind::MirrorSpirit,
         }
     }
