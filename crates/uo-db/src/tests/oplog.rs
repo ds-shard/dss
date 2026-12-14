@@ -2,8 +2,9 @@
 
 use rusqlite::Connection;
 use uo_ecsr::{
-    CharacterLook, CommandRejection, ComponentKind, EcsrWorld, Fact, GameCommand, Hue,
-    RelationKind, RelationTarget, SnapshotComponent, SnapshotRelation, Stats, Temper, WornLook,
+    CharacterLook, CollectiveRole, CommandRejection, ComponentKind, CrisisStage, EcsrWorld, Fact,
+    GameCommand, Hue, RelationData, RelationKind, RelationTarget, SnapshotComponent,
+    SnapshotRelation, SocialRelation, Stats, Temper, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock};
 
@@ -59,6 +60,17 @@ fn every_kind_of_fact() -> Vec<Fact> {
             Some(0x0035),
         )
         .expect("gold");
+    let guild = world
+        .spawn_collective("MerchantsGuild", "guild")
+        .expect("guild");
+    world
+        .join_collective(hero, guild, CollectiveRole::Founder)
+        .expect("join collective");
+    world.set_opinion(hero, ann, 500).expect("opinion");
+    world.set_owes(ann, guild, 200).expect("owes");
+    world
+        .recompute_collective_aggregates(guild)
+        .expect("recompute");
     let mut facts = world.drain_facts();
     // Written by the shard for a session mobile, never by a world method.
     facts.push(Fact::ReserveSerial {
@@ -72,6 +84,7 @@ fn kinds(facts: &[Fact]) -> Vec<&'static str> {
         .iter()
         .map(|fact| match fact {
             Fact::Spawn { .. } => "Spawn",
+            Fact::SpawnSocial { .. } => "SpawnSocial",
             Fact::Despawn { .. } => "Despawn",
             Fact::SetComponent { .. } => "SetComponent",
             Fact::RemoveComponent { .. } => "RemoveComponent",
@@ -121,6 +134,7 @@ fn every_fact_kind_round_trips_through_the_log() -> Result<(), DbError> {
             "ReserveSerial",
             "SetComponent",
             "Spawn",
+            "SpawnSocial",
         ],
         "the scenario covers every fact kind"
     );
@@ -165,7 +179,18 @@ fn fact_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             subject: Serial::new(0x4000_0001),
             kind: RelationKind::ContainedIn,
             target: RelationTarget::Entity(Serial::new(1)),
+            data: None,
         }),
+        Fact::AddRelation(SnapshotRelation {
+            subject: Serial::new(1),
+            kind: RelationKind::Opinion,
+            target: RelationTarget::Entity(Serial::new(2)),
+            data: Some(RelationData::Opinion(-250)),
+        }),
+        Fact::SpawnSocial {
+            serial: Serial::new(0x8000_0000),
+            prefab: None,
+        },
         Fact::DefineFaction {
             name: "Britain".to_string(),
         },
@@ -203,6 +228,11 @@ fn fact_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             5,
             r#"{"subject":"0x40000001","relation":"ContainedIn","object":"serial:0x00000001"}"#,
         ),
+        (
+            5,
+            r#"{"subject":"0x00000001","relation":"Opinion","object":"serial:0x00000002","payload":{"score":-250}}"#,
+        ),
+        (10, r#"{"serial":"0x80000000","prefab":null}"#),
         (7, r#"{"name":"Britain"}"#),
         (2, r#"{"serial":"0x40000001"}"#),
         (8, r#"{"serial":"0x00000002"}"#),
@@ -621,6 +651,54 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             },
             Err(CommandRejection::Failed),
         ),
+        record(
+            GameCommand::SpawnCollective {
+                name: "MerchantsGuild".to_string(),
+                kind: "guild".to_string(),
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::SetSocialRelation {
+                subject: mobile,
+                target: Serial::new(0x8000_0000),
+                relation: SocialRelation::CollectiveMember(CollectiveRole::Founder),
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::RemoveSocialRelation {
+                subject: mobile,
+                target: Serial::new(2),
+                kind: RelationKind::Knows,
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::SetCrisisStage {
+                crisis: Serial::new(0x8000_0001),
+                stage: CrisisStage::Peak,
+                intensity: Some(900),
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::RecomputeCollectiveAggregates {
+                collective: Serial::new(0x8000_0000),
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::SpawnCrisis {
+                name: "Miasma".to_string(),
+                facet: Some(Facet::Felucca),
+                center: Point3D::new(1500, 1620, 0),
+                radius: 24,
+                intensity: 300,
+                stage: CrisisStage::Seed,
+            },
+            Ok(()),
+        ),
     ]
 }
 
@@ -755,10 +833,11 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
     assert_eq!(
         kinds,
         [
-            100, 102, 102, 103, 101, 104, 105, 106, 104, 107, 108, 109, 110, 111, 111
+            100, 102, 102, 103, 101, 104, 105, 106, 104, 107, 108, 109, 110, 111, 111, 120, 121,
+            122, 123, 124, 125
         ]
     );
-    let payloads: Vec<String> = (1..=15).map(|id| payload_of(&db, id)).collect();
+    let payloads: Vec<String> = (1..=21).map(|id| payload_of(&db, id)).collect();
     assert_eq!(
         payloads,
         [
@@ -794,6 +873,12 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
                 r#"{"item_type":"Nowhere","facet":3,"at":{"x":1,"y":2,"z":3},"amount":1,"#,
                 r#""result":"failed"}"#
             ),
+            r#"{"name":"MerchantsGuild","kind":"guild","result":"ok"}"#,
+            r#"{"subject":"0x00000001","target":"0x80000000","relation":"CollectiveMember","role":"founder","result":"ok"}"#,
+            r#"{"subject":"0x00000001","target":"0x00000002","relation":"Knows","result":"ok"}"#,
+            r#"{"crisis":"0x80000001","stage":"peak","intensity":900,"result":"ok"}"#,
+            r#"{"collective":"0x80000000","result":"ok"}"#,
+            r#"{"name":"Miasma","facet":0,"center":{"x":1500,"y":1620,"z":0},"radius":24,"intensity":300,"stage":"seed","result":"ok"}"#,
         ]
     );
     Ok(())

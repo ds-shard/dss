@@ -10,17 +10,18 @@ pub mod spatial;
 pub mod visibility;
 pub mod world;
 
-pub use command::{CharacterLook, CommandRejection, GameCommand, WornLook};
+pub use command::{CharacterLook, CommandRejection, GameCommand, SocialRelation, WornLook};
 pub use components::{
-    AlliedWith, Amount, Body, ContainedIn, Creature, EquipSlot, EquippedBy, Facing, HeldBy,
-    HostileTo, Hue, InFacet, ItemTag, LiftOrigin, MemberOf, MobileTag, Name, PlayerCharacter,
-    Position, SerialComponent, SkillValue, Skills, Stats, Targeting, Temper, Vitals, WarMode,
-    Weight,
+    AlliedWith, Amount, Body, Collective, CollectiveMember, CollectiveRole, CollectiveTag,
+    ContainedIn, Creature, Crisis, CrisisStage, CrisisTag, EquipSlot, EquippedBy, Facing, HeldBy,
+    HostileTo, Hue, InFacet, ItemTag, Knows, LiftOrigin, MemberOf, MobileTag, Name, OPINION_MAX,
+    OPINION_MIN, Opinion, Owes, PlayerCharacter, Position, SerialComponent, SkillValue, Skills,
+    Stats, Targeting, Temper, TradesWith, Vitals, WarMode, Weight,
 };
 pub use fact::{ComponentKind, Fact};
 pub use snapshot::{
-    PrefabSnapshot, RelationKind, RelationTarget, SNAPSHOT_FORMAT_VERSION, SerialCursors,
-    SnapshotComponent, SnapshotEntity, SnapshotRelation, WorldSnapshot,
+    PrefabSnapshot, RelationData, RelationKind, RelationTarget, SNAPSHOT_FORMAT_VERSION,
+    SerialCursors, SnapshotComponent, SnapshotEntity, SnapshotRelation, WorldSnapshot,
 };
 pub use spatial::{CELL_SIZE, GridCell, GridEntry, GridKind, SpatialGrid};
 pub use visibility::{ViewDiff, VisibilityTracker};

@@ -261,6 +261,7 @@ fn invalid_data(what: String) -> io::Error {
 fn touches_any(fact: &Fact, mobiles: &BTreeSet<Serial>) -> bool {
     match fact {
         Fact::Spawn { serial, .. }
+        | Fact::SpawnSocial { serial, .. }
         | Fact::Despawn { serial }
         | Fact::SetComponent { serial, .. }
         | Fact::RemoveComponent { serial, .. } => mobiles.contains(serial),

@@ -6,7 +6,7 @@
 //! reproduces the live world's snapshot exactly.
 #![allow(clippy::expect_used)]
 
-use uo_ecsr::{EcsrWorld, Fact};
+use uo_ecsr::{CollectiveRole, CrisisStage, EcsrWorld, Fact, RelationKind, SocialRelation};
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock};
 
 /// Small deterministic generator (64-bit LCG); no `rand` dependency, same walk on every run.
@@ -57,6 +57,7 @@ fn step(
     rng: &mut Lcg,
     mobiles: &mut Vec<Serial>,
     items: &mut Vec<Serial>,
+    socials: &mut Vec<Serial>,
 ) -> bool {
     let any = |rng: &mut Lcg, list: &[Serial]| -> Serial {
         if list.is_empty() || rng.below(25) == 0 {
@@ -69,7 +70,13 @@ fn step(
     let mobile2 = any(rng, mobiles);
     let item = any(rng, items);
     let item2 = any(rng, items);
-    match rng.below(20) {
+    let social = any(rng, socials);
+    let entity_any = match rng.below(3) {
+        0 => mobile,
+        1 => item,
+        _ => social,
+    };
+    match rng.below(26) {
         0 => {
             let prefab = rng.pick(&[None, Some("Human"), Some("NoSuchPrefab")]);
             let body = rng.pick(&[None, Some(0x0009u16)]);
@@ -89,11 +96,16 @@ fn step(
             true
         }
         2 => {
-            let target = if rng.below(2) == 0 { mobile } else { item };
+            let target = match rng.below(3) {
+                0 => mobile,
+                1 => item,
+                _ => social,
+            };
             let ok = w.despawn(target).is_ok();
             if ok {
                 mobiles.retain(|&s| s != target);
                 items.retain(|&s| s != target);
+                socials.retain(|&s| s != target);
             }
             ok
         }
@@ -169,13 +181,60 @@ fn step(
             let lock = rng.pick(&SkillLock::ALL);
             w.set_skill_lock(mobile, skill, lock).is_ok()
         }
-        _ => {
+        19 => {
             // Only a new faction is a mutation; an existing one changes nothing.
             let name = rng.pick(&["Guild", "Britain"]);
             let new = !w.snapshot().factions.iter().any(|f| f == name);
             w.ensure_faction(name);
             new
         }
+        20 => {
+            let kind = rng.pick(&["guild", "village", "polity"]);
+            let serial = w.spawn_collective("Guild", kind).expect("collective");
+            socials.push(serial);
+            true
+        }
+        21 => {
+            let stage = rng.pick(&CrisisStage::ALL);
+            match w.spawn_crisis("Miasma", Some(Facet::Felucca), tile(rng), 12, 250, stage) {
+                Ok(serial) => {
+                    socials.push(serial);
+                    true
+                }
+                Err(_) => false,
+            }
+        }
+        22 => {
+            let stage = rng.pick(&CrisisStage::ALL);
+            let intensity = Some(u16::try_from(rng.below(1000)).unwrap_or(100));
+            w.set_crisis_stage(social, stage, intensity).is_ok()
+        }
+        23 => {
+            let target = if rng.below(2) == 0 { mobile2 } else { social };
+            let score = i16::try_from(rng.below(2400)).unwrap_or(0) - 1200;
+            let debt = u32::try_from(rng.below(5000)).unwrap_or(10);
+            let role = rng.pick(&CollectiveRole::ALL);
+            let rel = match rng.below(5) {
+                0 => SocialRelation::Knows,
+                1 => SocialRelation::Opinion(score),
+                2 => SocialRelation::Owes(debt),
+                3 => SocialRelation::TradesWith,
+                _ => SocialRelation::CollectiveMember(role),
+            };
+            w.set_social_relation(entity_any, target, rel).is_ok()
+        }
+        24 => {
+            let target = if rng.below(2) == 0 { mobile2 } else { social };
+            let kind = rng.pick(&[
+                RelationKind::Knows,
+                RelationKind::Opinion,
+                RelationKind::Owes,
+                RelationKind::TradesWith,
+                RelationKind::CollectiveMember,
+            ]);
+            matches!(w.remove_social_relation(entity_any, target, kind), Ok(true))
+        }
+        _ => w.recompute_collective_aggregates(social).is_ok(),
     }
 }
 
@@ -192,11 +251,11 @@ fn facts_replay_to_the_live_snapshot() {
     for seed in [1_u64, 7, 42, 2026] {
         let mut rng = Lcg(seed);
         let mut w = EcsrWorld::new();
-        let (mut mobiles, mut items) = (Vec::new(), Vec::new());
+        let (mut mobiles, mut items, mut socials) = (Vec::new(), Vec::new(), Vec::new());
 
         // State before the first checkpoint is never recorded.
         for _ in 0..40 {
-            step(&mut w, &mut rng, &mut mobiles, &mut items);
+            step(&mut w, &mut rng, &mut mobiles, &mut items, &mut socials);
         }
         let checkpoint_a = w.snapshot();
         w.set_fact_recording(true);
@@ -206,7 +265,7 @@ fn facts_replay_to_the_live_snapshot() {
         let mut since_b = Vec::new();
         let mut checkpoint_b = None;
         for n in 0..600 {
-            let succeeded = step(&mut w, &mut rng, &mut mobiles, &mut items);
+            let succeeded = step(&mut w, &mut rng, &mut mobiles, &mut items, &mut socials);
             let facts = w.drain_facts();
             if succeeded {
                 assert!(
