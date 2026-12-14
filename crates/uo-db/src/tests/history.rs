@@ -57,7 +57,7 @@ fn world_copies_keep_their_pinned_json_shape() -> Result<(), DbError> {
     )?;
     assert_eq!(
         String::from_utf8(payload).expect("utf-8"),
-        r#"{"format_version":1,"next_mobile":1,"next_item":1073741824,"factions":["Britain"],"prefabs":[],"entities":[],"relations":[]}"#
+        r#"{"format_version":2,"next_mobile":1,"next_item":1073741824,"next_social":2147483648,"factions":["Britain"],"prefabs":[],"entities":[],"relations":[]}"#
     );
     Ok(())
 }
@@ -175,7 +175,7 @@ fn malformed_world_copies_are_errors_that_name_the_checkpoint() -> Result<(), Db
         ("[]", "expected an object"),
         ("{}", "malformed JSON"),
         (
-            r#"{"format_version":1,"next_mobile":1,"next_item":1073741824,"factions":[],"prefabs":[],"entities":[{"serial":"0x00000001","mobile":true,"item":false,"prefab":null,"components":[{"type":"Mood","data":{}}]}],"relations":[]}"#,
+            r#"{"format_version":2,"next_mobile":1,"next_item":1073741824,"next_social":2147483648,"factions":[],"prefabs":[],"entities":[{"serial":"0x00000001","mobile":true,"item":false,"prefab":null,"components":[{"type":"Mood","data":{}}]}],"relations":[]}"#,
             "unknown component type",
         ),
     ] {

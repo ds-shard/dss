@@ -11,6 +11,14 @@ pub struct MobileTag;
 #[derive(Component, Debug, Default, Clone, Copy)]
 pub struct ItemTag;
 
+/// Marker tag identifying a first-class Collective entity (guild, village, cult, market, polity).
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct CollectiveTag;
+
+/// Marker tag identifying a first-class Crisis entity (invasion, miasma, plague, succession war).
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct CrisisTag;
+
 // ---- Entity-Entity Relationship Markers ("Not-a-Tree") ----
 
 /// Exclusive spatial placement relationship: `(InFacet, FacetEntity)`.
@@ -47,6 +55,127 @@ pub struct HeldBy;
 /// Exclusive targeting relationship: `(Targeting, Target)` is what a mobile is aiming at.
 #[derive(Component, Debug, Default, Clone, Copy)]
 pub struct Targeting;
+
+// ---- Dense Social & Economic Relations (`DontFragment`, RFC-0018 §6) ----
+
+/// Non-fragmenting acquaintance tag relationship: `(Knows, OtherEntity)`.
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct Knows;
+
+/// Minimum signed opinion score (`-1000`).
+pub const OPINION_MIN: i16 = -1000;
+/// Maximum signed opinion score (`1000`).
+pub const OPINION_MAX: i16 = 1000;
+
+/// Non-fragmenting signed opinion relationship: `(Opinion, OtherEntity)` carrying a score
+/// clamped to `-1000..=1000`.
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Opinion(pub i16);
+
+impl Opinion {
+    /// Creates an [`Opinion`] clamped to [`OPINION_MIN`]..=[`OPINION_MAX`].
+    #[must_use]
+    pub const fn new(score: i16) -> Self {
+        Self(if score < OPINION_MIN {
+            OPINION_MIN
+        } else if score > OPINION_MAX {
+            OPINION_MAX
+        } else {
+            score
+        })
+    }
+
+    /// Returns the signed opinion score.
+    #[must_use]
+    pub const fn score(self) -> i16 {
+        self.0
+    }
+}
+
+/// Non-fragmenting debt/obligation relationship: `(Owes, CreditorEntity)` carrying a gold or
+/// favor debt amount.
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Owes(pub u32);
+
+impl Owes {
+    /// Creates an [`Owes`] payload.
+    #[must_use]
+    pub const fn new(amount: u32) -> Self {
+        Self(amount)
+    }
+
+    /// Returns the debt amount.
+    #[must_use]
+    pub const fn amount(self) -> u32 {
+        self.0
+    }
+}
+
+/// Non-fragmenting commercial tie tag relationship: `(TradesWith, PartnerEntity)`.
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct TradesWith;
+
+/// Role held by an entity (mobile, item, or nested collective) inside a collective entity.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CollectiveRole {
+    /// Founder of the collective.
+    Founder,
+    /// Officer or leader within the collective.
+    Officer,
+    /// Ordinary member.
+    #[default]
+    Member,
+    /// Agent acting on behalf of the collective (e.g., warband, scout, emissary).
+    Agent,
+    /// Dependent or subject linked to the collective.
+    Dependent,
+}
+
+impl CollectiveRole {
+    /// Every role, in canonical declaration order.
+    pub const ALL: [Self; 5] = [
+        Self::Founder,
+        Self::Officer,
+        Self::Member,
+        Self::Agent,
+        Self::Dependent,
+    ];
+
+    /// Stable storage name (`"founder"`, `"officer"`, `"member"`, `"agent"`, `"dependent"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Founder => "founder",
+            Self::Officer => "officer",
+            Self::Member => "member",
+            Self::Agent => "agent",
+            Self::Dependent => "dependent",
+        }
+    }
+
+    /// Parses a storage name produced by [`Self::as_str`].
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|r| r.as_str() == name)
+    }
+}
+
+/// Non-fragmenting collective membership relationship: `(CollectiveMember, CollectiveEntity)`
+/// carrying the entity's [`CollectiveRole`]. Links mobiles, items, or nested collectives to
+/// first-class collective entities.
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CollectiveMember(pub CollectiveRole);
+/// Non-exclusive evidentiary relationship: `(ClaimedOrObligatedEntity, BackedBy, DocumentItem)`.
+///
+/// Links a property, debtor, or institutional role to the physical document entity that backs it.
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct BackedBy;
+
+/// Exclusive authorship/issuance relationship: `(DocumentItem, IssuedBy, AuthorityEntity)`.
+///
+/// Links a physical document item to the entity that issued or forged it.
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct IssuedBy;
 
 // ---- Core Components ----
 
@@ -486,4 +615,208 @@ impl StimulusKind {
     pub fn parse(key: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.as_str() == key)
     }
+}
+
+/// First-class flat-ontology collective entity component (guild, village, cult, market, polity).
+///
+/// Aggregates are recomputed deterministically from the live `CollectiveMember`, `Opinion`,
+/// `Owes`, and `HostileTo` graph via `EcsrWorld::recompute_collective_aggregates` so `Slow` minds
+/// and digests can read them without walking every member (RFC-0018 §6).
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
+pub struct Collective {
+    /// Kind of collective (e.g., `"guild"`, `"village"`, `"polity"`, `"cult"`, `"market"`).
+    pub kind: String,
+    /// Cached internal cohesion (`-1000..=1000`).
+    pub cohesion: i16,
+    /// Cached net wealth/credit aggregate.
+    pub wealth: u64,
+    /// Cached external reputation (`-1000..=1000`).
+    pub reputation: i16,
+    /// Cached threat pressure (`0..=u16::MAX`).
+    pub threat: u16,
+    /// Cached morale (`-1000..=1000`).
+    pub morale: i16,
+    /// Cached direct member count.
+    pub member_count: u32,
+}
+
+impl Collective {
+    /// Creates a new [`Collective`] of `kind` with zeroed initial aggregates.
+    #[must_use]
+    pub fn new(kind: impl Into<String>) -> Self {
+        Self {
+            kind: kind.into(),
+            cohesion: 0,
+            wealth: 0,
+            reputation: 0,
+            threat: 0,
+            morale: 0,
+            member_count: 0,
+        }
+    }
+}
+
+/// Lifecycle stage of a first-class [`Crisis`] entity.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CrisisStage {
+    /// Early rumors or initial incursion.
+    #[default]
+    Seed,
+    /// Spreading conflict or hazard.
+    Escalation,
+    /// Full regional crisis.
+    Peak,
+    /// Turning point / containment.
+    Resolution,
+    /// Ruins, scars, and altered reputations after the crisis subsides.
+    Aftermath,
+}
+
+impl CrisisStage {
+    /// Every stage, in lifecycle order.
+    pub const ALL: [Self; 5] = [
+        Self::Seed,
+        Self::Escalation,
+        Self::Peak,
+        Self::Resolution,
+        Self::Aftermath,
+    ];
+
+    /// Stable storage name (`"seed"`, `"escalation"`, `"peak"`, `"resolution"`, `"aftermath"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Seed => "seed",
+            Self::Escalation => "escalation",
+            Self::Peak => "peak",
+            Self::Resolution => "resolution",
+            Self::Aftermath => "aftermath",
+        }
+    }
+
+    /// Parses a storage name produced by [`Self::as_str`].
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.as_str() == name)
+    }
+}
+
+/// First-class crisis entity component (invasion, miasma, plague, succession war).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Crisis {
+    /// Current lifecycle stage.
+    pub stage: CrisisStage,
+    /// Severity / pressure metric.
+    pub intensity: u16,
+    /// Epicenter tile.
+    pub center: Point3D,
+    /// Affected tile radius.
+    pub radius: u16,
+}
+
+// ---- Tiered Minds & Chronicles (RFC-0018) ----
+
+/// Agency tier governing wake cadence, decision provider, and budget (RFC-0018 §1).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum MindTier {
+    /// Routines and rules only; never wakes for decision models.
+    #[default]
+    Inert,
+    /// Townsfolk; wakes only on extraordinary events.
+    Common,
+    /// Named NPCs, merchants, captains; wakes on relevant events.
+    Notable,
+    /// Shard protagonists (target cast 3..=4) and active tactical leaders.
+    Prominent,
+    /// Macro-actants (gods, polities, grand crisis plans); cadence-driven from aggregates.
+    Slow,
+    /// Shard chroniclers reading history from the WAL op-log.
+    Chronicler,
+}
+
+impl MindTier {
+    /// Every tier, in ascending order of agency.
+    pub const ALL: [Self; 6] = [
+        Self::Inert,
+        Self::Common,
+        Self::Notable,
+        Self::Prominent,
+        Self::Slow,
+        Self::Chronicler,
+    ];
+
+    /// Stable storage name (`"inert"`, `"common"`, `"notable"`, `"prominent"`, `"slow"`,
+    /// `"chronicler"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Inert => "inert",
+            Self::Common => "common",
+            Self::Notable => "notable",
+            Self::Prominent => "prominent",
+            Self::Slow => "slow",
+            Self::Chronicler => "chronicler",
+        }
+    }
+
+    /// Parses a storage name produced by [`Self::as_str`].
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.as_str() == name)
+    }
+}
+
+/// Tiered cognitive agency component attached to a mobile, collective, or crisis entity
+/// (RFC-0018 §1).
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Mind {
+    /// Current protagonism tier.
+    pub tier: MindTier,
+    /// Simulation tick when the next scheduled cadence replan is due.
+    pub plan_due_tick: u64,
+    /// Simulation tick when this mind last acted or woke.
+    pub last_wake_tick: u64,
+    /// Remaining model calls in the current budget window.
+    pub budget_remaining: u16,
+    /// Accumulated renown driving protagonist homeostasis (`social-world.md` §2).
+    pub renown: u32,
+}
+
+/// Physical readable chronicle entry attached to a UO book/scroll item (RFC-0018 §7).
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
+pub struct ChronicleEntry {
+    /// Chronicle heading displayed on the item.
+    pub title: String,
+    /// Diegetic UO RP prose describing the recorded event and causality.
+    pub body: String,
+    /// Simulation tick when the chronicle item was recorded.
+    pub recorded_tick: u64,
+    /// Op-log `ops.id` that triggered or anchored this chronicle entry.
+    pub source_op_id: i64,
+}
+
+/// Physical written claim recorded on an item (land title, debt IOU, trade charter, office writ).
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
+pub struct ClaimRecord {
+    /// Entity that bears the obligation, property title, or office (e.g. debtor or stall).
+    pub subject: Serial,
+    /// Entity that holds the claim benefit (e.g. creditor, owner, or officeholder).
+    pub beneficiary: Serial,
+    /// Face value of the debt, tax, or charter stake (0 for non-monetary titles or writs).
+    pub obligation_amount: u32,
+    /// Diegetic human-readable label (e.g. `"Debt IOU: 500gp"`, `"Market Stall #3 Deed"`).
+    pub claim_label: String,
+    /// Whether the claim has been formally revoked or voided.
+    pub revoked: bool,
+}
+
+/// Physical wax or stamped seal authenticating (or counterfeiting) a document item.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AuthoritySeal {
+    /// Authority entity that struck the seal (or purported authority if forged).
+    pub issuer: Serial,
+    /// Whether the seal remains unbroken; breaking a seal compromises enforceability.
+    pub intact: bool,
+    /// `None` for an authentic seal; `Some(q)` (`0..=1000`) for a counterfeit seal's quality.
+    pub forged_quality: Option<u16>,
 }

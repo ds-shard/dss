@@ -128,6 +128,7 @@ pub fn replay_op_log(config: &ShardConfig) -> io::Result<ReplayReport> {
     let rules = CommandRules {
         terrain: config.terrain.as_deref(),
         spawn: config.spawn,
+        tick: 0,
     };
     replay(&source, rules)
         .map(|(report, _world)| report)
@@ -219,7 +220,11 @@ impl Replay<'_> {
             return Ok(());
         }
 
-        let outcome = command::execute(&mut self.world, self.rules, &record.command);
+        let cmd_rules = CommandRules {
+            tick: logged.tick,
+            ..self.rules
+        };
+        let outcome = command::execute(&mut self.world, cmd_rules, &record.command);
         self.session_mobiles.note(&record.command, outcome);
         let replayed = self.session_mobiles.loggable(self.world.drain_facts());
         let result = outcome.map(|_| ());
@@ -338,6 +343,7 @@ mod tests {
         CommandRules {
             terrain: config.terrain.as_deref(),
             spawn: config.spawn,
+            tick: 0,
         }
     }
 
@@ -626,6 +632,148 @@ mod tests {
         Ok(())
     }
 
+    /// RFC-0018 Phase 0: dense social relations, nested collectives, crises, and aggregate
+    /// recomputations execute through `GameCommand` and replay deterministically with zero
+    /// divergence.
+    #[tokio::test]
+    async fn social_relations_collectives_and_crises_replay_deterministically() -> Result<(), String>
+    {
+        use uo_ecsr::{CollectiveRole, CrisisStage, RelationKind, SocialRelation};
+
+        let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+        let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+        let mut state = shard(db, world, tick);
+
+        // Spawn two persistent mobiles and an item charter.
+        let alice = state
+            .apply_command(GameCommand::CreateCharacter {
+                account: 10,
+                slot: 0,
+                name: "Alice".to_string(),
+                look: None,
+            })
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("alice serial")?;
+        let bob = state
+            .apply_command(GameCommand::CreateCharacter {
+                account: 11,
+                slot: 0,
+                name: "Bob".to_string(),
+                look: None,
+            })
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("bob serial")?;
+        let guild = state
+            .apply_command(GameCommand::SpawnCollective {
+                name: "MerchantsGuild".to_string(),
+                kind: "guild".to_string(),
+            })
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("guild serial")?;
+        let polity = state
+            .apply_command(GameCommand::SpawnCollective {
+                name: "BritainPolity".to_string(),
+                kind: "polity".to_string(),
+            })
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("polity serial")?;
+        let crisis = state
+            .apply_command(GameCommand::SpawnCrisis {
+                name: "GoblinIncursion".to_string(),
+                facet: Some(Facet::Felucca),
+                center: Point3D::new(1500, 1630, 10),
+                radius: 24,
+                intensity: 300,
+                stage: CrisisStage::Seed,
+            })
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("crisis serial")?;
+        state.run_tick(0.05).await;
+
+        let social_commands = [
+            GameCommand::SetSocialRelation {
+                subject: alice,
+                target: bob,
+                relation: SocialRelation::Knows,
+            },
+            GameCommand::SetSocialRelation {
+                subject: alice,
+                target: bob,
+                relation: SocialRelation::Opinion(600),
+            },
+            GameCommand::SetSocialRelation {
+                subject: bob,
+                target: guild,
+                relation: SocialRelation::Owes(450),
+            },
+            GameCommand::SetSocialRelation {
+                subject: alice,
+                target: bob,
+                relation: SocialRelation::TradesWith,
+            },
+            GameCommand::SetSocialRelation {
+                subject: alice,
+                target: guild,
+                relation: SocialRelation::CollectiveMember(CollectiveRole::Founder),
+            },
+            GameCommand::SetSocialRelation {
+                subject: bob,
+                target: guild,
+                relation: SocialRelation::CollectiveMember(CollectiveRole::Member),
+            },
+            GameCommand::SetSocialRelation {
+                subject: guild,
+                target: polity,
+                relation: SocialRelation::CollectiveMember(CollectiveRole::Agent),
+            },
+            GameCommand::SetSocialRelation {
+                subject: guild,
+                target: crisis,
+                relation: SocialRelation::HostileTo,
+            },
+            GameCommand::SetCrisisStage {
+                crisis,
+                stage: CrisisStage::Peak,
+                intensity: Some(800),
+            },
+            GameCommand::RecomputeCollectiveAggregates { collective: guild },
+            GameCommand::RemoveSocialRelation {
+                subject: alice,
+                target: bob,
+                kind: RelationKind::TradesWith,
+            },
+        ];
+        for cmd in social_commands {
+            state.apply_command(cmd).map_err(|e| format!("{e:?}"))?;
+        }
+        // Invalid recompute on non-collective is rejected and still logged cleanly.
+        let invalid =
+            state.apply_command(GameCommand::RecomputeCollectiveAggregates { collective: alice });
+        assert_eq!(invalid, Err(CommandRejection::Failed));
+        state.run_tick(0.05).await;
+
+        let source = state
+            .db
+            .as_ref()
+            .ok_or("a database")?
+            .load_replay()
+            .map_err(|e| e.to_string())?
+            .ok_or("a checkpoint")?;
+        let (report, replayed_world) = replay(&source, rules(&state.config))?;
+        assert_eq!(report.divergence, None, "{report}");
+        assert_eq!(report.commands, 17, "{report}");
+        assert_eq!(replayed_world.snapshot(), state.world.snapshot());
+        assert_eq!(
+            replayed_world
+                .collective(guild)
+                .map_err(|e| e.to_string())?
+                .map(|c| (c.member_count, c.wealth, c.threat)),
+            Some((2, 450, 500))
+        );
+        assert!(replayed_world.flecs_table_count() < 600);
+        Ok(())
+    }
+
     #[tokio::test]
     async fn a_changed_fact_is_reported_where_the_replay_differs() -> Result<(), String> {
         let (state, mut source) = played().await?;
@@ -775,6 +923,144 @@ mod tests {
             Err(io::ErrorKind::InvalidInput)
         );
         std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn physical_claims_and_item_agency_commands_replay_deterministically()
+    -> Result<(), String> {
+        let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+        let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+        let mut state = shard(db, world, tick);
+
+        let guildmaster = state
+            .apply_command(GameCommand::CreateCharacter {
+                account: 1,
+                slot: 0,
+                name: "Guildmaster".to_string(),
+                look: None,
+            })
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("guildmaster serial")?;
+        let debtor = state
+            .apply_command(GameCommand::CreateCharacter {
+                account: 2,
+                slot: 0,
+                name: "Debtor".to_string(),
+                look: None,
+            })
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("debtor serial")?;
+        let bailiff = state
+            .apply_command(GameCommand::CreateCharacter {
+                account: 3,
+                slot: 0,
+                name: "Bailiff".to_string(),
+                look: None,
+            })
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("bailiff serial")?;
+        for m in [guildmaster, debtor, bailiff] {
+            state
+                .apply_command(GameCommand::LogIn { mobile: m })
+                .map_err(|e| format!("{e:?}"))?;
+        }
+        state
+            .apply_command(GameCommand::DefineItemType {
+                item_type: "Strongbox".to_string(),
+                name: "strongbox".to_string(),
+                graphic: 0x0E42,
+                hue: 0,
+                weight: 10,
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        let strongbox = state
+            .apply_command(GameCommand::SpawnItem {
+                item_type: "Strongbox".to_string(),
+                facet: Facet::Felucca,
+                at: Point3D::new(1496, 1629, 10),
+                amount: 1,
+                hue: None,
+            })
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("strongbox serial")?;
+        let deed = state
+            .apply_command(GameCommand::IssueDocument {
+                issuer: guildmaster,
+                prefab: Some("deed".to_string()),
+                name: "Market Stall #3 Deed".to_string(),
+                subject: debtor,
+                beneficiary: guildmaster,
+                obligation_amount: 500,
+                claim_label: "Market Stall #3".to_string(),
+                placement: uo_ecsr::DocumentPlacement::Container {
+                    container: strongbox,
+                },
+            })
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("deed serial")?;
+        state
+            .apply_command(GameCommand::SealDocument {
+                issuer: guildmaster,
+                document: deed,
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        state
+            .apply_command(GameCommand::VerifyClaim {
+                verifier: bailiff,
+                document: deed,
+                scrutiny_skill: 500,
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        state
+            .apply_command(GameCommand::LiftItem {
+                mobile: debtor,
+                item: deed,
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        state
+            .apply_command(GameCommand::DropItem {
+                mobile: debtor,
+                item: deed,
+                target: uo_ecsr::DropTarget::Ground {
+                    facet: Facet::Felucca,
+                    pos: Point3D::new(1497, 1629, 10),
+                },
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        state
+            .apply_command(GameCommand::BreakSeal {
+                actor: debtor,
+                document: deed,
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        // Broken seal makes VerifyClaim fail causally and deterministically.
+        assert_eq!(
+            state.apply_command(GameCommand::VerifyClaim {
+                verifier: bailiff,
+                document: deed,
+                scrutiny_skill: 200,
+            }),
+            Err(CommandRejection::Failed)
+        );
+        state
+            .apply_command(GameCommand::DestroyDocument {
+                actor: debtor,
+                document: deed,
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        state.run_tick(0.05).await;
+
+        let source = state
+            .db
+            .as_ref()
+            .ok_or("a database")?
+            .load_replay()
+            .map_err(|e| e.to_string())?
+            .ok_or("a checkpoint")?;
+        let (report, replayed) = replay(&source, rules(&state.config))?;
+        assert_eq!(report.divergence, None, "{report}");
+        assert_eq!(replayed.snapshot(), state.world.snapshot());
         Ok(())
     }
 }

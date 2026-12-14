@@ -505,7 +505,7 @@ async fn experiment_c_miasma_forensic_persistence_and_replay() -> Result<(), Str
         })
         .map_err(|e| format!("{e:?}"))?;
 
-    shard.step_tick().await;
+    shard.step_default_tick().await;
     per_tick_snapshots.push(shard.world().snapshot());
 
     // Apply Miasma at `origin` (`CommandKind` 140).
@@ -551,7 +551,7 @@ async fn experiment_c_miasma_forensic_persistence_and_replay() -> Result<(), Str
         );
     };
     log_row(shard.tick(), shard.world());
-    shard.step_tick().await;
+    shard.step_default_tick().await;
     per_tick_snapshots.push(shard.world().snapshot());
     log_row(shard.tick(), shard.world());
 
@@ -559,7 +559,7 @@ async fn experiment_c_miasma_forensic_persistence_and_replay() -> Result<(), Str
         if t == 3 {
             assert!(shard.save_checkpoint(), "mid-run checkpoint must succeed");
         }
-        shard.step_tick().await;
+        shard.step_default_tick().await;
         per_tick_snapshots.push(shard.world().snapshot());
         log_row(shard.tick(), shard.world());
     }
