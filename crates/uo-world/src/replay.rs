@@ -172,23 +172,40 @@ fn open_for_replay(config: &ShardConfig) -> io::Result<(WorldDb, &std::path::Pat
     Ok((db, path))
 }
 
-/// Replays `history` and, when every op is reproduced, compares the world the replay ends
-/// with to the newest saved world.
+/// Replays `history` and compares the replayed world with the newest saved world at the point
+/// of the log that world contains (its checkpoint's `last_op_id`); the ops logged after that
+/// save are still replayed and checked.
 pub(crate) fn replay_history(
     history: &HistoryReplay,
     rules: CommandRules<'_>,
 ) -> Result<ReplayReport, String> {
-    let (mut report, world) = replay(&history.source, rules)?;
-    if report.divergence.is_none()
-        && let Some(reason) = world_difference(&world.snapshot(), &history.newest_world)
-    {
-        report.divergence = Some(Divergence {
-            op_id: history.newest.last_op_id,
-            tick: history.newest.tick,
-            reason: format!("the replayed world differs from the newest saved world: {reason}"),
-        });
+    let check = SavedWorldCheck {
+        last_op_id: history.newest.last_op_id,
+        tick: history.newest.tick,
+        world: &history.newest_world,
+    };
+    replay_checking(&history.source, rules, Some(check)).map(|(report, _world)| report)
+}
+
+/// A saved world the replay must have rebuilt once it has applied every op up to
+/// `last_op_id`.
+struct SavedWorldCheck<'a> {
+    last_op_id: u64,
+    tick: u64,
+    world: &'a WorldSnapshot,
+}
+
+impl SavedWorldCheck<'_> {
+    fn compare(&self, replayed: &EcsrWorld) -> Result<(), Divergence> {
+        match world_difference(&replayed.snapshot(), self.world) {
+            None => Ok(()),
+            Some(reason) => Err(Divergence {
+                op_id: self.last_op_id,
+                tick: self.tick,
+                reason: format!("the replayed world differs from the newest saved world: {reason}"),
+            }),
+        }
     }
-    Ok(report)
 }
 
 /// The first difference between the world a replay rebuilt and the world the shard saved, or
@@ -236,6 +253,16 @@ pub(crate) fn replay(
     source: &ReplaySource,
     rules: CommandRules<'_>,
 ) -> Result<(ReplayReport, EcsrWorld), String> {
+    replay_checking(source, rules, None)
+}
+
+/// As [`replay`], also comparing the replayed world with `saved` once every op it contains has
+/// been applied; a difference is the replay's divergence.
+fn replay_checking(
+    source: &ReplaySource,
+    rules: CommandRules<'_>,
+    mut saved: Option<SavedWorldCheck<'_>>,
+) -> Result<(ReplayReport, EcsrWorld), String> {
     let mut world = EcsrWorld::from_snapshot(&source.snapshot)
         .map_err(|e| format!("restore checkpoint {}: {e}", source.checkpoint.id))?;
     world.set_fact_recording(true);
@@ -248,6 +275,12 @@ pub(crate) fn replay(
     };
     let mut ops = source.ops.iter().peekable();
     while let Some(op) = ops.next() {
+        if let Some(check) = saved.take_if(|check| op.id() > check.last_op_id)
+            && let Err(divergence) = check.compare(&replay.world)
+        {
+            replay.report.divergence = Some(divergence);
+            break;
+        }
         let outcome = match op {
             LoggedOp::Fact(logged) => replay.input(logged),
             LoggedOp::Command(command) => {
@@ -265,6 +298,12 @@ pub(crate) fn replay(
             replay.report.divergence = Some(divergence);
             break;
         }
+    }
+    if replay.report.divergence.is_none()
+        && let Some(check) = saved
+        && let Err(divergence) = check.compare(&replay.world)
+    {
+        replay.report.divergence = Some(divergence);
     }
     Ok((replay.report, replay.world))
 }
@@ -829,7 +868,7 @@ mod tests {
         let (world, tick) =
             build_world(db.as_mut(), recovery.as_ref(), Some(&path)).map_err(|e| e.to_string())?;
         let mut state = shard(db.ok_or("a database")?, world, tick);
-        play(&mut state).await?;
+        let guard = play(&mut state).await?;
         if !state.save_world() {
             return Err("the last checkpoint was not saved".to_string());
         }
@@ -844,14 +883,24 @@ mod tests {
             (3, 0),
             "the newest checkpoint is after every command"
         );
+        // A running shard (or one that crashed) has commands logged after its newest save: the
+        // saved world is compared where the log reaches it, and the later ops still replay.
+        state
+            .apply_command(GameCommand::Move {
+                mobile: guard,
+                direction: Direction::South,
+                running: false,
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        state.run_tick(0.05).await;
         let whole = replay_op_log_from(&config, 0).map_err(|e| e.to_string())?;
         assert_eq!(whole.divergence, None, "{whole}");
         assert_eq!(whole.checkpoint_tick, 0);
         assert_eq!(
             (whole.commands, whole.skipped),
-            (12, 0),
-            "the eight after the tick-1 checkpoint, Ann's two it skipped, and her login and step \
-             before it: nobody was online at boot"
+            (13, 0),
+            "the eight after the tick-1 checkpoint, Ann's two it skipped, her login and step \
+             before it (nobody was online at boot), and the guard's step after the last save"
         );
         let mid = replay_op_log_from(&config, 2).map_err(|e| e.to_string())?;
         assert_eq!((mid.checkpoint_tick, &mid.divergence), (1, &None), "{mid}");
