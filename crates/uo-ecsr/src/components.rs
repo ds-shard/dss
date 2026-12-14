@@ -165,6 +165,17 @@ impl CollectiveRole {
 /// first-class collective entities.
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct CollectiveMember(pub CollectiveRole);
+/// Non-exclusive evidentiary relationship: `(ClaimedOrObligatedEntity, BackedBy, DocumentItem)`.
+///
+/// Links a property, debtor, or institutional role to the physical document entity that backs it.
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct BackedBy;
+
+/// Exclusive authorship/issuance relationship: `(DocumentItem, IssuedBy, AuthorityEntity)`.
+///
+/// Links a physical document item to the entity that issued or forged it.
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct IssuedBy;
 
 // ---- Core Components ----
 
@@ -557,4 +568,30 @@ pub struct ChronicleEntry {
     pub recorded_tick: u64,
     /// Op-log `ops.id` that triggered or anchored this chronicle entry.
     pub source_op_id: i64,
+}
+
+/// Physical written claim recorded on an item (land title, debt IOU, trade charter, office writ).
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
+pub struct ClaimRecord {
+    /// Entity that bears the obligation, property title, or office (e.g. debtor or stall).
+    pub subject: Serial,
+    /// Entity that holds the claim benefit (e.g. creditor, owner, or officeholder).
+    pub beneficiary: Serial,
+    /// Face value of the debt, tax, or charter stake (0 for non-monetary titles or writs).
+    pub obligation_amount: u32,
+    /// Diegetic human-readable label (e.g. `"Debt IOU: 500gp"`, `"Market Stall #3 Deed"`).
+    pub claim_label: String,
+    /// Whether the claim has been formally revoked or voided.
+    pub revoked: bool,
+}
+
+/// Physical wax or stamped seal authenticating (or counterfeiting) a document item.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AuthoritySeal {
+    /// Authority entity that struck the seal (or purported authority if forged).
+    pub issuer: Serial,
+    /// Whether the seal remains unbroken; breaking a seal compromises enforceability.
+    pub intact: bool,
+    /// `None` for an authentic seal; `Some(q)` (`0..=1000`) for a counterfeit seal's quality.
+    pub forged_quality: Option<u16>,
 }

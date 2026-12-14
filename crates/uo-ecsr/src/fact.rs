@@ -51,11 +51,15 @@ pub enum ComponentKind {
     Mind,
     /// Physical readable chronicle entry.
     ChronicleEntry,
+    /// Physical written claim on a document item.
+    ClaimRecord,
+    /// Physical wax or stamped seal on a document item.
+    AuthoritySeal,
 }
 
 impl ComponentKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 21] = [
         Self::Name,
         Self::Position,
         Self::Facing,
@@ -75,6 +79,8 @@ impl ComponentKind {
         Self::Crisis,
         Self::Mind,
         Self::ChronicleEntry,
+        Self::ClaimRecord,
+        Self::AuthoritySeal,
     ];
 
     /// Stable storage key, identical to [`SnapshotComponent::type_name`] for the same type.
@@ -100,6 +106,8 @@ impl ComponentKind {
             Self::Crisis => "Crisis",
             Self::Mind => "Mind",
             Self::ChronicleEntry => "ChronicleEntry",
+            Self::ClaimRecord => "ClaimRecord",
+            Self::AuthoritySeal => "AuthoritySeal",
         }
     }
 
@@ -205,6 +213,8 @@ impl SnapshotComponent {
             Self::Crisis(_) => ComponentKind::Crisis,
             Self::Mind(_) => ComponentKind::Mind,
             Self::ChronicleEntry(_) => ComponentKind::ChronicleEntry,
+            Self::ClaimRecord(_) => ComponentKind::ClaimRecord,
+            Self::AuthoritySeal(_) => ComponentKind::AuthoritySeal,
         }
     }
 }

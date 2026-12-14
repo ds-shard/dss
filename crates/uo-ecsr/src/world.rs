@@ -7,13 +7,14 @@ use flecs_ecs::prelude::*;
 use thiserror::Error;
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock};
 
-use crate::command::SocialRelation;
+use crate::command::{DocumentPlacement, SocialRelation};
 use crate::components::{
-    AlliedWith, Amount, Body, ChronicleEntry, Collective, CollectiveMember, CollectiveRole,
-    CollectiveTag, ContainedIn, Creature, Crisis, CrisisStage, CrisisTag, EquipSlot, EquippedBy,
-    Facing, HeldBy, HostileTo, Hue, InFacet, ItemTag, Knows, LiftOrigin, MemberOf, Mind, MindTier,
-    MobileTag, Name, OPINION_MAX, OPINION_MIN, Opinion, Owes, PlayerCharacter, Position,
-    SerialComponent, Skills, Stats, Targeting, TradesWith, Vitals, WarMode, Weight,
+    AlliedWith, Amount, AuthoritySeal, BackedBy, Body, ChronicleEntry, ClaimRecord, Collective,
+    CollectiveMember, CollectiveRole, CollectiveTag, ContainedIn, Creature, Crisis, CrisisStage,
+    CrisisTag, EquipSlot, EquippedBy, Facing, HeldBy, HostileTo, Hue, InFacet, IssuedBy, ItemTag,
+    Knows, LiftOrigin, MemberOf, Mind, MindTier, MobileTag, Name, OPINION_MAX, OPINION_MIN,
+    Opinion, Owes, PlayerCharacter, Position, SerialComponent, Skills, Stats, Targeting,
+    TradesWith, Vitals, WarMode, Weight,
 };
 use crate::fact::{ComponentKind, Fact};
 use crate::snapshot::{
@@ -126,6 +127,116 @@ pub enum EcsrError {
     /// A social or structural relationship operation was malformed.
     #[error("invalid relation: {0}")]
     InvalidRelation(String),
+    /// A forged seal's craftsmanship quality exceeds `MAX_SEAL_QUALITY` (1000).
+    #[error("forged seal quality {0} exceeds maximum 1000")]
+    InvalidForgedQuality(u16),
+    /// The document has no [`AuthoritySeal`].
+    #[error("{0} has no authority seal")]
+    MissingSeal(Serial),
+    /// The document's [`AuthoritySeal`] is already broken.
+    #[error("authority seal on {0} is already broken")]
+    SealAlreadyBroken(Serial),
+    /// The document has no [`ClaimRecord`].
+    #[error("{0} has no claim record")]
+    MissingClaim(Serial),
+    /// The document's [`ClaimRecord`] is already revoked.
+    #[error("claim on {0} is already revoked")]
+    ClaimAlreadyRevoked(Serial),
+}
+
+/// Maximum forged seal craftsmanship quality (`0..=1000`, matching UO skill scale).
+pub const MAX_SEAL_QUALITY: u16 = 1000;
+
+/// Where and by whom a physical item/document is currently controlled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClaimControl {
+    /// Held on `mobile`'s cursor (`HeldBy`), optionally via an enclosing container.
+    HeldOnCursor {
+        /// Controlling mobile serial.
+        mobile: Serial,
+        /// Immediate container holding the item, if held inside a container.
+        via_container: Option<Serial>,
+    },
+    /// Equipped on `mobile` (`EquippedBy`), directly or inside a worn container (e.g. backpack).
+    PossessedBy {
+        /// Possessing mobile serial.
+        mobile: Serial,
+        /// Immediate container holding the item, if inside a worn container.
+        via_container: Option<Serial>,
+    },
+    /// Lying on the ground at `(facet, pos)`, directly or inside a ground container (e.g. chest).
+    OnGround {
+        /// Facet where the item or its root container rests.
+        facet: Facet,
+        /// Tile coordinates where the item or its root container rests.
+        pos: Point3D,
+        /// Immediate container holding the item, if inside a ground container.
+        via_container: Option<Serial>,
+    },
+    /// Unplaced in the world (no holder, container, wearer, or ground position).
+    Unplaced,
+}
+
+impl ClaimControl {
+    /// Returns the controlling mobile's serial if the item is held, equipped, or inside a
+    /// mobile's worn/held container.
+    #[must_use]
+    pub const fn controller(self) -> Option<Serial> {
+        match self {
+            Self::HeldOnCursor { mobile, .. } | Self::PossessedBy { mobile, .. } => Some(mobile),
+            Self::OnGround { .. } | Self::Unplaced => None,
+        }
+    }
+}
+
+/// Outcome of inspecting a document's [`AuthoritySeal`] against a verifier's scrutiny.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SealVerdict {
+    /// Document has no [`AuthoritySeal`] component.
+    Unsealed,
+    /// Authentic seal (`forged_quality == None`) and intact.
+    AuthenticIntact,
+    /// Authentic seal (`forged_quality == None`), but broken (`intact == false`).
+    AuthenticBroken,
+    /// Counterfeit seal caught by the inspector (`scrutiny_skill >= quality`).
+    DetectedForgery {
+        /// Counterfeit craftsmanship quality.
+        quality: u16,
+    },
+    /// Counterfeit seal that fooled the inspector (`scrutiny_skill < quality`).
+    ConvincingForgery {
+        /// Counterfeit craftsmanship quality.
+        quality: u16,
+    },
+}
+
+/// Deterministic inspection report for a physical claim document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaimInspection {
+    /// Serial of the inspected document item.
+    pub document: Serial,
+    /// Claim record on the document, if present.
+    pub claim: Option<ClaimRecord>,
+    /// Seal metadata on the document, if present.
+    pub seal: Option<AuthoritySeal>,
+    /// Entity recorded by `(document, IssuedBy, entity)`, if any.
+    pub issued_by: Option<Serial>,
+    /// Entities currently linked to this document via `(entity, BackedBy, document)`.
+    pub backed_entities: Vec<Serial>,
+    /// Physical custody/location chain of the document.
+    pub holder: ClaimControl,
+    /// Whether the seal is intact (`false` if missing or broken).
+    pub seal_intact: bool,
+    /// Outcome of comparing the seal against `scrutiny_skill`.
+    pub verdict: SealVerdict,
+    /// Whether the claim appears enforceable to this inspector (non-revoked `ClaimRecord`,
+    /// intact seal, and verdict is `AuthenticIntact` or `ConvincingForgery`).
+    pub appears_enforceable: bool,
+    /// Whether the claim is objectively authentic (`ClaimRecord` present, not revoked, and
+    /// `AuthenticIntact`).
+    pub objectively_authentic: bool,
+    /// Diegetic UO roleplay inspection description string.
+    pub description: String,
 }
 
 /// Monotonic allocator respecting strict Mobile, Item, and Social entity serial ranges.
@@ -276,14 +387,16 @@ pub struct GroundItemSnapshot {
     pub pos: Point3D,
 }
 
-/// Components only an instance can have, never a prefab: where it is, who plays it and how
-/// many units its stack holds.
-const INSTANCE_ONLY: [ComponentKind; 5] = [
+/// Components only an instance can have, never a prefab: where it is, who plays it, how
+/// many units its stack holds, and entity-specific claim/seal records.
+const INSTANCE_ONLY: [ComponentKind; 7] = [
     ComponentKind::Position,
     ComponentKind::EquipSlot,
     ComponentKind::LiftOrigin,
     ComponentKind::PlayerCharacter,
     ComponentKind::Amount,
+    ComponentKind::ClaimRecord,
+    ComponentKind::AuthoritySeal,
 ];
 
 /// What an item type may own: the look its items share (RFC-0021).
@@ -384,6 +497,7 @@ impl EcsrWorld {
         world.component::<EquippedBy>().add(flecs::Exclusive);
         world.component::<HeldBy>().add(flecs::Exclusive);
         world.component::<Targeting>().add(flecs::Exclusive);
+        world.component::<IssuedBy>().add(flecs::Exclusive);
         world.component::<HostileTo>().add(flecs::Symmetric);
         world.component::<AlliedWith>().add(flecs::Symmetric);
 
@@ -435,6 +549,22 @@ impl EcsrWorld {
             .set(Weight(7))
             .id();
         prefabs.insert("IronLongsword".to_string(), longsword_prefab);
+
+        for (key, label, graphic, hue) in [
+            ("deed", "deed", 0x14EF_u16, 0x0000_u16),
+            ("contract", "contract", 0x14F0_u16, 0x0482_u16),
+            ("charter", "charter", 0x0EF3_u16, 0x0835_u16),
+            ("wax_seal", "wax seal", 0x14ED_u16, 0x0021_u16),
+        ] {
+            let id = world
+                .prefab_named(&format!("Prefab::{key}"))
+                .set(Name(label.to_string()))
+                .set(Body(graphic))
+                .set(Hue(hue))
+                .set(Weight(1))
+                .id();
+            prefabs.insert(key.to_string(), id);
+        }
 
         Self {
             world,
@@ -2316,6 +2446,523 @@ impl EcsrWorld {
         Ok(Some(item))
     }
 
+    /// Destroys a physical item entity, despawning it from the world and cleaning up all
+    /// relationships pointing to or from it (such as `BackedBy`, `IssuedBy`, `ContainedIn`,
+    /// `EquippedBy`, `HeldBy`), emitting `Fact::Despawn`.
+    ///
+    /// # Errors
+    /// [`EcsrError::UnknownSerial`] or [`EcsrError::NotAnItem`] if `item` is not a live item.
+    pub fn destroy_item(&mut self, item: Serial) -> Result<(), EcsrError> {
+        self.require_item(item)?;
+        self.despawn(item)
+    }
+
+    /// Equips `item` onto `wearer` at `layer` on behalf of `mobile`.
+    ///
+    /// If `mobile` currently holds `item` on its cursor, performs [`Self::drop_item_equip`];
+    /// otherwise validates that `mobile` and `wearer` are mobiles, `item` is not held by
+    /// anyone else, and `layer` is free on `wearer`, then equips it.
+    pub fn equip_item_as(
+        &mut self,
+        mobile: Serial,
+        item: Serial,
+        wearer: Serial,
+        layer: Layer,
+    ) -> Result<(), EcsrError> {
+        if self.held_item(mobile) == Some(item) {
+            return self.drop_item_equip(mobile, item, wearer, layer);
+        }
+        self.require_mobile(mobile)?;
+        let item_id = self.require_item(item)?;
+        self.require_mobile(wearer)?;
+        if self
+            .world
+            .entity_from_id(item_id)
+            .has((HeldBy::id(), flecs::Wildcard::id()))
+        {
+            return Err(EcsrError::ItemAlreadyHeld(item));
+        }
+        if self
+            .equipped_items(wearer)?
+            .iter()
+            .any(|&(_, taken)| taken == layer)
+        {
+            return Err(EcsrError::LayerOccupied {
+                mobile: wearer,
+                layer,
+            });
+        }
+        self.equip_item(item, wearer, layer)
+    }
+
+    /// Issues an authentic (initially unsealed) physical claim document in the world.
+    ///
+    /// Links `(document, IssuedBy, issuer)` and `(claim.subject, BackedBy, document)` and
+    /// places the document at `placement`. Validates everything before mutating.
+    pub fn issue_document(
+        &mut self,
+        issuer: Serial,
+        prefab: Option<&str>,
+        name: impl Into<String>,
+        mut claim: ClaimRecord,
+        placement: DocumentPlacement,
+    ) -> Result<Serial, EcsrError> {
+        let issuer_id = self.lookup_id(issuer)?;
+        let subject_id = self.lookup_id(claim.subject)?;
+        self.lookup_id(claim.beneficiary)?;
+        self.validate_document_args(prefab, placement)?;
+
+        claim.revoked = false;
+        let doc = self.serials.alloc_item()?;
+        let doc_id = self.spawn_entity(doc, false, prefab);
+        self.set_component(doc, doc_id, SnapshotComponent::Name(Name(name.into())));
+        self.set_component(doc, doc_id, SnapshotComponent::ClaimRecord(claim.clone()));
+        self.relate(doc, doc_id, RelationKind::IssuedBy, issuer_id);
+        self.relate(claim.subject, subject_id, RelationKind::BackedBy, doc_id);
+        self.apply_document_placement(doc, doc_id, placement)?;
+        Ok(doc)
+    }
+
+    /// Strikes an authentic intact [`AuthoritySeal`] from `issuer` onto `document` and updates
+    /// `(document, IssuedBy, issuer)`.
+    pub fn seal_document(&mut self, issuer: Serial, document: Serial) -> Result<(), EcsrError> {
+        let issuer_id = self.lookup_id(issuer)?;
+        let doc_id = self.require_item(document)?;
+        self.set_component(
+            document,
+            doc_id,
+            SnapshotComponent::AuthoritySeal(AuthoritySeal {
+                issuer,
+                intact: true,
+                forged_quality: None,
+            }),
+        );
+        self.relate(document, doc_id, RelationKind::IssuedBy, issuer_id);
+        Ok(())
+    }
+
+    /// Fabricates a counterfeit physical claim document with a forged [`AuthoritySeal`]
+    /// purporting to come from `purported_issuer` with craftsmanship `forged_quality` (`0..=1000`).
+    ///
+    /// Links `(document, IssuedBy, forger)` and `(claim.subject, BackedBy, document)` and places
+    /// the document at `placement`. Validates everything before mutating.
+    #[allow(clippy::too_many_arguments)]
+    pub fn forge_document(
+        &mut self,
+        forger: Serial,
+        purported_issuer: Serial,
+        prefab: Option<&str>,
+        name: impl Into<String>,
+        mut claim: ClaimRecord,
+        forged_quality: u16,
+        placement: DocumentPlacement,
+    ) -> Result<Serial, EcsrError> {
+        if forged_quality > MAX_SEAL_QUALITY {
+            return Err(EcsrError::InvalidForgedQuality(forged_quality));
+        }
+        let forger_id = self.lookup_id(forger)?;
+        self.lookup_id(purported_issuer)?;
+        let subject_id = self.lookup_id(claim.subject)?;
+        self.lookup_id(claim.beneficiary)?;
+        self.validate_document_args(prefab, placement)?;
+
+        claim.revoked = false;
+        let doc = self.serials.alloc_item()?;
+        let doc_id = self.spawn_entity(doc, false, prefab);
+        self.set_component(doc, doc_id, SnapshotComponent::Name(Name(name.into())));
+        self.set_component(doc, doc_id, SnapshotComponent::ClaimRecord(claim.clone()));
+        self.set_component(
+            doc,
+            doc_id,
+            SnapshotComponent::AuthoritySeal(AuthoritySeal {
+                issuer: purported_issuer,
+                intact: true,
+                forged_quality: Some(forged_quality),
+            }),
+        );
+        self.relate(doc, doc_id, RelationKind::IssuedBy, forger_id);
+        self.relate(claim.subject, subject_id, RelationKind::BackedBy, doc_id);
+        self.apply_document_placement(doc, doc_id, placement)?;
+        Ok(doc)
+    }
+
+    /// Breaks the [`AuthoritySeal`] on `document`, rendering the seal no longer intact.
+    pub fn break_seal(&mut self, actor: Serial, document: Serial) -> Result<(), EcsrError> {
+        self.lookup_id(actor)?;
+        let doc_id = self.require_item(document)?;
+        let seal = self
+            .world
+            .entity_from_id(doc_id)
+            .try_get::<&AuthoritySeal>(|s| *s)
+            .ok_or(EcsrError::MissingSeal(document))?;
+        if !seal.intact {
+            return Err(EcsrError::SealAlreadyBroken(document));
+        }
+        self.set_component(
+            document,
+            doc_id,
+            SnapshotComponent::AuthoritySeal(AuthoritySeal {
+                intact: false,
+                ..seal
+            }),
+        );
+        Ok(())
+    }
+
+    /// Revokes the [`ClaimRecord`] on `document`.
+    pub fn revoke_claim(&mut self, actor: Serial, document: Serial) -> Result<(), EcsrError> {
+        self.lookup_id(actor)?;
+        let doc_id = self.require_item(document)?;
+        let mut claim = self
+            .world
+            .entity_from_id(doc_id)
+            .try_get::<&ClaimRecord>(|c| c.clone())
+            .ok_or(EcsrError::MissingClaim(document))?;
+        if claim.revoked {
+            return Err(EcsrError::ClaimAlreadyRevoked(document));
+        }
+        claim.revoked = true;
+        self.set_component(document, doc_id, SnapshotComponent::ClaimRecord(claim));
+        Ok(())
+    }
+
+    /// Destroys a physical document item on behalf of `actor`, despawning it and severing
+    /// `BackedBy` links automatically.
+    pub fn destroy_document(&mut self, actor: Serial, document: Serial) -> Result<(), EcsrError> {
+        self.lookup_id(actor)?;
+        self.destroy_item(document)
+    }
+
+    /// Resolves who physically controls `doc_serial` through `HeldBy`, `EquippedBy`,
+    /// `ContainedIn` chains, or `Position`/`InFacet`.
+    pub fn effective_claim_holder(&self, doc_serial: Serial) -> Result<ClaimControl, EcsrError> {
+        let mut current_id = self.require_item(doc_serial)?;
+        let mut via_container = None;
+        for _ in 0..128 {
+            let view = self.world.entity_from_id(current_id);
+            if let Some(holder) = view.target(HeldBy::id(), 0) {
+                return Ok(ClaimControl::HeldOnCursor {
+                    mobile: self
+                        .serial_of(holder.id())
+                        .ok_or(EcsrError::UnknownSerial(doc_serial))?,
+                    via_container,
+                });
+            }
+            if let Some(wearer) = view.target(EquippedBy::id(), 0) {
+                return Ok(ClaimControl::PossessedBy {
+                    mobile: self
+                        .serial_of(wearer.id())
+                        .ok_or(EcsrError::UnknownSerial(doc_serial))?,
+                    via_container,
+                });
+            }
+            if let Some(container) = view.target(ContainedIn::id(), 0) {
+                if via_container.is_none() {
+                    via_container = self.serial_of(container.id());
+                }
+                current_id = container.id();
+                continue;
+            }
+            if let (Some(facet), Some(pos)) = (
+                self.facet_of_entity(current_id),
+                view.try_get::<&Position>(|p| p.0),
+            ) {
+                return Ok(ClaimControl::OnGround {
+                    facet,
+                    pos,
+                    via_container,
+                });
+            }
+            return Ok(ClaimControl::Unplaced);
+        }
+        Ok(ClaimControl::Unplaced)
+    }
+
+    /// Returns all physical document serials currently backing `entity` via `(entity, BackedBy, doc)`,
+    /// sorted by serial.
+    pub fn claims_backing(&self, entity: Serial) -> Result<Vec<Serial>, EcsrError> {
+        let id = self.lookup_id(entity)?;
+        let view = self.world.entity_from_id(id);
+        let mut out = Vec::new();
+        let mut index = 0;
+        while let Some(target) = view.target(BackedBy::id(), index) {
+            index += 1;
+            if let Some(doc_serial) = self.serial_of(target.id()) {
+                out.push(doc_serial);
+            }
+        }
+        out.sort_unstable();
+        Ok(out)
+    }
+
+    /// Reads the [`ClaimRecord`] on `doc_serial`, if it owns one.
+    pub fn claim_record(&self, doc_serial: Serial) -> Result<Option<ClaimRecord>, EcsrError> {
+        let id = self.require_item(doc_serial)?;
+        Ok(self
+            .world
+            .entity_from_id(id)
+            .try_get::<&ClaimRecord>(|c| c.clone()))
+    }
+
+    /// Reads the [`AuthoritySeal`] on `doc_serial`, if it owns one.
+    pub fn authority_seal(&self, doc_serial: Serial) -> Result<Option<AuthoritySeal>, EcsrError> {
+        let id = self.require_item(doc_serial)?;
+        Ok(self
+            .world
+            .entity_from_id(id)
+            .try_get::<&AuthoritySeal>(|s| *s))
+    }
+
+    /// Reads the entity recorded by `(doc_serial, IssuedBy, entity)`, if any.
+    pub fn issued_by(&self, doc_serial: Serial) -> Result<Option<Serial>, EcsrError> {
+        let id = self.require_item(doc_serial)?;
+        let target = self.world.entity_from_id(id).target(IssuedBy::id(), 0);
+        Ok(target.and_then(|t| self.serial_of(t.id())))
+    }
+
+    /// Pure deterministic inspection of a physical claim document against `scrutiny_skill`.
+    ///
+    /// Evaluates seal authenticity (`None` vs `Some(quality)` vs `scrutiny_skill`), seal
+    /// intactness, revocation status, custody/control chain, `(entity, BackedBy, doc)` links,
+    /// and builds a diegetic UO RP description string.
+    pub fn inspect_claim(
+        &self,
+        doc_serial: Serial,
+        scrutiny_skill: u16,
+    ) -> Result<ClaimInspection, EcsrError> {
+        let doc_id = self.require_item(doc_serial)?;
+        let view = self.world.entity_from_id(doc_id);
+        let doc_name = view
+            .try_get::<&Name>(|n| n.0.clone())
+            .unwrap_or_else(|| "document".to_string());
+        let claim = view.try_get::<&ClaimRecord>(|c| c.clone());
+        let seal = view.try_get::<&AuthoritySeal>(|s| *s);
+        let issued_by = view
+            .target(IssuedBy::id(), 0)
+            .and_then(|t| self.serial_of(t.id()));
+        let mut backed_entities = Vec::new();
+        self.world
+            .query::<&SerialComponent>()
+            .with((BackedBy::id(), doc_id))
+            .build()
+            .each(|s| backed_entities.push(s.0));
+        backed_entities.sort_unstable();
+        let holder = self.effective_claim_holder(doc_serial)?;
+
+        let seal_intact = seal.is_some_and(|s| s.intact);
+        let verdict = match seal {
+            None => SealVerdict::Unsealed,
+            Some(AuthoritySeal {
+                forged_quality: None,
+                intact: true,
+                ..
+            }) => SealVerdict::AuthenticIntact,
+            Some(AuthoritySeal {
+                forged_quality: None,
+                intact: false,
+                ..
+            }) => SealVerdict::AuthenticBroken,
+            Some(AuthoritySeal {
+                forged_quality: Some(quality),
+                ..
+            }) => {
+                if scrutiny_skill >= quality {
+                    SealVerdict::DetectedForgery { quality }
+                } else {
+                    SealVerdict::ConvincingForgery { quality }
+                }
+            }
+        };
+
+        let active_claim = claim.as_ref().is_some_and(|c| !c.revoked);
+        let appears_enforceable = active_claim
+            && seal_intact
+            && matches!(
+                verdict,
+                SealVerdict::AuthenticIntact | SealVerdict::ConvincingForgery { .. }
+            );
+        let objectively_authentic = active_claim && verdict == SealVerdict::AuthenticIntact;
+
+        let description = self.format_claim_description(
+            doc_serial,
+            &doc_name,
+            claim.as_ref(),
+            seal.as_ref(),
+            verdict,
+            holder,
+            scrutiny_skill,
+        );
+
+        Ok(ClaimInspection {
+            document: doc_serial,
+            claim,
+            seal,
+            issued_by,
+            backed_entities,
+            holder,
+            seal_intact,
+            verdict,
+            appears_enforceable,
+            objectively_authentic,
+            description,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn format_claim_description(
+        &self,
+        doc_serial: Serial,
+        doc_name: &str,
+        claim: Option<&ClaimRecord>,
+        seal: Option<&AuthoritySeal>,
+        verdict: SealVerdict,
+        holder: ClaimControl,
+        scrutiny_skill: u16,
+    ) -> String {
+        let label_of = |serial: Serial| -> String {
+            self.by_serial
+                .get(&serial)
+                .and_then(|&id| {
+                    self.world
+                        .entity_from_id(id)
+                        .try_get::<&Name>(|n| n.0.clone())
+                })
+                .map_or_else(|| serial.to_string(), |name| format!("{name} ({serial})"))
+        };
+        let claim_part = match claim {
+            Some(c) => format!(
+                "'{}' [{} -> {}, {}gp{}]",
+                c.claim_label,
+                label_of(c.subject),
+                label_of(c.beneficiary),
+                c.obligation_amount,
+                if c.revoked { ", REVOKED" } else { "" }
+            ),
+            None => "no written claim".to_string(),
+        };
+        let seal_part = match (seal, verdict) {
+            (None, _) => "unsealed parchment".to_string(),
+            (Some(s), SealVerdict::AuthenticIntact) => {
+                format!("intact wax seal of {}", label_of(s.issuer))
+            }
+            (Some(s), SealVerdict::AuthenticBroken) => {
+                format!("BROKEN wax seal of {}", label_of(s.issuer))
+            }
+            (Some(s), SealVerdict::DetectedForgery { quality }) => format!(
+                "COUNTERFEIT seal purporting to be {} DETECTED (quality {quality} vs scrutiny {scrutiny_skill}{})",
+                label_of(s.issuer),
+                if s.intact { "" } else { ", seal broken" }
+            ),
+            (Some(s), SealVerdict::ConvincingForgery { quality }) => format!(
+                "{} wax seal purporting to be {} (passes scrutiny {scrutiny_skill}, forged quality {quality})",
+                if s.intact { "intact" } else { "BROKEN" },
+                label_of(s.issuer),
+            ),
+            (Some(s), SealVerdict::Unsealed) => format!("unsealed ({})", label_of(s.issuer)),
+        };
+        let custody_part = match holder {
+            ClaimControl::HeldOnCursor {
+                mobile,
+                via_container: Some(c),
+            } => format!("held on cursor by {} via container {c}", label_of(mobile)),
+            ClaimControl::HeldOnCursor {
+                mobile,
+                via_container: None,
+            } => format!("held on cursor by {}", label_of(mobile)),
+            ClaimControl::PossessedBy {
+                mobile,
+                via_container: Some(c),
+            } => format!("carried by {} inside {}", label_of(mobile), label_of(c)),
+            ClaimControl::PossessedBy {
+                mobile,
+                via_container: None,
+            } => format!("equipped by {}", label_of(mobile)),
+            ClaimControl::OnGround {
+                facet,
+                pos,
+                via_container: Some(c),
+            } => format!(
+                "resting in {} at {facet:?} ({}, {}, {})",
+                label_of(c),
+                pos.x,
+                pos.y,
+                pos.z
+            ),
+            ClaimControl::OnGround {
+                facet,
+                pos,
+                via_container: None,
+            } => format!(
+                "lying on ground at {facet:?} ({}, {}, {})",
+                pos.x, pos.y, pos.z
+            ),
+            ClaimControl::Unplaced => "unplaced".to_string(),
+        };
+        format!("{doc_name} ({doc_serial}): {claim_part}; {seal_part}; {custody_part}.")
+    }
+
+    fn validate_document_args(
+        &self,
+        prefab: Option<&str>,
+        placement: DocumentPlacement,
+    ) -> Result<(), EcsrError> {
+        if let Some(name) = prefab {
+            if !self.prefabs.contains_key(name) {
+                return Err(EcsrError::UnknownPrefab(name.to_string()));
+            }
+            if !self.is_item_type(name) {
+                return Err(EcsrError::NotAnItemType(name.to_string()));
+            }
+        }
+        match placement {
+            DocumentPlacement::Ground { facet, pos } => {
+                self.facet_entity(facet, pos)?;
+            }
+            DocumentPlacement::Container { container } => {
+                self.lookup_id(container)?;
+            }
+            DocumentPlacement::Equipped { mobile, layer } => {
+                self.require_mobile(mobile)?;
+                if self
+                    .equipped_items(mobile)?
+                    .iter()
+                    .any(|&(_, taken)| taken == layer)
+                {
+                    return Err(EcsrError::LayerOccupied { mobile, layer });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn apply_document_placement(
+        &mut self,
+        doc: Serial,
+        doc_id: Entity,
+        placement: DocumentPlacement,
+    ) -> Result<(), EcsrError> {
+        match placement {
+            DocumentPlacement::Ground { facet, pos } => {
+                let facet_id = self.facet_entity(facet, pos)?;
+                self.set_component(doc, doc_id, SnapshotComponent::Position(Position(pos)));
+                self.relate(doc, doc_id, RelationKind::InFacet, facet_id);
+                self.sync_grid(doc, doc_id);
+            }
+            DocumentPlacement::Container { container } => {
+                let container_id = self.lookup_id(container)?;
+                self.relate(doc, doc_id, RelationKind::ContainedIn, container_id);
+                self.sync_grid(doc, doc_id);
+            }
+            DocumentPlacement::Equipped { mobile, layer } => {
+                let mobile_id = self.require_mobile(mobile)?;
+                self.relate(doc, doc_id, RelationKind::EquippedBy, mobile_id);
+                self.set_component(doc, doc_id, SnapshotComponent::EquipSlot(EquipSlot(layer)));
+                self.sync_grid(doc, doc_id);
+            }
+        }
+        Ok(())
+    }
+
     /// Exports the whole world as a deterministic, lossless [`WorldSnapshot`].
     ///
     /// Only instance-owned components are written. What an instance shares through `IsA` stays
@@ -2843,7 +3490,7 @@ impl EcsrWorld {
     }
 }
 
-const TAG_RELATIONS: [RelationKind; 10] = [
+const TAG_RELATIONS: [RelationKind; 12] = [
     RelationKind::InFacet,
     RelationKind::ContainedIn,
     RelationKind::EquippedBy,
@@ -2854,6 +3501,8 @@ const TAG_RELATIONS: [RelationKind; 10] = [
     RelationKind::Targeting,
     RelationKind::Knows,
     RelationKind::TradesWith,
+    RelationKind::BackedBy,
+    RelationKind::IssuedBy,
 ];
 
 fn validate_relation_data(kind: RelationKind, data: Option<RelationData>) -> Result<(), String> {
@@ -2898,6 +3547,8 @@ fn relation_target(view: EntityView<'_>, kind: RelationKind, index: i32) -> Opti
         RelationKind::Owes => view.target(Owes::id(), index),
         RelationKind::TradesWith => view.target(TradesWith::id(), index),
         RelationKind::CollectiveMember => view.target(CollectiveMember::id(), index),
+        RelationKind::BackedBy => view.target(BackedBy::id(), index),
+        RelationKind::IssuedBy => view.target(IssuedBy::id(), index),
     }
 }
 
@@ -2916,6 +3567,8 @@ fn has_relation(view: EntityView<'_>, kind: RelationKind, target: Entity) -> boo
         RelationKind::Owes => view.has((Owes::id(), target)),
         RelationKind::TradesWith => view.has((TradesWith::id(), target)),
         RelationKind::CollectiveMember => view.has((CollectiveMember::id(), target)),
+        RelationKind::BackedBy => view.has((BackedBy::id(), target)),
+        RelationKind::IssuedBy => view.has((IssuedBy::id(), target)),
     }
 }
 
@@ -2934,6 +3587,8 @@ fn remove_relation(view: EntityView<'_>, kind: RelationKind, target: Entity) {
         RelationKind::Owes => view.remove((Owes::id(), target)),
         RelationKind::TradesWith => view.remove((TradesWith::id(), target)),
         RelationKind::CollectiveMember => view.remove((CollectiveMember::id(), target)),
+        RelationKind::BackedBy => view.remove((BackedBy::id(), target)),
+        RelationKind::IssuedBy => view.remove((IssuedBy::id(), target)),
     };
 }
 
@@ -2980,6 +3635,8 @@ fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) -> bool {
         }
         ComponentKind::Mind => remove_owned!(Mind),
         ComponentKind::ChronicleEntry => remove_owned!(ChronicleEntry),
+        ComponentKind::ClaimRecord => remove_owned!(ClaimRecord),
+        ComponentKind::AuthoritySeal => remove_owned!(AuthoritySeal),
     }
 }
 
@@ -3038,6 +3695,12 @@ fn add_relation_with_data(
         (RelationKind::CollectiveMember, _) => {
             view.set_first(CollectiveMember::default(), target);
         }
+        (RelationKind::BackedBy, _) => {
+            view.add((BackedBy::id(), target));
+        }
+        (RelationKind::IssuedBy, _) => {
+            view.add((IssuedBy::id(), target));
+        }
     }
 }
 
@@ -3071,6 +3734,8 @@ fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(Crisis);
     owned!(Mind);
     owned!(ChronicleEntry);
+    owned!(ClaimRecord);
+    owned!(AuthoritySeal);
     if view.owns(<Skills>::id())
         && let Some(value) = view.try_get::<&Skills>(|c| *c)
     {
@@ -3138,6 +3803,12 @@ fn apply_components(view: EntityView<'_>, components: &[SnapshotComponent]) {
                 view.set(c);
             }
             SnapshotComponent::ChronicleEntry(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::ClaimRecord(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::AuthoritySeal(c) => {
                 view.set(c);
             }
         };
@@ -3648,5 +4319,163 @@ mod tests {
             replayed2.apply_fact(f).expect("apply despawn");
         }
         assert_eq!(replayed2.snapshot(), w.snapshot());
+    }
+
+    #[test]
+    fn physical_claims_lifecycle_inspection_custody_and_destruction() {
+        let mut w = EcsrWorld::new();
+        w.set_fact_recording(true);
+        let start = w.snapshot();
+
+        let guildmaster = w
+            .spawn_mobile(
+                "Guildmaster",
+                Some("Human"),
+                Facet::Felucca,
+                felucca(100, 100),
+                None,
+            )
+            .expect("guildmaster");
+        let debtor = w
+            .spawn_mobile(
+                "Debtor",
+                Some("Human"),
+                Facet::Felucca,
+                felucca(102, 100),
+                None,
+            )
+            .expect("debtor");
+        let thief = w
+            .spawn_mobile(
+                "Thief",
+                Some("Human"),
+                Facet::Felucca,
+                felucca(104, 100),
+                None,
+            )
+            .expect("thief");
+        let chest = w
+            .spawn_item("Strongbox", None, Some(0x0E42))
+            .expect("chest");
+        w.place_item_on_ground(chest, Facet::Felucca, felucca(100, 101))
+            .expect("chest on ground");
+        let pack = w.spawn_item("Backpack", None, Some(0x0E75)).expect("pack");
+        w.equip_item(pack, thief, Layer::Backpack)
+            .expect("equip pack");
+
+        // Issue & seal an authentic debt IOU inside the strongbox.
+        let iou = w
+            .issue_document(
+                guildmaster,
+                Some("contract"),
+                "Debt IOU: 500gp",
+                ClaimRecord {
+                    subject: debtor,
+                    beneficiary: guildmaster,
+                    obligation_amount: 500,
+                    claim_label: "Debt IOU: 500gp".to_string(),
+                    revoked: false,
+                },
+                DocumentPlacement::Container { container: chest },
+            )
+            .expect("issue");
+        assert_eq!(w.claims_backing(debtor).expect("backing"), vec![iou]);
+        assert_eq!(w.issued_by(iou).expect("issued"), Some(guildmaster));
+
+        let unsealed = w.inspect_claim(iou, 500).expect("inspect unsealed");
+        assert_eq!(unsealed.verdict, SealVerdict::Unsealed);
+        assert!(!unsealed.appears_enforceable);
+        assert!(!unsealed.objectively_authentic);
+        assert_eq!(
+            unsealed.holder,
+            ClaimControl::OnGround {
+                facet: Facet::Felucca,
+                pos: felucca(100, 101),
+                via_container: Some(chest),
+            }
+        );
+
+        w.seal_document(guildmaster, iou).expect("seal");
+        let authentic = w.inspect_claim(iou, 200).expect("inspect sealed");
+        assert_eq!(authentic.verdict, SealVerdict::AuthenticIntact);
+        assert!(authentic.appears_enforceable);
+        assert!(authentic.objectively_authentic);
+
+        // Thief lifts IOU (held on cursor), then drops into backpack.
+        w.lift_item(thief, iou).expect("lift iou");
+        assert_eq!(
+            w.effective_claim_holder(iou).expect("cursor holder"),
+            ClaimControl::HeldOnCursor {
+                mobile: thief,
+                via_container: None,
+            }
+        );
+        w.drop_item_in_container(thief, iou, pack)
+            .expect("pack iou");
+        assert_eq!(
+            w.effective_claim_holder(iou).expect("pack holder"),
+            ClaimControl::PossessedBy {
+                mobile: thief,
+                via_container: Some(pack),
+            }
+        );
+
+        // Thief forges a replacement with quality 650.
+        let forged = w
+            .forge_document(
+                thief,
+                guildmaster,
+                Some("deed"),
+                "Forged Debt IOU: 500gp",
+                ClaimRecord {
+                    subject: debtor,
+                    beneficiary: thief,
+                    obligation_amount: 500,
+                    claim_label: "Forged Debt IOU: 500gp".to_string(),
+                    revoked: false,
+                },
+                650,
+                DocumentPlacement::Container { container: chest },
+            )
+            .expect("forge");
+        assert_eq!(w.issued_by(forged).expect("forged by"), Some(thief));
+        let fooled = w.inspect_claim(forged, 500).expect("fooled");
+        assert_eq!(
+            fooled.verdict,
+            SealVerdict::ConvincingForgery { quality: 650 }
+        );
+        assert!(fooled.appears_enforceable);
+        assert!(!fooled.objectively_authentic);
+
+        let caught = w.inspect_claim(forged, 800).expect("caught");
+        assert_eq!(
+            caught.verdict,
+            SealVerdict::DetectedForgery { quality: 650 }
+        );
+        assert!(!caught.appears_enforceable);
+        assert!(!caught.objectively_authentic);
+        assert!(caught.description.contains("COUNTERFEIT"));
+
+        // Breaking the authentic seal invalidates it; destroying the item clears BackedBy.
+        w.break_seal(thief, iou).expect("break seal");
+        let broken = w.inspect_claim(iou, 200).expect("broken");
+        assert_eq!(broken.verdict, SealVerdict::AuthenticBroken);
+        assert!(!broken.appears_enforceable);
+
+        w.destroy_item(iou).expect("destroy iou");
+        assert!(!w.contains(iou));
+        assert_eq!(w.claims_backing(debtor).expect("backing"), vec![forged]);
+
+        // Snapshot + fact replay round-trip identically.
+        let snap = w.snapshot();
+        let restored = EcsrWorld::from_snapshot(&snap).expect("restore");
+        assert_eq!(restored.snapshot(), snap);
+
+        let facts = w.drain_facts();
+        let mut replayed = EcsrWorld::from_snapshot(&start).expect("start");
+        for fact in &facts {
+            replayed.apply_fact(fact).expect("apply fact");
+        }
+        assert_eq!(replayed.snapshot(), snap);
     }
 }

@@ -7,7 +7,8 @@
 #![allow(clippy::expect_used)]
 
 use uo_ecsr::{
-    CollectiveRole, CrisisStage, EcsrWorld, Fact, MindTier, RelationKind, SocialRelation,
+    ClaimRecord, CollectiveRole, CrisisStage, DocumentPlacement, EcsrWorld, Fact, MindTier,
+    RelationKind, SocialRelation,
 };
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock};
 
@@ -78,7 +79,7 @@ fn step(
         1 => item,
         _ => social,
     };
-    match rng.below(31) {
+    match rng.below(37) {
         0 => {
             let prefab = rng.pick(&[None, Some("Human"), Some("NoSuchPrefab")]);
             let body = rng.pick(&[None, Some(0x0009u16)]);
@@ -253,6 +254,69 @@ fn step(
         29 => {
             let delta = i16::try_from(rng.below(200)).unwrap_or(0) - 100;
             (entity_any != mobile2) && w.adjust_opinion(entity_any, mobile2, delta).is_ok()
+        }
+        30 => {
+            let prefab = rng.pick(&[Some("deed"), Some("contract"), Some("charter"), None]);
+            let pos = tile(rng);
+            let placement = DocumentPlacement::Ground {
+                facet: rng.pick(&FACETS),
+                pos,
+            };
+            match w.issue_document(
+                mobile,
+                prefab,
+                "Writ",
+                ClaimRecord {
+                    subject: mobile2,
+                    beneficiary: mobile,
+                    obligation_amount: 100,
+                    claim_label: "Writ".to_string(),
+                    revoked: false,
+                },
+                placement,
+            ) {
+                Ok(doc) => {
+                    items.push(doc);
+                    true
+                }
+                Err(_) => false,
+            }
+        }
+        31 => w.seal_document(mobile, item).is_ok(),
+        32 => {
+            let prefab = rng.pick(&[Some("deed"), Some("wax_seal"), None]);
+            let quality = u16::try_from(rng.below(1100)).unwrap_or(500);
+            let placement = DocumentPlacement::Container { container: item2 };
+            match w.forge_document(
+                mobile,
+                mobile2,
+                prefab,
+                "Forged Writ",
+                ClaimRecord {
+                    subject: mobile2,
+                    beneficiary: mobile,
+                    obligation_amount: 250,
+                    claim_label: "Forged Writ".to_string(),
+                    revoked: false,
+                },
+                quality,
+                placement,
+            ) {
+                Ok(doc) => {
+                    items.push(doc);
+                    true
+                }
+                Err(_) => false,
+            }
+        }
+        33 => w.break_seal(mobile, item).is_ok(),
+        34 => w.revoke_claim(mobile, item).is_ok(),
+        35 => {
+            let ok = w.destroy_item(item).is_ok();
+            if ok {
+                items.retain(|&s| s != item);
+            }
+            ok
         }
         _ => {
             let facet = rng.pick(&FACETS);

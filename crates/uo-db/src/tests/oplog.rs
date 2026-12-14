@@ -3,8 +3,9 @@
 use rusqlite::Connection;
 use uo_ecsr::{
     CausalRecord, CharacterLook, CollectiveRole, CommandRejection, ComponentKind, CrisisStage,
-    EcsrWorld, Fact, GameCommand, Hue, MindAction, MindTier, RelationData, RelationKind,
-    RelationTarget, SnapshotComponent, SnapshotRelation, SocialRelation, Stats, Temper, WornLook,
+    DocumentPlacement, DropTarget, EcsrWorld, Fact, GameCommand, Hue, MindAction, MindTier,
+    RelationData, RelationKind, RelationTarget, SnapshotComponent, SnapshotRelation,
+    SocialRelation, Stats, Temper, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock};
 
@@ -1088,6 +1089,133 @@ fn a_spawn_row_without_a_temper_is_a_calm_creature() -> Result<(), DbError> {
             GameCommand::SpawnCreature { temper: Temper::Calm, .. }
         )
     ));
+    Ok(())
+}
+
+#[test]
+fn physical_claims_and_item_agency_commands_round_trip_with_reserved_kinds() -> Result<(), DbError>
+{
+    let mut db = WorldDb::open_in_memory()?;
+    let mobile = Serial::new(1);
+    let subject = Serial::new(2);
+    let item = Serial::new(0x4000_0001);
+    let container = Serial::new(0x4000_0002);
+
+    let records = vec![
+        record(GameCommand::LiftItem { mobile, item }, Ok(())),
+        record(
+            GameCommand::DropItem {
+                mobile,
+                item,
+                target: DropTarget::Ground {
+                    facet: Facet::Felucca,
+                    pos: Point3D::new(1495, 1629, 10),
+                },
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::DropItem {
+                mobile,
+                item,
+                target: DropTarget::Container { container },
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::EquipItem {
+                mobile,
+                item,
+                wearer: subject,
+                layer: Layer::OneHanded,
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::IssueDocument {
+                issuer: mobile,
+                prefab: Some("deed".to_string()),
+                name: "Stall Deed".to_string(),
+                subject,
+                beneficiary: mobile,
+                obligation_amount: 500,
+                claim_label: "Stall #3".to_string(),
+                placement: DocumentPlacement::Container { container },
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::SealDocument {
+                issuer: mobile,
+                document: item,
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::ForgeDocument {
+                forger: subject,
+                purported_issuer: mobile,
+                prefab: Some("contract".to_string()),
+                name: "Forged IOU".to_string(),
+                subject,
+                beneficiary: subject,
+                obligation_amount: 800,
+                claim_label: "Fake Debt".to_string(),
+                forged_quality: 650,
+                placement: DocumentPlacement::Ground {
+                    facet: Facet::Felucca,
+                    pos: Point3D::new(1496, 1629, 10),
+                },
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::BreakSeal {
+                actor: mobile,
+                document: item,
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::DestroyDocument {
+                actor: mobile,
+                document: item,
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::VerifyClaim {
+                verifier: mobile,
+                document: item,
+                scrutiny_skill: 500,
+            },
+            Err(CommandRejection::Failed),
+        ),
+    ];
+
+    let entries: Vec<LogEntry> = records
+        .iter()
+        .cloned()
+        .map(|cmd| LogEntry {
+            command: Some(cmd),
+            facts: Vec::new(),
+        })
+        .collect();
+    db.append_tick(1, &entries)?;
+
+    let kinds: Vec<i64> = {
+        let mut stmt = db.conn.prepare("SELECT kind FROM ops ORDER BY id")?;
+        stmt.query_map([], |row| row.get(0))?
+            .collect::<Result<_, _>>()?
+    };
+    assert_eq!(kinds, [130, 131, 131, 132, 133, 134, 135, 136, 137, 138]);
+    assert_eq!(
+        db.commands_after(0)?
+            .into_iter()
+            .map(|c| c.record)
+            .collect::<Vec<_>>(),
+        records
+    );
     Ok(())
 }
 

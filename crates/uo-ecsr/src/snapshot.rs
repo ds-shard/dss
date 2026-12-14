@@ -10,8 +10,9 @@
 use uo_types::{Facet, Serial};
 
 use crate::components::{
-    Amount, Body, ChronicleEntry, Collective, CollectiveRole, Creature, Crisis, EquipSlot, Facing,
-    Hue, LiftOrigin, Mind, Name, PlayerCharacter, Position, Skills, Stats, Vitals, WarMode, Weight,
+    Amount, AuthoritySeal, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveRole, Creature,
+    Crisis, EquipSlot, Facing, Hue, LiftOrigin, Mind, Name, PlayerCharacter, Position, Skills,
+    Stats, Vitals, WarMode, Weight,
 };
 
 /// Snapshot format version carried by [`WorldSnapshot::format_version`].
@@ -58,6 +59,10 @@ pub enum SnapshotComponent {
     Mind(Mind),
     /// Physical readable chronicle entry on a book/scroll item (RFC-0018 §7).
     ChronicleEntry(ChronicleEntry),
+    /// Physical written claim on a document item (RFC-0006 B2).
+    ClaimRecord(ClaimRecord),
+    /// Physical wax or stamped seal on a document item (RFC-0006 B2).
+    AuthoritySeal(AuthoritySeal),
 }
 
 impl SnapshotComponent {
@@ -98,11 +103,15 @@ pub enum RelationKind {
     /// `DontFragment` collective membership `(CollectiveMember, Collective)` with
     /// [`RelationData::CollectiveMember`].
     CollectiveMember,
+    /// `(Entity, BackedBy, DocumentItem)` physical evidentiary backing.
+    BackedBy,
+    /// `(DocumentItem, IssuedBy, AuthorityEntity)` physical authorship/issuance.
+    IssuedBy,
 }
 
 impl RelationKind {
     /// Every relationship kind, in canonical order.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 15] = [
         Self::InFacet,
         Self::ContainedIn,
         Self::EquippedBy,
@@ -116,6 +125,8 @@ impl RelationKind {
         Self::Owes,
         Self::TradesWith,
         Self::CollectiveMember,
+        Self::BackedBy,
+        Self::IssuedBy,
     ];
 
     /// Whether this relation carries a [`RelationData`] payload.
@@ -150,6 +161,8 @@ impl RelationKind {
             Self::Owes => "Owes",
             Self::TradesWith => "TradesWith",
             Self::CollectiveMember => "CollectiveMember",
+            Self::BackedBy => "BackedBy",
+            Self::IssuedBy => "IssuedBy",
         }
     }
 

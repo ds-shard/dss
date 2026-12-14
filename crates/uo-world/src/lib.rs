@@ -18,14 +18,14 @@ use tracing::{debug, error, info, warn};
 pub use uo_data::ClientData;
 use uo_db::{CommandRecord, DbError, LogEntry, Recovery, WorldDb};
 use uo_ecsr::{
-    CommandRejection, EcsrWorld, Fact, GameCommand, MobileSnapshot, RelationTarget, SkillValue,
-    Stats, WorldSnapshot,
+    CommandRejection, DropTarget, EcsrWorld, Fact, GameCommand, MobileSnapshot, RelationTarget,
+    SkillValue, Stats, WorldSnapshot,
 };
 use uo_net::{NetCommand, NetConfig, NetEvent, SessionId, spawn_network_server};
 use uo_protocol::{
     CharacterCreation, CharacterSlot, CityEntry, ClientPacket, DeleteCharacterRefusal, GroundItem,
-    LoginPopup, LoginRejectReason, MobileItem, ServerPacket, ShardEntry, SkillEntry, StatusDetails,
-    StatusRequest, WorldItemLayout,
+    LoginPopup, LoginRejectReason, MobileItem, PacketReader, ServerPacket, ShardEntry, SkillEntry,
+    StatusDetails, StatusRequest, WorldItemLayout,
 };
 use uo_types::{
     ClientVersion, Direction, Facet, MoveSequence, Notoriety, Point3D, SKILL_CAP, SKILL_COUNT,
@@ -1140,6 +1140,19 @@ impl ShardState {
                     "0xBF general info ignored"
                 );
             }
+            ClientPacket::Unknown {
+                packet_id: 0x07,
+                raw,
+            } => {
+                self.handle_lift_request(session, &raw).await;
+            }
+            ClientPacket::Unknown {
+                packet_id: 0x08,
+                raw,
+            } => {
+                self.handle_drop_request(session, net_client_version, &raw)
+                    .await;
+            }
             ClientPacket::Unknown { packet_id, raw } => {
                 debug!(
                     ?session,
@@ -2232,6 +2245,16 @@ impl ShardState {
         }
     }
 
+    /// Removes a ground item (`0x1D`) from every player who had `pos` in view.
+    async fn remove_ground_item_from_view(&self, facet: Facet, pos: Point3D, item: Serial) {
+        for mobile in self.world.mobiles_in_range(facet, pos, DEFAULT_AOI_RANGE) {
+            if let Some(&session) = self.serial_to_session.get(&mobile) {
+                self.send_packet(session, ServerPacket::RemoveEntity { serial: item })
+                    .await;
+            }
+        }
+    }
+
     /// Items lying on the ground within `snapshot`'s view range, sorted by serial.
     fn items_in_view(&self, snapshot: &MobileSnapshot) -> BTreeSet<Serial> {
         self.world
@@ -2333,6 +2356,90 @@ impl ShardState {
         }
         self.send_packet(session, ServerPacket::WarModeAck { war_mode })
             .await;
+    }
+
+    /// `0x07`: lifts a ground, container, or equipped item onto the player's cursor.
+    async fn handle_lift_request(&mut self, session: SessionId, raw: &[u8]) {
+        let Some(&mobile) = self.session_to_serial.get(&session) else {
+            return;
+        };
+        let mut r = PacketReader::new(raw);
+        let Ok(0x07) = r.read_u8() else {
+            return;
+        };
+        let Ok(item) = r.read_serial() else {
+            return;
+        };
+        let Ok(_amount) = r.read_u16_be() else {
+            return;
+        };
+        let prior_ground = self.world.ground_item(item).ok();
+        if self
+            .apply_command(GameCommand::LiftItem { mobile, item })
+            .is_err()
+        {
+            return;
+        }
+        if let Some(ground) = prior_ground {
+            self.remove_ground_item_from_view(ground.facet, ground.pos, item)
+                .await;
+        }
+    }
+
+    /// `0x08`: drops the held item on the ground (`target == 0xFFFFFFFF`) or into a container.
+    async fn handle_drop_request(
+        &mut self,
+        session: SessionId,
+        net_client_version: ClientVersion,
+        raw: &[u8],
+    ) {
+        let Some(&mobile) = self.session_to_serial.get(&session) else {
+            return;
+        };
+        let Ok(actor) = self.world.mobile_snapshot(mobile) else {
+            return;
+        };
+        let client_version = self
+            .sessions
+            .get(&session)
+            .map_or(net_client_version, |s| s.client_version);
+        let mut r = PacketReader::new(raw);
+        let Ok(0x08) = r.read_u8() else {
+            return;
+        };
+        let Ok(item) = r.read_serial() else {
+            return;
+        };
+        let (Ok(x), Ok(y), Ok(z)) = (r.read_u16_be(), r.read_u16_be(), r.read_i8()) else {
+            return;
+        };
+        if client_version.container_grid_lines() && r.read_u8().is_err() {
+            return;
+        }
+        let Ok(target_serial) = r.read_serial() else {
+            return;
+        };
+        let target = if target_serial == Serial::MINUS_ONE {
+            DropTarget::Ground {
+                facet: actor.facet,
+                pos: Point3D::new(x, y, z),
+            }
+        } else {
+            DropTarget::Container {
+                container: target_serial,
+            }
+        };
+        if self
+            .apply_command(GameCommand::DropItem {
+                mobile,
+                item,
+                target,
+            })
+            .is_ok()
+            && matches!(target, DropTarget::Ground { .. })
+        {
+            self.announce_item(item).await;
+        }
     }
 
     /// `0x34`: the client asks for a mobile's status or skills. Only the player's own skills
@@ -2839,6 +2946,23 @@ impl HeadlessShard {
             state,
             _commands_rx: rx,
         })
+    }
+
+    /// Alias for [`Self::open`] used by physical claims and chemistry harnesses.
+    pub fn boot(config: ShardConfig) -> io::Result<Self> {
+        Self::open(config)
+    }
+
+    /// Advances one deterministic tick using `config.tick_interval`.
+    pub async fn step_default_tick(&mut self) {
+        let dt_secs = self.state.config.tick_interval.as_secs_f32();
+        self.state.run_tick(dt_secs).await;
+    }
+
+    /// Read-only access to the backing [`WorldDb`], if configured.
+    #[must_use]
+    pub const fn db(&self) -> Option<&WorldDb> {
+        self.state.db.as_ref()
     }
 
     /// Configures a deterministic [`CalibratedChoiceProvider`] with custom seed, budgets, and
@@ -5459,6 +5583,94 @@ mod tests {
             "a bad --db-path fails at boot"
         );
         std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn wire_lift_0x07_and_drop_0x08_update_ground_items_for_observers() -> Result<(), String>
+    {
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        let (facet, spawn) = cfg.spawn;
+        cfg.item_types = vec![ItemType {
+            item_type: "deed".to_string(),
+            name: "deed".to_string(),
+            graphic: 0x14EF,
+            hue: 0,
+            weight: 1,
+        }];
+        let start_pos = Point3D::new(spawn.x + 1, spawn.y, spawn.z);
+        let drop_pos = Point3D::new(spawn.x + 2, spawn.y + 1, spawn.z);
+        cfg.items = vec![ItemPlacement {
+            item_type: "deed".to_string(),
+            facet,
+            at: start_pos,
+            amount: 1,
+            hue: None,
+        }];
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let (mut alice_reader, alice) = login_entry(
+            shard.local_addr,
+            "Alice",
+            "pw",
+            ClientVersion::DEFAULT_CLASSIC_UO,
+        )
+        .await?;
+        let (mut bob_reader, _bob) = login_entry(
+            shard.local_addr,
+            "Bob",
+            "pw",
+            ClientVersion::DEFAULT_CLASSIC_UO,
+        )
+        .await?;
+        // Drain Bob's initial `0x78` / `0x1D` or Alice arrival packets.
+        while maybe_packet(&mut bob_reader).await?.is_some() {}
+        while maybe_packet(&mut alice_reader).await?.is_some() {}
+
+        let item_serial = alice
+            .ground
+            .iter()
+            .find(|(g, _)| g.pos == start_pos)
+            .map(|(g, _)| g.serial)
+            .ok_or("deed on the ground at entry")?;
+
+        // Alice lifts the deed via `0x07` (7 bytes).
+        let mut lift = vec![0x07u8];
+        lift.extend_from_slice(&item_serial.raw().to_be_bytes());
+        lift.extend_from_slice(&1u16.to_be_bytes());
+        alice_reader
+            .stream
+            .write_all(&lift)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        match bob_reader.read_packet().await? {
+            ServerPacket::RemoveEntity { serial } => assert_eq!(serial, item_serial),
+            other => return Err(format!("expected 0x1D removal on lift, got {other:?}")),
+        }
+
+        // Alice drops the deed at `drop_pos` via modern `0x08` (15 bytes with grid index).
+        let mut drop_pkt = vec![0x08u8];
+        drop_pkt.extend_from_slice(&item_serial.raw().to_be_bytes());
+        drop_pkt.extend_from_slice(&drop_pos.x.to_be_bytes());
+        drop_pkt.extend_from_slice(&drop_pos.y.to_be_bytes());
+        drop_pkt.push(drop_pos.z as u8);
+        drop_pkt.push(0); // grid index >= 6.0.1.7
+        drop_pkt.extend_from_slice(&Serial::MINUS_ONE.raw().to_be_bytes());
+        alice_reader
+            .stream
+            .write_all(&drop_pkt)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        match bob_reader.read_packet().await? {
+            ServerPacket::WorldItem { item, .. } => {
+                assert_eq!(item.serial, item_serial);
+                assert_eq!(item.pos, drop_pos);
+            }
+            other => return Err(format!("expected 0xF3 WorldItem on drop, got {other:?}")),
+        }
+
+        shard.shutdown_and_wait().await;
         Ok(())
     }
 }

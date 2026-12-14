@@ -925,4 +925,142 @@ mod tests {
         std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
         Ok(())
     }
+
+    #[tokio::test]
+    async fn physical_claims_and_item_agency_commands_replay_deterministically()
+    -> Result<(), String> {
+        let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+        let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+        let mut state = shard(db, world, tick);
+
+        let guildmaster = state
+            .apply_command(GameCommand::CreateCharacter {
+                account: 1,
+                slot: 0,
+                name: "Guildmaster".to_string(),
+                look: None,
+            })
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("guildmaster serial")?;
+        let debtor = state
+            .apply_command(GameCommand::CreateCharacter {
+                account: 2,
+                slot: 0,
+                name: "Debtor".to_string(),
+                look: None,
+            })
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("debtor serial")?;
+        let bailiff = state
+            .apply_command(GameCommand::CreateCharacter {
+                account: 3,
+                slot: 0,
+                name: "Bailiff".to_string(),
+                look: None,
+            })
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("bailiff serial")?;
+        for m in [guildmaster, debtor, bailiff] {
+            state
+                .apply_command(GameCommand::LogIn { mobile: m })
+                .map_err(|e| format!("{e:?}"))?;
+        }
+        state
+            .apply_command(GameCommand::DefineItemType {
+                item_type: "Strongbox".to_string(),
+                name: "strongbox".to_string(),
+                graphic: 0x0E42,
+                hue: 0,
+                weight: 10,
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        let strongbox = state
+            .apply_command(GameCommand::SpawnItem {
+                item_type: "Strongbox".to_string(),
+                facet: Facet::Felucca,
+                at: Point3D::new(1496, 1629, 10),
+                amount: 1,
+                hue: None,
+            })
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("strongbox serial")?;
+        let deed = state
+            .apply_command(GameCommand::IssueDocument {
+                issuer: guildmaster,
+                prefab: Some("deed".to_string()),
+                name: "Market Stall #3 Deed".to_string(),
+                subject: debtor,
+                beneficiary: guildmaster,
+                obligation_amount: 500,
+                claim_label: "Market Stall #3".to_string(),
+                placement: uo_ecsr::DocumentPlacement::Container {
+                    container: strongbox,
+                },
+            })
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("deed serial")?;
+        state
+            .apply_command(GameCommand::SealDocument {
+                issuer: guildmaster,
+                document: deed,
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        state
+            .apply_command(GameCommand::VerifyClaim {
+                verifier: bailiff,
+                document: deed,
+                scrutiny_skill: 500,
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        state
+            .apply_command(GameCommand::LiftItem {
+                mobile: debtor,
+                item: deed,
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        state
+            .apply_command(GameCommand::DropItem {
+                mobile: debtor,
+                item: deed,
+                target: uo_ecsr::DropTarget::Ground {
+                    facet: Facet::Felucca,
+                    pos: Point3D::new(1497, 1629, 10),
+                },
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        state
+            .apply_command(GameCommand::BreakSeal {
+                actor: debtor,
+                document: deed,
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        // Broken seal makes VerifyClaim fail causally and deterministically.
+        assert_eq!(
+            state.apply_command(GameCommand::VerifyClaim {
+                verifier: bailiff,
+                document: deed,
+                scrutiny_skill: 200,
+            }),
+            Err(CommandRejection::Failed)
+        );
+        state
+            .apply_command(GameCommand::DestroyDocument {
+                actor: debtor,
+                document: deed,
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        state.run_tick(0.05).await;
+
+        let source = state
+            .db
+            .as_ref()
+            .ok_or("a database")?
+            .load_replay()
+            .map_err(|e| e.to_string())?
+            .ok_or("a checkpoint")?;
+        let (report, replayed) = replay(&source, rules(&state.config))?;
+        assert_eq!(report.divergence, None, "{report}");
+        assert_eq!(replayed.snapshot(), state.world.snapshot());
+        Ok(())
+    }
 }

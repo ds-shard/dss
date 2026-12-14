@@ -13,6 +13,47 @@ use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock};
 use crate::components::{CollectiveRole, CrisisStage, MindTier, Stats, Temper};
 use crate::snapshot::RelationKind;
 
+/// Where a held item is dropped by [`GameCommand::DropItem`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DropTarget {
+    /// On the ground at `pos` in `facet`.
+    Ground {
+        /// Facet of the tile.
+        facet: Facet,
+        /// Ground coordinates.
+        pos: Point3D,
+    },
+    /// Inside `container`.
+    Container {
+        /// Target container serial.
+        container: Serial,
+    },
+}
+
+/// Where a newly created physical claim document is placed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DocumentPlacement {
+    /// On the ground at `pos` in `facet`.
+    Ground {
+        /// Facet of the tile.
+        facet: Facet,
+        /// Ground coordinates.
+        pos: Point3D,
+    },
+    /// Inside `container` (for example, a strongbox, desk, or backpack).
+    Container {
+        /// Target container serial.
+        container: Serial,
+    },
+    /// Equipped by `mobile` on `layer`.
+    Equipped {
+        /// Wearing mobile serial.
+        mobile: Serial,
+        /// Equipment layer.
+        layer: Layer,
+    },
+}
+
 /// What a new character looks like, as the shard settled it from the creation screen. Logged
 /// with its command, so a replay builds the same character whatever the shard's rules are by
 /// then.
@@ -260,6 +301,105 @@ pub enum GameCommand {
         /// Source op-log row id (`ops.id`).
         source_op_id: i64,
     },
+    /// A mobile lifts an item onto its cursor (`0x07`).
+    LiftItem {
+        /// Mobile doing the lift.
+        mobile: Serial,
+        /// Item being lifted.
+        item: Serial,
+    },
+    /// A mobile drops its currently held item on the ground or into a container (`0x08`).
+    DropItem {
+        /// Mobile doing the drop.
+        mobile: Serial,
+        /// Item currently held on cursor.
+        item: Serial,
+        /// Destination ground tile or container.
+        target: DropTarget,
+    },
+    /// A mobile equips an item onto `wearer` at `layer`.
+    EquipItem {
+        /// Mobile performing the action.
+        mobile: Serial,
+        /// Item to equip.
+        item: Serial,
+        /// Mobile wearing the item.
+        wearer: Serial,
+        /// Target equipment layer.
+        layer: Layer,
+    },
+    /// An authority issues a physical written claim document, unsealed until [`Self::SealDocument`].
+    IssueDocument {
+        /// Authority entity issuing the document.
+        issuer: Serial,
+        /// Optional item-type prefab (e.g. `"deed"`, `"contract"`, `"charter"`).
+        prefab: Option<String>,
+        /// Display name of the document item.
+        name: String,
+        /// Entity bearing the obligation, property title, or office.
+        subject: Serial,
+        /// Entity receiving the benefit of the claim.
+        beneficiary: Serial,
+        /// Face value of the claim (0 for non-monetary titles/writs).
+        obligation_amount: u32,
+        /// Human-readable claim label.
+        claim_label: String,
+        /// Physical placement of the newly issued document.
+        placement: DocumentPlacement,
+    },
+    /// An authority strikes an authentic [`AuthoritySeal`](crate::AuthoritySeal) onto a document.
+    SealDocument {
+        /// Authority entity striking the seal.
+        issuer: Serial,
+        /// Document item receiving the seal.
+        document: Serial,
+    },
+    /// A forger fabricates a counterfeit physical claim document with a forged seal.
+    ForgeDocument {
+        /// Entity forging the document.
+        forger: Serial,
+        /// Authority entity the counterfeit seal purports to come from.
+        purported_issuer: Serial,
+        /// Optional item-type prefab (e.g. `"deed"`, `"contract"`, `"charter"`).
+        prefab: Option<String>,
+        /// Display name of the forged document item.
+        name: String,
+        /// Entity bearing the purported obligation or title.
+        subject: Serial,
+        /// Entity receiving the purported benefit.
+        beneficiary: Serial,
+        /// Purported face value.
+        obligation_amount: u32,
+        /// Human-readable claim label.
+        claim_label: String,
+        /// Counterfeit craftsmanship quality (`0..=1000`).
+        forged_quality: u16,
+        /// Physical placement of the forged document.
+        placement: DocumentPlacement,
+    },
+    /// An actor breaks the wax/authority seal on a physical document.
+    BreakSeal {
+        /// Entity breaking the seal.
+        actor: Serial,
+        /// Document whose seal is broken.
+        document: Serial,
+    },
+    /// An actor destroys a physical document item, despawning it and severing `BackedBy` links.
+    DestroyDocument {
+        /// Entity destroying the document.
+        actor: Serial,
+        /// Document item to destroy.
+        document: Serial,
+    },
+    /// A verifier audits a physical document against `scrutiny_skill` (causal op-log record).
+    VerifyClaim {
+        /// Verifying entity (e.g. bailiff).
+        verifier: Serial,
+        /// Document item being inspected.
+        document: Serial,
+        /// Inspector's scrutiny skill (`0..=1000`).
+        scrutiny_skill: u16,
+    },
 }
 
 /// Legible causal record attached to every AI/mind decision (`RFC-0006` B5, `RFC-0018` §5).
@@ -405,7 +545,14 @@ impl GameCommand {
             | Self::LogOut { mobile }
             | Self::Move { mobile, .. }
             | Self::SetSkillLock { mobile, .. }
-            | Self::SetWarMode { mobile, .. } => Some(*mobile),
+            | Self::SetWarMode { mobile, .. }
+            | Self::LiftItem { mobile, .. }
+            | Self::DropItem { mobile, .. }
+            | Self::EquipItem { mobile, .. } => Some(*mobile),
+            Self::IssueDocument { issuer, .. } | Self::SealDocument { issuer, .. } => Some(*issuer),
+            Self::ForgeDocument { forger, .. } => Some(*forger),
+            Self::BreakSeal { actor, .. } | Self::DestroyDocument { actor, .. } => Some(*actor),
+            Self::VerifyClaim { verifier, .. } => Some(*verifier),
         }
     }
 }

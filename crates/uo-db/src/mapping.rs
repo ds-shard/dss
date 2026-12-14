@@ -16,10 +16,10 @@
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uo_ecsr::{
-    Amount, Body, ChronicleEntry, Collective, CollectiveRole, Creature, Crisis, CrisisStage,
-    EquipSlot, Facing, Hue, LiftOrigin, Mind, MindTier, Name, OPINION_MAX, OPINION_MIN,
-    PlayerCharacter, Position, RelationData, RelationKind, SkillValue, Skills, SnapshotComponent,
-    Stats, Temper, Vitals, WarMode, Weight,
+    Amount, AuthoritySeal, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveRole, Creature,
+    Crisis, CrisisStage, EquipSlot, Facing, Hue, LiftOrigin, MAX_SEAL_QUALITY, Mind, MindTier,
+    Name, OPINION_MAX, OPINION_MIN, PlayerCharacter, Position, RelationData, RelationKind,
+    SkillValue, Skills, SnapshotComponent, Stats, Temper, Vitals, WarMode, Weight,
 };
 use uo_types::{Direction, Layer, Notoriety, Point3D, SKILL_COUNT, Serial, SkillLock};
 
@@ -210,6 +210,27 @@ struct WeightJson {
 #[serde(deny_unknown_fields)]
 struct AmountJson {
     amount: u16,
+}
+
+/// `{"subject": "0x00000001", "beneficiary": "0x00000002", "obligation_amount": 500, "claim_label": "Debt IOU", "revoked": false}`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClaimRecordJson {
+    subject: String,
+    beneficiary: String,
+    obligation_amount: u32,
+    claim_label: String,
+    revoked: bool,
+}
+
+/// `{"issuer": "0x00000001", "intact": true, "forged_quality": 650}` (`forged_quality` omitted when authentic).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AuthoritySealJson {
+    issuer: String,
+    intact: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    forged_quality: Option<u16>,
 }
 
 /// `{"str": 60, "dex": 50, "int": 40}`
@@ -532,6 +553,58 @@ impl ComponentJson for AmountJson {
             return Err(DbError::invalid(context, "an item stack cannot be empty"));
         }
         Ok(Amount(self.amount))
+    }
+}
+
+impl ComponentJson for ClaimRecordJson {
+    type Domain = ClaimRecord;
+
+    fn from_domain(value: &ClaimRecord) -> Self {
+        Self {
+            subject: value.subject.to_string(),
+            beneficiary: value.beneficiary.to_string(),
+            obligation_amount: value.obligation_amount,
+            claim_label: value.claim_label.clone(),
+            revoked: value.revoked,
+        }
+    }
+
+    fn into_domain(self, context: &str) -> Result<ClaimRecord, DbError> {
+        Ok(ClaimRecord {
+            subject: parse_serial(&self.subject, context)?,
+            beneficiary: parse_serial(&self.beneficiary, context)?,
+            obligation_amount: self.obligation_amount,
+            claim_label: self.claim_label,
+            revoked: self.revoked,
+        })
+    }
+}
+
+impl ComponentJson for AuthoritySealJson {
+    type Domain = AuthoritySeal;
+
+    fn from_domain(value: &AuthoritySeal) -> Self {
+        Self {
+            issuer: value.issuer.to_string(),
+            intact: value.intact,
+            forged_quality: value.forged_quality,
+        }
+    }
+
+    fn into_domain(self, context: &str) -> Result<AuthoritySeal, DbError> {
+        if let Some(q) = self.forged_quality
+            && q > MAX_SEAL_QUALITY
+        {
+            return Err(DbError::invalid(
+                context,
+                format_args!("forged_quality {q} exceeds maximum {MAX_SEAL_QUALITY}"),
+            ));
+        }
+        Ok(AuthoritySeal {
+            issuer: parse_serial(&self.issuer, context)?,
+            intact: self.intact,
+            forged_quality: self.forged_quality,
+        })
     }
 }
 
@@ -891,6 +964,8 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::Crisis(value) => encode::<CrisisJson>(value),
         SnapshotComponent::Mind(value) => encode::<MindJson>(value),
         SnapshotComponent::ChronicleEntry(value) => encode::<ChronicleEntryJson>(value),
+        SnapshotComponent::ClaimRecord(value) => encode::<ClaimRecordJson>(value),
+        SnapshotComponent::AuthoritySeal(value) => encode::<AuthoritySealJson>(value),
     }
 }
 
@@ -927,6 +1002,12 @@ pub(crate) fn decode_component(
         "Mind" => decode::<MindJson>(json, context).map(SnapshotComponent::Mind),
         "ChronicleEntry" => {
             decode::<ChronicleEntryJson>(json, context).map(SnapshotComponent::ChronicleEntry)
+        }
+        "ClaimRecord" => {
+            decode::<ClaimRecordJson>(json, context).map(SnapshotComponent::ClaimRecord)
+        }
+        "AuthoritySeal" => {
+            decode::<AuthoritySealJson>(json, context).map(SnapshotComponent::AuthoritySeal)
         }
         other => Err(DbError::invalid(
             context,
@@ -1290,6 +1371,32 @@ mod tests {
                 }),
                 r#"{"title":"Chronicle of Britain","body":"The militia rallied.","recorded_tick":42,"source_op_id":15}"#,
             ),
+            (
+                SnapshotComponent::ClaimRecord(ClaimRecord {
+                    subject: Serial::new(0x0000_0003),
+                    beneficiary: Serial::new(0x0000_0001),
+                    obligation_amount: 500,
+                    claim_label: "Debt IOU".to_string(),
+                    revoked: false,
+                }),
+                r#"{"subject":"0x00000003","beneficiary":"0x00000001","obligation_amount":500,"claim_label":"Debt IOU","revoked":false}"#,
+            ),
+            (
+                SnapshotComponent::AuthoritySeal(AuthoritySeal {
+                    issuer: Serial::new(0x0000_0001),
+                    intact: true,
+                    forged_quality: None,
+                }),
+                r#"{"issuer":"0x00000001","intact":true}"#,
+            ),
+            (
+                SnapshotComponent::AuthoritySeal(AuthoritySeal {
+                    issuer: Serial::new(0x0000_0001),
+                    intact: false,
+                    forged_quality: Some(650),
+                }),
+                r#"{"issuer":"0x00000001","intact":false,"forged_quality":650}"#,
+            ),
         ]
     }
 
@@ -1312,10 +1419,12 @@ mod tests {
         assert_eq!(
             variants,
             [
+                "AuthoritySeal",
                 "Body",
                 "ChronicleEntry",
                 "Collective",
                 "Crisis",
+                "ClaimRecord",
                 "EquipSlot",
                 "Facing",
                 "Hue",
