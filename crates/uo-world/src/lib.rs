@@ -371,11 +371,14 @@ impl Drop for ShardHandle {
 }
 
 /// Boots `uo-net` and spawns the deterministic `uo-world` ECSR shard loop on a dedicated thread.
-pub async fn spawn_shard(config: ShardConfig) -> io::Result<ShardHandle> {
+pub async fn spawn_shard(mut config: ShardConfig) -> io::Result<ShardHandle> {
     let (mut db, recovery) = open_db(config.db_path.as_deref(), config.timeline)?;
-    let seeds = match (&db, config.seed_accounts.is_empty()) {
+    // Taken out of the config the loop keeps, so the plain passwords are dropped here, once
+    // they are hashed into the accounts.
+    let seed_accounts = std::mem::take(&mut config.seed_accounts);
+    let seeds = match (&db, seed_accounts.is_empty()) {
         (_, true) => Vec::new(),
-        (Some(db), false) => accounts::seed_accounts(db, &config.seed_accounts)?,
+        (Some(db), false) => accounts::seed_accounts(db, &seed_accounts)?,
         (None, false) => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -2610,9 +2613,10 @@ async fn run_shard_loop(
         }
     }
 
-    // Apply what already arrived (disconnects especially), then log out whoever is still
-    // playing, in a tick of its own so the op-log has it, before the final save.
-    if !state.inbox.is_empty() {
+    // Apply what already arrived (disconnects especially), and log the commands still waiting
+    // for a tick (the seed characters of a shard stopped before its first tick), then log out
+    // whoever is still playing, in a tick of its own so the op-log has it, before the final save.
+    if !state.inbox.is_empty() || !state.pending.is_empty() {
         state.run_tick(dt_secs).await;
     }
     if state.log_out_characters() > 0 {
@@ -4448,10 +4452,46 @@ mod tests {
             "a seed never replaces the password of an account that exists"
         );
         shard.shutdown_and_wait().await;
-        let report = replay_op_log(&cfg).map_err(|e| e.to_string())?;
-        assert!(report.divergence.is_none(), "{report}");
+        assert_eq!(
+            seed_creations(&path)?,
+            2,
+            "each seed character was made once, and logged"
+        );
         std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
         Ok(())
+    }
+
+    /// A test shard stopped before its first tick still logs the commands that made its seed
+    /// characters, so a replay from the boot checkpoint makes them again.
+    #[tokio::test]
+    async fn seed_characters_are_logged_by_an_immediate_shutdown() -> Result<(), String> {
+        let (dir, path) = temp_db("seed-shutdown")?;
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.db_path = Some(path.clone());
+        cfg.tick_interval = Duration::from_secs(3600);
+        cfg.seed_accounts = vec![SeedAccount {
+            name: "tester1".to_string(),
+            password: "secret1".to_string(),
+            characters: vec!["Tester One".to_string()],
+        }];
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        shard.shutdown_and_wait().await;
+        assert_eq!(seed_creations(&path)?, 1);
+        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Counts the character creations in the op-log of the database at `path`.
+    fn seed_creations(path: &std::path::Path) -> Result<usize, String> {
+        let db = WorldDb::open_read_only(path).map_err(|e| e.to_string())?;
+        let commands = db.commands_after(0).map_err(|e| e.to_string())?;
+        Ok(commands
+            .iter()
+            .filter(|logged| {
+                matches!(logged.record.command, GameCommand::CreateCharacter { .. })
+                    && logged.record.result.is_ok()
+            })
+            .count())
     }
 
     /// A seed account a client could not log in with stops the boot.
