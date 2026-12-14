@@ -392,6 +392,231 @@ pub struct PlayerCharacter {
     pub online: bool,
 }
 
+// ---- Material Chemistry & Forensic Terrain Marks (RFC-0006 Pillar B1, RFC-0009) ----
+
+/// Ambient room temperature in degrees Celsius.
+pub const AMBIENT_TEMPERATURE_C: i16 = 20;
+
+/// Upper bound of normalized material properties, wetness, contamination, and mark intensity.
+pub const MATERIAL_SCALE_MAX: u16 = 1000;
+
+/// Orthogonal, integer material properties (RFC-0006 Pillar B1).
+///
+/// Shared from an `IsA` prefab via `(OnInstantiate, Inherit)` until an instance sets its own
+/// override (RFC-0021).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[flecs(traits((OnInstantiate, Inherit)))]
+pub struct MaterialProps {
+    /// Propensity to ignite and sustain fire (`0..=1000`).
+    pub flammability: u16,
+    /// Base electrical conductivity (`0..=1000`).
+    pub conductivity: u16,
+    /// Vulnerability to kinetic impact shock (`0..=1000`).
+    pub brittleness: u16,
+    /// Tendency to float in water (`0..=1000`).
+    pub buoyancy: u16,
+    /// Absorption rate for moisture, oil, and miasma (`0..=1000`).
+    pub porosity: u16,
+    /// Thermal/environmental shielding (`0..=1000`); attenuates external stimuli reaching
+    /// items inside this container.
+    pub thermal_resistance: u16,
+    /// Maximum structural durability.
+    pub max_integrity: u16,
+}
+
+impl Default for MaterialProps {
+    fn default() -> Self {
+        Self {
+            flammability: 0,
+            conductivity: 0,
+            brittleness: 0,
+            buoyancy: 500,
+            porosity: 0,
+            thermal_resistance: 0,
+            max_integrity: 100,
+        }
+    }
+}
+
+impl MaterialProps {
+    /// Whether every normalized `0..=1000` property is within bounds.
+    #[must_use]
+    pub const fn is_valid(&self) -> bool {
+        self.flammability <= MATERIAL_SCALE_MAX
+            && self.conductivity <= MATERIAL_SCALE_MAX
+            && self.brittleness <= MATERIAL_SCALE_MAX
+            && self.buoyancy <= MATERIAL_SCALE_MAX
+            && self.porosity <= MATERIAL_SCALE_MAX
+            && self.thermal_resistance <= MATERIAL_SCALE_MAX
+    }
+}
+
+/// Per-instance dynamic material state (RFC-0006 Pillar B1).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MaterialState {
+    /// Current temperature in degrees Celsius (ambient `20`).
+    pub temperature: i16,
+    /// Moisture saturation (`0..=1000`); suppresses ignition and amplifies conductivity.
+    pub wetness: u16,
+    /// Remaining structural durability; reaching `0` destroys fragile entities and emits marks.
+    pub integrity: u16,
+    /// Whether the entity is actively burning.
+    pub ignited: bool,
+    /// Miasma or oil saturation (`0..=1000`); oil boosts effective flammability, miasma corrodes.
+    pub contamination: u16,
+}
+
+impl Default for MaterialState {
+    fn default() -> Self {
+        Self {
+            temperature: AMBIENT_TEMPERATURE_C,
+            wetness: 0,
+            integrity: 100,
+            ignited: false,
+            contamination: 0,
+        }
+    }
+}
+
+impl MaterialState {
+    /// Initial ambient state derived from `props`.
+    #[must_use]
+    pub const fn for_props(props: &MaterialProps) -> Self {
+        Self {
+            temperature: AMBIENT_TEMPERATURE_C,
+            wetness: 0,
+            integrity: props.max_integrity,
+            ignited: false,
+            contamination: 0,
+        }
+    }
+}
+
+/// Kind of forensic ground footprint left on a tile (RFC-0009).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum MarkKind {
+    /// Charred ground scar left by heat or burning.
+    Scorch,
+    /// Fine ash or debris left when an entity burns or shatters away.
+    Ash,
+    /// Standing water that quenches fire and conducts electric chains.
+    Puddle,
+    /// Flammable oil spill that amplifies thermal stimuli.
+    OilSlick,
+    /// Mineral salt line that blocks/attenuates miasma spread.
+    SaltLine,
+    /// Noxious miasma residue that corrodes porous materials and spreads locally.
+    MiasmaResidue,
+}
+
+impl MarkKind {
+    /// Every mark kind, in declaration order.
+    pub const ALL: [Self; 6] = [
+        Self::Scorch,
+        Self::Ash,
+        Self::Puddle,
+        Self::OilSlick,
+        Self::SaltLine,
+        Self::MiasmaResidue,
+    ];
+
+    /// Stable storage key used in snapshots and the op-log.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Scorch => "Scorch",
+            Self::Ash => "Ash",
+            Self::Puddle => "Puddle",
+            Self::OilSlick => "OilSlick",
+            Self::SaltLine => "SaltLine",
+            Self::MiasmaResidue => "MiasmaResidue",
+        }
+    }
+
+    /// Parses a storage key produced by [`MarkKind::as_str`].
+    #[must_use]
+    pub fn parse(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == key)
+    }
+
+    /// Diegetic UO ground presentation: `(name, graphic_id, hue)`.
+    ///
+    /// All graphics stay below `0x4000` so both legacy `0x1A` and modern `0xF3` clients render
+    /// forensic scars directly on the ground.
+    #[must_use]
+    pub const fn appearance(self) -> (&'static str, u16, u16) {
+        match self {
+            Self::Scorch => ("scorch mark", 0x122B, 0x0455),
+            Self::Ash => ("pile of ash", 0x0F8F, 0x03B2),
+            Self::Puddle => ("water puddle", 0x122A, 0x0058),
+            Self::OilSlick => ("oil slick", 0x122A, 0x0455),
+            Self::SaltLine => ("salt line", 0x0F8F, 0x0481),
+            Self::MiasmaResidue => ("miasma residue", 0x122A, 0x0044),
+        }
+    }
+}
+
+/// Fast local ground footprint on an ordinary spatial entity with `Position` + `InFacet` (RFC-0009).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TerrainMark {
+    /// Kind of mark on the tile.
+    pub mark_kind: MarkKind,
+    /// Mark strength (`0..=1000`).
+    pub intensity: u16,
+    /// Simulation tick when the mark was created or last refreshed.
+    pub created_tick: u64,
+    /// Number of ticks until the mark decays (`0` = permanent scar until scrubbed/overwritten).
+    pub decay_ticks: u64,
+}
+
+/// Physical stimulus applied to tiles or entities (RFC-0006 Pillar B1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum StimulusKind {
+    /// Heat energy (raises temperature, evaporates wetness, ignites flammable matter).
+    Thermal,
+    /// Water/liquid (raises wetness, cools, quenches fire, leaves `Puddle` marks).
+    Moisture,
+    /// Electrical discharge (amplified by wetness/puddles, arcs across conductive tiles).
+    Electric,
+    /// Mechanical impact (shatters brittle matter).
+    Kinetic,
+    /// Corrosive toxic vapor (raises contamination, corrodes porous matter, leaves `MiasmaResidue`).
+    Miasma,
+    /// Flammable slick (raises contamination, leaves `OilSlick` marks).
+    Oil,
+}
+
+impl StimulusKind {
+    /// Every stimulus kind, in declaration order.
+    pub const ALL: [Self; 6] = [
+        Self::Thermal,
+        Self::Moisture,
+        Self::Electric,
+        Self::Kinetic,
+        Self::Miasma,
+        Self::Oil,
+    ];
+
+    /// Stable storage key used in the op-log.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Thermal => "Thermal",
+            Self::Moisture => "Moisture",
+            Self::Electric => "Electric",
+            Self::Kinetic => "Kinetic",
+            Self::Miasma => "Miasma",
+            Self::Oil => "Oil",
+        }
+    }
+
+    /// Parses a storage key produced by [`StimulusKind::as_str`].
+    #[must_use]
+    pub fn parse(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == key)
+    }
+}
+
 /// First-class flat-ontology collective entity component (guild, village, cult, market, polity).
 ///
 /// Aggregates are recomputed deterministically from the live `CollectiveMember`, `Opinion`,

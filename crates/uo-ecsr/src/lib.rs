@@ -2,6 +2,7 @@
 //!
 //! Completely decoupled from `uo-net` and `tokio`.
 
+pub mod chemistry;
 pub mod command;
 pub mod components;
 pub mod fact;
@@ -10,17 +11,21 @@ pub mod spatial;
 pub mod visibility;
 pub mod world;
 
+pub use chemistry::{
+    ChemistryStepReport, StimulusReport, effective_conductivity, effective_flammability,
+};
 pub use command::{
     CausalRecord, CharacterLook, CommandRejection, DocumentPlacement, DropTarget, GameCommand,
     MindAction, SocialRelation, WornLook,
 };
 pub use components::{
-    AlliedWith, Amount, AuthoritySeal, BackedBy, Body, ChronicleEntry, ClaimRecord, Collective,
-    CollectiveMember, CollectiveRole, CollectiveTag, ContainedIn, Creature, Crisis, CrisisStage,
-    CrisisTag, EquipSlot, EquippedBy, Facing, HeldBy, HostileTo, Hue, InFacet, IssuedBy, ItemTag,
-    Knows, LiftOrigin, MemberOf, Mind, MindTier, MobileTag, Name, OPINION_MAX, OPINION_MIN,
-    Opinion, Owes, PlayerCharacter, Position, SerialComponent, SkillValue, Skills, Stats,
-    Targeting, Temper, TradesWith, Vitals, WarMode, Weight,
+    AMBIENT_TEMPERATURE_C, AlliedWith, Amount, AuthoritySeal, BackedBy, Body, ChronicleEntry,
+    ClaimRecord, Collective, CollectiveMember, CollectiveRole, CollectiveTag, ContainedIn,
+    Creature, Crisis, CrisisStage, CrisisTag, EquipSlot, EquippedBy, Facing, HeldBy, HostileTo,
+    Hue, InFacet, IssuedBy, ItemTag, Knows, LiftOrigin, MATERIAL_SCALE_MAX, MarkKind,
+    MaterialProps, MaterialState, MemberOf, Mind, MindTier, MobileTag, Name, OPINION_MAX,
+    OPINION_MIN, Opinion, Owes, PlayerCharacter, Position, SerialComponent, SkillValue, Skills,
+    Stats, StimulusKind, Targeting, Temper, TerrainMark, TradesWith, Vitals, WarMode, Weight,
 };
 pub use fact::{ComponentKind, Fact};
 pub use snapshot::{

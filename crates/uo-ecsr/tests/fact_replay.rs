@@ -909,3 +909,81 @@ fn a_human_shares_its_look_and_copies_its_stats() {
     assert!(owned.iter().any(|c| matches!(c, C::Stats(_))));
     assert_eq!(w.mobile_snapshot(ann).expect("ann").body, 0x0190);
 }
+
+#[test]
+fn material_chemistry_and_marks_replay_losslessly_and_inherit_props() {
+    use uo_ecsr::{MarkKind, MaterialProps, SnapshotComponent as C, StimulusKind};
+    let mut w = EcsrWorld::new();
+    let start = w.snapshot();
+    w.set_fact_recording(true);
+
+    let here = Point3D::new(50, 50, 0);
+    let next = Point3D::new(51, 50, 0);
+
+    // Custom material prefab with OnInstantiate Inherit MaterialProps.
+    w.define_material_prefab(
+        "wax_tablet",
+        "wax tablet",
+        0x0FF2,
+        0x0033,
+        2,
+        MaterialProps {
+            flammability: 800,
+            conductivity: 10,
+            brittleness: 500,
+            buoyancy: 450,
+            porosity: 100,
+            thermal_resistance: 40,
+            max_integrity: 25,
+        },
+    )
+    .expect("define prefab");
+
+    let tablet = w
+        .spawn_ground_item("wax_tablet", Facet::Felucca, here, 1, None)
+        .expect("spawn tablet");
+    let chest = w
+        .spawn_ground_item("iron_lockbox", Facet::Felucca, next, 1, None)
+        .expect("spawn lockbox");
+    let deed = w
+        .spawn_item("deed", Some("parchment"), None)
+        .expect("spawn deed");
+    w.put_in_container(deed, chest).expect("put in lockbox");
+
+    // Verify MaterialProps stays on prefab (shared via IsA) while instance owns MaterialState.
+    let owned_tablet = w
+        .snapshot()
+        .entities
+        .into_iter()
+        .find(|e| e.serial == tablet)
+        .expect("snapped")
+        .components;
+    assert!(
+        !owned_tablet
+            .iter()
+            .any(|c| matches!(c, C::MaterialProps(_)))
+    );
+    assert!(
+        owned_tablet
+            .iter()
+            .any(|c| matches!(c, C::MaterialState(_)))
+    );
+
+    // Apply oil, thermal, puddle, electric, and step chemistry.
+    w.place_terrain_mark(Facet::Felucca, next, MarkKind::Puddle, 800, 1, 30)
+        .expect("puddle");
+    w.apply_stimulus(Facet::Felucca, here, 1, None, StimulusKind::Thermal, 500, 2)
+        .expect("thermal");
+    for tick in 3..=10 {
+        w.step_chemistry(tick).expect("step");
+    }
+
+    let facts = w.drain_facts();
+    assert!(!facts.is_empty());
+
+    let replayed = replay(&start, &facts);
+    assert_eq!(replayed.snapshot(), w.snapshot());
+
+    let restored = EcsrWorld::from_snapshot(&w.snapshot()).expect("restore");
+    assert_eq!(restored.snapshot(), w.snapshot());
+}

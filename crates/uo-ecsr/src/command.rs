@@ -10,7 +10,9 @@
 
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock};
 
-use crate::components::{CollectiveRole, CrisisStage, MindTier, Stats, Temper};
+use crate::components::{
+    CollectiveRole, CrisisStage, MarkKind, MaterialProps, MindTier, Stats, StimulusKind, Temper,
+};
 use crate::snapshot::RelationKind;
 
 /// Where a held item is dropped by [`GameCommand::DropItem`].
@@ -194,6 +196,58 @@ pub enum GameCommand {
         mobile: Serial,
         /// The requested war mode.
         war_mode: bool,
+    },
+    /// Applies a physical stimulus to a tile/radius or target entity (`CommandKind` 140).
+    ApplyStimulus {
+        /// Facet of the stimulus.
+        facet: Facet,
+        /// Center tile.
+        at: Point3D,
+        /// Chebyshev radius in tiles (`0` = single tile).
+        radius: u16,
+        /// Optional specific target serial (when `None`, affects entities within `radius` of `at`).
+        target: Option<Serial>,
+        /// Stimulus kind.
+        kind: StimulusKind,
+        /// Base intensity (`0..=1000`).
+        intensity: u16,
+        /// Simulation tick for any forensic mark timestamps.
+        tick: u64,
+    },
+    /// Advances deterministic material chemistry by one simulation tick (`CommandKind` 141).
+    StepChemistryTick {
+        /// Current simulation tick.
+        tick: u64,
+    },
+    /// Places or strengthens a forensic ground mark on a tile (`CommandKind` 142).
+    PlaceTerrainMark {
+        /// Facet of the tile.
+        facet: Facet,
+        /// Tile coordinates.
+        at: Point3D,
+        /// Mark kind.
+        mark_kind: MarkKind,
+        /// Intensity (`0..=1000`).
+        intensity: u16,
+        /// Simulation tick when placed.
+        created_tick: u64,
+        /// Ticks until decay (`0` = permanent scar).
+        decay_ticks: u64,
+    },
+    /// Defines or redefines a material prefab with inheritable `MaterialProps` (`CommandKind` 143).
+    DefineMaterialPrefab {
+        /// Prefab name (letters, digits, underscores).
+        name: String,
+        /// Display name.
+        display_name: String,
+        /// UO item graphic.
+        graphic: u16,
+        /// UO hue.
+        hue: u16,
+        /// Weight in stones.
+        weight: u16,
+        /// Inheritable orthogonal material properties.
+        props: MaterialProps,
     },
     /// Spawns a first-class flat-ontology collective entity (guild, village, cult, market, polity).
     SpawnCollective {
@@ -502,7 +556,7 @@ impl SocialRelation {
 impl GameCommand {
     /// The mobile that issued the command, or `None` when it has none yet
     /// ([`GameCommand::EnterWorld`], [`GameCommand::CreateCharacter`],
-    /// [`GameCommand::SpawnCreature`], collective/crisis commands, or shard-defined items).
+    /// [`GameCommand::SpawnCreature`], collective/crisis/chemistry commands, or shard-defined items).
     #[must_use]
     pub const fn actor(&self) -> Option<Serial> {
         match self {
@@ -511,6 +565,10 @@ impl GameCommand {
             | Self::SpawnCreature { .. }
             | Self::DefineItemType { .. }
             | Self::SpawnItem { .. }
+            | Self::ApplyStimulus { .. }
+            | Self::StepChemistryTick { .. }
+            | Self::PlaceTerrainMark { .. }
+            | Self::DefineMaterialPrefab { .. }
             | Self::SpawnCollective { .. }
             | Self::SpawnCrisis { .. }
             | Self::SetCrisisStage { .. }

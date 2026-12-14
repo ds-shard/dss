@@ -11,8 +11,8 @@ use uo_types::{Facet, Serial};
 
 use crate::components::{
     Amount, AuthoritySeal, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveRole, Creature,
-    Crisis, EquipSlot, Facing, Hue, LiftOrigin, Mind, Name, PlayerCharacter, Position, Skills,
-    Stats, Vitals, WarMode, Weight,
+    Crisis, EquipSlot, Facing, Hue, LiftOrigin, MaterialProps, MaterialState, Mind, Name,
+    PlayerCharacter, Position, Skills, Stats, TerrainMark, Vitals, WarMode, Weight,
 };
 
 /// Snapshot format version carried by [`WorldSnapshot::format_version`].
@@ -63,6 +63,12 @@ pub enum SnapshotComponent {
     ClaimRecord(ClaimRecord),
     /// Physical wax or stamped seal on a document item (RFC-0006 B2).
     AuthoritySeal(AuthoritySeal),
+    /// Orthogonal material properties (RFC-0006 Pillar B1).
+    MaterialProps(MaterialProps),
+    /// Per-instance dynamic material state (RFC-0006 Pillar B1).
+    MaterialState(MaterialState),
+    /// Local forensic terrain mark (RFC-0009).
+    TerrainMark(TerrainMark),
 }
 
 impl SnapshotComponent {

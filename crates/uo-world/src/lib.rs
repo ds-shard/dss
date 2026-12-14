@@ -903,10 +903,17 @@ impl ShardState {
         }
         self.run_items().await;
         self.run_creatures().await;
+        self.run_chemistry().await;
         self.run_minds().await;
         self.world.progress(dt_secs);
         self.tick += 1;
         self.flush_tick();
+    }
+
+    async fn run_chemistry(&mut self) {
+        if self.world.has_active_chemistry() {
+            let _ = self.apply_command(GameCommand::StepChemistryTick { tick: self.tick });
+        }
     }
 
     async fn handle_event(&mut self, event: NetEvent) {

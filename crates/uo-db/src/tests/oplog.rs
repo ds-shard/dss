@@ -3,9 +3,9 @@
 use rusqlite::Connection;
 use uo_ecsr::{
     CausalRecord, CharacterLook, CollectiveRole, CommandRejection, ComponentKind, CrisisStage,
-    DocumentPlacement, DropTarget, EcsrWorld, Fact, GameCommand, Hue, MindAction, MindTier,
-    RelationData, RelationKind, RelationTarget, SnapshotComponent, SnapshotRelation,
-    SocialRelation, Stats, Temper, WornLook,
+    DocumentPlacement, DropTarget, EcsrWorld, Fact, GameCommand, Hue, MarkKind, MaterialProps,
+    MindAction, MindTier, RelationData, RelationKind, RelationTarget, SnapshotComponent,
+    SnapshotRelation, SocialRelation, Stats, StimulusKind, Temper, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock};
 
@@ -653,6 +653,49 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             Err(CommandRejection::Failed),
         ),
         record(
+            GameCommand::ApplyStimulus {
+                facet: Facet::Felucca,
+                at: Point3D::new(100, 100, 0),
+                radius: 1,
+                target: None,
+                kind: StimulusKind::Thermal,
+                intensity: 500,
+                tick: 4,
+            },
+            Ok(()),
+        ),
+        record(GameCommand::StepChemistryTick { tick: 5 }, Ok(())),
+        record(
+            GameCommand::PlaceTerrainMark {
+                facet: Facet::Felucca,
+                at: Point3D::new(101, 100, 0),
+                mark_kind: MarkKind::Puddle,
+                intensity: 800,
+                created_tick: 5,
+                decay_ticks: 40,
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::DefineMaterialPrefab {
+                name: "wax_seal".to_string(),
+                display_name: "wax seal".to_string(),
+                graphic: 0x1004,
+                hue: 0x0021,
+                weight: 1,
+                props: MaterialProps {
+                    flammability: 700,
+                    conductivity: 0,
+                    brittleness: 600,
+                    buoyancy: 400,
+                    porosity: 50,
+                    thermal_resistance: 20,
+                    max_integrity: 15,
+                },
+            },
+            Ok(()),
+        ),
+        record(
             GameCommand::SpawnCollective {
                 name: "MerchantsGuild".to_string(),
                 kind: "guild".to_string(),
@@ -886,11 +929,11 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
     assert_eq!(
         kinds,
         [
-            100, 102, 102, 103, 101, 104, 105, 106, 104, 107, 108, 109, 110, 111, 111, 120, 121,
-            122, 123, 124, 125, 150, 151, 152, 153
+            100, 102, 102, 103, 101, 104, 105, 106, 104, 107, 108, 109, 110, 111, 111, 140, 141,
+            142, 143, 120, 121, 122, 123, 124, 125, 150, 151, 152, 153
         ]
     );
-    let payloads: Vec<String> = (1..=25).map(|id| payload_of(&db, id)).collect();
+    let payloads: Vec<String> = (1..=29).map(|id| payload_of(&db, id)).collect();
     assert_eq!(
         payloads,
         [
@@ -925,6 +968,21 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             concat!(
                 r#"{"item_type":"Nowhere","facet":3,"at":{"x":1,"y":2,"z":3},"amount":1,"#,
                 r#""result":"failed"}"#
+            ),
+            concat!(
+                r#"{"facet":0,"at":{"x":100,"y":100,"z":0},"radius":1,"#,
+                r#""kind":"Thermal","intensity":500,"tick":4,"result":"ok"}"#
+            ),
+            r#"{"tick":5,"result":"ok"}"#,
+            concat!(
+                r#"{"facet":0,"at":{"x":101,"y":100,"z":0},"mark_kind":"Puddle","#,
+                r#""intensity":800,"created_tick":5,"decay_ticks":40,"result":"ok"}"#
+            ),
+            concat!(
+                r#"{"name":"wax_seal","display_name":"wax seal","graphic":4100,"hue":33,"#,
+                r#""weight":1,"props":{"flammability":700,"conductivity":0,"brittleness":600,"#,
+                r#""buoyancy":400,"porosity":50,"thermal_resistance":20,"max_integrity":15},"#,
+                r#""result":"ok"}"#
             ),
             r#"{"name":"MerchantsGuild","kind":"guild","result":"ok"}"#,
             r#"{"subject":"0x00000001","target":"0x80000000","relation":"CollectiveMember","role":"founder","result":"ok"}"#,

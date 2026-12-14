@@ -2,7 +2,9 @@
 #![allow(clippy::expect_used)]
 
 use uo_db::WorldDb;
-use uo_ecsr::{ClaimRecord, CollectiveRole, CrisisStage, DocumentPlacement, EcsrWorld, MindTier};
+use uo_ecsr::{
+    ClaimRecord, CollectiveRole, CrisisStage, DocumentPlacement, EcsrWorld, MarkKind, MindTier,
+};
 use uo_types::{Facet, Layer, Point3D};
 
 #[test]
@@ -79,6 +81,25 @@ fn live_world_survives_a_save_and_reload_from_disk() {
         )
         .expect("forge iou");
     world.break_seal(foe, forged).expect("break seal");
+    let scroll = world
+        .spawn_ground_item(
+            "parchment",
+            Facet::Felucca,
+            Point3D::new(1499, 1629, 10),
+            1,
+            None,
+        )
+        .expect("spawn parchment");
+    let puddle = world
+        .place_terrain_mark(
+            Facet::Felucca,
+            Point3D::new(1499, 1629, 10),
+            MarkKind::Puddle,
+            700,
+            1,
+            25,
+        )
+        .expect("puddle mark");
 
     let dir = std::env::temp_dir().join(format!("uo-db-ecsr-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
@@ -110,6 +131,19 @@ fn live_world_survives_a_save_and_reload_from_disk() {
     let forged_check = restored.inspect_claim(forged, 800).expect("inspect forged");
     assert!(!forged_check.appears_enforceable);
     assert!(!forged_check.seal_intact);
+    assert!(
+        restored
+            .material_state(scroll)
+            .expect("scroll state")
+            .is_some()
+    );
+    assert_eq!(
+        restored
+            .terrain_mark(puddle)
+            .expect("mark")
+            .map(|m| m.mark_kind),
+        Some(MarkKind::Puddle)
+    );
 
     std::fs::remove_dir_all(&dir).expect("cleanup");
 }

@@ -55,11 +55,17 @@ pub enum ComponentKind {
     ClaimRecord,
     /// Physical wax or stamped seal on a document item.
     AuthoritySeal,
+    /// Orthogonal material properties (RFC-0006 Pillar B1).
+    MaterialProps,
+    /// Per-instance dynamic material state (RFC-0006 Pillar B1).
+    MaterialState,
+    /// Local forensic terrain mark (RFC-0009).
+    TerrainMark,
 }
 
 impl ComponentKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 24] = [
         Self::Name,
         Self::Position,
         Self::Facing,
@@ -81,6 +87,9 @@ impl ComponentKind {
         Self::ChronicleEntry,
         Self::ClaimRecord,
         Self::AuthoritySeal,
+        Self::MaterialProps,
+        Self::MaterialState,
+        Self::TerrainMark,
     ];
 
     /// Stable storage key, identical to [`SnapshotComponent::type_name`] for the same type.
@@ -108,6 +117,9 @@ impl ComponentKind {
             Self::ChronicleEntry => "ChronicleEntry",
             Self::ClaimRecord => "ClaimRecord",
             Self::AuthoritySeal => "AuthoritySeal",
+            Self::MaterialProps => "MaterialProps",
+            Self::MaterialState => "MaterialState",
+            Self::TerrainMark => "TerrainMark",
         }
     }
 
@@ -215,6 +227,9 @@ impl SnapshotComponent {
             Self::ChronicleEntry(_) => ComponentKind::ChronicleEntry,
             Self::ClaimRecord(_) => ComponentKind::ClaimRecord,
             Self::AuthoritySeal(_) => ComponentKind::AuthoritySeal,
+            Self::MaterialProps(_) => ComponentKind::MaterialProps,
+            Self::MaterialState(_) => ComponentKind::MaterialState,
+            Self::TerrainMark(_) => ComponentKind::TerrainMark,
         }
     }
 }

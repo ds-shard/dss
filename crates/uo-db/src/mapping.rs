@@ -17,9 +17,10 @@
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uo_ecsr::{
     Amount, AuthoritySeal, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveRole, Creature,
-    Crisis, CrisisStage, EquipSlot, Facing, Hue, LiftOrigin, MAX_SEAL_QUALITY, Mind, MindTier,
-    Name, OPINION_MAX, OPINION_MIN, PlayerCharacter, Position, RelationData, RelationKind,
-    SkillValue, Skills, SnapshotComponent, Stats, Temper, Vitals, WarMode, Weight,
+    Crisis, CrisisStage, EquipSlot, Facing, Hue, LiftOrigin, MATERIAL_SCALE_MAX, MAX_SEAL_QUALITY,
+    MarkKind, MaterialProps, MaterialState, Mind, MindTier, Name, OPINION_MAX, OPINION_MIN,
+    PlayerCharacter, Position, RelationData, RelationKind, SkillValue, Skills, SnapshotComponent,
+    Stats, Temper, TerrainMark, Vitals, WarMode, Weight,
 };
 use uo_types::{Direction, Layer, Notoriety, Point3D, SKILL_COUNT, Serial, SkillLock};
 
@@ -116,6 +117,14 @@ storage_names!(
     }
 );
 
+pub(crate) fn mark_kind_name(kind: MarkKind) -> &'static str {
+    kind.as_str()
+}
+
+pub(crate) fn mark_kind_from_name(name: &str) -> Option<MarkKind> {
+    MarkKind::parse(name)
+}
+
 storage_names!(
     collective_role_name,
     collective_role_from_name,
@@ -210,6 +219,40 @@ struct WeightJson {
 #[serde(deny_unknown_fields)]
 struct AmountJson {
     amount: u16,
+}
+
+/// `{"flammability":900,"conductivity":10,"brittleness":400,"buoyancy":750,"porosity":850,"thermal_resistance":50,"max_integrity":30}`
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct MaterialPropsJson {
+    flammability: u16,
+    conductivity: u16,
+    brittleness: u16,
+    buoyancy: u16,
+    porosity: u16,
+    thermal_resistance: u16,
+    max_integrity: u16,
+}
+
+/// `{"temperature":20,"wetness":0,"integrity":30,"ignited":false,"contamination":0}`
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MaterialStateJson {
+    temperature: i16,
+    wetness: u16,
+    integrity: u16,
+    ignited: bool,
+    contamination: u16,
+}
+
+/// `{"mark_kind":"Scorch","intensity":600,"created_tick":12,"decay_ticks":0}`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TerrainMarkJson {
+    mark_kind: String,
+    intensity: u16,
+    created_tick: u64,
+    decay_ticks: u64,
 }
 
 /// `{"subject": "0x00000001", "beneficiary": "0x00000002", "obligation_amount": 500, "claim_label": "Debt IOU", "revoked": false}`
@@ -553,6 +596,120 @@ impl ComponentJson for AmountJson {
             return Err(DbError::invalid(context, "an item stack cannot be empty"));
         }
         Ok(Amount(self.amount))
+    }
+}
+
+impl From<&MaterialProps> for MaterialPropsJson {
+    fn from(value: &MaterialProps) -> Self {
+        Self {
+            flammability: value.flammability,
+            conductivity: value.conductivity,
+            brittleness: value.brittleness,
+            buoyancy: value.buoyancy,
+            porosity: value.porosity,
+            thermal_resistance: value.thermal_resistance,
+            max_integrity: value.max_integrity,
+        }
+    }
+}
+
+impl MaterialPropsJson {
+    pub(crate) fn into_props(self, context: &str) -> Result<MaterialProps, DbError> {
+        let props = MaterialProps {
+            flammability: self.flammability,
+            conductivity: self.conductivity,
+            brittleness: self.brittleness,
+            buoyancy: self.buoyancy,
+            porosity: self.porosity,
+            thermal_resistance: self.thermal_resistance,
+            max_integrity: self.max_integrity,
+        };
+        if !props.is_valid() {
+            return Err(DbError::invalid(
+                context,
+                format_args!("material property exceeds {MATERIAL_SCALE_MAX}"),
+            ));
+        }
+        Ok(props)
+    }
+}
+
+impl ComponentJson for MaterialPropsJson {
+    type Domain = MaterialProps;
+
+    fn from_domain(value: &MaterialProps) -> Self {
+        Self::from(value)
+    }
+
+    fn into_domain(self, context: &str) -> Result<MaterialProps, DbError> {
+        self.into_props(context)
+    }
+}
+
+impl ComponentJson for MaterialStateJson {
+    type Domain = MaterialState;
+
+    fn from_domain(value: &MaterialState) -> Self {
+        Self {
+            temperature: value.temperature,
+            wetness: value.wetness,
+            integrity: value.integrity,
+            ignited: value.ignited,
+            contamination: value.contamination,
+        }
+    }
+
+    fn into_domain(self, context: &str) -> Result<MaterialState, DbError> {
+        if self.wetness > MATERIAL_SCALE_MAX || self.contamination > MATERIAL_SCALE_MAX {
+            return Err(DbError::invalid(
+                context,
+                format_args!("material saturation exceeds {MATERIAL_SCALE_MAX}"),
+            ));
+        }
+        Ok(MaterialState {
+            temperature: self.temperature,
+            wetness: self.wetness,
+            integrity: self.integrity,
+            ignited: self.ignited,
+            contamination: self.contamination,
+        })
+    }
+}
+
+impl ComponentJson for TerrainMarkJson {
+    type Domain = TerrainMark;
+
+    fn from_domain(value: &TerrainMark) -> Self {
+        Self {
+            mark_kind: mark_kind_name(value.mark_kind).to_string(),
+            intensity: value.intensity,
+            created_tick: value.created_tick,
+            decay_ticks: value.decay_ticks,
+        }
+    }
+
+    fn into_domain(self, context: &str) -> Result<TerrainMark, DbError> {
+        let mark_kind = mark_kind_from_name(&self.mark_kind).ok_or_else(|| {
+            DbError::invalid(
+                context,
+                format_args!("unknown mark kind {:?}", self.mark_kind),
+            )
+        })?;
+        if self.intensity > MATERIAL_SCALE_MAX {
+            return Err(DbError::invalid(
+                context,
+                format_args!(
+                    "mark intensity {} exceeds {MATERIAL_SCALE_MAX}",
+                    self.intensity
+                ),
+            ));
+        }
+        Ok(TerrainMark {
+            mark_kind,
+            intensity: self.intensity,
+            created_tick: self.created_tick,
+            decay_ticks: self.decay_ticks,
+        })
     }
 }
 
@@ -966,6 +1123,9 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::ChronicleEntry(value) => encode::<ChronicleEntryJson>(value),
         SnapshotComponent::ClaimRecord(value) => encode::<ClaimRecordJson>(value),
         SnapshotComponent::AuthoritySeal(value) => encode::<AuthoritySealJson>(value),
+        SnapshotComponent::MaterialProps(value) => encode::<MaterialPropsJson>(value),
+        SnapshotComponent::MaterialState(value) => encode::<MaterialStateJson>(value),
+        SnapshotComponent::TerrainMark(value) => encode::<TerrainMarkJson>(value),
     }
 }
 
@@ -1008,6 +1168,15 @@ pub(crate) fn decode_component(
         }
         "AuthoritySeal" => {
             decode::<AuthoritySealJson>(json, context).map(SnapshotComponent::AuthoritySeal)
+        }
+        "MaterialProps" => {
+            decode::<MaterialPropsJson>(json, context).map(SnapshotComponent::MaterialProps)
+        }
+        "MaterialState" => {
+            decode::<MaterialStateJson>(json, context).map(SnapshotComponent::MaterialState)
+        }
+        "TerrainMark" => {
+            decode::<TerrainMarkJson>(json, context).map(SnapshotComponent::TerrainMark)
         }
         other => Err(DbError::invalid(
             context,
@@ -1332,6 +1501,37 @@ mod tests {
                 r#"{"Equipped":{"mobile":"0x00000002","layer":"OneHanded"}}"#,
             ),
             (
+                SnapshotComponent::MaterialProps(MaterialProps {
+                    flammability: 900,
+                    conductivity: 10,
+                    brittleness: 400,
+                    buoyancy: 750,
+                    porosity: 850,
+                    thermal_resistance: 50,
+                    max_integrity: 30,
+                }),
+                r#"{"flammability":900,"conductivity":10,"brittleness":400,"buoyancy":750,"porosity":850,"thermal_resistance":50,"max_integrity":30}"#,
+            ),
+            (
+                SnapshotComponent::MaterialState(MaterialState {
+                    temperature: 120,
+                    wetness: 400,
+                    integrity: 25,
+                    ignited: true,
+                    contamination: 150,
+                }),
+                r#"{"temperature":120,"wetness":400,"integrity":25,"ignited":true,"contamination":150}"#,
+            ),
+            (
+                SnapshotComponent::TerrainMark(TerrainMark {
+                    mark_kind: MarkKind::Scorch,
+                    intensity: 600,
+                    created_tick: 12,
+                    decay_ticks: 0,
+                }),
+                r#"{"mark_kind":"Scorch","intensity":600,"created_tick":12,"decay_ticks":0}"#,
+            ),
+            (
                 SnapshotComponent::Collective(Collective {
                     kind: "guild".to_string(),
                     cohesion: 250,
@@ -1429,10 +1629,13 @@ mod tests {
                 "Facing",
                 "Hue",
                 "LiftOrigin",
+                "MaterialProps",
+                "MaterialState",
                 "Mind",
                 "Name",
                 "Position",
                 "Stats",
+                "TerrainMark",
                 "Vitals",
                 "WarMode",
                 "Weight",
