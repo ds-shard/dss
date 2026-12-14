@@ -6,7 +6,9 @@
 //! reproduces the live world's snapshot exactly.
 #![allow(clippy::expect_used)]
 
-use uo_ecsr::{CollectiveRole, CrisisStage, EcsrWorld, Fact, RelationKind, SocialRelation};
+use uo_ecsr::{
+    CollectiveRole, CrisisStage, EcsrWorld, Fact, MindTier, RelationKind, SocialRelation,
+};
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock};
 
 /// Small deterministic generator (64-bit LCG); no `rand` dependency, same walk on every run.
@@ -76,7 +78,7 @@ fn step(
         1 => item,
         _ => social,
     };
-    match rng.below(26) {
+    match rng.below(31) {
         0 => {
             let prefab = rng.pick(&[None, Some("Human"), Some("NoSuchPrefab")]);
             let body = rng.pick(&[None, Some(0x0009u16)]);
@@ -234,7 +236,43 @@ fn step(
             ]);
             matches!(w.remove_social_relation(entity_any, target, kind), Ok(true))
         }
-        _ => w.recompute_collective_aggregates(social).is_ok(),
+        25 => w.recompute_collective_aggregates(social).is_ok(),
+        26 => {
+            let tier = rng.pick(&MindTier::ALL);
+            let budget = u16::try_from(rng.below(30)).unwrap_or(5);
+            w.assign_mind(entity_any, tier, budget, 100).is_ok()
+        }
+        27 => {
+            let tier = rng.pick(&MindTier::ALL);
+            w.set_mind_tier(entity_any, tier).is_ok()
+        }
+        28 => {
+            let delta = i32::try_from(rng.below(40)).unwrap_or(0) - 10;
+            w.adjust_renown(entity_any, delta).is_ok()
+        }
+        29 => {
+            let delta = i16::try_from(rng.below(200)).unwrap_or(0) - 100;
+            (entity_any != mobile2) && w.adjust_opinion(entity_any, mobile2, delta).is_ok()
+        }
+        _ => {
+            let facet = rng.pick(&FACETS);
+            let pos = tile(rng);
+            match w.spawn_chronicle_book(
+                mobile,
+                facet,
+                pos,
+                "Chronicle".to_string(),
+                "Events transpired.".to_string(),
+                10,
+                42,
+            ) {
+                Ok(serial) => {
+                    items.push(serial);
+                    true
+                }
+                Err(_) => false,
+            }
+        }
     }
 }
 

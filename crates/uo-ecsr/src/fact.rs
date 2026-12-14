@@ -47,11 +47,15 @@ pub enum ComponentKind {
     Collective,
     /// First-class crisis entity.
     Crisis,
+    /// Tiered cognitive agency component.
+    Mind,
+    /// Physical readable chronicle entry.
+    ChronicleEntry,
 }
 
 impl ComponentKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 19] = [
         Self::Name,
         Self::Position,
         Self::Facing,
@@ -69,6 +73,8 @@ impl ComponentKind {
         Self::Amount,
         Self::Collective,
         Self::Crisis,
+        Self::Mind,
+        Self::ChronicleEntry,
     ];
 
     /// Stable storage key, identical to [`SnapshotComponent::type_name`] for the same type.
@@ -92,6 +98,8 @@ impl ComponentKind {
             Self::Amount => "Amount",
             Self::Collective => "Collective",
             Self::Crisis => "Crisis",
+            Self::Mind => "Mind",
+            Self::ChronicleEntry => "ChronicleEntry",
         }
     }
 
@@ -195,6 +203,8 @@ impl SnapshotComponent {
             Self::Amount(_) => ComponentKind::Amount,
             Self::Collective(_) => ComponentKind::Collective,
             Self::Crisis(_) => ComponentKind::Crisis,
+            Self::Mind(_) => ComponentKind::Mind,
+            Self::ChronicleEntry(_) => ComponentKind::ChronicleEntry,
         }
     }
 }

@@ -128,6 +128,7 @@ pub fn replay_op_log(config: &ShardConfig) -> io::Result<ReplayReport> {
     let rules = CommandRules {
         terrain: config.terrain.as_deref(),
         spawn: config.spawn,
+        tick: 0,
     };
     replay(&source, rules)
         .map(|(report, _world)| report)
@@ -219,7 +220,11 @@ impl Replay<'_> {
             return Ok(());
         }
 
-        let outcome = command::execute(&mut self.world, self.rules, &record.command);
+        let cmd_rules = CommandRules {
+            tick: logged.tick,
+            ..self.rules
+        };
+        let outcome = command::execute(&mut self.world, cmd_rules, &record.command);
         self.session_mobiles.note(&record.command, outcome);
         let replayed = self.session_mobiles.loggable(self.world.drain_facts());
         let result = outcome.map(|_| ());
@@ -338,6 +343,7 @@ mod tests {
         CommandRules {
             terrain: config.terrain.as_deref(),
             spawn: config.spawn,
+            tick: 0,
         }
     }
 

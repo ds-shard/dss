@@ -9,11 +9,11 @@ use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock};
 
 use crate::command::SocialRelation;
 use crate::components::{
-    AlliedWith, Amount, Body, Collective, CollectiveMember, CollectiveRole, CollectiveTag,
-    ContainedIn, Creature, Crisis, CrisisStage, CrisisTag, EquipSlot, EquippedBy, Facing, HeldBy,
-    HostileTo, Hue, InFacet, ItemTag, Knows, LiftOrigin, MemberOf, MobileTag, Name, OPINION_MAX,
-    OPINION_MIN, Opinion, Owes, PlayerCharacter, Position, SerialComponent, Skills, Stats,
-    Targeting, TradesWith, Vitals, WarMode, Weight,
+    AlliedWith, Amount, Body, ChronicleEntry, Collective, CollectiveMember, CollectiveRole,
+    CollectiveTag, ContainedIn, Creature, Crisis, CrisisStage, CrisisTag, EquipSlot, EquippedBy,
+    Facing, HeldBy, HostileTo, Hue, InFacet, ItemTag, Knows, LiftOrigin, MemberOf, Mind, MindTier,
+    MobileTag, Name, OPINION_MAX, OPINION_MIN, Opinion, Owes, PlayerCharacter, Position,
+    SerialComponent, Skills, Stats, Targeting, TradesWith, Vitals, WarMode, Weight,
 };
 use crate::fact::{ComponentKind, Fact};
 use crate::snapshot::{
@@ -120,6 +120,9 @@ pub enum EcsrError {
     /// The serial does not belong to a crisis entity.
     #[error("{0} is not a crisis")]
     NotACrisis(Serial),
+    /// The entity does not carry a [`Mind`] component.
+    #[error("{0} does not have a Mind component")]
+    NotAMind(Serial),
     /// A social or structural relationship operation was malformed.
     #[error("invalid relation: {0}")]
     InvalidRelation(String),
@@ -1427,6 +1430,273 @@ impl EcsrWorld {
         Ok(updated)
     }
 
+    // ---- Tiered Minds & Chronicle Items (RFC-0018) ----
+
+    /// Assigns or initializes a [`Mind`] component on `serial` (mobile, collective, or crisis),
+    /// preserving any existing `renown` and `last_wake_tick`.
+    pub fn assign_mind(
+        &mut self,
+        serial: Serial,
+        tier: MindTier,
+        budget: u16,
+        plan_due_tick: u64,
+    ) -> Result<Mind, EcsrError> {
+        let id = self.lookup_id(serial)?;
+        let existing = self.world.entity_from_id(id).try_get::<&Mind>(|m| *m);
+        let mind = Mind {
+            tier,
+            plan_due_tick,
+            last_wake_tick: existing.map_or(0, |m| m.last_wake_tick),
+            budget_remaining: budget,
+            renown: existing.map_or(0, |m| m.renown),
+        };
+        self.set_component(serial, id, SnapshotComponent::Mind(mind));
+        Ok(mind)
+    }
+
+    /// Updates the [`MindTier`] of an existing [`Mind`] on `serial`.
+    pub fn set_mind_tier(&mut self, serial: Serial, new_tier: MindTier) -> Result<Mind, EcsrError> {
+        let id = self.lookup_id(serial)?;
+        let current = self
+            .world
+            .entity_from_id(id)
+            .try_get::<&Mind>(|m| *m)
+            .ok_or(EcsrError::NotAMind(serial))?;
+        let next = Mind {
+            tier: new_tier,
+            ..current
+        };
+        self.set_component(serial, id, SnapshotComponent::Mind(next));
+        Ok(next)
+    }
+
+    /// Writes `mind` onto `serial` through the fact-emitting primitive.
+    pub fn set_mind(&mut self, serial: Serial, mind: Mind) -> Result<(), EcsrError> {
+        let id = self.lookup_id(serial)?;
+        self.set_component(serial, id, SnapshotComponent::Mind(mind));
+        Ok(())
+    }
+
+    /// Reads the [`Mind`] component of `serial`, if it has one.
+    pub fn mind(&self, serial: Serial) -> Result<Option<Mind>, EcsrError> {
+        let id = self.lookup_id(serial)?;
+        Ok(self.world.entity_from_id(id).try_get::<&Mind>(|m| *m))
+    }
+
+    /// Every entity carrying a [`Mind`], sorted by serial.
+    #[must_use]
+    pub fn minds(&self) -> Vec<(Serial, Mind)> {
+        let mut out = Vec::new();
+        self.world
+            .query::<(&SerialComponent, &Mind)>()
+            .build()
+            .each(|(serial, mind)| out.push((serial.0, *mind)));
+        out.sort_by_key(|(serial, _)| *serial);
+        out
+    }
+
+    /// Adjusts `serial`'s [`Mind::renown`] by signed `delta`, saturating at `0..=u32::MAX`.
+    pub fn adjust_renown(&mut self, serial: Serial, delta: i32) -> Result<u32, EcsrError> {
+        let id = self.lookup_id(serial)?;
+        let current = self
+            .world
+            .entity_from_id(id)
+            .try_get::<&Mind>(|m| *m)
+            .ok_or(EcsrError::NotAMind(serial))?;
+        let renown = if delta >= 0 {
+            current.renown.saturating_add(delta.unsigned_abs())
+        } else {
+            current.renown.saturating_sub(delta.unsigned_abs())
+        };
+        let next = Mind { renown, ..current };
+        self.set_component(serial, id, SnapshotComponent::Mind(next));
+        Ok(renown)
+    }
+
+    /// Adjusts `subject`'s signed [`Opinion`] of `target` by `delta`, clamped to
+    /// `OPINION_MIN..=OPINION_MAX`.
+    pub fn adjust_opinion(
+        &mut self,
+        subject: Serial,
+        target: Serial,
+        delta: i16,
+    ) -> Result<i16, EcsrError> {
+        let current = self.opinion_of(subject, target)?.unwrap_or(0);
+        let next = current
+            .saturating_add(delta)
+            .clamp(OPINION_MIN, OPINION_MAX);
+        self.set_opinion(subject, target, next)?;
+        Ok(next)
+    }
+
+    /// Spawns a physical readable UO chronicle book item (`"chronicle_book"`, UO art graphic
+    /// `0x0FF2 < 0x4000`) on the ground at `pos` in `facet` carrying a [`ChronicleEntry`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn spawn_chronicle_book(
+        &mut self,
+        chronicler: Serial,
+        facet: Facet,
+        pos: Point3D,
+        title: String,
+        body: String,
+        recorded_tick: u64,
+        source_op_id: i64,
+    ) -> Result<Serial, EcsrError> {
+        self.lookup_id(chronicler)?;
+        if !self.is_item_type("chronicle_book") {
+            self.define_item_type(
+                "chronicle_book",
+                &[
+                    SnapshotComponent::Body(Body(0x0FF2)),
+                    SnapshotComponent::Hue(Hue(0x0482)),
+                    SnapshotComponent::Name(Name("Chronicle Book".to_string())),
+                    SnapshotComponent::Weight(Weight(1)),
+                ],
+            )?;
+        }
+        let item = self.spawn_ground_item("chronicle_book", facet, pos, 1, None)?;
+        let id = self.lookup_id(item)?;
+        self.set_component(item, id, SnapshotComponent::Name(Name(title.clone())));
+        self.set_component(
+            item,
+            id,
+            SnapshotComponent::ChronicleEntry(ChronicleEntry {
+                title,
+                body,
+                recorded_tick,
+                source_op_id,
+            }),
+        );
+        Ok(item)
+    }
+
+    /// Reads the [`ChronicleEntry`] of `item`, if it has one.
+    pub fn chronicle_entry(&self, item: Serial) -> Result<Option<ChronicleEntry>, EcsrError> {
+        let id = self.lookup_id(item)?;
+        Ok(self
+            .world
+            .entity_from_id(id)
+            .try_get::<&ChronicleEntry>(|c| c.clone()))
+    }
+
+    /// Every entity carrying a [`ChronicleEntry`], sorted by serial.
+    #[must_use]
+    pub fn chronicle_entries(&self) -> Vec<(Serial, ChronicleEntry)> {
+        let mut out = Vec::new();
+        self.world
+            .query::<(&SerialComponent, &ChronicleEntry)>()
+            .build()
+            .each(|(serial, entry)| out.push((serial.0, entry.clone())));
+        out.sort_by_key(|(serial, _)| *serial);
+        out
+    }
+
+    /// Display name of any entity, if set or inherited.
+    #[must_use]
+    pub fn entity_name(&self, serial: Serial) -> Option<String> {
+        let id = self.by_serial.get(&serial).copied()?;
+        self.world
+            .entity_from_id(id)
+            .try_get::<&Name>(|n| n.0.clone())
+    }
+
+    /// `(facet, pos)` of any positioned entity (mobile, item, or crisis).
+    #[must_use]
+    pub fn entity_placement(&self, serial: Serial) -> Option<(Facet, Point3D)> {
+        let id = self.by_serial.get(&serial).copied()?;
+        let view = self.world.entity_from_id(id);
+        let facet = self.facet_of_entity(id)?;
+        let pos = view.try_get::<&Position>(|p| p.0)?;
+        Some((facet, pos))
+    }
+
+    /// Direct social/economic relations held by `subject`, sorted deterministically by
+    /// [`SnapshotRelation::sort_key`]. Runs in `O(degree(subject))` without scanning the world.
+    pub fn social_relations_of(&self, subject: Serial) -> Result<Vec<SnapshotRelation>, EcsrError> {
+        let s_id = self.lookup_id(subject)?;
+        let view = self.world.entity_from_id(s_id);
+        let mut out = Vec::new();
+        for kind in [
+            RelationKind::Knows,
+            RelationKind::TradesWith,
+            RelationKind::HostileTo,
+            RelationKind::AlliedWith,
+        ] {
+            let mut index = 0;
+            while let Some(target) = relation_target(view, kind, index) {
+                index += 1;
+                if let Some(target_rel) = self.relation_target_of(target.id()) {
+                    out.push(SnapshotRelation {
+                        subject,
+                        kind,
+                        target: target_rel,
+                        data: None,
+                    });
+                }
+            }
+        }
+        self.collect_subject_pair_relations::<Opinion, _>(
+            s_id,
+            subject,
+            RelationKind::Opinion,
+            &mut out,
+            |op| RelationData::Opinion(op.score()),
+        );
+        self.collect_subject_pair_relations::<Owes, _>(
+            s_id,
+            subject,
+            RelationKind::Owes,
+            &mut out,
+            |ow| RelationData::Owes(ow.amount()),
+        );
+        self.collect_subject_pair_relations::<CollectiveMember, _>(
+            s_id,
+            subject,
+            RelationKind::CollectiveMember,
+            &mut out,
+            |cm| RelationData::CollectiveMember(cm.0),
+        );
+        out.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
+        out.dedup();
+        Ok(out)
+    }
+
+    fn collect_subject_pair_relations<T, F>(
+        &self,
+        subject_id: Entity,
+        subject: Serial,
+        kind: RelationKind,
+        out: &mut Vec<SnapshotRelation>,
+        extract: F,
+    ) where
+        T: ComponentId + ComponentType<Struct> + DataComponent,
+        F: Fn(&T::UnderlyingType) -> RelationData,
+    {
+        let q = self
+            .world
+            .query::<&SerialComponent>()
+            .with((T::entity_id(&self.world), flecs::Wildcard::ID))
+            .set_src(subject_id)
+            .build();
+        q.run(|mut it| {
+            while it.next() {
+                let target_id = it.pair(1).second_id().id();
+                let Some(target_rel) = self.relation_target_of(target_id) else {
+                    continue;
+                };
+                for row in it.iter() {
+                    let val = it.field_at::<T>(1, row);
+                    out.push(SnapshotRelation {
+                        subject,
+                        kind,
+                        target: target_rel.clone(),
+                        data: Some(extract(&*val)),
+                    });
+                }
+            }
+        });
+    }
+
     fn read_pair_data<T>(&self, subject_id: Entity, target_id: Entity) -> Option<T>
     where
         T: ComponentId<UnderlyingType = T> + ComponentType<Struct> + DataComponent + Clone,
@@ -2708,6 +2978,8 @@ fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) -> bool {
             }
             removed
         }
+        ComponentKind::Mind => remove_owned!(Mind),
+        ComponentKind::ChronicleEntry => remove_owned!(ChronicleEntry),
     }
 }
 
@@ -2797,6 +3069,8 @@ fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(Amount);
     owned!(Collective);
     owned!(Crisis);
+    owned!(Mind);
+    owned!(ChronicleEntry);
     if view.owns(<Skills>::id())
         && let Some(value) = view.try_get::<&Skills>(|c| *c)
     {
@@ -2859,6 +3133,12 @@ fn apply_components(view: EntityView<'_>, components: &[SnapshotComponent]) {
             }
             SnapshotComponent::Crisis(c) => {
                 view.add(CrisisTag).set(c);
+            }
+            SnapshotComponent::Mind(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::ChronicleEntry(c) => {
+                view.set(c);
             }
         };
     }

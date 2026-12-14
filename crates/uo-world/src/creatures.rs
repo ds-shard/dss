@@ -629,6 +629,7 @@ mod tests {
         let rules = crate::command::CommandRules {
             terrain: None,
             spawn: (Facet::Felucca, Point3D::new(1, 1, 0)),
+            tick: 0,
         };
         commands
             .iter()

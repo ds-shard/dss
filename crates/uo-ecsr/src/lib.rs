@@ -10,13 +10,17 @@ pub mod spatial;
 pub mod visibility;
 pub mod world;
 
-pub use command::{CharacterLook, CommandRejection, GameCommand, SocialRelation, WornLook};
+pub use command::{
+    CausalRecord, CharacterLook, CommandRejection, GameCommand, MindAction, SocialRelation,
+    WornLook,
+};
 pub use components::{
-    AlliedWith, Amount, Body, Collective, CollectiveMember, CollectiveRole, CollectiveTag,
-    ContainedIn, Creature, Crisis, CrisisStage, CrisisTag, EquipSlot, EquippedBy, Facing, HeldBy,
-    HostileTo, Hue, InFacet, ItemTag, Knows, LiftOrigin, MemberOf, MobileTag, Name, OPINION_MAX,
-    OPINION_MIN, Opinion, Owes, PlayerCharacter, Position, SerialComponent, SkillValue, Skills,
-    Stats, Targeting, Temper, TradesWith, Vitals, WarMode, Weight,
+    AlliedWith, Amount, Body, ChronicleEntry, Collective, CollectiveMember, CollectiveRole,
+    CollectiveTag, ContainedIn, Creature, Crisis, CrisisStage, CrisisTag, EquipSlot, EquippedBy,
+    Facing, HeldBy, HostileTo, Hue, InFacet, ItemTag, Knows, LiftOrigin, MemberOf, Mind, MindTier,
+    MobileTag, Name, OPINION_MAX, OPINION_MIN, Opinion, Owes, PlayerCharacter, Position,
+    SerialComponent, SkillValue, Skills, Stats, Targeting, Temper, TradesWith, Vitals, WarMode,
+    Weight,
 };
 pub use fact::{ComponentKind, Fact};
 pub use snapshot::{

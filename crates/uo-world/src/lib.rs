@@ -34,11 +34,13 @@ use uo_types::{
 
 mod accounts;
 mod appearance;
+pub mod chronicler;
 mod command;
 mod creatures;
 mod history;
 mod items;
 mod login_guard;
+pub mod minds;
 mod replay;
 
 use accounts::{
@@ -46,12 +48,19 @@ use accounts::{
     digests_match, password_digest,
 };
 pub use accounts::{add_account, reset_password};
+pub use chronicler::{CausalAudit, ChroniclerSidecar, verify_causal_record};
 use command::CommandRules;
+pub use command::MAX_MIND_STALENESS_TICKS;
 pub use creatures::CreatureSpawn;
 use creatures::Wander;
 pub use history::{TimelineStart, WorldAtTick, branches, world_at_tick};
 pub use items::{ItemPlacement, ItemType};
 use login_guard::{LoginGuard, Refusal};
+pub use minds::{
+    BudgetMetrics, CalibratedChoiceProvider, DigestItem, DigestMobile, DigestRelation,
+    MindBudgetConfig, MindDecision, MindProvider, MindScheduler, ObservationDigest, RulesProvider,
+    WakeEntry, WakeMetrics, WakeReason,
+};
 pub use replay::{Divergence, ReplayReport, replay_op_log};
 pub use uo_db::{Branch, Fork, Retention};
 pub use uo_ecsr::{Temper, is_valid_prefab_name};
@@ -564,6 +573,41 @@ struct ShardState {
     next_spawn_check: u64,
     /// The tick at which the shard next defines its item types and fills its placements.
     next_item_check: u64,
+    /// Pure fact-driven wake queue and protagonist homeostasis scheduler (RFC-0018).
+    mind_scheduler: MindScheduler,
+    /// Model-agnostic decision provider (RFC-0018 §4).
+    mind_provider: ActiveMindProvider,
+    /// Maximum coalesced mind dispatches served per tick.
+    mind_dispatch_per_tick: usize,
+}
+
+#[derive(Debug, Clone)]
+enum ActiveMindProvider {
+    Rules(RulesProvider),
+    Calibrated(CalibratedChoiceProvider),
+}
+
+impl MindProvider for ActiveMindProvider {
+    fn provider_name(&self) -> &'static str {
+        match self {
+            Self::Rules(p) => p.provider_name(),
+            Self::Calibrated(p) => p.provider_name(),
+        }
+    }
+
+    fn release_name(&self) -> &'static str {
+        match self {
+            Self::Rules(p) => p.release_name(),
+            Self::Calibrated(p) => p.release_name(),
+        }
+    }
+
+    fn decide(&mut self, digest: &ObservationDigest) -> Option<MindDecision> {
+        match self {
+            Self::Rules(p) => p.decide(digest),
+            Self::Calibrated(p) => p.decide(digest),
+        }
+    }
 }
 
 impl ShardState {
@@ -572,8 +616,15 @@ impl ShardState {
         local_addr: SocketAddr,
         advertise_ip: Ipv4Addr,
         commands_tx: mpsc::Sender<NetCommand>,
-        Persistence { db, world, tick }: Persistence,
+        Persistence {
+            db,
+            mut world,
+            tick,
+        }: Persistence,
     ) -> Self {
+        if !world.minds().is_empty() && !world.is_recording_facts() {
+            world.set_fact_recording(true);
+        }
         let (checks_tx, checks_rx) = mpsc::unbounded_channel();
         Self {
             config,
@@ -599,6 +650,12 @@ impl ShardState {
             wander: Wander::default(),
             next_spawn_check: 0,
             next_item_check: 0,
+            mind_scheduler: MindScheduler::new(),
+            mind_provider: ActiveMindProvider::Calibrated(CalibratedChoiceProvider::new(
+                0x0018_2026,
+                MindBudgetConfig::default(),
+            )),
+            mind_dispatch_per_tick: 16,
         }
     }
 
@@ -660,16 +717,24 @@ impl ShardState {
     fn apply_command(&mut self, command: GameCommand) -> Result<Option<Serial>, CommandRejection> {
         // Facts recorded before the command are not its effects.
         self.collect_uncaused_facts();
+        if matches!(command, GameCommand::AssignMind { .. }) && !self.world.is_recording_facts() {
+            self.world.set_fact_recording(true);
+        }
         let rules = CommandRules {
             terrain: self.config.terrain.as_deref(),
             spawn: self.config.spawn,
+            tick: self.tick.saturating_add(1),
         };
         let result = command::execute(&mut self.world, rules, &command);
+        self.session_mobiles.note(&command, result);
+        let facts = if self.world.is_recording_facts() {
+            self.take_logged_facts()
+        } else {
+            Vec::new()
+        };
         if self.db.is_none() {
             return result;
         }
-        self.session_mobiles.note(&command, result);
-        let facts = self.take_logged_facts();
         self.pending.push(LogEntry {
             command: Some(CommandRecord {
                 command,
@@ -682,11 +747,11 @@ impl ShardState {
 
     /// Adds the facts recorded since the last command (if any) to the batch, with no cause.
     fn collect_uncaused_facts(&mut self) {
-        if self.db.is_none() {
+        if !self.world.is_recording_facts() {
             return;
         }
         let facts = self.take_logged_facts();
-        if !facts.is_empty() {
+        if !facts.is_empty() && self.db.is_some() {
             self.pending.push(LogEntry {
                 command: None,
                 facts,
@@ -694,11 +759,19 @@ impl ShardState {
         }
     }
 
-    /// Drains the recorded facts, leaving out those about session mobiles. A session mobile's
-    /// despawn also removes it from `session_mobiles`.
+    /// Drains the recorded facts, feeding the raw stream to [`MindScheduler`] before filtering
+    /// out guest/session mobiles for op-log persistence (RFC-0018 §2).
     fn take_logged_facts(&mut self) -> Vec<Fact> {
         let facts = self.world.drain_facts();
-        self.session_mobiles.loggable(facts)
+        if !facts.is_empty() {
+            self.mind_scheduler
+                .observe_facts(&facts, self.tick.saturating_add(1), &self.world);
+        }
+        if self.db.is_some() {
+            self.session_mobiles.loggable(facts)
+        } else {
+            Vec::new()
+        }
     }
 
     /// Appends the batch of the tick that just ran (its commands, the facts they caused, then
@@ -830,6 +903,7 @@ impl ShardState {
         }
         self.run_items().await;
         self.run_creatures().await;
+        self.run_minds().await;
         self.world.progress(dt_secs);
         self.tick += 1;
         self.flush_tick();
@@ -2061,6 +2135,55 @@ impl ShardState {
         }
     }
 
+    /// Drives tiered minds (wake queue, cadenced collective aggregate refreshes, protagonist
+    /// homeostasis, and bounded provider dispatches) through [`Self::apply_command`].
+    async fn run_minds(&mut self) {
+        if self.world.minds().is_empty() {
+            return;
+        }
+        if !self.world.is_recording_facts() {
+            self.world.set_fact_recording(true);
+        }
+        self.collect_uncaused_facts();
+        let tick = self.tick.saturating_add(1);
+
+        for cmd in self.mind_scheduler.aggregate_commands(&self.world, tick) {
+            let _ = self.apply_command(cmd);
+        }
+        for cmd in self.mind_scheduler.homeostasis_commands(&self.world, tick) {
+            let _ = self.apply_command(cmd);
+        }
+
+        self.mind_scheduler.enqueue_cadence_wakes(&self.world, tick);
+        let commands = self.mind_scheduler.dispatch_due(
+            &self.world,
+            tick,
+            &mut self.mind_provider,
+            self.mind_dispatch_per_tick,
+        );
+        for cmd in commands {
+            let moved_mobile = match &cmd {
+                GameCommand::MindAct {
+                    mobile,
+                    action: uo_ecsr::MindAction::StepToward { .. },
+                    ..
+                } => Some(*mobile),
+                _ => None,
+            };
+            let in_view_before = moved_mobile.map(|mobile| {
+                self.world
+                    .mobile_snapshot(mobile)
+                    .map(|before| self.others_in_view(&before))
+                    .unwrap_or_default()
+            });
+            if self.apply_command(cmd).is_ok()
+                && let (Some(mobile), Some(before)) = (moved_mobile, in_view_before)
+            {
+                self.announce_move(mobile, &before).await;
+            }
+        }
+    }
+
     /// Defines the configured item types and fills the placements whose tile lacks their item
     /// (RFC-0021), on the creature spawner's cadence (a few placements per tick while many are
     /// due). Both go through [`Self::apply_command`], so they are logged and replayed, and
@@ -2680,6 +2803,118 @@ fn skill_entry(id: u16, value: SkillValue) -> SkillEntry {
         base: value.base,
         lock: value.lock,
         cap: SKILL_CAP,
+    }
+}
+
+/// Deterministic headless shard driver exposing the real `ShardState` simulation and op-log
+/// persistence loop without binding a TCP listener (used for tests and offline simulations).
+pub struct HeadlessShard {
+    state: ShardState,
+    _commands_rx: mpsc::Receiver<NetCommand>,
+}
+
+impl std::fmt::Debug for HeadlessShard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HeadlessShard")
+            .field("tick", &self.state.tick)
+            .field("entities", &self.state.world.snapshot().entities.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl HeadlessShard {
+    /// Opens the database (if `config.db_path` is set) and builds a deterministic headless shard.
+    pub fn open(config: ShardConfig) -> io::Result<Self> {
+        let (mut db, recovery) = open_db(config.db_path.as_deref(), config.timeline)?;
+        let (world, tick) = build_world(db.as_mut(), recovery.as_ref(), config.db_path.as_deref())?;
+        let (tx, rx) = mpsc::channel(256);
+        let state = ShardState::new(
+            config,
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence { db, world, tick },
+        );
+        Ok(Self {
+            state,
+            _commands_rx: rx,
+        })
+    }
+
+    /// Configures a deterministic [`CalibratedChoiceProvider`] with custom seed, budgets, and
+    /// per-tick dispatch cap.
+    pub fn configure_calibrated_minds(
+        &mut self,
+        seed: u64,
+        budget: MindBudgetConfig,
+        dispatch_per_tick: usize,
+    ) {
+        self.state.mind_provider =
+            ActiveMindProvider::Calibrated(CalibratedChoiceProvider::new(seed, budget));
+        self.state.mind_dispatch_per_tick = dispatch_per_tick;
+    }
+
+    /// Configures the deterministic [`RulesProvider`] with per-tick dispatch cap.
+    pub fn configure_rules_minds(&mut self, dispatch_per_tick: usize) {
+        self.state.mind_provider = ActiveMindProvider::Rules(RulesProvider);
+        self.state.mind_dispatch_per_tick = dispatch_per_tick;
+    }
+
+    /// Applies one [`GameCommand`] through the shard's command executor and op-log batcher.
+    pub fn apply_command(
+        &mut self,
+        command: GameCommand,
+    ) -> Result<Option<Serial>, CommandRejection> {
+        self.state.apply_command(command)
+    }
+
+    /// Runs one deterministic simulation tick (`run_items`, `run_creatures`, `run_minds`,
+    /// `world.progress`, `tick += 1`, `flush_tick`).
+    pub async fn step_tick(&mut self, dt_secs: f32) {
+        self.state.run_tick(dt_secs).await;
+    }
+
+    /// Saves a world checkpoint at the current tick.
+    pub fn save_checkpoint(&mut self) -> bool {
+        self.state.save_world()
+    }
+
+    /// Read-only view of the underlying `EcsrWorld`.
+    #[must_use]
+    pub fn world(&self) -> &EcsrWorld {
+        &self.state.world
+    }
+
+    /// Mutable access to `EcsrWorld` for initial world setup before running ticks.
+    pub fn world_mut(&mut self) -> &mut EcsrWorld {
+        &mut self.state.world
+    }
+
+    /// Current deterministic simulation tick.
+    #[must_use]
+    pub const fn tick(&self) -> u64 {
+        self.state.tick
+    }
+
+    /// Quantitative wake queue metrics from [`MindScheduler`].
+    #[must_use]
+    pub const fn scheduler_metrics(&self) -> WakeMetrics {
+        self.state.mind_scheduler.metrics
+    }
+
+    /// Current wake queue depth.
+    #[must_use]
+    pub fn wake_queue_len(&self) -> usize {
+        self.state.mind_scheduler.queue_len()
+    }
+
+    /// Budget and fallback metrics when using [`CalibratedChoiceProvider`].
+    #[must_use]
+    pub fn budget_metrics(&self) -> Option<BudgetMetrics> {
+        match &self.state.mind_provider {
+            ActiveMindProvider::Calibrated(p) => Some(p.metrics),
+            ActiveMindProvider::Rules(_) => None,
+        }
     }
 }
 

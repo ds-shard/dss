@@ -2,9 +2,9 @@
 
 use rusqlite::Connection;
 use uo_ecsr::{
-    CharacterLook, CollectiveRole, CommandRejection, ComponentKind, CrisisStage, EcsrWorld, Fact,
-    GameCommand, Hue, RelationData, RelationKind, RelationTarget, SnapshotComponent,
-    SnapshotRelation, SocialRelation, Stats, Temper, WornLook,
+    CausalRecord, CharacterLook, CollectiveRole, CommandRejection, ComponentKind, CrisisStage,
+    EcsrWorld, Fact, GameCommand, Hue, MindAction, MindTier, RelationData, RelationKind,
+    RelationTarget, SnapshotComponent, SnapshotRelation, SocialRelation, Stats, Temper, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock};
 
@@ -699,6 +699,58 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             },
             Ok(()),
         ),
+        record(
+            GameCommand::AssignMind {
+                mobile: Serial::new(1),
+                tier: MindTier::Notable,
+                budget: 5,
+                plan_due_tick: 40,
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::SetMindTier {
+                mobile: Serial::new(1),
+                new_tier: MindTier::Prominent,
+                reason: "rallied militia".to_string(),
+                diegetic_signifier: "Herald proclaims hero".to_string(),
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::MindAct {
+                mobile: Serial::new(1),
+                based_on_tick: 10,
+                action: MindAction::AdjustOpinion {
+                    target: Serial::new(2),
+                    delta: 150,
+                },
+                cause: CausalRecord {
+                    provider: "jev-sim".to_string(),
+                    release: "jev-1.14.0-sim".to_string(),
+                    question: "How should hero respond?".to_string(),
+                    digest_hash: 0x1234_5678_9ABC_DEF0,
+                    distribution: vec![
+                        ("AdjustOpinion".to_string(), 7500),
+                        ("Proclaim".to_string(), 2500),
+                    ],
+                    summary: "Ally aided during skirmish".to_string(),
+                    diegetic_signifier: "Aldric salutes Brenna".to_string(),
+                },
+            },
+            Err(CommandRejection::StaleMindCommand),
+        ),
+        record(
+            GameCommand::RecordChronicle {
+                chronicler: Serial::new(3),
+                facet: Facet::Felucca,
+                at: Point3D::new(1495, 1629, 10),
+                title: "Chronicle of Britain".to_string(),
+                body: "Hero stood firm.".to_string(),
+                source_op_id: 99,
+            },
+            Ok(()),
+        ),
     ]
 }
 
@@ -834,10 +886,10 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
         kinds,
         [
             100, 102, 102, 103, 101, 104, 105, 106, 104, 107, 108, 109, 110, 111, 111, 120, 121,
-            122, 123, 124, 125
+            122, 123, 124, 125, 150, 151, 152, 153
         ]
     );
-    let payloads: Vec<String> = (1..=21).map(|id| payload_of(&db, id)).collect();
+    let payloads: Vec<String> = (1..=25).map(|id| payload_of(&db, id)).collect();
     assert_eq!(
         payloads,
         [
@@ -879,6 +931,15 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             r#"{"crisis":"0x80000001","stage":"peak","intensity":900,"result":"ok"}"#,
             r#"{"collective":"0x80000000","result":"ok"}"#,
             r#"{"name":"Miasma","facet":0,"center":{"x":1500,"y":1620,"z":0},"radius":24,"intensity":300,"stage":"seed","result":"ok"}"#,
+            r#"{"mobile":"0x00000001","tier":"notable","budget":5,"plan_due_tick":40,"result":"ok"}"#,
+            r#"{"mobile":"0x00000001","new_tier":"prominent","reason":"rallied militia","diegetic_signifier":"Herald proclaims hero","result":"ok"}"#,
+            concat!(
+                r#"{"mobile":"0x00000001","based_on_tick":10,"action":{"type":"AdjustOpinion","target":"0x00000002","delta":150},"#,
+                r#""cause":{"provider":"jev-sim","release":"jev-1.14.0-sim","question":"How should hero respond?","#,
+                r#""digest_hash":1311768467463790320,"distribution":[{"label":"AdjustOpinion","bps":7500},{"label":"Proclaim","bps":2500}],"#,
+                r#""summary":"Ally aided during skirmish","diegetic_signifier":"Aldric salutes Brenna"},"result":"stale_mind_command"}"#
+            ),
+            r#"{"chronicler":"0x00000003","facet":0,"at":{"x":1495,"y":1629,"z":10},"title":"Chronicle of Britain","body":"Hero stood firm.","source_op_id":99,"result":"ok"}"#,
         ]
     );
     Ok(())
@@ -935,9 +996,9 @@ fn a_batch_of_commands_alone_is_written_and_counts_toward_the_checkpoint() -> Re
 fn malformed_command_rows_are_errors_that_name_the_row() -> Result<(), DbError> {
     let planted = [
         (
-            "150",
+            "199",
             r#"{"mobile":"0x00000001","result":"ok"}"#,
-            "unknown op kind 150",
+            "unknown op kind 199",
         ),
         ("101", r#"{"mobile":"0x00000001"}"#, "malformed payload"),
         (
