@@ -457,6 +457,10 @@ pub enum ClientPacket {
         /// Echoed sequence byte.
         sequence: u8,
     },
+    /// `0x22` (3 bytes): Resync Request. The client lost track of its steps (an ack it cannot
+    /// match) and stops walking until the server sends `0x20` or `0x21`. ClassicUO sends it as
+    /// `[0x22, 0x00, 0x00]`; both trailing bytes are ignored.
+    ResyncRequest,
     /// `0x02` (7 bytes): Move Request.
     MoveRequest {
         /// Facing direction (`0..=7`).
@@ -926,6 +930,10 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
             let sequence = r.read_u8()?;
             Ok(ClientPacket::Ping { sequence })
         }
+        0x22 => {
+            r.skip(2)?;
+            Ok(ClientPacket::ResyncRequest)
+        }
         0x02 => {
             let raw_dir = r.read_u8()?;
             let (direction, running) = Direction::from_wire(raw_dir);
@@ -1236,6 +1244,12 @@ pub fn encode_client_packet(pkt: &ClientPacket) -> Result<Vec<u8>, ProtocolError
         ClientPacket::Ping { sequence } => {
             let mut w = PacketWriter::fixed(0x73, 2);
             w.write_u8(*sequence);
+            w.finish()
+        }
+        ClientPacket::ResyncRequest => {
+            let mut w = PacketWriter::fixed(0x22, 3);
+            w.write_u8(0);
+            w.write_u8(0);
             w.finish()
         }
         ClientPacket::MoveRequest {
@@ -3447,5 +3461,17 @@ mod tests {
             decode_server_packet(&multi, ClientVersion::DEFAULT_CLASSIC_UO),
             Err(ProtocolError::FieldOutOfRange { .. })
         ));
+    }
+
+    #[test]
+    fn resync_request_reads_classicuo_bytes_and_round_trips() {
+        // ClassicUO's Send_Resync: the id, then the fixed length zero-filled.
+        assert_eq!(
+            decode_client_packet(&[0x22, 0x00, 0x00]),
+            Ok(ClientPacket::ResyncRequest)
+        );
+        let wire = encode_client_packet(&ClientPacket::ResyncRequest).expect("encode");
+        assert_eq!(wire, vec![0x22, 0x00, 0x00]);
+        assert!(decode_client_packet(&[0x22, 0x00]).is_err());
     }
 }

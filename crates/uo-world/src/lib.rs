@@ -1240,6 +1240,9 @@ impl ShardState {
                 self.handle_move_request(session, direction, running, sequence)
                     .await;
             }
+            ClientPacket::ResyncRequest => {
+                self.handle_resync_request(session).await;
+            }
             ClientPacket::WarModeRequest { war_mode } => {
                 self.handle_war_mode(session, war_mode).await;
             }
@@ -2466,6 +2469,21 @@ impl ShardState {
             if let Some(&session) = self.serial_to_session.get(&other) {
                 self.send_mobile_incoming(session, mobile).await;
             }
+        }
+    }
+
+    /// `0x22`: the client could not match a step ack and stopped walking until it hears where it
+    /// is. `0x20` tells it and restarts both sides' sequence at `0`, as a move reject does.
+    async fn handle_resync_request(&mut self, session: SessionId) {
+        let Some(&serial) = self.session_to_serial.get(&session) else {
+            return;
+        };
+        match self.world.mobile_snapshot(serial) {
+            Ok(snapshot) => {
+                debug!(?session, %serial, "0x22 resync answered with 0x20");
+                self.send_draw_game_player(session, &snapshot).await;
+            }
+            Err(err) => warn!(?session, %serial, %err, "mobile_snapshot failed on resync"),
         }
     }
 
@@ -5567,6 +5585,69 @@ mod tests {
                 notoriety: Notoriety::Innocent
             }
         );
+
+        shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn resync_request_redraws_the_player_and_restarts_the_sequence() -> Result<(), String> {
+        let cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        let (mut reader, serial) = login_player(shard.local_addr, "Lost", ver).await?;
+
+        let step = |sequence| {
+            encode_client_packet(&ClientPacket::MoveRequest {
+                direction: Direction::East,
+                running: false,
+                sequence,
+                fastwalk_key: 0,
+            })
+        };
+        for sequence in [0, 1] {
+            let pkt = step(sequence).map_err(|e| e.to_string())?;
+            reader
+                .stream
+                .write_all(&pkt)
+                .await
+                .map_err(|e| e.to_string())?;
+            assert!(matches!(
+                reader.read_packet().await?,
+                ServerPacket::MoveAck { sequence: s, .. } if s == sequence
+            ));
+        }
+
+        // ClassicUO's 0x22: the client stops walking until it hears where it stands.
+        reader
+            .stream
+            .write_all(&[0x22, 0x00, 0x00])
+            .await
+            .map_err(|e| e.to_string())?;
+        match reader.read_packet().await? {
+            ServerPacket::DrawGamePlayer { serial: s, pos, .. } => {
+                assert_eq!(s, serial);
+                // The first request turns the player east, the second steps.
+                assert_eq!(
+                    pos.x,
+                    DEFAULT_SPAWN_POS.x + 1,
+                    "0x20 carries where it stands now"
+                );
+            }
+            other => return Err(format!("expected 0x20, got {other:?}")),
+        }
+
+        // Both sides start again at 0.
+        let pkt = step(0).map_err(|e| e.to_string())?;
+        reader
+            .stream
+            .write_all(&pkt)
+            .await
+            .map_err(|e| e.to_string())?;
+        assert!(matches!(
+            reader.read_packet().await?,
+            ServerPacket::MoveAck { sequence: 0, .. }
+        ));
 
         shard.shutdown_and_wait().await;
         Ok(())
