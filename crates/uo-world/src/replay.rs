@@ -1316,6 +1316,20 @@ mod tests {
                 },
             })
             .map_err(|e| format!("{e:?}"))?;
+        // A refused drop puts the item back where it was lifted.
+        state
+            .apply_command(GameCommand::LiftItem {
+                mobile: debtor,
+                item: deed,
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        state
+            .apply_command(GameCommand::ReturnHeldItem { mobile: debtor })
+            .map_err(|e| format!("{e:?}"))?;
+        assert_eq!(
+            state.apply_command(GameCommand::ReturnHeldItem { mobile: debtor }),
+            Err(CommandRejection::Failed)
+        );
         state
             .apply_command(GameCommand::BreakSeal {
                 actor: debtor,

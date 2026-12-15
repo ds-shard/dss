@@ -18,14 +18,14 @@ use tracing::{debug, error, info, warn};
 pub use uo_data::ClientData;
 use uo_db::{CommandRecord, DbError, LogEntry, Recovery, WorldDb};
 use uo_ecsr::{
-    CommandRejection, DropTarget, EcsrWorld, Fact, GameCommand, MobileSnapshot, RelationTarget,
-    SkillValue, Stats, WorldSnapshot,
+    ClaimControl, CommandRejection, DropTarget, EcsrWorld, Fact, GameCommand, MobileSnapshot,
+    RelationTarget, SkillValue, Stats, WorldSnapshot,
 };
 use uo_net::{NetCommand, NetConfig, NetEvent, SessionId, spawn_network_server};
 use uo_protocol::{
     CharacterCreation, CharacterSlot, CityEntry, ClientPacket, DeleteCharacterRefusal, GroundItem,
-    LoginPopup, LoginRejectReason, MobileItem, PacketReader, ServerPacket, ShardEntry, SkillEntry,
-    StatusDetails, StatusRequest, WorldItemLayout,
+    LiftRejectReason, LoginPopup, LoginRejectReason, MobileItem, PacketReader, ServerPacket,
+    ShardEntry, SkillEntry, StatusDetails, StatusRequest, WorldItemLayout,
 };
 use uo_types::{
     ClientVersion, Direction, Facet, MoveSequence, Notoriety, Point3D, SKILL_CAP, SKILL_COUNT,
@@ -73,6 +73,10 @@ pub use uo_ecsr::{Temper, is_valid_prefab_name};
 pub const DEFAULT_SPAWN_POS: Point3D = Point3D::new(1495, 1629, 10);
 /// Default Area-of-Interest tile radius (Chebyshev distance) for movement and removal broadcasts.
 pub const DEFAULT_AOI_RANGE: u16 = 18;
+
+/// How many tiles away a player reaches to lift an item or drop it (ModernUO's 2; ClassicUO
+/// lets the player try from 3 and shows the server's refusal).
+pub const ITEM_REACH: u16 = 2;
 /// Default speech hear radius (Chebyshev distance).
 pub const DEFAULT_SPEECH_RANGE: u16 = 18;
 
@@ -2495,9 +2499,13 @@ impl ShardState {
             .await;
     }
 
-    /// `0x07`: lifts a ground, container, or equipped item onto the player's cursor.
+    /// `0x07`: lifts an item within reach (see [`Self::reach`]) onto the player's cursor, or
+    /// refuses it with `0x27`. Who saw it on the ground or worn is sent `0x1D`.
     async fn handle_lift_request(&mut self, session: SessionId, raw: &[u8]) {
         let Some(&mobile) = self.session_to_serial.get(&session) else {
+            return;
+        };
+        let Ok(actor) = self.world.mobile_snapshot(mobile) else {
             return;
         };
         let mut r = PacketReader::new(raw);
@@ -2507,23 +2515,156 @@ impl ShardState {
         let Ok(item) = r.read_serial() else {
             return;
         };
+        // A partial lift of a stack takes the whole stack until stacks can be split.
         let Ok(_amount) = r.read_u16_be() else {
             return;
         };
-        let prior_ground = self.world.ground_item(item).ok();
+        if self.world.held_item(mobile).is_some() {
+            self.reject_lift(session, LiftRejectReason::AlreadyHolding)
+                .await;
+            return;
+        }
+        let from = match self.reach(&actor, item) {
+            Ok(from) => from,
+            Err(reason) => {
+                debug!(?session, %item, ?reason, "0x07 lift refused");
+                self.reject_lift(session, reason).await;
+                return;
+            }
+        };
         if self
             .apply_command(GameCommand::LiftItem { mobile, item })
             .is_err()
         {
+            self.reject_lift(session, LiftRejectReason::CannotLift)
+                .await;
             return;
         }
-        if let Some(ground) = prior_ground {
-            self.remove_ground_item_from_view(ground.facet, ground.pos, item)
+        match from {
+            ClaimControl::OnGround {
+                facet,
+                pos,
+                via_container: None,
+            } => self.remove_ground_item_from_view(facet, pos, item).await,
+            ClaimControl::PossessedBy {
+                via_container: None,
+                ..
+            } => self.remove_from_viewers_of(&actor, item).await,
+            _ => {}
+        }
+    }
+
+    /// Where `item` is, if `actor` may lift it from there or drop into it: on the ground (or
+    /// in a container on the ground) within [`ITEM_REACH`] tiles on the same facet, or worn or
+    /// carried by `actor` itself. Never from another mobile, or from anyone's cursor.
+    fn reach(
+        &self,
+        actor: &MobileSnapshot,
+        item: Serial,
+    ) -> Result<ClaimControl, LiftRejectReason> {
+        match self.world.effective_claim_holder(item) {
+            Ok(at @ ClaimControl::OnGround { facet, pos, .. }) => {
+                if facet == actor.facet && actor.pos.chebyshev_distance(pos) <= ITEM_REACH {
+                    Ok(at)
+                } else {
+                    Err(LiftRejectReason::OutOfRange)
+                }
+            }
+            Ok(at @ ClaimControl::PossessedBy { mobile, .. }) if mobile == actor.serial => Ok(at),
+            Ok(ClaimControl::PossessedBy { .. }) => Err(LiftRejectReason::NotYours),
+            Ok(ClaimControl::HeldOnCursor { .. } | ClaimControl::Unplaced) | Err(_) => {
+                Err(LiftRejectReason::CannotLift)
+            }
+        }
+    }
+
+    /// `0x27`: the client puts the item on its cursor back where it was lifted from.
+    async fn reject_lift(&self, session: SessionId, reason: LiftRejectReason) {
+        self.send_packet(session, ServerPacket::LiftReject { reason })
+            .await;
+    }
+
+    /// A refused drop: the client is told (`0x27`), the item goes back where it was lifted from
+    /// (or to the holder's feet if that place is gone) and everyone who sees it there is shown it.
+    async fn return_held_item(
+        &mut self,
+        session: SessionId,
+        mobile: Serial,
+        reason: LiftRejectReason,
+    ) {
+        self.reject_lift(session, reason).await;
+        let Some(item) = self.world.held_item(mobile) else {
+            return;
+        };
+        if self
+            .apply_command(GameCommand::ReturnHeldItem { mobile })
+            .is_err()
+        {
+            return;
+        }
+        match self.world.effective_claim_holder(item) {
+            Ok(ClaimControl::OnGround {
+                via_container: None,
+                ..
+            }) => self.announce_item(item).await,
+            Ok(ClaimControl::PossessedBy {
+                mobile: wearer,
+                via_container: None,
+            }) => self.show_worn_item(wearer, item).await,
+            // Containers are not shown yet: their contents reach the client with the backpack.
+            _ => {}
+        }
+    }
+
+    /// Sessions whose player sees `mobile`'s tile, `mobile`'s own included.
+    fn sessions_seeing(&self, mobile: &MobileSnapshot) -> Vec<SessionId> {
+        self.world
+            .mobiles_in_range(mobile.facet, mobile.pos, DEFAULT_AOI_RANGE)
+            .into_iter()
+            .filter_map(|seer| self.serial_to_session.get(&seer).copied())
+            .collect()
+    }
+
+    /// `0x1D` for an item `wearer` no longer wears, to everyone who sees `wearer`.
+    async fn remove_from_viewers_of(&self, wearer: &MobileSnapshot, item: Serial) {
+        for session in self.sessions_seeing(wearer) {
+            self.send_packet(session, ServerPacket::RemoveEntity { serial: item })
                 .await;
         }
     }
 
-    /// `0x08`: drops the held item on the ground (`target == 0xFFFFFFFF`) or into a container.
+    /// `0x2E` for an item `wearer` now wears, to everyone who sees `wearer`.
+    async fn show_worn_item(&self, wearer: Serial, item: Serial) {
+        let Ok(snapshot) = self.world.mobile_snapshot(wearer) else {
+            return;
+        };
+        let Some(worn) = self
+            .world
+            .worn_items(wearer)
+            .unwrap_or_default()
+            .into_iter()
+            .find(|worn| worn.serial == item)
+        else {
+            return;
+        };
+        for session in self.sessions_seeing(&snapshot) {
+            self.send_packet(
+                session,
+                ServerPacket::WornItem {
+                    serial: worn.serial,
+                    graphic: worn.graphic,
+                    layer: worn.layer,
+                    mobile: wearer,
+                    hue: worn.hue,
+                },
+            )
+            .await;
+        }
+    }
+
+    /// `0x08`: drops the held item on the ground (`target == 0xFFFFFFFF`) or into a container,
+    /// within [`ITEM_REACH`]. A refused drop sends the item back (`0x27`); an accepted one is
+    /// confirmed with `0x29` to clients from 6.0.1.7.
     async fn handle_drop_request(
         &mut self,
         session: SessionId,
@@ -2556,14 +2697,24 @@ impl ShardState {
         let Ok(target_serial) = r.read_serial() else {
             return;
         };
+        if self.world.held_item(mobile) != Some(item) {
+            debug!(?session, %item, "0x08 drop of an item not on the cursor ignored");
+            return;
+        }
         let target = if target_serial == Serial::MINUS_ONE {
-            DropTarget::Ground {
-                facet: actor.facet,
-                pos: Point3D::new(x, y, z),
-            }
+            self.ground_drop(&actor, x, y, z)
         } else {
-            DropTarget::Container {
-                container: target_serial,
+            self.reach(&actor, target_serial)
+                .map(|_| DropTarget::Container {
+                    container: target_serial,
+                })
+        };
+        let target = match target {
+            Ok(target) => target,
+            Err(reason) => {
+                debug!(?session, %item, ?reason, "0x08 drop refused");
+                self.return_held_item(session, mobile, reason).await;
+                return;
             }
         };
         if self
@@ -2572,11 +2723,44 @@ impl ShardState {
                 item,
                 target,
             })
-            .is_ok()
-            && matches!(target, DropTarget::Ground { .. })
+            .is_err()
         {
+            self.return_held_item(session, mobile, LiftRejectReason::CannotLift)
+                .await;
+            return;
+        }
+        if matches!(target, DropTarget::Ground { .. }) {
             self.announce_item(item).await;
         }
+        if client_version.container_grid_lines() {
+            self.send_packet(session, ServerPacket::DropAck).await;
+        }
+    }
+
+    /// The ground tile a drop at `(x, y, z)` lands on: within [`ITEM_REACH`] of `actor`, and with
+    /// terrain on the tile's highest standable surface (a tile with none refuses the drop).
+    fn ground_drop(
+        &self,
+        actor: &MobileSnapshot,
+        x: u16,
+        y: u16,
+        z: i8,
+    ) -> Result<DropTarget, LiftRejectReason> {
+        let at = Point3D::new(x, y, z);
+        if actor.pos.chebyshev_distance(at) > ITEM_REACH {
+            return Err(LiftRejectReason::OutOfRange);
+        }
+        let z = match self.config.terrain.as_deref() {
+            Some(data) => match data.top_z(actor.facet, x, y) {
+                Ok(Some(top)) => top,
+                Ok(None) | Err(_) => return Err(LiftRejectReason::CannotLift),
+            },
+            None => z,
+        };
+        Ok(DropTarget::Ground {
+            facet: actor.facet,
+            pos: Point3D::new(x, y, z),
+        })
     }
 
     /// `0x34`: the client asks for a mobile's status or skills. Only the player's own skills
@@ -6015,6 +6199,258 @@ mod tests {
         }
 
         shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
+    /// A shard with a deed at each of `spots` (offsets from spawn), Alice logged in first and Bob
+    /// after her. Returns the deeds' serials in `spots` order and the serials of what Bob wears,
+    /// as Alice saw them when he arrived.
+    async fn reach_shard(
+        spots: &[(u16, u16)],
+        db_path: Option<std::path::PathBuf>,
+    ) -> Result<
+        (
+            ShardHandle,
+            GameReader,
+            GameReader,
+            Vec<Serial>,
+            Vec<Serial>,
+        ),
+        String,
+    > {
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.db_path = db_path;
+        let (facet, spawn) = cfg.spawn;
+        cfg.item_types = vec![ItemType {
+            item_type: "TestDeed".to_string(),
+            name: "deed".to_string(),
+            graphic: 0x14EF,
+            hue: 0,
+            weight: 1,
+        }];
+        let positions: Vec<Point3D> = spots
+            .iter()
+            .map(|(dx, dy)| Point3D::new(spawn.x + dx, spawn.y + dy, spawn.z))
+            .collect();
+        cfg.items = positions
+            .iter()
+            .map(|at| ItemPlacement {
+                item_type: "TestDeed".to_string(),
+                facet,
+                at: *at,
+                amount: 1,
+                hue: None,
+            })
+            .collect();
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let (mut alice_reader, alice) = login_entry(
+            shard.local_addr,
+            "Alice",
+            "pw",
+            ClientVersion::DEFAULT_CLASSIC_UO,
+        )
+        .await?;
+        let (mut bob_reader, bob) = login_entry(
+            shard.local_addr,
+            "Bob",
+            "pw",
+            ClientVersion::DEFAULT_CLASSIC_UO,
+        )
+        .await?;
+        let mut bob_worn = Vec::new();
+        while let Some(packet) = maybe_packet(&mut alice_reader).await? {
+            if let ServerPacket::MobileIncoming { serial, items, .. } = packet
+                && serial == bob.serial
+            {
+                bob_worn = items.iter().map(|item| item.serial).collect();
+            }
+        }
+        while maybe_packet(&mut bob_reader).await?.is_some() {}
+        let deeds = positions
+            .iter()
+            .map(|at| {
+                alice
+                    .ground
+                    .iter()
+                    .find(|(g, _)| g.pos == *at)
+                    .map(|(g, _)| g.serial)
+                    .ok_or_else(|| format!("deed at {at:?} on the ground at entry"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok((shard, alice_reader, bob_reader, deeds, bob_worn))
+    }
+
+    /// `0x07` as ClassicUO sends it.
+    async fn send_lift(reader: &mut GameReader, item: Serial) -> Result<(), String> {
+        let mut lift = vec![0x07u8];
+        lift.extend_from_slice(&item.raw().to_be_bytes());
+        lift.extend_from_slice(&1u16.to_be_bytes());
+        reader
+            .stream
+            .write_all(&lift)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    /// `0x08` to the ground, with the grid byte of clients `>= 6.0.1.7`.
+    async fn send_ground_drop(
+        reader: &mut GameReader,
+        item: Serial,
+        at: Point3D,
+    ) -> Result<(), String> {
+        let mut drop_pkt = vec![0x08u8];
+        drop_pkt.extend_from_slice(&item.raw().to_be_bytes());
+        drop_pkt.extend_from_slice(&at.x.to_be_bytes());
+        drop_pkt.extend_from_slice(&at.y.to_be_bytes());
+        drop_pkt.push(at.z as u8);
+        drop_pkt.push(0);
+        drop_pkt.extend_from_slice(&Serial::MINUS_ONE.raw().to_be_bytes());
+        reader
+            .stream
+            .write_all(&drop_pkt)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    /// Every packet that arrives before the line goes quiet.
+    async fn drain(reader: &mut GameReader) -> Result<Vec<ServerPacket>, String> {
+        let mut packets = Vec::new();
+        while let Some(packet) = maybe_packet(reader).await? {
+            packets.push(packet);
+        }
+        Ok(packets)
+    }
+
+    fn lift_rejects(packets: &[ServerPacket]) -> Vec<LiftRejectReason> {
+        packets
+            .iter()
+            .filter_map(|packet| match packet {
+                ServerPacket::LiftReject { reason } => Some(*reason),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn lifting_beyond_reach_is_refused_and_the_item_stays_put() -> Result<(), String> {
+        let (shard, mut alice, mut bob, deeds, _) = reach_shard(&[(5, 0)], None).await?;
+
+        send_lift(&mut alice, deeds[0]).await?;
+
+        let to_alice = drain(&mut alice).await?;
+        assert_eq!(lift_rejects(&to_alice), vec![LiftRejectReason::OutOfRange]);
+        let to_bob = drain(&mut bob).await?;
+        assert!(
+            !to_bob
+                .iter()
+                .any(|p| matches!(p, ServerPacket::RemoveEntity { serial } if *serial == deeds[0])),
+            "the deed must not vanish for Bob: {to_bob:?}"
+        );
+        shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_drop_beyond_reach_puts_the_item_back_and_frees_the_cursor() -> Result<(), String> {
+        let (shard, mut alice, mut bob, deeds, _) = reach_shard(&[(1, 0)], None).await?;
+        let (_, spawn) = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0))).spawn;
+        let origin = Point3D::new(spawn.x + 1, spawn.y, spawn.z);
+
+        send_lift(&mut alice, deeds[0]).await?;
+        drain(&mut alice).await?;
+        drain(&mut bob).await?;
+
+        send_ground_drop(
+            &mut alice,
+            deeds[0],
+            Point3D::new(spawn.x + 6, spawn.y, spawn.z),
+        )
+        .await?;
+        let to_alice = drain(&mut alice).await?;
+        assert_eq!(lift_rejects(&to_alice), vec![LiftRejectReason::OutOfRange]);
+        for (who, packets) in [("Alice", &to_alice), ("Bob", &drain(&mut bob).await?)] {
+            assert!(
+                packets.iter().any(|p| matches!(
+                    p,
+                    ServerPacket::WorldItem { item, .. } if item.serial == deeds[0] && item.pos == origin
+                )),
+                "{who} sees the deed back where it was lifted: {packets:?}"
+            );
+        }
+
+        // The cursor is free again: a second lift is accepted, not refused as "already holding".
+        send_lift(&mut alice, deeds[0]).await?;
+        assert!(lift_rejects(&drain(&mut alice).await?).is_empty());
+        assert!(
+            drain(&mut bob)
+                .await?
+                .iter()
+                .any(|p| matches!(p, ServerPacket::RemoveEntity { serial } if *serial == deeds[0]))
+        );
+        shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_drop_within_reach_is_acknowledged_with_0x29() -> Result<(), String> {
+        let (shard, mut alice, _bob, deeds, _) = reach_shard(&[(1, 0)], None).await?;
+        let (_, spawn) = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0))).spawn;
+
+        send_lift(&mut alice, deeds[0]).await?;
+        drain(&mut alice).await?;
+        send_ground_drop(
+            &mut alice,
+            deeds[0],
+            Point3D::new(spawn.x, spawn.y + 2, spawn.z),
+        )
+        .await?;
+        let to_alice = drain(&mut alice).await?;
+        assert!(lift_rejects(&to_alice).is_empty(), "{to_alice:?}");
+        assert!(
+            to_alice.iter().any(|p| matches!(p, ServerPacket::DropAck)),
+            "ClassicUO waits for 0x29 after a drop: {to_alice:?}"
+        );
+        shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_second_lift_while_holding_is_refused() -> Result<(), String> {
+        let (shard, mut alice, _bob, deeds, _) = reach_shard(&[(1, 0), (0, 1)], None).await?;
+
+        send_lift(&mut alice, deeds[0]).await?;
+        assert!(lift_rejects(&drain(&mut alice).await?).is_empty());
+        send_lift(&mut alice, deeds[1]).await?;
+        assert_eq!(
+            lift_rejects(&drain(&mut alice).await?),
+            vec![LiftRejectReason::AlreadyHolding]
+        );
+        shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn another_players_clothes_cannot_be_lifted() -> Result<(), String> {
+        // With accounts, characters come from the creation screen dressed.
+        let (dir, path) = temp_db("clothes")?;
+        let (shard, mut alice, mut bob, _, bob_worn) = reach_shard(&[], Some(path)).await?;
+        let shirt = *bob_worn.first().ok_or("Bob wears something")?;
+
+        send_lift(&mut alice, shirt).await?;
+
+        assert_eq!(
+            lift_rejects(&drain(&mut alice).await?),
+            vec![LiftRejectReason::NotYours]
+        );
+        let to_bob = drain(&mut bob).await?;
+        assert!(
+            !to_bob
+                .iter()
+                .any(|p| matches!(p, ServerPacket::RemoveEntity { serial } if *serial == shirt)),
+            "Bob keeps his clothes: {to_bob:?}"
+        );
+        shard.shutdown_and_wait().await;
+        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
         Ok(())
     }
 }

@@ -1293,6 +1293,7 @@ fn physical_claims_and_item_agency_commands_round_trip_with_reserved_kinds() -> 
             },
             Err(CommandRejection::Failed),
         ),
+        record(GameCommand::ReturnHeldItem { mobile }, Ok(())),
     ];
 
     let entries: Vec<LogEntry> = records
@@ -1310,7 +1311,10 @@ fn physical_claims_and_item_agency_commands_round_trip_with_reserved_kinds() -> 
         stmt.query_map([], |row| row.get(0))?
             .collect::<Result<_, _>>()?
     };
-    assert_eq!(kinds, [130, 131, 131, 132, 133, 134, 135, 136, 137, 138]);
+    assert_eq!(
+        kinds,
+        [130, 131, 131, 132, 133, 134, 135, 136, 137, 138, 139]
+    );
     assert_eq!(
         db.commands_after(0)?
             .into_iter()

@@ -416,6 +416,12 @@ pub enum GameCommand {
         /// Destination ground tile or container.
         target: DropTarget,
     },
+    /// The item on `mobile`'s cursor goes back where it was lifted from (a refused drop), or
+    /// to the mobile's feet if that place is gone.
+    ReturnHeldItem {
+        /// Mobile whose cursor is emptied.
+        mobile: Serial,
+    },
     /// A mobile equips an item onto `wearer` at `layer`.
     EquipItem {
         /// Mobile performing the action.
@@ -657,6 +663,7 @@ impl GameCommand {
             | Self::SetWarMode { mobile, .. }
             | Self::LiftItem { mobile, .. }
             | Self::DropItem { mobile, .. }
+            | Self::ReturnHeldItem { mobile }
             | Self::EquipItem { mobile, .. } => Some(*mobile),
             Self::IssueDocument { issuer, .. } | Self::SealDocument { issuer, .. } => Some(*issuer),
             Self::ForgeDocument { forger, .. } => Some(*forger),
