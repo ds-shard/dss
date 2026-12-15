@@ -7,8 +7,9 @@
 #![allow(clippy::expect_used)]
 
 use uo_ecsr::{
-    ClaimRecord, CollectiveRole, CrisisStage, DocumentPlacement, EcsrWorld, Fact, MindTier,
-    RelationKind, SocialRelation,
+    Body, ClaimRecord, CollectiveRole, Creature, CrisisStage, DocumentPlacement, EcsrWorld, Fact,
+    Hue, MindTier, Name, RelationKind, SkillValue, Skills, SnapshotComponent, SocialRelation,
+    Stats, Temper, Weight,
 };
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock};
 
@@ -79,7 +80,7 @@ fn step(
         1 => item,
         _ => social,
     };
-    match rng.below(37) {
+    match rng.below(46) {
         0 => {
             let prefab = rng.pick(&[None, Some("Human"), Some("NoSuchPrefab")]);
             let body = rng.pick(&[None, Some(0x0009u16)]);
@@ -318,7 +319,7 @@ fn step(
             }
             ok
         }
-        _ => {
+        36 => {
             let facet = rng.pick(&FACETS);
             let pos = tile(rng);
             match w.spawn_chronicle_book(
@@ -337,6 +338,109 @@ fn step(
                 Err(_) => false,
             }
         }
+        37 => {
+            let body = rng.pick(&[0x0190u16, 0x0191, 0x00C9]);
+            let hue = rng.pick(&[0u16, 0x0021]);
+            w.set_body(mobile, body, hue).is_ok()
+        }
+        38 => {
+            let v = u16::try_from(10 + rng.below(90)).unwrap_or(10);
+            let stats = Stats {
+                str_val: v,
+                dex_val: 100 - v,
+                int_val: 25,
+            };
+            w.set_stats(mobile, stats).is_ok()
+        }
+        39 => {
+            let mut skills = Skills::default();
+            let id = rng.below(skills.0.len());
+            skills.0[id] = SkillValue {
+                base: u16::try_from(rng.below(1000)).unwrap_or(0),
+                lock: rng.pick(&SkillLock::ALL),
+            };
+            w.set_skills(mobile, skills).is_ok()
+        }
+        40 => {
+            let layer = rng.pick(&LAYERS);
+            match w.spawn_worn(mobile, "Robe", layer, 0x1F03, 0x0021) {
+                Ok(serial) => {
+                    items.push(serial);
+                    true
+                }
+                Err(_) => false,
+            }
+        }
+        41 => {
+            let worn: Vec<Serial> = w
+                .worn_items(mobile)
+                .map(|worn| worn.iter().map(|i| i.serial).collect())
+                .unwrap_or_default();
+            let ok = w.delete_character(mobile).is_ok();
+            if ok {
+                mobiles.retain(|&s| s != mobile);
+                items.retain(|s| !worn.contains(s) && w.contains(*s));
+            }
+            ok
+        }
+        42 => {
+            let creature = Creature {
+                home: tile(rng),
+                range: u8::try_from(rng.below(8)).unwrap_or(0),
+                temper: rng.pick(&[Temper::Calm, Temper::Timid]),
+            };
+            w.set_creature(mobile, creature).is_ok()
+        }
+        43 | 44 => {
+            // Item types, seeded prefabs included: a redefinition may drop components.
+            let name = rng.pick(&["Gold", "Gem", "IronLongsword", "Human"]);
+            let mut look = vec![SnapshotComponent::Body(Body(rng.pick(&[0x0EED, 0x0F26])))];
+            if rng.below(2) == 0 {
+                look.push(SnapshotComponent::Name(Name("a thing".into())));
+            }
+            if rng.below(2) == 0 {
+                look.push(SnapshotComponent::Hue(Hue(rng.pick(&[0, 0x35]))));
+            }
+            if rng.below(3) == 0 {
+                look.push(SnapshotComponent::Weight(Weight(1)));
+            }
+            let before = w.prefab_definition(name);
+            let ok = if rng.below(4) == 0 {
+                w.define_prefab(name, &look).is_ok()
+            } else {
+                w.define_item_type(name, &look).is_ok()
+            };
+            ok && w.prefab_definition(name) != before
+        }
+        _ => {
+            let name = rng.pick(&["Gold", "Gem", "IronLongsword", "Human", "Nothing"]);
+            let facet = rng.pick(&FACETS);
+            let pos = tile(rng);
+            let amount = rng.pick(&[0u16, 1, 50]);
+            let hue = rng.pick(&[None, Some(0u16), Some(0x35)]);
+            match w.spawn_ground_item(name, facet, pos, amount, hue) {
+                Ok(serial) => {
+                    items.push(serial);
+                    true
+                }
+                Err(_) => false,
+            }
+        }
+    }
+}
+
+/// Asserts that `other` reads exactly like `live`, snapshot and every query alike.
+fn assert_same_world(live: &EcsrWorld, other: &EcsrWorld, what: &str) {
+    assert_eq!(other.snapshot(), live.snapshot(), "{what}: snapshot");
+    assert_eq!(other.grid(), live.grid(), "{what}: spatial grid");
+    let (want, got) = (live.query_view(), other.query_view());
+    if want != got {
+        let first = want
+            .lines()
+            .zip(got.lines())
+            .find(|(a, b)| a != b)
+            .map_or_else(String::new, |(a, b)| format!("\n live: {a}\n {what}: {b}"));
+        panic!("{what}: a query reads differently{first}");
     }
 }
 
@@ -350,7 +454,7 @@ fn replay(from: &uo_ecsr::WorldSnapshot, facts: &[Fact]) -> EcsrWorld {
 
 #[test]
 fn facts_replay_to_the_live_snapshot() {
-    for seed in [1_u64, 7, 42, 2026] {
+    for seed in [1_u64, 7, 42, 2026, 31_337, 65_521] {
         let mut rng = Lcg(seed);
         let mut w = EcsrWorld::new();
         let (mut mobiles, mut items, mut socials) = (Vec::new(), Vec::new(), Vec::new());
@@ -384,17 +488,21 @@ fn facts_replay_to_the_live_snapshot() {
             }
         }
 
-        let live = w.snapshot();
-        assert_eq!(
-            replay(&checkpoint_a, &since_a).snapshot(),
-            live,
-            "seed {seed} from A"
+        assert_same_world(
+            &w,
+            &replay(&checkpoint_a, &since_a),
+            &format!("seed {seed}, facts from A"),
         );
         let checkpoint_b = checkpoint_b.expect("mid checkpoint");
-        assert_eq!(
-            replay(&checkpoint_b, &since_b).snapshot(),
-            live,
-            "seed {seed} from B"
+        assert_same_world(
+            &w,
+            &replay(&checkpoint_b, &since_b),
+            &format!("seed {seed}, facts from B"),
+        );
+        assert_same_world(
+            &w,
+            &EcsrWorld::from_snapshot(&w.snapshot()).expect("restore"),
+            &format!("seed {seed}, restored snapshot"),
         );
 
         // The replayed world keeps allocating after the live world's last serial.

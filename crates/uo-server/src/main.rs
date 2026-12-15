@@ -60,6 +60,29 @@ struct FileConfig {
     /// `item_types` and `items`, checked by [`FileConfig::parse`].
     #[serde(skip)]
     ground_items: GroundItems,
+    /// `[test]`: makes this a test shard (notatree-cuo RFC-0002 §4).
+    test: Option<TestFile>,
+}
+
+/// The `[test]` table: a test shard for automated testers. It binds only to loopback, starts
+/// on a fresh database, logs in only the listed accounts and keeps its whole op-log, so the
+/// run can be replayed from its boot checkpoint with `--replay-from 0`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TestFile {
+    /// `[[test.accounts]]`: accounts, and their characters, made at boot.
+    #[serde(default)]
+    accounts: Vec<TestAccountFile>,
+}
+
+/// One `[[test.accounts]]` table.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TestAccountFile {
+    name: String,
+    password: String,
+    #[serde(default)]
+    characters: Vec<String>,
 }
 
 /// The checked `[[item_types]]` and `[[items]]` of a config file.
@@ -265,6 +288,7 @@ struct CliArgs {
     db_path: Option<PathBuf>,
     flat: bool,
     replay: bool,
+    replay_from: Option<u64>,
     at_tick: Option<u64>,
     branches: bool,
     branch: Option<u64>,
@@ -291,6 +315,9 @@ struct CliOptions {
     db_path: Option<PathBuf>,
     /// Replay the op-log of `db_path` and exit instead of serving.
     replay: bool,
+    /// Like `replay`, from the checkpoint at or before this tick, and check the world it ends
+    /// with against the newest save.
+    replay_from: Option<u64>,
     /// Rebuild the world of `db_path` at this tick, print it and exit instead of serving.
     at_tick: Option<u64>,
     /// List the timeline branches of `db_path` and exit instead of serving.
@@ -307,6 +334,8 @@ struct CliOptions {
     creatures: Vec<CreatureSpawn>,
     /// Item types and ground item placements (RFC-0021).
     ground_items: GroundItems,
+    /// The accounts of `[test]`, when the config makes this a test shard.
+    test_accounts: Option<Vec<SeedAccount>>,
 }
 
 fn parse_args<I>(args: I) -> Result<CliArgs, String>
@@ -358,6 +387,7 @@ where
             "--data-dir" => cli.data_dir = Some(PathBuf::from(value("path")?)),
             "--db-path" => cli.db_path = Some(PathBuf::from(value("file")?)),
             "--at-tick" => cli.at_tick = Some(number(&flag, &value("tick")?)?),
+            "--replay-from" => cli.replay_from = Some(number(&flag, &value("tick")?)?),
             "--branch" => cli.branch = Some(number(&flag, &value("id")?)?),
             "--rewind-to" => cli.rewind_to = Some(number(&flag, &value("tick")?)?),
             "--add-account" => {
@@ -380,6 +410,7 @@ where
         };
         let other = [
             cli.replay.then_some("--replay"),
+            cli.replay_from.map(|_| "--replay-from"),
             cli.at_tick.map(|_| "--at-tick"),
             cli.branches.then_some("--branches"),
             cli.branch.map(|_| "--branch"),
@@ -394,6 +425,7 @@ where
     }
     let readers: Vec<&str> = [
         cli.replay.then_some("--replay"),
+        cli.replay_from.map(|_| "--replay-from"),
         cli.at_tick.map(|_| "--at-tick"),
         cli.branches.then_some("--branches"),
     ]
@@ -439,6 +471,7 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
         data_dir,
         db_path: cli.db_path.or(file.db_path),
         replay: cli.replay,
+        replay_from: cli.replay_from,
         at_tick: cli.at_tick,
         branches: cli.branches,
         timeline: TimelineStart {
@@ -456,7 +489,53 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
         account: cli.account,
         creatures: file.creature_spawns,
         ground_items: file.ground_items,
+        test_accounts: file.test.map(|test| {
+            test.accounts
+                .into_iter()
+                .map(|account| SeedAccount {
+                    name: account.name,
+                    password: account.password,
+                    characters: account.characters,
+                })
+                .collect()
+        }),
     }
+}
+
+/// Makes `config` a test shard: loopback only, a fresh database (a new temporary one when none
+/// is given), only the listed accounts, and the whole op-log kept. Returns the database path.
+fn make_test_shard(
+    config: &mut ShardConfig,
+    accounts: Vec<SeedAccount>,
+) -> Result<PathBuf, String> {
+    let ip = config.net.bind_addr.ip();
+    if !ip.is_loopback() {
+        return Err(format!(
+            "a test shard binds only to a loopback address, not {ip}"
+        ));
+    }
+    let db_path = match config.db_path.take() {
+        Some(path) if path.exists() => {
+            return Err(format!(
+                "a test shard starts on a fresh database, and {} exists",
+                path.display()
+            ));
+        }
+        Some(path) => path,
+        None => {
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_nanos());
+            let dir = env::temp_dir().join(format!("notatree-test-{}-{stamp}", std::process::id()));
+            fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            dir.join("world.db")
+        }
+    };
+    config.db_path = Some(db_path.clone());
+    config.auto_create_accounts = false;
+    config.history_retention = None;
+    config.seed_accounts = accounts;
+    Ok(db_path)
 }
 
 /// Loads `--config`, or `uo-server.toml` from the working directory when it exists.
@@ -500,6 +579,12 @@ fn print_usage() {
     println!("                              newest checkpoint and check that they cause the");
     println!("                              logged facts again, then exit (0 when they do).");
     println!("                              Reads the database only; safe beside a running shard");
+    println!(
+        "        --replay-from <tick>  Like --replay, from the checkpoint at or before <tick>"
+    );
+    println!("                              (0: the boot checkpoint of a fresh database), and");
+    println!("                              also check that the replayed world equals the newest");
+    println!("                              save. Must not cross a restart of the shard");
     println!(
         "        --at-tick <tick>      Rebuild the world in the database as it was at the end"
     );
@@ -584,7 +669,19 @@ async fn main() -> ExitCode {
         }
     }
     if opts.replay {
-        return run_replay(&config);
+        return run_replay(&config, None);
+    }
+    if let Some(tick) = opts.replay_from {
+        return run_replay(&config, Some(tick));
+    }
+    if let Some(accounts) = opts.test_accounts {
+        match make_test_shard(&mut config, accounts) {
+            Ok(db_path) => info!(db_path = %db_path.display(), "test shard"),
+            Err(err) => {
+                eprintln!("error: test shard: {err}");
+                return ExitCode::FAILURE;
+            }
+        }
     }
     let terrain = if config.terrain.is_some() {
         "client-data"
@@ -699,9 +796,14 @@ fn run_account(config: &ShardConfig, action: &AccountAction) -> ExitCode {
     }
 }
 
-/// Replays the op-log of the configured database (RFC-0008 invariant 2) and prints the report.
-fn run_replay(config: &ShardConfig) -> ExitCode {
-    match replay_op_log(config) {
+/// Replays the op-log of the configured database (RFC-0008 invariant 2), from its newest
+/// checkpoint or from the one at or before `from_tick`, and prints the report.
+fn run_replay(config: &ShardConfig, from_tick: Option<u64>) -> ExitCode {
+    let report = match from_tick {
+        None => replay_op_log(config),
+        Some(tick) => replay_op_log_from(config, tick),
+    };
+    match report {
         Ok(report) => {
             println!("{report}");
             if report.divergence.is_none() {
@@ -911,6 +1013,8 @@ mod tests {
         );
         assert!(opts.replay);
         assert_eq!(opts.db_path, Some(PathBuf::from("w.db")));
+        let opts = resolve(args(&["--replay-from=0"])?, FileConfig::default());
+        assert_eq!((opts.replay, opts.replay_from), (false, Some(0)));
 
         let opts = resolve(
             args(&["--at-tick=40", "--db-path", "w.db"])?,
@@ -981,6 +1085,9 @@ mod tests {
         assert!(args(&["--port"]).is_err());
         assert!(args(&["--at-tick", "soon"]).is_err());
         assert!(args(&["--replay", "--at-tick", "3"]).is_err());
+        assert!(args(&["--replay", "--replay-from", "0"]).is_err());
+        assert!(args(&["--replay-from", "0", "--rewind-to", "3"]).is_err());
+        assert!(args(&["--replay-from", "soon"]).is_err());
         assert!(args(&["--branches", "--replay"]).is_err());
         assert!(args(&["--branch", "main"]).is_err());
         assert!(args(&["--rewind-to", "3", "--at-tick", "3"]).is_err());
@@ -988,5 +1095,65 @@ mod tests {
         assert!(args(&["--add-account"]).is_err());
         assert!(args(&["--add-account", "Ann", "--replay"]).is_err());
         assert!(args(&["--reset-password", "Ann", "--rewind-to", "3"]).is_err());
+    }
+
+    #[test]
+    fn a_test_table_makes_a_test_shard() -> Result<(), String> {
+        let file = FileConfig::parse(
+            "[test]\n[[test.accounts]]\nname = \"tester1\"\npassword = \"secret1\"\n\
+             characters = [\"Tester One\"]\n[[test.accounts]]\nname = \"tester2\"\n\
+             password = \"secret2\"\n",
+            Path::new("/repo"),
+        )?;
+        let accounts = resolve(args(&[])?, file)
+            .test_accounts
+            .ok_or("no test accounts")?;
+        assert_eq!(
+            accounts,
+            [
+                SeedAccount {
+                    name: "tester1".to_string(),
+                    password: "secret1".to_string(),
+                    characters: vec!["Tester One".to_string()],
+                },
+                SeedAccount {
+                    name: "tester2".to_string(),
+                    password: "secret2".to_string(),
+                    characters: Vec::new(),
+                },
+            ]
+        );
+        assert_eq!(
+            resolve(args(&[])?, FileConfig::default()).test_accounts,
+            None
+        );
+        assert!(FileConfig::parse("[test]\nseed = 1\n", Path::new(".")).is_err());
+
+        let mut config = ShardConfig::default();
+        let db_path = make_test_shard(&mut config, accounts.clone())?;
+        assert!(db_path.starts_with(env::temp_dir()) && !db_path.exists());
+        assert_eq!(config.db_path.as_deref(), Some(db_path.as_path()));
+        assert!(!config.auto_create_accounts);
+        assert_eq!(config.history_retention, None);
+        assert_eq!(config.seed_accounts, accounts);
+        if let Some(dir) = db_path.parent() {
+            fs::remove_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+
+        let mut config = ShardConfig::default();
+        config.net.bind_addr = "0.0.0.0:2593".parse().map_err(|e| format!("{e}"))?;
+        assert!(
+            make_test_shard(&mut config, Vec::new()).is_err(),
+            "not loopback"
+        );
+        let mut config = ShardConfig {
+            db_path: Some(env::current_exe().map_err(|e| e.to_string())?),
+            ..ShardConfig::default()
+        };
+        assert!(
+            make_test_shard(&mut config, Vec::new()).is_err(),
+            "not fresh"
+        );
+        Ok(())
     }
 }

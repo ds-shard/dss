@@ -20,6 +20,70 @@ use uo_types::ClientVersion;
 
 use crate::ShardConfig;
 
+/// An account the shard makes at boot when it is missing, with characters it makes for it when
+/// they are missing: the testers of a test shard (notatree-cuo RFC-0002 §4), so a headless
+/// client logs straight into a character without the creation screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeedAccount {
+    /// Login name.
+    pub name: String,
+    /// Password, kept only as its hash. An account that already exists keeps its own.
+    pub password: String,
+    /// Names of the characters it should have, in slot order (at most five).
+    pub characters: Vec<String>,
+}
+
+/// Creates the accounts of `seeds` that `db` does not have, and returns each account's id with
+/// the names of the characters it should have.
+///
+/// # Errors
+///
+/// [`io::ErrorKind::InvalidInput`] for a name or password a client cannot send, or more
+/// characters than an account has slots; [`io::ErrorKind::InvalidData`] when the database
+/// cannot be read or written.
+pub(crate) fn seed_accounts(
+    db: &WorldDb,
+    seeds: &[SeedAccount],
+) -> io::Result<Vec<(u64, Vec<String>)>> {
+    let mut seeded = Vec::with_capacity(seeds.len());
+    for seed in seeds {
+        let name = seed.name.trim();
+        if let Some(problem) = credential_problem(name) {
+            return Err(invalid_input(format!(
+                "seed account name {name:?} {problem}"
+            )));
+        }
+        if let Some(problem) = credential_problem(&seed.password) {
+            return Err(invalid_input(format!(
+                "the password of seed account {name:?} {problem}"
+            )));
+        }
+        if seed.characters.len() > usize::from(crate::CHARACTER_SLOTS) {
+            return Err(invalid_input(format!(
+                "seed account {name:?} lists {} characters; an account has {} slots",
+                seed.characters.len(),
+                crate::CHARACTER_SLOTS
+            )));
+        }
+        let account = match db
+            .find_account(name)
+            .map_err(|e| invalid_data(e.to_string()))?
+        {
+            Some(account) => account,
+            None => {
+                let hash = hash_password(&seed.password).map_err(invalid_data)?;
+                db.create_account(name, &hash)
+                    .map_err(|e| invalid_data(e.to_string()))?
+                    .ok_or_else(|| invalid_data(format!("seed account {name:?} vanished")))?
+            }
+        };
+        let id = u64::try_from(account.id)
+            .map_err(|_| invalid_data(format!("seed account {name:?} has a negative id")))?;
+        seeded.push((id, seed.characters.clone()));
+    }
+    Ok(seeded)
+}
+
 /// Creates the account `username` with `password` in the database at `config.db_path`, for a
 /// shard that does not create accounts on first login (`auto_create_accounts = false`).
 ///

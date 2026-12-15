@@ -47,6 +47,8 @@ python3 scripts/research/fetch_papers.py --check-vault  # offline: index, bib an
 python3 scripts/research/fetch_papers.py --verify-bib   # live: each DOI still matches title and year in OpenAlex
 ```
 
+On pull requests that touch `docs/research/` or `scripts/research/`, `.github/workflows/research.yml` runs all three plus the live smoke query on GitHub's runners, which can reach OpenAlex. It is informational, not a land gate.
+
 ## Reading protocol (3 passes)
 
 1. **Pass 1, five minutes.** Title, abstract, figures, conclusion. Fill the card's takeaway and core mechanism, and mark what you only took from the abstract. Set `status: triaged`, or `rejected` when RFC-0006 rules it out.

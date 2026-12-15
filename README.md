@@ -43,6 +43,10 @@ cargo run -p uo-server
 # (RFC-0008 invariant 2; read-only, safe beside a running shard)
 cargo run -p uo-server -- --replay
 
+# The same over a whole run: from the boot checkpoint (tick 0 of a fresh database), and the
+# replayed world must equal the newest save (RFC-0008 invariants 1 and 2)
+cargo run -p uo-server -- --replay-from 0
+
 # Rebuild the saved world as it was at the end of tick 1200 and print a summary (read-only)
 cargo run -p uo-server -- --at-tick 1200
 
@@ -61,6 +65,8 @@ Connect **ClassicUO** with `ip: 127.0.0.1`, `port: 2593`, `encryption: 0` (unenc
 echo 'secret' | cargo run -p uo-server -- --db-path world.db --add-account ann
 echo 'new-secret' | cargo run -p uo-server -- --db-path world.db --reset-password ann
 ```
+
+For automated testers (the headless clients of notatree-cuo RFC-0002), a config with a `[test]` table makes a **test shard**: loopback only, a fresh database (a temporary one unless `db_path` names a file that does not exist yet), only the accounts listed under `[[test.accounts]]`, each made at boot with its characters, and the whole op-log kept. See the end of `uo-server.example.toml`.
 
 ### Client & Agent One-Liners (after `cargo run -p uo-server ...`)
 

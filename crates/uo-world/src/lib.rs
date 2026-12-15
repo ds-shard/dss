@@ -37,6 +37,8 @@ mod appearance;
 pub mod chronicler;
 mod command;
 mod creatures;
+#[cfg(test)]
+mod equivalence;
 mod history;
 mod items;
 mod login_guard;
@@ -48,7 +50,7 @@ use accounts::{
     AfterCheck, CheckOutcome, CheckRequest, PasswordCheck, PasswordDigest, credential_problem,
     digests_match, password_digest,
 };
-pub use accounts::{add_account, reset_password};
+pub use accounts::{SeedAccount, add_account, reset_password};
 pub use chronicler::{CausalAudit, ChroniclerSidecar, verify_causal_record};
 use command::CommandRules;
 pub use command::MAX_MIND_STALENESS_TICKS;
@@ -63,7 +65,7 @@ pub use minds::{
     MindBudgetConfig, MindDecision, MindProvider, MindScheduler, ObservationDigest, RulesProvider,
     WakeEntry, WakeMetrics, WakeReason,
 };
-pub use replay::{Divergence, ReplayReport, replay_op_log};
+pub use replay::{Divergence, ReplayReport, replay_op_log, replay_op_log_from};
 pub use uo_db::{Branch, Fork, Retention};
 pub use uo_ecsr::{Temper, is_valid_prefab_name};
 
@@ -133,6 +135,10 @@ pub struct ShardConfig {
     pub item_types: Vec<ItemType>,
     /// Items the shard keeps lying on the ground, by type (RFC-0021). Empty by default.
     pub items: Vec<ItemPlacement>,
+    /// Accounts and characters made at boot when missing; the characters through logged
+    /// commands, so a replay from the boot checkpoint covers them (a test shard's testers,
+    /// notatree-cuo RFC-0002 §4). Needs [`Self::db_path`] when not empty.
+    pub seed_accounts: Vec<SeedAccount>,
 }
 
 impl Default for ShardConfig {
@@ -154,6 +160,7 @@ impl Default for ShardConfig {
             creatures: Vec::new(),
             item_types: Vec::new(),
             items: Vec::new(),
+            seed_accounts: Vec::new(),
         }
     }
 }
@@ -386,8 +393,21 @@ impl Drop for ShardHandle {
 }
 
 /// Boots `uo-net` and spawns the deterministic `uo-world` ECSR shard loop on a dedicated thread.
-pub async fn spawn_shard(config: ShardConfig) -> io::Result<ShardHandle> {
+pub async fn spawn_shard(mut config: ShardConfig) -> io::Result<ShardHandle> {
     let (mut db, recovery) = open_db(config.db_path.as_deref(), config.timeline)?;
+    // Taken out of the config the loop keeps, so the plain passwords are dropped here, once
+    // they are hashed into the accounts.
+    let seed_accounts = std::mem::take(&mut config.seed_accounts);
+    let seeds = match (&db, seed_accounts.is_empty()) {
+        (_, true) => Vec::new(),
+        (Some(db), false) => accounts::seed_accounts(db, &seed_accounts)?,
+        (None, false) => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "seed accounts need a database path",
+            ));
+        }
+    };
 
     // The shard thread builds the world first and reports the result, so a restore error
     // still fails `spawn_shard` before the network boots; it then waits for the network.
@@ -446,6 +466,7 @@ pub async fn spawn_shard(config: ShardConfig) -> io::Result<ShardHandle> {
                     shutdown_rx,
                     Persistence { db, world, tick },
                     metrics_tx,
+                    &seeds,
                 )
                 .await;
             });
@@ -921,6 +942,68 @@ impl ShardState {
             let _ = self.apply_command(GameCommand::LogOut { mobile });
         }
         online.len()
+    }
+
+    /// Makes the characters of the seed accounts that are missing (an account's character of
+    /// that name), offline at the spawn point, through logged `CreateCharacter` commands. A
+    /// name another account's character has, or a full account, is skipped with a warning.
+    fn seed_characters(&mut self, seeds: &[(u64, Vec<String>)]) {
+        for (account, names) in seeds {
+            for name in names {
+                let name = appearance::tidy_name(name);
+                let mine = self
+                    .world
+                    .characters_of(*account)
+                    .into_iter()
+                    .any(|(_, serial)| {
+                        self.world
+                            .mobile_snapshot(serial)
+                            .is_ok_and(|mobile| mobile.name.eq_ignore_ascii_case(&name))
+                    });
+                if mine {
+                    continue;
+                }
+                if let Some(popup) = appearance::name_refusal(&name).or_else(|| {
+                    self.name_taken(&name)
+                        .then_some(LoginPopup::CharacterExists)
+                }) {
+                    warn!(account, %name, ?popup, "seed character not made");
+                    continue;
+                }
+                let used: BTreeSet<u8> = self
+                    .world
+                    .characters_of(*account)
+                    .into_iter()
+                    .map(|(slot, _)| slot)
+                    .collect();
+                let Some(slot) = (0..CHARACTER_SLOTS).find(|slot| !used.contains(slot)) else {
+                    warn!(account, %name, "seed character not made: every slot is taken");
+                    continue;
+                };
+                let request = CharacterCreation {
+                    name: name.clone(),
+                    strength: 45,
+                    dexterity: 35,
+                    intelligence: 10,
+                    skin_hue: 1020,
+                    hair_graphic: 0x203B,
+                    hair_hue: 1120,
+                    shirt_hue: 0x0030,
+                    pants_hue: 0x0040,
+                    ..CharacterCreation::default()
+                };
+                let look = appearance::settle_look(&request, ClientVersion::DEFAULT_CLASSIC_UO);
+                match self.apply_command(GameCommand::CreateCharacter {
+                    account: *account,
+                    slot,
+                    name: name.clone(),
+                    look: Some(look),
+                }) {
+                    Ok(_) => info!(account, slot, %name, "seed character made"),
+                    Err(rejection) => warn!(account, %name, ?rejection, "seed character not made"),
+                }
+            }
+        }
     }
 
     /// Runs one simulation tick: applies every queued event in arrival order, then advances
@@ -2763,6 +2846,7 @@ async fn run_shard_loop(
     mut shutdown_rx: watch::Receiver<bool>,
     persistence: Persistence,
     metrics_tx: watch::Sender<ShardMetrics>,
+    seeds: &[(u64, Vec<String>)],
 ) {
     let dt_secs = config.tick_interval.as_secs_f32().max(0.001);
     let tick_interval = config.tick_interval.max(Duration::from_millis(1));
@@ -2774,6 +2858,7 @@ async fn run_shard_loop(
     let commands_tx = net_handle.commands_tx.clone();
     let mut state = ShardState::new(config, local_addr, advertise_ip, commands_tx, persistence);
     state.log_out_characters();
+    state.seed_characters(seeds);
     let mut deadline = Instant::now() + tick_interval;
 
     // `biased;` polls in a fixed order (shutdown, tick, events, autosave) instead of tokio's
@@ -2821,9 +2906,10 @@ async fn run_shard_loop(
         }
     }
 
-    // Apply what already arrived (disconnects especially), then log out whoever is still
-    // playing, in a tick of its own so the op-log has it, before the final save.
-    if !state.inbox.is_empty() {
+    // Apply what already arrived (disconnects especially), and log the commands still waiting
+    // for a tick (the seed characters of a shard stopped before its first tick), then log out
+    // whoever is still playing, in a tick of its own so the op-log has it, before the final save.
+    if !state.inbox.is_empty() || !state.pending.is_empty() {
         state.run_tick(dt_secs).await;
     }
     if state.log_out_characters() > 0 {
@@ -4833,6 +4919,108 @@ mod tests {
             "the first login set the password"
         );
         shard.shutdown_and_wait().await;
+        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// notatree-cuo RFC-0002 §4: a test shard makes its seed accounts and their characters at
+    /// boot, once; a boot that finds them keeps them, and the account keeps its password.
+    #[tokio::test]
+    async fn seed_accounts_and_characters_are_made_once_at_boot() -> Result<(), String> {
+        let (dir, path) = temp_db("seed-accounts")?;
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.db_path = Some(path.clone());
+        cfg.auto_create_accounts = false;
+        cfg.seed_accounts = vec![SeedAccount {
+            name: "tester1".to_string(),
+            password: "secret1".to_string(),
+            characters: vec!["Tester One".to_string(), "Tester Two".to_string()],
+        }];
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        for boot in 0..2 {
+            let shard = spawn_shard(cfg.clone()).await.map_err(|e| e.to_string())?;
+            let (_, characters) = game_login(shard.local_addr, "tester1", "secret1", ver).await?;
+            let names: Vec<&str> = characters
+                .iter()
+                .map(|slot| slot.name.as_str())
+                .filter(|name| !name.is_empty())
+                .collect();
+            assert_eq!(names, ["Tester One", "Tester Two"], "boot {boot}");
+            shard.shutdown_and_wait().await;
+            cfg.seed_accounts[0].password = "changed".to_string();
+        }
+        let shard = spawn_shard(cfg.clone()).await.map_err(|e| e.to_string())?;
+        let (_, reply) = account_login(shard.local_addr, "tester1", "changed", ver).await?;
+        assert_eq!(
+            reply,
+            ServerPacket::AccountLoginRejected {
+                reason: LoginRejectReason::BadPassword
+            },
+            "a seed never replaces the password of an account that exists"
+        );
+        shard.shutdown_and_wait().await;
+        assert_eq!(
+            seed_creations(&path)?,
+            2,
+            "each seed character was made once, and logged"
+        );
+        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// A test shard stopped before its first tick still logs the commands that made its seed
+    /// characters, so a replay from the boot checkpoint makes them again.
+    #[tokio::test]
+    async fn seed_characters_are_logged_by_an_immediate_shutdown() -> Result<(), String> {
+        let (dir, path) = temp_db("seed-shutdown")?;
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.db_path = Some(path.clone());
+        cfg.tick_interval = Duration::from_secs(3600);
+        cfg.seed_accounts = vec![SeedAccount {
+            name: "tester1".to_string(),
+            password: "secret1".to_string(),
+            characters: vec!["Tester One".to_string()],
+        }];
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        shard.shutdown_and_wait().await;
+        assert_eq!(seed_creations(&path)?, 1);
+        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Counts the character creations in the op-log of the database at `path`.
+    fn seed_creations(path: &std::path::Path) -> Result<usize, String> {
+        let db = WorldDb::open_read_only(path).map_err(|e| e.to_string())?;
+        let commands = db.commands_after(0).map_err(|e| e.to_string())?;
+        Ok(commands
+            .iter()
+            .filter(|logged| {
+                matches!(logged.record.command, GameCommand::CreateCharacter { .. })
+                    && logged.record.result.is_ok()
+            })
+            .count())
+    }
+
+    /// A seed account a client could not log in with stops the boot.
+    #[tokio::test]
+    async fn a_bad_seed_account_stops_the_boot() -> Result<(), String> {
+        let (dir, path) = temp_db("bad-seed")?;
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.seed_accounts = vec![SeedAccount {
+            name: "tester".to_string(),
+            password: "pw".to_string(),
+            characters: Vec::new(),
+        }];
+        let err = spawn_shard(cfg.clone()).await.err().map(|e| e.to_string());
+        assert_eq!(err.as_deref(), Some("seed accounts need a database path"));
+        cfg.db_path = Some(path);
+        cfg.seed_accounts[0].password = String::new();
+        let err = spawn_shard(cfg.clone()).await.err().map(|e| e.kind());
+        assert_eq!(err, Some(io::ErrorKind::InvalidInput));
+        cfg.seed_accounts[0].password = "pw".to_string();
+        cfg.seed_accounts[0].characters = vec!["A".to_string(); 6];
+        let err = spawn_shard(cfg).await.err().map(|e| e.kind());
+        assert_eq!(err, Some(io::ErrorKind::InvalidInput));
         std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
         Ok(())
     }

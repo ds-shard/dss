@@ -1,0 +1,41 @@
+name: Research vault (live)
+
+# Live checks for docs/research and scripts/research. They need network access to
+# OpenAlex, so they run here and not in `cargo xtask check`. Not a land gate:
+# land.yml only waits on guards, check and smoke.
+
+on:
+  pull_request:
+    paths:
+      - "docs/research/**"
+      - "scripts/research/**"
+      - ".github/workflows/research.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: research-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  research:
+    name: Research vault (offline tests + live OpenAlex)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Offline unit tests
+        run: python3 scripts/research/test_fetch_papers.py
+      - name: Vault consistency (offline)
+        run: python3 scripts/research/fetch_papers.py --check-vault
+      - name: Live smoke (OpenAlex)
+        run: python3 scripts/research/fetch_papers.py --pillar 05-info-theory-and-agency --since-year 2020 --limit 5 --format table --dry-run
+      - name: Every DOI in references.bib resolves in OpenAlex with the same title and year
+        run: python3 scripts/research/fetch_papers.py --verify-bib

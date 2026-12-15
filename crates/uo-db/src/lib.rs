@@ -87,7 +87,7 @@ use rusqlite::{Connection, OpenFlags};
 pub use accounts::Account;
 pub use branch::{Branch, Fork};
 pub use error::DbError;
-pub use history::PastWorld;
+pub use history::{HistoryReplay, PastWorld};
 pub use oplog::{
     Checkpoint, CommandRecord, LogEntry, LoggedCommand, LoggedFact, LoggedOp, Recovery,
     ReplaySource,

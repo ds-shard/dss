@@ -26,8 +26,8 @@ If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same
 | [0014](0014-mobiles-in-view.md) | Mobiles in View and What They Wear | Accepted |
 | [0015](0015-skills.md) | Skills, Phase 1: Starting Skills, the Skill Window and Locks | Accepted |
 | [0016](0016-names-paperdolls-status.md) | Names, Paperdolls and Status Bars | Accepted |
-| [0018](0018-minds-off-the-tick.md) | Minds Off the Tick: Tiered AI Actors, Wake-Ups and Dense Relations | Proposed |
 | [0017](0017-shard-client.md) | The Shard Client: a ClassicUO Soft Fork Now, a Rust Client Next | Proposed |
+| [0018](0018-minds-off-the-tick.md) | Minds Off the Tick: Tiered AI Actors, Wake-Ups and Dense Relations | Proposed |
 | [0019](0019-creatures-that-wander.md) | Creatures That Spawn and Wander | Accepted |
 | [0020](0020-reflexes.md) | Reflexes: Creatures That Notice Players | Accepted |
 | [0021](0021-items-on-the-ground.md) | Items on the Ground | Accepted |
