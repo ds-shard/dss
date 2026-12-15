@@ -2355,7 +2355,8 @@ impl EcsrWorld {
         found
     }
 
-    /// Queries all item serials directly `(ContainedIn, container)`.
+    /// The items directly `(ContainedIn, container)`, sorted by serial (never storage order,
+    /// which a restore or a replay can change).
     pub fn items_in_container(&self, container: Serial) -> Result<Vec<Serial>, EcsrError> {
         let container_id = self.lookup_id(container)?;
         let mut results = Vec::new();
@@ -2365,10 +2366,12 @@ impl EcsrWorld {
             .with((ContainedIn::id(), container_id))
             .build();
         q.each(|s| results.push(s.0));
+        results.sort_unstable();
         Ok(results)
     }
 
-    /// Queries all `(item_serial, layer)` pairs `(EquippedBy, mobile)`.
+    /// The `(item, layer)` pairs `(EquippedBy, mobile)`, sorted by serial (never storage order,
+    /// which a restore or a replay can change).
     pub fn equipped_items(&self, mobile: Serial) -> Result<Vec<(Serial, Layer)>, EcsrError> {
         let mobile_id = self.lookup_id(mobile)?;
         let mut results = Vec::new();
@@ -2378,6 +2381,7 @@ impl EcsrWorld {
             .with((EquippedBy::id(), mobile_id))
             .build();
         q.each(|(s, slot)| results.push((s.0, slot.0)));
+        results.sort_unstable_by_key(|&(serial, _)| serial);
         Ok(results)
     }
 
@@ -2495,13 +2499,12 @@ impl EcsrWorld {
         if character.online {
             return Err(EcsrError::CharacterOnline(mobile));
         }
-        // Serial order, not storage order, so a replayed deletion despawns in the same order.
-        let mut worn: Vec<Serial> = self
+        // Serial order (`equipped_items`), so a replayed deletion despawns in the same order.
+        let worn: Vec<Serial> = self
             .equipped_items(mobile)?
             .into_iter()
             .map(|(item, _)| item)
             .collect();
-        worn.sort_unstable();
         for item in worn {
             self.despawn_with_contents(item)?;
         }
@@ -2510,9 +2513,7 @@ impl EcsrWorld {
 
     /// Despawns `item` and, first, everything inside it, in serial order.
     fn despawn_with_contents(&mut self, item: Serial) -> Result<(), EcsrError> {
-        let mut inside = self.items_in_container(item)?;
-        inside.sort_unstable();
-        for inner in inside {
+        for inner in self.items_in_container(item)? {
             self.despawn_with_contents(inner)?;
         }
         self.despawn(item)
@@ -2956,6 +2957,70 @@ impl EcsrWorld {
             self.place_item_on_ground(item, facet, pos)?;
         }
         Ok(Some(item))
+    }
+
+    /// Every answer the read queries give, as text, in a fixed order: each prefab, each entity
+    /// (with its factions and whom it is hostile to), the characters by account, the creatures
+    /// and the size of the spatial grid. Two worlds with the same view read the same to game
+    /// code, which a snapshot alone does not show (what an instance shares from its prefab, or
+    /// what the grid indexes). Tests compare a live world with a restored or replayed one with it.
+    #[must_use]
+    pub fn query_view(&self) -> String {
+        use core::fmt::Write as _;
+        let snapshot = self.snapshot();
+        let mut out = String::new();
+        for prefab in &snapshot.prefabs {
+            let _ = writeln!(
+                out,
+                "prefab {} {:?} item_type={}",
+                prefab.name,
+                self.prefab_definition(&prefab.name),
+                self.is_item_type(&prefab.name)
+            );
+        }
+        for entity in &snapshot.entities {
+            let s = entity.serial;
+            let _ = writeln!(
+                out,
+                "{s} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
+                self.mobile_snapshot(s),
+                self.ground_item(s),
+                self.stats_of(s),
+                self.vitals_of(s),
+                self.skills_of(s).map(|skills| skills.0.to_vec()),
+                self.worn_items(s),
+                self.equipped_items(s),
+                self.items_in_container(s),
+                self.held_item(s),
+                self.lift_origin(s),
+                self.player_character(s),
+                self.creature(s),
+                self.grid.entry_of(s),
+            );
+            let factions: Vec<&String> = snapshot
+                .factions
+                .iter()
+                .filter(|faction| self.is_member_of(s, faction).unwrap_or(false))
+                .collect();
+            let hostile: Vec<Serial> = snapshot
+                .entities
+                .iter()
+                .map(|other| other.serial)
+                .filter(|&other| self.are_hostile(s, other).unwrap_or(false))
+                .collect();
+            let _ = writeln!(out, "{s} member_of={factions:?} hostile_to={hostile:?}");
+        }
+        let characters = self.characters();
+        let _ = writeln!(out, "characters {characters:?}");
+        let mut accounts: Vec<u64> = characters.iter().map(|(_, c)| c.account).collect();
+        accounts.sort_unstable();
+        accounts.dedup();
+        for account in accounts {
+            let _ = writeln!(out, "account {account} {:?}", self.characters_of(account));
+        }
+        let _ = writeln!(out, "creatures {:?}", self.creatures());
+        let _ = writeln!(out, "grid {} entries", self.grid.len());
+        out
     }
 
     /// Destroys a physical item entity, despawning it from the world and cleaning up all
