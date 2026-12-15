@@ -93,8 +93,14 @@ pub struct GroundItem {
     pub direction: u8,
     /// Item hue.
     pub hue: u16,
-    /// Item flags (`0x20` movable, `0x80` hidden).
+    /// Item flags ([`GroundItem::MOVABLE`], `0x80` hidden).
     pub flags: u8,
+}
+
+impl GroundItem {
+    /// Flag `0x20`: the item can be picked up. ClassicUO's agent lists only these as items to
+    /// take, and the client draws the rest as fixed scenery.
+    pub const MOVABLE: u8 = 0x20;
 }
 
 /// Which World Item layout a client reads.

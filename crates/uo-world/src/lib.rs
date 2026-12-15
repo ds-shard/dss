@@ -2431,7 +2431,8 @@ impl ShardState {
                     pos: ground.pos,
                     direction: 0,
                     hue: ground.hue,
-                    flags: 0,
+                    // Every item on the ground can be lifted by a player within reach.
+                    flags: GroundItem::MOVABLE,
                 },
                 layout,
             },
@@ -5346,6 +5347,13 @@ mod tests {
                 (near, 0x0EED, 1, 0, WorldItemLayout::HighSeas),
                 (far, 0x0EED, 50, 0x0035, WorldItemLayout::HighSeas),
             ]
+        );
+        assert!(
+            alice
+                .ground
+                .iter()
+                .all(|(item, _)| item.flags == GroundItem::MOVABLE),
+            "ground items are shown as movable, so the client lets them be taken"
         );
         let serial_at = |entry: &Entry, pos: Point3D| {
             entry
