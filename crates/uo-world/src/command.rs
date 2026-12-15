@@ -11,7 +11,7 @@ use uo_ecsr::{
     Body, CharacterLook, ClaimRecord, CommandRejection, Creature, DropTarget, EcsrWorld,
     GameCommand, Hue, MindAction, Name, Skills, SnapshotComponent, Weight,
 };
-use uo_types::{Direction, Facet, Point3D, SKILL_COUNT, Serial};
+use uo_types::{Direction, Facet, Layer, Point3D, SKILL_COUNT, Serial};
 
 /// Maximum age (in simulation ticks) of an `ObservationDigest` before a [`GameCommand::MindAct`]
 /// is rejected as [`CommandRejection::StaleMindCommand`].
@@ -72,7 +72,8 @@ impl CommandRules<'_> {
 
 /// Applies `command` to `world` and returns the mobile it created
 /// ([`GameCommand::EnterWorld`], [`GameCommand::CreateCharacter`] or
-/// [`GameCommand::SpawnCreature`]) or the item it placed ([`GameCommand::SpawnItem`]), if any.
+/// [`GameCommand::SpawnCreature`]) or the item it placed ([`GameCommand::SpawnItem`],
+/// [`GameCommand::GiveWornItem`]), if any.
 /// A rejected command leaves the world unchanged, except that a terrain step the world refuses
 /// halfway may already have turned the mobile.
 pub(crate) fn execute(
@@ -406,8 +407,8 @@ pub(crate) fn execute(
                 .drop_item_on_ground(*mobile, *item, facet, pos)
                 .map(|()| None)
                 .map_err(|err| failed(command, &err)),
-            DropTarget::Container { container } => world
-                .drop_item_in_container(*mobile, *item, container)
+            DropTarget::Container { container, pos } => world
+                .drop_item_in_container(*mobile, *item, container, pos)
                 .map(|()| None)
                 .map_err(|err| failed(command, &err)),
         },
@@ -416,6 +417,14 @@ pub(crate) fn execute(
             Ok(None) => Err(failed(command, &"nothing on the cursor to return")),
             Err(err) => Err(failed(command, &err)),
         },
+        GameCommand::GiveWornItem {
+            mobile,
+            layer,
+            graphic,
+            hue,
+        } => give_worn_item(world, *mobile, *layer, *graphic, *hue)
+            .map(Some)
+            .map_err(|err| failed(command, &err)),
         GameCommand::EquipItem {
             mobile,
             item,
@@ -651,6 +660,22 @@ fn dress(
         )?;
     }
     Ok(())
+}
+
+/// Gives an existing character an item worn on `layer`, unless something is
+/// already worn there: a backfill for characters created before the item was
+/// part of the starting outfit (the shard issues it with a backpack at login).
+fn give_worn_item(
+    world: &mut EcsrWorld,
+    mobile: Serial,
+    layer: Layer,
+    graphic: u16,
+    hue: u16,
+) -> Result<Serial, uo_ecsr::EcsrError> {
+    if world.worn_items(mobile)?.iter().any(|w| w.layer == layer) {
+        return Err(uo_ecsr::EcsrError::LayerOccupied { mobile, layer });
+    }
+    world.spawn_worn(mobile, format!("{layer:?}"), layer, graphic, hue)
 }
 
 fn failed(command: &GameCommand, err: &dyn std::fmt::Display) -> CommandRejection {

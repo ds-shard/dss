@@ -524,7 +524,10 @@ async fn scenario1_britain_guildhouse_arson_and_counterfactual_archive() {
             .apply_command(GameCommand::DropItem {
                 mobile: archivist,
                 item: doc,
-                target: DropTarget::Container { container: lockbox },
+                target: DropTarget::Container {
+                    container: lockbox,
+                    pos: None,
+                },
             })
             .expect("drop doc into iron lockbox");
     }
