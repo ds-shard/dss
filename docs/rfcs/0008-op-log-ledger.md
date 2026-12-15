@@ -49,6 +49,7 @@ RFC-0006 settles that history is an append-only op-log with `WorldSnapshot` chec
 - One SQLite transaction per tick batch, written by the single shard-thread writer (the `uo-db` rule stays). WAL mode lets **sidecar readers** (inspector, MCP observation digests, analytics, replay tools) open the DB read-only and follow the log live. No second writer process exists.
 - Autosave turns into a **checkpoint**: snapshot plus `last_op_id`. Checkpoints are an optimisation. The log alone is the history.
 - Recovery = load the newest checkpoint, then apply facts with `id > last_op_id`. Work lost on a crash shrinks from one autosave interval to one tick batch.
+- A tick batch's cost depends on the batch, never on the length of the log. The head it reads first (`MAX(id)`, `MAX(tick)` of the branch's ops and checkpoints) is the last entry of an index (schema v8). Before that index, `MAX(id)` read every op of the branch: under RFC-0022's `shard` scenario the append grew from 2.5 ms to 23 ms a tick within 90 s of play, and the per-tick writes themselves cost about 1.5 ms. The commit stays on the shard thread at SQLite's default `synchronous = FULL`: `NORMAL` saved about 0.2 ms a tick there, not worth letting a power cut take back committed ticks.
 
 ### 5. Rewind and branching (deferred, but the schema is ready now)
 

@@ -1128,11 +1128,9 @@ impl WorldDb {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let branch = active_branch(&tx)?;
         reject_tick_before_head(&tx, branch, tick)?;
-        let first_seq: i64 = tx.query_row(
-            "SELECT COALESCE(MAX(seq) + 1, 0) FROM ops WHERE branch = ?1 AND tick = ?2",
-            params![branch, stored_tick],
-            |row| row.get(0),
-        )?;
+        let first_seq: i64 = tx
+            .prepare_cached(NEXT_SEQ_SQL)?
+            .query_row(params![branch, stored_tick], |row| row.get(0))?;
         let mut last_id = 0;
         let mut last_command = None;
         {
@@ -1424,21 +1422,27 @@ fn reject_tick_before_head(conn: &Connection, branch: i64, tick: u64) -> Result<
     Ok(head)
 }
 
+/// The first free `seq` of a tick, found through `UNIQUE (branch, tick, seq)`.
+pub(crate) const NEXT_SEQ_SQL: &str =
+    "SELECT COALESCE(MAX(seq) + 1, 0) FROM ops WHERE branch = ?1 AND tick = ?2";
+
+/// Reads [`read_head`]'s four maxima. Each one is the last entry of an index on `(branch, x)`
+/// (schema v8), so its cost does not grow with the log: every tick batch runs it.
+pub(crate) const HEAD_SQL: &str = "SELECT \
+    (SELECT COALESCE(MAX(id), 0) FROM ops WHERE branch = ?1), \
+    (SELECT COALESCE(MAX(last_op_id), 0) FROM checkpoints WHERE branch = ?1), \
+    (SELECT COALESCE(MAX(tick), 0) FROM ops WHERE branch = ?1), \
+    (SELECT COALESCE(MAX(tick), 0) FROM checkpoints WHERE branch = ?1)";
+
 /// The newest op and tick of `branch`.
 ///
 /// A branch forked by rewind starts with a checkpoint whose `last_op_id` is an op of its parent,
 /// so the newest op of a branch is the newer of its own newest op and that.
 pub(crate) fn read_head(conn: &Connection, branch: i64) -> Result<LogHead, DbError> {
-    let (op_id, checkpoint_op_id, op_tick, checkpoint_tick): (i64, i64, i64, i64) = conn
-        .query_row(
-            "SELECT \
-            (SELECT COALESCE(MAX(id), 0) FROM ops WHERE branch = ?1), \
-            (SELECT COALESCE(MAX(last_op_id), 0) FROM checkpoints WHERE branch = ?1), \
-            (SELECT COALESCE(MAX(tick), 0) FROM ops WHERE branch = ?1), \
-            (SELECT COALESCE(MAX(tick), 0) FROM checkpoints WHERE branch = ?1)",
-            [branch],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-        )?;
+    let (op_id, checkpoint_op_id, op_tick, checkpoint_tick): (i64, i64, i64, i64) =
+        conn.prepare_cached(HEAD_SQL)?.query_row([branch], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?;
     Ok(LogHead {
         last_op_id: from_sql_int(op_id.max(checkpoint_op_id), "ops.id")?,
         tick: from_sql_int(op_tick.max(checkpoint_tick), "tick")?,

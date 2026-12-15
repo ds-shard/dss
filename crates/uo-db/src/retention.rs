@@ -231,7 +231,9 @@ fn kept_checkpoint(row: &rusqlite::Row<'_>) -> rusqlite::Result<KeptCheckpoint> 
 /// it. Only such a checkpoint can stand for its tick once the ops around it are deleted.
 fn is_whole(conn: &Connection, branch: i64, checkpoint: &KeptCheckpoint) -> Result<bool, DbError> {
     let later: bool = conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM ops WHERE branch = ?1 AND tick = ?2 AND id > ?3)",
+        // `+id` keeps SQLite on `(branch, tick, seq)`, which reads one tick; through
+        // `(branch, id)` it would read every op logged after the checkpoint.
+        "SELECT EXISTS (SELECT 1 FROM ops WHERE branch = ?1 AND tick = ?2 AND +id > ?3)",
         params![branch, checkpoint.tick, checkpoint.last_op_id],
         |row| row.get(0),
     )?;

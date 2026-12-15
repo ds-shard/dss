@@ -51,6 +51,10 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "social entity serial cursor and format v2",
         sql: SCHEMA_V7,
     },
+    Migration {
+        name: "op-log head indexes",
+        sql: SCHEMA_V8,
+    },
 ];
 
 /// Version 1: the relational graph tables described in the crate documentation.
@@ -232,6 +236,16 @@ const SCHEMA_V6: &str = "
 const SCHEMA_V7: &str = "
     ALTER TABLE world_meta ADD COLUMN next_social INTEGER NOT NULL DEFAULT 2147483648;
     UPDATE world_meta SET format_version = 2 WHERE format_version = 1;
+";
+
+/// Version 8: indexes that find a branch's newest op and checkpoint without reading the whole
+/// branch. Every tick batch reads the head first ([`crate::oplog::HEAD_SQL`]); through
+/// `UNIQUE (branch, tick, seq)` alone, `MAX(id)` visited every op of the branch, so a tick
+/// cost more the longer the shard ran (RFC-0008 §4).
+const SCHEMA_V8: &str = "
+    CREATE INDEX ops_branch_id_idx ON ops (branch, id);
+    CREATE INDEX checkpoints_branch_tick_idx ON checkpoints (branch, tick);
+    CREATE INDEX checkpoints_branch_last_op_idx ON checkpoints (branch, last_op_id);
 ";
 
 /// One forward-only schema change.

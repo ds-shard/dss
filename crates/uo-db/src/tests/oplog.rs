@@ -1403,3 +1403,56 @@ fn a_replay_starts_after_the_newest_checkpoint() -> Result<(), DbError> {
     );
     Ok(())
 }
+
+/// SQLite virtual-machine steps one run of `sql` takes on branch 0 (`?1`), and tick `?2` when
+/// the statement has a second parameter.
+fn steps_of(db: &WorldDb, sql: &str, tick: i64) -> Result<i32, DbError> {
+    use rusqlite::StatementStatus;
+    let mut stmt = db.conn.prepare(sql)?;
+    let mut rows = if stmt.parameter_count() == 2 {
+        stmt.query(rusqlite::params![0_i64, tick])?
+    } else {
+        stmt.query([0_i64])?
+    };
+    while rows.next()?.is_some() {}
+    drop(rows);
+    Ok(stmt.get_status(StatementStatus::VmStep))
+}
+
+/// Logs `ticks` more ticks of 50 facts each, with a checkpoint every 10 ticks.
+fn grow_log(db: &mut WorldDb, from_tick: u64, ticks: u64) -> Result<(), DbError> {
+    for tick in from_tick..from_tick + ticks {
+        let facts: Vec<Fact> = (0..50_u32).map(|n| hue(0x100 + n, 1)).collect();
+        db.append_facts(tick, &facts)?;
+        if tick % 10 == 0 {
+            db.save_checkpoint(&empty_snapshot(), tick)?;
+        }
+    }
+    Ok(())
+}
+
+/// Every tick batch reads the branch head and the tick's next `seq` before it writes. Both must
+/// cost the same on a log of a week as on a fresh one: through `UNIQUE (branch, tick, seq)`
+/// alone, `MAX(id)` read every op of the branch, and a shard of 100 players spent 17 ms of
+/// each 50 ms tick on it after two minutes (schema v8).
+#[test]
+fn the_reads_of_every_tick_batch_do_not_grow_with_the_log() -> Result<(), DbError> {
+    let mut db = WorldDb::open_in_memory()?;
+    grow_log(&mut db, 1, 20)?;
+    let short = (
+        steps_of(&db, crate::oplog::HEAD_SQL, 0)?,
+        steps_of(&db, crate::oplog::NEXT_SEQ_SQL, 20)?,
+    );
+    grow_log(&mut db, 21, 400)?;
+    let long = (
+        steps_of(&db, crate::oplog::HEAD_SQL, 0)?,
+        steps_of(&db, crate::oplog::NEXT_SEQ_SQL, 420)?,
+    );
+    assert!(count(&db.conn, "ops")? > 20_000);
+    assert_eq!(
+        long, short,
+        "steps on a log of 21,000 ops against one of 1,000"
+    );
+    assert_eq!(crate::oplog::read_head(&db.conn, 0)?.tick, 420);
+    Ok(())
+}
