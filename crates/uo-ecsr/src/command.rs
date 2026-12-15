@@ -29,6 +29,9 @@ pub enum DropTarget {
     Container {
         /// Target container serial.
         container: Serial,
+        /// Where in the container's gump (`x`, `y`; `z` is 0); `None` leaves the spot to the
+        /// shard when it shows the item.
+        pos: Option<Point3D>,
     },
 }
 
@@ -189,6 +192,18 @@ pub enum GameCommand {
         amount: u16,
         /// Hue, when it differs from its type's.
         hue: Option<u16>,
+    },
+    /// The shard gives `mobile` a new item to wear at a free `layer`: a backpack for a
+    /// character made before characters had one. Refused when the layer is taken.
+    GiveWornItem {
+        /// The mobile that wears it.
+        mobile: Serial,
+        /// Where it is worn.
+        layer: Layer,
+        /// Item graphic.
+        graphic: u16,
+        /// Item hue.
+        hue: u16,
     },
     /// A mobile enters or leaves war mode.
     SetWarMode {
@@ -602,7 +617,7 @@ impl GameCommand {
     /// The mobile that issued the command, or `None` when it has none yet
     /// ([`GameCommand::EnterWorld`], [`GameCommand::CreateCharacter`],
     /// [`GameCommand::SpawnCreature`], mirror-world, collective/crisis/chemistry commands, or
-    /// shard-defined items).
+    /// shard-defined items, worn items included).
     #[must_use]
     pub const fn actor(&self) -> Option<Serial> {
         match self {
@@ -611,6 +626,7 @@ impl GameCommand {
             | Self::SpawnCreature { .. }
             | Self::DefineItemType { .. }
             | Self::SpawnItem { .. }
+            | Self::GiveWornItem { .. }
             | Self::SpawnMirrorSpirit { .. }
             | Self::EntangleEntities { .. }
             | Self::SeverEntanglement { .. }

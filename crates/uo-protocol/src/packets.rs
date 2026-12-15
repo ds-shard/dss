@@ -9,8 +9,9 @@ use flate2::Compression;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 use uo_types::packet_table::{
-    CREATE_CHARACTER_EXTENDED_LENGTH, CREATE_CHARACTER_LENGTH, WORLD_ITEM_HIGH_SEAS_LENGTH,
-    WORLD_ITEM_STYGIAN_ABYSS_LENGTH,
+    ADD_ITEM_TO_CONTAINER_GRID_LENGTH, ADD_ITEM_TO_CONTAINER_LENGTH,
+    CREATE_CHARACTER_EXTENDED_LENGTH, CREATE_CHARACTER_LENGTH, OPEN_CONTAINER_HIGH_SEAS_LENGTH,
+    OPEN_CONTAINER_LENGTH, WORLD_ITEM_HIGH_SEAS_LENGTH, WORLD_ITEM_STYGIAN_ABYSS_LENGTH,
 };
 use uo_types::{ClientVersion, Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock};
 
@@ -101,6 +102,28 @@ impl GroundItem {
     /// Flag `0x20`: the item can be picked up. ClassicUO's agent lists only these as items to
     /// take, and the client draws the rest as fixed scenery.
     pub const MOVABLE: u8 = 0x20;
+}
+
+/// An item inside a container, as packets `0x25` (one item) and `0x3C` (a container's contents)
+/// carry it (RFC-0004 §1.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContainedItem {
+    /// Item serial.
+    pub serial: Serial,
+    /// Item graphic.
+    pub graphic: u16,
+    /// Stack amount.
+    pub amount: u16,
+    /// Where it is drawn in the container's gump, in gump pixels.
+    pub x: u16,
+    /// Where it is drawn in the container's gump, in gump pixels.
+    pub y: u16,
+    /// Cell of a grid container view. Only clients `>= 6.0.1.7` read it.
+    pub grid_index: u8,
+    /// The container holding it.
+    pub container: Serial,
+    /// Item hue.
+    pub hue: u16,
 }
 
 /// Which World Item layout a client reads.
@@ -463,6 +486,10 @@ pub enum ClientPacket {
         /// Echoed sequence byte.
         sequence: u8,
     },
+    /// `0x22` (3 bytes): Resync Request. The client lost track of its steps (an ack it cannot
+    /// match) and stops walking until the server sends `0x20` or `0x21`. ClassicUO sends it as
+    /// `[0x22, 0x00, 0x00]`; both trailing bytes are ignored.
+    ResyncRequest,
     /// `0x02` (7 bytes): Move Request.
     MoveRequest {
         /// Facing direction (`0..=7`).
@@ -715,6 +742,31 @@ pub enum ServerPacket {
         /// Which layout to write; [`WorldItemLayout::for_version`] picks it for a client.
         layout: WorldItemLayout,
     },
+    /// `0x24` (7 or 9 bytes): Open Container, the gump of a container the client then fills from
+    /// `0x3C`.
+    OpenContainer {
+        /// The container.
+        serial: Serial,
+        /// Gump drawn for it (`0x3C` backpack). `0xFFFF` opens a spellbook instead.
+        gump: u16,
+        /// `true` for clients `>= 7.0.9.0` (High Seas), which read a trailing `0x007D`.
+        high_seas: bool,
+    },
+    /// `0x25` (20 or 21 bytes): one item put in a container, or changed there.
+    ContainerItem {
+        /// The item.
+        item: ContainedItem,
+        /// `true` for clients `>= 6.0.1.7`, which read the grid index byte.
+        grid: bool,
+    },
+    /// `0x3C` (dynamic): items in containers, 19 or 20 bytes each; sent after `0x24` with what
+    /// the container holds.
+    ContainerContents {
+        /// The items, in wire order.
+        items: Vec<ContainedItem>,
+        /// `true` for clients `>= 6.0.1.7`, which read the grid index byte.
+        grid: bool,
+    },
     /// `0x1D` (5 bytes): Remove Entity from client view.
     RemoveEntity {
         /// Serial to remove.
@@ -931,6 +983,10 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
         0x73 => {
             let sequence = r.read_u8()?;
             Ok(ClientPacket::Ping { sequence })
+        }
+        0x22 => {
+            r.skip(2)?;
+            Ok(ClientPacket::ResyncRequest)
         }
         0x02 => {
             let raw_dir = r.read_u8()?;
@@ -1242,6 +1298,12 @@ pub fn encode_client_packet(pkt: &ClientPacket) -> Result<Vec<u8>, ProtocolError
         ClientPacket::Ping { sequence } => {
             let mut w = PacketWriter::fixed(0x73, 2);
             w.write_u8(*sequence);
+            w.finish()
+        }
+        ClientPacket::ResyncRequest => {
+            let mut w = PacketWriter::fixed(0x22, 3);
+            w.write_u8(0);
+            w.write_u8(0);
             w.finish()
         }
         ClientPacket::MoveRequest {
@@ -1615,6 +1677,47 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
             w.finish()
         }
         ServerPacket::WorldItem { item, layout } => encode_world_item(item, *layout),
+        ServerPacket::OpenContainer {
+            serial,
+            gump,
+            high_seas,
+        } => {
+            let len = if *high_seas {
+                OPEN_CONTAINER_HIGH_SEAS_LENGTH
+            } else {
+                OPEN_CONTAINER_LENGTH
+            };
+            let mut w = PacketWriter::fixed(0x24, len);
+            w.write_serial(*serial);
+            w.write_u16_be(*gump);
+            if *high_seas {
+                w.write_u16_be(OPEN_CONTAINER_HIGH_SEAS_TRAILER);
+            }
+            w.finish()
+        }
+        ServerPacket::ContainerItem { item, grid } => {
+            let len = if *grid {
+                ADD_ITEM_TO_CONTAINER_GRID_LENGTH
+            } else {
+                ADD_ITEM_TO_CONTAINER_LENGTH
+            };
+            let mut w = PacketWriter::fixed(0x25, len);
+            write_contained_item(&mut w, item, *grid);
+            w.finish()
+        }
+        ServerPacket::ContainerContents { items, grid } => {
+            let count = u16::try_from(items.len()).map_err(|_| ProtocolError::FieldOutOfRange {
+                field: "0x3C item count",
+                value: u32::try_from(items.len()).unwrap_or(u32::MAX),
+            })?;
+            let each = contained_item_len(*grid);
+            let mut w = PacketWriter::dynamic(0x3C, 5 + items.len() * each);
+            w.write_u16_be(count);
+            for item in items {
+                write_contained_item(&mut w, item, *grid);
+            }
+            w.finish()
+        }
         ServerPacket::RemoveEntity { serial } => {
             let mut w = PacketWriter::fixed(0x1D, 5);
             w.write_serial(*serial);
@@ -1901,6 +2004,51 @@ fn encode_world_item(item: &GroundItem, layout: WorldItemLayout) -> Result<Vec<u
             w.finish()
         }
     }
+}
+
+/// `0x24`: what clients `>= 7.0.9.0` read after the gump id (ModernUO writes `0x7D`).
+const OPEN_CONTAINER_HIGH_SEAS_TRAILER: u16 = 0x007D;
+
+/// Bytes one item takes in `0x3C`: 19, or 20 with the grid index byte.
+fn contained_item_len(grid: bool) -> usize {
+    ADD_ITEM_TO_CONTAINER_LENGTH - 1 + usize::from(grid)
+}
+
+/// Writes one item of `0x25` or `0x3C` (everything after the packet header).
+fn write_contained_item(w: &mut PacketWriter, item: &ContainedItem, grid: bool) {
+    w.write_serial(item.serial);
+    w.write_u16_be(item.graphic);
+    w.write_u8(0); // graphic increment
+    w.write_u16_be(item.amount);
+    w.write_u16_be(item.x);
+    w.write_u16_be(item.y);
+    if grid {
+        w.write_u8(item.grid_index);
+    }
+    w.write_serial(item.container);
+    w.write_u16_be(item.hue);
+}
+
+fn read_contained_item(
+    r: &mut PacketReader<'_>,
+    grid: bool,
+) -> Result<ContainedItem, ProtocolError> {
+    let serial = r.read_serial()?;
+    let graphic = r.read_u16_be()?.wrapping_add(u16::from(r.read_u8()?));
+    let amount = r.read_u16_be()?;
+    let x = r.read_u16_be()?;
+    let y = r.read_u16_be()?;
+    let grid_index = if grid { r.read_u8()? } else { 0 };
+    Ok(ContainedItem {
+        serial,
+        graphic,
+        amount,
+        x,
+        y,
+        grid_index,
+        container: r.read_serial()?,
+        hue: r.read_u16_be()?,
+    })
 }
 
 fn decode_legacy_world_item(r: &mut PacketReader<'_>) -> Result<ServerPacket, ProtocolError> {
@@ -2308,6 +2456,42 @@ pub fn decode_server_packet(
         }
         0x1A => decode_legacy_world_item(&mut r),
         0xF3 => decode_world_item_f3(&mut r, version),
+        0x24 => {
+            let serial = r.read_serial()?;
+            let gump = r.read_u16_be()?;
+            let high_seas = version.high_seas();
+            if high_seas {
+                r.skip(2)?; // 0x007D
+            }
+            Ok(ServerPacket::OpenContainer {
+                serial,
+                gump,
+                high_seas,
+            })
+        }
+        0x25 => {
+            let grid = version.container_grid_lines();
+            Ok(ServerPacket::ContainerItem {
+                item: read_contained_item(&mut r, grid)?,
+                grid,
+            })
+        }
+        0x3C => {
+            let len = usize::from(r.read_u16_be()?);
+            let count = usize::from(r.read_u16_be()?);
+            let grid = version.container_grid_lines();
+            if len != 5 + count * contained_item_len(grid) {
+                return Err(ProtocolError::FieldOutOfRange {
+                    field: "0x3C item count",
+                    value: u32::try_from(count).unwrap_or(u32::MAX),
+                });
+            }
+            let mut items = Vec::with_capacity(count);
+            for _ in 0..count {
+                items.push(read_contained_item(&mut r, grid)?);
+            }
+            Ok(ServerPacket::ContainerContents { items, grid })
+        }
         0x1D => Ok(ServerPacket::RemoveEntity {
             serial: r.read_serial()?,
         }),
@@ -3214,6 +3398,130 @@ mod tests {
         }
     }
 
+    fn contained_item(serial: u32, grid_index: u8) -> ContainedItem {
+        ContainedItem {
+            serial: Serial::new(serial),
+            graphic: 0x0EED,
+            amount: 250,
+            x: 0x4F,
+            y: 0x6A,
+            grid_index,
+            container: Serial::new(0x4000_0001),
+            hue: 0x0481,
+        }
+    }
+
+    #[test]
+    fn open_container_0x24_adds_the_high_seas_trailer_from_7_0_9_0() {
+        let legacy = ServerPacket::OpenContainer {
+            serial: Serial::new(0x4000_0001),
+            gump: 0x003C,
+            high_seas: false,
+        };
+        let wire = encode_server_packet(&legacy).expect("encode 0x24");
+        assert_eq!(wire, [0x24, 0x40, 0x00, 0x00, 0x01, 0x00, 0x3C]);
+        assert_eq!(wire.len(), OPEN_CONTAINER_LENGTH);
+        assert_eq!(
+            decode_server_packet(&wire, ClientVersion::new(7, 0, 8, 99)),
+            Ok(legacy)
+        );
+
+        let high_seas = ServerPacket::OpenContainer {
+            serial: Serial::new(0x4000_0001),
+            gump: 0x003C,
+            high_seas: true,
+        };
+        let wire = encode_server_packet(&high_seas).expect("encode 0x24 HS");
+        assert_eq!(wire.len(), OPEN_CONTAINER_HIGH_SEAS_LENGTH);
+        assert_eq!(&wire[7..], &[0x00, 0x7D]);
+        assert_eq!(
+            decode_server_packet(&wire, ClientVersion::DEFAULT_CLASSIC_UO),
+            Ok(high_seas)
+        );
+        for cut in 1..wire.len() {
+            assert!(
+                decode_server_packet(&wire[..cut], ClientVersion::DEFAULT_CLASSIC_UO).is_err(),
+                "0x24 cut {cut}"
+            );
+        }
+    }
+
+    #[test]
+    fn container_item_0x25_writes_the_grid_index_from_6_0_1_7() {
+        let grid = ServerPacket::ContainerItem {
+            item: contained_item(0x4000_0002, 3),
+            grid: true,
+        };
+        let wire = encode_server_packet(&grid).expect("encode 0x25 grid");
+        assert_eq!(wire.len(), ADD_ITEM_TO_CONTAINER_GRID_LENGTH);
+        assert_eq!(&wire[..5], &[0x25, 0x40, 0x00, 0x00, 0x02]);
+        assert_eq!(&wire[7..14], &[0x00, 0x00, 0xFA, 0x00, 0x4F, 0x00, 0x6A]);
+        assert_eq!(wire[14], 3, "grid index before the container");
+        assert_eq!(&wire[15..19], &[0x40, 0x00, 0x00, 0x01]);
+        assert_eq!(
+            decode_server_packet(&wire, ClientVersion::DEFAULT_CLASSIC_UO),
+            Ok(grid)
+        );
+
+        let legacy = ServerPacket::ContainerItem {
+            item: contained_item(0x4000_0002, 0),
+            grid: false,
+        };
+        let old = ClientVersion::new(6, 0, 1, 6);
+        let wire = encode_server_packet(&legacy).expect("encode 0x25");
+        assert_eq!(wire.len(), ADD_ITEM_TO_CONTAINER_LENGTH);
+        assert_eq!(&wire[14..18], &[0x40, 0x00, 0x00, 0x01]);
+        assert_eq!(decode_server_packet(&wire, old), Ok(legacy));
+        for cut in 1..wire.len() {
+            assert!(
+                decode_server_packet(&wire[..cut], old).is_err(),
+                "0x25 cut {cut}"
+            );
+        }
+    }
+
+    #[test]
+    fn container_contents_0x3c_counts_its_items() {
+        for (grid, version) in [
+            (true, ClientVersion::DEFAULT_CLASSIC_UO),
+            (false, ClientVersion::new(5, 0, 9, 0)),
+        ] {
+            let index = u8::from(grid);
+            let packet = ServerPacket::ContainerContents {
+                items: vec![
+                    contained_item(0x4000_0002, index),
+                    contained_item(0x4000_0003, index),
+                ],
+                grid,
+            };
+            let wire = encode_server_packet(&packet).expect("encode 0x3C");
+            let each = if grid { 20 } else { 19 };
+            assert_eq!(wire.len(), 5 + 2 * each);
+            assert_eq!(&wire[..5], &[0x3C, 0x00, 5 + 2 * each as u8, 0x00, 0x02]);
+            assert_eq!(decode_server_packet(&wire, version), Ok(packet));
+            for cut in 1..wire.len() {
+                assert!(
+                    decode_server_packet(&wire[..cut], version).is_err(),
+                    "0x3C cut {cut}"
+                );
+            }
+        }
+        let empty = ServerPacket::ContainerContents {
+            items: Vec::new(),
+            grid: true,
+        };
+        let wire = encode_server_packet(&empty).expect("encode empty 0x3C");
+        assert_eq!(wire, [0x3C, 0x00, 0x05, 0x00, 0x00]);
+        assert_eq!(
+            decode_server_packet(&wire, ClientVersion::DEFAULT_CLASSIC_UO),
+            Ok(empty)
+        );
+        // A count the length does not hold is refused, not read past.
+        let mut lying = wire;
+        lying[4] = 0x01;
+        assert!(decode_server_packet(&lying, ClientVersion::DEFAULT_CLASSIC_UO).is_err());
+    }
+
     fn ground_item(direction: u8, hue: u16, flags: u8) -> GroundItem {
         GroundItem {
             serial: Serial::new(0x4000_0123),
@@ -3453,5 +3761,17 @@ mod tests {
             decode_server_packet(&multi, ClientVersion::DEFAULT_CLASSIC_UO),
             Err(ProtocolError::FieldOutOfRange { .. })
         ));
+    }
+
+    #[test]
+    fn resync_request_reads_classicuo_bytes_and_round_trips() {
+        // ClassicUO's Send_Resync: the id, then the fixed length zero-filled.
+        assert_eq!(
+            decode_client_packet(&[0x22, 0x00, 0x00]),
+            Ok(ClientPacket::ResyncRequest)
+        );
+        let wire = encode_client_packet(&ClientPacket::ResyncRequest).expect("encode");
+        assert_eq!(wire, vec![0x22, 0x00, 0x00]);
+        assert!(decode_client_packet(&[0x22, 0x00]).is_err());
     }
 }

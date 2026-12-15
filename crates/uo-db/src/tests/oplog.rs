@@ -653,6 +653,15 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             Err(CommandRejection::Failed),
         ),
         record(
+            GameCommand::GiveWornItem {
+                mobile: Serial::new(1),
+                layer: Layer::Backpack,
+                graphic: 0x0E75,
+                hue: 0,
+            },
+            Ok(()),
+        ),
+        record(
             GameCommand::SpawnMirrorSpirit {
                 name: "Shrine Wisp".to_string(),
                 body: 0x003A,
@@ -964,11 +973,12 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
     assert_eq!(
         kinds,
         [
-            100, 102, 102, 103, 101, 104, 105, 106, 104, 107, 108, 109, 110, 111, 111, 160, 161,
-            162, 163, 164, 140, 141, 142, 143, 120, 121, 122, 123, 124, 125, 150, 151, 152, 153
+            100, 102, 102, 103, 101, 104, 105, 106, 104, 107, 108, 109, 110, 111, 111, 112, 160,
+            161, 162, 163, 164, 140, 141, 142, 143, 120, 121, 122, 123, 124, 125, 150, 151, 152,
+            153
         ]
     );
-    let payloads: Vec<String> = (1..=34).map(|id| payload_of(&db, id)).collect();
+    let payloads: Vec<String> = (1..=35).map(|id| payload_of(&db, id)).collect();
     assert_eq!(
         payloads,
         [
@@ -1004,6 +1014,7 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
                 r#"{"item_type":"Nowhere","facet":3,"at":{"x":1,"y":2,"z":3},"amount":1,"#,
                 r#""result":"failed"}"#
             ),
+            r#"{"mobile":"0x00000001","layer":21,"graphic":3701,"hue":0,"result":"ok"}"#,
             concat!(
                 r#"{"name":"Shrine Wisp","body":58,"material_facet":0,"mirror_facet":3,"#,
                 r#""at":{"x":1495,"y":1629,"z":10},"phase_hue":1152,"anchor_strength":1000,"#,
@@ -1220,7 +1231,21 @@ fn physical_claims_and_item_agency_commands_round_trip_with_reserved_kinds() -> 
             GameCommand::DropItem {
                 mobile,
                 item,
-                target: DropTarget::Container { container },
+                target: DropTarget::Container {
+                    container,
+                    pos: None,
+                },
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::DropItem {
+                mobile,
+                item,
+                target: DropTarget::Container {
+                    container,
+                    pos: Some(Point3D::new(60, 80, 0)),
+                },
             },
             Ok(()),
         ),
@@ -1310,7 +1335,14 @@ fn physical_claims_and_item_agency_commands_round_trip_with_reserved_kinds() -> 
         stmt.query_map([], |row| row.get(0))?
             .collect::<Result<_, _>>()?
     };
-    assert_eq!(kinds, [130, 131, 131, 132, 133, 134, 135, 136, 137, 138]);
+    assert_eq!(
+        kinds,
+        [130, 131, 131, 131, 132, 133, 134, 135, 136, 137, 138]
+    );
+    // A container drop without a position keeps the payload it had before
+    // positions existed, so older logs read back unchanged.
+    assert!(!payload_of(&db, 3).contains("\"pos\""));
+    assert!(payload_of(&db, 4).contains(r#""pos":{"x":60,"y":80,"z":0}"#));
     assert_eq!(
         db.commands_after(0)?
             .into_iter()

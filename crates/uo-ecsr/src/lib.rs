@@ -36,7 +36,7 @@ pub use snapshot::{
 pub use spatial::{CELL_SIZE, GridCell, GridEntry, GridKind, SpatialGrid};
 pub use visibility::{ViewDiff, VisibilityTracker};
 pub use world::{
-    ClaimControl, ClaimInspection, EcsrError, EcsrWorld, GroundItemSnapshot, MAX_SEAL_QUALITY,
-    MirrorCascadeSummary, MirrorPhaseTransition, MobileSnapshot, SealVerdict, SerialAllocator,
-    WorldCensus, WornItem, is_valid_prefab_name,
+    ClaimControl, ClaimInspection, ContainedItemSnapshot, EcsrError, EcsrWorld, GroundItemSnapshot,
+    ItemRoot, MAX_SEAL_QUALITY, MirrorCascadeSummary, MirrorPhaseTransition, MobileSnapshot,
+    SealVerdict, SerialAllocator, WorldCensus, WornItem, is_valid_prefab_name,
 };
