@@ -3479,6 +3479,27 @@ mod tests {
     }
 
     #[test]
+    fn lift_reject_and_drop_ack_round_trip() {
+        let v = ClientVersion::DEFAULT_CLASSIC_UO;
+        for (reason, code) in [
+            (LiftRejectReason::CannotLift, 0),
+            (LiftRejectReason::OutOfRange, 1),
+            (LiftRejectReason::OutOfSight, 2),
+            (LiftRejectReason::NotYours, 3),
+            (LiftRejectReason::AlreadyHolding, 4),
+        ] {
+            let packet = ServerPacket::LiftReject { reason };
+            let wire = encode_server_packet(&packet).expect("encode");
+            assert_eq!(wire, vec![0x27, code]);
+            assert_eq!(decode_server_packet(&wire, v), Ok(packet));
+        }
+        assert!(decode_server_packet(&[0x27, 5], v).is_err());
+        let wire = encode_server_packet(&ServerPacket::DropAck).expect("encode");
+        assert_eq!(wire, vec![0x29]);
+        assert_eq!(decode_server_packet(&wire, v), Ok(ServerPacket::DropAck));
+    }
+
+    #[test]
     fn world_item_rejects_truncation_and_multis() {
         for (layout, version) in [
             (WorldItemLayout::Legacy, ClientVersion::new(6, 0, 14, 2)),
@@ -3510,26 +3531,5 @@ mod tests {
             decode_server_packet(&multi, ClientVersion::DEFAULT_CLASSIC_UO),
             Err(ProtocolError::FieldOutOfRange { .. })
         ));
-    }
-
-    #[test]
-    fn lift_reject_and_drop_ack_round_trip() {
-        let v = ClientVersion::DEFAULT_CLASSIC_UO;
-        for (reason, code) in [
-            (LiftRejectReason::CannotLift, 0),
-            (LiftRejectReason::OutOfRange, 1),
-            (LiftRejectReason::OutOfSight, 2),
-            (LiftRejectReason::NotYours, 3),
-            (LiftRejectReason::AlreadyHolding, 4),
-        ] {
-            let packet = ServerPacket::LiftReject { reason };
-            let wire = encode_server_packet(&packet).expect("encode");
-            assert_eq!(wire, vec![0x27, code]);
-            assert_eq!(decode_server_packet(&wire, v), Ok(packet));
-        }
-        assert!(decode_server_packet(&[0x27, 5], v).is_err());
-        let wire = encode_server_packet(&ServerPacket::DropAck).expect("encode");
-        assert_eq!(wire, vec![0x29]);
-        assert_eq!(decode_server_packet(&wire, v), Ok(ServerPacket::DropAck));
     }
 }
