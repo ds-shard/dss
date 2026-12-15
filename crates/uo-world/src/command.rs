@@ -412,6 +412,11 @@ pub(crate) fn execute(
                 .map(|()| None)
                 .map_err(|err| failed(command, &err)),
         },
+        GameCommand::ReturnHeldItem { mobile } => match world.rollback_held_item(*mobile) {
+            Ok(Some(_)) => Ok(None),
+            Ok(None) => Err(failed(command, &"nothing on the cursor to return")),
+            Err(err) => Err(failed(command, &err)),
+        },
         GameCommand::GiveWornItem {
             mobile,
             layer,

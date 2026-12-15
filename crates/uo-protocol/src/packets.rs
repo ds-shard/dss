@@ -160,6 +160,45 @@ pub struct SkillEntry {
     pub cap: u16,
 }
 
+/// Why a lift (`0x07`) or a drop (`0x08`) was refused, sent in `0x27`. The client puts the item
+/// back where it was lifted from and, for these five, prints the matching message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LiftRejectReason {
+    /// "You can not pick that up."
+    CannotLift,
+    /// "That is too far away."
+    OutOfRange,
+    /// "That is out of sight."
+    OutOfSight,
+    /// "That item does not belong to you. You'll have to steal it."
+    NotYours,
+    /// "You are already holding an item."
+    AlreadyHolding,
+}
+
+impl LiftRejectReason {
+    const fn to_wire(self) -> u8 {
+        match self {
+            Self::CannotLift => 0,
+            Self::OutOfRange => 1,
+            Self::OutOfSight => 2,
+            Self::NotYours => 3,
+            Self::AlreadyHolding => 4,
+        }
+    }
+
+    const fn from_wire(raw: u8) -> Option<Self> {
+        match raw {
+            0 => Some(Self::CannotLift),
+            1 => Some(Self::OutOfRange),
+            2 => Some(Self::OutOfSight),
+            3 => Some(Self::NotYours),
+            4 => Some(Self::AlreadyHolding),
+            _ => None,
+        }
+    }
+}
+
 /// What a `0x34` (Get Player Status) asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatusRequest {
@@ -766,6 +805,14 @@ pub enum ServerPacket {
         /// Serial to remove.
         serial: Serial,
     },
+    /// `0x27` (2 bytes): a lift or a drop was refused; the client puts the item back.
+    LiftReject {
+        /// Why, shown to the player as a system message.
+        reason: LiftRejectReason,
+    },
+    /// `0x29` (1 byte): the drop was accepted. Clients from 6.0.1.7 wait for it to clear the
+    /// item on the cursor.
+    DropAck,
     /// `0x3A` type `0x02` (dynamic): every skill of the player, with caps. Ends with a `0` id.
     SkillList {
         /// The skills, in wire order.
@@ -1717,6 +1764,12 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
             w.write_serial(*serial);
             w.finish()
         }
+        ServerPacket::LiftReject { reason } => {
+            let mut w = PacketWriter::fixed(0x27, 2);
+            w.write_u8(reason.to_wire());
+            w.finish()
+        }
+        ServerPacket::DropAck => PacketWriter::fixed(0x29, 1).finish(),
         ServerPacket::WarModeAck { war_mode } => {
             let mut w = PacketWriter::fixed(0x72, 5);
             w.write_u8(u8::from(*war_mode));
@@ -2489,6 +2542,16 @@ pub fn decode_server_packet(
         0x1D => Ok(ServerPacket::RemoveEntity {
             serial: r.read_serial()?,
         }),
+        0x27 => {
+            let raw = r.read_u8()?;
+            let reason =
+                LiftRejectReason::from_wire(raw).ok_or(ProtocolError::FieldOutOfRange {
+                    field: "0x27 lift reject reason",
+                    value: u32::from(raw),
+                })?;
+            Ok(ServerPacket::LiftReject { reason })
+        }
+        0x29 => Ok(ServerPacket::DropAck),
         0x72 => {
             let war_mode = r.read_u8()? != 0;
             r.skip(3)?;
@@ -3721,6 +3784,27 @@ mod tests {
             layout: WorldItemLayout::HighSeas,
         })
         .expect("0xF3 carries every graphic");
+    }
+
+    #[test]
+    fn lift_reject_and_drop_ack_round_trip() {
+        let v = ClientVersion::DEFAULT_CLASSIC_UO;
+        for (reason, code) in [
+            (LiftRejectReason::CannotLift, 0),
+            (LiftRejectReason::OutOfRange, 1),
+            (LiftRejectReason::OutOfSight, 2),
+            (LiftRejectReason::NotYours, 3),
+            (LiftRejectReason::AlreadyHolding, 4),
+        ] {
+            let packet = ServerPacket::LiftReject { reason };
+            let wire = encode_server_packet(&packet).expect("encode");
+            assert_eq!(wire, vec![0x27, code]);
+            assert_eq!(decode_server_packet(&wire, v), Ok(packet));
+        }
+        assert!(decode_server_packet(&[0x27, 5], v).is_err());
+        let wire = encode_server_packet(&ServerPacket::DropAck).expect("encode");
+        assert_eq!(wire, vec![0x29]);
+        assert_eq!(decode_server_packet(&wire, v), Ok(ServerPacket::DropAck));
     }
 
     #[test]

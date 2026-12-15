@@ -386,6 +386,7 @@ impl ChroniclerSidecar {
             GameCommand::SealDocument { .. }
             | GameCommand::LiftItem { .. }
             | GameCommand::DropItem { .. }
+            | GameCommand::ReturnHeldItem { .. }
             | GameCommand::EquipItem { .. }
                 if record.result.is_ok() =>
             {
