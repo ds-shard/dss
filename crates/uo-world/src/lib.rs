@@ -36,6 +36,7 @@ mod accounts;
 mod appearance;
 pub mod chronicler;
 mod command;
+mod containers;
 mod creatures;
 #[cfg(test)]
 mod equivalence;
@@ -519,6 +520,8 @@ struct SessionState {
     refused_character_requests: u8,
     /// Wire movement sequence tracker (`255 -> 1` wrap; resets to `0` on `0x20` or `0x21`).
     expected_move_seq: MoveSequence,
+    /// Containers this client opened (`0x24`), which get `0x25` and `0x1D` as items move.
+    open_containers: BTreeSet<Serial>,
 }
 
 impl Default for SessionState {
@@ -533,6 +536,7 @@ impl Default for SessionState {
             login_digest: None,
             refused_character_requests: 0,
             expected_move_seq: MoveSequence::INITIAL,
+            open_containers: BTreeSet::new(),
         }
     }
 }
@@ -1947,6 +1951,13 @@ impl ShardState {
 
         self.session_to_serial.insert(session, serial);
         self.serial_to_session.insert(serial, session);
+        if self
+            .sessions
+            .get(&session)
+            .is_some_and(|s| s.account.is_some())
+        {
+            self.ensure_backpack(serial);
+        }
 
         let snapshot = match self.world.mobile_snapshot(serial) {
             Ok(snap) => snap,
@@ -2511,11 +2522,16 @@ impl ShardState {
             return;
         };
         let prior_ground = self.world.ground_item(item).ok();
+        let prior_container = self.world.contained_item(item).ok();
         if self
             .apply_command(GameCommand::LiftItem { mobile, item })
             .is_err()
         {
             return;
+        }
+        if let Some(contained) = prior_container {
+            self.hide_from_container(session, contained.container, item)
+                .await;
         }
         if let Some(ground) = prior_ground {
             self.remove_ground_item_from_view(ground.facet, ground.pos, item)
@@ -2561,10 +2577,13 @@ impl ShardState {
                 facet: actor.facet,
                 pos: Point3D::new(x, y, z),
             }
+        } else if let Some(target) =
+            self.container_drop_target(mobile, target_serial, Point3D::new(x, y, 0))
+        {
+            target
         } else {
-            DropTarget::Container {
-                container: target_serial,
-            }
+            debug!(?session, %item, %target_serial, "0x08 drop on no container in reach");
+            return;
         };
         if self
             .apply_command(GameCommand::DropItem {
@@ -2572,10 +2591,15 @@ impl ShardState {
                 item,
                 target,
             })
-            .is_ok()
-            && matches!(target, DropTarget::Ground { .. })
+            .is_err()
         {
-            self.announce_item(item).await;
+            return;
+        }
+        match target {
+            DropTarget::Ground { .. } => self.announce_item(item).await,
+            DropTarget::Container { container, .. } => {
+                self.show_in_container(container, item).await;
+            }
         }
     }
 
@@ -2688,8 +2712,13 @@ impl ShardState {
         .await;
     }
 
-    /// `0x06`: double-clicking a person in view, or the paperdoll button, opens a paperdoll.
+    /// `0x06`: double-clicking a person in view, or the paperdoll button, opens a paperdoll;
+    /// double-clicking a container opens it.
     async fn handle_double_click(&mut self, session: SessionId, serial: Serial, paperdoll: bool) {
+        if !paperdoll && serial.is_item() {
+            self.open_container(session, serial).await;
+            return;
+        }
         let target = if paperdoll {
             match self.session_to_serial.get(&session) {
                 Some(&own) => own,
@@ -3245,7 +3274,7 @@ mod tests {
     use uo_crypto::huffman::HuffmanDecoder;
     use uo_data::FacetImages;
     use uo_ecsr::{PlayerCharacter, SnapshotComponent, Temper};
-    use uo_protocol::{decode_server_packet, encode_client_packet};
+    use uo_protocol::{ContainedItem, decode_server_packet, encode_client_packet};
     use uo_types::packet_table::{PacketLength, PacketLengthTable};
     use uo_types::{Layer, Notoriety};
 
@@ -4089,6 +4118,8 @@ mod tests {
         others: Vec<(Serial, Vec<Worn>)>,
         /// Items on the ground shown with `0x1A`/`0xF3` during entry, and their layout.
         ground: Vec<(GroundItem, WorldItemLayout)>,
+        /// The serial of the backpack the character wears, if it wears one.
+        backpack: Option<Serial>,
     }
 
     /// A worn item as a test compares it: layer, graphic, hue.
@@ -4122,6 +4153,7 @@ mod tests {
         let mut worn = Vec::new();
         let mut others = Vec::new();
         let mut ground = Vec::new();
+        let mut backpack = None;
         loop {
             let packet = reader.read_packet().await?;
             if let ServerPacket::MobileIncoming { serial: other, .. } = packet
@@ -4133,12 +4165,17 @@ mod tests {
             }
             match packet {
                 ServerPacket::WornItem {
+                    serial: item,
                     layer,
                     graphic,
                     hue,
                     mobile,
-                    ..
-                } if mobile == serial && others.is_empty() => worn.push((layer, graphic, hue)),
+                } if mobile == serial && others.is_empty() => {
+                    if layer == Layer::Backpack {
+                        backpack = Some(item);
+                    }
+                    worn.push((layer, graphic, hue));
+                }
                 ServerPacket::WorldItem { item, layout } => ground.push((item, layout)),
                 ServerPacket::LoginComplete => break,
                 other => return Err(format!("expected 0x2E, 0x78, 0x1A or 0x55, got {other:?}")),
@@ -4153,6 +4190,7 @@ mod tests {
             worn,
             others,
             ground,
+            backpack,
         })
     }
 
@@ -4604,6 +4642,7 @@ mod tests {
             [
                 (Layer::Shirt, 0x1517, 0x0030),
                 (Layer::Hair, 0x203B, 1120),
+                (Layer::Backpack, 0x0E75, 0),
                 (Layer::OuterLegs, 0x1516, 0x0040),
             ]
         );
@@ -6015,6 +6054,230 @@ mod tests {
         }
 
         shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
+    /// Lifts `item` with a `0x07` and drops it with an `0x08` on `target` at `(x, y)`.
+    async fn lift_and_drop(
+        reader: &mut GameReader,
+        ver: ClientVersion,
+        item: Serial,
+        target: Serial,
+        (x, y): (u16, u16),
+    ) -> Result<(), String> {
+        let mut bytes = vec![0x07u8];
+        bytes.extend_from_slice(&item.raw().to_be_bytes());
+        bytes.extend_from_slice(&1u16.to_be_bytes());
+        bytes.push(0x08);
+        bytes.extend_from_slice(&item.raw().to_be_bytes());
+        bytes.extend_from_slice(&x.to_be_bytes());
+        bytes.extend_from_slice(&y.to_be_bytes());
+        bytes.push(0);
+        if ver.container_grid_lines() {
+            bytes.push(0);
+        }
+        bytes.extend_from_slice(&target.raw().to_be_bytes());
+        reader
+            .stream
+            .write_all(&bytes)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    /// The next `0x25` `reader` gets, skipping the `0x1D` a lift off the ground sends.
+    async fn next_container_item(reader: &mut GameReader) -> Result<ContainedItem, String> {
+        loop {
+            match reader.read_packet().await? {
+                ServerPacket::ContainerItem { item, .. } => return Ok(item),
+                ServerPacket::RemoveEntity { .. } => {}
+                other => return Err(format!("expected 0x25, got {other:?}")),
+            }
+        }
+    }
+
+    /// A new character wears a backpack; double-clicking it opens it (`0x24` and `0x3C`), and
+    /// an item dropped in it, at a spot or on the player, shows up there (`0x25`) and stays.
+    #[tokio::test]
+    async fn a_backpack_opens_and_takes_items() -> Result<(), String> {
+        let (dir, path) = temp_db("backpack")?;
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.db_path = Some(path);
+        let (facet, spawn) = cfg.spawn;
+        cfg.item_types = vec![ItemType {
+            item_type: "TestDeed".to_string(),
+            name: "deed".to_string(),
+            graphic: 0x14EF,
+            hue: 0,
+            weight: 1,
+        }];
+        let at = Point3D::new(spawn.x + 1, spawn.y, spawn.z);
+        cfg.items = vec![ItemPlacement {
+            item_type: "TestDeed".to_string(),
+            facet,
+            at,
+            amount: 1,
+            hue: None,
+        }];
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        let (mut reader, ann) = login_entry(shard.local_addr, "Ann", "pw", ver).await?;
+        let pack = ann.backpack.ok_or("a new character wears a backpack")?;
+        assert!(ann.worn.contains(&(Layer::Backpack, 0x0E75, 0)));
+        let deed = ann
+            .ground
+            .iter()
+            .find(|(item, _)| item.pos == at)
+            .map(|(item, _)| item.serial)
+            .ok_or("the deed lies at the player's feet")?;
+        while maybe_packet(&mut reader).await?.is_some() {}
+
+        let open = ClientPacket::DoubleClick {
+            serial: pack,
+            paperdoll: false,
+        };
+        send(&mut reader, &open).await?;
+        assert_eq!(
+            reader.read_packet().await?,
+            ServerPacket::OpenContainer {
+                serial: pack,
+                gump: 0x3C,
+                high_seas: ver.high_seas(),
+            }
+        );
+        assert_eq!(
+            reader.read_packet().await?,
+            ServerPacket::ContainerContents {
+                items: Vec::new(),
+                grid: ver.container_grid_lines(),
+            }
+        );
+
+        // Dropped at a spot in the open backpack, the deed is drawn where it was put.
+        lift_and_drop(&mut reader, ver, deed, pack, (60, 80)).await?;
+        let shown = ContainedItem {
+            serial: deed,
+            graphic: 0x14EF,
+            amount: 1,
+            x: 60,
+            y: 80,
+            grid_index: 0,
+            container: pack,
+            hue: 0,
+        };
+        assert_eq!(next_container_item(&mut reader).await?, shown);
+
+        // Dropped off the gump, it is moved back inside it.
+        lift_and_drop(&mut reader, ver, deed, pack, (500, 0)).await?;
+        let clamped = next_container_item(&mut reader).await?;
+        assert_eq!((clamped.x, clamped.y), (186, 65));
+
+        // Dropped on the player, it goes in the backpack too, and the backpack lists it.
+        lift_and_drop(&mut reader, ver, deed, ann.serial, (0, 0)).await?;
+        let on_player = next_container_item(&mut reader).await?;
+        assert_eq!(on_player.container, pack);
+        send(&mut reader, &open).await?;
+        assert!(matches!(
+            reader.read_packet().await?,
+            ServerPacket::OpenContainer { serial, .. } if serial == pack
+        ));
+        assert_eq!(
+            reader.read_packet().await?,
+            ServerPacket::ContainerContents {
+                items: vec![on_player],
+                grid: ver.container_grid_lines(),
+            }
+        );
+
+        // A deed is no container: it does not open.
+        let poke = ClientPacket::DoubleClick {
+            serial: deed,
+            paperdoll: false,
+        };
+        send(&mut reader, &poke).await?;
+        assert_eq!(maybe_packet(&mut reader).await?, None);
+        drop(reader);
+        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// A character made before backpacks were part of the starting outfit gets one, through
+    /// the op-log, the next time it logs in; one that has a backpack gets no second one.
+    #[tokio::test]
+    async fn an_old_character_gets_a_backpack_at_login() -> Result<(), String> {
+        let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+        let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+        let (tx, _rx) = mpsc::channel(256);
+        let mut state = ShardState::new(
+            ShardConfig::default(),
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence {
+                db: Some(db),
+                world,
+                tick,
+            },
+        );
+        let old = state
+            .apply_command(GameCommand::CreateCharacter {
+                account: 7,
+                slot: 0,
+                name: "Old".to_string(),
+                look: None,
+            })
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("a character")?;
+        let packs = |state: &ShardState| -> Vec<Serial> {
+            state
+                .world
+                .worn_items(old)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|worn| worn.layer == Layer::Backpack)
+                .map(|worn| worn.serial)
+                .collect()
+        };
+        assert!(packs(&state).is_empty());
+
+        let session = SessionId(9);
+        state.sessions.entry(session).or_default().account = Some(7);
+        state
+            .handle_login_character(session, "Old".to_string(), 0)
+            .await;
+        let first = packs(&state);
+        assert_eq!(first.len(), 1, "one backpack after the login");
+        state.handle_disconnect(session).await;
+        state.sessions.entry(session).or_default().account = Some(7);
+        state
+            .handle_login_character(session, "Old".to_string(), 0)
+            .await;
+        assert_eq!(
+            packs(&state),
+            first,
+            "a second login keeps the same backpack"
+        );
+        state.run_tick(0.05).await;
+
+        let db = state.db.as_ref().ok_or("a database")?;
+        let given: Vec<CommandRecord> = db
+            .commands_after(0)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|logged| logged.record)
+            .filter(|record| matches!(record.command, GameCommand::GiveWornItem { .. }))
+            .collect();
+        assert_eq!(
+            given,
+            [CommandRecord {
+                command: GameCommand::GiveWornItem {
+                    mobile: old,
+                    layer: Layer::Backpack,
+                    graphic: 0x0E75,
+                    hue: 0,
+                },
+                result: Ok(()),
+            }]
+        );
         Ok(())
     }
 }
