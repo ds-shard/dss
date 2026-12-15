@@ -1,0 +1,226 @@
+//! `uo-bench`: runs a load scenario against a `uo-server` binary, or compares runs (RFC-0022).
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use uo_bench::compare::any_worse;
+use uo_bench::{CompareOptions, RunOptions, RunReport, Scenario, markdown, run};
+
+const USAGE: &str = "\
+Usage:
+  uo-bench run --server <uo-server binary> --scenario <file.toml> --out <report.json>
+               [--label <name>] [--keep]
+  uo-bench compare --base <report.json>... --head <report.json>...
+               [--base-name <name>] [--head-name <name>] [--threshold <percent>]
+               [--out <report.md>] [--fail-on-worse]
+
+run      starts the server, brings the scenario's bots to steady state, measures, and writes
+         one report. --keep leaves the run's directory (database, server log, metrics).
+compare  prints a Markdown table of the median of each side's runs. --fail-on-worse exits
+         with status 2 when a metric got worse past the threshold (default 5%).";
+
+#[derive(Debug)]
+enum Cli {
+    Run {
+        options: RunOptions,
+        out: PathBuf,
+    },
+    Compare {
+        base: Vec<PathBuf>,
+        head: Vec<PathBuf>,
+        options: CompareOptions,
+        out: Option<PathBuf>,
+        fail_on_worse: bool,
+    },
+}
+
+fn value(
+    args: &mut std::iter::Peekable<impl Iterator<Item = String>>,
+    flag: &str,
+) -> Result<String, String> {
+    args.next().ok_or_else(|| format!("{flag} needs a value"))
+}
+
+fn parse(args: Vec<String>) -> Result<Cli, String> {
+    let mut args = args.into_iter().peekable();
+    let command = args.next().ok_or("missing command")?;
+    match command.as_str() {
+        "run" => {
+            let (mut server, mut scenario, mut out) = (None, None, None);
+            let mut label = "run".to_string();
+            let mut keep = false;
+            while let Some(flag) = args.next() {
+                match flag.as_str() {
+                    "--server" => server = Some(PathBuf::from(value(&mut args, &flag)?)),
+                    "--scenario" => scenario = Some(PathBuf::from(value(&mut args, &flag)?)),
+                    "--out" => out = Some(PathBuf::from(value(&mut args, &flag)?)),
+                    "--label" => label = value(&mut args, &flag)?,
+                    "--keep" => keep = true,
+                    other => return Err(format!("unknown flag {other}")),
+                }
+            }
+            let scenario = Scenario::load(&scenario.ok_or("run needs --scenario")?)?;
+            Ok(Cli::Run {
+                options: RunOptions {
+                    server: server.ok_or("run needs --server")?,
+                    scenario,
+                    label,
+                    keep,
+                },
+                out: out.ok_or("run needs --out")?,
+            })
+        }
+        "compare" => {
+            let (mut base, mut head) = (Vec::new(), Vec::new());
+            let mut options = CompareOptions::default();
+            let mut out = None;
+            let mut fail_on_worse = false;
+            while let Some(flag) = args.next() {
+                match flag.as_str() {
+                    "--base" | "--head" => {
+                        let side = if flag == "--base" {
+                            &mut base
+                        } else {
+                            &mut head
+                        };
+                        while let Some(path) = args.next_if(|a| !a.starts_with("--")) {
+                            side.push(PathBuf::from(path));
+                        }
+                    }
+                    "--base-name" => options.base_name = value(&mut args, &flag)?,
+                    "--head-name" => options.head_name = value(&mut args, &flag)?,
+                    "--threshold" => {
+                        options.threshold_pct = value(&mut args, &flag)?
+                            .parse()
+                            .map_err(|e| format!("--threshold: {e}"))?;
+                    }
+                    "--out" => out = Some(PathBuf::from(value(&mut args, &flag)?)),
+                    "--fail-on-worse" => fail_on_worse = true,
+                    other => return Err(format!("unknown flag {other}")),
+                }
+            }
+            if base.is_empty() || head.is_empty() {
+                return Err("compare needs at least one --base and one --head report".to_string());
+            }
+            Ok(Cli::Compare {
+                base,
+                head,
+                options,
+                out,
+                fail_on_worse,
+            })
+        }
+        "-h" | "--help" | "help" => Err(String::new()),
+        other => Err(format!("unknown command {other}")),
+    }
+}
+
+fn load_all(paths: &[PathBuf]) -> Result<Vec<RunReport>, String> {
+    paths.iter().map(|p| RunReport::load(p)).collect()
+}
+
+async fn main_inner(cli: Cli) -> Result<ExitCode, String> {
+    match cli {
+        Cli::Run { options, out } => {
+            let report = run(&options).await?;
+            report.save(&out)?;
+            eprintln!(
+                "[bench] {} '{}': {} of {} bots, {:.1} s measured -> {}",
+                report.label,
+                report.scenario,
+                report.bots_in_world,
+                report.bots_planned,
+                report.measured_s,
+                out.display()
+            );
+            for note in &report.notes {
+                eprintln!("[bench] note: {note}");
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Cli::Compare {
+            base,
+            head,
+            options,
+            out,
+            fail_on_worse,
+        } => {
+            let (base, head) = (load_all(&base)?, load_all(&head)?);
+            let md = markdown(&base, &head, &options);
+            match out {
+                Some(path) => std::fs::write(&path, &md)
+                    .map_err(|e| format!("writing {}: {e}", path.display()))?,
+                None => print!("{md}"),
+            }
+            if fail_on_worse && any_worse(&base, &head, options.threshold_pct) {
+                return Ok(ExitCode::from(2));
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+    }
+}
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    let cli = match parse(std::env::args().skip(1).collect()) {
+        Ok(cli) => cli,
+        Err(error) => {
+            if !error.is_empty() {
+                eprintln!("error: {error}");
+            }
+            eprintln!("{USAGE}");
+            return ExitCode::from(64);
+        }
+    };
+    match main_inner(cli).await {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn compare_takes_several_reports_per_side() -> Result<(), String> {
+        let cli = parse(args(&[
+            "compare",
+            "--base",
+            "a.json",
+            "b.json",
+            "--head",
+            "c.json",
+            "--threshold",
+            "3",
+        ]))?;
+        let Cli::Compare {
+            base,
+            head,
+            options,
+            ..
+        } = cli
+        else {
+            return Err("not compare".to_string());
+        };
+        assert_eq!(base.len(), 2);
+        assert_eq!(head.len(), 1);
+        assert!((options.threshold_pct - 3.0).abs() < 1e-9);
+        Ok(())
+    }
+
+    #[test]
+    fn bad_command_lines_are_refused() {
+        assert!(parse(args(&[])).is_err());
+        assert!(parse(args(&["compare", "--base", "a.json"])).is_err());
+        assert!(parse(args(&["run", "--server"])).is_err());
+        assert!(parse(args(&["frobnicate"])).is_err());
+    }
+}

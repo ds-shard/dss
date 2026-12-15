@@ -38,5 +38,5 @@ pub use visibility::{ViewDiff, VisibilityTracker};
 pub use world::{
     ClaimControl, ClaimInspection, EcsrError, EcsrWorld, GroundItemSnapshot, MAX_SEAL_QUALITY,
     MirrorCascadeSummary, MirrorPhaseTransition, MobileSnapshot, SealVerdict, SerialAllocator,
-    WornItem, is_valid_prefab_name,
+    WorldCensus, WornItem, is_valid_prefab_name,
 };

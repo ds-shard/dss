@@ -1,0 +1,17 @@
+# The town crowd with 100 ground items in view: every bot is sent every item on entry, so
+# the cost of an item (memory, wire bytes, view updates) shows next to the creatures'.
+# Needs a server with RFC-0021 ground items; older binaries reject the config.
+description = "50 bots, 60 creatures and 100 ground items around the spawn point"
+
+[run]
+warmup_s = 5
+measure_s = 30
+
+[load]
+bots = 50
+spread = 0
+wander = 10
+speech_interval_ms = 10000
+
+[server]
+config = "items.server.toml"

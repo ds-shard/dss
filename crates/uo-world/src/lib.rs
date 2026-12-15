@@ -42,6 +42,7 @@ mod equivalence;
 mod history;
 mod items;
 mod login_guard;
+pub mod metrics;
 pub mod minds;
 mod replay;
 
@@ -58,6 +59,7 @@ use creatures::Wander;
 pub use history::{TimelineStart, WorldAtTick, branches, world_at_tick};
 pub use items::{ItemPlacement, ItemType};
 use login_guard::{LoginGuard, Refusal};
+pub use metrics::{Histogram, MetricsLine, ShardMetrics};
 pub use minds::{
     BudgetMetrics, CalibratedChoiceProvider, DigestItem, DigestMobile, DigestRelation,
     MindBudgetConfig, MindDecision, MindProvider, MindScheduler, ObservationDigest, RulesProvider,
@@ -359,9 +361,17 @@ pub struct ShardHandle {
     pub local_addr: SocketAddr,
     shutdown_tx: watch::Sender<bool>,
     done_rx: Option<oneshot::Receiver<()>>,
+    metrics_rx: watch::Receiver<ShardMetrics>,
 }
 
 impl ShardHandle {
+    /// The shard's measurements (RFC-0022): a new snapshot every
+    /// [`metrics::PUBLISH_EVERY_TICKS`] ticks and a last one after the shutdown save.
+    #[must_use]
+    pub fn metrics(&self) -> watch::Receiver<ShardMetrics> {
+        self.metrics_rx.clone()
+    }
+
     /// Triggers graceful shutdown of the shard loop and underlying TCP listener.
     pub fn shutdown(&self) {
         let _ = self.shutdown_tx.send(true);
@@ -405,6 +415,7 @@ pub async fn spawn_shard(mut config: ShardConfig) -> io::Result<ShardHandle> {
     let (start_tx, start_rx) = oneshot::channel::<(uo_net::NetHandle, SocketAddr, Ipv4Addr)>();
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let (done_tx, done_rx) = oneshot::channel();
+    let (metrics_tx, metrics_rx) = watch::channel(ShardMetrics::new(config.tick_interval));
 
     let shard_config = config.clone();
     thread::Builder::new()
@@ -452,7 +463,10 @@ pub async fn spawn_shard(mut config: ShardConfig) -> io::Result<ShardHandle> {
                     local_addr,
                     advertise_ip,
                     net_handle,
-                    shutdown_rx,
+                    LoopControl {
+                        shutdown_rx,
+                        metrics_tx,
+                    },
                     Persistence { db, world, tick },
                     &seeds,
                 )
@@ -484,6 +498,7 @@ pub async fn spawn_shard(mut config: ShardConfig) -> io::Result<ShardHandle> {
         local_addr,
         shutdown_tx,
         done_rx: Some(done_rx),
+        metrics_rx,
     })
 }
 
@@ -594,6 +609,9 @@ struct ShardState {
     next_spawn_check: u64,
     /// The tick at which the shard next defines its item types and fills its placements.
     next_item_check: u64,
+    /// What the shard measures about itself (RFC-0022). Write-only: the simulation never
+    /// reads it.
+    metrics: ShardMetrics,
     /// Pure fact-driven wake queue and protagonist homeostasis scheduler (RFC-0018).
     mind_scheduler: MindScheduler,
     /// Model-agnostic decision provider (RFC-0018 §4).
@@ -647,6 +665,7 @@ impl ShardState {
             world.set_fact_recording(true);
         }
         let (checks_tx, checks_rx) = mpsc::unbounded_channel();
+        let metrics = ShardMetrics::new(config.tick_interval);
         Self {
             config,
             local_addr,
@@ -671,6 +690,7 @@ impl ShardState {
             wander: Wander::default(),
             next_spawn_check: 0,
             next_item_check: 0,
+            metrics,
             mind_scheduler: MindScheduler::new(),
             mind_provider: ActiveMindProvider::Calibrated(CalibratedChoiceProvider::new(
                 0x0018_2026,
@@ -678,6 +698,17 @@ impl ShardState {
             )),
             mind_dispatch_per_tick: 16,
         }
+    }
+
+    /// A snapshot of the metrics with the gauges set from the world as it is now.
+    fn metrics_snapshot(&mut self) -> ShardMetrics {
+        self.metrics.set_gauges(
+            self.tick,
+            self.sessions.len(),
+            self.serial_to_session.len(),
+            self.world.census(),
+        );
+        self.metrics.clone()
     }
 
     /// Saves the world (minus guest mobiles) as a checkpoint at the current tick when a
@@ -736,6 +767,7 @@ impl ShardState {
     /// the running tick's op-log batch. Returns the mobile it created, if any. This and
     /// `progress` are the only ways the shard changes the world.
     fn apply_command(&mut self, command: GameCommand) -> Result<Option<Serial>, CommandRejection> {
+        self.metrics.commands_applied += 1;
         // Facts recorded before the command are not its effects.
         self.collect_uncaused_facts();
         if matches!(command, GameCommand::AssignMind { .. }) && !self.world.is_recording_facts() {
@@ -812,6 +844,7 @@ impl ShardState {
             self.save_world();
             return;
         }
+        self.metrics.oplog_entries += u64::try_from(entries.len()).unwrap_or(u64::MAX);
         if let Err(err) = db.append_tick(self.tick, &entries) {
             error!(%err, tick = self.tick, "op-log append failed; saving a checkpoint instead");
             if !self.save_world() {
@@ -977,20 +1010,34 @@ impl ShardState {
 
     /// Runs one simulation tick: applies every queued event in arrival order, then advances
     /// the Flecs world by the fixed `dt_secs` (RFC-0008 §2).
+    ///
+    /// Each step is timed as a named phase of [`ShardMetrics::phases_us`] (RFC-0022); a new
+    /// step gets a phase of its own.
     async fn run_tick(&mut self, dt_secs: f32) {
+        let start = std::time::Instant::now();
+        let mut lap = start;
         while let Some((_seq, event)) = self.inbox.pop_front() {
+            self.metrics.events_applied += 1;
             match event {
                 ShardEvent::Net(event) => self.handle_event(event).await,
                 ShardEvent::Password(check) => self.handle_password_check(check).await,
             }
         }
+        self.metrics.lap("events", &mut lap);
         self.run_items().await;
+        self.metrics.lap("items", &mut lap);
         self.run_creatures().await;
+        self.metrics.lap("creatures", &mut lap);
         self.run_chemistry().await;
+        self.metrics.lap("chemistry", &mut lap);
         self.run_minds().await;
+        self.metrics.lap("minds", &mut lap);
         self.world.progress(dt_secs);
+        self.metrics.lap("progress", &mut lap);
         self.tick += 1;
         self.flush_tick();
+        self.metrics.lap("oplog", &mut lap);
+        self.metrics.finish_tick(start);
     }
 
     async fn run_chemistry(&mut self) {
@@ -2793,15 +2840,25 @@ fn leave_command(account: Option<u64>, mobile: Serial) -> GameCommand {
     }
 }
 
+/// The shard loop's links to its owner: the shutdown signal in, the metrics out (RFC-0022).
+struct LoopControl {
+    shutdown_rx: watch::Receiver<bool>,
+    metrics_tx: watch::Sender<ShardMetrics>,
+}
+
 async fn run_shard_loop(
     config: ShardConfig,
     local_addr: SocketAddr,
     advertise_ip: Ipv4Addr,
     mut net_handle: uo_net::NetHandle,
-    mut shutdown_rx: watch::Receiver<bool>,
+    control: LoopControl,
     persistence: Persistence,
     seeds: &[(u64, Vec<String>)],
 ) {
+    let LoopControl {
+        mut shutdown_rx,
+        metrics_tx,
+    } = control;
     let dt_secs = config.tick_interval.as_secs_f32().max(0.001);
     let tick_interval = config.tick_interval.max(Duration::from_millis(1));
     let max_catch_up = config.max_catch_up_ticks;
@@ -2832,8 +2889,12 @@ async fn run_shard_loop(
                     next_tick_deadline(deadline, Instant::now(), tick_interval, max_catch_up);
                 if skipped > 0 {
                     warn!(tick = state.tick, skipped, "shard loop fell behind; skipped ticks");
+                    state.metrics.ticks_skipped += skipped;
                 }
                 deadline = next;
+                if state.tick.is_multiple_of(metrics::PUBLISH_EVERY_TICKS) {
+                    metrics_tx.send_replace(state.metrics_snapshot());
+                }
             }
             maybe_event = net_handle.events_rx.recv() => {
                 match maybe_event {
@@ -2846,9 +2907,12 @@ async fn run_shard_loop(
             }
             Some(check) = state.checks_rx.recv() => state.enqueue_check(check),
             _ = autosave.tick(), if state.db.is_some() => {
+                let started = std::time::Instant::now();
                 if state.save_world() {
                     state.compact_history();
                 }
+                state.metrics.autosaves += 1;
+                state.metrics.autosave_us.record_duration(started.elapsed());
             }
         }
     }
@@ -2863,6 +2927,7 @@ async fn run_shard_loop(
         state.run_tick(dt_secs).await;
     }
     state.save_world();
+    metrics_tx.send_replace(state.metrics_snapshot());
     net_handle.shutdown();
 }
 
@@ -4180,6 +4245,53 @@ mod tests {
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let path = dir.join("world.db");
         Ok((dir, path))
+    }
+
+    /// RFC-0022: the loop publishes its measurements while it runs and once more at shutdown,
+    /// with the census of the world and every tick phase.
+    #[tokio::test]
+    async fn the_shard_publishes_its_metrics() -> Result<(), String> {
+        let (dir, path) = temp_db("metrics")?;
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.db_path = Some(path);
+        cfg.tick_interval = Duration::from_millis(5);
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let mut rx = shard.metrics();
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        let (mut ann, _serial, _) = login_as(shard.local_addr, "Ann", "secret", ver).await?;
+        assert!(matches!(
+            send_move(&mut ann, Direction::East, 0).await?,
+            ServerPacket::MoveAck { .. }
+        ));
+        let seen = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if rx.changed().await.is_err() {
+                    return None;
+                }
+                let m = rx.borrow_and_update().clone();
+                if m.players_in_world == 1 && m.commands_applied >= 2 {
+                    return Some(m);
+                }
+            }
+        })
+        .await
+        .map_err(|_| "no metrics with the player in the world".to_string())?
+        .ok_or("metrics channel closed")?;
+        assert_eq!(seen.tick_interval_us, 5_000);
+        assert_eq!(seen.tick_us.count(), seen.ticks_run);
+        for phase in ["events", "creatures", "progress", "oplog"] {
+            assert!(seen.phases_us.contains_key(phase), "phase {phase}");
+        }
+        assert!(seen.events_applied > 0 && seen.oplog_entries > 0);
+        assert!(seen.census.serials >= 1 && seen.census.tables > 0);
+        drop(ann);
+        shard.shutdown_and_wait().await;
+        assert!(
+            rx.borrow().ticks_run >= seen.ticks_run,
+            "a last snapshot at shutdown"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     /// RFC-0012: the first login creates the account with its password; the character it gets

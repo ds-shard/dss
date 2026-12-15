@@ -31,3 +31,4 @@ If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same
 | [0019](0019-creatures-that-wander.md) | Creatures That Spawn and Wander | Accepted |
 | [0020](0020-reflexes.md) | Reflexes: Creatures That Notice Players | Accepted |
 | [0021](0021-items-on-the-ground.md) | Items on the Ground | Accepted |
+| [0022](0022-performance-pipeline.md) | A Performance Pipeline That Compares Two Revisions | Accepted |

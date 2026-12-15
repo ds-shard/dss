@@ -20,6 +20,7 @@ Per-crate `crates/<crate>/AGENTS.md` files carry local hard facts and take **pre
 | Automation & Merge | Local `/check` === `cargo xtask check` === `ci.yml`; autonomous merge via `land` label + auditable waivers | [RFC-0003](docs/rfcs/0003-agent-governance-and-land.md) |
 | Design Pillars | Procedural worlds (streaming + offline), rootless ECSR, AI/ML/JEV actors behind one `GameCommand → ObservationDigest` bus, material physics (no item-vs-item branches), flat-ontology actants, op-log deep time, legible AI causality | [RFC-0006](docs/rfcs/0006-design-pillars.md) |
 | Parallel Agents | One issue → branch → worktree → PR; guarded shared root; specialist subagents; agent teams for cross-crate work; `land` + watch | [RFC-0007](docs/rfcs/0007-autonomous-agent-swarm.md) |
+| Performance | Changes are compared under synthetic load (bots + creatures) from three sides: `/proc`, write-only shard metrics, and client round trips; CI reports, never gates | [RFC-0022](docs/rfcs/0022-performance-pipeline.md) |
 
 ---
 
@@ -39,7 +40,8 @@ Every crate listed here MUST have its own `crates/<name>/AGENTS.md`.
 | `uo-ecsr` | Flecs v4 world, components, Entity-Entity relationships, `Serial <-> Entity` index, movement & AOI queries | `uo-types` |
 | `uo-world` | Deterministic shard loop bridging `NetEvent` <-> ECSR world <-> `NetCommand` (auth, login, terrain-resolved movement, speech, persistence) | `uo-types`, `uo-protocol`, `uo-net`, `uo-ecsr`, `uo-data`, `uo-db` |
 | `uo-server` | Thin CLI binary wiring config, tracing, `uo-net`, and `uo-world` | `uo-types`, `uo-net`, `uo-world` |
-| `uo-smoke` | Headless ClassicUO wire-protocol smoke client used in local checks and `smoke.yml` | `uo-types`, `uo-crypto`, `uo-protocol`, `uo-net`, `uo-world` |
+| `uo-smoke` | Headless ClassicUO wire-protocol smoke client used in local checks and `smoke.yml`; its `WireClient` library is shared with `uo-bench` | `uo-types`, `uo-crypto`, `uo-protocol`, `uo-net`, `uo-world` |
+| `uo-bench` | Load bots, `/proc` sampling and run/compare reports for the performance pipeline (`cargo xtask perf`, `perf.yml`) | `uo-types`, `uo-protocol`, `uo-smoke`, `uo-world` |
 
 ---
 
@@ -76,6 +78,7 @@ Every crate listed here MUST have its own `crates/<name>/AGENTS.md`.
 - Guards only (fast, <1s): `cargo xtask guards` — `CLAUDE.md` is exactly `@AGENTS.md`; doc budgets (root `AGENTS.md` ≤ 14 KiB, crate `AGENTS.md` ≤ 8 KiB); every §2 crate is a workspace member with its own `AGENTS.md`; §2 dependency boundaries; no `HashMap`/`HashSet` in `uo-ecsr`/`uo-world` (RFC-0008); the agent git-guard hook self-test. A new crate needs its §2 row, its `AGENTS.md` and its workspace entry in the same change.
 - One crate / one test: `cargo test -p <crate>` / `cargo test -p <crate> <test_name_substring>`
 - End-to-end wire smoke test: `cargo xtask smoke`
+- Compare two revisions under load (RFC-0022): `cargo xtask perf --base <rev> [--head <rev>] [--scenario smoke|town|items|shard] [--repeat n]` — builds both, alternates runs and writes a Markdown table to `target/perf/runs/<time>/report.md`. On a PR, the `perf` label runs it in CI.
 - Run shard server locally: `cargo run -p uo-server -- --bind 127.0.0.1:2593`
 - Playbooks for agents live in `.agents/skills/` (`.claude/skills` symlinks here); engineering guides in `.agents/guides/`.
 - Toolchain wrapper (uses `nix develop` when cargo is off PATH): `scripts/agent/run <cmd>`

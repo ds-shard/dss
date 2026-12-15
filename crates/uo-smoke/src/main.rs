@@ -10,20 +10,13 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
-use tokio::time::timeout;
-use uo_crypto::huffman::HuffmanDecoder;
 use uo_protocol::{
-    CharacterCreation, ClientPacket, LoginRejectReason, ServerPacket, decode_server_packet,
-    encode_client_packet,
+    CharacterCreation, ClientPacket, LoginRejectReason, ServerPacket, encode_client_packet,
 };
-use uo_types::packet_table::{PacketLength, PacketLengthTable};
-use uo_types::{ClientVersion, Direction, Facet, MAX_PACKET_SIZE, Point3D, Serial};
+use uo_smoke::WireClient;
+use uo_types::{ClientVersion, Direction, Facet, Point3D, Serial};
 use uo_world::{ShardConfig, spawn_shard};
 
-const READ_TIMEOUT: Duration = Duration::from_secs(5);
-const MAX_DECODED_BUFFER: usize = MAX_PACKET_SIZE * 2;
 const SMOKE_USERNAME: &str = "smoke";
 const SMOKE_PASSWORD: &str = "smoke";
 const SMOKE_SPEECH: &str = "Hail NotATree!";
@@ -51,157 +44,6 @@ enum CharacterStep {
 enum SmokeMode {
     SelfHosted,
     External(SocketAddr),
-}
-
-#[derive(Debug)]
-struct SmokeClient {
-    stream: TcpStream,
-    version: ClientVersion,
-    table: PacketLengthTable,
-    huffman: Option<HuffmanDecoder>,
-    decoded_buf: Vec<u8>,
-    read_buf: Vec<u8>,
-}
-
-impl SmokeClient {
-    async fn connect(addr: SocketAddr, version: ClientVersion) -> Result<Self, String> {
-        let stream = timeout(READ_TIMEOUT, TcpStream::connect(addr))
-            .await
-            .map_err(|_| format!("timed out connecting to {addr}"))?
-            .map_err(|e| format!("failed to connect to {addr}: {e}"))?;
-        stream
-            .set_nodelay(true)
-            .map_err(|e| format!("failed to enable TCP_NODELAY on {addr}: {e}"))?;
-
-        Ok(Self {
-            stream,
-            version,
-            table: PacketLengthTable::for_version(version),
-            huffman: None,
-            decoded_buf: Vec::with_capacity(4096),
-            read_buf: vec![0u8; 4096],
-        })
-    }
-
-    fn enable_huffman(&mut self) {
-        self.huffman = Some(HuffmanDecoder::new());
-    }
-
-    async fn write_raw(&mut self, bytes: &[u8]) -> Result<(), String> {
-        timeout(READ_TIMEOUT, self.stream.write_all(bytes))
-            .await
-            .map_err(|_| "timed out writing bytes to shard".to_string())?
-            .map_err(|e| format!("TCP write error: {e}"))?;
-        timeout(READ_TIMEOUT, self.stream.flush())
-            .await
-            .map_err(|_| "timed out flushing TCP stream".to_string())?
-            .map_err(|e| format!("TCP flush error: {e}"))
-    }
-
-    async fn send_packet(&mut self, pkt: &ClientPacket) -> Result<usize, String> {
-        let wire = encode_client_packet(pkt)
-            .map_err(|e| format!("failed to encode client packet {pkt:?}: {e}"))?;
-        let len = wire.len();
-        self.write_raw(&wire).await?;
-        Ok(len)
-    }
-
-    async fn next_raw_frame(&mut self) -> Result<Vec<u8>, String> {
-        loop {
-            if let Some(frame) = try_extract_frame(&mut self.decoded_buf, &self.table)? {
-                return Ok(frame);
-            }
-
-            let n = timeout(READ_TIMEOUT, self.stream.read(&mut self.read_buf))
-                .await
-                .map_err(|_| {
-                    format!(
-                        "timed out after {}s waiting for server packet (buffered {} decoded bytes)",
-                        READ_TIMEOUT.as_secs(),
-                        self.decoded_buf.len()
-                    )
-                })?
-                .map_err(|e| format!("TCP read error: {e}"))?;
-
-            if n == 0 {
-                return Err(format!(
-                    "server closed TCP connection unexpectedly ({} partial decoded bytes buffered)",
-                    self.decoded_buf.len()
-                ));
-            }
-
-            let chunk = &self.read_buf[..n];
-            if let Some(decoder) = self.huffman.as_mut() {
-                decoder
-                    .decompress(chunk, &mut self.decoded_buf, MAX_DECODED_BUFFER)
-                    .map_err(|e| format!("Huffman decompression failed: {e}"))?;
-            } else {
-                if self.decoded_buf.len().saturating_add(chunk.len()) > MAX_DECODED_BUFFER {
-                    return Err("uncompressed receive buffer overflow".to_string());
-                }
-                self.decoded_buf.extend_from_slice(chunk);
-            }
-        }
-    }
-
-    async fn next_packet(&mut self) -> Result<(Vec<u8>, ServerPacket), String> {
-        let frame = self.next_raw_frame().await?;
-        let pkt = decode_server_packet(&frame, self.version)
-            .map_err(|e| format!("failed to decode server packet 0x{:02X}: {e}", frame[0]))?;
-        Ok((frame, pkt))
-    }
-
-    /// Reads the next server packet, automatically replying to any `0xBD` ClientVersionRequest.
-    async fn next_game_packet(&mut self) -> Result<(Vec<u8>, ServerPacket), String> {
-        loop {
-            let (frame, pkt) = self.next_packet().await?;
-            if matches!(pkt, ServerPacket::ClientVersionRequest) {
-                self.send_packet(&ClientPacket::ClientVersionReport {
-                    version: self.version.to_string(),
-                })
-                .await?;
-                continue;
-            }
-            return Ok((frame, pkt));
-        }
-    }
-
-    async fn shutdown(mut self) {
-        let _ = self.stream.shutdown().await;
-    }
-}
-
-fn try_extract_frame(
-    buf: &mut Vec<u8>,
-    table: &PacketLengthTable,
-) -> Result<Option<Vec<u8>>, String> {
-    if buf.is_empty() {
-        return Ok(None);
-    }
-
-    let packet_id = buf[0];
-    let needed = match table.get(packet_id) {
-        PacketLength::Fixed(len) => len,
-        PacketLength::Dynamic => {
-            if buf.len() < 3 {
-                return Ok(None);
-            }
-            let dyn_len = usize::from(u16::from_be_bytes([buf[1], buf[2]]));
-            if dyn_len < 3 {
-                return Err(format!(
-                    "server sent invalid dynamic packet length {dyn_len} for 0x{packet_id:02X}"
-                ));
-            }
-            dyn_len
-        }
-    };
-
-    if buf.len() < needed {
-        return Ok(None);
-    }
-
-    let frame: Vec<u8> = buf.drain(..needed).collect();
-    Ok(Some(frame))
 }
 
 fn parse_args<I>(args: I) -> Result<SmokeMode, String>
@@ -267,7 +109,7 @@ async fn run_smoke_protocol(login_addr: SocketAddr, expect: CharacterStep) -> Re
     let is_loopback_v4 = login_addr.ip() == IpAddr::V4(Ipv4Addr::LOCALHOST);
 
     // Step (a): Login TCP connect -> 21-byte 0xEF SeedExtended + 62-byte 0x80 AccountLogin.
-    let mut login_client = SmokeClient::connect(login_addr, version).await?;
+    let mut login_client = WireClient::connect(login_addr, version).await?;
     let seed = u32::from_be_bytes(Ipv4Addr::LOCALHOST.octets());
     let ef_len = login_client
         .send_packet(&ClientPacket::SeedExtended { seed, version })
@@ -393,7 +235,7 @@ async fn run_smoke_protocol(login_addr: SocketAddr, expect: CharacterStep) -> Re
     // Step (d): Close login socket, open fresh Game TCP socket, send 4-byte auth_id (BE) + 65-byte 0x91.
     login_client.shutdown().await;
     let game_addr = SocketAddr::from((relay_ip, relay_port));
-    let mut game_client = SmokeClient::connect(game_addr, version).await?;
+    let mut game_client = WireClient::connect(game_addr, version).await?;
     let glogin_wire = encode_client_packet(&ClientPacket::GameServerLogin {
         auth_id,
         username: SMOKE_USERNAME.to_string(),
@@ -858,9 +700,6 @@ async fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use uo_crypto::huffman;
-    use uo_protocol::encode_server_packet;
-    use uo_types::Notoriety;
 
     #[test]
     fn parse_args_supports_self_hosted_and_external_addr() -> Result<(), String> {
@@ -876,50 +715,5 @@ mod tests {
         assert!(parse_args(["--unknown".to_string()]).is_err());
         assert!(parse_args(["--addr".to_string()]).is_err());
         Ok(())
-    }
-
-    #[test]
-    fn try_extract_frame_handles_coalesced_huffman_stream() -> Result<(), String> {
-        let table = PacketLengthTable::for_version(ClientVersion::DEFAULT_CLASSIC_UO);
-        let p1 = encode_server_packet(&ServerPacket::SupportedFeatures {
-            flags: 0x0003_801F,
-            extended: true,
-        })
-        .map_err(|e| e.to_string())?;
-        let p2 = encode_server_packet(&ServerPacket::MoveAck {
-            sequence: 7,
-            notoriety: Notoriety::Innocent,
-        })
-        .map_err(|e| e.to_string())?;
-        let p3 = encode_server_packet(&ServerPacket::LoginComplete).map_err(|e| e.to_string())?;
-
-        let mut wire = huffman::compress(&p1);
-        huffman::compress_append(&p2, &mut wire);
-        huffman::compress_append(&p3, &mut wire);
-
-        let mut huff = HuffmanDecoder::new();
-        let mut decoded = Vec::new();
-        let mut frames = Vec::new();
-        for b in &wire {
-            huff.decompress(std::slice::from_ref(b), &mut decoded, MAX_DECODED_BUFFER)
-                .map_err(|e| e.to_string())?;
-            while let Some(frame) = try_extract_frame(&mut decoded, &table)? {
-                frames.push(frame);
-            }
-        }
-
-        assert_eq!(frames.len(), 3);
-        assert_eq!(frames[0], p1);
-        assert_eq!(frames[1], p2);
-        assert_eq!(frames[2], p3);
-        assert!(decoded.is_empty());
-        Ok(())
-    }
-
-    #[test]
-    fn try_extract_frame_rejects_dynamic_length_below_three() {
-        let table = PacketLengthTable::for_version(ClientVersion::DEFAULT_CLASSIC_UO);
-        let mut buf = vec![0xAE, 0x00, 0x02];
-        assert!(try_extract_frame(&mut buf, &table).is_err());
     }
 }

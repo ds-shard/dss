@@ -1,0 +1,100 @@
+name: Perf (compare base and head under load)
+
+# RFC-0022 §6: reports, never gates. Runs on PRs labelled `perf` and on demand.
+on:
+  pull_request:
+    types: [labeled, opened, synchronize, reopened]
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "Base revision (branch, tag or commit)"
+        required: true
+        default: main
+      head:
+        description: "Head revision (empty: the ref this run is started on)"
+        required: false
+        default: ""
+      scenarios:
+        description: "Scenarios, separated by spaces (smoke, town, items, shard)"
+        required: false
+        default: "smoke town"
+      repeat:
+        description: "Runs per side and scenario"
+        required: false
+        default: "3"
+
+concurrency:
+  group: perf-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  perf:
+    name: Compare base and head (uo-bench)
+    # On a PR, only when it carries `perf`, and not again when some other label is added.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (contains(github.event.pull_request.labels.*.name, 'perf') &&
+       (github.event.action != 'labeled' || github.event.label.name == 'perf'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo xtask perf
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || inputs.base }}
+          HEAD_REV: ${{ inputs.head }}
+          SCENARIOS: ${{ inputs.scenarios || 'smoke town' }}
+          REPEAT: ${{ inputs.repeat || '3' }}
+        run: |
+          args=(--base "$BASE" --repeat "$REPEAT" --out target/perf/ci)
+          if [ -n "$HEAD_REV" ]; then args+=(--head "$HEAD_REV"); fi
+          read -r -a scenarios <<< "$SCENARIOS"
+          for s in "${scenarios[@]}"; do args+=(--scenario "$s"); done
+          cargo xtask perf "${args[@]}"
+      - name: Job summary
+        if: always()
+        run: |
+          if [ -f target/perf/ci/report.md ]; then
+            cat target/perf/ci/report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: perf-reports
+          path: |
+            target/perf/ci/*.json
+            target/perf/ci/report.md
+          if-no-files-found: ignore
+      - name: Comment on the PR
+        if: github.event_name == 'pull_request'
+        # A fork's PR gets a read-only token; the job summary still has the report.
+        continue-on-error: true
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const marker = '<!-- perf-report -->';
+            const report = fs.readFileSync('target/perf/ci/report.md', 'utf8');
+            const body = `${marker}\n${report}\n_Shared CI runners are noisy: read this as a hint, and confirm a change with \`cargo xtask perf\` on one quiet machine._`;
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner, repo, issue_number, per_page: 100,
+            });
+            const old = comments.find((c) => c.user.type === 'Bot' && c.body.includes(marker));
+            if (old) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: old.id, body });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number, body });
+            }

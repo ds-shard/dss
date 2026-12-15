@@ -18,15 +18,20 @@ use tracing_subscriber::EnvFilter;
 use uo_net::NetConfig;
 use uo_types::{ClientVersion, Facet, Point3D};
 use uo_world::{
-    Branch, CreatureSpawn, ItemPlacement, ItemType, Retention, SeedAccount, ShardConfig, Temper,
-    TimelineStart, add_account, branches, is_valid_prefab_name, open_client_data, replay_op_log,
-    replay_op_log_from, reset_password, spawn_shard, world_at_tick,
+    Branch, CreatureSpawn, ItemPlacement, ItemType, MetricsLine, Retention, SeedAccount,
+    ShardConfig, ShardMetrics, Temper, TimelineStart, add_account, branches, is_valid_prefab_name,
+    open_client_data, replay_op_log, replay_op_log_from, reset_password, spawn_shard,
+    world_at_tick,
 };
 
 const DEFAULT_IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 const DEFAULT_PORT: u16 = 2593;
 const DEFAULT_SHARD_NAME: &str = "NotATree UO";
 const DEFAULT_CONFIG_FILE: &str = "uo-server.toml";
+/// Environment variable naming a file the shard's measurements are appended to, one JSON line
+/// a second (RFC-0022). An environment variable, not a flag: an older binary run by the
+/// performance pipeline ignores it instead of refusing to start.
+const METRICS_FILE_ENV: &str = "UO_METRICS_FILE";
 
 /// Contents of the TOML config file; every key is optional.
 #[derive(Debug, Default, Deserialize)]
@@ -599,6 +604,10 @@ fn print_usage() {
     println!("                              Replace an account's password, read from stdin, and");
     println!("                              exit. The shard must be stopped");
     println!("    -h, --help                Print help information");
+    println!();
+    println!("ENVIRONMENT:");
+    println!("    {METRICS_FILE_ENV}=<file>   Append the shard's measurements to <file>, one JSON");
+    println!("                              line a second (RFC-0022)");
 }
 
 #[tokio::main]
@@ -694,6 +703,12 @@ async fn main() -> ExitCode {
         }
     };
 
+    let metrics_writer = env::var_os(METRICS_FILE_ENV).map(|path| {
+        let path = PathBuf::from(path);
+        info!(file = %path.display(), "writing shard metrics");
+        tokio::spawn(write_metrics(path, shard.metrics()))
+    });
+
     let config = config_path.map_or_else(|| "none".to_string(), |p| p.display().to_string());
     info!(
         local_addr = %shard.local_addr,
@@ -712,8 +727,47 @@ async fn main() -> ExitCode {
 
     info!("Ctrl-C received; shutting down shard gracefully");
     shard.shutdown_and_wait().await;
+    if let Some(writer) = metrics_writer {
+        // The loop's last snapshot is sent before it exits; give the writer time to save it.
+        let _ = tokio::time::timeout(Duration::from_secs(5), writer).await;
+    }
     info!("uo-server stopped cleanly");
     ExitCode::SUCCESS
+}
+
+/// Appends every snapshot the shard publishes to `path` as a [`MetricsLine`], until the shard
+/// stops. A write error is logged once and ends the writing, never the shard.
+async fn write_metrics(path: PathBuf, mut rx: tokio::sync::watch::Receiver<ShardMetrics>) {
+    use std::io::Write;
+    let mut file = match fs::OpenOptions::new().create(true).append(true).open(&path) {
+        Ok(file) => file,
+        Err(err) => {
+            error!(file = %path.display(), %err, "cannot open the metrics file");
+            return;
+        }
+    };
+    let mut written_ticks = None;
+    loop {
+        let closed = rx.changed().await.is_err();
+        let metrics = rx.borrow_and_update().clone();
+        if written_ticks != Some(metrics.ticks_run) {
+            written_ticks = Some(metrics.ticks_run);
+            let line = match serde_json::to_string(&MetricsLine::now(metrics)) {
+                Ok(line) => line,
+                Err(err) => {
+                    error!(%err, "cannot encode shard metrics");
+                    return;
+                }
+            };
+            if let Err(err) = writeln!(file, "{line}") {
+                error!(file = %path.display(), %err, "cannot write the metrics file");
+                return;
+            }
+        }
+        if closed {
+            return;
+        }
+    }
 }
 
 /// Creates an account or replaces its password, with the password read from one line of stdin.
