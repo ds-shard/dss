@@ -463,9 +463,11 @@ pub async fn spawn_shard(mut config: ShardConfig) -> io::Result<ShardHandle> {
                     local_addr,
                     advertise_ip,
                     net_handle,
-                    shutdown_rx,
+                    LoopControl {
+                        shutdown_rx,
+                        metrics_tx,
+                    },
                     Persistence { db, world, tick },
-                    metrics_tx,
                     &seeds,
                 )
                 .await;
@@ -2838,16 +2840,25 @@ fn leave_command(account: Option<u64>, mobile: Serial) -> GameCommand {
     }
 }
 
+/// The shard loop's links to its owner: the shutdown signal in, the metrics out (RFC-0022).
+struct LoopControl {
+    shutdown_rx: watch::Receiver<bool>,
+    metrics_tx: watch::Sender<ShardMetrics>,
+}
+
 async fn run_shard_loop(
     config: ShardConfig,
     local_addr: SocketAddr,
     advertise_ip: Ipv4Addr,
     mut net_handle: uo_net::NetHandle,
-    mut shutdown_rx: watch::Receiver<bool>,
+    control: LoopControl,
     persistence: Persistence,
-    metrics_tx: watch::Sender<ShardMetrics>,
     seeds: &[(u64, Vec<String>)],
 ) {
+    let LoopControl {
+        mut shutdown_rx,
+        metrics_tx,
+    } = control;
     let dt_secs = config.tick_interval.as_secs_f32().max(0.001);
     let tick_interval = config.tick_interval.max(Duration::from_millis(1));
     let max_catch_up = config.max_catch_up_ticks;
