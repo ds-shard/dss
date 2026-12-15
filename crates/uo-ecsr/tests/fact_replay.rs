@@ -113,7 +113,14 @@ fn step(
             }
             ok
         }
-        3 => w.put_in_container(item, item2).is_ok(),
+        3 => {
+            if rng.below(2) == 0 {
+                w.put_in_container(item, item2).is_ok()
+            } else {
+                let spot = Point3D::new(rng.pick(&[44u16, 60, 186]), rng.pick(&[65u16, 159]), 0);
+                w.put_in_container_at(item, item2, Some(spot)).is_ok()
+            }
+        }
         4 => {
             let layer = rng.pick(&LAYERS);
             w.equip_item(item, mobile, layer).is_ok()
@@ -151,7 +158,8 @@ fn step(
         }
         13 => {
             let held = w.held_item(mobile).unwrap_or(item);
-            w.drop_item_in_container(mobile, held, item2).is_ok()
+            let spot = rng.pick(&[None, Some(Point3D::new(60, 80, 0))]);
+            w.drop_item_in_container(mobile, held, item2, spot).is_ok()
         }
         14 => {
             let held = w.held_item(mobile).unwrap_or(item);
