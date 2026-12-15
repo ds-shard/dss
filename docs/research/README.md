@@ -74,3 +74,5 @@ Record progress in the card's `reading:` field. A card never grows past one page
 
 All 28 seed papers were checked against the OpenAlex works API on 2026-12-14, one DOI at a time: title, author list, year, venue and DOI are copied from the API response, and the OpenAlex id is kept in each entry's `note`.
 Two of them (`devlin2021probabilistic`, `clothier2023awash`) have no abstract in OpenAlex; they were read from other sources on 2026-12-15, as their `reading:` field says.
+
+On 2026-12-15, 11 papers that cite seed papers were added the same way: each was found through OpenAlex forward citations (`cites:` filter), and its record was copied from the OpenAlex works API by DOI. Each card's `note` in the bib names the seed it cites. Ten have pass 1 from the abstract; `pitliya2026theory` has no abstract in OpenAlex and stays `seed`.

@@ -253,6 +253,7 @@ async fn forged_charter_and_stolen_debt_counterfactual_experiment() {
             item: debt_iou,
             target: DropTarget::Container {
                 container: thief_pack,
+                pos: None,
             },
         })
         .expect("stash iou in backpack");

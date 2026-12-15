@@ -257,6 +257,7 @@ enum CommandKind {
     SpawnCreature = 109,
     DefineItemType = 110,
     SpawnItem = 111,
+    GiveWornItem = 112,
     SpawnCollective = 120,
     SetSocialRelation = 121,
     RemoveSocialRelation = 122,
@@ -303,6 +304,7 @@ impl CommandKind {
             GameCommand::SpawnCreature { .. } => Self::SpawnCreature,
             GameCommand::DefineItemType { .. } => Self::DefineItemType,
             GameCommand::SpawnItem { .. } => Self::SpawnItem,
+            GameCommand::GiveWornItem { .. } => Self::GiveWornItem,
             GameCommand::SpawnCollective { .. } => Self::SpawnCollective,
             GameCommand::SetSocialRelation { .. } => Self::SetSocialRelation,
             GameCommand::RemoveSocialRelation { .. } => Self::RemoveSocialRelation,
@@ -355,6 +357,7 @@ impl CommandKind {
             109 => Self::SpawnCreature,
             110 => Self::DefineItemType,
             111 => Self::SpawnItem,
+            112 => Self::GiveWornItem,
             120 => Self::SpawnCollective,
             121 => Self::SetSocialRelation,
             122 => Self::RemoveSocialRelation,
@@ -500,6 +503,17 @@ struct SpawnItemJson {
     amount: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hue: Option<u16>,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "layer": 21, "graphic": 3701, "hue": 0, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GiveWornItemJson {
+    mobile: String,
+    layer: u8,
+    graphic: u16,
+    hue: u16,
     result: String,
 }
 
@@ -709,8 +723,15 @@ struct LiftItemJson {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 enum DropTargetJson {
-    Ground { facet: u8, pos: PointJson },
-    Container { container: String },
+    Ground {
+        facet: u8,
+        pos: PointJson,
+    },
+    Container {
+        container: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pos: Option<PointJson>,
+    },
 }
 
 /// `{"mobile": "0x00000001", "item": "0x40000001", "target": ..., "result": "ok"}`
@@ -1131,11 +1152,9 @@ impl WorldDb {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let branch = active_branch(&tx)?;
         reject_tick_before_head(&tx, branch, tick)?;
-        let first_seq: i64 = tx.query_row(
-            "SELECT COALESCE(MAX(seq) + 1, 0) FROM ops WHERE branch = ?1 AND tick = ?2",
-            params![branch, stored_tick],
-            |row| row.get(0),
-        )?;
+        let first_seq: i64 = tx
+            .prepare_cached(NEXT_SEQ_SQL)?
+            .query_row(params![branch, stored_tick], |row| row.get(0))?;
         let mut last_id = 0;
         let mut last_command = None;
         {
@@ -1427,21 +1446,27 @@ fn reject_tick_before_head(conn: &Connection, branch: i64, tick: u64) -> Result<
     Ok(head)
 }
 
+/// The first free `seq` of a tick, found through `UNIQUE (branch, tick, seq)`.
+pub(crate) const NEXT_SEQ_SQL: &str =
+    "SELECT COALESCE(MAX(seq) + 1, 0) FROM ops WHERE branch = ?1 AND tick = ?2";
+
+/// Reads [`read_head`]'s four maxima. Each one is the last entry of an index on `(branch, x)`
+/// (schema v8), so its cost does not grow with the log: every tick batch runs it.
+pub(crate) const HEAD_SQL: &str = "SELECT \
+    (SELECT COALESCE(MAX(id), 0) FROM ops WHERE branch = ?1), \
+    (SELECT COALESCE(MAX(last_op_id), 0) FROM checkpoints WHERE branch = ?1), \
+    (SELECT COALESCE(MAX(tick), 0) FROM ops WHERE branch = ?1), \
+    (SELECT COALESCE(MAX(tick), 0) FROM checkpoints WHERE branch = ?1)";
+
 /// The newest op and tick of `branch`.
 ///
 /// A branch forked by rewind starts with a checkpoint whose `last_op_id` is an op of its parent,
 /// so the newest op of a branch is the newer of its own newest op and that.
 pub(crate) fn read_head(conn: &Connection, branch: i64) -> Result<LogHead, DbError> {
-    let (op_id, checkpoint_op_id, op_tick, checkpoint_tick): (i64, i64, i64, i64) = conn
-        .query_row(
-            "SELECT \
-            (SELECT COALESCE(MAX(id), 0) FROM ops WHERE branch = ?1), \
-            (SELECT COALESCE(MAX(last_op_id), 0) FROM checkpoints WHERE branch = ?1), \
-            (SELECT COALESCE(MAX(tick), 0) FROM ops WHERE branch = ?1), \
-            (SELECT COALESCE(MAX(tick), 0) FROM checkpoints WHERE branch = ?1)",
-            [branch],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-        )?;
+    let (op_id, checkpoint_op_id, op_tick, checkpoint_tick): (i64, i64, i64, i64) =
+        conn.prepare_cached(HEAD_SQL)?.query_row([branch], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?;
     Ok(LogHead {
         last_op_id: from_sql_int(op_id.max(checkpoint_op_id), "ops.id")?,
         tick: from_sql_int(op_tick.max(checkpoint_tick), "tick")?,
@@ -1867,6 +1892,18 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             hue: *hue,
             result,
         }),
+        GameCommand::GiveWornItem {
+            mobile,
+            layer,
+            graphic,
+            hue,
+        } => serde_json::to_vec(&GiveWornItemJson {
+            mobile: mobile.to_string(),
+            layer: layer.to_wire(),
+            graphic: *graphic,
+            hue: *hue,
+            result,
+        }),
         // Same payload shape as `LeaveWorld`: a mobile and a result.
         GameCommand::LogIn { mobile }
         | GameCommand::LogOut { mobile }
@@ -2153,8 +2190,9 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
                     facet: facet.id(),
                     pos: pos.into(),
                 },
-                DropTarget::Container { container } => DropTargetJson::Container {
+                DropTarget::Container { container, pos } => DropTargetJson::Container {
                     container: container.to_string(),
+                    pos: pos.map(Into::into),
                 },
             },
             result,
@@ -2369,6 +2407,20 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                     facet,
                     at: json.at.into(),
                     amount: json.amount,
+                    hue: json.hue,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::GiveWornItem => {
+            let json: GiveWornItemJson = parse_payload(payload, context)?;
+            let layer = Layer::from_wire(json.layer)
+                .ok_or_else(|| context.error(format_args!("unknown layer {}", json.layer)))?;
+            CommandRecord {
+                command: GameCommand::GiveWornItem {
+                    mobile: serial(&json.mobile)?,
+                    layer,
+                    graphic: json.graphic,
                     hue: json.hue,
                 },
                 result: result(&json.result)?,
@@ -2628,8 +2680,9 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                         .ok_or_else(|| context.error(format_args!("unknown facet {facet}")))?,
                     pos: pos.into(),
                 },
-                DropTargetJson::Container { container } => DropTarget::Container {
+                DropTargetJson::Container { container, pos } => DropTarget::Container {
                     container: serial(&container)?,
+                    pos: pos.map(Into::into),
                 },
             };
             CommandRecord {

@@ -10,6 +10,8 @@ use uo_ecsr::{CharacterLook, Stats, WornLook};
 use uo_protocol::{CharacterCreation, LoginPopup};
 use uo_types::{ClientVersion, Layer, SKILL_COUNT};
 
+use crate::containers::BACKPACK;
+
 /// Shortest character name.
 pub(crate) const MIN_NAME_LEN: usize = 2;
 /// Longest character name.
@@ -80,6 +82,12 @@ pub(crate) fn settle_look(request: &CharacterCreation, version: ClientVersion) -
             }
         });
     }
+    // Every race starts with a backpack, the container its belongings go in.
+    worn.push(WornLook {
+        layer: Layer::Backpack,
+        graphic: BACKPACK,
+        hue: 0,
+    });
 
     CharacterLook {
         body,
@@ -326,6 +334,11 @@ mod tests {
                     graphic: SKIRT,
                     hue: 0x22
                 },
+                WornLook {
+                    layer: Layer::Backpack,
+                    graphic: BACKPACK,
+                    hue: 0
+                },
             ]
         );
     }
@@ -360,6 +373,11 @@ mod tests {
                     layer: Layer::Pants,
                     graphic: LONG_PANTS,
                     hue: 2
+                },
+                WornLook {
+                    layer: Layer::Backpack,
+                    graphic: BACKPACK,
+                    hue: 0
                 },
             ]
         );
@@ -407,7 +425,15 @@ mod tests {
         asked.gender_race = 7; // modern: female gargoyle, with no clothes
         let gargoyle = settle_look(&asked, ClientVersion::DEFAULT_CLASSIC_UO);
         assert_eq!(gargoyle.body, 0x029B);
-        assert!(gargoyle.worn.is_empty(), "human hair is not a horn");
+        assert_eq!(
+            gargoyle.worn,
+            [WornLook {
+                layer: Layer::Backpack,
+                graphic: BACKPACK,
+                hue: 0
+            }],
+            "human hair is not a horn, and gargoyles wear no human clothes"
+        );
     }
 
     #[test]
