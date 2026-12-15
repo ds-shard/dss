@@ -66,6 +66,8 @@ echo 'secret' | cargo run -p uo-server -- --db-path world.db --add-account ann
 echo 'new-secret' | cargo run -p uo-server -- --db-path world.db --reset-password ann
 ```
 
+For automated testers (the headless clients of notatree-cuo RFC-0002), a config with a `[test]` table makes a **test shard**: loopback only, a fresh database (a temporary one unless `db_path` names a file that does not exist yet), only the accounts listed under `[[test.accounts]]`, each made at boot with its characters, and the whole op-log kept. See the end of `uo-server.example.toml`.
+
 ### Client & Agent One-Liners (after `cargo run -p uo-server ...`)
 
 ```bash

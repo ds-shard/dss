@@ -18,8 +18,8 @@ use tracing_subscriber::EnvFilter;
 use uo_net::NetConfig;
 use uo_types::{ClientVersion, Facet, Point3D};
 use uo_world::{
-    Branch, CreatureSpawn, ItemPlacement, ItemType, Retention, ShardConfig, Temper, TimelineStart,
-    add_account, branches, is_valid_prefab_name, open_client_data, replay_op_log,
+    Branch, CreatureSpawn, ItemPlacement, ItemType, Retention, SeedAccount, ShardConfig, Temper,
+    TimelineStart, add_account, branches, is_valid_prefab_name, open_client_data, replay_op_log,
     replay_op_log_from, reset_password, spawn_shard, world_at_tick,
 };
 
@@ -56,6 +56,29 @@ struct FileConfig {
     /// `item_types` and `items`, checked by [`FileConfig::parse`].
     #[serde(skip)]
     ground_items: GroundItems,
+    /// `[test]`: makes this a test shard (notatree-cuo RFC-0002 §4).
+    test: Option<TestFile>,
+}
+
+/// The `[test]` table: a test shard for automated testers. It binds only to loopback, starts
+/// on a fresh database, logs in only the listed accounts and keeps its whole op-log, so the
+/// run can be replayed from its boot checkpoint with `--replay-from 0`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TestFile {
+    /// `[[test.accounts]]`: accounts, and their characters, made at boot.
+    #[serde(default)]
+    accounts: Vec<TestAccountFile>,
+}
+
+/// One `[[test.accounts]]` table.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TestAccountFile {
+    name: String,
+    password: String,
+    #[serde(default)]
+    characters: Vec<String>,
 }
 
 /// The checked `[[item_types]]` and `[[items]]` of a config file.
@@ -307,6 +330,8 @@ struct CliOptions {
     creatures: Vec<CreatureSpawn>,
     /// Item types and ground item placements (RFC-0021).
     ground_items: GroundItems,
+    /// The accounts of `[test]`, when the config makes this a test shard.
+    test_accounts: Option<Vec<SeedAccount>>,
 }
 
 fn parse_args<I>(args: I) -> Result<CliArgs, String>
@@ -460,7 +485,53 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
         account: cli.account,
         creatures: file.creature_spawns,
         ground_items: file.ground_items,
+        test_accounts: file.test.map(|test| {
+            test.accounts
+                .into_iter()
+                .map(|account| SeedAccount {
+                    name: account.name,
+                    password: account.password,
+                    characters: account.characters,
+                })
+                .collect()
+        }),
     }
+}
+
+/// Makes `config` a test shard: loopback only, a fresh database (a new temporary one when none
+/// is given), only the listed accounts, and the whole op-log kept. Returns the database path.
+fn make_test_shard(
+    config: &mut ShardConfig,
+    accounts: Vec<SeedAccount>,
+) -> Result<PathBuf, String> {
+    let ip = config.net.bind_addr.ip();
+    if !ip.is_loopback() {
+        return Err(format!(
+            "a test shard binds only to a loopback address, not {ip}"
+        ));
+    }
+    let db_path = match config.db_path.take() {
+        Some(path) if path.exists() => {
+            return Err(format!(
+                "a test shard starts on a fresh database, and {} exists",
+                path.display()
+            ));
+        }
+        Some(path) => path,
+        None => {
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_nanos());
+            let dir = env::temp_dir().join(format!("notatree-test-{}-{stamp}", std::process::id()));
+            fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            dir.join("world.db")
+        }
+    };
+    config.db_path = Some(db_path.clone());
+    config.auto_create_accounts = false;
+    config.history_retention = None;
+    config.seed_accounts = accounts;
+    Ok(db_path)
 }
 
 /// Loads `--config`, or `uo-server.toml` from the working directory when it exists.
@@ -594,6 +665,15 @@ async fn main() -> ExitCode {
     }
     if let Some(tick) = opts.replay_from {
         return run_replay(&config, Some(tick));
+    }
+    if let Some(accounts) = opts.test_accounts {
+        match make_test_shard(&mut config, accounts) {
+            Ok(db_path) => info!(db_path = %db_path.display(), "test shard"),
+            Err(err) => {
+                eprintln!("error: test shard: {err}");
+                return ExitCode::FAILURE;
+            }
+        }
     }
     let terrain = if config.terrain.is_some() {
         "client-data"
@@ -962,5 +1042,65 @@ mod tests {
         assert!(args(&["--add-account"]).is_err());
         assert!(args(&["--add-account", "Ann", "--replay"]).is_err());
         assert!(args(&["--reset-password", "Ann", "--rewind-to", "3"]).is_err());
+    }
+
+    #[test]
+    fn a_test_table_makes_a_test_shard() -> Result<(), String> {
+        let file = FileConfig::parse(
+            "[test]\n[[test.accounts]]\nname = \"tester1\"\npassword = \"secret1\"\n\
+             characters = [\"Tester One\"]\n[[test.accounts]]\nname = \"tester2\"\n\
+             password = \"secret2\"\n",
+            Path::new("/repo"),
+        )?;
+        let accounts = resolve(args(&[])?, file)
+            .test_accounts
+            .ok_or("no test accounts")?;
+        assert_eq!(
+            accounts,
+            [
+                SeedAccount {
+                    name: "tester1".to_string(),
+                    password: "secret1".to_string(),
+                    characters: vec!["Tester One".to_string()],
+                },
+                SeedAccount {
+                    name: "tester2".to_string(),
+                    password: "secret2".to_string(),
+                    characters: Vec::new(),
+                },
+            ]
+        );
+        assert_eq!(
+            resolve(args(&[])?, FileConfig::default()).test_accounts,
+            None
+        );
+        assert!(FileConfig::parse("[test]\nseed = 1\n", Path::new(".")).is_err());
+
+        let mut config = ShardConfig::default();
+        let db_path = make_test_shard(&mut config, accounts.clone())?;
+        assert!(db_path.starts_with(env::temp_dir()) && !db_path.exists());
+        assert_eq!(config.db_path.as_deref(), Some(db_path.as_path()));
+        assert!(!config.auto_create_accounts);
+        assert_eq!(config.history_retention, None);
+        assert_eq!(config.seed_accounts, accounts);
+        if let Some(dir) = db_path.parent() {
+            fs::remove_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+
+        let mut config = ShardConfig::default();
+        config.net.bind_addr = "0.0.0.0:2593".parse().map_err(|e| format!("{e}"))?;
+        assert!(
+            make_test_shard(&mut config, Vec::new()).is_err(),
+            "not loopback"
+        );
+        let mut config = ShardConfig {
+            db_path: Some(env::current_exe().map_err(|e| e.to_string())?),
+            ..ShardConfig::default()
+        };
+        assert!(
+            make_test_shard(&mut config, Vec::new()).is_err(),
+            "not fresh"
+        );
+        Ok(())
     }
 }
