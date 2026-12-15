@@ -273,6 +273,7 @@ enum CommandKind {
     BreakSeal = 136,
     DestroyDocument = 137,
     VerifyClaim = 138,
+    ReturnHeldItem = 139,
     ApplyStimulus = 140,
     StepChemistryTick = 141,
     PlaceTerrainMark = 142,
@@ -313,6 +314,7 @@ impl CommandKind {
             }
             GameCommand::SpawnCrisis { .. } => Self::SpawnCrisis,
             GameCommand::LiftItem { .. } => Self::LiftItem,
+            GameCommand::ReturnHeldItem { .. } => Self::ReturnHeldItem,
             GameCommand::DropItem { .. } => Self::DropItem,
             GameCommand::EquipItem { .. } => Self::EquipItem,
             GameCommand::IssueDocument { .. } => Self::IssueDocument,
@@ -371,6 +373,7 @@ impl CommandKind {
             136 => Self::BreakSeal,
             137 => Self::DestroyDocument,
             138 => Self::VerifyClaim,
+            139 => Self::ReturnHeldItem,
             140 => Self::ApplyStimulus,
             141 => Self::StepChemistryTick,
             142 => Self::PlaceTerrainMark,
@@ -1904,7 +1907,8 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
         // Same payload shape as `LeaveWorld`: a mobile and a result.
         GameCommand::LogIn { mobile }
         | GameCommand::LogOut { mobile }
-        | GameCommand::DeleteCharacter { mobile } => serde_json::to_vec(&LeaveWorldJson {
+        | GameCommand::DeleteCharacter { mobile }
+        | GameCommand::ReturnHeldItem { mobile } => serde_json::to_vec(&LeaveWorldJson {
             mobile: mobile.to_string(),
             result,
         }),
@@ -2422,13 +2426,17 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                 result: result(&json.result)?,
             }
         }
-        CommandKind::LogIn | CommandKind::LogOut | CommandKind::DeleteCharacter => {
+        CommandKind::LogIn
+        | CommandKind::LogOut
+        | CommandKind::DeleteCharacter
+        | CommandKind::ReturnHeldItem => {
             let json: LeaveWorldJson = parse_payload(payload, context)?;
             let mobile = serial(&json.mobile)?;
             CommandRecord {
                 command: match kind {
                     CommandKind::LogIn => GameCommand::LogIn { mobile },
                     CommandKind::LogOut => GameCommand::LogOut { mobile },
+                    CommandKind::ReturnHeldItem => GameCommand::ReturnHeldItem { mobile },
                     _ => GameCommand::DeleteCharacter { mobile },
                 },
                 result: result(&json.result)?,

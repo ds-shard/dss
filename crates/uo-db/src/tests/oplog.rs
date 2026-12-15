@@ -1318,6 +1318,7 @@ fn physical_claims_and_item_agency_commands_round_trip_with_reserved_kinds() -> 
             },
             Err(CommandRejection::Failed),
         ),
+        record(GameCommand::ReturnHeldItem { mobile }, Ok(())),
     ];
 
     let entries: Vec<LogEntry> = records
@@ -1337,7 +1338,7 @@ fn physical_claims_and_item_agency_commands_round_trip_with_reserved_kinds() -> 
     };
     assert_eq!(
         kinds,
-        [130, 131, 131, 131, 132, 133, 134, 135, 136, 137, 138]
+        [130, 131, 131, 131, 132, 133, 134, 135, 136, 137, 138, 139]
     );
     // A container drop without a position keeps the payload it had before
     // positions existed, so older logs read back unchanged.
