@@ -18,14 +18,14 @@ use tracing::{debug, error, info, warn};
 pub use uo_data::ClientData;
 use uo_db::{CommandRecord, DbError, LogEntry, Recovery, WorldDb};
 use uo_ecsr::{
-    CommandRejection, EcsrWorld, Fact, GameCommand, MobileSnapshot, RelationTarget, SkillValue,
-    Stats, WorldSnapshot,
+    CommandRejection, DropTarget, EcsrWorld, Fact, GameCommand, MobileSnapshot, RelationTarget,
+    SkillValue, Stats, WorldSnapshot,
 };
 use uo_net::{NetCommand, NetConfig, NetEvent, SessionId, spawn_network_server};
 use uo_protocol::{
     CharacterCreation, CharacterSlot, CityEntry, ClientPacket, DeleteCharacterRefusal, GroundItem,
-    LoginPopup, LoginRejectReason, MobileItem, ServerPacket, ShardEntry, SkillEntry, StatusDetails,
-    StatusRequest, WorldItemLayout,
+    LoginPopup, LoginRejectReason, MobileItem, PacketReader, ServerPacket, ShardEntry, SkillEntry,
+    StatusDetails, StatusRequest, WorldItemLayout,
 };
 use uo_types::{
     ClientVersion, Direction, Facet, MoveSequence, Notoriety, Point3D, SKILL_CAP, SKILL_COUNT,
@@ -34,12 +34,14 @@ use uo_types::{
 
 mod accounts;
 mod appearance;
+pub mod chronicler;
 mod command;
 mod creatures;
 mod history;
 mod items;
 mod login_guard;
 pub mod metrics;
+pub mod minds;
 mod replay;
 
 use accounts::{
@@ -47,13 +49,20 @@ use accounts::{
     digests_match, password_digest,
 };
 pub use accounts::{add_account, reset_password};
+pub use chronicler::{CausalAudit, ChroniclerSidecar, verify_causal_record};
 use command::CommandRules;
+pub use command::MAX_MIND_STALENESS_TICKS;
 pub use creatures::CreatureSpawn;
 use creatures::Wander;
 pub use history::{TimelineStart, WorldAtTick, branches, world_at_tick};
 pub use items::{ItemPlacement, ItemType};
 use login_guard::{LoginGuard, Refusal};
 pub use metrics::{Histogram, MetricsLine, ShardMetrics};
+pub use minds::{
+    BudgetMetrics, CalibratedChoiceProvider, DigestItem, DigestMobile, DigestRelation,
+    MindBudgetConfig, MindDecision, MindProvider, MindScheduler, ObservationDigest, RulesProvider,
+    WakeEntry, WakeMetrics, WakeReason,
+};
 pub use replay::{Divergence, ReplayReport, replay_op_log};
 pub use uo_db::{Branch, Fork, Retention};
 pub use uo_ecsr::{Temper, is_valid_prefab_name};
@@ -263,6 +272,7 @@ fn invalid_data(what: String) -> io::Error {
 fn touches_any(fact: &Fact, mobiles: &BTreeSet<Serial>) -> bool {
     match fact {
         Fact::Spawn { serial, .. }
+        | Fact::SpawnSocial { serial, .. }
         | Fact::Despawn { serial }
         | Fact::SetComponent { serial, .. }
         | Fact::RemoveComponent { serial, .. } => mobiles.contains(serial),
@@ -579,6 +589,41 @@ struct ShardState {
     /// What the shard measures about itself (RFC-0022). Write-only: the simulation never
     /// reads it.
     metrics: ShardMetrics,
+    /// Pure fact-driven wake queue and protagonist homeostasis scheduler (RFC-0018).
+    mind_scheduler: MindScheduler,
+    /// Model-agnostic decision provider (RFC-0018 §4).
+    mind_provider: ActiveMindProvider,
+    /// Maximum coalesced mind dispatches served per tick.
+    mind_dispatch_per_tick: usize,
+}
+
+#[derive(Debug, Clone)]
+enum ActiveMindProvider {
+    Rules(RulesProvider),
+    Calibrated(CalibratedChoiceProvider),
+}
+
+impl MindProvider for ActiveMindProvider {
+    fn provider_name(&self) -> &'static str {
+        match self {
+            Self::Rules(p) => p.provider_name(),
+            Self::Calibrated(p) => p.provider_name(),
+        }
+    }
+
+    fn release_name(&self) -> &'static str {
+        match self {
+            Self::Rules(p) => p.release_name(),
+            Self::Calibrated(p) => p.release_name(),
+        }
+    }
+
+    fn decide(&mut self, digest: &ObservationDigest) -> Option<MindDecision> {
+        match self {
+            Self::Rules(p) => p.decide(digest),
+            Self::Calibrated(p) => p.decide(digest),
+        }
+    }
 }
 
 impl ShardState {
@@ -587,8 +632,15 @@ impl ShardState {
         local_addr: SocketAddr,
         advertise_ip: Ipv4Addr,
         commands_tx: mpsc::Sender<NetCommand>,
-        Persistence { db, world, tick }: Persistence,
+        Persistence {
+            db,
+            mut world,
+            tick,
+        }: Persistence,
     ) -> Self {
+        if !world.minds().is_empty() && !world.is_recording_facts() {
+            world.set_fact_recording(true);
+        }
         let (checks_tx, checks_rx) = mpsc::unbounded_channel();
         let metrics = ShardMetrics::new(config.tick_interval);
         Self {
@@ -616,6 +668,12 @@ impl ShardState {
             next_spawn_check: 0,
             next_item_check: 0,
             metrics,
+            mind_scheduler: MindScheduler::new(),
+            mind_provider: ActiveMindProvider::Calibrated(CalibratedChoiceProvider::new(
+                0x0018_2026,
+                MindBudgetConfig::default(),
+            )),
+            mind_dispatch_per_tick: 16,
         }
     }
 
@@ -689,16 +747,24 @@ impl ShardState {
         self.metrics.commands_applied += 1;
         // Facts recorded before the command are not its effects.
         self.collect_uncaused_facts();
+        if matches!(command, GameCommand::AssignMind { .. }) && !self.world.is_recording_facts() {
+            self.world.set_fact_recording(true);
+        }
         let rules = CommandRules {
             terrain: self.config.terrain.as_deref(),
             spawn: self.config.spawn,
+            tick: self.tick.saturating_add(1),
         };
         let result = command::execute(&mut self.world, rules, &command);
+        self.session_mobiles.note(&command, result);
+        let facts = if self.world.is_recording_facts() {
+            self.take_logged_facts()
+        } else {
+            Vec::new()
+        };
         if self.db.is_none() {
             return result;
         }
-        self.session_mobiles.note(&command, result);
-        let facts = self.take_logged_facts();
         self.pending.push(LogEntry {
             command: Some(CommandRecord {
                 command,
@@ -711,11 +777,11 @@ impl ShardState {
 
     /// Adds the facts recorded since the last command (if any) to the batch, with no cause.
     fn collect_uncaused_facts(&mut self) {
-        if self.db.is_none() {
+        if !self.world.is_recording_facts() {
             return;
         }
         let facts = self.take_logged_facts();
-        if !facts.is_empty() {
+        if !facts.is_empty() && self.db.is_some() {
             self.pending.push(LogEntry {
                 command: None,
                 facts,
@@ -723,11 +789,19 @@ impl ShardState {
         }
     }
 
-    /// Drains the recorded facts, leaving out those about session mobiles. A session mobile's
-    /// despawn also removes it from `session_mobiles`.
+    /// Drains the recorded facts, feeding the raw stream to [`MindScheduler`] before filtering
+    /// out guest/session mobiles for op-log persistence (RFC-0018 §2).
     fn take_logged_facts(&mut self) -> Vec<Fact> {
         let facts = self.world.drain_facts();
-        self.session_mobiles.loggable(facts)
+        if !facts.is_empty() {
+            self.mind_scheduler
+                .observe_facts(&facts, self.tick.saturating_add(1), &self.world);
+        }
+        if self.db.is_some() {
+            self.session_mobiles.loggable(facts)
+        } else {
+            Vec::new()
+        }
     }
 
     /// Appends the batch of the tick that just ran (its commands, the facts they caused, then
@@ -869,12 +943,22 @@ impl ShardState {
         self.metrics.lap("items", &mut lap);
         self.run_creatures().await;
         self.metrics.lap("creatures", &mut lap);
+        self.run_chemistry().await;
+        self.metrics.lap("chemistry", &mut lap);
+        self.run_minds().await;
+        self.metrics.lap("minds", &mut lap);
         self.world.progress(dt_secs);
         self.metrics.lap("progress", &mut lap);
         self.tick += 1;
         self.flush_tick();
         self.metrics.lap("oplog", &mut lap);
         self.metrics.finish_tick(start);
+    }
+
+    async fn run_chemistry(&mut self) {
+        if self.world.has_active_chemistry() {
+            let _ = self.apply_command(GameCommand::StepChemistryTick { tick: self.tick });
+        }
     }
 
     async fn handle_event(&mut self, event: NetEvent) {
@@ -1107,6 +1191,19 @@ impl ShardState {
                     len = payload.len(),
                     "0xBF general info ignored"
                 );
+            }
+            ClientPacket::Unknown {
+                packet_id: 0x07,
+                raw,
+            } => {
+                self.handle_lift_request(session, &raw).await;
+            }
+            ClientPacket::Unknown {
+                packet_id: 0x08,
+                raw,
+            } => {
+                self.handle_drop_request(session, net_client_version, &raw)
+                    .await;
             }
             ClientPacket::Unknown { packet_id, raw } => {
                 debug!(
@@ -2103,6 +2200,55 @@ impl ShardState {
         }
     }
 
+    /// Drives tiered minds (wake queue, cadenced collective aggregate refreshes, protagonist
+    /// homeostasis, and bounded provider dispatches) through [`Self::apply_command`].
+    async fn run_minds(&mut self) {
+        if self.world.minds().is_empty() {
+            return;
+        }
+        if !self.world.is_recording_facts() {
+            self.world.set_fact_recording(true);
+        }
+        self.collect_uncaused_facts();
+        let tick = self.tick.saturating_add(1);
+
+        for cmd in self.mind_scheduler.aggregate_commands(&self.world, tick) {
+            let _ = self.apply_command(cmd);
+        }
+        for cmd in self.mind_scheduler.homeostasis_commands(&self.world, tick) {
+            let _ = self.apply_command(cmd);
+        }
+
+        self.mind_scheduler.enqueue_cadence_wakes(&self.world, tick);
+        let commands = self.mind_scheduler.dispatch_due(
+            &self.world,
+            tick,
+            &mut self.mind_provider,
+            self.mind_dispatch_per_tick,
+        );
+        for cmd in commands {
+            let moved_mobile = match &cmd {
+                GameCommand::MindAct {
+                    mobile,
+                    action: uo_ecsr::MindAction::StepToward { .. },
+                    ..
+                } => Some(*mobile),
+                _ => None,
+            };
+            let in_view_before = moved_mobile.map(|mobile| {
+                self.world
+                    .mobile_snapshot(mobile)
+                    .map(|before| self.others_in_view(&before))
+                    .unwrap_or_default()
+            });
+            if self.apply_command(cmd).is_ok()
+                && let (Some(mobile), Some(before)) = (moved_mobile, in_view_before)
+            {
+                self.announce_move(mobile, &before).await;
+            }
+        }
+    }
+
     /// Defines the configured item types and fills the placements whose tile lacks their item
     /// (RFC-0021), on the creature spawner's cadence (a few placements per tick while many are
     /// due). Both go through [`Self::apply_command`], so they are logged and replayed, and
@@ -2147,6 +2293,16 @@ impl ShardState {
         {
             if let Some(&session) = self.serial_to_session.get(&mobile) {
                 self.send_world_item(session, item).await;
+            }
+        }
+    }
+
+    /// Removes a ground item (`0x1D`) from every player who had `pos` in view.
+    async fn remove_ground_item_from_view(&self, facet: Facet, pos: Point3D, item: Serial) {
+        for mobile in self.world.mobiles_in_range(facet, pos, DEFAULT_AOI_RANGE) {
+            if let Some(&session) = self.serial_to_session.get(&mobile) {
+                self.send_packet(session, ServerPacket::RemoveEntity { serial: item })
+                    .await;
             }
         }
     }
@@ -2252,6 +2408,90 @@ impl ShardState {
         }
         self.send_packet(session, ServerPacket::WarModeAck { war_mode })
             .await;
+    }
+
+    /// `0x07`: lifts a ground, container, or equipped item onto the player's cursor.
+    async fn handle_lift_request(&mut self, session: SessionId, raw: &[u8]) {
+        let Some(&mobile) = self.session_to_serial.get(&session) else {
+            return;
+        };
+        let mut r = PacketReader::new(raw);
+        let Ok(0x07) = r.read_u8() else {
+            return;
+        };
+        let Ok(item) = r.read_serial() else {
+            return;
+        };
+        let Ok(_amount) = r.read_u16_be() else {
+            return;
+        };
+        let prior_ground = self.world.ground_item(item).ok();
+        if self
+            .apply_command(GameCommand::LiftItem { mobile, item })
+            .is_err()
+        {
+            return;
+        }
+        if let Some(ground) = prior_ground {
+            self.remove_ground_item_from_view(ground.facet, ground.pos, item)
+                .await;
+        }
+    }
+
+    /// `0x08`: drops the held item on the ground (`target == 0xFFFFFFFF`) or into a container.
+    async fn handle_drop_request(
+        &mut self,
+        session: SessionId,
+        net_client_version: ClientVersion,
+        raw: &[u8],
+    ) {
+        let Some(&mobile) = self.session_to_serial.get(&session) else {
+            return;
+        };
+        let Ok(actor) = self.world.mobile_snapshot(mobile) else {
+            return;
+        };
+        let client_version = self
+            .sessions
+            .get(&session)
+            .map_or(net_client_version, |s| s.client_version);
+        let mut r = PacketReader::new(raw);
+        let Ok(0x08) = r.read_u8() else {
+            return;
+        };
+        let Ok(item) = r.read_serial() else {
+            return;
+        };
+        let (Ok(x), Ok(y), Ok(z)) = (r.read_u16_be(), r.read_u16_be(), r.read_i8()) else {
+            return;
+        };
+        if client_version.container_grid_lines() && r.read_u8().is_err() {
+            return;
+        }
+        let Ok(target_serial) = r.read_serial() else {
+            return;
+        };
+        let target = if target_serial == Serial::MINUS_ONE {
+            DropTarget::Ground {
+                facet: actor.facet,
+                pos: Point3D::new(x, y, z),
+            }
+        } else {
+            DropTarget::Container {
+                container: target_serial,
+            }
+        };
+        if self
+            .apply_command(GameCommand::DropItem {
+                mobile,
+                item,
+                target,
+            })
+            .is_ok()
+            && matches!(target, DropTarget::Ground { .. })
+        {
+            self.announce_item(item).await;
+        }
     }
 
     /// `0x34`: the client asks for a mobile's status or skills. Only the player's own skills
@@ -2731,6 +2971,172 @@ fn skill_entry(id: u16, value: SkillValue) -> SkillEntry {
         base: value.base,
         lock: value.lock,
         cap: SKILL_CAP,
+    }
+}
+
+/// Deterministic headless shard driver exposing the real `ShardState` simulation and op-log
+/// persistence loop without binding a TCP listener (used for tests and offline simulations).
+pub struct HeadlessShard {
+    state: ShardState,
+    commands_rx: mpsc::Receiver<NetCommand>,
+}
+
+impl std::fmt::Debug for HeadlessShard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HeadlessShard")
+            .field("tick", &self.state.tick)
+            .field("has_db", &self.state.db.is_some())
+            .field("entities", &self.state.world.snapshot().entities.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl HeadlessShard {
+    /// Opens the database (if `config.db_path` is set) and builds a deterministic headless shard.
+    ///
+    /// # Errors
+    /// Propagates database open, timeline rewind/branch switch, recovery, or compaction errors
+    /// from [`ShardConfig::db_path`] and [`ShardConfig::timeline`].
+    pub fn open(config: ShardConfig) -> io::Result<Self> {
+        let (mut db, recovery) = open_db(config.db_path.as_deref(), config.timeline)?;
+        let (world, tick) = build_world(db.as_mut(), recovery.as_ref(), config.db_path.as_deref())?;
+        if let (Some(db), Some(retention)) = (db.as_mut(), config.history_retention) {
+            compact(db, &retention);
+        }
+        let (tx, rx) = mpsc::channel(256);
+        let state = ShardState::new(
+            config,
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence { db, world, tick },
+        );
+        Ok(Self {
+            state,
+            commands_rx: rx,
+        })
+    }
+
+    /// Alias for [`Self::open`] used by physical claims and chemistry harnesses.
+    ///
+    /// # Errors
+    /// Propagates errors from [`Self::open`].
+    pub fn boot(config: ShardConfig) -> io::Result<Self> {
+        Self::open(config)
+    }
+
+    /// Advances one deterministic tick using `config.tick_interval`.
+    pub async fn step_default_tick(&mut self) {
+        while self.commands_rx.try_recv().is_ok() {}
+        let dt_secs = self.state.config.tick_interval.as_secs_f32();
+        self.state.run_tick(dt_secs).await;
+    }
+
+    /// Read-only access to the backing [`WorldDb`], if configured.
+    #[must_use]
+    pub const fn db(&self) -> Option<&WorldDb> {
+        self.state.db.as_ref()
+    }
+
+    /// Configures a deterministic [`CalibratedChoiceProvider`] with custom seed, budgets, and
+    /// per-tick dispatch cap.
+    pub fn configure_calibrated_minds(
+        &mut self,
+        seed: u64,
+        budget: MindBudgetConfig,
+        dispatch_per_tick: usize,
+    ) {
+        self.state.mind_provider =
+            ActiveMindProvider::Calibrated(CalibratedChoiceProvider::new(seed, budget));
+        self.state.mind_dispatch_per_tick = dispatch_per_tick;
+    }
+
+    /// Configures the deterministic [`RulesProvider`] with per-tick dispatch cap.
+    pub fn configure_rules_minds(&mut self, dispatch_per_tick: usize) {
+        self.state.mind_provider = ActiveMindProvider::Rules(RulesProvider);
+        self.state.mind_dispatch_per_tick = dispatch_per_tick;
+    }
+
+    /// Applies one [`GameCommand`] through the shard's command executor and op-log batcher.
+    ///
+    /// # Errors
+    /// Returns [`CommandRejection`] when the world or rules refuse the command.
+    pub fn apply_command(
+        &mut self,
+        command: GameCommand,
+    ) -> Result<Option<Serial>, CommandRejection> {
+        self.state.apply_command(command)
+    }
+
+    /// Runs one deterministic simulation tick (`run_items`, `run_creatures`, `run_chemistry`,
+    /// `run_minds`, `world.progress`, `tick += 1`, `flush_tick`).
+    pub async fn step_tick(&mut self, dt_secs: f32) {
+        while self.commands_rx.try_recv().is_ok() {}
+        self.state.run_tick(dt_secs).await;
+    }
+
+    /// Saves a world checkpoint at the current tick.
+    pub fn save_checkpoint(&mut self) -> bool {
+        self.state.save_world()
+    }
+
+    /// Read-only view of the underlying `EcsrWorld`.
+    #[must_use]
+    pub fn world(&self) -> &EcsrWorld {
+        &self.state.world
+    }
+
+    /// Mutable access to `EcsrWorld` for initial world setup before running ticks.
+    pub fn world_mut(&mut self) -> &mut EcsrWorld {
+        &mut self.state.world
+    }
+
+    /// Current deterministic simulation tick.
+    #[must_use]
+    pub const fn tick(&self) -> u64 {
+        self.state.tick
+    }
+
+    /// Active timeline branch id if a database is attached.
+    ///
+    /// # Errors
+    /// Returns [`io::ErrorKind::InvalidData`] if reading the timeline metadata fails.
+    pub fn active_branch(&self) -> io::Result<Option<u64>> {
+        self.state
+            .db
+            .as_ref()
+            .map(|db| {
+                db.active_branch()
+                    .map_err(|e| invalid_data(format!("read active branch: {e}")))
+            })
+            .transpose()
+    }
+
+    /// Persisted view of the current world (session mobiles omitted, matching checkpoints).
+    #[must_use]
+    pub fn saved_snapshot(&self) -> WorldSnapshot {
+        without_session_mobiles(self.state.world.snapshot(), &self.state.session_mobiles.0)
+    }
+
+    /// Quantitative wake queue metrics from [`MindScheduler`].
+    #[must_use]
+    pub const fn scheduler_metrics(&self) -> WakeMetrics {
+        self.state.mind_scheduler.metrics
+    }
+
+    /// Current wake queue depth.
+    #[must_use]
+    pub fn wake_queue_len(&self) -> usize {
+        self.state.mind_scheduler.queue_len()
+    }
+
+    /// Budget and fallback metrics when using [`CalibratedChoiceProvider`].
+    #[must_use]
+    pub fn budget_metrics(&self) -> Option<BudgetMetrics> {
+        match &self.state.mind_provider {
+            ActiveMindProvider::Calibrated(p) => Some(p.metrics),
+            ActiveMindProvider::Rules(_) => None,
+        }
     }
 }
 
@@ -5322,6 +5728,94 @@ mod tests {
             "a bad --db-path fails at boot"
         );
         std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn wire_lift_0x07_and_drop_0x08_update_ground_items_for_observers() -> Result<(), String>
+    {
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        let (facet, spawn) = cfg.spawn;
+        cfg.item_types = vec![ItemType {
+            item_type: "TestDeed".to_string(),
+            name: "deed".to_string(),
+            graphic: 0x14EF,
+            hue: 0,
+            weight: 1,
+        }];
+        let start_pos = Point3D::new(spawn.x + 1, spawn.y, spawn.z);
+        let drop_pos = Point3D::new(spawn.x + 2, spawn.y + 1, spawn.z);
+        cfg.items = vec![ItemPlacement {
+            item_type: "TestDeed".to_string(),
+            facet,
+            at: start_pos,
+            amount: 1,
+            hue: None,
+        }];
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let (mut alice_reader, alice) = login_entry(
+            shard.local_addr,
+            "Alice",
+            "pw",
+            ClientVersion::DEFAULT_CLASSIC_UO,
+        )
+        .await?;
+        let (mut bob_reader, _bob) = login_entry(
+            shard.local_addr,
+            "Bob",
+            "pw",
+            ClientVersion::DEFAULT_CLASSIC_UO,
+        )
+        .await?;
+        // Drain Bob's initial `0x78` / `0x1D` or Alice arrival packets.
+        while maybe_packet(&mut bob_reader).await?.is_some() {}
+        while maybe_packet(&mut alice_reader).await?.is_some() {}
+
+        let item_serial = alice
+            .ground
+            .iter()
+            .find(|(g, _)| g.pos == start_pos)
+            .map(|(g, _)| g.serial)
+            .ok_or("deed on the ground at entry")?;
+
+        // Alice lifts the deed via `0x07` (7 bytes).
+        let mut lift = vec![0x07u8];
+        lift.extend_from_slice(&item_serial.raw().to_be_bytes());
+        lift.extend_from_slice(&1u16.to_be_bytes());
+        alice_reader
+            .stream
+            .write_all(&lift)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        match bob_reader.read_packet().await? {
+            ServerPacket::RemoveEntity { serial } => assert_eq!(serial, item_serial),
+            other => return Err(format!("expected 0x1D removal on lift, got {other:?}")),
+        }
+
+        // Alice drops the deed at `drop_pos` via modern `0x08` (15 bytes with grid index).
+        let mut drop_pkt = vec![0x08u8];
+        drop_pkt.extend_from_slice(&item_serial.raw().to_be_bytes());
+        drop_pkt.extend_from_slice(&drop_pos.x.to_be_bytes());
+        drop_pkt.extend_from_slice(&drop_pos.y.to_be_bytes());
+        drop_pkt.push(drop_pos.z as u8);
+        drop_pkt.push(0); // grid index >= 6.0.1.7
+        drop_pkt.extend_from_slice(&Serial::MINUS_ONE.raw().to_be_bytes());
+        alice_reader
+            .stream
+            .write_all(&drop_pkt)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        match bob_reader.read_packet().await? {
+            ServerPacket::WorldItem { item, .. } => {
+                assert_eq!(item.serial, item_serial);
+                assert_eq!(item.pos, drop_pos);
+            }
+            other => return Err(format!("expected 0xF3 WorldItem on drop, got {other:?}")),
+        }
+
+        shard.shutdown_and_wait().await;
         Ok(())
     }
 }

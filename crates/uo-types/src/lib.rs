@@ -25,6 +25,10 @@ impl Serial {
     pub const ITEM_MIN: u32 = 0x4000_0000;
     /// Last legal item serial.
     pub const ITEM_MAX: u32 = 0x7FFF_FFFF;
+    /// First legal social/collective/crisis entity serial (non-wire).
+    pub const SOCIAL_MIN: u32 = 0x8000_0000;
+    /// Last legal social/collective/crisis entity serial (leaving `0xFFFF_FFFF` as `MINUS_ONE`).
+    pub const SOCIAL_MAX: u32 = 0xFFFF_FFFE;
 
     /// Creates a new `Serial` from a raw `u32`.
     #[must_use]
@@ -50,10 +54,24 @@ impl Serial {
         self.0 >= Self::ITEM_MIN && self.0 <= Self::ITEM_MAX
     }
 
-    /// Returns `true` if this serial refers to a mobile or item.
+    /// Returns `true` if this serial lies in the non-wire social/collective/crisis entity range
+    /// (`0x8000_0000..=0xFFFF_FFFE`).
+    #[must_use]
+    pub const fn is_social(self) -> bool {
+        self.0 >= Self::SOCIAL_MIN && self.0 <= Self::SOCIAL_MAX
+    }
+
+    /// Returns `true` if this serial refers to a UO wire mobile or item.
     #[must_use]
     pub const fn is_valid(self) -> bool {
         self.is_mobile() || self.is_item()
+    }
+
+    /// Returns `true` if this serial refers to any persistent world entity (mobile, item, or
+    /// social entity).
+    #[must_use]
+    pub const fn is_world_entity(self) -> bool {
+        self.is_mobile() || self.is_item() || self.is_social()
     }
 }
 
@@ -827,7 +845,13 @@ mod tests {
         assert!(!Serial::new(0x4000_0000).is_mobile());
         assert!(Serial::new(0x4000_0000).is_item());
         assert!(Serial::new(0x7FFF_FFFF).is_item());
+        assert!(!Serial::new(0x8000_0000).is_valid());
+        assert!(Serial::new(0x8000_0000).is_social());
+        assert!(Serial::new(0xFFFF_FFFE).is_social());
+        assert!(Serial::new(0x8000_0000).is_world_entity());
+        assert!(!Serial::MINUS_ONE.is_social());
         assert!(!Serial::MINUS_ONE.is_valid());
+        assert!(!Serial::MINUS_ONE.is_world_entity());
     }
 
     #[test]
