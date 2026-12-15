@@ -230,3 +230,46 @@ fn ticks_lost_before_a_checkpoint_are_not_rebuilt() -> Result<(), DbError> {
     assert!(db.load_at_tick(5).is_ok());
     Ok(())
 }
+
+/// A replay from a chosen tick starts at the newest kept checkpoint at or before it, reads
+/// every op after it, and carries the newest saved world it must rebuild; it never starts
+/// before a gap in the log, which it could not cross.
+#[test]
+fn a_replay_from_a_tick_reads_every_op_after_its_checkpoint() -> Result<(), DbError> {
+    let mut db = WorldDb::open_in_memory()?;
+    let boot = db.save_checkpoint(&empty_snapshot(), 0)?;
+    db.append_facts(1, &[hue(1, 1)])?;
+    let later = db.save_checkpoint(&empty_snapshot(), 2)?;
+    db.append_facts(3, &[hue(1, 3)])?;
+    let newest = db.save_checkpoint(&canonicalize(rich_snapshot()), 4)?;
+
+    let from_boot = db.load_replay_from(0)?;
+    assert_eq!(from_boot.source.checkpoint, boot);
+    assert_eq!(from_boot.source.snapshot, empty_snapshot());
+    let ticks: Vec<u64> = from_boot
+        .source
+        .ops
+        .iter()
+        .map(crate::LoggedOp::tick)
+        .collect();
+    assert_eq!(
+        ticks,
+        [1, 3],
+        "every op since boot, across the checkpoint at tick 2"
+    );
+    assert_eq!(from_boot.newest, newest);
+    assert_eq!(from_boot.newest_world, canonicalize(rich_snapshot()));
+    assert_eq!(db.load_replay_from(3)?.source.checkpoint, later);
+
+    // The shard resumes with a checkpoint at tick 6 after losing ticks 5.
+    db.save_checkpoint_after_lost_ticks(&empty_snapshot(), 6, 5)?;
+    for before_gap in [0, 3] {
+        let err = db.load_replay_from(before_gap).expect_err("a gap to cross");
+        assert!(
+            matches!(&err, DbError::OutOfHistory(reason) if reason.contains("lost ticks 5 to 5")),
+            "got {err:?}"
+        );
+    }
+    assert_eq!(db.load_replay_from(6)?.source.ops, []);
+    Ok(())
+}

@@ -61,7 +61,7 @@ pub use minds::{
     MindBudgetConfig, MindDecision, MindProvider, MindScheduler, ObservationDigest, RulesProvider,
     WakeEntry, WakeMetrics, WakeReason,
 };
-pub use replay::{Divergence, ReplayReport, replay_op_log};
+pub use replay::{Divergence, ReplayReport, replay_op_log, replay_op_log_from};
 pub use uo_db::{Branch, Fork, Retention};
 pub use uo_ecsr::{Temper, is_valid_prefab_name};
 
