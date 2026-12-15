@@ -37,6 +37,7 @@ mod accounts;
 mod appearance;
 pub mod chronicler;
 mod command;
+mod containers;
 mod creatures;
 #[cfg(test)]
 mod equivalence;
@@ -524,6 +525,8 @@ struct SessionState {
     refused_character_requests: u8,
     /// Wire movement sequence tracker (`255 -> 1` wrap; resets to `0` on `0x20` or `0x21`).
     expected_move_seq: MoveSequence,
+    /// Containers this client opened (`0x24`), which get `0x25` and `0x1D` as items move.
+    open_containers: BTreeSet<Serial>,
 }
 
 impl Default for SessionState {
@@ -538,6 +541,7 @@ impl Default for SessionState {
             login_digest: None,
             refused_character_requests: 0,
             expected_move_seq: MoveSequence::INITIAL,
+            open_containers: BTreeSet::new(),
         }
     }
 }
@@ -1244,6 +1248,9 @@ impl ShardState {
             } => {
                 self.handle_move_request(session, direction, running, sequence)
                     .await;
+            }
+            ClientPacket::ResyncRequest => {
+                self.handle_resync_request(session).await;
             }
             ClientPacket::WarModeRequest { war_mode } => {
                 self.handle_war_mode(session, war_mode).await;
@@ -1959,6 +1966,13 @@ impl ShardState {
 
         self.session_to_serial.insert(session, serial);
         self.serial_to_session.insert(serial, session);
+        if self
+            .sessions
+            .get(&session)
+            .is_some_and(|s| s.account.is_some())
+        {
+            self.ensure_backpack(serial);
+        }
 
         let snapshot = match self.world.mobile_snapshot(serial) {
             Ok(snap) => snap,
@@ -2481,6 +2495,21 @@ impl ShardState {
         }
     }
 
+    /// `0x22`: the client could not match a step ack and stopped walking until it hears where it
+    /// is. `0x20` tells it and restarts both sides' sequence at `0`, as a move reject does.
+    async fn handle_resync_request(&mut self, session: SessionId) {
+        let Some(&serial) = self.session_to_serial.get(&session) else {
+            return;
+        };
+        match self.world.mobile_snapshot(serial) {
+            Ok(snapshot) => {
+                debug!(?session, %serial, "0x22 resync answered with 0x20");
+                self.send_draw_game_player(session, &snapshot).await;
+            }
+            Err(err) => warn!(?session, %serial, %err, "mobile_snapshot failed on resync"),
+        }
+    }
+
     async fn reject_move(&mut self, session: SessionId, serial: Serial, sequence: u8) {
         self.sessions.entry(session).or_default().expected_move_seq = MoveSequence::INITIAL;
         if let Ok(snapshot) = self.world.mobile_snapshot(serial) {
@@ -2540,6 +2569,7 @@ impl ShardState {
                 return;
             }
         };
+        let prior_container = self.world.contained_item(item).ok();
         if self
             .apply_command(GameCommand::LiftItem { mobile, item })
             .is_err()
@@ -2547,6 +2577,10 @@ impl ShardState {
             self.reject_lift(session, LiftRejectReason::CannotLift)
                 .await;
             return;
+        }
+        if let Some(contained) = prior_container {
+            self.hide_from_container(session, contained.container, item)
+                .await;
         }
         match from {
             ClaimControl::OnGround {
@@ -2619,8 +2653,11 @@ impl ShardState {
                 mobile: wearer,
                 via_container: None,
             }) => self.show_worn_item(wearer, item).await,
-            // Containers are not shown yet: their contents reach the client with the backpack.
-            _ => {}
+            _ => {
+                if let Ok(contained) = self.world.contained_item(item) {
+                    self.show_in_container(contained.container, item).await;
+                }
+            }
         }
     }
 
@@ -2712,10 +2749,8 @@ impl ShardState {
         let target = if target_serial == Serial::MINUS_ONE {
             self.ground_drop(&actor, x, y, z)
         } else {
-            self.reach(&actor, target_serial)
-                .map(|_| DropTarget::Container {
-                    container: target_serial,
-                })
+            self.container_drop_target(mobile, target_serial, Point3D::new(x, y, 0))
+                .ok_or(LiftRejectReason::OutOfRange)
         };
         let target = match target {
             Ok(target) => target,
@@ -2737,8 +2772,11 @@ impl ShardState {
                 .await;
             return;
         }
-        if matches!(target, DropTarget::Ground { .. }) {
-            self.announce_item(item).await;
+        match target {
+            DropTarget::Ground { .. } => self.announce_item(item).await,
+            DropTarget::Container { container, .. } => {
+                self.show_in_container(container, item).await;
+            }
         }
         if client_version.container_grid_lines() {
             self.send_packet(session, ServerPacket::DropAck).await;
@@ -2970,8 +3008,13 @@ impl ShardState {
         .await;
     }
 
-    /// `0x06`: double-clicking a person in view, or the paperdoll button, opens a paperdoll.
+    /// `0x06`: double-clicking a person in view, or the paperdoll button, opens a paperdoll;
+    /// double-clicking a container opens it.
     async fn handle_double_click(&mut self, session: SessionId, serial: Serial, paperdoll: bool) {
+        if !paperdoll && serial.is_item() {
+            self.open_container(session, serial).await;
+            return;
+        }
         let target = if paperdoll {
             match self.session_to_serial.get(&session) {
                 Some(&own) => own,
@@ -3527,7 +3570,7 @@ mod tests {
     use uo_crypto::huffman::HuffmanDecoder;
     use uo_data::FacetImages;
     use uo_ecsr::{PlayerCharacter, SnapshotComponent, Temper};
-    use uo_protocol::{decode_server_packet, encode_client_packet};
+    use uo_protocol::{ContainedItem, decode_server_packet, encode_client_packet};
     use uo_types::packet_table::{PacketLength, PacketLengthTable};
     use uo_types::{Layer, Notoriety};
 
@@ -4371,6 +4414,8 @@ mod tests {
         others: Vec<(Serial, Vec<Worn>)>,
         /// Items on the ground shown with `0x1A`/`0xF3` during entry, and their layout.
         ground: Vec<(GroundItem, WorldItemLayout)>,
+        /// The serial of the backpack the character wears, if it wears one.
+        backpack: Option<Serial>,
     }
 
     /// A worn item as a test compares it: layer, graphic, hue.
@@ -4404,6 +4449,7 @@ mod tests {
         let mut worn = Vec::new();
         let mut others = Vec::new();
         let mut ground = Vec::new();
+        let mut backpack = None;
         loop {
             let packet = reader.read_packet().await?;
             if let ServerPacket::MobileIncoming { serial: other, .. } = packet
@@ -4415,12 +4461,17 @@ mod tests {
             }
             match packet {
                 ServerPacket::WornItem {
+                    serial: item,
                     layer,
                     graphic,
                     hue,
                     mobile,
-                    ..
-                } if mobile == serial && others.is_empty() => worn.push((layer, graphic, hue)),
+                } if mobile == serial && others.is_empty() => {
+                    if layer == Layer::Backpack {
+                        backpack = Some(item);
+                    }
+                    worn.push((layer, graphic, hue));
+                }
                 ServerPacket::WorldItem { item, layout } => ground.push((item, layout)),
                 ServerPacket::LoginComplete => break,
                 other => return Err(format!("expected 0x2E, 0x78, 0x1A or 0x55, got {other:?}")),
@@ -4435,6 +4486,7 @@ mod tests {
             worn,
             others,
             ground,
+            backpack,
         })
     }
 
@@ -4886,6 +4938,7 @@ mod tests {
             [
                 (Layer::Shirt, 0x1517, 0x0030),
                 (Layer::Hair, 0x203B, 1120),
+                (Layer::Backpack, 0x0E75, 0),
                 (Layer::OuterLegs, 0x1516, 0x0040),
             ]
         );
@@ -5854,6 +5907,69 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test]
+    async fn resync_request_redraws_the_player_and_restarts_the_sequence() -> Result<(), String> {
+        let cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        let (mut reader, serial) = login_player(shard.local_addr, "Lost", ver).await?;
+
+        let step = |sequence| {
+            encode_client_packet(&ClientPacket::MoveRequest {
+                direction: Direction::East,
+                running: false,
+                sequence,
+                fastwalk_key: 0,
+            })
+        };
+        for sequence in [0, 1] {
+            let pkt = step(sequence).map_err(|e| e.to_string())?;
+            reader
+                .stream
+                .write_all(&pkt)
+                .await
+                .map_err(|e| e.to_string())?;
+            assert!(matches!(
+                reader.read_packet().await?,
+                ServerPacket::MoveAck { sequence: s, .. } if s == sequence
+            ));
+        }
+
+        // ClassicUO's 0x22: the client stops walking until it hears where it stands.
+        reader
+            .stream
+            .write_all(&[0x22, 0x00, 0x00])
+            .await
+            .map_err(|e| e.to_string())?;
+        match reader.read_packet().await? {
+            ServerPacket::DrawGamePlayer { serial: s, pos, .. } => {
+                assert_eq!(s, serial);
+                // The first request turns the player east, the second steps.
+                assert_eq!(
+                    pos.x,
+                    DEFAULT_SPAWN_POS.x + 1,
+                    "0x20 carries where it stands now"
+                );
+            }
+            other => return Err(format!("expected 0x20, got {other:?}")),
+        }
+
+        // Both sides start again at 0.
+        let pkt = step(0).map_err(|e| e.to_string())?;
+        reader
+            .stream
+            .write_all(&pkt)
+            .await
+            .map_err(|e| e.to_string())?;
+        assert!(matches!(
+            reader.read_packet().await?,
+            ServerPacket::MoveAck { sequence: 0, .. }
+        ));
+
+        shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
     #[test]
     fn auth_id_generator_avoids_reserved_sentinels() {
         assert!(!is_valid_auth_id(0x0000_0000));
@@ -6736,6 +6852,233 @@ mod tests {
             }
         }
         shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
+    /// Lifts `item` with a `0x07` and drops it with an `0x08` on `target` at `(x, y)`.
+    async fn lift_and_drop(
+        reader: &mut GameReader,
+        ver: ClientVersion,
+        item: Serial,
+        target: Serial,
+        (x, y): (u16, u16),
+    ) -> Result<(), String> {
+        let mut bytes = vec![0x07u8];
+        bytes.extend_from_slice(&item.raw().to_be_bytes());
+        bytes.extend_from_slice(&1u16.to_be_bytes());
+        bytes.push(0x08);
+        bytes.extend_from_slice(&item.raw().to_be_bytes());
+        bytes.extend_from_slice(&x.to_be_bytes());
+        bytes.extend_from_slice(&y.to_be_bytes());
+        bytes.push(0);
+        if ver.container_grid_lines() {
+            bytes.push(0);
+        }
+        bytes.extend_from_slice(&target.raw().to_be_bytes());
+        reader
+            .stream
+            .write_all(&bytes)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    /// The `0x25` a drop into a container sends, skipping the `0x1D` a lift off the ground
+    /// sends and reading up to the `0x29` that acknowledges the drop.
+    async fn next_container_item(reader: &mut GameReader) -> Result<ContainedItem, String> {
+        let mut shown = None;
+        loop {
+            match reader.read_packet().await? {
+                ServerPacket::ContainerItem { item, .. } => shown = Some(item),
+                ServerPacket::RemoveEntity { .. } => {}
+                ServerPacket::DropAck => return shown.ok_or("0x29 before any 0x25".to_string()),
+                other => return Err(format!("expected 0x25 and 0x29, got {other:?}")),
+            }
+        }
+    }
+
+    /// A new character wears a backpack; double-clicking it opens it (`0x24` and `0x3C`), and
+    /// an item dropped in it, at a spot or on the player, shows up there (`0x25`) and stays.
+    #[tokio::test]
+    async fn a_backpack_opens_and_takes_items() -> Result<(), String> {
+        let (dir, path) = temp_db("backpack")?;
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.db_path = Some(path);
+        let (facet, spawn) = cfg.spawn;
+        cfg.item_types = vec![ItemType {
+            item_type: "TestDeed".to_string(),
+            name: "deed".to_string(),
+            graphic: 0x14EF,
+            hue: 0,
+            weight: 1,
+        }];
+        let at = Point3D::new(spawn.x + 1, spawn.y, spawn.z);
+        cfg.items = vec![ItemPlacement {
+            item_type: "TestDeed".to_string(),
+            facet,
+            at,
+            amount: 1,
+            hue: None,
+        }];
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        let (mut reader, ann) = login_entry(shard.local_addr, "Ann", "pw", ver).await?;
+        let pack = ann.backpack.ok_or("a new character wears a backpack")?;
+        assert!(ann.worn.contains(&(Layer::Backpack, 0x0E75, 0)));
+        let deed = ann
+            .ground
+            .iter()
+            .find(|(item, _)| item.pos == at)
+            .map(|(item, _)| item.serial)
+            .ok_or("the deed lies at the player's feet")?;
+        while maybe_packet(&mut reader).await?.is_some() {}
+
+        let open = ClientPacket::DoubleClick {
+            serial: pack,
+            paperdoll: false,
+        };
+        send(&mut reader, &open).await?;
+        assert_eq!(
+            reader.read_packet().await?,
+            ServerPacket::OpenContainer {
+                serial: pack,
+                gump: 0x3C,
+                high_seas: ver.high_seas(),
+            }
+        );
+        assert_eq!(
+            reader.read_packet().await?,
+            ServerPacket::ContainerContents {
+                items: Vec::new(),
+                grid: ver.container_grid_lines(),
+            }
+        );
+
+        // Dropped at a spot in the open backpack, the deed is drawn where it was put.
+        lift_and_drop(&mut reader, ver, deed, pack, (60, 80)).await?;
+        let shown = ContainedItem {
+            serial: deed,
+            graphic: 0x14EF,
+            amount: 1,
+            x: 60,
+            y: 80,
+            grid_index: 0,
+            container: pack,
+            hue: 0,
+        };
+        assert_eq!(next_container_item(&mut reader).await?, shown);
+
+        // Dropped off the gump, it is moved back inside it.
+        lift_and_drop(&mut reader, ver, deed, pack, (500, 0)).await?;
+        let clamped = next_container_item(&mut reader).await?;
+        assert_eq!((clamped.x, clamped.y), (186, 65));
+
+        // Dropped on the player, it goes in the backpack too, and the backpack lists it.
+        lift_and_drop(&mut reader, ver, deed, ann.serial, (0, 0)).await?;
+        let on_player = next_container_item(&mut reader).await?;
+        assert_eq!(on_player.container, pack);
+        send(&mut reader, &open).await?;
+        assert!(matches!(
+            reader.read_packet().await?,
+            ServerPacket::OpenContainer { serial, .. } if serial == pack
+        ));
+        assert_eq!(
+            reader.read_packet().await?,
+            ServerPacket::ContainerContents {
+                items: vec![on_player],
+                grid: ver.container_grid_lines(),
+            }
+        );
+
+        // A deed is no container: it does not open.
+        let poke = ClientPacket::DoubleClick {
+            serial: deed,
+            paperdoll: false,
+        };
+        send(&mut reader, &poke).await?;
+        assert_eq!(maybe_packet(&mut reader).await?, None);
+        drop(reader);
+        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// A character made before backpacks were part of the starting outfit gets one, through
+    /// the op-log, the next time it logs in; one that has a backpack gets no second one.
+    #[tokio::test]
+    async fn an_old_character_gets_a_backpack_at_login() -> Result<(), String> {
+        let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+        let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+        let (tx, _rx) = mpsc::channel(256);
+        let mut state = ShardState::new(
+            ShardConfig::default(),
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence {
+                db: Some(db),
+                world,
+                tick,
+            },
+        );
+        let old = state
+            .apply_command(GameCommand::CreateCharacter {
+                account: 7,
+                slot: 0,
+                name: "Old".to_string(),
+                look: None,
+            })
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("a character")?;
+        let packs = |state: &ShardState| -> Vec<Serial> {
+            state
+                .world
+                .worn_items(old)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|worn| worn.layer == Layer::Backpack)
+                .map(|worn| worn.serial)
+                .collect()
+        };
+        assert!(packs(&state).is_empty());
+
+        let session = SessionId(9);
+        state.sessions.entry(session).or_default().account = Some(7);
+        state
+            .handle_login_character(session, "Old".to_string(), 0)
+            .await;
+        let first = packs(&state);
+        assert_eq!(first.len(), 1, "one backpack after the login");
+        state.handle_disconnect(session).await;
+        state.sessions.entry(session).or_default().account = Some(7);
+        state
+            .handle_login_character(session, "Old".to_string(), 0)
+            .await;
+        assert_eq!(
+            packs(&state),
+            first,
+            "a second login keeps the same backpack"
+        );
+        state.run_tick(0.05).await;
+
+        let db = state.db.as_ref().ok_or("a database")?;
+        let given: Vec<CommandRecord> = db
+            .commands_after(0)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|logged| logged.record)
+            .filter(|record| matches!(record.command, GameCommand::GiveWornItem { .. }))
+            .collect();
+        assert_eq!(
+            given,
+            [CommandRecord {
+                command: GameCommand::GiveWornItem {
+                    mobile: old,
+                    layer: Layer::Backpack,
+                    graphic: 0x0E75,
+                    hue: 0,
+                },
+                result: Ok(()),
+            }]
+        );
         Ok(())
     }
 }

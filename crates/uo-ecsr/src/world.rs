@@ -113,6 +113,9 @@ pub enum EcsrError {
     /// The item is not lying on the ground.
     #[error("{0} is not on the ground")]
     NotOnGround(Serial),
+    /// The item is not inside a container.
+    #[error("{0} is not in a container")]
+    NotInContainer(Serial),
     /// The prefab is not an item type: it owns more than an item's look (the `Human` prefab
     /// owns `Stats`, for one).
     #[error("{0} is not an item type")]
@@ -401,6 +404,54 @@ pub struct WornItem {
     pub graphic: u16,
     /// Item hue.
     pub hue: u16,
+}
+
+/// Most containers walked up from an item (`ContainedIn` is acyclic; this only bounds a walk).
+const MAX_CONTAINER_DEPTH: usize = 128;
+
+/// An item inside a container, for the wire (`0x25`/`0x3C`, RFC-0004 §1.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContainedItemSnapshot {
+    /// Item serial.
+    pub serial: Serial,
+    /// The container directly holding it.
+    pub container: Serial,
+    /// Item graphic, its own or its type's.
+    pub graphic: u16,
+    /// Hue, its own or its type's.
+    pub hue: u16,
+    /// Units in the stack (1 when the item owns no `Amount`).
+    pub amount: u16,
+    /// Where it lies in the container's gump (`x`, `y`; `z` is 0), if it was put at a spot.
+    pub pos: Option<Point3D>,
+}
+
+/// Where the chain of containers holding an item ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemRoot {
+    /// The item, or its outermost container, lies on the ground.
+    Ground {
+        /// The item lying there (the item itself, or its outermost container).
+        item: Serial,
+        /// Facet of the tile.
+        facet: Facet,
+        /// Ground coordinates.
+        pos: Point3D,
+    },
+    /// The item, or its outermost container (a backpack), is worn.
+    Worn {
+        /// The worn item (the item itself, or its outermost container).
+        item: Serial,
+        /// The mobile wearing it.
+        mobile: Serial,
+    },
+    /// The item, or its outermost container, is on a cursor.
+    Held {
+        /// The mobile holding it.
+        mobile: Serial,
+    },
+    /// Placed nowhere: neither on the ground, worn nor held.
+    Nowhere,
 }
 
 /// An item lying on the ground, for the wire (`0x1A`/`0xF3`, RFC-0021).
@@ -1071,6 +1122,18 @@ impl EcsrWorld {
     /// Places `item` inside `container` using the `(ContainedIn, container)` relationship,
     /// rejecting cycles (`A in A` or `A in B in A`).
     pub fn put_in_container(&mut self, item: Serial, container: Serial) -> Result<(), EcsrError> {
+        self.put_in_container_at(item, container, None)
+    }
+
+    /// Places `item` inside `container` like [`Self::put_in_container`], at `pos` in the
+    /// container's gump when given. A contained item keeps that spot as its `Position`, which
+    /// means gump pixels there (it has no `InFacet`, so the grid never reads it as a tile).
+    pub fn put_in_container_at(
+        &mut self,
+        item: Serial,
+        container: Serial,
+        pos: Option<Point3D>,
+    ) -> Result<(), EcsrError> {
         let item_id = self.lookup_id(item)?;
         let container_id = self.lookup_id(container)?;
 
@@ -1080,6 +1143,9 @@ impl EcsrWorld {
 
         self.detach(item, item_id);
         self.relate(item, item_id, RelationKind::ContainedIn, container_id);
+        if let Some(pos) = pos {
+            self.set_component(item, item_id, SnapshotComponent::Position(Position(pos)));
+        }
         self.sync_grid(item, item_id);
         Ok(())
     }
@@ -2426,6 +2492,72 @@ impl EcsrWorld {
         Ok(results)
     }
 
+    /// What a client needs to draw `item` inside its container.
+    ///
+    /// # Errors
+    /// [`EcsrError::NotAnItem`] for a mobile or unknown serial, and
+    /// [`EcsrError::NotInContainer`] for an item no container holds.
+    pub fn contained_item(&self, item: Serial) -> Result<ContainedItemSnapshot, EcsrError> {
+        let id = self.require_item(item)?;
+        let view = self.world.entity_from_id(id);
+        let container = view
+            .target(ContainedIn::id(), 0)
+            .and_then(|container| self.serial_of(container.id()))
+            .ok_or(EcsrError::NotInContainer(item))?;
+        Ok(ContainedItemSnapshot {
+            serial: item,
+            container,
+            graphic: view.try_get::<&Body>(|b| b.0).unwrap_or(0),
+            hue: view.try_get::<&Hue>(|h| h.0).unwrap_or(0),
+            amount: view.try_get::<&Amount>(|a| a.0).unwrap_or(1),
+            pos: view.try_get::<&Position>(|p| p.0),
+        })
+    }
+
+    /// Where the chain of containers holding `item` ends: on the ground, on a wearer (a
+    /// backpack) or on a cursor. An item no container holds is its own root.
+    ///
+    /// # Errors
+    /// [`EcsrError::NotAnItem`] for a mobile or unknown serial.
+    pub fn item_root(&self, item: Serial) -> Result<ItemRoot, EcsrError> {
+        let mut id = self.require_item(item)?;
+        let mut outermost = item;
+        for _ in 0..MAX_CONTAINER_DEPTH {
+            let view = self.world.entity_from_id(id);
+            if let Some(container) = view.target(ContainedIn::id(), 0) {
+                id = container.id();
+                outermost = self.serial_of(id).ok_or(EcsrError::NotAnItem(item))?;
+                continue;
+            }
+            if let Some(mobile) = view
+                .target(EquippedBy::id(), 0)
+                .and_then(|wearer| self.serial_of(wearer.id()))
+            {
+                return Ok(ItemRoot::Worn {
+                    item: outermost,
+                    mobile,
+                });
+            }
+            if let Some(mobile) = view
+                .target(HeldBy::id(), 0)
+                .and_then(|holder| self.serial_of(holder.id()))
+            {
+                return Ok(ItemRoot::Held { mobile });
+            }
+            return Ok(
+                match (self.facet_of_entity(id), view.try_get::<&Position>(|p| p.0)) {
+                    (Some(facet), Some(pos)) => ItemRoot::Ground {
+                        item: outermost,
+                        facet,
+                        pos,
+                    },
+                    _ => ItemRoot::Nowhere,
+                },
+            );
+        }
+        Ok(ItemRoot::Nowhere)
+    }
+
     /// What `mobile` wears, sorted by layer then serial.
     pub fn worn_items(&self, mobile: Serial) -> Result<Vec<WornItem>, EcsrError> {
         let mut worn = Vec::new();
@@ -2935,15 +3067,17 @@ impl EcsrWorld {
         self.place_item_on_ground(item, facet, pos)
     }
 
-    /// Drops the held `item` into `container`. Cycles are refused and the item stays held.
+    /// Drops the held `item` into `container`, at `pos` in its gump when given. Cycles are
+    /// refused and the item stays held.
     pub fn drop_item_in_container(
         &mut self,
         mobile: Serial,
         item: Serial,
         container: Serial,
+        pos: Option<Point3D>,
     ) -> Result<(), EcsrError> {
         self.require_holding(mobile, item)?;
-        self.put_in_container(item, container)
+        self.put_in_container_at(item, container, pos)
     }
 
     /// Equips the held `item` on `wearer` at `layer` (client `0x13`). An occupied layer is
@@ -3037,9 +3171,11 @@ impl EcsrWorld {
             let s = entity.serial;
             let _ = writeln!(
                 out,
-                "{s} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
+                "{s} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
                 self.mobile_snapshot(s),
                 self.ground_item(s),
+                self.contained_item(s),
+                self.item_root(s),
                 self.stats_of(s),
                 self.vitals_of(s),
                 self.skills_of(s).map(|skills| skills.0.to_vec()),
@@ -4164,7 +4300,7 @@ impl EcsrWorld {
 
     fn is_ancestor_container(&self, candidate_ancestor: Entity, mut current: Entity) -> bool {
         let mut hops = 0usize;
-        while hops < 128 {
+        while hops < MAX_CONTAINER_DEPTH {
             let Some(parent) = self
                 .world
                 .entity_from_id(current)
@@ -4749,6 +4885,70 @@ mod tests {
     }
 
     #[test]
+    fn contained_items_keep_their_gump_spot_and_know_their_root() {
+        let mut w = EcsrWorld::new();
+        let hero = w
+            .spawn_mobile("Hero", Some("Human"), Facet::Felucca, felucca(50, 50), None)
+            .expect("spawn");
+        let pack = w.spawn_item("Pack", None, Some(0x0E75)).expect("pack");
+        let pouch = w.spawn_item("Pouch", None, Some(0x0E76)).expect("pouch");
+        let chest = w.spawn_item("Chest", None, Some(0x0E40)).expect("chest");
+        let gem = w.spawn_item("Gem", None, Some(0x0F26)).expect("gem");
+        w.equip_item(pack, hero, Layer::Backpack).expect("equip");
+        w.put_in_container_at(pouch, pack, Some(Point3D::new(60, 80, 0)))
+            .expect("pouch in pack");
+        w.put_in_container(gem, pouch).expect("gem in pouch");
+        w.place_item_on_ground(chest, Facet::Felucca, felucca(51, 50))
+            .expect("chest on the ground");
+
+        let pouch_in = w.contained_item(pouch).expect("contained");
+        assert_eq!(pouch_in.container, pack);
+        assert_eq!(pouch_in.graphic, 0x0E76);
+        assert_eq!(pouch_in.pos, Some(Point3D::new(60, 80, 0)));
+        assert_eq!(w.contained_item(gem).expect("contained").pos, None);
+        assert!(matches!(
+            w.contained_item(pack),
+            Err(EcsrError::NotInContainer(_))
+        ));
+        assert!(matches!(
+            w.contained_item(hero),
+            Err(EcsrError::NotAnItem(_))
+        ));
+        // A gump spot is no tile: the grid never indexes a contained item.
+        assert!(!w.grid().contains(pouch));
+
+        let worn = ItemRoot::Worn {
+            item: pack,
+            mobile: hero,
+        };
+        assert_eq!(w.item_root(gem).expect("root"), worn);
+        assert_eq!(w.item_root(pack).expect("root"), worn);
+        assert_eq!(
+            w.item_root(chest).expect("root"),
+            ItemRoot::Ground {
+                item: chest,
+                facet: Facet::Felucca,
+                pos: felucca(51, 50),
+            }
+        );
+
+        // Moved to the chest, the pouch takes its contents along and forgets its old spot.
+        w.put_in_container(pouch, chest).expect("pouch in chest");
+        assert_eq!(w.contained_item(pouch).expect("contained").pos, None);
+        assert!(matches!(
+            w.item_root(gem).expect("root"),
+            ItemRoot::Ground { item, .. } if item == chest
+        ));
+        w.lift_item(hero, chest).expect("lift");
+        assert_eq!(
+            w.item_root(gem).expect("root"),
+            ItemRoot::Held { mobile: hero }
+        );
+        let loose = w.spawn_item("Loose", None, None).expect("loose");
+        assert_eq!(w.item_root(loose).expect("root"), ItemRoot::Nowhere);
+    }
+
+    #[test]
     fn grid_tracks_spawn_move_containment_and_despawn() {
         let mut w = EcsrWorld::new();
         let hero = w
@@ -4868,7 +5068,7 @@ mod tests {
             }
         );
         assert!(matches!(
-            w.drop_item_in_container(hero, pack, pouch),
+            w.drop_item_in_container(hero, pack, pouch, None),
             Err(EcsrError::ContainmentCycle { .. })
         ));
         assert_eq!(
@@ -5312,7 +5512,7 @@ mod tests {
                 via_container: None,
             }
         );
-        w.drop_item_in_container(thief, iou, pack)
+        w.drop_item_in_container(thief, iou, pack, None)
             .expect("pack iou");
         assert_eq!(
             w.effective_claim_holder(iou).expect("pack holder"),

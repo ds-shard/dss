@@ -1,0 +1,327 @@
+//! Containers a client can open: which gump each container graphic shows, and where in that
+//! gump an item may lie.
+//!
+//! The gumps and their bounds follow the classic client's art (the same table ModernUO ships as
+//! `containers.cfg`). A graphic that is not listed is not a container to the shard: it cannot be
+//! opened and nothing can be dropped into it from the client.
+
+use tracing::{debug, warn};
+use uo_ecsr::{DropTarget, GameCommand, ItemRoot};
+use uo_net::SessionId;
+use uo_protocol::{ContainedItem, ServerPacket};
+use uo_types::{ClientVersion, Layer, Point3D, Serial};
+
+use crate::ShardState;
+
+/// The backpack every character wears (layer `0x15`).
+pub(crate) const BACKPACK: u16 = 0x0E75;
+
+/// How far, in tiles, a player may reach to open or fill a container on the ground.
+pub(crate) const REACH: u16 = 2;
+
+/// The gump a container opens with, and the area of it where items lie (gump pixels).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ContainerGump {
+    /// Gump id sent in `0x24`.
+    pub gump: u16,
+    x: u16,
+    y: u16,
+    width: u16,
+    height: u16,
+}
+
+impl ContainerGump {
+    const fn new(gump: u16, x: u16, y: u16, width: u16, height: u16) -> Self {
+        Self {
+            gump,
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    /// `pos` moved inside the area where items lie, so a client cannot park an item off the gump.
+    pub(crate) fn clamp(self, pos: Point3D) -> Point3D {
+        Point3D::new(
+            pos.x.clamp(self.x, self.x + self.width),
+            pos.y.clamp(self.y, self.y + self.height),
+            0,
+        )
+    }
+
+    /// Where an item with no spot of its own is drawn: a place inside the area that depends
+    /// only on its serial, so every client (and every replay) draws it in the same place.
+    pub(crate) fn default_spot(self, item: Serial) -> Point3D {
+        let n = item.0;
+        let x = self.x + u16::try_from(n % u32::from(self.width.max(1))).unwrap_or(0);
+        let y = self.y
+            + u16::try_from((n / u32::from(self.width.max(1))) % u32::from(self.height.max(1)))
+                .unwrap_or(0);
+        Point3D::new(x, y, 0)
+    }
+}
+
+/// The gump `graphic` opens, if it is a container.
+pub(crate) fn gump_of(graphic: u16) -> Option<ContainerGump> {
+    let gump = match graphic {
+        // Backpacks and the bank box.
+        0x0E75 | 0x09B0 | 0x0E79 => ContainerGump::new(0x3C, 44, 65, 142, 94),
+        // Bag.
+        0x0E76 => ContainerGump::new(0x3D, 29, 34, 108, 94),
+        // Barrels and baskets.
+        0x0E77 | 0x0E7F | 0x0FAE => ContainerGump::new(0x3E, 33, 36, 109, 112),
+        // Large wooden chests.
+        0x0E40 | 0x0E41 => ContainerGump::new(0x42, 18, 105, 162, 178),
+        // Small wooden boxes.
+        0x0E7D | 0x09AA => ContainerGump::new(0x43, 16, 51, 168, 73),
+        // Wooden crates.
+        0x0E3C..=0x0E3F | 0x0E7E | 0x09A9 => ContainerGump::new(0x44, 20, 10, 150, 90),
+        // Metal and gold chests.
+        0x0E42 | 0x0E43 => ContainerGump::new(0x49, 18, 105, 162, 178),
+        0x09AB | 0x0E7C => ContainerGump::new(0x4A, 18, 105, 162, 178),
+        // Metal boxes.
+        0x09A8 | 0x0E80 => ContainerGump::new(0x4B, 16, 51, 168, 73),
+        _ => return None,
+    };
+    Some(gump)
+}
+
+impl ShardState {
+    /// The gump of `container` if `mobile` may reach into it: a container it wears (its
+    /// backpack) or carries in one, or one on the ground within [`REACH`] tiles, or inside one.
+    pub(crate) fn reachable_container(
+        &self,
+        mobile: Serial,
+        container: Serial,
+    ) -> Option<ContainerGump> {
+        let root = self.world.item_root(container).ok()?;
+        let reachable = match root {
+            ItemRoot::Worn { mobile: wearer, .. } => wearer == mobile,
+            ItemRoot::Ground { facet, pos, .. } => {
+                self.world.mobile_snapshot(mobile).is_ok_and(|me| {
+                    me.facet == facet
+                        && me.pos.x.abs_diff(pos.x) <= REACH
+                        && me.pos.y.abs_diff(pos.y) <= REACH
+                })
+            }
+            ItemRoot::Held { .. } | ItemRoot::Nowhere => false,
+        };
+        if !reachable {
+            return None;
+        }
+        gump_of(self.item_graphic(container, root)?)
+    }
+
+    /// The graphic of `item`, wherever it is (`root` is where its chain of containers ends).
+    fn item_graphic(&self, item: Serial, root: ItemRoot) -> Option<u16> {
+        if let Ok(contained) = self.world.contained_item(item) {
+            return Some(contained.graphic);
+        }
+        match root {
+            ItemRoot::Ground { item: top, .. } if top == item => {
+                self.world.ground_item(item).ok().map(|g| g.graphic)
+            }
+            ItemRoot::Worn { item: top, mobile } if top == item => self
+                .world
+                .worn_items(mobile)
+                .ok()?
+                .into_iter()
+                .find(|worn| worn.serial == item)
+                .map(|worn| worn.graphic),
+            _ => None,
+        }
+    }
+
+    /// The client version of `session`, for the packet layouts that depend on it.
+    fn version_of(&self, session: SessionId) -> ClientVersion {
+        self.sessions
+            .get(&session)
+            .map_or(ClientVersion::DEFAULT_CLASSIC_UO, |s| s.client_version)
+    }
+
+    /// `item` as the client draws it inside its container.
+    fn contained_entry(&self, item: Serial, gump: ContainerGump) -> Option<ContainedItem> {
+        let contained = self.world.contained_item(item).ok()?;
+        let spot = contained.pos.unwrap_or_else(|| gump.default_spot(item));
+        Some(ContainedItem {
+            serial: item,
+            graphic: contained.graphic,
+            amount: contained.amount.max(1),
+            x: spot.x,
+            y: spot.y,
+            grid_index: 0,
+            container: contained.container,
+            hue: contained.hue,
+        })
+    }
+
+    /// `0x06` on an item: opens it (`0x24`, then its contents in `0x3C`) if it is a container
+    /// the player can reach. Anything else is ignored for now.
+    pub(crate) async fn open_container(&mut self, session: SessionId, container: Serial) {
+        let Some(&own) = self.session_to_serial.get(&session) else {
+            return;
+        };
+        let Some(gump) = self.reachable_container(own, container) else {
+            debug!(?session, %container, "0x06 on an item that is no container in reach");
+            return;
+        };
+        let version = self.version_of(session);
+        let items: Vec<ContainedItem> = self
+            .world
+            .items_in_container(container)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|item| self.contained_entry(item, gump))
+            .collect();
+        self.send_packet(
+            session,
+            ServerPacket::OpenContainer {
+                serial: container,
+                gump: gump.gump,
+                high_seas: version.high_seas(),
+            },
+        )
+        .await;
+        self.send_packet(
+            session,
+            ServerPacket::ContainerContents {
+                items,
+                grid: version.container_grid_lines(),
+            },
+        )
+        .await;
+        if let Some(state) = self.sessions.get_mut(&session) {
+            state.open_containers.insert(container);
+        }
+    }
+
+    /// Where a `0x08` drop on `target` (an item or a mobile, not the ground) puts the held item:
+    /// the player's own backpack when dropped on the player, a container in reach at the
+    /// clicked spot, or the container of an item in reach that it was dropped on. `None` when
+    /// the drop is refused.
+    pub(crate) fn container_drop_target(
+        &self,
+        mobile: Serial,
+        target: Serial,
+        spot: Point3D,
+    ) -> Option<DropTarget> {
+        if target == mobile {
+            let pack = self
+                .world
+                .worn_items(mobile)
+                .ok()?
+                .into_iter()
+                .find(|worn| worn.layer == Layer::Backpack)?;
+            return Some(DropTarget::Container {
+                container: pack.serial,
+                pos: None,
+            });
+        }
+        if !target.is_item() {
+            return None;
+        }
+        let container = match self.reachable_container(mobile, target) {
+            Some(_) => target,
+            None => self.world.contained_item(target).ok()?.container,
+        };
+        let gump = self.reachable_container(mobile, container)?;
+        Some(DropTarget::Container {
+            container,
+            pos: Some(gump.clamp(spot)),
+        })
+    }
+
+    /// After `item` went into `container`: shows it (`0x25`) to every player who has the
+    /// container open and can still reach it. A player out of reach has it closed.
+    pub(crate) async fn show_in_container(&mut self, container: Serial, item: Serial) {
+        let viewers: Vec<SessionId> = self
+            .sessions
+            .iter()
+            .filter(|(_, state)| state.open_containers.contains(&container))
+            .map(|(&session, _)| session)
+            .collect();
+        for session in viewers {
+            let gump = self
+                .session_to_serial
+                .get(&session)
+                .and_then(|&own| self.reachable_container(own, container));
+            let Some(gump) = gump else {
+                if let Some(state) = self.sessions.get_mut(&session) {
+                    state.open_containers.remove(&container);
+                }
+                continue;
+            };
+            let Some(entry) = self.contained_entry(item, gump) else {
+                continue;
+            };
+            let grid = self.version_of(session).container_grid_lines();
+            self.send_packet(session, ServerPacket::ContainerItem { item: entry, grid })
+                .await;
+        }
+    }
+
+    /// After `lifter` took `item` out of `container`: removes it (`0x1D`) for every other
+    /// player who has the container open. The lifter's client already moved it to the cursor.
+    pub(crate) async fn hide_from_container(
+        &self,
+        lifter: SessionId,
+        container: Serial,
+        item: Serial,
+    ) {
+        for (&session, state) in &self.sessions {
+            if session != lifter && state.open_containers.contains(&container) {
+                self.send_packet(session, ServerPacket::RemoveEntity { serial: item })
+                    .await;
+            }
+        }
+    }
+
+    /// Gives an account character with no backpack (one made before backpacks were part of
+    /// the starting outfit) a new one, through the op-log.
+    pub(crate) fn ensure_backpack(&mut self, mobile: Serial) {
+        let has_one = self
+            .world
+            .worn_items(mobile)
+            .map_or(true, |worn| worn.iter().any(|w| w.layer == Layer::Backpack));
+        if has_one {
+            return;
+        }
+        if let Err(err) = self.apply_command(GameCommand::GiveWornItem {
+            mobile,
+            layer: Layer::Backpack,
+            graphic: BACKPACK,
+            hue: 0,
+        }) {
+            warn!(%mobile, ?err, "could not give a character its backpack");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_backpack_opens_the_backpack_gump() -> Result<(), String> {
+        let gump = gump_of(BACKPACK).ok_or("a backpack is a container")?;
+        assert_eq!(gump.gump, 0x3C);
+        assert_eq!(gump_of(0x0EED), None, "gold coins are not a container");
+        Ok(())
+    }
+
+    #[test]
+    fn spots_stay_inside_the_gump() -> Result<(), String> {
+        let gump = gump_of(BACKPACK).ok_or("a backpack is a container")?;
+        assert_eq!(
+            gump.clamp(Point3D::new(0, 500, 9)),
+            Point3D::new(44, 159, 0)
+        );
+        assert_eq!(gump.clamp(Point3D::new(60, 80, 0)), Point3D::new(60, 80, 0));
+        for serial in [0x4000_0001, 0x4000_1234, 0x7FFF_FFFF] {
+            let spot = gump.default_spot(Serial::new(serial));
+            assert_eq!(gump.clamp(spot), spot, "{serial:#x}");
+        }
+        Ok(())
+    }
+}
