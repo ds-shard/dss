@@ -2442,6 +2442,20 @@ impl EcsrWorld {
         Ok(worn)
     }
 
+    /// The graphic an item is drawn with, wherever it is (ground, container, worn or held).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `item` is not an item in this world.
+    pub fn item_graphic(&self, item: Serial) -> Result<u16, EcsrError> {
+        let id = self.require_item(item)?;
+        Ok(self
+            .world
+            .entity_from_id(id)
+            .try_get::<&Body>(|b| b.0)
+            .unwrap_or(0))
+    }
+
     /// Sets a mobile's body graphic and skin hue.
     ///
     /// # Errors
