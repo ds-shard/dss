@@ -16,10 +16,13 @@
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uo_ecsr::{
-    Amount, Body, Creature, EquipSlot, Facing, Hue, LiftOrigin, Name, PlayerCharacter, Position,
-    SkillValue, Skills, SnapshotComponent, Stats, Temper, Vitals, WarMode, Weight,
+    Amount, AuthoritySeal, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveRole, Creature,
+    Crisis, CrisisStage, EquipSlot, Facing, Hue, LiftOrigin, MATERIAL_SCALE_MAX, MAX_SEAL_QUALITY,
+    MarkKind, MaterialProps, MaterialState, Mind, MindTier, MirrorPhase, MirrorSpirit, Name,
+    OPINION_MAX, OPINION_MIN, PlayerCharacter, Position, RelationData, RelationKind, SkillValue,
+    Skills, SnapshotComponent, Stats, Temper, TerrainMark, Vitals, WarMode, Weight,
 };
-use uo_types::{Direction, Layer, Notoriety, Point3D, SKILL_COUNT, Serial, SkillLock};
+use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, SKILL_COUNT, Serial, SkillLock};
 
 use crate::error::DbError;
 
@@ -114,6 +117,75 @@ storage_names!(
     }
 );
 
+storage_names!(
+    mirror_phase_name,
+    mirror_phase_from_name,
+    MirrorPhase {
+        MirrorPhase::Latent => "Latent",
+        MirrorPhase::Resonant => "Resonant",
+        MirrorPhase::Manifest => "Manifest",
+        MirrorPhase::Ruptured => "Ruptured",
+    }
+);
+
+pub(crate) fn mark_kind_name(kind: MarkKind) -> &'static str {
+    kind.as_str()
+}
+
+pub(crate) fn mark_kind_from_name(name: &str) -> Option<MarkKind> {
+    MarkKind::parse(name)
+}
+
+storage_names!(
+    collective_role_name,
+    collective_role_from_name,
+    CollectiveRole {
+        CollectiveRole::Founder => "founder",
+        CollectiveRole::Officer => "officer",
+        CollectiveRole::Member => "member",
+        CollectiveRole::Agent => "agent",
+        CollectiveRole::Dependent => "dependent",
+    }
+);
+
+storage_names!(
+    facet_name,
+    facet_from_name,
+    Facet {
+        Facet::Felucca => "Felucca",
+        Facet::Trammel => "Trammel",
+        Facet::Ilshenar => "Ilshenar",
+        Facet::Malas => "Malas",
+        Facet::Tokuno => "Tokuno",
+        Facet::TerMur => "TerMur",
+    }
+);
+
+storage_names!(
+    crisis_stage_name,
+    crisis_stage_from_name,
+    CrisisStage {
+        CrisisStage::Seed => "seed",
+        CrisisStage::Escalation => "escalation",
+        CrisisStage::Peak => "peak",
+        CrisisStage::Resolution => "resolution",
+        CrisisStage::Aftermath => "aftermath",
+    }
+);
+
+storage_names!(
+    mind_tier_name,
+    mind_tier_from_name,
+    MindTier {
+        MindTier::Inert => "inert",
+        MindTier::Common => "common",
+        MindTier::Notable => "notable",
+        MindTier::Prominent => "prominent",
+        MindTier::Slow => "slow",
+        MindTier::Chronicler => "chronicler",
+    }
+);
+
 /// A [`Point3D`]: `{"x": 1495, "y": 1629, "z": 10}`. Doubles as the mirror of [`Position`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -173,6 +245,61 @@ struct AmountJson {
     amount: u16,
 }
 
+/// `{"flammability":900,"conductivity":10,"brittleness":400,"buoyancy":750,"porosity":850,"thermal_resistance":50,"max_integrity":30}`
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct MaterialPropsJson {
+    flammability: u16,
+    conductivity: u16,
+    brittleness: u16,
+    buoyancy: u16,
+    porosity: u16,
+    thermal_resistance: u16,
+    max_integrity: u16,
+}
+
+/// `{"temperature":20,"wetness":0,"integrity":30,"ignited":false,"contamination":0}`
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MaterialStateJson {
+    temperature: i16,
+    wetness: u16,
+    integrity: u16,
+    ignited: bool,
+    contamination: u16,
+}
+
+/// `{"mark_kind":"Scorch","intensity":600,"created_tick":12,"decay_ticks":0}`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TerrainMarkJson {
+    mark_kind: String,
+    intensity: u16,
+    created_tick: u64,
+    decay_ticks: u64,
+}
+
+/// `{"subject": "0x00000001", "beneficiary": "0x00000002", "obligation_amount": 500, "claim_label": "Debt IOU", "revoked": false}`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClaimRecordJson {
+    subject: String,
+    beneficiary: String,
+    obligation_amount: u32,
+    claim_label: String,
+    revoked: bool,
+}
+
+/// `{"issuer": "0x00000001", "intact": true, "forged_quality": 650}` (`forged_quality` omitted when authentic).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AuthoritySealJson {
+    issuer: String,
+    intact: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    forged_quality: Option<u16>,
+}
+
 /// `{"str": 60, "dex": 50, "int": 40}`
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -219,6 +346,70 @@ struct SkillEntryJson {
     lock: String,
 }
 
+/// `{"kind": "guild", "cohesion": 100, "wealth": 500, "reputation": 250, "threat": 0, "morale": 150, "member_count": 12}`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CollectiveJson {
+    kind: String,
+    cohesion: i16,
+    wealth: u64,
+    reputation: i16,
+    threat: u16,
+    morale: i16,
+    member_count: u32,
+}
+
+/// `{"stage": "escalation", "intensity": 650, "center": {"x": 1500, "y": 1620, "z": 0}, "radius": 24}`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CrisisJson {
+    stage: String,
+    intensity: u16,
+    center: PointJson,
+    radius: u16,
+}
+
+/// `{"tier": "prominent", "plan_due_tick": 120, "last_wake_tick": 100, "budget_remaining": 20, "renown": 50}`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MindJson {
+    tier: String,
+    plan_due_tick: u64,
+    last_wake_tick: u64,
+    budget_remaining: u16,
+    renown: u32,
+}
+
+/// `{"title": "Chronicle", "body": "...", "recorded_tick": 42, "source_op_id": 15}`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChronicleEntryJson {
+    title: String,
+    body: String,
+    recorded_tick: u64,
+    source_op_id: i64,
+}
+
+/// `{"score": 500}`
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OpinionPayloadJson {
+    score: i16,
+}
+
+/// `{"amount": 250}`
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OwesPayloadJson {
+    amount: u32,
+}
+
+/// `{"role": "founder"}`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CollectiveMemberPayloadJson {
+    role: String,
+}
 /// `{"account": 7, "slot": 0, "online": false}`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -239,6 +430,18 @@ struct CreatureJson {
     temper: Option<String>,
 }
 
+/// `{"resonance": 420, "phase": "Resonant", "material_facet": "Felucca",
+/// "mirror_facet": "Malas", "phase_hue": 1170, "anchor_strength": 800}`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MirrorSpiritJson {
+    resonance: u16,
+    phase: String,
+    material_facet: String,
+    mirror_facet: String,
+    phase_hue: u16,
+    anchor_strength: u16,
+}
 /// A [`Temper`] as stored in the database: `None` for calm (the default), its name otherwise.
 pub(crate) fn temper_json(temper: Temper) -> Option<String> {
     (temper != Temper::Calm).then(|| temper.as_str().to_string())
@@ -432,6 +635,172 @@ impl ComponentJson for AmountJson {
     }
 }
 
+impl From<&MaterialProps> for MaterialPropsJson {
+    fn from(value: &MaterialProps) -> Self {
+        Self {
+            flammability: value.flammability,
+            conductivity: value.conductivity,
+            brittleness: value.brittleness,
+            buoyancy: value.buoyancy,
+            porosity: value.porosity,
+            thermal_resistance: value.thermal_resistance,
+            max_integrity: value.max_integrity,
+        }
+    }
+}
+
+impl MaterialPropsJson {
+    pub(crate) fn into_props(self, context: &str) -> Result<MaterialProps, DbError> {
+        let props = MaterialProps {
+            flammability: self.flammability,
+            conductivity: self.conductivity,
+            brittleness: self.brittleness,
+            buoyancy: self.buoyancy,
+            porosity: self.porosity,
+            thermal_resistance: self.thermal_resistance,
+            max_integrity: self.max_integrity,
+        };
+        if !props.is_valid() {
+            return Err(DbError::invalid(
+                context,
+                format_args!("material property exceeds {MATERIAL_SCALE_MAX}"),
+            ));
+        }
+        Ok(props)
+    }
+}
+
+impl ComponentJson for MaterialPropsJson {
+    type Domain = MaterialProps;
+
+    fn from_domain(value: &MaterialProps) -> Self {
+        Self::from(value)
+    }
+
+    fn into_domain(self, context: &str) -> Result<MaterialProps, DbError> {
+        self.into_props(context)
+    }
+}
+
+impl ComponentJson for MaterialStateJson {
+    type Domain = MaterialState;
+
+    fn from_domain(value: &MaterialState) -> Self {
+        Self {
+            temperature: value.temperature,
+            wetness: value.wetness,
+            integrity: value.integrity,
+            ignited: value.ignited,
+            contamination: value.contamination,
+        }
+    }
+
+    fn into_domain(self, context: &str) -> Result<MaterialState, DbError> {
+        if self.wetness > MATERIAL_SCALE_MAX || self.contamination > MATERIAL_SCALE_MAX {
+            return Err(DbError::invalid(
+                context,
+                format_args!("material saturation exceeds {MATERIAL_SCALE_MAX}"),
+            ));
+        }
+        Ok(MaterialState {
+            temperature: self.temperature,
+            wetness: self.wetness,
+            integrity: self.integrity,
+            ignited: self.ignited,
+            contamination: self.contamination,
+        })
+    }
+}
+
+impl ComponentJson for TerrainMarkJson {
+    type Domain = TerrainMark;
+
+    fn from_domain(value: &TerrainMark) -> Self {
+        Self {
+            mark_kind: mark_kind_name(value.mark_kind).to_string(),
+            intensity: value.intensity,
+            created_tick: value.created_tick,
+            decay_ticks: value.decay_ticks,
+        }
+    }
+
+    fn into_domain(self, context: &str) -> Result<TerrainMark, DbError> {
+        let mark_kind = mark_kind_from_name(&self.mark_kind).ok_or_else(|| {
+            DbError::invalid(
+                context,
+                format_args!("unknown mark kind {:?}", self.mark_kind),
+            )
+        })?;
+        if self.intensity > MATERIAL_SCALE_MAX {
+            return Err(DbError::invalid(
+                context,
+                format_args!(
+                    "mark intensity {} exceeds {MATERIAL_SCALE_MAX}",
+                    self.intensity
+                ),
+            ));
+        }
+        Ok(TerrainMark {
+            mark_kind,
+            intensity: self.intensity,
+            created_tick: self.created_tick,
+            decay_ticks: self.decay_ticks,
+        })
+    }
+}
+
+impl ComponentJson for ClaimRecordJson {
+    type Domain = ClaimRecord;
+
+    fn from_domain(value: &ClaimRecord) -> Self {
+        Self {
+            subject: value.subject.to_string(),
+            beneficiary: value.beneficiary.to_string(),
+            obligation_amount: value.obligation_amount,
+            claim_label: value.claim_label.clone(),
+            revoked: value.revoked,
+        }
+    }
+
+    fn into_domain(self, context: &str) -> Result<ClaimRecord, DbError> {
+        Ok(ClaimRecord {
+            subject: parse_serial(&self.subject, context)?,
+            beneficiary: parse_serial(&self.beneficiary, context)?,
+            obligation_amount: self.obligation_amount,
+            claim_label: self.claim_label,
+            revoked: self.revoked,
+        })
+    }
+}
+
+impl ComponentJson for AuthoritySealJson {
+    type Domain = AuthoritySeal;
+
+    fn from_domain(value: &AuthoritySeal) -> Self {
+        Self {
+            issuer: value.issuer.to_string(),
+            intact: value.intact,
+            forged_quality: value.forged_quality,
+        }
+    }
+
+    fn into_domain(self, context: &str) -> Result<AuthoritySeal, DbError> {
+        if let Some(q) = self.forged_quality
+            && q > MAX_SEAL_QUALITY
+        {
+            return Err(DbError::invalid(
+                context,
+                format_args!("forged_quality {q} exceeds maximum {MAX_SEAL_QUALITY}"),
+            ));
+        }
+        Ok(AuthoritySeal {
+            issuer: parse_serial(&self.issuer, context)?,
+            intact: self.intact,
+            forged_quality: self.forged_quality,
+        })
+    }
+}
+
 impl ComponentJson for StatsJson {
     type Domain = Stats;
 
@@ -538,6 +907,184 @@ impl ComponentJson for CreatureJson {
             home: self.home.into(),
             range: self.range,
             temper: temper_from_json(self.temper.as_deref(), context)?,
+        })
+    }
+}
+
+impl ComponentJson for MirrorSpiritJson {
+    type Domain = MirrorSpirit;
+
+    fn from_domain(value: &MirrorSpirit) -> Self {
+        Self {
+            resonance: value.resonance,
+            phase: mirror_phase_name(value.phase).to_string(),
+            material_facet: facet_name(value.material_facet).to_string(),
+            mirror_facet: facet_name(value.mirror_facet).to_string(),
+            phase_hue: value.phase_hue,
+            anchor_strength: value.anchor_strength,
+        }
+    }
+
+    fn into_domain(self, context: &str) -> Result<MirrorSpirit, DbError> {
+        if self.resonance > MirrorSpirit::MAX_SCALE {
+            return Err(DbError::invalid(
+                context,
+                format_args!(
+                    "mirror resonance {} exceeds {}",
+                    self.resonance,
+                    MirrorSpirit::MAX_SCALE
+                ),
+            ));
+        }
+        if self.anchor_strength > MirrorSpirit::MAX_SCALE {
+            return Err(DbError::invalid(
+                context,
+                format_args!(
+                    "mirror anchor_strength {} exceeds {}",
+                    self.anchor_strength,
+                    MirrorSpirit::MAX_SCALE
+                ),
+            ));
+        }
+        let phase = mirror_phase_from_name(&self.phase).ok_or_else(|| {
+            DbError::invalid(
+                context,
+                format_args!("unknown mirror phase {:?}", self.phase),
+            )
+        })?;
+        if phase != MirrorPhase::from_resonance(self.resonance) {
+            return Err(DbError::invalid(
+                context,
+                format_args!(
+                    "mirror phase {:?} does not match resonance {}",
+                    self.phase, self.resonance
+                ),
+            ));
+        }
+        let material_facet = facet_from_name(&self.material_facet).ok_or_else(|| {
+            DbError::invalid(
+                context,
+                format_args!("unknown material_facet {:?}", self.material_facet),
+            )
+        })?;
+        let mirror_facet = facet_from_name(&self.mirror_facet).ok_or_else(|| {
+            DbError::invalid(
+                context,
+                format_args!("unknown mirror_facet {:?}", self.mirror_facet),
+            )
+        })?;
+        Ok(MirrorSpirit {
+            resonance: self.resonance,
+            phase,
+            material_facet,
+            mirror_facet,
+            phase_hue: self.phase_hue,
+            anchor_strength: self.anchor_strength,
+        })
+    }
+}
+
+impl ComponentJson for CollectiveJson {
+    type Domain = Collective;
+
+    fn from_domain(value: &Collective) -> Self {
+        Self {
+            kind: value.kind.clone(),
+            cohesion: value.cohesion,
+            wealth: value.wealth,
+            reputation: value.reputation,
+            threat: value.threat,
+            morale: value.morale,
+            member_count: value.member_count,
+        }
+    }
+
+    fn into_domain(self, _context: &str) -> Result<Collective, DbError> {
+        Ok(Collective {
+            kind: self.kind,
+            cohesion: self.cohesion,
+            wealth: self.wealth,
+            reputation: self.reputation,
+            threat: self.threat,
+            morale: self.morale,
+            member_count: self.member_count,
+        })
+    }
+}
+
+impl ComponentJson for CrisisJson {
+    type Domain = Crisis;
+
+    fn from_domain(value: &Crisis) -> Self {
+        Self {
+            stage: crisis_stage_name(value.stage).to_string(),
+            intensity: value.intensity,
+            center: value.center.into(),
+            radius: value.radius,
+        }
+    }
+
+    fn into_domain(self, context: &str) -> Result<Crisis, DbError> {
+        let stage = crisis_stage_from_name(&self.stage).ok_or_else(|| {
+            DbError::invalid(
+                context,
+                format_args!("unknown crisis stage {:?}", self.stage),
+            )
+        })?;
+        Ok(Crisis {
+            stage,
+            intensity: self.intensity,
+            center: self.center.into(),
+            radius: self.radius,
+        })
+    }
+}
+
+impl ComponentJson for MindJson {
+    type Domain = Mind;
+
+    fn from_domain(value: &Mind) -> Self {
+        Self {
+            tier: mind_tier_name(value.tier).to_string(),
+            plan_due_tick: value.plan_due_tick,
+            last_wake_tick: value.last_wake_tick,
+            budget_remaining: value.budget_remaining,
+            renown: value.renown,
+        }
+    }
+
+    fn into_domain(self, context: &str) -> Result<Mind, DbError> {
+        let tier = mind_tier_from_name(&self.tier).ok_or_else(|| {
+            DbError::invalid(context, format_args!("unknown mind tier {:?}", self.tier))
+        })?;
+        Ok(Mind {
+            tier,
+            plan_due_tick: self.plan_due_tick,
+            last_wake_tick: self.last_wake_tick,
+            budget_remaining: self.budget_remaining,
+            renown: self.renown,
+        })
+    }
+}
+
+impl ComponentJson for ChronicleEntryJson {
+    type Domain = ChronicleEntry;
+
+    fn from_domain(value: &ChronicleEntry) -> Self {
+        Self {
+            title: value.title.clone(),
+            body: value.body.clone(),
+            recorded_tick: value.recorded_tick,
+            source_op_id: value.source_op_id,
+        }
+    }
+
+    fn into_domain(self, _context: &str) -> Result<ChronicleEntry, DbError> {
+        Ok(ChronicleEntry {
+            title: self.title,
+            body: self.body,
+            recorded_tick: self.recorded_tick,
+            source_op_id: self.source_op_id,
         })
     }
 }
@@ -679,6 +1226,16 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::Skills(value) => encode::<SkillsJson>(value.as_ref()),
         SnapshotComponent::Creature(value) => encode::<CreatureJson>(value),
         SnapshotComponent::Amount(value) => encode::<AmountJson>(value),
+        SnapshotComponent::Collective(value) => encode::<CollectiveJson>(value),
+        SnapshotComponent::Crisis(value) => encode::<CrisisJson>(value),
+        SnapshotComponent::Mind(value) => encode::<MindJson>(value),
+        SnapshotComponent::ChronicleEntry(value) => encode::<ChronicleEntryJson>(value),
+        SnapshotComponent::ClaimRecord(value) => encode::<ClaimRecordJson>(value),
+        SnapshotComponent::AuthoritySeal(value) => encode::<AuthoritySealJson>(value),
+        SnapshotComponent::MaterialProps(value) => encode::<MaterialPropsJson>(value),
+        SnapshotComponent::MaterialState(value) => encode::<MaterialStateJson>(value),
+        SnapshotComponent::TerrainMark(value) => encode::<TerrainMarkJson>(value),
+        SnapshotComponent::MirrorSpirit(value) => encode::<MirrorSpiritJson>(value),
     }
 }
 
@@ -710,11 +1267,210 @@ pub(crate) fn decode_component(
             .map(|skills| SnapshotComponent::Skills(Box::new(skills))),
         "Creature" => decode::<CreatureJson>(json, context).map(SnapshotComponent::Creature),
         "Amount" => decode::<AmountJson>(json, context).map(SnapshotComponent::Amount),
+        "Collective" => decode::<CollectiveJson>(json, context).map(SnapshotComponent::Collective),
+        "Crisis" => decode::<CrisisJson>(json, context).map(SnapshotComponent::Crisis),
+        "Mind" => decode::<MindJson>(json, context).map(SnapshotComponent::Mind),
+        "ChronicleEntry" => {
+            decode::<ChronicleEntryJson>(json, context).map(SnapshotComponent::ChronicleEntry)
+        }
+        "ClaimRecord" => {
+            decode::<ClaimRecordJson>(json, context).map(SnapshotComponent::ClaimRecord)
+        }
+        "AuthoritySeal" => {
+            decode::<AuthoritySealJson>(json, context).map(SnapshotComponent::AuthoritySeal)
+        }
+        "MaterialProps" => {
+            decode::<MaterialPropsJson>(json, context).map(SnapshotComponent::MaterialProps)
+        }
+        "MaterialState" => {
+            decode::<MaterialStateJson>(json, context).map(SnapshotComponent::MaterialState)
+        }
+        "TerrainMark" => {
+            decode::<TerrainMarkJson>(json, context).map(SnapshotComponent::TerrainMark)
+        }
+        "MirrorSpirit" => {
+            decode::<MirrorSpiritJson>(json, context).map(SnapshotComponent::MirrorSpirit)
+        }
         other => Err(DbError::invalid(
             context,
             format_args!("unknown component type {other:?}"),
         )),
     }
+}
+
+/// Encodes a [`RelationData`] payload as an optional JSON value for `RelationJson`.
+pub(crate) fn encode_relation_data(
+    kind: RelationKind,
+    data: Option<RelationData>,
+) -> Result<Option<serde_json::Value>, DbError> {
+    match (kind, data) {
+        (RelationKind::Opinion, Some(RelationData::Opinion(score))) => {
+            if !(OPINION_MIN..=OPINION_MAX).contains(&score) {
+                return Err(DbError::invalid(
+                    "Opinion",
+                    format_args!("score {score} outside {OPINION_MIN}..={OPINION_MAX}"),
+                ));
+            }
+            Ok(Some(serde_json::to_value(OpinionPayloadJson { score })?))
+        }
+        (RelationKind::Owes, Some(RelationData::Owes(amount))) => {
+            Ok(Some(serde_json::to_value(OwesPayloadJson { amount })?))
+        }
+        (RelationKind::CollectiveMember, Some(RelationData::CollectiveMember(role))) => {
+            Ok(Some(serde_json::to_value(CollectiveMemberPayloadJson {
+                role: collective_role_name(role).to_string(),
+            })?))
+        }
+        (k, None) if !k.has_data() => Ok(None),
+        (k, None) => Err(DbError::invalid(
+            k.as_str(),
+            "missing required relation payload",
+        )),
+        (k, Some(_)) => Err(DbError::invalid(
+            k.as_str(),
+            "relation payload kind mismatch",
+        )),
+    }
+}
+
+/// Encodes a [`RelationData`] payload as optional JSON text for the `relations.payload_json` column.
+pub(crate) fn encode_relation_payload_text(
+    kind: RelationKind,
+    data: Option<RelationData>,
+) -> Result<Option<String>, DbError> {
+    encode_relation_data(kind, data)?
+        .map(|val| serde_json::to_string(&val).map_err(DbError::from))
+        .transpose()
+}
+
+/// Decodes a [`RelationData`] payload from a `serde_json::Value`, validating relation kind and
+/// value bounds. When `require_data` is `false` (e.g. `RemoveRelation`), `None` is accepted for
+/// data-bearing relations.
+pub(crate) fn decode_relation_data(
+    kind: RelationKind,
+    payload: Option<serde_json::Value>,
+    require_data: bool,
+    context: &str,
+) -> Result<Option<RelationData>, DbError> {
+    match (kind, payload) {
+        (k, Some(_)) if !k.has_data() => Err(DbError::invalid(
+            context,
+            "this build cannot read a relation payload",
+        )),
+        (k, None) if !k.has_data() => Ok(None),
+        (k, None) => {
+            if require_data {
+                Err(DbError::invalid(
+                    context,
+                    format_args!("missing required relation payload for {}", k.as_str()),
+                ))
+            } else {
+                Ok(None)
+            }
+        }
+        (RelationKind::Opinion, Some(val)) => {
+            if !val.is_object() {
+                return Err(DbError::invalid(
+                    context,
+                    "malformed JSON (expected an object)",
+                ));
+            }
+            let parsed: OpinionPayloadJson = serde_json::from_value(val)
+                .map_err(|err| DbError::invalid(context, format_args!("malformed JSON ({err})")))?;
+            if !(OPINION_MIN..=OPINION_MAX).contains(&parsed.score) {
+                return Err(DbError::invalid(
+                    context,
+                    format_args!(
+                        "opinion score {} outside {OPINION_MIN}..={OPINION_MAX}",
+                        parsed.score
+                    ),
+                ));
+            }
+            Ok(Some(RelationData::Opinion(parsed.score)))
+        }
+        (RelationKind::Owes, Some(val)) => {
+            if !val.is_object() {
+                return Err(DbError::invalid(
+                    context,
+                    "malformed JSON (expected an object)",
+                ));
+            }
+            let parsed: OwesPayloadJson = serde_json::from_value(val)
+                .map_err(|err| DbError::invalid(context, format_args!("malformed JSON ({err})")))?;
+            Ok(Some(RelationData::Owes(parsed.amount)))
+        }
+        (RelationKind::CollectiveMember, Some(val)) => {
+            if !val.is_object() {
+                return Err(DbError::invalid(
+                    context,
+                    "malformed JSON (expected an object)",
+                ));
+            }
+            let parsed: CollectiveMemberPayloadJson = serde_json::from_value(val)
+                .map_err(|err| DbError::invalid(context, format_args!("malformed JSON ({err})")))?;
+            let role = collective_role_from_name(&parsed.role).ok_or_else(|| {
+                DbError::invalid(
+                    context,
+                    format_args!("unknown collective role {:?}", parsed.role),
+                )
+            })?;
+            Ok(Some(RelationData::CollectiveMember(role)))
+        }
+        _ => unreachable!("handled above"),
+    }
+}
+
+/// Decodes a [`RelationData`] payload from the `relations.payload_json` column.
+pub(crate) fn decode_relation_payload_text(
+    kind: RelationKind,
+    payload: Option<&str>,
+    context: &str,
+) -> Result<Option<RelationData>, DbError> {
+    let val = match payload {
+        None => None,
+        Some(text) => {
+            if !kind.has_data() {
+                return Err(DbError::invalid(
+                    context,
+                    "this build cannot read a relation payload",
+                ));
+            }
+            if !text.trim_start().starts_with('{') {
+                return Err(DbError::invalid(
+                    context,
+                    "malformed JSON (expected an object)",
+                ));
+            }
+            let parsed: serde_json::Value = serde_json::from_str(text)
+                .map_err(|err| DbError::invalid(context, format_args!("malformed JSON ({err})")))?;
+            Some(parsed)
+        }
+    };
+    decode_relation_data(kind, val, true, context)
+}
+
+pub(crate) fn collective_role_storage_name(role: CollectiveRole) -> &'static str {
+    collective_role_name(role)
+}
+
+pub(crate) fn collective_role_from_storage(name: &str) -> Option<CollectiveRole> {
+    collective_role_from_name(name)
+}
+
+pub(crate) fn crisis_stage_storage_name(stage: CrisisStage) -> &'static str {
+    crisis_stage_name(stage)
+}
+
+pub(crate) fn crisis_stage_from_storage(name: &str) -> Option<CrisisStage> {
+    crisis_stage_from_name(name)
+}
+
+pub(crate) fn mind_tier_storage_name(tier: MindTier) -> &'static str {
+    mind_tier_name(tier)
+}
+
+pub(crate) fn mind_tier_from_storage(name: &str) -> Option<MindTier> {
+    mind_tier_from_name(name)
 }
 
 /// Encodes a prefab's components as one JSON array, in the order they are given.
@@ -779,7 +1535,8 @@ mod tests {
     use super::*;
     use SnapshotComponent::{
         Body as BodyComponent, EquipSlot as EquipSlotComponent, Facing as FacingComponent,
-        Hue as HueComponent, LiftOrigin as LiftOriginComponent, Name as NameComponent,
+        Hue as HueComponent, LiftOrigin as LiftOriginComponent,
+        MirrorSpirit as MirrorSpiritComponent, Name as NameComponent,
         Position as PositionComponent, Stats as StatsComponent, Vitals as VitalsComponent,
         WarMode as WarModeComponent, Weight as WeightComponent,
     };
@@ -857,6 +1614,114 @@ mod tests {
                 }),
                 r#"{"Equipped":{"mobile":"0x00000002","layer":"OneHanded"}}"#,
             ),
+            (
+                MirrorSpiritComponent(MirrorSpirit {
+                    resonance: 420,
+                    phase: MirrorPhase::Resonant,
+                    material_facet: Facet::Felucca,
+                    mirror_facet: Facet::Malas,
+                    phase_hue: 1170,
+                    anchor_strength: 800,
+                }),
+                r#"{"resonance":420,"phase":"Resonant","material_facet":"Felucca","mirror_facet":"Malas","phase_hue":1170,"anchor_strength":800}"#,
+            ),
+            (
+                SnapshotComponent::MaterialProps(MaterialProps {
+                    flammability: 900,
+                    conductivity: 10,
+                    brittleness: 400,
+                    buoyancy: 750,
+                    porosity: 850,
+                    thermal_resistance: 50,
+                    max_integrity: 30,
+                }),
+                r#"{"flammability":900,"conductivity":10,"brittleness":400,"buoyancy":750,"porosity":850,"thermal_resistance":50,"max_integrity":30}"#,
+            ),
+            (
+                SnapshotComponent::MaterialState(MaterialState {
+                    temperature: 120,
+                    wetness: 400,
+                    integrity: 25,
+                    ignited: true,
+                    contamination: 150,
+                }),
+                r#"{"temperature":120,"wetness":400,"integrity":25,"ignited":true,"contamination":150}"#,
+            ),
+            (
+                SnapshotComponent::TerrainMark(TerrainMark {
+                    mark_kind: MarkKind::Scorch,
+                    intensity: 600,
+                    created_tick: 12,
+                    decay_ticks: 0,
+                }),
+                r#"{"mark_kind":"Scorch","intensity":600,"created_tick":12,"decay_ticks":0}"#,
+            ),
+            (
+                SnapshotComponent::Collective(Collective {
+                    kind: "guild".to_string(),
+                    cohesion: 250,
+                    wealth: 1500,
+                    reputation: -50,
+                    threat: 100,
+                    morale: 175,
+                    member_count: 8,
+                }),
+                r#"{"kind":"guild","cohesion":250,"wealth":1500,"reputation":-50,"threat":100,"morale":175,"member_count":8}"#,
+            ),
+            (
+                SnapshotComponent::Crisis(Crisis {
+                    stage: CrisisStage::Escalation,
+                    intensity: 650,
+                    center: Point3D::new(1500, 1620, 0),
+                    radius: 24,
+                }),
+                r#"{"stage":"escalation","intensity":650,"center":{"x":1500,"y":1620,"z":0},"radius":24}"#,
+            ),
+            (
+                SnapshotComponent::Mind(Mind {
+                    tier: MindTier::Prominent,
+                    plan_due_tick: 120,
+                    last_wake_tick: 100,
+                    budget_remaining: 20,
+                    renown: 50,
+                }),
+                r#"{"tier":"prominent","plan_due_tick":120,"last_wake_tick":100,"budget_remaining":20,"renown":50}"#,
+            ),
+            (
+                SnapshotComponent::ChronicleEntry(ChronicleEntry {
+                    title: "Chronicle of Britain".to_string(),
+                    body: "The militia rallied.".to_string(),
+                    recorded_tick: 42,
+                    source_op_id: 15,
+                }),
+                r#"{"title":"Chronicle of Britain","body":"The militia rallied.","recorded_tick":42,"source_op_id":15}"#,
+            ),
+            (
+                SnapshotComponent::ClaimRecord(ClaimRecord {
+                    subject: Serial::new(0x0000_0003),
+                    beneficiary: Serial::new(0x0000_0001),
+                    obligation_amount: 500,
+                    claim_label: "Debt IOU".to_string(),
+                    revoked: false,
+                }),
+                r#"{"subject":"0x00000003","beneficiary":"0x00000001","obligation_amount":500,"claim_label":"Debt IOU","revoked":false}"#,
+            ),
+            (
+                SnapshotComponent::AuthoritySeal(AuthoritySeal {
+                    issuer: Serial::new(0x0000_0001),
+                    intact: true,
+                    forged_quality: None,
+                }),
+                r#"{"issuer":"0x00000001","intact":true}"#,
+            ),
+            (
+                SnapshotComponent::AuthoritySeal(AuthoritySeal {
+                    issuer: Serial::new(0x0000_0001),
+                    intact: false,
+                    forged_quality: Some(650),
+                }),
+                r#"{"issuer":"0x00000001","intact":false,"forged_quality":650}"#,
+            ),
         ]
     }
 
@@ -879,14 +1744,24 @@ mod tests {
         assert_eq!(
             variants,
             [
+                "AuthoritySeal",
                 "Body",
+                "ChronicleEntry",
+                "Collective",
+                "Crisis",
+                "ClaimRecord",
                 "EquipSlot",
                 "Facing",
                 "Hue",
                 "LiftOrigin",
+                "MaterialProps",
+                "MaterialState",
+                "Mind",
+                "MirrorSpirit",
                 "Name",
                 "Position",
                 "Stats",
+                "TerrainMark",
                 "Vitals",
                 "WarMode",
                 "Weight",
@@ -1042,5 +1917,24 @@ mod tests {
             Serial::new(0x4000_0001)
         );
         assert_eq!(parse_serial("1", "ctx").expect("no prefix"), Serial::new(1));
+
+        let err = decode_component(
+            "MirrorSpirit",
+            r#"{"resonance":1001,"phase":"Ruptured","material_facet":"Felucca","mirror_facet":"Malas","phase_hue":38,"anchor_strength":800}"#,
+            "ctx",
+        )
+        .expect_err("resonance above 1000 is rejected");
+        assert!(err.to_string().contains("exceeds 1000"), "{err}");
+
+        let err = decode_component(
+            "MirrorSpirit",
+            r#"{"resonance":420,"phase":"Latent","material_facet":"Felucca","mirror_facet":"Malas","phase_hue":1152,"anchor_strength":800}"#,
+            "ctx",
+        )
+        .expect_err("mismatched phase and resonance is rejected");
+        assert!(
+            err.to_string().contains("does not match resonance"),
+            "{err}"
+        );
     }
 }

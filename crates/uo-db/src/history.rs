@@ -71,6 +71,7 @@ struct WorldJson {
     format_version: u32,
     next_mobile: u32,
     next_item: u32,
+    next_social: u32,
     factions: Vec<String>,
     prefabs: Vec<PrefabJson>,
     entities: Vec<EntityJson>,
@@ -435,14 +436,19 @@ fn encode_world(snapshot: &WorldSnapshot) -> Result<WorldJson, DbError> {
             components: serde_json::from_str(&encode_components(&entity.components, &context)?)?,
         });
     }
+    let mut relations = Vec::with_capacity(snapshot.relations.len());
+    for relation in &snapshot.relations {
+        relations.push(RelationJson::of(relation)?);
+    }
     Ok(WorldJson {
         format_version: snapshot.format_version,
         next_mobile: snapshot.cursors.next_mobile,
         next_item: snapshot.cursors.next_item,
+        next_social: snapshot.cursors.next_social,
         factions: snapshot.factions.clone(),
         prefabs,
         entities,
-        relations: snapshot.relations.iter().map(RelationJson::of).collect(),
+        relations,
     })
 }
 
@@ -480,7 +486,7 @@ fn decode_world(payload: &[u8], context: &str) -> Result<WorldSnapshot, DbError>
     let relations = json
         .relations
         .into_iter()
-        .map(|relation| relation.into_relation(context))
+        .map(|relation| relation.into_relation(true, context))
         .collect::<Result<_, _>>()?;
     Ok(WorldSnapshot {
         format_version: json.format_version,
@@ -491,6 +497,7 @@ fn decode_world(payload: &[u8], context: &str) -> Result<WorldSnapshot, DbError>
         cursors: SerialCursors {
             next_mobile: json.next_mobile,
             next_item: json.next_item,
+            next_social: json.next_social,
         },
     })
 }
