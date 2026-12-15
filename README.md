@@ -43,6 +43,10 @@ cargo run -p uo-server
 # (RFC-0008 invariant 2; read-only, safe beside a running shard)
 cargo run -p uo-server -- --replay
 
+# The same over a whole run: from the boot checkpoint (tick 0 of a fresh database), and the
+# replayed world must equal the newest save (RFC-0008 invariants 1 and 2)
+cargo run -p uo-server -- --replay-from 0
+
 # Rebuild the saved world as it was at the end of tick 1200 and print a summary (read-only)
 cargo run -p uo-server -- --at-tick 1200
 

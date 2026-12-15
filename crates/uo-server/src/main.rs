@@ -19,8 +19,8 @@ use uo_net::NetConfig;
 use uo_types::{ClientVersion, Facet, Point3D};
 use uo_world::{
     Branch, CreatureSpawn, ItemPlacement, ItemType, Retention, ShardConfig, Temper, TimelineStart,
-    add_account, branches, is_valid_prefab_name, open_client_data, replay_op_log, reset_password,
-    spawn_shard, world_at_tick,
+    add_account, branches, is_valid_prefab_name, open_client_data, replay_op_log,
+    replay_op_log_from, reset_password, spawn_shard, world_at_tick,
 };
 
 const DEFAULT_IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -261,6 +261,7 @@ struct CliArgs {
     db_path: Option<PathBuf>,
     flat: bool,
     replay: bool,
+    replay_from: Option<u64>,
     at_tick: Option<u64>,
     branches: bool,
     branch: Option<u64>,
@@ -287,6 +288,9 @@ struct CliOptions {
     db_path: Option<PathBuf>,
     /// Replay the op-log of `db_path` and exit instead of serving.
     replay: bool,
+    /// Like `replay`, from the checkpoint at or before this tick, and check the world it ends
+    /// with against the newest save.
+    replay_from: Option<u64>,
     /// Rebuild the world of `db_path` at this tick, print it and exit instead of serving.
     at_tick: Option<u64>,
     /// List the timeline branches of `db_path` and exit instead of serving.
@@ -354,6 +358,7 @@ where
             "--data-dir" => cli.data_dir = Some(PathBuf::from(value("path")?)),
             "--db-path" => cli.db_path = Some(PathBuf::from(value("file")?)),
             "--at-tick" => cli.at_tick = Some(number(&flag, &value("tick")?)?),
+            "--replay-from" => cli.replay_from = Some(number(&flag, &value("tick")?)?),
             "--branch" => cli.branch = Some(number(&flag, &value("id")?)?),
             "--rewind-to" => cli.rewind_to = Some(number(&flag, &value("tick")?)?),
             "--add-account" => {
@@ -376,6 +381,7 @@ where
         };
         let other = [
             cli.replay.then_some("--replay"),
+            cli.replay_from.map(|_| "--replay-from"),
             cli.at_tick.map(|_| "--at-tick"),
             cli.branches.then_some("--branches"),
             cli.branch.map(|_| "--branch"),
@@ -390,6 +396,7 @@ where
     }
     let readers: Vec<&str> = [
         cli.replay.then_some("--replay"),
+        cli.replay_from.map(|_| "--replay-from"),
         cli.at_tick.map(|_| "--at-tick"),
         cli.branches.then_some("--branches"),
     ]
@@ -435,6 +442,7 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
         data_dir,
         db_path: cli.db_path.or(file.db_path),
         replay: cli.replay,
+        replay_from: cli.replay_from,
         at_tick: cli.at_tick,
         branches: cli.branches,
         timeline: TimelineStart {
@@ -496,6 +504,12 @@ fn print_usage() {
     println!("                              newest checkpoint and check that they cause the");
     println!("                              logged facts again, then exit (0 when they do).");
     println!("                              Reads the database only; safe beside a running shard");
+    println!(
+        "        --replay-from <tick>  Like --replay, from the checkpoint at or before <tick>"
+    );
+    println!("                              (0: the boot checkpoint of a fresh database), and");
+    println!("                              also check that the replayed world equals the newest");
+    println!("                              save. Must not cross a restart of the shard");
     println!(
         "        --at-tick <tick>      Rebuild the world in the database as it was at the end"
     );
@@ -576,7 +590,10 @@ async fn main() -> ExitCode {
         }
     }
     if opts.replay {
-        return run_replay(&config);
+        return run_replay(&config, None);
+    }
+    if let Some(tick) = opts.replay_from {
+        return run_replay(&config, Some(tick));
     }
     let terrain = if config.terrain.is_some() {
         "client-data"
@@ -646,9 +663,14 @@ fn run_account(config: &ShardConfig, action: &AccountAction) -> ExitCode {
     }
 }
 
-/// Replays the op-log of the configured database (RFC-0008 invariant 2) and prints the report.
-fn run_replay(config: &ShardConfig) -> ExitCode {
-    match replay_op_log(config) {
+/// Replays the op-log of the configured database (RFC-0008 invariant 2), from its newest
+/// checkpoint or from the one at or before `from_tick`, and prints the report.
+fn run_replay(config: &ShardConfig, from_tick: Option<u64>) -> ExitCode {
+    let report = match from_tick {
+        None => replay_op_log(config),
+        Some(tick) => replay_op_log_from(config, tick),
+    };
+    match report {
         Ok(report) => {
             println!("{report}");
             if report.divergence.is_none() {
@@ -858,6 +880,8 @@ mod tests {
         );
         assert!(opts.replay);
         assert_eq!(opts.db_path, Some(PathBuf::from("w.db")));
+        let opts = resolve(args(&["--replay-from=0"])?, FileConfig::default());
+        assert_eq!((opts.replay, opts.replay_from), (false, Some(0)));
 
         let opts = resolve(
             args(&["--at-tick=40", "--db-path", "w.db"])?,
@@ -928,6 +952,9 @@ mod tests {
         assert!(args(&["--port"]).is_err());
         assert!(args(&["--at-tick", "soon"]).is_err());
         assert!(args(&["--replay", "--at-tick", "3"]).is_err());
+        assert!(args(&["--replay", "--replay-from", "0"]).is_err());
+        assert!(args(&["--replay-from", "0", "--rewind-to", "3"]).is_err());
+        assert!(args(&["--replay-from", "soon"]).is_err());
         assert!(args(&["--branches", "--replay"]).is_err());
         assert!(args(&["--branch", "main"]).is_err());
         assert!(args(&["--rewind-to", "3", "--at-tick", "3"]).is_err());
