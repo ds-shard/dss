@@ -1,7 +1,7 @@
 //! Flecs v4 components and Entity-Entity relationship markers for `notatree-uo`.
 
 use flecs_ecs::prelude::*;
-use uo_types::{Direction, Layer, Notoriety, Point3D, SKILL_COUNT, Serial, SkillLock};
+use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, SKILL_COUNT, Serial, SkillLock};
 
 /// Marker tag identifying a Mobile entity.
 #[derive(Component, Debug, Default, Clone, Copy)]
@@ -10,6 +10,14 @@ pub struct MobileTag;
 /// Marker tag identifying an Item entity.
 #[derive(Component, Debug, Default, Clone, Copy)]
 pub struct ItemTag;
+
+/// Marker tag identifying a first-class Collective entity (guild, village, cult, market, polity).
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct CollectiveTag;
+
+/// Marker tag identifying a first-class Crisis entity (invasion, miasma, plague, succession war).
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct CrisisTag;
 
 // ---- Entity-Entity Relationship Markers ("Not-a-Tree") ----
 
@@ -47,6 +55,131 @@ pub struct HeldBy;
 /// Exclusive targeting relationship: `(Targeting, Target)` is what a mobile is aiming at.
 #[derive(Component, Debug, Default, Clone, Copy)]
 pub struct Targeting;
+
+/// Symmetric cross-realm entanglement relationship: `(EntityA, EntangledWith, EntityB)`.
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct EntangledWith;
+
+// ---- Dense Social & Economic Relations (`DontFragment`, RFC-0018 §6) ----
+
+/// Non-fragmenting acquaintance tag relationship: `(Knows, OtherEntity)`.
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct Knows;
+
+/// Minimum signed opinion score (`-1000`).
+pub const OPINION_MIN: i16 = -1000;
+/// Maximum signed opinion score (`1000`).
+pub const OPINION_MAX: i16 = 1000;
+
+/// Non-fragmenting signed opinion relationship: `(Opinion, OtherEntity)` carrying a score
+/// clamped to `-1000..=1000`.
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Opinion(pub i16);
+
+impl Opinion {
+    /// Creates an [`Opinion`] clamped to [`OPINION_MIN`]..=[`OPINION_MAX`].
+    #[must_use]
+    pub const fn new(score: i16) -> Self {
+        Self(if score < OPINION_MIN {
+            OPINION_MIN
+        } else if score > OPINION_MAX {
+            OPINION_MAX
+        } else {
+            score
+        })
+    }
+
+    /// Returns the signed opinion score.
+    #[must_use]
+    pub const fn score(self) -> i16 {
+        self.0
+    }
+}
+
+/// Non-fragmenting debt/obligation relationship: `(Owes, CreditorEntity)` carrying a gold or
+/// favor debt amount.
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Owes(pub u32);
+
+impl Owes {
+    /// Creates an [`Owes`] payload.
+    #[must_use]
+    pub const fn new(amount: u32) -> Self {
+        Self(amount)
+    }
+
+    /// Returns the debt amount.
+    #[must_use]
+    pub const fn amount(self) -> u32 {
+        self.0
+    }
+}
+
+/// Non-fragmenting commercial tie tag relationship: `(TradesWith, PartnerEntity)`.
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct TradesWith;
+
+/// Role held by an entity (mobile, item, or nested collective) inside a collective entity.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CollectiveRole {
+    /// Founder of the collective.
+    Founder,
+    /// Officer or leader within the collective.
+    Officer,
+    /// Ordinary member.
+    #[default]
+    Member,
+    /// Agent acting on behalf of the collective (e.g., warband, scout, emissary).
+    Agent,
+    /// Dependent or subject linked to the collective.
+    Dependent,
+}
+
+impl CollectiveRole {
+    /// Every role, in canonical declaration order.
+    pub const ALL: [Self; 5] = [
+        Self::Founder,
+        Self::Officer,
+        Self::Member,
+        Self::Agent,
+        Self::Dependent,
+    ];
+
+    /// Stable storage name (`"founder"`, `"officer"`, `"member"`, `"agent"`, `"dependent"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Founder => "founder",
+            Self::Officer => "officer",
+            Self::Member => "member",
+            Self::Agent => "agent",
+            Self::Dependent => "dependent",
+        }
+    }
+
+    /// Parses a storage name produced by [`Self::as_str`].
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|r| r.as_str() == name)
+    }
+}
+
+/// Non-fragmenting collective membership relationship: `(CollectiveMember, CollectiveEntity)`
+/// carrying the entity's [`CollectiveRole`]. Links mobiles, items, or nested collectives to
+/// first-class collective entities.
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CollectiveMember(pub CollectiveRole);
+/// Non-exclusive evidentiary relationship: `(ClaimedOrObligatedEntity, BackedBy, DocumentItem)`.
+///
+/// Links a property, debtor, or institutional role to the physical document entity that backs it.
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct BackedBy;
+
+/// Exclusive authorship/issuance relationship: `(DocumentItem, IssuedBy, AuthorityEntity)`.
+///
+/// Links a physical document item to the entity that issued or forged it.
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct IssuedBy;
 
 // ---- Core Components ----
 
@@ -261,4 +394,514 @@ pub struct PlayerCharacter {
     pub slot: u8,
     /// Whether a session is playing the character now.
     pub online: bool,
+}
+
+/// Resonance phase of a [`MirrorSpirit`] across the veil (RFC-0006 pillar B4).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum MirrorPhase {
+    /// `0..250`: dormant shimmer across the veil.
+    #[default]
+    Latent,
+    /// `250..600`: sympathetic trembling across entangled anchors.
+    Resonant,
+    /// `600..900`: active spectral manifestation in the mirror facet.
+    Manifest,
+    /// `900..=1000`: veil rupture with sustained cross-realm bleed.
+    Ruptured,
+}
+
+impl MirrorPhase {
+    /// Every phase, in ascending resonance order.
+    pub const ALL: [Self; 4] = [Self::Latent, Self::Resonant, Self::Manifest, Self::Ruptured];
+
+    /// Maps an integer resonance (`0..=1000`) to its [`MirrorPhase`].
+    #[must_use]
+    pub const fn from_resonance(resonance: u16) -> Self {
+        match resonance {
+            0..=249 => Self::Latent,
+            250..=599 => Self::Resonant,
+            600..=899 => Self::Manifest,
+            _ => Self::Ruptured,
+        }
+    }
+
+    /// Default UO palette hue shift for this phase (zero extra art assets).
+    #[must_use]
+    pub const fn spectral_hue(self) -> u16 {
+        match self {
+            Self::Latent => 0x0480,
+            Self::Resonant => 0x0492,
+            Self::Manifest => 0x04F2,
+            Self::Ruptured => 0x0026,
+        }
+    }
+
+    /// Stable storage name (`"Latent"`, `"Resonant"`, `"Manifest"`, `"Ruptured"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Latent => "Latent",
+            Self::Resonant => "Resonant",
+            Self::Manifest => "Manifest",
+            Self::Ruptured => "Ruptured",
+        }
+    }
+
+    /// Parses a phase name produced by [`Self::as_str`].
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| p.as_str() == name)
+    }
+}
+
+/// Cross-realm mirror spirit state attached to an ordinary `MobileTag` or `ItemTag` entity
+/// inhabiting a congruent UO mirror facet (RFC-0006 pillar B4).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MirrorSpirit {
+    /// Current accumulated resonance (`0..=1000`).
+    pub resonance: u16,
+    /// Resonance phase derived from `resonance`.
+    pub phase: MirrorPhase,
+    /// Material world facet mirrored by this spirit (e.g., `Facet::Felucca`).
+    pub material_facet: Facet,
+    /// Congruent mirror facet inhabited by this spirit (e.g., `Facet::Malas`).
+    pub mirror_facet: Facet,
+    /// UO palette hue shift applied to the entity's [`Hue`] on phase transitions.
+    pub phase_hue: u16,
+    /// Coupling weight (`0..=1000`, in thousandths) scaling incoming perturbations.
+    pub anchor_strength: u16,
+}
+
+impl MirrorSpirit {
+    /// Maximum resonance or anchor strength (`1000`).
+    pub const MAX_SCALE: u16 = 1000;
+}
+
+// ---- Material Chemistry & Forensic Terrain Marks (RFC-0006 Pillar B1, RFC-0009) ----
+
+/// Ambient room temperature in degrees Celsius.
+pub const AMBIENT_TEMPERATURE_C: i16 = 20;
+
+/// Upper bound of normalized material properties, wetness, contamination, and mark intensity.
+pub const MATERIAL_SCALE_MAX: u16 = 1000;
+
+/// Orthogonal, integer material properties (RFC-0006 Pillar B1).
+///
+/// Shared from an `IsA` prefab via `(OnInstantiate, Inherit)` until an instance sets its own
+/// override (RFC-0021).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[flecs(traits((OnInstantiate, Inherit)))]
+pub struct MaterialProps {
+    /// Propensity to ignite and sustain fire (`0..=1000`).
+    pub flammability: u16,
+    /// Base electrical conductivity (`0..=1000`).
+    pub conductivity: u16,
+    /// Vulnerability to kinetic impact shock (`0..=1000`).
+    pub brittleness: u16,
+    /// Tendency to float in water (`0..=1000`).
+    pub buoyancy: u16,
+    /// Absorption rate for moisture, oil, and miasma (`0..=1000`).
+    pub porosity: u16,
+    /// Thermal/environmental shielding (`0..=1000`); attenuates external stimuli reaching
+    /// items inside this container.
+    pub thermal_resistance: u16,
+    /// Maximum structural durability.
+    pub max_integrity: u16,
+}
+
+impl Default for MaterialProps {
+    fn default() -> Self {
+        Self {
+            flammability: 0,
+            conductivity: 0,
+            brittleness: 0,
+            buoyancy: 500,
+            porosity: 0,
+            thermal_resistance: 0,
+            max_integrity: 100,
+        }
+    }
+}
+
+impl MaterialProps {
+    /// Whether every normalized `0..=1000` property is within bounds.
+    #[must_use]
+    pub const fn is_valid(&self) -> bool {
+        self.flammability <= MATERIAL_SCALE_MAX
+            && self.conductivity <= MATERIAL_SCALE_MAX
+            && self.brittleness <= MATERIAL_SCALE_MAX
+            && self.buoyancy <= MATERIAL_SCALE_MAX
+            && self.porosity <= MATERIAL_SCALE_MAX
+            && self.thermal_resistance <= MATERIAL_SCALE_MAX
+    }
+}
+
+/// Per-instance dynamic material state (RFC-0006 Pillar B1).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MaterialState {
+    /// Current temperature in degrees Celsius (ambient `20`).
+    pub temperature: i16,
+    /// Moisture saturation (`0..=1000`); suppresses ignition and amplifies conductivity.
+    pub wetness: u16,
+    /// Remaining structural durability; reaching `0` destroys fragile entities and emits marks.
+    pub integrity: u16,
+    /// Whether the entity is actively burning.
+    pub ignited: bool,
+    /// Miasma or oil saturation (`0..=1000`); oil boosts effective flammability, miasma corrodes.
+    pub contamination: u16,
+}
+
+impl Default for MaterialState {
+    fn default() -> Self {
+        Self {
+            temperature: AMBIENT_TEMPERATURE_C,
+            wetness: 0,
+            integrity: 100,
+            ignited: false,
+            contamination: 0,
+        }
+    }
+}
+
+impl MaterialState {
+    /// Initial ambient state derived from `props`.
+    #[must_use]
+    pub const fn for_props(props: &MaterialProps) -> Self {
+        Self {
+            temperature: AMBIENT_TEMPERATURE_C,
+            wetness: 0,
+            integrity: props.max_integrity,
+            ignited: false,
+            contamination: 0,
+        }
+    }
+}
+
+/// Kind of forensic ground footprint left on a tile (RFC-0009).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum MarkKind {
+    /// Charred ground scar left by heat or burning.
+    Scorch,
+    /// Fine ash or debris left when an entity burns or shatters away.
+    Ash,
+    /// Standing water that quenches fire and conducts electric chains.
+    Puddle,
+    /// Flammable oil spill that amplifies thermal stimuli.
+    OilSlick,
+    /// Mineral salt line that blocks/attenuates miasma spread.
+    SaltLine,
+    /// Noxious miasma residue that corrodes porous materials and spreads locally.
+    MiasmaResidue,
+}
+
+impl MarkKind {
+    /// Every mark kind, in declaration order.
+    pub const ALL: [Self; 6] = [
+        Self::Scorch,
+        Self::Ash,
+        Self::Puddle,
+        Self::OilSlick,
+        Self::SaltLine,
+        Self::MiasmaResidue,
+    ];
+
+    /// Stable storage key used in snapshots and the op-log.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Scorch => "Scorch",
+            Self::Ash => "Ash",
+            Self::Puddle => "Puddle",
+            Self::OilSlick => "OilSlick",
+            Self::SaltLine => "SaltLine",
+            Self::MiasmaResidue => "MiasmaResidue",
+        }
+    }
+
+    /// Parses a storage key produced by [`MarkKind::as_str`].
+    #[must_use]
+    pub fn parse(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == key)
+    }
+
+    /// Diegetic UO ground presentation: `(name, graphic_id, hue)`.
+    ///
+    /// All graphics stay below `0x4000` so both legacy `0x1A` and modern `0xF3` clients render
+    /// forensic scars directly on the ground.
+    #[must_use]
+    pub const fn appearance(self) -> (&'static str, u16, u16) {
+        match self {
+            Self::Scorch => ("scorch mark", 0x122B, 0x0455),
+            Self::Ash => ("pile of ash", 0x0F8F, 0x03B2),
+            Self::Puddle => ("water puddle", 0x122A, 0x0058),
+            Self::OilSlick => ("oil slick", 0x122A, 0x0455),
+            Self::SaltLine => ("salt line", 0x0F8F, 0x0481),
+            Self::MiasmaResidue => ("miasma residue", 0x122A, 0x0044),
+        }
+    }
+}
+
+/// Fast local ground footprint on an ordinary spatial entity with `Position` + `InFacet` (RFC-0009).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TerrainMark {
+    /// Kind of mark on the tile.
+    pub mark_kind: MarkKind,
+    /// Mark strength (`0..=1000`).
+    pub intensity: u16,
+    /// Simulation tick when the mark was created or last refreshed.
+    pub created_tick: u64,
+    /// Number of ticks until the mark decays (`0` = permanent scar until scrubbed/overwritten).
+    pub decay_ticks: u64,
+}
+
+/// Physical stimulus applied to tiles or entities (RFC-0006 Pillar B1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum StimulusKind {
+    /// Heat energy (raises temperature, evaporates wetness, ignites flammable matter).
+    Thermal,
+    /// Water/liquid (raises wetness, cools, quenches fire, leaves `Puddle` marks).
+    Moisture,
+    /// Electrical discharge (amplified by wetness/puddles, arcs across conductive tiles).
+    Electric,
+    /// Mechanical impact (shatters brittle matter).
+    Kinetic,
+    /// Corrosive toxic vapor (raises contamination, corrodes porous matter, leaves `MiasmaResidue`).
+    Miasma,
+    /// Flammable slick (raises contamination, leaves `OilSlick` marks).
+    Oil,
+}
+
+impl StimulusKind {
+    /// Every stimulus kind, in declaration order.
+    pub const ALL: [Self; 6] = [
+        Self::Thermal,
+        Self::Moisture,
+        Self::Electric,
+        Self::Kinetic,
+        Self::Miasma,
+        Self::Oil,
+    ];
+
+    /// Stable storage key used in the op-log.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Thermal => "Thermal",
+            Self::Moisture => "Moisture",
+            Self::Electric => "Electric",
+            Self::Kinetic => "Kinetic",
+            Self::Miasma => "Miasma",
+            Self::Oil => "Oil",
+        }
+    }
+
+    /// Parses a storage key produced by [`StimulusKind::as_str`].
+    #[must_use]
+    pub fn parse(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == key)
+    }
+}
+
+/// First-class flat-ontology collective entity component (guild, village, cult, market, polity).
+///
+/// Aggregates are recomputed deterministically from the live `CollectiveMember`, `Opinion`,
+/// `Owes`, and `HostileTo` graph via `EcsrWorld::recompute_collective_aggregates` so `Slow` minds
+/// and digests can read them without walking every member (RFC-0018 §6).
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
+pub struct Collective {
+    /// Kind of collective (e.g., `"guild"`, `"village"`, `"polity"`, `"cult"`, `"market"`).
+    pub kind: String,
+    /// Cached internal cohesion (`-1000..=1000`).
+    pub cohesion: i16,
+    /// Cached net wealth/credit aggregate.
+    pub wealth: u64,
+    /// Cached external reputation (`-1000..=1000`).
+    pub reputation: i16,
+    /// Cached threat pressure (`0..=u16::MAX`).
+    pub threat: u16,
+    /// Cached morale (`-1000..=1000`).
+    pub morale: i16,
+    /// Cached direct member count.
+    pub member_count: u32,
+}
+
+impl Collective {
+    /// Creates a new [`Collective`] of `kind` with zeroed initial aggregates.
+    #[must_use]
+    pub fn new(kind: impl Into<String>) -> Self {
+        Self {
+            kind: kind.into(),
+            cohesion: 0,
+            wealth: 0,
+            reputation: 0,
+            threat: 0,
+            morale: 0,
+            member_count: 0,
+        }
+    }
+}
+
+/// Lifecycle stage of a first-class [`Crisis`] entity.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CrisisStage {
+    /// Early rumors or initial incursion.
+    #[default]
+    Seed,
+    /// Spreading conflict or hazard.
+    Escalation,
+    /// Full regional crisis.
+    Peak,
+    /// Turning point / containment.
+    Resolution,
+    /// Ruins, scars, and altered reputations after the crisis subsides.
+    Aftermath,
+}
+
+impl CrisisStage {
+    /// Every stage, in lifecycle order.
+    pub const ALL: [Self; 5] = [
+        Self::Seed,
+        Self::Escalation,
+        Self::Peak,
+        Self::Resolution,
+        Self::Aftermath,
+    ];
+
+    /// Stable storage name (`"seed"`, `"escalation"`, `"peak"`, `"resolution"`, `"aftermath"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Seed => "seed",
+            Self::Escalation => "escalation",
+            Self::Peak => "peak",
+            Self::Resolution => "resolution",
+            Self::Aftermath => "aftermath",
+        }
+    }
+
+    /// Parses a storage name produced by [`Self::as_str`].
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.as_str() == name)
+    }
+}
+
+/// First-class crisis entity component (invasion, miasma, plague, succession war).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Crisis {
+    /// Current lifecycle stage.
+    pub stage: CrisisStage,
+    /// Severity / pressure metric.
+    pub intensity: u16,
+    /// Epicenter tile.
+    pub center: Point3D,
+    /// Affected tile radius.
+    pub radius: u16,
+}
+
+// ---- Tiered Minds & Chronicles (RFC-0018) ----
+
+/// Agency tier governing wake cadence, decision provider, and budget (RFC-0018 §1).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum MindTier {
+    /// Routines and rules only; never wakes for decision models.
+    #[default]
+    Inert,
+    /// Townsfolk; wakes only on extraordinary events.
+    Common,
+    /// Named NPCs, merchants, captains; wakes on relevant events.
+    Notable,
+    /// Shard protagonists (target cast 3..=4) and active tactical leaders.
+    Prominent,
+    /// Macro-actants (gods, polities, grand crisis plans); cadence-driven from aggregates.
+    Slow,
+    /// Shard chroniclers reading history from the WAL op-log.
+    Chronicler,
+}
+
+impl MindTier {
+    /// Every tier, in ascending order of agency.
+    pub const ALL: [Self; 6] = [
+        Self::Inert,
+        Self::Common,
+        Self::Notable,
+        Self::Prominent,
+        Self::Slow,
+        Self::Chronicler,
+    ];
+
+    /// Stable storage name (`"inert"`, `"common"`, `"notable"`, `"prominent"`, `"slow"`,
+    /// `"chronicler"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Inert => "inert",
+            Self::Common => "common",
+            Self::Notable => "notable",
+            Self::Prominent => "prominent",
+            Self::Slow => "slow",
+            Self::Chronicler => "chronicler",
+        }
+    }
+
+    /// Parses a storage name produced by [`Self::as_str`].
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.as_str() == name)
+    }
+}
+
+/// Tiered cognitive agency component attached to a mobile, collective, or crisis entity
+/// (RFC-0018 §1).
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Mind {
+    /// Current protagonism tier.
+    pub tier: MindTier,
+    /// Simulation tick when the next scheduled cadence replan is due.
+    pub plan_due_tick: u64,
+    /// Simulation tick when this mind last acted or woke.
+    pub last_wake_tick: u64,
+    /// Remaining model calls in the current budget window.
+    pub budget_remaining: u16,
+    /// Accumulated renown driving protagonist homeostasis (`social-world.md` §2).
+    pub renown: u32,
+}
+
+/// Physical readable chronicle entry attached to a UO book/scroll item (RFC-0018 §7).
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
+pub struct ChronicleEntry {
+    /// Chronicle heading displayed on the item.
+    pub title: String,
+    /// Diegetic UO RP prose describing the recorded event and causality.
+    pub body: String,
+    /// Simulation tick when the chronicle item was recorded.
+    pub recorded_tick: u64,
+    /// Op-log `ops.id` that triggered or anchored this chronicle entry.
+    pub source_op_id: i64,
+}
+
+/// Physical written claim recorded on an item (land title, debt IOU, trade charter, office writ).
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
+pub struct ClaimRecord {
+    /// Entity that bears the obligation, property title, or office (e.g. debtor or stall).
+    pub subject: Serial,
+    /// Entity that holds the claim benefit (e.g. creditor, owner, or officeholder).
+    pub beneficiary: Serial,
+    /// Face value of the debt, tax, or charter stake (0 for non-monetary titles or writs).
+    pub obligation_amount: u32,
+    /// Diegetic human-readable label (e.g. `"Debt IOU: 500gp"`, `"Market Stall #3 Deed"`).
+    pub claim_label: String,
+    /// Whether the claim has been formally revoked or voided.
+    pub revoked: bool,
+}
+
+/// Physical wax or stamped seal authenticating (or counterfeiting) a document item.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AuthoritySeal {
+    /// Authority entity that struck the seal (or purported authority if forged).
+    pub issuer: Serial,
+    /// Whether the seal remains unbroken; breaking a seal compromises enforceability.
+    pub intact: bool,
+    /// `None` for an authentic seal; `Some(q)` (`0..=1000`) for a counterfeit seal's quality.
+    pub forged_quality: Option<u16>,
 }

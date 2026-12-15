@@ -164,6 +164,7 @@ mod tests {
         let rules = crate::command::CommandRules {
             terrain: None,
             spawn: (Facet::Felucca, Point3D::new(1, 1, 0)),
+            tick: 0,
         };
         for command in commands {
             crate::command::execute(world, rules, command).expect("applied");

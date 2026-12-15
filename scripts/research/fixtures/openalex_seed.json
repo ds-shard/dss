@@ -1,0 +1,10 @@
+{
+  "id": "https://openalex.org/W2000000000",
+  "doi": "https://doi.org/10.1609/aiide.v17i1.18903",
+  "title": "Seed Paper",
+  "publication_year": 2021,
+  "cited_by_count": 40,
+  "authorships": [{"author": {"display_name": "Max Seed"}}],
+  "primary_location": {"source": {"display_name": "Proceedings of the AAAI Conference on Artificial Intelligence and Interactive Digital Entertainment"}},
+  "referenced_works": ["https://openalex.org/W2000000001"]
+}
