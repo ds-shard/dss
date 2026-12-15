@@ -599,10 +599,12 @@ def main(argv: list[str] | None = None, fetch: Fetcher | None = None, out=None) 
         return 0 if not problems else 1
 
     if args.verify_bib:
-        problems = verify_bib(load_bib(args.bib), OpenAlex(fetch or http_get_json, args.mailto))
+        entries = load_bib(args.bib)
+        problems = verify_bib(entries, OpenAlex(fetch or http_get_json, args.mailto))
         for p in problems:
             print(f"[verify] {p}", file=out)
-        print(f"[verify] {'OK' if not problems else f'{len(problems)} problem(s)'}", file=out)
+        verdict = "OK" if not problems else f"{len(problems)} problem(s)"
+        print(f"[verify] {len(entries)} entries checked against OpenAlex: {verdict}", file=out)
         return 0 if not problems else 1
 
     existing = load_bib(args.bib)
