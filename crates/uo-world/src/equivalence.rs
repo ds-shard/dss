@@ -83,6 +83,7 @@ fn rules(config: &ShardConfig) -> CommandRules<'_> {
     CommandRules {
         terrain: config.terrain.as_deref(),
         spawn: config.spawn,
+        tick: 0,
     }
 }
 
