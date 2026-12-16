@@ -162,6 +162,15 @@ pub(crate) fn execute(
             .set_skill_lock(*mobile, *skill, *lock)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::GainSkill {
+            mobile,
+            skill,
+            amount,
+            lower,
+        } => world
+            .gain_skill(*mobile, *skill, *amount, *lower)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::SpawnCreature {
             name,
             body,

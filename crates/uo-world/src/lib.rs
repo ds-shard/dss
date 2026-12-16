@@ -42,6 +42,7 @@ mod containers;
 mod creatures;
 #[cfg(test)]
 mod equivalence;
+mod gains;
 mod history;
 mod items;
 mod login_guard;
@@ -2670,9 +2671,23 @@ impl ShardState {
         for session in self.sessions_seeing(&swinger) {
             self.send_packet(session, animation.clone()).await;
         }
+        let chance = combat::hit_chance(&self.world, attacker, defender);
+        let difficulty = gains::Difficulty::Direct {
+            chance,
+            success: damage.is_some(),
+        };
+        self.use_skill(attacker, gains::WRESTLING, difficulty).await;
         let Some(damage) = damage else {
             return;
         };
+        // A blow that lands checks Tactics and Anatomy, ModernUO's passive checks.
+        for skill in [gains::TACTICS, gains::ANATOMY] {
+            let difficulty = gains::Difficulty::Range {
+                min: 0,
+                max: SKILL_CAP,
+            };
+            self.use_skill(attacker, skill, difficulty).await;
+        }
         let Ok(struck) = self.world.mobile_snapshot(defender) else {
             return;
         };
@@ -2703,6 +2718,42 @@ impl ShardState {
         if let Some(command) = combat::retaliation(&self.world, attacker, defender) {
             let _ = self.apply_command(command);
         }
+    }
+
+    /// One use of `skill` by `mobile` (RFC-0015 phase 2): a gain the roll grants goes through
+    /// [`Self::apply_command`] as `GainSkill`, and the mobile's player gets a `0x3A` single
+    /// update for each skill that moved (the one that rose, and one set to fall that gave way).
+    /// Returns whether the use succeeded.
+    async fn use_skill(
+        &mut self,
+        mobile: Serial,
+        skill: u8,
+        difficulty: gains::Difficulty,
+    ) -> bool {
+        let used = gains::check(&self.world, mobile, skill, difficulty, self.tick);
+        let Some(gain) = used.gain else {
+            return used.success;
+        };
+        let before = self.world.skills_of(mobile).unwrap_or_default();
+        if self.apply_command(gain).is_err() {
+            return used.success;
+        }
+        let Some(&session) = self.serial_to_session.get(&mobile) else {
+            return used.success;
+        };
+        let after = self.world.skills_of(mobile).unwrap_or_default();
+        for (id, (was, now)) in (0_u16..).zip(before.0.iter().zip(&after.0)) {
+            if was != now {
+                self.send_packet(
+                    session,
+                    ServerPacket::SkillUpdate {
+                        skill: skill_entry(id, *now),
+                    },
+                )
+                .await;
+            }
+        }
+        used.success
     }
 
     /// `0xA1` hits of `mobile` to everyone who sees it: exact to its own player, out of 25 to

@@ -770,6 +770,10 @@ pub const SKILL_COUNT: usize = 58;
 /// Highest base value a skill reaches without a power scroll, in tenths (`100.0`).
 pub const SKILL_CAP: u16 = 1000;
 
+/// Highest sum of a character's base skills, in tenths (`700.0`). A skill stops rising once
+/// the total reaches it, unless another skill set to fall makes room (RFC-0015 phase 2).
+pub const SKILL_TOTAL_CAP: u32 = 7000;
+
 /// Which way a skill may move, as the client's skill window sets it (the arrow beside each
 /// skill).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]

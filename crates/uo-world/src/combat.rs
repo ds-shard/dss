@@ -18,6 +18,7 @@ use uo_ecsr::{EcsrWorld, GameCommand, MobileSnapshot, Temper};
 use uo_types::{Facet, Point3D, Serial};
 
 use crate::creatures::{RUN_PERIOD, Step, direction_of, mix};
+use crate::gains::{ODDS, TACTICS, WRESTLING};
 
 /// How far a melee blow reaches, in tiles (Chebyshev).
 pub(crate) const MELEE_REACH: u16 = 1;
@@ -29,12 +30,6 @@ pub(crate) const ANKH_RANGE: u16 = 2;
 pub(crate) const ANKH: &str = "ankh";
 /// Ticks a corpse lies before it decays: 5 minutes at 20 ticks a second.
 pub(crate) const CORPSE_DECAY: u64 = 6_000;
-/// Zero-based id of Wrestling, the skill of bare hands.
-const WRESTLING: u8 = 43;
-/// Zero-based id of Tactics, which scales damage.
-const TACTICS: u8 = 27;
-/// Odds are counted out of this many.
-const ODDS: u64 = 10_000;
 /// The least chance to hit, out of [`ODDS`] (2 %).
 const MIN_HIT_CHANCE: u64 = 200;
 /// Fists hit for 1 to this many hits before Tactics and Strength.
@@ -241,29 +236,29 @@ pub(crate) fn swing_ticks(stamina: u16) -> u64 {
     6_000 / (u64::from(stamina) + 100)
 }
 
+/// `attacker`'s chance to hit `defender`, out of [`ODDS`]: `(attack + 50) / (2 × (defend + 50))`
+/// in skill points with both sides' Wrestling (ModernUO's pre-AOS formula), at least 2 %. It
+/// passes [`ODDS`] when the attacker far outclasses the defender: a sure hit, which teaches
+/// nothing (RFC-0015 phase 2).
+pub(crate) fn hit_chance(world: &EcsrWorld, attacker: Serial, defender: Serial) -> u64 {
+    let attack = skill(world, attacker, WRESTLING);
+    let defend = skill(world, defender, WRESTLING);
+    // Skills are in tenths, so `+ 50` points is `+ 500` tenths.
+    (ODDS * (attack + 500) / (2 * (defend + 500))).max(MIN_HIT_CHANCE)
+}
+
 /// The damage of `attacker`'s swing at `defender` at `tick`, or `None` for a miss.
 ///
-/// To hit: `(attack + 50) / (2 × (defend + 50))` in skill points, at least 2 %, with both
-/// sides' Wrestling (ModernUO's pre-AOS formula). Damage: 1 to 8, times
-/// `(tactics + 50) / 100`, plus `strength / 25`, at least 1.
+/// To hit: [`hit_chance`]. Damage: 1 to 8, times `(tactics + 50) / 100`, plus
+/// `strength / 25`, at least 1.
 fn roll(world: &EcsrWorld, attacker: Serial, defender: Serial, tick: u64) -> Option<u16> {
-    let skill = |mobile: Serial, id: u8| {
-        world
-            .skills_of(mobile)
-            .ok()
-            .and_then(|skills| skills.get(id))
-            .map_or(0, |value| u64::from(value.base))
-    };
-    let attack = skill(attacker, WRESTLING);
-    let defend = skill(defender, WRESTLING);
-    // Skills are in tenths, so `+ 50` points is `+ 500` tenths.
-    let chance = (ODDS * (attack + 500) / (2 * (defend + 500))).max(MIN_HIT_CHANCE);
+    let chance = hit_chance(world, attacker, defender);
     let seed = mix(u64::from(attacker.raw()) ^ mix(tick ^ COMBAT_SALT));
     if seed % ODDS >= chance {
         return None;
     }
     let base = 1 + (seed >> 32) % FIST_MAX_DAMAGE;
-    let tactics = skill(attacker, TACTICS);
+    let tactics = skill(world, attacker, TACTICS);
     let strength = world
         .stats_of(attacker)
         .ok()
@@ -272,6 +267,15 @@ fn roll(world: &EcsrWorld, attacker: Serial, defender: Serial, tick: u64) -> Opt
         .str_val;
     let damage = base * (tactics + 500) / 1_000 + u64::from(strength) / 25;
     Some(u16::try_from(damage.max(1)).unwrap_or(u16::MAX))
+}
+
+/// `mobile`'s base in skill `id`, in tenths.
+fn skill(world: &EcsrWorld, mobile: Serial, id: u8) -> u64 {
+    world
+        .skills_of(mobile)
+        .ok()
+        .and_then(|skills| skills.get(id))
+        .map_or(0, |value| u64::from(value.base))
 }
 
 /// The one-tile step from `from` straight towards `to`, if they are on different tiles.

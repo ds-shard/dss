@@ -291,6 +291,7 @@ enum CommandKind {
     SeverEntanglement = 162,
     PerturbMirror = 163,
     StepMirrorPhase = 164,
+    GainSkill = 170,
 }
 
 impl CommandKind {
@@ -309,6 +310,7 @@ impl CommandKind {
             GameCommand::LogOut { .. } => Self::LogOut,
             GameCommand::DeleteCharacter { .. } => Self::DeleteCharacter,
             GameCommand::SetSkillLock { .. } => Self::SetSkillLock,
+            GameCommand::GainSkill { .. } => Self::GainSkill,
             GameCommand::SpawnCreature { .. } => Self::SpawnCreature,
             GameCommand::DefineItemType { .. } => Self::DefineItemType,
             GameCommand::SpawnItem { .. } => Self::SpawnItem,
@@ -399,6 +401,7 @@ impl CommandKind {
             162 => Self::SeverEntanglement,
             163 => Self::PerturbMirror,
             164 => Self::StepMirrorPhase,
+            170 => Self::GainSkill,
             _ => return None,
         })
     }
@@ -469,6 +472,17 @@ struct SetSkillLockJson {
     mobile: String,
     skill: u8,
     lock: u8,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "skill": 43, "amount": 1, "lower": false, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GainSkillJson {
+    mobile: String,
+    skill: u8,
+    amount: u16,
+    lower: bool,
     result: String,
 }
 
@@ -2018,6 +2032,18 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             reason: reason.clone(),
             result,
         }),
+        GameCommand::GainSkill {
+            mobile,
+            skill,
+            amount,
+            lower,
+        } => serde_json::to_vec(&GainSkillJson {
+            mobile: mobile.to_string(),
+            skill: *skill,
+            amount: *amount,
+            lower: *lower,
+            result,
+        }),
         GameCommand::StepMirrorPhase { decay } => serde_json::to_vec(&StepMirrorPhaseJson {
             decay: *decay,
             result,
@@ -2596,6 +2622,18 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                     anchor: serial(&json.anchor)?,
                     intensity: json.intensity,
                     reason: json.reason,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::GainSkill => {
+            let json: GainSkillJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::GainSkill {
+                    mobile: serial(&json.mobile)?,
+                    skill: json.skill,
+                    amount: json.amount,
+                    lower: json.lower,
                 },
                 result: result(&json.result)?,
             }
