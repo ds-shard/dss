@@ -26,8 +26,8 @@ toplevel=$(git -C "$dir" rev-parse --show-toplevel)
 
 # Only agent worktrees: never the shared root checkout, never a subdirectory.
 case "$dir" in
-  "$root"/.claude/worktrees/*) ;;
-  *) echo "deepseek: refusing $dir: workers run only in $root/.claude/worktrees/<name> (scripts/agent/wt)" >&2; exit 65 ;;
+  "$root"/.agents/worktrees/*|"$root"/.claude/worktrees/*) ;;
+  *) echo "deepseek: refusing $dir: workers run only in $root/.agents/worktrees/<name> or $root/.claude/worktrees/<name> (scripts/agent/wt)" >&2; exit 65 ;;
 esac
 [ "$dir" = "$toplevel" ] || { echo "deepseek: pass the worktree root ($toplevel), not a subdirectory" >&2; exit 65; }
 
@@ -42,7 +42,7 @@ cfg=${DEEPSEEK_WORKER_DIR:-$root/.agents/workers/deepseek}
 
 model=${DEEPSEEK_MODEL:-deepseek/deepseek-flash}
 session="ses_deepseek_${branch//[^A-Za-z0-9]/_}"
-log="$root/.claude/worktrees/${branch//\//-}.deepseek.log"
+log="$(dirname "$dir")/${branch//\//-}.deepseek.log"
 prompt="$(cat "$cfg/PROMPT.md")
 
 # Task (branch: $branch)

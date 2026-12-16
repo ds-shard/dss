@@ -1,0 +1,48 @@
+{
+  "notatree-session-context": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "./hooks/session-context.sh --format agy",
+        "timeout": 15
+      }
+    ]
+  },
+  "notatree-guard-git": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./hooks/guard-git.sh --format agy",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "notatree-post-edit-guard": {
+    "PostToolUse": [
+      {
+        "matcher": "edit_file|write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./hooks/post-edit-guard.sh --format agy",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "notatree-stop-gate": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "./hooks/stop-gate.sh --format agy",
+        "timeout": 600
+      }
+    ]
+  }
+}

@@ -96,7 +96,7 @@ const MODELS: [ModelPolicy; 3] = [
         cost: 25.0,
         prior_mean: 0.85,
         parallel: false,
-        dispatch: "Agent subagent_type: crate-worker",
+        dispatch: "crate-worker subagent (invoke_subagent / Agent)",
     },
 ];
 /// Lead's re-run of the gate on one candidate.
@@ -782,8 +782,8 @@ impl Calibration {
     }
 }
 
-/// `$NOTATREE_SWARM_LEDGER`, else `.claude/swarm-ledger.tsv` in the shared root checkout, so
-/// every worktree reads and appends one ledger.
+/// `$NOTATREE_SWARM_LEDGER`, else `.claude/swarm-ledger.tsv` if it already exists (legacy) or
+/// `.agents/swarm-ledger.tsv` in the shared root checkout, so every worktree reads and appends one ledger.
 fn ledger_path() -> Result<PathBuf, String> {
     if let Some(p) = env::var_os("NOTATREE_SWARM_LEDGER") {
         return Ok(PathBuf::from(p));
@@ -799,7 +799,11 @@ fn ledger_path() -> Result<PathBuf, String> {
     let root = common
         .parent()
         .ok_or("swarm: git common dir has no parent")?;
-    Ok(root.join(".claude").join("swarm-ledger.tsv"))
+    let legacy = root.join(".claude").join("swarm-ledger.tsv");
+    if legacy.exists() {
+        return Ok(legacy);
+    }
+    Ok(root.join(".agents").join("swarm-ledger.tsv"))
 }
 
 fn read_ledger(path: &Path) -> Result<Vec<Record>, String> {
