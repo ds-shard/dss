@@ -13,6 +13,8 @@ use uo_ecsr::{
 };
 use uo_types::{Direction, Facet, Layer, Point3D, SKILL_COUNT, Serial};
 
+use crate::combat::MELEE_REACH;
+
 /// Maximum age (in simulation ticks) of an `ObservationDigest` before a [`GameCommand::MindAct`]
 /// is rejected as [`CommandRejection::StaleMindCommand`].
 pub const MAX_MIND_STALENESS_TICKS: u64 = 50;
@@ -217,6 +219,17 @@ pub(crate) fn execute(
             .map_err(|err| failed(command, &err)),
         GameCommand::SetWarMode { mobile, war_mode } => world
             .set_war_mode(*mobile, *war_mode)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::Attack { mobile, target } => world
+            .set_combatant(*mobile, *target)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::Strike {
+            attacker,
+            defender,
+            damage,
+        } => strike(world, *attacker, *defender, *damage)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
         GameCommand::SpawnMirrorSpirit {
@@ -676,6 +689,38 @@ fn give_worn_item(
         return Err(uo_ecsr::EcsrError::LayerOccupied { mobile, layer });
     }
     world.spawn_worn(mobile, format!("{layer:?}"), layer, graphic, hue)
+}
+
+/// One melee blow (RFC-0023 §2): `defender` loses `damage` hits. Refused when either is gone,
+/// `attacker` has no hits left, they are on different facets or further apart than
+/// [`MELEE_REACH`], or `defender` has none left. A creature at 0 hits is despawned (its spawn
+/// rule makes another); any other mobile keeps at least 1 hit until death lands (phase 2).
+fn strike(
+    world: &mut EcsrWorld,
+    attacker: Serial,
+    defender: Serial,
+    damage: u16,
+) -> Result<(), uo_ecsr::EcsrError> {
+    let from = world.mobile_snapshot(attacker)?;
+    let to = world.mobile_snapshot(defender)?;
+    if world.vitals_of(attacker)?.hits == 0 {
+        return Err(uo_ecsr::EcsrError::NoHitsLeft(attacker));
+    }
+    if from.facet != to.facet || from.pos.chebyshev_distance(to.pos) > MELEE_REACH {
+        return Err(uo_ecsr::EcsrError::OutOfReach { attacker, defender });
+    }
+    let hits = world.vitals_of(defender)?.hits;
+    if hits == 0 {
+        return Err(uo_ecsr::EcsrError::NoHitsLeft(defender));
+    }
+    let creature = world.creature(defender).is_some();
+    let floor = u16::from(!creature);
+    let left = hits.saturating_sub(damage).max(floor);
+    world.set_hits(defender, left)?;
+    if left == 0 {
+        world.despawn(defender)?;
+    }
+    Ok(())
 }
 
 fn failed(command: &GameCommand, err: &dyn std::fmt::Display) -> CommandRejection {

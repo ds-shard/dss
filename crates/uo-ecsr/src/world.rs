@@ -150,6 +150,20 @@ pub enum EcsrError {
     /// The document's [`ClaimRecord`] is already revoked.
     #[error("claim on {0} is already revoked")]
     ClaimAlreadyRevoked(Serial),
+    /// A mobile cannot fight itself (RFC-0023).
+    #[error("{0} cannot attack itself")]
+    SelfTarget(Serial),
+    /// The mobile has no hits left to fight with or to lose (RFC-0023).
+    #[error("{0} has no hits left")]
+    NoHitsLeft(Serial),
+    /// The defender is not within melee reach of the attacker (RFC-0023).
+    #[error("{defender} is out of {attacker}'s reach")]
+    OutOfReach {
+        /// Who swings.
+        attacker: Serial,
+        /// At whom.
+        defender: Serial,
+    },
 }
 
 /// Phase transition recorded when a [`MirrorSpirit`] shifts across resonance thresholds.
@@ -2780,6 +2794,83 @@ impl EcsrWorld {
     #[must_use]
     pub fn grid(&self) -> &SpatialGrid {
         &self.grid
+    }
+
+    /// Sets `mobile`'s combatant, the exclusive `(Targeting, target)` pair, or clears it with
+    /// `None` (RFC-0023). Setting the combatant it already has records nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `mobile` or `target` is not a mobile in this world, if `target` is
+    /// `mobile` itself, or if `target` has no hits left.
+    pub fn set_combatant(
+        &mut self,
+        mobile: Serial,
+        target: Option<Serial>,
+    ) -> Result<(), EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        let target_id = match target {
+            Some(target) if target == mobile => return Err(EcsrError::SelfTarget(mobile)),
+            Some(target) => {
+                let target_id = self.require_mobile(target)?;
+                if self.vitals_of(target)?.hits == 0 {
+                    return Err(EcsrError::NoHitsLeft(target));
+                }
+                Some(target_id)
+            }
+            None => None,
+        };
+        if self.combatant(mobile) == target {
+            return Ok(());
+        }
+        self.unrelate_all(mobile, id, RelationKind::Targeting);
+        if let Some(target_id) = target_id {
+            self.relate(mobile, id, RelationKind::Targeting, target_id);
+        }
+        Ok(())
+    }
+
+    /// The mobile `mobile` is fighting, if any (RFC-0023).
+    #[must_use]
+    pub fn combatant(&self, mobile: Serial) -> Option<Serial> {
+        let id = self.by_serial.get(&mobile).copied()?;
+        let target = self.world.entity_from_id(id).target(Targeting::id(), 0)?;
+        self.serial_of(target.id())
+    }
+
+    /// Every mobile that has a combatant, with it, sorted by the fighter's serial. Its cost
+    /// follows the number of fighters, not the number of mobiles.
+    #[must_use]
+    pub fn combatants(&self) -> Vec<(Serial, Serial)> {
+        let mut fighters = Vec::new();
+        self.world
+            .query::<&SerialComponent>()
+            .with((Targeting::id(), flecs::Wildcard::ID))
+            .build()
+            .each_entity(|entity, serial| fighters.push((serial.0, entity.id())));
+        let mut out: Vec<_> = fighters
+            .into_iter()
+            .filter_map(|(serial, id)| {
+                let target = self.world.entity_from_id(id).target(Targeting::id(), 0)?;
+                Some((serial, self.serial_of(target.id())?))
+            })
+            .collect();
+        out.sort_by_key(|(serial, _)| *serial);
+        out
+    }
+
+    /// Sets `mobile`'s current hits, capped at its max, as its own [`Vitals`] (RFC-0023).
+    /// Returns the vitals it now has.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `mobile` is not a mobile in this world.
+    pub fn set_hits(&mut self, mobile: Serial, hits: u16) -> Result<Vitals, EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        let mut vitals = self.vitals_of(mobile)?;
+        vitals.hits = hits.min(vitals.hits_max);
+        self.set_component(mobile, id, SnapshotComponent::Vitals(vitals));
+        Ok(vitals)
     }
 
     /// Updates a mobile's war mode state.

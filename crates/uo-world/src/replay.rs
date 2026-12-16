@@ -701,6 +701,87 @@ mod tests {
         Ok(())
     }
 
+    /// RFC-0023: a fight is logged as `Attack` and `Strike` commands that carry their rolled
+    /// damage, so a replay lands the same blows, struck-down creatures and all, without rolling.
+    #[tokio::test]
+    async fn a_fight_lands_the_same_blows_in_a_replay() -> Result<(), String> {
+        let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+        let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+        let mut state = shard(db, world, tick);
+        let (facet, spawn) = state.config.spawn;
+        state.config.creatures = vec![crate::CreatureSpawn {
+            name: "a rabbit".to_string(),
+            body: 0x00CD,
+            hue: 0,
+            temper: uo_ecsr::Temper::Calm,
+            facet,
+            home: Point3D::new(spawn.x + 1, spawn.y, spawn.z),
+            range: 0,
+            count: 1,
+        }];
+        let ann = SessionId(1);
+        state
+            .handle_login_character(ann, "Ann".to_string(), 0)
+            .await;
+        state.run_tick(0.05).await;
+        let (rabbit, _) = *state.world.creatures().first().ok_or("a rabbit")?;
+        let hero = *state.session_to_serial.get(&ann).ok_or("Ann's character")?;
+        state.handle_war_mode(ann, true).await;
+        state.handle_attack_request(ann, rabbit).await;
+        assert_eq!(state.world.combatant(hero), Some(rabbit));
+        for _ in 0..3_000 {
+            state.run_tick(0.05).await;
+            if state.world.mobile_snapshot(rabbit).is_err() {
+                break;
+            }
+        }
+        assert!(
+            state.world.mobile_snapshot(rabbit).is_err(),
+            "Ann struck the rabbit down"
+        );
+        assert_eq!(
+            state.world.combatant(hero),
+            None,
+            "her combatant went with it"
+        );
+        let ann_hits = state.world.vitals_of(hero).map_err(|e| e.to_string())?.hits;
+        assert!(ann_hits < 100, "the rabbit fought back");
+        assert!(
+            ann_hits >= 1,
+            "a character never drops below 1 hit in phase 1"
+        );
+        state.handle_disconnect(ann).await;
+        state.run_tick(0.05).await;
+
+        let source = state
+            .db
+            .as_ref()
+            .ok_or("a database")?
+            .load_replay()
+            .map_err(|e| e.to_string())?
+            .ok_or("a checkpoint")?;
+        let blows = source
+            .ops
+            .iter()
+            .filter(|op| {
+                matches!(
+                    op,
+                    LoggedOp::Command(logged)
+                        if matches!(logged.record.command, GameCommand::Strike { .. })
+                )
+            })
+            .count();
+        assert!(blows > 1, "both sides landed blows");
+        let (report, world) = replay(&source, rules(&state.config))?;
+        assert_eq!(report.divergence, None, "{report}");
+        assert_eq!(
+            world.snapshot(),
+            state.world.snapshot(),
+            "the replay ends with the same hits and the same creatures"
+        );
+        Ok(())
+    }
+
     /// RFC-0021: item types and the items placed on the ground come from logged commands, so
     /// a replay defines the same types and places the same items, and a type redefined after
     /// a restart reaches the items that share it.

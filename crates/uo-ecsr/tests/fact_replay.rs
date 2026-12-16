@@ -80,7 +80,7 @@ fn step(
         1 => item,
         _ => social,
     };
-    match rng.below(46) {
+    match rng.below(48) {
         0 => {
             let prefab = rng.pick(&[None, Some("Human"), Some("NoSuchPrefab")]);
             let body = rng.pick(&[None, Some(0x0009u16)]);
@@ -419,6 +419,17 @@ fn step(
                 w.define_item_type(name, &look).is_ok()
             };
             ok && w.prefab_definition(name) != before
+        }
+        46 => {
+            // Self, an item or a mobile with no hits left is refused; the current combatant
+            // again changes nothing (RFC-0023).
+            let target = rng.pick(&[None, Some(mobile2), Some(mobile), Some(item)]);
+            let changes = w.combatant(mobile) != target;
+            w.set_combatant(mobile, target).is_ok() && changes
+        }
+        47 => {
+            let hits = rng.pick(&[0u16, 1, 40, 500]);
+            w.set_hits(mobile, hits).is_ok()
         }
         _ => {
             let name = rng.pick(&["Gold", "Gem", "IronLongsword", "Human", "Nothing"]);

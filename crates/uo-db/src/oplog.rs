@@ -258,6 +258,8 @@ enum CommandKind {
     DefineItemType = 110,
     SpawnItem = 111,
     GiveWornItem = 112,
+    Attack = 113,
+    Strike = 114,
     SpawnCollective = 120,
     SetSocialRelation = 121,
     RemoveSocialRelation = 122,
@@ -296,6 +298,8 @@ impl CommandKind {
             GameCommand::LeaveWorld { .. } => Self::LeaveWorld,
             GameCommand::Move { .. } => Self::Move,
             GameCommand::SetWarMode { .. } => Self::SetWarMode,
+            GameCommand::Attack { .. } => Self::Attack,
+            GameCommand::Strike { .. } => Self::Strike,
             GameCommand::CreateCharacter { .. } => Self::CreateCharacter,
             GameCommand::LogIn { .. } => Self::LogIn,
             GameCommand::LogOut { .. } => Self::LogOut,
@@ -358,6 +362,8 @@ impl CommandKind {
             110 => Self::DefineItemType,
             111 => Self::SpawnItem,
             112 => Self::GiveWornItem,
+            113 => Self::Attack,
+            114 => Self::Strike,
             120 => Self::SpawnCollective,
             121 => Self::SetSocialRelation,
             122 => Self::RemoveSocialRelation,
@@ -659,6 +665,26 @@ struct MoveJson {
 struct SetWarModeJson {
     mobile: String,
     war_mode: bool,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "target": "0x00000002", "result": "ok"}`; `target` is `null`
+/// when the mobile stops fighting.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AttackJson {
+    mobile: String,
+    target: Option<String>,
+    result: String,
+}
+
+/// `{"attacker": "0x00000001", "defender": "0x00000002", "damage": 5, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StrikeJson {
+    attacker: String,
+    defender: String,
+    damage: u16,
     result: String,
 }
 
@@ -1822,6 +1848,21 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             war_mode: *war_mode,
             result,
         }),
+        GameCommand::Attack { mobile, target } => serde_json::to_vec(&AttackJson {
+            mobile: mobile.to_string(),
+            target: target.map(|target| target.to_string()),
+            result,
+        }),
+        GameCommand::Strike {
+            attacker,
+            defender,
+            damage,
+        } => serde_json::to_vec(&StrikeJson {
+            attacker: attacker.to_string(),
+            defender: defender.to_string(),
+            damage: *damage,
+            result,
+        }),
         GameCommand::CreateCharacter {
             account,
             slot,
@@ -2331,6 +2372,27 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                 command: GameCommand::SetWarMode {
                     mobile: serial(&json.mobile)?,
                     war_mode: json.war_mode,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::Attack => {
+            let json: AttackJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::Attack {
+                    mobile: serial(&json.mobile)?,
+                    target: json.target.as_deref().map(serial).transpose()?,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::Strike => {
+            let json: StrikeJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::Strike {
+                    attacker: serial(&json.attacker)?,
+                    defender: serial(&json.defender)?,
+                    damage: json.damage,
                 },
                 result: result(&json.result)?,
             }

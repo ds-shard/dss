@@ -142,6 +142,17 @@ impl Wander {
             if !awake(snapshot.facet, snapshot.pos) {
                 continue;
             }
+            if world.combatant(serial).is_some() {
+                // Fighting (RFC-0023): the combat planner moves it. Once the fight is over it
+                // rests, then picks a new goal near home.
+                self.plans.insert(
+                    serial,
+                    Plan::Resting {
+                        until: tick + rest(serial, tick),
+                    },
+                );
+                continue;
+            }
             let plan = self.plans.entry(serial).or_insert_with(|| Plan::Resting {
                 until: tick + rest(serial, tick),
             });
@@ -560,7 +571,7 @@ fn straight_line(from: Point3D, goal: Point3D) -> Vec<Direction> {
 }
 
 /// The direction of a one-tile step `(dx, dy)`, each in `-1..=1`.
-const fn direction_of(dx: i32, dy: i32) -> Option<Direction> {
+pub(crate) const fn direction_of(dx: i32, dy: i32) -> Option<Direction> {
     Some(match (dx, dy) {
         (0, -1) => Direction::North,
         (1, -1) => Direction::Right,
@@ -593,7 +604,7 @@ fn rest(serial: Serial, tick: u64) -> u64 {
 
 /// SplitMix64's finaliser: a well-spread hash, so creatures that share a tick do not move in
 /// step with each other.
-const fn mix(value: u64) -> u64 {
+pub(crate) const fn mix(value: u64) -> u64 {
     let mut z = value.wrapping_add(0x9E37_79B9_7F4A_7C15);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
