@@ -2311,14 +2311,18 @@ impl ShardState {
     }
 
     /// Queues the reflexes `mover`'s move or entry sets off (RFC-0020): timid creatures it
-    /// came near, or the player near the timid creature it is. Only marks the wander planner;
-    /// the creatures act on the next tick, through logged commands.
+    /// came near, or the player near the timid creature it is, for the wander planner; and
+    /// aggressive creatures it came near, or the player the aggressive creature it is goes
+    /// for, for the combat planner (§5). Only marks the planners; the creatures act on the
+    /// next tick, through logged commands.
     fn startle_near(&mut self, mover: Serial) {
         let sessions = &self.serial_to_session;
-        for (creature, threat) in
-            creatures::startled_by(&self.world, mover, |serial| sessions.contains_key(&serial))
-        {
+        let is_player = |serial: Serial| sessions.contains_key(&serial);
+        for (creature, threat) in creatures::startled_by(&self.world, mover, is_player) {
             self.wander.startle(creature, threat);
+        }
+        for (creature, prey) in creatures::provoked_by(&self.world, mover, is_player) {
+            self.combat.provoke(creature, prey);
         }
     }
 
@@ -2607,12 +2611,19 @@ impl ShardState {
             .await;
     }
 
-    /// Plays the fights for one tick (RFC-0023): the swings, chases and give-ups the combat
+    /// Plays the fights for one tick (RFC-0023): the attacks of aggressive creatures provoked
+    /// since the last tick (RFC-0020 §5), then the swings, chases and give-ups the combat
     /// planner has due. Blows, chase steps and changes of combatant go through
     /// [`Self::apply_command`], so they are logged and replayed; a miss changes nothing and is
     /// only shown.
     async fn run_combat(&mut self) {
         let tick = self.tick;
+        for (mobile, target) in self.combat.provocations(&self.world) {
+            let _ = self.apply_command(GameCommand::Attack {
+                mobile,
+                target: Some(target),
+            });
+        }
         let actions = self.combat.due(&self.world, tick);
         for action in actions {
             match action {
@@ -6685,6 +6696,49 @@ mod tests {
         })
         .await;
         fled.map_err(|_| "the rabbits never got away".to_string())??;
+        shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_aggressive_creature_attacks_a_player_who_enters_near_it() -> Result<(), String> {
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.tick_interval = Duration::from_millis(5);
+        let (facet, spawn) = cfg.spawn;
+        cfg.creatures = vec![CreatureSpawn {
+            name: "a skeleton".to_string(),
+            body: 50,
+            hue: 0,
+            temper: Temper::Aggressive,
+            facet,
+            home: Point3D::new(spawn.x + 4, spawn.y, spawn.z),
+            range: 1,
+            count: 1,
+        }];
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let (mut reader, entered) = login_entry(
+            shard.local_addr,
+            "Prey",
+            "pw",
+            ClientVersion::DEFAULT_CLASSIC_UO,
+        )
+        .await?;
+        let [(skeleton, _)] = entered.others[..] else {
+            return Err(format!("one skeleton in view: {:?}", entered.others));
+        };
+
+        // It closes in and swings until a blow lands on the player.
+        let struck = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let ServerPacket::Damage { serial, .. } = reader.read_packet().await?
+                    && serial == entered.serial
+                {
+                    return Ok::<(), String>(());
+                }
+            }
+        })
+        .await;
+        struck.map_err(|_| format!("{skeleton} never struck the player"))??;
         shard.shutdown_and_wait().await;
         Ok(())
     }
