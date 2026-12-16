@@ -2707,8 +2707,9 @@ impl ShardState {
         }
     }
 
-    /// `0x08`: drops the held item on the ground (`target == 0xFFFFFFFF`) or into a container,
-    /// within [`ITEM_REACH`]. A refused drop sends the item back (`0x27`); an accepted one is
+    /// `0x08`: drops the held item on the ground or into a container, within [`ITEM_REACH`].
+    /// The ground is `0xFFFFFFFF`, as the game window sends it, or `0`, as ClassicUO's
+    /// `GameActions.DropItem` callers that name no container do (RunUO reads both as ground). A refused drop sends the item back (`0x27`); an accepted one is
     /// confirmed with `0x29` to clients from 6.0.1.7.
     async fn handle_drop_request(
         &mut self,
@@ -2746,7 +2747,7 @@ impl ShardState {
             debug!(?session, %item, "0x08 drop of an item not on the cursor ignored");
             return;
         }
-        let target = if target_serial == Serial::MINUS_ONE {
+        let target = if target_serial == Serial::MINUS_ONE || target_serial.raw() == 0 {
             self.ground_drop(&actor, x, y, z)
         } else {
             self.container_drop_target(mobile, target_serial, Point3D::new(x, y, 0))
@@ -6655,6 +6656,44 @@ mod tests {
         assert!(
             to_alice.iter().any(|p| matches!(p, ServerPacket::DropAck)),
             "ClassicUO waits for 0x29 after a drop: {to_alice:?}"
+        );
+        shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
+    /// The agent's `dropground` names container `0` for the ground, which RunUO also takes.
+    #[tokio::test]
+    async fn a_drop_on_serial_zero_lands_on_the_ground() -> Result<(), String> {
+        let (shard, mut alice, mut bob, deeds, _) = reach_shard(&[(1, 0)], None).await?;
+        let (_, spawn) = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0))).spawn;
+        let to = Point3D::new(spawn.x, spawn.y + 1, spawn.z);
+
+        send_lift(&mut alice, deeds[0]).await?;
+        drain(&mut alice).await?;
+        drain(&mut bob).await?;
+        let mut drop_pkt = vec![0x08u8];
+        drop_pkt.extend_from_slice(&deeds[0].raw().to_be_bytes());
+        drop_pkt.extend_from_slice(&to.x.to_be_bytes());
+        drop_pkt.extend_from_slice(&to.y.to_be_bytes());
+        drop_pkt.push(to.z as u8);
+        drop_pkt.push(0);
+        drop_pkt.extend_from_slice(&0u32.to_be_bytes());
+        alice
+            .stream
+            .write_all(&drop_pkt)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let to_alice = drain(&mut alice).await?;
+        assert!(lift_rejects(&to_alice).is_empty(), "{to_alice:?}");
+        assert!(to_alice.iter().any(|p| matches!(p, ServerPacket::DropAck)));
+        let to_bob = drain(&mut bob).await?;
+        assert!(
+            to_bob.iter().any(|p| matches!(
+                p,
+                ServerPacket::WorldItem { item, .. } if item.serial == deeds[0] && item.pos == to
+            )),
+            "Bob sees the deed where it was dropped: {to_bob:?}"
         );
         shard.shutdown_and_wait().await;
         Ok(())
