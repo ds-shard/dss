@@ -911,6 +911,19 @@ pub enum ServerPacket {
         /// Current hits.
         hits: u16,
     },
+    /// `0xAF` (13 bytes): Death Animation. `killed` falls and becomes `corpse` on the client.
+    DeathAnimation {
+        /// The mobile that died.
+        killed: Serial,
+        /// Its corpse.
+        corpse: Serial,
+    },
+    /// `0x2C` (2 bytes): Death Status to the player's own client: `2` when it died (death
+    /// screen and music), `1` when it comes back to life.
+    DeathStatus {
+        /// `2` dead, `1` alive again.
+        action: u8,
+    },
     /// `0xAE` (dynamic): Unicode Speech / System Message (Big-Endian UTF-16).
     UnicodeMessage {
         /// Speaker serial (`Serial::MINUS_ONE` for system message).
@@ -1890,6 +1903,18 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
             w.write_u16_be(*hits);
             w.finish()
         }
+        ServerPacket::DeathAnimation { killed, corpse } => {
+            let mut w = PacketWriter::fixed(0xAF, 13);
+            w.write_serial(*killed);
+            w.write_serial(*corpse);
+            w.write_u32_be(0);
+            w.finish()
+        }
+        ServerPacket::DeathStatus { action } => {
+            let mut w = PacketWriter::fixed(0x2C, 2);
+            w.write_u8(*action);
+            w.finish()
+        }
         ServerPacket::SkillList { skills } => {
             let mut w = PacketWriter::dynamic(0x3A, 6 + skills.len() * 9);
             w.write_u8(SKILL_LIST_WITH_CAPS);
@@ -2699,6 +2724,15 @@ pub fn decode_server_packet(
             hits_max: r.read_u16_be()?,
             hits: r.read_u16_be()?,
         }),
+        0xAF => {
+            let killed = r.read_serial()?;
+            let corpse = r.read_serial()?;
+            let _running = r.read_u32_be()?;
+            Ok(ServerPacket::DeathAnimation { killed, corpse })
+        }
+        0x2C => Ok(ServerPacket::DeathStatus {
+            action: r.read_u8()?,
+        }),
         0x88 => {
             let serial = r.read_serial()?;
             let text = r.read_latin1_fixed(PAPERDOLL_TEXT_WIDTH)?;
@@ -2891,6 +2925,11 @@ mod tests {
                 hits_max: 25,
                 hits: 13,
             },
+            ServerPacket::DeathAnimation {
+                killed: Serial::new(2),
+                corpse: Serial::new(0x4000_0010),
+            },
+            ServerPacket::DeathStatus { action: 2 },
         ];
         for packet in packets {
             let bytes = encode_server_packet(&packet).expect("encode");

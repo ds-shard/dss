@@ -80,7 +80,7 @@ fn step(
         1 => item,
         _ => social,
     };
-    match rng.below(48) {
+    match rng.below(51) {
         0 => {
             let prefab = rng.pick(&[None, Some("Human"), Some("NoSuchPrefab")]);
             let body = rng.pick(&[None, Some(0x0009u16)]);
@@ -430,6 +430,28 @@ fn step(
         47 => {
             let hits = rng.pick(&[0u16, 1, 40, 500]);
             w.set_hits(mobile, hits).is_ok()
+        }
+        48 => {
+            // A death leaves a corpse; a creature is gone, anyone else becomes a ghost.
+            match w.kill(mobile) {
+                Ok(corpse) => {
+                    items.push(corpse);
+                    mobiles.retain(|s| w.contains(*s));
+                    true
+                }
+                Err(_) => false,
+            }
+        }
+        49 => {
+            let hits = rng.pick(&[0u16, 1, 40]);
+            w.resurrect(mobile, hits).is_ok()
+        }
+        50 => {
+            let ok = w.decay_corpse(item).is_ok();
+            if ok {
+                items.retain(|s| w.contains(*s));
+            }
+            ok
         }
         _ => {
             let name = rng.pick(&["Gold", "Gem", "IronLongsword", "Human", "Nothing"]);

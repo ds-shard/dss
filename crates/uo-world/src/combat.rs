@@ -12,9 +12,9 @@
 //! tick it walks only the mobiles that have a combatant, so its cost follows the fighters, not
 //! the mobiles in the world.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use uo_ecsr::{EcsrWorld, GameCommand, Temper};
+use uo_ecsr::{EcsrWorld, GameCommand, MobileSnapshot, Temper};
 use uo_types::{Facet, Point3D, Serial};
 
 use crate::creatures::{RUN_PERIOD, Step, direction_of, mix};
@@ -23,6 +23,12 @@ use crate::creatures::{RUN_PERIOD, Step, direction_of, mix};
 pub(crate) const MELEE_REACH: u16 = 1;
 /// A creature gives up on a combatant further than this, in tiles (Chebyshev).
 pub(crate) const CHASE_RANGE: u16 = 12;
+/// A ghost within this many tiles of an ankh comes back to life (RFC-0023 §6).
+pub(crate) const ANKH_RANGE: u16 = 2;
+/// The item type of an ankh.
+pub(crate) const ANKH: &str = "ankh";
+/// Ticks a corpse lies before it decays: 5 minutes at 20 ticks a second.
+pub(crate) const CORPSE_DECAY: u64 = 6_000;
 /// Zero-based id of Wrestling, the skill of bare hands.
 const WRESTLING: u8 = 43;
 /// Zero-based id of Tactics, which scales damage.
@@ -56,11 +62,15 @@ pub(crate) enum Action {
 }
 
 /// The combat planner: when each fighter swings next and when each chasing creature steps
-/// next, by serial.
+/// next, by serial, and when each corpse decays.
 #[derive(Debug, Default)]
 pub(crate) struct Combat {
     next_swing: BTreeMap<Serial, u64>,
     next_chase: BTreeMap<Serial, u64>,
+    /// Corpses by the tick they decay at.
+    decay: BTreeSet<(u64, Serial)>,
+    /// Whether the corpses already in the world (from a save) have a decay tick.
+    corpses_found: bool,
 }
 
 /// What the planner reads about one mobile.
@@ -164,6 +174,32 @@ impl Combat {
         actions
     }
 
+    /// Starts `corpse`'s decay clock at `tick`.
+    pub(crate) fn corpse_fell(&mut self, corpse: Serial, tick: u64) {
+        self.decay.insert((tick + CORPSE_DECAY, corpse));
+    }
+
+    /// The corpses that decay at `tick`, by serial. The first call gives every corpse already in
+    /// the world a full [`CORPSE_DECAY`] from `tick`, since the decay clock is never saved.
+    pub(crate) fn decayed(&mut self, world: &EcsrWorld, tick: u64) -> Vec<Serial> {
+        if !self.corpses_found {
+            self.corpses_found = true;
+            for corpse in world.corpses() {
+                self.corpse_fell(corpse, tick);
+            }
+        }
+        let mut due = Vec::new();
+        while let Some(&(at, corpse)) = self.decay.first() {
+            if at > tick {
+                break;
+            }
+            self.decay.pop_first();
+            due.push(corpse);
+        }
+        due.sort_unstable();
+        due
+    }
+
     /// When `mobile` swings next, if it is fighting.
     #[cfg(test)]
     pub(crate) fn next_swing(&self, mobile: Serial) -> Option<u64> {
@@ -186,6 +222,16 @@ pub(crate) fn retaliation(
             target: Some(attacker),
         },
     )
+}
+
+/// Whether an ankh (a ground item of the item type [`ANKH`]) lies within [`ANKH_RANGE`] of
+/// `mobile`.
+pub(crate) fn near_ankh(world: &EcsrWorld, mobile: &MobileSnapshot) -> bool {
+    world
+        .items_in_range(mobile.facet, mobile.pos, ANKH_RANGE)
+        .into_iter()
+        .filter_map(|item| world.ground_item(item).ok())
+        .any(|ground| ground.item_type.as_deref() == Some(ANKH))
 }
 
 /// Ticks between two swings at `stamina`: ModernUO's pre-AOS delay for bare hands (speed 50),

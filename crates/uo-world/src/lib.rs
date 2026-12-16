@@ -2195,6 +2195,7 @@ impl ShardState {
                 self.announce_move(serial, &in_view_before).await;
                 self.refresh_items_in_view(session, &items_before, &snapshot)
                     .await;
+                self.resurrect_near_ankh(serial).await;
             }
             Err(err) => {
                 warn!(?session, %serial, %err, "mobile_snapshot failed after move");
@@ -2588,6 +2589,7 @@ impl ShardState {
                 }
             }
         }
+        self.run_decay().await;
     }
 
     /// Shows `attacker`'s swing at `defender` and, for a hit, lands it (RFC-0023 §5): `0x2F`
@@ -2620,16 +2622,13 @@ impl ShardState {
         let Ok(struck) = self.world.mobile_snapshot(defender) else {
             return;
         };
-        if self
-            .apply_command(GameCommand::Strike {
-                attacker,
-                defender,
-                damage,
-            })
-            .is_err()
-        {
+        let Ok(corpse) = self.apply_command(GameCommand::Strike {
+            attacker,
+            defender,
+            damage,
+        }) else {
             return;
-        }
+        };
         for side in [attacker, defender] {
             if let Some(&session) = self.serial_to_session.get(&side) {
                 self.send_packet(
@@ -2642,18 +2641,23 @@ impl ShardState {
                 .await;
             }
         }
-        let viewers = self.sessions_seeing(&struck);
-        if self.world.mobile_snapshot(defender).is_err() {
-            for session in viewers {
-                self.send_packet(session, ServerPacket::RemoveEntity { serial: defender })
-                    .await;
-            }
+        if let Some(corpse) = corpse {
+            self.announce_death(&struck, corpse).await;
             return;
         }
-        let vitals = self.world.vitals_of(defender).unwrap_or_default();
-        let own = self.serial_to_session.get(&defender).copied();
+        self.announce_hits(&struck).await;
+        if let Some(command) = combat::retaliation(&self.world, attacker, defender) {
+            let _ = self.apply_command(command);
+        }
+    }
+
+    /// `0xA1` hits of `mobile` to everyone who sees it: exact to its own player, out of 25 to
+    /// the rest (RFC-0016).
+    async fn announce_hits(&self, mobile: &MobileSnapshot) {
+        let vitals = self.world.vitals_of(mobile.serial).unwrap_or_default();
+        let own = self.serial_to_session.get(&mobile.serial).copied();
         let (hidden, hidden_max) = hidden_hits(vitals.hits, vitals.hits_max);
-        for session in viewers {
+        for session in self.sessions_seeing(mobile) {
             let (hits_max, hits) = if Some(session) == own {
                 (vitals.hits_max, vitals.hits)
             } else {
@@ -2662,15 +2666,131 @@ impl ShardState {
             self.send_packet(
                 session,
                 ServerPacket::UpdateHits {
-                    serial: defender,
+                    serial: mobile.serial,
                     hits_max,
                     hits,
                 },
             )
             .await;
         }
-        if let Some(command) = combat::retaliation(&self.world, attacker, defender) {
-            let _ = self.apply_command(command);
+    }
+
+    /// Shows a death (RFC-0023 §6). `fallen` is the mobile as it stood before the blow. Who
+    /// sees it gets `0xAF`, then the corpse. A creature is gone (`0x1D`). A ghost's own player
+    /// gets `0x2C`, loses sight of what went into the corpse (`0x1D`), and is redrawn (`0x20`,
+    /// the robe with `0x2E`, `0xA1`); everyone else sees the ghost (`0x78`).
+    async fn announce_death(&mut self, fallen: &MobileSnapshot, corpse: Serial) {
+        let mobile = fallen.serial;
+        let own = self.serial_to_session.get(&mobile).copied();
+        let viewers = self.sessions_seeing(fallen);
+        for &session in &viewers {
+            if Some(session) != own {
+                self.send_packet(
+                    session,
+                    ServerPacket::DeathAnimation {
+                        killed: mobile,
+                        corpse,
+                    },
+                )
+                .await;
+            }
+            self.send_world_item(session, corpse).await;
+        }
+        self.combat.corpse_fell(corpse, self.tick);
+        let Ok(ghost) = self.world.mobile_snapshot(mobile) else {
+            for session in viewers {
+                self.send_packet(session, ServerPacket::RemoveEntity { serial: mobile })
+                    .await;
+            }
+            return;
+        };
+        if let Some(session) = own {
+            self.send_packet(session, ServerPacket::DeathStatus { action: 2 })
+                .await;
+            for item in self.world.items_in_container(corpse).unwrap_or_default() {
+                self.send_packet(session, ServerPacket::RemoveEntity { serial: item })
+                    .await;
+            }
+            self.send_draw_game_player(session, &ghost).await;
+        }
+        for &session in &viewers {
+            if Some(session) != own {
+                self.send_mobile_incoming(session, mobile).await;
+            }
+        }
+        let robe = self
+            .world
+            .worn_items(mobile)
+            .unwrap_or_default()
+            .into_iter()
+            .find(|worn| worn.layer == Layer::OuterTorso);
+        if let Some(robe) = robe {
+            self.show_worn_item(mobile, robe.serial).await;
+        }
+        self.announce_hits(&ghost).await;
+    }
+
+    /// Resurrects `mobile` when it is a ghost within [`combat::ANKH_RANGE`] of an ankh, and
+    /// shows it: `0x2C` and `0x20` to its own player, `0x78` to everyone else, then `0xA1`.
+    async fn resurrect_near_ankh(&mut self, mobile: Serial) {
+        if self.world.dead(mobile).is_none() {
+            return;
+        }
+        let Ok(ghost) = self.world.mobile_snapshot(mobile) else {
+            return;
+        };
+        if !combat::near_ankh(&self.world, &ghost) {
+            return;
+        }
+        if self
+            .apply_command(GameCommand::Resurrect { mobile })
+            .is_err()
+        {
+            return;
+        }
+        let Ok(alive) = self.world.mobile_snapshot(mobile) else {
+            return;
+        };
+        let own = self.serial_to_session.get(&mobile).copied();
+        if let Some(session) = own {
+            self.send_packet(session, ServerPacket::DeathStatus { action: 1 })
+                .await;
+            self.send_draw_game_player(session, &alive).await;
+        }
+        for session in self.sessions_seeing(&alive) {
+            if Some(session) != own {
+                self.send_mobile_incoming(session, mobile).await;
+            }
+        }
+        self.announce_hits(&alive).await;
+    }
+
+    /// Lets the corpses whose time is up decay (RFC-0023 §6) through `DecayCorpse` commands,
+    /// and removes them from view (`0x1D`).
+    async fn run_decay(&mut self) {
+        let due = self.combat.decayed(&self.world, self.tick);
+        for corpse in due {
+            let seen_by = self
+                .world
+                .ground_item(corpse)
+                .ok()
+                .map(|ground| {
+                    self.world
+                        .mobiles_in_range(ground.facet, ground.pos, DEFAULT_AOI_RANGE)
+                        .into_iter()
+                        .filter_map(|seer| self.serial_to_session.get(&seer).copied())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            if self
+                .apply_command(GameCommand::DecayCorpse { item: corpse })
+                .is_ok()
+            {
+                for session in seen_by {
+                    self.send_packet(session, ServerPacket::RemoveEntity { serial: corpse })
+                        .await;
+                }
+            }
         }
     }
 

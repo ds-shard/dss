@@ -82,6 +82,8 @@ pub(crate) fn gump_of(graphic: u16) -> Option<ContainerGump> {
         0x09AB | 0x0E7C => ContainerGump::new(0x4A, 18, 105, 162, 178),
         // Metal boxes.
         0x09A8 | 0x0E80 => ContainerGump::new(0x4B, 16, 51, 168, 73),
+        // Corpses (RFC-0023).
+        uo_ecsr::CORPSE_GRAPHIC => ContainerGump::new(0x09, 20, 85, 104, 111),
         _ => return None,
     };
     Some(gump)

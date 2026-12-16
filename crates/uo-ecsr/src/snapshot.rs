@@ -11,8 +11,9 @@ use uo_types::{Facet, Serial};
 
 use crate::components::{
     Amount, AuthoritySeal, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveRole, Creature,
-    Crisis, EquipSlot, Facing, Hue, LiftOrigin, MaterialProps, MaterialState, Mind, MirrorSpirit,
-    Name, PlayerCharacter, Position, Skills, Stats, TerrainMark, Vitals, WarMode, Weight,
+    Crisis, Dead, EquipSlot, Facing, Hue, LiftOrigin, MaterialProps, MaterialState, Mind,
+    MirrorSpirit, Name, PlayerCharacter, Position, Skills, Stats, TerrainMark, Vitals, WarMode,
+    Weight,
 };
 
 /// Snapshot format version carried by [`WorldSnapshot::format_version`].
@@ -71,6 +72,8 @@ pub enum SnapshotComponent {
     TerrainMark(TerrainMark),
     /// Cross-realm mirror spirit state (RFC-0006 pillar B4).
     MirrorSpirit(MirrorSpirit),
+    /// A ghost's living body and hue (RFC-0023).
+    Dead(Dead),
 }
 
 impl SnapshotComponent {

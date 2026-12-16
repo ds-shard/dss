@@ -581,6 +581,13 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             },
             Err(CommandRejection::Failed),
         ),
+        record(GameCommand::Resurrect { mobile }, Ok(())),
+        record(
+            GameCommand::DecayCorpse {
+                item: Serial::new(0x4000_0009),
+            },
+            Err(CommandRejection::Failed),
+        ),
         record(
             GameCommand::LeaveWorld { mobile },
             Err(CommandRejection::Failed),
@@ -995,12 +1002,12 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
     assert_eq!(
         kinds,
         [
-            100, 102, 102, 103, 113, 113, 114, 101, 104, 105, 106, 104, 107, 108, 109, 110, 111,
-            111, 112, 160, 161, 162, 163, 164, 140, 141, 142, 143, 120, 121, 122, 123, 124, 125,
-            150, 151, 152, 153
+            100, 102, 102, 103, 113, 113, 114, 115, 116, 101, 104, 105, 106, 104, 107, 108, 109,
+            110, 111, 111, 112, 160, 161, 162, 163, 164, 140, 141, 142, 143, 120, 121, 122, 123,
+            124, 125, 150, 151, 152, 153
         ]
     );
-    let payloads: Vec<String> = (1..=38).map(|id| payload_of(&db, id)).collect();
+    let payloads: Vec<String> = (1..=40).map(|id| payload_of(&db, id)).collect();
     assert_eq!(
         payloads,
         [
@@ -1011,6 +1018,8 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             r#"{"mobile":"0x00000001","target":"0x00000022","result":"ok"}"#,
             r#"{"mobile":"0x00000001","target":null,"result":"ok"}"#,
             r#"{"attacker":"0x00000001","defender":"0x00000022","damage":7,"result":"failed"}"#,
+            r#"{"mobile":"0x00000001","result":"ok"}"#,
+            r#"{"item":"0x40000009","result":"failed"}"#,
             r#"{"mobile":"0x00000001","result":"failed"}"#,
             r#"{"account":7,"slot":0,"name":"Ann","result":"ok"}"#,
             r#"{"mobile":"0x00000001","result":"ok"}"#,
