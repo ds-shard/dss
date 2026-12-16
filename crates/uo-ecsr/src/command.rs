@@ -230,6 +230,17 @@ pub enum GameCommand {
         /// Hits taken.
         damage: u16,
     },
+    /// A ghost comes back to life near an ankh (RFC-0023): its living body returns and its
+    /// hits are set to a tenth of the maximum.
+    Resurrect {
+        /// The ghost.
+        mobile: Serial,
+    },
+    /// A corpse decays: it and everything in it are despawned (RFC-0023).
+    DecayCorpse {
+        /// The corpse.
+        item: Serial,
+    },
     /// Spawns a Mirror Spirit entity at congruent coordinates `at` in `mirror_facet` (RFC-0006 B4).
     SpawnMirrorSpirit {
         /// Spirit name shown on click/inspection.
@@ -651,6 +662,7 @@ impl GameCommand {
             | Self::DefineItemType { .. }
             | Self::SpawnItem { .. }
             | Self::GiveWornItem { .. }
+            | Self::DecayCorpse { .. }
             | Self::SpawnMirrorSpirit { .. }
             | Self::EntangleEntities { .. }
             | Self::SeverEntanglement { .. }
@@ -696,6 +708,7 @@ impl GameCommand {
             | Self::SetSkillLock { mobile, .. }
             | Self::SetWarMode { mobile, .. }
             | Self::Attack { mobile, .. }
+            | Self::Resurrect { mobile }
             | Self::LiftItem { mobile, .. }
             | Self::DropItem { mobile, .. }
             | Self::ReturnHeldItem { mobile }
@@ -808,6 +821,14 @@ mod tests {
             }
             .actor(),
             Some(mobile)
+        );
+        assert_eq!(GameCommand::Resurrect { mobile }.actor(), Some(mobile));
+        assert_eq!(
+            GameCommand::DecayCorpse {
+                item: Serial::new(0x4000_0001)
+            }
+            .actor(),
+            None
         );
     }
 

@@ -21,12 +21,12 @@ pub use command::{
 pub use components::{
     AMBIENT_TEMPERATURE_C, AlliedWith, Amount, AuthoritySeal, BackedBy, Body, ChronicleEntry,
     ClaimRecord, Collective, CollectiveMember, CollectiveRole, CollectiveTag, ContainedIn,
-    Creature, Crisis, CrisisStage, CrisisTag, EntangledWith, EquipSlot, EquippedBy, Facing, HeldBy,
-    HostileTo, Hue, InFacet, IssuedBy, ItemTag, Knows, LiftOrigin, MATERIAL_SCALE_MAX, MarkKind,
-    MaterialProps, MaterialState, MemberOf, Mind, MindTier, MirrorPhase, MirrorSpirit, MobileTag,
-    Name, OPINION_MAX, OPINION_MIN, Opinion, Owes, PlayerCharacter, Position, SerialComponent,
-    SkillValue, Skills, Stats, StimulusKind, Targeting, Temper, TerrainMark, TradesWith, Vitals,
-    WarMode, Weight,
+    Creature, Crisis, CrisisStage, CrisisTag, Dead, EntangledWith, EquipSlot, EquippedBy, Facing,
+    HeldBy, HostileTo, Hue, InFacet, IssuedBy, ItemTag, Knows, LiftOrigin, MATERIAL_SCALE_MAX,
+    MarkKind, MaterialProps, MaterialState, MemberOf, Mind, MindTier, MirrorPhase, MirrorSpirit,
+    MobileTag, Name, OPINION_MAX, OPINION_MIN, Opinion, Owes, PlayerCharacter, Position,
+    SerialComponent, SkillValue, Skills, Stats, StimulusKind, Targeting, Temper, TerrainMark,
+    TradesWith, Vitals, WarMode, Weight,
 };
 pub use fact::{ComponentKind, Fact};
 pub use snapshot::{
@@ -36,7 +36,8 @@ pub use snapshot::{
 pub use spatial::{CELL_SIZE, GridCell, GridEntry, GridKind, SpatialGrid};
 pub use visibility::{ViewDiff, VisibilityTracker};
 pub use world::{
-    ClaimControl, ClaimInspection, ContainedItemSnapshot, EcsrError, EcsrWorld, GroundItemSnapshot,
-    ItemRoot, MAX_SEAL_QUALITY, MirrorCascadeSummary, MirrorPhaseTransition, MobileSnapshot,
-    SealVerdict, SerialAllocator, WorldCensus, WornItem, is_valid_prefab_name,
+    CORPSE_GRAPHIC, ClaimControl, ClaimInspection, ContainedItemSnapshot, DEATH_ROBE_GRAPHIC,
+    EcsrError, EcsrWorld, GHOST_BODY_FEMALE, GHOST_BODY_MALE, GroundItemSnapshot, ItemRoot,
+    MAX_SEAL_QUALITY, MirrorCascadeSummary, MirrorPhaseTransition, MobileSnapshot, SealVerdict,
+    SerialAllocator, WorldCensus, WornItem, ghost_body, is_valid_prefab_name,
 };

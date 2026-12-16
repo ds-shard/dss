@@ -260,6 +260,8 @@ enum CommandKind {
     GiveWornItem = 112,
     Attack = 113,
     Strike = 114,
+    Resurrect = 115,
+    DecayCorpse = 116,
     SpawnCollective = 120,
     SetSocialRelation = 121,
     RemoveSocialRelation = 122,
@@ -300,6 +302,8 @@ impl CommandKind {
             GameCommand::SetWarMode { .. } => Self::SetWarMode,
             GameCommand::Attack { .. } => Self::Attack,
             GameCommand::Strike { .. } => Self::Strike,
+            GameCommand::Resurrect { .. } => Self::Resurrect,
+            GameCommand::DecayCorpse { .. } => Self::DecayCorpse,
             GameCommand::CreateCharacter { .. } => Self::CreateCharacter,
             GameCommand::LogIn { .. } => Self::LogIn,
             GameCommand::LogOut { .. } => Self::LogOut,
@@ -364,6 +368,8 @@ impl CommandKind {
             112 => Self::GiveWornItem,
             113 => Self::Attack,
             114 => Self::Strike,
+            115 => Self::Resurrect,
+            116 => Self::DecayCorpse,
             120 => Self::SpawnCollective,
             121 => Self::SetSocialRelation,
             122 => Self::RemoveSocialRelation,
@@ -685,6 +691,22 @@ struct StrikeJson {
     attacker: String,
     defender: String,
     damage: u16,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResurrectJson {
+    mobile: String,
+    result: String,
+}
+
+/// `{"item": "0x40000001", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DecayCorpseJson {
+    item: String,
     result: String,
 }
 
@@ -1863,6 +1885,14 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             damage: *damage,
             result,
         }),
+        GameCommand::Resurrect { mobile } => serde_json::to_vec(&ResurrectJson {
+            mobile: mobile.to_string(),
+            result,
+        }),
+        GameCommand::DecayCorpse { item } => serde_json::to_vec(&DecayCorpseJson {
+            item: item.to_string(),
+            result,
+        }),
         GameCommand::CreateCharacter {
             account,
             slot,
@@ -2393,6 +2423,24 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                     attacker: serial(&json.attacker)?,
                     defender: serial(&json.defender)?,
                     damage: json.damage,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::Resurrect => {
+            let json: ResurrectJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::Resurrect {
+                    mobile: serial(&json.mobile)?,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::DecayCorpse => {
+            let json: DecayCorpseJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::DecayCorpse {
+                    item: serial(&json.item)?,
                 },
                 result: result(&json.result)?,
             }

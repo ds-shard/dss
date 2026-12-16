@@ -336,6 +336,16 @@ impl Skills {
     }
 }
 
+/// Marks a ghost (RFC-0023 §6): a player character that died. Keeps the living body and hue,
+/// which come back on resurrection.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Dead {
+    /// The body the mobile had when it died.
+    pub body: u16,
+    /// The skin hue it had when it died.
+    pub hue: u16,
+}
+
 /// Marks a mobile the shard plays by itself: a creature (RFC-0019). It wanders within
 /// `range` tiles of `home`, where its spawn rule placed it. Saved, logged and rewound with the
 /// creature, so a creature keeps its home across restarts and replays.

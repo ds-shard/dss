@@ -63,11 +63,13 @@ pub enum ComponentKind {
     TerrainMark,
     /// Cross-realm mirror spirit state.
     MirrorSpirit,
+    /// A ghost's living body and hue (RFC-0023).
+    Dead,
 }
 
 impl ComponentKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::Name,
         Self::Position,
         Self::Facing,
@@ -93,6 +95,7 @@ impl ComponentKind {
         Self::MaterialState,
         Self::TerrainMark,
         Self::MirrorSpirit,
+        Self::Dead,
     ];
 
     /// Stable storage key, identical to [`SnapshotComponent::type_name`] for the same type.
@@ -124,6 +127,7 @@ impl ComponentKind {
             Self::MaterialState => "MaterialState",
             Self::TerrainMark => "TerrainMark",
             Self::MirrorSpirit => "MirrorSpirit",
+            Self::Dead => "Dead",
         }
     }
 
@@ -235,6 +239,7 @@ impl SnapshotComponent {
             Self::MaterialState(_) => ComponentKind::MaterialState,
             Self::TerrainMark(_) => ComponentKind::TerrainMark,
             Self::MirrorSpirit(_) => ComponentKind::MirrorSpirit,
+            Self::Dead(_) => ComponentKind::Dead,
         }
     }
 }

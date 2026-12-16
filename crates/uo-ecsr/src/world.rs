@@ -12,7 +12,7 @@ use crate::command::{DocumentPlacement, SocialRelation};
 use crate::components::{
     AlliedWith, Amount, AuthoritySeal, BackedBy, Body, ChronicleEntry, ClaimRecord, Collective,
     CollectiveMember, CollectiveRole, CollectiveTag, ContainedIn, Creature, Crisis, CrisisStage,
-    CrisisTag, EntangledWith, EquipSlot, EquippedBy, Facing, HeldBy, HostileTo, Hue, InFacet,
+    CrisisTag, Dead, EntangledWith, EquipSlot, EquippedBy, Facing, HeldBy, HostileTo, Hue, InFacet,
     IssuedBy, ItemTag, Knows, LiftOrigin, MaterialProps, MaterialState, MemberOf, Mind, MindTier,
     MirrorPhase, MirrorSpirit, MobileTag, Name, OPINION_MAX, OPINION_MIN, Opinion, Owes,
     PlayerCharacter, Position, SerialComponent, Skills, Stats, Targeting, TerrainMark, TradesWith,
@@ -164,6 +164,15 @@ pub enum EcsrError {
         /// At whom.
         defender: Serial,
     },
+    /// The mobile is a ghost, which cannot fight, lift or die again (RFC-0023).
+    #[error("{0} is dead")]
+    Dead(Serial),
+    /// Only a ghost can be resurrected (RFC-0023).
+    #[error("{0} is not dead")]
+    NotDead(Serial),
+    /// Only a corpse decays (RFC-0023).
+    #[error("{0} is not a corpse")]
+    NotACorpse(Serial),
 }
 
 /// Phase transition recorded when a [`MirrorSpirit`] shifts across resonance thresholds.
@@ -200,6 +209,24 @@ pub struct MirrorCascadeSummary {
 
 /// Maximum forged seal craftsmanship quality (`0..=1000`, matching UO skill scale).
 pub const MAX_SEAL_QUALITY: u16 = 1000;
+
+/// The graphic of a corpse (RFC-0023); its amount is the body of the mobile that fell.
+pub const CORPSE_GRAPHIC: u16 = 0x2006;
+/// The graphic of the robe a ghost wears (RFC-0023).
+pub const DEATH_ROBE_GRAPHIC: u16 = 0x204E;
+/// The ghost body of a male character.
+pub const GHOST_BODY_MALE: u16 = 0x192;
+/// The ghost body of a female character.
+pub const GHOST_BODY_FEMALE: u16 = 0x193;
+
+/// The ghost body for a living `body`: female for the female human and elf bodies, else male.
+#[must_use]
+pub const fn ghost_body(body: u16) -> u16 {
+    match body {
+        0x191 | 0x25E => GHOST_BODY_FEMALE,
+        _ => GHOST_BODY_MALE,
+    }
+}
 
 /// Where and by whom a physical item/document is currently controlled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -492,7 +519,7 @@ pub struct GroundItemSnapshot {
 /// Components only an instance can have, never a prefab: where it is, who plays it, how
 /// many units its stack holds, dynamic material state, ground marks, and entity-specific
 /// claim/seal records.
-const INSTANCE_ONLY: [ComponentKind; 9] = [
+const INSTANCE_ONLY: [ComponentKind; 10] = [
     ComponentKind::Position,
     ComponentKind::EquipSlot,
     ComponentKind::LiftOrigin,
@@ -502,6 +529,7 @@ const INSTANCE_ONLY: [ComponentKind; 9] = [
     ComponentKind::TerrainMark,
     ComponentKind::ClaimRecord,
     ComponentKind::AuthoritySeal,
+    ComponentKind::Dead,
 ];
 
 /// What an item type may own: the look its items share (RFC-0021).
@@ -2809,6 +2837,9 @@ impl EcsrWorld {
         target: Option<Serial>,
     ) -> Result<(), EcsrError> {
         let id = self.require_mobile(mobile)?;
+        if target.is_some() && self.dead(mobile).is_some() {
+            return Err(EcsrError::Dead(mobile));
+        }
         let target_id = match target {
             Some(target) if target == mobile => return Err(EcsrError::SelfTarget(mobile)),
             Some(target) => {
@@ -2871,6 +2902,136 @@ impl EcsrWorld {
         vitals.hits = hits.min(vitals.hits_max);
         self.set_component(mobile, id, SnapshotComponent::Vitals(vitals));
         Ok(vitals)
+    }
+
+    /// Kills `mobile` where it stands (RFC-0023 §6) and returns its corpse: a [`CORPSE_GRAPHIC`]
+    /// item on the ground, named after it, whose amount is its body and whose hue is its skin.
+    /// What it holds goes back first; its combatant and every combatant aimed at it are
+    /// cleared.
+    ///
+    /// A creature goes into the corpse whole: what it wears moves in and the creature is
+    /// despawned. Any other mobile becomes a ghost: what it wears but hair and backpack moves
+    /// into the corpse, the backpack is emptied into it, [`Dead`] keeps the living body and hue,
+    /// the body turns to a ghost's (`0x192` male, `0x193` female), hits drop to 0, war mode
+    /// ends and a death robe is put on.
+    ///
+    /// # Errors
+    /// [`EcsrError::Dead`] for a ghost, or an error if `mobile` is not a mobile on a facet.
+    pub fn kill(&mut self, mobile: Serial) -> Result<Serial, EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        if self.dead(mobile).is_some() {
+            return Err(EcsrError::Dead(mobile));
+        }
+        let fallen = self.mobile_snapshot(mobile)?;
+        if self.held_item(mobile).is_some() {
+            self.rollback_held_item(mobile)?;
+        }
+        for (attacker, defender) in self.combatants() {
+            if attacker == mobile || defender == mobile {
+                self.set_combatant(attacker, None)?;
+            }
+        }
+        let corpse = self.spawn_item(
+            format!("corpse of {}", fallen.name),
+            None,
+            Some(CORPSE_GRAPHIC),
+        )?;
+        let corpse_id = self.lookup_id(corpse)?;
+        self.set_component(
+            corpse,
+            corpse_id,
+            SnapshotComponent::Amount(Amount(fallen.body)),
+        );
+        self.set_component(corpse, corpse_id, SnapshotComponent::Hue(Hue(fallen.hue)));
+        self.place_item_on_ground(corpse, fallen.facet, fallen.pos)?;
+        let creature = self.creature(mobile).is_some();
+        // Serial order (`equipped_items`), so a replayed death moves items in the same order.
+        for (item, layer) in self.equipped_items(mobile)? {
+            match layer {
+                Layer::Hair | Layer::FacialHair if !creature => {}
+                Layer::Backpack if !creature => {
+                    for carried in self.items_in_container(item)? {
+                        self.put_in_container(carried, corpse)?;
+                    }
+                }
+                _ => self.put_in_container(item, corpse)?,
+            }
+        }
+        if creature {
+            self.despawn(mobile)?;
+            return Ok(corpse);
+        }
+        self.set_component(
+            mobile,
+            id,
+            SnapshotComponent::Dead(Dead {
+                body: fallen.body,
+                hue: fallen.hue,
+            }),
+        );
+        self.set_body(mobile, ghost_body(fallen.body), fallen.hue)?;
+        self.set_hits(mobile, 0)?;
+        if fallen.war_mode {
+            self.set_war_mode(mobile, false)?;
+        }
+        self.spawn_worn(
+            mobile,
+            "a death robe",
+            Layer::OuterTorso,
+            DEATH_ROBE_GRAPHIC,
+            0,
+        )?;
+        Ok(corpse)
+    }
+
+    /// The living body and hue a ghost keeps, or `None` for the living.
+    #[must_use]
+    pub fn dead(&self, mobile: Serial) -> Option<Dead> {
+        let id = self.by_serial.get(&mobile).copied()?;
+        self.world.entity_from_id(id).try_get::<&Dead>(|d| *d)
+    }
+
+    /// Brings a ghost back to life (RFC-0023 §6): its living body and hue come back from
+    /// [`Dead`] and its hits are set to `hits`, capped at its maximum and at least 1. The death
+    /// robe stays on.
+    ///
+    /// # Errors
+    /// [`EcsrError::NotDead`] for a living mobile, or an error if `mobile` is not a mobile.
+    pub fn resurrect(&mut self, mobile: Serial, hits: u16) -> Result<(), EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        let dead = self.dead(mobile).ok_or(EcsrError::NotDead(mobile))?;
+        self.set_body(mobile, dead.body, dead.hue)?;
+        self.remove_component(mobile, id, ComponentKind::Dead);
+        self.set_hits(mobile, hits.max(1))?;
+        Ok(())
+    }
+
+    /// Despawns a corpse and everything in it, in serial order (RFC-0023 §6).
+    ///
+    /// # Errors
+    /// [`EcsrError::NotACorpse`] for any other item, or an error if `item` is not an item.
+    pub fn decay_corpse(&mut self, item: Serial) -> Result<(), EcsrError> {
+        if self.item_graphic(item)? != CORPSE_GRAPHIC {
+            return Err(EcsrError::NotACorpse(item));
+        }
+        self.despawn_with_contents(item)
+    }
+
+    /// Every corpse in the world, by serial.
+    #[must_use]
+    pub fn corpses(&self) -> Vec<Serial> {
+        let mut corpses = Vec::new();
+        self.world
+            .query::<(&SerialComponent, &Body)>()
+            .with(ItemTag::id())
+            .build()
+            .each(|(serial, body)| {
+                if body.0 == CORPSE_GRAPHIC {
+                    corpses.push(serial.0);
+                }
+            });
+        corpses.sort_unstable();
+        corpses
     }
 
     /// Updates a mobile's war mode state.
@@ -3102,11 +3263,16 @@ impl EcsrWorld {
     pub fn lift_item(&mut self, mobile: Serial, item: Serial) -> Result<LiftOrigin, EcsrError> {
         let mobile_id = self.require_mobile(mobile)?;
         let item_id = self.require_item(item)?;
+        if self.dead(mobile).is_some() {
+            return Err(EcsrError::Dead(mobile));
+        }
         if let Some(held) = self.held_item(mobile) {
             return Err(EcsrError::AlreadyHolding { mobile, held });
         }
         let view = self.world.entity_from_id(item_id);
-        if view.has(TerrainMark::id()) {
+        if view.has(TerrainMark::id())
+            || (view.owns(Body::id()) && view.try_get::<&Body>(|b| b.0) == Some(CORPSE_GRAPHIC))
+        {
             return Err(EcsrError::NotLiftable(item));
         }
         if view.has((HeldBy::id(), flecs::Wildcard::id())) {
@@ -4564,6 +4730,7 @@ fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) -> bool {
         ComponentKind::MaterialState => remove_owned!(MaterialState),
         ComponentKind::TerrainMark => remove_owned!(TerrainMark),
         ComponentKind::MirrorSpirit => remove_owned!(MirrorSpirit),
+        ComponentKind::Dead => remove_owned!(Dead),
     }
 }
 
@@ -4674,6 +4841,7 @@ fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(MaterialState);
     owned!(TerrainMark);
     owned!(MirrorSpirit);
+    owned!(Dead);
     if view.owns(<Skills>::id())
         && let Some(value) = view.try_get::<&Skills>(|c| *c)
     {
@@ -4759,6 +4927,9 @@ fn apply_components(view: EntityView<'_>, components: &[SnapshotComponent]) {
                 view.set(c);
             }
             SnapshotComponent::MirrorSpirit(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Dead(c) => {
                 view.set(c);
             }
         };

@@ -20,8 +20,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, params};
 use uo_ecsr::{
-    Amount, Body, Creature, EquipSlot, Facing, Hue, LiftOrigin, Name, PlayerCharacter, Position,
-    PrefabSnapshot, RelationKind, RelationTarget, SNAPSHOT_FORMAT_VERSION, SerialCursors,
+    Amount, Body, Creature, Dead, EquipSlot, Facing, Hue, LiftOrigin, Name, PlayerCharacter,
+    Position, PrefabSnapshot, RelationKind, RelationTarget, SNAPSHOT_FORMAT_VERSION, SerialCursors,
     SkillValue, Skills, SnapshotComponent, SnapshotEntity, SnapshotRelation, Stats, Temper, Vitals,
     WarMode, Weight, WorldSnapshot,
 };
@@ -194,6 +194,10 @@ fn rich_snapshot() -> WorldSnapshot {
                         home: Point3D::new(u16::MAX, 0, -128),
                         range: u8::MAX,
                         temper: Temper::Timid,
+                    }),
+                    SnapshotComponent::Dead(Dead {
+                        body: 0x0191,
+                        hue: u16::MAX,
                     }),
                     equip_slot(Layer::Backpack),
                     facing(Direction::Down, false),

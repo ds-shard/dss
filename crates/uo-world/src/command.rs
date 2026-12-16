@@ -229,7 +229,12 @@ pub(crate) fn execute(
             attacker,
             defender,
             damage,
-        } => strike(world, *attacker, *defender, *damage)
+        } => strike(world, *attacker, *defender, *damage).map_err(|err| failed(command, &err)),
+        GameCommand::Resurrect { mobile } => resurrect(world, *mobile)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::DecayCorpse { item } => world
+            .decay_corpse(*item)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
         GameCommand::SpawnMirrorSpirit {
@@ -693,14 +698,14 @@ fn give_worn_item(
 
 /// One melee blow (RFC-0023 §2): `defender` loses `damage` hits. Refused when either is gone,
 /// `attacker` has no hits left, they are on different facets or further apart than
-/// [`MELEE_REACH`], or `defender` has none left. A creature at 0 hits is despawned (its spawn
-/// rule makes another); any other mobile keeps at least 1 hit until death lands (phase 2).
+/// [`MELEE_REACH`], or `defender` has none left. A blow that leaves no hits kills the defender
+/// (§6) and returns its corpse.
 fn strike(
     world: &mut EcsrWorld,
     attacker: Serial,
     defender: Serial,
     damage: u16,
-) -> Result<(), uo_ecsr::EcsrError> {
+) -> Result<Option<Serial>, uo_ecsr::EcsrError> {
     let from = world.mobile_snapshot(attacker)?;
     let to = world.mobile_snapshot(defender)?;
     if world.vitals_of(attacker)?.hits == 0 {
@@ -713,14 +718,18 @@ fn strike(
     if hits == 0 {
         return Err(uo_ecsr::EcsrError::NoHitsLeft(defender));
     }
-    let creature = world.creature(defender).is_some();
-    let floor = u16::from(!creature);
-    let left = hits.saturating_sub(damage).max(floor);
+    let left = hits.saturating_sub(damage);
     world.set_hits(defender, left)?;
-    if left == 0 {
-        world.despawn(defender)?;
+    if left > 0 {
+        return Ok(None);
     }
-    Ok(())
+    world.kill(defender).map(Some)
+}
+
+/// Brings a ghost back with a tenth of its maximum hits (RFC-0023 §6).
+fn resurrect(world: &mut EcsrWorld, mobile: Serial) -> Result<(), uo_ecsr::EcsrError> {
+    let hits_max = world.vitals_of(mobile)?.hits_max;
+    world.resurrect(mobile, hits_max / 10)
 }
 
 fn failed(command: &GameCommand, err: &dyn std::fmt::Display) -> CommandRejection {

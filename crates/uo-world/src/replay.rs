@@ -465,7 +465,7 @@ mod tests {
     use tokio::sync::mpsc;
     use uo_ecsr::GameCommand;
     use uo_net::SessionId;
-    use uo_types::{Direction, Facet, Point3D, Serial};
+    use uo_types::{Direction, Facet, Layer, Point3D, Serial};
 
     use super::*;
     use crate::{
@@ -701,56 +701,116 @@ mod tests {
         Ok(())
     }
 
-    /// RFC-0023: a fight is logged as `Attack` and `Strike` commands that carry their rolled
-    /// damage, so a replay lands the same blows, struck-down creatures and all, without rolling.
+    /// RFC-0023: a fight, a death, a resurrection at an ankh and a corpse's decay are all
+    /// logged commands (`Strike` carries its rolled damage), so a replay lands the same blows,
+    /// kills the same character and ends in the same world without rolling.
     #[tokio::test]
-    async fn a_fight_lands_the_same_blows_in_a_replay() -> Result<(), String> {
+    async fn a_death_and_a_resurrection_come_back_in_a_replay() -> Result<(), String> {
         let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
         let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
         let mut state = shard(db, world, tick);
         let (facet, spawn) = state.config.spawn;
-        state.config.creatures = vec![crate::CreatureSpawn {
-            name: "a rabbit".to_string(),
-            body: 0x00CD,
-            hue: 0,
-            temper: uo_ecsr::Temper::Calm,
-            facet,
-            home: Point3D::new(spawn.x + 1, spawn.y, spawn.z),
-            range: 0,
-            count: 1,
-        }];
-        let ann = SessionId(1);
-        state
-            .handle_login_character(ann, "Ann".to_string(), 0)
-            .await;
-        state.run_tick(0.05).await;
-        let (rabbit, _) = *state.world.creatures().first().ok_or("a rabbit")?;
+        for command in [
+            GameCommand::DefineItemType {
+                item_type: "ankh".to_string(),
+                name: "an ankh".to_string(),
+                graphic: 0x0003,
+                hue: 0,
+                weight: 255,
+            },
+            GameCommand::SpawnItem {
+                item_type: "ankh".to_string(),
+                facet,
+                at: Point3D::new(spawn.x, spawn.y + 3, spawn.z),
+                amount: 1,
+                hue: None,
+            },
+        ] {
+            state.apply_command(command).map_err(|e| format!("{e:?}"))?;
+        }
+        let (ann, bob) = (SessionId(1), SessionId(2));
+        for (session, name) in [(ann, "Ann"), (bob, "Bob")] {
+            state
+                .handle_login_character(session, name.to_string(), 0)
+                .await;
+        }
         let hero = *state.session_to_serial.get(&ann).ok_or("Ann's character")?;
-        state.handle_war_mode(ann, true).await;
-        state.handle_attack_request(ann, rabbit).await;
-        assert_eq!(state.world.combatant(hero), Some(rabbit));
-        for _ in 0..3_000 {
+        let rival = *state.session_to_serial.get(&bob).ok_or("Bob's character")?;
+        let living = state
+            .world
+            .mobile_snapshot(hero)
+            .map_err(|e| e.to_string())?;
+        // Bob fights Ann, who never fights back: players pick their own fights.
+        state.handle_war_mode(bob, true).await;
+        state.handle_attack_request(bob, hero).await;
+        assert_eq!(state.world.combatant(rival), Some(hero));
+        for _ in 0..20_000 {
             state.run_tick(0.05).await;
-            if state.world.mobile_snapshot(rabbit).is_err() {
+            if state.world.dead(hero).is_some() {
                 break;
             }
         }
-        assert!(
-            state.world.mobile_snapshot(rabbit).is_err(),
-            "Ann struck the rabbit down"
+        let dead = state.world.dead(hero).ok_or("Bob killed Ann")?;
+        assert_eq!((dead.body, dead.hue), (living.body, living.hue));
+        let ghost = state
+            .world
+            .mobile_snapshot(hero)
+            .map_err(|e| e.to_string())?;
+        assert_eq!(ghost.body, uo_ecsr::ghost_body(living.body));
+        assert!(!ghost.war_mode, "a ghost is at peace");
+        assert_eq!(state.world.combatant(hero), None);
+        assert_eq!(
+            state.world.combatant(rival),
+            None,
+            "Bob stopped fighting her"
         );
+        let corpse = *state.world.corpses().first().ok_or("her corpse")?;
+        let lying = state.world.ground_item(corpse).map_err(|e| e.to_string())?;
+        assert_eq!((lying.amount, lying.pos), (living.body, living.pos));
+        let worn: Vec<_> = state
+            .world
+            .worn_items(hero)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|worn| worn.layer)
+            .collect();
+        assert!(worn.contains(&Layer::OuterTorso), "she wears a death robe");
+        state.handle_war_mode(ann, true).await;
+        state.handle_attack_request(ann, rival).await;
         assert_eq!(
             state.world.combatant(hero),
             None,
-            "her combatant went with it"
+            "a ghost's attack is refused"
         );
-        let ann_hits = state.world.vitals_of(hero).map_err(|e| e.to_string())?.hits;
-        assert!(ann_hits < 100, "the rabbit fought back");
-        assert!(
-            ann_hits >= 1,
-            "a character never drops below 1 hit in phase 1"
+        state.handle_attack_request(bob, hero).await;
+        assert_eq!(
+            state.world.combatant(rival),
+            None,
+            "a ghost cannot be attacked"
         );
+
+        // Two tiles from the ankh she lives again, with a tenth of her hits.
+        state
+            .handle_move_request(ann, Direction::South, false, 0)
+            .await;
+        state
+            .handle_move_request(ann, Direction::South, false, 1)
+            .await;
+        assert_eq!(state.world.dead(hero), None, "the ankh brought her back");
+        let alive = state
+            .world
+            .mobile_snapshot(hero)
+            .map_err(|e| e.to_string())?;
+        assert_eq!((alive.body, alive.hue), (living.body, living.hue));
+        let vitals = state.world.vitals_of(hero).map_err(|e| e.to_string())?;
+        assert_eq!(vitals.hits, vitals.hits_max / 10);
+
+        for _ in 0..=crate::combat::CORPSE_DECAY {
+            state.run_tick(0.05).await;
+        }
+        assert!(state.world.corpses().is_empty(), "the corpse decayed");
         state.handle_disconnect(ann).await;
+        state.handle_disconnect(bob).await;
         state.run_tick(0.05).await;
 
         let source = state
@@ -760,24 +820,27 @@ mod tests {
             .load_replay()
             .map_err(|e| e.to_string())?
             .ok_or("a checkpoint")?;
-        let blows = source
-            .ops
-            .iter()
-            .filter(|op| {
-                matches!(
-                    op,
-                    LoggedOp::Command(logged)
-                        if matches!(logged.record.command, GameCommand::Strike { .. })
+        let logged = |wanted: fn(&GameCommand) -> bool| {
+            source
+                .ops
+                .iter()
+                .filter(
+                    |op| matches!(op, LoggedOp::Command(logged) if wanted(&logged.record.command)),
                 )
-            })
-            .count();
-        assert!(blows > 1, "both sides landed blows");
+                .count()
+        };
+        assert!(
+            logged(|c| matches!(c, GameCommand::Strike { .. })) > 1,
+            "Bob landed blows"
+        );
+        assert_eq!(logged(|c| matches!(c, GameCommand::Resurrect { .. })), 1);
+        assert_eq!(logged(|c| matches!(c, GameCommand::DecayCorpse { .. })), 1);
         let (report, world) = replay(&source, rules(&state.config))?;
         assert_eq!(report.divergence, None, "{report}");
         assert_eq!(
             world.snapshot(),
             state.world.snapshot(),
-            "the replay ends with the same hits and the same creatures"
+            "the replay ends with the same hits, the same robe and no corpse"
         );
         Ok(())
     }
