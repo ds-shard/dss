@@ -45,6 +45,10 @@ This RFC pins the exact wire quirks verified directly against **ModernUO**, **Cl
    - ClassicUO defaults to unencrypted (`Encryption = 0`), while unmodified OSI/EA clients encrypt `0x80` with version-derived Login XOR keys (`Key1`, `Key2`) and game traffic with Twofish+MD5.
    - Following ModernUO/POL, our `EncryptionPolicy` (`UnencryptedOnly`, `EncryptedOnly`, `Auto`) auto-detects unencrypted `0x80`/`0x91` vs encrypted `0x80` without breaking ClassicUO.
 
+10. **Shard extensions ride in `0xBF` (RFC-0017 §3):**
+   - Packets beyond the classic protocol are `0xBF` General Information subcommands, not new packet IDs. `0xBF` is dynamic and every server, proxy and assistant already frames it, so an unknown subcommand is skipped instead of breaking the stream. Stock ClassicUO logs `Unhandled 0xBF` and goes on.
+   - `0xBF` sub `0x4E54` ("NT", 9 bytes) is the capability handshake in both directions: `[0xBF, len: u16 BE = 9, 0x4E54: u16 BE, bits: u32 BE]`. The shard client sends it once right after `0x91`; the server answers once with the announced bits it uses, after the `0xA9` character list (it may arrive while the password is still being checked). A client that announces nothing gets nothing. Any other payload length is malformed. The IDs live in `crates/uo-types/src/packet_table.rs`.
+
 ## Architecture
 
 - `uo-net` runs on `tokio`, owns all sockets, framing buffers, backpressure limits, and Huffman/encryption pipelines.

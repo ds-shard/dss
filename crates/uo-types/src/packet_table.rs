@@ -37,6 +37,16 @@ pub const WORLD_ITEM_STYGIAN_ABYSS_LENGTH: usize = 0x18;
 /// Server `0xF3` World Item from `7.0.9.0` (two trailing zero bytes).
 pub const WORLD_ITEM_HIGH_SEAS_LENGTH: usize = 0x1A;
 
+// Shard extensions (RFC-0017 §3). They ride inside `0xBF` (dynamic), so stock servers, proxies
+// and assistants frame them like any other `0xBF` and skip an unknown subcommand.
+
+/// `0xBF` General Information subcommand that carries the capability handshake in both
+/// directions (`0x4E54`, "NT"). Its payload is the bitset as a big-endian `u32`.
+pub const CAPABILITIES_SUBCOMMAND: u16 = 0x4E54;
+
+/// Payload length of the capability subcommand, in bytes (the `u32` bitset).
+pub const CAPABILITIES_PAYLOAD_LENGTH: usize = 4;
+
 /// Complete 256-entry UO packet length table calibrated for a specific client version.
 #[derive(Debug, Clone)]
 pub struct PacketLengthTable {

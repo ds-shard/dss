@@ -9,11 +9,14 @@ use flate2::Compression;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 use uo_types::packet_table::{
-    ADD_ITEM_TO_CONTAINER_GRID_LENGTH, ADD_ITEM_TO_CONTAINER_LENGTH,
-    CREATE_CHARACTER_EXTENDED_LENGTH, CREATE_CHARACTER_LENGTH, OPEN_CONTAINER_HIGH_SEAS_LENGTH,
-    OPEN_CONTAINER_LENGTH, WORLD_ITEM_HIGH_SEAS_LENGTH, WORLD_ITEM_STYGIAN_ABYSS_LENGTH,
+    ADD_ITEM_TO_CONTAINER_GRID_LENGTH, ADD_ITEM_TO_CONTAINER_LENGTH, CAPABILITIES_PAYLOAD_LENGTH,
+    CAPABILITIES_SUBCOMMAND, CREATE_CHARACTER_EXTENDED_LENGTH, CREATE_CHARACTER_LENGTH,
+    OPEN_CONTAINER_HIGH_SEAS_LENGTH, OPEN_CONTAINER_LENGTH, WORLD_ITEM_HIGH_SEAS_LENGTH,
+    WORLD_ITEM_STYGIAN_ABYSS_LENGTH,
 };
-use uo_types::{ClientVersion, Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock};
+use uo_types::{
+    Capabilities, ClientVersion, Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock,
+};
 
 use crate::codec::{PacketReader, PacketWriter, ProtocolError};
 
@@ -592,6 +595,12 @@ pub enum ClientPacket {
         /// Spoken text.
         text: String,
     },
+    /// `0xBF` sub [`CAPABILITIES_SUBCOMMAND`] (9 bytes): the shard client's capability bits,
+    /// sent once after `0x91` (RFC-0017 §3).
+    Capabilities {
+        /// Bits the client announces it supports.
+        announced: Capabilities,
+    },
     /// `0xBF` (dynamic): General Information subcommand packet.
     GeneralInfo {
         /// Big-endian subcommand ID (e.g. `0x05` ScreenSize, `0x0B` ClientLanguage).
@@ -709,6 +718,12 @@ pub enum ServerPacket {
         pos: Point3D,
         /// Facing direction.
         direction: Direction,
+    },
+    /// `0xBF` sub [`CAPABILITIES_SUBCOMMAND`] (9 bytes): the capability bits the server will use
+    /// on this session, the answer to [`ClientPacket::Capabilities`] (RFC-0017 §3).
+    CapabilitiesAccepted {
+        /// Announced bits the server accepted.
+        accepted: Capabilities,
     },
     /// `0xBF` sub `0x08` (6 bytes): Map / Facet Change.
     MapChange {
@@ -1149,6 +1164,11 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
         0xBF => {
             let _len = r.read_u16_be()?;
             let subcommand = r.read_u16_be()?;
+            if subcommand == CAPABILITIES_SUBCOMMAND {
+                return Ok(ClientPacket::Capabilities {
+                    announced: read_capabilities(&mut r)?,
+                });
+            }
             let payload = r.read_bytes(r.remaining())?.to_vec();
             Ok(ClientPacket::GeneralInfo {
                 subcommand,
@@ -1160,6 +1180,27 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
             raw: frame.to_vec(),
         }),
     }
+}
+
+/// Reads the capability bitset that follows the `0xBF` subcommand. The payload is exactly
+/// [`CAPABILITIES_PAYLOAD_LENGTH`] bytes; anything longer is malformed, not a newer layout.
+fn read_capabilities(r: &mut PacketReader<'_>) -> Result<Capabilities, ProtocolError> {
+    let bits = r.read_u32_be()?;
+    if r.remaining() != 0 {
+        return Err(ProtocolError::FieldOutOfRange {
+            field: "0xBF capabilities payload length",
+            value: u32::try_from(CAPABILITIES_PAYLOAD_LENGTH + r.remaining()).unwrap_or(u32::MAX),
+        });
+    }
+    Ok(Capabilities(bits))
+}
+
+/// Encodes the capability subcommand; both directions share the layout.
+fn encode_capabilities(bits: Capabilities) -> Result<Vec<u8>, ProtocolError> {
+    let mut w = PacketWriter::dynamic(0xBF, 5 + CAPABILITIES_PAYLOAD_LENGTH);
+    w.write_u16_be(CAPABILITIES_SUBCOMMAND);
+    w.write_u32_be(bits.bits());
+    w.finish()
 }
 
 /// Decodes `0x00` / `0xF8` Create Character. `0xF8` always carries four skills, so a cut-off
@@ -1506,6 +1547,7 @@ pub fn encode_client_packet(pkt: &ClientPacket) -> Result<Vec<u8>, ProtocolError
             }
             w.finish()
         }
+        ClientPacket::Capabilities { announced } => encode_capabilities(*announced),
         ClientPacket::GeneralInfo {
             subcommand,
             payload,
@@ -1651,6 +1693,7 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
             w.write_i8(pos.z);
             w.finish()
         }
+        ServerPacket::CapabilitiesAccepted { accepted } => encode_capabilities(*accepted),
         ServerPacket::MapChange { facet } => {
             let mut w = PacketWriter::dynamic(0xBF, 6);
             w.write_u16_be(0x0008);
@@ -2493,6 +2536,10 @@ pub fn decode_server_packet(
             if sub == 0x0008 {
                 let facet = Facet::from_id(r.read_u8()?).unwrap_or(Facet::Felucca);
                 Ok(ServerPacket::MapChange { facet })
+            } else if sub == CAPABILITIES_SUBCOMMAND {
+                Ok(ServerPacket::CapabilitiesAccepted {
+                    accepted: read_capabilities(&mut r)?,
+                })
             } else {
                 Err(ProtocolError::UnexpectedPacketId {
                     expected: 0x08,
@@ -4107,5 +4154,93 @@ mod tests {
         let wire = encode_client_packet(&ClientPacket::ResyncRequest).expect("encode");
         assert_eq!(wire, vec![0x22, 0x00, 0x00]);
         assert!(decode_client_packet(&[0x22, 0x00]).is_err());
+    }
+
+    #[test]
+    fn capabilities_0xbf_roundtrip_both_directions() {
+        let announced = Capabilities::AGENT_SURFACE.union(Capabilities::UI_TREE);
+        let wire = encode_client_packet(&ClientPacket::Capabilities { announced })
+            .expect("encode C->S capabilities");
+        assert_eq!(
+            wire,
+            vec![0xBF, 0x00, 0x09, 0x4E, 0x54, 0x00, 0x00, 0x00, 0x41]
+        );
+        assert_eq!(
+            decode_client_packet(&wire).expect("decode C->S capabilities"),
+            ClientPacket::Capabilities { announced }
+        );
+
+        let accepted = Capabilities::AGENT_SURFACE;
+        let wire = encode_server_packet(&ServerPacket::CapabilitiesAccepted { accepted })
+            .expect("encode S->C capabilities");
+        assert_eq!(
+            wire,
+            vec![0xBF, 0x00, 0x09, 0x4E, 0x54, 0x00, 0x00, 0x00, 0x40]
+        );
+        assert_eq!(
+            decode_server_packet(&wire, ClientVersion::DEFAULT_CLASSIC_UO)
+                .expect("decode S->C capabilities"),
+            ServerPacket::CapabilitiesAccepted { accepted }
+        );
+    }
+
+    #[test]
+    fn capabilities_0xbf_keeps_unnamed_bits() {
+        let announced = Capabilities(0x8000_0001);
+        let wire = encode_client_packet(&ClientPacket::Capabilities { announced }).expect("encode");
+        assert_eq!(
+            decode_client_packet(&wire).expect("decode"),
+            ClientPacket::Capabilities { announced }
+        );
+    }
+
+    #[test]
+    fn capabilities_0xbf_truncated_and_overlong_err() {
+        let wire = encode_client_packet(&ClientPacket::Capabilities {
+            announced: Capabilities::AGENT_SURFACE,
+        })
+        .expect("encode");
+        // Cuts inside the bitset lose bytes; cuts before it lose the subcommand.
+        for cut in 3..wire.len() {
+            let err = decode_client_packet(&wire[..cut]).expect_err("a cut payload must err");
+            assert!(
+                matches!(err, ProtocolError::UnexpectedEof { .. }),
+                "cut at {cut}: {err:?}"
+            );
+            let err = decode_server_packet(&wire[..cut], ClientVersion::DEFAULT_CLASSIC_UO)
+                .expect_err("a cut answer must err");
+            assert!(
+                matches!(err, ProtocolError::UnexpectedEof { .. }),
+                "cut at {cut}: {err:?}"
+            );
+        }
+
+        let mut long = wire.clone();
+        long.push(0);
+        long[2] = 10;
+        assert!(matches!(
+            decode_client_packet(&long),
+            Err(ProtocolError::FieldOutOfRange { value: 5, .. })
+        ));
+        assert!(matches!(
+            decode_server_packet(&long, ClientVersion::DEFAULT_CLASSIC_UO),
+            Err(ProtocolError::FieldOutOfRange { value: 5, .. })
+        ));
+    }
+
+    #[test]
+    fn other_0xbf_subcommands_stay_general_info() {
+        let wire = encode_client_packet(&ClientPacket::GeneralInfo {
+            subcommand: 0x0B,
+            payload: b"ENU\0".to_vec(),
+        })
+        .expect("encode");
+        assert!(matches!(
+            decode_client_packet(&wire).expect("decode"),
+            ClientPacket::GeneralInfo {
+                subcommand: 0x0B,
+                ..
+            }
+        ));
     }
 }

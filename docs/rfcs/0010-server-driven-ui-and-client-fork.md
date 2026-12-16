@@ -100,4 +100,4 @@ Superseded by RFC-0017 §7, which keeps these items and adds raised limits and T
 
 - UI data format: RON, or Flecs Script templates after the 4.2 upgrade?
 - Which CentrED# protocol version to target (CentrED vs CentrED+ fields), and how its accounts map onto shard admin accounts.
-- Packet ID range for the rich tier: a dedicated unused ID, or `0xBF` sub-commands. Pick from a range unused by known emulators and record it in RFC-0002.
+- ~~Packet ID range for the rich tier: a dedicated unused ID, or `0xBF` sub-commands.~~ Settled 2026-12-16: `0xBF` subcommands, starting with the capability handshake at `0x4E54` (RFC-0002 item 10).

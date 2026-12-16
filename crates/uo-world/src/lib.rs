@@ -29,8 +29,8 @@ use uo_protocol::{
     ShardEntry, SkillEntry, StatusDetails, StatusRequest, WorldItemLayout,
 };
 use uo_types::{
-    ClientVersion, Direction, Facet, Layer, MoveSequence, Notoriety, Point3D, SKILL_CAP,
-    SKILL_COUNT, Serial, SkillLock,
+    Capabilities, ClientVersion, Direction, Facet, Layer, MoveSequence, Notoriety, Point3D,
+    SKILL_CAP, SKILL_COUNT, Serial, SkillLock,
 };
 
 mod accounts;
@@ -85,6 +85,10 @@ pub const DEFAULT_SPEECH_RANGE: u16 = 18;
 
 /// Standard modern UO expansion bitmask sent in `0xB9` SupportedFeatures.
 const SUPPORTED_FEATURES_FLAGS: u32 = 0x0003_801F;
+/// Capability bits this shard uses (RFC-0017 §3). A session gets the bits it announced and
+/// this set holds; each capability-gated feature adds its bit here when it lands. Until then the
+/// answer is empty and every session keeps the vanilla limits.
+const SHARD_CAPABILITIES: Capabilities = Capabilities::NONE;
 /// Standard character list flags sent in `0xA9`.
 const CHARACTER_LIST_FLAGS: u32 = 0x0000_0010;
 /// Character slots per account, as the `0xA9` list shows them (RFC-0013).
@@ -528,6 +532,12 @@ struct SessionState {
     expected_move_seq: MoveSequence,
     /// Containers this client opened (`0x24`), which get `0x25` and `0x1D` as items move.
     open_containers: BTreeSet<Serial>,
+    /// Capability bits the client announced after `0x91`; the first announcement counts.
+    announced_capabilities: Option<Capabilities>,
+    /// Capability bits the server answered with and uses on this session (RFC-0017 §3).
+    capabilities: Capabilities,
+    /// Whether the capability answer went out (once per connection).
+    capabilities_answered: bool,
 }
 
 impl Default for SessionState {
@@ -543,6 +553,9 @@ impl Default for SessionState {
             refused_character_requests: 0,
             expected_move_seq: MoveSequence::INITIAL,
             open_containers: BTreeSet::new(),
+            announced_capabilities: None,
+            capabilities: Capabilities::NONE,
+            capabilities_answered: false,
         }
     }
 }
@@ -1287,6 +1300,9 @@ impl ShardState {
                 self.handle_unicode_speech(session, speech_type, hue, font, lang, text)
                     .await;
             }
+            ClientPacket::Capabilities { announced } => {
+                self.handle_capabilities(session, announced).await;
+            }
             ClientPacket::GeneralInfo {
                 subcommand,
                 payload,
@@ -1709,6 +1725,44 @@ impl ShardState {
         .await;
 
         self.send_packet(session, ServerPacket::ClientVersionRequest)
+            .await;
+
+        // The shard client may have announced its bits while the password was checked.
+        self.answer_capabilities(session).await;
+    }
+
+    /// Records the client's capability bits (RFC-0017 §3). The first announcement on a
+    /// connection counts. The answer goes out now when the game login is already accepted,
+    /// and otherwise from [`Self::finish_game_login`]. Session plumbing, not a command.
+    async fn handle_capabilities(&mut self, session: SessionId, announced: Capabilities) {
+        let state = self.sessions.entry(session).or_default();
+        if state.announced_capabilities.is_some() {
+            debug!(?session, %announced, "repeated capability announcement ignored");
+            return;
+        }
+        state.announced_capabilities = Some(announced);
+        if state.authenticated {
+            self.answer_capabilities(session).await;
+        }
+    }
+
+    /// Answers an announcement with the bits this shard uses, once per connection, and logs
+    /// the set. Does nothing for a client that announced nothing (a vanilla client).
+    async fn answer_capabilities(&mut self, session: SessionId) {
+        let Some(state) = self.sessions.get_mut(&session) else {
+            return;
+        };
+        let Some(announced) = state.announced_capabilities else {
+            return;
+        };
+        if state.capabilities_answered {
+            return;
+        }
+        let accepted = announced.intersection(SHARD_CAPABILITIES);
+        state.capabilities = accepted;
+        state.capabilities_answered = true;
+        info!(?session, account = %state.username, %announced, %accepted, "capabilities");
+        self.send_packet(session, ServerPacket::CapabilitiesAccepted { accepted })
             .await;
     }
 
@@ -4777,6 +4831,19 @@ mod tests {
         password: &str,
         ver: ClientVersion,
     ) -> Result<(GameReader, Vec<CharacterSlot>), String> {
+        game_login_announcing(addr, username, password, ver, None).await
+    }
+
+    /// As [`game_login`]; with `announce`, the capability packet goes out in the same write as
+    /// the `0x91`, the way the shard client sends it, so it can arrive before the login is
+    /// accepted.
+    async fn game_login_announcing(
+        addr: SocketAddr,
+        username: &str,
+        password: &str,
+        ver: ClientVersion,
+        announce: Option<Capabilities>,
+    ) -> Result<(GameReader, Vec<CharacterSlot>), String> {
         let (mut login_stream, reply) = account_login(addr, username, password, ver).await?;
         if !matches!(reply, ServerPacket::ServerList { .. }) {
             return Err(format!("expected 0xA8, got {reply:?}"));
@@ -4807,6 +4874,12 @@ mod tests {
             })
             .map_err(|e| e.to_string())?,
         );
+        if let Some(announced) = announce {
+            init.extend(
+                encode_client_packet(&ClientPacket::Capabilities { announced })
+                    .map_err(|e| e.to_string())?,
+            );
+        }
         game_stream
             .write_all(&init)
             .await
@@ -4905,6 +4978,57 @@ mod tests {
             "a last snapshot at shutdown"
         );
         let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    /// RFC-0017 §3: a client that announces its bits with the `0x91` gets one answer, the bits
+    /// it announced that the shard uses, after the character list; a repeat gets none. The
+    /// answer waits for the password check when there is an account database.
+    #[tokio::test]
+    async fn the_shard_answers_a_capability_announcement_once() -> Result<(), String> {
+        let (dir, path) = temp_db("capabilities")?;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        let announced = Capabilities::AGENT_SURFACE.union(Capabilities::UI_TREE);
+        for db in [Some(path), None] {
+            let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+            cfg.db_path = db;
+            let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+            let (mut reader, _) =
+                game_login_announcing(shard.local_addr, "Ann", "secret", ver, Some(announced))
+                    .await?;
+            assert_eq!(
+                reader.read_packet().await?,
+                ServerPacket::CapabilitiesAccepted {
+                    accepted: announced.intersection(SHARD_CAPABILITIES)
+                }
+            );
+            send(&mut reader, &ClientPacket::Capabilities { announced }).await?;
+            send(&mut reader, &ClientPacket::Ping { sequence: 7 }).await?;
+            assert_eq!(
+                reader.read_packet().await?,
+                ServerPacket::PingAck { sequence: 7 }
+            );
+            drop(reader);
+            shard.shutdown_and_wait().await;
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    /// RFC-0017 invariant 2: a vanilla client announces nothing and hears nothing about it.
+    #[tokio::test]
+    async fn a_vanilla_client_gets_no_capability_answer() -> Result<(), String> {
+        let cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        let (mut reader, _) = game_login(shard.local_addr, "Bo", "pw", ver).await?;
+        send(&mut reader, &ClientPacket::Ping { sequence: 3 }).await?;
+        assert_eq!(
+            reader.read_packet().await?,
+            ServerPacket::PingAck { sequence: 3 }
+        );
+        drop(reader);
+        shard.shutdown_and_wait().await;
         Ok(())
     }
 

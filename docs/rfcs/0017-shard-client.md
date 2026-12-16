@@ -59,7 +59,7 @@ Each raised limit is a capability bit. Without the bit, the server clamps to the
 
 ### 3. Capabilities
 
-RFC-0010 §2 introduced a capability bitset sent after `0x91`. This RFC names the first bits; the packet ID stays RFC-0010's open question.
+RFC-0010 §2 introduced a capability bitset sent after `0x91`. This RFC names the first bits. The bitset travels as `0xBF` subcommand `0x4E54` in both directions (RFC-0002 item 10).
 
 | Bit | Name | Meaning |
 | :--- | :--- | :--- |
@@ -72,7 +72,7 @@ RFC-0010 §2 introduced a capability bitset sent after `0x91`. This RFC names th
 | 6 | `agent_surface` | Exposes state and commands to a local agent (§5) |
 | 7 | `slots_ext` | Accepts more than 7 character slots |
 
-The server records the announced bits on the session, clamps every limit for missing bits, and logs the set once per login.
+The server records the announced bits on the session, clamps every limit for missing bits, and logs the set once per login. It answers with the announced bits it uses, so a shard that has not built a feature yet leaves that bit off and the client keeps the vanilla behaviour for it.
 
 ### 4. What the shard client leaves out
 
