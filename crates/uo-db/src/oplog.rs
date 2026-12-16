@@ -262,6 +262,7 @@ enum CommandKind {
     Strike = 114,
     Resurrect = 115,
     DecayCorpse = 116,
+    SpawnItemIn = 117,
     SpawnCollective = 120,
     SetSocialRelation = 121,
     RemoveSocialRelation = 122,
@@ -304,6 +305,7 @@ impl CommandKind {
             GameCommand::Strike { .. } => Self::Strike,
             GameCommand::Resurrect { .. } => Self::Resurrect,
             GameCommand::DecayCorpse { .. } => Self::DecayCorpse,
+            GameCommand::SpawnItemIn { .. } => Self::SpawnItemIn,
             GameCommand::CreateCharacter { .. } => Self::CreateCharacter,
             GameCommand::LogIn { .. } => Self::LogIn,
             GameCommand::LogOut { .. } => Self::LogOut,
@@ -370,6 +372,7 @@ impl CommandKind {
             114 => Self::Strike,
             115 => Self::Resurrect,
             116 => Self::DecayCorpse,
+            117 => Self::SpawnItemIn,
             120 => Self::SpawnCollective,
             121 => Self::SetSocialRelation,
             122 => Self::RemoveSocialRelation,
@@ -707,6 +710,21 @@ struct ResurrectJson {
 #[serde(deny_unknown_fields)]
 struct DecayCorpseJson {
     item: String,
+    result: String,
+}
+
+/// `{"item_type": "GoldCoin", "container": "0x40000001", "at": {...}, "amount": 12,
+/// "hue": 53, "result": "ok"}`; `at` is the spot in the container's gump, and `hue` is left
+/// out when the item has its type's.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SpawnItemInJson {
+    item_type: String,
+    container: String,
+    at: PointJson,
+    amount: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hue: Option<u16>,
     result: String,
 }
 
@@ -1889,6 +1907,20 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             mobile: mobile.to_string(),
             result,
         }),
+        GameCommand::SpawnItemIn {
+            item_type,
+            container,
+            at,
+            amount,
+            hue,
+        } => serde_json::to_vec(&SpawnItemInJson {
+            item_type: item_type.clone(),
+            container: container.to_string(),
+            at: (*at).into(),
+            amount: *amount,
+            hue: *hue,
+            result,
+        }),
         GameCommand::DecayCorpse { item } => serde_json::to_vec(&DecayCorpseJson {
             item: item.to_string(),
             result,
@@ -2432,6 +2464,19 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
             CommandRecord {
                 command: GameCommand::Resurrect {
                     mobile: serial(&json.mobile)?,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::SpawnItemIn => {
+            let json: SpawnItemInJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::SpawnItemIn {
+                    item_type: json.item_type,
+                    container: serial(&json.container)?,
+                    at: json.at.into(),
+                    amount: json.amount,
+                    hue: json.hue,
                 },
                 result: result(&json.result)?,
             }

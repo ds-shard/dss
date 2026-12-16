@@ -43,6 +43,8 @@ pub struct CreatureSpawn {
     pub range: u8,
     /// How many the rule keeps alive.
     pub count: u16,
+    /// What the corpse of one of its creatures holds, rolled when it dies (RFC-0023 §8).
+    pub loot: Vec<crate::Loot>,
 }
 
 /// A creature moves only while a player is within this many tiles of it: a few tiles past the
@@ -673,6 +675,7 @@ mod tests {
             home: Point3D::new(100, 100, 0),
             range: 5,
             count,
+            loot: Vec::new(),
         }
     }
 

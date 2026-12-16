@@ -241,6 +241,21 @@ pub enum GameCommand {
         /// The corpse.
         item: Serial,
     },
+    /// The shard puts a new item of a defined type into a container: loot in a creature's
+    /// corpse (RFC-0023 §8). The loot roll already chose the amount and the spot in the gump,
+    /// so a replay puts the same item in the same place without rolling.
+    SpawnItemIn {
+        /// Its type.
+        item_type: String,
+        /// The container it goes into.
+        container: Serial,
+        /// Where it lies in the container's gump, in gump pixels.
+        at: Point3D,
+        /// Units in the stack (at least 1).
+        amount: u16,
+        /// Hue, when it differs from its type's.
+        hue: Option<u16>,
+    },
     /// Spawns a Mirror Spirit entity at congruent coordinates `at` in `mirror_facet` (RFC-0006 B4).
     SpawnMirrorSpirit {
         /// Spirit name shown on click/inspection.
@@ -663,6 +678,7 @@ impl GameCommand {
             | Self::SpawnItem { .. }
             | Self::GiveWornItem { .. }
             | Self::DecayCorpse { .. }
+            | Self::SpawnItemIn { .. }
             | Self::SpawnMirrorSpirit { .. }
             | Self::EntangleEntities { .. }
             | Self::SeverEntanglement { .. }
@@ -826,6 +842,17 @@ mod tests {
         assert_eq!(
             GameCommand::DecayCorpse {
                 item: Serial::new(0x4000_0001)
+            }
+            .actor(),
+            None
+        );
+        assert_eq!(
+            GameCommand::SpawnItemIn {
+                item_type: "GoldCoin".to_string(),
+                container: Serial::new(0x4000_0001),
+                at: Point3D::new(40, 90, 0),
+                amount: 12,
+                hue: None,
             }
             .actor(),
             None

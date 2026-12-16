@@ -50,6 +50,16 @@ impl ContainerGump {
         )
     }
 
+    /// A spot inside the area picked by `seed`, for items the shard puts there itself (loot).
+    pub(crate) fn spot(self, seed: u64) -> Point3D {
+        let pick = |bits: u64, size: u16| u16::try_from(bits % (u64::from(size) + 1)).unwrap_or(0);
+        Point3D::new(
+            self.x + pick(seed, self.width),
+            self.y + pick(seed >> 16, self.height),
+            0,
+        )
+    }
+
     /// Where an item with no spot of its own is drawn: a place inside the area that depends
     /// only on its serial, so every client (and every replay) draws it in the same place.
     pub(crate) fn default_spot(self, item: Serial) -> Point3D {
