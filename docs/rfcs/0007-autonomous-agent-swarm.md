@@ -29,7 +29,15 @@ Adopt the operating model of `ardia-browser/ardia` (intensive autonomous paralle
 | Review discipline | 5-round cap, 3× growth stop, three questions per bug | Ardia `git-and-prs.md` |
 | Self-healing | Every swarm failure becomes a guard, hook or guide fix | Ardia "the system heals itself" |
 
-`.claude/skills` is a symlink to `.agents/skills`, so every harness reads one copy of each playbook (Ardia's anti-scatter rule).
+`.claude/skills` is a symlink to `.agents/skills`, and `.claude/hooks` is a symlink to `.agents/hooks`, so every harness reads one copy of each playbook and hook (Ardia's anti-scatter rule).
+
+### Antigravity (`agy`) dual-harness support & config ratchets (2026-12-15)
+
+The root constitution lists Antigravity alongside Claude Code, so swarm tooling supports both harnesses from one source of truth:
+
+- **Shared hooks with dual JSON contracts.** `.agents/hooks/{guard-git,post-edit-guard,session-context,stop-gate}.sh` accept `--format agy|claude` or auto-detect from stdin (`toolCall` / `hookEventName` / `workspacePaths` vs Claude Code's `tool_input`). `.agents/hooks.json` wires `agy` lifecycle events (`SessionStart`, `PreToolUse` on `run_command`, `PostToolUse` on `edit_file|write_file`, `Stop`) returning strict protojson with exit code `0`, and `guard-git.sh` mirrors `.claude/settings.json`'s `deny` (`sudo`, `rm -rf /`) and `force_ask` (`cargo add/remove/update`, `gh pr merge/close`, `gh issue close`, `git worktree remove`, `git branch -D`) rules for `agy`.
+- **Specialists & worktrees.** `.agents/agents/{crate-worker,boundary-reviewer,wire-verifier,doc-keeper}.md` define Antigravity custom subagents (`subagent: true`, native tool names). `scripts/agent/wt` places new worktrees under `.agents/worktrees/`, while hooks and `scripts/agent/deepseek` recognize `.agents/worktrees/`, `.claude/worktrees/`, and `.gemini/`.
+- **Config and hygiene ratchets.** `cargo xtask guards` rejects duplicate JSON keys (caught after an empty trailing `"ask": []` shadowed `.claude/settings.json` confirmations), validates `.agents/hooks.json` / `.agents/agents/*.md`, and fails when git-ignored files (`git ls-files -i -c --exclude-standard`) remain tracked.
 
 ### External workers (2026-12-10)
 

@@ -75,12 +75,12 @@ Every crate listed here MUST have its own `crates/<name>/AGENTS.md`.
 - Toolchain: run everything inside `nix develop` (outside it, builds fail with `linker cc not found`).
 - Full gate (mirrors CI): `cargo xtask check` — runs, in order: guards → `cargo fmt --all -- --check` → `cargo clippy --workspace --all-targets -- -D warnings` → `cargo test --workspace` → `cargo doc --workspace --no-deps` → smoke. Re-run only the failing step while iterating.
 - Gate without the TCP smoke: `cargo xtask check --skip-smoke`
-- Guards only (fast, <1s): `cargo xtask guards` — `CLAUDE.md` is exactly `@AGENTS.md`; doc budgets (root `AGENTS.md` ≤ 14 KiB, crate `AGENTS.md` ≤ 8 KiB); every §2 crate is a workspace member with its own `AGENTS.md`; §2 dependency boundaries; no `HashMap`/`HashSet` in `uo-ecsr`/`uo-world` (RFC-0008); the agent git-guard hook self-test. A new crate needs its §2 row, its `AGENTS.md` and its workspace entry in the same change.
+- Guards only (fast, <1s): `cargo xtask guards` — `CLAUDE.md` is exactly `@AGENTS.md`; doc budgets (root `AGENTS.md` ≤ 14 KiB, crate `AGENTS.md` ≤ 8 KiB); every §2 crate is a workspace member with its own `AGENTS.md`; §2 dependency boundaries; no `HashMap`/`HashSet` in `uo-ecsr`/`uo-world` (RFC-0008); the agent git-guard hook self-tests, `.gitignore` hygiene, and agent config validation (`.agents/hooks.json`, `.claude/settings.json`, `.agents/agents/`). A new crate needs its §2 row, its `AGENTS.md` and its workspace entry in the same change.
 - One crate / one test: `cargo test -p <crate>` / `cargo test -p <crate> <test_name_substring>`
 - End-to-end wire smoke test: `cargo xtask smoke`
 - Compare two revisions under load (RFC-0022): `cargo xtask perf --base <rev> [--head <rev>] [--scenario smoke|town|items|shard] [--repeat n]` — builds both, alternates runs and writes a Markdown table to `target/perf/runs/<time>/report.md`. On a PR, the `perf` label runs it in CI.
 - Run shard server locally: `cargo run -p uo-server -- --bind 127.0.0.1:2593`
-- Playbooks for agents live in `.agents/skills/` (`.claude/skills` symlinks here); engineering guides in `.agents/guides/`.
+- Playbooks for agents live in `.agents/skills/` (`.claude/skills` symlinks here); shared hooks live in `.agents/hooks/` (`.claude/hooks` symlinks here; wired via `.agents/hooks.json` for Antigravity and `.claude/settings.json` for Claude Code); engineering guides live in `.agents/guides/`.
 - Toolchain wrapper (uses `nix develop` when cargo is off PATH): `scripts/agent/run <cmd>`
 
 ## 5. Parallel Agents (Swarm)
@@ -89,7 +89,7 @@ Read `.agents/guides/parallel-agents.md` before running more than one agent. Dri
 
 - **One issue → one branch → one worktree → one PR**: `scripts/agent/wt <type>/<crate>-<topic>`. Never switch branches in the shared root checkout (`guard-git.sh` blocks it while worktrees exist).
 - **Stage only your own hunks.** No force-push, no push to `main`, no bare `git stash`, no pattern kills.
-- **Specialists** (`.claude/agents/`): `crate-worker` (implements, own worktree), `boundary-reviewer` (invariants), `wire-verifier` (packets vs ModernUO/ClassicUO), `doc-keeper` (one-owner-per-fact).
+- **Specialists** (`.agents/agents/` for Antigravity `agy`, `.claude/agents/` for Claude Code): `crate-worker` (implements, own worktree), `boundary-reviewer` (invariants), `wire-verifier` (packets vs ModernUO/ClassicUO), `doc-keeper` (one-owner-per-fact).
 - **External worker**: DeepSeek via `scripts/agent/deepseek` for well-specified slices; it never pushes, the lead gates, reviews and lands (guide: "External workers").
 - **Routing**: `cargo xtask swarm route <branch> --record` picks flash/pro/Claude and the attempt count from calibrated confidence; `swarm record` logs every outcome. Confidence never skips a gate or review ([RFC-0011](docs/rfcs/0011-confidence-gated-swarm-routing.md)).
 - **Land**: `scripts/agent/land <pr>` only when truly done; `scripts/agent/land --watch <pr>` in the background. Never poll the API in a loop.

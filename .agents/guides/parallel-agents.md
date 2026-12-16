@@ -4,11 +4,11 @@ Rules for running many agents on one machine at once. Rationale: [RFC-0007](../.
 
 ## Isolation
 
-- **One issue → one branch → one worktree → one PR.** Create it with `scripts/agent/wt <type>/<crate>-<topic>` (or let a `crate-worker` subagent's `isolation: worktree` do it). Worktrees live under `.claude/worktrees/` (git-ignored).
-- **The shared root checkout is read-only while a swarm runs.** `.claude/hooks/guard-git.sh` blocks `checkout`, `switch`, `restore`, `reset --hard`, `clean -f`, `rebase` and `pull --rebase` there whenever any worktree under `.claude/worktrees/` exists. It judges the repository the command runs in (following `cd` and `git -C`, failing closed when unsure), so other repositories are not affected. Undo your own edits by editing.
+- **One issue → one branch → one worktree → one PR.** Create it with `scripts/agent/wt <type>/<crate>-<topic>` (or use Antigravity `invoke_subagent(..., Workspace="share")` / Claude Code `crate-worker` `isolation: worktree`). Worktrees live under `.agents/worktrees/` (legacy `.claude/worktrees/` and `.gemini/` are also recognized; all git-ignored).
+- **The shared root checkout is read-only while a swarm runs.** `.agents/hooks/guard-git.sh` (wired in `.agents/hooks.json` for `agy` and `.claude/settings.json` for Claude Code) blocks `checkout`, `switch`, `restore`, `reset --hard`, `clean -f`, `rebase` and `pull --rebase` there whenever any linked worktree exists under `.agents/worktrees/`, `.claude/worktrees/`, or `.gemini/`. It judges the repository the command runs in (following `cd` and `git -C`, failing closed when unsure), so other repositories are not affected. Undo your own edits by editing.
 - **Each worktree builds into its own `./target`** through `scripts/agent/run` (it wraps `nix develop`). Never point two agents at one `CARGO_TARGET_DIR`, because they would serialize on its lock.
 - **Record and kill only your own PIDs.** Pattern kills (`pkill -f`, `killall`) are blocked.
-- **Bound every wait.** Background long jobs with `run_in_background`. Never write `until …; do sleep; done` without a deadline.
+- **Bound every wait.** Background long jobs (`run_command` with `WaitMsBeforeAsync=500` in `agy`, or `run_in_background` in Claude Code). Never write `until …; do sleep; done` without a deadline.
 
 ## Git
 
@@ -27,16 +27,16 @@ Rules for running many agents on one machine at once. Rationale: [RFC-0007](../.
 ## Landing
 
 1. Get `scripts/agent/run cargo xtask check` green in your worktree (the local gate matches `ci.yml`).
-2. Push, open the PR, and run a `boundary-reviewer` round. Add a `wire-verifier` round when packets changed.
+2. Push, open the PR, and run a `boundary-reviewer` round (`.agents/agents/` in `agy`, `.claude/agents/` in Claude Code). Add a `wire-verifier` round when packets changed.
 3. Run `scripts/agent/land <pr>` only when it is truly done: green, threads resolved, no owner decision pending. `land.yml` squash-merges it once guards, check and smoke pass.
-4. Run `scripts/agent/land --watch <pr>` with `run_in_background` (exit 0 merged, 3 needs you, 4 closed, 124 deadline). Never poll the API in a tight loop: every agent shares the owner's 5,000 calls an hour.
+4. Run `scripts/agent/land --watch <pr>` in the background (`run_command` with `WaitMsBeforeAsync=500` in `agy`, or `run_in_background` in Claude Code; exit 0 merged, 3 needs you, 4 closed, 124 deadline). Never poll the API in a tight loop: every agent shares the owner's 5,000 calls an hour.
 - Labels: `land` opts in; `incomplete` and `hold` block; `smoke-waived` needs a one-line reason in the PR body.
 
 ## External workers (DeepSeek)
 
 A cheap worker for well-specified, gate-checkable tasks: it costs far less than a Claude builder, so the limit is orchestration, not budget. The code it reads is sent to DeepSeek's API; the owner approved this for this repository.
 
-- **Dispatch:** create the worktree (`scripts/agent/wt <branch>`), write the task to a file (issue text, files to touch, acceptance criteria), then run `scripts/agent/deepseek <worktree> <task-file>` with `run_in_background`. The log goes to `.claude/worktrees/<branch>.deepseek.log`.
+- **Dispatch:** create the worktree (`scripts/agent/wt <branch>`), write the task to a file (issue text, files to touch, acceptance criteria), then run `scripts/agent/deepseek <worktree> <task-file>` in the background. The log goes to `.agents/worktrees/<branch>.deepseek.log` (alongside the worktree).
 - **Follow-ups** (review findings, a red gate) are a second call on the same worktree: it continues the same OpenCode session (`ses_deepseek_<branch>`).
 - **The worker cannot leave its worktree.** Its rules (`.agents/workers/deepseek/opencode.jsonc`, read from the root checkout, so a worker cannot loosen them) deny every shell command except `scripts/agent/run cargo …` and local git (`status`, `diff`, `log`, `show`, `add <paths>`, `commit`), deny reads outside the worktree, web access, subagents and every MCP server, and deny edits to `.git`, `.github`, `.claude`, `scripts/agent`, `xtask` and the worker config.
 - **The lead owns the result.** The worker commits locally and never pushes. The lead re-runs `scripts/agent/run cargo xtask check` itself (never trusts the report), runs `boundary-reviewer` (plus `wire-verifier` for packets), then pushes, opens the PR and lands it.

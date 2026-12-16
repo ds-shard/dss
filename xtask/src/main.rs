@@ -111,29 +111,271 @@ fn run_guards(root: &Path) -> Result<(), String> {
     guard_catalog_sync(root)?;
     guard_crate_boundaries(root)?;
     guard_sim_ordered_collections(root)?;
+    guard_gitignore_hygiene(root)?;
+    guard_agent_configs(root)?;
     guard_agent_hooks(root)?;
     println!("[xtask] All structural ratchets passed.");
     Ok(())
 }
 
-/// Ratchet: the agent git guard blocks tree switches in the shared root and only there
-/// (`.claude/hooks/guard-git.test.sh` builds throwaway repos under the temp dir).
-fn guard_agent_hooks(root: &Path) -> Result<(), String> {
-    let script = root.join(".claude/hooks/guard-git.test.sh");
-    let out = Command::new("bash")
-        .arg(&script)
+/// Ratchet: fail if any git-ignored file is still tracked in the index.
+fn guard_gitignore_hygiene(root: &Path) -> Result<(), String> {
+    let out = Command::new("git")
+        .args(["ls-files", "-i", "-c", "--exclude-standard"])
         .current_dir(root)
         .output()
-        .map_err(|e| format!("failed to run {}: {e}", script.display()))?;
+        .map_err(|e| format!("gitignore-hygiene-guard: failed to run git ls-files: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "gitignore-hygiene-guard: git ls-files failed:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    let tracked = String::from_utf8_lossy(&out.stdout);
+    let paths: Vec<&str> = tracked.lines().filter(|l| !l.trim().is_empty()).collect();
+    if paths.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "gitignore-hygiene-guard: tracked files match .gitignore (untrack with `git rm --cached`):\n  {}",
+            paths.join("\n  ")
+        ))
+    }
+}
+
+/// Ratchet: validate Claude Code & Antigravity agent configs, symlinks, duplicate JSON keys, and subagents.
+fn guard_agent_configs(root: &Path) -> Result<(), String> {
+    const CHECK_PY: &str = r###"
+import json, os, shlex, sys
+
+root = sys.argv[1]
+errors = []
+
+def load_no_dups(rel):
+    path = os.path.join(root, rel)
+    try:
+        with open(path, encoding="utf-8") as f:
+            raw = f.read()
+    except OSError as e:
+        errors.append(f"{rel}: cannot read: {e}")
+        return None
+    def no_dup_pairs(pairs):
+        obj = {}
+        for k, v in pairs:
+            if k in obj:
+                raise ValueError(f"duplicate JSON key '{k}'")
+            obj[k] = v
+        return obj
+    try:
+        return json.loads(raw, object_pairs_hook=no_dup_pairs)
+    except Exception as e:
+        errors.append(f"{rel}: invalid JSON: {e}")
+        return None
+
+def check_exec(path, label):
+    if not os.path.isfile(path):
+        errors.append(f"{label}: missing referenced script {path}")
+    elif not os.access(path, os.X_OK):
+        errors.append(f"{label}: referenced script is not executable: {path}")
+
+# 1 & 2. Validate .agents/hooks.json (no duplicate keys + schema + executable scripts)
+hooks_cfg = load_no_dups(".agents/hooks.json")
+if isinstance(hooks_cfg, dict):
+    flat_events = {"SessionStart", "PreInvocation", "PostInvocation", "Stop"}
+    grouped_events = {"PreToolUse", "PostToolUse"}
+    allowed_keys = {"enabled"} | flat_events | grouped_events
+    for hook_name, spec in hooks_cfg.items():
+        if not isinstance(spec, dict):
+            errors.append(f".agents/hooks.json[{hook_name}]: spec must be an object")
+            continue
+        for k in spec:
+            if k not in allowed_keys:
+                errors.append(f".agents/hooks.json[{hook_name}]: unknown field '{k}'")
+        for ev in flat_events:
+            if ev not in spec:
+                continue
+            handlers = spec[ev]
+            if not isinstance(handlers, list) or not handlers:
+                errors.append(f".agents/hooks.json[{hook_name}].{ev}: expected non-empty list")
+                continue
+            for idx, h in enumerate(handlers):
+                if not isinstance(h, dict) or not isinstance(h.get("command"), str) or not h["command"].strip():
+                    errors.append(f".agents/hooks.json[{hook_name}].{ev}[{idx}]: missing string command")
+                    continue
+                cmd0 = shlex.split(h["command"])[0]
+                if cmd0.startswith("./"):
+                    check_exec(os.path.normpath(os.path.join(root, ".agents", cmd0)), f".agents/hooks.json[{hook_name}].{ev}[{idx}]")
+        for ev in grouped_events:
+            if ev not in spec:
+                continue
+            groups = spec[ev]
+            if not isinstance(groups, list) or not groups:
+                errors.append(f".agents/hooks.json[{hook_name}].{ev}: expected non-empty list")
+                continue
+            for gidx, grp in enumerate(groups):
+                if not isinstance(grp, dict) or not isinstance(grp.get("matcher"), str) or not isinstance(grp.get("hooks"), list):
+                    errors.append(f".agents/hooks.json[{hook_name}].{ev}[{gidx}]: expected {{matcher, hooks}}")
+                    continue
+                for hidx, h in enumerate(grp["hooks"]):
+                    if not isinstance(h, dict) or not isinstance(h.get("command"), str) or not h["command"].strip():
+                        errors.append(f".agents/hooks.json[{hook_name}].{ev}[{gidx}].hooks[{hidx}]: missing string command")
+                        continue
+                    cmd0 = shlex.split(h["command"])[0]
+                    if cmd0.startswith("./"):
+                        check_exec(os.path.normpath(os.path.join(root, ".agents", cmd0)), f".agents/hooks.json[{hook_name}].{ev}[{gidx}].hooks[{hidx}]")
+elif hooks_cfg is not None:
+    errors.append(".agents/hooks.json: root must be a JSON object")
+
+# 3. Validate .claude/settings.json (no duplicate keys + executable hook scripts)
+claude_cfg = load_no_dups(".claude/settings.json")
+if isinstance(claude_cfg, dict):
+    chooks = claude_cfg.get("hooks", {})
+    if isinstance(chooks, dict):
+        for ev, groups in chooks.items():
+            if not isinstance(groups, list):
+                continue
+            for gidx, grp in enumerate(groups):
+                for hidx, h in enumerate(grp.get("hooks", []) if isinstance(grp, dict) else []):
+                    cmd = h.get("command", "") if isinstance(h, dict) else ""
+                    if cmd:
+                        cmd0 = shlex.split(cmd)[0]
+                        if "${CLAUDE_PROJECT_DIR}" in cmd0:
+                            rel_p = cmd0.replace("${CLAUDE_PROJECT_DIR}/", "").replace("${CLAUDE_PROJECT_DIR}", "")
+                            check_exec(os.path.join(root, rel_p), f".claude/settings.json.hooks.{ev}[{gidx}].hooks[{hidx}]")
+
+# 4. Symlink anti-scatter checks: .claude/hooks -> .agents/hooks, .claude/skills -> .agents/skills
+for link_rel, target_rel in [(".claude/hooks", ".agents/hooks"), (".claude/skills", ".agents/skills")]:
+    link_p = os.path.join(root, link_rel)
+    target_p = os.path.join(root, target_rel)
+    if not os.path.exists(link_p):
+        errors.append(f"{link_rel}: missing path")
+    elif not os.path.exists(target_p):
+        errors.append(f"{target_rel}: missing path")
+    elif os.path.realpath(link_p) != os.path.realpath(target_p):
+        errors.append(f"{link_rel}: must resolve to {target_rel}")
+
+# 5. Specialist agents parity and Antigravity frontmatter validation
+agy_agents_dir = os.path.join(root, ".agents", "agents")
+cc_agents_dir = os.path.join(root, ".claude", "agents")
+agy_files = sorted(f for f in os.listdir(agy_agents_dir) if f.endswith(".md")) if os.path.isdir(agy_agents_dir) else []
+cc_files = sorted(f for f in os.listdir(cc_agents_dir) if f.endswith(".md")) if os.path.isdir(cc_agents_dir) else []
+if agy_files != cc_files or not agy_files:
+    errors.append(f"agents parity mismatch: .agents/agents={agy_files} vs .claude/agents={cc_files}")
+
+ALLOWED_MODELS = {"inherit", "flash", "pro", "flash_lite"}
+ALLOWED_TOOLS = {
+    "read_file", "edit_file", "write_file", "run_command", "manage_task",
+    "search_web", "send_message", "schedule", "ask_question", "update_steps",
+}
+
+def parse_frontmatter(path):
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return None, "missing opening ---"
+    end = None
+    for idx in range(1, len(lines)):
+        if lines[idx].strip() == "---":
+            end = idx
+            break
+    if end is None:
+        return None, "missing closing ---"
+    fm = {}
+    cur_list_key = None
+    for raw in lines[1:end]:
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        if cur_list_key is not None and raw.startswith((" ", "\t")) and raw.lstrip().startswith("- "):
+            fm[cur_list_key].append(raw.lstrip()[2:].strip().strip("\"'"))
+            continue
+        cur_list_key = None
+        if ":" not in raw:
+            continue
+        k, v = raw.split(":", 1)
+        k = k.strip()
+        v = v.strip()
+        if v == "":
+            fm[k] = []
+            cur_list_key = k
+        elif v.startswith("[") and v.endswith("]"):
+            inner = v[1:-1].strip()
+            fm[k] = [x.strip().strip("\"'") for x in inner.split(",") if x.strip()] if inner else []
+        elif v in ("true", "false"):
+            fm[k] = (v == "true")
+        else:
+            fm[k] = v.strip("\"'")
+    return fm, None
+
+for fname in agy_files:
+    rel = f".agents/agents/{fname}"
+    fm, err = parse_frontmatter(os.path.join(agy_agents_dir, fname))
+    if err:
+        errors.append(f"{rel}: {err}")
+        continue
+    stem = fname[:-3]
+    if fm.get("name") != stem:
+        errors.append(f"{rel}: frontmatter name {fm.get('name')!r} != filename stem {stem!r}")
+    desc = fm.get("description")
+    if not isinstance(desc, str) or not desc.strip():
+        errors.append(f"{rel}: missing non-empty description")
+    if fm.get("subagent") is not True:
+        errors.append(f"{rel}: subagent must be true")
+    model = fm.get("model")
+    if model not in ALLOWED_MODELS:
+        errors.append(f"{rel}: invalid model {model!r}; expected one of {sorted(ALLOWED_MODELS)}")
+    tools = fm.get("tools")
+    if not isinstance(tools, list) or not tools:
+        errors.append(f"{rel}: tools must be a non-empty list")
+    else:
+        bad = [t for t in tools if t not in ALLOWED_TOOLS]
+        if bad:
+            errors.append(f"{rel}: unknown Antigravity tool(s): {bad}")
+
+if errors:
+    print("\n".join(errors), file=sys.stderr)
+    sys.exit(1)
+"###;
+
+    let out = Command::new("python3")
+        .args(["-I", "-c", CHECK_PY])
+        .arg(root)
+        .current_dir(root)
+        .output()
+        .map_err(|e| format!("agent-configs-guard: failed to run python3: {e}"))?;
     if out.status.success() {
         Ok(())
     } else {
         Err(format!(
-            "agent-hooks-guard: {} failed:\n{}",
-            script.display(),
-            String::from_utf8_lossy(&out.stderr)
+            "agent-configs-guard failed:\n{}",
+            String::from_utf8_lossy(&out.stderr).trim_end()
         ))
     }
+}
+
+/// Ratchet: the agent git guard blocks tree switches in the shared root and only there
+/// (`.agents/hooks/guard-git.test.sh` and `test-guard-git.sh` build throwaway repos under temp_dir).
+fn guard_agent_hooks(root: &Path) -> Result<(), String> {
+    for rel in [
+        ".agents/hooks/guard-git.test.sh",
+        ".agents/hooks/test-guard-git.sh",
+    ] {
+        let script = root.join(rel);
+        let out = Command::new("bash")
+            .arg(&script)
+            .current_dir(root)
+            .output()
+            .map_err(|e| format!("failed to run {}: {e}", script.display()))?;
+        if !out.status.success() {
+            return Err(format!(
+                "agent-hooks-guard: {} failed:\n{}{}",
+                script.display(),
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Ratchet (RFC-0008 invariant 4): the simulation crates use ordered collections only, so no

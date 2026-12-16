@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Create an isolated worktree + branch for one agent, off the freshest origin/main.
 #
-#   scripts/agent/wt feat/uo-net-backpressure          # -> .claude/worktrees/feat-uo-net-backpressure
+#   scripts/agent/wt feat/uo-net-backpressure          # -> .agents/worktrees/feat-uo-net-backpressure
 #   scripts/agent/wt feat/x --base feat/y              # stacked on another branch
 #   scripts/agent/wt --rm feat/uo-net-backpressure     # remove a finished worktree (branch kept)
 #
@@ -15,7 +15,12 @@ root=$(dirname "$common")
 
 if [ "${1:-}" = "--rm" ]; then
   [ -n "${2:-}" ] || { echo "usage: scripts/agent/wt --rm <branch>" >&2; exit 64; }
-  git -C "$root" worktree remove "$root/.claude/worktrees/${2//\//-}"
+  slug="${2//\//-}"
+  if [ -e "$root/.agents/worktrees/$slug" ]; then
+    git -C "$root" worktree remove "$root/.agents/worktrees/$slug"
+  else
+    git -C "$root" worktree remove "$root/.claude/worktrees/$slug"
+  fi
   exit 0
 fi
 
@@ -23,7 +28,8 @@ branch=${1:?usage: scripts/agent/wt <branch> [--base <ref>]}
 base=origin/main
 [ "${2:-}" = "--base" ] && base=${3:?--base needs a ref}
 
-dir="$root/.claude/worktrees/${branch//\//-}"
+mkdir -p "$root/.agents/worktrees"
+dir="$root/.agents/worktrees/${branch//\//-}"
 git -C "$root" fetch -q origin
 if git -C "$root" show-ref --verify -q "refs/heads/$branch"; then
   git -C "$root" worktree add -q "$dir" "$branch"
