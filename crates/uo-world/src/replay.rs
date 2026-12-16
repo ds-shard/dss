@@ -809,6 +809,13 @@ mod tests {
             state.run_tick(0.05).await;
         }
         assert!(state.world.corpses().is_empty(), "the corpse decayed");
+        let healed = state.world.vitals_of(hero).map_err(|e| e.to_string())?;
+        let regained = u64::from(healed.hits - vitals.hits);
+        assert_eq!(
+            regained,
+            crate::combat::CORPSE_DECAY / crate::regen::HITS_PERIOD,
+            "a hit every 11 s while the corpse decayed"
+        );
         state.handle_disconnect(ann).await;
         state.handle_disconnect(bob).await;
         state.run_tick(0.05).await;
@@ -835,6 +842,11 @@ mod tests {
         );
         assert_eq!(logged(|c| matches!(c, GameCommand::Resurrect { .. })), 1);
         assert_eq!(logged(|c| matches!(c, GameCommand::DecayCorpse { .. })), 1);
+        assert!(
+            logged(|c| matches!(c, GameCommand::Regenerate { hits: 1, .. }))
+                >= usize::try_from(regained).map_err(|e| e.to_string())?,
+            "each hit regained, during the fight too, is a logged command"
+        );
         let (report, world) = replay(&source, rules(&state.config))?;
         assert_eq!(report.divergence, None, "{report}");
         assert_eq!(

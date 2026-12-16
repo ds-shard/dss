@@ -1,7 +1,7 @@
 # RFC-0023: Combat and Death
 
 - **Status:** Proposed (2026-12-16)
-- **Owner:** `uo-world` (combat planner, swings, chasing, telling players), `uo-ecsr` (combatant, `Attack`, `Strike`, death), `uo-protocol` (`0x05`, `0xAA`, `0x2F`, `0x6E`, `0x0B`, `0xA1`; `0xAF` and `0x2C` in phase 2), `uo-db` (storage, `CommandKind` 113 and 114; 115 and 116 in phase 2)
+- **Owner:** `uo-world` (combat planner, swings, chasing, telling players), `uo-ecsr` (combatant, `Attack`, `Strike`, death), `uo-protocol` (`0x05`, `0xAA`, `0x2F`, `0x6E`, `0x0B`, `0xA1`; `0xAF` and `0x2C` in phase 2; `0xA2` and `0xA3` in phase 3), `uo-db` (storage, `CommandKind` 113 and 114; 115 and 116 in phase 2; 117 in phase 3)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0014 (mobiles in view), RFC-0015 (skills), RFC-0016 (hidden hits), RFC-0019 (creatures, spawn rules), RFC-0020 (tempers, the planner pattern)
 
 ## Context
@@ -66,13 +66,21 @@ A blow that brings the defender to 0 hits kills it, inside the same `Strike`, so
 
 ### 7. Phase 3
 
-Weapons (an item on the one- or two-handed layer picks the skill, speed, damage and animation), armor, regeneration of hits and stamina, skill gains from fighting, notoriety (who may attack whom, criminals, guards), sounds, and hits for creatures from their spawn rules instead of the default 100.
+Weapons (an item on the one- or two-handed layer picks the skill, speed, damage and animation), armor, regeneration (§8), skill gains from fighting, notoriety (who may attack whom, criminals, guards), sounds, and hits for creatures from their spawn rules instead of the default 100. Each lands as its own PR and adds its section here.
+
+### 8. Regeneration (phase 3)
+
+Hits, stamina and mana come back with time, at ModernUO's rates before Age of Shadows (`RegenRates.cs`): one hit every 11 s (`HITS_PERIOD`, 220 ticks) and one point of stamina every 7 s (`STAM_PERIOD`, 140 ticks) for players and creatures alike, and one point of mana every `7 − 239p/2400 + 19p²/48000` seconds, where `p` is half of Intelligence plus Meditation (id 46) in points: 7 s with neither, 3 s at 50 points, 1 s at 100 and 0.75 s from 120. Armor's penalty and active meditation wait for their fronts.
+
+- **A gain is a command.** `GameCommand::Regenerate { mobile, hits, stam, mana }` (`CommandKind` 117) adds the gains, each capped at its pool's max; it is refused for a ghost. Its actor is `mobile`. One command carries every pool that came due for that mobile on that tick.
+- **The planner watches only the weary.** `regen::Regen` keeps, per mobile with a pool below its max, the tick each pool gains its next point; a pool starts its clock when it is found below its max, so its first point comes a full period later. A mobile joins when a command may have lowered its pools or brought it back (`Strike` on the defender, `Resurrect`, `LogIn`) and leaves once full, dead, offline or gone. The clocks are never saved: after a restart the first tick takes every mobile below its max (`EcsrWorld::wearied`) and starts its clocks afresh.
+- **What players see.** A hit regained sends `0xA1` like a blow does (exact to its own player, out of 25 to the rest); stamina and mana go only to the mobile's own player, as `0xA3` (Update Stamina) and `0xA2` (Update Mana).
 
 ## Invariants
 
-1. Combat changes the world only through `Attack`, `Strike`, `Resurrect` and `DecayCorpse` commands applied by `apply_command`; the planner never touches the world.
+1. Combat changes the world only through `Attack`, `Strike`, `Resurrect`, `DecayCorpse` and `Regenerate` commands applied by `apply_command`; the planners never touch the world.
 2. Command replay re-runs them and reaches the same world; no roll happens during a replay.
-3. The planner's work each tick is proportional to the mobiles that have a combatant.
+3. The combat planner's work each tick is proportional to the mobiles that have a combatant, and the regeneration planner's to the mobiles below their max.
 4. A creature with a combatant never wanders; a timid creature never fights.
 
 ## Alternatives rejected
