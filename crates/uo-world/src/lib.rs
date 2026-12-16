@@ -35,6 +35,7 @@ use uo_types::{
 
 mod accounts;
 mod appearance;
+mod armor;
 mod bodies;
 pub mod chronicler;
 mod combat;
@@ -2977,7 +2978,11 @@ impl ShardState {
             ClaimControl::PossessedBy {
                 via_container: None,
                 ..
-            } => self.remove_from_viewers_of(&actor, item).await,
+            } => {
+                self.remove_from_viewers_of(&actor, item).await;
+                // Taking off a weapon or armor changes the damage and armor on the status bar.
+                self.send_status(session, mobile, mobile).await;
+            }
             _ => {}
         }
     }
@@ -3038,7 +3043,10 @@ impl ShardState {
             Ok(ClaimControl::PossessedBy {
                 mobile: wearer,
                 via_container: None,
-            }) => self.show_worn_item(wearer, item).await,
+            }) => {
+                self.show_worn_item(wearer, item).await;
+                self.send_status(session, mobile, mobile).await;
+            }
             _ => {
                 if let Ok(contained) = self.world.contained_item(item) {
                     self.show_in_container(contained.container, item).await;
@@ -3250,6 +3258,8 @@ impl ShardState {
             return;
         }
         self.show_worn_item(wearer, item).await;
+        // What it wields and wears shows on its status bar (damage range, armor rating).
+        self.send_status(session, mobile, mobile).await;
         let client_version = self
             .sessions
             .get(&session)
@@ -3362,6 +3372,7 @@ impl ShardState {
                     stats,
                     &vitals,
                     combat::status_damage(&self.world, target),
+                    armor::WornArmor::of(&self.world, target).total(),
                 )),
             }
         } else {
@@ -3733,14 +3744,15 @@ fn hidden_hits(hits: u16, hits_max: u16) -> (u16, u16) {
     )
 }
 
-/// The details of the player's own status bar, with the damage range of what it wields. Gold,
-/// armor, resistances and carried items are not modeled yet, so they read `0` and the weight
-/// is the body's.
+/// The details of the player's own status bar, with the damage range of what it wields and the
+/// armor rating of what it wears. Gold, resistances and carried items are not modeled yet, so
+/// they read `0` and the weight is the body's.
 fn status_details(
     body: u16,
     stats: Stats,
     vitals: &uo_ecsr::Vitals,
     (damage_min, damage_max): (u16, u16),
+    armor: u16,
 ) -> StatusDetails {
     // ModernUO (Mondain's Legacy on): 40 + 3.5 per point of strength.
     let weight_max = 40 + u32::from(stats.str_val) * 7 / 2;
@@ -3764,6 +3776,7 @@ fn status_details(
         followers_max: FOLLOWERS_MAX,
         damage_min,
         damage_max,
+        armor,
         ..StatusDetails::default()
     }
 }
@@ -7352,6 +7365,12 @@ mod tests {
         assert!(
             to_bob.iter().any(|p| matches!(p, ServerPacket::DropAck)),
             "ClassicUO lets go of the item on 0x29: {to_bob:?}"
+        );
+        assert!(
+            to_bob.iter().any(
+                |p| matches!(p, ServerPacket::MobileStatus { serial, .. } if *serial == bob_wears.0)
+            ),
+            "Bob's status bar is refreshed for the armor he now wears: {to_bob:?}"
         );
         for (who, packets) in [("Bob", &to_bob), ("Alice", &drain(&mut alice).await?)] {
             assert!(

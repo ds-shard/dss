@@ -73,9 +73,15 @@ A weapon is known by its graphic, as a container is by its gump: `uo-world`'s `w
 
 The table is not world state and nothing in the op-log names it: the planner reads it when a mobile swings, and the damage it rolled travels in `Strike` as before, so old logs replay unchanged and a later change to a weapon's values never makes a replay diverge. Ranged weapons (bows and crossbows) wait for line of sight and ammunition.
 
-### 8. Later in phase 3
+### 8. Armor (phase 3)
 
-Armor, regeneration of hits and stamina, skill gains from fighting, notoriety (who may attack whom, criminals, guards), weapon sounds (each weapon's hit and miss sounds join the table), and hits for creatures from their spawn rules instead of the default 100.
+Armor is known by its graphic too: `armor.rs` lists the classic leather, studded, ringmail, chainmail, bone and plate pieces and the helmets, with ModernUO's pre-AOS armor ratings. A piece covers the slot of the layer it is worn on: neck, gloves, helm, arms, legs (pants) and chest (inner torso or shirt). A blow lands on one slot with ModernUO's odds (neck 7%, hands 7%, arms 14%, head 15%, legs 22%, chest 35%), and the piece there absorbs half its rating plus up to half again; at least 1 damage always gets through. The absorbing happens in the planner with the rest of the roll, so `Strike` still carries the final damage and the op-log is unchanged.
+
+The status bar (`0x11`) shows the armor rating as ModernUO does, each slot's rating weighted by its odds and rounded, and is sent again to the wearer whenever a worn item comes on or off. Shields wait for Parrying; magic and exceptional pieces wait for crafting and loot.
+
+### 9. Later in phase 3
+
+Regeneration of hits and stamina, skill gains from fighting, notoriety (who may attack whom, criminals, guards), weapon sounds (each weapon's hit and miss sounds join the table), and hits for creatures from their spawn rules instead of the default 100.
 
 ## Invariants
 
