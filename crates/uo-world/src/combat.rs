@@ -1,5 +1,5 @@
-//! Combat, phase 1 (RFC-0023): mobiles that swing at their combatant, creatures that fight
-//! back and chase.
+//! Combat (RFC-0023): mobiles that swing at their combatant with what they wield, creatures
+//! that fight back and chase.
 //!
 //! Like the wander planner, nothing here touches the world. The planner only *decides*: it
 //! hands back [`Action`]s that the shard turns into `Attack`, `Strike` and `Move` commands and
@@ -17,7 +17,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use uo_ecsr::{EcsrWorld, GameCommand, MobileSnapshot, Temper};
 use uo_types::{Facet, Point3D, Serial};
 
+use crate::bodies::{self, BodyKind};
 use crate::creatures::{RUN_PERIOD, Step, direction_of, mix};
+use crate::weapons::{self, Weapon};
 
 /// How far a melee blow reaches, in tiles (Chebyshev).
 pub(crate) const MELEE_REACH: u16 = 1;
@@ -29,16 +31,12 @@ pub(crate) const ANKH_RANGE: u16 = 2;
 pub(crate) const ANKH: &str = "ankh";
 /// Ticks a corpse lies before it decays: 5 minutes at 20 ticks a second.
 pub(crate) const CORPSE_DECAY: u64 = 6_000;
-/// Zero-based id of Wrestling, the skill of bare hands.
-const WRESTLING: u8 = 43;
 /// Zero-based id of Tactics, which scales damage.
 const TACTICS: u8 = 27;
 /// Odds are counted out of this many.
 const ODDS: u64 = 10_000;
 /// The least chance to hit, out of [`ODDS`] (2 %).
 const MIN_HIT_CHANCE: u64 = 200;
-/// Fists hit for 1 to this many hits before Tactics and Strength.
-const FIST_MAX_DAMAGE: u64 = 8;
 /// Salt that keeps combat rolls apart from the wander planner's, which hash the same serial
 /// and tick.
 const COMBAT_SALT: u64 = 0xC0BA_7000_0000_0001;
@@ -52,6 +50,8 @@ pub(crate) enum Action {
         attacker: Serial,
         /// At whom.
         defender: Serial,
+        /// The `0x6E` action that shows the swing.
+        action: u16,
         /// The rolled damage of a hit, or `None` for a miss.
         damage: Option<u16>,
     },
@@ -78,6 +78,7 @@ pub(crate) struct Combat {
 
 /// What the planner reads about one mobile.
 struct Fighter {
+    body: u16,
     facet: Facet,
     pos: Point3D,
     direction: uo_types::Direction,
@@ -93,6 +94,7 @@ impl Fighter {
         let snapshot = world.mobile_snapshot(serial).ok()?;
         let vitals = world.vitals_of(serial).ok()?;
         Some(Self {
+            body: snapshot.body,
             facet: snapshot.facet,
             pos: snapshot.pos,
             direction: snapshot.direction,
@@ -170,7 +172,8 @@ impl Combat {
             if tick < *next {
                 continue;
             }
-            *next = tick + swing_ticks(me.stamina);
+            let weapon = weapons::wielded(world, attacker);
+            *next = tick + swing_ticks(me.stamina, weapon.speed);
             if me.creature
                 && let Some(direction) = toward(me.pos, target.pos)
                 && direction != me.direction
@@ -184,7 +187,8 @@ impl Combat {
             actions.push(Action::Swing {
                 attacker,
                 defender,
-                damage: roll(world, attacker, defender, tick),
+                action: swing_action(me.body, &weapon),
+                damage: roll(world, attacker, defender, &weapon, tick),
             });
         }
         actions
@@ -250,44 +254,96 @@ pub(crate) fn near_ankh(world: &EcsrWorld, mobile: &MobileSnapshot) -> bool {
         .any(|ground| ground.item_type.as_deref() == Some(ANKH))
 }
 
-/// Ticks between two swings at `stamina`: ModernUO's pre-AOS delay for bare hands (speed 50),
-/// `15000 / ((stamina + 100) * 50)` seconds, at 20 ticks a second. 30 ticks (1.5 s) at 100
-/// stamina, 60 ticks (3 s) at none.
-pub(crate) fn swing_ticks(stamina: u16) -> u64 {
-    6_000 / (u64::from(stamina) + 100)
+/// Ticks between two swings at `stamina` with a weapon of `speed`: ModernUO's pre-AOS delay,
+/// `15000 / ((stamina + 100) * speed)` seconds, at 20 ticks a second. Bare hands (speed 50)
+/// swing every 30 ticks (1.5 s) at 100 stamina and 60 ticks (3 s) at none.
+pub(crate) fn swing_ticks(stamina: u16, speed: u16) -> u64 {
+    300_000 / ((u64::from(stamina) + 100) * u64::from(speed.max(1)))
 }
 
-/// The damage of `attacker`'s swing at `defender` at `tick`, or `None` for a miss.
+/// The `0x6E` action of a swing by `body` with `weapon` (ModernUO): the weapon's own swing for
+/// a human body, and the body's own attack action ([`bodies::swing`]) for animals and monsters.
+pub(crate) const fn swing_action(body: u16, weapon: &Weapon) -> u16 {
+    match BodyKind::of(body) {
+        BodyKind::Human => weapon.animation,
+        BodyKind::Animal | BodyKind::Monster => bodies::swing(body).action,
+    }
+}
+
+/// The damage range the status bar shows for `mobile`: its weapon's, scaled by Tactics and
+/// Strength as a blow is (ModernUO `GetStatusDamage`).
+pub(crate) fn status_damage(world: &EcsrWorld, mobile: Serial) -> (u16, u16) {
+    let weapon = weapons::wielded(world, mobile);
+    let tactics = skill_of(world, mobile, TACTICS);
+    let strength = strength_of(world, mobile);
+    let scale = |base: u16| clamp(scaled(u64::from(base), tactics, strength).max(1));
+    (scale(weapon.min_damage), scale(weapon.max_damage))
+}
+
+/// The damage of `attacker`'s swing with `weapon` at `defender` at `tick`, or `None` for a
+/// miss.
 ///
-/// To hit: `(attack + 50) / (2 × (defend + 50))` in skill points, at least 2 %, with both
-/// sides' Wrestling (ModernUO's pre-AOS formula). Damage: 1 to 8, times
-/// `(tactics + 50) / 100`, plus `strength / 25`, at least 1.
-fn roll(world: &EcsrWorld, attacker: Serial, defender: Serial, tick: u64) -> Option<u16> {
-    let skill = |mobile: Serial, id: u8| {
-        world
-            .skills_of(mobile)
-            .ok()
-            .and_then(|skills| skills.get(id))
-            .map_or(0, |value| u64::from(value.base))
-    };
-    let attack = skill(attacker, WRESTLING);
-    let defend = skill(defender, WRESTLING);
+/// To hit: `(attack + 50) / (2 × (defend + 50))` in skill points, at least 2 %, where each
+/// side uses the skill of the weapon it wields (ModernUO's pre-AOS formula). Damage: the
+/// weapon's range, times `(tactics + 50) / 100`, plus `strength / 25`; halved unless a person
+/// strikes a creature (ModernUO's pre-AOS `ComputeDamage`), and at least 1.
+fn roll(
+    world: &EcsrWorld,
+    attacker: Serial,
+    defender: Serial,
+    weapon: &Weapon,
+    tick: u64,
+) -> Option<u16> {
+    let attack = skill_of(world, attacker, weapon.skill);
+    let defend = skill_of(world, defender, weapons::wielded(world, defender).skill);
     // Skills are in tenths, so `+ 50` points is `+ 500` tenths.
     let chance = (ODDS * (attack + 500) / (2 * (defend + 500))).max(MIN_HIT_CHANCE);
     let seed = mix(u64::from(attacker.raw()) ^ mix(tick ^ COMBAT_SALT));
     if seed % ODDS >= chance {
         return None;
     }
-    let base = 1 + (seed >> 32) % FIST_MAX_DAMAGE;
-    let tactics = skill(attacker, TACTICS);
-    let strength = world
-        .stats_of(attacker)
+    let spread = u64::from(weapon.max_damage.saturating_sub(weapon.min_damage)) + 1;
+    let base = u64::from(weapon.min_damage) + (seed >> 32) % spread;
+    let mut damage = scaled(
+        base,
+        skill_of(world, attacker, TACTICS),
+        strength_of(world, attacker),
+    );
+    let creature = |mobile| world.creature(mobile).is_some();
+    if creature(attacker) || !creature(defender) {
+        damage /= 2;
+    }
+    Some(clamp(damage.max(1)))
+}
+
+/// `base` damage scaled by Tactics (`tactics` in tenths of a point) and Strength: times
+/// `(tactics + 50) / 100`, plus `strength / 25`.
+fn scaled(base: u64, tactics: u64, strength: u16) -> u64 {
+    // Skills are in tenths, so `+ 50` points is `+ 500` tenths.
+    base * (tactics + 500) / 1_000 + u64::from(strength) / 25
+}
+
+/// `mobile`'s base value in skill `id`, in tenths of a point.
+fn skill_of(world: &EcsrWorld, mobile: Serial, id: u8) -> u64 {
+    world
+        .skills_of(mobile)
+        .ok()
+        .and_then(|skills| skills.get(id))
+        .map_or(0, |value| u64::from(value.base))
+}
+
+/// `mobile`'s strength.
+fn strength_of(world: &EcsrWorld, mobile: Serial) -> u16 {
+    world
+        .stats_of(mobile)
         .ok()
         .flatten()
         .unwrap_or_default()
-        .str_val;
-    let damage = base * (tactics + 500) / 1_000 + u64::from(strength) / 25;
-    Some(u16::try_from(damage.max(1)).unwrap_or(u16::MAX))
+        .str_val
+}
+
+fn clamp(damage: u64) -> u16 {
+    u16::try_from(damage).unwrap_or(u16::MAX)
 }
 
 /// The one-tile step from `from` straight towards `to`, if they are on different tiles.
@@ -302,6 +358,7 @@ fn toward(from: Point3D, to: Point3D) -> Option<uo_types::Direction> {
 mod tests {
     use super::*;
     use uo_ecsr::{Creature, SkillValue, Skills};
+    use uo_types::Layer;
 
     fn world_with_two(gap: u16) -> (EcsrWorld, Serial, Serial) {
         let mut world = EcsrWorld::new();
@@ -345,9 +402,16 @@ mod tests {
 
     #[test]
     fn swings_follow_stamina() {
-        assert_eq!(swing_ticks(100), 30);
-        assert_eq!(swing_ticks(0), 60);
-        assert_eq!(swing_ticks(u16::MAX), 0);
+        assert_eq!(swing_ticks(100, 50), 30, "bare hands");
+        assert_eq!(swing_ticks(0, 50), 60);
+        assert_eq!(swing_ticks(u16::MAX, 50), 0);
+        assert_eq!(swing_ticks(100, 58), 25, "a katana swings faster");
+        assert_eq!(swing_ticks(100, 25), 60, "a halberd slower");
+        assert_eq!(
+            swing_ticks(100, 0),
+            1_500,
+            "a speed of 0 never divides by zero"
+        );
     }
 
     #[test]
@@ -363,7 +427,7 @@ mod tests {
             actions.as_slice(),
             [Action::Swing { attacker, defender, .. }] if *attacker == a && *defender == b
         ));
-        assert_eq!(combat.next_swing(a), Some(10 + swing_ticks(100)));
+        assert_eq!(combat.next_swing(a), Some(10 + swing_ticks(100, 50)));
         assert!(combat.due(&world, 11).is_empty(), "the next swing waits");
 
         let (mut world, a, b) = world_with_two(2);
@@ -379,8 +443,8 @@ mod tests {
         let mut first = Vec::new();
         let mut second = Vec::new();
         for tick in 0..200 {
-            first.push(roll(&world, a, b, tick));
-            second.push(roll(&world, a, b, tick));
+            first.push(roll(&world, a, b, &weapons::FISTS, tick));
+            second.push(roll(&world, a, b, &weapons::FISTS, tick));
         }
         assert_eq!(first, second);
         assert!(first.iter().any(Option::is_some), "some blows land");
@@ -390,18 +454,18 @@ mod tests {
                 .iter()
                 .flatten()
                 .all(|damage| (1..=8).contains(damage)),
-            "untrained fists hit for 1 to 8 with average strength"
+            "untrained fists hit for 1 to 8 (halved between people)"
         );
 
         // A grandmaster wrestler against a novice almost never misses.
         let mut skills = Skills::default();
-        skills.0[usize::from(WRESTLING)] = SkillValue {
+        skills.0[usize::from(weapons::skill::WRESTLING)] = SkillValue {
             base: 1_000,
             ..SkillValue::default()
         };
         world.set_skills(a, skills).expect("skills");
         let hits = (0..1_000)
-            .filter(|&tick| roll(&world, a, b, tick).is_some())
+            .filter(|&tick| roll(&world, a, b, &weapons::FISTS, tick).is_some())
             .count();
         assert!(hits == 1_000, "chance is capped at a sure hit: {hits}");
     }
@@ -487,5 +551,140 @@ mod tests {
         );
         world.set_combatant(calm, Some(other)).expect("busy");
         assert_eq!(retaliation(&world, player, calm), None);
+    }
+
+    fn wield(world: &mut EcsrWorld, mobile: Serial, layer: Layer, graphic: u16) {
+        world
+            .spawn_worn(mobile, "weapon", layer, graphic, 0)
+            .expect("wield");
+    }
+
+    fn train(world: &mut EcsrWorld, mobile: Serial, id: u8, base: u16) {
+        let mut skills = world.skills_of(mobile).expect("skills");
+        skills.0[usize::from(id)] = SkillValue {
+            base,
+            ..SkillValue::default()
+        };
+        world.set_skills(mobile, skills).expect("set skills");
+    }
+
+    #[test]
+    fn the_wielded_weapon_picks_the_skill_speed_damage_and_swing() {
+        let (mut world, a, b) = world_with_two(1);
+        assert_eq!(weapons::wielded(&world, a), weapons::FISTS);
+        wield(&mut world, a, Layer::TwoHanded, 0x1B7A);
+        assert_eq!(
+            weapons::wielded(&world, a),
+            weapons::FISTS,
+            "a shield is no weapon"
+        );
+        wield(&mut world, a, Layer::OneHanded, 0x13FF);
+        let katana = weapons::wielded(&world, a);
+        assert_eq!(katana.skill, weapons::skill::SWORDS);
+
+        world.set_combatant(a, Some(b)).expect("attack");
+        world.set_war_mode(a, true).expect("war");
+        let mut combat = Combat::default();
+        let actions = combat.due(&world, 10);
+        let [Action::Swing { action, .. }] = actions.as_slice() else {
+            panic!("one swing: {actions:?}");
+        };
+        assert_eq!(
+            *action,
+            weapons::animation::SLASH_1H,
+            "a person swings the katana"
+        );
+        assert_eq!(
+            swing_action(0xC9, &katana),
+            5,
+            "an animal attacks as itself"
+        );
+        assert_eq!(swing_action(0x190, &katana), weapons::animation::SLASH_1H);
+        assert_eq!(
+            swing_action(0x190, &weapons::FISTS),
+            weapons::animation::WRESTLE
+        );
+        assert_eq!(combat.next_swing(a), Some(10 + swing_ticks(100, 58)));
+
+        // A grandmaster swordsman rolls the katana's 5 to 26, times 1.5 for grandmaster
+        // Tactics, plus 2 for 50 strength, halved against a person: 4 to 20.
+        train(&mut world, a, weapons::skill::SWORDS, 1_000);
+        train(&mut world, a, TACTICS, 1_000);
+        let damage: Vec<u16> = (0..500)
+            .filter_map(|tick| roll(&world, a, b, &katana, tick))
+            .collect();
+        assert_eq!(damage.len(), 500, "a sure hit against a novice");
+        assert!(damage.iter().all(|&d| (4..=20).contains(&d)), "{damage:?}");
+        assert!(
+            damage.iter().any(|&d| d >= 18),
+            "reaches the top of the range"
+        );
+
+        // Wrestling no longer counts for the attacker; Swords does.
+        train(&mut world, a, weapons::skill::SWORDS, 0);
+        train(&mut world, a, weapons::skill::WRESTLING, 1_000);
+        let hits = (0..1_000)
+            .filter(|&tick| roll(&world, a, b, &katana, tick).is_some())
+            .count();
+        assert!((400..600).contains(&hits), "untrained swordsman: {hits}");
+    }
+
+    #[test]
+    fn the_defender_defends_with_its_own_weapon_skill() {
+        let (mut world, a, b) = world_with_two(1);
+        train(&mut world, b, weapons::skill::WRESTLING, 1_000);
+        let against_wrestler = (0..1_000)
+            .filter(|&tick| roll(&world, a, b, &weapons::FISTS, tick).is_some())
+            .count();
+        wield(&mut world, b, Layer::OneHanded, 0x1401);
+        let against_fencer = (0..1_000)
+            .filter(|&tick| roll(&world, a, b, &weapons::FISTS, tick).is_some())
+            .count();
+        assert!(
+            against_fencer > against_wrestler * 3 / 2,
+            "an untrained fencer defends worse than a wrestler: {against_fencer} vs \
+             {against_wrestler}"
+        );
+    }
+
+    #[test]
+    fn damage_is_halved_unless_a_person_strikes_a_creature() {
+        let (mut world, person, other) = world_with_two(1);
+        let creature = rabbit(&mut world, Point3D::new(101, 101, 0), Temper::Calm);
+        train(&mut world, person, weapons::skill::WRESTLING, 1_000);
+        train(&mut world, creature, weapons::skill::WRESTLING, 1_000);
+        // Average damage of a landed blow, in hundredths.
+        let average = |world: &EcsrWorld, from: Serial, to: Serial| -> u64 {
+            let hits: Vec<u64> = (0..2_000)
+                .filter_map(|tick| roll(world, from, to, &weapons::FISTS, tick))
+                .map(u64::from)
+                .collect();
+            hits.iter().sum::<u64>() * 100 / hits.len() as u64
+        };
+        let on_creature = average(&world, person, creature);
+        let on_person = average(&world, person, other);
+        let creature_on_person = average(&world, creature, person);
+        assert!(
+            on_creature > on_person * 3 / 2,
+            "{on_creature} vs {on_person}"
+        );
+        assert!(
+            on_creature > creature_on_person * 3 / 2,
+            "{on_creature} vs {creature_on_person}"
+        );
+    }
+
+    #[test]
+    fn the_status_bar_shows_the_wielded_weapon_s_range() {
+        let (mut world, a, _) = world_with_two(1);
+        // Times `(tactics + 50) / 100`, plus 2 for 50 strength.
+        assert_eq!(status_damage(&world, a), (2, 6), "untrained fists");
+        wield(&mut world, a, Layer::TwoHanded, 0x143E);
+        train(&mut world, a, TACTICS, 1_000);
+        assert_eq!(
+            status_damage(&world, a),
+            (9, 75),
+            "halberd at grandmaster Tactics"
+        );
     }
 }
