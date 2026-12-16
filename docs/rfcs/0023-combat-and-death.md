@@ -1,7 +1,7 @@
 # RFC-0023: Combat and Death
 
 - **Status:** Proposed (2026-12-16)
-- **Owner:** `uo-world` (combat planner, swings, chasing, telling players), `uo-ecsr` (combatant, `Attack`, `Strike`, death), `uo-protocol` (`0x05`, `0xAA`, `0x2F`, `0x6E`, `0x0B`, `0xA1`; death packets in phase 2), `uo-db` (storage, `CommandKind` 113 and 114)
+- **Owner:** `uo-world` (combat planner, swings, chasing, telling players), `uo-ecsr` (combatant, `Attack`, `Strike`, death), `uo-protocol` (`0x05`, `0xAA`, `0x2F`, `0x6E`, `0x0B`, `0xA1`; `0xAF` and `0x2C` in phase 2), `uo-db` (storage, `CommandKind` 113 and 114; 115 and 116 in phase 2)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0014 (mobiles in view), RFC-0015 (skills), RFC-0016 (hidden hits), RFC-0019 (creatures, spawn rules), RFC-0020 (tempers, the planner pattern)
 
 ## Context
@@ -24,7 +24,7 @@ A mobile's combatant is the exclusive pair `(Targeting, target)` that RFC-0001 a
 
 `GameCommand::Strike { attacker, defender, damage }` (`CommandKind` 114) takes `damage` hits from `defender`. It is refused when either mobile is gone, the attacker has no hits left, they stand on different facets or more than `MELEE_REACH` (1 tile, Chebyshev) apart, or the defender has no hits left. The dice are rolled by the planner and the result travels in the command, so a replay re-runs the same blow with no randomness of its own (RFC-0008 invariant 2). Its actor is `attacker`.
 
-In phase 1 a mobile that is not a creature (a character or a guest) never drops below 1 hit and a creature that reaches 0 hits is despawned: its spawn rule brings a new one on its next top-up. Phase 2 replaces both with death (§6).
+In phase 1 a mobile that is not a creature (a character or a guest) never drops below 1 hit and a creature that reaches 0 hits is despawned: its spawn rule brings a new one on its next top-up. Phase 2 replaces both with death (§6): the blow that leaves 0 hits kills, inside the same `Strike`.
 
 A miss changes nothing in the world, so it is not a command: the attacker swings, and only the players who see it are told.
 
@@ -58,12 +58,11 @@ A creature whose combatant is out of reach steps towards it every `RUN_PERIOD` (
 
 A blow that brings the defender to 0 hits kills it, inside the same `Strike`, so a replay kills it too:
 
-- **A corpse** appears where it fell: an item with graphic `0x2006` whose amount is the dead body, named after the mobile, holding everything it wore and carried (a player's backpack stays on the ghost, emptied into the corpse). Players who see it get the corpse with `0x89` (Corpse Clothing) and `0xAF` (Death Animation) for the mobile that fell. Corpses decay after `CORPSE_DECAY` (5 minutes), through a planner that issues the despawn as a command.
-- **A creature** is despawned; its rule spawns a new one.
-- **A player** becomes a ghost: a `Dead { body, hue }` component keeps the living body, the body turns to `0x192` or `0x193` (male or female ghost), the character wears a death robe, and its session gets `0x2C` (Death Status). A ghost cannot attack, be attacked, lift or drop. Its combatant and every combatant aimed at it are cleared.
-- **Resurrection:** a ghost that steps within 2 tiles of an ankh (any ground item of the item type `ankh`, placed with RFC-0021's `[[items]]`) is resurrected by a `Resurrect` command: the body and hue come back from `Dead`, hits are set to a tenth of the maximum, and the robe stays on. It needs no NPC and no gump; a healer and the resurrection gump come later.
-
-Phase 2 settles the details in its own PR and updates this section.
+- **A corpse** appears where it fell (`EcsrWorld::kill`): an item with graphic `0x2006` named "corpse of" the mobile, whose amount is the dead body and whose hue is its skin, holding everything it wore (moved in serial order) and everything its backpack held. Hair and beard stay on a ghost, and so does its emptied backpack. A corpse opens with gump `0x09` and cannot be lifted. Players who see the mobile fall get `0xAF` (Death Animation) and then the corpse as a ground item; the dying player's own client is not sent `0xAF`, since ClassicUO ignores it for its own character. `0x89` (Corpse Clothing) is left out: it only names worn items the client already knows from `0x3C`, so it waits for corpse contents in view.
+- **Decay:** the combat planner keeps each corpse with the tick it fell and, after `CORPSE_DECAY` (6000 ticks, 5 minutes), issues `DecayCorpse { item }` (`CommandKind` 116), which despawns the corpse with what it holds. The planner's list is not saved: after a restart it takes every corpse in the world (`EcsrWorld::corpses`) and gives each a full `CORPSE_DECAY` again.
+- **A creature** is despawned after its corpse is made; its rule spawns a new one.
+- **Anyone else** (a character or a guest) becomes a ghost: a `Dead { body, hue }` component keeps the living body and hue, the body turns to `0x192` or `0x193` (`0x193` for a female body), hits are 0, war mode is turned off and the ghost wears a new death robe (`0x204E`) on the outer torso. Its own session gets `0x2C` (Death Status, action 2), `0x1D` for each item that went into the corpse and `0x20` with the ghost body; everyone else sees the ghost through `0x78`. A ghost cannot attack, be attacked or lift. Its combatant and every combatant aimed at it are cleared.
+- **Resurrection:** a ghost whose move succeeds within `ANKH_RANGE` (2 tiles) of an ankh (a ground item of the item type `ankh`, placed with RFC-0021's `[[items]]`) is resurrected by `Resurrect { mobile }` (`CommandKind` 115): the body comes back from `Dead`, `Dead` is removed, hits are set to a tenth of the maximum (at least 1) and the robe stays on. Its session gets `0x2C` (action 1) and `0x20`; others get `0x78`. It needs no NPC and no gump; a healer and the resurrection gump come later.
 
 ### 7. Phase 3
 
@@ -71,7 +70,7 @@ Weapons (an item on the one- or two-handed layer picks the skill, speed, damage 
 
 ## Invariants
 
-1. Combat changes the world only through `Attack` and `Strike` commands applied by `apply_command`; the planner never touches the world.
+1. Combat changes the world only through `Attack`, `Strike`, `Resurrect` and `DecayCorpse` commands applied by `apply_command`; the planner never touches the world.
 2. Command replay re-runs them and reaches the same world; no roll happens during a replay.
 3. The planner's work each tick is proportional to the mobiles that have a combatant.
 4. A creature with a combatant never wanders; a timid creature never fights.
@@ -87,5 +86,6 @@ Weapons (an item on the one- or two-handed layer picks the skill, speed, damage 
 
 - Line-of-sight checks for melee once ranged weapons arrive.
 - Ghost visibility: in UO only ghosts and players in war mode see ghosts.
+- `0x89` (Corpse Clothing) once corpse contents are sent with `0x3C`, so other players see what a corpse wears.
 - Pets and followers fighting for their owner.
 - Combat in the client's testers (`notatree-cuo`), once the testers can script a fight with a creature.
