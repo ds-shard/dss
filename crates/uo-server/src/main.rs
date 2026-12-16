@@ -46,12 +46,12 @@ struct FileConfig {
     history_days: Option<u16>,
     /// Whether a login with an unknown account name creates the account (default `true`).
     auto_create_accounts: Option<bool>,
-    /// `[[creatures]]` spawn rules (RFC-0019).
-    #[serde(default)]
-    creatures: Vec<CreatureFile>,
-    /// `creatures`, checked by [`FileConfig::parse`].
+    /// `[[creatures]]` spawn rules (RFC-0019); without the key a shard gets
+    /// [`default_creatures`], and `creatures = []` keeps the world empty.
+    creatures: Option<Vec<CreatureFile>>,
+    /// `creatures`, checked by [`FileConfig::parse`]; `None` when the key is absent.
     #[serde(skip)]
-    creature_spawns: Vec<CreatureSpawn>,
+    creature_spawns: Option<Vec<CreatureSpawn>>,
     /// `[[item_types]]` (RFC-0021).
     #[serde(default)]
     item_types: Vec<ItemTypeFile>,
@@ -259,10 +259,16 @@ impl FileConfig {
         let mut cfg: Self = toml::from_str(text).map_err(|e| e.to_string())?;
         cfg.data_dir = cfg.data_dir.map(|p| base_dir.join(p));
         cfg.db_path = cfg.db_path.map(|p| base_dir.join(p));
-        cfg.creature_spawns = std::mem::take(&mut cfg.creatures)
-            .into_iter()
-            .map(CreatureFile::into_spawn)
-            .collect::<Result<_, _>>()?;
+        cfg.creature_spawns = cfg
+            .creatures
+            .take()
+            .map(|rules| {
+                rules
+                    .into_iter()
+                    .map(CreatureFile::into_spawn)
+                    .collect::<Result<_, _>>()
+            })
+            .transpose()?;
         cfg.ground_items = GroundItems::parse(
             std::mem::take(&mut cfg.item_types),
             std::mem::take(&mut cfg.items),
@@ -454,6 +460,26 @@ fn number(flag: &str, raw: &str) -> Result<u64, String> {
         .map_err(|e| format!("invalid {flag} '{raw}': {e}"))
 }
 
+/// The creatures of a shard whose config has no `creatures` key: timid rabbits and calm cats
+/// a few steps from where a new character is born (`uo_world::DEFAULT_SPAWN_POS`), so there
+/// is something to fight (RFC-0023) on a shard started with no config at all.
+fn default_creatures() -> Vec<CreatureSpawn> {
+    let rule = |name: &str, body, x, y, range, count, temper| CreatureSpawn {
+        name: name.to_string(),
+        body,
+        hue: 0,
+        temper,
+        facet: Facet::Felucca,
+        home: Point3D::new(x, y, 10),
+        range,
+        count,
+    };
+    vec![
+        rule("a rabbit", 205, 1500, 1622, 6, 4, Temper::Timid),
+        rule("a cat", 201, 1490, 1634, 4, 2, Temper::Calm),
+    ]
+}
+
 /// Layers CLI flags over the config file over built-in defaults.
 fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
     let ip = cli.ip.or(file.ip).unwrap_or(DEFAULT_IP);
@@ -488,7 +514,14 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
         },
         auto_create_accounts: file.auto_create_accounts.unwrap_or(true),
         account: cli.account,
-        creatures: file.creature_spawns,
+        // A test shard starts empty unless it asks for creatures, so testers see only theirs.
+        creatures: file.creature_spawns.unwrap_or_else(|| {
+            if file.test.is_some() {
+                Vec::new()
+            } else {
+                default_creatures()
+            }
+        }),
         ground_items: file.ground_items,
         test_accounts: file.test.map(|test| {
             test.accounts
@@ -647,6 +680,12 @@ async fn main() -> ExitCode {
     config.timeline = opts.timeline;
     config.history_retention = Some(opts.history_retention);
     config.auto_create_accounts = opts.auto_create_accounts;
+    // How many creatures the shard keeps alive, so the ready line says whether there is any.
+    let creatures: u32 = opts
+        .creatures
+        .iter()
+        .map(|rule| u32::from(rule.count))
+        .sum();
     config.creatures = opts.creatures;
     config.item_types = opts.ground_items.types;
     config.items = opts.ground_items.placements;
@@ -716,6 +755,7 @@ async fn main() -> ExitCode {
         baseline_client = %ClientVersion::DEFAULT_CLASSIC_UO,
         terrain,
         persistence,
+        creatures,
         "uo-server ready; press Ctrl-C to shut down"
     );
 
@@ -920,6 +960,16 @@ mod tests {
                 count: 4,
             }]
         );
+        // No `creatures` key: the built-in ones near the birth tile; `creatures = []`: none;
+        // a test shard: none unless it asks.
+        assert_eq!(
+            resolve(args(&[])?, FileConfig::default()).creatures,
+            default_creatures()
+        );
+        let file = FileConfig::parse("creatures = []\n", Path::new("/repo"))?;
+        assert!(resolve(args(&[])?, file).creatures.is_empty());
+        let file = FileConfig::parse("[test]\n", Path::new("/repo"))?;
+        assert!(resolve(args(&[])?, file).creatures.is_empty());
         for bad in [
             "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\nfacet = 9\n",
             "[[creatures]]\nname = \"a\"\nbody = 1\nx = 9000\ny = 1\nrange = 1\ncount = 1\n",
@@ -988,7 +1038,7 @@ mod tests {
             include_str!("../../../uo-server.example.toml"),
             Path::new("."),
         )?;
-        assert!(!file.creature_spawns.is_empty());
+        assert!(file.creature_spawns.is_some_and(|rules| !rules.is_empty()));
         assert!(!file.ground_items.placements.is_empty());
         Ok(())
     }

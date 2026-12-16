@@ -30,7 +30,8 @@ port = 2593
 # appear at boot and come back within 10 s when one is gone, and walk around their home while
 # a player is near. `hue` (default 0) colours the body; `z` is snapped to terrain when
 # data_dir is set. `temper = "timid"` makes them run from a player who comes within 4 tiles
-# (RFC-0020; the default is "calm"). Delete these tables for an empty world.
+# (RFC-0020; the default is "calm"). Without any [[creatures]] table the shard plays these two
+# rules anyway (a test shard plays none); write `creatures = []` instead for an empty world.
 [[creatures]]
 name = "a rabbit"
 body = 205
