@@ -569,6 +569,12 @@ pub enum ClientPacket {
         /// The new lock.
         lock: SkillLock,
     },
+    /// `0x05` (5 bytes): Attack Request, sent when the player double-clicks a mobile in war
+    /// mode (RFC-0023).
+    AttackRequest {
+        /// The mobile to attack.
+        serial: Serial,
+    },
     /// `0x72` (5 bytes): Request War/Peace Mode toggle.
     WarModeRequest {
         /// `true` for combat/war mode, `false` for peace mode.
@@ -875,6 +881,51 @@ pub enum ServerPacket {
         /// Current war mode state.
         war_mode: bool,
     },
+    /// `0xAA` (5 bytes): Attack OK, the player's combatant; `Serial::ZERO` clears it (RFC-0023).
+    ChangeCombatant {
+        /// The combatant, or `Serial::ZERO` for none.
+        combatant: Serial,
+    },
+    /// `0x2F` (10 bytes): Swing, sent to the attacker when it swings at its combatant.
+    Swing {
+        /// Who swings.
+        attacker: Serial,
+        /// At whom.
+        defender: Serial,
+    },
+    /// `0x6E` (14 bytes): Mobile Animation, one of a body's actions played once.
+    MobileAnimation {
+        /// Who plays it.
+        serial: Serial,
+        /// Action (`31` wrestle for a human body).
+        action: u16,
+        /// Frames to play (`7` for an attack, as ModernUO plays swings).
+        frame_count: u16,
+        /// How many times to play it (`1`).
+        repeat_count: u16,
+        /// Play forward (the wire carries the reverse flag).
+        forward: bool,
+        /// Loop it.
+        repeat: bool,
+        /// Delay between frames.
+        delay: u8,
+    },
+    /// `0x0B` (7 bytes): Damage, the number shown over a mobile that lost hits.
+    Damage {
+        /// Who was hurt.
+        serial: Serial,
+        /// Hits lost.
+        amount: u16,
+    },
+    /// `0xA1` (9 bytes): Update Hits of a mobile on the client's bars.
+    UpdateHits {
+        /// Whose hits.
+        serial: Serial,
+        /// Max hits (`25` when hidden, RFC-0016).
+        hits_max: u16,
+        /// Current hits.
+        hits: u16,
+    },
     /// `0xAE` (dynamic): Unicode Speech / System Message (Big-Endian UTF-16).
     UnicodeMessage {
         /// Speaker serial (`Serial::MINUS_ONE` for system message).
@@ -1062,6 +1113,9 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
                 fastwalk_key,
             })
         }
+        0x05 => Ok(ClientPacket::AttackRequest {
+            serial: r.read_serial()?,
+        }),
         0x72 => {
             let war_mode = r.read_u8()? != 0;
             r.skip(3)?; // 0x00, 0x32, 0x00
@@ -1404,6 +1458,11 @@ pub fn encode_client_packet(pkt: &ClientPacket) -> Result<Vec<u8>, ProtocolError
             w.write_u8(direction.to_wire(*running));
             w.write_u8(*sequence);
             w.write_u32_be(*fastwalk_key);
+            w.finish()
+        }
+        ClientPacket::AttackRequest { serial } => {
+            let mut w = PacketWriter::fixed(0x05, 5);
+            w.write_serial(*serial);
             w.finish()
         }
         ClientPacket::WarModeRequest { war_mode } => {
@@ -1823,6 +1882,55 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
             let mut w = PacketWriter::fixed(0x72, 5);
             w.write_u8(u8::from(*war_mode));
             w.write_bytes(&[0x00, 0x32, 0x00]);
+            w.finish()
+        }
+        ServerPacket::ChangeCombatant { combatant } => {
+            let mut w = PacketWriter::fixed(0xAA, 5);
+            w.write_serial(*combatant);
+            w.finish()
+        }
+        ServerPacket::Swing { attacker, defender } => {
+            let mut w = PacketWriter::fixed(0x2F, 10);
+            w.write_u8(0);
+            w.write_serial(*attacker);
+            w.write_serial(*defender);
+            w.finish()
+        }
+        ServerPacket::MobileAnimation {
+            serial,
+            action,
+            frame_count,
+            repeat_count,
+            forward,
+            repeat,
+            delay,
+        } => {
+            let mut w = PacketWriter::fixed(0x6E, 14);
+            w.write_serial(*serial);
+            w.write_u16_be(*action);
+            w.write_u16_be(*frame_count);
+            w.write_u16_be(*repeat_count);
+            // The wire carries "reverse", not "forward".
+            w.write_u8(u8::from(!*forward));
+            w.write_u8(u8::from(*repeat));
+            w.write_u8(*delay);
+            w.finish()
+        }
+        ServerPacket::Damage { serial, amount } => {
+            let mut w = PacketWriter::fixed(0x0B, 7);
+            w.write_serial(*serial);
+            w.write_u16_be(*amount);
+            w.finish()
+        }
+        ServerPacket::UpdateHits {
+            serial,
+            hits_max,
+            hits,
+        } => {
+            let mut w = PacketWriter::fixed(0xA1, 9);
+            w.write_serial(*serial);
+            w.write_u16_be(*hits_max);
+            w.write_u16_be(*hits);
             w.finish()
         }
         ServerPacket::SkillList { skills } => {
@@ -2610,6 +2718,34 @@ pub fn decode_server_packet(
             r.skip(3)?;
             Ok(ServerPacket::WarModeAck { war_mode })
         }
+        0xAA => Ok(ServerPacket::ChangeCombatant {
+            combatant: r.read_serial()?,
+        }),
+        0x2F => {
+            r.skip(1)?;
+            Ok(ServerPacket::Swing {
+                attacker: r.read_serial()?,
+                defender: r.read_serial()?,
+            })
+        }
+        0x6E => Ok(ServerPacket::MobileAnimation {
+            serial: r.read_serial()?,
+            action: r.read_u16_be()?,
+            frame_count: r.read_u16_be()?,
+            repeat_count: r.read_u16_be()?,
+            forward: r.read_u8()? == 0,
+            repeat: r.read_u8()? != 0,
+            delay: r.read_u8()?,
+        }),
+        0x0B => Ok(ServerPacket::Damage {
+            serial: r.read_serial()?,
+            amount: r.read_u16_be()?,
+        }),
+        0xA1 => Ok(ServerPacket::UpdateHits {
+            serial: r.read_serial()?,
+            hits_max: r.read_u16_be()?,
+            hits: r.read_u16_be()?,
+        }),
         0x88 => {
             let serial = r.read_serial()?;
             let text = r.read_latin1_fixed(PAPERDOLL_TEXT_WIDTH)?;
@@ -2771,6 +2907,81 @@ fn zlib_decompress(input: &[u8]) -> Result<Vec<u8>, ProtocolError> {
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn combat_packets_round_trip_with_their_wire_lengths() {
+        let version = ClientVersion::DEFAULT_CLASSIC_UO;
+        let table = uo_types::packet_table::PacketLengthTable::for_version(version);
+        let packets = [
+            ServerPacket::ChangeCombatant {
+                combatant: Serial::new(0x42),
+            },
+            ServerPacket::Swing {
+                attacker: Serial::new(1),
+                defender: Serial::new(2),
+            },
+            ServerPacket::MobileAnimation {
+                serial: Serial::new(1),
+                action: 31,
+                frame_count: 7,
+                repeat_count: 1,
+                forward: true,
+                repeat: false,
+                delay: 0,
+            },
+            ServerPacket::Damage {
+                serial: Serial::new(2),
+                amount: 7,
+            },
+            ServerPacket::UpdateHits {
+                serial: Serial::new(2),
+                hits_max: 25,
+                hits: 13,
+            },
+        ];
+        for packet in packets {
+            let bytes = encode_server_packet(&packet).expect("encode");
+            assert_eq!(
+                table.get(bytes[0]),
+                uo_types::packet_table::PacketLength::Fixed(bytes.len()),
+                "0x{:02X}",
+                bytes[0]
+            );
+            assert_eq!(
+                decode_server_packet(&bytes, version).expect("decode"),
+                packet
+            );
+        }
+        let swing = encode_server_packet(&ServerPacket::Swing {
+            attacker: Serial::new(1),
+            defender: Serial::new(2),
+        })
+        .expect("encode");
+        assert_eq!(swing, [0x2F, 0, 0, 0, 0, 1, 0, 0, 0, 2]);
+        let animation = encode_server_packet(&ServerPacket::MobileAnimation {
+            serial: Serial::new(1),
+            action: 31,
+            frame_count: 7,
+            repeat_count: 1,
+            forward: true,
+            repeat: false,
+            delay: 0,
+        })
+        .expect("encode");
+        assert_eq!(
+            &animation[11..],
+            &[0, 0, 0],
+            "forward is a zero reverse flag"
+        );
+
+        let attack = ClientPacket::AttackRequest {
+            serial: Serial::new(0x42),
+        };
+        let bytes = encode_client_packet(&attack).expect("encode");
+        assert_eq!(bytes, [0x05, 0, 0, 0, 0x42]);
+        assert_eq!(decode_client_packet(&bytes).expect("decode"), attack);
+        assert!(decode_client_packet(&bytes[..4]).is_err(), "truncated 0x05");
+    }
 
     #[test]
     fn server_list_0xa8_uses_reversed_ipv4_and_relay_0x8c_uses_normal_ipv4() {

@@ -36,6 +36,7 @@ use uo_types::{
 mod accounts;
 mod appearance;
 pub mod chronicler;
+mod combat;
 mod command;
 mod containers;
 mod creatures;
@@ -627,6 +628,8 @@ struct ShardState {
     login_guard: LoginGuard,
     /// Where each creature is walking to (RFC-0019). Not world state: never saved or logged.
     wander: Wander,
+    /// When each fighter swings next (RFC-0023). Not world state: never saved or logged.
+    combat: combat::Combat,
     /// The tick at which the spawner next tops the creature rules up.
     next_spawn_check: u64,
     /// The tick at which the shard next defines its item types and fills its placements.
@@ -710,6 +713,7 @@ impl ShardState {
             checks_rx,
             login_guard: LoginGuard::default(),
             wander: Wander::default(),
+            combat: combat::Combat::default(),
             next_spawn_check: 0,
             next_item_check: 0,
             metrics,
@@ -1050,6 +1054,8 @@ impl ShardState {
         self.metrics.lap("items", &mut lap);
         self.run_creatures().await;
         self.metrics.lap("creatures", &mut lap);
+        self.run_combat().await;
+        self.metrics.lap("combat", &mut lap);
         self.run_chemistry().await;
         self.metrics.lap("chemistry", &mut lap);
         self.run_minds().await;
@@ -1267,6 +1273,9 @@ impl ShardState {
             }
             ClientPacket::WarModeRequest { war_mode } => {
                 self.handle_war_mode(session, war_mode).await;
+            }
+            ClientPacket::AttackRequest { serial } => {
+                self.handle_attack_request(session, serial).await;
             }
             ClientPacket::StatusRequest { request, serial } => {
                 self.handle_status_request(session, request, serial).await;
@@ -2580,6 +2589,145 @@ impl ShardState {
         }
     }
 
+    /// `0x05`: the player picks `target` as its combatant (RFC-0023 §1). `0xAA` tells the
+    /// client whom it fights now: the target, or no one when the world refused it.
+    async fn handle_attack_request(&mut self, session: SessionId, target: Serial) {
+        let Some(&mobile) = self.session_to_serial.get(&session) else {
+            return;
+        };
+        let accepted = self
+            .apply_command(GameCommand::Attack {
+                mobile,
+                target: Some(target),
+            })
+            .is_ok();
+        let combatant = if accepted { target } else { Serial::ZERO };
+        self.send_packet(session, ServerPacket::ChangeCombatant { combatant })
+            .await;
+    }
+
+    /// Plays the fights for one tick (RFC-0023): the swings, chases and give-ups the combat
+    /// planner has due. Blows, chase steps and changes of combatant go through
+    /// [`Self::apply_command`], so they are logged and replayed; a miss changes nothing and is
+    /// only shown.
+    async fn run_combat(&mut self) {
+        let tick = self.tick;
+        let actions = self.combat.due(&self.world, tick);
+        for action in actions {
+            match action {
+                combat::Action::Swing {
+                    attacker,
+                    defender,
+                    damage,
+                } => self.swing(attacker, defender, damage).await,
+                combat::Action::Chase(step) => {
+                    let mobile = step.mobile;
+                    let in_view_before = self
+                        .world
+                        .mobile_snapshot(mobile)
+                        .map(|before| self.others_in_view(&before))
+                        .unwrap_or_default();
+                    for command in creatures::step_commands(&self.world, step) {
+                        if self.apply_command(command).is_err() {
+                            break;
+                        }
+                    }
+                    self.announce_move(mobile, &in_view_before).await;
+                }
+                combat::Action::GiveUp(mobile) => {
+                    let _ = self.apply_command(GameCommand::Attack {
+                        mobile,
+                        target: None,
+                    });
+                }
+            }
+        }
+    }
+
+    /// Shows `attacker`'s swing at `defender` and, for a hit, lands it (RFC-0023 §5): `0x2F`
+    /// to the attacker, `0x6E` to everyone who sees it, then `0x0B` damage to both sides and
+    /// `0xA1` hits to everyone who sees the defender, exact to the defender and out of 25 to
+    /// the rest. A creature struck down is removed from view (`0x1D`).
+    async fn swing(&mut self, attacker: Serial, defender: Serial, damage: Option<u16>) {
+        let Ok(swinger) = self.world.mobile_snapshot(attacker) else {
+            return;
+        };
+        if let Some(&session) = self.serial_to_session.get(&attacker) {
+            self.send_packet(session, ServerPacket::Swing { attacker, defender })
+                .await;
+        }
+        let animation = ServerPacket::MobileAnimation {
+            serial: attacker,
+            action: swing_action(swinger.body),
+            frame_count: 7,
+            repeat_count: 1,
+            forward: true,
+            repeat: false,
+            delay: 0,
+        };
+        for session in self.sessions_seeing(&swinger) {
+            self.send_packet(session, animation.clone()).await;
+        }
+        let Some(damage) = damage else {
+            return;
+        };
+        let Ok(struck) = self.world.mobile_snapshot(defender) else {
+            return;
+        };
+        if self
+            .apply_command(GameCommand::Strike {
+                attacker,
+                defender,
+                damage,
+            })
+            .is_err()
+        {
+            return;
+        }
+        for side in [attacker, defender] {
+            if let Some(&session) = self.serial_to_session.get(&side) {
+                self.send_packet(
+                    session,
+                    ServerPacket::Damage {
+                        serial: defender,
+                        amount: damage,
+                    },
+                )
+                .await;
+            }
+        }
+        let viewers = self.sessions_seeing(&struck);
+        if self.world.mobile_snapshot(defender).is_err() {
+            for session in viewers {
+                self.send_packet(session, ServerPacket::RemoveEntity { serial: defender })
+                    .await;
+            }
+            return;
+        }
+        let vitals = self.world.vitals_of(defender).unwrap_or_default();
+        let own = self.serial_to_session.get(&defender).copied();
+        let (hidden, hidden_max) = hidden_hits(vitals.hits, vitals.hits_max);
+        for session in viewers {
+            let (hits_max, hits) = if Some(session) == own {
+                (vitals.hits_max, vitals.hits)
+            } else {
+                (hidden_max, hidden)
+            };
+            self.send_packet(
+                session,
+                ServerPacket::UpdateHits {
+                    serial: defender,
+                    hits_max,
+                    hits,
+                },
+            )
+            .await;
+        }
+        if let Some(command) = combat::retaliation(&self.world, attacker, defender) {
+            let _ = self.apply_command(command);
+        }
+    }
+
     async fn handle_war_mode(&mut self, session: SessionId, war_mode: bool) {
         if let Some(&serial) = self.session_to_serial.get(&session) {
             let _ = self.apply_command(GameCommand::SetWarMode {
@@ -3385,6 +3533,16 @@ const FOLLOWERS_MAX: u8 = 5;
 
 /// Hits as another player's status bar shows them: out of 25, rounded up so a living mobile
 /// never shows as dead.
+/// The `0x6E` action of a bare-handed swing by `body` (ModernUO): wrestling (31) for a human
+/// body, an attack (4) for a monster body (below `0xC8`), and an attack (5) for an animal.
+const fn swing_action(body: u16) -> u16 {
+    match body {
+        0x190..=0x193 | 0x25D..=0x260 | 0x2EE..=0x2EF => 31,
+        0x00..=0xC7 => 4,
+        _ => 5,
+    }
+}
+
 fn hidden_hits(hits: u16, hits_max: u16) -> (u16, u16) {
     if hits_max == 0 {
         return (0, HIDDEN_HITS_MAX);

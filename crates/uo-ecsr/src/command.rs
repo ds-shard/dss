@@ -212,6 +212,24 @@ pub enum GameCommand {
         /// The requested war mode.
         war_mode: bool,
     },
+    /// A mobile picks the mobile it fights, its combatant, or stops fighting with `None`
+    /// (RFC-0023).
+    Attack {
+        /// The mobile that attacks.
+        mobile: Serial,
+        /// Its new combatant, or `None` to clear it.
+        target: Option<Serial>,
+    },
+    /// A blow that lands: `defender` loses `damage` hits (RFC-0023). The combat planner rolls
+    /// the damage; the command carries it, so a replay never rolls.
+    Strike {
+        /// Who strikes.
+        attacker: Serial,
+        /// Who is struck.
+        defender: Serial,
+        /// Hits taken.
+        damage: u16,
+    },
     /// Spawns a Mirror Spirit entity at congruent coordinates `at` in `mirror_facet` (RFC-0006 B4).
     SpawnMirrorSpirit {
         /// Spirit name shown on click/inspection.
@@ -677,6 +695,7 @@ impl GameCommand {
             | Self::Move { mobile, .. }
             | Self::SetSkillLock { mobile, .. }
             | Self::SetWarMode { mobile, .. }
+            | Self::Attack { mobile, .. }
             | Self::LiftItem { mobile, .. }
             | Self::DropItem { mobile, .. }
             | Self::ReturnHeldItem { mobile }
@@ -684,6 +703,7 @@ impl GameCommand {
             Self::IssueDocument { issuer, .. } | Self::SealDocument { issuer, .. } => Some(*issuer),
             Self::ForgeDocument { forger, .. } => Some(*forger),
             Self::BreakSeal { actor, .. } | Self::DestroyDocument { actor, .. } => Some(*actor),
+            Self::Strike { attacker, .. } => Some(*attacker),
             Self::VerifyClaim { verifier, .. } => Some(*verifier),
         }
     }
@@ -768,6 +788,23 @@ mod tests {
             GameCommand::SetWarMode {
                 mobile,
                 war_mode: true
+            }
+            .actor(),
+            Some(mobile)
+        );
+        assert_eq!(
+            GameCommand::Attack {
+                mobile,
+                target: None
+            }
+            .actor(),
+            Some(mobile)
+        );
+        assert_eq!(
+            GameCommand::Strike {
+                attacker: mobile,
+                defender: Serial::new(8),
+                damage: 3
             }
             .actor(),
             Some(mobile)
