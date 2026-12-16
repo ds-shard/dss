@@ -22,9 +22,9 @@ A mobile's combatant is the exclusive pair `(Targeting, target)` that RFC-0001 a
 
 ### 2. A blow is a command that carries its damage
 
-`GameCommand::Strike { attacker, defender, damage }` (`CommandKind` 114) takes `damage` hits from `defender`. It is refused when either mobile is gone, they stand on different facets or more than `MELEE_REACH` (1 tile, Chebyshev) apart, or the defender has no hits left. The dice are rolled by the planner and the result travels in the command, so a replay re-runs the same blow with no randomness of its own (RFC-0008 invariant 2). Its actor is `attacker`.
+`GameCommand::Strike { attacker, defender, damage }` (`CommandKind` 114) takes `damage` hits from `defender`. It is refused when either mobile is gone, the attacker has no hits left, they stand on different facets or more than `MELEE_REACH` (1 tile, Chebyshev) apart, or the defender has no hits left. The dice are rolled by the planner and the result travels in the command, so a replay re-runs the same blow with no randomness of its own (RFC-0008 invariant 2). Its actor is `attacker`.
 
-In phase 1 a player character never drops below 1 hit and a creature that reaches 0 hits is despawned: its spawn rule brings a new one on its next top-up. Phase 2 replaces both with death (§6).
+In phase 1 a mobile that is not a creature (a character or a guest) never drops below 1 hit and a creature that reaches 0 hits is despawned: its spawn rule brings a new one on its next top-up. Phase 2 replaces both with death (§6).
 
 A miss changes nothing in the world, so it is not a command: the attacker swings, and only the players who see it are told.
 
