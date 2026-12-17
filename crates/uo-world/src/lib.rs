@@ -42,6 +42,7 @@ mod combat;
 mod command;
 mod containers;
 mod creatures;
+mod doors;
 #[cfg(test)]
 mod equivalence;
 mod food;
@@ -684,6 +685,8 @@ struct ShardState {
     next_light_check: u64,
     /// The tick at which the shard next looks at every player's weather (RFC-0024 §3).
     next_weather_check: u64,
+    /// Which doors stand open (RFC-0024 §4); never saved.
+    doors: doors::OpenDoors,
     /// What the shard measures about itself (RFC-0022). Write-only: the simulation never
     /// reads it.
     metrics: ShardMetrics,
@@ -775,6 +778,7 @@ impl ShardState {
             next_item_check: 0,
             next_light_check: 0,
             next_weather_check: 0,
+            doors: doors::OpenDoors::default(),
             metrics,
             mind_scheduler: MindScheduler::new(),
             mind_provider: ActiveMindProvider::Calibrated(CalibratedChoiceProvider::new(
@@ -1128,6 +1132,7 @@ impl ShardState {
         self.metrics.lap("uses", &mut lap);
         self.run_sky().await;
         self.run_weather().await;
+        self.run_doors().await;
         self.metrics.lap("sky", &mut lap);
         self.run_chemistry().await;
         self.metrics.lap("chemistry", &mut lap);
@@ -2723,11 +2728,16 @@ impl ShardState {
         }
     }
 
-    /// Items lying on the ground within `snapshot`'s view range, sorted by serial.
+    /// Items lying on the ground within `snapshot`'s view range, doors included (RFC-0024 §4),
+    /// sorted by serial.
     fn items_in_view(&self, snapshot: &MobileSnapshot) -> BTreeSet<Serial> {
         self.world
             .items_in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE)
             .into_iter()
+            .chain(
+                doors::in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE)
+                    .map(doors::serial_of),
+            )
             .collect()
     }
 
@@ -2735,6 +2745,10 @@ impl ShardState {
     /// in the layout the session's client reads (RFC-0021). A legacy client cannot be sent an
     /// item graphic of `0x4000` or more, which its packet reads as a multi, so it is not sent.
     async fn send_world_item(&self, session: SessionId, item: Serial) {
+        if let Some(door) = doors::index_of(item) {
+            self.send_door(session, door).await;
+            return;
+        }
         let ground = match self.world.ground_item(item) {
             Ok(ground) => ground,
             Err(err) => {
@@ -4037,6 +4051,10 @@ impl ShardState {
     /// `0x06`: double-clicking a person in view, or the paperdoll button, opens a paperdoll;
     /// double-clicking a container opens it, and an item that does something is used.
     async fn handle_double_click(&mut self, session: SessionId, serial: Serial, paperdoll: bool) {
+        if !paperdoll && let Some(door) = doors::index_of(serial) {
+            self.use_door(session, door).await;
+            return;
+        }
         if !paperdoll && serial.is_item() {
             if !self.use_item(session, serial).await {
                 self.open_container(session, serial).await;
@@ -6199,6 +6217,70 @@ mod tests {
             shard.shutdown_and_wait().await;
         }
         let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    /// RFC-0024 §4: doors show up with the ground; a double-click in reach swings a door and
+    /// its other half open with their sound, and a second one closes the first.
+    #[tokio::test]
+    async fn a_door_opens_with_its_other_half_and_closes() -> Result<(), String> {
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        let door_at = Point3D::new(1411, 1621, 30);
+        let door = doors::in_range(Facet::Felucca, door_at, 0)
+            .find(|&i| doors::DOORS[i].at == door_at)
+            .ok_or("a door at the Britain bank")?;
+        let serial = doors::serial_of(door);
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.spawn = (Facet::Felucca, Point3D::new(1411, 1623, 30));
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let (mut reader, entry) = login_entry(shard.local_addr, "Porter", "pw", ver).await?;
+        let shown = entry
+            .ground
+            .iter()
+            .find(|(item, _)| item.serial == serial)
+            .map(|(item, _)| *item)
+            .ok_or("the door is shown on entry")?;
+        assert_eq!(
+            (shown.graphic, shown.pos, shown.flags),
+            (0x0675, door_at, 0)
+        );
+
+        let mut swung = Vec::new();
+        for _ in 0..2 {
+            send(
+                &mut reader,
+                &ClientPacket::DoubleClick {
+                    serial,
+                    paperdoll: false,
+                },
+            )
+            .await?;
+            send(&mut reader, &ClientPacket::Ping { sequence: 1 }).await?;
+            loop {
+                match reader.read_packet().await? {
+                    ServerPacket::WorldItem { item, .. } => {
+                        swung.push((item.graphic, (item.pos.x, item.pos.y)));
+                    }
+                    ServerPacket::PlaySound { sound, .. } => swung.push((sound, (0, 0))),
+                    ServerPacket::PingAck { .. } => break,
+                    _ => {}
+                }
+            }
+        }
+        assert_eq!(
+            swung,
+            [
+                (0x0676, (1410, 1622)),
+                (0xEC, (0, 0)),
+                (0x0678, (1413, 1622)),
+                (0xEC, (0, 0)),
+                (0x0675, (1411, 1621)),
+                (0xF3, (0, 0)),
+            ],
+            "both halves open; the first closes alone"
+        );
+        drop(reader);
+        shard.shutdown_and_wait().await;
         Ok(())
     }
 
