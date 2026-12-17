@@ -849,6 +849,10 @@ pub fn skill_id(name: &str) -> Option<u8> {
         .and_then(|id| u8::try_from(id).ok())
 }
 
+/// Highest sum of a character's base skills, in tenths (`700.0`). A skill stops rising once
+/// the total reaches it, unless another skill set to fall makes room (RFC-0015 phase 2).
+pub const SKILL_TOTAL_CAP: u32 = 7000;
+
 /// Which way a skill may move, as the client's skill window sets it (the arrow beside each
 /// skill).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]

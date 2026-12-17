@@ -19,8 +19,8 @@ pub use uo_data::ClientData;
 use uo_data::TileFlags;
 use uo_db::{CommandRecord, DbError, LogEntry, Recovery, WorldDb};
 use uo_ecsr::{
-    ClaimControl, CommandRejection, DropTarget, EcsrWorld, Fact, GameCommand, MobileSnapshot,
-    RelationTarget, SkillValue, WorldSnapshot,
+    ClaimControl, CommandRejection, Creature, DropTarget, EcsrWorld, Fact, GameCommand,
+    MobileSnapshot, RelationTarget, SkillValue, WorldSnapshot,
 };
 use uo_net::{NetCommand, NetConfig, NetEvent, SessionId, spawn_network_server};
 use uo_protocol::{
@@ -35,6 +35,7 @@ use uo_types::{
 
 mod accounts;
 mod appearance;
+mod armor;
 mod bodies;
 pub mod chronicler;
 mod combat;
@@ -43,13 +44,16 @@ mod containers;
 mod creatures;
 #[cfg(test)]
 mod equivalence;
+mod gains;
 mod history;
 mod items;
 mod login_guard;
+mod loot;
 pub mod metrics;
 pub mod minds;
 mod regen;
 mod replay;
+mod weapons;
 
 use accounts::{
     AfterCheck, CheckOutcome, CheckRequest, PasswordCheck, PasswordDigest, credential_problem,
@@ -64,6 +68,7 @@ use creatures::Wander;
 pub use history::{TimelineStart, WorldAtTick, branches, world_at_tick};
 pub use items::{ItemPlacement, ItemType};
 use login_guard::{LoginGuard, Refusal};
+pub use loot::{GOLD, Loot, gold_coin};
 pub use metrics::{Histogram, MetricsLine, ShardMetrics};
 pub use minds::{
     BudgetMetrics, CalibratedChoiceProvider, DigestItem, DigestMobile, DigestRelation,
@@ -430,6 +435,8 @@ pub async fn spawn_shard(mut config: ShardConfig) -> io::Result<ShardHandle> {
     let (done_tx, done_rx) = oneshot::channel();
     let (metrics_tx, metrics_rx) = watch::channel(ShardMetrics::new(config.tick_interval));
 
+    // A rule that loots gold needs the gold coin type (RFC-0023 §8).
+    config.item_types = loot::with_gold(std::mem::take(&mut config.item_types), &config.creatures);
     let shard_config = config.clone();
     thread::Builder::new()
         .name("uo-world-loop".to_string())
@@ -2148,7 +2155,8 @@ impl ShardState {
     }
 
     /// Sends `0x78` MobileIncoming for `mobile`, with what it wears, in the item format the
-    /// session's client reads.
+    /// session's client reads. Nothing is sent when the session's player does not see `mobile`
+    /// (a ghost, see [`Self::sees`]).
     async fn send_mobile_incoming(&self, session: SessionId, mobile: Serial) {
         let snapshot = match self.world.mobile_snapshot(mobile) {
             Ok(snapshot) => snapshot,
@@ -2157,6 +2165,11 @@ impl ShardState {
                 return;
             }
         };
+        if let Some(&viewer) = self.session_to_serial.get(&session)
+            && !self.sees(viewer, &snapshot)
+        {
+            return;
+        }
         let item_hues = self
             .sessions
             .get(&session)
@@ -2297,7 +2310,9 @@ impl ShardState {
         for &other in &in_view {
             let other_session = self.serial_to_session.get(&other).copied();
             if in_view_before.contains(&other) {
-                if let Some(other_session) = other_session {
+                if let Some(other_session) = other_session
+                    && self.sees(other, &snapshot)
+                {
                     self.send_packet(other_session, moving_pkt.clone()).await;
                 }
             } else {
@@ -2323,14 +2338,18 @@ impl ShardState {
     }
 
     /// Queues the reflexes `mover`'s move or entry sets off (RFC-0020): timid creatures it
-    /// came near, or the player near the timid creature it is. Only marks the wander planner;
-    /// the creatures act on the next tick, through logged commands.
+    /// came near, or the player near the timid creature it is, for the wander planner; and
+    /// aggressive creatures it came near, or the player the aggressive creature it is goes
+    /// for, for the combat planner (§5). Only marks the planners; the creatures act on the
+    /// next tick, through logged commands.
     fn startle_near(&mut self, mover: Serial) {
         let sessions = &self.serial_to_session;
-        for (creature, threat) in
-            creatures::startled_by(&self.world, mover, |serial| sessions.contains_key(&serial))
-        {
+        let is_player = |serial: Serial| sessions.contains_key(&serial);
+        for (creature, threat) in creatures::startled_by(&self.world, mover, is_player) {
             self.wander.startle(creature, threat);
+        }
+        for (creature, prey) in creatures::provoked_by(&self.world, mover, is_player) {
+            self.combat.provoke(creature, prey);
         }
     }
 
@@ -2619,20 +2638,28 @@ impl ShardState {
             .await;
     }
 
-    /// Plays the fights for one tick (RFC-0023): the swings, chases and give-ups the combat
+    /// Plays the fights for one tick (RFC-0023): the attacks of aggressive creatures provoked
+    /// since the last tick (RFC-0020 §5), then the swings, chases and give-ups the combat
     /// planner has due. Blows, chase steps and changes of combatant go through
     /// [`Self::apply_command`], so they are logged and replayed; a miss changes nothing and is
     /// only shown.
     async fn run_combat(&mut self) {
         let tick = self.tick;
+        for (mobile, target) in self.combat.provocations(&self.world) {
+            let _ = self.apply_command(GameCommand::Attack {
+                mobile,
+                target: Some(target),
+            });
+        }
         let actions = self.combat.due(&self.world, tick);
         for action in actions {
             match action {
                 combat::Action::Swing {
                     attacker,
                     defender,
+                    action,
                     damage,
-                } => self.swing(attacker, defender, damage).await,
+                } => self.swing(attacker, defender, action, damage).await,
                 combat::Action::Chase(step) => {
                     let mobile = step.mobile;
                     let in_view_before = self
@@ -2682,7 +2709,13 @@ impl ShardState {
     /// the rest. A blow that lands plays the attacker's attack sound, the defender's hurt sound
     /// and its flinch (`0x54`, `0x6E`); a killing blow plays its death sound instead. A
     /// creature struck down is removed from view (`0x1D`).
-    async fn swing(&mut self, attacker: Serial, defender: Serial, damage: Option<u16>) {
+    async fn swing(
+        &mut self,
+        attacker: Serial,
+        defender: Serial,
+        action: u16,
+        damage: Option<u16>,
+    ) {
         let Ok(swinger) = self.world.mobile_snapshot(attacker) else {
             return;
         };
@@ -2690,13 +2723,36 @@ impl ShardState {
             self.send_packet(session, ServerPacket::Swing { attacker, defender })
                 .await;
         }
-        self.animate(&swinger, bodies::swing(swinger.body)).await;
+        self.animate(
+            &swinger,
+            bodies::Animation {
+                action,
+                frames: bodies::swing(swinger.body).frames,
+            },
+        )
+        .await;
+        let chance = combat::hit_chance(&self.world, attacker, defender);
+        let difficulty = gains::Difficulty::Direct {
+            chance,
+            success: damage.is_some(),
+        };
+        let weapon_skill = weapons::wielded(&self.world, attacker).skill;
+        self.use_skill(attacker, weapon_skill, difficulty).await;
         let Some(damage) = damage else {
             return;
         };
+        // A blow that lands checks Tactics and Anatomy, ModernUO's passive checks.
+        for skill in [gains::TACTICS, gains::ANATOMY] {
+            let difficulty = gains::Difficulty::Range {
+                min: 0,
+                max: SKILL_CAP,
+            };
+            self.use_skill(attacker, skill, difficulty).await;
+        }
         let Ok(struck) = self.world.mobile_snapshot(defender) else {
             return;
         };
+        let creature = self.world.creature(defender);
         let Ok(corpse) = self.apply_command(GameCommand::Strike {
             attacker,
             defender,
@@ -2720,9 +2776,8 @@ impl ShardState {
             self.play_sound(&swinger, sound).await;
         }
         if let Some(corpse) = corpse {
-            let roll = creatures::mix(u64::from(defender.raw()) ^ self.tick);
-            if let Some(sound) = bodies::death_sound(struck.body, roll) {
-                self.play_sound(&struck, sound).await;
+            if let Some(creature) = creature {
+                self.fill_corpse(&creature, &struck, corpse);
             }
             self.announce_death(&struck, corpse).await;
             return;
@@ -2737,7 +2792,7 @@ impl ShardState {
         }
     }
 
-    /// Gives back the hits, stamina and mana due this tick (RFC-0023 §7) through `Regenerate`
+    /// Gives back the hits, stamina and mana due this tick (RFC-0023 §10) through `Regenerate`
     /// commands, and shows them: `0xA1` to everyone who sees a mobile whose hits rose, `0xA3`
     /// and `0xA2` to its own player for stamina and mana.
     async fn run_regen(&mut self) {
@@ -2794,6 +2849,42 @@ impl ShardState {
         }
     }
 
+    /// One use of `skill` by `mobile` (RFC-0015 phase 2): a gain the roll grants goes through
+    /// [`Self::apply_command`] as `GainSkill`, and the mobile's player gets a `0x3A` single
+    /// update for each skill that moved (the one that rose, and one set to fall that gave way).
+    /// Returns whether the use succeeded.
+    async fn use_skill(
+        &mut self,
+        mobile: Serial,
+        skill: u8,
+        difficulty: gains::Difficulty,
+    ) -> bool {
+        let used = gains::check(&self.world, mobile, skill, difficulty, self.tick);
+        let Some(gain) = used.gain else {
+            return used.success;
+        };
+        let before = self.world.skills_of(mobile).unwrap_or_default();
+        if self.apply_command(gain).is_err() {
+            return used.success;
+        }
+        let Some(&session) = self.serial_to_session.get(&mobile) else {
+            return used.success;
+        };
+        let after = self.world.skills_of(mobile).unwrap_or_default();
+        for (id, (was, now)) in (0_u16..).zip(before.0.iter().zip(&after.0)) {
+            if was != now {
+                self.send_packet(
+                    session,
+                    ServerPacket::SkillUpdate {
+                        skill: skill_entry(id, *now),
+                    },
+                )
+                .await;
+            }
+        }
+        used.success
+    }
+
     /// `0x6E`: `mobile` plays `animation` once, for everyone who sees it.
     async fn animate(&self, mobile: &MobileSnapshot, animation: bodies::Animation) {
         let packet = ServerPacket::MobileAnimation {
@@ -2845,14 +2936,39 @@ impl ShardState {
         }
     }
 
+    /// Fills the corpse of the creature `fallen` with its rule's loot (RFC-0023 §8), before
+    /// anyone is shown the corpse, so its contents go out with it.
+    fn fill_corpse(&mut self, creature: &Creature, fallen: &MobileSnapshot, corpse: Serial) {
+        let Some(rule) = loot::rule_of(&self.config.creatures, creature, fallen) else {
+            return;
+        };
+        for command in loot::loot_commands(&self.world, rule, corpse, self.tick) {
+            if let Err(rejection) = self.apply_command(command.clone()) {
+                warn!(?command, ?rejection, "loot not put in the corpse");
+            }
+        }
+    }
+
     /// Shows a death (RFC-0023 §6). `fallen` is the mobile as it stood before the blow. Who
     /// sees it gets `0xAF`, then the corpse. A creature is gone (`0x1D`). A ghost's own player
     /// gets `0x2C`, loses sight of what went into the corpse (`0x1D`), and is redrawn (`0x20`,
-    /// the robe with `0x2E`, `0xA1`); everyone else sees the ghost (`0x78`).
+    /// the robe with `0x2E`, `0xA1`) and now sees the ghosts around it; the living who saw it
+    /// die lose sight of the ghost (`0x1D`) and other ghosts see it (`0x78`), see
+    /// [`Self::sees`]. Everyone who saw it die hears its death cry (`0x54`).
     async fn announce_death(&mut self, fallen: &MobileSnapshot, corpse: Serial) {
         let mobile = fallen.serial;
         let own = self.serial_to_session.get(&mobile).copied();
-        let viewers = self.sessions_seeing(fallen);
+        let viewers = self.sessions_near(fallen);
+        let roll = creatures::mix(u64::from(mobile.raw()) ^ self.tick);
+        if let Some(sound) = bodies::death_sound(fallen.body, roll) {
+            let cry = ServerPacket::PlaySound {
+                sound,
+                pos: fallen.pos,
+            };
+            for &session in &viewers {
+                self.send_packet(session, cry.clone()).await;
+            }
+        }
         for &session in &viewers {
             if Some(session) != own {
                 self.send_packet(
@@ -2884,10 +3000,21 @@ impl ShardState {
             self.send_draw_game_player(session, &ghost).await;
         }
         for &session in &viewers {
-            if Some(session) != own {
+            if Some(session) == own {
+                continue;
+            }
+            let sees_ghost = self
+                .session_to_serial
+                .get(&session)
+                .is_some_and(|&viewer| self.sees(viewer, &ghost));
+            if sees_ghost {
                 self.send_mobile_incoming(session, mobile).await;
+            } else {
+                self.send_packet(session, ServerPacket::RemoveEntity { serial: mobile })
+                    .await;
             }
         }
+        self.reshow_ghosts_to(&ghost).await;
         let robe = self
             .world
             .worn_items(mobile)
@@ -2902,6 +3029,7 @@ impl ShardState {
 
     /// Resurrects `mobile` when it is a ghost within [`combat::ANKH_RANGE`] of an ankh, and
     /// shows it: `0x2C` and `0x20` to its own player, `0x78` to everyone else, then `0xA1`.
+    /// Its player no longer sees the ghosts around it that do not manifest (`0x1D`).
     async fn resurrect_near_ankh(&mut self, mobile: Serial) {
         if self.world.dead(mobile).is_none() {
             return;
@@ -2932,6 +3060,7 @@ impl ShardState {
                 self.send_mobile_incoming(session, mobile).await;
             }
         }
+        self.reshow_ghosts_to(&alive).await;
         self.announce_hits(&alive).await;
     }
 
@@ -2964,12 +3093,45 @@ impl ShardState {
         }
     }
 
+    /// `0x72`: enters or leaves war mode. Who keeps seeing the player gets its new stance
+    /// (`0x77`); a ghost that enters war mode manifests to the living in view (`0x78`) and
+    /// fades from them when it leaves it (`0x1D`), see [`Self::sees`].
     async fn handle_war_mode(&mut self, session: SessionId, war_mode: bool) {
-        if let Some(&serial) = self.session_to_serial.get(&session) {
-            let _ = self.apply_command(GameCommand::SetWarMode {
-                mobile: serial,
-                war_mode,
-            });
+        if let Some(&serial) = self.session_to_serial.get(&session)
+            && let Ok(before) = self.world.mobile_snapshot(serial)
+        {
+            let saw: BTreeSet<SessionId> = self.sessions_seeing(&before).into_iter().collect();
+            if self
+                .apply_command(GameCommand::SetWarMode {
+                    mobile: serial,
+                    war_mode,
+                })
+                .is_ok()
+                && let Ok(after) = self.world.mobile_snapshot(serial)
+            {
+                let sees: BTreeSet<SessionId> = self.sessions_seeing(&after).into_iter().collect();
+                let moving = ServerPacket::MobileMoving {
+                    serial,
+                    body: after.body,
+                    pos: after.pos,
+                    direction: after.direction,
+                    running: after.running,
+                    hue: after.hue,
+                    flags: mobile_flags(&after),
+                    notoriety: after.notoriety,
+                };
+                for &other in sees.iter().filter(|&&other| other != session) {
+                    if saw.contains(&other) {
+                        self.send_packet(other, moving.clone()).await;
+                    } else {
+                        self.send_mobile_incoming(other, serial).await;
+                    }
+                }
+                for &other in saw.difference(&sees) {
+                    self.send_packet(other, ServerPacket::RemoveEntity { serial })
+                        .await;
+                }
+            }
         }
         self.send_packet(session, ServerPacket::WarModeAck { war_mode })
             .await;
@@ -3030,7 +3192,11 @@ impl ShardState {
             ClaimControl::PossessedBy {
                 via_container: None,
                 ..
-            } => self.remove_from_viewers_of(&actor, item).await,
+            } => {
+                self.remove_from_viewers_of(&actor, item).await;
+                // Taking off a weapon or armor changes the damage and armor on the status bar.
+                self.send_status(session, mobile, mobile).await;
+            }
             _ => {}
         }
     }
@@ -3091,7 +3257,10 @@ impl ShardState {
             Ok(ClaimControl::PossessedBy {
                 mobile: wearer,
                 via_container: None,
-            }) => self.show_worn_item(wearer, item).await,
+            }) => {
+                self.show_worn_item(wearer, item).await;
+                self.send_status(session, mobile, mobile).await;
+            }
             _ => {
                 if let Ok(contained) = self.world.contained_item(item) {
                     self.show_in_container(contained.container, item).await;
@@ -3100,13 +3269,58 @@ impl ShardState {
         }
     }
 
-    /// Sessions whose player sees `mobile`'s tile, `mobile`'s own included.
+    /// Sessions whose player sees `mobile` ([`Self::sees`]), `mobile`'s own included.
     fn sessions_seeing(&self, mobile: &MobileSnapshot) -> Vec<SessionId> {
+        self.world
+            .mobiles_in_range(mobile.facet, mobile.pos, DEFAULT_AOI_RANGE)
+            .into_iter()
+            .filter(|&seer| self.sees(seer, mobile))
+            .filter_map(|seer| self.serial_to_session.get(&seer).copied())
+            .collect()
+    }
+
+    /// Sessions whose player has `mobile`'s tile in view, whether or not it sees `mobile`.
+    fn sessions_near(&self, mobile: &MobileSnapshot) -> Vec<SessionId> {
         self.world
             .mobiles_in_range(mobile.facet, mobile.pos, DEFAULT_AOI_RANGE)
             .into_iter()
             .filter_map(|seer| self.serial_to_session.get(&seer).copied())
             .collect()
+    }
+
+    /// Whether `viewer` sees `target` in its view range (RFC-0023 §6): the living see a ghost
+    /// only while it is in war mode (it manifests), and ghosts see everyone, as ModernUO's
+    /// `Mobile.CanSee`.
+    fn sees(&self, viewer: Serial, target: &MobileSnapshot) -> bool {
+        viewer == target.serial
+            || target.war_mode
+            || self.world.dead(target.serial).is_none()
+            || self.world.dead(viewer).is_some()
+    }
+
+    /// Shows the ghosts in `viewer`'s view that do not manifest (see [`Self::sees`]) to its
+    /// player after it died (`0x78`), or hides them after it came back to life (`0x1D`).
+    async fn reshow_ghosts_to(&self, viewer: &MobileSnapshot) {
+        let Some(&session) = self.serial_to_session.get(&viewer.serial) else {
+            return;
+        };
+        let dead = self.world.dead(viewer.serial).is_some();
+        for other in self.others_in_view(viewer) {
+            let hidden_ghost = self.world.dead(other).is_some()
+                && self
+                    .world
+                    .mobile_snapshot(other)
+                    .is_ok_and(|ghost| !ghost.war_mode);
+            if !hidden_ghost {
+                continue;
+            }
+            if dead {
+                self.send_mobile_incoming(session, other).await;
+            } else {
+                self.send_packet(session, ServerPacket::RemoveEntity { serial: other })
+                    .await;
+            }
+        }
     }
 
     /// `0x1D` for an item `wearer` no longer wears, to everyone who sees `wearer`.
@@ -3303,6 +3517,8 @@ impl ShardState {
             return;
         }
         self.show_worn_item(wearer, item).await;
+        // What it wields and wears shows on its status bar (damage range, armor rating).
+        self.send_status(session, mobile, mobile).await;
         let client_version = self
             .sessions
             .get(&session)
@@ -3380,6 +3596,7 @@ impl ShardState {
             let viewer = self.world.mobile_snapshot(own).ok()?;
             if viewer.facet != seen.facet
                 || viewer.pos.chebyshev_distance(seen.pos) > DEFAULT_AOI_RANGE
+                || !self.sees(own, &seen)
             {
                 return None;
             }
@@ -3410,7 +3627,13 @@ impl ShardState {
                 hits: vitals.hits,
                 hits_max: vitals.hits_max,
                 can_rename: false,
-                details: Some(status_details(seen.body, stats, &vitals)),
+                details: Some(status_details(
+                    seen.body,
+                    stats,
+                    &vitals,
+                    combat::status_damage(&self.world, target),
+                    armor::WornArmor::of(&self.world, target).total(),
+                )),
             }
         } else {
             let (hits, hits_max) = hidden_hits(vitals.hits, vitals.hits_max);
@@ -3769,8 +3992,6 @@ const FOLLOWERS_MAX: u8 = 5;
 
 /// Hits as another player's status bar shows them: out of 25, rounded up so a living mobile
 /// never shows as dead.
-/// The `0x6E` action of a bare-handed swing by `body` (ModernUO): wrestling (31) for a human
-/// body, an attack (4) for a monster body (below `0xC8`), and an attack (5) for an animal.
 fn hidden_hits(hits: u16, hits_max: u16) -> (u16, u16) {
     if hits_max == 0 {
         return (0, HIDDEN_HITS_MAX);
@@ -3783,9 +4004,16 @@ fn hidden_hits(hits: u16, hits_max: u16) -> (u16, u16) {
     )
 }
 
-/// The details of the player's own status bar. Gold, armor, resistances and carried items are
-/// not modeled yet, so they read `0` and the weight is the body's.
-fn status_details(body: u16, stats: Stats, vitals: &uo_ecsr::Vitals) -> StatusDetails {
+/// The details of the player's own status bar, with the damage range of what it wields and the
+/// armor rating of what it wears. Gold, resistances and carried items are not modeled yet, so
+/// they read `0` and the weight is the body's.
+fn status_details(
+    body: u16,
+    stats: Stats,
+    vitals: &uo_ecsr::Vitals,
+    (damage_min, damage_max): (u16, u16),
+    armor: u16,
+) -> StatusDetails {
     // ModernUO (Mondain's Legacy on): 40 + 3.5 per point of strength.
     let weight_max = 40 + u32::from(stats.str_val) * 7 / 2;
     StatusDetails {
@@ -3806,6 +4034,9 @@ fn status_details(body: u16, stats: Stats, vitals: &uo_ecsr::Vitals) -> StatusDe
         },
         stat_cap: STAT_CAP,
         followers_max: FOLLOWERS_MAX,
+        damage_min,
+        damage_max,
+        armor,
         ..StatusDetails::default()
     }
 }
@@ -4104,7 +4335,9 @@ mod tests {
         };
         sent(&mut rx);
 
-        state.swing(player, rabbit, Some(1)).await;
+        state
+            .swing(player, rabbit, bodies::swing(0x190).action, Some(1))
+            .await;
         let packets = sent(&mut rx);
         let animations: Vec<(Serial, u16, u16)> = packets
             .iter()
@@ -4128,7 +4361,9 @@ mod tests {
             .collect();
         assert_eq!(sounds, [0xCA], "bare hands are silent, the rabbit squeals");
 
-        state.swing(rabbit, player, Some(1)).await;
+        state
+            .swing(rabbit, player, bodies::swing(0xCD).action, Some(1))
+            .await;
         let packets = sent(&mut rx);
         let animations: Vec<(Serial, u16, u16)> = packets
             .iter()
@@ -4155,6 +4390,134 @@ mod tests {
             [0xC9],
             "the rabbit bites, a person does not cry at a scratch"
         );
+        Ok(())
+    }
+
+    /// RFC-0023 §6: the living see a ghost only while it is in war mode, ghosts see everyone,
+    /// and everyone who saw the death hears it.
+    #[tokio::test]
+    async fn only_ghosts_and_manifest_ghosts_are_seen() -> Result<(), String> {
+        let (world, tick) = build_world(None, None, None).map_err(|e| e.to_string())?;
+        let (tx, mut rx) = mpsc::channel(4_096);
+        let mut state = ShardState::new(
+            ShardConfig::default(),
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence {
+                db: None,
+                world,
+                tick,
+            },
+        );
+        let (ann_session, bob_session, cy_session) = (SessionId(3), SessionId(4), SessionId(5));
+        for (session, name) in [
+            (ann_session, "Ann"),
+            (bob_session, "Bob"),
+            (cy_session, "Cy"),
+        ] {
+            state
+                .handle_login_character(session, name.to_string(), 0)
+                .await;
+        }
+        let serial = |state: &ShardState, session| {
+            state
+                .session_to_serial
+                .get(&session)
+                .copied()
+                .ok_or("in the world")
+        };
+        let (ann, bob, cy) = (
+            serial(&state, ann_session)?,
+            serial(&state, bob_session)?,
+            serial(&state, cy_session)?,
+        );
+        // What `to` was sent about `about`: 'I' for 0x78, 'R' for 0x1D, 'M' for 0x77, and how
+        // many sounds.
+        let told = |sent: &[NetCommand], to: SessionId, about: Serial| {
+            let mut seen = String::new();
+            let mut sounds = 0;
+            for command in sent {
+                let NetCommand::Send { session, packet } = command else {
+                    continue;
+                };
+                if *session != to {
+                    continue;
+                }
+                match packet {
+                    ServerPacket::MobileIncoming { serial, .. } if *serial == about => {
+                        seen.push('I');
+                    }
+                    ServerPacket::RemoveEntity { serial } if *serial == about => seen.push('R'),
+                    ServerPacket::MobileMoving { serial, .. } if *serial == about => {
+                        seen.push('M');
+                    }
+                    ServerPacket::PlaySound { .. } => sounds += 1,
+                    _ => {}
+                }
+            }
+            (seen, sounds)
+        };
+        let collect = |rx: &mut mpsc::Receiver<NetCommand>| {
+            let mut all = Vec::new();
+            while let Ok(command) = rx.try_recv() {
+                all.push(command);
+            }
+            all
+        };
+        let hits = |state: &ShardState, mobile| {
+            state
+                .world
+                .vitals_of(mobile)
+                .map(|vitals| vitals.hits)
+                .map_err(|e| e.to_string())
+        };
+        collect(&mut rx);
+
+        // Bob dies: Ann and Cy hear him and lose sight of his ghost.
+        let fallen = state
+            .world
+            .mobile_snapshot(bob)
+            .map_err(|e| e.to_string())?;
+        let corpse = state
+            .apply_command(GameCommand::Strike {
+                attacker: ann,
+                defender: bob,
+                damage: hits(&state, bob)?,
+            })
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("Bob died")?;
+        state.announce_death(&fallen, corpse).await;
+        let sent = collect(&mut rx);
+        assert_eq!(told(&sent, ann_session, bob), ("R".to_string(), 1));
+        assert_eq!(told(&sent, cy_session, bob), ("R".to_string(), 1));
+        assert!(state.visible_to(ann_session, bob).is_none());
+
+        // In war mode he manifests to the living; out of it he fades again.
+        state.handle_war_mode(bob_session, true).await;
+        assert_eq!(told(&collect(&mut rx), ann_session, bob).0, "I");
+        state.handle_war_mode(bob_session, false).await;
+        assert_eq!(told(&collect(&mut rx), ann_session, bob).0, "R");
+        // A living player's stance is shown to those who see it.
+        state.handle_war_mode(ann_session, true).await;
+        assert_eq!(told(&collect(&mut rx), cy_session, ann).0, "M");
+
+        // Cy dies too and sees Bob's ghost; Bob sees Cy's.
+        let fallen = state.world.mobile_snapshot(cy).map_err(|e| e.to_string())?;
+        let corpse = state
+            .apply_command(GameCommand::Strike {
+                attacker: ann,
+                defender: cy,
+                damage: hits(&state, cy)?,
+            })
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("Cy died")?;
+        state.announce_death(&fallen, corpse).await;
+        let sent = collect(&mut rx);
+        assert_eq!(told(&sent, cy_session, bob).0, "I");
+        assert_eq!(told(&sent, bob_session, cy).0, "I");
+        assert_eq!(told(&sent, ann_session, cy).0, "R");
+        assert!(state.visible_to(cy_session, bob).is_some());
         Ok(())
     }
 
@@ -6768,6 +7131,7 @@ mod tests {
             home: Point3D::new(x, y, 0),
             range: 2,
             count: 2,
+            loot: Vec::new(),
             stats: None,
         };
         let world = EcsrWorld::new();
@@ -6801,6 +7165,7 @@ mod tests {
             home: Point3D::new(12, 11, 0),
             range: 3,
             count: 3,
+            loot: Vec::new(),
             stats: None,
         }];
         let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
@@ -6863,6 +7228,7 @@ mod tests {
             home: Point3D::new(12, 12, 0),
             range: 1,
             count: 3,
+            loot: Vec::new(),
             stats: None,
         }];
         let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
@@ -6907,6 +7273,129 @@ mod tests {
         })
         .await;
         fled.map_err(|_| "the rabbits never got away".to_string())??;
+        shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_aggressive_creature_attacks_a_player_who_enters_near_it() -> Result<(), String> {
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.tick_interval = Duration::from_millis(5);
+        let (facet, spawn) = cfg.spawn;
+        cfg.creatures = vec![CreatureSpawn {
+            name: "a skeleton".to_string(),
+            body: 50,
+            hue: 0,
+            temper: Temper::Aggressive,
+            facet,
+            home: Point3D::new(spawn.x + 4, spawn.y, spawn.z),
+            range: 1,
+            count: 1,
+            loot: Vec::new(),
+            stats: None,
+        }];
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let (mut reader, entered) = login_entry(
+            shard.local_addr,
+            "Prey",
+            "pw",
+            ClientVersion::DEFAULT_CLASSIC_UO,
+        )
+        .await?;
+        let [(skeleton, _)] = entered.others[..] else {
+            return Err(format!("one skeleton in view: {:?}", entered.others));
+        };
+
+        // It closes in and swings until a blow lands on the player.
+        let struck = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let ServerPacket::Damage { serial, .. } = reader.read_packet().await?
+                    && serial == entered.serial
+                {
+                    return Ok::<(), String>(());
+                }
+            }
+        })
+        .await;
+        struck.map_err(|_| format!("{skeleton} never struck the player"))??;
+        shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_slain_creature_leaves_its_loot_in_a_corpse_that_opens() -> Result<(), String> {
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.tick_interval = Duration::from_millis(5);
+        let (facet, spawn) = cfg.spawn;
+        cfg.creatures = vec![CreatureSpawn {
+            name: "a rabbit".to_string(),
+            body: 205,
+            hue: 0,
+            temper: Temper::Calm,
+            facet,
+            home: Point3D::new(spawn.x + 1, spawn.y, spawn.z),
+            range: 0,
+            count: 1,
+            loot: vec![Loot {
+                item_type: GOLD.to_string(),
+                chance: 100,
+                min: 7,
+                max: 7,
+            }],
+            stats: None,
+        }];
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        let (mut reader, hunter) = login_entry(shard.local_addr, "Hunter", "pw", ver).await?;
+        let [(rabbit, _)] = hunter.others[..] else {
+            return Err(format!("one rabbit in view: {:?}", hunter.others));
+        };
+        send(
+            &mut reader,
+            &ClientPacket::WarModeRequest { war_mode: true },
+        )
+        .await?;
+        send(&mut reader, &ClientPacket::AttackRequest { serial: rabbit }).await?;
+
+        // Blows land until the rabbit falls and leaves a corpse.
+        let fell = tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                if let ServerPacket::DeathAnimation { killed, corpse } =
+                    reader.read_packet().await?
+                    && killed == rabbit
+                {
+                    return Ok::<Serial, String>(corpse);
+                }
+            }
+        })
+        .await;
+        let corpse = fell.map_err(|_| format!("{rabbit} never fell"))??;
+
+        // Opened, the corpse shows the gold it was filled with.
+        send(
+            &mut reader,
+            &ClientPacket::DoubleClick {
+                serial: corpse,
+                paperdoll: false,
+            },
+        )
+        .await?;
+        let contents = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let ServerPacket::ContainerContents { items, .. } = reader.read_packet().await? {
+                    return Ok::<Vec<ContainedItem>, String>(items);
+                }
+            }
+        })
+        .await;
+        let contents = contents.map_err(|_| "the corpse never opened".to_string())??;
+        let [coins] = contents[..] else {
+            return Err(format!("one stack of gold in the corpse: {contents:?}"));
+        };
+        assert_eq!(
+            (coins.graphic, coins.amount, coins.container),
+            (0x0EED, 7, corpse)
+        );
         shard.shutdown_and_wait().await;
         Ok(())
     }
@@ -7200,6 +7689,29 @@ mod tests {
         Ok(packets)
     }
 
+    /// Reads `reader` until a packet that `awaited` matches arrives (5 s at most), then drains
+    /// what follows, so a slow tick on a busy machine is not taken for silence.
+    async fn drain_through(
+        reader: &mut GameReader,
+        awaited: impl Fn(&ServerPacket) -> bool,
+    ) -> Result<Vec<ServerPacket>, String> {
+        let mut packets = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let packet = reader.read_packet().await?;
+                let found = awaited(&packet);
+                packets.push(packet);
+                if found {
+                    return Ok::<(), String>(());
+                }
+            }
+        })
+        .await
+        .map_err(|_| format!("the awaited packet never came: {packets:?}"))??;
+        packets.extend(drain(reader).await?);
+        Ok(packets)
+    }
+
     fn lift_rejects(packets: &[ServerPacket]) -> Vec<LiftRejectReason> {
         packets
             .iter()
@@ -7394,6 +7906,12 @@ mod tests {
             to_bob.iter().any(|p| matches!(p, ServerPacket::DropAck)),
             "ClassicUO lets go of the item on 0x29: {to_bob:?}"
         );
+        assert!(
+            to_bob.iter().any(
+                |p| matches!(p, ServerPacket::MobileStatus { serial, .. } if *serial == bob_wears.0)
+            ),
+            "Bob's status bar is refreshed for the armor he now wears: {to_bob:?}"
+        );
         for (who, packets) in [("Bob", &to_bob), ("Alice", &drain(&mut alice).await?)] {
             assert!(
                 packets.iter().any(|p| matches!(
@@ -7430,15 +7948,17 @@ mod tests {
             drain(&mut alice).await?;
 
             send_equip(&mut bob, shirt, layer, wearer).await?;
-            let to_bob = drain(&mut bob).await?;
+            let to_bob =
+                drain_through(&mut bob, |p| matches!(p, ServerPacket::LiftReject { .. })).await?;
             assert_eq!(lift_rejects(&to_bob), vec![reason], "{layer:?}");
-            assert!(
-                drain(&mut alice).await?.iter().any(|p| matches!(
+            drain_through(&mut alice, |p| {
+                matches!(
                     p,
                     ServerPacket::WornItem { serial, layer: Layer::Shirt, .. } if *serial == shirt
-                )),
-                "Alice sees the shirt back on Bob after {layer:?}"
-            );
+                )
+            })
+            .await
+            .map_err(|e| format!("Alice sees the shirt back on Bob after {layer:?}: {e}"))?;
         }
         shard.shutdown_and_wait().await;
         std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -7753,7 +8273,7 @@ mod tests {
         Ok(())
     }
 
-    /// RFC-0023 §9: a creature is born with what its rule says it is made of, and a rule that
+    /// RFC-0023 §11: a creature is born with what its rule says it is made of, and a rule that
     /// cannot be is refused before anything appears.
     #[test]
     fn a_creature_is_born_with_its_rule_stats() -> Result<(), String> {

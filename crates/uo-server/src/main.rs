@@ -19,7 +19,7 @@ use tracing_subscriber::EnvFilter;
 use uo_net::NetConfig;
 use uo_types::{ClientVersion, Facet, Point3D, SKILL_CAP, skill_id};
 use uo_world::{
-    Branch, CreatureSpawn, CreatureStats, DamageRange, ItemPlacement, ItemType, MetricsLine,
+    Branch, CreatureSpawn, CreatureStats, DamageRange, ItemPlacement, ItemType, Loot, MetricsLine,
     Retention, SeedAccount, ShardConfig, ShardMetrics, Stats, Temper, TimelineStart, add_account,
     branches, is_valid_prefab_name, open_client_data, replay_op_log, replay_op_log_from,
     reset_password, spawn_shard, world_at_tick,
@@ -217,10 +217,11 @@ struct CreatureFile {
     z: i8,
     range: u8,
     count: u16,
-    /// `"calm"` (the default) or `"timid"` (runs from players, RFC-0020).
+    /// `"calm"` (the default), `"timid"` (runs from players, RFC-0020) or `"aggressive"`
+    /// (attacks a player who comes near, RFC-0020 §5).
     #[serde(default)]
     temper: Option<String>,
-    /// Hits each one is born with and its max (RFC-0023 §9). Defaults to its Strength.
+    /// Hits each one is born with and its max (RFC-0023 §11). Defaults to its Strength.
     #[serde(default)]
     hits: Option<u16>,
     /// Strength, Dexterity and Intelligence. Each defaults to 50. Stamina is as much as
@@ -237,6 +238,48 @@ struct CreatureFile {
     /// Skill name to value in points, `{ wrestling = 7.5, tactics = 7.5 }`.
     #[serde(default)]
     skills: BTreeMap<String, f64>,
+    /// What a corpse of one of them holds (RFC-0023 §8).
+    #[serde(default)]
+    loot: Vec<LootFile>,
+}
+
+/// One line of a `[[creatures]]` table's `loot`: `{ type = "GoldCoin", min = 10, max = 25 }`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LootFile {
+    /// An item type; `"GoldCoin"` is built in when the config does not define it.
+    #[serde(rename = "type")]
+    item_type: String,
+    /// Chance in percent, `1` to `100` (the default).
+    #[serde(default = "always")]
+    chance: u8,
+    /// Fewest units in the stack, at least `1` (the default).
+    #[serde(default = "one")]
+    min: u16,
+    /// Most units in the stack, at least `min` (the default).
+    max: Option<u16>,
+}
+
+const fn always() -> u8 {
+    100
+}
+
+impl LootFile {
+    fn into_loot(self, creature: &str) -> Result<Loot, String> {
+        let max = self.max.unwrap_or(self.min);
+        if !(1..=100).contains(&self.chance) || self.min == 0 || max < self.min {
+            return Err(format!(
+                "creatures {creature:?}: loot {:?} needs a chance of 1 to 100 and 1 <= min <= max",
+                self.item_type
+            ));
+        }
+        Ok(Loot {
+            item_type: self.item_type,
+            chance: self.chance,
+            min: self.min,
+            max,
+        })
+    }
 }
 
 impl CreatureFile {
@@ -254,12 +297,17 @@ impl CreatureFile {
             None => Temper::Calm,
             Some(name) => Temper::from_name(name).ok_or_else(|| {
                 format!(
-                    "creatures {:?}: unknown temper {name:?} (calm or timid)",
+                    "creatures {:?}: unknown temper {name:?} (calm, timid or aggressive)",
                     self.name
                 )
             })?,
         };
         let stats = self.stats()?;
+        let loot = self
+            .loot
+            .into_iter()
+            .map(|line| line.into_loot(&self.name))
+            .collect::<Result<_, _>>()?;
         Ok(CreatureSpawn {
             name: self.name,
             body: self.body,
@@ -270,6 +318,7 @@ impl CreatureFile {
             range: self.range,
             count: self.count,
             stats,
+            loot,
         })
     }
 
@@ -538,12 +587,23 @@ fn number(flag: &str, raw: &str) -> Result<u64, String> {
 
 /// The creatures of a shard whose config has no `creatures` key: timid rabbits and calm cats
 /// a few steps from where a new character is born (`uo_world::DEFAULT_SPAWN_POS`), so there
-/// is something to fight (RFC-0023) on a shard started with no config at all. Their hits,
-/// attributes, damage and skills are ModernUO's for the same animals (RFC-0023 §9).
+/// is something to fight (RFC-0023) on a shard started with no config at all, and aggressive
+/// skeletons and zombies (RFC-0020 §5) in Britain's cemetery, about 150 tiles north-west of
+/// the birth tile, so a new character meets them only when it goes looking. The undead carry
+/// a little gold (RFC-0023 §8). Each is made of ModernUO's hits, attributes, damage and skills
+/// for the same creature, at the middle of its ranges (RFC-0023 §11).
 fn default_creatures() -> Vec<CreatureSpawn> {
     const WRESTLING: u8 = 43;
     const TACTICS: u8 = 27;
     const MAGIC_RESIST: u8 = 26;
+    let gold = |min, max| {
+        vec![Loot {
+            item_type: uo_world::GOLD.to_string(),
+            chance: 100,
+            min,
+            max,
+        }]
+    };
     let rule = |name: &str, body, x, y, range, count, temper, stats| CreatureSpawn {
         name: name.to_string(),
         body,
@@ -553,22 +613,25 @@ fn default_creatures() -> Vec<CreatureSpawn> {
         home: Point3D::new(x, y, 10),
         range,
         count,
+        loot: Vec::new(),
         stats: Some(stats),
     };
-    let animal = |hits, str_val, dex_val, int_val, skills: [u16; 3]| CreatureStats {
-        hits,
-        stats: Stats {
-            str_val,
-            dex_val,
-            int_val,
-        },
-        damage: DamageRange { min: 1, max: 1 },
-        skills: vec![
-            (MAGIC_RESIST, skills[0]),
-            (TACTICS, skills[1]),
-            (WRESTLING, skills[2]),
-        ],
-    };
+    // Resisting Spells, Tactics and Wrestling, in tenths.
+    let made =
+        |hits, str_val, dex_val, int_val, [min, max]: [u16; 2], skills: [u16; 3]| CreatureStats {
+            hits,
+            stats: Stats {
+                str_val,
+                dex_val,
+                int_val,
+            },
+            damage: DamageRange { min, max },
+            skills: vec![
+                (MAGIC_RESIST, skills[0]),
+                (TACTICS, skills[1]),
+                (WRESTLING, skills[2]),
+            ],
+        };
     vec![
         rule(
             "a rabbit",
@@ -578,7 +641,7 @@ fn default_creatures() -> Vec<CreatureSpawn> {
             6,
             4,
             Temper::Timid,
-            animal(5, 8, 32, 10, [75, 75, 75]),
+            made(5, 8, 32, 10, [1, 1], [75, 75, 75]),
         ),
         rule(
             "a cat",
@@ -588,8 +651,34 @@ fn default_creatures() -> Vec<CreatureSpawn> {
             4,
             2,
             Temper::Calm,
-            animal(6, 9, 35, 5, [50, 40, 50]),
+            made(6, 9, 35, 5, [1, 1], [50, 40, 50]),
         ),
+        CreatureSpawn {
+            loot: gold(10, 25),
+            ..rule(
+                "a skeleton",
+                50,
+                1367,
+                1474,
+                6,
+                3,
+                Temper::Aggressive,
+                made(41, 68, 65, 28, [3, 7], [525, 525, 500]),
+            )
+        },
+        CreatureSpawn {
+            loot: gold(15, 35),
+            ..rule(
+                "a zombie",
+                3,
+                1367,
+                1474,
+                6,
+                2,
+                Temper::Aggressive,
+                made(35, 58, 40, 33, [3, 7], [275, 425, 425]),
+            )
+        },
     ]
 }
 
@@ -1057,7 +1146,8 @@ mod tests {
         assert!(!resolve(args(&[])?, file).auto_create_accounts);
         let file = FileConfig::parse(
             "[[creatures]]\nname = \"a rabbit\"\nbody = 205\nx = 1500\ny = 1625\nz = 10\n\
-             range = 8\ncount = 4\ntemper = \"timid\"\n",
+             range = 8\ncount = 4\ntemper = \"timid\"\n\
+             loot = [{ type = \"GoldCoin\", min = 2, max = 5 }, { type = \"Bone\", chance = 30 }]\n",
             Path::new("/repo"),
         )?;
         assert_eq!(
@@ -1072,6 +1162,20 @@ mod tests {
                 range: 8,
                 count: 4,
                 stats: None,
+                loot: vec![
+                    Loot {
+                        item_type: "GoldCoin".to_string(),
+                        chance: 100,
+                        min: 2,
+                        max: 5,
+                    },
+                    Loot {
+                        item_type: "Bone".to_string(),
+                        chance: 30,
+                        min: 1,
+                        max: 1,
+                    },
+                ],
             }]
         );
         let file = FileConfig::parse(
@@ -1112,6 +1216,9 @@ mod tests {
             "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\ndamage = [3, 2]\n",
             "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\nskills = { cooking = 101 }\n",
             "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\nskills = { juggling = 1 }\n",
+            "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\nloot = [{ type = \"G\", chance = 0 }]\n",
+            "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\nloot = [{ type = \"G\", min = 0 }]\n",
+            "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\nloot = [{ type = \"G\", min = 3, max = 2 }]\n",
         ] {
             assert!(FileConfig::parse(bad, Path::new(".")).is_err(), "{bad}");
         }
@@ -1175,10 +1282,16 @@ mod tests {
             include_str!("../../../uo-server.example.toml"),
             Path::new("."),
         )?;
+        let stats = |rules: &[CreatureSpawn]| {
+            rules
+                .iter()
+                .map(|rule| (rule.name.clone(), rule.stats.clone()))
+                .collect::<Vec<_>>()
+        };
         assert_eq!(
-            file.creature_spawns,
-            Some(default_creatures()),
-            "the example shows the rules a config without creatures gets"
+            file.creature_spawns.as_deref().map(stats),
+            Some(stats(&default_creatures())),
+            "the example's creatures are made like the ones a config without creatures gets"
         );
         assert!(!file.ground_items.placements.is_empty());
         Ok(())

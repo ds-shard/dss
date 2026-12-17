@@ -438,7 +438,7 @@ struct CreatureJson {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     temper: Option<String>,
     /// `[min, max]`, left out for a creature that fights with fists (and in rows older than
-    /// RFC-0023 §9).
+    /// RFC-0023 §11).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     damage: Option<[u16; 2]>,
 }

@@ -80,7 +80,7 @@ fn step(
         1 => item,
         _ => social,
     };
-    match rng.below(51) {
+    match rng.below(52) {
         0 => {
             let prefab = rng.pick(&[None, Some("Human"), Some("NoSuchPrefab")]);
             let body = rng.pick(&[None, Some(0x0009u16)]);
@@ -395,7 +395,7 @@ fn step(
             let creature = Creature {
                 home: tile(rng),
                 range: u8::try_from(rng.below(8)).unwrap_or(0),
-                temper: rng.pick(&[Temper::Calm, Temper::Timid]),
+                temper: rng.pick(&[Temper::Calm, Temper::Timid, Temper::Aggressive]),
                 damage: rng.pick(&[None, Some(uo_ecsr::DamageRange { min: 1, max: 4 })]),
             };
             w.set_creature(mobile, creature).is_ok()
@@ -446,6 +446,14 @@ fn step(
         49 => {
             let hits = rng.pick(&[0u16, 1, 40]);
             w.resurrect(mobile, hits).is_ok()
+        }
+        51 => {
+            // Skill ids past the last skill (57) are refused; a gain the rules turn down
+            // (locked, capped) changes nothing (RFC-0015 phase 2).
+            let skill = u8::try_from(rng.below(60)).unwrap_or(0);
+            let amount = rng.pick(&[1u16, 4]);
+            let lower = rng.below(2) == 0;
+            matches!(w.gain_skill(mobile, skill, amount, lower), Ok(true))
         }
         50 => {
             let ok = w.decay_corpse(item).is_ok();
@@ -781,6 +789,29 @@ fn skills_and_their_locks_replay() {
     );
     assert_eq!(now.get(58), None);
     assert_eq!(now.total(), 800);
+
+    // Use raises a skill set to rise; at the total cap one set to fall gives way first.
+    assert!(w.gain_skill(hero, 1, 3, false).expect("gain"));
+    assert!(!w.gain_skill(hero, 25, 1, false).expect("locked"), "locked");
+    assert!(
+        !w.gain_skill(hero, 40, 1, false).expect("down"),
+        "set to fall"
+    );
+    assert!(w.gain_skill(hero, 58, 1, false).is_err(), "no skill 58");
+    let mut full = w.skills_of(hero).expect("skills");
+    for value in full.0.iter_mut().skip(2).take(6) {
+        value.base = 1_000;
+    }
+    full.0[40].base = 197;
+    w.set_skills(hero, full).expect("skills");
+    assert_eq!(w.skills_of(hero).expect("skills").total(), 7_000);
+    assert!(
+        !w.gain_skill(hero, 1, 1, false).expect("capped"),
+        "total cap"
+    );
+    assert!(w.gain_skill(hero, 1, 1, true).expect("room"));
+    let now = w.skills_of(hero).expect("skills");
+    assert_eq!((now.0[1].base, now.0[40].base), (504, 196));
 
     let replayed = replay(&start, &w.drain_facts());
     assert_eq!(replayed.snapshot(), w.snapshot());

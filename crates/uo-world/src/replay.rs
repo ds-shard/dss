@@ -636,6 +636,7 @@ mod tests {
             home: Point3D::new(1500, 1629, 10),
             range: 4,
             count: 3,
+            loot: Vec::new(),
             stats: None,
         }];
         // Nobody near: they appear, but stand still.
@@ -854,6 +855,160 @@ mod tests {
             world.snapshot(),
             state.world.snapshot(),
             "the replay ends with the same hits, the same robe and no corpse"
+        );
+        Ok(())
+    }
+
+    /// RFC-0015 phase 2: the skills a fight raises are logged `GainSkill` commands that carry
+    /// their rolls, so a replay raises the same skills by the same tenths without rolling.
+    #[tokio::test]
+    async fn skills_that_rise_in_a_fight_come_back_in_a_replay() -> Result<(), String> {
+        let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+        let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+        let mut state = shard(db, world, tick);
+        let mut create = |account: u64, name: &str| {
+            state
+                .apply_command(GameCommand::CreateCharacter {
+                    account,
+                    slot: 0,
+                    name: name.to_string(),
+                    look: None,
+                })
+                .map_err(|e| format!("{e:?}"))?
+                .ok_or_else(|| format!("{name}'s serial"))
+        };
+        let ann = create(1, "Ann")?;
+        let bob = create(2, "Bob")?;
+        for command in [
+            GameCommand::LogIn { mobile: ann },
+            GameCommand::LogIn { mobile: bob },
+            GameCommand::SetWarMode {
+                mobile: bob,
+                war_mode: true,
+            },
+            GameCommand::Attack {
+                mobile: bob,
+                target: Some(ann),
+            },
+        ] {
+            state.apply_command(command).map_err(|e| format!("{e:?}"))?;
+        }
+        // About twenty swings, too few to kill Ann.
+        for _ in 0..600 {
+            state.run_tick(0.05).await;
+        }
+        let base = |mobile: Serial, skill: u8| {
+            state
+                .world
+                .skills_of(mobile)
+                .ok()
+                .and_then(|skills| skills.get(skill))
+                .map_or(0, |value| value.base)
+        };
+        assert!(state.world.dead(ann).is_none(), "Ann is still standing");
+        assert!(
+            base(bob, crate::gains::WRESTLING) > 0,
+            "Bob's Wrestling rose"
+        );
+        assert!(
+            base(bob, crate::gains::TACTICS) > 0,
+            "his blows taught Tactics"
+        );
+        assert_eq!(
+            state
+                .world
+                .skills_of(ann)
+                .map_err(|e| e.to_string())?
+                .total(),
+            0,
+            "Ann never fought back"
+        );
+        for mobile in [ann, bob] {
+            state
+                .apply_command(GameCommand::LogOut { mobile })
+                .map_err(|e| format!("{e:?}"))?;
+        }
+        state.run_tick(0.05).await;
+
+        let source = state
+            .db
+            .as_ref()
+            .ok_or("a database")?
+            .load_replay()
+            .map_err(|e| e.to_string())?
+            .ok_or("a checkpoint")?;
+        let gains = source
+            .ops
+            .iter()
+            .filter(|op| {
+                matches!(op, LoggedOp::Command(logged)
+                    if matches!(logged.record.command, GameCommand::GainSkill { mobile, .. } if mobile == bob))
+            })
+            .count();
+        assert!(gains > 1, "Bob's gains are logged: {gains}");
+        let (report, world) = replay(&source, rules(&state.config))?;
+        assert_eq!(report.divergence, None, "{report}");
+        assert_eq!(
+            world.snapshot(),
+            state.world.snapshot(),
+            "the replay ends with the same skills"
+        );
+        Ok(())
+    }
+
+    /// RFC-0015 phase 2: the player whose skill rises sees it at once, as a `0x3A` single
+    /// update, and the last update of a skill is the value it has.
+    #[tokio::test]
+    async fn a_skill_that_rises_reaches_the_skill_window() -> Result<(), String> {
+        let (tx, mut rx) = mpsc::channel(4_096);
+        let mut state = ShardState::new(
+            ShardConfig::default(),
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence {
+                db: None,
+                world: EcsrWorld::new(),
+                tick: 0,
+            },
+        );
+        let (ann, bob) = (SessionId(1), SessionId(2));
+        for (session, name) in [(ann, "Ann"), (bob, "Bob")] {
+            state
+                .handle_login_character(session, name.to_string(), 0)
+                .await;
+        }
+        let hero = *state.session_to_serial.get(&ann).ok_or("Ann's mobile")?;
+        let rival = *state.session_to_serial.get(&bob).ok_or("Bob's mobile")?;
+        state.handle_war_mode(bob, true).await;
+        state.handle_attack_request(bob, hero).await;
+        let mut updates = Vec::new();
+        for _ in 0..300 {
+            state.run_tick(0.05).await;
+            while let Ok(command) = rx.try_recv() {
+                if let uo_net::NetCommand::Send {
+                    session,
+                    packet: uo_protocol::ServerPacket::SkillUpdate { skill },
+                } = command
+                {
+                    updates.push((session, skill));
+                }
+            }
+        }
+        assert!(
+            updates.iter().all(|(session, _)| *session == bob),
+            "only Bob is told about Bob's skills"
+        );
+        let skills = state.world.skills_of(rival).map_err(|e| e.to_string())?;
+        let last = updates
+            .iter()
+            .rev()
+            .find(|(_, entry)| entry.id == u16::from(crate::gains::WRESTLING))
+            .map(|(_, entry)| entry.base)
+            .ok_or("a Wrestling update")?;
+        assert_eq!(
+            Some(last),
+            skills.get(crate::gains::WRESTLING).map(|value| value.base)
         );
         Ok(())
     }

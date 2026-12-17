@@ -586,3 +586,15 @@ fn plant_relation(db: &WorldDb, column: &str, value: &str) {
     let changed = db.conn.changes();
     assert_eq!(changed, 1, "no relation row matched");
 }
+
+#[test]
+fn every_temper_is_stored_by_name_and_read_back() {
+    for temper in [Temper::Calm, Temper::Timid, Temper::Aggressive] {
+        let stored = crate::mapping::temper_json(temper);
+        assert_eq!(stored.is_none(), temper == Temper::Calm, "calm is left out");
+        assert_eq!(
+            crate::mapping::temper_from_json(stored.as_deref(), "test").ok(),
+            Some(temper)
+        );
+    }
+}

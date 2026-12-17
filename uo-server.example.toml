@@ -30,9 +30,14 @@ port = 2593
 # appear at boot and come back within 10 s when one is gone, and walk around their home while
 # a player is near. `hue` (default 0) colours the body; `z` is snapped to terrain when
 # data_dir is set. `temper = "timid"` makes them run from a player who comes within 4 tiles
-# (RFC-0020; the default is "calm"). Without any [[creatures]] table the shard plays these two
-# rules anyway (a test shard plays none); write `creatures = []` instead for an empty world.
-# What each one is made of (RFC-0023 §9) is optional: `hits` (default: str), `str`, `dex` and
+# (RFC-0020; the default is "calm"); `temper = "aggressive"` makes them attack a living player
+# who comes within 8 tiles and chase them up to 12 (RFC-0020 §5). `loot` lists what the corpse
+# of one of them holds (RFC-0023 §8): each line has an item `type`, a `chance` in percent
+# (default 100) and a `min` and `max` amount (default 1 and `min`); "GoldCoin" is built in when
+# no [[item_types]] table defines it. Without any [[creatures]] table
+# the shard plays these rules anyway (a test shard plays none); write `creatures = []` instead
+# for an empty world.
+# What each one is made of (RFC-0023 §11) is optional: `hits` (default: str), `str`, `dex` and
 # `int` (default 50 each; stamina is dex and mana is int), `damage = [min, max]` before
 # Tactics and Strength (default [1, 8], fists) and `skills` by name, in points. A rule with
 # none of them makes a creature with 100 hits and no skills.
@@ -66,6 +71,41 @@ dex = 35
 int = 5
 damage = [1, 1]
 skills = { wrestling = 5.0, tactics = 4.0, resisting_spells = 5.0 }
+
+# Britain's cemetery, about 150 tiles north-west of the birth tile.
+[[creatures]]
+name = "a skeleton"
+body = 50
+x = 1367
+y = 1474
+z = 0
+range = 6
+count = 3
+temper = "aggressive"
+loot = [{ type = "GoldCoin", min = 10, max = 25 }]
+hits = 41
+str = 68
+dex = 65
+int = 28
+damage = [3, 7]
+skills = { wrestling = 50.0, tactics = 52.5, resisting_spells = 52.5 }
+
+[[creatures]]
+name = "a zombie"
+body = 3
+x = 1367
+y = 1474
+z = 0
+range = 6
+count = 2
+temper = "aggressive"
+loot = [{ type = "GoldCoin", min = 15, max = 35 }]
+hits = 35
+str = 58
+dex = 40
+int = 33
+damage = [3, 7]
+skills = { wrestling = 42.5, tactics = 42.5, resisting_spells = 27.5 }
 
 # Items lying on the ground (RFC-0021). An [[item_types]] table defines what every item of a
 # type shares (`name`, `graphic`, `hue`, `weight`); its items keep that until they set their
