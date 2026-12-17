@@ -29,7 +29,7 @@ if [ "$mode" = add ]; then
 fi
 
 verdict() {
-  gh pr view "$pr" --json state,isDraft,mergeable,labels,statusCheckRollup | python3 -c '
+  gh pr view "$pr" --json state,isDraft,mergeable,labels,statusCheckRollup,baseRefName | python3 -c '
 import json, sys
 p = json.load(sys.stdin)
 labels = {l["name"] for l in p["labels"]}
@@ -39,6 +39,7 @@ if p["isDraft"]: print("3 draft: mark it ready"); sys.exit()
 if "land" not in labels: print("3 no land label"); sys.exit()
 blocking = labels & {"incomplete", "hold"}
 if blocking: print("3 blocked by label: " + ", ".join(sorted(blocking))); sys.exit()
+if p["baseRefName"] != "main": print("3 stacked on " + p["baseRefName"] + ": land.yml lands only PRs on main; once the base lands, gh pr edit <n> --base main and merge origin/main"); sys.exit()
 if p["mergeable"] == "CONFLICTING": print("3 conflict: merge origin/main into the branch (no rebase, no force-push)"); sys.exit()
 failed = [c.get("name") or c.get("context") for c in p["statusCheckRollup"]
           if (c.get("conclusion") or c.get("state") or "").upper() in ("FAILURE", "ERROR", "TIMED_OUT", "CANCELLED")]
