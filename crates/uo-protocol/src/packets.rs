@@ -16,7 +16,16 @@ use uo_types::packet_table::{
 };
 use uo_types::{
     Capabilities, ClientVersion, Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock,
+    Stat,
 };
+
+/// `0xBF` subcommand a client sends when a stat's lock arrow changes (`0x1A`): a stat byte
+/// and a lock byte.
+pub const STAT_LOCK_SUBCOMMAND: u16 = 0x001A;
+/// `0xBF` subcommand of the extended stats a server sends (`0x19`); its type byte says which.
+pub const EXTENDED_STATS_SUBCOMMAND: u16 = 0x0019;
+/// Type of [`EXTENDED_STATS_SUBCOMMAND`] that carries the stat locks (`2`).
+const STAT_LOCKS_TYPE: u8 = 2;
 
 use crate::codec::{PacketReader, PacketWriter, ProtocolError};
 
@@ -667,6 +676,14 @@ pub enum ClientPacket {
         /// Bits the client announces it supports.
         announced: Capabilities,
     },
+    /// `0xBF` sub [`STAT_LOCK_SUBCOMMAND`] (7 bytes): the arrow beside a stat in the status gump
+    /// was changed (RFC-0015 §5).
+    StatLockRequest {
+        /// The stat.
+        stat: Stat,
+        /// The new lock.
+        lock: SkillLock,
+    },
     /// `0xBF` (dynamic): General Information subcommand packet.
     GeneralInfo {
         /// Big-endian subcommand ID (e.g. `0x05` ScreenSize, `0x0B` ClientLanguage).
@@ -804,6 +821,14 @@ pub enum ServerPacket {
     CapabilitiesAccepted {
         /// Announced bits the server accepted.
         accepted: Capabilities,
+    },
+    /// `0xBF` sub [`EXTENDED_STATS_SUBCOMMAND`] type `2` (12 bytes): the player's own stat locks,
+    /// as the arrows of the status gump show them (RFC-0015 §5).
+    StatLocks {
+        /// The player's mobile.
+        serial: Serial,
+        /// The locks of Str, Dex and Int.
+        locks: [SkillLock; 3],
     },
     /// `0xBF` sub `0x08` (6 bytes): Map / Facet Change.
     MapChange {
@@ -1062,6 +1087,42 @@ pub enum ServerPacket {
         /// Where it plays.
         pos: Point3D,
     },
+    /// `0x4F` (2 bytes): Global Light Level, how dark the whole screen is: `0` full day, `26`
+    /// as dark as a dungeon (the client draws up to `0x1F`).
+    GlobalLight {
+        /// Light level, `0` brightest.
+        level: u8,
+    },
+    /// `0x4E` (6 bytes): Personal Light Level, light a mobile carries itself (Night Sight,
+    /// light sources), drawn over the global light; `0` adds nothing.
+    PersonalLight {
+        /// The mobile whose light it is.
+        serial: Serial,
+        /// Light level, `0` none.
+        level: u8,
+    },
+    /// `0xBC` (3 bytes): Season, which art the client draws for trees and plants.
+    Season {
+        /// `0` spring, `1` summer, `2` fall, `3` winter, `4` desolation.
+        season: u8,
+        /// Whether the client plays the season's sound when it changes.
+        play_sound: bool,
+    },
+    /// `0x6D` (3 bytes): Play Music, the background tune the client plays, an index into its
+    /// music list (`0x1FFF` stops the music).
+    PlayMusic {
+        /// Music index (ModernUO `MusicName`).
+        music: u16,
+    },
+    /// `0x65` (4 bytes): Set Weather, the rain or snow the client draws.
+    SetWeather {
+        /// `0` rain, `1` fierce storm, `2` snow, `3` a storm brewing; `0xFE` and `0xFF` none.
+        kind: u8,
+        /// How many drops or flakes, up to `70`.
+        density: u8,
+        /// Temperature, a signed byte.
+        temperature: u8,
+    },
     /// `0xAE` (dynamic): Unicode Speech / System Message (Big-Endian UTF-16).
     UnicodeMessage {
         /// Speaker serial (`Serial::MINUS_ONE` for system message).
@@ -1312,6 +1373,20 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
                 return Ok(ClientPacket::Capabilities {
                     announced: read_capabilities(&mut r)?,
                 });
+            }
+            if subcommand == STAT_LOCK_SUBCOMMAND {
+                let raw_stat = r.read_u8()?;
+                let stat = Stat::from_wire(raw_stat).ok_or(ProtocolError::FieldOutOfRange {
+                    field: "0xBF 0x1A stat",
+                    value: u32::from(raw_stat),
+                })?;
+                let raw_lock = r.read_u8()?;
+                let lock =
+                    SkillLock::from_wire(raw_lock).ok_or(ProtocolError::FieldOutOfRange {
+                        field: "0xBF 0x1A stat lock",
+                        value: u32::from(raw_lock),
+                    })?;
+                return Ok(ClientPacket::StatLockRequest { stat, lock });
             }
             let payload = r.read_bytes(r.remaining())?.to_vec();
             Ok(ClientPacket::GeneralInfo {
@@ -1673,6 +1748,13 @@ pub fn encode_client_packet(pkt: &ClientPacket) -> Result<Vec<u8>, ProtocolError
             w.write_u8(lock.to_wire());
             w.finish()
         }
+        ClientPacket::StatLockRequest { stat, lock } => {
+            let mut w = PacketWriter::dynamic(0xBF, 7);
+            w.write_u16_be(STAT_LOCK_SUBCOMMAND);
+            w.write_u8(stat.to_wire());
+            w.write_u8(lock.to_wire());
+            w.finish()
+        }
         ClientPacket::UnicodeSpeechRequest {
             speech_type,
             hue,
@@ -1859,6 +1941,16 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
             w.finish()
         }
         ServerPacket::CapabilitiesAccepted { accepted } => encode_capabilities(*accepted),
+        ServerPacket::StatLocks { serial, locks } => {
+            let mut w = PacketWriter::dynamic(0xBF, 12);
+            w.write_u16_be(EXTENDED_STATS_SUBCOMMAND);
+            w.write_u8(STAT_LOCKS_TYPE);
+            w.write_serial(*serial);
+            w.write_u8(0); // no gump refresh asked
+            let [strength, dexterity, intelligence] = locks.map(SkillLock::to_wire);
+            w.write_u8(strength << 4 | dexterity << 2 | intelligence);
+            w.finish()
+        }
         ServerPacket::MapChange { facet } => {
             let mut w = PacketWriter::dynamic(0xBF, 6);
             w.write_u16_be(0x0008);
@@ -2182,6 +2274,39 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
             w.write_u16_be(pos.x);
             w.write_u16_be(pos.y);
             w.write_i16_be(i16::from(pos.z));
+            w.finish()
+        }
+        ServerPacket::GlobalLight { level } => {
+            let mut w = PacketWriter::fixed(0x4F, 2);
+            w.write_u8(*level);
+            w.finish()
+        }
+        ServerPacket::PersonalLight { serial, level } => {
+            let mut w = PacketWriter::fixed(0x4E, 6);
+            w.write_serial(*serial);
+            w.write_u8(*level);
+            w.finish()
+        }
+        ServerPacket::Season { season, play_sound } => {
+            let mut w = PacketWriter::fixed(0xBC, 3);
+            w.write_u8(*season);
+            w.write_u8(u8::from(*play_sound));
+            w.finish()
+        }
+        ServerPacket::PlayMusic { music } => {
+            let mut w = PacketWriter::fixed(0x6D, 3);
+            w.write_u16_be(*music);
+            w.finish()
+        }
+        ServerPacket::SetWeather {
+            kind,
+            density,
+            temperature,
+        } => {
+            let mut w = PacketWriter::fixed(0x65, 4);
+            w.write_u8(*kind);
+            w.write_u8(*density);
+            w.write_u8(*temperature);
             w.finish()
         }
         ServerPacket::SkillList { skills } => {
@@ -2766,6 +2891,21 @@ pub fn decode_server_packet(
                 Ok(ServerPacket::CapabilitiesAccepted {
                     accepted: read_capabilities(&mut r)?,
                 })
+            } else if sub == EXTENDED_STATS_SUBCOMMAND && r.read_u8()? == STAT_LOCKS_TYPE {
+                let serial = r.read_serial()?;
+                let _refresh = r.read_u8()?;
+                let bits = r.read_u8()?;
+                let lock = |shift: u8| {
+                    let raw = (bits >> shift) & 3;
+                    SkillLock::from_wire(raw).ok_or(ProtocolError::FieldOutOfRange {
+                        field: "0xBF 0x19 stat lock",
+                        value: u32::from(raw),
+                    })
+                };
+                Ok(ServerPacket::StatLocks {
+                    serial,
+                    locks: [lock(4)?, lock(2)?, lock(0)?],
+                })
             } else {
                 Err(ProtocolError::UnexpectedPacketId {
                     expected: 0x08,
@@ -3060,6 +3200,25 @@ pub fn decode_server_packet(
                 pos: Point3D::new(x, y, i8::try_from(z).unwrap_or_default()),
             })
         }
+        0x4F => Ok(ServerPacket::GlobalLight {
+            level: r.read_u8()?,
+        }),
+        0x4E => Ok(ServerPacket::PersonalLight {
+            serial: r.read_serial()?,
+            level: r.read_u8()?,
+        }),
+        0xBC => Ok(ServerPacket::Season {
+            season: r.read_u8()?,
+            play_sound: r.read_u8()? != 0,
+        }),
+        0x6D => Ok(ServerPacket::PlayMusic {
+            music: r.read_u16_be()?,
+        }),
+        0x65 => Ok(ServerPacket::SetWeather {
+            kind: r.read_u8()?,
+            density: r.read_u8()?,
+            temperature: r.read_u8()?,
+        }),
         0x88 => {
             let serial = r.read_serial()?;
             let text = r.read_latin1_fixed(PAPERDOLL_TEXT_WIDTH)?;
@@ -3271,6 +3430,21 @@ mod tests {
                 sound: 0x6B,
                 pos: Point3D::new(1500, 1622, -5),
             },
+            ServerPacket::GlobalLight { level: 12 },
+            ServerPacket::PersonalLight {
+                serial: Serial::new(2),
+                level: 0,
+            },
+            ServerPacket::Season {
+                season: 1,
+                play_sound: true,
+            },
+            ServerPacket::PlayMusic { music: 9 },
+            ServerPacket::SetWeather {
+                kind: 2,
+                density: 40,
+                temperature: 0xF1,
+            },
         ];
         for packet in packets {
             let bytes = encode_server_packet(&packet).expect("encode");
@@ -3318,6 +3492,28 @@ mod tests {
             ],
             "mode 1 plays once; Z is a signed 16-bit value"
         );
+        let light = encode_server_packet(&ServerPacket::PersonalLight {
+            serial: Serial::new(0x42),
+            level: 9,
+        })
+        .expect("encode");
+        assert_eq!(light, [0x4E, 0, 0, 0, 0x42, 9]);
+        let season = encode_server_packet(&ServerPacket::Season {
+            season: 3,
+            play_sound: false,
+        })
+        .expect("encode");
+        assert_eq!(season, [0xBC, 3, 0], "ModernUO SendSeasonChange");
+        let music =
+            encode_server_packet(&ServerPacket::PlayMusic { music: 0x1FFF }).expect("encode");
+        assert_eq!(music, [0x6D, 0x1F, 0xFF], "ModernUO SendStopMusic");
+        let weather = encode_server_packet(&ServerPacket::SetWeather {
+            kind: 0,
+            density: 70,
+            temperature: 15,
+        })
+        .expect("encode");
+        assert_eq!(weather, [0x65, 0, 70, 15], "ModernUO SendWeather");
         let clothing = ServerPacket::CorpseClothing {
             corpse: Serial::new(0x4000_0010),
             items: vec![
@@ -4619,6 +4815,52 @@ mod tests {
             decode_server_packet(&long, ClientVersion::DEFAULT_CLASSIC_UO),
             Err(ProtocolError::FieldOutOfRange { value: 5, .. })
         ));
+    }
+
+    #[test]
+    fn a_stat_lock_arrow_is_0xbf_0x1a_and_the_answer_0xbf_0x19_type_2() {
+        let request = ClientPacket::StatLockRequest {
+            stat: Stat::Dex,
+            lock: SkillLock::Down,
+        };
+        let wire = encode_client_packet(&request).expect("encode");
+        assert_eq!(wire, vec![0xBF, 0x00, 0x07, 0x00, 0x1A, 0x01, 0x01]);
+        assert_eq!(decode_client_packet(&wire).expect("decode"), request);
+        assert!(
+            decode_client_packet(&[0xBF, 0x00, 0x07, 0x00, 0x1A, 0x03, 0x00]).is_err(),
+            "no fourth stat"
+        );
+        assert!(
+            decode_client_packet(&[0xBF, 0x00, 0x07, 0x00, 0x1A, 0x00, 0x03]).is_err(),
+            "no fourth lock"
+        );
+
+        let locks = ServerPacket::StatLocks {
+            serial: Serial::new(0x0000_0002),
+            locks: [SkillLock::Up, SkillLock::Down, SkillLock::Locked],
+        };
+        let wire = encode_server_packet(&locks).expect("encode");
+        assert_eq!(
+            wire,
+            vec![
+                0xBF,
+                0x00,
+                0x0C,
+                0x00,
+                0x19,
+                0x02,
+                0x00,
+                0x00,
+                0x00,
+                0x02,
+                0x00,
+                0b0000_0110
+            ]
+        );
+        assert_eq!(
+            decode_server_packet(&wire, ClientVersion::DEFAULT_CLASSIC_UO).expect("decode"),
+            locks
+        );
     }
 
     #[test]

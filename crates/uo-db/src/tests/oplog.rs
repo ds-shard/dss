@@ -2,10 +2,10 @@
 
 use rusqlite::Connection;
 use uo_ecsr::{
-    CausalRecord, CharacterLook, CollectiveRole, CommandRejection, ComponentKind, CrisisStage,
-    DocumentPlacement, DropTarget, EcsrWorld, Fact, GameCommand, Hue, MarkKind, MaterialProps,
-    MindAction, MindTier, RelationData, RelationKind, RelationTarget, SnapshotComponent,
-    SnapshotRelation, SocialRelation, Stats, StimulusKind, Temper, WornLook,
+    CausalRecord, CharacterLook, CollectiveRole, CommandRejection, ComponentKind, CreatureStats,
+    CrisisStage, DamageRange, DocumentPlacement, DropTarget, EcsrWorld, Fact, GameCommand, Hue,
+    MarkKind, MaterialProps, MindAction, MindTier, RelationData, RelationKind, RelationTarget,
+    SnapshotComponent, SnapshotRelation, SocialRelation, Stats, StimulusKind, Temper, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock, Stat};
 
@@ -677,6 +677,16 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
                 home: Point3D::new(1495, 1629, 10),
                 range: 8,
                 temper: Temper::Timid,
+                stats: Some(CreatureStats {
+                    hits: 5,
+                    stats: Stats {
+                        str_val: 8,
+                        dex_val: 32,
+                        int_val: 10,
+                    },
+                    damage: DamageRange { min: 1, max: 1 },
+                    skills: vec![(43, 75)],
+                }),
             },
             Ok(()),
         ),
@@ -915,6 +925,14 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             Ok(()),
         ),
         record(
+            GameCommand::SetStatLock {
+                mobile,
+                stat: Stat::Int,
+                lock: SkillLock::Down,
+            },
+            Ok(()),
+        ),
+        record(
             GameCommand::ConsumeItem {
                 mobile,
                 item: Serial::new(0x4000_0002),
@@ -1080,10 +1098,10 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
         [
             100, 102, 102, 103, 113, 113, 114, 115, 116, 117, 117, 118, 101, 104, 105, 106, 104,
             107, 108, 109, 110, 111, 111, 112, 160, 161, 162, 163, 164, 140, 141, 142, 143, 120,
-            121, 122, 123, 124, 125, 150, 151, 152, 153, 170, 171, 180, 181, 182, 183,
+            121, 122, 123, 124, 125, 150, 151, 152, 153, 170, 171, 172, 180, 181, 182, 183,
         ]
     );
-    let payloads: Vec<String> = (1..=49).map(|id| payload_of(&db, id)).collect();
+    let payloads: Vec<String> = (1..=50).map(|id| payload_of(&db, id)).collect();
     assert_eq!(
         payloads,
         [
@@ -1119,7 +1137,8 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             concat!(
                 r#"{"name":"a rabbit","body":205,"hue":0,"facet":1,"#,
                 r#""at":{"x":1497,"y":1630,"z":10},"home":{"x":1495,"y":1629,"z":10},"#,
-                r#""range":8,"temper":"timid","result":"ok"}"#
+                r#""range":8,"temper":"timid","stats":{"hits":5,"str":8,"dex":32,"int":10,"#,
+                r#""damage":[1,1],"skills":[{"skill":43,"base":75}]},"result":"ok"}"#
             ),
             concat!(
                 r#"{"item_type":"GoldCoin","name":"gold coin","graphic":3821,"hue":0,"#,
@@ -1175,6 +1194,7 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             r#"{"chronicler":"0x00000003","facet":0,"at":{"x":1495,"y":1629,"z":10},"title":"Chronicle of Britain","body":"Hero stood firm.","source_op_id":99,"result":"ok"}"#,
             r#"{"mobile":"0x00000001","skill":43,"amount":3,"lower":true,"result":"ok"}"#,
             r#"{"mobile":"0x00000001","stat":1,"atrophy":true,"result":"ok"}"#,
+            r#"{"mobile":"0x00000001","stat":2,"lock":1,"result":"ok"}"#,
             r#"{"mobile":"0x00000001","item":"0x40000002","result":"ok"}"#,
             concat!(
                 r#"{"actor":"0x00000001","patient":"0x00000002","hits":12,"stam":3,"mana":0,"#,
@@ -1343,7 +1363,14 @@ fn physical_claims_and_item_agency_commands_round_trip_with_reserved_kinds() -> 
     let container = Serial::new(0x4000_0002);
 
     let records = vec![
-        record(GameCommand::LiftItem { mobile, item }, Ok(())),
+        record(
+            GameCommand::LiftItem {
+                mobile,
+                item,
+                amount: None,
+            },
+            Ok(()),
+        ),
         record(
             GameCommand::DropItem {
                 mobile,
@@ -1447,6 +1474,22 @@ fn physical_claims_and_item_agency_commands_round_trip_with_reserved_kinds() -> 
             Err(CommandRejection::Failed),
         ),
         record(GameCommand::ReturnHeldItem { mobile }, Ok(())),
+        record(
+            GameCommand::LiftItem {
+                mobile,
+                item,
+                amount: Some(20),
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::DropItem {
+                mobile,
+                item,
+                target: DropTarget::Stack { stack: container },
+            },
+            Ok(()),
+        ),
     ];
 
     let entries: Vec<LogEntry> = records
@@ -1466,8 +1509,12 @@ fn physical_claims_and_item_agency_commands_round_trip_with_reserved_kinds() -> 
     };
     assert_eq!(
         kinds,
-        [130, 131, 131, 131, 132, 133, 134, 135, 136, 137, 138, 139]
+        [
+            130, 131, 131, 131, 132, 133, 134, 135, 136, 137, 138, 139, 130, 131
+        ]
     );
+    // A whole lift keeps the payload it had before stacks could split.
+    assert!(!payload_of(&db, 1).contains("\"amount\""));
     // A container drop without a position keeps the payload it had before
     // positions existed, so older logs read back unchanged.
     assert!(!payload_of(&db, 3).contains("\"pos\""));

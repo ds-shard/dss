@@ -80,7 +80,7 @@ Depends on: fronts 2, 3 and 8. Needs its own RFC.
 
 Delivers the world's decoration (doors, signs, ankhs and teleporters placed from a decoration file through RFC-0021's `[[items]]`), doors that open and close with their sound, teleporter and moongate tiles, global and personal light with day and night (`0x4F`, `0x4E`), season (`0xBC`) and weather (`0x65`), region music (`0x6D`), and speech ranges for whisper, yell and emote.
 
-Depends on: front 8 for double-click use of doors.
+Depends on: front 8 for double-click use of doors. Lands in [RFC-0024](../rfcs/0024-a-world-to-walk.md): regions, the clock, light and season first.
 
 ### 11. Notoriety and guards (M)
 

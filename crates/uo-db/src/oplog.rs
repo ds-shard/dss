@@ -29,9 +29,9 @@ use std::fmt;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uo_ecsr::{
-    CausalRecord, CharacterLook, CommandRejection, ComponentKind, DocumentPlacement, DropTarget,
-    Fact, GameCommand, MATERIAL_SCALE_MAX, MindAction, RelationKind, RelationTarget,
-    SnapshotRelation, SocialRelation, Stats, StimulusKind, WorldSnapshot, WornLook,
+    CausalRecord, CharacterLook, CommandRejection, ComponentKind, CreatureStats, DamageRange,
+    DocumentPlacement, DropTarget, Fact, GameCommand, MATERIAL_SCALE_MAX, MindAction, RelationKind,
+    RelationTarget, SnapshotRelation, SocialRelation, Stats, StimulusKind, WorldSnapshot, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, SKILL_COUNT, SkillLock, Stat};
 
@@ -295,6 +295,7 @@ enum CommandKind {
     StepMirrorPhase = 164,
     GainSkill = 170,
     GainStat = 171,
+    SetStatLock = 172,
     ConsumeItem = 180,
     Restore = 181,
     Eat = 182,
@@ -321,6 +322,7 @@ impl CommandKind {
             GameCommand::SetSkillLock { .. } => Self::SetSkillLock,
             GameCommand::GainSkill { .. } => Self::GainSkill,
             GameCommand::GainStat { .. } => Self::GainStat,
+            GameCommand::SetStatLock { .. } => Self::SetStatLock,
             GameCommand::ConsumeItem { .. } => Self::ConsumeItem,
             GameCommand::Restore { .. } => Self::Restore,
             GameCommand::Eat { .. } => Self::Eat,
@@ -419,6 +421,7 @@ impl CommandKind {
             164 => Self::StepMirrorPhase,
             170 => Self::GainSkill,
             171 => Self::GainStat,
+            172 => Self::SetStatLock,
             180 => Self::ConsumeItem,
             181 => Self::Restore,
             182 => Self::Eat,
@@ -559,6 +562,17 @@ struct GrowHungryJson {
     result: String,
 }
 
+/// `{"mobile": "0x00000001", "stat": 2, "lock": 1, "result": "ok"}`; `stat` and `lock` are
+/// the wire codes.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetStatLockJson {
+    mobile: String,
+    stat: u8,
+    lock: u8,
+    result: String,
+}
+
 /// `{"name": "a rabbit", "body": 205, "hue": 0, "facet": 0, "at": {...}, "home": {...},
 /// "range": 8, "temper": "timid", "result": "ok"}`; `facet` is the map id, and `temper` is
 /// left out for a calm creature (rows from before RFC-0020 read as calm).
@@ -574,7 +588,72 @@ struct SpawnCreatureJson {
     range: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     temper: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stats: Option<CreatureStatsJson>,
     result: String,
+}
+
+/// `{"hits": 6, "str": 9, "dex": 35, "int": 5, "damage": [1, 1], "skills": [...]}`: what a
+/// creature is made of (RFC-0023 §11); `skills` is left out when it has none.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreatureStatsJson {
+    hits: u16,
+    #[serde(rename = "str")]
+    strength: u16,
+    #[serde(rename = "dex")]
+    dexterity: u16,
+    #[serde(rename = "int")]
+    intelligence: u16,
+    damage: [u16; 2],
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    skills: Vec<StartingSkillJson>,
+}
+
+impl From<&CreatureStats> for CreatureStatsJson {
+    fn from(stats: &CreatureStats) -> Self {
+        Self {
+            hits: stats.hits,
+            strength: stats.stats.str_val,
+            dexterity: stats.stats.dex_val,
+            intelligence: stats.stats.int_val,
+            damage: [stats.damage.min, stats.damage.max],
+            skills: stats
+                .skills
+                .iter()
+                .map(|&(skill, base)| StartingSkillJson { skill, base })
+                .collect(),
+        }
+    }
+}
+
+impl CreatureStatsJson {
+    fn into_stats(self) -> Result<CreatureStats, String> {
+        let skills = self
+            .skills
+            .into_iter()
+            .map(|entry| {
+                if usize::from(entry.skill) < SKILL_COUNT {
+                    Ok((entry.skill, entry.base))
+                } else {
+                    Err(format!("unknown skill {}", entry.skill))
+                }
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(CreatureStats {
+            hits: self.hits,
+            stats: Stats {
+                str_val: self.strength,
+                dex_val: self.dexterity,
+                int_val: self.intelligence,
+            },
+            damage: DamageRange {
+                min: self.damage[0],
+                max: self.damage[1],
+            },
+            skills,
+        })
+    }
 }
 
 /// `{"item_type": "GoldCoin", "name": "gold coin", "graphic": 3821, "hue": 0, "weight": 0,
@@ -872,12 +951,15 @@ struct DefineMaterialPrefabJson {
     result: String,
 }
 
-/// `{"mobile": "0x00000001", "item": "0x40000001", "result": "ok"}`
+/// `{"mobile": "0x00000001", "item": "0x40000001", "amount": 5, "result": "ok"}`; `amount` is
+/// left out when the whole stack is lifted (and in rows written before stacks could split).
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LiftItemJson {
     mobile: String,
     item: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    amount: Option<u16>,
     result: String,
 }
 
@@ -892,6 +974,9 @@ enum DropTargetJson {
         container: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pos: Option<PointJson>,
+    },
+    Stack {
+        stack: String,
     },
 }
 
@@ -2063,6 +2148,7 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             home,
             range,
             temper,
+            stats,
         } => serde_json::to_vec(&SpawnCreatureJson {
             name: name.clone(),
             body: *body,
@@ -2072,6 +2158,7 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             home: (*home).into(),
             range: *range,
             temper: temper_json(*temper),
+            stats: stats.as_ref().map(CreatureStatsJson::from),
             result,
         }),
         GameCommand::DefineItemType {
@@ -2167,6 +2254,12 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             skill: *skill,
             amount: *amount,
             lower: *lower,
+            result,
+        }),
+        GameCommand::SetStatLock { mobile, stat, lock } => serde_json::to_vec(&SetStatLockJson {
+            mobile: mobile.to_string(),
+            stat: stat.to_wire(),
+            lock: lock.to_wire(),
             result,
         }),
         GameCommand::GainStat {
@@ -2440,9 +2533,14 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             source_op_id: *source_op_id,
             result,
         }),
-        GameCommand::LiftItem { mobile, item } => serde_json::to_vec(&LiftItemJson {
+        GameCommand::LiftItem {
+            mobile,
+            item,
+            amount,
+        } => serde_json::to_vec(&LiftItemJson {
             mobile: mobile.to_string(),
             item: item.to_string(),
+            amount: *amount,
             result,
         }),
         GameCommand::DropItem {
@@ -2460,6 +2558,9 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
                 DropTarget::Container { container, pos } => DropTargetJson::Container {
                     container: container.to_string(),
                     pos: pos.map(Into::into),
+                },
+                DropTarget::Stack { stack } => DropTargetJson::Stack {
+                    stack: stack.to_string(),
                 },
             },
             result,
@@ -2701,6 +2802,11 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                 .ok_or_else(|| context.error(format_args!("unknown facet {}", json.facet)))?;
             let temper = temper_from_json(json.temper.as_deref(), "temper")
                 .map_err(|err| context.wrap(err))?;
+            let stats = json
+                .stats
+                .map(CreatureStatsJson::into_stats)
+                .transpose()
+                .map_err(|err| context.error(err))?;
             CommandRecord {
                 command: GameCommand::SpawnCreature {
                     name: json.name,
@@ -2711,6 +2817,7 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                     home: json.home.into(),
                     range: json.range,
                     temper,
+                    stats,
                 },
                 result: result(&json.result)?,
             }
@@ -2829,6 +2936,21 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                     skill: json.skill,
                     amount: json.amount,
                     lower: json.lower,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::SetStatLock => {
+            let json: SetStatLockJson = parse_payload(payload, context)?;
+            let stat = Stat::from_wire(json.stat)
+                .ok_or_else(|| context.error(format_args!("unknown stat {}", json.stat)))?;
+            let lock = SkillLock::from_wire(json.lock)
+                .ok_or_else(|| context.error(format_args!("unknown stat lock {}", json.lock)))?;
+            CommandRecord {
+                command: GameCommand::SetStatLock {
+                    mobile: serial(&json.mobile)?,
+                    stat,
+                    lock,
                 },
                 result: result(&json.result)?,
             }
@@ -2983,6 +3105,7 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                 command: GameCommand::LiftItem {
                     mobile: serial(&json.mobile)?,
                     item: serial(&json.item)?,
+                    amount: json.amount,
                 },
                 result: result(&json.result)?,
             }
@@ -3083,6 +3206,9 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                 DropTargetJson::Container { container, pos } => DropTarget::Container {
                     container: serial(&container)?,
                     pos: pos.map(Into::into),
+                },
+                DropTargetJson::Stack { stack } => DropTarget::Stack {
+                    stack: serial(&stack)?,
                 },
             };
             CommandRecord {

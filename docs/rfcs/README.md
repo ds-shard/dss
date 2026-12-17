@@ -33,3 +33,5 @@ If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same
 | [0021](0021-items-on-the-ground.md) | Items on the Ground | Accepted |
 | [0022](0022-performance-pipeline.md) | A Performance Pipeline That Compares Two Revisions | Accepted |
 | [0023](0023-combat-and-death.md) | Combat and Death | Proposed |
+| [0024](0024-a-world-to-walk.md) | A World to Walk: Regions, Light, Weather, Doors and Travel | Proposed |
+| [0025](0025-gold-stacks-weight-bank.md) | Gold, Stacks, Weight and the Bank | Proposed |

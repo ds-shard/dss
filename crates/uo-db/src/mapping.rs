@@ -17,11 +17,11 @@
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uo_ecsr::{
     Amount, AuthoritySeal, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveRole, Creature,
-    Crisis, CrisisStage, Dead, EquipSlot, Facing, HUNGER_MAX, Hue, Hunger, LiftOrigin,
+    Crisis, CrisisStage, DamageRange, Dead, EquipSlot, Facing, HUNGER_MAX, Hue, Hunger, LiftOrigin,
     MATERIAL_SCALE_MAX, MAX_SEAL_QUALITY, MarkKind, MaterialProps, MaterialState, Mind, MindTier,
     MirrorPhase, MirrorSpirit, Name, OPINION_MAX, OPINION_MIN, PlayerCharacter, Position,
-    RelationData, RelationKind, SkillValue, Skills, SnapshotComponent, Stats, Temper, TerrainMark,
-    Vitals, WarMode, Weight,
+    RelationData, RelationKind, SkillValue, Skills, SnapshotComponent, StatLocks, Stats, Temper,
+    TerrainMark, Vitals, WarMode, Weight,
 };
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, SKILL_COUNT, Serial, SkillLock};
 
@@ -435,6 +435,16 @@ struct HungerJson {
     hunger: u8,
 }
 
+/// `{"str": "up", "dex": "down", "int": "locked"}`: the lock arrows of a mobile's stats
+/// (RFC-0015 §5), named as skill locks are.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StatLocksJson {
+    str: String,
+    dex: String,
+    int: String,
+}
+
 /// `{"home": {"x": 1495, "y": 1629, "z": 10}, "range": 8, "temper": "timid"}`; `temper` is
 /// left out for a calm creature, so rows written before RFC-0020 read as calm.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -444,6 +454,10 @@ struct CreatureJson {
     range: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     temper: Option<String>,
+    /// `[min, max]`, left out for a creature that fights with fists (and in rows older than
+    /// RFC-0023 §11).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    damage: Option<[u16; 2]>,
 }
 
 /// `{"resonance": 420, "phase": "Resonant", "material_facet": "Felucca",
@@ -915,6 +929,7 @@ impl ComponentJson for CreatureJson {
             home: value.home.into(),
             range: value.range,
             temper: temper_json(value.temper),
+            damage: value.damage.map(|damage| [damage.min, damage.max]),
         }
     }
 
@@ -923,6 +938,7 @@ impl ComponentJson for CreatureJson {
             home: self.home.into(),
             range: self.range,
             temper: temper_from_json(self.temper.as_deref(), context)?,
+            damage: self.damage.map(|[min, max]| DamageRange { min, max }),
         })
     }
 }
@@ -960,6 +976,28 @@ impl ComponentJson for DeadJson {
             body: self.body,
             hue: self.hue,
         })
+    }
+}
+
+impl ComponentJson for StatLocksJson {
+    type Domain = StatLocks;
+
+    fn from_domain(value: &StatLocks) -> Self {
+        let [str, dex, int] = value.0.map(|lock| skill_lock_name(lock).to_string());
+        Self { str, dex, int }
+    }
+
+    fn into_domain(self, context: &str) -> Result<StatLocks, DbError> {
+        let lock = |name: &str| {
+            skill_lock_from_name(name).ok_or_else(|| {
+                DbError::invalid(context, format_args!("unknown stat lock {name:?}"))
+            })
+        };
+        Ok(StatLocks([
+            lock(&self.str)?,
+            lock(&self.dex)?,
+            lock(&self.int)?,
+        ]))
     }
 }
 
@@ -1290,6 +1328,7 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::MirrorSpirit(value) => encode::<MirrorSpiritJson>(value),
         SnapshotComponent::Dead(value) => encode::<DeadJson>(value),
         SnapshotComponent::Hunger(value) => encode::<HungerJson>(value),
+        SnapshotComponent::StatLocks(value) => encode::<StatLocksJson>(value),
     }
 }
 
@@ -1347,6 +1386,7 @@ pub(crate) fn decode_component(
         }
         "Dead" => decode::<DeadJson>(json, context).map(SnapshotComponent::Dead),
         "Hunger" => decode::<HungerJson>(json, context).map(SnapshotComponent::Hunger),
+        "StatLocks" => decode::<StatLocksJson>(json, context).map(SnapshotComponent::StatLocks),
         other => Err(DbError::invalid(
             context,
             format_args!("unknown component type {other:?}"),
