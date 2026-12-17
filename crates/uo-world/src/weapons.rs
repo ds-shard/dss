@@ -45,6 +45,43 @@ pub(crate) mod animation {
     pub(crate) const WRESTLE: u16 = 31;
 }
 
+/// `0x54` sounds of each kind of weapon (ModernUO `DefHitSound`, `DefMissSound`).
+pub(crate) mod sound {
+    /// The sound of a blow that lands and of one that misses.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) struct Sounds {
+        /// A blow that lands.
+        pub(crate) hit: u16,
+        /// A blow that misses.
+        pub(crate) miss: u16,
+    }
+
+    const fn sounds(hit: u16, miss: u16) -> Sounds {
+        Sounds { hit, miss }
+    }
+
+    /// Axes.
+    pub(crate) const AXE: Sounds = sounds(0x232, 0x23A);
+    /// Maces, hammers and the war axe.
+    pub(crate) const BASH: Sounds = sounds(0x233, 0x239);
+    /// Staves.
+    pub(crate) const STAFF: Sounds = sounds(0x233, 0x239);
+    /// Knives and the dagger.
+    pub(crate) const KNIFE: Sounds = sounds(0x23B, 0x238);
+    /// Polearms.
+    pub(crate) const POLEARM: Sounds = sounds(0x237, 0x238);
+    /// Broadsword, longsword, viking sword.
+    pub(crate) const LONG_BLADE: Sounds = sounds(0x237, 0x23A);
+    /// Katana, scimitar, cutlass.
+    pub(crate) const CURVED_BLADE: Sounds = sounds(0x23B, 0x23A);
+    /// The kryss.
+    pub(crate) const KRYSS: Sounds = sounds(0x23C, 0x238);
+    /// Spears.
+    pub(crate) const SPEAR: Sounds = sounds(0x23C, 0x238);
+    /// The war fork.
+    pub(crate) const WAR_FORK: Sounds = sounds(0x236, 0x238);
+}
+
 /// What a weapon does in a fight.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Weapon {
@@ -58,6 +95,9 @@ pub(crate) struct Weapon {
     pub(crate) max_damage: u16,
     /// The `0x6E` action of a swing by a human body.
     pub(crate) animation: u16,
+    /// The `0x54` sounds of a blow that lands and of one that misses, when the attacker's body
+    /// has no attack sound of its own; `None` for bare hands, which make none.
+    pub(crate) sounds: Option<sound::Sounds>,
 }
 
 /// Bare hands. Speed 50 is RFC-0023's phase-1 choice (ModernUO's AOS fists).
@@ -67,83 +107,134 @@ pub(crate) const FISTS: Weapon = Weapon {
     min_damage: 1,
     max_damage: 8,
     animation: animation::WRESTLE,
+    sounds: None,
 };
 
-const fn weapon(skill: u8, speed: u16, min_damage: u16, max_damage: u16, animation: u16) -> Weapon {
+const fn weapon(
+    skill: u8,
+    speed: u16,
+    min_damage: u16,
+    max_damage: u16,
+    animation: u16,
+    sounds: sound::Sounds,
+) -> Weapon {
     Weapon {
         skill,
         speed,
         min_damage,
         max_damage,
         animation,
+        sounds: Some(sounds),
     }
 }
 
 /// Classic melee weapons by graphic, sorted by graphic for a binary search; each weapon is
 /// listed under both of its facings. Values are ModernUO's pre-AOS ones.
 const WEAPONS: &[(u16, Weapon)] = &[
-    (0x0DF0, weapon(MACING, 35, 8, 33, BASH_2H)), // black staff
-    (0x0DF1, weapon(MACING, 35, 8, 33, BASH_2H)), // black staff
-    (0x0E89, weapon(MACING, 48, 8, 28, BASH_2H)), // quarter staff
-    (0x0E8A, weapon(MACING, 48, 8, 28, BASH_2H)), // quarter staff
-    (0x0EC2, weapon(SWORDS, 40, 2, 13, SLASH_1H)), // cleaver
-    (0x0EC3, weapon(SWORDS, 40, 2, 13, SLASH_1H)), // cleaver
-    (0x0EC4, weapon(SWORDS, 40, 1, 10, SLASH_1H)), // skinning knife
-    (0x0EC5, weapon(SWORDS, 40, 1, 10, SLASH_1H)), // skinning knife
-    (0x0F45, weapon(SWORDS, 37, 6, 33, SLASH_2H)), // executioner's axe
-    (0x0F46, weapon(SWORDS, 37, 6, 33, SLASH_2H)), // executioner's axe
-    (0x0F47, weapon(SWORDS, 30, 6, 38, SLASH_2H)), // battle axe
-    (0x0F48, weapon(SWORDS, 30, 6, 38, SLASH_2H)), // battle axe
-    (0x0F49, weapon(SWORDS, 37, 6, 33, SLASH_2H)), // axe
-    (0x0F4A, weapon(SWORDS, 37, 6, 33, SLASH_2H)), // axe
-    (0x0F4B, weapon(SWORDS, 37, 5, 35, SLASH_2H)), // double axe
-    (0x0F4C, weapon(SWORDS, 37, 5, 35, SLASH_2H)), // double axe
-    (0x0F4D, weapon(SWORDS, 26, 5, 43, SLASH_2H)), // bardiche
-    (0x0F4E, weapon(SWORDS, 26, 5, 43, SLASH_2H)), // bardiche
-    (0x0F51, weapon(FENCING, 55, 3, 15, PIERCE_1H)), // dagger
-    (0x0F52, weapon(FENCING, 55, 3, 15, PIERCE_1H)), // dagger
-    (0x0F5C, weapon(MACING, 30, 8, 32, BASH_1H)), // mace
-    (0x0F5D, weapon(MACING, 30, 8, 32, BASH_1H)), // mace
-    (0x0F5E, weapon(SWORDS, 45, 5, 29, SLASH_1H)), // broadsword
-    (0x0F5F, weapon(SWORDS, 45, 5, 29, SLASH_1H)), // broadsword
-    (0x0F60, weapon(SWORDS, 35, 5, 33, SLASH_1H)), // longsword
-    (0x0F61, weapon(SWORDS, 35, 5, 33, SLASH_1H)), // longsword
-    (0x0F62, weapon(FENCING, 46, 2, 36, PIERCE_2H)), // spear
-    (0x0F63, weapon(FENCING, 46, 2, 36, PIERCE_2H)), // spear
-    (0x13AF, weapon(MACING, 40, 9, 27, BASH_1H)), // war axe
-    (0x13B0, weapon(MACING, 40, 9, 27, BASH_1H)), // war axe
-    (0x13B3, weapon(MACING, 40, 8, 24, BASH_1H)), // club
-    (0x13B4, weapon(MACING, 40, 8, 24, BASH_1H)), // club
-    (0x13B5, weapon(SWORDS, 43, 4, 30, SLASH_1H)), // scimitar
-    (0x13B6, weapon(SWORDS, 43, 4, 30, SLASH_1H)), // scimitar
-    (0x13B9, weapon(SWORDS, 30, 6, 34, SLASH_1H)), // viking sword
-    (0x13BA, weapon(SWORDS, 30, 6, 34, SLASH_1H)), // viking sword
-    (0x13F6, weapon(SWORDS, 40, 2, 14, SLASH_1H)), // butcher knife
-    (0x13F7, weapon(SWORDS, 40, 2, 14, SLASH_1H)), // butcher knife
-    (0x13F8, weapon(MACING, 33, 10, 30, BASH_2H)), // gnarled staff
-    (0x13F9, weapon(MACING, 33, 10, 30, BASH_2H)), // gnarled staff
-    (0x13FA, weapon(SWORDS, 30, 6, 38, SLASH_2H)), // large battle axe
-    (0x13FB, weapon(SWORDS, 30, 6, 38, SLASH_2H)), // large battle axe
-    (0x13FE, weapon(SWORDS, 58, 5, 26, SLASH_1H)), // katana
-    (0x13FF, weapon(SWORDS, 58, 5, 26, SLASH_1H)), // katana
-    (0x1400, weapon(FENCING, 53, 3, 28, PIERCE_1H)), // kryss
-    (0x1401, weapon(FENCING, 53, 3, 28, PIERCE_1H)), // kryss
-    (0x1402, weapon(FENCING, 50, 4, 32, PIERCE_1H)), // short spear
-    (0x1403, weapon(FENCING, 50, 4, 32, PIERCE_1H)), // short spear
-    (0x1404, weapon(FENCING, 45, 4, 32, PIERCE_1H)), // war fork
-    (0x1405, weapon(FENCING, 45, 4, 32, PIERCE_1H)), // war fork
-    (0x1438, weapon(MACING, 31, 8, 36, BASH_2H)), // war hammer
-    (0x1439, weapon(MACING, 31, 8, 36, BASH_2H)), // war hammer
-    (0x143A, weapon(MACING, 30, 10, 30, BASH_1H)), // maul
-    (0x143B, weapon(MACING, 30, 10, 30, BASH_1H)), // maul
-    (0x143C, weapon(MACING, 30, 6, 33, BASH_1H)), // hammer pick
-    (0x143D, weapon(MACING, 30, 6, 33, BASH_1H)), // hammer pick
-    (0x143E, weapon(SWORDS, 25, 5, 49, SLASH_2H)), // halberd
-    (0x143F, weapon(SWORDS, 25, 5, 49, SLASH_2H)), // halberd
-    (0x1440, weapon(SWORDS, 45, 6, 28, SLASH_1H)), // cutlass
-    (0x1441, weapon(SWORDS, 45, 6, 28, SLASH_1H)), // cutlass
-    (0x1442, weapon(SWORDS, 30, 5, 39, SLASH_2H)), // two-handed axe
-    (0x1443, weapon(SWORDS, 30, 5, 39, SLASH_2H)), // two-handed axe
+    (0x0DF0, weapon(MACING, 35, 8, 33, BASH_2H, sound::STAFF)), // black staff
+    (0x0DF1, weapon(MACING, 35, 8, 33, BASH_2H, sound::STAFF)), // black staff
+    (0x0E89, weapon(MACING, 48, 8, 28, BASH_2H, sound::STAFF)), // quarter staff
+    (0x0E8A, weapon(MACING, 48, 8, 28, BASH_2H, sound::STAFF)), // quarter staff
+    (0x0EC2, weapon(SWORDS, 40, 2, 13, SLASH_1H, sound::KNIFE)), // cleaver
+    (0x0EC3, weapon(SWORDS, 40, 2, 13, SLASH_1H, sound::KNIFE)), // cleaver
+    (0x0EC4, weapon(SWORDS, 40, 1, 10, SLASH_1H, sound::KNIFE)), // skinning knife
+    (0x0EC5, weapon(SWORDS, 40, 1, 10, SLASH_1H, sound::KNIFE)), // skinning knife
+    (0x0F45, weapon(SWORDS, 37, 6, 33, SLASH_2H, sound::AXE)),  // executioner's axe
+    (0x0F46, weapon(SWORDS, 37, 6, 33, SLASH_2H, sound::AXE)),  // executioner's axe
+    (0x0F47, weapon(SWORDS, 30, 6, 38, SLASH_2H, sound::AXE)),  // battle axe
+    (0x0F48, weapon(SWORDS, 30, 6, 38, SLASH_2H, sound::AXE)),  // battle axe
+    (0x0F49, weapon(SWORDS, 37, 6, 33, SLASH_2H, sound::AXE)),  // axe
+    (0x0F4A, weapon(SWORDS, 37, 6, 33, SLASH_2H, sound::AXE)),  // axe
+    (0x0F4B, weapon(SWORDS, 37, 5, 35, SLASH_2H, sound::AXE)),  // double axe
+    (0x0F4C, weapon(SWORDS, 37, 5, 35, SLASH_2H, sound::AXE)),  // double axe
+    (0x0F4D, weapon(SWORDS, 26, 5, 43, SLASH_2H, sound::POLEARM)), // bardiche
+    (0x0F4E, weapon(SWORDS, 26, 5, 43, SLASH_2H, sound::POLEARM)), // bardiche
+    (0x0F51, weapon(FENCING, 55, 3, 15, PIERCE_1H, sound::KNIFE)), // dagger
+    (0x0F52, weapon(FENCING, 55, 3, 15, PIERCE_1H, sound::KNIFE)), // dagger
+    (0x0F5C, weapon(MACING, 30, 8, 32, BASH_1H, sound::BASH)),  // mace
+    (0x0F5D, weapon(MACING, 30, 8, 32, BASH_1H, sound::BASH)),  // mace
+    (
+        0x0F5E,
+        weapon(SWORDS, 45, 5, 29, SLASH_1H, sound::LONG_BLADE),
+    ), // broadsword
+    (
+        0x0F5F,
+        weapon(SWORDS, 45, 5, 29, SLASH_1H, sound::LONG_BLADE),
+    ), // broadsword
+    (
+        0x0F60,
+        weapon(SWORDS, 35, 5, 33, SLASH_1H, sound::LONG_BLADE),
+    ), // longsword
+    (
+        0x0F61,
+        weapon(SWORDS, 35, 5, 33, SLASH_1H, sound::LONG_BLADE),
+    ), // longsword
+    (0x0F62, weapon(FENCING, 46, 2, 36, PIERCE_2H, sound::SPEAR)), // spear
+    (0x0F63, weapon(FENCING, 46, 2, 36, PIERCE_2H, sound::SPEAR)), // spear
+    (0x13AF, weapon(MACING, 40, 9, 27, BASH_1H, sound::BASH)),  // war axe
+    (0x13B0, weapon(MACING, 40, 9, 27, BASH_1H, sound::BASH)),  // war axe
+    (0x13B3, weapon(MACING, 40, 8, 24, BASH_1H, sound::BASH)),  // club
+    (0x13B4, weapon(MACING, 40, 8, 24, BASH_1H, sound::BASH)),  // club
+    (
+        0x13B5,
+        weapon(SWORDS, 43, 4, 30, SLASH_1H, sound::CURVED_BLADE),
+    ), // scimitar
+    (
+        0x13B6,
+        weapon(SWORDS, 43, 4, 30, SLASH_1H, sound::CURVED_BLADE),
+    ), // scimitar
+    (
+        0x13B9,
+        weapon(SWORDS, 30, 6, 34, SLASH_1H, sound::LONG_BLADE),
+    ), // viking sword
+    (
+        0x13BA,
+        weapon(SWORDS, 30, 6, 34, SLASH_1H, sound::LONG_BLADE),
+    ), // viking sword
+    (0x13F6, weapon(SWORDS, 40, 2, 14, SLASH_1H, sound::KNIFE)), // butcher knife
+    (0x13F7, weapon(SWORDS, 40, 2, 14, SLASH_1H, sound::KNIFE)), // butcher knife
+    (0x13F8, weapon(MACING, 33, 10, 30, BASH_2H, sound::STAFF)), // gnarled staff
+    (0x13F9, weapon(MACING, 33, 10, 30, BASH_2H, sound::STAFF)), // gnarled staff
+    (0x13FA, weapon(SWORDS, 30, 6, 38, SLASH_2H, sound::AXE)),  // large battle axe
+    (0x13FB, weapon(SWORDS, 30, 6, 38, SLASH_2H, sound::AXE)),  // large battle axe
+    (
+        0x13FE,
+        weapon(SWORDS, 58, 5, 26, SLASH_1H, sound::CURVED_BLADE),
+    ), // katana
+    (
+        0x13FF,
+        weapon(SWORDS, 58, 5, 26, SLASH_1H, sound::CURVED_BLADE),
+    ), // katana
+    (0x1400, weapon(FENCING, 53, 3, 28, PIERCE_1H, sound::KRYSS)), // kryss
+    (0x1401, weapon(FENCING, 53, 3, 28, PIERCE_1H, sound::KRYSS)), // kryss
+    (0x1402, weapon(FENCING, 50, 4, 32, PIERCE_1H, sound::SPEAR)), // short spear
+    (0x1403, weapon(FENCING, 50, 4, 32, PIERCE_1H, sound::SPEAR)), // short spear
+    (
+        0x1404,
+        weapon(FENCING, 45, 4, 32, PIERCE_1H, sound::WAR_FORK),
+    ), // war fork
+    (
+        0x1405,
+        weapon(FENCING, 45, 4, 32, PIERCE_1H, sound::WAR_FORK),
+    ), // war fork
+    (0x1438, weapon(MACING, 31, 8, 36, BASH_2H, sound::BASH)),  // war hammer
+    (0x1439, weapon(MACING, 31, 8, 36, BASH_2H, sound::BASH)),  // war hammer
+    (0x143A, weapon(MACING, 30, 10, 30, BASH_1H, sound::BASH)), // maul
+    (0x143B, weapon(MACING, 30, 10, 30, BASH_1H, sound::BASH)), // maul
+    (0x143C, weapon(MACING, 30, 6, 33, BASH_1H, sound::BASH)),  // hammer pick
+    (0x143D, weapon(MACING, 30, 6, 33, BASH_1H, sound::BASH)),  // hammer pick
+    (0x143E, weapon(SWORDS, 25, 5, 49, SLASH_2H, sound::POLEARM)), // halberd
+    (0x143F, weapon(SWORDS, 25, 5, 49, SLASH_2H, sound::POLEARM)), // halberd
+    (
+        0x1440,
+        weapon(SWORDS, 45, 6, 28, SLASH_1H, sound::CURVED_BLADE),
+    ), // cutlass
+    (
+        0x1441,
+        weapon(SWORDS, 45, 6, 28, SLASH_1H, sound::CURVED_BLADE),
+    ), // cutlass
+    (0x1442, weapon(SWORDS, 30, 5, 39, SLASH_2H, sound::AXE)),  // two-handed axe
+    (0x1443, weapon(SWORDS, 30, 5, 39, SLASH_2H, sound::AXE)),  // two-handed axe
 ];
 
 /// The weapon an item with `graphic` is, if it is one.
