@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use uo_ecsr::{EcsrWorld, GameCommand, MobileSnapshot, Temper};
 use uo_types::{Facet, Point3D, Serial};
 
-use crate::creatures::{RUN_PERIOD, Step, direction_of, mix};
+use crate::creatures::{AGGRO_RANGE, RUN_PERIOD, Step, direction_of, mix};
 use crate::gains::{ODDS, TACTICS, WRESTLING};
 
 /// How far a melee blow reaches, in tiles (Chebyshev).
@@ -60,11 +60,15 @@ pub(crate) enum Action {
 }
 
 /// The combat planner: when each fighter swings next and when each chasing creature steps
-/// next, by serial, and when each corpse decays.
+/// next, by serial, when each corpse decays, and the aggressive creatures provoked since it
+/// last ran.
 #[derive(Debug, Default)]
 pub(crate) struct Combat {
     next_swing: BTreeMap<Serial, u64>,
     next_chase: BTreeMap<Serial, u64>,
+    /// Aggressive creatures a player came near, each with the newest such player (RFC-0020
+    /// §5): one entry per creature, so it never grows past the number of creatures.
+    provoked: BTreeMap<Serial, Serial>,
     /// Corpses by the tick they decay at.
     decay: BTreeSet<(u64, Serial)>,
     /// Whether the corpses already in the world (from a save) have a decay tick.
@@ -185,6 +189,41 @@ impl Combat {
         actions
     }
 
+    /// An aggressive `creature` and a living player `target` came within
+    /// [`AGGRO_RANGE`] of each other: queue the attack for the planner's next run. A newer
+    /// player replaces one not served yet.
+    pub(crate) fn provoke(&mut self, creature: Serial, target: Serial) {
+        self.provoked.insert(creature, target);
+    }
+
+    /// The queued provocations still worth an attack, by ascending serial of the creature,
+    /// emptying the queue. One is stale, and dropped, when the creature is gone, dead or
+    /// already fighting, or the player is gone, offline, dead, on another facet or past
+    /// [`AGGRO_RANGE`] (RFC-0018 §5's re-check).
+    pub(crate) fn provocations(&mut self, world: &EcsrWorld) -> Vec<(Serial, Serial)> {
+        std::mem::take(&mut self.provoked)
+            .into_iter()
+            .filter(|&(creature, target)| {
+                let aggressive = world
+                    .creature(creature)
+                    .is_some_and(|c| c.temper == Temper::Aggressive);
+                let (Some(me), Some(prey)) =
+                    (Fighter::read(world, creature), Fighter::read(world, target))
+                else {
+                    return false;
+                };
+                aggressive
+                    && me.hits > 0
+                    && world.combatant(creature).is_none()
+                    && prey.online
+                    && prey.hits > 0
+                    && world.dead(target).is_none()
+                    && prey.facet == me.facet
+                    && prey.pos.chebyshev_distance(me.pos) <= AGGRO_RANGE
+            })
+            .collect()
+    }
+
     /// Starts `corpse`'s decay clock at `tick`.
     pub(crate) fn corpse_fell(&mut self, corpse: Serial, tick: u64) {
         self.decay.insert((tick + CORPSE_DECAY, corpse));
@@ -219,15 +258,15 @@ impl Combat {
 }
 
 /// The command that makes `defender` fight back after `attacker` landed a blow on it: only a
-/// calm creature with no combatant fights back; a timid one keeps running (RFC-0020) and a
-/// player picks its own fights.
+/// calm or aggressive creature with no combatant fights back; a timid one keeps running
+/// (RFC-0020) and a player picks its own fights.
 pub(crate) fn retaliation(
     world: &EcsrWorld,
     attacker: Serial,
     defender: Serial,
 ) -> Option<GameCommand> {
     let creature = world.creature(defender)?;
-    (creature.temper == Temper::Calm && world.combatant(defender).is_none()).then_some(
+    (creature.temper != Temper::Timid && world.combatant(defender).is_none()).then_some(
         GameCommand::Attack {
             mobile: defender,
             target: Some(attacker),
@@ -472,14 +511,22 @@ mod tests {
     }
 
     #[test]
-    fn only_a_calm_creature_without_a_combatant_fights_back() {
+    fn only_a_calm_or_aggressive_creature_without_a_combatant_fights_back() {
         let (mut world, player, other) = world_with_two(1);
         let calm = rabbit(&mut world, Point3D::new(101, 101, 0), Temper::Calm);
         let timid = rabbit(&mut world, Point3D::new(99, 99, 0), Temper::Timid);
+        let fierce = rabbit(&mut world, Point3D::new(99, 101, 0), Temper::Aggressive);
         assert_eq!(
             retaliation(&world, player, calm),
             Some(GameCommand::Attack {
                 mobile: calm,
+                target: Some(player)
+            })
+        );
+        assert_eq!(
+            retaliation(&world, player, fierce),
+            Some(GameCommand::Attack {
+                mobile: fierce,
                 target: Some(player)
             })
         );
@@ -491,5 +538,38 @@ mod tests {
         );
         world.set_combatant(calm, Some(other)).expect("busy");
         assert_eq!(retaliation(&world, player, calm), None);
+    }
+
+    #[test]
+    fn a_provocation_is_served_once_and_only_while_it_still_holds() {
+        let (mut world, player, other) = world_with_two(3);
+        let fierce = rabbit(&mut world, Point3D::new(100, 102, 0), Temper::Aggressive);
+        let calm = rabbit(&mut world, Point3D::new(100, 98, 0), Temper::Calm);
+        let mut combat = Combat::default();
+        combat.provoke(fierce, other);
+        combat.provoke(fierce, player);
+        combat.provoke(calm, player);
+        assert_eq!(
+            combat.provocations(&world),
+            vec![(fierce, player)],
+            "the newest player wins; a calm creature is never provoked"
+        );
+        assert!(combat.provocations(&world).is_empty(), "served once");
+
+        combat.provoke(fierce, player);
+        world
+            .set_mobile_position(player, Facet::Felucca, Point3D::new(100, 120, 0))
+            .expect("walk away");
+        assert!(
+            combat.provocations(&world).is_empty(),
+            "a player past AGGRO_RANGE is stale"
+        );
+
+        combat.provoke(fierce, other);
+        world.set_combatant(fierce, Some(player)).expect("busy");
+        assert!(
+            combat.provocations(&world).is_empty(),
+            "a creature already fighting keeps its fight"
+        );
     }
 }

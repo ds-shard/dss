@@ -406,15 +406,18 @@ pub enum Temper {
     Calm,
     /// Runs away from a player who comes near.
     Timid,
+    /// Attacks a living player who comes near (RFC-0020 §5) and fights back when struck.
+    Aggressive,
 }
 
 impl Temper {
-    /// The name used in config files and the op-log (`"calm"`, `"timid"`).
+    /// The name used in config files and the op-log (`"calm"`, `"timid"`, `"aggressive"`).
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Calm => "calm",
             Self::Timid => "timid",
+            Self::Aggressive => "aggressive",
         }
     }
 
@@ -424,6 +427,7 @@ impl Temper {
         match name {
             "calm" => Some(Self::Calm),
             "timid" => Some(Self::Timid),
+            "aggressive" => Some(Self::Aggressive),
             _ => None,
         }
     }

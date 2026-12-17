@@ -236,7 +236,7 @@ impl CreatureFile {
             None => Temper::Calm,
             Some(name) => Temper::from_name(name).ok_or_else(|| {
                 format!(
-                    "creatures {:?}: unknown temper {name:?} (calm or timid)",
+                    "creatures {:?}: unknown temper {name:?} (calm, timid or aggressive)",
                     self.name
                 )
             })?,
@@ -462,7 +462,9 @@ fn number(flag: &str, raw: &str) -> Result<u64, String> {
 
 /// The creatures of a shard whose config has no `creatures` key: timid rabbits and calm cats
 /// a few steps from where a new character is born (`uo_world::DEFAULT_SPAWN_POS`), so there
-/// is something to fight (RFC-0023) on a shard started with no config at all.
+/// is something to fight (RFC-0023) on a shard started with no config at all, and aggressive
+/// skeletons and zombies (RFC-0020 §5) in Britain's cemetery, about 150 tiles north-west of
+/// the birth tile, so a new character meets them only when it goes looking.
 fn default_creatures() -> Vec<CreatureSpawn> {
     let rule = |name: &str, body, x, y, range, count, temper| CreatureSpawn {
         name: name.to_string(),
@@ -477,6 +479,8 @@ fn default_creatures() -> Vec<CreatureSpawn> {
     vec![
         rule("a rabbit", 205, 1500, 1622, 6, 4, Temper::Timid),
         rule("a cat", 201, 1490, 1634, 4, 2, Temper::Calm),
+        rule("a skeleton", 50, 1367, 1474, 6, 3, Temper::Aggressive),
+        rule("a zombie", 3, 1367, 1474, 6, 2, Temper::Aggressive),
     ]
 }
 
