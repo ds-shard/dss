@@ -2,10 +2,10 @@
 
 use rusqlite::Connection;
 use uo_ecsr::{
-    CausalRecord, CharacterLook, CollectiveRole, CommandRejection, ComponentKind, CrisisStage,
-    DocumentPlacement, DropTarget, EcsrWorld, Fact, GameCommand, Hue, MarkKind, MaterialProps,
-    MindAction, MindTier, RelationData, RelationKind, RelationTarget, SnapshotComponent,
-    SnapshotRelation, SocialRelation, Stats, StimulusKind, Temper, WornLook,
+    CausalRecord, CharacterLook, CollectiveRole, CommandRejection, ComponentKind, CreatureStats,
+    CrisisStage, DamageRange, DocumentPlacement, DropTarget, EcsrWorld, Fact, GameCommand, Hue,
+    MarkKind, MaterialProps, MindAction, MindTier, RelationData, RelationKind, RelationTarget,
+    SnapshotComponent, SnapshotRelation, SocialRelation, Stats, StimulusKind, Temper, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock, Stat};
 
@@ -677,6 +677,16 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
                 home: Point3D::new(1495, 1629, 10),
                 range: 8,
                 temper: Temper::Timid,
+                stats: Some(CreatureStats {
+                    hits: 5,
+                    stats: Stats {
+                        str_val: 8,
+                        dex_val: 32,
+                        int_val: 10,
+                    },
+                    damage: DamageRange { min: 1, max: 1 },
+                    skills: vec![(43, 75)],
+                }),
             },
             Ok(()),
         ),
@@ -1097,7 +1107,8 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             concat!(
                 r#"{"name":"a rabbit","body":205,"hue":0,"facet":1,"#,
                 r#""at":{"x":1497,"y":1630,"z":10},"home":{"x":1495,"y":1629,"z":10},"#,
-                r#""range":8,"temper":"timid","result":"ok"}"#
+                r#""range":8,"temper":"timid","stats":{"hits":5,"str":8,"dex":32,"int":10,"#,
+                r#""damage":[1,1],"skills":[{"skill":43,"base":75}]},"result":"ok"}"#
             ),
             concat!(
                 r#"{"item_type":"GoldCoin","name":"gold coin","graphic":3821,"hue":0,"#,
