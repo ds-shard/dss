@@ -32,6 +32,11 @@ port = 2593
 # to 31 (darkest); 12 is a deep night and 26 a dungeon. Leave it out to follow the clock.
 # season = "summer"
 # light = 12
+#
+# Rain and snow (RFC-0024 §3) fall over the ice island, around the entrances of Covetous and
+# Despise, and under fifteen storms that drift across Felucca and Trammel; never in a dungeon.
+# Each town and dungeon plays its music. `weather = false` keeps the sky dry.
+# weather = true
 
 # Creatures the shard plays by itself (RFC-0019). Each [[creatures]] table keeps `count` of
 # one kind alive within `range` tiles of its home (x, y on map `facet`, 0 = Felucca). They
