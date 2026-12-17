@@ -779,6 +779,85 @@ pub const SKILL_COUNT: usize = 58;
 /// Highest base value a skill reaches without a power scroll, in tenths (`100.0`).
 pub const SKILL_CAP: u16 = 1000;
 
+/// The skills' names by zero-based id, as the client's skill window shows them.
+pub const SKILL_NAMES: [&str; SKILL_COUNT] = [
+    "Alchemy",
+    "Anatomy",
+    "Animal Lore",
+    "Item Identification",
+    "Arms Lore",
+    "Parrying",
+    "Begging",
+    "Blacksmithy",
+    "Bowcraft/Fletching",
+    "Peacemaking",
+    "Camping",
+    "Carpentry",
+    "Cartography",
+    "Cooking",
+    "Detecting Hidden",
+    "Discordance",
+    "Evaluating Intelligence",
+    "Healing",
+    "Fishing",
+    "Forensic Evaluation",
+    "Herding",
+    "Hiding",
+    "Provocation",
+    "Inscription",
+    "Lockpicking",
+    "Magery",
+    "Resisting Spells",
+    "Tactics",
+    "Snooping",
+    "Musicianship",
+    "Poisoning",
+    "Archery",
+    "Spirit Speak",
+    "Stealing",
+    "Tailoring",
+    "Animal Taming",
+    "Taste Identification",
+    "Tinkering",
+    "Tracking",
+    "Veterinary",
+    "Swordsmanship",
+    "Mace Fighting",
+    "Fencing",
+    "Wrestling",
+    "Lumberjacking",
+    "Mining",
+    "Meditation",
+    "Stealth",
+    "Remove Trap",
+    "Necromancy",
+    "Focus",
+    "Chivalry",
+    "Bushido",
+    "Ninjitsu",
+    "Spellweaving",
+    "Mysticism",
+    "Imbuing",
+    "Throwing",
+];
+
+/// The zero-based id of the skill called `name`, ignoring case and taking `_` for a space
+/// (`"wrestling"`, `"Animal_Lore"`, `"resisting spells"`); `"bowcraft"` and `"fletching"`
+/// both name Bowcraft/Fletching.
+#[must_use]
+pub fn skill_id(name: &str) -> Option<u8> {
+    let wanted = name.trim().replace('_', " ");
+    SKILL_NAMES
+        .iter()
+        .position(|skill| {
+            skill.eq_ignore_ascii_case(&wanted)
+                || skill
+                    .split('/')
+                    .any(|part| part.eq_ignore_ascii_case(&wanted))
+        })
+        .and_then(|id| u8::try_from(id).ok())
+}
+
 /// Highest sum of a character's base skills, in tenths (`700.0`). A skill stops rising once
 /// the total reaches it, unless another skill set to fall makes room (RFC-0015 phase 2).
 pub const SKILL_TOTAL_CAP: u32 = 7000;
@@ -811,6 +890,45 @@ impl SkillLock {
     #[must_use]
     pub fn from_wire(raw: u8) -> Option<Self> {
         Self::ALL.into_iter().find(|lock| lock.to_wire() == raw)
+    }
+}
+
+/// Highest sum of a character's three stats (`225`, the classic cap). A stat stops rising once
+/// the sum reaches it, unless another stat set to fall makes room (RFC-0015 phase 2).
+pub const STAT_CAP: u16 = 225;
+
+/// Highest value one stat reaches by use (`100`, before Lord Blackthorn's Revenge).
+pub const STAT_MAX: u16 = 100;
+
+/// A stat never falls to or below this value to make room for another.
+pub const STAT_FLOOR: u16 = 10;
+
+/// One of a character's three stats, numbered as the client's status gump numbers them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub enum Stat {
+    /// Strength (`0x00`).
+    Str = 0x00,
+    /// Dexterity (`0x01`).
+    Dex = 0x01,
+    /// Intelligence (`0x02`).
+    Int = 0x02,
+}
+
+impl Stat {
+    /// Every stat, in wire order.
+    pub const ALL: [Self; 3] = [Self::Str, Self::Dex, Self::Int];
+
+    /// The stat byte on the wire.
+    #[must_use]
+    pub const fn to_wire(self) -> u8 {
+        self as u8
+    }
+
+    /// The stat for a wire byte, or `None` for a byte that names none.
+    #[must_use]
+    pub fn from_wire(raw: u8) -> Option<Self> {
+        Self::ALL.into_iter().find(|stat| stat.to_wire() == raw)
     }
 }
 
@@ -852,6 +970,19 @@ impl MoveSequence {
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skills_are_found_by_name() {
+        assert_eq!(skill_id("Alchemy"), Some(0));
+        assert_eq!(skill_id("wrestling"), Some(43));
+        assert_eq!(skill_id("TACTICS"), Some(27));
+        assert_eq!(skill_id("resisting_spells"), Some(26));
+        assert_eq!(skill_id("Animal Lore"), Some(2));
+        assert_eq!(skill_id("fletching"), Some(8));
+        assert_eq!(skill_id("meditation"), Some(46));
+        assert_eq!(skill_id("Throwing"), Some(57));
+        assert_eq!(skill_id("juggling"), None);
+    }
 
     #[test]
     fn serial_ranges_match_uo_spec() {

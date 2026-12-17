@@ -154,6 +154,7 @@ async fn counterfactual_mirror_entanglement_rupture_vs_severing() -> Result<(), 
             home: warden_pos,
             range: 2,
             temper: uo_world::Temper::Calm,
+            stats: None,
         })
         .map_err(|e| format!("{e:?}"))?
         .ok_or("warden serial")?;

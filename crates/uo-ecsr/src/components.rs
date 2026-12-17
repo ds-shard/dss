@@ -2,8 +2,8 @@
 
 use flecs_ecs::prelude::*;
 use uo_types::{
-    Direction, Facet, Layer, Notoriety, Point3D, SKILL_CAP, SKILL_COUNT, SKILL_TOTAL_CAP, Serial,
-    SkillLock,
+    Direction, Facet, Layer, Notoriety, Point3D, SKILL_CAP, SKILL_COUNT, SKILL_TOTAL_CAP, STAT_CAP,
+    STAT_FLOOR, STAT_MAX, Serial, SkillLock, Stat,
 };
 
 /// Marker tag identifying a Mobile entity.
@@ -266,6 +266,69 @@ impl Default for Stats {
     }
 }
 
+impl Stats {
+    /// One stat's value.
+    #[must_use]
+    pub const fn get(&self, stat: Stat) -> u16 {
+        match stat {
+            Stat::Str => self.str_val,
+            Stat::Dex => self.dex_val,
+            Stat::Int => self.int_val,
+        }
+    }
+
+    fn get_mut(&mut self, stat: Stat) -> &mut u16 {
+        match stat {
+            Stat::Str => &mut self.str_val,
+            Stat::Dex => &mut self.dex_val,
+            Stat::Int => &mut self.int_val,
+        }
+    }
+
+    /// The sum of the three stats.
+    #[must_use]
+    pub fn total(&self) -> u16 {
+        self.str_val
+            .saturating_add(self.dex_val)
+            .saturating_add(self.int_val)
+    }
+
+    /// The stats after `stat` gains one point with `locks` (Str, Dex, Int), or `None` when
+    /// nothing would change (RFC-0015 phase 2).
+    ///
+    /// With `atrophy`, or once the sum is at [`STAT_CAP`], one of the other two stats that is
+    /// locked [`SkillLock::Down`] and above [`STAT_FLOOR`] falls a point first: the lower of
+    /// the two when both can. Then `stat` rises a point if it is locked [`SkillLock::Up`],
+    /// under [`STAT_MAX`] and the sum is under [`STAT_CAP`].
+    #[must_use]
+    pub fn gain(&self, stat: Stat, atrophy: bool, locks: [SkillLock; 3]) -> Option<Self> {
+        let lock = |stat: Stat| locks[usize::from(stat.to_wire())];
+        let mut next = *self;
+        if atrophy || next.total() >= STAT_CAP {
+            let can_lower = |stats: &Self, other: Stat| {
+                lock(other) == SkillLock::Down && stats.get(other) > STAT_FLOOR
+            };
+            let mut others = Stat::ALL.into_iter().filter(|other| *other != stat);
+            if let (Some(first), Some(second)) = (others.next(), others.next()) {
+                let falls = if can_lower(&next, first)
+                    && (next.get(first) < next.get(second) || !can_lower(&next, second))
+                {
+                    Some(first)
+                } else {
+                    can_lower(&next, second).then_some(second)
+                };
+                if let Some(falls) = falls {
+                    *next.get_mut(falls) -= 1;
+                }
+            }
+        }
+        if lock(stat) == SkillLock::Up && next.get(stat) < STAT_MAX && next.total() < STAT_CAP {
+            *next.get_mut(stat) += 1;
+        }
+        (next != *self).then_some(next)
+    }
+}
+
 /// Current and maximum resource pools.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Vitals {
@@ -312,6 +375,26 @@ pub struct SkillValue {
     pub base: u16,
     /// Which way the skill may move.
     pub lock: SkillLock,
+}
+
+/// The arrows beside Str, Dex and Int in a player's status gump (RFC-0015 §5). A mobile
+/// without its own `StatLocks` has every stat free to rise.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StatLocks(pub [SkillLock; 3]);
+
+impl StatLocks {
+    /// The lock of `stat`.
+    #[must_use]
+    pub const fn get(&self, stat: Stat) -> SkillLock {
+        self.0[stat.to_wire() as usize]
+    }
+
+    /// The locks with `stat` set to `lock`.
+    #[must_use]
+    pub const fn with(mut self, stat: Stat, lock: SkillLock) -> Self {
+        self.0[stat.to_wire() as usize] = lock;
+        self
+    }
 }
 
 /// A mobile's skills, indexed by zero-based skill id (RFC-0015). A mobile without its own
@@ -384,6 +467,14 @@ pub struct Dead {
     pub hue: u16,
 }
 
+/// The most a mobile can eat: it is full (ModernUO `Mobile.Hunger`).
+pub const HUNGER_MAX: u8 = 20;
+
+/// How fed a mobile is, from `0` (starving) to [`HUNGER_MAX`] (full), as ModernUO keeps it.
+/// Owned by each mobile; a mobile without one is full (basic parity front 8).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hunger(pub u8);
+
 /// Marks a mobile the shard plays by itself: a creature (RFC-0019). It wanders within
 /// `range` tiles of `home`, where its spawn rule placed it. Saved, logged and rewound with the
 /// creature, so a creature keeps its home across restarts and replays.
@@ -395,6 +486,33 @@ pub struct Creature {
     pub range: u8,
     /// How it reacts to a player coming near (RFC-0020).
     pub temper: Temper,
+    /// The hits its blows deal before Tactics and Strength, from its spawn rule; `None`
+    /// fights with fists (RFC-0023 §11).
+    pub damage: Option<DamageRange>,
+}
+
+/// The hits a blow deals before Tactics and Strength: `min` to `max`, both included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DamageRange {
+    /// Least damage.
+    pub min: u16,
+    /// Most damage (at least `min`).
+    pub max: u16,
+}
+
+/// What a creature is made of, from its spawn rule (RFC-0023 §11): its hits, attributes, the
+/// damage of its blows and its skills. It spawns with full hits, as much stamina as
+/// Dexterity and as much mana as Intelligence, as in ModernUO.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreatureStats {
+    /// Max hits.
+    pub hits: u16,
+    /// Strength, Dexterity and Intelligence.
+    pub stats: Stats,
+    /// The damage of its blows.
+    pub damage: DamageRange,
+    /// Base values in tenths by zero-based skill id, sorted by id; skills left out are `0.0`.
+    pub skills: Vec<(u8, u16)>,
 }
 
 /// How a creature reacts to a player coming near (RFC-0020): its reflex, a rule with no model
@@ -956,4 +1074,70 @@ pub struct AuthoritySeal {
     pub intact: bool,
     /// `None` for an authentic seal; `Some(q)` (`0..=1000`) for a counterfeit seal's quality.
     pub forged_quality: Option<u16>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const UP: [SkillLock; 3] = [SkillLock::Up; 3];
+
+    fn stats(str_val: u16, dex_val: u16, int_val: u16) -> Stats {
+        Stats {
+            str_val,
+            dex_val,
+            int_val,
+        }
+    }
+
+    #[test]
+    fn a_stat_rises_a_point_under_its_max_and_the_cap() {
+        assert_eq!(
+            stats(50, 20, 10).gain(Stat::Dex, false, UP),
+            Some(stats(50, 21, 10))
+        );
+        assert_eq!(stats(STAT_MAX, 20, 10).gain(Stat::Str, false, UP), None);
+        assert_eq!(stats(100, 100, 25).gain(Stat::Int, true, UP), None);
+    }
+
+    #[test]
+    fn only_a_stat_set_to_rise_rises() {
+        let locks = [SkillLock::Locked, SkillLock::Down, SkillLock::Up];
+        assert_eq!(stats(50, 20, 10).gain(Stat::Str, false, locks), None);
+        assert_eq!(stats(50, 20, 10).gain(Stat::Dex, false, locks), None);
+        assert_eq!(
+            stats(50, 20, 10).gain(Stat::Int, false, locks),
+            Some(stats(50, 20, 11))
+        );
+    }
+
+    #[test]
+    fn a_stat_set_to_fall_makes_room_at_the_cap_or_with_atrophy() {
+        let locks = [SkillLock::Up, SkillLock::Down, SkillLock::Down];
+        assert_eq!(
+            stats(100, 75, 50).gain(Stat::Str, false, locks),
+            Some(stats(100, 75, 49)),
+            "at the cap a stat set to fall gives way even when Str is at its max"
+        );
+        assert_eq!(
+            stats(90, 75, 60).gain(Stat::Str, false, locks),
+            Some(stats(91, 75, 59)),
+            "at the cap the lower of the two stats set to fall gives way"
+        );
+        assert_eq!(
+            stats(50, 30, 40).gain(Stat::Str, true, locks),
+            Some(stats(51, 29, 40)),
+            "atrophy lowers one even under the cap"
+        );
+        assert_eq!(
+            stats(90, 10, 125).gain(Stat::Str, false, locks),
+            Some(stats(91, 10, 124)),
+            "a stat at the floor never falls"
+        );
+        assert_eq!(
+            stats(95, 10, 10).gain(Stat::Str, true, locks),
+            Some(stats(96, 10, 10)),
+            "nothing left to fall"
+        );
+    }
 }

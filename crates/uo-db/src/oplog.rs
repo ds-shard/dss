@@ -29,11 +29,12 @@ use std::fmt;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uo_ecsr::{
-    CausalRecord, CharacterLook, CommandRejection, ComponentKind, DocumentPlacement, DropTarget,
-    Fact, GameCommand, GoldTaken, MATERIAL_SCALE_MAX, MindAction, RelationKind, RelationTarget,
-    SnapshotRelation, SocialRelation, Stats, StimulusKind, WareBought, WorldSnapshot, WornLook,
+    CausalRecord, CharacterLook, CommandRejection, ComponentKind, CreatureStats, DamageRange,
+    DocumentPlacement, DropTarget, Fact, GameCommand, GoldTaken, MATERIAL_SCALE_MAX, MindAction,
+    RelationKind, RelationTarget, SnapshotRelation, SocialRelation, Stats, StimulusKind,
+    WareBought, WorldSnapshot, WornLook,
 };
-use uo_types::{Direction, Facet, Layer, SKILL_COUNT, SkillLock};
+use uo_types::{Direction, Facet, Layer, SKILL_COUNT, SkillLock, Stat};
 
 use crate::WorldDb;
 use crate::branch::active_branch;
@@ -295,8 +296,14 @@ enum CommandKind {
     PerturbMirror = 163,
     StepMirrorPhase = 164,
     GainSkill = 170,
-    SpawnNpc = 180,
-    Buy = 181,
+    GainStat = 171,
+    SetStatLock = 172,
+    ConsumeItem = 180,
+    Restore = 181,
+    Eat = 182,
+    GrowHungry = 183,
+    SpawnNpc = 190,
+    Buy = 191,
 }
 
 impl CommandKind {
@@ -319,6 +326,12 @@ impl CommandKind {
             GameCommand::DeleteCharacter { .. } => Self::DeleteCharacter,
             GameCommand::SetSkillLock { .. } => Self::SetSkillLock,
             GameCommand::GainSkill { .. } => Self::GainSkill,
+            GameCommand::GainStat { .. } => Self::GainStat,
+            GameCommand::SetStatLock { .. } => Self::SetStatLock,
+            GameCommand::ConsumeItem { .. } => Self::ConsumeItem,
+            GameCommand::Restore { .. } => Self::Restore,
+            GameCommand::Eat { .. } => Self::Eat,
+            GameCommand::GrowHungry { .. } => Self::GrowHungry,
             GameCommand::SpawnCreature { .. } => Self::SpawnCreature,
             GameCommand::SpawnNpc { .. } => Self::SpawnNpc,
             GameCommand::Buy { .. } => Self::Buy,
@@ -415,8 +428,14 @@ impl CommandKind {
             163 => Self::PerturbMirror,
             164 => Self::StepMirrorPhase,
             170 => Self::GainSkill,
-            180 => Self::SpawnNpc,
-            181 => Self::Buy,
+            171 => Self::GainStat,
+            172 => Self::SetStatLock,
+            180 => Self::ConsumeItem,
+            181 => Self::Restore,
+            182 => Self::Eat,
+            183 => Self::GrowHungry,
+            190 => Self::SpawnNpc,
+            191 => Self::Buy,
             _ => return None,
         })
     }
@@ -501,6 +520,69 @@ struct GainSkillJson {
     result: String,
 }
 
+/// `{"mobile": "0x00000001", "stat": 0, "atrophy": false, "result": "ok"}`; `stat` is the wire
+/// code (0 Str, 1 Dex, 2 Int).
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GainStatJson {
+    mobile: String,
+    stat: u8,
+    atrophy: bool,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "item": "0x40000002", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConsumeItemJson {
+    mobile: String,
+    item: String,
+    result: String,
+}
+
+/// `{"actor": "0x00000001", "patient": "0x00000002", "hits": 12, "stam": 0, "mana": 0,
+/// "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RestoreJson {
+    actor: String,
+    patient: String,
+    hits: u16,
+    stam: u16,
+    mana: u16,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "item": "0x40000002", "fill": 3, "stam": 7, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EatJson {
+    mobile: String,
+    item: String,
+    fill: u8,
+    stam: u16,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GrowHungryJson {
+    mobile: String,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "stat": 2, "lock": 1, "result": "ok"}`; `stat` and `lock` are
+/// the wire codes.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetStatLockJson {
+    mobile: String,
+    stat: u8,
+    lock: u8,
+    result: String,
+}
+
 /// `{"name": "a rabbit", "body": 205, "hue": 0, "facet": 0, "at": {...}, "home": {...},
 /// "range": 8, "temper": "timid", "result": "ok"}`; `facet` is the map id, and `temper` is
 /// left out for a calm creature (rows from before RFC-0020 read as calm).
@@ -516,6 +598,8 @@ struct SpawnCreatureJson {
     range: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     temper: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stats: Option<CreatureStatsJson>,
     result: String,
 }
 
@@ -533,6 +617,69 @@ struct SpawnNpcJson {
     range: u8,
     outfit: Vec<WornLookJson>,
     result: String,
+}
+
+/// `{"hits": 6, "str": 9, "dex": 35, "int": 5, "damage": [1, 1], "skills": [...]}`: what a
+/// creature is made of (RFC-0023 §11); `skills` is left out when it has none.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreatureStatsJson {
+    hits: u16,
+    #[serde(rename = "str")]
+    strength: u16,
+    #[serde(rename = "dex")]
+    dexterity: u16,
+    #[serde(rename = "int")]
+    intelligence: u16,
+    damage: [u16; 2],
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    skills: Vec<StartingSkillJson>,
+}
+
+impl From<&CreatureStats> for CreatureStatsJson {
+    fn from(stats: &CreatureStats) -> Self {
+        Self {
+            hits: stats.hits,
+            strength: stats.stats.str_val,
+            dexterity: stats.stats.dex_val,
+            intelligence: stats.stats.int_val,
+            damage: [stats.damage.min, stats.damage.max],
+            skills: stats
+                .skills
+                .iter()
+                .map(|&(skill, base)| StartingSkillJson { skill, base })
+                .collect(),
+        }
+    }
+}
+
+impl CreatureStatsJson {
+    fn into_stats(self) -> Result<CreatureStats, String> {
+        let skills = self
+            .skills
+            .into_iter()
+            .map(|entry| {
+                if usize::from(entry.skill) < SKILL_COUNT {
+                    Ok((entry.skill, entry.base))
+                } else {
+                    Err(format!("unknown skill {}", entry.skill))
+                }
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(CreatureStats {
+            hits: self.hits,
+            stats: Stats {
+                str_val: self.strength,
+                dex_val: self.dexterity,
+                int_val: self.intelligence,
+            },
+            damage: DamageRange {
+                min: self.damage[0],
+                max: self.damage[1],
+            },
+            skills,
+        })
+    }
 }
 
 /// `{"item_type": "GoldCoin", "name": "gold coin", "graphic": 3821, "hue": 0, "weight": 0,
@@ -2099,6 +2246,7 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             home,
             range,
             temper,
+            stats,
         } => serde_json::to_vec(&SpawnCreatureJson {
             name: name.clone(),
             body: *body,
@@ -2108,6 +2256,7 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             home: (*home).into(),
             range: *range,
             temper: temper_json(*temper),
+            stats: stats.as_ref().map(CreatureStatsJson::from),
             result,
         }),
         GameCommand::SpawnNpc {
@@ -2230,6 +2379,57 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             skill: *skill,
             amount: *amount,
             lower: *lower,
+            result,
+        }),
+        GameCommand::SetStatLock { mobile, stat, lock } => serde_json::to_vec(&SetStatLockJson {
+            mobile: mobile.to_string(),
+            stat: stat.to_wire(),
+            lock: lock.to_wire(),
+            result,
+        }),
+        GameCommand::GainStat {
+            mobile,
+            stat,
+            atrophy,
+        } => serde_json::to_vec(&GainStatJson {
+            mobile: mobile.to_string(),
+            stat: stat.to_wire(),
+            atrophy: *atrophy,
+            result,
+        }),
+        GameCommand::ConsumeItem { mobile, item } => serde_json::to_vec(&ConsumeItemJson {
+            mobile: mobile.to_string(),
+            item: item.to_string(),
+            result,
+        }),
+        GameCommand::Restore {
+            actor,
+            patient,
+            hits,
+            stam,
+            mana,
+        } => serde_json::to_vec(&RestoreJson {
+            actor: actor.to_string(),
+            patient: patient.to_string(),
+            hits: *hits,
+            stam: *stam,
+            mana: *mana,
+            result,
+        }),
+        GameCommand::Eat {
+            mobile,
+            item,
+            fill,
+            stam,
+        } => serde_json::to_vec(&EatJson {
+            mobile: mobile.to_string(),
+            item: item.to_string(),
+            fill: *fill,
+            stam: *stam,
+            result,
+        }),
+        GameCommand::GrowHungry { mobile } => serde_json::to_vec(&GrowHungryJson {
+            mobile: mobile.to_string(),
             result,
         }),
         GameCommand::StepMirrorPhase { decay } => serde_json::to_vec(&StepMirrorPhaseJson {
@@ -2768,6 +2968,11 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                 .ok_or_else(|| context.error(format_args!("unknown facet {}", json.facet)))?;
             let temper = temper_from_json(json.temper.as_deref(), "temper")
                 .map_err(|err| context.wrap(err))?;
+            let stats = json
+                .stats
+                .map(CreatureStatsJson::into_stats)
+                .transpose()
+                .map_err(|err| context.error(err))?;
             CommandRecord {
                 command: GameCommand::SpawnCreature {
                     name: json.name,
@@ -2778,6 +2983,7 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                     home: json.home.into(),
                     range: json.range,
                     temper,
+                    stats,
                 },
                 result: result(&json.result)?,
             }
@@ -2927,6 +3133,78 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                     skill: json.skill,
                     amount: json.amount,
                     lower: json.lower,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::SetStatLock => {
+            let json: SetStatLockJson = parse_payload(payload, context)?;
+            let stat = Stat::from_wire(json.stat)
+                .ok_or_else(|| context.error(format_args!("unknown stat {}", json.stat)))?;
+            let lock = SkillLock::from_wire(json.lock)
+                .ok_or_else(|| context.error(format_args!("unknown stat lock {}", json.lock)))?;
+            CommandRecord {
+                command: GameCommand::SetStatLock {
+                    mobile: serial(&json.mobile)?,
+                    stat,
+                    lock,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::GainStat => {
+            let json: GainStatJson = parse_payload(payload, context)?;
+            let stat = Stat::from_wire(json.stat)
+                .ok_or_else(|| context.error(format_args!("unknown stat {}", json.stat)))?;
+            CommandRecord {
+                command: GameCommand::GainStat {
+                    mobile: serial(&json.mobile)?,
+                    stat,
+                    atrophy: json.atrophy,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::ConsumeItem => {
+            let json: ConsumeItemJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::ConsumeItem {
+                    mobile: serial(&json.mobile)?,
+                    item: serial(&json.item)?,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::Restore => {
+            let json: RestoreJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::Restore {
+                    actor: serial(&json.actor)?,
+                    patient: serial(&json.patient)?,
+                    hits: json.hits,
+                    stam: json.stam,
+                    mana: json.mana,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::Eat => {
+            let json: EatJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::Eat {
+                    mobile: serial(&json.mobile)?,
+                    item: serial(&json.item)?,
+                    fill: json.fill,
+                    stam: json.stam,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::GrowHungry => {
+            let json: GrowHungryJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::GrowHungry {
+                    mobile: serial(&json.mobile)?,
                 },
                 result: result(&json.result)?,
             }

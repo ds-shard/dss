@@ -8,10 +8,11 @@
 //! Commands address mobiles by [`Serial`] and never carry a Flecs `Entity` id or a network
 //! session. Connection plumbing (ping, seed, auth relay) is not a command.
 
-use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock};
+use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock, Stat};
 
 use crate::components::{
-    CollectiveRole, CrisisStage, MarkKind, MaterialProps, MindTier, Stats, StimulusKind, Temper,
+    CollectiveRole, CreatureStats, CrisisStage, MarkKind, MaterialProps, MindTier, Stats,
+    StimulusKind, Temper,
 };
 use crate::snapshot::RelationKind;
 
@@ -34,7 +35,7 @@ pub enum DropTarget {
         pos: Option<Point3D>,
     },
     /// Onto `stack`, an item of the same type and hue, which takes the held item's units; the
-    /// held item is gone (RFC-0024 §1).
+    /// held item is gone (RFC-0025 §1).
     Stack {
         /// The stack it joins.
         stack: Serial,
@@ -94,7 +95,7 @@ pub struct WornLook {
     pub hue: u16,
 }
 
-/// Gold a buyer pays out of one of its piles (RFC-0025 §4).
+/// Gold a buyer pays out of one of its piles (RFC-0026 §4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GoldTaken {
     /// The pile.
@@ -103,7 +104,7 @@ pub struct GoldTaken {
     pub amount: u16,
 }
 
-/// A new stack a buyer gets (RFC-0025 §4).
+/// A new stack a buyer gets (RFC-0026 §4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WareBought {
     /// Its item type.
@@ -184,6 +185,26 @@ pub enum GameCommand {
         /// Whether the first skill set to fall gives up `amount` first.
         lower: bool,
     },
+    /// The arrow beside a stat in a player's status gump was changed (RFC-0015 §5).
+    SetStatLock {
+        /// The mobile.
+        mobile: Serial,
+        /// The stat.
+        stat: Stat,
+        /// The new lock.
+        lock: SkillLock,
+    },
+    /// A mobile's stat gains a point from the use of a skill (RFC-0015 phase 2). The shard
+    /// rolls it and whether another stat set to fall gives way; the world applies
+    /// [`crate::Stats::gain`].
+    GainStat {
+        /// The mobile.
+        mobile: Serial,
+        /// The stat that rises.
+        stat: Stat,
+        /// Whether another stat set to fall gives up a point first, even under the cap.
+        atrophy: bool,
+    },
     /// The shard spawns a creature it plays by itself (RFC-0019). The spawn rule already chose
     /// the tile (Z included), so a replay puts it in the same place whatever terrain it has.
     SpawnCreature {
@@ -203,8 +224,11 @@ pub enum GameCommand {
         range: u8,
         /// How it reacts to a player coming near (RFC-0020).
         temper: Temper,
+        /// Its hits, attributes, damage and skills from its rule (RFC-0023 §11); `None` keeps
+        /// the defaults (100 hits, fists, no skills), as for creatures logged before.
+        stats: Option<CreatureStats>,
     },
-    /// The shard spawns a person it plays (RFC-0025): a creature that wanders around `home`
+    /// The shard spawns a person it plays (RFC-0026): a creature that wanders around `home`
     /// like a calm one, wears `outfit`, and is invulnerable. The spawn rule already chose the
     /// tile.
     SpawnNpc {
@@ -225,7 +249,7 @@ pub enum GameCommand {
         /// What it wears, one item a layer.
         outfit: Vec<WornLook>,
     },
-    /// A player buys from a vendor (RFC-0025 §4): the units in `paid` leave its gold piles and
+    /// A player buys from a vendor (RFC-0026 §4): the units in `paid` leave its gold piles and
     /// the stacks in `wares` go into `into`, its backpack, all or nothing. The shard already
     /// priced the order, chose the piles and the spots, so a replay neither prices nor looks.
     Buy {
@@ -324,7 +348,7 @@ pub enum GameCommand {
         /// Mana gained.
         mana: u16,
     },
-    /// A mobile spends stamina: walking while it carries more than it can (RFC-0024 §2). The
+    /// A mobile spends stamina: walking while it carries more than it can (RFC-0025 §2). The
     /// planner works out the loss from the weight; the command carries it, floored at 0.
     /// Refused for a ghost.
     Tire {
@@ -332,6 +356,50 @@ pub enum GameCommand {
         mobile: Serial,
         /// Stamina spent.
         stam: u16,
+    },
+    /// `mobile` uses up one unit of `item`: a bandage applied, a potion drunk, food eaten
+    /// (basic parity front 8). A stack loses one; the last unit is despawned. The shard checks
+    /// that the item is in the mobile's reach before it asks.
+    ConsumeItem {
+        /// Who uses it.
+        mobile: Serial,
+        /// What is used up.
+        item: Serial,
+    },
+    /// `patient` gets back hits, stamina and mana from something `actor` did: a bandage
+    /// applied, a potion drunk (basic parity front 8). The shard rolled the amounts; the command
+    /// carries them, each capped at its pool's max, so a replay never rolls. Refused for a
+    /// ghost.
+    Restore {
+        /// Who heals: the healer, or the drinker for a potion.
+        actor: Serial,
+        /// Who gets the points back.
+        patient: Serial,
+        /// Hits restored.
+        hits: u16,
+        /// Stamina restored.
+        stam: u16,
+        /// Mana restored.
+        mana: u16,
+    },
+    /// `mobile` eats one unit of `item` (basic parity front 8): it is `fill` less hungry, up
+    /// to full, and gets `stam` stamina back. The shard knows how filling the food is and
+    /// rolled the stamina; refused for a ghost or a mobile already full.
+    Eat {
+        /// Who eats.
+        mobile: Serial,
+        /// The food, one unit of which is used up.
+        item: Serial,
+        /// How much less hungry it gets.
+        fill: u8,
+        /// Stamina it gets back.
+        stam: u16,
+    },
+    /// `mobile` grows one step hungrier with time (ModernUO's food decay, basic parity front
+    /// 8). Refused once it is starving.
+    GrowHungry {
+        /// Who grows hungry.
+        mobile: Serial,
     },
     /// A corpse decays: it and everything in it are despawned (RFC-0023).
     DecayCorpse {
@@ -562,7 +630,7 @@ pub enum GameCommand {
         mobile: Serial,
         /// Item being lifted.
         item: Serial,
-        /// Units lifted from a stack; fewer than it holds splits it (RFC-0024 §1). `None` lifts
+        /// Units lifted from a stack; fewer than it holds splits it (RFC-0025 §1). `None` lifts
         /// it all.
         amount: Option<u16>,
     },
@@ -824,11 +892,16 @@ impl GameCommand {
             | Self::Move { mobile, .. }
             | Self::SetSkillLock { mobile, .. }
             | Self::GainSkill { mobile, .. }
+            | Self::GainStat { mobile, .. }
+            | Self::SetStatLock { mobile, .. }
             | Self::SetWarMode { mobile, .. }
             | Self::Attack { mobile, .. }
             | Self::Resurrect { mobile }
             | Self::Regenerate { mobile, .. }
             | Self::Tire { mobile, .. }
+            | Self::ConsumeItem { mobile, .. }
+            | Self::Eat { mobile, .. }
+            | Self::GrowHungry { mobile }
             | Self::Buy { buyer: mobile, .. }
             | Self::LiftItem { mobile, .. }
             | Self::DropItem { mobile, .. }
@@ -838,6 +911,7 @@ impl GameCommand {
             Self::ForgeDocument { forger, .. } => Some(*forger),
             Self::BreakSeal { actor, .. } | Self::DestroyDocument { actor, .. } => Some(*actor),
             Self::Strike { attacker, .. } => Some(*attacker),
+            Self::Restore { actor, .. } => Some(*actor),
             Self::VerifyClaim { verifier, .. } => Some(*verifier),
         }
     }
@@ -900,6 +974,7 @@ mod tests {
                 home: Point3D::new(1, 2, 0),
                 range: 4,
                 temper: Temper::Timid,
+                stats: None,
             }
             .actor(),
             None
@@ -956,11 +1031,50 @@ mod tests {
         );
         assert_eq!(GameCommand::Tire { mobile, stam: 5 }.actor(), Some(mobile));
         assert_eq!(
+            GameCommand::ConsumeItem {
+                mobile,
+                item: Serial::new(0x4000_0001),
+            }
+            .actor(),
+            Some(mobile)
+        );
+        assert_eq!(
+            GameCommand::Restore {
+                actor: mobile,
+                patient: Serial::new(8),
+                hits: 5,
+                stam: 0,
+                mana: 0,
+            }
+            .actor(),
+            Some(mobile)
+        );
+        assert_eq!(
+            GameCommand::Eat {
+                mobile,
+                item: Serial::new(0x4000_0001),
+                fill: 3,
+                stam: 7,
+            }
+            .actor(),
+            Some(mobile)
+        );
+        assert_eq!(GameCommand::GrowHungry { mobile }.actor(), Some(mobile));
+        assert_eq!(
             GameCommand::GainSkill {
                 mobile,
                 skill: 43,
                 amount: 1,
                 lower: false
+            }
+            .actor(),
+            Some(mobile)
+        );
+        assert_eq!(
+            GameCommand::GainStat {
+                mobile,
+                stat: Stat::Str,
+                atrophy: false
             }
             .actor(),
             Some(mobile)

@@ -24,7 +24,7 @@ If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same
 | [0012](0012-accounts-and-characters.md) | Accounts with Passwords and Characters That Stay in the World | Accepted |
 | [0013](0013-character-creation.md) | Character Creation, Slots and Deletion | Accepted |
 | [0014](0014-mobiles-in-view.md) | Mobiles in View and What They Wear | Accepted |
-| [0015](0015-skills.md) | Skills: Starting Skills, the Skill Window, Locks and Gains | Accepted |
+| [0015](0015-skills.md) | Skills: Starting Skills, the Skill Window, Locks and Gains of Skills and Stats | Accepted |
 | [0016](0016-names-paperdolls-status.md) | Names, Paperdolls and Status Bars | Accepted |
 | [0017](0017-shard-client.md) | The Shard Client: a ClassicUO Soft Fork Now, a Rust Client Next | Proposed |
 | [0018](0018-minds-off-the-tick.md) | Minds Off the Tick: Tiered AI Actors, Wake-Ups and Dense Relations | Proposed |
@@ -33,5 +33,6 @@ If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same
 | [0021](0021-items-on-the-ground.md) | Items on the Ground | Accepted |
 | [0022](0022-performance-pipeline.md) | A Performance Pipeline That Compares Two Revisions | Accepted |
 | [0023](0023-combat-and-death.md) | Combat and Death | Proposed |
-| [0024](0024-gold-stacks-weight-bank.md) | Gold, Stacks, Weight and the Bank | Proposed |
-| [0025](0025-people-and-vendors.md) | People the Shard Plays: Bankers and Vendors | Proposed |
+| [0024](0024-a-world-to-walk.md) | A World to Walk: Regions, Light, Weather, Doors and Travel | Proposed |
+| [0025](0025-gold-stacks-weight-bank.md) | Gold, Stacks, Weight and the Bank | Proposed |
+| [0026](0026-people-and-vendors.md) | People the Shard Plays: Bankers and Vendors | Proposed |

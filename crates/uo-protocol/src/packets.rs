@@ -16,9 +16,63 @@ use uo_types::packet_table::{
 };
 use uo_types::{
     Capabilities, ClientVersion, Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock,
+    Stat,
 };
 
+/// `0xBF` subcommand a client sends when a stat's lock arrow changes (`0x1A`): a stat byte
+/// and a lock byte.
+pub const STAT_LOCK_SUBCOMMAND: u16 = 0x001A;
+/// `0xBF` subcommand of the extended stats a server sends (`0x19`); its type byte says which.
+pub const EXTENDED_STATS_SUBCOMMAND: u16 = 0x0019;
+/// Type of [`EXTENDED_STATS_SUBCOMMAND`] that carries the stat locks (`2`).
+const STAT_LOCKS_TYPE: u8 = 2;
+
 use crate::codec::{PacketReader, PacketWriter, ProtocolError};
+
+/// What a `0x6C` target cursor is for, as the server asks for it (ModernUO `TargetFlags`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetFlags {
+    /// A neutral cursor (`0x00`): using an item on something.
+    Neutral,
+    /// A harmful cursor (`0x01`): the client warns before targeting an innocent.
+    Harmful,
+    /// A beneficial cursor (`0x02`): healing, curing.
+    Beneficial,
+    /// Takes the client's cursor away (`0x03`).
+    Cancel,
+}
+
+impl TargetFlags {
+    /// Wire byte.
+    #[must_use]
+    pub fn to_wire(self) -> u8 {
+        match self {
+            Self::Neutral => 0,
+            Self::Harmful => 1,
+            Self::Beneficial => 2,
+            Self::Cancel => 3,
+        }
+    }
+
+    /// Decodes the wire byte.
+    #[must_use]
+    pub fn from_wire(raw: u8) -> Option<Self> {
+        match raw {
+            0 => Some(Self::Neutral),
+            1 => Some(Self::Harmful),
+            2 => Some(Self::Beneficial),
+            3 => Some(Self::Cancel),
+            _ => None,
+        }
+    }
+}
+
+/// `0x6C` cursor type of a target that asks for an object (`0x00`).
+pub const TARGET_OBJECT: u8 = 0;
+/// `0x6C` cursor type of a target that also takes a spot on the ground (`0x01`).
+pub const TARGET_GROUND: u8 = 1;
+/// `0x6C` flags byte of a cancelled target (Escape in the client).
+pub const TARGET_CANCEL_FLAGS: u8 = 3;
 
 /// Account Login Rejection (`0x82`) reason codes (ModernUO `ALRReason`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -566,6 +620,27 @@ pub enum ClientPacket {
         /// Bit `0x80000000` was set: the player asks for their own paperdoll.
         paperdoll: bool,
     },
+    /// `0x6C` (19 bytes): the player's answer to a target cursor. `cursor_type` and `flags`
+    /// are echoed raw, as the client sends them; [`Self::is_target_cancel`] tells a cancel.
+    /// ClassicUO writes `z` as a 16-bit value and ModernUO reads its low byte.
+    TargetResponse {
+        /// [`TARGET_OBJECT`] or [`TARGET_GROUND`], as the cursor was asked for.
+        cursor_type: u8,
+        /// The id the server gave the cursor.
+        cursor: u32,
+        /// The cursor's flags; [`TARGET_CANCEL_FLAGS`] when the player pressed Escape.
+        flags: u8,
+        /// The object clicked, or zero on the ground.
+        serial: Serial,
+        /// Tile x (`0xFFFF` on a cancel).
+        x: u16,
+        /// Tile y (`0xFFFF` on a cancel).
+        y: u16,
+        /// Altitude.
+        z: i8,
+        /// Graphic of the static clicked, or zero for land and objects.
+        graphic: u16,
+    },
     /// `0x09` (5 bytes): Single Click on an object, asking for its name.
     SingleClick {
         /// What was clicked.
@@ -610,6 +685,14 @@ pub enum ClientPacket {
         /// Bits the client announces it supports.
         announced: Capabilities,
     },
+    /// `0xBF` sub [`STAT_LOCK_SUBCOMMAND`] (7 bytes): the arrow beside a stat in the status gump
+    /// was changed (RFC-0015 §5).
+    StatLockRequest {
+        /// The stat.
+        stat: Stat,
+        /// The new lock.
+        lock: SkillLock,
+    },
     /// `0xBF` (dynamic): General Information subcommand packet.
     GeneralInfo {
         /// Big-endian subcommand ID (e.g. `0x05` ScreenSize, `0x0B` ClientLanguage).
@@ -624,6 +707,20 @@ pub enum ClientPacket {
         /// Complete raw frame bytes.
         raw: Vec<u8>,
     },
+}
+
+impl ClientPacket {
+    /// Whether this is a `0x6C` answer that cancels the cursor: Escape in the client, which
+    /// ClassicUO sends with flags `3`, a zero serial and `0xFFFF` for x and y (ModernUO checks
+    /// the last three).
+    #[must_use]
+    pub fn is_target_cancel(&self) -> bool {
+        matches!(
+            self,
+            Self::TargetResponse { flags, serial, x, y, .. }
+                if *flags == TARGET_CANCEL_FLAGS || (*x == 0xFFFF && *y == 0xFFFF && serial.0 == 0)
+        )
+    }
 }
 
 /// Typed Server -> Client Ultima Online packets.
@@ -733,6 +830,14 @@ pub enum ServerPacket {
     CapabilitiesAccepted {
         /// Announced bits the server accepted.
         accepted: Capabilities,
+    },
+    /// `0xBF` sub [`EXTENDED_STATS_SUBCOMMAND`] type `2` (12 bytes): the player's own stat locks,
+    /// as the arrows of the status gump show them (RFC-0015 §5).
+    StatLocks {
+        /// The player's mobile.
+        serial: Serial,
+        /// The locks of Str, Dex and Int.
+        locks: [SkillLock; 3],
     },
     /// `0xBF` sub `0x08` (6 bytes): Map / Facet Change.
     MapChange {
@@ -980,12 +1085,66 @@ pub enum ServerPacket {
         /// `2` dead, `1` alive again.
         action: u8,
     },
+    /// `0x89` (dynamic): Corpse Clothing, which items in a corpse it wears and on which layer,
+    /// so the client draws them on the body. Sent with `0x3C` for those items.
+    CorpseClothing {
+        /// The corpse.
+        corpse: Serial,
+        /// Each worn item and its layer, in wire order.
+        items: Vec<(Layer, Serial)>,
+    },
+    /// `0x6C` (19 bytes): Target Cursor. The client shows a cursor and answers with the
+    /// same id; [`TargetFlags::Cancel`] takes the cursor away instead.
+    TargetCursor {
+        /// Whether a spot on the ground may be picked too (cursor type `1`).
+        ground: bool,
+        /// Id the answer carries back.
+        cursor: u32,
+        /// What the cursor is for.
+        flags: TargetFlags,
+    },
     /// `0x54` (12 bytes): Play Sound, a sound effect played once at a place.
     PlaySound {
         /// Sound id (`0x6B` is a cat's attack).
         sound: u16,
         /// Where it plays.
         pos: Point3D,
+    },
+    /// `0x4F` (2 bytes): Global Light Level, how dark the whole screen is: `0` full day, `26`
+    /// as dark as a dungeon (the client draws up to `0x1F`).
+    GlobalLight {
+        /// Light level, `0` brightest.
+        level: u8,
+    },
+    /// `0x4E` (6 bytes): Personal Light Level, light a mobile carries itself (Night Sight,
+    /// light sources), drawn over the global light; `0` adds nothing.
+    PersonalLight {
+        /// The mobile whose light it is.
+        serial: Serial,
+        /// Light level, `0` none.
+        level: u8,
+    },
+    /// `0xBC` (3 bytes): Season, which art the client draws for trees and plants.
+    Season {
+        /// `0` spring, `1` summer, `2` fall, `3` winter, `4` desolation.
+        season: u8,
+        /// Whether the client plays the season's sound when it changes.
+        play_sound: bool,
+    },
+    /// `0x6D` (3 bytes): Play Music, the background tune the client plays, an index into its
+    /// music list (`0x1FFF` stops the music).
+    PlayMusic {
+        /// Music index (ModernUO `MusicName`).
+        music: u16,
+    },
+    /// `0x65` (4 bytes): Set Weather, the rain or snow the client draws.
+    SetWeather {
+        /// `0` rain, `1` fierce storm, `2` snow, `3` a storm brewing; `0xFE` and `0xFF` none.
+        kind: u8,
+        /// How many drops or flakes, up to `70`.
+        density: u8,
+        /// Temperature, a signed byte.
+        temperature: u8,
     },
     /// `0xAE` (dynamic): Unicode Speech / System Message (Big-Endian UTF-16).
     UnicodeMessage {
@@ -1195,6 +1354,27 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
                 paperdoll: raw & PAPERDOLL_REQUEST_BIT != 0,
             })
         }
+        0x6C => {
+            let cursor_type = r.read_u8()?;
+            let cursor = r.read_u32_be()?;
+            let flags = r.read_u8()?;
+            let serial = r.read_serial()?;
+            let x = r.read_u16_be()?;
+            let y = r.read_u16_be()?;
+            r.skip(1)?;
+            let z = r.read_i8()?;
+            let graphic = r.read_u16_be()?;
+            Ok(ClientPacket::TargetResponse {
+                cursor_type,
+                cursor,
+                flags,
+                serial,
+                x,
+                y,
+                z,
+                graphic,
+            })
+        }
         0x09 => Ok(ClientPacket::SingleClick {
             serial: r.read_serial()?,
         }),
@@ -1216,6 +1396,20 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
                 return Ok(ClientPacket::Capabilities {
                     announced: read_capabilities(&mut r)?,
                 });
+            }
+            if subcommand == STAT_LOCK_SUBCOMMAND {
+                let raw_stat = r.read_u8()?;
+                let stat = Stat::from_wire(raw_stat).ok_or(ProtocolError::FieldOutOfRange {
+                    field: "0xBF 0x1A stat",
+                    value: u32::from(raw_stat),
+                })?;
+                let raw_lock = r.read_u8()?;
+                let lock =
+                    SkillLock::from_wire(raw_lock).ok_or(ProtocolError::FieldOutOfRange {
+                        field: "0xBF 0x1A stat lock",
+                        value: u32::from(raw_lock),
+                    })?;
+                return Ok(ClientPacket::StatLockRequest { stat, lock });
             }
             let payload = r.read_bytes(r.remaining())?.to_vec();
             Ok(ClientPacket::GeneralInfo {
@@ -1545,6 +1739,27 @@ pub fn encode_client_packet(pkt: &ClientPacket) -> Result<Vec<u8>, ProtocolError
             w.write_u32_be(serial.0 | bit);
             w.finish()
         }
+        ClientPacket::TargetResponse {
+            cursor_type,
+            cursor,
+            flags,
+            serial,
+            x,
+            y,
+            z,
+            graphic,
+        } => {
+            let mut w = PacketWriter::fixed(0x6C, 19);
+            w.write_u8(*cursor_type);
+            w.write_u32_be(*cursor);
+            w.write_u8(*flags);
+            w.write_serial(*serial);
+            w.write_u16_be(*x);
+            w.write_u16_be(*y);
+            w.write_i16_be(i16::from(*z));
+            w.write_u16_be(*graphic);
+            w.finish()
+        }
         ClientPacket::SingleClick { serial } => {
             let mut w = PacketWriter::fixed(0x09, 5);
             w.write_serial(*serial);
@@ -1553,6 +1768,13 @@ pub fn encode_client_packet(pkt: &ClientPacket) -> Result<Vec<u8>, ProtocolError
         ClientPacket::SkillLockRequest { skill, lock } => {
             let mut w = PacketWriter::dynamic(0x3A, 6);
             w.write_u16_be(*skill);
+            w.write_u8(lock.to_wire());
+            w.finish()
+        }
+        ClientPacket::StatLockRequest { stat, lock } => {
+            let mut w = PacketWriter::dynamic(0xBF, 7);
+            w.write_u16_be(STAT_LOCK_SUBCOMMAND);
+            w.write_u8(stat.to_wire());
             w.write_u8(lock.to_wire());
             w.finish()
         }
@@ -1742,6 +1964,16 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
             w.finish()
         }
         ServerPacket::CapabilitiesAccepted { accepted } => encode_capabilities(*accepted),
+        ServerPacket::StatLocks { serial, locks } => {
+            let mut w = PacketWriter::dynamic(0xBF, 12);
+            w.write_u16_be(EXTENDED_STATS_SUBCOMMAND);
+            w.write_u8(STAT_LOCKS_TYPE);
+            w.write_serial(*serial);
+            w.write_u8(0); // no gump refresh asked
+            let [strength, dexterity, intelligence] = locks.map(SkillLock::to_wire);
+            w.write_u8(strength << 4 | dexterity << 2 | intelligence);
+            w.finish()
+        }
         ServerPacket::MapChange { facet } => {
             let mut w = PacketWriter::dynamic(0xBF, 6);
             w.write_u16_be(0x0008);
@@ -2057,6 +2289,33 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
             w.write_u8(*action);
             w.finish()
         }
+        ServerPacket::CorpseClothing { corpse, items } => {
+            let mut w = PacketWriter::dynamic(0x89, 8 + items.len() * 5);
+            w.write_serial(*corpse);
+            for (layer, item) in items {
+                // The client reads each layer one past its number, and `0` ends the list.
+                w.write_u8(layer.to_wire() + 1);
+                w.write_serial(*item);
+            }
+            w.write_u8(0);
+            w.finish()
+        }
+        ServerPacket::TargetCursor {
+            ground,
+            cursor,
+            flags,
+        } => {
+            let mut w = PacketWriter::fixed(0x6C, 19);
+            w.write_u8(if *ground {
+                TARGET_GROUND
+            } else {
+                TARGET_OBJECT
+            });
+            w.write_u32_be(*cursor);
+            w.write_u8(flags.to_wire());
+            w.write_zeros(12);
+            w.finish()
+        }
         ServerPacket::PlaySound { sound, pos } => {
             let mut w = PacketWriter::fixed(0x54, 12);
             // Mode 1 plays once; 0 would repeat.
@@ -2067,6 +2326,39 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
             w.write_u16_be(pos.x);
             w.write_u16_be(pos.y);
             w.write_i16_be(i16::from(pos.z));
+            w.finish()
+        }
+        ServerPacket::GlobalLight { level } => {
+            let mut w = PacketWriter::fixed(0x4F, 2);
+            w.write_u8(*level);
+            w.finish()
+        }
+        ServerPacket::PersonalLight { serial, level } => {
+            let mut w = PacketWriter::fixed(0x4E, 6);
+            w.write_serial(*serial);
+            w.write_u8(*level);
+            w.finish()
+        }
+        ServerPacket::Season { season, play_sound } => {
+            let mut w = PacketWriter::fixed(0xBC, 3);
+            w.write_u8(*season);
+            w.write_u8(u8::from(*play_sound));
+            w.finish()
+        }
+        ServerPacket::PlayMusic { music } => {
+            let mut w = PacketWriter::fixed(0x6D, 3);
+            w.write_u16_be(*music);
+            w.finish()
+        }
+        ServerPacket::SetWeather {
+            kind,
+            density,
+            temperature,
+        } => {
+            let mut w = PacketWriter::fixed(0x65, 4);
+            w.write_u8(*kind);
+            w.write_u8(*density);
+            w.write_u8(*temperature);
             w.finish()
         }
         ServerPacket::SkillList { skills } => {
@@ -2654,6 +2946,21 @@ pub fn decode_server_packet(
                 Ok(ServerPacket::CapabilitiesAccepted {
                     accepted: read_capabilities(&mut r)?,
                 })
+            } else if sub == EXTENDED_STATS_SUBCOMMAND && r.read_u8()? == STAT_LOCKS_TYPE {
+                let serial = r.read_serial()?;
+                let _refresh = r.read_u8()?;
+                let bits = r.read_u8()?;
+                let lock = |shift: u8| {
+                    let raw = (bits >> shift) & 3;
+                    SkillLock::from_wire(raw).ok_or(ProtocolError::FieldOutOfRange {
+                        field: "0xBF 0x19 stat lock",
+                        value: u32::from(raw),
+                    })
+                };
+                Ok(ServerPacket::StatLocks {
+                    serial,
+                    locks: [lock(4)?, lock(2)?, lock(0)?],
+                })
             } else {
                 Err(ProtocolError::UnexpectedPacketId {
                     expected: 0x08,
@@ -2923,6 +3230,38 @@ pub fn decode_server_packet(
         0x2C => Ok(ServerPacket::DeathStatus {
             action: r.read_u8()?,
         }),
+        0x89 => {
+            let _len = r.read_u16_be()?;
+            let corpse = r.read_serial()?;
+            let mut items = Vec::new();
+            loop {
+                let raw = r.read_u8()?;
+                if raw == 0 {
+                    break;
+                }
+                let layer = Layer::from_wire(raw - 1).ok_or(ProtocolError::FieldOutOfRange {
+                    field: "0x89 layer",
+                    value: u32::from(raw),
+                })?;
+                items.push((layer, r.read_serial()?));
+            }
+            Ok(ServerPacket::CorpseClothing { corpse, items })
+        }
+        0x6C => {
+            let ground = r.read_u8()? == TARGET_GROUND;
+            let cursor = r.read_u32_be()?;
+            let raw = r.read_u8()?;
+            let flags = TargetFlags::from_wire(raw).ok_or(ProtocolError::FieldOutOfRange {
+                field: "0x6C target flags",
+                value: u32::from(raw),
+            })?;
+            r.skip(12)?;
+            Ok(ServerPacket::TargetCursor {
+                ground,
+                cursor,
+                flags,
+            })
+        }
         0x54 => {
             r.skip(1)?;
             let sound = r.read_u16_be()?;
@@ -2935,6 +3274,25 @@ pub fn decode_server_packet(
                 pos: Point3D::new(x, y, i8::try_from(z).unwrap_or_default()),
             })
         }
+        0x4F => Ok(ServerPacket::GlobalLight {
+            level: r.read_u8()?,
+        }),
+        0x4E => Ok(ServerPacket::PersonalLight {
+            serial: r.read_serial()?,
+            level: r.read_u8()?,
+        }),
+        0xBC => Ok(ServerPacket::Season {
+            season: r.read_u8()?,
+            play_sound: r.read_u8()? != 0,
+        }),
+        0x6D => Ok(ServerPacket::PlayMusic {
+            music: r.read_u16_be()?,
+        }),
+        0x65 => Ok(ServerPacket::SetWeather {
+            kind: r.read_u8()?,
+            density: r.read_u8()?,
+            temperature: r.read_u8()?,
+        }),
         0x88 => {
             let serial = r.read_serial()?;
             let text = r.read_latin1_fixed(PAPERDOLL_TEXT_WIDTH)?;
@@ -3146,6 +3504,21 @@ mod tests {
                 sound: 0x6B,
                 pos: Point3D::new(1500, 1622, -5),
             },
+            ServerPacket::GlobalLight { level: 12 },
+            ServerPacket::PersonalLight {
+                serial: Serial::new(2),
+                level: 0,
+            },
+            ServerPacket::Season {
+                season: 1,
+                play_sound: true,
+            },
+            ServerPacket::PlayMusic { music: 9 },
+            ServerPacket::SetWeather {
+                kind: 2,
+                density: 40,
+                temperature: 0xF1,
+            },
         ];
         for packet in packets {
             let bytes = encode_server_packet(&packet).expect("encode");
@@ -3192,6 +3565,47 @@ mod tests {
                 0x54, 1, 0x00, 0x6B, 0, 0, 0x05, 0xDC, 0x06, 0x56, 0xFF, 0xFB
             ],
             "mode 1 plays once; Z is a signed 16-bit value"
+        );
+        let light = encode_server_packet(&ServerPacket::PersonalLight {
+            serial: Serial::new(0x42),
+            level: 9,
+        })
+        .expect("encode");
+        assert_eq!(light, [0x4E, 0, 0, 0, 0x42, 9]);
+        let season = encode_server_packet(&ServerPacket::Season {
+            season: 3,
+            play_sound: false,
+        })
+        .expect("encode");
+        assert_eq!(season, [0xBC, 3, 0], "ModernUO SendSeasonChange");
+        let music =
+            encode_server_packet(&ServerPacket::PlayMusic { music: 0x1FFF }).expect("encode");
+        assert_eq!(music, [0x6D, 0x1F, 0xFF], "ModernUO SendStopMusic");
+        let weather = encode_server_packet(&ServerPacket::SetWeather {
+            kind: 0,
+            density: 70,
+            temperature: 15,
+        })
+        .expect("encode");
+        assert_eq!(weather, [0x65, 0, 70, 15], "ModernUO SendWeather");
+        let clothing = ServerPacket::CorpseClothing {
+            corpse: Serial::new(0x4000_0010),
+            items: vec![
+                (Layer::Shirt, Serial::new(0x4000_0002)),
+                (Layer::Pants, Serial::new(0x4000_0003)),
+            ],
+        };
+        let bytes = encode_server_packet(&clothing).expect("encode");
+        assert_eq!(
+            bytes,
+            [
+                0x89, 0, 18, 0x40, 0, 0, 0x10, 0x06, 0x40, 0, 0, 0x02, 0x05, 0x40, 0, 0, 0x03, 0
+            ],
+            "each layer one past its number, then a zero"
+        );
+        assert_eq!(
+            decode_server_packet(&bytes, version).expect("decode"),
+            clothing
         );
 
         let attack = ClientPacket::AttackRequest {
@@ -3774,6 +4188,74 @@ mod tests {
             encode_client_packet(&decoded.expect("decoded")).expect("encode"),
             odd
         );
+    }
+
+    #[test]
+    fn target_0x6c_round_trips_both_ways_and_tells_a_cancel() {
+        let ask = ServerPacket::TargetCursor {
+            ground: false,
+            cursor: 0x0102_0304,
+            flags: TargetFlags::Beneficial,
+        };
+        let wire = encode_server_packet(&ask).expect("encode 0x6C");
+        let mut expected = vec![0x6C, 0, 1, 2, 3, 4, 2];
+        expected.extend([0; 12]);
+        assert_eq!(wire, expected);
+        assert_eq!(
+            decode_server_packet(&wire, ClientVersion::DEFAULT_CLASSIC_UO),
+            Ok(ask)
+        );
+        let mut odd = wire.clone();
+        odd[6] = 9;
+        assert!(
+            decode_server_packet(&odd, ClientVersion::DEFAULT_CLASSIC_UO).is_err(),
+            "unknown flags"
+        );
+
+        // ClassicUO's Send_TargetObject: z as a sign-extended 16-bit value.
+        let object = [
+            0x6C, 0, 0, 0, 0, 7, 2, 0, 0, 0, 0x2A, 0x05, 0xDC, 0x06, 0x56, 0xFF, 0xFB, 0, 0,
+        ];
+        let answer = ClientPacket::TargetResponse {
+            cursor_type: TARGET_OBJECT,
+            cursor: 7,
+            flags: 2,
+            serial: Serial(0x2A),
+            x: 0x05DC,
+            y: 0x0656,
+            z: -5,
+            graphic: 0,
+        };
+        assert_eq!(decode_client_packet(&object), Ok(answer.clone()));
+        assert_eq!(encode_client_packet(&answer).expect("encode"), object);
+        assert!(!answer.is_target_cancel());
+
+        // ClassicUO's Send_TargetCancel.
+        let cancel = [
+            0x6C, 0, 0, 0, 0, 7, 3, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0,
+        ];
+        let decoded = decode_client_packet(&cancel).expect("decode cancel");
+        assert!(decoded.is_target_cancel());
+        assert_eq!(encode_client_packet(&decoded).expect("encode"), cancel);
+        let mut escape = cancel;
+        escape[6] = 2;
+        assert!(
+            decode_client_packet(&escape)
+                .expect("decode")
+                .is_target_cancel(),
+            "ModernUO's test: no serial and x, y at -1"
+        );
+
+        for cut in 1..object.len() {
+            assert!(
+                decode_client_packet(&object[..cut]).is_err(),
+                "0x6C cut {cut}"
+            );
+            assert!(
+                decode_server_packet(&wire[..cut], ClientVersion::DEFAULT_CLASSIC_UO).is_err(),
+                "server 0x6C cut {cut}"
+            );
+        }
     }
 
     #[test]
@@ -4446,6 +4928,52 @@ mod tests {
             decode_server_packet(&long, ClientVersion::DEFAULT_CLASSIC_UO),
             Err(ProtocolError::FieldOutOfRange { value: 5, .. })
         ));
+    }
+
+    #[test]
+    fn a_stat_lock_arrow_is_0xbf_0x1a_and_the_answer_0xbf_0x19_type_2() {
+        let request = ClientPacket::StatLockRequest {
+            stat: Stat::Dex,
+            lock: SkillLock::Down,
+        };
+        let wire = encode_client_packet(&request).expect("encode");
+        assert_eq!(wire, vec![0xBF, 0x00, 0x07, 0x00, 0x1A, 0x01, 0x01]);
+        assert_eq!(decode_client_packet(&wire).expect("decode"), request);
+        assert!(
+            decode_client_packet(&[0xBF, 0x00, 0x07, 0x00, 0x1A, 0x03, 0x00]).is_err(),
+            "no fourth stat"
+        );
+        assert!(
+            decode_client_packet(&[0xBF, 0x00, 0x07, 0x00, 0x1A, 0x00, 0x03]).is_err(),
+            "no fourth lock"
+        );
+
+        let locks = ServerPacket::StatLocks {
+            serial: Serial::new(0x0000_0002),
+            locks: [SkillLock::Up, SkillLock::Down, SkillLock::Locked],
+        };
+        let wire = encode_server_packet(&locks).expect("encode");
+        assert_eq!(
+            wire,
+            vec![
+                0xBF,
+                0x00,
+                0x0C,
+                0x00,
+                0x19,
+                0x02,
+                0x00,
+                0x00,
+                0x00,
+                0x02,
+                0x00,
+                0b0000_0110
+            ]
+        );
+        assert_eq!(
+            decode_server_packet(&wire, ClientVersion::DEFAULT_CLASSIC_UO).expect("decode"),
+            locks
+        );
     }
 
     #[test]

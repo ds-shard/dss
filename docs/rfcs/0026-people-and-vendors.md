@@ -1,12 +1,12 @@
-# RFC-0025: People the Shard Plays: Bankers and Vendors
+# RFC-0026: People the Shard Plays: Bankers and Vendors
 
 - **Status:** Proposed (2026-12-17)
 - **Owner:** `uo-ecsr` (`SpawnNpc`, `Buy`, `set_notoriety`, invulnerable mobiles), `uo-world` (`[[npcs]]` rules, roles, keywords, stock, the buy gump), `uo-protocol` (`0x74`, `0x3B`), `uo-types` (shop layers), `uo-db` (the `SpawnNpc` and `Buy` payloads), `uo-server` (the `[[npcs]]` table)
-- **Depends on:** RFC-0008 (op-log, command replay), RFC-0019 (creatures, wandering), RFC-0023 (combat), RFC-0024 §3 (the bank box), `docs/design/basic-uo-parity.md` front 7
+- **Depends on:** RFC-0008 (op-log, command replay), RFC-0019 (creatures, wandering), RFC-0023 (combat), RFC-0025 §3 (the bank box), `docs/design/basic-uo-parity.md` front 7
 
 ## Context
 
-A classic shard's towns are full of people who do things for players: bankers keep their gold, vendors buy and sell, healers bring ghosts back. The shard so far plays only creatures (RFC-0019), which have a body, a name and a temper, wear nothing, and can be killed. The bank box (RFC-0024 §3) needs a banker to open it, and vendors need someone to stand at the counter.
+A classic shard's towns are full of people who do things for players: bankers keep their gold, vendors buy and sell, healers bring ghosts back. The shard so far plays only creatures (RFC-0019), which have a body, a name and a temper, wear nothing, and can be killed. The bank box (RFC-0025 §3) needs a banker to open it, and vendors need someone to stand at the counter.
 
 ## Decision
 
@@ -28,7 +28,7 @@ A player's speech is heard by people with a role within their range. A keyword c
 
 ### 3. Bankers
 
-`role = "banker"`: "bank" within 12 tiles opens the player's bank box and "balance" has the banker say what gold is in it (RFC-0024 §3). The nearest banker answers.
+`role = "banker"`: "bank" within 12 tiles opens the player's bank box and "balance" has the banker say what gold is in it (RFC-0025 §3). The nearest banker answers.
 
 ### 4. Vendors: buying
 
@@ -36,7 +36,7 @@ A player's speech is heard by people with a role within their range. A keyword c
 
 **The gump.** ClassicUO builds it from items worn by the vendor: it reads the wares from the containers on layers `0x1A` and `0x1B` (and fails if either is missing), and `0x74` names the first. So, as ModernUO's `VendorBuy` does, the shard sends the player alone: `0x2E` for three containers on layers `0x1A` to `0x1C` (`Layer::ShopBuy`, `ShopResale`, `ShopSell`), `0x3C` with one item a ware still in stock in the first (last ware first, the units left as its amount), `0x74` with the prices and names in config order (the client reads it backwards against the `0x3C`), `0x24` on the vendor with gump `0x30`, and a greeting. These items are the client's alone, never world state: vendor `n` of the config owns the 256 serials from `0x7F000000 + n * 0x100` (slots 0 to 2 its containers, `3 + i` its `i`th ware), which the world's allocator, counting up from `0x40000000`, never reaches. A vendor sells at most 250 wares.
 
-**The order.** The gump's `0x3B` lists display serials and units. Within 10 tiles of the vendor (ModernUO `VendorBuyReply`) and alive, the player gets each ware cut to the units left. The gold comes from the piles in the backpack, at any depth, when they hold the whole price; otherwise from the bank box, when it does (ModernUO `Banker.Withdraw`); otherwise the vendor says "Begging thy pardon, but thou canst not afford that." and the gump stays open. A ware that stacks (tile data, RFC-0024 §1) comes as stacks of at most 60,000; any other as one item a unit, at spots the shard picks in the backpack's gump. An order that would put the backpack over 550 stones is refused ("Thy backpack cannot hold all that."), where ModernUO drops what does not fit at the player's feet.
+**The order.** The gump's `0x3B` lists display serials and units. Within 10 tiles of the vendor (ModernUO `VendorBuyReply`) and alive, the player gets each ware cut to the units left. The gold comes from the piles in the backpack, at any depth, when they hold the whole price; otherwise from the bank box, when it does (ModernUO `Banker.Withdraw`); otherwise the vendor says "Begging thy pardon, but thou canst not afford that." and the gump stays open. A ware that stacks (tile data, RFC-0025 §1) comes as stacks of at most 60,000; any other as one item a unit, at spots the shard picks in the backpack's gump. An order that would put the backpack over 550 stones is refused ("Thy backpack cannot hold all that."), where ModernUO drops what does not fit at the player's feet.
 
 All of it is one logged `GameCommand::Buy { buyer, vendor, paid: [(pile, units)], into, wares: [(item type, units, spot)] }` (op-log code 181). The shard prices the order, picks the piles and the spots before the command, so the command neither prices nor looks: it checks that every pile and the backpack are carried by the buyer (bank box included), that no pile pays more than it holds and that every ware is an item type, then takes the gold (a pile paid out whole is gone) and puts the new stacks in, all or nothing. The vendor thanks the player with the total, the status bar shows the gold left, and `0x3B` from the shard closes the gump.
 

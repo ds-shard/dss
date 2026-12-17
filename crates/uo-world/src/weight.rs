@@ -1,4 +1,4 @@
-//! Carried weight and gold (RFC-0024 §2).
+//! Carried weight and gold (RFC-0025 §2).
 //!
 //! A mobile carries its body, what it wears but its bank box, everything inside those, and what
 //! it holds on the cursor. Every pile weighs its type's weight times its amount, except gold,

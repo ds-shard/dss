@@ -25,6 +25,19 @@ port = 2593
 # `uo-server --add-account <name>` (password on stdin, shard stopped). Default true.
 # auto_create_accounts = true
 
+# The sky (RFC-0024 §2). The world keeps its own clock: a UO day lasts two real hours, and a
+# new world starts at 8 AM. Light follows the hour (night from 10 PM to 6 AM) and dungeons are
+# always dark. `season` is what every facet shows: "spring", "summer" (the default), "fall",
+# "winter" or "desolation". `light` keeps one level everywhere at every hour, from 0 (full day)
+# to 31 (darkest); 12 is a deep night and 26 a dungeon. Leave it out to follow the clock.
+# season = "summer"
+# light = 12
+#
+# Rain and snow (RFC-0024 §3) fall over the ice island, around the entrances of Covetous and
+# Despise, and under fifteen storms that drift across Felucca and Trammel; never in a dungeon.
+# Each town and dungeon plays its music. `weather = false` keeps the sky dry.
+# weather = true
+
 # Creatures the shard plays by itself (RFC-0019). Each [[creatures]] table keeps `count` of
 # one kind alive within `range` tiles of its home (x, y on map `facet`, 0 = Felucca). They
 # appear at boot and come back within 10 s when one is gone, and walk around their home while
@@ -37,6 +50,10 @@ port = 2593
 # no [[item_types]] table defines it. Without any [[creatures]] table
 # the shard plays these rules anyway (a test shard plays none); write `creatures = []` instead
 # for an empty world.
+# What each one is made of (RFC-0023 §11) is optional: `hits` (default: str), `str`, `dex` and
+# `int` (default 50 each; stamina is dex and mana is int), `damage = [min, max]` before
+# Tactics and Strength (default [1, 8], fists) and `skills` by name, in points. A rule with
+# none of them makes a creature with 100 hits and no skills.
 [[creatures]]
 name = "a rabbit"
 body = 205
@@ -46,6 +63,12 @@ z = 10
 range = 6
 count = 4
 temper = "timid"
+hits = 5
+str = 8
+dex = 32
+int = 10
+damage = [1, 1]
+skills = { wrestling = 7.5, tactics = 7.5, resisting_spells = 7.5 }
 
 [[creatures]]
 name = "a cat"
@@ -55,6 +78,12 @@ y = 1634
 z = 10
 range = 4
 count = 2
+hits = 6
+str = 9
+dex = 35
+int = 5
+damage = [1, 1]
+skills = { wrestling = 5.0, tactics = 4.0, resisting_spells = 5.0 }
 
 # Britain's cemetery, about 150 tiles north-west of the birth tile.
 [[creatures]]
@@ -67,6 +96,12 @@ range = 6
 count = 3
 temper = "aggressive"
 loot = [{ type = "GoldCoin", min = 10, max = 25 }]
+hits = 41
+str = 68
+dex = 65
+int = 28
+damage = [3, 7]
+skills = { wrestling = 50.0, tactics = 52.5, resisting_spells = 52.5 }
 
 [[creatures]]
 name = "a zombie"
@@ -78,6 +113,12 @@ range = 6
 count = 2
 temper = "aggressive"
 loot = [{ type = "GoldCoin", min = 15, max = 35 }]
+hits = 35
+str = 58
+dex = 40
+int = 33
+damage = [3, 7]
+skills = { wrestling = 42.5, tactics = 42.5, resisting_spells = 27.5 }
 
 # Items lying on the ground (RFC-0021). An [[item_types]] table defines what every item of a
 # type shares (`name`, `graphic`, `hue`, `weight`); its items keep that until they set their
@@ -116,7 +157,7 @@ y = 1631
 z = 10
 amount = 50
 
-# People the shard keeps at their posts (RFC-0025): they wander up to `range` tiles (default 2)
+# People the shard keeps at their posts (RFC-0026): they wander up to `range` tiles (default 2)
 # from their post, cannot be harmed, and come back within 10 s when gone. `role = "banker"`
 # opens a player's bank box when it says "bank" within 12 tiles, and tells its gold on
 # "balance". `title` defaults to the role's ("the banker"); `body` is 0x0190 (a man, the

@@ -1,4 +1,4 @@
-//! Vendors (RFC-0025 §4): people the shard plays who sell wares for gold.
+//! Vendors (RFC-0026 §4): people the shard plays who sell wares for gold.
 //!
 //! A player says "buy" near a vendor and gets the classic buy gump: the vendor's wares, with
 //! the units it has left and their prices. The gump's order (`0x3B`) becomes one logged
@@ -21,7 +21,7 @@ use crate::containers::gump_of;
 use crate::npcs::{self, NpcRole};
 use crate::{ShardState, weight};
 
-/// One ware a vendor sells (RFC-0025 §4).
+/// One ware a vendor sells (RFC-0026 §4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ware {
     /// Its item type (an `[[item_types]]` name).

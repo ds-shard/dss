@@ -1,4 +1,4 @@
-//! People the shard plays (RFC-0025): townsfolk with a name, a title, clothes and a trade, who
+//! People the shard plays (RFC-0026): townsfolk with a name, a title, clothes and a trade, who
 //! stand around their post and cannot be harmed. A banker opens a player's bank box.
 //!
 //! An NPC is a creature that wanders like a calm one, spawned by [`GameCommand::SpawnNpc`]
@@ -18,7 +18,7 @@ use crate::vendors::Ware;
 pub enum NpcRole {
     /// Opens a player's bank box when it hears "bank", and tells the gold in it on "balance".
     Banker,
-    /// Sells its wares (RFC-0025 §4) when it hears "buy".
+    /// Sells its wares (RFC-0026 §4) when it hears "buy".
     Vendor,
 }
 

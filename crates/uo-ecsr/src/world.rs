@@ -5,18 +5,18 @@ use std::fmt;
 
 use flecs_ecs::prelude::*;
 use thiserror::Error;
-use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock};
+use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock, Stat};
 
 use crate::chemistry::{PARCHMENT_PROPS, SEEDED_MATERIALS, WAX_PROPS};
 use crate::command::{DocumentPlacement, GoldTaken, SocialRelation, WareBought};
 use crate::components::{
     AlliedWith, Amount, AuthoritySeal, BackedBy, Body, ChronicleEntry, ClaimRecord, Collective,
     CollectiveMember, CollectiveRole, CollectiveTag, ContainedIn, Creature, Crisis, CrisisStage,
-    CrisisTag, Dead, EntangledWith, EquipSlot, EquippedBy, Facing, HeldBy, HostileTo, Hue, InFacet,
-    IssuedBy, ItemTag, Knows, LiftOrigin, MaterialProps, MaterialState, MemberOf, Mind, MindTier,
-    MirrorPhase, MirrorSpirit, MobileTag, Name, OPINION_MAX, OPINION_MIN, Opinion, Owes,
-    PlayerCharacter, Position, SerialComponent, Skills, Stats, Targeting, TerrainMark, TradesWith,
-    Vitals, WarMode, Weight,
+    CrisisTag, Dead, EntangledWith, EquipSlot, EquippedBy, Facing, HUNGER_MAX, HeldBy, HostileTo,
+    Hue, Hunger, InFacet, IssuedBy, ItemTag, Knows, LiftOrigin, MaterialProps, MaterialState,
+    MemberOf, Mind, MindTier, MirrorPhase, MirrorSpirit, MobileTag, Name, OPINION_MAX, OPINION_MIN,
+    Opinion, Owes, PlayerCharacter, Position, SerialComponent, Skills, StatLocks, Stats, Targeting,
+    TerrainMark, TradesWith, Vitals, WarMode, Weight,
 };
 use crate::fact::{ComponentKind, Fact};
 use crate::snapshot::{
@@ -111,7 +111,7 @@ pub enum EcsrError {
     #[error("an item stack cannot be empty")]
     ZeroAmount,
     /// Two items cannot be one stack: another type or hue, or more than [`MAX_STACK`] units
-    /// together (RFC-0024 §1).
+    /// together (RFC-0025 §1).
     #[error("{item} cannot join the stack {stack}")]
     NotStackable {
         /// The item that would join.
@@ -119,7 +119,7 @@ pub enum EcsrError {
         /// The stack it would join.
         stack: Serial,
     },
-    /// The mobile cannot be harmed: a person the shard plays (RFC-0025).
+    /// The mobile cannot be harmed: a person the shard plays (RFC-0026).
     #[error("{0} cannot be harmed")]
     Invulnerable(Serial),
 
@@ -146,6 +146,9 @@ pub enum EcsrError {
     /// The item is not inside a container.
     #[error("{0} is not in a container")]
     NotInContainer(Serial),
+    /// The item holds other items.
+    #[error("{0} holds other items")]
+    NotEmpty(Serial),
     /// The prefab is not an item type: it owns more than an item's look (the `Human` prefab
     /// owns `Stats`, for one).
     #[error("{0} is not an item type")]
@@ -528,7 +531,7 @@ pub enum ItemRoot {
     Nowhere,
 }
 
-/// Any item as a stack, wherever it is (RFC-0024): what decides whether two items are one
+/// Any item as a stack, wherever it is (RFC-0025): what decides whether two items are one
 /// stack, and what it weighs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemStack {
@@ -568,7 +571,7 @@ pub struct GroundItemSnapshot {
 /// Components only an instance can have, never a prefab: where it is, who plays it, how
 /// many units its stack holds, dynamic material state, ground marks, and entity-specific
 /// claim/seal records.
-const INSTANCE_ONLY: [ComponentKind; 10] = [
+const INSTANCE_ONLY: [ComponentKind; 11] = [
     ComponentKind::Position,
     ComponentKind::EquipSlot,
     ComponentKind::LiftOrigin,
@@ -579,6 +582,7 @@ const INSTANCE_ONLY: [ComponentKind; 10] = [
     ComponentKind::ClaimRecord,
     ComponentKind::AuthoritySeal,
     ComponentKind::Dead,
+    ComponentKind::Hunger,
 ];
 
 /// What an item type may own: the look its items share (RFC-0021).
@@ -2645,6 +2649,25 @@ impl EcsrWorld {
         Ok(results)
     }
 
+    /// The items `corpse` still wears (RFC-0023 §6), each with its layer, in serial order: what
+    /// its mobile wore when it died and nobody has taken since. They lie in the corpse with the
+    /// `EquipSlot` they were worn at; lifting one takes the slot away.
+    ///
+    /// # Errors
+    /// An error if `corpse` is not an entity.
+    pub fn corpse_clothing(&self, corpse: Serial) -> Result<Vec<(Serial, Layer)>, EcsrError> {
+        let corpse_id = self.lookup_id(corpse)?;
+        let mut results = Vec::new();
+        let q = self
+            .world
+            .query::<(&SerialComponent, &EquipSlot)>()
+            .with((ContainedIn::id(), corpse_id))
+            .build();
+        q.each(|(s, slot)| results.push((s.0, slot.0)));
+        results.sort_unstable_by_key(|&(serial, _)| serial);
+        Ok(results)
+    }
+
     /// What a client needs to draw `item` inside its container.
     ///
     /// # Errors
@@ -2830,6 +2853,60 @@ impl EcsrWorld {
         }
         match skills.gain(skill, amount, lower) {
             Some(next) => self.set_skills(mobile, next).map(|()| true),
+            None => Ok(false),
+        }
+    }
+
+    /// The locks of `mobile`'s Str, Dex and Int: its own [`StatLocks`], else its prefab's, else
+    /// every stat free to rise.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `mobile` is not a mobile in this world.
+    pub fn stat_locks_of(&self, mobile: Serial) -> Result<[SkillLock; 3], EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        let view = self.world.entity_from_id(id);
+        Ok(view
+            .try_get::<&StatLocks>(|locks| locks.0)
+            .unwrap_or_default())
+    }
+
+    /// Sets the lock of `mobile`'s `stat`, as the status gump's arrow does.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `mobile` is not a mobile in this world.
+    pub fn set_stat_lock(
+        &mut self,
+        mobile: Serial,
+        stat: Stat,
+        lock: SkillLock,
+    ) -> Result<(), EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        let locks = StatLocks(self.stat_locks_of(mobile)?).with(stat, lock);
+        self.set_component(mobile, id, SnapshotComponent::StatLocks(locks));
+        Ok(())
+    }
+
+    /// Has `mobile`'s `stat` gain a point, with [`Stats::gain`] and its
+    /// [`Self::stat_locks_of`], and tells whether its stats changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `mobile` is not a mobile in this world or is dead.
+    pub fn gain_stat(
+        &mut self,
+        mobile: Serial,
+        stat: Stat,
+        atrophy: bool,
+    ) -> Result<bool, EcsrError> {
+        self.require_mobile(mobile)?;
+        let stats = self.stats_of(mobile)?.unwrap_or_default();
+        if self.dead(mobile).is_some() {
+            return Err(EcsrError::Dead(mobile));
+        }
+        match stats.gain(stat, atrophy, self.stat_locks_of(mobile)?) {
+            Some(next) => self.set_stats(mobile, next).map(|()| true),
             None => Ok(false),
         }
     }
@@ -3093,7 +3170,7 @@ impl EcsrWorld {
         Ok(vitals)
     }
 
-    /// Takes `stam` from `mobile`'s stamina, floored at 0 (walking overloaded, RFC-0024 §2).
+    /// Takes `stam` from `mobile`'s stamina, floored at 0 (walking overloaded, RFC-0025 §2).
     /// Returns the vitals it now has; a loss that changes nothing records nothing.
     ///
     /// # Errors
@@ -3113,6 +3190,44 @@ impl EcsrWorld {
             self.set_component(mobile, id, SnapshotComponent::Vitals(vitals));
         }
         Ok(vitals)
+    }
+
+    /// Units in `item`'s stack: its own `Amount`, else 1.
+    ///
+    /// # Errors
+    /// [`EcsrError::NotAnItem`] for a mobile or unknown serial.
+    pub fn amount_of(&self, item: Serial) -> Result<u16, EcsrError> {
+        let id = self.require_item(item)?;
+        Ok(self
+            .world
+            .entity_from_id(id)
+            .try_get::<&Amount>(|a| a.0)
+            .unwrap_or(1))
+    }
+
+    /// Uses up one unit of `item` (RFC-0021, a bandage or a potion used): a stack loses one,
+    /// and the last unit is despawned. Returns the units left (0 when it is gone).
+    ///
+    /// # Errors
+    /// [`EcsrError::NotAnItem`] for a mobile or unknown serial, and [`EcsrError::NotEmpty`]
+    /// for an item that holds others (a container is never used up with its contents).
+    pub fn consume_item(&mut self, item: Serial) -> Result<u16, EcsrError> {
+        let id = self.require_item(item)?;
+        if !self.items_in_container(item)?.is_empty() {
+            return Err(EcsrError::NotEmpty(item));
+        }
+        let amount = self.amount_of(item)?;
+        if amount <= 1 {
+            self.despawn(item)?;
+            return Ok(0);
+        }
+        let left = amount - 1;
+        if left == 1 {
+            self.remove_component(item, id, ComponentKind::Amount);
+        } else {
+            self.set_component(item, id, SnapshotComponent::Amount(Amount(left)));
+        }
+        Ok(left)
     }
 
     /// Kills `mobile` where it stands (RFC-0023 §6) and returns its corpse: a [`CORPSE_GRAPHIC`]
@@ -3165,7 +3280,17 @@ impl EcsrWorld {
                         self.put_in_container(carried, corpse)?;
                     }
                 }
-                _ => self.put_in_container(item, corpse)?,
+                Layer::Backpack => self.put_in_container(item, corpse)?,
+                _ => {
+                    self.put_in_container(item, corpse)?;
+                    // The corpse still wears it, so clients draw it on the body (`0x89`).
+                    let item_id = self.lookup_id(item)?;
+                    self.set_component(
+                        item,
+                        item_id,
+                        SnapshotComponent::EquipSlot(EquipSlot(layer)),
+                    );
+                }
             }
         }
         if creature {
@@ -3193,6 +3318,32 @@ impl EcsrWorld {
             0,
         )?;
         Ok(corpse)
+    }
+
+    /// How fed `mobile` is, `0` to [`HUNGER_MAX`]; a mobile with no [`Hunger`] of its own is
+    /// full.
+    ///
+    /// # Errors
+    /// An error if `mobile` is not a mobile.
+    pub fn hunger_of(&self, mobile: Serial) -> Result<u8, EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        let view = self.world.entity_from_id(id);
+        Ok(view.try_get::<&Hunger>(|h| h.0).unwrap_or(HUNGER_MAX))
+    }
+
+    /// Sets how fed `mobile` is, capped at [`HUNGER_MAX`] (eating, or hunger growing with
+    /// time). Returns whether it changed.
+    ///
+    /// # Errors
+    /// An error if `mobile` is not a mobile.
+    pub fn set_hunger(&mut self, mobile: Serial, hunger: u8) -> Result<bool, EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        let hunger = hunger.min(HUNGER_MAX);
+        if self.hunger_of(mobile)? == hunger {
+            return Ok(false);
+        }
+        self.set_component(mobile, id, SnapshotComponent::Hunger(Hunger(hunger)));
+        Ok(true)
     }
 
     /// The living body and hue a ghost keeps, or `None` for the living.
@@ -3283,7 +3434,7 @@ impl EcsrWorld {
         Ok(())
     }
 
-    /// `buyer` pays a vendor and gets its wares (RFC-0025 §4): `paid` units leave its gold
+    /// `buyer` pays a vendor and gets its wares (RFC-0026 §4): `paid` units leave its gold
     /// piles (a pile paid out whole is gone) and each ware becomes a new stack in `into`. Every
     /// pile and `into` must be worn by the buyer or inside what it wears, bank box included.
     /// Nothing changes unless all of it can be done. Returns the new stacks.
@@ -3585,7 +3736,7 @@ impl EcsrWorld {
         self.lift_part(mobile, item, None).map(|(origin, _)| origin)
     }
 
-    /// Lifts `amount` units of the stack `item` (RFC-0024 §1): with fewer units than the stack
+    /// Lifts `amount` units of the stack `item` (RFC-0025 §1): with fewer units than the stack
     /// holds, `item` keeps its serial and goes on the cursor with `amount` units, and a new item
     /// of the same type and hue with the rest stays where the stack was (as ModernUO's
     /// `LiftItemDupe`, so the client's cursor keeps the serial it asked for). `None`, zero, or
@@ -3710,7 +3861,7 @@ impl EcsrWorld {
         self.equip_item(item, wearer, layer)
     }
 
-    /// Drops the held `item` onto the stack `stack` (RFC-0024 §1): the stack takes its units and
+    /// Drops the held `item` onto the stack `stack` (RFC-0025 §1): the stack takes its units and
     /// the held item is despawned. Both must be instances of the same item type with the same
     /// hue, hold at most [`MAX_STACK`] units together, and `stack` must not be on a cursor.
     /// On error the item stays on the cursor.
@@ -3867,13 +4018,14 @@ impl EcsrWorld {
             let s = entity.serial;
             let _ = writeln!(
                 out,
-                "{s} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
+                "{s} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
                 self.mobile_snapshot(s),
                 self.ground_item(s),
                 self.contained_item(s),
                 self.item_root(s),
                 self.stats_of(s),
                 self.vitals_of(s),
+                self.hunger_of(s),
                 self.skills_of(s).map(|skills| skills.0.to_vec()),
                 self.worn_items(s),
                 self.equipped_items(s),
@@ -5170,6 +5322,8 @@ fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) -> bool {
         ComponentKind::TerrainMark => remove_owned!(TerrainMark),
         ComponentKind::MirrorSpirit => remove_owned!(MirrorSpirit),
         ComponentKind::Dead => remove_owned!(Dead),
+        ComponentKind::Hunger => remove_owned!(Hunger),
+        ComponentKind::StatLocks => remove_owned!(StatLocks),
     }
 }
 
@@ -5281,6 +5435,8 @@ fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(TerrainMark);
     owned!(MirrorSpirit);
     owned!(Dead);
+    owned!(Hunger);
+    owned!(StatLocks);
     if view.owns(<Skills>::id())
         && let Some(value) = view.try_get::<&Skills>(|c| *c)
     {
@@ -5368,7 +5524,13 @@ fn apply_components(view: EntityView<'_>, components: &[SnapshotComponent]) {
             SnapshotComponent::MirrorSpirit(c) => {
                 view.set(c);
             }
+            SnapshotComponent::StatLocks(c) => {
+                view.set(c);
+            }
             SnapshotComponent::Dead(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Hunger(c) => {
                 view.set(c);
             }
         };
@@ -5443,6 +5605,7 @@ mod tests {
                         home: Point3D::new(1495, 1629, 10),
                         range: 4,
                         temper: crate::components::Temper::Calm,
+                        damage: None,
                     },
                 )
                 .expect("creature");
