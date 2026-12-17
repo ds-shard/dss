@@ -609,6 +609,15 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             Err(CommandRejection::Failed),
         ),
         record(
+            GameCommand::Regenerate {
+                mobile,
+                hits: 1,
+                stam: 0,
+                mana: 1,
+            },
+            Ok(()),
+        ),
+        record(
             GameCommand::LeaveWorld { mobile },
             Err(CommandRejection::Failed),
         ),
@@ -1031,12 +1040,12 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
     assert_eq!(
         kinds,
         [
-            100, 102, 102, 103, 113, 113, 114, 115, 116, 117, 117, 101, 104, 105, 106, 104, 107,
-            108, 109, 110, 111, 111, 112, 160, 161, 162, 163, 164, 140, 141, 142, 143, 120, 121,
-            122, 123, 124, 125, 150, 151, 152, 153, 170
+            100, 102, 102, 103, 113, 113, 114, 115, 116, 117, 117, 118, 101, 104, 105, 106, 104,
+            107, 108, 109, 110, 111, 111, 112, 160, 161, 162, 163, 164, 140, 141, 142, 143, 120,
+            121, 122, 123, 124, 125, 150, 151, 152, 153, 170
         ]
     );
-    let payloads: Vec<String> = (1..=43).map(|id| payload_of(&db, id)).collect();
+    let payloads: Vec<String> = (1..=44).map(|id| payload_of(&db, id)).collect();
     assert_eq!(
         payloads,
         [
@@ -1057,6 +1066,7 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
                 r#"{"item_type":"Nowhere","container":"0x4000000A","#,
                 r#""at":{"x":0,"y":0,"z":0},"amount":1,"result":"failed"}"#
             ),
+            r#"{"mobile":"0x00000001","hits":1,"stam":0,"mana":1,"result":"ok"}"#,
             r#"{"mobile":"0x00000001","result":"failed"}"#,
             r#"{"account":7,"slot":0,"name":"Ann","result":"ok"}"#,
             r#"{"mobile":"0x00000001","result":"ok"}"#,

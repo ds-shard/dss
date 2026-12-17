@@ -51,6 +51,7 @@ mod login_guard;
 mod loot;
 pub mod metrics;
 pub mod minds;
+mod regen;
 mod replay;
 mod weapons;
 
@@ -638,6 +639,8 @@ struct ShardState {
     wander: Wander,
     /// When each fighter swings next (RFC-0023). Not world state: never saved or logged.
     combat: combat::Combat,
+    /// The regeneration planner (RFC-0023 §7): never saved.
+    regen: regen::Regen,
     /// The tick at which the spawner next tops the creature rules up.
     next_spawn_check: u64,
     /// The tick at which the shard next defines its item types and fills its placements.
@@ -722,6 +725,7 @@ impl ShardState {
             login_guard: LoginGuard::default(),
             wander: Wander::default(),
             combat: combat::Combat::default(),
+            regen: regen::Regen::default(),
             next_spawn_check: 0,
             next_item_check: 0,
             metrics,
@@ -814,6 +818,11 @@ impl ShardState {
         };
         let result = command::execute(&mut self.world, rules, &command);
         self.session_mobiles.note(&command, result);
+        if result.is_ok()
+            && let Some(mobile) = regen::watched_by(&command)
+        {
+            self.regen.watch(mobile);
+        }
         let facts = if self.world.is_recording_facts() {
             self.take_logged_facts()
         } else {
@@ -1064,6 +1073,8 @@ impl ShardState {
         self.metrics.lap("creatures", &mut lap);
         self.run_combat().await;
         self.metrics.lap("combat", &mut lap);
+        self.run_regen().await;
+        self.metrics.lap("regen", &mut lap);
         self.run_chemistry().await;
         self.metrics.lap("chemistry", &mut lap);
         self.run_minds().await;
@@ -2788,6 +2799,63 @@ impl ShardState {
         self.announce_hits(&struck).await;
         if let Some(command) = combat::retaliation(&self.world, attacker, defender) {
             let _ = self.apply_command(command);
+        }
+    }
+
+    /// Gives back the hits, stamina and mana due this tick (RFC-0023 §10) through `Regenerate`
+    /// commands, and shows them: `0xA1` to everyone who sees a mobile whose hits rose, `0xA3`
+    /// and `0xA2` to its own player for stamina and mana.
+    async fn run_regen(&mut self) {
+        let gains = self.regen.due(&self.world, self.tick);
+        for gain in gains {
+            let regen::Gain {
+                mobile,
+                hits,
+                stam,
+                mana,
+            } = gain;
+            if self
+                .apply_command(GameCommand::Regenerate {
+                    mobile,
+                    hits,
+                    stam,
+                    mana,
+                })
+                .is_err()
+            {
+                continue;
+            }
+            if hits > 0
+                && let Ok(snapshot) = self.world.mobile_snapshot(mobile)
+            {
+                self.announce_hits(&snapshot).await;
+            }
+            let Some(&session) = self.serial_to_session.get(&mobile) else {
+                continue;
+            };
+            let vitals = self.world.vitals_of(mobile).unwrap_or_default();
+            if stam > 0 {
+                self.send_packet(
+                    session,
+                    ServerPacket::UpdateStamina {
+                        serial: mobile,
+                        stam_max: vitals.stam_max,
+                        stam: vitals.stam,
+                    },
+                )
+                .await;
+            }
+            if mana > 0 {
+                self.send_packet(
+                    session,
+                    ServerPacket::UpdateMana {
+                        serial: mobile,
+                        mana_max: vitals.mana_max,
+                        mana: vitals.mana,
+                    },
+                )
+                .await;
+            }
         }
     }
 

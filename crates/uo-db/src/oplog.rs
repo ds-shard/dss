@@ -263,6 +263,7 @@ enum CommandKind {
     Resurrect = 115,
     DecayCorpse = 116,
     SpawnItemIn = 117,
+    Regenerate = 118,
     SpawnCollective = 120,
     SetSocialRelation = 121,
     RemoveSocialRelation = 122,
@@ -307,6 +308,7 @@ impl CommandKind {
             GameCommand::Resurrect { .. } => Self::Resurrect,
             GameCommand::DecayCorpse { .. } => Self::DecayCorpse,
             GameCommand::SpawnItemIn { .. } => Self::SpawnItemIn,
+            GameCommand::Regenerate { .. } => Self::Regenerate,
             GameCommand::CreateCharacter { .. } => Self::CreateCharacter,
             GameCommand::LogIn { .. } => Self::LogIn,
             GameCommand::LogOut { .. } => Self::LogOut,
@@ -375,6 +377,7 @@ impl CommandKind {
             115 => Self::Resurrect,
             116 => Self::DecayCorpse,
             117 => Self::SpawnItemIn,
+            118 => Self::Regenerate,
             120 => Self::SpawnCollective,
             121 => Self::SetSocialRelation,
             122 => Self::RemoveSocialRelation,
@@ -739,6 +742,17 @@ struct SpawnItemInJson {
     amount: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hue: Option<u16>,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "hits": 1, "stam": 0, "mana": 1, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RegenerateJson {
+    mobile: String,
+    hits: u16,
+    stam: u16,
+    mana: u16,
     result: String,
 }
 
@@ -1939,6 +1953,18 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             item: item.to_string(),
             result,
         }),
+        GameCommand::Regenerate {
+            mobile,
+            hits,
+            stam,
+            mana,
+        } => serde_json::to_vec(&RegenerateJson {
+            mobile: mobile.to_string(),
+            hits: *hits,
+            stam: *stam,
+            mana: *mana,
+            result,
+        }),
         GameCommand::CreateCharacter {
             account,
             slot,
@@ -2512,6 +2538,18 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
             CommandRecord {
                 command: GameCommand::DecayCorpse {
                     item: serial(&json.item)?,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::Regenerate => {
+            let json: RegenerateJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::Regenerate {
+                    mobile: serial(&json.mobile)?,
+                    hits: json.hits,
+                    stam: json.stam,
+                    mana: json.mana,
                 },
                 result: result(&json.result)?,
             }
