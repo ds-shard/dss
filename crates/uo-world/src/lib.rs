@@ -35,6 +35,7 @@ use uo_types::{
 
 mod accounts;
 mod appearance;
+mod bodies;
 pub mod chronicler;
 mod combat;
 mod command;
@@ -2635,6 +2636,24 @@ impl ShardState {
                     }
                     self.announce_move(mobile, &in_view_before).await;
                 }
+                combat::Action::Face(step) => {
+                    let mobile = step.mobile;
+                    let in_view_before = self
+                        .world
+                        .mobile_snapshot(mobile)
+                        .map(|before| self.others_in_view(&before))
+                        .unwrap_or_default();
+                    if self
+                        .apply_command(GameCommand::Move {
+                            mobile,
+                            direction: step.direction,
+                            running: false,
+                        })
+                        .is_ok()
+                    {
+                        self.announce_move(mobile, &in_view_before).await;
+                    }
+                }
                 combat::Action::GiveUp(mobile) => {
                     let _ = self.apply_command(GameCommand::Attack {
                         mobile,
@@ -2649,7 +2668,9 @@ impl ShardState {
     /// Shows `attacker`'s swing at `defender` and, for a hit, lands it (RFC-0023 §5): `0x2F`
     /// to the attacker, `0x6E` to everyone who sees it, then `0x0B` damage to both sides and
     /// `0xA1` hits to everyone who sees the defender, exact to the defender and out of 25 to
-    /// the rest. A creature struck down is removed from view (`0x1D`).
+    /// the rest. A blow that lands plays the attacker's attack sound, the defender's hurt sound
+    /// and its flinch (`0x54`, `0x6E`); a killing blow plays its death sound instead. A
+    /// creature struck down is removed from view (`0x1D`).
     async fn swing(&mut self, attacker: Serial, defender: Serial, damage: Option<u16>) {
         let Ok(swinger) = self.world.mobile_snapshot(attacker) else {
             return;
@@ -2658,18 +2679,7 @@ impl ShardState {
             self.send_packet(session, ServerPacket::Swing { attacker, defender })
                 .await;
         }
-        let animation = ServerPacket::MobileAnimation {
-            serial: attacker,
-            action: swing_action(swinger.body),
-            frame_count: 7,
-            repeat_count: 1,
-            forward: true,
-            repeat: false,
-            delay: 0,
-        };
-        for session in self.sessions_seeing(&swinger) {
-            self.send_packet(session, animation.clone()).await;
-        }
+        self.animate(&swinger, bodies::swing(swinger.body)).await;
         let Some(damage) = damage else {
             return;
         };
@@ -2695,13 +2705,51 @@ impl ShardState {
                 .await;
             }
         }
+        if let Some(sound) = bodies::sounds(swinger.body).attack {
+            self.play_sound(&swinger, sound).await;
+        }
         if let Some(corpse) = corpse {
+            let roll = creatures::mix(u64::from(defender.raw()) ^ self.tick);
+            if let Some(sound) = bodies::death_sound(struck.body, roll) {
+                self.play_sound(&struck, sound).await;
+            }
             self.announce_death(&struck, corpse).await;
             return;
         }
+        if let Some(sound) = bodies::sounds(struck.body).hurt {
+            self.play_sound(&struck, sound).await;
+        }
+        self.animate(&struck, bodies::hurt(struck.body)).await;
         self.announce_hits(&struck).await;
         if let Some(command) = combat::retaliation(&self.world, attacker, defender) {
             let _ = self.apply_command(command);
+        }
+    }
+
+    /// `0x6E`: `mobile` plays `animation` once, for everyone who sees it.
+    async fn animate(&self, mobile: &MobileSnapshot, animation: bodies::Animation) {
+        let packet = ServerPacket::MobileAnimation {
+            serial: mobile.serial,
+            action: animation.action,
+            frame_count: animation.frames,
+            repeat_count: 1,
+            forward: true,
+            repeat: false,
+            delay: 0,
+        };
+        for session in self.sessions_seeing(mobile) {
+            self.send_packet(session, packet.clone()).await;
+        }
+    }
+
+    /// `0x54`: `sound` plays where `mobile` stands, for everyone who sees it.
+    async fn play_sound(&self, mobile: &MobileSnapshot, sound: u16) {
+        let packet = ServerPacket::PlaySound {
+            sound,
+            pos: mobile.pos,
+        };
+        for session in self.sessions_seeing(mobile) {
+            self.send_packet(session, packet.clone()).await;
         }
     }
 
@@ -3655,14 +3703,6 @@ const FOLLOWERS_MAX: u8 = 5;
 /// never shows as dead.
 /// The `0x6E` action of a bare-handed swing by `body` (ModernUO): wrestling (31) for a human
 /// body, an attack (4) for a monster body (below `0xC8`), and an attack (5) for an animal.
-const fn swing_action(body: u16) -> u16 {
-    match body {
-        0x190..=0x193 | 0x25D..=0x260 | 0x2EE..=0x2EF => 31,
-        0x00..=0xC7 => 4,
-        _ => 5,
-    }
-}
-
 fn hidden_hits(hits: u16, hits_max: u16) -> (u16, u16) {
     if hits_max == 0 {
         return (0, HIDDEN_HITS_MAX);
@@ -3937,6 +3977,117 @@ mod tests {
         let (next, skipped) = next_tick_deadline(start, now, tick, 0);
         assert_eq!(skipped, 19);
         assert_eq!(next, now);
+    }
+
+    /// RFC-0023 §5: a blow that lands plays the attacker's swing, the struck mobile's flinch and
+    /// the bodies' sounds for everyone who sees them; people swing with bare hands in silence
+    /// and only cry out when they die.
+    #[tokio::test]
+    async fn a_landed_blow_flinches_and_sounds_by_body() -> Result<(), String> {
+        let (world, tick) = build_world(None, None, None).map_err(|e| e.to_string())?;
+        let (tx, mut rx) = mpsc::channel(4_096);
+        let mut state = ShardState::new(
+            ShardConfig::default(),
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence {
+                db: None,
+                world,
+                tick,
+            },
+        );
+        let session = SessionId(3);
+        state
+            .handle_login_character(session, "Ann".to_string(), 0)
+            .await;
+        let player = *state
+            .session_to_serial
+            .get(&session)
+            .ok_or("the player is in the world")?;
+        let at = state
+            .world
+            .mobile_snapshot(player)
+            .map_err(|e| e.to_string())?
+            .pos;
+        let rabbit = state
+            .world
+            .spawn_mobile(
+                "a rabbit",
+                None,
+                Facet::Felucca,
+                Point3D::new(at.x + 1, at.y, at.z),
+                Some(0xCD),
+            )
+            .map_err(|e| e.to_string())?;
+        let sent = |rx: &mut mpsc::Receiver<NetCommand>| {
+            let mut packets = Vec::new();
+            while let Ok(command) = rx.try_recv() {
+                if let NetCommand::Send {
+                    session: to,
+                    packet,
+                } = command
+                    && to == session
+                {
+                    packets.push(packet);
+                }
+            }
+            packets
+        };
+        sent(&mut rx);
+
+        state.swing(player, rabbit, Some(1)).await;
+        let packets = sent(&mut rx);
+        let animations: Vec<(Serial, u16, u16)> = packets
+            .iter()
+            .filter_map(|packet| match packet {
+                ServerPacket::MobileAnimation {
+                    serial,
+                    action,
+                    frame_count,
+                    ..
+                } => Some((*serial, *action, *frame_count)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(animations, [(player, 31, 7), (rabbit, 7, 5)]);
+        let sounds: Vec<u16> = packets
+            .iter()
+            .filter_map(|packet| match packet {
+                ServerPacket::PlaySound { sound, .. } => Some(*sound),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sounds, [0xCA], "bare hands are silent, the rabbit squeals");
+
+        state.swing(rabbit, player, Some(1)).await;
+        let packets = sent(&mut rx);
+        let animations: Vec<(Serial, u16, u16)> = packets
+            .iter()
+            .filter_map(|packet| match packet {
+                ServerPacket::MobileAnimation {
+                    serial,
+                    action,
+                    frame_count,
+                    ..
+                } => Some((*serial, *action, *frame_count)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(animations, [(rabbit, 5, 7), (player, 20, 5)]);
+        let sounds: Vec<u16> = packets
+            .iter()
+            .filter_map(|packet| match packet {
+                ServerPacket::PlaySound { sound, .. } => Some(*sound),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            sounds,
+            [0xC9],
+            "the rabbit bites, a person does not cry at a scratch"
+        );
+        Ok(())
     }
 
     #[tokio::test]
