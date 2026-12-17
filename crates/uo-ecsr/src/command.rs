@@ -145,6 +145,19 @@ pub enum GameCommand {
         /// The new lock.
         lock: SkillLock,
     },
+    /// A mobile's skill gains from use (RFC-0015 phase 2). The shard rolls whether it gains,
+    /// how much and whether a skill set to fall gives way; the command carries those, so a
+    /// replay never rolls. The world applies [`crate::Skills::gain`].
+    GainSkill {
+        /// The mobile.
+        mobile: Serial,
+        /// Zero-based skill id.
+        skill: u8,
+        /// Tenths gained: 1 to 4 below `10.0`, else 1.
+        amount: u16,
+        /// Whether the first skill set to fall gives up `amount` first.
+        lower: bool,
+    },
     /// The shard spawns a creature it plays by itself (RFC-0019). The spawn rule already chose
     /// the tile (Z included), so a replay puts it in the same place whatever terrain it has.
     SpawnCreature {
@@ -253,6 +266,21 @@ pub enum GameCommand {
     DecayCorpse {
         /// The corpse.
         item: Serial,
+    },
+    /// The shard puts a new item of a defined type into a container: loot in a creature's
+    /// corpse (RFC-0023 §8). The loot roll already chose the amount and the spot in the gump,
+    /// so a replay puts the same item in the same place without rolling.
+    SpawnItemIn {
+        /// Its type.
+        item_type: String,
+        /// The container it goes into.
+        container: Serial,
+        /// Where it lies in the container's gump, in gump pixels.
+        at: Point3D,
+        /// Units in the stack (at least 1).
+        amount: u16,
+        /// Hue, when it differs from its type's.
+        hue: Option<u16>,
     },
     /// Spawns a Mirror Spirit entity at congruent coordinates `at` in `mirror_facet` (RFC-0006 B4).
     SpawnMirrorSpirit {
@@ -676,6 +704,7 @@ impl GameCommand {
             | Self::SpawnItem { .. }
             | Self::GiveWornItem { .. }
             | Self::DecayCorpse { .. }
+            | Self::SpawnItemIn { .. }
             | Self::SpawnMirrorSpirit { .. }
             | Self::EntangleEntities { .. }
             | Self::SeverEntanglement { .. }
@@ -719,6 +748,7 @@ impl GameCommand {
             | Self::LogOut { mobile }
             | Self::Move { mobile, .. }
             | Self::SetSkillLock { mobile, .. }
+            | Self::GainSkill { mobile, .. }
             | Self::SetWarMode { mobile, .. }
             | Self::Attack { mobile, .. }
             | Self::Resurrect { mobile }
@@ -842,7 +872,17 @@ mod tests {
                 mobile,
                 hits: 1,
                 stam: 1,
-                mana: 0
+                mana: 0,
+            }
+            .actor(),
+            Some(mobile)
+        );
+        assert_eq!(
+            GameCommand::GainSkill {
+                mobile,
+                skill: 43,
+                amount: 1,
+                lower: false
             }
             .actor(),
             Some(mobile)
@@ -850,6 +890,17 @@ mod tests {
         assert_eq!(
             GameCommand::DecayCorpse {
                 item: Serial::new(0x4000_0001)
+            }
+            .actor(),
+            None
+        );
+        assert_eq!(
+            GameCommand::SpawnItemIn {
+                item_type: "GoldCoin".to_string(),
+                container: Serial::new(0x4000_0001),
+                at: Point3D::new(40, 90, 0),
+                amount: 12,
+                hue: None,
             }
             .actor(),
             None

@@ -1,7 +1,7 @@
 # RFC-0023: Combat and Death
 
 - **Status:** Proposed (2026-12-16)
-- **Owner:** `uo-world` (combat planner, swings, chasing, telling players), `uo-ecsr` (combatant, `Attack`, `Strike`, death), `uo-protocol` (`0x05`, `0xAA`, `0x2F`, `0x6E`, `0x0B`, `0xA1`; `0xAF` and `0x2C` in phase 2; `0xA2` and `0xA3` in phase 3), `uo-db` (storage, `CommandKind` 113 and 114; 115 and 116 in phase 2; 117 in phase 3)
+- **Owner:** `uo-world` (combat planner, swings, chasing, telling players), `uo-ecsr` (combatant, `Attack`, `Strike`, death), `uo-protocol` (`0x05`, `0xAA`, `0x2F`, `0x6E`, `0x0B`, `0xA1`; `0xAF` and `0x2C` in phase 2; `0xA2` and `0xA3` in phase 3), `uo-db` (storage, `CommandKind` 113 and 114; 115 and 116 in phase 2; 117 for loot; 118 for regeneration)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0014 (mobiles in view), RFC-0015 (skills), RFC-0016 (hidden hits), RFC-0019 (creatures, spawn rules), RFC-0020 (tempers, the planner pattern)
 
 ## Context
@@ -36,10 +36,10 @@ A miss changes nothing in the world, so it is not a command: the attacker swings
 - its combatant is in the spatial grid (online), on its facet, within `MELEE_REACH`, with hits left;
 - its swing is due. A swing that is due while the target is out of reach waits for it, so a player who closes in strikes at once.
 
-After a swing the next one is due `swing_ticks(stamina)` later: `6000 / (stamina + 100)` ticks at 20 Hz, 1.5 s at 100 stamina and 3 s at none, which is ModernUO's pre-AOS formula for bare hands (speed 50). Rolls come from a hash of the attacker's serial and the tick, as the wander planner's do:
+After a swing the next one is due `swing_ticks(stamina, speed)` later: `300000 / ((stamina + 100) × speed)` ticks at 20 Hz, ModernUO's pre-AOS delay, where `speed` is the wielded weapon's (§7). Bare hands have speed 50: 1.5 s at 100 stamina and 3 s at none. Rolls come from a hash of the attacker's serial and the tick, as the wander planner's do:
 
-- **To hit:** `(attack + 50) / (2 × (defend + 50))` in whole skill points, at least 2 %, where both are the Wrestling skill (id 43) until weapons choose their own skill in phase 3.
-- **Damage:** 1 to 8 (ModernUO's fists), scaled by Tactics (id 27) as `× (tactics + 50) / 100` and plus `strength / 25`, at least 1.
+- **To hit:** `(attack + 50) / (2 × (defend + 50))` in whole skill points, at least 2 %, where each side uses the skill of the weapon it wields (§7), Wrestling (id 43) for bare hands.
+- **Damage:** the wielded weapon's range (1 to 8 for bare hands), scaled by Tactics (id 27) as `× (tactics + 50) / 100` and plus `strength / 25`, then halved unless a person (a character or a guest) strikes a creature, as ModernUO's pre-AOS `ComputeDamage` does, and at least 1.
 
 ### 4. Creatures fight back, and chase
 
@@ -50,9 +50,10 @@ A creature whose combatant is out of reach steps towards it every `RUN_PERIOD` (
 ### 5. What players see
 
 - `0x05` (Attack Request) from the client becomes an `Attack`; the shard answers `0xAA` (Attack OK) with the combatant, or `0` when it was refused.
-- On every swing, hit or miss, the attacker's session gets `0x2F` (Swing) and every player who has the attacker in view gets its attack animation, `0x6E`: action 31 (wrestle) for human bodies, 5 for animals, 4 for monsters (`bodies::BodyKind`: the human and elf bodies by number, other bodies below `0xC8` are monsters, the rest animals). The client turns its own player to face the defender on `0x2F`; a creature in reach that faces elsewhere first turns with a `Move` (`combat::Action::Face`), so others see it face what it hits.
+- On every swing, hit or miss, the attacker's session gets `0x2F` (Swing) and every player who has the attacker in view gets its attack animation, `0x6E`: the wielded weapon's swing for human bodies (§7, 31 wrestle for bare hands), 5 for animals, 4 for monsters (`bodies::BodyKind`: the human and elf bodies by number, other bodies below `0xC8` are monsters, the rest animals). The client turns its own player to face the defender on `0x2F`; a creature in reach that faces elsewhere first turns with a `Move` (`combat::Action::Face`), so others see it face what it hits.
 - A hit also plays the struck mobile's flinch for everyone who sees it, `0x6E` action 20 (5 frames) for humans, 7 for animals, 10 (4 frames) for monsters, as ModernUO's `PlayHurtAnimation`, unless the blow kills it.
 - **Sounds** (`0x54`, at the mobile's tile, to everyone who sees it) come from `bodies::sounds`, a body table that ModernUO's creatures fill from a base sound: attack `base + 2`, hurt `base + 3`, death `base + 4`. A hit plays the attacker's attack sound and the defender's hurt sound; a miss plays nothing. Bare hands have no sound of their own, and people have no attack or hurt sound, so a fistfight is silent until someone dies: a person's death cry is one of `0x314..=0x317` for a female body or `0x423..=0x427` for a male one, picked from the defender's serial and the tick (the planner's roll, never replayed). The table starts with the creatures the shard spawns (the rabbit and the cat); a body not in it is silent.
+- The player's own status bar (`0x11`) shows the damage range of what it wields, scaled by Tactics and Strength as a blow is (ModernUO `GetStatusDamage`, not halved).
 - A hit sends `0x0B` (Damage, the number over the defender's head) to the attacker and the defender, and `0xA1` (Update Hits) to the defender with its real hits and to everyone else who sees it with hits out of 25, as the status bar hides them (RFC-0016).
 - A creature that dies in phase 1 is removed from view (`0x1D`) like any despawn.
 
@@ -63,24 +64,43 @@ A blow that brings the defender to 0 hits kills it, inside the same `Strike`, so
 - **A corpse** appears where it fell (`EcsrWorld::kill`): an item with graphic `0x2006` named "corpse of" the mobile, whose amount is the dead body and whose hue is its skin, holding everything it wore (moved in serial order) and everything its backpack held. Hair and beard stay on a ghost, and so does its emptied backpack. A corpse opens with gump `0x09` and cannot be lifted. Players who see the mobile fall get `0xAF` (Death Animation) and then the corpse as a ground item; the dying player's own client is not sent `0xAF`, since ClassicUO ignores it for its own character. `0x89` (Corpse Clothing) is left out: it only names worn items the client already knows from `0x3C`, so it waits for corpse contents in view.
 - **Decay:** the combat planner keeps each corpse with the tick it fell and, after `CORPSE_DECAY` (6000 ticks, 5 minutes), issues `DecayCorpse { item }` (`CommandKind` 116), which despawns the corpse with what it holds. The planner's list is not saved: after a restart it takes every corpse in the world (`EcsrWorld::corpses`) and gives each a full `CORPSE_DECAY` again.
 - **A creature** is despawned after its corpse is made; its rule spawns a new one.
-- **Anyone else** (a character or a guest) becomes a ghost: a `Dead { body, hue }` component keeps the living body and hue, the body turns to `0x192` or `0x193` (`0x193` for a female body), hits are 0, war mode is turned off and the ghost wears a new death robe (`0x204E`) on the outer torso. Its own session gets `0x2C` (Death Status, action 2), `0x1D` for each item that went into the corpse and `0x20` with the ghost body; everyone else sees the ghost through `0x78`. A ghost cannot attack, be attacked or lift. Its combatant and every combatant aimed at it are cleared.
-- **Resurrection:** a ghost whose move succeeds within `ANKH_RANGE` (2 tiles) of an ankh (a ground item of the item type `ankh`, placed with RFC-0021's `[[items]]`) is resurrected by `Resurrect { mobile }` (`CommandKind` 115): the body comes back from `Dead`, `Dead` is removed, hits are set to a tenth of the maximum (at least 1) and the robe stays on. Its session gets `0x2C` (action 1) and `0x20`; others get `0x78`. It needs no NPC and no gump; a healer and the resurrection gump come later.
+- **Anyone else** (a character or a guest) becomes a ghost: a `Dead { body, hue }` component keeps the living body and hue, the body turns to `0x192` or `0x193` (`0x193` for a female body), hits are 0, war mode is turned off and the ghost wears a new death robe (`0x204E`) on the outer torso. Its own session gets `0x2C` (Death Status, action 2), `0x1D` for each item that went into the corpse and `0x20` with the ghost body. A ghost cannot attack, be attacked or lift. Its combatant and every combatant aimed at it are cleared.
+- **Who sees a ghost:** as ModernUO's `Mobile.CanSee`, a ghost sees everyone, and the living see a ghost only while it is in war mode (it manifests). Who saw the mobile die and still sees it gets the ghost through `0x78`; the living get `0x1D` instead, and the new ghost's own player is sent the ghosts around it. A ghost that enters war mode is sent to the living in view (`0x78`) and removed from them when it leaves war mode (`0x1D`); anyone else who sees a mobile change its war mode gets its new stance through `0x77`. Every `0x78`, `0x77` and status request goes through the same check, so a living player never gets a ghost that does not manifest as it walks into view. Everyone who saw the death hears the death cry (`0x54`), ghost or not.
+- **Resurrection:** a ghost whose move succeeds within `ANKH_RANGE` (2 tiles) of an ankh (a ground item of the item type `ankh`, placed with RFC-0021's `[[items]]`) is resurrected by `Resurrect { mobile }` (`CommandKind` 115): the body comes back from `Dead`, `Dead` is removed, hits are set to a tenth of the maximum (at least 1) and the robe stays on. Its session gets `0x2C` (action 1) and `0x20`, and `0x1D` for the ghosts around it that do not manifest; others get `0x78`. It needs no NPC and no gump; a healer and the resurrection gump come later.
 
-### 7. Phase 3
+### 7. Weapons (phase 3)
 
-Weapons (an item on the one- or two-handed layer picks the skill, speed, damage and animation), armor, regeneration (§8), skill gains from fighting, notoriety (who may attack whom, criminals, guards), weapon sounds, and hits for creatures from their spawn rules instead of the default 100. Each lands as its own PR and adds its section here.
+A weapon is known by its graphic, as a container is by its gump: `uo-world`'s `weapons.rs` lists the classic melee weapons (swords, axes, polearms, maces, staves, daggers, krysses, spears and forks), both facings of each, with ModernUO's pre-AOS values: the skill (Swordsmanship 40, Mace Fighting 41, Fencing 42), the speed, the damage range and the `0x6E` swing of a human body (slash, thrust or bash, one- or two-handed). The first item on the mobile's one- or two-handed layer that the table knows is its weapon; anything else (a shield, nothing) leaves bare hands: Wrestling, speed 50, 1 to 8, action 31.
 
-### 8. Regeneration (phase 3)
+The table is not world state and nothing in the op-log names it: the planner reads it when a mobile swings, and the damage it rolled travels in `Strike` as before, so old logs replay unchanged and a later change to a weapon's values never makes a replay diverge. Ranged weapons (bows and crossbows) wait for line of sight and ammunition.
+
+### 8. Loot (2026-12-16)
+
+A spawn rule (RFC-0019) can list loot: lines of an item type, a chance in percent and an amount range (`loot = [{ type = "GoldCoin", min = 10, max = 25 }]` in `[[creatures]]`). When `Strike` kills a creature and makes its corpse, the shard finds the creature's rule the way the spawner counts it (home tile, temper, facet, name and body), rolls each line on `mix(corpse ^ tick ^ salt ^ line)` and fills the corpse with one `SpawnItemIn { item_type, container, at, amount, hue }` (`CommandKind` 117) per line that comes up, before anyone is shown the corpse. The command carries the amount and the spot in the corpse gump it rolled, so a replay never rolls (invariant 2). A line whose type the world does not define gives nothing, and a rule changed since the creature spawned gives no loot. The gold coin (`GoldCoin`, graphic `0x0EED`, weightless) is defined by the shard when a rule loots it and the config does not define it. The default undead carry gold: skeletons 10 to 25 coins, zombies 15 to 35.
+
+A corpse opens with double-click like any container, and what it holds is lifted out as from any container on the ground in reach (RFC-0021); the corpse itself still cannot be lifted. Players' corpses get no loot. Item loot beyond gold (bones, reagents, weapons) waits for those item types; looting rights (who may take from whose corpse) wait for notoriety.
+
+### 9. Armor (phase 3)
+
+Armor is known by its graphic too: `armor.rs` lists the classic leather, studded, ringmail, chainmail, bone and plate pieces and the helmets, with ModernUO's pre-AOS armor ratings. A piece covers the slot of the layer it is worn on: neck, gloves, helm, arms, legs (pants) and chest (inner torso or shirt). A blow lands on one slot with ModernUO's odds (neck 7%, hands 7%, arms 14%, head 15%, legs 22%, chest 35%), and the piece there absorbs half its rating plus up to half again; at least 1 damage always gets through. The absorbing happens in the planner with the rest of the roll, so `Strike` still carries the final damage and the op-log is unchanged.
+
+The status bar (`0x11`) shows the armor rating as ModernUO does, each slot's rating weighted by its odds and rounded, and is sent again to the wearer whenever a worn item comes on or off. Shields wait for Parrying; magic and exceptional pieces wait for crafting and loot.
+
+### 10. Regeneration (phase 3)
 
 Hits, stamina and mana come back with time, at ModernUO's rates before Age of Shadows (`RegenRates.cs`): one hit every 11 s (`HITS_PERIOD`, 220 ticks) and one point of stamina every 7 s (`STAM_PERIOD`, 140 ticks) for players and creatures alike, and one point of mana every `7 − 239p/2400 + 19p²/48000` seconds, where `p` is half of Intelligence plus Meditation (id 46) in points: 7 s with neither, 3 s at 50 points, 1 s at 100 and 0.75 s from 120. Armor's penalty and active meditation wait for their fronts.
 
-- **A gain is a command.** `GameCommand::Regenerate { mobile, hits, stam, mana }` (`CommandKind` 117) adds the gains, each capped at its pool's max; it is refused for a ghost. Its actor is `mobile`. One command carries every pool that came due for that mobile on that tick.
+- **A gain is a command.** `GameCommand::Regenerate { mobile, hits, stam, mana }` (`CommandKind` 118) adds the gains, each capped at its pool's max; it is refused for a ghost. Its actor is `mobile`. One command carries every pool that came due for that mobile on that tick.
 - **The planner watches only the weary.** `regen::Regen` keeps, per mobile with a pool below its max, the tick each pool gains its next point; a pool starts its clock when it is found below its max, so its first point comes a full period later. A mobile joins when a command may have lowered its pools or brought it back (`Strike` on the defender, `Resurrect`, `LogIn`) and leaves once full, dead, offline or gone. The clocks are never saved: after a restart the first tick takes every mobile below its max (`EcsrWorld::wearied`) and starts its clocks afresh.
 - **What players see.** A hit regained sends `0xA1` like a blow does (exact to its own player, out of 25 to the rest); stamina and mana go only to the mobile's own player, as `0xA3` (Update Stamina) and `0xA2` (Update Mana).
 
+### 11. Later in phase 3
+
+Notoriety (who may attack whom, criminals, guards), weapon sounds (each weapon's hit and miss sounds join the table), and hits for creatures from their spawn rules instead of the default 100.
+
 ## Invariants
 
-1. Combat changes the world only through `Attack`, `Strike`, `Resurrect`, `DecayCorpse` and `Regenerate` commands applied by `apply_command`; the planners never touch the world.
+1. Combat changes the world only through `Attack`, `Strike`, `Resurrect`, `DecayCorpse`, `SpawnItemIn` and `Regenerate` commands applied by `apply_command`; the planners never touch the world.
 2. Command replay re-runs them and reaches the same world; no roll happens during a replay.
 3. The combat planner's work each tick is proportional to the mobiles that have a combatant, and the regeneration planner's to the mobiles below their max.
 4. A creature with a combatant never wanders; a timid creature never fights.
@@ -95,7 +115,7 @@ Hits, stamina and mana come back with time, at ModernUO's rates before Age of Sh
 ## Follow-ups
 
 - Line-of-sight checks for melee once ranged weapons arrive.
-- Ghost visibility: in UO only ghosts and players in war mode see ghosts.
+- Ghost speech: the living should read a ghost's words as "OoOoo" unless they know Spirit Speak.
 - `0x89` (Corpse Clothing) once corpse contents are sent with `0x3C`, so other players see what a corpse wears.
 - Pets and followers fighting for their owner.
 - Combat in the client's testers (`notatree-cuo`), once the testers can script a fight with a creature.
