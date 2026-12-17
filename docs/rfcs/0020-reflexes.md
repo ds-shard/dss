@@ -34,6 +34,18 @@ A served wake ranks the eight tiles `FLEE_DISTANCE` (6) away in each direction, 
 
 Fleeing adds no command kind: the creature's steps are `Move` commands like any other, so replay re-runs them without the planner (RFC-0008 invariant 2).
 
+### 5. Aggressive creatures (2026-12-16)
+
+A third temper, `Aggressive` (`"aggressive"` in config, JSON and the op-log), is the reflex combat (RFC-0023) made possible: the creature goes for a living player who comes near.
+
+- **Wakes** come from the same moves and entries as §2: `creatures::provoked_by` pairs every aggressive creature with no combatant within `AGGRO_RANGE` (8 tiles) of a player who moved or entered, or an aggressive creature that stepped with the nearest living player in that range (lowest serial on a tie). A ghost provokes nobody and is never picked.
+- **The queue** is the combat planner's (`Combat::provoke`), with the same rules as §2: not world state, one entry per creature (the newest player), so bounded by the creatures.
+- **Serving:** at the start of the next tick's combat, each queued pair is re-checked (creature still aggressive, alive and idle; player online, alive, on its facet and within `AGGRO_RANGE`) and served by a logged `Attack` command. From there the fight is RFC-0023's: the creature chases at running pace, swings, and gives up past `CHASE_RANGE` (12 tiles).
+- **Fighting back:** an aggressive creature struck while idle fights back, as a calm one does.
+- **Defaults:** a shard with no `creatures` key also keeps three skeletons and two zombies in Britain's cemetery (1367, 1474), about 150 tiles from the birth tile, so nothing aggressive waits where characters are born.
+
+Nothing new in the log: provoking adds no command kind.
+
 ## Alternatives rejected
 
 - **Scanning for players near every timid creature each tick:** the polling RFC-0018 rules out, and wasted work while nobody is near.
@@ -41,5 +53,6 @@ Fleeing adds no command kind: the creature's steps are `Move` commands like any 
 
 ## Follow-ups
 
-- More tempers: curious (follows at a distance), aggressive (needs combat).
+- More tempers: curious (follows at a distance).
+- Line of sight before an aggressive creature picks a player, once LOS is cheap enough to ask on every provocation.
 - Wakes from the tick's facts (RFC-0018 §2) once minds need more than moves.

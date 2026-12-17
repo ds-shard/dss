@@ -162,6 +162,15 @@ pub(crate) fn execute(
             .set_skill_lock(*mobile, *skill, *lock)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::GainSkill {
+            mobile,
+            skill,
+            amount,
+            lower,
+        } => world
+            .gain_skill(*mobile, *skill, *amount, *lower)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::SpawnCreature {
             name,
             body,
@@ -215,6 +224,16 @@ pub(crate) fn execute(
             hue,
         } => world
             .spawn_ground_item(item_type, *facet, *at, *amount, *hue)
+            .map(Some)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::SpawnItemIn {
+            item_type,
+            container,
+            at,
+            amount,
+            hue,
+        } => world
+            .spawn_item_in(item_type, *container, *at, *amount, *hue)
             .map(Some)
             .map_err(|err| failed(command, &err)),
         GameCommand::SetWarMode { mobile, war_mode } => world

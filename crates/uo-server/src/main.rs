@@ -18,7 +18,7 @@ use tracing_subscriber::EnvFilter;
 use uo_net::NetConfig;
 use uo_types::{ClientVersion, Facet, Point3D};
 use uo_world::{
-    Branch, CreatureSpawn, ItemPlacement, ItemType, MetricsLine, Retention, SeedAccount,
+    Branch, CreatureSpawn, ItemPlacement, ItemType, Loot, MetricsLine, Retention, SeedAccount,
     ShardConfig, ShardMetrics, Temper, TimelineStart, add_account, branches, is_valid_prefab_name,
     open_client_data, replay_op_log, replay_op_log_from, reset_password, spawn_shard,
     world_at_tick,
@@ -216,9 +216,52 @@ struct CreatureFile {
     z: i8,
     range: u8,
     count: u16,
-    /// `"calm"` (the default) or `"timid"` (runs from players, RFC-0020).
+    /// `"calm"` (the default), `"timid"` (runs from players, RFC-0020) or `"aggressive"`
+    /// (attacks a player who comes near, RFC-0020 §5).
     #[serde(default)]
     temper: Option<String>,
+    /// What a corpse of one of them holds (RFC-0023 §8).
+    #[serde(default)]
+    loot: Vec<LootFile>,
+}
+
+/// One line of a `[[creatures]]` table's `loot`: `{ type = "GoldCoin", min = 10, max = 25 }`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LootFile {
+    /// An item type; `"GoldCoin"` is built in when the config does not define it.
+    #[serde(rename = "type")]
+    item_type: String,
+    /// Chance in percent, `1` to `100` (the default).
+    #[serde(default = "always")]
+    chance: u8,
+    /// Fewest units in the stack, at least `1` (the default).
+    #[serde(default = "one")]
+    min: u16,
+    /// Most units in the stack, at least `min` (the default).
+    max: Option<u16>,
+}
+
+const fn always() -> u8 {
+    100
+}
+
+impl LootFile {
+    fn into_loot(self, creature: &str) -> Result<Loot, String> {
+        let max = self.max.unwrap_or(self.min);
+        if !(1..=100).contains(&self.chance) || self.min == 0 || max < self.min {
+            return Err(format!(
+                "creatures {creature:?}: loot {:?} needs a chance of 1 to 100 and 1 <= min <= max",
+                self.item_type
+            ));
+        }
+        Ok(Loot {
+            item_type: self.item_type,
+            chance: self.chance,
+            min: self.min,
+            max,
+        })
+    }
 }
 
 impl CreatureFile {
@@ -236,11 +279,16 @@ impl CreatureFile {
             None => Temper::Calm,
             Some(name) => Temper::from_name(name).ok_or_else(|| {
                 format!(
-                    "creatures {:?}: unknown temper {name:?} (calm or timid)",
+                    "creatures {:?}: unknown temper {name:?} (calm, timid or aggressive)",
                     self.name
                 )
             })?,
         };
+        let loot = self
+            .loot
+            .into_iter()
+            .map(|line| line.into_loot(&self.name))
+            .collect::<Result<_, _>>()?;
         Ok(CreatureSpawn {
             name: self.name,
             body: self.body,
@@ -250,6 +298,7 @@ impl CreatureFile {
             home: Point3D::new(self.x, self.y, self.z),
             range: self.range,
             count: self.count,
+            loot,
         })
     }
 }
@@ -462,8 +511,19 @@ fn number(flag: &str, raw: &str) -> Result<u64, String> {
 
 /// The creatures of a shard whose config has no `creatures` key: timid rabbits and calm cats
 /// a few steps from where a new character is born (`uo_world::DEFAULT_SPAWN_POS`), so there
-/// is something to fight (RFC-0023) on a shard started with no config at all.
+/// is something to fight (RFC-0023) on a shard started with no config at all, and aggressive
+/// skeletons and zombies (RFC-0020 §5) in Britain's cemetery, about 150 tiles north-west of
+/// the birth tile, so a new character meets them only when it goes looking. The undead carry
+/// a little gold (RFC-0023 §8).
 fn default_creatures() -> Vec<CreatureSpawn> {
+    let gold = |min, max| {
+        vec![Loot {
+            item_type: uo_world::GOLD.to_string(),
+            chance: 100,
+            min,
+            max,
+        }]
+    };
     let rule = |name: &str, body, x, y, range, count, temper| CreatureSpawn {
         name: name.to_string(),
         body,
@@ -473,10 +533,19 @@ fn default_creatures() -> Vec<CreatureSpawn> {
         home: Point3D::new(x, y, 10),
         range,
         count,
+        loot: Vec::new(),
     };
     vec![
         rule("a rabbit", 205, 1500, 1622, 6, 4, Temper::Timid),
         rule("a cat", 201, 1490, 1634, 4, 2, Temper::Calm),
+        CreatureSpawn {
+            loot: gold(10, 25),
+            ..rule("a skeleton", 50, 1367, 1474, 6, 3, Temper::Aggressive)
+        },
+        CreatureSpawn {
+            loot: gold(15, 35),
+            ..rule("a zombie", 3, 1367, 1474, 6, 2, Temper::Aggressive)
+        },
     ]
 }
 
@@ -944,7 +1013,8 @@ mod tests {
         assert!(!resolve(args(&[])?, file).auto_create_accounts);
         let file = FileConfig::parse(
             "[[creatures]]\nname = \"a rabbit\"\nbody = 205\nx = 1500\ny = 1625\nz = 10\n\
-             range = 8\ncount = 4\ntemper = \"timid\"\n",
+             range = 8\ncount = 4\ntemper = \"timid\"\n\
+             loot = [{ type = \"GoldCoin\", min = 2, max = 5 }, { type = \"Bone\", chance = 30 }]\n",
             Path::new("/repo"),
         )?;
         assert_eq!(
@@ -958,6 +1028,20 @@ mod tests {
                 home: Point3D::new(1500, 1625, 10),
                 range: 8,
                 count: 4,
+                loot: vec![
+                    Loot {
+                        item_type: "GoldCoin".to_string(),
+                        chance: 100,
+                        min: 2,
+                        max: 5,
+                    },
+                    Loot {
+                        item_type: "Bone".to_string(),
+                        chance: 30,
+                        min: 1,
+                        max: 1,
+                    },
+                ],
             }]
         );
         // No `creatures` key: the built-in ones near the birth tile; `creatures = []`: none;
@@ -975,6 +1059,9 @@ mod tests {
             "[[creatures]]\nname = \"a\"\nbody = 1\nx = 9000\ny = 1\nrange = 1\ncount = 1\n",
             "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\n",
             "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\ntemper = \"angry\"\n",
+            "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\nloot = [{ type = \"G\", chance = 0 }]\n",
+            "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\nloot = [{ type = \"G\", min = 0 }]\n",
+            "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\nloot = [{ type = \"G\", min = 3, max = 2 }]\n",
         ] {
             assert!(FileConfig::parse(bad, Path::new(".")).is_err(), "{bad}");
         }

@@ -24,7 +24,7 @@ pub(crate) mod skill {
     /// Fencing: daggers, krysses, spears and forks.
     pub(crate) const FENCING: u8 = 42;
     /// Wrestling: bare hands.
-    pub(crate) const WRESTLING: u8 = 43;
+    pub(crate) const WRESTLING: u8 = crate::gains::WRESTLING;
 }
 
 /// `0x6E` actions of a swing by a human body (ModernUO `WeaponAnimation`).
