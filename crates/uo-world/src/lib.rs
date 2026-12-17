@@ -43,6 +43,7 @@ mod containers;
 mod creatures;
 #[cfg(test)]
 mod equivalence;
+mod gains;
 mod history;
 mod items;
 mod login_guard;
@@ -2692,9 +2693,23 @@ impl ShardState {
                 .await;
         }
         self.animate(&swinger, bodies::swing(swinger.body)).await;
+        let chance = combat::hit_chance(&self.world, attacker, defender);
+        let difficulty = gains::Difficulty::Direct {
+            chance,
+            success: damage.is_some(),
+        };
+        self.use_skill(attacker, gains::WRESTLING, difficulty).await;
         let Some(damage) = damage else {
             return;
         };
+        // A blow that lands checks Tactics and Anatomy, ModernUO's passive checks.
+        for skill in [gains::TACTICS, gains::ANATOMY] {
+            let difficulty = gains::Difficulty::Range {
+                min: 0,
+                max: SKILL_CAP,
+            };
+            self.use_skill(attacker, skill, difficulty).await;
+        }
         let Ok(struck) = self.world.mobile_snapshot(defender) else {
             return;
         };
@@ -2732,6 +2747,42 @@ impl ShardState {
         if let Some(command) = combat::retaliation(&self.world, attacker, defender) {
             let _ = self.apply_command(command);
         }
+    }
+
+    /// One use of `skill` by `mobile` (RFC-0015 phase 2): a gain the roll grants goes through
+    /// [`Self::apply_command`] as `GainSkill`, and the mobile's player gets a `0x3A` single
+    /// update for each skill that moved (the one that rose, and one set to fall that gave way).
+    /// Returns whether the use succeeded.
+    async fn use_skill(
+        &mut self,
+        mobile: Serial,
+        skill: u8,
+        difficulty: gains::Difficulty,
+    ) -> bool {
+        let used = gains::check(&self.world, mobile, skill, difficulty, self.tick);
+        let Some(gain) = used.gain else {
+            return used.success;
+        };
+        let before = self.world.skills_of(mobile).unwrap_or_default();
+        if self.apply_command(gain).is_err() {
+            return used.success;
+        }
+        let Some(&session) = self.serial_to_session.get(&mobile) else {
+            return used.success;
+        };
+        let after = self.world.skills_of(mobile).unwrap_or_default();
+        for (id, (was, now)) in (0_u16..).zip(before.0.iter().zip(&after.0)) {
+            if was != now {
+                self.send_packet(
+                    session,
+                    ServerPacket::SkillUpdate {
+                        skill: skill_entry(id, *now),
+                    },
+                )
+                .await;
+            }
+        }
+        used.success
     }
 
     /// `0x6E`: `mobile` plays `animation` once, for everyone who sees it.
@@ -7514,6 +7565,29 @@ mod tests {
         Ok(packets)
     }
 
+    /// Reads `reader` until a packet that `awaited` matches arrives (5 s at most), then drains
+    /// what follows, so a slow tick on a busy machine is not taken for silence.
+    async fn drain_through(
+        reader: &mut GameReader,
+        awaited: impl Fn(&ServerPacket) -> bool,
+    ) -> Result<Vec<ServerPacket>, String> {
+        let mut packets = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let packet = reader.read_packet().await?;
+                let found = awaited(&packet);
+                packets.push(packet);
+                if found {
+                    return Ok::<(), String>(());
+                }
+            }
+        })
+        .await
+        .map_err(|_| format!("the awaited packet never came: {packets:?}"))??;
+        packets.extend(drain(reader).await?);
+        Ok(packets)
+    }
+
     fn lift_rejects(packets: &[ServerPacket]) -> Vec<LiftRejectReason> {
         packets
             .iter()
@@ -7744,15 +7818,17 @@ mod tests {
             drain(&mut alice).await?;
 
             send_equip(&mut bob, shirt, layer, wearer).await?;
-            let to_bob = drain(&mut bob).await?;
+            let to_bob =
+                drain_through(&mut bob, |p| matches!(p, ServerPacket::LiftReject { .. })).await?;
             assert_eq!(lift_rejects(&to_bob), vec![reason], "{layer:?}");
-            assert!(
-                drain(&mut alice).await?.iter().any(|p| matches!(
+            drain_through(&mut alice, |p| {
+                matches!(
                     p,
                     ServerPacket::WornItem { serial, layer: Layer::Shirt, .. } if *serial == shirt
-                )),
-                "Alice sees the shirt back on Bob after {layer:?}"
-            );
+                )
+            })
+            .await
+            .map_err(|e| format!("Alice sees the shirt back on Bob after {layer:?}: {e}"))?;
         }
         shard.shutdown_and_wait().await;
         std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
