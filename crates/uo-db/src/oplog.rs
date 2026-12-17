@@ -33,7 +33,7 @@ use uo_ecsr::{
     Fact, GameCommand, MATERIAL_SCALE_MAX, MindAction, RelationKind, RelationTarget,
     SnapshotRelation, SocialRelation, Stats, StimulusKind, WorldSnapshot, WornLook,
 };
-use uo_types::{Direction, Facet, Layer, SKILL_COUNT, SkillLock};
+use uo_types::{Direction, Facet, Layer, SKILL_COUNT, SkillLock, Stat};
 
 use crate::WorldDb;
 use crate::branch::active_branch;
@@ -294,6 +294,7 @@ enum CommandKind {
     PerturbMirror = 163,
     StepMirrorPhase = 164,
     GainSkill = 170,
+    GainStat = 171,
     ConsumeItem = 180,
     Restore = 181,
 }
@@ -317,6 +318,7 @@ impl CommandKind {
             GameCommand::DeleteCharacter { .. } => Self::DeleteCharacter,
             GameCommand::SetSkillLock { .. } => Self::SetSkillLock,
             GameCommand::GainSkill { .. } => Self::GainSkill,
+            GameCommand::GainStat { .. } => Self::GainStat,
             GameCommand::ConsumeItem { .. } => Self::ConsumeItem,
             GameCommand::Restore { .. } => Self::Restore,
             GameCommand::SpawnCreature { .. } => Self::SpawnCreature,
@@ -412,6 +414,7 @@ impl CommandKind {
             163 => Self::PerturbMirror,
             164 => Self::StepMirrorPhase,
             170 => Self::GainSkill,
+            171 => Self::GainStat,
             180 => Self::ConsumeItem,
             181 => Self::Restore,
             _ => return None,
@@ -495,6 +498,17 @@ struct GainSkillJson {
     skill: u8,
     amount: u16,
     lower: bool,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "stat": 0, "atrophy": false, "result": "ok"}`; `stat` is the wire
+/// code (0 Str, 1 Dex, 2 Int).
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GainStatJson {
+    mobile: String,
+    stat: u8,
+    atrophy: bool,
     result: String,
 }
 
@@ -2130,6 +2144,16 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             lower: *lower,
             result,
         }),
+        GameCommand::GainStat {
+            mobile,
+            stat,
+            atrophy,
+        } => serde_json::to_vec(&GainStatJson {
+            mobile: mobile.to_string(),
+            stat: stat.to_wire(),
+            atrophy: *atrophy,
+            result,
+        }),
         GameCommand::ConsumeItem { mobile, item } => serde_json::to_vec(&ConsumeItemJson {
             mobile: mobile.to_string(),
             item: item.to_string(),
@@ -2764,6 +2788,19 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                     skill: json.skill,
                     amount: json.amount,
                     lower: json.lower,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::GainStat => {
+            let json: GainStatJson = parse_payload(payload, context)?;
+            let stat = Stat::from_wire(json.stat)
+                .ok_or_else(|| context.error(format_args!("unknown stat {}", json.stat)))?;
+            CommandRecord {
+                command: GameCommand::GainStat {
+                    mobile: serial(&json.mobile)?,
+                    stat,
+                    atrophy: json.atrophy,
                 },
                 result: result(&json.result)?,
             }

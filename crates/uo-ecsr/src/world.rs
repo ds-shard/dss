@@ -5,7 +5,7 @@ use std::fmt;
 
 use flecs_ecs::prelude::*;
 use thiserror::Error;
-use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock};
+use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock, Stat};
 
 use crate::chemistry::{PARCHMENT_PROPS, SEEDED_MATERIALS, WAX_PROPS};
 use crate::command::{DocumentPlacement, SocialRelation};
@@ -2584,6 +2584,25 @@ impl EcsrWorld {
         Ok(results)
     }
 
+    /// The items `corpse` still wears (RFC-0023 §6), each with its layer, in serial order: what
+    /// its mobile wore when it died and nobody has taken since. They lie in the corpse with the
+    /// `EquipSlot` they were worn at; lifting one takes the slot away.
+    ///
+    /// # Errors
+    /// An error if `corpse` is not an entity.
+    pub fn corpse_clothing(&self, corpse: Serial) -> Result<Vec<(Serial, Layer)>, EcsrError> {
+        let corpse_id = self.lookup_id(corpse)?;
+        let mut results = Vec::new();
+        let q = self
+            .world
+            .query::<(&SerialComponent, &EquipSlot)>()
+            .with((ContainedIn::id(), corpse_id))
+            .build();
+        q.each(|(s, slot)| results.push((s.0, slot.0)));
+        results.sort_unstable_by_key(|&(serial, _)| serial);
+        Ok(results)
+    }
+
     /// What a client needs to draw `item` inside its container.
     ///
     /// # Errors
@@ -2769,6 +2788,40 @@ impl EcsrWorld {
         }
         match skills.gain(skill, amount, lower) {
             Some(next) => self.set_skills(mobile, next).map(|()| true),
+            None => Ok(false),
+        }
+    }
+
+    /// The locks of `mobile`'s Str, Dex and Int. Stat locks are not kept yet, so every stat
+    /// may rise.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `mobile` is not a mobile in this world.
+    pub fn stat_locks_of(&self, mobile: Serial) -> Result<[SkillLock; 3], EcsrError> {
+        self.require_mobile(mobile)?;
+        Ok([SkillLock::Up; 3])
+    }
+
+    /// Has `mobile`'s `stat` gain a point, with [`Stats::gain`] and its
+    /// [`Self::stat_locks_of`], and tells whether its stats changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `mobile` is not a mobile in this world or is dead.
+    pub fn gain_stat(
+        &mut self,
+        mobile: Serial,
+        stat: Stat,
+        atrophy: bool,
+    ) -> Result<bool, EcsrError> {
+        self.require_mobile(mobile)?;
+        let stats = self.stats_of(mobile)?.unwrap_or_default();
+        if self.dead(mobile).is_some() {
+            return Err(EcsrError::Dead(mobile));
+        }
+        match stats.gain(stat, atrophy, self.stat_locks_of(mobile)?) {
+            Some(next) => self.set_stats(mobile, next).map(|()| true),
             None => Ok(false),
         }
     }
@@ -3117,7 +3170,17 @@ impl EcsrWorld {
                         self.put_in_container(carried, corpse)?;
                     }
                 }
-                _ => self.put_in_container(item, corpse)?,
+                Layer::Backpack => self.put_in_container(item, corpse)?,
+                _ => {
+                    self.put_in_container(item, corpse)?;
+                    // The corpse still wears it, so clients draw it on the body (`0x89`).
+                    let item_id = self.lookup_id(item)?;
+                    self.set_component(
+                        item,
+                        item_id,
+                        SnapshotComponent::EquipSlot(EquipSlot(layer)),
+                    );
+                }
             }
         }
         if creature {

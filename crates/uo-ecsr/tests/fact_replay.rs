@@ -11,7 +11,7 @@ use uo_ecsr::{
     Hue, MindTier, Name, RelationKind, SkillValue, Skills, SnapshotComponent, SocialRelation,
     Stats, Temper, Weight,
 };
-use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock};
+use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock, Stat};
 
 /// Small deterministic generator (64-bit LCG); no `rand` dependency, same walk on every run.
 struct Lcg(u64);
@@ -80,7 +80,7 @@ fn step(
         1 => item,
         _ => social,
     };
-    match rng.below(53) {
+    match rng.below(54) {
         0 => {
             let prefab = rng.pick(&[None, Some("Human"), Some("NoSuchPrefab")]);
             let body = rng.pick(&[None, Some(0x0009u16)]);
@@ -455,6 +455,11 @@ fn step(
             matches!(w.gain_skill(mobile, skill, amount, lower), Ok(true))
         }
         52 => {
+            // A stat at its max or the sum at its cap changes nothing (RFC-0015 phase 2).
+            let stat = rng.pick(&Stat::ALL);
+            matches!(w.gain_stat(mobile, stat, rng.below(2) == 0), Ok(true))
+        }
+        53 => {
             // A stack loses one unit; the last one, or a lone item, is gone (front 8).
             match w.consume_item(item) {
                 Ok(0) => {
@@ -823,6 +828,53 @@ fn skills_and_their_locks_replay() {
     let now = w.skills_of(hero).expect("skills");
     assert_eq!((now.0[1].base, now.0[40].base), (504, 196));
 
+    let replayed = replay(&start, &w.drain_facts());
+    assert_eq!(replayed.snapshot(), w.snapshot());
+}
+
+#[test]
+fn stats_that_rise_replay() {
+    let mut w = EcsrWorld::new();
+    w.set_fact_recording(true);
+    let start = w.snapshot();
+    let pos = Point3D { x: 20, y: 20, z: 0 };
+    let hero = w
+        .spawn_character(7, 0, "Hero", Facet::Felucca, pos)
+        .expect("spawn character");
+    let stats = |str_val, dex_val, int_val| Stats {
+        str_val,
+        dex_val,
+        int_val,
+    };
+    w.set_stats(hero, stats(60, 10, 10)).expect("stats");
+    assert_eq!(w.gain_stat(hero, Stat::Str, false), Ok(true));
+    assert_eq!(w.stats_of(hero).expect("stats"), Some(stats(61, 10, 10)));
+    assert_eq!(
+        w.gain_stat(hero, Stat::Dex, true),
+        Ok(true),
+        "with every stat free to rise, nothing falls"
+    );
+    assert_eq!(w.stats_of(hero).expect("stats"), Some(stats(61, 11, 10)));
+
+    w.set_stats(hero, stats(100, 100, 24)).expect("stats");
+    assert_eq!(
+        w.gain_stat(hero, Stat::Str, false),
+        Ok(false),
+        "Str is at its max"
+    );
+    assert_eq!(w.gain_stat(hero, Stat::Int, false), Ok(true));
+    assert_eq!(
+        w.gain_stat(hero, Stat::Int, false),
+        Ok(false),
+        "the sum is at the cap"
+    );
+    assert_eq!(w.stats_of(hero).expect("stats"), Some(stats(100, 100, 25)));
+
+    let item = w.spawn_item("Thing", None, None).expect("item");
+    assert!(
+        w.gain_stat(item, Stat::Str, false).is_err(),
+        "an item has no stats to gain"
+    );
     let replayed = replay(&start, &w.drain_facts());
     assert_eq!(replayed.snapshot(), w.snapshot());
 }

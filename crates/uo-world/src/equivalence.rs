@@ -16,7 +16,7 @@ use tokio::sync::mpsc;
 use uo_db::WorldDb;
 use uo_ecsr::{EcsrWorld, GameCommand, Temper, WorldSnapshot};
 use uo_net::SessionId;
-use uo_types::{Direction, Facet, Point3D, SKILL_COUNT, Serial, SkillLock};
+use uo_types::{Direction, Facet, Point3D, SKILL_COUNT, Serial, SkillLock, Stat};
 
 use crate::command::CommandRules;
 use crate::{Persistence, ShardConfig, ShardState, build_world, history, replay};
@@ -180,6 +180,14 @@ async fn act(state: &mut ShardState, rng: &mut Rng, cast: &mut Cast) {
                 mobile,
                 direction: rng.pick(&DIRECTIONS).unwrap_or_default(),
                 running: rng.coin(),
+            },
+            None => return,
+        },
+        7 if rng.coin() => match rng.pick(&cast.characters) {
+            Some(mobile) => GameCommand::GainStat {
+                mobile,
+                stat: rng.pick(&Stat::ALL).unwrap_or(Stat::Str),
+                atrophy: rng.coin(),
             },
             None => return,
         },
