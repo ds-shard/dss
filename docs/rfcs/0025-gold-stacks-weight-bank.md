@@ -1,4 +1,4 @@
-# RFC-0024: Gold, Stacks, Weight and the Bank
+# RFC-0025: Gold, Stacks, Weight and the Bank
 
 - **Status:** Proposed (2026-12-17)
 - **Owner:** `uo-ecsr` (`lift_part`, `drop_item_on_stack`, `ItemStack`), `uo-world` (which graphics stack, which stack a drop joins, carried weight, the bank box), `uo-db` (the `amount` of `LiftItem` and the `Stack` drop target)

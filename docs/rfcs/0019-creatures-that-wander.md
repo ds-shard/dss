@@ -20,7 +20,7 @@ Until now every mobile in the world was a player's: a guest that lives as long a
 
 ### 3. Spawn rules
 
-`ShardConfig::creatures` is a list of `CreatureSpawn { name, body, hue, facet, home, range, count }` (`[[creatures]]` tables in `uo-server.toml`; empty by default in `ShardConfig`, while `uo-server` gives a config with no `creatures` key a few rabbits and cats near the birth tile, so a fresh shard has something to fight, RFC-0023, and aggressive skeletons and zombies far from it, RFC-0020 §5). On the first tick after boot and then every `SPAWN_PERIOD` (200 ticks, 10 s), the spawner counts the living creatures of each rule (same home tile, facet, name and body) and spawns the missing ones. Each appears on a tile picked within the rule's range and the facet's edges, Z-snapped to terrain, or on the home tile when the picked one cannot be walked to from home within a small A* budget. A rule whose home tile has no place to stand spawns nothing and logs a warning. At most `MAX_SPAWNS_PER_TICK` (8) creatures appear in one tick; a rule still short after that is topped up on the next tick, so a boot or a large refill never holds up player commands. Changing a rule leaves the creatures of the old rule in the world.
+`ShardConfig::creatures` is a list of `CreatureSpawn { name, body, hue, facet, home, range, count, loot, stats }` (`[[creatures]]` tables in `uo-server.toml`; empty by default in `ShardConfig`, while `uo-server` gives a config with no `creatures` key a few rabbits and cats near the birth tile, so a fresh shard has something to fight, RFC-0023, and aggressive skeletons and zombies far from it, RFC-0020 §5). On the first tick after boot and then every `SPAWN_PERIOD` (200 ticks, 10 s), the spawner counts the living creatures of each rule (same home tile, facet, name and body) and spawns the missing ones. Each appears on a tile picked within the rule's range and the facet's edges, Z-snapped to terrain, or on the home tile when the picked one cannot be walked to from home within a small A* budget. A rule whose home tile has no place to stand spawns nothing and logs a warning. At most `MAX_SPAWNS_PER_TICK` (8) creatures appear in one tick; a rule still short after that is topped up on the next tick, so a boot or a large refill never holds up player commands. Changing a rule leaves the creatures of the old rule in the world.
 
 ### 4. Wandering
 
@@ -55,6 +55,6 @@ Creatures sit in the spatial grid like any mobile, so a player entering the worl
 
 - Minds (RFC-0018 phase 1): the `Inert` tier is exactly this planner; higher tiers will give creatures goals other than "somewhere near home".
 - Reflexes: timid creatures run from players (RFC-0020).
-- Stats, vitals and notoriety for creatures, then combat and death; a dead creature makes its rule spawn another.
+- Notoriety for creatures. Stats and vitals from the rule landed with RFC-0023 §9; combat and death with RFC-0023.
 - Creatures blocking each other and players, and avoiding tiles another mobile stands on.
 - Spawn rules stored in the world (placed by staff in game) instead of the config file.

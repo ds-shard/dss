@@ -65,11 +65,13 @@ pub enum ComponentKind {
     MirrorSpirit,
     /// A ghost's living body and hue (RFC-0023).
     Dead,
+    /// The lock arrows of a mobile's stats (RFC-0015 §5).
+    StatLocks,
 }
 
 impl ComponentKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::Name,
         Self::Position,
         Self::Facing,
@@ -96,6 +98,7 @@ impl ComponentKind {
         Self::TerrainMark,
         Self::MirrorSpirit,
         Self::Dead,
+        Self::StatLocks,
     ];
 
     /// Stable storage key, identical to [`SnapshotComponent::type_name`] for the same type.
@@ -128,6 +131,7 @@ impl ComponentKind {
             Self::TerrainMark => "TerrainMark",
             Self::MirrorSpirit => "MirrorSpirit",
             Self::Dead => "Dead",
+            Self::StatLocks => "StatLocks",
         }
     }
 
@@ -240,6 +244,7 @@ impl SnapshotComponent {
             Self::TerrainMark(_) => ComponentKind::TerrainMark,
             Self::MirrorSpirit(_) => ComponentKind::MirrorSpirit,
             Self::Dead(_) => ComponentKind::Dead,
+            Self::StatLocks(_) => ComponentKind::StatLocks,
         }
     }
 }

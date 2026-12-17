@@ -30,7 +30,7 @@ use uo_protocol::{
 };
 use uo_types::{
     Capabilities, ClientVersion, Direction, Facet, Layer, MoveSequence, Notoriety, Point3D,
-    SKILL_CAP, SKILL_COUNT, Serial, SkillLock,
+    SKILL_CAP, SKILL_COUNT, STAT_CAP, Serial, SkillLock, Stat,
 };
 
 mod accounts;
@@ -52,7 +52,9 @@ mod loot;
 pub mod metrics;
 pub mod minds;
 mod regen;
+mod regions;
 mod replay;
+mod sky;
 mod stacks;
 mod weapons;
 mod weight;
@@ -78,8 +80,9 @@ pub use minds::{
     WakeEntry, WakeMetrics, WakeReason,
 };
 pub use replay::{Divergence, ReplayReport, replay_op_log, replay_op_log_from};
+pub use sky::{Season, SkyConfig};
 pub use uo_db::{Branch, Fork, Retention};
-pub use uo_ecsr::{Temper, is_valid_prefab_name};
+pub use uo_ecsr::{CreatureStats, DamageRange, Stats, Temper, is_valid_prefab_name};
 
 /// Default Felucca spawn point (Britain / New Haven plaza).
 pub const DEFAULT_SPAWN_POS: Point3D = Point3D::new(1495, 1629, 10);
@@ -159,6 +162,8 @@ pub struct ShardConfig {
     /// commands, so a replay from the boot checkpoint covers them (a test shard's testers,
     /// notatree-cuo RFC-0002 §4). Needs [`Self::db_path`] when not empty.
     pub seed_accounts: Vec<SeedAccount>,
+    /// The season and light the shard shows (RFC-0024 §2): summer and the clock by default.
+    pub sky: SkyConfig,
 }
 
 impl Default for ShardConfig {
@@ -181,6 +186,7 @@ impl Default for ShardConfig {
             item_types: Vec::new(),
             items: Vec::new(),
             seed_accounts: Vec::new(),
+            sky: SkyConfig::default(),
         }
     }
 }
@@ -549,6 +555,8 @@ struct SessionState {
     capabilities: Capabilities,
     /// Whether the capability answer went out (once per connection).
     capabilities_answered: bool,
+    /// The global light level this client was last sent (`0x4F`), once in the world.
+    light: Option<u8>,
 }
 
 impl Default for SessionState {
@@ -567,6 +575,7 @@ impl Default for SessionState {
             announced_capabilities: None,
             capabilities: Capabilities::NONE,
             capabilities_answered: false,
+            light: None,
         }
     }
 }
@@ -641,12 +650,16 @@ struct ShardState {
     wander: Wander,
     /// When each fighter swings next (RFC-0023). Not world state: never saved or logged.
     combat: combat::Combat,
-    /// The regeneration planner (RFC-0023 §7): never saved.
+    /// The regeneration planner (RFC-0023 §10): never saved.
     regen: regen::Regen,
+    /// When each stat last rolled to gain (RFC-0015 §5). Not world state: never saved or logged.
+    stat_gains: gains::StatGains,
     /// The tick at which the spawner next tops the creature rules up.
     next_spawn_check: u64,
     /// The tick at which the shard next defines its item types and fills its placements.
     next_item_check: u64,
+    /// The tick at which the shard next looks at every player's light (RFC-0024 §2).
+    next_light_check: u64,
     /// What the shard measures about itself (RFC-0022). Write-only: the simulation never
     /// reads it.
     metrics: ShardMetrics,
@@ -728,8 +741,10 @@ impl ShardState {
             wander: Wander::default(),
             combat: combat::Combat::default(),
             regen: regen::Regen::default(),
+            stat_gains: gains::StatGains::default(),
             next_spawn_check: 0,
             next_item_check: 0,
+            next_light_check: 0,
             metrics,
             mind_scheduler: MindScheduler::new(),
             mind_provider: ActiveMindProvider::Calibrated(CalibratedChoiceProvider::new(
@@ -1077,6 +1092,8 @@ impl ShardState {
         self.metrics.lap("combat", &mut lap);
         self.run_regen().await;
         self.metrics.lap("regen", &mut lap);
+        self.run_sky().await;
+        self.metrics.lap("sky", &mut lap);
         self.run_chemistry().await;
         self.metrics.lap("chemistry", &mut lap);
         self.run_minds().await;
@@ -1303,6 +1320,9 @@ impl ShardState {
             }
             ClientPacket::SkillLockRequest { skill, lock } => {
                 self.handle_skill_lock(session, skill, lock).await;
+            }
+            ClientPacket::StatLockRequest { stat, lock } => {
+                self.handle_stat_lock(session, stat, lock).await;
             }
             ClientPacket::SingleClick { serial } => {
                 self.handle_single_click(session, serial).await;
@@ -2096,6 +2116,14 @@ impl ShardState {
             },
         )
         .await;
+        self.send_packet(
+            session,
+            ServerPacket::Season {
+                season: self.config.sky.season.id(),
+                play_sound: true,
+            },
+        )
+        .await;
 
         self.send_draw_game_player(session, &snapshot).await;
         for worn in self.world.worn_items(serial).unwrap_or_default() {
@@ -2111,6 +2139,14 @@ impl ShardState {
             )
             .await;
         }
+        // Nothing a player carries lights it yet; Night Sight will (RFC-0024 §2).
+        self.send_packet(session, ServerPacket::PersonalLight { serial, level: 0 })
+            .await;
+        // A client entering the world (again) has no light yet.
+        if let Some(state) = self.sessions.get_mut(&session) {
+            state.light = None;
+        }
+        self.send_light(session, &snapshot).await;
 
         // Everyone already in view appears to the newcomer, and the newcomer to them (RFC-0014).
         let nearby = self.others_in_view(&snapshot);
@@ -2145,6 +2181,40 @@ impl ShardState {
             }
         }
         self.startle_near(serial);
+    }
+
+    /// Every [`sky::LIGHT_CHECK_TICKS`], sends each player whose light changed (the hour
+    /// turned, or it walked into or out of a dungeon) its new global light (RFC-0024 §2).
+    async fn run_sky(&mut self) {
+        if self.tick < self.next_light_check {
+            return;
+        }
+        self.next_light_check = self.tick.saturating_add(sky::LIGHT_CHECK_TICKS);
+        let players: Vec<(SessionId, Serial)> = self
+            .session_to_serial
+            .iter()
+            .map(|(&session, &serial)| (session, serial))
+            .collect();
+        for (session, serial) in players {
+            if let Ok(snapshot) = self.world.mobile_snapshot(serial) {
+                self.send_light(session, &snapshot).await;
+            }
+        }
+    }
+
+    /// Sends `session` the global light `0x4F` of where `snapshot` stands, unless it was the
+    /// last level that client got.
+    async fn send_light(&mut self, session: SessionId, snapshot: &MobileSnapshot) {
+        let level = sky::global_light(self.config.sky, self.tick, snapshot.facet, snapshot.pos);
+        let Some(state) = self.sessions.get_mut(&session) else {
+            return;
+        };
+        if state.light == Some(level) {
+            return;
+        }
+        state.light = Some(level);
+        self.send_packet(session, ServerPacket::GlobalLight { level })
+            .await;
     }
 
     /// Mobiles other than `snapshot`'s own within its view range, sorted by serial.
@@ -2579,6 +2649,10 @@ impl ShardState {
             },
         )
         .await;
+        if ground.graphic == uo_ecsr::CORPSE_GRAPHIC {
+            self.send_corpse_clothing(session, item, ground.amount)
+                .await;
+        }
     }
 
     /// Brings a player's view of the ground up to date after it moved: items that came into
@@ -2626,7 +2700,7 @@ impl ShardState {
         }
     }
 
-    /// The stamina a step of `mobile` toward `direction` costs for what it carries (RFC-0024
+    /// The stamina a step of `mobile` toward `direction` costs for what it carries (RFC-0025
     /// §2), or `None` when it is not overloaded or only turns.
     fn overload_loss(&self, mobile: Serial, direction: Direction, running: bool) -> Option<u16> {
         let facing = self.world.mobile_snapshot(mobile).ok()?.direction;
@@ -2928,7 +3002,8 @@ impl ShardState {
     /// One use of `skill` by `mobile` (RFC-0015 phase 2): a gain the roll grants goes through
     /// [`Self::apply_command`] as `GainSkill`, and the mobile's player gets a `0x3A` single
     /// update for each skill that moved (the one that rose, and one set to fall that gave way).
-    /// Returns whether the use succeeded.
+    /// A use that succeeds also rolls [`gains::StatGains`]: each `GainStat` goes the same way,
+    /// and the player gets a fresh `0x11` status. Returns whether the use succeeded.
     async fn use_skill(
         &mut self,
         mobile: Serial,
@@ -2936,26 +3011,33 @@ impl ShardState {
         difficulty: gains::Difficulty,
     ) -> bool {
         let used = gains::check(&self.world, mobile, skill, difficulty, self.tick);
-        let Some(gain) = used.gain else {
-            return used.success;
-        };
-        let before = self.world.skills_of(mobile).unwrap_or_default();
-        if self.apply_command(gain).is_err() {
-            return used.success;
+        if let Some(gain) = used.gain {
+            let before = self.world.skills_of(mobile).unwrap_or_default();
+            if self.apply_command(gain).is_ok()
+                && let Some(&session) = self.serial_to_session.get(&mobile)
+            {
+                let after = self.world.skills_of(mobile).unwrap_or_default();
+                for (id, (was, now)) in (0_u16..).zip(before.0.iter().zip(&after.0)) {
+                    if was != now {
+                        self.send_packet(
+                            session,
+                            ServerPacket::SkillUpdate {
+                                skill: skill_entry(id, *now),
+                            },
+                        )
+                        .await;
+                    }
+                }
+            }
         }
-        let Some(&session) = self.serial_to_session.get(&mobile) else {
-            return used.success;
-        };
-        let after = self.world.skills_of(mobile).unwrap_or_default();
-        for (id, (was, now)) in (0_u16..).zip(before.0.iter().zip(&after.0)) {
-            if was != now {
-                self.send_packet(
-                    session,
-                    ServerPacket::SkillUpdate {
-                        skill: skill_entry(id, *now),
-                    },
-                )
-                .await;
+        if used.success {
+            let gains = self.stat_gains.check(&self.world, mobile, skill, self.tick);
+            let mut changed = false;
+            for gain in gains {
+                changed |= self.apply_command(gain).is_ok();
+            }
+            if changed && let Some(&session) = self.serial_to_session.get(&mobile) {
+                self.send_status(session, mobile, mobile).await;
             }
         }
         used.success
@@ -3026,8 +3108,9 @@ impl ShardState {
     }
 
     /// Shows a death (RFC-0023 §6). `fallen` is the mobile as it stood before the blow. Who
-    /// sees it gets `0xAF`, then the corpse. A creature is gone (`0x1D`). A ghost's own player
-    /// gets `0x2C`, loses sight of what went into the corpse (`0x1D`), and is redrawn (`0x20`,
+    /// sees it gets `0xAF`, then the corpse with what it wears (`0x89`, `0x3C`). A creature is
+    /// gone (`0x1D`). A ghost's own player first loses sight of what went into the corpse
+    /// (`0x1D`), then gets the corpse, `0x2C`, and is redrawn (`0x20`,
     /// the robe with `0x2E`, `0xA1`) and now sees the ghosts around it; the living who saw it
     /// die lose sight of the ghost (`0x1D`) and other ghosts see it (`0x78`), see
     /// [`Self::sees`]. Everyone who saw it die hears its death cry (`0x54`).
@@ -3046,7 +3129,14 @@ impl ShardState {
             }
         }
         for &session in &viewers {
-            if Some(session) != own {
+            if Some(session) == own {
+                // Its client still holds what it wore and carried: gone before the corpse comes,
+                // which brings back what the corpse wears (`0x89`).
+                for item in self.world.items_in_container(corpse).unwrap_or_default() {
+                    self.send_packet(session, ServerPacket::RemoveEntity { serial: item })
+                        .await;
+                }
+            } else {
                 self.send_packet(
                     session,
                     ServerPacket::DeathAnimation {
@@ -3069,10 +3159,6 @@ impl ShardState {
         if let Some(session) = own {
             self.send_packet(session, ServerPacket::DeathStatus { action: 2 })
                 .await;
-            for item in self.world.items_in_container(corpse).unwrap_or_default() {
-                self.send_packet(session, ServerPacket::RemoveEntity { serial: item })
-                    .await;
-            }
             self.send_draw_game_player(session, &ghost).await;
         }
         for &session in &viewers {
@@ -3247,7 +3333,12 @@ impl ShardState {
         };
         let prior_container = self.world.contained_item(item).ok();
         let carried_before = weight::carried(&self.world, mobile);
-        // Only a stack splits: a partial lift of anything else takes it whole (RFC-0024 §1).
+        let worn_by_corpse = prior_container.as_ref().is_some_and(|contained| {
+            self.world
+                .corpse_clothing(contained.container)
+                .is_ok_and(|clothing| clothing.iter().any(|&(worn, _)| worn == item))
+        });
+        // Only a stack splits: a partial lift of anything else takes it whole (RFC-0025 §1).
         let amount = self
             .world
             .item_stack(item)
@@ -3267,6 +3358,10 @@ impl ShardState {
                 .await;
             if let Some(left) = remainder {
                 self.show_in_container(contained.container, left).await;
+            }
+            if worn_by_corpse {
+                self.undress_corpse(session, contained.container, item)
+                    .await;
             }
         } else if let Some(left) = remainder {
             self.announce_item(left).await;
@@ -3553,7 +3648,7 @@ impl ShardState {
     }
 
     /// Whether dropping `item` at `target` would put more than [`weight::BACKPACK_MAX_WEIGHT`]
-    /// stones in `mobile`'s own backpack (RFC-0024 §2). Other containers hold any weight.
+    /// stones in `mobile`'s own backpack (RFC-0025 §2). Other containers hold any weight.
     fn overfills_backpack(&self, mobile: Serial, item: Serial, target: &DropTarget) -> bool {
         let inside = match *target {
             DropTarget::Container { container, .. } => container,
@@ -3709,6 +3804,9 @@ impl ShardState {
         };
         if request == StatusRequest::Status {
             self.send_status(session, own, serial).await;
+            if serial == own {
+                self.send_stat_locks(session, own).await;
+            }
             return;
         }
         if request != StatusRequest::Skills || serial != own {
@@ -3849,6 +3947,34 @@ impl ShardState {
     }
 
     /// `0x3A`: the player changed the arrow beside one of their skills.
+    /// `0xBF` `0x1A`: the player changed a stat's lock arrow in the status gump (RFC-0015 §5).
+    /// The change is logged as `SetStatLock` and answered with the locks as they now stand.
+    async fn handle_stat_lock(&mut self, session: SessionId, stat: Stat, lock: SkillLock) {
+        let Some(&mobile) = self.session_to_serial.get(&session) else {
+            return;
+        };
+        if self
+            .apply_command(GameCommand::SetStatLock { mobile, stat, lock })
+            .is_ok()
+        {
+            self.send_stat_locks(session, mobile).await;
+        }
+    }
+
+    /// `0xBF` `0x19` type 2: `mobile`'s stat locks, for its own status gump.
+    async fn send_stat_locks(&mut self, session: SessionId, mobile: Serial) {
+        if let Ok(locks) = self.world.stat_locks_of(mobile) {
+            self.send_packet(
+                session,
+                ServerPacket::StatLocks {
+                    serial: mobile,
+                    locks,
+                },
+            )
+            .await;
+        }
+    }
+
     async fn handle_skill_lock(&mut self, session: SessionId, skill: u16, lock: SkillLock) {
         let Some(&mobile) = self.session_to_serial.get(&session) else {
             return;
@@ -4130,8 +4256,6 @@ const TOO_HEAVY_TO_MOVE: &str =
 const CONTAINER_TOO_HEAVY: &str = "That container cannot hold more weight.";
 /// What another player's status bar counts hits out of (ModernUO `AttributeNormalizer`).
 const HIDDEN_HITS_MAX: u16 = 25;
-/// Total the three stats may reach (ModernUO's default `StatCap`).
-const STAT_CAP: u16 = 225;
 /// Pet control slots a player has (ModernUO's default `FollowersMax`).
 const FOLLOWERS_MAX: u8 = 5;
 
@@ -4691,6 +4815,138 @@ mod tests {
         assert_eq!(told(&sent, bob_session, cy).0, "I");
         assert_eq!(told(&sent, ann_session, cy).0, "R");
         assert!(state.visible_to(cy_session, bob).is_some());
+        Ok(())
+    }
+
+    /// RFC-0023 §6: a corpse wears what its mobile wore; whoever sees the corpse is sent it
+    /// (`0x89` and `0x3C`), and whoever takes a piece takes it off the body for everyone.
+    #[tokio::test]
+    async fn a_corpse_wears_what_its_mobile_wore() -> Result<(), String> {
+        let (world, tick) = build_world(None, None, None).map_err(|e| e.to_string())?;
+        let (tx, mut rx) = mpsc::channel(4_096);
+        let mut state = ShardState::new(
+            ShardConfig::default(),
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence {
+                db: None,
+                world,
+                tick,
+            },
+        );
+        let (ann_session, bob_session) = (SessionId(3), SessionId(4));
+        for (session, name) in [(ann_session, "Ann"), (bob_session, "Bob")] {
+            state
+                .handle_login_character(session, name.to_string(), 0)
+                .await;
+        }
+        let ann = *state.session_to_serial.get(&ann_session).ok_or("Ann")?;
+        let bob = *state.session_to_serial.get(&bob_session).ok_or("Bob")?;
+        let collect = |rx: &mut mpsc::Receiver<NetCommand>, to: SessionId| {
+            let mut sent = Vec::new();
+            while let Ok(command) = rx.try_recv() {
+                if let NetCommand::Send { session, packet } = command
+                    && session == to
+                {
+                    sent.push(packet);
+                }
+            }
+            sent
+        };
+        for (layer, graphic) in [(Layer::Shirt, 0x1517), (Layer::Pants, 0x152E)] {
+            state
+                .apply_command(GameCommand::GiveWornItem {
+                    mobile: bob,
+                    layer,
+                    graphic,
+                    hue: 0,
+                })
+                .map_err(|e| format!("{e:?}"))?;
+        }
+        let worn: Vec<(Serial, Layer)> = state
+            .world
+            .equipped_items(bob)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .filter(|(_, layer)| {
+                !matches!(layer, Layer::Hair | Layer::FacialHair | Layer::Backpack)
+            })
+            .collect();
+        assert!(!worn.is_empty(), "Bob is dressed");
+        collect(&mut rx, ann_session);
+
+        let fallen = state
+            .world
+            .mobile_snapshot(bob)
+            .map_err(|e| e.to_string())?;
+        let hits = state.world.vitals_of(bob).map_err(|e| e.to_string())?.hits;
+        let corpse = state
+            .apply_command(GameCommand::Strike {
+                attacker: ann,
+                defender: bob,
+                damage: hits,
+            })
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("Bob died")?;
+        assert_eq!(
+            state
+                .world
+                .corpse_clothing(corpse)
+                .map_err(|e| e.to_string())?,
+            worn
+        );
+        state.announce_death(&fallen, corpse).await;
+        let sent = collect(&mut rx, ann_session);
+        let clothing = sent
+            .iter()
+            .find_map(|packet| match packet {
+                ServerPacket::CorpseClothing { corpse: c, items } if *c == corpse => {
+                    Some(items.clone())
+                }
+                _ => None,
+            })
+            .ok_or("Ann is sent what the corpse wears")?;
+        assert_eq!(
+            clothing,
+            worn.iter()
+                .map(|&(item, layer)| (layer, item))
+                .collect::<Vec<_>>()
+        );
+        let contents = sent
+            .iter()
+            .find_map(|packet| match packet {
+                ServerPacket::ContainerContents { items, .. } => Some(items.clone()),
+                _ => None,
+            })
+            .ok_or("and what those items look like")?;
+        assert_eq!(
+            contents.iter().map(|item| item.serial).collect::<Vec<_>>(),
+            worn.iter().map(|&(item, _)| item).collect::<Vec<_>>()
+        );
+        assert!(contents.iter().all(|item| item.container == corpse));
+
+        // Ann takes the first piece: Bob's ghost no longer sees it on the body, Ann holds it.
+        let (taken, _) = worn[0];
+        collect(&mut rx, bob_session);
+        let mut lift = vec![0x07];
+        lift.extend_from_slice(&taken.raw().to_be_bytes());
+        lift.extend_from_slice(&1u16.to_be_bytes());
+        state.handle_lift_request(ann_session, &lift).await;
+        assert_eq!(state.world.held_item(ann), Some(taken));
+        assert!(
+            collect(&mut rx, bob_session).contains(&ServerPacket::RemoveEntity { serial: taken })
+        );
+        assert!(
+            !collect(&mut rx, ann_session).contains(&ServerPacket::RemoveEntity { serial: taken })
+        );
+        assert_eq!(
+            state
+                .world
+                .corpse_clothing(corpse)
+                .map_err(|e| e.to_string())?,
+            worn[1..]
+        );
         Ok(())
     }
 
@@ -5283,10 +5539,30 @@ mod tests {
                 facet: Facet::Felucca
             }
         );
-        assert!(matches!(
+        assert_eq!(
             reader.read_packet().await?,
-            ServerPacket::DrawGamePlayer { pos, .. } if pos == DEFAULT_SPAWN_POS
-        ));
+            ServerPacket::Season {
+                season: 1,
+                play_sound: true
+            },
+            "summer by default, after the map (RFC-0024 §2)"
+        );
+        let own = match reader.read_packet().await? {
+            ServerPacket::DrawGamePlayer { serial, pos, .. } if pos == DEFAULT_SPAWN_POS => serial,
+            other => return Err(format!("expected 0x20, got {other:?}")),
+        };
+        assert_eq!(
+            reader.read_packet().await?,
+            ServerPacket::PersonalLight {
+                serial: own,
+                level: 0
+            }
+        );
+        assert_eq!(
+            reader.read_packet().await?,
+            ServerPacket::GlobalLight { level: 0 },
+            "a new world starts in the morning"
+        );
         assert_eq!(reader.read_packet().await?, ServerPacket::LoginComplete);
         assert!(matches!(
             reader.read_packet().await?,
@@ -5505,6 +5781,9 @@ mod tests {
         ground: Vec<(GroundItem, WorldItemLayout)>,
         /// The serial of the backpack the character wears, if it wears one.
         backpack: Option<Serial>,
+        /// The season `0xBC` and the global light `0x4F` the client was sent.
+        season: u8,
+        light: Option<u8>,
     }
 
     /// A worn item as a test compares it: layer, graphic, hue.
@@ -5531,6 +5810,10 @@ mod tests {
             other => return Err(format!("expected 0x1B, got {other:?}")),
         };
         let _ = reader.read_packet().await?; // 0xBF MapChange
+        let season = match reader.read_packet().await? {
+            ServerPacket::Season { season, .. } => season,
+            other => return Err(format!("expected 0xBC, got {other:?}")),
+        };
         let (body, hue) = match reader.read_packet().await? {
             ServerPacket::DrawGamePlayer { body, hue, .. } => (body, hue),
             other => return Err(format!("expected 0x20, got {other:?}")),
@@ -5539,6 +5822,7 @@ mod tests {
         let mut others = Vec::new();
         let mut ground = Vec::new();
         let mut backpack = None;
+        let mut light = None;
         loop {
             let packet = reader.read_packet().await?;
             if let ServerPacket::MobileIncoming { serial: other, .. } = packet
@@ -5562,6 +5846,8 @@ mod tests {
                     worn.push((layer, graphic, hue));
                 }
                 ServerPacket::WorldItem { item, layout } => ground.push((item, layout)),
+                ServerPacket::GlobalLight { level } if others.is_empty() => light = Some(level),
+                ServerPacket::PersonalLight { serial: own, .. } if own == serial => {}
                 ServerPacket::LoginComplete => break,
                 other => return Err(format!("expected 0x2E, 0x78, 0x1A or 0x55, got {other:?}")),
             }
@@ -5576,6 +5862,8 @@ mod tests {
             others,
             ground,
             backpack,
+            season,
+            light,
         })
     }
 
@@ -5770,6 +6058,38 @@ mod tests {
         Ok(())
     }
 
+    /// RFC-0024 §2: the season and the light reach a player as it enters; a dungeon is dark at
+    /// any hour and a fixed light holds everywhere.
+    #[tokio::test]
+    async fn season_and_light_reach_a_player_on_entry() -> Result<(), String> {
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        let despise = Point3D::new(5500, 600, 0);
+        let cases = [
+            (SkyConfig::default(), DEFAULT_SPAWN_POS, 1, sky::DAY_LIGHT),
+            (SkyConfig::default(), despise, 1, sky::DUNGEON_LIGHT),
+            (
+                SkyConfig {
+                    season: Season::Winter,
+                    fixed_light: Some(9),
+                },
+                despise,
+                3,
+                9,
+            ),
+        ];
+        for (sky, at, season, light) in cases {
+            let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+            cfg.spawn = (Facet::Felucca, at);
+            cfg.sky = sky;
+            let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+            let (reader, entry) = login_entry(shard.local_addr, "Sky", "pw", ver).await?;
+            assert_eq!((entry.season, entry.light), (season, Some(light)), "{at:?}");
+            drop(reader);
+            shard.shutdown_and_wait().await;
+        }
+        Ok(())
+    }
+
     /// RFC-0017 invariant 2: a vanilla client announces nothing and hears nothing about it.
     #[tokio::test]
     async fn a_vanilla_client_gets_no_capability_answer() -> Result<(), String> {
@@ -5936,6 +6256,76 @@ mod tests {
         let skills = request_skills(&mut sam, serial).await?;
         assert_eq!(skills[0], entry(0, 500, SkillLock::Up));
         assert_eq!(skills[1], entry(1, 500, SkillLock::Locked));
+        drop(sam);
+        shard.shutdown_and_wait().await;
+        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// RFC-0015 §5: the own status gump gets the stat locks after the `0x11`; an arrow the
+    /// player changes is answered, kept, and still there after a restart.
+    #[tokio::test]
+    async fn stat_locks_reach_the_status_gump_and_are_kept() -> Result<(), String> {
+        async fn own_status(
+            reader: &mut GameReader,
+            serial: Serial,
+        ) -> Result<[SkillLock; 3], String> {
+            send(
+                reader,
+                &ClientPacket::StatusRequest {
+                    request: StatusRequest::Status,
+                    serial,
+                },
+            )
+            .await?;
+            let status = reader.read_packet().await?;
+            assert!(
+                matches!(
+                    status,
+                    ServerPacket::MobileStatus {
+                        details: Some(_),
+                        ..
+                    }
+                ),
+                "{status:?}"
+            );
+            match reader.read_packet().await? {
+                ServerPacket::StatLocks { serial: of, locks } if of == serial => Ok(locks),
+                other => Err(format!("stat locks after the status: {other:?}")),
+            }
+        }
+
+        let (dir, path) = temp_db("stat-locks")?;
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.db_path = Some(path);
+        let shard = spawn_shard(cfg.clone()).await.map_err(|e| e.to_string())?;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        let (mut sam, serial, _) = login_as(shard.local_addr, "Sam", "pw", ver).await?;
+        assert_eq!(own_status(&mut sam, serial).await?, [SkillLock::Up; 3]);
+
+        send(
+            &mut sam,
+            &ClientPacket::StatLockRequest {
+                stat: Stat::Dex,
+                lock: SkillLock::Down,
+            },
+        )
+        .await?;
+        let changed = [SkillLock::Up, SkillLock::Down, SkillLock::Up];
+        assert_eq!(
+            sam.read_packet().await?,
+            ServerPacket::StatLocks {
+                serial,
+                locks: changed
+            }
+        );
+        drop(sam);
+        shard.shutdown_and_wait().await;
+
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let (mut sam, again, _) = login_again(shard.local_addr, "Sam", "pw", ver).await?;
+        assert_eq!(again, serial);
+        assert_eq!(own_status(&mut sam, serial).await?, changed);
         drop(sam);
         shard.shutdown_and_wait().await;
         std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -7305,6 +7695,7 @@ mod tests {
             range: 2,
             count: 2,
             loot: Vec::new(),
+            stats: None,
         };
         let world = EcsrWorld::new();
         let (commands, more) =
@@ -7338,6 +7729,7 @@ mod tests {
             range: 3,
             count: 3,
             loot: Vec::new(),
+            stats: None,
         }];
         let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
         let (mut reader, entered) = login_entry(
@@ -7400,6 +7792,7 @@ mod tests {
             range: 1,
             count: 3,
             loot: Vec::new(),
+            stats: None,
         }];
         let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
         let (mut reader, entered) = login_entry(
@@ -7462,6 +7855,7 @@ mod tests {
             range: 1,
             count: 1,
             loot: Vec::new(),
+            stats: None,
         }];
         let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
         let (mut reader, entered) = login_entry(
@@ -7511,6 +7905,7 @@ mod tests {
                 min: 7,
                 max: 7,
             }],
+            stats: None,
         }];
         let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
         let ver = ClientVersion::DEFAULT_CLASSIC_UO;
@@ -8268,7 +8663,7 @@ mod tests {
         }
     }
 
-    /// RFC-0024 §1: lifting part of a gold pile leaves the rest on the ground under a new
+    /// RFC-0025 §1: lifting part of a gold pile leaves the rest on the ground under a new
     /// serial, and gold dropped on the player joins the gold already in its backpack.
     #[tokio::test]
     async fn gold_splits_on_a_partial_lift_and_joins_the_gold_in_the_backpack() -> Result<(), String>
@@ -8394,7 +8789,7 @@ mod tests {
     }
 
     /// What a player carries shows on its status bar; carrying more than its strength allows
-    /// makes each step cost stamina, and a backpack takes at most 550 stones (RFC-0024 §2).
+    /// makes each step cost stamina, and a backpack takes at most 550 stones (RFC-0025 §2).
     #[tokio::test]
     async fn weight_shows_tires_walkers_and_fills_backpacks() -> Result<(), String> {
         let (dir, path) = temp_db("weight")?;
@@ -8675,6 +9070,93 @@ mod tests {
                 result: Ok(()),
             }]
         );
+        Ok(())
+    }
+
+    /// RFC-0023 §11: a creature is born with what its rule says it is made of, and a rule that
+    /// cannot be is refused before anything appears.
+    #[test]
+    fn a_creature_is_born_with_its_rule_stats() -> Result<(), String> {
+        let (tx, _rx) = mpsc::channel(1);
+        let mut state = ShardState::new(
+            ShardConfig::default(),
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence {
+                db: None,
+                world: EcsrWorld::new(),
+                tick: 0,
+            },
+        );
+        let at = Point3D::new(100, 100, 0);
+        let cat = CreatureStats {
+            hits: 6,
+            stats: Stats {
+                str_val: 9,
+                dex_val: 35,
+                int_val: 5,
+            },
+            damage: DamageRange { min: 1, max: 1 },
+            skills: vec![(27, 40), (43, 50)],
+        };
+        let spawn = |stats| GameCommand::SpawnCreature {
+            name: "a cat".to_string(),
+            body: 0x00C9,
+            hue: 0,
+            facet: Facet::Felucca,
+            at,
+            home: at,
+            range: 4,
+            temper: Temper::Calm,
+            stats,
+        };
+        let serial = state
+            .apply_command(spawn(Some(cat.clone())))
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("the cat's serial")?;
+        let vitals = state.world.vitals_of(serial).map_err(|e| e.to_string())?;
+        assert_eq!(
+            (vitals.hits, vitals.hits_max, vitals.stam, vitals.stam_max),
+            (6, 6, 35, 35)
+        );
+        assert_eq!((vitals.mana, vitals.mana_max), (5, 5));
+        assert_eq!(
+            state.world.stats_of(serial).map_err(|e| e.to_string())?,
+            Some(cat.stats)
+        );
+        let skills = state.world.skills_of(serial).map_err(|e| e.to_string())?;
+        assert_eq!(skills.get(43).map(|value| value.base), Some(50));
+        assert_eq!(skills.get(27).map(|value| value.base), Some(40));
+        assert_eq!(
+            state
+                .world
+                .creature(serial)
+                .and_then(|creature| creature.damage),
+            Some(cat.damage)
+        );
+
+        let before = state.world.creatures().len();
+        for bad in [
+            CreatureStats {
+                hits: 0,
+                ..cat.clone()
+            },
+            CreatureStats {
+                damage: DamageRange { min: 3, max: 2 },
+                ..cat.clone()
+            },
+            CreatureStats {
+                skills: vec![(200, 1)],
+                ..cat.clone()
+            },
+        ] {
+            assert_eq!(
+                state.apply_command(spawn(Some(bad))),
+                Err(CommandRejection::Failed)
+            );
+        }
+        assert_eq!(state.world.creatures().len(), before, "nothing appeared");
         Ok(())
     }
 }

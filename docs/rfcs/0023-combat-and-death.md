@@ -61,7 +61,8 @@ A creature whose combatant is out of reach steps towards it every `RUN_PERIOD` (
 
 A blow that brings the defender to 0 hits kills it, inside the same `Strike`, so a replay kills it too:
 
-- **A corpse** appears where it fell (`EcsrWorld::kill`): an item with graphic `0x2006` named "corpse of" the mobile, whose amount is the dead body and whose hue is its skin, holding everything it wore (moved in serial order) and everything its backpack held. Hair and beard stay on a ghost, and so does its emptied backpack. A corpse opens with gump `0x09` and cannot be lifted. Players who see the mobile fall get `0xAF` (Death Animation) and then the corpse as a ground item; the dying player's own client is not sent `0xAF`, since ClassicUO ignores it for its own character. `0x89` (Corpse Clothing) is left out: it only names worn items the client already knows from `0x3C`, so it waits for corpse contents in view.
+- **A corpse** appears where it fell (`EcsrWorld::kill`): an item with graphic `0x2006` named "corpse of" the mobile, whose amount is the dead body and whose hue is its skin, holding everything it wore (moved in serial order) and everything its backpack held. Hair and beard stay on a ghost, and so does its emptied backpack. A corpse opens with gump `0x09` and cannot be lifted. Players who see the mobile fall get `0xAF` (Death Animation) and then the corpse as a ground item; the dying player's own client is not sent `0xAF`, since ClassicUO ignores it for its own character, and is sent `0x1D` for everything that went into the corpse before the corpse comes.
+- **What a corpse wears:** each item the mobile wore, apart from its backpack (and a person's hair and beard, which stay on the ghost), lies in the corpse with the `EquipSlot` it was worn at (`EcsrWorld::corpse_clothing`). Lifting it takes the slot away, so a piece put back is only carried. Whoever is sent a human corpse (a death, a corpse coming into view) also gets `0x89` (Corpse Clothing: each item with its layer plus one, then `0`) and `0x3C` with those items, as ModernUO does, so the client draws them on the body. A creature's corpse is drawn from its body alone and gets neither. When someone lifts a piece, everyone else who sees the corpse gets `0x1D` for it.
 - **Decay:** the combat planner keeps each corpse with the tick it fell and, after `CORPSE_DECAY` (6000 ticks, 5 minutes), issues `DecayCorpse { item }` (`CommandKind` 116), which despawns the corpse with what it holds. The planner's list is not saved: after a restart it takes every corpse in the world (`EcsrWorld::corpses`) and gives each a full `CORPSE_DECAY` again.
 - **A creature** is despawned after its corpse is made; its rule spawns a new one.
 - **Anyone else** (a character or a guest) becomes a ghost: a `Dead { body, hue }` component keeps the living body and hue, the body turns to `0x192` or `0x193` (`0x193` for a female body), hits are 0, war mode is turned off and the ghost wears a new death robe (`0x204E`) on the outer torso. Its own session gets `0x2C` (Death Status, action 2), `0x1D` for each item that went into the corpse and `0x20` with the ghost body. A ghost cannot attack, be attacked or lift. Its combatant and every combatant aimed at it are cleared.
@@ -94,9 +95,19 @@ Hits, stamina and mana come back with time, at ModernUO's rates before Age of Sh
 - **The planner watches only the weary.** `regen::Regen` keeps, per mobile with a pool below its max, the tick each pool gains its next point; a pool starts its clock when it is found below its max, so its first point comes a full period later. A mobile joins when a command may have lowered its pools or brought it back (`Strike` on the defender, `Resurrect`, `LogIn`) and leaves once full, dead, offline or gone. The clocks are never saved: after a restart the first tick takes every mobile below its max (`EcsrWorld::wearied`) and starts its clocks afresh.
 - **What players see.** A hit regained sends `0xA1` like a blow does (exact to its own player, out of 25 to the rest); stamina and mana go only to the mobile's own player, as `0xA3` (Update Stamina) and `0xA2` (Update Mana).
 
-### 11. Later in phase 3
+### 11. Creatures from their spawn rules (phase 3)
 
-Notoriety (who may attack whom, criminals, guards) and hits for creatures from their spawn rules instead of the default 100.
+A spawn rule may say what each of its creatures is made of: `hits`, `str`, `dex`, `int`, `damage = [min, max]` and `skills` by name (`{ wrestling = 7.5, tactics = 7.5 }`, in points). `GameCommand::SpawnCreature` carries it as `stats: Option<CreatureStats>` (`hits`, `Stats`, `DamageRange`, skill ids with values in tenths), so a replay makes the same creature; a rule that names none of it carries `None` and the creature keeps a mobile's defaults (100 hits, attributes of 50, fists, no skills), as before.
+
+- **Born full.** The creature gets its attributes, hits and max hits from `hits`, stamina as much as Dexterity, mana as much as Intelligence, and its skills. Left out of the rule, hits default to Strength, an attribute to 50 and damage to fists' `[1, 8]`.
+- **Its own damage.** `Creature` keeps the range. A creature that wields no weapon (§7) swings with bare hands whose damage is that range (`weapons::bare_hands`); Wrestling, speed and swing stay those of fists, and Tactics, Strength, the halving and armor apply as for any blow (§3, §9). The status bar of a player is unchanged.
+- **Refused before it appears.** `SpawnCreature` is refused when `hits` is 0, the range is upside down or a skill is past the list or the cap; the config is checked the same way when the shard starts, and an unknown skill name stops it.
+- **The default rules** (no `creatures` key in the config) take ModernUO's values, at the middle of its ranges where it has one: a rabbit has 5 hits, Str 8, Dex 32, Int 10 and 7.5 in Wrestling, Tactics and Resisting Spells; a cat 6 hits, Str 9, Dex 35, Int 5, Wrestling 5, Tactics 4 and Resisting Spells 5, both hitting for 1; a skeleton 41 hits, Str 68, Dex 65, Int 28, Wrestling 50, Tactics and Resisting Spells 52.5; a zombie 35 hits, Str 58, Dex 40, Int 33, Wrestling and Tactics 42.5, Resisting Spells 27.5, both undead hitting for 3 to 7. ModernUO gives the animals no mana; here mana is Intelligence for every creature until spells need otherwise.
+- **Ranges** (a skeleton with 34 to 48 hits, rolled when it spawns) wait for a creature table; a rule here is one fixed set of values.
+
+### 12. Later in phase 3
+
+Notoriety (who may attack whom, criminals, guards).
 
 ## Invariants
 
@@ -116,6 +127,5 @@ Notoriety (who may attack whom, criminals, guards) and hits for creatures from t
 
 - Line-of-sight checks for melee once ranged weapons arrive.
 - Ghost speech: the living should read a ghost's words as "OoOoo" unless they know Spirit Speak.
-- `0x89` (Corpse Clothing) once corpse contents are sent with `0x3C`, so other players see what a corpse wears.
 - Pets and followers fighting for their owner.
 - Combat in the client's testers (`notatree-cuo`), once the testers can script a fight with a creature.
