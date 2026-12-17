@@ -2581,6 +2581,25 @@ impl EcsrWorld {
         Ok(results)
     }
 
+    /// The items `corpse` still wears (RFC-0023 §6), each with its layer, in serial order: what
+    /// its mobile wore when it died and nobody has taken since. They lie in the corpse with the
+    /// `EquipSlot` they were worn at; lifting one takes the slot away.
+    ///
+    /// # Errors
+    /// An error if `corpse` is not an entity.
+    pub fn corpse_clothing(&self, corpse: Serial) -> Result<Vec<(Serial, Layer)>, EcsrError> {
+        let corpse_id = self.lookup_id(corpse)?;
+        let mut results = Vec::new();
+        let q = self
+            .world
+            .query::<(&SerialComponent, &EquipSlot)>()
+            .with((ContainedIn::id(), corpse_id))
+            .build();
+        q.each(|(s, slot)| results.push((s.0, slot.0)));
+        results.sort_unstable_by_key(|&(serial, _)| serial);
+        Ok(results)
+    }
+
     /// What a client needs to draw `item` inside its container.
     ///
     /// # Errors
@@ -3130,7 +3149,17 @@ impl EcsrWorld {
                         self.put_in_container(carried, corpse)?;
                     }
                 }
-                _ => self.put_in_container(item, corpse)?,
+                Layer::Backpack => self.put_in_container(item, corpse)?,
+                _ => {
+                    self.put_in_container(item, corpse)?;
+                    // The corpse still wears it, so clients draw it on the body (`0x89`).
+                    let item_id = self.lookup_id(item)?;
+                    self.set_component(
+                        item,
+                        item_id,
+                        SnapshotComponent::EquipSlot(EquipSlot(layer)),
+                    );
+                }
             }
         }
         if creature {
