@@ -29,11 +29,11 @@ pub(crate) struct Area {
 }
 
 impl Area {
-    const fn new(x1: u16, y1: u16, x2: u16, y2: u16) -> Self {
+    pub(crate) const fn new(x1: u16, y1: u16, x2: u16, y2: u16) -> Self {
         Self { x1, y1, x2, y2 }
     }
 
-    const fn contains(&self, x: u16, y: u16) -> bool {
+    pub(crate) const fn contains(&self, x: u16, y: u16) -> bool {
         x >= self.x1 && x < self.x2 && y >= self.y1 && y < self.y2
     }
 }
