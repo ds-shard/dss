@@ -190,6 +190,16 @@ async fn act(state: &mut ShardState, rng: &mut Rng, cast: &mut Cast) {
             },
             None => return,
         },
+        8 if rng.coin() => match rng.pick(&cast.characters) {
+            Some(mobile) => GameCommand::GainSkill {
+                mobile,
+                skill: u8::try_from(rng.below(u64::try_from(SKILL_COUNT).unwrap_or(58) + 1))
+                    .unwrap_or(0),
+                amount: rng.pick(&[1_u16, 4]).unwrap_or(1),
+                lower: rng.coin(),
+            },
+            None => return,
+        },
         8 => match rng.pick(&cast.characters) {
             Some(mobile) => GameCommand::SetSkillLock {
                 mobile,

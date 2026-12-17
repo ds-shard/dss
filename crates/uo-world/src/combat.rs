@@ -18,7 +18,8 @@ use uo_ecsr::{EcsrWorld, GameCommand, MobileSnapshot, Temper};
 use uo_types::{Facet, Point3D, Serial};
 
 use crate::bodies::{self, BodyKind};
-use crate::creatures::{RUN_PERIOD, Step, direction_of, mix};
+use crate::creatures::{AGGRO_RANGE, RUN_PERIOD, Step, direction_of, mix};
+use crate::gains::{ODDS, TACTICS};
 use crate::weapons::{self, Weapon};
 
 /// How far a melee blow reaches, in tiles (Chebyshev).
@@ -31,10 +32,6 @@ pub(crate) const ANKH_RANGE: u16 = 2;
 pub(crate) const ANKH: &str = "ankh";
 /// Ticks a corpse lies before it decays: 5 minutes at 20 ticks a second.
 pub(crate) const CORPSE_DECAY: u64 = 6_000;
-/// Zero-based id of Tactics, which scales damage.
-const TACTICS: u8 = 27;
-/// Odds are counted out of this many.
-const ODDS: u64 = 10_000;
 /// The least chance to hit, out of [`ODDS`] (2 %).
 const MIN_HIT_CHANCE: u64 = 200;
 /// Salt that keeps combat rolls apart from the wander planner's, which hash the same serial
@@ -65,11 +62,15 @@ pub(crate) enum Action {
 }
 
 /// The combat planner: when each fighter swings next and when each chasing creature steps
-/// next, by serial, and when each corpse decays.
+/// next, by serial, when each corpse decays, and the aggressive creatures provoked since it
+/// last ran.
 #[derive(Debug, Default)]
 pub(crate) struct Combat {
     next_swing: BTreeMap<Serial, u64>,
     next_chase: BTreeMap<Serial, u64>,
+    /// Aggressive creatures a player came near, each with the newest such player (RFC-0020
+    /// §5): one entry per creature, so it never grows past the number of creatures.
+    provoked: BTreeMap<Serial, Serial>,
     /// Corpses by the tick they decay at.
     decay: BTreeSet<(u64, Serial)>,
     /// Whether the corpses already in the world (from a save) have a decay tick.
@@ -194,6 +195,41 @@ impl Combat {
         actions
     }
 
+    /// An aggressive `creature` and a living player `target` came within
+    /// [`AGGRO_RANGE`] of each other: queue the attack for the planner's next run. A newer
+    /// player replaces one not served yet.
+    pub(crate) fn provoke(&mut self, creature: Serial, target: Serial) {
+        self.provoked.insert(creature, target);
+    }
+
+    /// The queued provocations still worth an attack, by ascending serial of the creature,
+    /// emptying the queue. One is stale, and dropped, when the creature is gone, dead or
+    /// already fighting, or the player is gone, offline, dead, on another facet or past
+    /// [`AGGRO_RANGE`] (RFC-0018 §5's re-check).
+    pub(crate) fn provocations(&mut self, world: &EcsrWorld) -> Vec<(Serial, Serial)> {
+        std::mem::take(&mut self.provoked)
+            .into_iter()
+            .filter(|&(creature, target)| {
+                let aggressive = world
+                    .creature(creature)
+                    .is_some_and(|c| c.temper == Temper::Aggressive);
+                let (Some(me), Some(prey)) =
+                    (Fighter::read(world, creature), Fighter::read(world, target))
+                else {
+                    return false;
+                };
+                aggressive
+                    && me.hits > 0
+                    && world.combatant(creature).is_none()
+                    && prey.online
+                    && prey.hits > 0
+                    && world.dead(target).is_none()
+                    && prey.facet == me.facet
+                    && prey.pos.chebyshev_distance(me.pos) <= AGGRO_RANGE
+            })
+            .collect()
+    }
+
     /// Starts `corpse`'s decay clock at `tick`.
     pub(crate) fn corpse_fell(&mut self, corpse: Serial, tick: u64) {
         self.decay.insert((tick + CORPSE_DECAY, corpse));
@@ -228,15 +264,15 @@ impl Combat {
 }
 
 /// The command that makes `defender` fight back after `attacker` landed a blow on it: only a
-/// calm creature with no combatant fights back; a timid one keeps running (RFC-0020) and a
-/// player picks its own fights.
+/// calm or aggressive creature with no combatant fights back; a timid one keeps running
+/// (RFC-0020) and a player picks its own fights.
 pub(crate) fn retaliation(
     world: &EcsrWorld,
     attacker: Serial,
     defender: Serial,
 ) -> Option<GameCommand> {
     let creature = world.creature(defender)?;
-    (creature.temper == Temper::Calm && world.combatant(defender).is_none()).then_some(
+    (creature.temper != Temper::Timid && world.combatant(defender).is_none()).then_some(
         GameCommand::Attack {
             mobile: defender,
             target: Some(attacker),
@@ -280,13 +316,32 @@ pub(crate) fn status_damage(world: &EcsrWorld, mobile: Serial) -> (u16, u16) {
     (scale(weapon.min_damage), scale(weapon.max_damage))
 }
 
+/// `attacker`'s chance to hit `defender`, out of [`ODDS`]: `(attack + 50) / (2 × (defend + 50))`
+/// in skill points, where each side uses the skill of the weapon it wields (ModernUO's pre-AOS
+/// formula), at least 2 %. It passes [`ODDS`] when the attacker far outclasses the defender: a
+/// sure hit, which teaches nothing (RFC-0015 phase 2).
+pub(crate) fn hit_chance(world: &EcsrWorld, attacker: Serial, defender: Serial) -> u64 {
+    hit_chance_with(
+        world,
+        attacker,
+        defender,
+        weapons::wielded(world, attacker).skill,
+    )
+}
+
+fn hit_chance_with(world: &EcsrWorld, attacker: Serial, defender: Serial, attack_skill: u8) -> u64 {
+    let attack = skill_of(world, attacker, attack_skill);
+    let defend = skill_of(world, defender, weapons::wielded(world, defender).skill);
+    // Skills are in tenths, so `+ 50` points is `+ 500` tenths.
+    (ODDS * (attack + 500) / (2 * (defend + 500))).max(MIN_HIT_CHANCE)
+}
+
 /// The damage of `attacker`'s swing with `weapon` at `defender` at `tick`, or `None` for a
 /// miss.
 ///
-/// To hit: `(attack + 50) / (2 × (defend + 50))` in skill points, at least 2 %, where each
-/// side uses the skill of the weapon it wields (ModernUO's pre-AOS formula). Damage: the
-/// weapon's range, times `(tactics + 50) / 100`, plus `strength / 25`; halved unless a person
-/// strikes a creature (ModernUO's pre-AOS `ComputeDamage`), and at least 1.
+/// To hit: [`hit_chance`] (using `weapon.skill`). Damage: the weapon's range, times
+/// `(tactics + 50) / 100`, plus `strength / 25`; halved unless a person strikes a creature
+/// (ModernUO's pre-AOS `ComputeDamage`), and at least 1.
 fn roll(
     world: &EcsrWorld,
     attacker: Serial,
@@ -294,10 +349,7 @@ fn roll(
     weapon: &Weapon,
     tick: u64,
 ) -> Option<u16> {
-    let attack = skill_of(world, attacker, weapon.skill);
-    let defend = skill_of(world, defender, weapons::wielded(world, defender).skill);
-    // Skills are in tenths, so `+ 50` points is `+ 500` tenths.
-    let chance = (ODDS * (attack + 500) / (2 * (defend + 500))).max(MIN_HIT_CHANCE);
+    let chance = hit_chance_with(world, attacker, defender, weapon.skill);
     let seed = mix(u64::from(attacker.raw()) ^ mix(tick ^ COMBAT_SALT));
     if seed % ODDS >= chance {
         return None;
@@ -344,6 +396,15 @@ fn strength_of(world: &EcsrWorld, mobile: Serial) -> u16 {
 
 fn clamp(damage: u64) -> u16 {
     u16::try_from(damage).unwrap_or(u16::MAX)
+}
+
+/// `mobile`'s base in skill `id`, in tenths.
+fn skill(world: &EcsrWorld, mobile: Serial, id: u8) -> u64 {
+    world
+        .skills_of(mobile)
+        .ok()
+        .and_then(|skills| skills.get(id))
+        .map_or(0, |value| u64::from(value.base))
 }
 
 /// The one-tile step from `from` straight towards `to`, if they are on different tiles.
@@ -532,14 +593,22 @@ mod tests {
     }
 
     #[test]
-    fn only_a_calm_creature_without_a_combatant_fights_back() {
+    fn only_a_calm_or_aggressive_creature_without_a_combatant_fights_back() {
         let (mut world, player, other) = world_with_two(1);
         let calm = rabbit(&mut world, Point3D::new(101, 101, 0), Temper::Calm);
         let timid = rabbit(&mut world, Point3D::new(99, 99, 0), Temper::Timid);
+        let fierce = rabbit(&mut world, Point3D::new(99, 101, 0), Temper::Aggressive);
         assert_eq!(
             retaliation(&world, player, calm),
             Some(GameCommand::Attack {
                 mobile: calm,
+                target: Some(player)
+            })
+        );
+        assert_eq!(
+            retaliation(&world, player, fierce),
+            Some(GameCommand::Attack {
+                mobile: fierce,
                 target: Some(player)
             })
         );
@@ -685,6 +754,39 @@ mod tests {
             status_damage(&world, a),
             (9, 75),
             "halberd at grandmaster Tactics"
+        );
+    }
+
+    #[test]
+    fn a_provocation_is_served_once_and_only_while_it_still_holds() {
+        let (mut world, player, other) = world_with_two(3);
+        let fierce = rabbit(&mut world, Point3D::new(100, 102, 0), Temper::Aggressive);
+        let calm = rabbit(&mut world, Point3D::new(100, 98, 0), Temper::Calm);
+        let mut combat = Combat::default();
+        combat.provoke(fierce, other);
+        combat.provoke(fierce, player);
+        combat.provoke(calm, player);
+        assert_eq!(
+            combat.provocations(&world),
+            vec![(fierce, player)],
+            "the newest player wins; a calm creature is never provoked"
+        );
+        assert!(combat.provocations(&world).is_empty(), "served once");
+
+        combat.provoke(fierce, player);
+        world
+            .set_mobile_position(player, Facet::Felucca, Point3D::new(100, 120, 0))
+            .expect("walk away");
+        assert!(
+            combat.provocations(&world).is_empty(),
+            "a player past AGGRO_RANGE is stale"
+        );
+
+        combat.provoke(fierce, other);
+        world.set_combatant(fierce, Some(player)).expect("busy");
+        assert!(
+            combat.provocations(&world).is_empty(),
+            "a creature already fighting keeps its fight"
         );
     }
 }
