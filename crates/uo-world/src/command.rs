@@ -463,9 +463,13 @@ pub(crate) fn execute(
             )
             .map(Some)
             .map_err(|err| failed(command, &err)),
-        GameCommand::LiftItem { mobile, item } => world
-            .lift_item(*mobile, *item)
-            .map(|_| None)
+        GameCommand::LiftItem {
+            mobile,
+            item,
+            amount,
+        } => world
+            .lift_part(*mobile, *item, *amount)
+            .map(|(_, remainder)| remainder)
             .map_err(|err| failed(command, &err)),
         GameCommand::DropItem {
             mobile,
@@ -478,6 +482,10 @@ pub(crate) fn execute(
                 .map_err(|err| failed(command, &err)),
             DropTarget::Container { container, pos } => world
                 .drop_item_in_container(*mobile, *item, container, pos)
+                .map(|()| None)
+                .map_err(|err| failed(command, &err)),
+            DropTarget::Stack { stack } => world
+                .drop_item_on_stack(*mobile, *item, stack)
                 .map(|()| None)
                 .map_err(|err| failed(command, &err)),
         },

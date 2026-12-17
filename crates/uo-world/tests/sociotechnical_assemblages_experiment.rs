@@ -518,6 +518,7 @@ async fn scenario1_britain_guildhouse_arson_and_counterfactual_archive() {
             .apply_command(GameCommand::LiftItem {
                 mobile: archivist,
                 item: doc,
+                amount: None,
             })
             .expect("lift doc into lockbox");
         shard_b
