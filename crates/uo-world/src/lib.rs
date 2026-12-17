@@ -30,7 +30,7 @@ use uo_protocol::{
 };
 use uo_types::{
     Capabilities, ClientVersion, Direction, Facet, Layer, MoveSequence, Notoriety, Point3D,
-    SKILL_CAP, SKILL_COUNT, Serial, SkillLock,
+    SKILL_CAP, SKILL_COUNT, STAT_CAP, Serial, SkillLock,
 };
 
 mod accounts;
@@ -639,8 +639,10 @@ struct ShardState {
     wander: Wander,
     /// When each fighter swings next (RFC-0023). Not world state: never saved or logged.
     combat: combat::Combat,
-    /// The regeneration planner (RFC-0023 §7): never saved.
+    /// The regeneration planner (RFC-0023 §10): never saved.
     regen: regen::Regen,
+    /// When each stat last rolled to gain (RFC-0015 §5). Not world state: never saved or logged.
+    stat_gains: gains::StatGains,
     /// The tick at which the spawner next tops the creature rules up.
     next_spawn_check: u64,
     /// The tick at which the shard next defines its item types and fills its placements.
@@ -726,6 +728,7 @@ impl ShardState {
             wander: Wander::default(),
             combat: combat::Combat::default(),
             regen: regen::Regen::default(),
+            stat_gains: gains::StatGains::default(),
             next_spawn_check: 0,
             next_item_check: 0,
             metrics,
@@ -2862,7 +2865,8 @@ impl ShardState {
     /// One use of `skill` by `mobile` (RFC-0015 phase 2): a gain the roll grants goes through
     /// [`Self::apply_command`] as `GainSkill`, and the mobile's player gets a `0x3A` single
     /// update for each skill that moved (the one that rose, and one set to fall that gave way).
-    /// Returns whether the use succeeded.
+    /// A use that succeeds also rolls [`gains::StatGains`]: each `GainStat` goes the same way,
+    /// and the player gets a fresh `0x11` status. Returns whether the use succeeded.
     async fn use_skill(
         &mut self,
         mobile: Serial,
@@ -2870,26 +2874,33 @@ impl ShardState {
         difficulty: gains::Difficulty,
     ) -> bool {
         let used = gains::check(&self.world, mobile, skill, difficulty, self.tick);
-        let Some(gain) = used.gain else {
-            return used.success;
-        };
-        let before = self.world.skills_of(mobile).unwrap_or_default();
-        if self.apply_command(gain).is_err() {
-            return used.success;
+        if let Some(gain) = used.gain {
+            let before = self.world.skills_of(mobile).unwrap_or_default();
+            if self.apply_command(gain).is_ok()
+                && let Some(&session) = self.serial_to_session.get(&mobile)
+            {
+                let after = self.world.skills_of(mobile).unwrap_or_default();
+                for (id, (was, now)) in (0_u16..).zip(before.0.iter().zip(&after.0)) {
+                    if was != now {
+                        self.send_packet(
+                            session,
+                            ServerPacket::SkillUpdate {
+                                skill: skill_entry(id, *now),
+                            },
+                        )
+                        .await;
+                    }
+                }
+            }
         }
-        let Some(&session) = self.serial_to_session.get(&mobile) else {
-            return used.success;
-        };
-        let after = self.world.skills_of(mobile).unwrap_or_default();
-        for (id, (was, now)) in (0_u16..).zip(before.0.iter().zip(&after.0)) {
-            if was != now {
-                self.send_packet(
-                    session,
-                    ServerPacket::SkillUpdate {
-                        skill: skill_entry(id, *now),
-                    },
-                )
-                .await;
+        if used.success {
+            let gains = self.stat_gains.check(&self.world, mobile, skill, self.tick);
+            let mut changed = false;
+            for gain in gains {
+                changed |= self.apply_command(gain).is_ok();
+            }
+            if changed && let Some(&session) = self.serial_to_session.get(&mobile) {
+                self.send_status(session, mobile, mobile).await;
             }
         }
         used.success
@@ -3995,8 +4006,6 @@ const LABEL_MESSAGE: u8 = 0x06;
 const HIDDEN_HITS_MAX: u16 = 25;
 /// Weight of the body itself (ModernUO `Mobile.BodyWeight`).
 const BODY_WEIGHT: u16 = 14;
-/// Total the three stats may reach (ModernUO's default `StatCap`).
-const STAT_CAP: u16 = 225;
 /// Pet control slots a player has (ModernUO's default `FollowersMax`).
 const FOLLOWERS_MAX: u8 = 5;
 
