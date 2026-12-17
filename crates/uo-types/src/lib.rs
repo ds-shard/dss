@@ -884,6 +884,45 @@ impl SkillLock {
     }
 }
 
+/// Highest sum of a character's three stats (`225`, the classic cap). A stat stops rising once
+/// the sum reaches it, unless another stat set to fall makes room (RFC-0015 phase 2).
+pub const STAT_CAP: u16 = 225;
+
+/// Highest value one stat reaches by use (`100`, before Lord Blackthorn's Revenge).
+pub const STAT_MAX: u16 = 100;
+
+/// A stat never falls to or below this value to make room for another.
+pub const STAT_FLOOR: u16 = 10;
+
+/// One of a character's three stats, numbered as the client's status gump numbers them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub enum Stat {
+    /// Strength (`0x00`).
+    Str = 0x00,
+    /// Dexterity (`0x01`).
+    Dex = 0x01,
+    /// Intelligence (`0x02`).
+    Int = 0x02,
+}
+
+impl Stat {
+    /// Every stat, in wire order.
+    pub const ALL: [Self; 3] = [Self::Str, Self::Dex, Self::Int];
+
+    /// The stat byte on the wire.
+    #[must_use]
+    pub const fn to_wire(self) -> u8 {
+        self as u8
+    }
+
+    /// The stat for a wire byte, or `None` for a byte that names none.
+    #[must_use]
+    pub fn from_wire(raw: u8) -> Option<Self> {
+        Self::ALL.into_iter().find(|stat| stat.to_wire() == raw)
+    }
+}
+
 /// Strongly-typed UO movement sequence byte enforcing UO's infamous `255 -> 1` wrap quirk.
 ///
 /// UO clients begin at sequence `0` on login/resync, then cycle `1..=255`, skipping `0`

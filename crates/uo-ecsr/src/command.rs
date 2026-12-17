@@ -8,7 +8,7 @@
 //! Commands address mobiles by [`Serial`] and never carry a Flecs `Entity` id or a network
 //! session. Connection plumbing (ping, seed, auth relay) is not a command.
 
-use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock};
+use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock, Stat};
 
 use crate::components::{
     CollectiveRole, CreatureStats, CrisisStage, MarkKind, MaterialProps, MindTier, Stats,
@@ -158,6 +158,17 @@ pub enum GameCommand {
         amount: u16,
         /// Whether the first skill set to fall gives up `amount` first.
         lower: bool,
+    },
+    /// A mobile's stat gains a point from the use of a skill (RFC-0015 phase 2). The shard
+    /// rolls it and whether another stat set to fall gives way; the world applies
+    /// [`crate::Stats::gain`].
+    GainStat {
+        /// The mobile.
+        mobile: Serial,
+        /// The stat that rises.
+        stat: Stat,
+        /// Whether another stat set to fall gives up a point first, even under the cap.
+        atrophy: bool,
     },
     /// The shard spawns a creature it plays by itself (RFC-0019). The spawn rule already chose
     /// the tile (Z included), so a replay puts it in the same place whatever terrain it has.
@@ -753,6 +764,7 @@ impl GameCommand {
             | Self::Move { mobile, .. }
             | Self::SetSkillLock { mobile, .. }
             | Self::GainSkill { mobile, .. }
+            | Self::GainStat { mobile, .. }
             | Self::SetWarMode { mobile, .. }
             | Self::Attack { mobile, .. }
             | Self::Resurrect { mobile }
@@ -888,6 +900,15 @@ mod tests {
                 skill: 43,
                 amount: 1,
                 lower: false
+            }
+            .actor(),
+            Some(mobile)
+        );
+        assert_eq!(
+            GameCommand::GainStat {
+                mobile,
+                stat: Stat::Str,
+                atrophy: false
             }
             .actor(),
             Some(mobile)

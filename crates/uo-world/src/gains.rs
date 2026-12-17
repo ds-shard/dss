@@ -1,4 +1,4 @@
-//! Skills that rise with use (RFC-0015 phase 2).
+//! Skills and stats that rise with use (RFC-0015 phase 2).
 //!
 //! Like the combat planner, nothing here touches the world: [`check`] rolls one use of a
 //! skill and hands back the [`GameCommand::GainSkill`] the shard applies through
@@ -7,11 +7,14 @@
 //!
 //! The odds are ModernUO's pre-AOS `SkillCheck`: a skill below `10.0` gains on every use; above
 //! that, the chance grows with the room left under the skill's cap and under the total cap,
-//! and with how hard the use was. Only players and guests gain: a creature keeps the skills
-//! its spawn rule gave it.
+//! and with how hard the use was. A successful use may also raise Str, Dex or Int, by
+//! [`StatGains`]. Only players and guests gain: a creature keeps the skills and stats its spawn
+//! rule gave it.
+
+use std::collections::BTreeMap;
 
 use uo_ecsr::{EcsrWorld, GameCommand};
-use uo_types::{SKILL_CAP, SKILL_TOTAL_CAP, Serial};
+use uo_types::{SKILL_CAP, SKILL_COUNT, SKILL_TOTAL_CAP, STAT_CAP, Serial, SkillLock, Stat};
 
 use crate::creatures::mix;
 
@@ -143,6 +146,141 @@ pub(crate) fn check(
     Use { success, gain }
 }
 
+/// Ticks a stat waits after a roll to gain before it may roll again: 10 minutes at 20 ticks a
+/// second, the pre-ML delay.
+pub(crate) const STAT_GAIN_DELAY: u64 = 10 * 60 * 20;
+/// Thousandths of a gain point that make a stat gain a sure thing (`33.3`).
+const SURE_STAT_GAIN: u64 = 33_300;
+/// Salt that keeps stat rolls apart from the skill rolls of the same use.
+const STAT_SALT: u64 = 0x57A7_6A1E_0000_0002;
+
+/// How much each skill's use feeds Str, Dex and Int, in thousandths, by zero-based skill id:
+/// ModernUO's `StrGain`, `DexGain` and `IntGain`.
+const STAT_GAINS: [[u16; 3]; SKILL_COUNT] = [
+    [0, 500, 500],      // Alchemy
+    [150, 150, 700],    // Anatomy
+    [0, 0, 1000],       // Animal Lore
+    [0, 0, 1000],       // Item Identification
+    [750, 150, 100],    // Arms Lore
+    [750, 250, 0],      // Parrying
+    [0, 0, 0],          // Begging
+    [1000, 0, 0],       // Blacksmithy
+    [600, 1600, 0],     // Bowcraft/Fletching
+    [0, 0, 0],          // Peacemaking
+    [2000, 1500, 1500], // Camping
+    [2000, 500, 0],     // Carpentry
+    [0, 750, 750],      // Cartography
+    [0, 2000, 3000],    // Cooking
+    [0, 400, 600],      // Detecting Hidden
+    [0, 250, 250],      // Discordance
+    [0, 0, 1000],       // Evaluating Intelligence
+    [600, 600, 800],    // Healing
+    [500, 500, 0],      // Fishing
+    [0, 200, 800],      // Forensic Evaluation
+    [1625, 625, 250],   // Herding
+    [0, 800, 200],      // Hiding
+    [0, 450, 50],       // Provocation
+    [0, 200, 800],      // Inscription
+    [0, 2000, 0],       // Lockpicking
+    [0, 0, 1500],       // Magery
+    [250, 250, 500],    // Resisting Spells
+    [0, 0, 0],          // Tactics
+    [0, 2500, 0],       // Snooping
+    [0, 800, 200],      // Musicianship
+    [0, 400, 1600],     // Poisoning
+    [250, 750, 0],      // Archery
+    [0, 0, 1000],       // Spirit Speak
+    [0, 1000, 0],       // Stealing
+    [380, 1630, 500],   // Tailoring
+    [1400, 200, 400],   // Animal Taming
+    [200, 0, 800],      // Taste Identification
+    [500, 200, 300],    // Tinkering
+    [0, 1250, 1250],    // Tracking
+    [800, 400, 800],    // Veterinary
+    [750, 250, 0],      // Swordsmanship
+    [900, 100, 0],      // Mace Fighting
+    [450, 550, 0],      // Fencing
+    [900, 100, 0],      // Wrestling
+    [2000, 0, 0],       // Lumberjacking
+    [2000, 0, 0],       // Mining
+    [0, 0, 0],          // Meditation
+    [0, 0, 0],          // Stealth
+    [0, 0, 0],          // Remove Trap
+    [0, 0, 0],          // Necromancy
+    [0, 0, 0],          // Focus
+    [0, 0, 0],          // Chivalry
+    [0, 0, 0],          // Bushido
+    [0, 0, 0],          // Ninjitsu
+    [0, 0, 0],          // Spellweaving
+    [0, 0, 0],          // Mysticism
+    [0, 0, 0],          // Imbuing
+    [250, 750, 0],      // Throwing
+];
+
+/// When each mobile's stats last rolled to gain. Not world state: never saved or logged, so
+/// the delay starts over when the shard does, as on ModernUO.
+#[derive(Debug, Default)]
+pub(crate) struct StatGains {
+    last: BTreeMap<(Serial, Stat), u64>,
+    pruned_at: u64,
+}
+
+impl StatGains {
+    /// The stat gains of a successful use of `skill` by `mobile` at `tick`, the legacy way:
+    /// each stat the skill feeds rolls `gain / 33.3`, then waits [`STAT_GAIN_DELAY`] before it
+    /// rolls again. A stat that rolls falls back with `sum / cap` odds of atrophy. Only gains
+    /// that change the stats are returned.
+    pub(crate) fn check(
+        &mut self,
+        world: &EcsrWorld,
+        mobile: Serial,
+        skill: u8,
+        tick: u64,
+    ) -> Vec<GameCommand> {
+        if tick >= self.pruned_at + STAT_GAIN_DELAY {
+            self.last.retain(|_, last| *last + STAT_GAIN_DELAY >= tick);
+            self.pruned_at = tick;
+        }
+        let Some(feeds) = STAT_GAINS.get(usize::from(skill)) else {
+            return Vec::new();
+        };
+        if !can_gain(world, mobile) {
+            return Vec::new();
+        }
+        let Ok(locks) = world.stat_locks_of(mobile) else {
+            return Vec::new();
+        };
+        let seed = mix(u64::from(mobile.raw()) ^ mix(tick ^ STAT_SALT ^ (u64::from(skill) << 40)));
+        let mut stats = world.stats_of(mobile).ok().flatten().unwrap_or_default();
+        let mut gains = Vec::new();
+        for (stat, feed) in Stat::ALL.into_iter().zip(feeds) {
+            let wire = u64::from(stat.to_wire());
+            let chance = u64::from(*feed) * ODDS / SURE_STAT_GAIN;
+            if locks[usize::from(stat.to_wire())] != SkillLock::Up
+                || mix(seed ^ (10 + wire)) % ODDS >= chance
+            {
+                continue;
+            }
+            if let Some(last) = self.last.get(&(mobile, stat))
+                && *last + STAT_GAIN_DELAY >= tick
+            {
+                continue;
+            }
+            self.last.insert((mobile, stat), tick);
+            let atrophy = mix(seed ^ (20 + wire)) % u64::from(STAT_CAP) < u64::from(stats.total());
+            if let Some(next) = stats.gain(stat, atrophy, locks) {
+                stats = next;
+                gains.push(GameCommand::GainStat {
+                    mobile,
+                    stat,
+                    atrophy,
+                });
+            }
+        }
+        gains
+    }
+}
+
 /// Whether `mobile` gains from use: alive, with hits left, and not a creature.
 fn can_gain(world: &EcsrWorld, mobile: Serial) -> bool {
     world.creature(mobile).is_none()
@@ -154,7 +292,7 @@ fn can_gain(world: &EcsrWorld, mobile: Serial) -> bool {
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
-    use uo_ecsr::{Creature, SkillValue, Skills, Temper};
+    use uo_ecsr::{Creature, SkillValue, Skills, Stats, Temper};
     use uo_types::{Facet, Point3D, SkillLock};
 
     fn hero(world: &mut EcsrWorld) -> Serial {
@@ -341,5 +479,112 @@ mod tests {
         let ann = hero(&mut world);
         world.kill(ann).expect("kill");
         assert_eq!(train(&mut world, ann, EVEN, 20), 0);
+    }
+
+    /// Rolls stat gains from `uses` successful uses of `skill`, one a tick from `from`, and
+    /// applies them; returns the ticks at which each stat rose.
+    fn train_stats(
+        world: &mut EcsrWorld,
+        gains: &mut StatGains,
+        mobile: Serial,
+        skill: u8,
+        ticks: std::ops::Range<u64>,
+    ) -> Vec<(u64, Stat)> {
+        let mut rose = Vec::new();
+        for tick in ticks {
+            for command in gains.check(world, mobile, skill, tick) {
+                let GameCommand::GainStat { stat, atrophy, .. } = command else {
+                    panic!("only stat gains: {command:?}");
+                };
+                assert!(world.gain_stat(mobile, stat, atrophy).expect("gain"));
+                rose.push((tick, stat));
+            }
+        }
+        rose
+    }
+
+    #[test]
+    fn a_stat_rises_at_most_once_in_ten_minutes() {
+        let mut world = EcsrWorld::new();
+        let ann = hero(&mut world);
+        world
+            .set_stats(
+                ann,
+                Stats {
+                    str_val: 40,
+                    dex_val: 40,
+                    int_val: 40,
+                },
+            )
+            .expect("stats");
+        let mut gains = StatGains::default();
+        let rose = train_stats(
+            &mut world,
+            &mut gains,
+            ann,
+            WRESTLING,
+            0..3 * STAT_GAIN_DELAY,
+        );
+        let strength: Vec<u64> = rose
+            .iter()
+            .filter(|(_, stat)| *stat == Stat::Str)
+            .map(|(tick, _)| *tick)
+            .collect();
+        assert!(
+            (2..=3).contains(&strength.len()),
+            "Wrestling feeds Str: {strength:?}"
+        );
+        assert!(
+            strength
+                .windows(2)
+                .all(|pair| pair[1] > pair[0] + STAT_GAIN_DELAY),
+            "ten minutes apart: {strength:?}"
+        );
+        assert!(
+            rose.iter().all(|(_, stat)| *stat != Stat::Int),
+            "Wrestling never feeds Int"
+        );
+        let stats = world.stats_of(ann).expect("stats").expect("own stats");
+        assert_eq!(usize::from(stats.total() - 120), rose.len());
+    }
+
+    #[test]
+    fn tactics_feeds_no_stat_and_creatures_gain_none() {
+        let mut world = EcsrWorld::new();
+        let ann = hero(&mut world);
+        let mut gains = StatGains::default();
+        assert!(train_stats(&mut world, &mut gains, ann, TACTICS, 0..2_000).is_empty());
+        assert!(
+            train_stats(&mut world, &mut gains, ann, SKILL_COUNT as u8, 0..10).is_empty(),
+            "no such skill"
+        );
+
+        let rabbit = hero(&mut world);
+        world
+            .set_creature(
+                rabbit,
+                Creature {
+                    home: Point3D::new(100, 100, 0),
+                    range: 3,
+                    temper: Temper::Calm,
+                },
+            )
+            .expect("creature");
+        assert!(train_stats(&mut world, &mut gains, rabbit, WRESTLING, 0..2_000).is_empty());
+    }
+
+    #[test]
+    fn at_the_stat_cap_nothing_rises() {
+        let mut world = EcsrWorld::new();
+        let ann = hero(&mut world);
+        let capped = Stats {
+            str_val: 100,
+            dex_val: 100,
+            int_val: 25,
+        };
+        world.set_stats(ann, capped).expect("stats");
+        let mut gains = StatGains::default();
+        assert!(train_stats(&mut world, &mut gains, ann, 13, 0..2 * STAT_GAIN_DELAY).is_empty());
+        assert_eq!(world.stats_of(ann).expect("stats"), Some(capped));
     }
 }

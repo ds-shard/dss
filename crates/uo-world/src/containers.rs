@@ -275,6 +275,69 @@ impl ShardState {
 
     /// After `lifter` took `item` out of `container`: removes it (`0x1D`) for every other
     /// player who has the container open. The lifter's client already moved it to the cursor.
+    /// `0x89` and `0x3C` for what `corpse` still wears, so the session's client draws it on the
+    /// body (RFC-0023 §6). Only a human corpse is dressed, as ModernUO's corpses; a creature's
+    /// body has no clothes to draw.
+    pub(crate) async fn send_corpse_clothing(&self, session: SessionId, corpse: Serial, body: u16) {
+        if crate::bodies::BodyKind::of(body) != crate::bodies::BodyKind::Human {
+            return;
+        }
+        let clothing = self.world.corpse_clothing(corpse).unwrap_or_default();
+        if clothing.is_empty() {
+            return;
+        }
+        let Some(gump) = gump_of(uo_ecsr::CORPSE_GRAPHIC) else {
+            return;
+        };
+        let items: Vec<ContainedItem> = clothing
+            .iter()
+            .filter_map(|&(item, _)| self.contained_entry(item, gump))
+            .collect();
+        self.send_packet(
+            session,
+            ServerPacket::CorpseClothing {
+                corpse,
+                items: clothing
+                    .into_iter()
+                    .map(|(item, layer)| (layer, item))
+                    .collect(),
+            },
+        )
+        .await;
+        self.send_packet(
+            session,
+            ServerPacket::ContainerContents {
+                items,
+                grid: self.version_of(session).container_grid_lines(),
+            },
+        )
+        .await;
+    }
+
+    /// After `item`, which `corpse` wore, was lifted: `0x1D` to everyone else who sees the
+    /// corpse, whose client drew it on the body.
+    pub(crate) async fn undress_corpse(&self, lifter: SessionId, corpse: Serial, item: Serial) {
+        let Ok(ground) = self.world.ground_item(corpse) else {
+            return;
+        };
+        for seer in self
+            .world
+            .mobiles_in_range(ground.facet, ground.pos, crate::DEFAULT_AOI_RANGE)
+        {
+            let Some(&session) = self.serial_to_session.get(&seer) else {
+                continue;
+            };
+            let has_it_open = self
+                .sessions
+                .get(&session)
+                .is_some_and(|state| state.open_containers.contains(&corpse));
+            if session != lifter && !has_it_open {
+                self.send_packet(session, ServerPacket::RemoveEntity { serial: item })
+                    .await;
+            }
+        }
+    }
+
     pub(crate) async fn hide_from_container(
         &self,
         lifter: SessionId,
