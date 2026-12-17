@@ -97,6 +97,21 @@ y = 1631
 z = 10
 amount = 50
 
+# People the shard keeps at their posts (RFC-0025): they wander up to `range` tiles (default 2)
+# from their post, cannot be harmed, and come back within 10 s when gone. `role = "banker"`
+# opens a player's bank box when it says "bank" within 12 tiles, and tells its gold on
+# "balance". `title` defaults to the role's ("the banker"); `body` is 0x0190 (a man, the
+# default) or 0x0191 (a woman); `outfit = [{ layer = 5, graphic = 0x1EFD, hue = 0x35 }, ...]`
+# replaces the default clothes (hair, a shirt, pants or a skirt, shoes).
+[[npcs]]
+name = "Ada"
+role = "banker"
+body = 0x0191
+x = 1494
+y = 1627
+z = 10
+range = 1
+
 # A test shard for automated testers (notatree-cuo RFC-0002 §4). With a [test] table the shard
 # binds only to loopback, starts on a fresh database (a new one under the temp dir when db_path
 # is not given; it refuses a db_path that exists), logs in only the accounts listed here and keeps

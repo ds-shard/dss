@@ -563,7 +563,7 @@ pub(crate) fn spawn_commands(
 
 /// `pos` with Z on the highest standable surface of its tile, when terrain is loaded and the
 /// tile has one.
-fn snapped(terrain: Option<&ClientData>, facet: Facet, pos: Point3D) -> Point3D {
+pub(crate) fn snapped(terrain: Option<&ClientData>, facet: Facet, pos: Point3D) -> Point3D {
     let z = terrain
         .and_then(|data| data.top_z(facet, pos.x, pos.y).ok().flatten())
         .unwrap_or(pos.z);

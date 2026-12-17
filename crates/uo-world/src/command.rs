@@ -9,9 +9,9 @@ use tracing::warn;
 use uo_data::{ClientData, StepOutcome};
 use uo_ecsr::{
     Body, CharacterLook, ClaimRecord, CommandRejection, Creature, DropTarget, EcsrWorld,
-    GameCommand, Hue, MindAction, Name, Skills, SnapshotComponent, Weight,
+    GameCommand, Hue, MindAction, Name, Skills, SnapshotComponent, Temper, Weight, WornLook,
 };
-use uo_types::{Direction, Facet, Layer, Point3D, SKILL_COUNT, Serial};
+use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, SKILL_COUNT, Serial};
 
 use crate::combat::MELEE_REACH;
 
@@ -121,7 +121,7 @@ pub(crate) fn execute(
             look,
         } => {
             if let Some(look) = look
-                && !layers_are_distinct(look)
+                && !layers_are_distinct(&look.worn)
             {
                 return Err(failed(command, &"two worn items share a layer"));
             }
@@ -193,6 +193,43 @@ pub(crate) fn execute(
                 .set_body(mobile, *body, *hue)
                 .and_then(|()| world.set_creature(mobile, creature))
             {
+                let _ = world.despawn(mobile);
+                return Err(failed(command, &err));
+            }
+            Ok(Some(mobile))
+        }
+        GameCommand::SpawnNpc {
+            name,
+            body,
+            hue,
+            facet,
+            at,
+            home,
+            range,
+            outfit,
+        } => {
+            if !layers_are_distinct(outfit) {
+                return Err(failed(command, &"two worn items share a layer"));
+            }
+            let mobile = world
+                .spawn_mobile(name.clone(), None, *facet, *at, Some(*body))
+                .map_err(|err| failed(command, &err))?;
+            let creature = Creature {
+                home: *home,
+                range: *range,
+                temper: Temper::Calm,
+            };
+            let dressed = world
+                .set_body(mobile, *body, *hue)
+                .and_then(|()| world.set_creature(mobile, creature))
+                .and_then(|()| world.set_notoriety(mobile, Notoriety::Invulnerable))
+                .and_then(|()| {
+                    outfit.iter().try_for_each(|worn| {
+                        give_worn_item(world, mobile, worn.layer, worn.graphic, worn.hue)
+                            .map(|_| ())
+                    })
+                });
+            if let Err(err) = dressed {
                 let _ = world.despawn(mobile);
                 return Err(failed(command, &err));
             }
@@ -670,8 +707,8 @@ fn execute_mind_act(
 }
 
 /// Whether every item of `look` goes on its own layer.
-fn layers_are_distinct(look: &CharacterLook) -> bool {
-    let mut layers: Vec<u8> = look.worn.iter().map(|w| w.layer.to_wire()).collect();
+fn layers_are_distinct(worn: &[WornLook]) -> bool {
+    let mut layers: Vec<u8> = worn.iter().map(|w| w.layer.to_wire()).collect();
     layers.sort_unstable();
     layers.windows(2).all(|pair| pair[0] != pair[1])
 }
@@ -753,6 +790,9 @@ fn strike(
     }
     if from.facet != to.facet || from.pos.chebyshev_distance(to.pos) > MELEE_REACH {
         return Err(uo_ecsr::EcsrError::OutOfReach { attacker, defender });
+    }
+    if to.notoriety == Notoriety::Invulnerable {
+        return Err(uo_ecsr::EcsrError::Invulnerable(defender));
     }
     let hits = world.vitals_of(defender)?.hits;
     if hits == 0 {

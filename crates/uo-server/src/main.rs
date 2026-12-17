@@ -16,12 +16,12 @@ use serde::Deserialize;
 use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
 use uo_net::NetConfig;
-use uo_types::{ClientVersion, Facet, Point3D};
+use uo_types::{ClientVersion, Facet, Layer, Point3D};
 use uo_world::{
-    Branch, CreatureSpawn, ItemPlacement, ItemType, Loot, MetricsLine, Retention, SeedAccount,
-    ShardConfig, ShardMetrics, Temper, TimelineStart, add_account, branches, is_valid_prefab_name,
-    open_client_data, replay_op_log, replay_op_log_from, reset_password, spawn_shard,
-    world_at_tick,
+    Branch, CreatureSpawn, ItemPlacement, ItemType, Loot, MetricsLine, NpcRole, NpcSpawn,
+    Retention, SeedAccount, ShardConfig, ShardMetrics, Temper, TimelineStart, WornLook,
+    add_account, branches, default_outfit, is_valid_prefab_name, open_client_data, replay_op_log,
+    replay_op_log_from, reset_password, spawn_shard, world_at_tick,
 };
 
 const DEFAULT_IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -61,6 +61,12 @@ struct FileConfig {
     /// `item_types` and `items`, checked by [`FileConfig::parse`].
     #[serde(skip)]
     ground_items: GroundItems,
+    /// `[[npcs]]`: people the shard keeps at their posts (RFC-0025).
+    #[serde(default)]
+    npcs: Vec<NpcFile>,
+    /// `npcs`, checked by [`FileConfig::parse`].
+    #[serde(skip)]
+    npc_spawns: Vec<NpcSpawn>,
     /// `[test]`: makes this a test shard (notatree-cuo RFC-0002 §4).
     test: Option<TestFile>,
 }
@@ -303,6 +309,111 @@ impl CreatureFile {
     }
 }
 
+/// One `[[npcs]]` table: a person the shard keeps at its post (RFC-0025).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NpcFile {
+    name: String,
+    /// Shown after the name; defaults to the role's (`"the banker"`).
+    title: Option<String>,
+    /// `"banker"`, or none for a townsperson who only stands around.
+    role: Option<String>,
+    /// `0x0190` a man (the default), `0x0191` a woman.
+    #[serde(default = "man")]
+    body: u16,
+    /// Skin hue (default `0x83EA`, a light skin).
+    #[serde(default = "light_skin")]
+    hue: u16,
+    /// Map id (`0` Felucca to `5` Ter Mur).
+    #[serde(default)]
+    facet: u8,
+    x: u16,
+    y: u16,
+    /// Used as is on a flat world; with terrain it is snapped to the tile.
+    #[serde(default)]
+    z: i8,
+    /// How far from its post it wanders, in tiles (default `2`).
+    #[serde(default = "two")]
+    range: u8,
+    /// What it wears; without it, hair, a shirt, pants or a skirt and shoes.
+    outfit: Option<Vec<WornFile>>,
+}
+
+/// One item of an `[[npcs]]` outfit: `{ layer = 5, graphic = 0x1F03, hue = 0 }`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WornFile {
+    /// Wire layer (`0x05` shirt, `0x04` pants, `0x16` robe...).
+    layer: u8,
+    graphic: u16,
+    #[serde(default)]
+    hue: u16,
+}
+
+const fn man() -> u16 {
+    0x0190
+}
+
+const fn light_skin() -> u16 {
+    0x83EA
+}
+
+const fn two() -> u8 {
+    2
+}
+
+impl NpcFile {
+    fn into_spawn(self) -> Result<NpcSpawn, String> {
+        let facet = Facet::from_id(self.facet)
+            .ok_or_else(|| format!("npcs {:?}: unknown facet {}", self.name, self.facet))?;
+        let (width, height) = facet.dimensions();
+        if self.x >= width || self.y >= height {
+            return Err(format!(
+                "npcs {:?}: post ({}, {}) is off the {facet:?} map",
+                self.name, self.x, self.y
+            ));
+        }
+        let role = self
+            .role
+            .as_deref()
+            .map(|name| {
+                NpcRole::parse(name)
+                    .ok_or_else(|| format!("npcs {:?}: unknown role {name:?} (banker)", self.name))
+            })
+            .transpose()?;
+        let outfit = match self.outfit {
+            None => default_outfit(self.body),
+            Some(worn) => worn
+                .into_iter()
+                .map(|w| {
+                    Layer::from_wire(w.layer)
+                        .map(|layer| WornLook {
+                            layer,
+                            graphic: w.graphic,
+                            hue: w.hue,
+                        })
+                        .ok_or_else(|| format!("npcs {:?}: unknown layer {}", self.name, w.layer))
+                })
+                .collect::<Result<_, _>>()?,
+        };
+        let title = self.title.or_else(|| role.map(|r| r.title().to_string()));
+        let name = match title {
+            Some(title) if !title.is_empty() => format!("{} {title}", self.name),
+            _ => self.name,
+        };
+        Ok(NpcSpawn {
+            name,
+            role,
+            body: self.body,
+            hue: self.hue,
+            facet,
+            home: Point3D::new(self.x, self.y, self.z),
+            range: self.range,
+            outfit,
+        })
+    }
+}
+
 impl FileConfig {
     fn parse(text: &str, base_dir: &Path) -> Result<Self, String> {
         let mut cfg: Self = toml::from_str(text).map_err(|e| e.to_string())?;
@@ -318,6 +429,10 @@ impl FileConfig {
                     .collect::<Result<_, _>>()
             })
             .transpose()?;
+        cfg.npc_spawns = std::mem::take(&mut cfg.npcs)
+            .into_iter()
+            .map(NpcFile::into_spawn)
+            .collect::<Result<_, _>>()?;
         cfg.ground_items = GroundItems::parse(
             std::mem::take(&mut cfg.item_types),
             std::mem::take(&mut cfg.items),
@@ -390,6 +505,8 @@ struct CliOptions {
     creatures: Vec<CreatureSpawn>,
     /// Item types and ground item placements (RFC-0021).
     ground_items: GroundItems,
+    /// People at their posts (RFC-0025).
+    npcs: Vec<NpcSpawn>,
     /// The accounts of `[test]`, when the config makes this a test shard.
     test_accounts: Option<Vec<SeedAccount>>,
 }
@@ -592,6 +709,7 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
             }
         }),
         ground_items: file.ground_items,
+        npcs: file.npc_spawns,
         test_accounts: file.test.map(|test| {
             test.accounts
                 .into_iter()
@@ -758,6 +876,7 @@ async fn main() -> ExitCode {
     config.creatures = opts.creatures;
     config.item_types = opts.ground_items.types;
     config.items = opts.ground_items.placements;
+    config.npcs = opts.npcs;
     if let Some(action) = &opts.account {
         return run_account(&config, action);
     }
@@ -1127,6 +1246,76 @@ mod tests {
         )?;
         assert!(file.creature_spawns.is_some_and(|rules| !rules.is_empty()));
         assert!(!file.ground_items.placements.is_empty());
+        assert!(
+            file.npc_spawns
+                .iter()
+                .any(|npc| npc.name == "Ada the banker" && npc.role == Some(NpcRole::Banker))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn npcs_take_a_title_from_their_role_and_clothes_by_default() -> Result<(), String> {
+        let file = FileConfig::parse(
+            "[[npcs]]
+name = \"Bo\"
+role = \"banker\"
+x = 10
+y = 20
+             [[npcs]]
+name = \"Cy\"
+title = \"the tailor\"
+body = 0x0191
+x = 11
+y = 20
+             outfit = [{ layer = 0x16, graphic = 0x1F03, hue = 2 }]
+",
+            Path::new("."),
+        )?;
+        let npcs = resolve(args(&[])?, file).npcs;
+        assert_eq!(npcs.len(), 2);
+        assert_eq!(npcs[0].name, "Bo the banker");
+        assert_eq!(npcs[0].outfit, default_outfit(0x0190));
+        assert_eq!((npcs[0].range, npcs[0].body), (2, 0x0190));
+        assert_eq!(
+            (npcs[1].name.as_str(), npcs[1].role),
+            ("Cy the tailor", None)
+        );
+        assert_eq!(
+            npcs[1].outfit,
+            vec![WornLook {
+                layer: Layer::OuterTorso,
+                graphic: 0x1F03,
+                hue: 2
+            }]
+        );
+        for bad in [
+            "[[npcs]]
+name = \"a\"
+x = 1
+y = 1
+role = \"thief\"
+",
+            "[[npcs]]
+name = \"a\"
+x = 1
+y = 1
+facet = 9
+",
+            "[[npcs]]
+name = \"a\"
+x = 9000
+y = 1
+",
+            "[[npcs]]
+name = \"a\"
+x = 1
+y = 1
+outfit = [{ layer = 0x99, graphic = 1 }]
+",
+        ] {
+            assert!(FileConfig::parse(bad, Path::new(".")).is_err(), "{bad}");
+        }
         Ok(())
     }
 

@@ -57,6 +57,15 @@ pub(crate) fn load(world: &EcsrWorld, item: Serial) -> u32 {
     load.weight
 }
 
+/// The gold coins inside `container`, all the way down (a bank balance).
+pub(crate) fn gold_inside(world: &EcsrWorld, container: Serial) -> u32 {
+    let mut inside = Carried::default();
+    for item in world.items_in_container(container).unwrap_or_default() {
+        add_pile(world, item, &mut inside, 1);
+    }
+    inside.gold
+}
+
 /// What the items inside `container` weigh, all the way down, without the container itself.
 pub(crate) fn contents_weight(world: &EcsrWorld, container: Serial) -> u32 {
     let mut inside = Carried::default();

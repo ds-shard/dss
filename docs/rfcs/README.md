@@ -34,3 +34,4 @@ If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same
 | [0022](0022-performance-pipeline.md) | A Performance Pipeline That Compares Two Revisions | Accepted |
 | [0023](0023-combat-and-death.md) | Combat and Death | Proposed |
 | [0024](0024-gold-stacks-weight-bank.md) | Gold, Stacks, Weight and the Bank | Proposed |
+| [0025](0025-people-and-vendors.md) | People the Shard Plays: Bankers and Vendors | Proposed |

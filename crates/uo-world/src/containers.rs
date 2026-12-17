@@ -101,7 +101,8 @@ pub(crate) fn gump_of(graphic: u16) -> Option<ContainerGump> {
 
 impl ShardState {
     /// The gump of `container` if `mobile` may reach into it: a container it wears (its
-    /// backpack) or carries in one, or one on the ground within [`REACH`] tiles, or inside one.
+    /// backpack, or its bank box while it is open) or carries in one, or one on the ground
+    /// within [`REACH`] tiles, or inside one.
     pub(crate) fn reachable_container(
         &self,
         mobile: Serial,
@@ -109,7 +110,10 @@ impl ShardState {
     ) -> Option<ContainerGump> {
         let root = self.world.item_root(container).ok()?;
         let reachable = match root {
-            ItemRoot::Worn { mobile: wearer, .. } => wearer == mobile,
+            // A bank box and what is in it only while a banker keeps it open (RFC-0024 §3).
+            ItemRoot::Worn { mobile: wearer, .. } => {
+                wearer == mobile && (self.in_bank(container).is_none() || self.bank_is_open(mobile))
+            }
             ItemRoot::Ground { facet, pos, .. } => {
                 self.world.mobile_snapshot(mobile).is_ok_and(|me| {
                     me.facet == facet
