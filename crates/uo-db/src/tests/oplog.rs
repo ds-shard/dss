@@ -1297,7 +1297,14 @@ fn physical_claims_and_item_agency_commands_round_trip_with_reserved_kinds() -> 
     let container = Serial::new(0x4000_0002);
 
     let records = vec![
-        record(GameCommand::LiftItem { mobile, item }, Ok(())),
+        record(
+            GameCommand::LiftItem {
+                mobile,
+                item,
+                amount: None,
+            },
+            Ok(()),
+        ),
         record(
             GameCommand::DropItem {
                 mobile,
@@ -1401,6 +1408,22 @@ fn physical_claims_and_item_agency_commands_round_trip_with_reserved_kinds() -> 
             Err(CommandRejection::Failed),
         ),
         record(GameCommand::ReturnHeldItem { mobile }, Ok(())),
+        record(
+            GameCommand::LiftItem {
+                mobile,
+                item,
+                amount: Some(20),
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::DropItem {
+                mobile,
+                item,
+                target: DropTarget::Stack { stack: container },
+            },
+            Ok(()),
+        ),
     ];
 
     let entries: Vec<LogEntry> = records
@@ -1420,8 +1443,12 @@ fn physical_claims_and_item_agency_commands_round_trip_with_reserved_kinds() -> 
     };
     assert_eq!(
         kinds,
-        [130, 131, 131, 131, 132, 133, 134, 135, 136, 137, 138, 139]
+        [
+            130, 131, 131, 131, 132, 133, 134, 135, 136, 137, 138, 139, 130, 131
+        ]
     );
+    // A whole lift keeps the payload it had before stacks could split.
+    assert!(!payload_of(&db, 1).contains("\"amount\""));
     // A container drop without a position keeps the payload it had before
     // positions existed, so older logs read back unchanged.
     assert!(!payload_of(&db, 3).contains("\"pos\""));

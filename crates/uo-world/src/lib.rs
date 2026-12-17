@@ -53,6 +53,7 @@ pub mod metrics;
 pub mod minds;
 mod regen;
 mod replay;
+mod stacks;
 mod weapons;
 
 use accounts::{
@@ -3163,8 +3164,7 @@ impl ShardState {
         let Ok(item) = r.read_serial() else {
             return;
         };
-        // A partial lift of a stack takes the whole stack until stacks can be split.
-        let Ok(_amount) = r.read_u16_be() else {
+        let Ok(amount) = r.read_u16_be() else {
             return;
         };
         if self.world.held_item(mobile).is_some() {
@@ -3181,17 +3181,29 @@ impl ShardState {
             }
         };
         let prior_container = self.world.contained_item(item).ok();
-        if self
-            .apply_command(GameCommand::LiftItem { mobile, item })
-            .is_err()
-        {
+        // Only a stack splits: a partial lift of anything else takes it whole (RFC-0024 §1).
+        let amount = self
+            .world
+            .item_stack(item)
+            .is_ok_and(|stack| self.stackable(stack.graphic))
+            .then_some(amount);
+        let Ok(remainder) = self.apply_command(GameCommand::LiftItem {
+            mobile,
+            item,
+            amount,
+        }) else {
             self.reject_lift(session, LiftRejectReason::CannotLift)
                 .await;
             return;
-        }
+        };
         if let Some(contained) = prior_container {
             self.hide_from_container(session, contained.container, item)
                 .await;
+            if let Some(left) = remainder {
+                self.show_in_container(contained.container, left).await;
+            }
+        } else if let Some(left) = remainder {
+            self.announce_item(left).await;
         }
         match from {
             ClaimControl::OnGround {
@@ -3416,7 +3428,10 @@ impl ShardState {
             self.container_drop_target(mobile, target_serial, Point3D::new(x, y, 0))
                 .ok_or(LiftRejectReason::OutOfRange)
         };
-        let target = match target {
+        let stack = (target_serial != Serial::MINUS_ONE && target_serial.raw() != 0)
+            .then(|| self.stack_drop_target(&actor, item, target_serial, (x, y)))
+            .flatten();
+        let target = match stack.map_or(target, Ok) {
             Ok(target) => target,
             Err(reason) => {
                 debug!(?session, %item, ?reason, "0x08 drop refused");
@@ -3440,6 +3455,15 @@ impl ShardState {
             DropTarget::Ground { .. } => self.announce_item(item).await,
             DropTarget::Container { container, .. } => {
                 self.show_in_container(container, item).await;
+            }
+            DropTarget::Stack { stack } => {
+                // The held item joined the stack and is gone; the stack shows its new amount.
+                self.send_packet(session, ServerPacket::RemoveEntity { serial: item })
+                    .await;
+                match self.world.contained_item(stack) {
+                    Ok(contained) => self.show_in_container(contained.container, stack).await,
+                    Err(_) => self.announce_item(stack).await,
+                }
             }
         }
         if client_version.container_grid_lines() {
@@ -8084,11 +8108,23 @@ mod tests {
         ver: ClientVersion,
         item: Serial,
         target: Serial,
+        spot: (u16, u16),
+    ) -> Result<(), String> {
+        lift_part_and_drop(reader, ver, item, 1, target, spot).await
+    }
+
+    /// `0x07` for `amount` units of `item`, then `0x08` onto `target` at `(x, y)`.
+    async fn lift_part_and_drop(
+        reader: &mut GameReader,
+        ver: ClientVersion,
+        item: Serial,
+        amount: u16,
+        target: Serial,
         (x, y): (u16, u16),
     ) -> Result<(), String> {
         let mut bytes = vec![0x07u8];
         bytes.extend_from_slice(&item.raw().to_be_bytes());
-        bytes.extend_from_slice(&1u16.to_be_bytes());
+        bytes.extend_from_slice(&amount.to_be_bytes());
         bytes.push(0x08);
         bytes.extend_from_slice(&item.raw().to_be_bytes());
         bytes.extend_from_slice(&x.to_be_bytes());
@@ -8117,6 +8153,124 @@ mod tests {
                 other => return Err(format!("expected 0x25 and 0x29, got {other:?}")),
             }
         }
+    }
+
+    /// RFC-0024 §1: lifting part of a gold pile leaves the rest on the ground under a new
+    /// serial, and gold dropped on the player joins the gold already in its backpack.
+    #[tokio::test]
+    async fn gold_splits_on_a_partial_lift_and_joins_the_gold_in_the_backpack() -> Result<(), String>
+    {
+        let (dir, path) = temp_db("gold-stacks")?;
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.db_path = Some(path);
+        let (facet, spawn) = cfg.spawn;
+        cfg.item_types = vec![ItemType {
+            item_type: "GoldCoin".to_string(),
+            name: "gold coin".to_string(),
+            graphic: 0x0EED,
+            hue: 0,
+            weight: 0,
+        }];
+        let at = Point3D::new(spawn.x + 1, spawn.y, spawn.z);
+        cfg.items = vec![ItemPlacement {
+            item_type: "GoldCoin".to_string(),
+            facet,
+            at,
+            amount: 50,
+            hue: None,
+        }];
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        let (mut reader, ann) = login_entry(shard.local_addr, "Ann", "pw", ver).await?;
+        let pack = ann.backpack.ok_or("a new character wears a backpack")?;
+        let pile = ann
+            .ground
+            .iter()
+            .find(|(item, _)| item.pos == at)
+            .map(|(item, _)| item.serial)
+            .ok_or("the gold lies at the player's feet")?;
+        while maybe_packet(&mut reader).await?.is_some() {}
+        send(
+            &mut reader,
+            &ClientPacket::DoubleClick {
+                serial: pack,
+                paperdoll: false,
+            },
+        )
+        .await?;
+        drain(&mut reader).await?;
+
+        // 20 of 50 go to the cursor and then the backpack; 30 stay on the ground.
+        lift_part_and_drop(&mut reader, ver, pile, 20, ann.serial, (0xFFFF, 0xFFFF)).await?;
+        let packets = drain_through(&mut reader, |p| matches!(p, ServerPacket::DropAck)).await?;
+        let rest = packets
+            .iter()
+            .find_map(|p| match p {
+                ServerPacket::WorldItem { item, .. } if item.pos == at => Some(*item),
+                _ => None,
+            })
+            .ok_or_else(|| format!("the rest is shown on the ground: {packets:?}"))?;
+        assert_ne!(
+            rest.serial, pile,
+            "the cursor keeps the serial it asked for"
+        );
+        assert_eq!(rest.amount, 30);
+        let in_pack = packets
+            .iter()
+            .find_map(|p| match p {
+                ServerPacket::ContainerItem { item, .. } => Some(*item),
+                _ => None,
+            })
+            .ok_or_else(|| format!("the gold is shown in the backpack: {packets:?}"))?;
+        assert_eq!(
+            (in_pack.serial, in_pack.amount, in_pack.container),
+            (pile, 20, pack)
+        );
+
+        // 5 more, dropped on the player, join those 20 instead of lying beside them. The 5 keep
+        // the serial of the 30 they were lifted from; the 25 left get a new one.
+        lift_part_and_drop(
+            &mut reader,
+            ver,
+            rest.serial,
+            5,
+            ann.serial,
+            (0xFFFF, 0xFFFF),
+        )
+        .await?;
+        let packets = drain_through(&mut reader, |p| matches!(p, ServerPacket::DropAck)).await?;
+        assert!(
+            packets.iter().any(|p| matches!(
+                p,
+                ServerPacket::WorldItem { item, .. } if item.pos == at && item.amount == 25
+            )),
+            "25 stay on the ground: {packets:?}"
+        );
+        let joined = packets
+            .iter()
+            .filter_map(|p| match p {
+                ServerPacket::ContainerItem { item, .. } => Some(*item),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            joined
+                .iter()
+                .map(|i| (i.serial, i.amount))
+                .collect::<Vec<_>>(),
+            vec![(pile, 25)]
+        );
+        assert!(
+            packets.iter().any(|p| matches!(
+                p,
+                ServerPacket::RemoveEntity { serial } if *serial == rest.serial
+            )),
+            "the 5 coins that joined are gone: {packets:?}"
+        );
+        assert!(lift_rejects(&packets).is_empty(), "{packets:?}");
+        shard.shutdown_and_wait().await;
+        drop(dir);
+        Ok(())
     }
 
     /// A new character wears a backpack; double-clicking it opens it (`0x24` and `0x3C`), and

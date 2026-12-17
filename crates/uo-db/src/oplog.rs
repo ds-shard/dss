@@ -805,12 +805,15 @@ struct DefineMaterialPrefabJson {
     result: String,
 }
 
-/// `{"mobile": "0x00000001", "item": "0x40000001", "result": "ok"}`
+/// `{"mobile": "0x00000001", "item": "0x40000001", "amount": 5, "result": "ok"}`; `amount` is
+/// left out when the whole stack is lifted (and in rows written before stacks could split).
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LiftItemJson {
     mobile: String,
     item: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    amount: Option<u16>,
     result: String,
 }
 
@@ -825,6 +828,9 @@ enum DropTargetJson {
         container: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pos: Option<PointJson>,
+    },
+    Stack {
+        stack: String,
     },
 }
 
@@ -2328,9 +2334,14 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             source_op_id: *source_op_id,
             result,
         }),
-        GameCommand::LiftItem { mobile, item } => serde_json::to_vec(&LiftItemJson {
+        GameCommand::LiftItem {
+            mobile,
+            item,
+            amount,
+        } => serde_json::to_vec(&LiftItemJson {
             mobile: mobile.to_string(),
             item: item.to_string(),
+            amount: *amount,
             result,
         }),
         GameCommand::DropItem {
@@ -2348,6 +2359,9 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
                 DropTarget::Container { container, pos } => DropTargetJson::Container {
                     container: container.to_string(),
                     pos: pos.map(Into::into),
+                },
+                DropTarget::Stack { stack } => DropTargetJson::Stack {
+                    stack: stack.to_string(),
                 },
             },
             result,
@@ -2814,6 +2828,7 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                 command: GameCommand::LiftItem {
                     mobile: serial(&json.mobile)?,
                     item: serial(&json.item)?,
+                    amount: json.amount,
                 },
                 result: result(&json.result)?,
             }
@@ -2914,6 +2929,9 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                 DropTargetJson::Container { container, pos } => DropTarget::Container {
                     container: serial(&container)?,
                     pos: pos.map(Into::into),
+                },
+                DropTargetJson::Stack { stack } => DropTarget::Stack {
+                    stack: serial(&stack)?,
                 },
             };
             CommandRecord {

@@ -38,6 +38,7 @@ pub use visibility::{ViewDiff, VisibilityTracker};
 pub use world::{
     CORPSE_GRAPHIC, ClaimControl, ClaimInspection, ContainedItemSnapshot, DEATH_ROBE_GRAPHIC,
     EcsrError, EcsrWorld, GHOST_BODY_FEMALE, GHOST_BODY_MALE, GroundItemSnapshot, ItemRoot,
-    MAX_SEAL_QUALITY, MirrorCascadeSummary, MirrorPhaseTransition, MobileSnapshot, SealVerdict,
-    SerialAllocator, WorldCensus, WornItem, ghost_body, is_valid_prefab_name,
+    ItemStack, MAX_SEAL_QUALITY, MAX_STACK, MirrorCascadeSummary, MirrorPhaseTransition,
+    MobileSnapshot, SealVerdict, SerialAllocator, WorldCensus, WornItem, ghost_body,
+    is_valid_prefab_name,
 };

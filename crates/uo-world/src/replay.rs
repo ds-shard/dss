@@ -1615,6 +1615,7 @@ mod tests {
             .apply_command(GameCommand::LiftItem {
                 mobile: debtor,
                 item: deed,
+                amount: None,
             })
             .map_err(|e| format!("{e:?}"))?;
         state
@@ -1632,6 +1633,7 @@ mod tests {
             .apply_command(GameCommand::LiftItem {
                 mobile: debtor,
                 item: deed,
+                amount: None,
             })
             .map_err(|e| format!("{e:?}"))?;
         state
@@ -1662,6 +1664,84 @@ mod tests {
                 document: deed,
             })
             .map_err(|e| format!("{e:?}"))?;
+        state.run_tick(0.05).await;
+
+        let source = state
+            .db
+            .as_ref()
+            .ok_or("a database")?
+            .load_replay()
+            .map_err(|e| e.to_string())?
+            .ok_or("a checkpoint")?;
+        let (report, replayed) = replay(&source, rules(&state.config))?;
+        assert_eq!(report.divergence, None, "{report}");
+        assert_eq!(replayed.snapshot(), state.world.snapshot());
+        Ok(())
+    }
+
+    /// RFC-0024 §1: a stack split by a partial lift and joined again by a drop replays to the
+    /// same world, with the remainder under the same serial.
+    #[tokio::test]
+    async fn split_and_joined_stacks_replay_without_divergence() -> Result<(), String> {
+        let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+        let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+        let mut state = shard(db, world, tick);
+        let hero = state
+            .apply_command(GameCommand::CreateCharacter {
+                account: 1,
+                slot: 0,
+                name: "Hero".to_string(),
+                look: None,
+            })
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("hero serial")?;
+        state
+            .apply_command(GameCommand::LogIn { mobile: hero })
+            .map_err(|e| format!("{e:?}"))?;
+        state
+            .apply_command(GameCommand::DefineItemType {
+                item_type: "GoldCoin".to_string(),
+                name: "gold coin".to_string(),
+                graphic: 0x0EED,
+                hue: 0,
+                weight: 0,
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        let at = Point3D::new(1496, 1629, 10);
+        let pile = state
+            .apply_command(GameCommand::SpawnItem {
+                item_type: "GoldCoin".to_string(),
+                facet: Facet::Felucca,
+                at,
+                amount: 50,
+                hue: None,
+            })
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("pile serial")?;
+        let left = state
+            .apply_command(GameCommand::LiftItem {
+                mobile: hero,
+                item: pile,
+                amount: Some(20),
+            })
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("a partial lift leaves a remainder")?;
+        assert_eq!(
+            state.world.ground_item(left).map(|g| (g.pos, g.amount)),
+            Ok((at, 30))
+        );
+        state
+            .apply_command(GameCommand::DropItem {
+                mobile: hero,
+                item: pile,
+                target: uo_ecsr::DropTarget::Stack { stack: left },
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        assert_eq!(state.world.ground_item(left).map(|g| g.amount), Ok(50));
+        assert!(
+            state.world.item_stack(pile).is_err(),
+            "the joined item is gone"
+        );
         state.run_tick(0.05).await;
 
         let source = state

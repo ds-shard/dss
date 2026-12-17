@@ -110,6 +110,15 @@ pub enum EcsrError {
     /// A stack of an item must hold at least one unit.
     #[error("an item stack cannot be empty")]
     ZeroAmount,
+    /// Two items cannot be one stack: another type or hue, or more than [`MAX_STACK`] units
+    /// together (RFC-0024 §1).
+    #[error("{item} cannot join the stack {stack}")]
+    NotStackable {
+        /// The item that would join.
+        item: Serial,
+        /// The stack it would join.
+        stack: Serial,
+    },
     /// The item is not lying on the ground.
     #[error("{0} is not on the ground")]
     NotOnGround(Serial),
@@ -447,6 +456,9 @@ pub struct WornItem {
     pub hue: u16,
 }
 
+/// Most units one stack holds (ModernUO's `Item.MaxAmount` before it was raised past `u16`).
+pub const MAX_STACK: u16 = 60_000;
+
 /// Most containers walked up from an item (`ContainedIn` is acyclic; this only bounds a walk).
 const MAX_CONTAINER_DEPTH: usize = 128;
 
@@ -493,6 +505,22 @@ pub enum ItemRoot {
     },
     /// Placed nowhere: neither on the ground, worn nor held.
     Nowhere,
+}
+
+/// Any item as a stack, wherever it is (RFC-0024): what decides whether two items are one
+/// stack, and what it weighs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemStack {
+    /// The prefab (item type) it is an instance of, if any.
+    pub item_type: Option<String>,
+    /// Item graphic, its own or its type's.
+    pub graphic: u16,
+    /// Hue, its own or its type's.
+    pub hue: u16,
+    /// Units in the stack (1 when the item owns no `Amount`).
+    pub amount: u16,
+    /// Weight of one unit in stones, its own or its type's (0 when it has none).
+    pub weight: u16,
 }
 
 /// An item lying on the ground, for the wire (`0x1A`/`0xF3`, RFC-0021).
@@ -1164,6 +1192,21 @@ impl EcsrWorld {
         self.init_material_state_if_applicable(serial, id);
         self.sync_grid(serial, id);
         Ok(serial)
+    }
+
+    /// `item` as a stack: its type, look, units and weight, wherever it is.
+    ///
+    /// # Errors
+    /// [`EcsrError::NotAnItem`] for a mobile or unknown serial.
+    pub fn item_stack(&self, item: Serial) -> Result<ItemStack, EcsrError> {
+        let view = self.world.entity_from_id(self.require_item(item)?);
+        Ok(ItemStack {
+            item_type: self.prefab_name_of(view),
+            graphic: view.try_get::<&Body>(|b| b.0).unwrap_or(0),
+            hue: view.try_get::<&Hue>(|h| h.0).unwrap_or(0),
+            amount: view.try_get::<&Amount>(|a| a.0).unwrap_or(1),
+            weight: view.try_get::<&Weight>(|w| w.0).unwrap_or(0),
+        })
     }
 
     /// What a client needs to draw `item` lying on the ground.
@@ -3404,6 +3447,21 @@ impl EcsrWorld {
     /// `(HeldBy, mobile)` pair and remembers its [`LiftOrigin`] so the drag can be rolled back.
     /// Nothing changes when the lift is refused.
     pub fn lift_item(&mut self, mobile: Serial, item: Serial) -> Result<LiftOrigin, EcsrError> {
+        self.lift_part(mobile, item, None).map(|(origin, _)| origin)
+    }
+
+    /// Lifts `amount` units of the stack `item` (RFC-0024 §1): with fewer units than the stack
+    /// holds, `item` keeps its serial and goes on the cursor with `amount` units, and a new item
+    /// of the same type and hue with the rest stays where the stack was (as ModernUO's
+    /// `LiftItemDupe`, so the client's cursor keeps the serial it asked for). `None`, zero, or
+    /// at least the whole stack lifts it all, like [`Self::lift_item`]. A worn item is never
+    /// split. Returns where the item came from and the item left behind, if it was split.
+    pub fn lift_part(
+        &mut self,
+        mobile: Serial,
+        item: Serial,
+        amount: Option<u16>,
+    ) -> Result<(LiftOrigin, Option<Serial>), EcsrError> {
         let mobile_id = self.require_mobile(mobile)?;
         let item_id = self.require_item(item)?;
         if self.dead(mobile).is_some() {
@@ -3443,6 +3501,19 @@ impl EcsrWorld {
             return Err(EcsrError::NotLiftable(item));
         };
 
+        let units = view.try_get::<&Amount>(|a| a.0).unwrap_or(1);
+        let left = match (amount, origin) {
+            (_, LiftOrigin::Equipped { .. }) | (None | Some(0), _) => 0,
+            (Some(lifted), _) => units.saturating_sub(lifted),
+        };
+        let remainder = if left > 0 {
+            let remainder = self.split_off(item, item_id, origin, left)?;
+            self.set_amount(item, item_id, units - left);
+            Some(remainder)
+        } else {
+            None
+        };
+
         // The ground facet stays on the item through `(InFacet, _)` so a rollback can use it.
         self.unrelate_all(item, item_id, RelationKind::ContainedIn);
         self.unrelate_all(item, item_id, RelationKind::EquippedBy);
@@ -3451,7 +3522,7 @@ impl EcsrWorld {
         self.relate(item, item_id, RelationKind::HeldBy, mobile_id);
         self.set_component(item, item_id, SnapshotComponent::LiftOrigin(origin));
         self.sync_grid(item, item_id);
-        Ok(origin)
+        Ok((origin, remainder))
     }
 
     /// Drops the held `item` on the ground (client `0x08` with serial `0xFFFFFFFF` target).
@@ -3502,6 +3573,96 @@ impl EcsrWorld {
             });
         }
         self.equip_item(item, wearer, layer)
+    }
+
+    /// Drops the held `item` onto the stack `stack` (RFC-0024 §1): the stack takes its units and
+    /// the held item is despawned. Both must be instances of the same item type with the same
+    /// hue, hold at most [`MAX_STACK`] units together, and `stack` must not be on a cursor.
+    /// On error the item stays on the cursor.
+    pub fn drop_item_on_stack(
+        &mut self,
+        mobile: Serial,
+        item: Serial,
+        stack: Serial,
+    ) -> Result<(), EcsrError> {
+        self.require_holding(mobile, item)?;
+        let stack_id = self.require_item(stack)?;
+        let item_id = self.require_item(item)?;
+        let mismatch = EcsrError::NotStackable { item, stack };
+        let held = self.world.entity_from_id(item_id);
+        let target = self.world.entity_from_id(stack_id);
+        if item == stack || target.has((HeldBy::id(), flecs::Wildcard::id())) {
+            return Err(mismatch);
+        }
+        let item_type = self.prefab_name_of(held);
+        if item_type.is_none() || item_type != self.prefab_name_of(target) {
+            return Err(mismatch);
+        }
+        let hue = |view: EntityView<'_>| view.try_get::<&Hue>(|h| h.0).unwrap_or(0);
+        if hue(held) != hue(target) {
+            return Err(mismatch);
+        }
+        let units = |view: EntityView<'_>| u32::from(view.try_get::<&Amount>(|a| a.0).unwrap_or(1));
+        let total = units(held) + units(target);
+        let total = u16::try_from(total)
+            .ok()
+            .filter(|&total| total <= MAX_STACK)
+            .ok_or(mismatch)?;
+        self.set_amount(stack, stack_id, total);
+        self.despawn(item)
+    }
+
+    /// Sets the units of a stack: one unit owns no `Amount` (RFC-0021 §2).
+    fn set_amount(&mut self, serial: Serial, id: Entity, amount: u16) {
+        if amount == 1 {
+            self.remove_component(serial, id, ComponentKind::Amount);
+        } else {
+            self.set_component(serial, id, SnapshotComponent::Amount(Amount(amount)));
+        }
+    }
+
+    /// Leaves a new item with `units` units of `item`'s type and hue where `item` lies (on the
+    /// ground or in its container, at its spot), for a partial lift.
+    fn split_off(
+        &mut self,
+        item: Serial,
+        item_id: Entity,
+        origin: LiftOrigin,
+        units: u16,
+    ) -> Result<Serial, EcsrError> {
+        let view = self.world.entity_from_id(item_id);
+        let prefab = self
+            .prefab_name_of(view)
+            .ok_or(EcsrError::NotLiftable(item))?;
+        let own_hue = view
+            .owns(Hue::id())
+            .then(|| view.try_get::<&Hue>(|h| h.0))
+            .flatten();
+        let pos = view.try_get::<&Position>(|p| p.0);
+        let place = match origin {
+            LiftOrigin::Container { container } => Some(self.lookup_id(container)?),
+            LiftOrigin::Ground { .. } => view.target(InFacet::id(), 0).map(|facet| facet.id()),
+            LiftOrigin::Equipped { .. } => None,
+        }
+        .ok_or(EcsrError::NotLiftable(item))?;
+        let serial = self.serials.alloc_item()?;
+        let id = self.spawn_entity(serial, false, Some(&prefab));
+        self.set_amount(serial, id, units);
+        if let Some(hue) = own_hue {
+            self.set_component(serial, id, SnapshotComponent::Hue(Hue(hue)));
+        }
+        if let Some(pos) = pos {
+            self.set_component(serial, id, SnapshotComponent::Position(Position(pos)));
+        }
+        let relation = if matches!(origin, LiftOrigin::Container { .. }) {
+            RelationKind::ContainedIn
+        } else {
+            RelationKind::InFacet
+        };
+        self.relate(serial, id, relation, place);
+        self.init_material_state_if_applicable(serial, id);
+        self.sync_grid(serial, id);
+        Ok(serial)
     }
 
     /// Puts the item on `mobile`'s cursor back where it was lifted from (`0x27` LiftReject,
@@ -5351,6 +5512,133 @@ mod tests {
         );
         let loose = w.spawn_item("Loose", None, None).expect("loose");
         assert_eq!(w.item_root(loose).expect("root"), ItemRoot::Nowhere);
+    }
+
+    /// A world with a hero standing at (100, 100) and the `Coin` item type.
+    fn coin_world() -> (EcsrWorld, Serial) {
+        let mut w = EcsrWorld::new();
+        let hero = w
+            .spawn_mobile(
+                "Hero",
+                Some("Human"),
+                Facet::Felucca,
+                felucca(100, 100),
+                None,
+            )
+            .expect("spawn");
+        w.define_item_type(
+            "Coin",
+            &[
+                SnapshotComponent::Name(Name("gold coin".to_string())),
+                SnapshotComponent::Body(Body(0x0EED)),
+            ],
+        )
+        .expect("coin type");
+        (w, hero)
+    }
+
+    #[test]
+    fn a_partial_lift_leaves_the_rest_where_the_stack_was() {
+        let (mut w, hero) = coin_world();
+        let pile = w
+            .spawn_ground_item("Coin", Facet::Felucca, felucca(101, 100), 50, Some(0x35))
+            .expect("pile");
+        let (origin, left) = w.lift_part(hero, pile, Some(20)).expect("lift 20");
+        assert_eq!(
+            origin,
+            LiftOrigin::Ground {
+                pos: felucca(101, 100)
+            }
+        );
+        let left = left.expect("a remainder");
+        let rest = w.ground_item(left).expect("the rest lies there");
+        assert_eq!(
+            (rest.pos, rest.amount, rest.hue),
+            (felucca(101, 100), 30, 0x35)
+        );
+        assert_eq!(rest.item_type.as_deref(), Some("Coin"));
+        assert_eq!(w.held_item(hero), Some(pile));
+        assert_eq!(w.item_stack(pile).expect("held").amount, 20);
+
+        // Back where it came from: no split happens on a rollback, so two stacks lie there.
+        w.rollback_held_item(hero).expect("rollback");
+        assert_eq!(
+            w.items_in_range(Facet::Felucca, felucca(101, 100), 0).len(),
+            2
+        );
+
+        // Lifting all of it, or more, takes the stack whole.
+        for amount in [None, Some(0), Some(30), Some(99)] {
+            let (_, left) = w.lift_part(hero, left, amount).expect("lift whole");
+            assert_eq!(left, None, "{amount:?}");
+            w.rollback_held_item(hero).expect("rollback");
+        }
+    }
+
+    #[test]
+    fn a_partial_lift_from_a_container_leaves_the_rest_at_its_spot() {
+        let (mut w, hero) = coin_world();
+        let bag = w.spawn_item("Bag", None, Some(0x0E75)).expect("bag");
+        w.place_item_on_ground(bag, Facet::Felucca, felucca(101, 100))
+            .expect("ground");
+        let coins = w
+            .spawn_item_in("Coin", bag, Point3D::new(60, 80, 0), 12, None)
+            .expect("coins");
+        let (_, left) = w.lift_part(hero, coins, Some(5)).expect("lift 5");
+        let left = left.expect("a remainder");
+        let rest = w.contained_item(left).expect("still in the bag");
+        assert_eq!(
+            (rest.container, rest.pos, rest.amount),
+            (bag, Some(Point3D::new(60, 80, 0)), 7)
+        );
+        assert_eq!(w.items_in_container(bag).expect("bag"), vec![left]);
+    }
+
+    #[test]
+    fn a_dropped_stack_joins_a_stack_of_its_type_and_hue() {
+        let (mut w, hero) = coin_world();
+        let pile = w
+            .spawn_ground_item("Coin", Facet::Felucca, felucca(101, 100), 40, None)
+            .expect("pile");
+        let purse = w
+            .spawn_ground_item("Coin", Facet::Felucca, felucca(102, 100), 10, None)
+            .expect("purse");
+        let red = w
+            .spawn_ground_item("Coin", Facet::Felucca, felucca(102, 101), 10, Some(0x21))
+            .expect("red");
+        let full = w
+            .spawn_ground_item(
+                "Coin",
+                Facet::Felucca,
+                felucca(103, 100),
+                MAX_STACK - 5,
+                None,
+            )
+            .expect("full");
+        let other = w.spawn_item("Gem", None, Some(0x0F13)).expect("gem");
+        w.place_item_on_ground(other, Facet::Felucca, felucca(103, 101))
+            .expect("ground");
+
+        w.lift_item(hero, purse).expect("lift");
+        for refused in [red, full, other, purse] {
+            assert_eq!(
+                w.drop_item_on_stack(hero, purse, refused),
+                Err(EcsrError::NotStackable {
+                    item: purse,
+                    stack: refused
+                }),
+                "{refused}"
+            );
+            assert_eq!(
+                w.held_item(hero),
+                Some(purse),
+                "a refused join keeps it held"
+            );
+        }
+        w.drop_item_on_stack(hero, purse, pile).expect("join");
+        assert_eq!(w.ground_item(pile).expect("pile").amount, 50);
+        assert!(!w.contains(purse), "the joined item is gone");
+        assert_eq!(w.held_item(hero), None);
     }
 
     #[test]
