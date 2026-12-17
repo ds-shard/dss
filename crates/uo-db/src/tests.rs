@@ -584,7 +584,12 @@ fn plant_relation(db: &WorldDb, column: &str, value: &str) {
 
 #[test]
 fn every_temper_is_stored_by_name_and_read_back() {
-    for temper in [Temper::Calm, Temper::Timid, Temper::Aggressive] {
+    for temper in [
+        Temper::Calm,
+        Temper::Timid,
+        Temper::Aggressive,
+        Temper::Guard,
+    ] {
         let stored = crate::mapping::temper_json(temper);
         assert_eq!(stored.is_none(), temper == Temper::Calm, "calm is left out");
         assert_eq!(

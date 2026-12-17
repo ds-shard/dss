@@ -447,6 +447,18 @@ pub struct Dead {
     pub hue: u16,
 }
 
+/// How many murders a mobile was reported for (RFC-0024 §4). Five or more make it a murderer,
+/// whose name shows red. Saved, logged and rewound with the mobile; a mobile with none has no
+/// such component.
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Murders {
+    /// Murders reported.
+    pub count: u16,
+}
+
+/// Murders that make a mobile a murderer (red), as ModernUO's `Mobile.Murderer` (`Kills >= 5`).
+pub const MURDERER_COUNT: u16 = 5;
+
 /// Marks a mobile the shard plays by itself: a creature (RFC-0019). It wanders within
 /// `range` tiles of `home`, where its spawn rule placed it. Saved, logged and rewound with the
 /// creature, so a creature keeps its home across restarts and replays.
@@ -471,16 +483,21 @@ pub enum Temper {
     Timid,
     /// Attacks a living player who comes near (RFC-0020 §5) and fights back when struck.
     Aggressive,
+    /// A town guard (RFC-0024 §7): the shard sends it after a criminal or a murderer and takes
+    /// it away when its work is done. It never wanders, pays players no mind and fights back.
+    Guard,
 }
 
 impl Temper {
-    /// The name used in config files and the op-log (`"calm"`, `"timid"`, `"aggressive"`).
+    /// The name used in config files and the op-log (`"calm"`, `"timid"`, `"aggressive"`,
+    /// `"guard"`).
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Calm => "calm",
             Self::Timid => "timid",
             Self::Aggressive => "aggressive",
+            Self::Guard => "guard",
         }
     }
 
@@ -491,6 +508,7 @@ impl Temper {
             "calm" => Some(Self::Calm),
             "timid" => Some(Self::Timid),
             "aggressive" => Some(Self::Aggressive),
+            "guard" => Some(Self::Guard),
             _ => None,
         }
     }

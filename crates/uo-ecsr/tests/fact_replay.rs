@@ -80,7 +80,7 @@ fn step(
         1 => item,
         _ => social,
     };
-    match rng.below(53) {
+    match rng.below(55) {
         0 => {
             let prefab = rng.pick(&[None, Some("Human"), Some("NoSuchPrefab")]);
             let body = rng.pick(&[None, Some(0x0009u16)]);
@@ -395,7 +395,12 @@ fn step(
             let creature = Creature {
                 home: tile(rng),
                 range: u8::try_from(rng.below(8)).unwrap_or(0),
-                temper: rng.pick(&[Temper::Calm, Temper::Timid, Temper::Aggressive]),
+                temper: rng.pick(&[
+                    Temper::Calm,
+                    Temper::Timid,
+                    Temper::Aggressive,
+                    Temper::Guard,
+                ]),
             };
             w.set_creature(mobile, creature).is_ok()
         }
@@ -458,6 +463,20 @@ fn step(
             // A stat at its max or the sum at its cap changes nothing (RFC-0015 phase 2).
             let stat = rng.pick(&Stat::ALL);
             matches!(w.gain_stat(mobile, stat, rng.below(2) == 0), Ok(true))
+        }
+        53 => w.count_murder(mobile).is_ok(),
+        54 => {
+            // Only a creature can be despawned, with all it wears (RFC-0024).
+            let worn: Vec<Serial> = w
+                .worn_items(mobile)
+                .map(|worn| worn.iter().map(|i| i.serial).collect())
+                .unwrap_or_default();
+            let ok = w.despawn_creature(mobile).is_ok();
+            if ok {
+                mobiles.retain(|&s| s != mobile);
+                items.retain(|s| !worn.contains(s) && w.contains(*s));
+            }
+            ok
         }
         50 => {
             let ok = w.decay_corpse(item).is_ok();

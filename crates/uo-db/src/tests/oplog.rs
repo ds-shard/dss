@@ -589,6 +589,19 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             Err(CommandRejection::Failed),
         ),
         record(
+            GameCommand::CountMurder {
+                murderer: mobile,
+                victim: Serial::new(0x22),
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::DespawnCreature {
+                mobile: Serial::new(0x23),
+            },
+            Err(CommandRejection::Failed),
+        ),
+        record(
             GameCommand::SpawnItemIn {
                 item_type: "GoldCoin".to_string(),
                 container: Serial::new(0x4000_0009),
@@ -1048,12 +1061,12 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
     assert_eq!(
         kinds,
         [
-            100, 102, 102, 103, 113, 113, 114, 115, 116, 117, 117, 118, 101, 104, 105, 106, 104,
-            107, 108, 109, 110, 111, 111, 112, 160, 161, 162, 163, 164, 140, 141, 142, 143, 120,
-            121, 122, 123, 124, 125, 150, 151, 152, 153, 170, 171
+            100, 102, 102, 103, 113, 113, 114, 115, 116, 119, 172, 117, 117, 118, 101, 104, 105,
+            106, 104, 107, 108, 109, 110, 111, 111, 112, 160, 161, 162, 163, 164, 140, 141, 142,
+            143, 120, 121, 122, 123, 124, 125, 150, 151, 152, 153, 170, 171
         ]
     );
-    let payloads: Vec<String> = (1..=45).map(|id| payload_of(&db, id)).collect();
+    let payloads: Vec<String> = (1..=47).map(|id| payload_of(&db, id)).collect();
     assert_eq!(
         payloads,
         [
@@ -1066,6 +1079,8 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             r#"{"attacker":"0x00000001","defender":"0x00000022","damage":7,"result":"failed"}"#,
             r#"{"mobile":"0x00000001","result":"ok"}"#,
             r#"{"item":"0x40000009","result":"failed"}"#,
+            r#"{"murderer":"0x00000001","victim":"0x00000022","result":"ok"}"#,
+            r#"{"mobile":"0x00000023","result":"failed"}"#,
             concat!(
                 r#"{"item_type":"GoldCoin","container":"0x40000009","#,
                 r#""at":{"x":44,"y":90,"z":0},"amount":23,"hue":53,"result":"ok"}"#

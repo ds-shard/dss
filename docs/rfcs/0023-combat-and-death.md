@@ -97,7 +97,7 @@ Hits, stamina and mana come back with time, at ModernUO's rates before Age of Sh
 
 ### 11. Later in phase 3
 
-Notoriety (who may attack whom, criminals, guards) and hits for creatures from their spawn rules instead of the default 100.
+Hits for creatures from their spawn rules instead of the default 100. Notoriety (who may attack whom, criminals, murderers, looting rights and guards) is RFC-0024.
 
 ## Invariants
 

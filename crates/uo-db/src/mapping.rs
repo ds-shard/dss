@@ -19,7 +19,7 @@ use uo_ecsr::{
     Amount, AuthoritySeal, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveRole, Creature,
     Crisis, CrisisStage, Dead, EquipSlot, Facing, Hue, LiftOrigin, MATERIAL_SCALE_MAX,
     MAX_SEAL_QUALITY, MarkKind, MaterialProps, MaterialState, Mind, MindTier, MirrorPhase,
-    MirrorSpirit, Name, OPINION_MAX, OPINION_MIN, PlayerCharacter, Position, RelationData,
+    MirrorSpirit, Murders, Name, OPINION_MAX, OPINION_MIN, PlayerCharacter, Position, RelationData,
     RelationKind, SkillValue, Skills, SnapshotComponent, Stats, Temper, TerrainMark, Vitals,
     WarMode, Weight,
 };
@@ -426,6 +426,13 @@ struct PlayerCharacterJson {
 struct DeadJson {
     body: u16,
     hue: u16,
+}
+
+/// `{"count": 5}`: a mobile's murder count (RFC-0024).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MurdersJson {
+    count: u16,
 }
 
 /// `{"home": {"x": 1495, "y": 1629, "z": 10}, "range": 8, "temper": "timid"}`; `temper` is
@@ -920,6 +927,18 @@ impl ComponentJson for CreatureJson {
     }
 }
 
+impl ComponentJson for MurdersJson {
+    type Domain = Murders;
+
+    fn from_domain(value: &Murders) -> Self {
+        Self { count: value.count }
+    }
+
+    fn into_domain(self, _context: &str) -> Result<Murders, DbError> {
+        Ok(Murders { count: self.count })
+    }
+}
+
 impl ComponentJson for DeadJson {
     type Domain = Dead;
 
@@ -1264,6 +1283,7 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::TerrainMark(value) => encode::<TerrainMarkJson>(value),
         SnapshotComponent::MirrorSpirit(value) => encode::<MirrorSpiritJson>(value),
         SnapshotComponent::Dead(value) => encode::<DeadJson>(value),
+        SnapshotComponent::Murders(value) => encode::<MurdersJson>(value),
     }
 }
 
@@ -1320,6 +1340,7 @@ pub(crate) fn decode_component(
             decode::<MirrorSpiritJson>(json, context).map(SnapshotComponent::MirrorSpirit)
         }
         "Dead" => decode::<DeadJson>(json, context).map(SnapshotComponent::Dead),
+        "Murders" => decode::<MurdersJson>(json, context).map(SnapshotComponent::Murders),
         other => Err(DbError::invalid(
             context,
             format_args!("unknown component type {other:?}"),
@@ -1599,6 +1620,10 @@ mod tests {
             ),
             (WeightComponent(Weight(7)), r#"{"weight":7}"#),
             (
+                SnapshotComponent::Murders(Murders { count: 5 }),
+                r#"{"count":5}"#,
+            ),
+            (
                 StatsComponent(Stats {
                     str_val: 60,
                     dex_val: 50,
@@ -1787,6 +1812,7 @@ mod tests {
                 "MaterialState",
                 "Mind",
                 "MirrorSpirit",
+                "Murders",
                 "Name",
                 "Position",
                 "Stats",

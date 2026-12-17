@@ -18,10 +18,10 @@ use tracing_subscriber::EnvFilter;
 use uo_net::NetConfig;
 use uo_types::{ClientVersion, Facet, Point3D};
 use uo_world::{
-    Branch, CreatureSpawn, ItemPlacement, ItemType, Loot, MetricsLine, Retention, SeedAccount,
-    ShardConfig, ShardMetrics, Temper, TimelineStart, add_account, branches, is_valid_prefab_name,
-    open_client_data, replay_op_log, replay_op_log_from, reset_password, spawn_shard,
-    world_at_tick,
+    Branch, CreatureSpawn, GuardedArea, ItemPlacement, ItemType, Loot, MetricsLine, Retention,
+    SeedAccount, ShardConfig, ShardMetrics, Temper, TimelineStart, add_account, branches,
+    is_valid_prefab_name, open_client_data, replay_op_log, replay_op_log_from, reset_password,
+    spawn_shard, world_at_tick,
 };
 
 const DEFAULT_IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -52,6 +52,12 @@ struct FileConfig {
     /// `creatures`, checked by [`FileConfig::parse`]; `None` when the key is absent.
     #[serde(skip)]
     creature_spawns: Option<Vec<CreatureSpawn>>,
+    /// `[[guarded]]` areas (RFC-0024); without the key a shard guards Britain
+    /// ([`GuardedArea::britain`]), and `guarded = []` guards nowhere.
+    guarded: Option<Vec<GuardedFile>>,
+    /// `guarded`, checked by [`FileConfig::parse`]; `None` when the key is absent.
+    #[serde(skip)]
+    guarded_areas: Option<Vec<GuardedArea>>,
     /// `[[item_types]]` (RFC-0021).
     #[serde(default)]
     item_types: Vec<ItemTypeFile>,
@@ -225,6 +231,44 @@ struct CreatureFile {
     loot: Vec<LootFile>,
 }
 
+/// One `[[guarded]]` table: a rectangle where guards answer a call (RFC-0024).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GuardedFile {
+    name: String,
+    /// Map id (`0` Felucca to `5` Ter Mur).
+    #[serde(default)]
+    facet: u8,
+    x1: u16,
+    y1: u16,
+    /// Excluded.
+    x2: u16,
+    /// Excluded.
+    y2: u16,
+}
+
+impl GuardedFile {
+    fn into_area(self) -> Result<GuardedArea, String> {
+        let facet = Facet::from_id(self.facet)
+            .ok_or_else(|| format!("guarded {:?}: unknown facet {}", self.name, self.facet))?;
+        let (width, height) = facet.dimensions();
+        if self.x1 >= self.x2 || self.y1 >= self.y2 || self.x2 > width || self.y2 > height {
+            return Err(format!(
+                "guarded {:?}: ({}, {}) to ({}, {}) is not a rectangle on the {facet:?} map",
+                self.name, self.x1, self.y1, self.x2, self.y2
+            ));
+        }
+        Ok(GuardedArea {
+            name: self.name,
+            facet,
+            x1: self.x1,
+            y1: self.y1,
+            x2: self.x2,
+            y2: self.y2,
+        })
+    }
+}
+
 /// One line of a `[[creatures]]` table's `loot`: `{ type = "GoldCoin", min = 10, max = 25 }`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -277,12 +321,15 @@ impl CreatureFile {
         }
         let temper = match self.temper.as_deref() {
             None => Temper::Calm,
-            Some(name) => Temper::from_name(name).ok_or_else(|| {
-                format!(
-                    "creatures {:?}: unknown temper {name:?} (calm, timid or aggressive)",
-                    self.name
-                )
-            })?,
+            // Guards come only when called (RFC-0024).
+            Some(name) => Temper::from_name(name)
+                .filter(|&temper| temper != Temper::Guard)
+                .ok_or_else(|| {
+                    format!(
+                        "creatures {:?}: unknown temper {name:?} (calm, timid or aggressive)",
+                        self.name
+                    )
+                })?,
         };
         let loot = self
             .loot
@@ -315,6 +362,16 @@ impl FileConfig {
                 rules
                     .into_iter()
                     .map(CreatureFile::into_spawn)
+                    .collect::<Result<_, _>>()
+            })
+            .transpose()?;
+        cfg.guarded_areas = cfg
+            .guarded
+            .take()
+            .map(|areas| {
+                areas
+                    .into_iter()
+                    .map(GuardedFile::into_area)
                     .collect::<Result<_, _>>()
             })
             .transpose()?;
@@ -390,6 +447,8 @@ struct CliOptions {
     creatures: Vec<CreatureSpawn>,
     /// Item types and ground item placements (RFC-0021).
     ground_items: GroundItems,
+    /// Where guards answer a call (RFC-0024).
+    guarded: Vec<GuardedArea>,
     /// The accounts of `[test]`, when the config makes this a test shard.
     test_accounts: Option<Vec<SeedAccount>>,
 }
@@ -592,6 +651,14 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
             }
         }),
         ground_items: file.ground_items,
+        // A test shard guards nowhere unless it asks, like its creatures.
+        guarded: file.guarded_areas.unwrap_or_else(|| {
+            if file.test.is_some() {
+                Vec::new()
+            } else {
+                GuardedArea::britain()
+            }
+        }),
         test_accounts: file.test.map(|test| {
             test.accounts
                 .into_iter()
@@ -758,6 +825,7 @@ async fn main() -> ExitCode {
     config.creatures = opts.creatures;
     config.item_types = opts.ground_items.types;
     config.items = opts.ground_items.placements;
+    config.guarded = opts.guarded;
     if let Some(action) = &opts.account {
         return run_account(&config, action);
     }
@@ -1116,6 +1184,47 @@ mod tests {
             resolve(args(&[])?, file).history_retention.full,
             Duration::from_secs(30 * 24 * 60 * 60)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn guarded_areas_default_to_britain_and_are_checked() -> Result<(), String> {
+        // No `guarded` key: Britain; `guarded = []`: nowhere; a test shard: nowhere.
+        assert_eq!(
+            resolve(args(&[])?, FileConfig::default()).guarded,
+            GuardedArea::britain()
+        );
+        let file = FileConfig::parse("guarded = []\n", Path::new("/repo"))?;
+        assert!(resolve(args(&[])?, file).guarded.is_empty());
+        let file = FileConfig::parse("[test]\n", Path::new("/repo"))?;
+        assert!(resolve(args(&[])?, file).guarded.is_empty());
+        let file = FileConfig::parse(
+            "[[guarded]]\nname = \"Moonglow\"\nx1 = 4400\ny1 = 1040\nx2 = 4520\ny2 = 1200\n",
+            Path::new("/repo"),
+        )?;
+        assert_eq!(
+            resolve(args(&[])?, file).guarded,
+            vec![GuardedArea {
+                name: "Moonglow".to_string(),
+                facet: Facet::Felucca,
+                x1: 4400,
+                y1: 1040,
+                x2: 4520,
+                y2: 1200,
+            }]
+        );
+        for bad in [
+            "[[guarded]]\nname = \"a\"\nx1 = 5\ny1 = 1\nx2 = 5\ny2 = 9\n",
+            "[[guarded]]\nname = \"a\"\nx1 = 1\ny1 = 1\nx2 = 9000\ny2 = 9\n",
+            "[[guarded]]\nname = \"a\"\nfacet = 9\nx1 = 1\ny1 = 1\nx2 = 5\ny2 = 9\n",
+            "[[guarded]]\nname = \"a\"\nx1 = 1\ny1 = 1\nx2 = 5\n",
+            "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\ntemper = \"guard\"\n",
+        ] {
+            assert!(
+                FileConfig::parse(bad, Path::new("/repo")).is_err(),
+                "{bad:?} is refused"
+            );
+        }
         Ok(())
     }
 

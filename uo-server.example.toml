@@ -79,6 +79,18 @@ count = 2
 temper = "aggressive"
 loot = [{ type = "GoldCoin", min = 15, max = 35 }]
 
+# Guarded areas (RFC-0024): rectangles where a player who shouts "guards" brings a guard onto
+# every criminal (fresh crime) and murderer nearby, which kills it with one blow. `x2` and `y2`
+# are excluded; `facet` defaults to 0 (Felucca). Without any [[guarded]] table the shard
+# guards Britain as ModernUO draws it (a test shard guards nowhere); write `guarded = []` to
+# have no guards anywhere. One table, the heart of Britain:
+# [[guarded]]
+# name = "Britain"
+# x1 = 1416
+# y1 = 1498
+# x2 = 1740
+# y2 = 1777
+
 # Items lying on the ground (RFC-0021). An [[item_types]] table defines what every item of a
 # type shares (`name`, `graphic`, `hue`, `weight`); its items keep that until they set their
 # own. Each [[items]] table keeps one item of a type on a tile (x, y on map `facet`): it appears

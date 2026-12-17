@@ -23,10 +23,10 @@ pub use components::{
     ClaimRecord, Collective, CollectiveMember, CollectiveRole, CollectiveTag, ContainedIn,
     Creature, Crisis, CrisisStage, CrisisTag, Dead, EntangledWith, EquipSlot, EquippedBy, Facing,
     HeldBy, HostileTo, Hue, InFacet, IssuedBy, ItemTag, Knows, LiftOrigin, MATERIAL_SCALE_MAX,
-    MarkKind, MaterialProps, MaterialState, MemberOf, Mind, MindTier, MirrorPhase, MirrorSpirit,
-    MobileTag, Name, OPINION_MAX, OPINION_MIN, Opinion, Owes, PlayerCharacter, Position,
-    SerialComponent, SkillValue, Skills, Stats, StimulusKind, Targeting, Temper, TerrainMark,
-    TradesWith, Vitals, WarMode, Weight,
+    MURDERER_COUNT, MarkKind, MaterialProps, MaterialState, MemberOf, Mind, MindTier, MirrorPhase,
+    MirrorSpirit, MobileTag, Murders, Name, OPINION_MAX, OPINION_MIN, Opinion, Owes,
+    PlayerCharacter, Position, SerialComponent, SkillValue, Skills, Stats, StimulusKind, Targeting,
+    Temper, TerrainMark, TradesWith, Vitals, WarMode, Weight,
 };
 pub use fact::{ComponentKind, Fact};
 pub use snapshot::{

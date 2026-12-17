@@ -14,7 +14,7 @@ use crate::components::{
     CollectiveMember, CollectiveRole, CollectiveTag, ContainedIn, Creature, Crisis, CrisisStage,
     CrisisTag, Dead, EntangledWith, EquipSlot, EquippedBy, Facing, HeldBy, HostileTo, Hue, InFacet,
     IssuedBy, ItemTag, Knows, LiftOrigin, MaterialProps, MaterialState, MemberOf, Mind, MindTier,
-    MirrorPhase, MirrorSpirit, MobileTag, Name, OPINION_MAX, OPINION_MIN, Opinion, Owes,
+    MirrorPhase, MirrorSpirit, MobileTag, Murders, Name, OPINION_MAX, OPINION_MIN, Opinion, Owes,
     PlayerCharacter, Position, SerialComponent, Skills, Stats, Targeting, TerrainMark, TradesWith,
     Vitals, WarMode, Weight,
 };
@@ -173,6 +173,9 @@ pub enum EcsrError {
     /// Only a corpse decays (RFC-0023).
     #[error("{0} is not a corpse")]
     NotACorpse(Serial),
+    /// Only a creature is dismissed (RFC-0024).
+    #[error("{0} is not a creature")]
+    NotACreature(Serial),
 }
 
 /// Phase transition recorded when a [`MirrorSpirit`] shifts across resonance thresholds.
@@ -519,7 +522,7 @@ pub struct GroundItemSnapshot {
 /// Components only an instance can have, never a prefab: where it is, who plays it, how
 /// many units its stack holds, dynamic material state, ground marks, and entity-specific
 /// claim/seal records.
-const INSTANCE_ONLY: [ComponentKind; 10] = [
+const INSTANCE_ONLY: [ComponentKind; 11] = [
     ComponentKind::Position,
     ComponentKind::EquipSlot,
     ComponentKind::LiftOrigin,
@@ -530,6 +533,7 @@ const INSTANCE_ONLY: [ComponentKind; 10] = [
     ComponentKind::ClaimRecord,
     ComponentKind::AuthoritySeal,
     ComponentKind::Dead,
+    ComponentKind::Murders,
 ];
 
 /// What an item type may own: the look its items share (RFC-0021).
@@ -3417,6 +3421,53 @@ impl EcsrWorld {
         self.world.entity_from_id(id).try_get::<&Creature>(|c| *c)
     }
 
+    /// How many murders `mobile` was reported for (RFC-0024 §4): `0` for a mobile with none or
+    /// for an unknown serial.
+    #[must_use]
+    pub fn murders(&self, mobile: Serial) -> u16 {
+        self.by_serial.get(&mobile).copied().map_or(0, |id| {
+            self.world
+                .entity_from_id(id)
+                .try_get::<&Murders>(|m| m.count)
+                .unwrap_or(0)
+        })
+    }
+
+    /// Counts one more murder against `mobile` (RFC-0024 §4) and returns its new count, which
+    /// stops at `u16::MAX`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `mobile` is not a mobile in this world.
+    pub fn count_murder(&mut self, mobile: Serial) -> Result<u16, EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        let count = self.murders(mobile).saturating_add(1);
+        self.set_component(mobile, id, SnapshotComponent::Murders(Murders { count }));
+        Ok(count)
+    }
+
+    /// Despawns the creature `mobile` with everything it wears, contents first, in serial
+    /// order (RFC-0024 §7: a guard whose work is done).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `mobile` is not a creature in this world.
+    pub fn despawn_creature(&mut self, mobile: Serial) -> Result<(), EcsrError> {
+        self.require_mobile(mobile)?;
+        if self.creature(mobile).is_none() {
+            return Err(EcsrError::NotACreature(mobile));
+        }
+        let worn: Vec<Serial> = self
+            .equipped_items(mobile)?
+            .into_iter()
+            .map(|(item, _)| item)
+            .collect();
+        for item in worn {
+            self.despawn_with_contents(item)?;
+        }
+        self.despawn(mobile)
+    }
+
     /// Every creature, sorted by serial.
     #[must_use]
     pub fn creatures(&self) -> Vec<(Serial, Creature)> {
@@ -4937,6 +4988,7 @@ fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) -> bool {
         ComponentKind::TerrainMark => remove_owned!(TerrainMark),
         ComponentKind::MirrorSpirit => remove_owned!(MirrorSpirit),
         ComponentKind::Dead => remove_owned!(Dead),
+        ComponentKind::Murders => remove_owned!(Murders),
     }
 }
 
@@ -5048,6 +5100,7 @@ fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(TerrainMark);
     owned!(MirrorSpirit);
     owned!(Dead);
+    owned!(Murders);
     if view.owns(<Skills>::id())
         && let Some(value) = view.try_get::<&Skills>(|c| *c)
     {
@@ -5136,6 +5189,9 @@ fn apply_components(view: EntityView<'_>, components: &[SnapshotComponent]) {
                 view.set(c);
             }
             SnapshotComponent::Dead(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Murders(c) => {
                 view.set(c);
             }
         };
