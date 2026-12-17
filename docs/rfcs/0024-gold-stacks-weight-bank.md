@@ -28,12 +28,24 @@ A drop at a spot inside an open gump never joins, as ModernUO's `OnDragDropInto`
 
 The decision is made before the command (tile data is not world state), so a replay never asks tile data again (RFC-0008 invariant 2).
 
+### 2. Carried weight
+
+A mobile carries its body (14 stones), what it wears but its bank box, everything inside those, and the item on its cursor (ModernUO's `TotalWeight`, holding included). A pile weighs its item type's weight times its amount; gold weighs a fiftieth of a stone a coin, rounded up per pile (ModernUO's 0.02, `Math.Ceiling` per pile), so 1 to 50 coins weigh one stone. The status bar (`0x11`) shows that weight, the gold among it, and the maximum, `40 + 3.5 × Str` (ModernUO with Mondain's Legacy). It is sent again after a lift or a drop that changes either.
+
+**Overload.** A step, not a turn, by a player carrying more than the maximum plus 4 costs `5 + over / 25` stamina, twice that running (ModernUO `WeightOverloading`, unmounted). The planner works the loss out from the world before the step and, once the step is taken, logs it as `GameCommand::Tire { mobile, stam }` (op code 119), which takes stamina floored at 0 and is refused for a ghost. A player without more stamina than the loss cannot step and reads ModernUO's line for cliloc 500109, "You are too fatigued to move, because you are carrying too much weight!" ModernUO also takes the step's cost before refusing it; here a refused step costs nothing, so a fatigued player only has to wait for stamina to come back.
+
+**Backpack limit.** A drop into the player's own backpack, or into a container or stack inside it, is refused when the backpack's contents and the dropped item with what is inside it would weigh more than 550 stones (ModernUO `Backpack.MaxWeight`). The item goes back where it was lifted from and the player reads "That container cannot hold more weight." Other containers hold any weight for now.
+
+Nothing limits what a player lifts: ModernUO lets a player lift anything it can reach, and the overload is what stops it from walking away with it.
+
 ## Invariants
 
 1. A partial lift leaves the rest under a new serial in the same place, and the cursor holds the serial the client asked for (`a_partial_lift_leaves_the_rest_where_the_stack_was`, `gold_splits_on_a_partial_lift_and_joins_the_gold_in_the_backpack`).
 2. A refused join leaves the item on the cursor and changes nothing (`a_dropped_stack_joins_a_stack_of_its_type_and_hue`).
 3. Splits and joins replay to the same world, serials included (`split_and_joined_stacks_replay_without_divergence`).
 4. A `LiftItem` that lifts a whole stack keeps the stored payload it had before stacks could split.
+5. Weight and gold count only what a mobile carries: never its bank box (`weight_shows_tires_walkers_and_fills_backpacks`, `gold_weighs_a_fiftieth_of_a_stone_a_coin_rounded_up`).
+6. Only a step past the allowance costs stamina, and only through a logged `Tire` (`steps_cost_stamina_only_past_the_allowance`).
 
 ## Alternatives rejected
 
@@ -43,5 +55,5 @@ The decision is made before the command (tile data is not world state), so a rep
 
 ## Follow-ups
 
-- Carried weight, gold on the status bar, weight limits on lifting and walking (this RFC, §2).
+- A weight limit for other containers (ModernUO's 400 stones for most) and an item count limit (125).
 - The bank box and the banker (this RFC, §3, with front 7's human NPCs).

@@ -268,6 +268,15 @@ pub enum GameCommand {
         /// Mana gained.
         mana: u16,
     },
+    /// A mobile spends stamina: walking while it carries more than it can (RFC-0024 §2). The
+    /// planner works out the loss from the weight; the command carries it, floored at 0.
+    /// Refused for a ghost.
+    Tire {
+        /// Who tires.
+        mobile: Serial,
+        /// Stamina spent.
+        stam: u16,
+    },
     /// A corpse decays: it and everything in it are despawned (RFC-0023).
     DecayCorpse {
         /// The corpse.
@@ -762,6 +771,7 @@ impl GameCommand {
             | Self::Attack { mobile, .. }
             | Self::Resurrect { mobile }
             | Self::Regenerate { mobile, .. }
+            | Self::Tire { mobile, .. }
             | Self::LiftItem { mobile, .. }
             | Self::DropItem { mobile, .. }
             | Self::ReturnHeldItem { mobile }
@@ -886,6 +896,7 @@ mod tests {
             .actor(),
             Some(mobile)
         );
+        assert_eq!(GameCommand::Tire { mobile, stam: 5 }.actor(), Some(mobile));
         assert_eq!(
             GameCommand::GainSkill {
                 mobile,
