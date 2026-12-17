@@ -20,7 +20,7 @@ Combine two complementary operating models adapted for a small core team:
 
 ### Micro Constitution & Ratchets (from `outlmd/outl`)
 - **Fractal Context with Local Precedence:** Every crate in `crates/*` has its own concise `AGENTS.md` containing that crate's hard facts.
-- **Rules vs. Rationale:** Keep `AGENTS.md` compact (`<= 15.4 KiB` root, `<= 8.8 KiB` per crate) and move rationale to `docs/rfcs/`.
+- **Rules vs. Rationale:** Keep `AGENTS.md` compact (`<= 20 KiB` root, `<= 8.8 KiB` per crate) and move rationale to `docs/rfcs/`.
 - **Local === CI Parity:** `cargo xtask check` is the single entry point invoked by `/check` locally and by `.github/workflows/ci.yml`.
 - **Mechanical Ratchets (`cargo xtask guards`):**
   - `claude-pointer-guard`: `CLAUDE.md` == `@AGENTS.md`.
