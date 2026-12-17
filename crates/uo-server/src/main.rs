@@ -18,10 +18,10 @@ use tracing_subscriber::EnvFilter;
 use uo_net::NetConfig;
 use uo_types::{ClientVersion, Facet, Layer, Point3D};
 use uo_world::{
-    Branch, CreatureSpawn, ItemPlacement, ItemType, Loot, MetricsLine, NpcRole, NpcSpawn,
-    Retention, SeedAccount, ShardConfig, ShardMetrics, Temper, TimelineStart, WornLook,
-    add_account, branches, default_outfit, is_valid_prefab_name, open_client_data, replay_op_log,
-    replay_op_log_from, reset_password, spawn_shard, world_at_tick,
+    Branch, CreatureSpawn, ItemPlacement, ItemType, Loot, MAX_WARES, MetricsLine, NpcRole,
+    NpcSpawn, Retention, SeedAccount, ShardConfig, ShardMetrics, Temper, TimelineStart, Ware,
+    WornLook, add_account, branches, default_outfit, is_valid_prefab_name, open_client_data,
+    replay_op_log, replay_op_log_from, reset_password, spawn_shard, world_at_tick,
 };
 
 const DEFAULT_IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -316,7 +316,7 @@ struct NpcFile {
     name: String,
     /// Shown after the name; defaults to the role's (`"the banker"`).
     title: Option<String>,
-    /// `"banker"`, or none for a townsperson who only stands around.
+    /// `"banker"`, `"vendor"`, or none for a townsperson who only stands around.
     role: Option<String>,
     /// `0x0190` a man (the default), `0x0191` a woman.
     #[serde(default = "man")]
@@ -337,6 +337,26 @@ struct NpcFile {
     range: u8,
     /// What it wears; without it, hair, a shirt, pants or a skirt and shoes.
     outfit: Option<Vec<WornFile>>,
+    /// What a vendor sells: `[[npcs.sells]]`.
+    #[serde(default)]
+    sells: Vec<WareFile>,
+}
+
+/// One ware of a vendor: `{ item_type = "Torch", price = 8, stock = 20 }`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WareFile {
+    /// An `[[item_types]]` name.
+    item_type: String,
+    /// Gold for one unit.
+    price: u32,
+    /// Units after a restock (default `20`).
+    #[serde(default = "twenty")]
+    stock: u16,
+}
+
+const fn twenty() -> u16 {
+    20
 }
 
 /// One item of an `[[npcs]]` outfit: `{ layer = 5, graphic = 0x1F03, hue = 0 }`.
@@ -377,8 +397,12 @@ impl NpcFile {
             .role
             .as_deref()
             .map(|name| {
-                NpcRole::parse(name)
-                    .ok_or_else(|| format!("npcs {:?}: unknown role {name:?} (banker)", self.name))
+                NpcRole::parse(name).ok_or_else(|| {
+                    format!(
+                        "npcs {:?}: unknown role {name:?} (banker, vendor)",
+                        self.name
+                    )
+                })
             })
             .transpose()?;
         let outfit = match self.outfit {
@@ -387,6 +411,12 @@ impl NpcFile {
                 .into_iter()
                 .map(|w| {
                     Layer::from_wire(w.layer)
+                        .filter(|layer| {
+                            !matches!(
+                                layer,
+                                Layer::ShopBuy | Layer::ShopResale | Layer::ShopSell | Layer::Bank
+                            )
+                        })
                         .map(|layer| WornLook {
                             layer,
                             graphic: w.graphic,
@@ -396,6 +426,42 @@ impl NpcFile {
                 })
                 .collect::<Result<_, _>>()?,
         };
+        if role == Some(NpcRole::Vendor) && self.sells.is_empty() {
+            return Err(format!("npcs {:?}: a vendor sells nothing", self.name));
+        }
+        if role != Some(NpcRole::Vendor) && !self.sells.is_empty() {
+            return Err(format!("npcs {:?}: only a vendor sells", self.name));
+        }
+        if self.sells.len() > MAX_WARES {
+            return Err(format!(
+                "npcs {:?}: sells {} wares, at most {MAX_WARES}",
+                self.name,
+                self.sells.len()
+            ));
+        }
+        let sells = self
+            .sells
+            .into_iter()
+            .map(|ware| {
+                if !is_valid_prefab_name(&ware.item_type) {
+                    return Err(format!(
+                        "npcs {:?}: bad item type {:?}",
+                        self.name, ware.item_type
+                    ));
+                }
+                if ware.stock == 0 {
+                    return Err(format!(
+                        "npcs {:?}: {} has no stock",
+                        self.name, ware.item_type
+                    ));
+                }
+                Ok(Ware {
+                    item_type: ware.item_type,
+                    price: ware.price,
+                    stock: ware.stock,
+                })
+            })
+            .collect::<Result<_, _>>()?;
         let title = self.title.or_else(|| role.map(|r| r.title().to_string()));
         let name = match title {
             Some(title) if !title.is_empty() => format!("{} {title}", self.name),
@@ -410,6 +476,7 @@ impl NpcFile {
             home: Point3D::new(self.x, self.y, self.z),
             range: self.range,
             outfit,
+            sells,
         })
     }
 }
@@ -1251,6 +1318,24 @@ mod tests {
                 .iter()
                 .any(|npc| npc.name == "Ada the banker" && npc.role == Some(NpcRole::Banker))
         );
+        let types: Vec<&str> = file
+            .ground_items
+            .types
+            .iter()
+            .map(|t| t.item_type.as_str())
+            .collect();
+        let vendor = file
+            .npc_spawns
+            .iter()
+            .find(|npc| npc.role == Some(NpcRole::Vendor))
+            .ok_or("the example has no vendor")?;
+        assert!(
+            vendor
+                .sells
+                .iter()
+                .all(|ware| types.contains(&ware.item_type.as_str())),
+            "every ware is an item type the example defines"
+        );
         Ok(())
     }
 
@@ -1269,11 +1354,26 @@ body = 0x0191
 x = 11
 y = 20
              outfit = [{ layer = 0x16, graphic = 0x1F03, hue = 2 }]
+             [[npcs]]
+name = \"Di\"
+role = \"vendor\"
+x = 12
+y = 20
+             sells = [{ item_type = \"Torch\", price = 8 }]
 ",
             Path::new("."),
         )?;
         let npcs = resolve(args(&[])?, file).npcs;
-        assert_eq!(npcs.len(), 2);
+        assert_eq!(npcs.len(), 3);
+        assert_eq!(npcs[2].name, "Di the vendor");
+        assert_eq!(
+            npcs[2].sells,
+            vec![Ware {
+                item_type: "Torch".to_string(),
+                price: 8,
+                stock: 20
+            }]
+        );
         assert_eq!(npcs[0].name, "Bo the banker");
         assert_eq!(npcs[0].outfit, default_outfit(0x0190));
         assert_eq!((npcs[0].range, npcs[0].body), (2, 0x0190));
@@ -1312,6 +1412,31 @@ name = \"a\"
 x = 1
 y = 1
 outfit = [{ layer = 0x99, graphic = 1 }]
+",
+            "[[npcs]]
+name = \"a\"
+x = 1
+y = 1
+outfit = [{ layer = 0x1A, graphic = 0x0E75 }]
+",
+            "[[npcs]]
+name = \"a\"
+x = 1
+y = 1
+role = \"vendor\"
+",
+            "[[npcs]]
+name = \"a\"
+x = 1
+y = 1
+sells = [{ item_type = \"Torch\", price = 8 }]
+",
+            "[[npcs]]
+name = \"a\"
+x = 1
+y = 1
+role = \"vendor\"
+sells = [{ item_type = \"Torch\", price = 8, stock = 0 }]
 ",
         ] {
             assert!(FileConfig::parse(bad, Path::new(".")).is_err(), "{bad}");

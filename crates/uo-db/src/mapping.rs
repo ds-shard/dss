@@ -90,6 +90,9 @@ storage_names!(
         Layer::OuterTorso => "OuterTorso",
         Layer::OuterLegs => "OuterLegs",
         Layer::Mount => "Mount",
+        Layer::ShopBuy => "ShopBuy",
+        Layer::ShopResale => "ShopResale",
+        Layer::ShopSell => "ShopSell",
         Layer::Bank => "Bank",
     }
 );

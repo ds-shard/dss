@@ -8,7 +8,7 @@ use thiserror::Error;
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock};
 
 use crate::chemistry::{PARCHMENT_PROPS, SEEDED_MATERIALS, WAX_PROPS};
-use crate::command::{DocumentPlacement, SocialRelation};
+use crate::command::{DocumentPlacement, GoldTaken, SocialRelation, WareBought};
 use crate::components::{
     AlliedWith, Amount, AuthoritySeal, BackedBy, Body, ChronicleEntry, ClaimRecord, Collective,
     CollectiveMember, CollectiveRole, CollectiveTag, ContainedIn, Creature, Crisis, CrisisStage,
@@ -122,6 +122,24 @@ pub enum EcsrError {
     /// The mobile cannot be harmed: a person the shard plays (RFC-0025).
     #[error("{0} cannot be harmed")]
     Invulnerable(Serial),
+
+    /// The item is not carried by the mobile that would use it.
+    #[error("{item} is not carried by {mobile}")]
+    NotCarried {
+        /// The mobile.
+        mobile: Serial,
+        /// The item.
+        item: Serial,
+    },
+
+    /// More units were asked of a stack than it holds.
+    #[error("{item} holds fewer than {amount} units")]
+    TooFewUnits {
+        /// The stack.
+        item: Serial,
+        /// Units asked for.
+        amount: u16,
+    },
     /// The item is not lying on the ground.
     #[error("{0} is not on the ground")]
     NotOnGround(Serial),
@@ -3265,6 +3283,78 @@ impl EcsrWorld {
         Ok(())
     }
 
+    /// `buyer` pays a vendor and gets its wares (RFC-0025 §4): `paid` units leave its gold
+    /// piles (a pile paid out whole is gone) and each ware becomes a new stack in `into`. Every
+    /// pile and `into` must be worn by the buyer or inside what it wears, bank box included.
+    /// Nothing changes unless all of it can be done. Returns the new stacks.
+    ///
+    /// # Errors
+    ///
+    /// [`EcsrError::Dead`] for a ghost buyer, [`EcsrError::NotCarried`] for a pile or
+    /// container it does not carry, [`EcsrError::TooFewUnits`] for a pile paid more than it
+    /// holds (or paid twice), [`EcsrError::ZeroAmount`] for an empty payment or ware,
+    /// [`EcsrError::NotAnItemType`] for a ware no item type names, and the lookup errors.
+    pub fn buy(
+        &mut self,
+        buyer: Serial,
+        vendor: Serial,
+        paid: &[GoldTaken],
+        into: Serial,
+        wares: &[WareBought],
+    ) -> Result<Vec<Serial>, EcsrError> {
+        self.require_mobile(buyer)?;
+        self.require_mobile(vendor)?;
+        if self.dead(buyer).is_some() {
+            return Err(EcsrError::Dead(buyer));
+        }
+        let carried = |world: &Self, item: Serial| match world.item_root(item)? {
+            ItemRoot::Worn { mobile, .. } if mobile == buyer => Ok(()),
+            _ => Err(EcsrError::NotCarried {
+                mobile: buyer,
+                item,
+            }),
+        };
+        carried(self, into)?;
+        for (i, payment) in paid.iter().enumerate() {
+            carried(self, payment.pile)?;
+            let owed: u32 = paid[..=i]
+                .iter()
+                .filter(|p| p.pile == payment.pile)
+                .map(|p| u32::from(p.amount))
+                .sum();
+            if payment.amount == 0 {
+                return Err(EcsrError::ZeroAmount);
+            }
+            if owed > u32::from(self.item_stack(payment.pile)?.amount) {
+                return Err(EcsrError::TooFewUnits {
+                    item: payment.pile,
+                    amount: payment.amount,
+                });
+            }
+        }
+        for ware in wares {
+            if !self.is_spawnable_item(&ware.item_type) {
+                return Err(EcsrError::NotAnItemType(ware.item_type.clone()));
+            }
+            if ware.amount == 0 {
+                return Err(EcsrError::ZeroAmount);
+            }
+        }
+        for payment in paid {
+            let id = self.require_item(payment.pile)?;
+            let left = self.item_stack(payment.pile)?.amount - payment.amount;
+            if left == 0 {
+                self.despawn(payment.pile)?;
+            } else {
+                self.set_amount(payment.pile, id, left);
+            }
+        }
+        wares
+            .iter()
+            .map(|ware| self.spawn_item_in(&ware.item_type, into, ware.at, ware.amount, None))
+            .collect()
+    }
+
     /// Updates a mobile's war mode state.
     pub fn set_war_mode(&mut self, serial: Serial, active: bool) -> Result<(), EcsrError> {
         let id = self.lookup_id(serial)?;
@@ -5525,6 +5615,98 @@ mod tests {
             w.set_combatant(thug, Some(banker)),
             Err(EcsrError::Invulnerable(_))
         ));
+    }
+
+    #[test]
+    fn a_buyer_pays_from_its_piles_and_gets_new_stacks_all_or_nothing() {
+        let mut w = EcsrWorld::new();
+        w.define_item_type(
+            "Torch",
+            &[
+                SnapshotComponent::Body(Body(0x0F6B)),
+                SnapshotComponent::Name(Name("torch".into())),
+            ],
+        )
+        .expect("torch");
+        let hero = w
+            .spawn_mobile("Hero", Some("Human"), Facet::Felucca, felucca(50, 50), None)
+            .expect("spawn");
+        let vendor = w
+            .spawn_mobile("Bram", None, Facet::Felucca, felucca(51, 50), None)
+            .expect("spawn");
+        let pack = w.spawn_item("Pack", None, Some(0x0E75)).expect("pack");
+        let bank = w.spawn_item("Bank", None, Some(0x09AB)).expect("bank");
+        w.equip_item(pack, hero, Layer::Backpack).expect("equip");
+        w.equip_item(bank, hero, Layer::Bank).expect("equip");
+        let coins = w.spawn_item("Gold", None, Some(0x0EED)).expect("gold");
+        let saved = w.spawn_item("Gold", None, Some(0x0EED)).expect("gold");
+        w.put_in_container(coins, pack).expect("in pack");
+        w.put_in_container(saved, bank).expect("in bank");
+        let id = w.require_item(saved).expect("saved");
+        w.set_amount(saved, id, 100);
+        let spot = Point3D::new(60, 80, 0);
+        let torches = |amount| WareBought {
+            item_type: "Torch".into(),
+            amount,
+            at: spot,
+        };
+        let paid = |pile, amount| GoldTaken { pile, amount };
+
+        // Two units from a one-coin pile: nothing changes.
+        let err = w.buy(
+            hero,
+            vendor,
+            &[paid(coins, 1), paid(coins, 1)],
+            pack,
+            &[torches(2)],
+        );
+        assert!(matches!(err, Err(EcsrError::TooFewUnits { .. })));
+        assert!(w.items_in_container(pack).expect("pack") == vec![coins]);
+        // A ware no item type names: nothing changes either.
+        let err = w.buy(
+            hero,
+            vendor,
+            &[paid(coins, 1)],
+            pack,
+            &[WareBought {
+                item_type: "Nothing".into(),
+                amount: 1,
+                at: spot,
+            }],
+        );
+        assert!(matches!(err, Err(EcsrError::NotAnItemType(_))));
+        // Gold lying on the ground is nobody's to pay with.
+        let loose = w.spawn_item("Gold", None, Some(0x0EED)).expect("gold");
+        w.place_item_on_ground(loose, Facet::Felucca, felucca(50, 51))
+            .expect("on the ground");
+        let err = w.buy(hero, vendor, &[paid(loose, 1)], pack, &[torches(1)]);
+        assert!(matches!(err, Err(EcsrError::NotCarried { .. })));
+
+        let bought = w
+            .buy(
+                hero,
+                vendor,
+                &[paid(coins, 1), paid(saved, 15)],
+                pack,
+                &[torches(2)],
+            )
+            .expect("buy");
+        assert_eq!(bought.len(), 1);
+        assert!(!w.contains(coins), "a pile paid out whole is gone");
+        assert_eq!(w.item_stack(saved).expect("saved").amount, 85);
+        let stack = w.item_stack(bought[0]).expect("torches");
+        assert_eq!(
+            (stack.item_type.as_deref(), stack.amount),
+            (Some("Torch"), 2)
+        );
+        assert_eq!(
+            w.contained_item(bought[0]).expect("in pack").pos,
+            Some(spot)
+        );
+
+        w.kill(hero).expect("kill");
+        let err = w.buy(hero, vendor, &[paid(saved, 1)], bank, &[torches(1)]);
+        assert!(matches!(err, Err(EcsrError::Dead(_))));
     }
 
     #[test]

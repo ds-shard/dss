@@ -3,9 +3,10 @@
 use rusqlite::Connection;
 use uo_ecsr::{
     CausalRecord, CharacterLook, CollectiveRole, CommandRejection, ComponentKind, CrisisStage,
-    DocumentPlacement, DropTarget, EcsrWorld, Fact, GameCommand, Hue, MarkKind, MaterialProps,
-    MindAction, MindTier, RelationData, RelationKind, RelationTarget, SnapshotComponent,
-    SnapshotRelation, SocialRelation, Stats, StimulusKind, Temper, WornLook,
+    DocumentPlacement, DropTarget, EcsrWorld, Fact, GameCommand, GoldTaken, Hue, MarkKind,
+    MaterialProps, MindAction, MindTier, RelationData, RelationKind, RelationTarget,
+    SnapshotComponent, SnapshotRelation, SocialRelation, Stats, StimulusKind, Temper, WareBought,
+    WornLook,
 };
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock};
 
@@ -924,6 +925,23 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             },
             Ok(()),
         ),
+        record(
+            GameCommand::Buy {
+                buyer: mobile,
+                vendor: Serial::new(0x0000_0002),
+                paid: vec![GoldTaken {
+                    pile: Serial::new(0x4000_0003),
+                    amount: 16,
+                }],
+                into: Serial::new(0x4000_0001),
+                wares: vec![WareBought {
+                    item_type: "Torch".to_string(),
+                    amount: 2,
+                    at: Point3D::new(60, 80, 0),
+                }],
+            },
+            Ok(()),
+        ),
     ]
 }
 
@@ -1060,10 +1078,10 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
         [
             100, 102, 102, 103, 113, 113, 114, 115, 116, 117, 117, 118, 119, 101, 104, 105, 106,
             104, 107, 108, 109, 110, 111, 111, 112, 160, 161, 162, 163, 164, 140, 141, 142, 143,
-            120, 121, 122, 123, 124, 125, 150, 151, 152, 153, 170, 180
+            120, 121, 122, 123, 124, 125, 150, 151, 152, 153, 170, 180, 181
         ]
     );
-    let payloads: Vec<String> = (1..=46).map(|id| payload_of(&db, id)).collect();
+    let payloads: Vec<String> = (1..=47).map(|id| payload_of(&db, id)).collect();
     assert_eq!(
         payloads,
         [
@@ -1159,6 +1177,11 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
                 r#"{"name":"Ada the banker","body":401,"hue":33770,"facet":0,"#,
                 r#""at":{"x":1494,"y":1627,"z":10},"home":{"x":1494,"y":1627,"z":10},"range":1,"#,
                 r#""outfit":[{"layer":5,"graphic":7933,"hue":53}],"result":"ok"}"#
+            ),
+            concat!(
+                r#"{"buyer":"0x00000001","vendor":"0x00000002","#,
+                r#""paid":[{"pile":"0x40000003","amount":16}],"into":"0x40000001","#,
+                r#""wares":[{"item_type":"Torch","amount":2,"at":{"x":60,"y":80,"z":0}}],"result":"ok"}"#
             ),
         ]
     );

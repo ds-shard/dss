@@ -90,6 +90,25 @@ type = "GoldCoin"
 name = "gold coin"
 graphic = 0x0EED
 
+# What Bram the provisioner sells (below).
+[[item_types]]
+type = "Torch"
+name = "torch"
+graphic = 0x0F6B
+weight = 1
+
+[[item_types]]
+type = "Apple"
+name = "apple"
+graphic = 0x09D0
+weight = 1
+
+[[item_types]]
+type = "Bag"
+name = "bag"
+graphic = 0x0E76
+weight = 2
+
 [[items]]
 type = "GoldCoin"
 x = 1497
@@ -103,6 +122,11 @@ amount = 50
 # "balance". `title` defaults to the role's ("the banker"); `body` is 0x0190 (a man, the
 # default) or 0x0191 (a woman); `outfit = [{ layer = 5, graphic = 0x1EFD, hue = 0x35 }, ...]`
 # replaces the default clothes (hair, a shirt, pants or a skirt, shoes).
+#
+# `role = "vendor"` opens the buy gump when a player says "buy" within 3 tiles. Each
+# [[npcs.sells]] is one ware: an [[item_types]] name, its price in gold and the units the vendor
+# has (`stock`, default 20), which come back every hour and on a restart. Gold comes from the
+# backpack, or else from the bank box when the backpack lacks it.
 [[npcs]]
 name = "Ada"
 role = "banker"
@@ -111,6 +135,30 @@ x = 1494
 y = 1627
 z = 10
 range = 1
+
+[[npcs]]
+name = "Bram"
+role = "vendor"
+title = "the provisioner"
+x = 1500
+y = 1627
+z = 10
+range = 1
+
+[[npcs.sells]]
+item_type = "Torch"
+price = 8
+stock = 20
+
+[[npcs.sells]]
+item_type = "Apple"
+price = 3
+stock = 40
+
+[[npcs.sells]]
+item_type = "Bag"
+price = 6
+stock = 10
 
 # A test shard for automated testers (notatree-cuo RFC-0002 §4). With a [test] table the shard
 # binds only to loopback, starts on a fresh database (a new one under the temp dir when db_path

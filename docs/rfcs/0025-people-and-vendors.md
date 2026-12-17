@@ -1,7 +1,7 @@
 # RFC-0025: People the Shard Plays: Bankers and Vendors
 
 - **Status:** Proposed (2026-12-17)
-- **Owner:** `uo-ecsr` (`SpawnNpc`, `set_notoriety`, invulnerable mobiles), `uo-world` (`[[npcs]]` rules, roles, keywords), `uo-db` (the `SpawnNpc` payload), `uo-server` (the `[[npcs]]` table)
+- **Owner:** `uo-ecsr` (`SpawnNpc`, `Buy`, `set_notoriety`, invulnerable mobiles), `uo-world` (`[[npcs]]` rules, roles, keywords, stock, the buy gump), `uo-protocol` (`0x74`, `0x3B`), `uo-types` (shop layers), `uo-db` (the `SpawnNpc` and `Buy` payloads), `uo-server` (the `[[npcs]]` table)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0019 (creatures, wandering), RFC-0023 (combat), RFC-0024 §3 (the bank box), `docs/design/basic-uo-parity.md` front 7
 
 ## Context
@@ -30,19 +30,36 @@ A player's speech is heard by people with a role within their range. A keyword c
 
 `role = "banker"`: "bank" within 12 tiles opens the player's bank box and "balance" has the banker say what gold is in it (RFC-0024 §3). The nearest banker answers.
 
+### 4. Vendors: buying
+
+`role = "vendor"` with `[[npcs.sells]]` wares (an item type, a price in gold, a stock): "buy" within 3 tiles (ModernUO `BaseVendor.HandlesOnSpeech`) opens the classic buy gump of the nearest vendor.
+
+**The gump.** ClassicUO builds it from items worn by the vendor: it reads the wares from the containers on layers `0x1A` and `0x1B` (and fails if either is missing), and `0x74` names the first. So, as ModernUO's `VendorBuy` does, the shard sends the player alone: `0x2E` for three containers on layers `0x1A` to `0x1C` (`Layer::ShopBuy`, `ShopResale`, `ShopSell`), `0x3C` with one item a ware still in stock in the first (last ware first, the units left as its amount), `0x74` with the prices and names in config order (the client reads it backwards against the `0x3C`), `0x24` on the vendor with gump `0x30`, and a greeting. These items are the client's alone, never world state: vendor `n` of the config owns the 256 serials from `0x7F000000 + n * 0x100` (slots 0 to 2 its containers, `3 + i` its `i`th ware), which the world's allocator, counting up from `0x40000000`, never reaches. A vendor sells at most 250 wares.
+
+**The order.** The gump's `0x3B` lists display serials and units. Within 10 tiles of the vendor (ModernUO `VendorBuyReply`) and alive, the player gets each ware cut to the units left. The gold comes from the piles in the backpack, at any depth, when they hold the whole price; otherwise from the bank box, when it does (ModernUO `Banker.Withdraw`); otherwise the vendor says "Begging thy pardon, but thou canst not afford that." and the gump stays open. A ware that stacks (tile data, RFC-0024 §1) comes as stacks of at most 60,000; any other as one item a unit, at spots the shard picks in the backpack's gump. An order that would put the backpack over 550 stones is refused ("Thy backpack cannot hold all that."), where ModernUO drops what does not fit at the player's feet.
+
+All of it is one logged `GameCommand::Buy { buyer, vendor, paid: [(pile, units)], into, wares: [(item type, units, spot)] }` (op-log code 181). The shard prices the order, picks the piles and the spots before the command, so the command neither prices nor looks: it checks that every pile and the backpack are carried by the buyer (bank box included), that no pile pays more than it holds and that every ware is an item type, then takes the gold (a pile paid out whole is gone) and puts the new stacks in, all or nothing. The vendor thanks the player with the total, the status bar shows the gold left, and `0x3B` from the shard closes the gump.
+
+**Stock is the shard's, not the world's.** What a vendor has left lives in the shard's memory, refills every hour and on a restart (ModernUO `RestockDelay`), and never enters a checkpoint or the op-log: a replay re-runs each `Buy` as logged, and the units it carries were already cut to the stock.
+
 ## Invariants
 
 1. A person wears its outfit from the command that spawns it, and a replay dresses it the same (`a_banker_keeps_the_gold_of_a_player_in_its_bank_box`, the `SpawnNpc` op-log round trip).
 2. Nobody can make a person a combatant or strike it (`a_ghost_keeps_its_bank_box_and_a_banker_cannot_be_harmed`, `a_banker_keeps_the_gold_of_a_player_in_its_bank_box`).
 3. Keywords are whole words in any case (`keywords_are_whole_words_in_any_case`).
+4. A purchase takes the gold and gives the wares together or not at all, from piles the buyer carries (`a_buyer_pays_from_its_piles_and_gets_new_stacks_all_or_nothing`).
+5. A vendor sells no more than it has, and only for gold the player has and to a backpack that can hold it (`a_vendor_sells_its_stock_for_gold_from_the_backpack`).
+6. The buy gump's serials never name a world entity (`display_serials_stay_out_of_the_world_and_name_their_ware`).
 
 ## Alternatives rejected
 
 - **A `Role` component in the world.** It would need a new column in checkpoints for something the config already says, and a role changed in the config would not reach people already standing.
+- **Wares as world items in a container the vendor wears.** Stock would then be world state, every sale a change to it and every restock a logged command, for numbers ModernUO keeps out of its saves too.
 - **Bankers as creatures with a fourth temper.** A temper is a reflex toward a player coming near (RFC-0020); clothes, a title and invulnerability are not reflexes.
 
 ## Follow-ups
 
-- Vendors: buying (`0x74`, `0x24` gump `0x30` with `0x3C`, `0x3B`) and selling (`0x9E`, `0x9F`), with stock that restocks on a timer (this RFC, next sections).
+- Vendors buying from players (`0x9E`, `0x9F`) and reselling what they bought (layer `0x1B`).
+- Buying by double-click or context menu, and items that do not fit dropped at the player's feet.
 - Healers who resurrect ghosts.
 - Random names from a name list, as ModernUO picks them.
