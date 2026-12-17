@@ -395,7 +395,7 @@ fn step(
             let creature = Creature {
                 home: tile(rng),
                 range: u8::try_from(rng.below(8)).unwrap_or(0),
-                temper: rng.pick(&[Temper::Calm, Temper::Timid]),
+                temper: rng.pick(&[Temper::Calm, Temper::Timid, Temper::Aggressive]),
             };
             w.set_creature(mobile, creature).is_ok()
         }

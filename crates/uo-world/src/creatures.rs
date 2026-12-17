@@ -43,6 +43,8 @@ pub struct CreatureSpawn {
     pub range: u8,
     /// How many the rule keeps alive.
     pub count: u16,
+    /// What the corpse of one of its creatures holds, rolled when it dies (RFC-0023 §8).
+    pub loot: Vec<crate::Loot>,
 }
 
 /// A creature moves only while a player is within this many tiles of it: a few tiles past the
@@ -66,6 +68,9 @@ const SPAWN_PATH_NODES: usize = 128;
 pub(crate) const MAX_SPAWNS_PER_TICK: usize = 8;
 /// A timid creature runs from a player who comes this close, in tiles (Chebyshev).
 pub(crate) const FLEE_RANGE: u16 = 4;
+/// An aggressive creature attacks a living player who comes this close, in tiles (Chebyshev).
+/// Inside [`crate::combat::CHASE_RANGE`], so the creature chases what it picks.
+pub(crate) const AGGRO_RANGE: u16 = 8;
 /// How far a fleeing creature aims to get from where it was startled, in tiles. It may run
 /// this far past its home range; once it has rested it wanders back.
 const FLEE_DISTANCE: i32 = 6;
@@ -322,6 +327,51 @@ pub(crate) fn startled_by(
             .collect()
     } else if timid(mover) {
         near.filter(|&other| is_player(other))
+            .filter_map(|player| {
+                let pos = world.mobile_snapshot(player).ok()?.pos;
+                Some((pos.chebyshev_distance(snapshot.pos), player))
+            })
+            .min()
+            .map(|(_, player)| vec![(mover, player)])
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    }
+}
+
+/// The aggressive creatures provoked because `mover` moved or appeared (RFC-0020 §5), each with
+/// the player it goes for: when `mover` is a living player, every aggressive creature within
+/// [`AGGRO_RANGE`] that has no combatant; when it is an aggressive creature with no combatant,
+/// itself and the nearest living player in that range (lowest serial on a tie). `is_player`
+/// tells players from the other mobiles. A ghost provokes nobody.
+pub(crate) fn provoked_by(
+    world: &EcsrWorld,
+    mover: Serial,
+    is_player: impl Fn(Serial) -> bool,
+) -> Vec<(Serial, Serial)> {
+    let Ok(snapshot) = world.mobile_snapshot(mover) else {
+        return Vec::new();
+    };
+    let idle_aggressive = |serial: Serial| {
+        world
+            .creature(serial)
+            .is_some_and(|creature| creature.temper == Temper::Aggressive)
+            && world.combatant(serial).is_none()
+    };
+    let prey = |serial: Serial| is_player(serial) && world.dead(serial).is_none();
+    let near = world
+        .mobiles_in_range(snapshot.facet, snapshot.pos, AGGRO_RANGE)
+        .into_iter()
+        .filter(|&other| other != mover);
+    if is_player(mover) {
+        if !prey(mover) {
+            return Vec::new();
+        }
+        near.filter(|&other| idle_aggressive(other))
+            .map(|creature| (creature, mover))
+            .collect()
+    } else if idle_aggressive(mover) {
+        near.filter(|&other| prey(other))
             .filter_map(|player| {
                 let pos = world.mobile_snapshot(player).ok()?.pos;
                 Some((pos.chebyshev_distance(snapshot.pos), player))
@@ -625,6 +675,7 @@ mod tests {
             home: Point3D::new(100, 100, 0),
             range: 5,
             count,
+            loot: Vec::new(),
         }
     }
 
@@ -887,6 +938,70 @@ mod tests {
             )
             .map_err(|e| e.to_string())?;
         assert!(startled_by(&world, far, |serial| serial == far).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_living_player_coming_near_provokes_only_idle_aggressive_creatures() -> Result<(), String> {
+        let mut world = EcsrWorld::new();
+        let home = rule_home();
+        let fierce = CreatureSpawn {
+            name: "a skeleton".to_string(),
+            body: 50,
+            temper: Temper::Aggressive,
+            ..rabbits(1)
+        };
+        let skeleton = spawn(&mut world, &[fierce])[0];
+        let timid = spawn(&mut world, &[timid_rabbits(1)])[0];
+        for mobile in [skeleton, timid] {
+            world
+                .set_mobile_position(mobile, Facet::Felucca, home)
+                .map_err(|e| e.to_string())?;
+        }
+        let spawn_at = |world: &mut EcsrWorld, name: &str, dx: u16| {
+            world
+                .spawn_mobile(
+                    name,
+                    None,
+                    Facet::Felucca,
+                    Point3D::new(home.x + dx, home.y, 0),
+                    None,
+                )
+                .map_err(|e| e.to_string())
+        };
+        let ann = spawn_at(&mut world, "Ann", AGGRO_RANGE)?;
+        let bo = spawn_at(&mut world, "Bo", 3)?;
+        let far = spawn_at(&mut world, "Cy", AGGRO_RANGE + 1)?;
+        let players = [ann, bo, far];
+        let is_player = |serial| players.contains(&serial);
+
+        assert_eq!(provoked_by(&world, ann, is_player), vec![(skeleton, ann)]);
+        assert!(provoked_by(&world, far, is_player).is_empty());
+        assert_eq!(
+            provoked_by(&world, skeleton, is_player),
+            vec![(skeleton, bo)],
+            "an aggressive creature that moves goes for the nearest player"
+        );
+        assert!(provoked_by(&world, timid, is_player).is_empty());
+
+        world.kill(bo).map_err(|e| e.to_string())?;
+        assert!(
+            provoked_by(&world, bo, is_player).is_empty(),
+            "a ghost provokes nobody"
+        );
+        assert_eq!(
+            provoked_by(&world, skeleton, is_player),
+            vec![(skeleton, ann)],
+            "and is never picked"
+        );
+
+        world
+            .set_combatant(skeleton, Some(ann))
+            .map_err(|e| e.to_string())?;
+        assert!(
+            provoked_by(&world, ann, is_player).is_empty(),
+            "a creature already fighting is not provoked again"
+        );
         Ok(())
     }
 
