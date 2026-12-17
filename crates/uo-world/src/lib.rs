@@ -20,7 +20,7 @@ use uo_data::TileFlags;
 use uo_db::{CommandRecord, DbError, LogEntry, Recovery, WorldDb};
 use uo_ecsr::{
     ClaimControl, CommandRejection, Creature, DropTarget, EcsrWorld, Fact, GameCommand, ItemRoot,
-    MobileSnapshot, RelationTarget, SkillValue, Stats, WorldSnapshot,
+    MobileSnapshot, RelationTarget, SkillValue, WorldSnapshot,
 };
 use uo_net::{NetCommand, NetConfig, NetEvent, SessionId, spawn_network_server};
 use uo_protocol::{
