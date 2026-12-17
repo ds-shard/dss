@@ -138,8 +138,12 @@ impl Combat {
             if me.hits == 0 || !me.online || (!me.creature && !me.war_mode) {
                 continue;
             }
-            let target = Fighter::read(world, defender)
-                .filter(|target| target.online && target.hits > 0 && target.facet == me.facet);
+            let target = Fighter::read(world, defender).filter(|target| {
+                target.online
+                    && target.hits > 0
+                    && target.facet == me.facet
+                    && (!me.creature || world.hidden(defender).is_none())
+            });
             let distance = target
                 .as_ref()
                 .map(|target| target.pos.chebyshev_distance(me.pos));
@@ -225,6 +229,7 @@ impl Combat {
                     && prey.online
                     && prey.hits > 0
                     && world.dead(target).is_none()
+                    && world.hidden(target).is_none()
                     && prey.facet == me.facet
                     && prey.pos.chebyshev_distance(me.pos) <= AGGRO_RANGE
             })

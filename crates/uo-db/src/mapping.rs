@@ -17,9 +17,9 @@
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uo_ecsr::{
     Amount, AuthoritySeal, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveRole, Creature,
-    Crisis, CrisisStage, DamageRange, Dead, EquipSlot, Facing, HUNGER_MAX, Hue, Hunger, LiftOrigin,
-    MATERIAL_SCALE_MAX, MAX_SEAL_QUALITY, MarkKind, MaterialProps, MaterialState, Mind, MindTier,
-    MirrorPhase, MirrorSpirit, Name, OPINION_MAX, OPINION_MIN, PlayerCharacter, Position,
+    Crisis, CrisisStage, DamageRange, Dead, EquipSlot, Facing, HUNGER_MAX, Hidden, Hue, Hunger,
+    LiftOrigin, MATERIAL_SCALE_MAX, MAX_SEAL_QUALITY, MarkKind, MaterialProps, MaterialState, Mind,
+    MindTier, MirrorPhase, MirrorSpirit, Name, OPINION_MAX, OPINION_MIN, PlayerCharacter, Position,
     RelationData, RelationKind, SkillValue, Skills, SnapshotComponent, StatLocks, Stats, Temper,
     TerrainMark, Vitals, WarMode, Weight,
 };
@@ -443,6 +443,13 @@ struct StatLocksJson {
     str: String,
     dex: String,
     int: String,
+}
+
+/// `{"stealth_steps": 0}`: a mobile hidden from sight, and the steps it may still take.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HiddenJson {
+    stealth_steps: u16,
 }
 
 /// `{"home": {"x": 1495, "y": 1629, "z": 10}, "range": 8, "temper": "timid"}`; `temper` is
@@ -943,6 +950,22 @@ impl ComponentJson for CreatureJson {
     }
 }
 
+impl ComponentJson for HiddenJson {
+    type Domain = Hidden;
+
+    fn from_domain(value: &Hidden) -> Self {
+        Self {
+            stealth_steps: value.stealth_steps,
+        }
+    }
+
+    fn into_domain(self, _context: &str) -> Result<Hidden, DbError> {
+        Ok(Hidden {
+            stealth_steps: self.stealth_steps,
+        })
+    }
+}
+
 impl ComponentJson for HungerJson {
     type Domain = Hunger;
 
@@ -1329,6 +1352,7 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::Dead(value) => encode::<DeadJson>(value),
         SnapshotComponent::Hunger(value) => encode::<HungerJson>(value),
         SnapshotComponent::StatLocks(value) => encode::<StatLocksJson>(value),
+        SnapshotComponent::Hidden(value) => encode::<HiddenJson>(value),
     }
 }
 
@@ -1387,6 +1411,7 @@ pub(crate) fn decode_component(
         "Dead" => decode::<DeadJson>(json, context).map(SnapshotComponent::Dead),
         "Hunger" => decode::<HungerJson>(json, context).map(SnapshotComponent::Hunger),
         "StatLocks" => decode::<StatLocksJson>(json, context).map(SnapshotComponent::StatLocks),
+        "Hidden" => decode::<HiddenJson>(json, context).map(SnapshotComponent::Hidden),
         other => Err(DbError::invalid(
             context,
             format_args!("unknown component type {other:?}"),
@@ -1819,6 +1844,10 @@ mod tests {
                 r#"{"issuer":"0x00000001","intact":false,"forged_quality":650}"#,
             ),
             (SnapshotComponent::Hunger(Hunger(14)), r#"{"hunger":14}"#),
+            (
+                SnapshotComponent::Hidden(Hidden { stealth_steps: 4 }),
+                r#"{"stealth_steps":4}"#,
+            ),
         ]
     }
 
@@ -1851,6 +1880,7 @@ mod tests {
                 "Facing",
                 "Hue",
                 "Hunger",
+                "Hidden",
                 "LiftOrigin",
                 "MaterialProps",
                 "MaterialState",

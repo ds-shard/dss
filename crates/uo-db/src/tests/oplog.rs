@@ -963,6 +963,14 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             GameCommand::GrowHungry { mobile },
             Err(CommandRejection::Failed),
         ),
+        record(
+            GameCommand::Hide {
+                mobile,
+                stealth_steps: 0,
+            },
+            Ok(()),
+        ),
+        record(GameCommand::Reveal { mobile }, Ok(())),
     ]
 }
 
@@ -1100,9 +1108,10 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             100, 102, 102, 103, 113, 113, 114, 115, 116, 117, 117, 118, 119, 101, 104, 105, 106,
             104, 107, 108, 109, 110, 111, 111, 112, 160, 161, 162, 163, 164, 140, 141, 142, 143,
             120, 121, 122, 123, 124, 125, 150, 151, 152, 153, 170, 171, 172, 180, 181, 182, 183,
+            184, 185,
         ]
     );
-    let payloads: Vec<String> = (1..=51).map(|id| payload_of(&db, id)).collect();
+    let payloads: Vec<String> = (1..=53).map(|id| payload_of(&db, id)).collect();
     assert_eq!(
         payloads,
         [
@@ -1204,6 +1213,8 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             ),
             r#"{"mobile":"0x00000001","item":"0x40000003","fill":3,"stam":7,"result":"ok"}"#,
             r#"{"mobile":"0x00000001","result":"failed"}"#,
+            r#"{"mobile":"0x00000001","stealth_steps":0,"result":"ok"}"#,
+            r#"{"mobile":"0x00000001","result":"ok"}"#,
         ]
     );
     Ok(())
