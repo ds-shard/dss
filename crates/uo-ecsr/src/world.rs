@@ -2695,6 +2695,34 @@ impl EcsrWorld {
         self.set_skills(mobile, skills)
     }
 
+    /// Has `mobile`'s skill `skill` gain `amount` tenths from use, by [`Skills::gain`]
+    /// (RFC-0015 phase 2). Returns whether any skill moved; a gain the rules turn down (a skill
+    /// not set to rise, at its cap, or the total cap with nothing set to fall) changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`EcsrError::UnknownSkill`] past the last skill, [`EcsrError::Dead`] for a ghost, or an
+    /// error if `mobile` is not a mobile in this world.
+    pub fn gain_skill(
+        &mut self,
+        mobile: Serial,
+        skill: u8,
+        amount: u16,
+        lower: bool,
+    ) -> Result<bool, EcsrError> {
+        let skills = self.skills_of(mobile)?;
+        if skills.get(skill).is_none() {
+            return Err(EcsrError::UnknownSkill(skill));
+        }
+        if self.dead(mobile).is_some() {
+            return Err(EcsrError::Dead(mobile));
+        }
+        match skills.gain(skill, amount, lower) {
+            Some(next) => self.set_skills(mobile, next).map(|()| true),
+            None => Ok(false),
+        }
+    }
+
     /// Spawns an item with `graphic` and `hue` and has `mobile` wear it at `layer`.
     ///
     /// # Errors
