@@ -398,15 +398,6 @@ fn clamp(damage: u64) -> u16 {
     u16::try_from(damage).unwrap_or(u16::MAX)
 }
 
-/// `mobile`'s base in skill `id`, in tenths.
-fn skill(world: &EcsrWorld, mobile: Serial, id: u8) -> u64 {
-    world
-        .skills_of(mobile)
-        .ok()
-        .and_then(|skills| skills.get(id))
-        .map_or(0, |value| u64::from(value.base))
-}
-
 /// The one-tile step from `from` straight towards `to`, if they are on different tiles.
 fn toward(from: Point3D, to: Point3D) -> Option<uo_types::Direction> {
     let dx = (i32::from(to.x) - i32::from(from.x)).signum();

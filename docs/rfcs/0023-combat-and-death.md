@@ -1,7 +1,7 @@
 # RFC-0023: Combat and Death
 
 - **Status:** Proposed (2026-12-16)
-- **Owner:** `uo-world` (combat planner, swings, chasing, telling players), `uo-ecsr` (combatant, `Attack`, `Strike`, death), `uo-protocol` (`0x05`, `0xAA`, `0x2F`, `0x6E`, `0x0B`, `0xA1`; `0xAF` and `0x2C` in phase 2), `uo-db` (storage, `CommandKind` 113 and 114; 115 and 116 in phase 2)
+- **Owner:** `uo-world` (combat planner, swings, chasing, telling players), `uo-ecsr` (combatant, `Attack`, `Strike`, death), `uo-protocol` (`0x05`, `0xAA`, `0x2F`, `0x6E`, `0x0B`, `0xA1`; `0xAF` and `0x2C` in phase 2), `uo-db` (storage, `CommandKind` 113 and 114; 115 and 116 in phase 2; 117 for loot)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0014 (mobiles in view), RFC-0015 (skills), RFC-0016 (hidden hits), RFC-0019 (creatures, spawn rules), RFC-0020 (tempers, the planner pattern)
 
 ## Context
@@ -74,13 +74,19 @@ A weapon is known by its graphic, as a container is by its gump: `uo-world`'s `w
 
 The table is not world state and nothing in the op-log names it: the planner reads it when a mobile swings, and the damage it rolled travels in `Strike` as before, so old logs replay unchanged and a later change to a weapon's values never makes a replay diverge. Ranged weapons (bows and crossbows) wait for line of sight and ammunition.
 
-### 8. Later in phase 3
+### 8. Loot (2026-12-16)
+
+A spawn rule (RFC-0019) can list loot: lines of an item type, a chance in percent and an amount range (`loot = [{ type = "GoldCoin", min = 10, max = 25 }]` in `[[creatures]]`). When `Strike` kills a creature and makes its corpse, the shard finds the creature's rule the way the spawner counts it (home tile, temper, facet, name and body), rolls each line on `mix(corpse ^ tick ^ salt ^ line)` and fills the corpse with one `SpawnItemIn { item_type, container, at, amount, hue }` (`CommandKind` 117) per line that comes up, before anyone is shown the corpse. The command carries the amount and the spot in the corpse gump it rolled, so a replay never rolls (invariant 2). A line whose type the world does not define gives nothing, and a rule changed since the creature spawned gives no loot. The gold coin (`GoldCoin`, graphic `0x0EED`, weightless) is defined by the shard when a rule loots it and the config does not define it. The default undead carry gold: skeletons 10 to 25 coins, zombies 15 to 35.
+
+A corpse opens with double-click like any container, and what it holds is lifted out as from any container on the ground in reach (RFC-0021); the corpse itself still cannot be lifted. Players' corpses get no loot. Item loot beyond gold (bones, reagents, weapons) waits for those item types; looting rights (who may take from whose corpse) wait for notoriety.
+
+### 9. Later in phase 3
 
 Armor, regeneration of hits and stamina, skill gains from fighting, notoriety (who may attack whom, criminals, guards), weapon sounds (each weapon's hit and miss sounds join the table), and hits for creatures from their spawn rules instead of the default 100.
 
 ## Invariants
 
-1. Combat changes the world only through `Attack`, `Strike`, `Resurrect` and `DecayCorpse` commands applied by `apply_command`; the planner never touches the world.
+1. Combat changes the world only through `Attack`, `Strike`, `Resurrect`, `DecayCorpse` and `SpawnItemIn` commands applied by `apply_command`; the planner never touches the world.
 2. Command replay re-runs them and reaches the same world; no roll happens during a replay.
 3. The planner's work each tick is proportional to the mobiles that have a combatant.
 4. A creature with a combatant never wanders; a timid creature never fights.

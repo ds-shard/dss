@@ -1119,6 +1119,53 @@ impl EcsrWorld {
         Ok(serial)
     }
 
+    /// Spawns an instance of item type `prefab` inside `container`, at `pos` in its gump
+    /// (loot, RFC-0023 §8). Like [`Self::spawn_ground_item`], the item owns only what differs
+    /// from its type: its spot, an `Amount` above 1, and a `hue` other than the type's.
+    ///
+    /// # Errors
+    /// [`EcsrError::UnknownPrefab`], [`EcsrError::NotAnItemType`], [`EcsrError::ZeroAmount`],
+    /// or [`EcsrError::NotAnItem`] when `container` is not an item, all before anything
+    /// changes.
+    pub fn spawn_item_in(
+        &mut self,
+        prefab: &str,
+        container: Serial,
+        pos: Point3D,
+        amount: u16,
+        hue: Option<u16>,
+    ) -> Result<Serial, EcsrError> {
+        let &prefab_id = self
+            .prefabs
+            .get(prefab)
+            .ok_or_else(|| EcsrError::UnknownPrefab(prefab.to_string()))?;
+        if !self.is_spawnable_item(prefab) {
+            return Err(EcsrError::NotAnItemType(prefab.to_string()));
+        }
+        if amount == 0 {
+            return Err(EcsrError::ZeroAmount);
+        }
+        let container_id = self.require_item(container)?;
+        let type_hue = self
+            .world
+            .entity_from_id(prefab_id)
+            .try_get::<&Hue>(|h| h.0)
+            .unwrap_or(0);
+        let serial = self.serials.alloc_item()?;
+        let id = self.spawn_entity(serial, false, Some(prefab));
+        if amount != 1 {
+            self.set_component(serial, id, SnapshotComponent::Amount(Amount(amount)));
+        }
+        if let Some(hue) = hue.filter(|&hue| hue != type_hue) {
+            self.set_component(serial, id, SnapshotComponent::Hue(Hue(hue)));
+        }
+        self.set_component(serial, id, SnapshotComponent::Position(Position(pos)));
+        self.relate(serial, id, RelationKind::ContainedIn, container_id);
+        self.init_material_state_if_applicable(serial, id);
+        self.sync_grid(serial, id);
+        Ok(serial)
+    }
+
     /// What a client needs to draw `item` lying on the ground.
     ///
     /// # Errors
