@@ -1119,6 +1119,53 @@ impl EcsrWorld {
         Ok(serial)
     }
 
+    /// Spawns an instance of item type `prefab` inside `container`, at `pos` in its gump
+    /// (loot, RFC-0023 §8). Like [`Self::spawn_ground_item`], the item owns only what differs
+    /// from its type: its spot, an `Amount` above 1, and a `hue` other than the type's.
+    ///
+    /// # Errors
+    /// [`EcsrError::UnknownPrefab`], [`EcsrError::NotAnItemType`], [`EcsrError::ZeroAmount`],
+    /// or [`EcsrError::NotAnItem`] when `container` is not an item, all before anything
+    /// changes.
+    pub fn spawn_item_in(
+        &mut self,
+        prefab: &str,
+        container: Serial,
+        pos: Point3D,
+        amount: u16,
+        hue: Option<u16>,
+    ) -> Result<Serial, EcsrError> {
+        let &prefab_id = self
+            .prefabs
+            .get(prefab)
+            .ok_or_else(|| EcsrError::UnknownPrefab(prefab.to_string()))?;
+        if !self.is_spawnable_item(prefab) {
+            return Err(EcsrError::NotAnItemType(prefab.to_string()));
+        }
+        if amount == 0 {
+            return Err(EcsrError::ZeroAmount);
+        }
+        let container_id = self.require_item(container)?;
+        let type_hue = self
+            .world
+            .entity_from_id(prefab_id)
+            .try_get::<&Hue>(|h| h.0)
+            .unwrap_or(0);
+        let serial = self.serials.alloc_item()?;
+        let id = self.spawn_entity(serial, false, Some(prefab));
+        if amount != 1 {
+            self.set_component(serial, id, SnapshotComponent::Amount(Amount(amount)));
+        }
+        if let Some(hue) = hue.filter(|&hue| hue != type_hue) {
+            self.set_component(serial, id, SnapshotComponent::Hue(Hue(hue)));
+        }
+        self.set_component(serial, id, SnapshotComponent::Position(Position(pos)));
+        self.relate(serial, id, RelationKind::ContainedIn, container_id);
+        self.init_material_state_if_applicable(serial, id);
+        self.sync_grid(serial, id);
+        Ok(serial)
+    }
+
     /// What a client needs to draw `item` lying on the ground.
     ///
     /// # Errors
@@ -2966,6 +3013,53 @@ impl EcsrWorld {
         Ok(vitals)
     }
 
+    /// Sets all of `mobile`'s pools as its own [`Vitals`], each current value capped at its
+    /// max. Returns the vitals it now has.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `mobile` is not a mobile in this world.
+    pub fn set_vitals(&mut self, mobile: Serial, vitals: Vitals) -> Result<Vitals, EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        let vitals = Vitals {
+            hits: vitals.hits.min(vitals.hits_max),
+            stam: vitals.stam.min(vitals.stam_max),
+            mana: vitals.mana.min(vitals.mana_max),
+            ..vitals
+        };
+        self.set_component(mobile, id, SnapshotComponent::Vitals(vitals));
+        Ok(vitals)
+    }
+
+    /// Gives `mobile` back `hits`, `stam` and `mana`, each capped at its max, as its own
+    /// [`Vitals`] (regeneration, RFC-0023 §7). Returns the vitals it now has; a gain that
+    /// changes nothing records nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `mobile` is not a mobile in this world, or is a ghost.
+    pub fn regenerate(
+        &mut self,
+        mobile: Serial,
+        hits: u16,
+        stam: u16,
+        mana: u16,
+    ) -> Result<Vitals, EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        if self.dead(mobile).is_some() {
+            return Err(EcsrError::Dead(mobile));
+        }
+        let before = self.vitals_of(mobile)?;
+        let mut vitals = before;
+        vitals.hits = before.hits.saturating_add(hits).min(before.hits_max);
+        vitals.stam = before.stam.saturating_add(stam).min(before.stam_max);
+        vitals.mana = before.mana.saturating_add(mana).min(before.mana_max);
+        if vitals != before {
+            self.set_component(mobile, id, SnapshotComponent::Vitals(vitals));
+        }
+        Ok(vitals)
+    }
+
     /// Kills `mobile` where it stands (RFC-0023 §6) and returns its corpse: a [`CORPSE_GRAPHIC`]
     /// item on the ground, named after it, whose amount is its body and whose hue is its skin.
     /// What it holds goes back first; its combatant and every combatant aimed at it are
@@ -3094,6 +3188,27 @@ impl EcsrWorld {
             });
         corpses.sort_unstable();
         corpses
+    }
+
+    /// Every mobile with a pool (hits, stamina or mana) below its max, sorted by serial: what
+    /// regeneration starts from after a restart (RFC-0023 §7).
+    #[must_use]
+    pub fn wearied(&self) -> Vec<Serial> {
+        let mut out = Vec::new();
+        self.world
+            .query::<(&SerialComponent, &Vitals)>()
+            .with(MobileTag::id())
+            .build()
+            .each(|(serial, vitals)| {
+                if vitals.hits < vitals.hits_max
+                    || vitals.stam < vitals.stam_max
+                    || vitals.mana < vitals.mana_max
+                {
+                    out.push(serial.0);
+                }
+            });
+        out.sort_unstable();
+        out
     }
 
     /// Updates a mobile's war mode state.

@@ -234,6 +234,16 @@ pub(crate) fn execute(
             .spawn_ground_item(item_type, *facet, *at, *amount, *hue)
             .map(Some)
             .map_err(|err| failed(command, &err)),
+        GameCommand::SpawnItemIn {
+            item_type,
+            container,
+            at,
+            amount,
+            hue,
+        } => world
+            .spawn_item_in(item_type, *container, *at, *amount, *hue)
+            .map(Some)
+            .map_err(|err| failed(command, &err)),
         GameCommand::SetWarMode { mobile, war_mode } => world
             .set_war_mode(*mobile, *war_mode)
             .map(|()| None)
@@ -249,6 +259,15 @@ pub(crate) fn execute(
         } => strike(world, *attacker, *defender, *damage).map_err(|err| failed(command, &err)),
         GameCommand::Resurrect { mobile } => resurrect(world, *mobile)
             .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::Regenerate {
+            mobile,
+            hits,
+            stam,
+            mana,
+        } => world
+            .regenerate(*mobile, *hits, *stam, *mana)
+            .map(|_| None)
             .map_err(|err| failed(command, &err)),
         GameCommand::DecayCorpse { item } => world
             .decay_corpse(*item)
