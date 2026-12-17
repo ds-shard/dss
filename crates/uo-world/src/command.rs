@@ -284,6 +284,10 @@ pub(crate) fn execute(
             .regenerate(*mobile, *hits, *stam, *mana)
             .map(|_| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::Tire { mobile, stam } => world
+            .tire(*mobile, *stam)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::Eat {
             mobile,
             item,
