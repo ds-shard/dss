@@ -1,0 +1,117 @@
+# Basic UO Parity
+
+> A living list of what the shard and its client still lack to play as a basic Ultima Online: fight, heal, grow skills, loot, buy and sell, cast, travel. It is the queue the work is cut from; each front below becomes one task and a few small PRs.
+
+- **Owner's word (2026-12-16):** "feature-parity mínimo com o uo básico". Parity is with UO as a game, not with OSI systems the shard does not want (RFC-0017 §4 and §9: the client keeps the classic machinery and assets; shard systems reach it through the server-driven UI when the classic gumps do not fit).
+- **Scale:** every front keeps the tick cheap for about 100 players and 1,000 mobiles: planners walk only the entities that are active (fighting, regenerating, casting), never every mobile.
+- **Rule for every front:** the world changes only through logged commands (RFC-0008); rolls and timers live in planners that are never saved.
+
+## Where things stand (2026-12-16)
+
+Playable today on `main`: accounts and characters (RFC-0012, RFC-0013), login and walking with resync, mobiles and what they wear in view (RFC-0014), skills window and locks (RFC-0015), names, paperdolls and status bars (RFC-0016), creatures that spawn, wander and notice players, with default rabbits and cats near the birth tile (RFC-0019, RFC-0020), items on the ground, lifting and dropping with reach, dressing by the paperdoll, backpacks and containers (RFC-0021), speech, persistence and the op-log (RFC-0008), the capability handshake (RFC-0017 §3), and combat phases 1 and 2: attacking, losing hits, death, ghosts, corpses, decay and resurrection at an ankh (RFC-0023).
+
+The client is ClassicUO (`notatree-cuo`), which already draws and plays every classic packet. So nearly every gap below is server work; the client's part is its testers (`notatree-cuo` #22, #23 and one per front), which only run on a machine with the EA client data.
+
+Sizes: **S** is one PR, **M** two to four, **L** five or more.
+
+## Fronts, in order of value
+
+### 1. Combat feedback (S–M)
+
+A fight today swings and takes hits, but it is silent and stiff. Delivers:
+
+- the defender's get-hit animation (`0x6E`: action 20 for people, 7 for animals, 10 for monsters);
+- sounds (`0x54`): a miss, a hit, the defender's hurt sound and each body's death sound, with a body table for creature sounds (ModernUO `BaseSoundID`: attack `+2`, hurt `+3`, death `+4`) and human sounds by sex;
+- creatures turning to face their combatant before they swing;
+- ghosts seen only by players in war mode and by other ghosts (RFC-0023 follow-up);
+- `0x89` (Corpse Clothing), so other players see what a corpse wears.
+
+Depends on: RFC-0023 phases 1 and 2 (done). Updates RFC-0023 §5.
+
+### 2. Regeneration and creature hits (S)
+
+Without regeneration a hurt character stays hurt until it dies. Delivers hits, stamina and mana regeneration on a planner that walks only mobiles below their maximum (ModernUO pre-AOS rates), stamina spent by running and fighting, `0xA1`/`0xA2`/`0xA3` updates, and creature hits, damage and skills from their spawn rules instead of the default 100.
+
+Depends on: front 1 for nothing; touches RFC-0023 §7 and RFC-0019.
+
+### 3. Skill and stat gains (M)
+
+Skills never move today. Delivers use-based gains (ModernUO's chance by skill and difficulty), the total skill cap and locks already stored by RFC-0015, stat gains from skill use with the stat cap, `0x3A` single-skill updates and `0x11` refreshes. Combat skills (Wrestling, Tactics, then weapon skills) gain first; others gain as their fronts land.
+
+Depends on: front 2 (stat changes refresh vitals). Updates RFC-0015 (phase 2).
+
+### 4. Weapons and armor (M)
+
+Delivers item types with weapon data (skill, speed, damage range, animation, hit and miss sounds) and armor data (rating and layer), the one- and two-handed layers in combat, armor absorbing damage, the armor value on the status bar, and a starter weapon for new characters by their chosen skills.
+
+Depends on: fronts 1 and 3. Updates RFC-0023 §7 and RFC-0021 (item types).
+
+### 5. Creatures and loot (M)
+
+The world has two harmless animals. Delivers a creature table (body, name, hits, damage, skills, temper, sounds), an aggressive temper that attacks players in range (RFC-0020's planner), a few classic monsters and animals by region (orcs, skeletons, wolves, deer, birds), loot tables that fill a corpse with gold and items when the creature dies, and opening and looting corpses.
+
+Depends on: fronts 1 and 2; loot needs front 6's gold.
+
+### 6. Gold, the bank and weight (M)
+
+Delivers gold as stacks with amounts (lift a part of a stack, merge on drop), the gold total and the carried weight on the status bar, weight limits on lifting and walking, and a bank box on the bank layer that opens near a banker.
+
+Depends on: front 7 for the banker; stacks and weight can land first.
+
+### 7. Human NPCs and vendors (L)
+
+No human NPCs exist. Delivers NPC mobiles with names, titles and clothes from a table, speech keywords ("vendor buy", "vendor sell", "bank", "balance"), buying (`0x74` price list, `0x24` gump `0x30` with `0x3C`, `0x3B` the player's order), selling (`0x9E`, `0x9F`), a banker, a healer who resurrects ghosts, and vendors restocking on a timer.
+
+Depends on: front 6.
+
+### 8. Targeting and using things (M)
+
+Everything that asks "on what?" needs the target cursor. Delivers `0x6C` both ways (request and answer, object or ground, with timeouts), double-click use dispatched by item type, "use skill" (`0x12`), and the first uses: food, bandages with Healing and Anatomy, and the Hiding skill with the hidden flag.
+
+Depends on: front 3 for gains from use.
+
+### 9. Magic (L)
+
+Delivers a spellbook (opening it, its contents), casting (`0x12` and `0xBF` sub `0x1C`), mana and reagents, cast delays and interruption by damage, the Magery skill and resisting spells, effects (`0x70`, `0xC0`) and sounds, and the first circles: Heal, Magic Arrow, Night Sight, Cure, Fireball, Greater Heal, Recall and Mark.
+
+Depends on: fronts 2, 3 and 8. Needs its own RFC.
+
+### 10. A world to walk: doors, travel, light and weather (M)
+
+Delivers the world's decoration (doors, signs, ankhs and teleporters placed from a decoration file through RFC-0021's `[[items]]`), doors that open and close with their sound, teleporter and moongate tiles, global and personal light with day and night (`0x4F`, `0x4E`), season (`0xBC`) and weather (`0x65`), region music (`0x6D`), and speech ranges for whisper, yell and emote.
+
+Depends on: front 8 for double-click use of doors.
+
+### 11. Notoriety and guards (M)
+
+Delivers who may attack whom (innocent, criminal, murderer, attackable), name colors from it, the criminal flag on attacking innocents and on looting, kill counts, and guarded town regions where a guard kills criminals on call ("guards").
+
+Depends on: fronts 5 and 7.
+
+### 12. States: poison and paralysis (S–M)
+
+Delivers poison (the status flag, damage over time, cure by spell or potion) and paralysis, with their bar colors (`0x17`).
+
+Depends on: fronts 2 and 9.
+
+### 13. Mounts and taming (L)
+
+Delivers horses and other mounts (the mount layer, riding speed), the Animal Taming skill, and pets that follow, guard and attack on command.
+
+Depends on: fronts 5, 8 and 3.
+
+### 14. Secure trade and parties (M)
+
+Delivers secure trade between two players (`0x6F`) and parties (`0xBF` sub `0x06`), with party chat and shared health bars.
+
+Depends on: front 6 for gold in trades.
+
+### 15. Gathering and crafting (L)
+
+Delivers mining and lumberjacking (a tool targeting a tile, resources per area that refill), and crafting with the classic menu (smithing, tailoring, carpentry) through skill checks.
+
+Depends on: fronts 3, 4 and 8.
+
+## Outside the minimum
+
+Houses and boats, guilds, Age of Shadows item properties and tooltips (`0xD6`), context menus, special moves, bulletin boards, and anything that only emulates an OSI system the shard replaces (RFC-0017 §4).
