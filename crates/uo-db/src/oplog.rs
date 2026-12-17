@@ -295,6 +295,7 @@ enum CommandKind {
     StepMirrorPhase = 164,
     GainSkill = 170,
     GainStat = 171,
+    SetStatLock = 172,
 }
 
 impl CommandKind {
@@ -317,6 +318,7 @@ impl CommandKind {
             GameCommand::SetSkillLock { .. } => Self::SetSkillLock,
             GameCommand::GainSkill { .. } => Self::GainSkill,
             GameCommand::GainStat { .. } => Self::GainStat,
+            GameCommand::SetStatLock { .. } => Self::SetStatLock,
             GameCommand::SpawnCreature { .. } => Self::SpawnCreature,
             GameCommand::DefineItemType { .. } => Self::DefineItemType,
             GameCommand::SpawnItem { .. } => Self::SpawnItem,
@@ -411,6 +413,7 @@ impl CommandKind {
             164 => Self::StepMirrorPhase,
             170 => Self::GainSkill,
             171 => Self::GainStat,
+            172 => Self::SetStatLock,
             _ => return None,
         })
     }
@@ -503,6 +506,17 @@ struct GainStatJson {
     mobile: String,
     stat: u8,
     atrophy: bool,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "stat": 2, "lock": 1, "result": "ok"}`; `stat` and `lock` are
+/// the wire codes.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetStatLockJson {
+    mobile: String,
+    stat: u8,
+    lock: u8,
     result: String,
 }
 
@@ -2183,6 +2197,12 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             lower: *lower,
             result,
         }),
+        GameCommand::SetStatLock { mobile, stat, lock } => serde_json::to_vec(&SetStatLockJson {
+            mobile: mobile.to_string(),
+            stat: stat.to_wire(),
+            lock: lock.to_wire(),
+            result,
+        }),
         GameCommand::GainStat {
             mobile,
             stat,
@@ -2814,6 +2834,21 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                     skill: json.skill,
                     amount: json.amount,
                     lower: json.lower,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::SetStatLock => {
+            let json: SetStatLockJson = parse_payload(payload, context)?;
+            let stat = Stat::from_wire(json.stat)
+                .ok_or_else(|| context.error(format_args!("unknown stat {}", json.stat)))?;
+            let lock = SkillLock::from_wire(json.lock)
+                .ok_or_else(|| context.error(format_args!("unknown stat lock {}", json.lock)))?;
+            CommandRecord {
+                command: GameCommand::SetStatLock {
+                    mobile: serial(&json.mobile)?,
+                    stat,
+                    lock,
                 },
                 result: result(&json.result)?,
             }

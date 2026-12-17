@@ -30,7 +30,7 @@ use uo_protocol::{
 };
 use uo_types::{
     Capabilities, ClientVersion, Direction, Facet, Layer, MoveSequence, Notoriety, Point3D,
-    SKILL_CAP, SKILL_COUNT, STAT_CAP, Serial, SkillLock,
+    SKILL_CAP, SKILL_COUNT, STAT_CAP, Serial, SkillLock, Stat,
 };
 
 mod accounts;
@@ -1304,6 +1304,9 @@ impl ShardState {
             }
             ClientPacket::SkillLockRequest { skill, lock } => {
                 self.handle_skill_lock(session, skill, lock).await;
+            }
+            ClientPacket::StatLockRequest { stat, lock } => {
+                self.handle_stat_lock(session, stat, lock).await;
             }
             ClientPacket::SingleClick { serial } => {
                 self.handle_single_click(session, serial).await;
@@ -3606,6 +3609,9 @@ impl ShardState {
         };
         if request == StatusRequest::Status {
             self.send_status(session, own, serial).await;
+            if serial == own {
+                self.send_stat_locks(session, own).await;
+            }
             return;
         }
         if request != StatusRequest::Skills || serial != own {
@@ -3745,6 +3751,34 @@ impl ShardState {
     }
 
     /// `0x3A`: the player changed the arrow beside one of their skills.
+    /// `0xBF` `0x1A`: the player changed a stat's lock arrow in the status gump (RFC-0015 §5).
+    /// The change is logged as `SetStatLock` and answered with the locks as they now stand.
+    async fn handle_stat_lock(&mut self, session: SessionId, stat: Stat, lock: SkillLock) {
+        let Some(&mobile) = self.session_to_serial.get(&session) else {
+            return;
+        };
+        if self
+            .apply_command(GameCommand::SetStatLock { mobile, stat, lock })
+            .is_ok()
+        {
+            self.send_stat_locks(session, mobile).await;
+        }
+    }
+
+    /// `0xBF` `0x19` type 2: `mobile`'s stat locks, for its own status gump.
+    async fn send_stat_locks(&mut self, session: SessionId, mobile: Serial) {
+        if let Ok(locks) = self.world.stat_locks_of(mobile) {
+            self.send_packet(
+                session,
+                ServerPacket::StatLocks {
+                    serial: mobile,
+                    locks,
+                },
+            )
+            .await;
+        }
+    }
+
     async fn handle_skill_lock(&mut self, session: SessionId, skill: u16, lock: SkillLock) {
         let Some(&mobile) = self.session_to_serial.get(&session) else {
             return;
@@ -5958,6 +5992,76 @@ mod tests {
         let skills = request_skills(&mut sam, serial).await?;
         assert_eq!(skills[0], entry(0, 500, SkillLock::Up));
         assert_eq!(skills[1], entry(1, 500, SkillLock::Locked));
+        drop(sam);
+        shard.shutdown_and_wait().await;
+        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// RFC-0015 §5: the own status gump gets the stat locks after the `0x11`; an arrow the
+    /// player changes is answered, kept, and still there after a restart.
+    #[tokio::test]
+    async fn stat_locks_reach_the_status_gump_and_are_kept() -> Result<(), String> {
+        async fn own_status(
+            reader: &mut GameReader,
+            serial: Serial,
+        ) -> Result<[SkillLock; 3], String> {
+            send(
+                reader,
+                &ClientPacket::StatusRequest {
+                    request: StatusRequest::Status,
+                    serial,
+                },
+            )
+            .await?;
+            let status = reader.read_packet().await?;
+            assert!(
+                matches!(
+                    status,
+                    ServerPacket::MobileStatus {
+                        details: Some(_),
+                        ..
+                    }
+                ),
+                "{status:?}"
+            );
+            match reader.read_packet().await? {
+                ServerPacket::StatLocks { serial: of, locks } if of == serial => Ok(locks),
+                other => Err(format!("stat locks after the status: {other:?}")),
+            }
+        }
+
+        let (dir, path) = temp_db("stat-locks")?;
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.db_path = Some(path);
+        let shard = spawn_shard(cfg.clone()).await.map_err(|e| e.to_string())?;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        let (mut sam, serial, _) = login_as(shard.local_addr, "Sam", "pw", ver).await?;
+        assert_eq!(own_status(&mut sam, serial).await?, [SkillLock::Up; 3]);
+
+        send(
+            &mut sam,
+            &ClientPacket::StatLockRequest {
+                stat: Stat::Dex,
+                lock: SkillLock::Down,
+            },
+        )
+        .await?;
+        let changed = [SkillLock::Up, SkillLock::Down, SkillLock::Up];
+        assert_eq!(
+            sam.read_packet().await?,
+            ServerPacket::StatLocks {
+                serial,
+                locks: changed
+            }
+        );
+        drop(sam);
+        shard.shutdown_and_wait().await;
+
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let (mut sam, again, _) = login_again(shard.local_addr, "Sam", "pw", ver).await?;
+        assert_eq!(again, serial);
+        assert_eq!(own_status(&mut sam, serial).await?, changed);
         drop(sam);
         shard.shutdown_and_wait().await;
         std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;

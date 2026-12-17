@@ -80,7 +80,7 @@ fn step(
         1 => item,
         _ => social,
     };
-    match rng.below(53) {
+    match rng.below(54) {
         0 => {
             let prefab = rng.pick(&[None, Some("Human"), Some("NoSuchPrefab")]);
             let body = rng.pick(&[None, Some(0x0009u16)]);
@@ -459,6 +459,11 @@ fn step(
             // A stat at its max or the sum at its cap changes nothing (RFC-0015 phase 2).
             let stat = rng.pick(&Stat::ALL);
             matches!(w.gain_stat(mobile, stat, rng.below(2) == 0), Ok(true))
+        }
+        53 => {
+            let stat = rng.pick(&Stat::ALL);
+            let lock = rng.pick(&[SkillLock::Up, SkillLock::Down, SkillLock::Locked]);
+            w.set_stat_lock(mobile, stat, lock).is_ok()
         }
         50 => {
             let ok = w.decay_corpse(item).is_ok();
@@ -860,11 +865,28 @@ fn stats_that_rise_replay() {
     );
     assert_eq!(w.stats_of(hero).expect("stats"), Some(stats(100, 100, 25)));
 
+    assert_eq!(w.stat_locks_of(hero), Ok([SkillLock::Up; 3]));
+    w.set_stat_lock(hero, Stat::Str, SkillLock::Down)
+        .expect("lock");
+    w.set_stat_lock(hero, Stat::Dex, SkillLock::Locked)
+        .expect("lock");
+    assert_eq!(
+        w.stat_locks_of(hero),
+        Ok([SkillLock::Down, SkillLock::Locked, SkillLock::Up])
+    );
+    assert_eq!(
+        w.gain_stat(hero, Stat::Int, false),
+        Ok(true),
+        "Str makes room"
+    );
+    assert_eq!(w.stats_of(hero).expect("stats"), Some(stats(99, 100, 26)));
+
     let item = w.spawn_item("Thing", None, None).expect("item");
     assert!(
         w.gain_stat(item, Stat::Str, false).is_err(),
         "an item has no stats to gain"
     );
+    assert!(w.set_stat_lock(item, Stat::Str, SkillLock::Down).is_err());
     let replayed = replay(&start, &w.drain_facts());
     assert_eq!(replayed.snapshot(), w.snapshot());
 }

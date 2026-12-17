@@ -377,6 +377,26 @@ pub struct SkillValue {
     pub lock: SkillLock,
 }
 
+/// The arrows beside Str, Dex and Int in a player's status gump (RFC-0015 §5). A mobile
+/// without its own `StatLocks` has every stat free to rise.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StatLocks(pub [SkillLock; 3]);
+
+impl StatLocks {
+    /// The lock of `stat`.
+    #[must_use]
+    pub const fn get(&self, stat: Stat) -> SkillLock {
+        self.0[stat.to_wire() as usize]
+    }
+
+    /// The locks with `stat` set to `lock`.
+    #[must_use]
+    pub const fn with(mut self, stat: Stat, lock: SkillLock) -> Self {
+        self.0[stat.to_wire() as usize] = lock;
+        self
+    }
+}
+
 /// A mobile's skills, indexed by zero-based skill id (RFC-0015). A mobile without its own
 /// `Skills` has every skill at `0.0`, free to rise.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]

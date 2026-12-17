@@ -159,6 +159,15 @@ pub enum GameCommand {
         /// Whether the first skill set to fall gives up `amount` first.
         lower: bool,
     },
+    /// The arrow beside a stat in a player's status gump was changed (RFC-0015 §5).
+    SetStatLock {
+        /// The mobile.
+        mobile: Serial,
+        /// The stat.
+        stat: Stat,
+        /// The new lock.
+        lock: SkillLock,
+    },
     /// A mobile's stat gains a point from the use of a skill (RFC-0015 phase 2). The shard
     /// rolls it and whether another stat set to fall gives way; the world applies
     /// [`crate::Stats::gain`].
@@ -765,6 +774,7 @@ impl GameCommand {
             | Self::SetSkillLock { mobile, .. }
             | Self::GainSkill { mobile, .. }
             | Self::GainStat { mobile, .. }
+            | Self::SetStatLock { mobile, .. }
             | Self::SetWarMode { mobile, .. }
             | Self::Attack { mobile, .. }
             | Self::Resurrect { mobile }

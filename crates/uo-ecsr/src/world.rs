@@ -15,8 +15,8 @@ use crate::components::{
     CrisisTag, Dead, EntangledWith, EquipSlot, EquippedBy, Facing, HeldBy, HostileTo, Hue, InFacet,
     IssuedBy, ItemTag, Knows, LiftOrigin, MaterialProps, MaterialState, MemberOf, Mind, MindTier,
     MirrorPhase, MirrorSpirit, MobileTag, Name, OPINION_MAX, OPINION_MIN, Opinion, Owes,
-    PlayerCharacter, Position, SerialComponent, Skills, Stats, Targeting, TerrainMark, TradesWith,
-    Vitals, WarMode, Weight,
+    PlayerCharacter, Position, SerialComponent, Skills, StatLocks, Stats, Targeting, TerrainMark,
+    TradesWith, Vitals, WarMode, Weight,
 };
 use crate::fact::{ComponentKind, Fact};
 use crate::snapshot::{
@@ -2789,15 +2789,35 @@ impl EcsrWorld {
         }
     }
 
-    /// The locks of `mobile`'s Str, Dex and Int. Stat locks are not kept yet, so every stat
-    /// may rise.
+    /// The locks of `mobile`'s Str, Dex and Int: its own [`StatLocks`], else its prefab's, else
+    /// every stat free to rise.
     ///
     /// # Errors
     ///
     /// Returns an error if `mobile` is not a mobile in this world.
     pub fn stat_locks_of(&self, mobile: Serial) -> Result<[SkillLock; 3], EcsrError> {
-        self.require_mobile(mobile)?;
-        Ok([SkillLock::Up; 3])
+        let id = self.require_mobile(mobile)?;
+        let view = self.world.entity_from_id(id);
+        Ok(view
+            .try_get::<&StatLocks>(|locks| locks.0)
+            .unwrap_or_default())
+    }
+
+    /// Sets the lock of `mobile`'s `stat`, as the status gump's arrow does.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `mobile` is not a mobile in this world.
+    pub fn set_stat_lock(
+        &mut self,
+        mobile: Serial,
+        stat: Stat,
+        lock: SkillLock,
+    ) -> Result<(), EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        let locks = StatLocks(self.stat_locks_of(mobile)?).with(stat, lock);
+        self.set_component(mobile, id, SnapshotComponent::StatLocks(locks));
+        Ok(())
     }
 
     /// Has `mobile`'s `stat` gain a point, with [`Stats::gain`] and its
@@ -4937,6 +4957,7 @@ fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) -> bool {
         ComponentKind::TerrainMark => remove_owned!(TerrainMark),
         ComponentKind::MirrorSpirit => remove_owned!(MirrorSpirit),
         ComponentKind::Dead => remove_owned!(Dead),
+        ComponentKind::StatLocks => remove_owned!(StatLocks),
     }
 }
 
@@ -5048,6 +5069,7 @@ fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(TerrainMark);
     owned!(MirrorSpirit);
     owned!(Dead);
+    owned!(StatLocks);
     if view.owns(<Skills>::id())
         && let Some(value) = view.try_get::<&Skills>(|c| *c)
     {
@@ -5133,6 +5155,9 @@ fn apply_components(view: EntityView<'_>, components: &[SnapshotComponent]) {
                 view.set(c);
             }
             SnapshotComponent::MirrorSpirit(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::StatLocks(c) => {
                 view.set(c);
             }
             SnapshotComponent::Dead(c) => {
