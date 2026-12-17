@@ -242,6 +242,8 @@ pub(crate) fn execute(
                 home: *home,
                 range: *range,
                 temper: Temper::Calm,
+                // A banker or vendor never fights: it is invulnerable (RFC-0026).
+                damage: None,
             };
             let dressed = world
                 .set_body(mobile, *body, *hue)
