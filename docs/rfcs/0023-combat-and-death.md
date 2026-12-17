@@ -80,9 +80,15 @@ A spawn rule (RFC-0019) can list loot: lines of an item type, a chance in percen
 
 A corpse opens with double-click like any container, and what it holds is lifted out as from any container on the ground in reach (RFC-0021); the corpse itself still cannot be lifted. Players' corpses get no loot. Item loot beyond gold (bones, reagents, weapons) waits for those item types; looting rights (who may take from whose corpse) wait for notoriety.
 
-### 9. Later in phase 3
+### 9. Armor (phase 3)
 
-Armor, regeneration of hits and stamina, skill gains from fighting, notoriety (who may attack whom, criminals, guards), weapon sounds (each weapon's hit and miss sounds join the table), and hits for creatures from their spawn rules instead of the default 100.
+Armor is known by its graphic too: `armor.rs` lists the classic leather, studded, ringmail, chainmail, bone and plate pieces and the helmets, with ModernUO's pre-AOS armor ratings. A piece covers the slot of the layer it is worn on: neck, gloves, helm, arms, legs (pants) and chest (inner torso or shirt). A blow lands on one slot with ModernUO's odds (neck 7%, hands 7%, arms 14%, head 15%, legs 22%, chest 35%), and the piece there absorbs half its rating plus up to half again; at least 1 damage always gets through. The absorbing happens in the planner with the rest of the roll, so `Strike` still carries the final damage and the op-log is unchanged.
+
+The status bar (`0x11`) shows the armor rating as ModernUO does, each slot's rating weighted by its odds and rounded, and is sent again to the wearer whenever a worn item comes on or off. Shields wait for Parrying; magic and exceptional pieces wait for crafting and loot.
+
+### 10. Later in phase 3
+
+Regeneration of hits and stamina, notoriety (who may attack whom, criminals, guards), weapon sounds (each weapon's hit and miss sounds join the table), and hits for creatures from their spawn rules instead of the default 100.
 
 ## Invariants
 

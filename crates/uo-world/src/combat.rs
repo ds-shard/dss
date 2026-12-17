@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use uo_ecsr::{EcsrWorld, GameCommand, MobileSnapshot, Temper};
 use uo_types::{Facet, Point3D, Serial};
 
+use crate::armor::WornArmor;
 use crate::bodies::{self, BodyKind};
 use crate::creatures::{AGGRO_RANGE, RUN_PERIOD, Step, direction_of, mix};
 use crate::gains::{ODDS, TACTICS};
@@ -341,7 +342,8 @@ fn hit_chance_with(world: &EcsrWorld, attacker: Serial, defender: Serial, attack
 ///
 /// To hit: [`hit_chance`] (using `weapon.skill`). Damage: the weapon's range, times
 /// `(tactics + 50) / 100`, plus `strength / 25`; halved unless a person strikes a creature
-/// (ModernUO's pre-AOS `ComputeDamage`), and at least 1.
+/// (ModernUO's pre-AOS `ComputeDamage`); then the defender's armor where the blow lands takes
+/// half to all of its rating ([`WornArmor::absorb`]), leaving at least 1.
 fn roll(
     world: &EcsrWorld,
     attacker: Serial,
@@ -365,7 +367,8 @@ fn roll(
     if creature(attacker) || !creature(defender) {
         damage /= 2;
     }
-    Some(clamp(damage.max(1)))
+    let damage = clamp(damage.max(1));
+    Some(WornArmor::of(world, defender).absorb(damage, mix(seed ^ 1), mix(seed ^ 2)))
 }
 
 /// `base` damage scaled by Tactics (`tactics` in tenths of a point) and Strength: times
@@ -745,6 +748,39 @@ mod tests {
             status_damage(&world, a),
             (9, 75),
             "halberd at grandmaster Tactics"
+        );
+    }
+
+    #[test]
+    fn armor_takes_its_part_of_every_blow() {
+        let (mut world, a, b) = world_with_two(1);
+        train(&mut world, a, weapons::skill::WRESTLING, 1_000);
+        wield(&mut world, a, Layer::TwoHanded, 0x143E);
+        let halberd = weapons::wielded(&world, a);
+        let total = |world: &EcsrWorld| -> u64 {
+            (0..1_000)
+                .filter_map(|tick| roll(world, a, b, &halberd, tick))
+                .map(u64::from)
+                .sum()
+        };
+        let bare = total(&world);
+        for (layer, graphic) in [
+            (Layer::Neck, 0x1413),
+            (Layer::Gloves, 0x1414),
+            (Layer::Helm, 0x1412),
+            (Layer::Arms, 0x1410),
+            (Layer::Pants, 0x1411),
+            (Layer::InnerTorso, 0x1415),
+        ] {
+            wield(&mut world, b, layer, graphic);
+        }
+        let plated = total(&world);
+        assert!(plated < bare / 2, "full plate: {plated} vs {bare} bare");
+        assert!(
+            (0..1_000)
+                .filter_map(|tick| roll(&world, a, b, &halberd, tick))
+                .all(|damage| damage >= 1),
+            "a blow that lands always hurts"
         );
     }
 
