@@ -8700,7 +8700,8 @@ mod tests {
         );
 
         send_equip(&mut bob, shirt, Layer::Shirt, bob_wears.0).await?;
-        let to_bob = drain(&mut bob).await?;
+        // A busy CI runner can tick late; an empty drain was taken for "no 0x29".
+        let to_bob = drain_through(&mut bob, |p| matches!(p, ServerPacket::DropAck)).await?;
         assert!(lift_rejects(&to_bob).is_empty(), "{to_bob:?}");
         assert!(
             to_bob.iter().any(|p| matches!(p, ServerPacket::DropAck)),
@@ -8830,7 +8831,10 @@ mod tests {
             send_lift(&mut reader, item).await?;
             assert!(lift_rejects(&drain(&mut reader).await?).is_empty());
             send_equip(&mut reader, item, layer, entry.serial).await?;
-            let packets = drain(&mut reader).await?;
+            let packets = drain_through(&mut reader, |p| {
+                matches!(p, ServerPacket::DropAck | ServerPacket::LiftReject { .. })
+            })
+            .await?;
             let worn = packets
                 .iter()
                 .any(|p| matches!(p, ServerPacket::WornItem { serial, .. } if *serial == item));
