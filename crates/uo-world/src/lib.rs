@@ -19,7 +19,7 @@ pub use uo_data::ClientData;
 use uo_data::TileFlags;
 use uo_db::{CommandRecord, DbError, LogEntry, Recovery, WorldDb};
 use uo_ecsr::{
-    ClaimControl, CommandRejection, Creature, DropTarget, EcsrWorld, Fact, GameCommand,
+    ClaimControl, CommandRejection, Creature, DropTarget, EcsrWorld, Fact, GameCommand, ItemRoot,
     MobileSnapshot, RelationTarget, SkillValue, WorldSnapshot,
 };
 use uo_net::{NetCommand, NetConfig, NetEvent, SessionId, spawn_network_server};
@@ -64,6 +64,7 @@ mod targeting;
 mod uses;
 mod weapons;
 mod weather;
+mod weight;
 
 use accounts::{
     AfterCheck, CheckOutcome, CheckRequest, PasswordCheck, PasswordDigest, credential_problem,
@@ -2459,6 +2460,14 @@ impl ShardState {
             .mobile_snapshot(serial)
             .map(|before| (self.others_in_view(&before), self.items_in_view(&before)))
             .unwrap_or_default();
+        let tire = self.overload_loss(serial, direction, running);
+        if let Some(loss) = tire
+            && self.world.vitals_of(serial).map_or(0, |v| v.stam) <= loss
+        {
+            self.reject_move(session, serial, sequence).await;
+            self.system_message(session, TOO_HEAVY_TO_MOVE).await;
+            return;
+        }
         let pos_before = self
             .world
             .mobile_snapshot(serial)
@@ -2472,6 +2481,16 @@ impl ShardState {
         if moved.is_err() {
             self.reject_move(session, serial, sequence).await;
             return;
+        }
+        if let Some(stam) = tire
+            && self
+                .apply_command(GameCommand::Tire {
+                    mobile: serial,
+                    stam,
+                })
+                .is_ok()
+        {
+            self.send_stamina(session, serial).await;
         }
 
         match self.world.mobile_snapshot(serial) {
@@ -2819,6 +2838,52 @@ impl ShardState {
             }
             Err(err) => warn!(?session, %serial, %err, "mobile_snapshot failed on resync"),
         }
+    }
+
+    /// The stamina a step of `mobile` toward `direction` costs for what it carries (RFC-0025
+    /// §2), or `None` when it is not overloaded or only turns.
+    fn overload_loss(&self, mobile: Serial, direction: Direction, running: bool) -> Option<u16> {
+        let facing = self.world.mobile_snapshot(mobile).ok()?.direction;
+        if facing != direction {
+            return None;
+        }
+        let strength = self.world.stats_of(mobile).ok().flatten()?.str_val;
+        let carried = weight::carried(&self.world, mobile);
+        weight::overload_loss(carried.weight, weight::weight_max(strength), running)
+    }
+
+    /// `0xA3`: the player's own stamina, after it changed.
+    async fn send_stamina(&mut self, session: SessionId, mobile: Serial) {
+        let Ok(vitals) = self.world.vitals_of(mobile) else {
+            return;
+        };
+        self.send_packet(
+            session,
+            ServerPacket::UpdateStamina {
+                serial: mobile,
+                stam_max: vitals.stam_max,
+                stam: vitals.stam,
+            },
+        )
+        .await;
+    }
+
+    /// `0xAE` from `System`: a line in the player's journal.
+    async fn system_message(&mut self, session: SessionId, text: &str) {
+        self.send_packet(
+            session,
+            ServerPacket::UnicodeMessage {
+                serial: Serial::MINUS_ONE,
+                graphic: 0xFFFF,
+                msg_type: 0x00,
+                hue: 0x03B2,
+                font: 3,
+                lang: "ENU".to_string(),
+                name: "System".to_string(),
+                text: text.to_string(),
+            },
+        )
+        .await;
     }
 
     async fn reject_move(&mut self, session: SessionId, serial: Serial, sequence: u8) {
@@ -3417,6 +3482,7 @@ impl ShardState {
             }
         };
         let prior_container = self.world.contained_item(item).ok();
+        let carried_before = weight::carried(&self.world, mobile);
         let worn_by_corpse = prior_container.as_ref().is_some_and(|contained| {
             self.world
                 .corpse_clothing(contained.container)
@@ -3473,8 +3539,12 @@ impl ShardState {
                 self.remove_from_viewers_of(&actor, item).await;
                 // Taking off a weapon or armor changes the damage and armor on the status bar.
                 self.send_status(session, mobile, mobile).await;
+                return;
             }
             _ => {}
+        }
+        if weight::carried(&self.world, mobile) != carried_before {
+            self.send_status(session, mobile, mobile).await;
         }
     }
 
@@ -3694,6 +3764,14 @@ impl ShardState {
                 return;
             }
         };
+        if self.overfills_backpack(mobile, item, &target) {
+            debug!(?session, %item, "0x08 drop refused: the backpack is full");
+            self.return_held_item(session, mobile, LiftRejectReason::CannotLift)
+                .await;
+            self.system_message(session, CONTAINER_TOO_HEAVY).await;
+            return;
+        }
+        let carried_before = weight::carried(&self.world, mobile);
         if self
             .apply_command(GameCommand::DropItem {
                 mobile,
@@ -3721,9 +3799,38 @@ impl ShardState {
                 }
             }
         }
+        if weight::carried(&self.world, mobile) != carried_before {
+            self.send_status(session, mobile, mobile).await;
+        }
         if client_version.container_grid_lines() {
             self.send_packet(session, ServerPacket::DropAck).await;
         }
+    }
+
+    /// Whether dropping `item` at `target` would put more than [`weight::BACKPACK_MAX_WEIGHT`]
+    /// stones in `mobile`'s own backpack (RFC-0025 §2). Other containers hold any weight.
+    fn overfills_backpack(&self, mobile: Serial, item: Serial, target: &DropTarget) -> bool {
+        let inside = match *target {
+            DropTarget::Container { container, .. } => container,
+            DropTarget::Stack { stack } => stack,
+            DropTarget::Ground { .. } => return false,
+        };
+        let Ok(ItemRoot::Worn {
+            item: pack,
+            mobile: wearer,
+        }) = self.world.item_root(inside)
+        else {
+            return false;
+        };
+        let is_backpack = self
+            .world
+            .equipped_items(mobile)
+            .unwrap_or_default()
+            .contains(&(pack, Layer::Backpack));
+        wearer == mobile
+            && is_backpack
+            && weight::contents_weight(&self.world, pack) + weight::load(&self.world, item)
+                > weight::BACKPACK_MAX_WEIGHT
     }
 
     /// The ground tile a drop at `(x, y, z)` lands on: within [`ITEM_REACH`] of `actor`, and with
@@ -3925,6 +4032,7 @@ impl ShardState {
                     &vitals,
                     combat::status_damage(&self.world, target),
                     armor::WornArmor::of(&self.world, target).total(),
+                    weight::carried(&self.world, target),
                 )),
             }
         } else {
@@ -4566,10 +4674,13 @@ fn advertise_ipv4_for(addr: SocketAddr) -> Ipv4Addr {
 
 /// `0xAE` message type of a name shown over an object.
 const LABEL_MESSAGE: u8 = 0x06;
+/// What a player who carries too much and has no stamina left reads (ModernUO cliloc 500109).
+const TOO_HEAVY_TO_MOVE: &str =
+    "You are too fatigued to move, because you are carrying too much weight!";
+/// What a player reads when a drop would put more in a backpack than it holds (cliloc 1080016).
+const CONTAINER_TOO_HEAVY: &str = "That container cannot hold more weight.";
 /// What another player's status bar counts hits out of (ModernUO `AttributeNormalizer`).
 const HIDDEN_HITS_MAX: u16 = 25;
-/// Weight of the body itself (ModernUO `Mobile.BodyWeight`).
-const BODY_WEIGHT: u16 = 14;
 /// Pet control slots a player has (ModernUO's default `FollowersMax`).
 const FOLLOWERS_MAX: u8 = 5;
 
@@ -4596,9 +4707,9 @@ fn status_details(
     vitals: &uo_ecsr::Vitals,
     (damage_min, damage_max): (u16, u16),
     armor: u16,
+    carried: weight::Carried,
 ) -> StatusDetails {
-    // ModernUO (Mondain's Legacy on): 40 + 3.5 per point of strength.
-    let weight_max = 40 + u32::from(stats.str_val) * 7 / 2;
+    let weight_max = weight::weight_max(stats.str_val);
     StatusDetails {
         female: matches!(body, 0x0191 | 0x025E | 0x029B),
         strength: stats.str_val,
@@ -4608,7 +4719,7 @@ fn status_details(
         stamina_max: vitals.stam_max,
         mana: vitals.mana,
         mana_max: vitals.mana_max,
-        weight: BODY_WEIGHT,
+        weight: u16::try_from(carried.weight).unwrap_or(u16::MAX),
         weight_max: u16::try_from(weight_max).unwrap_or(u16::MAX),
         race: match body {
             0x025D | 0x025E => 2,
@@ -4620,6 +4731,7 @@ fn status_details(
         damage_min,
         damage_max,
         armor,
+        gold: carried.gold,
         ..StatusDetails::default()
     }
 }
@@ -9158,13 +9270,14 @@ mod tests {
     }
 
     /// The `0x25` a drop into a container sends, skipping the `0x1D` a lift off the ground
-    /// sends and reading up to the `0x29` that acknowledges the drop.
+    /// sends and the `0x11` a change in carried weight sends, and reading up to the `0x29` that
+    /// acknowledges the drop.
     async fn next_container_item(reader: &mut GameReader) -> Result<ContainedItem, String> {
         let mut shown = None;
         loop {
             match reader.read_packet().await? {
                 ServerPacket::ContainerItem { item, .. } => shown = Some(item),
-                ServerPacket::RemoveEntity { .. } => {}
+                ServerPacket::RemoveEntity { .. } | ServerPacket::MobileStatus { .. } => {}
                 ServerPacket::DropAck => return shown.ok_or("0x29 before any 0x25".to_string()),
                 other => return Err(format!("expected 0x25 and 0x29, got {other:?}")),
             }
@@ -9242,6 +9355,13 @@ mod tests {
             (in_pack.serial, in_pack.amount, in_pack.container),
             (pile, 20, pack)
         );
+        assert!(
+            packets.iter().any(|p| matches!(
+                p,
+                ServerPacket::MobileStatus { details: Some(d), .. } if d.gold == 20
+            )),
+            "the status bar counts the 20 coins: {packets:?}"
+        );
 
         // 5 more, dropped on the player, join those 20 instead of lying beside them. The 5 keep
         // the serial of the 30 they were lifted from; the 25 left get a new one.
@@ -9284,6 +9404,105 @@ mod tests {
             "the 5 coins that joined are gone: {packets:?}"
         );
         assert!(lift_rejects(&packets).is_empty(), "{packets:?}");
+        shard.shutdown_and_wait().await;
+        drop(dir);
+        Ok(())
+    }
+
+    /// What a player carries shows on its status bar; carrying more than its strength allows
+    /// makes each step cost stamina, and a backpack takes at most 550 stones (RFC-0025 §2).
+    #[tokio::test]
+    async fn weight_shows_tires_walkers_and_fills_backpacks() -> Result<(), String> {
+        let (dir, path) = temp_db("weight")?;
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.db_path = Some(path);
+        let (facet, spawn) = cfg.spawn;
+        let heavy = |item_type: &str, graphic, weight| ItemType {
+            item_type: item_type.to_string(),
+            name: item_type.to_lowercase(),
+            graphic,
+            hue: 0,
+            weight,
+        };
+        cfg.item_types = vec![heavy("Anvil", 0x0FAF, 200), heavy("Boulder", 0x1363, 400)];
+        let anvil_at = Point3D::new(spawn.x + 1, spawn.y, spawn.z);
+        let boulder_at = Point3D::new(spawn.x, spawn.y + 1, spawn.z);
+        let place = |item_type: &str, at| ItemPlacement {
+            item_type: item_type.to_string(),
+            facet,
+            at,
+            amount: 1,
+            hue: None,
+        };
+        cfg.items = vec![place("Anvil", anvil_at), place("Boulder", boulder_at)];
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        let (mut reader, ann) = login_entry(shard.local_addr, "Ann", "pw", ver).await?;
+        let on_ground = |at| {
+            ann.ground
+                .iter()
+                .find(|(item, _)| item.pos == at)
+                .map(|(item, _)| item.serial)
+        };
+        let anvil = on_ground(anvil_at).ok_or("the anvil lies by the player")?;
+        let boulder = on_ground(boulder_at).ok_or("the boulder lies by the player")?;
+        while maybe_packet(&mut reader).await?.is_some() {}
+
+        // The anvil goes in the backpack, and the status bar weighs it.
+        lift_part_and_drop(&mut reader, ver, anvil, 1, ann.serial, (0xFFFF, 0xFFFF)).await?;
+        let packets = drain_through(&mut reader, |p| matches!(p, ServerPacket::DropAck)).await?;
+        let details = packets
+            .iter()
+            .find_map(|p| match p {
+                ServerPacket::MobileStatus {
+                    details: Some(d), ..
+                } => Some(*d),
+                _ => None,
+            })
+            .ok_or_else(|| format!("the status bar is sent again: {packets:?}"))?;
+        assert!(details.weight >= 14 + 200, "{details:?}");
+        assert!(details.weight > details.weight_max + 4, "{details:?}");
+
+        // Two steps east: whichever is a step and not a turn costs stamina.
+        for sequence in 0..2 {
+            send(
+                &mut reader,
+                &ClientPacket::MoveRequest {
+                    direction: Direction::East,
+                    running: false,
+                    sequence,
+                    fastwalk_key: 0,
+                },
+            )
+            .await?;
+        }
+        let packets = drain(&mut reader).await?;
+        let stamina = packets
+            .iter()
+            .find_map(|p| match p {
+                ServerPacket::UpdateStamina { stam, stam_max, .. } => Some((*stam, *stam_max)),
+                _ => None,
+            })
+            .ok_or_else(|| format!("an overloaded step costs stamina: {packets:?}"))?;
+        assert!(stamina.0 < stamina.1, "{stamina:?}");
+
+        // 200 and 400 stones are more than a backpack holds: the boulder goes back to the ground.
+        lift_part_and_drop(&mut reader, ver, boulder, 1, ann.serial, (0xFFFF, 0xFFFF)).await?;
+        let packets = drain(&mut reader).await?;
+        assert!(
+            packets.iter().any(|p| matches!(
+                p,
+                ServerPacket::UnicodeMessage { text, .. } if text == CONTAINER_TOO_HEAVY
+            )),
+            "{packets:?}"
+        );
+        assert!(
+            !packets.iter().any(|p| matches!(
+                p,
+                ServerPacket::ContainerItem { item, .. } if item.serial == boulder
+            )),
+            "{packets:?}"
+        );
         shard.shutdown_and_wait().await;
         drop(dir);
         Ok(())

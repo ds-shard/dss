@@ -3150,6 +3150,28 @@ impl EcsrWorld {
         Ok(vitals)
     }
 
+    /// Takes `stam` from `mobile`'s stamina, floored at 0 (walking overloaded, RFC-0025 §2).
+    /// Returns the vitals it now has; a loss that changes nothing records nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `mobile` is not a mobile in this world, or is a ghost.
+    pub fn tire(&mut self, mobile: Serial, stam: u16) -> Result<Vitals, EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        if self.dead(mobile).is_some() {
+            return Err(EcsrError::Dead(mobile));
+        }
+        let before = self.vitals_of(mobile)?;
+        let vitals = Vitals {
+            stam: before.stam.saturating_sub(stam),
+            ..before
+        };
+        if vitals != before {
+            self.set_component(mobile, id, SnapshotComponent::Vitals(vitals));
+        }
+        Ok(vitals)
+    }
+
     /// Units in `item`'s stack: its own `Amount`, else 1.
     ///
     /// # Errors

@@ -292,6 +292,15 @@ pub enum GameCommand {
         /// Mana gained.
         mana: u16,
     },
+    /// A mobile spends stamina: walking while it carries more than it can (RFC-0025 §2). The
+    /// planner works out the loss from the weight; the command carries it, floored at 0.
+    /// Refused for a ghost.
+    Tire {
+        /// Who tires.
+        mobile: Serial,
+        /// Stamina spent.
+        stam: u16,
+    },
     /// `mobile` uses up one unit of `item`: a bandage applied, a potion drunk, food eaten
     /// (basic parity front 8). A stack loses one; the last unit is despawned. The shard checks
     /// that the item is in the mobile's reach before it asks.
@@ -848,6 +857,7 @@ impl GameCommand {
             | Self::Attack { mobile, .. }
             | Self::Resurrect { mobile }
             | Self::Regenerate { mobile, .. }
+            | Self::Tire { mobile, .. }
             | Self::ConsumeItem { mobile, .. }
             | Self::Eat { mobile, .. }
             | Self::GrowHungry { mobile }
@@ -978,6 +988,7 @@ mod tests {
             .actor(),
             Some(mobile)
         );
+        assert_eq!(GameCommand::Tire { mobile, stam: 5 }.actor(), Some(mobile));
         assert_eq!(
             GameCommand::ConsumeItem {
                 mobile,

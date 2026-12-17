@@ -264,6 +264,7 @@ enum CommandKind {
     DecayCorpse = 116,
     SpawnItemIn = 117,
     Regenerate = 118,
+    Tire = 119,
     SpawnCollective = 120,
     SetSocialRelation = 121,
     RemoveSocialRelation = 122,
@@ -319,6 +320,7 @@ impl CommandKind {
             GameCommand::Regenerate { .. } => Self::Regenerate,
             GameCommand::CountMurder { .. } => Self::CountMurder,
             GameCommand::DespawnCreature { .. } => Self::DespawnCreature,
+            GameCommand::Tire { .. } => Self::Tire,
             GameCommand::CreateCharacter { .. } => Self::CreateCharacter,
             GameCommand::LogIn { .. } => Self::LogIn,
             GameCommand::LogOut { .. } => Self::LogOut,
@@ -394,6 +396,7 @@ impl CommandKind {
             116 => Self::DecayCorpse,
             117 => Self::SpawnItemIn,
             118 => Self::Regenerate,
+            119 => Self::Tire,
             120 => Self::SpawnCollective,
             121 => Self::SetSocialRelation,
             122 => Self::RemoveSocialRelation,
@@ -922,6 +925,15 @@ struct RegenerateJson {
     hits: u16,
     stam: u16,
     mana: u16,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "stam": 6, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TireJson {
+    mobile: String,
+    stam: u16,
     result: String,
 }
 
@@ -2149,6 +2161,11 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             mana: *mana,
             result,
         }),
+        GameCommand::Tire { mobile, stam } => serde_json::to_vec(&TireJson {
+            mobile: mobile.to_string(),
+            stam: *stam,
+            result,
+        }),
         GameCommand::CreateCharacter {
             account,
             slot,
@@ -2814,6 +2831,16 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                     hits: json.hits,
                     stam: json.stam,
                     mana: json.mana,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::Tire => {
+            let json: TireJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::Tire {
+                    mobile: serial(&json.mobile)?,
+                    stam: json.stam,
                 },
                 result: result(&json.result)?,
             }
