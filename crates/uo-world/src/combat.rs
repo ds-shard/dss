@@ -476,7 +476,6 @@ mod tests {
     }
 
     #[test]
-    fn only_a_calm_or_aggressive_creature_without_a_combatant_fights_back() {
     fn a_creature_in_reach_turns_to_face_its_combatant_before_it_swings() {
         let (mut world, player, _) = world_with_two(1);
         let creature = rabbit(&mut world, Point3D::new(101, 101, 0), Temper::Calm);
@@ -508,7 +507,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_calm_creature_without_a_combatant_fights_back() {
+    fn only_a_calm_or_aggressive_creature_without_a_combatant_fights_back() {
         let (mut world, player, other) = world_with_two(1);
         let calm = rabbit(&mut world, Point3D::new(101, 101, 0), Temper::Calm);
         let timid = rabbit(&mut world, Point3D::new(99, 99, 0), Temper::Timid);
