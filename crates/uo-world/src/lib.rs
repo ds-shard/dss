@@ -51,6 +51,7 @@ mod loot;
 pub mod metrics;
 pub mod minds;
 mod replay;
+mod weapons;
 
 use accounts::{
     AfterCheck, CheckOutcome, CheckRequest, PasswordCheck, PasswordDigest, credential_problem,
@@ -2644,8 +2645,9 @@ impl ShardState {
                 combat::Action::Swing {
                     attacker,
                     defender,
+                    action,
                     damage,
-                } => self.swing(attacker, defender, damage).await,
+                } => self.swing(attacker, defender, action, damage).await,
                 combat::Action::Chase(step) => {
                     let mobile = step.mobile;
                     let in_view_before = self
@@ -2695,7 +2697,13 @@ impl ShardState {
     /// the rest. A blow that lands plays the attacker's attack sound, the defender's hurt sound
     /// and its flinch (`0x54`, `0x6E`); a killing blow plays its death sound instead. A
     /// creature struck down is removed from view (`0x1D`).
-    async fn swing(&mut self, attacker: Serial, defender: Serial, damage: Option<u16>) {
+    async fn swing(
+        &mut self,
+        attacker: Serial,
+        defender: Serial,
+        action: u16,
+        damage: Option<u16>,
+    ) {
         let Ok(swinger) = self.world.mobile_snapshot(attacker) else {
             return;
         };
@@ -2703,13 +2711,21 @@ impl ShardState {
             self.send_packet(session, ServerPacket::Swing { attacker, defender })
                 .await;
         }
-        self.animate(&swinger, bodies::swing(swinger.body)).await;
+        self.animate(
+            &swinger,
+            bodies::Animation {
+                action,
+                frames: bodies::swing(swinger.body).frames,
+            },
+        )
+        .await;
         let chance = combat::hit_chance(&self.world, attacker, defender);
         let difficulty = gains::Difficulty::Direct {
             chance,
             success: damage.is_some(),
         };
-        self.use_skill(attacker, gains::WRESTLING, difficulty).await;
+        let weapon_skill = weapons::wielded(&self.world, attacker).skill;
+        self.use_skill(attacker, weapon_skill, difficulty).await;
         let Some(damage) = damage else {
             return;
         };
@@ -3533,7 +3549,12 @@ impl ShardState {
                 hits: vitals.hits,
                 hits_max: vitals.hits_max,
                 can_rename: false,
-                details: Some(status_details(seen.body, stats, &vitals)),
+                details: Some(status_details(
+                    seen.body,
+                    stats,
+                    &vitals,
+                    combat::status_damage(&self.world, target),
+                )),
             }
         } else {
             let (hits, hits_max) = hidden_hits(vitals.hits, vitals.hits_max);
@@ -3892,8 +3913,6 @@ const FOLLOWERS_MAX: u8 = 5;
 
 /// Hits as another player's status bar shows them: out of 25, rounded up so a living mobile
 /// never shows as dead.
-/// The `0x6E` action of a bare-handed swing by `body` (ModernUO): wrestling (31) for a human
-/// body, an attack (4) for a monster body (below `0xC8`), and an attack (5) for an animal.
 fn hidden_hits(hits: u16, hits_max: u16) -> (u16, u16) {
     if hits_max == 0 {
         return (0, HIDDEN_HITS_MAX);
@@ -3906,9 +3925,15 @@ fn hidden_hits(hits: u16, hits_max: u16) -> (u16, u16) {
     )
 }
 
-/// The details of the player's own status bar. Gold, armor, resistances and carried items are
-/// not modeled yet, so they read `0` and the weight is the body's.
-fn status_details(body: u16, stats: Stats, vitals: &uo_ecsr::Vitals) -> StatusDetails {
+/// The details of the player's own status bar, with the damage range of what it wields. Gold,
+/// armor, resistances and carried items are not modeled yet, so they read `0` and the weight
+/// is the body's.
+fn status_details(
+    body: u16,
+    stats: Stats,
+    vitals: &uo_ecsr::Vitals,
+    (damage_min, damage_max): (u16, u16),
+) -> StatusDetails {
     // ModernUO (Mondain's Legacy on): 40 + 3.5 per point of strength.
     let weight_max = 40 + u32::from(stats.str_val) * 7 / 2;
     StatusDetails {
@@ -3929,6 +3954,8 @@ fn status_details(body: u16, stats: Stats, vitals: &uo_ecsr::Vitals) -> StatusDe
         },
         stat_cap: STAT_CAP,
         followers_max: FOLLOWERS_MAX,
+        damage_min,
+        damage_max,
         ..StatusDetails::default()
     }
 }
@@ -4227,7 +4254,9 @@ mod tests {
         };
         sent(&mut rx);
 
-        state.swing(player, rabbit, Some(1)).await;
+        state
+            .swing(player, rabbit, bodies::swing(0x190).action, Some(1))
+            .await;
         let packets = sent(&mut rx);
         let animations: Vec<(Serial, u16, u16)> = packets
             .iter()
@@ -4251,7 +4280,9 @@ mod tests {
             .collect();
         assert_eq!(sounds, [0xCA], "bare hands are silent, the rabbit squeals");
 
-        state.swing(rabbit, player, Some(1)).await;
+        state
+            .swing(rabbit, player, bodies::swing(0xCD).action, Some(1))
+            .await;
         let packets = sent(&mut rx);
         let animations: Vec<(Serial, u16, u16)> = packets
             .iter()

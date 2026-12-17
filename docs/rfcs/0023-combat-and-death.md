@@ -36,10 +36,10 @@ A miss changes nothing in the world, so it is not a command: the attacker swings
 - its combatant is in the spatial grid (online), on its facet, within `MELEE_REACH`, with hits left;
 - its swing is due. A swing that is due while the target is out of reach waits for it, so a player who closes in strikes at once.
 
-After a swing the next one is due `swing_ticks(stamina)` later: `6000 / (stamina + 100)` ticks at 20 Hz, 1.5 s at 100 stamina and 3 s at none, which is ModernUO's pre-AOS formula for bare hands (speed 50). Rolls come from a hash of the attacker's serial and the tick, as the wander planner's do:
+After a swing the next one is due `swing_ticks(stamina, speed)` later: `300000 / ((stamina + 100) × speed)` ticks at 20 Hz, ModernUO's pre-AOS delay, where `speed` is the wielded weapon's (§7). Bare hands have speed 50: 1.5 s at 100 stamina and 3 s at none. Rolls come from a hash of the attacker's serial and the tick, as the wander planner's do:
 
-- **To hit:** `(attack + 50) / (2 × (defend + 50))` in whole skill points, at least 2 %, where both are the Wrestling skill (id 43) until weapons choose their own skill in phase 3.
-- **Damage:** 1 to 8 (ModernUO's fists), scaled by Tactics (id 27) as `× (tactics + 50) / 100` and plus `strength / 25`, at least 1.
+- **To hit:** `(attack + 50) / (2 × (defend + 50))` in whole skill points, at least 2 %, where each side uses the skill of the weapon it wields (§7), Wrestling (id 43) for bare hands.
+- **Damage:** the wielded weapon's range (1 to 8 for bare hands), scaled by Tactics (id 27) as `× (tactics + 50) / 100` and plus `strength / 25`, then halved unless a person (a character or a guest) strikes a creature, as ModernUO's pre-AOS `ComputeDamage` does, and at least 1.
 
 ### 4. Creatures fight back, and chase
 
@@ -50,9 +50,10 @@ A creature whose combatant is out of reach steps towards it every `RUN_PERIOD` (
 ### 5. What players see
 
 - `0x05` (Attack Request) from the client becomes an `Attack`; the shard answers `0xAA` (Attack OK) with the combatant, or `0` when it was refused.
-- On every swing, hit or miss, the attacker's session gets `0x2F` (Swing) and every player who has the attacker in view gets its attack animation, `0x6E`: action 31 (wrestle) for human bodies, 5 for animals, 4 for monsters (`bodies::BodyKind`: the human and elf bodies by number, other bodies below `0xC8` are monsters, the rest animals). The client turns its own player to face the defender on `0x2F`; a creature in reach that faces elsewhere first turns with a `Move` (`combat::Action::Face`), so others see it face what it hits.
+- On every swing, hit or miss, the attacker's session gets `0x2F` (Swing) and every player who has the attacker in view gets its attack animation, `0x6E`: the wielded weapon's swing for human bodies (§7, 31 wrestle for bare hands), 5 for animals, 4 for monsters (`bodies::BodyKind`: the human and elf bodies by number, other bodies below `0xC8` are monsters, the rest animals). The client turns its own player to face the defender on `0x2F`; a creature in reach that faces elsewhere first turns with a `Move` (`combat::Action::Face`), so others see it face what it hits.
 - A hit also plays the struck mobile's flinch for everyone who sees it, `0x6E` action 20 (5 frames) for humans, 7 for animals, 10 (4 frames) for monsters, as ModernUO's `PlayHurtAnimation`, unless the blow kills it.
 - **Sounds** (`0x54`, at the mobile's tile, to everyone who sees it) come from `bodies::sounds`, a body table that ModernUO's creatures fill from a base sound: attack `base + 2`, hurt `base + 3`, death `base + 4`. A hit plays the attacker's attack sound and the defender's hurt sound; a miss plays nothing. Bare hands have no sound of their own, and people have no attack or hurt sound, so a fistfight is silent until someone dies: a person's death cry is one of `0x314..=0x317` for a female body or `0x423..=0x427` for a male one, picked from the defender's serial and the tick (the planner's roll, never replayed). The table starts with the creatures the shard spawns (the rabbit and the cat); a body not in it is silent.
+- The player's own status bar (`0x11`) shows the damage range of what it wields, scaled by Tactics and Strength as a blow is (ModernUO `GetStatusDamage`, not halved).
 - A hit sends `0x0B` (Damage, the number over the defender's head) to the attacker and the defender, and `0xA1` (Update Hits) to the defender with its real hits and to everyone else who sees it with hits out of 25, as the status bar hides them (RFC-0016).
 - A creature that dies in phase 1 is removed from view (`0x1D`) like any despawn.
 
@@ -67,15 +68,21 @@ A blow that brings the defender to 0 hits kills it, inside the same `Strike`, so
 - **Who sees a ghost:** as ModernUO's `Mobile.CanSee`, a ghost sees everyone, and the living see a ghost only while it is in war mode (it manifests). Who saw the mobile die and still sees it gets the ghost through `0x78`; the living get `0x1D` instead, and the new ghost's own player is sent the ghosts around it. A ghost that enters war mode is sent to the living in view (`0x78`) and removed from them when it leaves war mode (`0x1D`); anyone else who sees a mobile change its war mode gets its new stance through `0x77`. Every `0x78`, `0x77` and status request goes through the same check, so a living player never gets a ghost that does not manifest as it walks into view. Everyone who saw the death hears the death cry (`0x54`), ghost or not.
 - **Resurrection:** a ghost whose move succeeds within `ANKH_RANGE` (2 tiles) of an ankh (a ground item of the item type `ankh`, placed with RFC-0021's `[[items]]`) is resurrected by `Resurrect { mobile }` (`CommandKind` 115): the body comes back from `Dead`, `Dead` is removed, hits are set to a tenth of the maximum (at least 1) and the robe stays on. Its session gets `0x2C` (action 1) and `0x20`, and `0x1D` for the ghosts around it that do not manifest; others get `0x78`. It needs no NPC and no gump; a healer and the resurrection gump come later.
 
-### 7. Phase 3
+### 7. Weapons (phase 3)
 
-Weapons (an item on the one- or two-handed layer picks the skill, speed, damage and animation), armor, regeneration of hits and stamina, skill gains from fighting, notoriety (who may attack whom, criminals, guards), weapon sounds, and hits for creatures from their spawn rules instead of the default 100.
+A weapon is known by its graphic, as a container is by its gump: `uo-world`'s `weapons.rs` lists the classic melee weapons (swords, axes, polearms, maces, staves, daggers, krysses, spears and forks), both facings of each, with ModernUO's pre-AOS values: the skill (Swordsmanship 40, Mace Fighting 41, Fencing 42), the speed, the damage range and the `0x6E` swing of a human body (slash, thrust or bash, one- or two-handed). The first item on the mobile's one- or two-handed layer that the table knows is its weapon; anything else (a shield, nothing) leaves bare hands: Wrestling, speed 50, 1 to 8, action 31.
+
+The table is not world state and nothing in the op-log names it: the planner reads it when a mobile swings, and the damage it rolled travels in `Strike` as before, so old logs replay unchanged and a later change to a weapon's values never makes a replay diverge. Ranged weapons (bows and crossbows) wait for line of sight and ammunition.
 
 ### 8. Loot (2026-12-16)
 
 A spawn rule (RFC-0019) can list loot: lines of an item type, a chance in percent and an amount range (`loot = [{ type = "GoldCoin", min = 10, max = 25 }]` in `[[creatures]]`). When `Strike` kills a creature and makes its corpse, the shard finds the creature's rule the way the spawner counts it (home tile, temper, facet, name and body), rolls each line on `mix(corpse ^ tick ^ salt ^ line)` and fills the corpse with one `SpawnItemIn { item_type, container, at, amount, hue }` (`CommandKind` 117) per line that comes up, before anyone is shown the corpse. The command carries the amount and the spot in the corpse gump it rolled, so a replay never rolls (invariant 2). A line whose type the world does not define gives nothing, and a rule changed since the creature spawned gives no loot. The gold coin (`GoldCoin`, graphic `0x0EED`, weightless) is defined by the shard when a rule loots it and the config does not define it. The default undead carry gold: skeletons 10 to 25 coins, zombies 15 to 35.
 
 A corpse opens with double-click like any container, and what it holds is lifted out as from any container on the ground in reach (RFC-0021); the corpse itself still cannot be lifted. Players' corpses get no loot. Item loot beyond gold (bones, reagents, weapons) waits for those item types; looting rights (who may take from whose corpse) wait for notoriety.
+
+### 9. Later in phase 3
+
+Armor, regeneration of hits and stamina, skill gains from fighting, notoriety (who may attack whom, criminals, guards), weapon sounds (each weapon's hit and miss sounds join the table), and hits for creatures from their spawn rules instead of the default 100.
 
 ## Invariants
 
