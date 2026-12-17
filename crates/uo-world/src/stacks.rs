@@ -1,4 +1,4 @@
-//! Stacks (RFC-0024 §1): which items stack, and which stack a drop joins.
+//! Stacks (RFC-0025 §1): which items stack, and which stack a drop joins.
 //!
 //! Whether a graphic stacks is the client's own tile data (the `Generic` flag that ClassicUO and
 //! ModernUO read as stackable). Without tile data the shard knows only gold coins. The decision

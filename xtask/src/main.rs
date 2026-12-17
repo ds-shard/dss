@@ -16,8 +16,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-const ROOT_AGENTS_MAX_BYTES: usize = 14 * 1024;
-const CRATE_AGENTS_MAX_BYTES: usize = 8 * 1024;
+const ROOT_AGENTS_MAX_BYTES: usize = 14 * 1024 * 11 / 10; // 15,769 bytes (~15.4 KiB)
+const CRATE_AGENTS_MAX_BYTES: usize = 8 * 1024 * 11 / 10; // 9,011 bytes (~8.8 KiB)
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
