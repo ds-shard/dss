@@ -16,7 +16,16 @@ use uo_types::packet_table::{
 };
 use uo_types::{
     Capabilities, ClientVersion, Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock,
+    Stat,
 };
+
+/// `0xBF` subcommand a client sends when a stat's lock arrow changes (`0x1A`): a stat byte
+/// and a lock byte.
+pub const STAT_LOCK_SUBCOMMAND: u16 = 0x001A;
+/// `0xBF` subcommand of the extended stats a server sends (`0x19`); its type byte says which.
+pub const EXTENDED_STATS_SUBCOMMAND: u16 = 0x0019;
+/// Type of [`EXTENDED_STATS_SUBCOMMAND`] that carries the stat locks (`2`).
+const STAT_LOCKS_TYPE: u8 = 2;
 
 use crate::codec::{PacketReader, PacketWriter, ProtocolError};
 
@@ -601,6 +610,14 @@ pub enum ClientPacket {
         /// Bits the client announces it supports.
         announced: Capabilities,
     },
+    /// `0xBF` sub [`STAT_LOCK_SUBCOMMAND`] (7 bytes): the arrow beside a stat in the status gump
+    /// was changed (RFC-0015 §5).
+    StatLockRequest {
+        /// The stat.
+        stat: Stat,
+        /// The new lock.
+        lock: SkillLock,
+    },
     /// `0xBF` (dynamic): General Information subcommand packet.
     GeneralInfo {
         /// Big-endian subcommand ID (e.g. `0x05` ScreenSize, `0x0B` ClientLanguage).
@@ -724,6 +741,14 @@ pub enum ServerPacket {
     CapabilitiesAccepted {
         /// Announced bits the server accepted.
         accepted: Capabilities,
+    },
+    /// `0xBF` sub [`EXTENDED_STATS_SUBCOMMAND`] type `2` (12 bytes): the player's own stat locks,
+    /// as the arrows of the status gump show them (RFC-0015 §5).
+    StatLocks {
+        /// The player's mobile.
+        serial: Serial,
+        /// The locks of Str, Dex and Int.
+        locks: [SkillLock; 3],
     },
     /// `0xBF` sub `0x08` (6 bytes): Map / Facet Change.
     MapChange {
@@ -1169,6 +1194,20 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
                     announced: read_capabilities(&mut r)?,
                 });
             }
+            if subcommand == STAT_LOCK_SUBCOMMAND {
+                let raw_stat = r.read_u8()?;
+                let stat = Stat::from_wire(raw_stat).ok_or(ProtocolError::FieldOutOfRange {
+                    field: "0xBF 0x1A stat",
+                    value: u32::from(raw_stat),
+                })?;
+                let raw_lock = r.read_u8()?;
+                let lock =
+                    SkillLock::from_wire(raw_lock).ok_or(ProtocolError::FieldOutOfRange {
+                        field: "0xBF 0x1A stat lock",
+                        value: u32::from(raw_lock),
+                    })?;
+                return Ok(ClientPacket::StatLockRequest { stat, lock });
+            }
             let payload = r.read_bytes(r.remaining())?.to_vec();
             Ok(ClientPacket::GeneralInfo {
                 subcommand,
@@ -1508,6 +1547,13 @@ pub fn encode_client_packet(pkt: &ClientPacket) -> Result<Vec<u8>, ProtocolError
             w.write_u8(lock.to_wire());
             w.finish()
         }
+        ClientPacket::StatLockRequest { stat, lock } => {
+            let mut w = PacketWriter::dynamic(0xBF, 7);
+            w.write_u16_be(STAT_LOCK_SUBCOMMAND);
+            w.write_u8(stat.to_wire());
+            w.write_u8(lock.to_wire());
+            w.finish()
+        }
         ClientPacket::UnicodeSpeechRequest {
             speech_type,
             hue,
@@ -1694,6 +1740,16 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
             w.finish()
         }
         ServerPacket::CapabilitiesAccepted { accepted } => encode_capabilities(*accepted),
+        ServerPacket::StatLocks { serial, locks } => {
+            let mut w = PacketWriter::dynamic(0xBF, 12);
+            w.write_u16_be(EXTENDED_STATS_SUBCOMMAND);
+            w.write_u8(STAT_LOCKS_TYPE);
+            w.write_serial(*serial);
+            w.write_u8(0); // no gump refresh asked
+            let [strength, dexterity, intelligence] = locks.map(SkillLock::to_wire);
+            w.write_u8(strength << 4 | dexterity << 2 | intelligence);
+            w.finish()
+        }
         ServerPacket::MapChange { facet } => {
             let mut w = PacketWriter::dynamic(0xBF, 6);
             w.write_u16_be(0x0008);
@@ -2539,6 +2595,21 @@ pub fn decode_server_packet(
             } else if sub == CAPABILITIES_SUBCOMMAND {
                 Ok(ServerPacket::CapabilitiesAccepted {
                     accepted: read_capabilities(&mut r)?,
+                })
+            } else if sub == EXTENDED_STATS_SUBCOMMAND && r.read_u8()? == STAT_LOCKS_TYPE {
+                let serial = r.read_serial()?;
+                let _refresh = r.read_u8()?;
+                let bits = r.read_u8()?;
+                let lock = |shift: u8| {
+                    let raw = (bits >> shift) & 3;
+                    SkillLock::from_wire(raw).ok_or(ProtocolError::FieldOutOfRange {
+                        field: "0xBF 0x19 stat lock",
+                        value: u32::from(raw),
+                    })
+                };
+                Ok(ServerPacket::StatLocks {
+                    serial,
+                    locks: [lock(4)?, lock(2)?, lock(0)?],
                 })
             } else {
                 Err(ProtocolError::UnexpectedPacketId {
@@ -4226,6 +4297,52 @@ mod tests {
             decode_server_packet(&long, ClientVersion::DEFAULT_CLASSIC_UO),
             Err(ProtocolError::FieldOutOfRange { value: 5, .. })
         ));
+    }
+
+    #[test]
+    fn a_stat_lock_arrow_is_0xbf_0x1a_and_the_answer_0xbf_0x19_type_2() {
+        let request = ClientPacket::StatLockRequest {
+            stat: Stat::Dex,
+            lock: SkillLock::Down,
+        };
+        let wire = encode_client_packet(&request).expect("encode");
+        assert_eq!(wire, vec![0xBF, 0x00, 0x07, 0x00, 0x1A, 0x01, 0x01]);
+        assert_eq!(decode_client_packet(&wire).expect("decode"), request);
+        assert!(
+            decode_client_packet(&[0xBF, 0x00, 0x07, 0x00, 0x1A, 0x03, 0x00]).is_err(),
+            "no fourth stat"
+        );
+        assert!(
+            decode_client_packet(&[0xBF, 0x00, 0x07, 0x00, 0x1A, 0x00, 0x03]).is_err(),
+            "no fourth lock"
+        );
+
+        let locks = ServerPacket::StatLocks {
+            serial: Serial::new(0x0000_0002),
+            locks: [SkillLock::Up, SkillLock::Down, SkillLock::Locked],
+        };
+        let wire = encode_server_packet(&locks).expect("encode");
+        assert_eq!(
+            wire,
+            vec![
+                0xBF,
+                0x00,
+                0x0C,
+                0x00,
+                0x19,
+                0x02,
+                0x00,
+                0x00,
+                0x00,
+                0x02,
+                0x00,
+                0b0000_0110
+            ]
+        );
+        assert_eq!(
+            decode_server_packet(&wire, ClientVersion::DEFAULT_CLASSIC_UO).expect("decode"),
+            locks
+        );
     }
 
     #[test]

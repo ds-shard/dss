@@ -171,6 +171,10 @@ pub(crate) fn execute(
             .gain_skill(*mobile, *skill, *amount, *lower)
             .map(|_| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::SetStatLock { mobile, stat, lock } => world
+            .set_stat_lock(*mobile, *stat, *lock)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::GainStat {
             mobile,
             stat,

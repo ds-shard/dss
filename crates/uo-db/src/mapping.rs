@@ -20,8 +20,8 @@ use uo_ecsr::{
     Crisis, CrisisStage, Dead, EquipSlot, Facing, Hue, LiftOrigin, MATERIAL_SCALE_MAX,
     MAX_SEAL_QUALITY, MarkKind, MaterialProps, MaterialState, Mind, MindTier, MirrorPhase,
     MirrorSpirit, Name, OPINION_MAX, OPINION_MIN, PlayerCharacter, Position, RelationData,
-    RelationKind, SkillValue, Skills, SnapshotComponent, Stats, Temper, TerrainMark, Vitals,
-    WarMode, Weight,
+    RelationKind, SkillValue, Skills, SnapshotComponent, StatLocks, Stats, Temper, TerrainMark,
+    Vitals, WarMode, Weight,
 };
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, SKILL_COUNT, Serial, SkillLock};
 
@@ -426,6 +426,16 @@ struct PlayerCharacterJson {
 struct DeadJson {
     body: u16,
     hue: u16,
+}
+
+/// `{"str": "up", "dex": "down", "int": "locked"}`: the lock arrows of a mobile's stats
+/// (RFC-0015 §5), named as skill locks are.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StatLocksJson {
+    str: String,
+    dex: String,
+    int: String,
 }
 
 /// `{"home": {"x": 1495, "y": 1629, "z": 10}, "range": 8, "temper": "timid"}`; `temper` is
@@ -938,6 +948,28 @@ impl ComponentJson for DeadJson {
     }
 }
 
+impl ComponentJson for StatLocksJson {
+    type Domain = StatLocks;
+
+    fn from_domain(value: &StatLocks) -> Self {
+        let [str, dex, int] = value.0.map(|lock| skill_lock_name(lock).to_string());
+        Self { str, dex, int }
+    }
+
+    fn into_domain(self, context: &str) -> Result<StatLocks, DbError> {
+        let lock = |name: &str| {
+            skill_lock_from_name(name).ok_or_else(|| {
+                DbError::invalid(context, format_args!("unknown stat lock {name:?}"))
+            })
+        };
+        Ok(StatLocks([
+            lock(&self.str)?,
+            lock(&self.dex)?,
+            lock(&self.int)?,
+        ]))
+    }
+}
+
 impl ComponentJson for MirrorSpiritJson {
     type Domain = MirrorSpirit;
 
@@ -1264,6 +1296,7 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::TerrainMark(value) => encode::<TerrainMarkJson>(value),
         SnapshotComponent::MirrorSpirit(value) => encode::<MirrorSpiritJson>(value),
         SnapshotComponent::Dead(value) => encode::<DeadJson>(value),
+        SnapshotComponent::StatLocks(value) => encode::<StatLocksJson>(value),
     }
 }
 
@@ -1320,6 +1353,7 @@ pub(crate) fn decode_component(
             decode::<MirrorSpiritJson>(json, context).map(SnapshotComponent::MirrorSpirit)
         }
         "Dead" => decode::<DeadJson>(json, context).map(SnapshotComponent::Dead),
+        "StatLocks" => decode::<StatLocksJson>(json, context).map(SnapshotComponent::StatLocks),
         other => Err(DbError::invalid(
             context,
             format_args!("unknown component type {other:?}"),

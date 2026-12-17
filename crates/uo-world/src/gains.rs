@@ -586,4 +586,44 @@ mod tests {
         assert!(train_stats(&mut world, &mut gains, ann, 13, 0..2 * STAT_GAIN_DELAY).is_empty());
         assert_eq!(world.stats_of(ann).expect("stats"), Some(capped));
     }
+
+    #[test]
+    fn a_locked_stat_holds_and_one_set_to_fall_makes_room() {
+        let mut world = EcsrWorld::new();
+        let ann = hero(&mut world);
+        world
+            .set_stats(
+                ann,
+                Stats {
+                    str_val: 90,
+                    dex_val: 80,
+                    int_val: 55,
+                },
+            )
+            .expect("stats");
+        world
+            .set_stat_lock(ann, Stat::Dex, SkillLock::Locked)
+            .expect("lock");
+        world
+            .set_stat_lock(ann, Stat::Int, SkillLock::Down)
+            .expect("lock");
+        let mut gains = StatGains::default();
+        let rose = train_stats(
+            &mut world,
+            &mut gains,
+            ann,
+            WRESTLING,
+            0..3 * STAT_GAIN_DELAY,
+        );
+        assert!(!rose.is_empty());
+        assert!(rose.iter().all(|(_, stat)| *stat == Stat::Str), "{rose:?}");
+        let stats = world.stats_of(ann).expect("stats").expect("own stats");
+        assert_eq!(stats.dex_val, 80, "Dex is locked");
+        assert_eq!(
+            stats.total(),
+            225,
+            "at the cap, Int gave a point for each of Str's"
+        );
+        assert_eq!(stats.str_val, 90 + u16::try_from(rose.len()).expect("few"));
+    }
 }

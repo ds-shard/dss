@@ -184,6 +184,11 @@ async fn act(state: &mut ShardState, rng: &mut Rng, cast: &mut Cast) {
             None => return,
         },
         7 if rng.coin() => match rng.pick(&cast.characters) {
+            Some(mobile) if rng.coin() => GameCommand::SetStatLock {
+                mobile,
+                stat: rng.pick(&Stat::ALL).unwrap_or(Stat::Str),
+                lock: rng.pick(&SkillLock::ALL).unwrap_or_default(),
+            },
             Some(mobile) => GameCommand::GainStat {
                 mobile,
                 stat: rng.pick(&Stat::ALL).unwrap_or(Stat::Str),

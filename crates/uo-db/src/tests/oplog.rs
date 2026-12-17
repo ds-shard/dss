@@ -885,6 +885,14 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             },
             Ok(()),
         ),
+        record(
+            GameCommand::SetStatLock {
+                mobile,
+                stat: Stat::Int,
+                lock: SkillLock::Down,
+            },
+            Ok(()),
+        ),
     ]
 }
 
@@ -1021,10 +1029,10 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
         [
             100, 102, 102, 103, 113, 113, 114, 115, 116, 101, 104, 105, 106, 104, 107, 108, 109,
             110, 111, 111, 112, 160, 161, 162, 163, 164, 140, 141, 142, 143, 120, 121, 122, 123,
-            124, 125, 150, 151, 152, 153, 170, 171
+            124, 125, 150, 151, 152, 153, 170, 171, 172
         ]
     );
-    let payloads: Vec<String> = (1..=42).map(|id| payload_of(&db, id)).collect();
+    let payloads: Vec<String> = (1..=43).map(|id| payload_of(&db, id)).collect();
     assert_eq!(
         payloads,
         [
@@ -1107,6 +1115,7 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             r#"{"chronicler":"0x00000003","facet":0,"at":{"x":1495,"y":1629,"z":10},"title":"Chronicle of Britain","body":"Hero stood firm.","source_op_id":99,"result":"ok"}"#,
             r#"{"mobile":"0x00000001","skill":43,"amount":3,"lower":true,"result":"ok"}"#,
             r#"{"mobile":"0x00000001","stat":1,"atrophy":true,"result":"ok"}"#,
+            r#"{"mobile":"0x00000001","stat":2,"lock":1,"result":"ok"}"#,
         ]
     );
     Ok(())
