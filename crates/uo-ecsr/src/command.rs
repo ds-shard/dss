@@ -317,6 +317,25 @@ pub enum GameCommand {
         /// Mana restored.
         mana: u16,
     },
+    /// `mobile` eats one unit of `item` (basic parity front 8): it is `fill` less hungry, up
+    /// to full, and gets `stam` stamina back. The shard knows how filling the food is and
+    /// rolled the stamina; refused for a ghost or a mobile already full.
+    Eat {
+        /// Who eats.
+        mobile: Serial,
+        /// The food, one unit of which is used up.
+        item: Serial,
+        /// How much less hungry it gets.
+        fill: u8,
+        /// Stamina it gets back.
+        stam: u16,
+    },
+    /// `mobile` grows one step hungrier with time (ModernUO's food decay, basic parity front
+    /// 8). Refused once it is starving.
+    GrowHungry {
+        /// Who grows hungry.
+        mobile: Serial,
+    },
     /// A corpse decays: it and everything in it are despawned (RFC-0023).
     DecayCorpse {
         /// The corpse.
@@ -814,6 +833,8 @@ impl GameCommand {
             | Self::Resurrect { mobile }
             | Self::Regenerate { mobile, .. }
             | Self::ConsumeItem { mobile, .. }
+            | Self::Eat { mobile, .. }
+            | Self::GrowHungry { mobile }
             | Self::LiftItem { mobile, .. }
             | Self::DropItem { mobile, .. }
             | Self::ReturnHeldItem { mobile }
@@ -959,6 +980,17 @@ mod tests {
             .actor(),
             Some(mobile)
         );
+        assert_eq!(
+            GameCommand::Eat {
+                mobile,
+                item: Serial::new(0x4000_0001),
+                fill: 3,
+                stam: 7,
+            }
+            .actor(),
+            Some(mobile)
+        );
+        assert_eq!(GameCommand::GrowHungry { mobile }.actor(), Some(mobile));
         assert_eq!(
             GameCommand::GainSkill {
                 mobile,
