@@ -963,6 +963,23 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             GameCommand::GrowHungry { mobile },
             Err(CommandRejection::Failed),
         ),
+        record(
+            GameCommand::SpawnNpc {
+                name: "Ada the banker".to_string(),
+                body: 0x0191,
+                hue: 0x83EA,
+                facet: Facet::Felucca,
+                at: Point3D::new(1494, 1627, 10),
+                home: Point3D::new(1494, 1627, 10),
+                range: 1,
+                outfit: vec![WornLook {
+                    layer: Layer::Shirt,
+                    graphic: 0x1EFD,
+                    hue: 0x35,
+                }],
+            },
+            Ok(()),
+        ),
     ]
 }
 
@@ -1100,9 +1117,10 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             100, 102, 102, 103, 113, 113, 114, 115, 116, 117, 117, 118, 119, 101, 104, 105, 106,
             104, 107, 108, 109, 110, 111, 111, 112, 160, 161, 162, 163, 164, 140, 141, 142, 143,
             120, 121, 122, 123, 124, 125, 150, 151, 152, 153, 170, 171, 172, 180, 181, 182, 183,
+            190,
         ]
     );
-    let payloads: Vec<String> = (1..=51).map(|id| payload_of(&db, id)).collect();
+    let payloads: Vec<String> = (1..=52).map(|id| payload_of(&db, id)).collect();
     assert_eq!(
         payloads,
         [
@@ -1204,6 +1222,11 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             ),
             r#"{"mobile":"0x00000001","item":"0x40000003","fill":3,"stam":7,"result":"ok"}"#,
             r#"{"mobile":"0x00000001","result":"failed"}"#,
+            concat!(
+                r#"{"name":"Ada the banker","body":401,"hue":33770,"facet":0,"#,
+                r#""at":{"x":1494,"y":1627,"z":10},"home":{"x":1494,"y":1627,"z":10},"range":1,"#,
+                r#""outfit":[{"layer":5,"graphic":7933,"hue":53}],"result":"ok"}"#
+            ),
         ]
     );
     Ok(())

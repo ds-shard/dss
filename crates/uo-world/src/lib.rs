@@ -36,6 +36,7 @@ use uo_types::{
 mod accounts;
 mod appearance;
 mod armor;
+mod bank;
 mod bodies;
 pub mod chronicler;
 mod combat;
@@ -53,6 +54,7 @@ mod login_guard;
 mod loot;
 pub mod metrics;
 pub mod minds;
+mod npcs;
 mod regen;
 mod regions;
 mod replay;
@@ -84,10 +86,11 @@ pub use minds::{
     MindBudgetConfig, MindDecision, MindProvider, MindScheduler, ObservationDigest, RulesProvider,
     WakeEntry, WakeMetrics, WakeReason,
 };
+pub use npcs::{NpcRole, NpcSpawn, default_outfit};
 pub use replay::{Divergence, ReplayReport, replay_op_log, replay_op_log_from};
 pub use sky::{Season, SkyConfig};
 pub use uo_db::{Branch, Fork, Retention};
-pub use uo_ecsr::{CreatureStats, DamageRange, Stats, Temper, is_valid_prefab_name};
+pub use uo_ecsr::{CreatureStats, DamageRange, Stats, Temper, WornLook, is_valid_prefab_name};
 
 /// Default Felucca spawn point (Britain / New Haven plaza).
 pub const DEFAULT_SPAWN_POS: Point3D = Point3D::new(1495, 1629, 10);
@@ -163,6 +166,8 @@ pub struct ShardConfig {
     pub item_types: Vec<ItemType>,
     /// Items the shard keeps lying on the ground, by type (RFC-0021). Empty by default.
     pub items: Vec<ItemPlacement>,
+    /// People the shard keeps at their posts, bankers among them (RFC-0026). Empty by default.
+    pub npcs: Vec<NpcSpawn>,
     /// Accounts and characters made at boot when missing; the characters through logged
     /// commands, so a replay from the boot checkpoint covers them (a test shard's testers,
     /// notatree-cuo RFC-0002 §4). Needs [`Self::db_path`] when not empty.
@@ -190,6 +195,7 @@ impl Default for ShardConfig {
             creatures: Vec::new(),
             item_types: Vec::new(),
             items: Vec::new(),
+            npcs: Vec::new(),
             seed_accounts: Vec::new(),
             sky: SkyConfig::default(),
         }
@@ -554,6 +560,8 @@ struct SessionState {
     expected_move_seq: MoveSequence,
     /// Containers this client opened (`0x24`), which get `0x25` and `0x1D` as items move.
     open_containers: BTreeSet<Serial>,
+    /// The banker this player asked for its bank box, while the box is open (RFC-0025 §3).
+    bank_with: Option<Serial>,
     /// Capability bits the client announced after `0x91`; the first announcement counts.
     announced_capabilities: Option<Capabilities>,
     /// Capability bits the server answered with and uses on this session (RFC-0017 §3).
@@ -582,6 +590,7 @@ impl Default for SessionState {
             refused_character_requests: 0,
             expected_move_seq: MoveSequence::INITIAL,
             open_containers: BTreeSet::new(),
+            bank_with: None,
             announced_capabilities: None,
             capabilities: Capabilities::NONE,
             capabilities_answered: false,
@@ -2370,7 +2379,7 @@ impl ShardState {
             .worn_items(mobile)
             .unwrap_or_default()
             .into_iter()
-            .filter(|worn| worn.graphic & 0x8000 == 0)
+            .filter(|worn| worn.graphic & 0x8000 == 0 && worn.layer != Layer::Bank)
             .map(|worn| MobileItem {
                 serial: worn.serial,
                 graphic: worn.graphic,
@@ -2481,6 +2490,7 @@ impl ShardState {
                 .await;
 
                 self.announce_move(serial, &in_view_before).await;
+                self.close_bank_if_far(session, serial).await;
                 self.refresh_items_in_view(session, &items_before, &snapshot)
                     .await;
                 self.send_music(session, &snapshot).await;
@@ -2570,6 +2580,17 @@ impl ShardState {
     async fn run_creatures(&mut self) {
         let tick = self.tick;
         let terrain = self.config.terrain.clone();
+        if !self.config.npcs.is_empty() && tick >= self.next_spawn_check {
+            for command in npcs::spawn_commands(&self.world, terrain.as_deref(), &self.config.npcs)
+            {
+                if let Ok(Some(npc)) = self.apply_command(command) {
+                    self.announce_arrival(npc).await;
+                }
+            }
+            if self.config.creatures.is_empty() {
+                self.next_spawn_check = tick + creatures::SPAWN_PERIOD;
+            }
+        }
         if !self.config.creatures.is_empty() && tick >= self.next_spawn_check {
             let (spawns, more) = creatures::spawn_commands(
                 &self.world,
@@ -3527,7 +3548,14 @@ impl ShardState {
                     Err(LiftRejectReason::OutOfRange)
                 }
             }
-            Ok(at @ ClaimControl::PossessedBy { mobile, .. }) if mobile == actor.serial => Ok(at),
+            Ok(at @ ClaimControl::PossessedBy { mobile, .. }) if mobile == actor.serial => {
+                match self.in_bank(item) {
+                    // The bank box itself never moves; what is in it, only while it is open.
+                    Some((_, bank)) if bank == item => Err(LiftRejectReason::CannotLift),
+                    Some(_) if !self.bank_is_open(mobile) => Err(LiftRejectReason::OutOfRange),
+                    _ => Ok(at),
+                }
+            }
             Ok(ClaimControl::PossessedBy { .. }) => Err(LiftRejectReason::NotYours),
             Ok(ClaimControl::HeldOnCursor { .. } | ClaimControl::Unplaced) | Err(_) => {
                 Err(LiftRejectReason::CannotLift)
@@ -4173,6 +4201,9 @@ impl ShardState {
             if let Some(&target_session) = self.serial_to_session.get(&target_serial) {
                 self.send_packet(target_session, message.clone()).await;
             }
+        }
+        if let ServerPacket::UnicodeMessage { text, .. } = message {
+            self.hear(session, serial, &text).await;
         }
     }
 
@@ -8669,7 +8700,8 @@ mod tests {
         );
 
         send_equip(&mut bob, shirt, Layer::Shirt, bob_wears.0).await?;
-        let to_bob = drain(&mut bob).await?;
+        // A busy CI runner can tick late; an empty drain was taken for "no 0x29".
+        let to_bob = drain_through(&mut bob, |p| matches!(p, ServerPacket::DropAck)).await?;
         assert!(lift_rejects(&to_bob).is_empty(), "{to_bob:?}");
         assert!(
             to_bob.iter().any(|p| matches!(p, ServerPacket::DropAck)),
@@ -8799,7 +8831,10 @@ mod tests {
             send_lift(&mut reader, item).await?;
             assert!(lift_rejects(&drain(&mut reader).await?).is_empty());
             send_equip(&mut reader, item, layer, entry.serial).await?;
-            let packets = drain(&mut reader).await?;
+            let packets = drain_through(&mut reader, |p| {
+                matches!(p, ServerPacket::DropAck | ServerPacket::LiftReject { .. })
+            })
+            .await?;
             let worn = packets
                 .iter()
                 .any(|p| matches!(p, ServerPacket::WornItem { serial, .. } if *serial == item));
@@ -9088,6 +9123,166 @@ mod tests {
             )),
             "{packets:?}"
         );
+        shard.shutdown_and_wait().await;
+        drop(dir);
+        Ok(())
+    }
+
+    /// Says `text` as the player.
+    async fn say(reader: &mut GameReader, text: &str) -> Result<(), String> {
+        send(
+            reader,
+            &ClientPacket::UnicodeSpeechRequest {
+                speech_type: 0,
+                hue: 0x03B2,
+                font: 3,
+                lang: "ENU".to_string(),
+                keywords: Vec::new(),
+                text: text.to_string(),
+            },
+        )
+        .await
+    }
+
+    /// A banker stands at its post dressed, cannot be attacked, opens the bank box of a player
+    /// who says "bank" near it and tells the gold in it on "balance"; the box closes, and its
+    /// gold is out of reach, once the player walks away (RFC-0025 §3, RFC-0026).
+    #[tokio::test]
+    async fn a_banker_keeps_the_gold_of_a_player_in_its_bank_box() -> Result<(), String> {
+        let (dir, path) = temp_db("bank")?;
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.db_path = Some(path);
+        let (facet, spawn) = cfg.spawn;
+        cfg.item_types = vec![gold_coin()];
+        let gold_at = Point3D::new(spawn.x + 1, spawn.y, spawn.z);
+        cfg.items = vec![ItemPlacement {
+            item_type: GOLD.to_string(),
+            facet,
+            at: gold_at,
+            amount: 30,
+            hue: None,
+        }];
+        cfg.npcs = vec![NpcSpawn {
+            name: "Ada the banker".to_string(),
+            role: Some(NpcRole::Banker),
+            body: 0x0191,
+            hue: 0x83EA,
+            facet,
+            home: Point3D::new(spawn.x - 2, spawn.y, spawn.z),
+            range: 0,
+            outfit: default_outfit(0x0191),
+        }];
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        let (mut reader, ann) = login_entry(shard.local_addr, "Ann", "pw", ver).await?;
+        let (banker, banker_worn) = ann
+            .others
+            .first()
+            .cloned()
+            .ok_or("the banker stands by the spawn")?;
+        assert!(
+            banker_worn
+                .iter()
+                .any(|&(layer, _, _)| layer == Layer::Shirt),
+            "the banker wears its clothes: {banker_worn:?}"
+        );
+        let pile = ann
+            .ground
+            .iter()
+            .find(|(item, _)| item.pos == gold_at)
+            .map(|(item, _)| item.serial)
+            .ok_or("the gold lies at the player's feet")?;
+        while maybe_packet(&mut reader).await?.is_some() {}
+
+        send(&mut reader, &ClientPacket::AttackRequest { serial: banker }).await?;
+        let packets = drain(&mut reader).await?;
+        assert!(
+            packets.iter().any(|p| matches!(
+                p,
+                ServerPacket::ChangeCombatant { combatant } if *combatant == Serial::ZERO
+            )),
+            "a banker cannot be attacked: {packets:?}"
+        );
+
+        say(&mut reader, "Bank, please").await?;
+        let packets = drain(&mut reader).await?;
+        let bank = packets
+            .iter()
+            .find_map(|p| match p {
+                ServerPacket::WornItem { serial, layer, .. } if *layer == Layer::Bank => {
+                    Some(*serial)
+                }
+                _ => None,
+            })
+            .ok_or_else(|| format!("the bank box is shown to its owner: {packets:?}"))?;
+        assert!(
+            packets.iter().any(|p| matches!(
+                p,
+                ServerPacket::OpenContainer { serial, gump, .. } if *serial == bank && *gump == 0x4A
+            )),
+            "{packets:?}"
+        );
+
+        lift_part_and_drop(&mut reader, ver, pile, 30, bank, (0xFFFF, 0xFFFF)).await?;
+        let packets = drain_through(&mut reader, |p| matches!(p, ServerPacket::DropAck)).await?;
+        assert!(
+            packets.iter().any(|p| matches!(
+                p,
+                ServerPacket::ContainerItem { item, .. } if item.container == bank && item.amount == 30
+            )),
+            "the gold goes in the bank box: {packets:?}"
+        );
+        assert!(
+            packets.iter().any(|p| matches!(
+                p,
+                ServerPacket::MobileStatus { details: Some(d), .. } if d.gold == 0
+            )),
+            "gold in the bank is not carried: {packets:?}"
+        );
+
+        say(&mut reader, "balance").await?;
+        let packets = drain(&mut reader).await?;
+        assert!(
+            packets.iter().any(|p| matches!(
+                p,
+                ServerPacket::UnicodeMessage { serial, text, .. }
+                    if *serial == banker && text == "Thy current bank balance is 30 gold."
+            )),
+            "{packets:?}"
+        );
+
+        // 14 steps east take the player more than 12 tiles from the banker.
+        for sequence in 0..15 {
+            send(
+                &mut reader,
+                &ClientPacket::MoveRequest {
+                    direction: Direction::East,
+                    running: false,
+                    sequence,
+                    fastwalk_key: 0,
+                },
+            )
+            .await?;
+        }
+        let packets = drain(&mut reader).await?;
+        assert!(
+            packets.iter().any(|p| matches!(
+                p,
+                ServerPacket::RemoveEntity { serial } if *serial == bank
+            )),
+            "the bank box closes: {packets:?}"
+        );
+        let mut lift = vec![0x07u8];
+        lift.extend_from_slice(&pile.raw().to_be_bytes());
+        lift.extend_from_slice(&30u16.to_be_bytes());
+        reader
+            .stream
+            .write_all(&lift)
+            .await
+            .map_err(|e| e.to_string())?;
+        let packets = drain(&mut reader).await?;
+        assert!(!lift_rejects(&packets).is_empty(), "{packets:?}");
         shard.shutdown_and_wait().await;
         drop(dir);
         Ok(())
