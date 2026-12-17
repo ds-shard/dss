@@ -1,6 +1,6 @@
 # RFC-0015: Skills — Starting Skills, the Skill Window, Locks and Gains of Skills and Stats
 
-- **Status:** Accepted (2026-12-12); phase 2, skill gains from use (§5), 2026-12-16; stat gains (§5), 2026-12-17
+- **Status:** Accepted (2026-12-12); phase 2, skill gains from use (§5), 2026-12-16; stat gains and stat locks (§5), 2026-12-17
 - **Owner:** `uo-ecsr` (`Skills`), `uo-world` (starting skills, `0x34` / `0x3A`), `uo-protocol` (`0x34`, `0x3A`), `uo-db` (storage)
 - **Depends on:** RFC-0013 (character creation), RFC-0008 (op-log)
 
@@ -45,7 +45,7 @@ Skills rise as they are used, with ModernUO's pre-AOS `SkillCheck` odds, so the 
 - **Op-log**: a gain is the command `GainSkill { mobile, skill, amount, lower }` (`CommandKind` 170). The shard rolls (hashing the serial, the tick and the skill, never a clock); the command carries the outcome and the world applies `Skills::gain`, so a replay never rolls. The shard only issues a gain that changes a skill, so a capped or locked skill never fills the log.
 - **Wire**: the player gets `0x3A` type `0xDF` for each skill that moved: the one that rose and one that gave way.
 - **Stats**: a use that succeeds may also raise Str, Dex or Int, ModernUO's legacy (pre-ML) stat gain. Each skill feeds each stat by its `StrGain`, `DexGain` and `IntGain` (Wrestling 0.9 Str and 0.1 Dex, Tactics nothing, Anatomy 0.15/0.15/0.7), and a stat it feeds rolls `gain / 33.3`. A stat that rolled waits 10 minutes (`STAT_GAIN_DELAY`, 12 000 ticks) before it rolls again; that wait is shard state, never saved, and starts over when the shard does, as on ModernUO. The stat then gains a point by `Stats::gain`: with a chance equal to the share of `STAT_CAP` (225) in use, or always at the cap, one other stat locked `Down` above `STAT_FLOOR` (10) falls a point first, the lower of the two when both can; the stat rises if it is locked `Up`, below `STAT_MAX` (100) and the sum is below the cap.
-- **Stat locks**: not kept yet, so every stat is `Up` and nothing falls. `EcsrWorld::stat_locks_of` is the one place that will read them once the status gump's lock arrows (`0xBF` `0x1A`) are handled.
+- **Stat locks**: the arrows beside Str, Dex and Int in the status gump. The client sends `0xBF` sub `0x1A` (a stat byte, a lock byte, both as `0x3A` numbers them); the shard logs `SetStatLock { mobile, stat, lock }` (`CommandKind` 172), keeps them in the `StatLocks` component (missing means every stat `Up`) and answers with `0xBF` sub `0x19` type `2` (serial, a zero byte, then `Str << 4 | Dex << 2 | Int`), which it also sends after the `0x11` of the player's own status request. A stat rolls to gain only while `Up`; one set to `Down` is what falls to make room.
 - **Op-log and wire for stats**: `GainStat { mobile, stat, atrophy }` (`CommandKind` 171), with the same rules as `GainSkill`; the player gets a fresh `0x11` status.
 
 ## Invariants
@@ -54,11 +54,10 @@ Skills rise as they are used, with ModernUO's pre-AOS `SkillCheck` odds, so the 
 2. `0x3A` full lists count ids from one; single updates count from zero.
 3. The skill window shows exactly what `skills_of` returns.
 4. A gain moves only a skill set to `Up` (rising) and one set to `Down` (falling); a skill rises only while the total is below `SKILL_TOTAL_CAP`, and only through a logged `GainSkill`.
-5. A stat rises only through a logged `GainStat`, never past `STAT_MAX` nor the sum past `STAT_CAP`, and each stat rolls to gain at most once per `STAT_GAIN_DELAY` while the shard runs.
+5. A stat's lock changes only through a logged `SetStatLock`; a stat rises only through a logged `GainStat`, never past `STAT_MAX` nor the sum past `STAT_CAP`, and each stat rolls to gain at most once per `STAT_GAIN_DELAY` while the shard runs.
 
 ## Follow-ups
 
-- Stat locks: the status gump's lock arrows (`0xBF` `0x1A` in, `0xBF` `0x19` `0x02` out), kept per mobile and read by `stat_locks_of`.
 - Max hits, stamina and mana that follow Str, Dex and Int.
 - Gains from the uses of later fronts (Healing, Magery, Hiding, crafting…), the anti-macro check and power scrolls (per-skill caps above 100.0).
 - Professions (creation profession other than 0) and race limits on starting skills.

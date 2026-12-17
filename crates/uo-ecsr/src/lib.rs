@@ -21,12 +21,12 @@ pub use command::{
 pub use components::{
     AMBIENT_TEMPERATURE_C, AlliedWith, Amount, AuthoritySeal, BackedBy, Body, ChronicleEntry,
     ClaimRecord, Collective, CollectiveMember, CollectiveRole, CollectiveTag, ContainedIn,
-    Creature, Crisis, CrisisStage, CrisisTag, Dead, EntangledWith, EquipSlot, EquippedBy, Facing,
-    HeldBy, HostileTo, Hue, InFacet, IssuedBy, ItemTag, Knows, LiftOrigin, MATERIAL_SCALE_MAX,
-    MarkKind, MaterialProps, MaterialState, MemberOf, Mind, MindTier, MirrorPhase, MirrorSpirit,
-    MobileTag, Name, OPINION_MAX, OPINION_MIN, Opinion, Owes, PlayerCharacter, Position,
-    SerialComponent, SkillValue, Skills, Stats, StimulusKind, Targeting, Temper, TerrainMark,
-    TradesWith, Vitals, WarMode, Weight,
+    Creature, CreatureStats, Crisis, CrisisStage, CrisisTag, DamageRange, Dead, EntangledWith,
+    EquipSlot, EquippedBy, Facing, HeldBy, HostileTo, Hue, InFacet, IssuedBy, ItemTag, Knows,
+    LiftOrigin, MATERIAL_SCALE_MAX, MarkKind, MaterialProps, MaterialState, MemberOf, Mind,
+    MindTier, MirrorPhase, MirrorSpirit, MobileTag, Name, OPINION_MAX, OPINION_MIN, Opinion, Owes,
+    PlayerCharacter, Position, SerialComponent, SkillValue, Skills, StatLocks, Stats, StimulusKind,
+    Targeting, Temper, TerrainMark, TradesWith, Vitals, WarMode, Weight,
 };
 pub use fact::{ComponentKind, Fact};
 pub use snapshot::{

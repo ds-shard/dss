@@ -11,7 +11,8 @@
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock, Stat};
 
 use crate::components::{
-    CollectiveRole, CrisisStage, MarkKind, MaterialProps, MindTier, Stats, StimulusKind, Temper,
+    CollectiveRole, CreatureStats, CrisisStage, MarkKind, MaterialProps, MindTier, Stats,
+    StimulusKind, Temper,
 };
 use crate::snapshot::RelationKind;
 
@@ -158,6 +159,15 @@ pub enum GameCommand {
         /// Whether the first skill set to fall gives up `amount` first.
         lower: bool,
     },
+    /// The arrow beside a stat in a player's status gump was changed (RFC-0015 §5).
+    SetStatLock {
+        /// The mobile.
+        mobile: Serial,
+        /// The stat.
+        stat: Stat,
+        /// The new lock.
+        lock: SkillLock,
+    },
     /// A mobile's stat gains a point from the use of a skill (RFC-0015 phase 2). The shard
     /// rolls it and whether another stat set to fall gives way; the world applies
     /// [`crate::Stats::gain`].
@@ -188,6 +198,9 @@ pub enum GameCommand {
         range: u8,
         /// How it reacts to a player coming near (RFC-0020).
         temper: Temper,
+        /// Its hits, attributes, damage and skills from its rule (RFC-0023 §11); `None` keeps
+        /// the defaults (100 hits, fists, no skills), as for creatures logged before.
+        stats: Option<CreatureStats>,
     },
     /// The shard defines an item type, or redefines it, from its configuration (RFC-0021).
     /// Every item of the type shares its name, graphic, hue and weight.
@@ -786,6 +799,7 @@ impl GameCommand {
             | Self::SetSkillLock { mobile, .. }
             | Self::GainSkill { mobile, .. }
             | Self::GainStat { mobile, .. }
+            | Self::SetStatLock { mobile, .. }
             | Self::SetWarMode { mobile, .. }
             | Self::Attack { mobile, .. }
             | Self::Resurrect { mobile }
@@ -862,6 +876,7 @@ mod tests {
                 home: Point3D::new(1, 2, 0),
                 range: 4,
                 temper: Temper::Timid,
+                stats: None,
             }
             .actor(),
             None

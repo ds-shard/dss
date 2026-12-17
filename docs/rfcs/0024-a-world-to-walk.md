@@ -1,0 +1,35 @@
+# RFC-0024: A World to Walk
+
+- **Status:** Proposed (2026-12-17)
+- **Owner:** `uo-world` (regions, the sky planner), `uo-protocol` (`0x4F`, `0x4E`, `0xBC`), `uo-server` (`season`, `light`)
+- **Depends on:** RFC-0008 (the tick is the clock; planners are never saved), RFC-0014 (what is in view), RFC-0021 (items on the ground)
+- **Front:** 10 of [Basic UO Parity](../design/basic-uo-parity.md)
+
+## Context
+
+Walking around the shard shows a world that never changes: always noon, no music, no rain, doorways with no doors and dungeon entrances that lead nowhere. ClassicUO already draws all of it from classic packets; what is missing is the server side that decides the hour, the region, the weather and the decoration.
+
+The front lands in small parts, one per theme. This RFC grows with them.
+
+## Decision
+
+### 1. Regions are read-only data
+
+`regions.rs` holds the towns and dungeons of Britannia: ModernUO's `regions.json`, its Felucca `TownRegion`s and `DungeonRegion`s (and the fields and districts whose parent is neither), each with a name, a kind, its `0x6D` music and its rectangles. Trammel has the same map and uses the same table; the other facets have none yet. A region is not world state: it is compiled in, never saved, and no command changes it. Lookup is a scan of about a hundred rectangles, made only by planners that run every few seconds.
+
+Rejected: regions as entities with `(InRegion, region)` pairs. Nothing changes a region while the shard runs, and a relation per tile or per mobile would be state to save and replay for no gain. When regions become editable (housing, guards set by players) they move into the world.
+
+### 2. The clock, light and season
+
+The world's clock is its tick. A UO minute is 100 ticks (5 s at 20 ticks a second), so a UO day lasts two real hours, as ModernUO's `Clock`. Tick 0 is 8 AM at `x = 0`; each facet is 320 minutes ahead of the one before it, and every 16 columns east are a minute later. The clock is never saved on its own: it follows the tick the world is restored at.
+
+The global light (`0x4F`) is ModernUO's `LightCycle`: night (12) until 4 AM, brightening to day (0) by 6 AM, day until 10 PM, then darkening to night by midnight. Inside a dungeon region it is 26 at every hour. `ShardConfig::sky.fixed_light` (`light` in `uo-server.toml`) keeps one level everywhere instead, as ModernUO's `[GlobalLight` does for a staff member who has to see the night now.
+
+A player entering the world gets `0xBC` (the season, with its sound) right after the map, then, after what it wears, its personal light `0x4E` (0: nothing lights a player yet; Night Sight will, front 9) and its global light. Every 100 ticks the sky planner looks at each player in the world and sends `0x4F` only when its level changed; `SessionState::light` remembers the last level sent, and is cleared when a character enters the world.
+
+The season is the same on every facet, `ShardConfig::sky.season` (`season`), summer by default. Rejected: seasons that turn with the clock. The client's winter and desolation art change how the land reads, so a season is a choice for the shard, not something that happens to a player in the middle of a hunt.
+
+## Invariants
+
+1. The sky never changes the world: light, season and region are computed from the tick, the configuration and a mobile's position, and nothing about them is saved or logged.
+2. A client is sent `0x4F` only when its level differs from the last one it got.
