@@ -301,6 +301,7 @@ enum CommandKind {
     Restore = 181,
     Eat = 182,
     GrowHungry = 183,
+    SpawnNpc = 190,
     Teleport = 200,
 }
 
@@ -332,6 +333,7 @@ impl CommandKind {
             GameCommand::GrowHungry { .. } => Self::GrowHungry,
             GameCommand::Teleport { .. } => Self::Teleport,
             GameCommand::SpawnCreature { .. } => Self::SpawnCreature,
+            GameCommand::SpawnNpc { .. } => Self::SpawnNpc,
             GameCommand::DefineItemType { .. } => Self::DefineItemType,
             GameCommand::SpawnItem { .. } => Self::SpawnItem,
             GameCommand::GiveWornItem { .. } => Self::GiveWornItem,
@@ -431,6 +433,7 @@ impl CommandKind {
             181 => Self::Restore,
             182 => Self::Eat,
             183 => Self::GrowHungry,
+            190 => Self::SpawnNpc,
             200 => Self::Teleport,
             _ => return None,
         })
@@ -596,6 +599,22 @@ struct SpawnCreatureJson {
     temper: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     stats: Option<CreatureStatsJson>,
+    result: String,
+}
+
+/// `{"name": "Ada the banker", "body": 401, "hue": 33770, "facet": 0, "at": {...}, "home":
+/// {...}, "range": 2, "outfit": [{"layer": 22, "graphic": 7939, "hue": 0}], "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SpawnNpcJson {
+    name: String,
+    body: u16,
+    hue: u16,
+    facet: u8,
+    at: PointJson,
+    home: PointJson,
+    range: u8,
+    outfit: Vec<WornLookJson>,
     result: String,
 }
 
@@ -2197,6 +2216,33 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             stats: stats.as_ref().map(CreatureStatsJson::from),
             result,
         }),
+        GameCommand::SpawnNpc {
+            name,
+            body,
+            hue,
+            facet,
+            at,
+            home,
+            range,
+            outfit,
+        } => serde_json::to_vec(&SpawnNpcJson {
+            name: name.clone(),
+            body: *body,
+            hue: *hue,
+            facet: facet.id(),
+            at: (*at).into(),
+            home: (*home).into(),
+            range: *range,
+            outfit: outfit
+                .iter()
+                .map(|worn| WornLookJson {
+                    layer: worn.layer.to_wire(),
+                    graphic: worn.graphic,
+                    hue: worn.hue,
+                })
+                .collect(),
+            result,
+        }),
         GameCommand::DefineItemType {
             item_type,
             name,
@@ -2877,6 +2923,37 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                     range: json.range,
                     temper,
                     stats,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::SpawnNpc => {
+            let json: SpawnNpcJson = parse_payload(payload, context)?;
+            let facet = Facet::from_id(json.facet)
+                .ok_or_else(|| context.error(format_args!("unknown facet {}", json.facet)))?;
+            let outfit = json
+                .outfit
+                .into_iter()
+                .map(|worn| {
+                    Layer::from_wire(worn.layer)
+                        .map(|layer| WornLook {
+                            layer,
+                            graphic: worn.graphic,
+                            hue: worn.hue,
+                        })
+                        .ok_or_else(|| context.error(format_args!("unknown layer {}", worn.layer)))
+                })
+                .collect::<Result<_, _>>()?;
+            CommandRecord {
+                command: GameCommand::SpawnNpc {
+                    name: json.name,
+                    body: json.body,
+                    hue: json.hue,
+                    facet,
+                    at: json.at.into(),
+                    home: json.home.into(),
+                    range: json.range,
+                    outfit,
                 },
                 result: result(&json.result)?,
             }
