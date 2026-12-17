@@ -2537,6 +2537,10 @@ impl ShardState {
             },
         )
         .await;
+        if ground.graphic == uo_ecsr::CORPSE_GRAPHIC {
+            self.send_corpse_clothing(session, item, ground.amount)
+                .await;
+        }
     }
 
     /// Brings a player's view of the ground up to date after it moved: items that came into
@@ -2782,8 +2786,9 @@ impl ShardState {
     }
 
     /// Shows a death (RFC-0023 §6). `fallen` is the mobile as it stood before the blow. Who
-    /// sees it gets `0xAF`, then the corpse. A creature is gone (`0x1D`). A ghost's own player
-    /// gets `0x2C`, loses sight of what went into the corpse (`0x1D`), and is redrawn (`0x20`,
+    /// sees it gets `0xAF`, then the corpse with what it wears (`0x89`, `0x3C`). A creature is
+    /// gone (`0x1D`). A ghost's own player first loses sight of what went into the corpse
+    /// (`0x1D`), then gets the corpse, `0x2C`, and is redrawn (`0x20`,
     /// the robe with `0x2E`, `0xA1`) and now sees the ghosts around it; the living who saw it
     /// die lose sight of the ghost (`0x1D`) and other ghosts see it (`0x78`), see
     /// [`Self::sees`]. Everyone who saw it die hears its death cry (`0x54`).
@@ -2802,7 +2807,14 @@ impl ShardState {
             }
         }
         for &session in &viewers {
-            if Some(session) != own {
+            if Some(session) == own {
+                // Its client still holds what it wore and carried: gone before the corpse comes,
+                // which brings back what the corpse wears (`0x89`).
+                for item in self.world.items_in_container(corpse).unwrap_or_default() {
+                    self.send_packet(session, ServerPacket::RemoveEntity { serial: item })
+                        .await;
+                }
+            } else {
                 self.send_packet(
                     session,
                     ServerPacket::DeathAnimation {
@@ -2825,10 +2837,6 @@ impl ShardState {
         if let Some(session) = own {
             self.send_packet(session, ServerPacket::DeathStatus { action: 2 })
                 .await;
-            for item in self.world.items_in_container(corpse).unwrap_or_default() {
-                self.send_packet(session, ServerPacket::RemoveEntity { serial: item })
-                    .await;
-            }
             self.send_draw_game_player(session, &ghost).await;
         }
         for &session in &viewers {
@@ -3003,6 +3011,11 @@ impl ShardState {
             }
         };
         let prior_container = self.world.contained_item(item).ok();
+        let worn_by_corpse = prior_container.as_ref().is_some_and(|contained| {
+            self.world
+                .corpse_clothing(contained.container)
+                .is_ok_and(|clothing| clothing.iter().any(|&(worn, _)| worn == item))
+        });
         if self
             .apply_command(GameCommand::LiftItem { mobile, item })
             .is_err()
@@ -3014,6 +3027,10 @@ impl ShardState {
         if let Some(contained) = prior_container {
             self.hide_from_container(session, contained.container, item)
                 .await;
+            if worn_by_corpse {
+                self.undress_corpse(session, contained.container, item)
+                    .await;
+            }
         }
         match from {
             ClaimControl::OnGround {
@@ -4323,6 +4340,138 @@ mod tests {
         assert_eq!(told(&sent, bob_session, cy).0, "I");
         assert_eq!(told(&sent, ann_session, cy).0, "R");
         assert!(state.visible_to(cy_session, bob).is_some());
+        Ok(())
+    }
+
+    /// RFC-0023 §6: a corpse wears what its mobile wore; whoever sees the corpse is sent it
+    /// (`0x89` and `0x3C`), and whoever takes a piece takes it off the body for everyone.
+    #[tokio::test]
+    async fn a_corpse_wears_what_its_mobile_wore() -> Result<(), String> {
+        let (world, tick) = build_world(None, None, None).map_err(|e| e.to_string())?;
+        let (tx, mut rx) = mpsc::channel(4_096);
+        let mut state = ShardState::new(
+            ShardConfig::default(),
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence {
+                db: None,
+                world,
+                tick,
+            },
+        );
+        let (ann_session, bob_session) = (SessionId(3), SessionId(4));
+        for (session, name) in [(ann_session, "Ann"), (bob_session, "Bob")] {
+            state
+                .handle_login_character(session, name.to_string(), 0)
+                .await;
+        }
+        let ann = *state.session_to_serial.get(&ann_session).ok_or("Ann")?;
+        let bob = *state.session_to_serial.get(&bob_session).ok_or("Bob")?;
+        let collect = |rx: &mut mpsc::Receiver<NetCommand>, to: SessionId| {
+            let mut sent = Vec::new();
+            while let Ok(command) = rx.try_recv() {
+                if let NetCommand::Send { session, packet } = command
+                    && session == to
+                {
+                    sent.push(packet);
+                }
+            }
+            sent
+        };
+        for (layer, graphic) in [(Layer::Shirt, 0x1517), (Layer::Pants, 0x152E)] {
+            state
+                .apply_command(GameCommand::GiveWornItem {
+                    mobile: bob,
+                    layer,
+                    graphic,
+                    hue: 0,
+                })
+                .map_err(|e| format!("{e:?}"))?;
+        }
+        let worn: Vec<(Serial, Layer)> = state
+            .world
+            .equipped_items(bob)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .filter(|(_, layer)| {
+                !matches!(layer, Layer::Hair | Layer::FacialHair | Layer::Backpack)
+            })
+            .collect();
+        assert!(!worn.is_empty(), "Bob is dressed");
+        collect(&mut rx, ann_session);
+
+        let fallen = state
+            .world
+            .mobile_snapshot(bob)
+            .map_err(|e| e.to_string())?;
+        let hits = state.world.vitals_of(bob).map_err(|e| e.to_string())?.hits;
+        let corpse = state
+            .apply_command(GameCommand::Strike {
+                attacker: ann,
+                defender: bob,
+                damage: hits,
+            })
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("Bob died")?;
+        assert_eq!(
+            state
+                .world
+                .corpse_clothing(corpse)
+                .map_err(|e| e.to_string())?,
+            worn
+        );
+        state.announce_death(&fallen, corpse).await;
+        let sent = collect(&mut rx, ann_session);
+        let clothing = sent
+            .iter()
+            .find_map(|packet| match packet {
+                ServerPacket::CorpseClothing { corpse: c, items } if *c == corpse => {
+                    Some(items.clone())
+                }
+                _ => None,
+            })
+            .ok_or("Ann is sent what the corpse wears")?;
+        assert_eq!(
+            clothing,
+            worn.iter()
+                .map(|&(item, layer)| (layer, item))
+                .collect::<Vec<_>>()
+        );
+        let contents = sent
+            .iter()
+            .find_map(|packet| match packet {
+                ServerPacket::ContainerContents { items, .. } => Some(items.clone()),
+                _ => None,
+            })
+            .ok_or("and what those items look like")?;
+        assert_eq!(
+            contents.iter().map(|item| item.serial).collect::<Vec<_>>(),
+            worn.iter().map(|&(item, _)| item).collect::<Vec<_>>()
+        );
+        assert!(contents.iter().all(|item| item.container == corpse));
+
+        // Ann takes the first piece: Bob's ghost no longer sees it on the body, Ann holds it.
+        let (taken, _) = worn[0];
+        collect(&mut rx, bob_session);
+        let mut lift = vec![0x07];
+        lift.extend_from_slice(&taken.raw().to_be_bytes());
+        lift.extend_from_slice(&1u16.to_be_bytes());
+        state.handle_lift_request(ann_session, &lift).await;
+        assert_eq!(state.world.held_item(ann), Some(taken));
+        assert!(
+            collect(&mut rx, bob_session).contains(&ServerPacket::RemoveEntity { serial: taken })
+        );
+        assert!(
+            !collect(&mut rx, ann_session).contains(&ServerPacket::RemoveEntity { serial: taken })
+        );
+        assert_eq!(
+            state
+                .world
+                .corpse_clothing(corpse)
+                .map_err(|e| e.to_string())?,
+            worn[1..]
+        );
         Ok(())
     }
 

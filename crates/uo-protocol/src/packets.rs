@@ -939,6 +939,14 @@ pub enum ServerPacket {
         /// `2` dead, `1` alive again.
         action: u8,
     },
+    /// `0x89` (dynamic): Corpse Clothing, which items in a corpse it wears and on which layer,
+    /// so the client draws them on the body. Sent with `0x3C` for those items.
+    CorpseClothing {
+        /// The corpse.
+        corpse: Serial,
+        /// Each worn item and its layer, in wire order.
+        items: Vec<(Layer, Serial)>,
+    },
     /// `0x54` (12 bytes): Play Sound, a sound effect played once at a place.
     PlaySound {
         /// Sound id (`0x6B` is a cat's attack).
@@ -1965,6 +1973,17 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
             w.write_u8(*action);
             w.finish()
         }
+        ServerPacket::CorpseClothing { corpse, items } => {
+            let mut w = PacketWriter::dynamic(0x89, 8 + items.len() * 5);
+            w.write_serial(*corpse);
+            for (layer, item) in items {
+                // The client reads each layer one past its number, and `0` ends the list.
+                w.write_u8(layer.to_wire() + 1);
+                w.write_serial(*item);
+            }
+            w.write_u8(0);
+            w.finish()
+        }
         ServerPacket::PlaySound { sound, pos } => {
             let mut w = PacketWriter::fixed(0x54, 12);
             // Mode 1 plays once; 0 would repeat.
@@ -2799,6 +2818,23 @@ pub fn decode_server_packet(
         0x2C => Ok(ServerPacket::DeathStatus {
             action: r.read_u8()?,
         }),
+        0x89 => {
+            let _len = r.read_u16_be()?;
+            let corpse = r.read_serial()?;
+            let mut items = Vec::new();
+            loop {
+                let raw = r.read_u8()?;
+                if raw == 0 {
+                    break;
+                }
+                let layer = Layer::from_wire(raw - 1).ok_or(ProtocolError::FieldOutOfRange {
+                    field: "0x89 layer",
+                    value: u32::from(raw),
+                })?;
+                items.push((layer, r.read_serial()?));
+            }
+            Ok(ServerPacket::CorpseClothing { corpse, items })
+        }
         0x54 => {
             r.skip(1)?;
             let sound = r.read_u16_be()?;
@@ -3058,6 +3094,25 @@ mod tests {
                 0x54, 1, 0x00, 0x6B, 0, 0, 0x05, 0xDC, 0x06, 0x56, 0xFF, 0xFB
             ],
             "mode 1 plays once; Z is a signed 16-bit value"
+        );
+        let clothing = ServerPacket::CorpseClothing {
+            corpse: Serial::new(0x4000_0010),
+            items: vec![
+                (Layer::Shirt, Serial::new(0x4000_0002)),
+                (Layer::Pants, Serial::new(0x4000_0003)),
+            ],
+        };
+        let bytes = encode_server_packet(&clothing).expect("encode");
+        assert_eq!(
+            bytes,
+            [
+                0x89, 0, 18, 0x40, 0, 0, 0x10, 0x06, 0x40, 0, 0, 0x02, 0x05, 0x40, 0, 0, 0x03, 0
+            ],
+            "each layer one past its number, then a zero"
+        );
+        assert_eq!(
+            decode_server_packet(&bytes, version).expect("decode"),
+            clothing
         );
 
         let attack = ClientPacket::AttackRequest {
