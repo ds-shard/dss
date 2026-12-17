@@ -1,4 +1,4 @@
-//! People the shard plays (RFC-0025): townsfolk with a name, a title, clothes and a trade, who
+//! People the shard plays (RFC-0026): townsfolk with a name, a title, clothes and a trade, who
 //! stand around their post and cannot be harmed. A banker opens a player's bank box.
 //!
 //! An NPC is a creature that wanders like a calm one, spawned by [`GameCommand::SpawnNpc`]

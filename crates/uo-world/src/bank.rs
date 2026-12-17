@@ -1,4 +1,4 @@
-//! Bank boxes (RFC-0024 §3): a container a player wears on the bank layer, which it can reach
+//! Bank boxes (RFC-0025 §3): a container a player wears on the bank layer, which it can reach
 //! only while a banker it spoke to is near.
 //!
 //! The box is world state, given through the op-log the first time the player asks a banker

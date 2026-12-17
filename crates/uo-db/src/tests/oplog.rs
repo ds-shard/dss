@@ -2,12 +2,12 @@
 
 use rusqlite::Connection;
 use uo_ecsr::{
-    CausalRecord, CharacterLook, CollectiveRole, CommandRejection, ComponentKind, CrisisStage,
-    DocumentPlacement, DropTarget, EcsrWorld, Fact, GameCommand, Hue, MarkKind, MaterialProps,
-    MindAction, MindTier, RelationData, RelationKind, RelationTarget, SnapshotComponent,
-    SnapshotRelation, SocialRelation, Stats, StimulusKind, Temper, WornLook,
+    CausalRecord, CharacterLook, CollectiveRole, CommandRejection, ComponentKind, CreatureStats,
+    CrisisStage, DamageRange, DocumentPlacement, DropTarget, EcsrWorld, Fact, GameCommand, Hue,
+    MarkKind, MaterialProps, MindAction, MindTier, RelationData, RelationKind, RelationTarget,
+    SnapshotComponent, SnapshotRelation, SocialRelation, Stats, StimulusKind, Temper, WornLook,
 };
-use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock};
+use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock, Stat};
 
 use super::{count, empty_snapshot, raw, rich_snapshot};
 use crate::schema::{MIGRATIONS, migrate};
@@ -678,6 +678,16 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
                 home: Point3D::new(1495, 1629, 10),
                 range: 8,
                 temper: Temper::Timid,
+                stats: Some(CreatureStats {
+                    hits: 5,
+                    stats: Stats {
+                        str_val: 8,
+                        dex_val: 32,
+                        int_val: 10,
+                    },
+                    damage: DamageRange { min: 1, max: 1 },
+                    skills: vec![(43, 75)],
+                }),
             },
             Ok(()),
         ),
@@ -908,6 +918,22 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             Ok(()),
         ),
         record(
+            GameCommand::GainStat {
+                mobile,
+                stat: Stat::Dex,
+                atrophy: true,
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::SetStatLock {
+                mobile,
+                stat: Stat::Int,
+                lock: SkillLock::Down,
+            },
+            Ok(()),
+        ),
+        record(
             GameCommand::SpawnNpc {
                 name: "Ada the banker".to_string(),
                 body: 0x0191,
@@ -1060,10 +1086,10 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
         [
             100, 102, 102, 103, 113, 113, 114, 115, 116, 117, 117, 118, 119, 101, 104, 105, 106,
             104, 107, 108, 109, 110, 111, 111, 112, 160, 161, 162, 163, 164, 140, 141, 142, 143,
-            120, 121, 122, 123, 124, 125, 150, 151, 152, 153, 170, 180
+            120, 121, 122, 123, 124, 125, 150, 151, 152, 153, 170, 171, 172, 190
         ]
     );
-    let payloads: Vec<String> = (1..=46).map(|id| payload_of(&db, id)).collect();
+    let payloads: Vec<String> = (1..=48).map(|id| payload_of(&db, id)).collect();
     assert_eq!(
         payloads,
         [
@@ -1100,7 +1126,8 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             concat!(
                 r#"{"name":"a rabbit","body":205,"hue":0,"facet":1,"#,
                 r#""at":{"x":1497,"y":1630,"z":10},"home":{"x":1495,"y":1629,"z":10},"#,
-                r#""range":8,"temper":"timid","result":"ok"}"#
+                r#""range":8,"temper":"timid","stats":{"hits":5,"str":8,"dex":32,"int":10,"#,
+                r#""damage":[1,1],"skills":[{"skill":43,"base":75}]},"result":"ok"}"#
             ),
             concat!(
                 r#"{"item_type":"GoldCoin","name":"gold coin","graphic":3821,"hue":0,"#,
@@ -1155,6 +1182,8 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             ),
             r#"{"chronicler":"0x00000003","facet":0,"at":{"x":1495,"y":1629,"z":10},"title":"Chronicle of Britain","body":"Hero stood firm.","source_op_id":99,"result":"ok"}"#,
             r#"{"mobile":"0x00000001","skill":43,"amount":3,"lower":true,"result":"ok"}"#,
+            r#"{"mobile":"0x00000001","stat":1,"atrophy":true,"result":"ok"}"#,
+            r#"{"mobile":"0x00000001","stat":2,"lock":1,"result":"ok"}"#,
             concat!(
                 r#"{"name":"Ada the banker","body":401,"hue":33770,"facet":0,"#,
                 r#""at":{"x":1494,"y":1627,"z":10},"home":{"x":1494,"y":1627,"z":10},"range":1,"#,

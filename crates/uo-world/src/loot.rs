@@ -132,6 +132,7 @@ mod tests {
             range: 3,
             count: 1,
             loot,
+            stats: None,
         }
     }
 

@@ -1,12 +1,12 @@
-# RFC-0025: People the Shard Plays: Bankers and Vendors
+# RFC-0026: People the Shard Plays: Bankers and Vendors
 
 - **Status:** Proposed (2026-12-17)
 - **Owner:** `uo-ecsr` (`SpawnNpc`, `set_notoriety`, invulnerable mobiles), `uo-world` (`[[npcs]]` rules, roles, keywords), `uo-db` (the `SpawnNpc` payload), `uo-server` (the `[[npcs]]` table)
-- **Depends on:** RFC-0008 (op-log, command replay), RFC-0019 (creatures, wandering), RFC-0023 (combat), RFC-0024 §3 (the bank box), `docs/design/basic-uo-parity.md` front 7
+- **Depends on:** RFC-0008 (op-log, command replay), RFC-0019 (creatures, wandering), RFC-0023 (combat), RFC-0025 §3 (the bank box), `docs/design/basic-uo-parity.md` front 7
 
 ## Context
 
-A classic shard's towns are full of people who do things for players: bankers keep their gold, vendors buy and sell, healers bring ghosts back. The shard so far plays only creatures (RFC-0019), which have a body, a name and a temper, wear nothing, and can be killed. The bank box (RFC-0024 §3) needs a banker to open it, and vendors need someone to stand at the counter.
+A classic shard's towns are full of people who do things for players: bankers keep their gold, vendors buy and sell, healers bring ghosts back. The shard so far plays only creatures (RFC-0019), which have a body, a name and a temper, wear nothing, and can be killed. The bank box (RFC-0025 §3) needs a banker to open it, and vendors need someone to stand at the counter.
 
 ## Decision
 
@@ -28,7 +28,7 @@ A player's speech is heard by people with a role within their range. A keyword c
 
 ### 3. Bankers
 
-`role = "banker"`: "bank" within 12 tiles opens the player's bank box and "balance" has the banker say what gold is in it (RFC-0024 §3). The nearest banker answers.
+`role = "banker"`: "bank" within 12 tiles opens the player's bank box and "balance" has the banker say what gold is in it (RFC-0025 §3). The nearest banker answers.
 
 ## Invariants
 

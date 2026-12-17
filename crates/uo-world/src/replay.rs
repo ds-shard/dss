@@ -637,6 +637,7 @@ mod tests {
             range: 4,
             count: 3,
             loot: Vec::new(),
+            stats: None,
         }];
         // Nobody near: they appear, but stand still.
         state.run_tick(0.05).await;
@@ -1008,6 +1009,69 @@ mod tests {
         assert_eq!(
             Some(last),
             skills.get(crate::gains::WRESTLING).map(|value| value.base)
+        );
+        Ok(())
+    }
+
+    /// RFC-0015 §5: a stat that rises from use reaches its player's status gump, and only
+    /// theirs.
+    #[tokio::test]
+    async fn a_stat_that_rises_reaches_the_status_gump() -> Result<(), String> {
+        let (tx, mut rx) = mpsc::channel(4_096);
+        let mut state = ShardState::new(
+            ShardConfig::default(),
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence {
+                db: None,
+                world: EcsrWorld::new(),
+                tick: 0,
+            },
+        );
+        let (ann, bob) = (SessionId(1), SessionId(2));
+        for (session, name) in [(ann, "Ann"), (bob, "Bob")] {
+            state
+                .handle_login_character(session, name.to_string(), 0)
+                .await;
+        }
+        let rival = *state.session_to_serial.get(&bob).ok_or("Bob's mobile")?;
+        while rx.try_recv().is_ok() {}
+        let before = state.world.stats_of(rival).map_err(|e| e.to_string())?;
+        let hit = crate::gains::Difficulty::Direct {
+            chance: 5_000,
+            success: true,
+        };
+        let mut status = Vec::new();
+        for _ in 0..2_000 {
+            state.tick += 1;
+            state.use_skill(rival, crate::gains::WRESTLING, hit).await;
+            while let Ok(command) = rx.try_recv() {
+                if let uo_net::NetCommand::Send {
+                    session,
+                    packet:
+                        uo_protocol::ServerPacket::MobileStatus {
+                            serial, details, ..
+                        },
+                } = command
+                {
+                    status.push((session, serial, details));
+                }
+            }
+            if !status.is_empty() {
+                break;
+            }
+        }
+        let after = state.world.stats_of(rival).map_err(|e| e.to_string())?;
+        assert_ne!(before, after, "Wrestling raised a stat");
+        let [(session, serial, Some(details))] = status.as_slice() else {
+            return Err(format!("one full status: {status:?}"));
+        };
+        assert_eq!((*session, *serial), (bob, rival), "only Bob, about Bob");
+        let after = after.ok_or("Bob's own stats")?;
+        assert_eq!(
+            (details.strength, details.dexterity, details.intelligence),
+            (after.str_val, after.dex_val, after.int_val)
         );
         Ok(())
     }
@@ -1679,7 +1743,7 @@ mod tests {
         Ok(())
     }
 
-    /// RFC-0024 §1: a stack split by a partial lift and joined again by a drop replays to the
+    /// RFC-0025 §1: a stack split by a partial lift and joined again by a drop replays to the
     /// same world, with the remainder under the same serial.
     #[tokio::test]
     async fn split_and_joined_stacks_replay_without_divergence() -> Result<(), String> {

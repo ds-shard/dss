@@ -8,10 +8,11 @@
 //! Commands address mobiles by [`Serial`] and never carry a Flecs `Entity` id or a network
 //! session. Connection plumbing (ping, seed, auth relay) is not a command.
 
-use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock};
+use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock, Stat};
 
 use crate::components::{
-    CollectiveRole, CrisisStage, MarkKind, MaterialProps, MindTier, Stats, StimulusKind, Temper,
+    CollectiveRole, CreatureStats, CrisisStage, MarkKind, MaterialProps, MindTier, Stats,
+    StimulusKind, Temper,
 };
 use crate::snapshot::RelationKind;
 
@@ -34,7 +35,7 @@ pub enum DropTarget {
         pos: Option<Point3D>,
     },
     /// Onto `stack`, an item of the same type and hue, which takes the held item's units; the
-    /// held item is gone (RFC-0024 §1).
+    /// held item is gone (RFC-0025 §1).
     Stack {
         /// The stack it joins.
         stack: Serial,
@@ -164,6 +165,26 @@ pub enum GameCommand {
         /// Whether the first skill set to fall gives up `amount` first.
         lower: bool,
     },
+    /// The arrow beside a stat in a player's status gump was changed (RFC-0015 §5).
+    SetStatLock {
+        /// The mobile.
+        mobile: Serial,
+        /// The stat.
+        stat: Stat,
+        /// The new lock.
+        lock: SkillLock,
+    },
+    /// A mobile's stat gains a point from the use of a skill (RFC-0015 phase 2). The shard
+    /// rolls it and whether another stat set to fall gives way; the world applies
+    /// [`crate::Stats::gain`].
+    GainStat {
+        /// The mobile.
+        mobile: Serial,
+        /// The stat that rises.
+        stat: Stat,
+        /// Whether another stat set to fall gives up a point first, even under the cap.
+        atrophy: bool,
+    },
     /// The shard spawns a creature it plays by itself (RFC-0019). The spawn rule already chose
     /// the tile (Z included), so a replay puts it in the same place whatever terrain it has.
     SpawnCreature {
@@ -183,8 +204,11 @@ pub enum GameCommand {
         range: u8,
         /// How it reacts to a player coming near (RFC-0020).
         temper: Temper,
+        /// Its hits, attributes, damage and skills from its rule (RFC-0023 §11); `None` keeps
+        /// the defaults (100 hits, fists, no skills), as for creatures logged before.
+        stats: Option<CreatureStats>,
     },
-    /// The shard spawns a person it plays (RFC-0025): a creature that wanders around `home`
+    /// The shard spawns a person it plays (RFC-0026): a creature that wanders around `home`
     /// like a calm one, wears `outfit`, and is invulnerable. The spawn rule already chose the
     /// tile.
     SpawnNpc {
@@ -289,7 +313,7 @@ pub enum GameCommand {
         /// Mana gained.
         mana: u16,
     },
-    /// A mobile spends stamina: walking while it carries more than it can (RFC-0024 §2). The
+    /// A mobile spends stamina: walking while it carries more than it can (RFC-0025 §2). The
     /// planner works out the loss from the weight; the command carries it, floored at 0.
     /// Refused for a ghost.
     Tire {
@@ -527,7 +551,7 @@ pub enum GameCommand {
         mobile: Serial,
         /// Item being lifted.
         item: Serial,
-        /// Units lifted from a stack; fewer than it holds splits it (RFC-0024 §1). `None` lifts
+        /// Units lifted from a stack; fewer than it holds splits it (RFC-0025 §1). `None` lifts
         /// it all.
         amount: Option<u16>,
     },
@@ -789,6 +813,8 @@ impl GameCommand {
             | Self::Move { mobile, .. }
             | Self::SetSkillLock { mobile, .. }
             | Self::GainSkill { mobile, .. }
+            | Self::GainStat { mobile, .. }
+            | Self::SetStatLock { mobile, .. }
             | Self::SetWarMode { mobile, .. }
             | Self::Attack { mobile, .. }
             | Self::Resurrect { mobile }
@@ -864,6 +890,7 @@ mod tests {
                 home: Point3D::new(1, 2, 0),
                 range: 4,
                 temper: Temper::Timid,
+                stats: None,
             }
             .actor(),
             None
@@ -925,6 +952,15 @@ mod tests {
                 skill: 43,
                 amount: 1,
                 lower: false
+            }
+            .actor(),
+            Some(mobile)
+        );
+        assert_eq!(
+            GameCommand::GainStat {
+                mobile,
+                stat: Stat::Str,
+                atrophy: false
             }
             .actor(),
             Some(mobile)
