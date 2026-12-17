@@ -1,7 +1,10 @@
 //! Flecs v4 components and Entity-Entity relationship markers for `notatree-uo`.
 
 use flecs_ecs::prelude::*;
-use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, SKILL_COUNT, Serial, SkillLock};
+use uo_types::{
+    Direction, Facet, Layer, Notoriety, Point3D, SKILL_CAP, SKILL_COUNT, SKILL_TOTAL_CAP, Serial,
+    SkillLock,
+};
 
 /// Marker tag identifying a Mobile entity.
 #[derive(Component, Debug, Default, Clone, Copy)]
@@ -333,6 +336,41 @@ impl Skills {
     #[must_use]
     pub fn total(&self) -> u32 {
         self.0.iter().map(|s| u32::from(s.base)).sum()
+    }
+
+    /// The skills after `skill` gains `amount` tenths from use (RFC-0015 phase 2), or `None`
+    /// when nothing would change.
+    ///
+    /// ModernUO's rule: only a skill set to rise and below [`SKILL_CAP`] gains. With `lower`,
+    /// the first other skill set to fall that holds at least `amount` gives it up first. The
+    /// skill then rises, never past [`SKILL_CAP`], while the total is below
+    /// [`SKILL_TOTAL_CAP`]; so at the total cap a skill rises only as far as another falls.
+    #[must_use]
+    pub fn gain(&self, skill: u8, amount: u16, lower: bool) -> Option<Self> {
+        let index = usize::from(skill);
+        let value = self.0.get(index)?;
+        if value.lock != SkillLock::Up || value.base >= SKILL_CAP || amount == 0 {
+            return None;
+        }
+        let mut next = *self;
+        if lower
+            && let Some(fall) = next
+                .0
+                .iter_mut()
+                .enumerate()
+                .find(|(i, other)| {
+                    *i != index && other.lock == SkillLock::Down && other.base >= amount
+                })
+                .map(|(_, other)| other)
+        {
+            fall.base -= amount;
+        }
+        if next.total() < SKILL_TOTAL_CAP
+            && let Some(rising) = next.0.get_mut(index)
+        {
+            rising.base = rising.base.saturating_add(amount).min(SKILL_CAP);
+        }
+        (next != *self).then_some(next)
     }
 }
 
