@@ -45,7 +45,9 @@ mod containers;
 mod creatures;
 #[cfg(test)]
 mod equivalence;
+mod food;
 mod gains;
+mod healing;
 mod history;
 mod items;
 mod login_guard;
@@ -58,6 +60,8 @@ mod regions;
 mod replay;
 mod sky;
 mod stacks;
+mod targeting;
+mod uses;
 mod weapons;
 mod weather;
 mod weight;
@@ -669,6 +673,16 @@ struct ShardState {
     combat: combat::Combat,
     /// The regeneration planner (RFC-0023 §10): never saved.
     regen: regen::Regen,
+    /// Bandages being applied (basic parity front 8): never saved.
+    bandaging: healing::Bandaging,
+    /// The target cursor each session has out (basic parity front 8): never saved.
+    targets: BTreeMap<SessionId, targeting::Pending>,
+    /// Id of the last target cursor sent.
+    next_cursor: u32,
+    /// The tick each mobile may drink a heal potion again (basic parity front 8): never saved.
+    potion_ready: BTreeMap<Serial, u64>,
+    /// The tick the players online next grow hungrier (basic parity front 8).
+    next_hunger_decay: u64,
     /// When each stat last rolled to gain (RFC-0015 §5). Not world state: never saved or logged.
     stat_gains: gains::StatGains,
     /// The tick at which the spawner next tops the creature rules up.
@@ -760,6 +774,11 @@ impl ShardState {
             wander: Wander::default(),
             combat: combat::Combat::default(),
             regen: regen::Regen::default(),
+            bandaging: healing::Bandaging::default(),
+            targets: BTreeMap::new(),
+            next_cursor: 0,
+            potion_ready: BTreeMap::new(),
+            next_hunger_decay: food::HUNGER_DECAY_TICKS,
             stat_gains: gains::StatGains::default(),
             next_spawn_check: 0,
             next_item_check: 0,
@@ -1112,6 +1131,10 @@ impl ShardState {
         self.metrics.lap("combat", &mut lap);
         self.run_regen().await;
         self.metrics.lap("regen", &mut lap);
+        self.run_targets().await;
+        self.run_bandages().await;
+        self.run_hunger();
+        self.metrics.lap("uses", &mut lap);
         self.run_sky().await;
         self.run_weather().await;
         self.metrics.lap("sky", &mut lap);
@@ -1347,6 +1370,9 @@ impl ShardState {
             }
             ClientPacket::SingleClick { serial } => {
                 self.handle_single_click(session, serial).await;
+            }
+            packet @ ClientPacket::TargetResponse { .. } => {
+                self.handle_target_response(session, packet).await;
             }
             ClientPacket::DoubleClick { serial, paperdoll } => {
                 self.handle_double_click(session, serial, paperdoll).await;
@@ -1931,6 +1957,10 @@ impl ShardState {
         };
 
         let look = appearance::settle_look(&request, version);
+        let healer = look
+            .skills
+            .iter()
+            .any(|&(skill, base)| skill == healing::HEALING && base > 0);
         let entered = self
             .apply_command(GameCommand::CreateCharacter {
                 account: id,
@@ -1939,9 +1969,13 @@ impl ShardState {
                 look: Some(look),
             })
             .and_then(|created| match created {
-                Some(mobile) => self
-                    .apply_command(GameCommand::LogIn { mobile })
-                    .map(|_| Some(mobile)),
+                Some(mobile) => {
+                    if healer {
+                        self.give_starter_bandages(mobile);
+                    }
+                    self.apply_command(GameCommand::LogIn { mobile })
+                        .map(|_| Some(mobile))
+                }
                 None => Ok(None),
             });
         self.enter_world(session, entered, u32::from(slot)).await;
@@ -3044,6 +3078,9 @@ impl ShardState {
         }
         self.animate(&struck, bodies::hurt(struck.body)).await;
         self.announce_hits(&struck).await;
+        if damage > 0 {
+            self.slip_bandage(defender).await;
+        }
         if let Some(command) = combat::retaliation(&self.world, attacker, defender) {
             let _ = self.apply_command(command);
         }
@@ -4026,10 +4063,12 @@ impl ShardState {
     }
 
     /// `0x06`: double-clicking a person in view, or the paperdoll button, opens a paperdoll;
-    /// double-clicking a container opens it.
+    /// double-clicking a container opens it, and an item that does something is used.
     async fn handle_double_click(&mut self, session: SessionId, serial: Serial, paperdoll: bool) {
         if !paperdoll && serial.is_item() {
-            self.open_container(session, serial).await;
+            if !self.use_item(session, serial).await {
+                self.open_container(session, serial).await;
+            }
             return;
         }
         let target = if paperdoll {
@@ -4169,6 +4208,7 @@ impl ShardState {
     }
 
     async fn handle_disconnect(&mut self, session: SessionId) {
+        self.targets.remove(&session);
         let account = self.sessions.remove(&session).and_then(|s| s.account);
         if let Some(id) = account
             && self.online_accounts.get(&id) == Some(&session)
@@ -9427,6 +9467,337 @@ mod tests {
                 result: Ok(()),
             }]
         );
+        Ok(())
+    }
+
+    /// Basic parity front 8: a new healer finds bandages in its pack. Double-clicking them asks
+    /// for a target (`0x6C`, beneficial); picking itself while unhurt is refused, Escape closes
+    /// the cursor and so does the timeout. Picking itself while hurt uses one bandage up, and
+    /// when the work is done the bandage heals through a logged `Restore`.
+    #[tokio::test]
+    async fn a_healer_bandages_itself_through_the_target_cursor() -> Result<(), String> {
+        let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+        let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+        let (tx, mut rx) = mpsc::channel(65_536);
+        let mut state = ShardState::new(
+            ShardConfig::default(),
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence {
+                db: Some(db),
+                world,
+                tick,
+            },
+        );
+        let session = SessionId(9);
+        state.sessions.entry(session).or_default().account = Some(7);
+        let mut request = creation("Medic");
+        request.skills = vec![(17, 50), (1, 50), (2, 0), (3, 0)];
+        state.handle_create_character(session, request).await;
+        let medic = *state
+            .session_to_serial
+            .get(&session)
+            .ok_or("the healer is in the world")?;
+        let pack = state
+            .world
+            .worn_items(medic)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|worn| worn.layer == Layer::Backpack)
+            .map(|worn| worn.serial)
+            .ok_or("a backpack")?;
+        let bandage = state
+            .world
+            .items_in_container(pack)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|&item| state.world.item_graphic(item) == Ok(0x0E21))
+            .ok_or("a healer starts with bandages")?;
+        assert_eq!(state.world.amount_of(bandage), Ok(uses::STARTER_BANDAGES));
+        let sent = |rx: &mut mpsc::Receiver<NetCommand>| {
+            let mut packets = Vec::new();
+            while let Ok(command) = rx.try_recv() {
+                if let NetCommand::Send {
+                    session: to,
+                    packet,
+                } = command
+                    && to == session
+                {
+                    packets.push(packet);
+                }
+            }
+            packets
+        };
+        let cursor_of = |packets: &[ServerPacket]| {
+            packets.iter().find_map(|packet| match packet {
+                ServerPacket::TargetCursor {
+                    ground,
+                    cursor,
+                    flags,
+                } => Some((*ground, *cursor, *flags)),
+                _ => None,
+            })
+        };
+        let pick = |cursor: u32, serial: Serial| ClientPacket::TargetResponse {
+            cursor_type: uo_protocol::TARGET_OBJECT,
+            cursor,
+            flags: 2,
+            serial,
+            x: 0,
+            y: 0,
+            z: 0,
+            graphic: 0,
+        };
+        sent(&mut rx);
+
+        // Unhurt, the healer is told there is nothing to heal; no bandage is used.
+        state.handle_double_click(session, bandage, false).await;
+        let (ground, cursor, flags) = cursor_of(&sent(&mut rx)).ok_or("a target cursor")?;
+        assert_eq!(
+            (ground, flags),
+            (false, uo_protocol::TargetFlags::Beneficial)
+        );
+        state
+            .handle_target_response(session, pick(cursor, medic))
+            .await;
+        assert!(state.bandaging.is_idle());
+        assert_eq!(state.world.amount_of(bandage), Ok(uses::STARTER_BANDAGES));
+
+        // Escape closes the cursor; a pick that comes after it does nothing.
+        state.handle_double_click(session, bandage, false).await;
+        let (_, cursor, _) = cursor_of(&sent(&mut rx)).ok_or("a second cursor")?;
+        let escape = ClientPacket::TargetResponse {
+            cursor_type: uo_protocol::TARGET_OBJECT,
+            cursor,
+            flags: uo_protocol::TARGET_OBJECT,
+            serial: Serial::ZERO,
+            x: 0xFFFF,
+            y: 0xFFFF,
+            z: 0,
+            graphic: 0,
+        };
+        state.handle_target_response(session, escape).await;
+        assert!(!state.targets.contains_key(&session));
+
+        // A cursor left open is cancelled by the shard when it times out.
+        state.handle_double_click(session, bandage, false).await;
+        let (_, cursor, _) = cursor_of(&sent(&mut rx)).ok_or("a third cursor")?;
+        for _ in 0..=targeting::TARGET_TIMEOUT_TICKS {
+            state.run_tick(0.05).await;
+        }
+        assert_eq!(
+            cursor_of(&sent(&mut rx)),
+            Some((false, cursor, uo_protocol::TargetFlags::Cancel))
+        );
+        assert!(!state.targets.contains_key(&session));
+
+        // Hurt, the healer bandages itself: one bandage is used up at once.
+        let mut vitals = state.world.vitals_of(medic).map_err(|e| e.to_string())?;
+        vitals.hits = 1;
+        state
+            .world
+            .set_vitals(medic, vitals)
+            .map_err(|e| e.to_string())?;
+        state.handle_double_click(session, bandage, false).await;
+        let (_, cursor, _) = cursor_of(&sent(&mut rx)).ok_or("a fourth cursor")?;
+        state
+            .handle_target_response(session, pick(cursor, medic))
+            .await;
+        assert_eq!(
+            state.world.amount_of(bandage),
+            Ok(uses::STARTER_BANDAGES - 1)
+        );
+        assert!(!state.bandaging.is_idle());
+        let dex = state
+            .world
+            .stats_of(medic)
+            .map_err(|e| e.to_string())?
+            .map_or(0, |stats| stats.dex_val);
+        for _ in 0..=healing::delay_ticks(true, dex) {
+            state.run_tick(0.05).await;
+        }
+        assert!(state.bandaging.is_idle(), "the bandage is done");
+        let db = state.db.as_ref().ok_or("a database")?;
+        let restored = db
+            .commands_after(0)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .filter(|logged| {
+                matches!(
+                    logged.record.command,
+                    GameCommand::Restore { patient, .. } if patient == medic
+                )
+            })
+            .count();
+        let texts: Vec<String> = sent(&mut rx)
+            .into_iter()
+            .filter_map(|packet| match packet {
+                ServerPacket::UnicodeMessage { text, .. } => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            texts.iter().any(|text| text.contains("bandages")),
+            "the healer hears how it went: {texts:?}"
+        );
+        assert!(
+            restored >= 1 || texts.iter().any(|text| text.contains("barely help")),
+            "a success heals through Restore"
+        );
+        Ok(())
+    }
+
+    /// Basic parity front 8: a heal potion heals and keeps the next one waiting 10 seconds, a
+    /// refresh potion gives stamina back, food fills a hungry player and is refused when it is
+    /// full, and a player online grows hungrier every 5 minutes.
+    #[tokio::test]
+    async fn potions_and_food_fill_what_they_should() -> Result<(), String> {
+        let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+        let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+        let (tx, mut rx) = mpsc::channel(65_536);
+        let mut state = ShardState::new(
+            ShardConfig::default(),
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence {
+                db: Some(db),
+                world,
+                tick,
+            },
+        );
+        let session = SessionId(9);
+        state.sessions.entry(session).or_default().account = Some(7);
+        state
+            .handle_create_character(session, creation("Diner"))
+            .await;
+        let diner = *state
+            .session_to_serial
+            .get(&session)
+            .ok_or("the diner is in the world")?;
+        let pack = state
+            .world
+            .worn_items(diner)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|worn| worn.layer == Layer::Backpack)
+            .map(|worn| worn.serial)
+            .ok_or("a backpack")?;
+        let give = |state: &mut ShardState, item_type: &str, graphic: u16, amount: u16| {
+            state
+                .apply_command(GameCommand::DefineItemType {
+                    item_type: item_type.to_string(),
+                    name: item_type.to_lowercase(),
+                    graphic,
+                    hue: 0,
+                    weight: 1,
+                })
+                .map_err(|e| format!("{e:?}"))?;
+            state
+                .apply_command(GameCommand::SpawnItemIn {
+                    item_type: item_type.to_string(),
+                    container: pack,
+                    at: Point3D::new(50, 50, 0),
+                    amount,
+                    hue: None,
+                })
+                .map_err(|e| format!("{e:?}"))?
+                .ok_or_else(|| "an item".to_string())
+        };
+        let heal = give(&mut state, "HealPotion", 0x0F0C, 2)?;
+        let refresh = give(&mut state, "RefreshPotion", 0x0F0B, 1)?;
+        let apple = give(&mut state, "Apple", 0x09D0, 2)?;
+        let told = |rx: &mut mpsc::Receiver<NetCommand>| {
+            let mut texts = Vec::new();
+            while let Ok(command) = rx.try_recv() {
+                if let NetCommand::Send {
+                    packet: ServerPacket::UnicodeMessage { text, .. },
+                    ..
+                } = command
+                {
+                    texts.push(text);
+                }
+            }
+            texts
+        };
+        told(&mut rx);
+
+        // At full health the potion stays in its bottle.
+        state.handle_double_click(session, heal, false).await;
+        assert_eq!(state.world.amount_of(heal), Ok(2));
+        assert!(
+            told(&mut rx)
+                .iter()
+                .any(|t| t.contains("already at full health"))
+        );
+
+        // Hurt and tired, the diner drinks one heal potion; the second has to wait.
+        let mut vitals = state.world.vitals_of(diner).map_err(|e| e.to_string())?;
+        vitals.hits = 1;
+        vitals.stam = 1;
+        state
+            .world
+            .set_vitals(diner, vitals)
+            .map_err(|e| e.to_string())?;
+        state.handle_double_click(session, heal, false).await;
+        assert_eq!(state.world.amount_of(heal), Ok(1));
+        let hits = state
+            .world
+            .vitals_of(diner)
+            .map_err(|e| e.to_string())?
+            .hits;
+        assert!(
+            (7..=21).contains(&hits),
+            "a heal potion heals 6 to 20: {hits}"
+        );
+        state.handle_double_click(session, heal, false).await;
+        assert_eq!(state.world.amount_of(heal), Ok(1));
+        assert!(
+            told(&mut rx)
+                .iter()
+                .any(|t| t.contains("must wait 10 seconds"))
+        );
+
+        // A refresh potion gives back a quarter of the stamina pool; the bottle is gone.
+        state.handle_double_click(session, refresh, false).await;
+        assert!(!state.world.contains(refresh));
+        let after = state.world.vitals_of(diner).map_err(|e| e.to_string())?;
+        assert_eq!(after.stam, 1 + food::refresh_stamina(after.stam_max));
+
+        // Full, the diner cannot eat; hungry, an apple fills one step and gives stamina.
+        state.handle_double_click(session, apple, false).await;
+        assert_eq!(state.world.amount_of(apple), Ok(2));
+        assert!(told(&mut rx).iter().any(|t| t.contains("too full")));
+        state
+            .world
+            .set_hunger(diner, 5)
+            .map_err(|e| e.to_string())?;
+        let stam = state
+            .world
+            .vitals_of(diner)
+            .map_err(|e| e.to_string())?
+            .stam;
+        state.handle_double_click(session, apple, false).await;
+        assert_eq!(state.world.amount_of(apple), Ok(1));
+        assert_eq!(state.world.hunger_of(diner), Ok(6));
+        let fed = state
+            .world
+            .vitals_of(diner)
+            .map_err(|e| e.to_string())?
+            .stam;
+        assert!((stam + 6..=stam + 8).contains(&fed), "{stam} -> {fed}");
+        assert!(
+            told(&mut rx)
+                .iter()
+                .any(|t| t.contains("begin to feel more satiated"))
+        );
+
+        // Five minutes later the diner is one step hungrier.
+        while state.tick <= food::HUNGER_DECAY_TICKS {
+            state.run_tick(0.05).await;
+        }
+        assert_eq!(state.world.hunger_of(diner), Ok(5));
         Ok(())
     }
 

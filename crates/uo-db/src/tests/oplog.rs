@@ -934,6 +934,36 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             Ok(()),
         ),
         record(
+            GameCommand::ConsumeItem {
+                mobile,
+                item: Serial::new(0x4000_0002),
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::Restore {
+                actor: mobile,
+                patient: Serial::new(2),
+                hits: 12,
+                stam: 3,
+                mana: 0,
+            },
+            Err(CommandRejection::Failed),
+        ),
+        record(
+            GameCommand::Eat {
+                mobile,
+                item: Serial::new(0x4000_0003),
+                fill: 3,
+                stam: 7,
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::GrowHungry { mobile },
+            Err(CommandRejection::Failed),
+        ),
+        record(
             GameCommand::SpawnNpc {
                 name: "Ada the banker".to_string(),
                 body: 0x0191,
@@ -1086,10 +1116,11 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
         [
             100, 102, 102, 103, 113, 113, 114, 115, 116, 117, 117, 118, 119, 101, 104, 105, 106,
             104, 107, 108, 109, 110, 111, 111, 112, 160, 161, 162, 163, 164, 140, 141, 142, 143,
-            120, 121, 122, 123, 124, 125, 150, 151, 152, 153, 170, 171, 172, 190
+            120, 121, 122, 123, 124, 125, 150, 151, 152, 153, 170, 171, 172, 180, 181, 182, 183,
+            190,
         ]
     );
-    let payloads: Vec<String> = (1..=48).map(|id| payload_of(&db, id)).collect();
+    let payloads: Vec<String> = (1..=52).map(|id| payload_of(&db, id)).collect();
     assert_eq!(
         payloads,
         [
@@ -1184,6 +1215,13 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             r#"{"mobile":"0x00000001","skill":43,"amount":3,"lower":true,"result":"ok"}"#,
             r#"{"mobile":"0x00000001","stat":1,"atrophy":true,"result":"ok"}"#,
             r#"{"mobile":"0x00000001","stat":2,"lock":1,"result":"ok"}"#,
+            r#"{"mobile":"0x00000001","item":"0x40000002","result":"ok"}"#,
+            concat!(
+                r#"{"actor":"0x00000001","patient":"0x00000002","hits":12,"stam":3,"mana":0,"#,
+                r#""result":"failed"}"#
+            ),
+            r#"{"mobile":"0x00000001","item":"0x40000003","fill":3,"stam":7,"result":"ok"}"#,
+            r#"{"mobile":"0x00000001","result":"failed"}"#,
             concat!(
                 r#"{"name":"Ada the banker","body":401,"hue":33770,"facet":0,"#,
                 r#""at":{"x":1494,"y":1627,"z":10},"home":{"x":1494,"y":1627,"z":10},"range":1,"#,
