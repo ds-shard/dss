@@ -367,6 +367,17 @@ mod tests {
     }
 
     #[test]
+    fn each_starter_weapon_fights_with_its_skill() {
+        for (skill, graphic) in STARTER_WEAPONS {
+            assert_eq!(
+                crate::weapons::weapon_of(graphic).map(|w| w.skill),
+                Some(skill),
+                "{graphic:#06X}"
+            );
+        }
+    }
+
+    #[test]
     fn a_woman_keeps_her_choices_but_never_a_beard() {
         let look = settle_look(&request(), ClientVersion::DEFAULT_CLASSIC_UO);
         assert_eq!(look.body, 0x0191);
