@@ -54,6 +54,9 @@ pub(crate) enum Action {
     Chase(Step),
     /// A creature gives up on its combatant (gone, offline, elsewhere or too far).
     GiveUp(Serial),
+    /// A creature in reach turns to face its combatant before it swings: a [`Step`] whose
+    /// direction differs from its facing only turns it.
+    Face(Step),
 }
 
 /// The combat planner: when each fighter swings next and when each chasing creature steps
@@ -72,6 +75,7 @@ pub(crate) struct Combat {
 struct Fighter {
     facet: Facet,
     pos: Point3D,
+    direction: uo_types::Direction,
     hits: u16,
     stamina: u16,
     war_mode: bool,
@@ -86,6 +90,7 @@ impl Fighter {
         Some(Self {
             facet: snapshot.facet,
             pos: snapshot.pos,
+            direction: snapshot.direction,
             hits: vitals.hits,
             stamina: vitals.stam,
             war_mode: snapshot.war_mode,
@@ -105,7 +110,8 @@ impl Combat {
     /// mode), its combatant is online on its facet within [`MELEE_REACH`] with hits left, and
     /// its swing is due. A swing due while the target is out of reach waits for it. A creature
     /// whose combatant is out of reach chases it, one step every [`RUN_PERIOD`] ticks, and
-    /// gives up when its combatant is gone, offline, elsewhere or past [`CHASE_RANGE`].
+    /// gives up when its combatant is gone, offline, elsewhere or past [`CHASE_RANGE`]. A
+    /// creature that swings first turns to face its combatant when it does not.
     pub(crate) fn due(&mut self, world: &EcsrWorld, tick: u64) -> Vec<Action> {
         let fighters = world.combatants();
         let fighting = |serial: &Serial| {
@@ -160,6 +166,16 @@ impl Combat {
                 continue;
             }
             *next = tick + swing_ticks(me.stamina);
+            if me.creature
+                && let Some(direction) = toward(me.pos, target.pos)
+                && direction != me.direction
+            {
+                actions.push(Action::Face(Step {
+                    mobile: attacker,
+                    direction,
+                    running: false,
+                }));
+            }
             actions.push(Action::Swing {
                 attacker,
                 defender,
@@ -421,6 +437,37 @@ mod tests {
             combat.due(&world, 100),
             vec![Action::GiveUp(creature)],
             "past CHASE_RANGE"
+        );
+    }
+
+    #[test]
+    fn a_creature_in_reach_turns_to_face_its_combatant_before_it_swings() {
+        let (mut world, player, _) = world_with_two(1);
+        let creature = rabbit(&mut world, Point3D::new(101, 101, 0), Temper::Calm);
+        world
+            .set_combatant(creature, Some(player))
+            .expect("fight back");
+        let mut combat = Combat::default();
+        let actions = combat.due(&world, 0);
+        assert!(
+            matches!(
+                actions.as_slice(),
+                [
+                    Action::Face(Step { mobile, direction: uo_types::Direction::Up, running: false }),
+                    Action::Swing { attacker, .. },
+                ] if *mobile == creature && *attacker == creature
+            ),
+            "{actions:?}"
+        );
+
+        world
+            .move_mobile(creature, uo_types::Direction::Up, false)
+            .expect("turn in place");
+        let next = combat.next_swing(creature).expect("fighting");
+        let actions = combat.due(&world, next);
+        assert!(
+            matches!(actions.as_slice(), [Action::Swing { .. }]),
+            "already facing: {actions:?}"
         );
     }
 
