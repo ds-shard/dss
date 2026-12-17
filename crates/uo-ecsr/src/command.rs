@@ -249,6 +249,19 @@ pub enum GameCommand {
         /// The ghost.
         mobile: Serial,
     },
+    /// A mobile gets back hits, stamina and mana with time (regeneration, RFC-0023 §7). The
+    /// regeneration planner times the gains; the command carries them, each capped at its
+    /// pool's max. Refused for a ghost.
+    Regenerate {
+        /// Who regenerates.
+        mobile: Serial,
+        /// Hits gained.
+        hits: u16,
+        /// Stamina gained.
+        stam: u16,
+        /// Mana gained.
+        mana: u16,
+    },
     /// A corpse decays: it and everything in it are despawned (RFC-0023).
     DecayCorpse {
         /// The corpse.
@@ -739,6 +752,7 @@ impl GameCommand {
             | Self::SetWarMode { mobile, .. }
             | Self::Attack { mobile, .. }
             | Self::Resurrect { mobile }
+            | Self::Regenerate { mobile, .. }
             | Self::LiftItem { mobile, .. }
             | Self::DropItem { mobile, .. }
             | Self::ReturnHeldItem { mobile }
@@ -853,6 +867,16 @@ mod tests {
             Some(mobile)
         );
         assert_eq!(GameCommand::Resurrect { mobile }.actor(), Some(mobile));
+        assert_eq!(
+            GameCommand::Regenerate {
+                mobile,
+                hits: 1,
+                stam: 1,
+                mana: 0,
+            }
+            .actor(),
+            Some(mobile)
+        );
         assert_eq!(
             GameCommand::GainSkill {
                 mobile,

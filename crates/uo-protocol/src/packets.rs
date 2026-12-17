@@ -926,6 +926,24 @@ pub enum ServerPacket {
         /// Current hits.
         hits: u16,
     },
+    /// `0xA2` (9 bytes): Update Mana of a mobile, sent to its own player.
+    UpdateMana {
+        /// Whose mana.
+        serial: Serial,
+        /// Max mana.
+        mana_max: u16,
+        /// Current mana.
+        mana: u16,
+    },
+    /// `0xA3` (9 bytes): Update Stamina of a mobile, sent to its own player.
+    UpdateStamina {
+        /// Whose stamina.
+        serial: Serial,
+        /// Max stamina.
+        stam_max: u16,
+        /// Current stamina.
+        stam: u16,
+    },
     /// `0xAF` (13 bytes): Death Animation. `killed` falls and becomes `corpse` on the client.
     DeathAnimation {
         /// The mobile that died.
@@ -1953,6 +1971,28 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
             w.write_u16_be(*hits);
             w.finish()
         }
+        ServerPacket::UpdateMana {
+            serial,
+            mana_max,
+            mana,
+        } => {
+            let mut w = PacketWriter::fixed(0xA2, 9);
+            w.write_serial(*serial);
+            w.write_u16_be(*mana_max);
+            w.write_u16_be(*mana);
+            w.finish()
+        }
+        ServerPacket::UpdateStamina {
+            serial,
+            stam_max,
+            stam,
+        } => {
+            let mut w = PacketWriter::fixed(0xA3, 9);
+            w.write_serial(*serial);
+            w.write_u16_be(*stam_max);
+            w.write_u16_be(*stam);
+            w.finish()
+        }
         ServerPacket::DeathAnimation { killed, corpse } => {
             let mut w = PacketWriter::fixed(0xAF, 13);
             w.write_serial(*killed);
@@ -2790,6 +2830,16 @@ pub fn decode_server_packet(
             hits_max: r.read_u16_be()?,
             hits: r.read_u16_be()?,
         }),
+        0xA2 => Ok(ServerPacket::UpdateMana {
+            serial: r.read_serial()?,
+            mana_max: r.read_u16_be()?,
+            mana: r.read_u16_be()?,
+        }),
+        0xA3 => Ok(ServerPacket::UpdateStamina {
+            serial: r.read_serial()?,
+            stam_max: r.read_u16_be()?,
+            stam: r.read_u16_be()?,
+        }),
         0xAF => {
             let killed = r.read_serial()?;
             let corpse = r.read_serial()?;
@@ -3002,6 +3052,16 @@ mod tests {
                 serial: Serial::new(2),
                 hits_max: 25,
                 hits: 13,
+            },
+            ServerPacket::UpdateMana {
+                serial: Serial::new(2),
+                mana_max: 40,
+                mana: 12,
+            },
+            ServerPacket::UpdateStamina {
+                serial: Serial::new(2),
+                stam_max: 60,
+                stam: 59,
             },
             ServerPacket::DeathAnimation {
                 killed: Serial::new(2),

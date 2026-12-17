@@ -252,6 +252,15 @@ pub(crate) fn execute(
         GameCommand::Resurrect { mobile } => resurrect(world, *mobile)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::Regenerate {
+            mobile,
+            hits,
+            stam,
+            mana,
+        } => world
+            .regenerate(*mobile, *hits, *stam, *mana)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::DecayCorpse { item } => world
             .decay_corpse(*item)
             .map(|()| None)
