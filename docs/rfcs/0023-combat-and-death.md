@@ -50,7 +50,9 @@ A creature whose combatant is out of reach steps towards it every `RUN_PERIOD` (
 ### 5. What players see
 
 - `0x05` (Attack Request) from the client becomes an `Attack`; the shard answers `0xAA` (Attack OK) with the combatant, or `0` when it was refused.
-- On every swing, hit or miss, the attacker's session gets `0x2F` (Swing) and every player who has the attacker in view gets its attack animation, `0x6E`: action 31 (wrestle) for human bodies, 5 for animals, 4 for monsters, told apart by body range until a body table exists.
+- On every swing, hit or miss, the attacker's session gets `0x2F` (Swing) and every player who has the attacker in view gets its attack animation, `0x6E`: action 31 (wrestle) for human bodies, 5 for animals, 4 for monsters (`bodies::BodyKind`: the human and elf bodies by number, other bodies below `0xC8` are monsters, the rest animals). The client turns its own player to face the defender on `0x2F`; a creature in reach that faces elsewhere first turns with a `Move` (`combat::Action::Face`), so others see it face what it hits.
+- A hit also plays the struck mobile's flinch for everyone who sees it, `0x6E` action 20 (5 frames) for humans, 7 for animals, 10 (4 frames) for monsters, as ModernUO's `PlayHurtAnimation`, unless the blow kills it.
+- **Sounds** (`0x54`, at the mobile's tile, to everyone who sees it) come from `bodies::sounds`, a body table that ModernUO's creatures fill from a base sound: attack `base + 2`, hurt `base + 3`, death `base + 4`. A hit plays the attacker's attack sound and the defender's hurt sound; a miss plays nothing. Bare hands have no sound of their own, and people have no attack or hurt sound, so a fistfight is silent until someone dies: a person's death cry is one of `0x314..=0x317` for a female body or `0x423..=0x427` for a male one, picked from the defender's serial and the tick (the planner's roll, never replayed). The table starts with the creatures the shard spawns (the rabbit and the cat); a body not in it is silent.
 - A hit sends `0x0B` (Damage, the number over the defender's head) to the attacker and the defender, and `0xA1` (Update Hits) to the defender with its real hits and to everyone else who sees it with hits out of 25, as the status bar hides them (RFC-0016).
 - A creature that dies in phase 1 is removed from view (`0x1D`) like any despawn.
 
@@ -66,7 +68,7 @@ A blow that brings the defender to 0 hits kills it, inside the same `Strike`, so
 
 ### 7. Phase 3
 
-Weapons (an item on the one- or two-handed layer picks the skill, speed, damage and animation), armor, regeneration (§8), skill gains from fighting, notoriety (who may attack whom, criminals, guards), sounds, and creatures made from their spawn rules (§9) instead of the default 100 hits. Each lands as its own PR and adds its section here.
+Weapons (an item on the one- or two-handed layer picks the skill, speed, damage and animation), armor, regeneration (§8), skill gains from fighting, notoriety (who may attack whom, criminals, guards), weapon sounds, and creatures made from their spawn rules (§9) instead of the default 100 hits. Each lands as its own PR and adds its section here.
 
 ### 8. Regeneration (phase 3)
 

@@ -957,6 +957,13 @@ pub enum ServerPacket {
         /// `2` dead, `1` alive again.
         action: u8,
     },
+    /// `0x54` (12 bytes): Play Sound, a sound effect played once at a place.
+    PlaySound {
+        /// Sound id (`0x6B` is a cat's attack).
+        sound: u16,
+        /// Where it plays.
+        pos: Point3D,
+    },
     /// `0xAE` (dynamic): Unicode Speech / System Message (Big-Endian UTF-16).
     UnicodeMessage {
         /// Speaker serial (`Serial::MINUS_ONE` for system message).
@@ -1998,6 +2005,18 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
             w.write_u8(*action);
             w.finish()
         }
+        ServerPacket::PlaySound { sound, pos } => {
+            let mut w = PacketWriter::fixed(0x54, 12);
+            // Mode 1 plays once; 0 would repeat.
+            w.write_u8(1);
+            w.write_u16_be(*sound);
+            // Volume, left at the client's default.
+            w.write_u16_be(0);
+            w.write_u16_be(pos.x);
+            w.write_u16_be(pos.y);
+            w.write_i16_be(i16::from(pos.z));
+            w.finish()
+        }
         ServerPacket::SkillList { skills } => {
             let mut w = PacketWriter::dynamic(0x3A, 6 + skills.len() * 9);
             w.write_u8(SKILL_LIST_WITH_CAPS);
@@ -2830,6 +2849,18 @@ pub fn decode_server_packet(
         0x2C => Ok(ServerPacket::DeathStatus {
             action: r.read_u8()?,
         }),
+        0x54 => {
+            r.skip(1)?;
+            let sound = r.read_u16_be()?;
+            r.skip(2)?;
+            let x = r.read_u16_be()?;
+            let y = r.read_u16_be()?;
+            let z = r.read_i16_be()?;
+            Ok(ServerPacket::PlaySound {
+                sound,
+                pos: Point3D::new(x, y, i8::try_from(z).unwrap_or_default()),
+            })
+        }
         0x88 => {
             let serial = r.read_serial()?;
             let text = r.read_latin1_fixed(PAPERDOLL_TEXT_WIDTH)?;
@@ -3037,6 +3068,10 @@ mod tests {
                 corpse: Serial::new(0x4000_0010),
             },
             ServerPacket::DeathStatus { action: 2 },
+            ServerPacket::PlaySound {
+                sound: 0x6B,
+                pos: Point3D::new(1500, 1622, -5),
+            },
         ];
         for packet in packets {
             let bytes = encode_server_packet(&packet).expect("encode");
@@ -3071,6 +3106,18 @@ mod tests {
             &animation[11..],
             &[0, 0, 0],
             "forward is a zero reverse flag"
+        );
+        let sound = encode_server_packet(&ServerPacket::PlaySound {
+            sound: 0x6B,
+            pos: Point3D::new(0x05DC, 0x0656, -5),
+        })
+        .expect("encode");
+        assert_eq!(
+            sound,
+            [
+                0x54, 1, 0x00, 0x6B, 0, 0, 0x05, 0xDC, 0x06, 0x56, 0xFF, 0xFB
+            ],
+            "mode 1 plays once; Z is a signed 16-bit value"
         );
 
         let attack = ClientPacket::AttackRequest {
