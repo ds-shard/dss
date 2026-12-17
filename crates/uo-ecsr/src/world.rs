@@ -119,6 +119,9 @@ pub enum EcsrError {
         /// The stack it would join.
         stack: Serial,
     },
+    /// The mobile cannot be harmed: a person the shard plays (RFC-0026).
+    #[error("{0} cannot be harmed")]
+    Invulnerable(Serial),
     /// The item is not lying on the ground.
     #[error("{0} is not on the ground")]
     NotOnGround(Serial),
@@ -3046,6 +3049,9 @@ impl EcsrWorld {
                 if self.vitals_of(target)?.hits == 0 {
                     return Err(EcsrError::NoHitsLeft(target));
                 }
+                if self.mobile_snapshot(target)?.notoriety == Notoriety::Invulnerable {
+                    return Err(EcsrError::Invulnerable(target));
+                }
                 Some(target_id)
             }
             None => None,
@@ -3254,7 +3260,7 @@ impl EcsrWorld {
         // Serial order (`equipped_items`), so a replayed death moves items in the same order.
         for (item, layer) in self.equipped_items(mobile)? {
             match layer {
-                Layer::Hair | Layer::FacialHair if !creature => {}
+                Layer::Hair | Layer::FacialHair | Layer::Bank if !creature => {}
                 Layer::Backpack if !creature => {
                     for carried in self.items_in_container(item)? {
                         self.put_in_container(carried, corpse)?;
@@ -3435,6 +3441,23 @@ impl EcsrWorld {
             });
         out.sort_unstable();
         out
+    }
+
+    /// Sets the notoriety a mobile is shown with (yellow for a person the shard plays).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `serial` is not a mobile in this world.
+    pub fn set_notoriety(&mut self, serial: Serial, notoriety: Notoriety) -> Result<(), EcsrError> {
+        let id = self.require_mobile(serial)?;
+        let mut war = self
+            .world
+            .entity_from_id(id)
+            .try_get::<&WarMode>(|w| *w)
+            .unwrap_or_default();
+        war.notoriety = notoriety;
+        self.set_component(serial, id, SnapshotComponent::WarMode(war));
+        Ok(())
     }
 
     /// Updates a mobile's war mode state.
@@ -5683,6 +5706,38 @@ mod tests {
 
     fn felucca(x: u16, y: u16) -> Point3D {
         Point3D::new(x, y, 0)
+    }
+
+    #[test]
+    fn a_ghost_keeps_its_bank_box_and_a_banker_cannot_be_harmed() {
+        let mut w = EcsrWorld::new();
+        let hero = w
+            .spawn_mobile("Hero", Some("Human"), Facet::Felucca, felucca(50, 50), None)
+            .expect("spawn");
+        let bank = w.spawn_item("Bank", None, Some(0x09AB)).expect("bank");
+        let gold = w.spawn_item("Gold", None, Some(0x0EED)).expect("gold");
+        w.equip_item(bank, hero, Layer::Bank).expect("equip");
+        w.put_in_container(gold, bank).expect("gold in bank");
+        w.kill(hero).expect("kill");
+        assert!(
+            w.equipped_items(hero)
+                .expect("worn")
+                .contains(&(bank, Layer::Bank))
+        );
+        assert_eq!(w.items_in_container(bank).expect("bank"), vec![gold]);
+
+        let banker = w
+            .spawn_mobile("Ada", None, Facet::Felucca, felucca(51, 50), None)
+            .expect("spawn");
+        let thug = w
+            .spawn_mobile("Thug", None, Facet::Felucca, felucca(52, 50), None)
+            .expect("spawn");
+        w.set_notoriety(banker, Notoriety::Invulnerable)
+            .expect("notoriety");
+        assert!(matches!(
+            w.set_combatant(thug, Some(banker)),
+            Err(EcsrError::Invulnerable(_))
+        ));
     }
 
     #[test]

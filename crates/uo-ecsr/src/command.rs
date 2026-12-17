@@ -208,6 +208,27 @@ pub enum GameCommand {
         /// the defaults (100 hits, fists, no skills), as for creatures logged before.
         stats: Option<CreatureStats>,
     },
+    /// The shard spawns a person it plays (RFC-0026): a creature that wanders around `home`
+    /// like a calm one, wears `outfit`, and is invulnerable. The spawn rule already chose the
+    /// tile.
+    SpawnNpc {
+        /// Name shown when the person is clicked, title included (`"Ada the banker"`).
+        name: String,
+        /// Body graphic (`0x0190` a man, `0x0191` a woman).
+        body: u16,
+        /// Skin hue.
+        hue: u16,
+        /// Facet it appears in.
+        facet: Facet,
+        /// Tile it appears on.
+        at: Point3D,
+        /// Tile it wanders around.
+        home: Point3D,
+        /// How far from `home` it wanders, in tiles.
+        range: u8,
+        /// What it wears, one item a layer.
+        outfit: Vec<WornLook>,
+    },
     /// The shard defines an item type, or redefines it, from its configuration (RFC-0021).
     /// Every item of the type shares its name, graphic, hue and weight.
     DefineItemType {
@@ -801,6 +822,7 @@ impl GameCommand {
             Self::EnterWorld { .. }
             | Self::CreateCharacter { .. }
             | Self::SpawnCreature { .. }
+            | Self::SpawnNpc { .. }
             | Self::DefineItemType { .. }
             | Self::SpawnItem { .. }
             | Self::GiveWornItem { .. }
