@@ -57,7 +57,7 @@ impl Bandaging {
     /// `healer` starts bandaging `patient` at `tick`, dropping a bandage it was still
     /// applying. Returns the tick it is done.
     pub(crate) fn begin(&mut self, healer: Serial, patient: Serial, dex: u16, tick: u64) -> u64 {
-        let done_at = tick + delay_ticks(healer == patient, dex);
+        let done_at = tick.saturating_add(delay_ticks(healer == patient, dex));
         self.work.insert(
             healer,
             Work {

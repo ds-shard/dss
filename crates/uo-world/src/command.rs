@@ -269,6 +269,42 @@ pub(crate) fn execute(
             .regenerate(*mobile, *hits, *stam, *mana)
             .map(|_| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::Eat {
+            mobile,
+            item,
+            fill,
+            stam,
+        } => {
+            living(world, *mobile).map_err(|err| failed(command, &err))?;
+            let hunger = world
+                .hunger_of(*mobile)
+                .map_err(|err| failed(command, &err))?;
+            if hunger >= uo_ecsr::HUNGER_MAX {
+                return Err(failed(command, &"too full to eat"));
+            }
+            world
+                .consume_item(*item)
+                .map_err(|err| failed(command, &err))?;
+            world
+                .set_hunger(*mobile, hunger.saturating_add(*fill))
+                .map_err(|err| failed(command, &err))?;
+            world
+                .regenerate(*mobile, 0, *stam, 0)
+                .map(|_| None)
+                .map_err(|err| failed(command, &err))
+        }
+        GameCommand::GrowHungry { mobile } => {
+            let hunger = world
+                .hunger_of(*mobile)
+                .map_err(|err| failed(command, &err))?;
+            if hunger == 0 {
+                return Err(failed(command, &"already starving"));
+            }
+            world
+                .set_hunger(*mobile, hunger - 1)
+                .map(|_| None)
+                .map_err(|err| failed(command, &err))
+        }
         GameCommand::ConsumeItem { mobile, item } => {
             living(world, *mobile).map_err(|err| failed(command, &err))?;
             world

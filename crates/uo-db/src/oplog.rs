@@ -297,6 +297,8 @@ enum CommandKind {
     GainStat = 171,
     ConsumeItem = 180,
     Restore = 181,
+    Eat = 182,
+    GrowHungry = 183,
 }
 
 impl CommandKind {
@@ -321,6 +323,8 @@ impl CommandKind {
             GameCommand::GainStat { .. } => Self::GainStat,
             GameCommand::ConsumeItem { .. } => Self::ConsumeItem,
             GameCommand::Restore { .. } => Self::Restore,
+            GameCommand::Eat { .. } => Self::Eat,
+            GameCommand::GrowHungry { .. } => Self::GrowHungry,
             GameCommand::SpawnCreature { .. } => Self::SpawnCreature,
             GameCommand::DefineItemType { .. } => Self::DefineItemType,
             GameCommand::SpawnItem { .. } => Self::SpawnItem,
@@ -417,6 +421,8 @@ impl CommandKind {
             171 => Self::GainStat,
             180 => Self::ConsumeItem,
             181 => Self::Restore,
+            182 => Self::Eat,
+            183 => Self::GrowHungry,
             _ => return None,
         })
     }
@@ -531,6 +537,25 @@ struct RestoreJson {
     hits: u16,
     stam: u16,
     mana: u16,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "item": "0x40000002", "fill": 3, "stam": 7, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EatJson {
+    mobile: String,
+    item: String,
+    fill: u8,
+    stam: u16,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GrowHungryJson {
+    mobile: String,
     result: String,
 }
 
@@ -2173,6 +2198,22 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             mana: *mana,
             result,
         }),
+        GameCommand::Eat {
+            mobile,
+            item,
+            fill,
+            stam,
+        } => serde_json::to_vec(&EatJson {
+            mobile: mobile.to_string(),
+            item: item.to_string(),
+            fill: *fill,
+            stam: *stam,
+            result,
+        }),
+        GameCommand::GrowHungry { mobile } => serde_json::to_vec(&GrowHungryJson {
+            mobile: mobile.to_string(),
+            result,
+        }),
         GameCommand::StepMirrorPhase { decay } => serde_json::to_vec(&StepMirrorPhaseJson {
             decay: *decay,
             result,
@@ -2824,6 +2865,27 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                     hits: json.hits,
                     stam: json.stam,
                     mana: json.mana,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::Eat => {
+            let json: EatJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::Eat {
+                    mobile: serial(&json.mobile)?,
+                    item: serial(&json.item)?,
+                    fill: json.fill,
+                    stam: json.stam,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::GrowHungry => {
+            let json: GrowHungryJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::GrowHungry {
+                    mobile: serial(&json.mobile)?,
                 },
                 result: result(&json.result)?,
             }

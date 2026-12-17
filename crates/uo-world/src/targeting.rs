@@ -104,7 +104,7 @@ impl ShardState {
                 cursor,
                 purpose,
                 ground,
-                expires: self.tick + TARGET_TIMEOUT_TICKS,
+                expires: self.tick.saturating_add(TARGET_TIMEOUT_TICKS),
             },
         );
         self.send_packet(

@@ -7,7 +7,8 @@
 //!
 //! Bandages ask for a target (`0x6C`, beneficial), use one bandage up when the work begins and
 //! heal when it ends ([`crate::healing`]): Healing and Anatomy on people, Veterinary and Animal
-//! Lore on animals and monsters, each checked for a gain when the bandage is done.
+//! Lore on animals and monsters, each checked for a gain when the bandage is done. Potions are
+//! drunk and food is eaten at once ([`crate::food`]).
 
 use tracing::debug;
 use uo_ecsr::{GameCommand, ItemRoot, MobileSnapshot};
@@ -15,12 +16,13 @@ use uo_net::SessionId;
 use uo_protocol::{ServerPacket, TargetFlags};
 use uo_types::{Layer, Point3D, SKILL_CAP, Serial};
 
-use crate::bodies::BodyKind;
+use crate::bodies::{self, BodyKind};
 use crate::containers::{self, ContainerGump};
+use crate::food::{self, Potion};
 use crate::healing::{self, Outcome};
 use crate::items::ItemType;
 use crate::targeting::{Picked, Purpose};
-use crate::{ShardState, gains};
+use crate::{ShardState, gains, weapons};
 
 /// How far, in tiles, an item on the ground may be from the player who uses it (ModernUO
 /// `Bandage.Range` before Age of Shadows).
@@ -40,6 +42,10 @@ pub(crate) const STARTER_BANDAGES: u16 = 50;
 pub(crate) enum ItemUse {
     /// Clean bandages: ask whom to bandage.
     Bandage,
+    /// A potion to drink.
+    Potion(Potion),
+    /// Food that fills this much.
+    Food(u8),
 }
 
 /// What an item of `graphic` does when used, if anything.
@@ -47,7 +53,13 @@ pub(crate) const fn use_of(graphic: u16) -> Option<ItemUse> {
     match graphic {
         // Clean bandages, both ways round.
         0x0E21 | 0x0EE9 => Some(ItemUse::Bandage),
-        _ => None,
+        _ => match food::potion_of(graphic) {
+            Some(potion) => Some(ItemUse::Potion(potion)),
+            None => match food::food_fill(graphic) {
+                Some(fill) => Some(ItemUse::Food(fill)),
+                None => None,
+            },
+        },
     }
 }
 
@@ -140,8 +152,188 @@ impl ShardState {
                 )
                 .await;
             }
+            ItemUse::Potion(potion) => self.drink(session, own, item, potion).await,
+            ItemUse::Food(fill) => self.eat(session, own, item, fill).await,
         }
         true
+    }
+
+    /// Whether `mobile` has a hand free to drink with (ModernUO `BasePotion.HasFreeHand`): not
+    /// when it holds something in each hand, or a two-handed weapon.
+    fn has_free_hand(&self, mobile: Serial) -> bool {
+        let worn = self.world.worn_items(mobile).unwrap_or_default();
+        let held = |layer: Layer| worn.iter().find(|item| item.layer == layer);
+        match held(Layer::TwoHanded) {
+            None => true,
+            Some(two) => {
+                held(Layer::OneHanded).is_none() && weapons::weapon_of(two.graphic).is_none()
+            }
+        }
+    }
+
+    /// `0xA2` stamina to `mobile`'s own player.
+    async fn show_stamina(&self, mobile: Serial) {
+        let Some(&session) = self.serial_to_session.get(&mobile) else {
+            return;
+        };
+        let vitals = self.world.vitals_of(mobile).unwrap_or_default();
+        self.send_packet(
+            session,
+            ServerPacket::UpdateStamina {
+                serial: mobile,
+                stam_max: vitals.stam_max,
+                stam: vitals.stam,
+            },
+        )
+        .await;
+    }
+
+    /// The eat-and-drink motion of a human body, for everyone who sees it.
+    async fn eat_motion(&self, me: &MobileSnapshot, sound: u16) {
+        self.play_sound(me, sound).await;
+        if BodyKind::of(me.body) == BodyKind::Human {
+            let motion = bodies::Animation {
+                action: food::EAT_ACTION,
+                frames: 5,
+            };
+            self.animate(me, motion).await;
+        }
+    }
+
+    /// `own` drinks `potion` from the bottle `item`: refused without a free hand, with the
+    /// pool full, or for a heal potion while the last one is still working. The bottle is used
+    /// up (`ConsumeItem`) and the pool filled (`Restore`).
+    async fn drink(&mut self, session: SessionId, own: Serial, item: Serial, potion: Potion) {
+        if !self.has_free_hand(own) {
+            self.tell(session, "You must have a free hand to drink a potion.")
+                .await;
+            return;
+        }
+        let vitals = self.world.vitals_of(own).unwrap_or_default();
+        let tick = self.tick;
+        let (hits, stam) = match potion {
+            Potion::Heal => {
+                if vitals.hits >= vitals.hits_max {
+                    self.tell(
+                        session,
+                        "You decide against drinking this potion, as you are already at full health.",
+                    )
+                    .await;
+                    return;
+                }
+                if self
+                    .potion_ready
+                    .get(&own)
+                    .is_some_and(|&ready| tick < ready)
+                {
+                    self.tell(
+                        session,
+                        "You must wait 10 seconds before using another healing potion.",
+                    )
+                    .await;
+                    return;
+                }
+                (food::heal_potion_hits(own, tick), 0)
+            }
+            Potion::Refresh => {
+                if vitals.stam >= vitals.stam_max {
+                    self.tell(
+                        session,
+                        "You decide against drinking this potion, as you are already at full stamina.",
+                    )
+                    .await;
+                    return;
+                }
+                (0, food::refresh_stamina(vitals.stam_max))
+            }
+        };
+        if !self.consume(own, item).await {
+            return;
+        }
+        if potion == Potion::Heal {
+            self.potion_ready
+                .insert(own, tick.saturating_add(food::HEAL_POTION_DELAY_TICKS));
+        }
+        if self
+            .apply_command(GameCommand::Restore {
+                actor: own,
+                patient: own,
+                hits,
+                stam,
+                mana: 0,
+            })
+            .is_err()
+        {
+            return;
+        }
+        let Ok(me) = self.world.mobile_snapshot(own) else {
+            return;
+        };
+        if hits > 0 {
+            self.announce_hits(&me).await;
+        }
+        if stam > 0 {
+            self.show_stamina(own).await;
+        }
+        self.eat_motion(&me, food::DRINK_SOUND).await;
+    }
+
+    /// `own` eats one unit of the food `item`, which fills `fill` (`Eat`): refused when it is
+    /// already full.
+    async fn eat(&mut self, session: SessionId, own: Serial, item: Serial, fill: u8) {
+        let hunger = self.world.hunger_of(own).unwrap_or(uo_ecsr::HUNGER_MAX);
+        if hunger >= uo_ecsr::HUNGER_MAX {
+            self.tell(session, "You are simply too full to eat any more!")
+                .await;
+            return;
+        }
+        let vitals = self.world.vitals_of(own).unwrap_or_default();
+        let tick = self.tick;
+        let stam = if vitals.stam < vitals.stam_max {
+            food::eat_stamina(own, tick, fill)
+        } else {
+            0
+        };
+        let container = self.world.contained_item(item).ok().map(|c| c.container);
+        let ground = self.world.ground_item(item).ok();
+        if self
+            .apply_command(GameCommand::Eat {
+                mobile: own,
+                item,
+                fill,
+                stam,
+            })
+            .is_err()
+        {
+            return;
+        }
+        self.show_used(item, container, ground).await;
+        let now = self.world.hunger_of(own).unwrap_or(uo_ecsr::HUNGER_MAX);
+        self.tell(session, food::after_eating(now)).await;
+        if stam > 0 {
+            self.show_stamina(own).await;
+        }
+        if let Ok(me) = self.world.mobile_snapshot(own) {
+            self.eat_motion(&me, food::eat_sound(own, tick)).await;
+        }
+    }
+
+    /// Every [`food::HUNGER_DECAY_TICKS`], each player character online grows one step
+    /// hungrier (`GrowHungry`), in serial order. Guests do not get hungry.
+    pub(crate) fn run_hunger(&mut self) {
+        if self.tick < self.next_hunger_decay {
+            return;
+        }
+        self.next_hunger_decay = self.tick.saturating_add(food::HUNGER_DECAY_TICKS);
+        let mut online: Vec<Serial> = self.session_to_serial.values().copied().collect();
+        online.sort_unstable();
+        for mobile in online {
+            let character = self.world.player_character(mobile).is_some();
+            if !character || self.world.hunger_of(mobile).is_ok_and(|hunger| hunger == 0) {
+                continue;
+            }
+            let _ = self.apply_command(GameCommand::GrowHungry { mobile });
+        }
     }
 
     /// The player picked whom to bandage with `bandage`: the bandage must still be in reach,
@@ -225,6 +417,19 @@ impl ShardState {
         {
             return false;
         }
+        self.show_used(item, container, ground).await;
+        true
+    }
+
+    /// Shows the players who see it that a unit of `item` was used up: the stack's new amount
+    /// where it lay (in `container` or on the `ground`), or its removal once the last unit is
+    /// gone.
+    async fn show_used(
+        &mut self,
+        item: Serial,
+        container: Option<Serial>,
+        ground: Option<uo_ecsr::GroundItemSnapshot>,
+    ) {
         let left = self.world.contains(item);
         match (container, ground) {
             (Some(container), _) if left => self.show_in_container(container, item).await,
@@ -243,7 +448,6 @@ impl ShardState {
             }
             (None, None) => {}
         }
-        true
     }
 
     /// A blow landed on `mobile`: if it was bandaging, its fingers slip.

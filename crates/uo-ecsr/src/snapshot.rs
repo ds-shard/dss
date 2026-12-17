@@ -11,7 +11,7 @@ use uo_types::{Facet, Serial};
 
 use crate::components::{
     Amount, AuthoritySeal, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveRole, Creature,
-    Crisis, Dead, EquipSlot, Facing, Hue, LiftOrigin, MaterialProps, MaterialState, Mind,
+    Crisis, Dead, EquipSlot, Facing, Hue, Hunger, LiftOrigin, MaterialProps, MaterialState, Mind,
     MirrorSpirit, Name, PlayerCharacter, Position, Skills, Stats, TerrainMark, Vitals, WarMode,
     Weight,
 };
@@ -74,6 +74,8 @@ pub enum SnapshotComponent {
     MirrorSpirit(MirrorSpirit),
     /// A ghost's living body and hue (RFC-0023).
     Dead(Dead),
+    /// How fed a mobile is (basic parity front 8).
+    Hunger(Hunger),
 }
 
 impl SnapshotComponent {

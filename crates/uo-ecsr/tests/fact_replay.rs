@@ -80,7 +80,7 @@ fn step(
         1 => item,
         _ => social,
     };
-    match rng.below(54) {
+    match rng.below(55) {
         0 => {
             let prefab = rng.pick(&[None, Some("Human"), Some("NoSuchPrefab")]);
             let body = rng.pick(&[None, Some(0x0009u16)]);
@@ -469,6 +469,11 @@ fn step(
                 Ok(_) => true,
                 Err(_) => false,
             }
+        }
+        54 => {
+            // Hunger is capped at full; setting what it already is changes nothing (front 8).
+            let hunger = rng.pick(&[0u8, 7, 20, 30]);
+            matches!(w.set_hunger(mobile, hunger), Ok(true))
         }
         50 => {
             let ok = w.decay_corpse(item).is_ok();
