@@ -12,11 +12,11 @@ use crate::command::{DocumentPlacement, SocialRelation};
 use crate::components::{
     AlliedWith, Amount, AuthoritySeal, BackedBy, Body, ChronicleEntry, ClaimRecord, Collective,
     CollectiveMember, CollectiveRole, CollectiveTag, ContainedIn, Creature, Crisis, CrisisStage,
-    CrisisTag, Dead, EntangledWith, EquipSlot, EquippedBy, Facing, HeldBy, HostileTo, Hue, InFacet,
-    IssuedBy, ItemTag, Knows, LiftOrigin, MaterialProps, MaterialState, MemberOf, Mind, MindTier,
-    MirrorPhase, MirrorSpirit, MobileTag, Name, OPINION_MAX, OPINION_MIN, Opinion, Owes,
-    PlayerCharacter, Position, SerialComponent, Skills, StatLocks, Stats, Targeting, TerrainMark,
-    TradesWith, Vitals, WarMode, Weight,
+    CrisisTag, Dead, EntangledWith, EquipSlot, EquippedBy, Facing, HUNGER_MAX, HeldBy, HostileTo,
+    Hue, Hunger, InFacet, IssuedBy, ItemTag, Knows, LiftOrigin, MaterialProps, MaterialState,
+    MemberOf, Mind, MindTier, MirrorPhase, MirrorSpirit, MobileTag, Name, OPINION_MAX, OPINION_MIN,
+    Opinion, Owes, PlayerCharacter, Position, SerialComponent, Skills, StatLocks, Stats, Targeting,
+    TerrainMark, TradesWith, Vitals, WarMode, Weight,
 };
 use crate::fact::{ComponentKind, Fact};
 use crate::snapshot::{
@@ -550,7 +550,7 @@ pub struct GroundItemSnapshot {
 /// Components only an instance can have, never a prefab: where it is, who plays it, how
 /// many units its stack holds, dynamic material state, ground marks, and entity-specific
 /// claim/seal records.
-const INSTANCE_ONLY: [ComponentKind; 10] = [
+const INSTANCE_ONLY: [ComponentKind; 11] = [
     ComponentKind::Position,
     ComponentKind::EquipSlot,
     ComponentKind::LiftOrigin,
@@ -561,6 +561,7 @@ const INSTANCE_ONLY: [ComponentKind; 10] = [
     ComponentKind::ClaimRecord,
     ComponentKind::AuthoritySeal,
     ComponentKind::Dead,
+    ComponentKind::Hunger,
 ];
 
 /// What an item type may own: the look its items share (RFC-0021).
@@ -3295,6 +3296,32 @@ impl EcsrWorld {
         Ok(corpse)
     }
 
+    /// How fed `mobile` is, `0` to [`HUNGER_MAX`]; a mobile with no [`Hunger`] of its own is
+    /// full.
+    ///
+    /// # Errors
+    /// An error if `mobile` is not a mobile.
+    pub fn hunger_of(&self, mobile: Serial) -> Result<u8, EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        let view = self.world.entity_from_id(id);
+        Ok(view.try_get::<&Hunger>(|h| h.0).unwrap_or(HUNGER_MAX))
+    }
+
+    /// Sets how fed `mobile` is, capped at [`HUNGER_MAX`] (eating, or hunger growing with
+    /// time). Returns whether it changed.
+    ///
+    /// # Errors
+    /// An error if `mobile` is not a mobile.
+    pub fn set_hunger(&mut self, mobile: Serial, hunger: u8) -> Result<bool, EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        let hunger = hunger.min(HUNGER_MAX);
+        if self.hunger_of(mobile)? == hunger {
+            return Ok(false);
+        }
+        self.set_component(mobile, id, SnapshotComponent::Hunger(Hunger(hunger)));
+        Ok(true)
+    }
+
     /// The living body and hue a ghost keeps, or `None` for the living.
     #[must_use]
     pub fn dead(&self, mobile: Serial) -> Option<Dead> {
@@ -3878,13 +3905,14 @@ impl EcsrWorld {
             let s = entity.serial;
             let _ = writeln!(
                 out,
-                "{s} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
+                "{s} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
                 self.mobile_snapshot(s),
                 self.ground_item(s),
                 self.contained_item(s),
                 self.item_root(s),
                 self.stats_of(s),
                 self.vitals_of(s),
+                self.hunger_of(s),
                 self.skills_of(s).map(|skills| skills.0.to_vec()),
                 self.worn_items(s),
                 self.equipped_items(s),
@@ -5181,6 +5209,7 @@ fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) -> bool {
         ComponentKind::TerrainMark => remove_owned!(TerrainMark),
         ComponentKind::MirrorSpirit => remove_owned!(MirrorSpirit),
         ComponentKind::Dead => remove_owned!(Dead),
+        ComponentKind::Hunger => remove_owned!(Hunger),
         ComponentKind::StatLocks => remove_owned!(StatLocks),
     }
 }
@@ -5293,6 +5322,7 @@ fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(TerrainMark);
     owned!(MirrorSpirit);
     owned!(Dead);
+    owned!(Hunger);
     owned!(StatLocks);
     if view.owns(<Skills>::id())
         && let Some(value) = view.try_get::<&Skills>(|c| *c)
@@ -5385,6 +5415,9 @@ fn apply_components(view: EntityView<'_>, components: &[SnapshotComponent]) {
                 view.set(c);
             }
             SnapshotComponent::Dead(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Hunger(c) => {
                 view.set(c);
             }
         };

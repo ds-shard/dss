@@ -467,6 +467,14 @@ pub struct Dead {
     pub hue: u16,
 }
 
+/// The most a mobile can eat: it is full (ModernUO `Mobile.Hunger`).
+pub const HUNGER_MAX: u8 = 20;
+
+/// How fed a mobile is, from `0` (starving) to [`HUNGER_MAX`] (full), as ModernUO keeps it.
+/// Owned by each mobile; a mobile without one is full (basic parity front 8).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hunger(pub u8);
+
 /// Marks a mobile the shard plays by itself: a creature (RFC-0019). It wanders within
 /// `range` tiles of `home`, where its spawn rule placed it. Saved, logged and rewound with the
 /// creature, so a creature keeps its home across restarts and replays.
