@@ -42,6 +42,8 @@ pub(crate) fn spawn_command(facet: Facet, at: Point3D) -> GameCommand {
         home: at,
         range: 0,
         temper: Temper::Guard,
+        // A guard's blow takes every hit left (`combat`, RFC-0027), so it needs no stats of its own.
+        stats: None,
     }
 }
 
