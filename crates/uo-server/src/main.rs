@@ -4,6 +4,7 @@
 //! The config file is `--config <file>` or, when present, `uo-server.toml` in the working
 //! directory (see `uo-server.example.toml`). Relative paths in it resolve against its directory.
 
+use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::io::{self, BufRead};
@@ -16,12 +17,12 @@ use serde::Deserialize;
 use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
 use uo_net::NetConfig;
-use uo_types::{ClientVersion, Facet, Point3D};
+use uo_types::{ClientVersion, Facet, Point3D, SKILL_CAP, skill_id};
 use uo_world::{
-    Branch, CreatureSpawn, ItemPlacement, ItemType, MetricsLine, Retention, SeedAccount,
-    ShardConfig, ShardMetrics, Temper, TimelineStart, add_account, branches, is_valid_prefab_name,
-    open_client_data, replay_op_log, replay_op_log_from, reset_password, spawn_shard,
-    world_at_tick,
+    Branch, CreatureSpawn, CreatureStats, DamageRange, ItemPlacement, ItemType, MetricsLine,
+    Retention, SeedAccount, ShardConfig, ShardMetrics, Stats, Temper, TimelineStart, add_account,
+    branches, is_valid_prefab_name, open_client_data, replay_op_log, replay_op_log_from,
+    reset_password, spawn_shard, world_at_tick,
 };
 
 const DEFAULT_IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -219,6 +220,23 @@ struct CreatureFile {
     /// `"calm"` (the default) or `"timid"` (runs from players, RFC-0020).
     #[serde(default)]
     temper: Option<String>,
+    /// Hits each one is born with and its max (RFC-0023 §9). Defaults to its Strength.
+    #[serde(default)]
+    hits: Option<u16>,
+    /// Strength, Dexterity and Intelligence. Each defaults to 50. Stamina is as much as
+    /// Dexterity and mana as much as Intelligence.
+    #[serde(default, rename = "str")]
+    str_val: Option<u16>,
+    #[serde(default, rename = "dex")]
+    dex_val: Option<u16>,
+    #[serde(default, rename = "int")]
+    int_val: Option<u16>,
+    /// `[min, max]` hits a swing does before Tactics and Strength. Defaults to fists, `[1, 8]`.
+    #[serde(default)]
+    damage: Option<[u16; 2]>,
+    /// Skill name to value in points, `{ wrestling = 7.5, tactics = 7.5 }`.
+    #[serde(default)]
+    skills: BTreeMap<String, f64>,
 }
 
 impl CreatureFile {
@@ -241,6 +259,7 @@ impl CreatureFile {
                 )
             })?,
         };
+        let stats = self.stats()?;
         Ok(CreatureSpawn {
             name: self.name,
             body: self.body,
@@ -250,7 +269,64 @@ impl CreatureFile {
             home: Point3D::new(self.x, self.y, self.z),
             range: self.range,
             count: self.count,
+            stats,
         })
+    }
+
+    /// What each creature of the rule is made of, or `None` when the rule names none of it.
+    fn stats(&self) -> Result<Option<CreatureStats>, String> {
+        if self.hits.is_none()
+            && self.str_val.is_none()
+            && self.dex_val.is_none()
+            && self.int_val.is_none()
+            && self.damage.is_none()
+            && self.skills.is_empty()
+        {
+            return Ok(None);
+        }
+        let defaults = Stats::default();
+        let stats = Stats {
+            str_val: self.str_val.unwrap_or(defaults.str_val),
+            dex_val: self.dex_val.unwrap_or(defaults.dex_val),
+            int_val: self.int_val.unwrap_or(defaults.int_val),
+        };
+        let hits = self.hits.unwrap_or(stats.str_val);
+        if hits == 0 {
+            return Err(format!(
+                "creatures {:?}: hits must be at least 1",
+                self.name
+            ));
+        }
+        let [min, max] = self.damage.unwrap_or([1, 8]);
+        if min > max {
+            return Err(format!(
+                "creatures {:?}: damage [{min}, {max}] is upside down",
+                self.name
+            ));
+        }
+        let mut skills = Vec::with_capacity(self.skills.len());
+        for (name, &points) in &self.skills {
+            let skill = skill_id(name)
+                .ok_or_else(|| format!("creatures {:?}: unknown skill {name:?}", self.name))?;
+            let tenths = (points * 10.0).round();
+            if !(0.0..=f64::from(SKILL_CAP)).contains(&tenths) {
+                return Err(format!(
+                    "creatures {:?}: {name} {points} is out of 0 to {}",
+                    self.name,
+                    SKILL_CAP / 10
+                ));
+            }
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            skills.push((skill, tenths as u16));
+        }
+        skills.sort_unstable();
+        skills.dedup_by_key(|(skill, _)| *skill);
+        Ok(Some(CreatureStats {
+            hits,
+            stats,
+            damage: DamageRange { min, max },
+            skills,
+        }))
     }
 }
 
@@ -462,9 +538,13 @@ fn number(flag: &str, raw: &str) -> Result<u64, String> {
 
 /// The creatures of a shard whose config has no `creatures` key: timid rabbits and calm cats
 /// a few steps from where a new character is born (`uo_world::DEFAULT_SPAWN_POS`), so there
-/// is something to fight (RFC-0023) on a shard started with no config at all.
+/// is something to fight (RFC-0023) on a shard started with no config at all. Their hits,
+/// attributes, damage and skills are ModernUO's for the same animals (RFC-0023 §9).
 fn default_creatures() -> Vec<CreatureSpawn> {
-    let rule = |name: &str, body, x, y, range, count, temper| CreatureSpawn {
+    const WRESTLING: u8 = 43;
+    const TACTICS: u8 = 27;
+    const MAGIC_RESIST: u8 = 26;
+    let rule = |name: &str, body, x, y, range, count, temper, stats| CreatureSpawn {
         name: name.to_string(),
         body,
         hue: 0,
@@ -473,10 +553,43 @@ fn default_creatures() -> Vec<CreatureSpawn> {
         home: Point3D::new(x, y, 10),
         range,
         count,
+        stats: Some(stats),
+    };
+    let animal = |hits, str_val, dex_val, int_val, skills: [u16; 3]| CreatureStats {
+        hits,
+        stats: Stats {
+            str_val,
+            dex_val,
+            int_val,
+        },
+        damage: DamageRange { min: 1, max: 1 },
+        skills: vec![
+            (MAGIC_RESIST, skills[0]),
+            (TACTICS, skills[1]),
+            (WRESTLING, skills[2]),
+        ],
     };
     vec![
-        rule("a rabbit", 205, 1500, 1622, 6, 4, Temper::Timid),
-        rule("a cat", 201, 1490, 1634, 4, 2, Temper::Calm),
+        rule(
+            "a rabbit",
+            205,
+            1500,
+            1622,
+            6,
+            4,
+            Temper::Timid,
+            animal(5, 8, 32, 10, [75, 75, 75]),
+        ),
+        rule(
+            "a cat",
+            201,
+            1490,
+            1634,
+            4,
+            2,
+            Temper::Calm,
+            animal(6, 9, 35, 5, [50, 40, 50]),
+        ),
     ]
 }
 
@@ -958,7 +1071,27 @@ mod tests {
                 home: Point3D::new(1500, 1625, 10),
                 range: 8,
                 count: 4,
+                stats: None,
             }]
+        );
+        let file = FileConfig::parse(
+            "[[creatures]]\nname = \"a cat\"\nbody = 201\nx = 1\ny = 1\nrange = 1\ncount = 1\n\
+             str = 9\ndex = 35\ndamage = [1, 2]\nskills = { wrestling = 5, \"resisting_spells\" = 7.5 }\n",
+            Path::new("/repo"),
+        )?;
+        assert_eq!(
+            resolve(args(&[])?, file).creatures[0].stats,
+            Some(CreatureStats {
+                hits: 9,
+                stats: Stats {
+                    str_val: 9,
+                    dex_val: 35,
+                    int_val: 50,
+                },
+                damage: DamageRange { min: 1, max: 2 },
+                skills: vec![(26, 75), (43, 50)],
+            }),
+            "hits default to Strength and other attributes to 50"
         );
         // No `creatures` key: the built-in ones near the birth tile; `creatures = []`: none;
         // a test shard: none unless it asks.
@@ -975,6 +1108,10 @@ mod tests {
             "[[creatures]]\nname = \"a\"\nbody = 1\nx = 9000\ny = 1\nrange = 1\ncount = 1\n",
             "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\n",
             "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\ntemper = \"angry\"\n",
+            "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\nhits = 0\n",
+            "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\ndamage = [3, 2]\n",
+            "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\nskills = { cooking = 101 }\n",
+            "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\nskills = { juggling = 1 }\n",
         ] {
             assert!(FileConfig::parse(bad, Path::new(".")).is_err(), "{bad}");
         }
@@ -1038,7 +1175,11 @@ mod tests {
             include_str!("../../../uo-server.example.toml"),
             Path::new("."),
         )?;
-        assert!(file.creature_spawns.is_some_and(|rules| !rules.is_empty()));
+        assert_eq!(
+            file.creature_spawns,
+            Some(default_creatures()),
+            "the example shows the rules a config without creatures gets"
+        );
         assert!(!file.ground_items.placements.is_empty());
         Ok(())
     }

@@ -244,8 +244,9 @@ pub(crate) fn swing_ticks(stamina: u16) -> u64 {
 /// The damage of `attacker`'s swing at `defender` at `tick`, or `None` for a miss.
 ///
 /// To hit: `(attack + 50) / (2 × (defend + 50))` in skill points, at least 2 %, with both
-/// sides' Wrestling (ModernUO's pre-AOS formula). Damage: 1 to 8, times
-/// `(tactics + 50) / 100`, plus `strength / 25`, at least 1.
+/// sides' Wrestling (ModernUO's pre-AOS formula). Damage: 1 to 8 for fists, or the
+/// creature's own range from its spawn rule (RFC-0023 §9), times `(tactics + 50) / 100`, plus
+/// `strength / 25`, at least 1.
 fn roll(world: &EcsrWorld, attacker: Serial, defender: Serial, tick: u64) -> Option<u16> {
     let skill = |mobile: Serial, id: u8| {
         world
@@ -262,7 +263,13 @@ fn roll(world: &EcsrWorld, attacker: Serial, defender: Serial, tick: u64) -> Opt
     if seed % ODDS >= chance {
         return None;
     }
-    let base = 1 + (seed >> 32) % FIST_MAX_DAMAGE;
+    let (min, max) = world
+        .creature(attacker)
+        .and_then(|creature| creature.damage)
+        .map_or((1, FIST_MAX_DAMAGE), |range| {
+            (u64::from(range.min), u64::from(range.max.max(range.min)))
+        });
+    let base = min + (seed >> 32) % (max - min + 1);
     let tactics = skill(attacker, TACTICS);
     let strength = world
         .stats_of(attacker)
@@ -321,10 +328,34 @@ mod tests {
                     home: at,
                     range: 5,
                     temper,
+                    damage: None,
                 },
             )
             .expect("creature");
         serial
+    }
+
+    /// RFC-0023 §9: a creature hits for its own range, scaled like fists.
+    #[test]
+    fn a_creature_hits_for_its_own_damage() {
+        let (mut world, a, b) = world_with_two(1);
+        world
+            .set_creature(
+                a,
+                Creature {
+                    home: Point3D::new(100, 100, 0),
+                    range: 5,
+                    temper: Temper::Calm,
+                    damage: Some(uo_ecsr::DamageRange { min: 20, max: 21 }),
+                },
+            )
+            .expect("creature");
+        let blows: Vec<u16> = (0..400)
+            .filter_map(|tick| roll(&world, a, b, tick))
+            .collect();
+        assert!(!blows.is_empty(), "some blows land");
+        // No Tactics halves 20 or 21, and Strength 50 adds 2.
+        assert!(blows.iter().all(|&damage| damage == 12), "{blows:?}");
     }
 
     #[test]

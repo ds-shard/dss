@@ -636,6 +636,7 @@ mod tests {
             home: Point3D::new(1500, 1629, 10),
             range: 4,
             count: 3,
+            stats: None,
         }];
         // Nobody near: they appear, but stand still.
         state.run_tick(0.05).await;

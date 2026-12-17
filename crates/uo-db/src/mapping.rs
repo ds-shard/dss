@@ -17,7 +17,7 @@
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uo_ecsr::{
     Amount, AuthoritySeal, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveRole, Creature,
-    Crisis, CrisisStage, Dead, EquipSlot, Facing, Hue, LiftOrigin, MATERIAL_SCALE_MAX,
+    Crisis, CrisisStage, DamageRange, Dead, EquipSlot, Facing, Hue, LiftOrigin, MATERIAL_SCALE_MAX,
     MAX_SEAL_QUALITY, MarkKind, MaterialProps, MaterialState, Mind, MindTier, MirrorPhase,
     MirrorSpirit, Name, OPINION_MAX, OPINION_MIN, PlayerCharacter, Position, RelationData,
     RelationKind, SkillValue, Skills, SnapshotComponent, Stats, Temper, TerrainMark, Vitals,
@@ -437,6 +437,10 @@ struct CreatureJson {
     range: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     temper: Option<String>,
+    /// `[min, max]`, left out for a creature that fights with fists (and in rows older than
+    /// RFC-0023 §9).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    damage: Option<[u16; 2]>,
 }
 
 /// `{"resonance": 420, "phase": "Resonant", "material_facet": "Felucca",
@@ -908,6 +912,7 @@ impl ComponentJson for CreatureJson {
             home: value.home.into(),
             range: value.range,
             temper: temper_json(value.temper),
+            damage: value.damage.map(|damage| [damage.min, damage.max]),
         }
     }
 
@@ -916,6 +921,7 @@ impl ComponentJson for CreatureJson {
             home: self.home.into(),
             range: self.range,
             temper: temper_from_json(self.temper.as_deref(), context)?,
+            damage: self.damage.map(|[min, max]| DamageRange { min, max }),
         })
     }
 }

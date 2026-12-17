@@ -396,6 +396,7 @@ fn step(
                 home: tile(rng),
                 range: u8::try_from(rng.below(8)).unwrap_or(0),
                 temper: rng.pick(&[Temper::Calm, Temper::Timid]),
+                damage: rng.pick(&[None, Some(uo_ecsr::DamageRange { min: 1, max: 4 })]),
             };
             w.set_creature(mobile, creature).is_ok()
         }
@@ -804,6 +805,7 @@ fn creatures_replay_and_are_listed_by_serial() {
         home,
         range: 5,
         temper: uo_ecsr::Temper::Calm,
+        damage: None,
     };
     w.set_creature(bird, wanders).expect("bird is a mobile");
     w.set_creature(

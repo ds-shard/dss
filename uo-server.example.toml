@@ -32,6 +32,10 @@ port = 2593
 # data_dir is set. `temper = "timid"` makes them run from a player who comes within 4 tiles
 # (RFC-0020; the default is "calm"). Without any [[creatures]] table the shard plays these two
 # rules anyway (a test shard plays none); write `creatures = []` instead for an empty world.
+# What each one is made of (RFC-0023 §9) is optional: `hits` (default: str), `str`, `dex` and
+# `int` (default 50 each; stamina is dex and mana is int), `damage = [min, max]` before
+# Tactics and Strength (default [1, 8], fists) and `skills` by name, in points. A rule with
+# none of them makes a creature with 100 hits and no skills.
 [[creatures]]
 name = "a rabbit"
 body = 205
@@ -41,6 +45,12 @@ z = 10
 range = 6
 count = 4
 temper = "timid"
+hits = 5
+str = 8
+dex = 32
+int = 10
+damage = [1, 1]
+skills = { wrestling = 7.5, tactics = 7.5, resisting_spells = 7.5 }
 
 [[creatures]]
 name = "a cat"
@@ -50,6 +60,12 @@ y = 1634
 z = 10
 range = 4
 count = 2
+hits = 6
+str = 9
+dex = 35
+int = 5
+damage = [1, 1]
+skills = { wrestling = 5.0, tactics = 4.0, resisting_spells = 5.0 }
 
 # Items lying on the ground (RFC-0021). An [[item_types]] table defines what every item of a
 # type shares (`name`, `graphic`, `hue`, `weight`); its items keep that until they set their

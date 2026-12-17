@@ -20,7 +20,7 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use uo_data::ClientData;
-use uo_ecsr::{Creature, EcsrWorld, GameCommand, Temper};
+use uo_ecsr::{Creature, CreatureStats, EcsrWorld, GameCommand, Temper};
 use uo_types::{Direction, Facet, Point3D, Serial};
 
 /// A spawn rule: keep `count` creatures of one kind wandering within `range` tiles of `home`.
@@ -43,6 +43,9 @@ pub struct CreatureSpawn {
     pub range: u8,
     /// How many the rule keeps alive.
     pub count: u16,
+    /// What each one is made of: hits, attributes, damage and skills (RFC-0023 §9). `None`
+    /// keeps a mobile's defaults (100 hits, attributes of 50, fists, no skills).
+    pub stats: Option<CreatureStats>,
 }
 
 /// A creature moves only while a player is within this many tiles of it: a few tiles past the
@@ -505,6 +508,7 @@ pub(crate) fn spawn_commands(
                 home,
                 range: rule.range,
                 temper: rule.temper,
+                stats: rule.stats.clone(),
             });
         }
     }
@@ -625,6 +629,7 @@ mod tests {
             home: Point3D::new(100, 100, 0),
             range: 5,
             count,
+            stats: None,
         }
     }
 
@@ -680,6 +685,7 @@ mod tests {
                     home: rule.home,
                     range: 5,
                     temper: Temper::Calm,
+                    damage: None,
                 })
             );
         }
@@ -1068,6 +1074,7 @@ mod tests {
             home: Point3D::new(10, 10, 0),
             range: 0,
             temper: Temper::Timid,
+            damage: None,
         };
         // At the edge of its leash with the player just past it, it can only run back across
         // its home: the tiles 7 away from the player first, in direction order, then those 6

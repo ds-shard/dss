@@ -11,7 +11,8 @@
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock};
 
 use crate::components::{
-    CollectiveRole, CrisisStage, MarkKind, MaterialProps, MindTier, Stats, StimulusKind, Temper,
+    CollectiveRole, CreatureStats, CrisisStage, MarkKind, MaterialProps, MindTier, Stats,
+    StimulusKind, Temper,
 };
 use crate::snapshot::RelationKind;
 
@@ -164,6 +165,9 @@ pub enum GameCommand {
         range: u8,
         /// How it reacts to a player coming near (RFC-0020).
         temper: Temper,
+        /// Its hits, attributes, damage and skills from its rule (RFC-0023 §9); `None` keeps
+        /// the defaults (100 hits, fists, no skills), as for creatures logged before.
+        stats: Option<CreatureStats>,
     },
     /// The shard defines an item type, or redefines it, from its configuration (RFC-0021).
     /// Every item of the type shares its name, graphic, hue and weight.
@@ -793,6 +797,7 @@ mod tests {
                 home: Point3D::new(1, 2, 0),
                 range: 4,
                 temper: Temper::Timid,
+                stats: None,
             }
             .actor(),
             None

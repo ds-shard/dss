@@ -66,7 +66,7 @@ A blow that brings the defender to 0 hits kills it, inside the same `Strike`, so
 
 ### 7. Phase 3
 
-Weapons (an item on the one- or two-handed layer picks the skill, speed, damage and animation), armor, regeneration (§8), skill gains from fighting, notoriety (who may attack whom, criminals, guards), sounds, and hits for creatures from their spawn rules instead of the default 100. Each lands as its own PR and adds its section here.
+Weapons (an item on the one- or two-handed layer picks the skill, speed, damage and animation), armor, regeneration (§8), skill gains from fighting, notoriety (who may attack whom, criminals, guards), sounds, and creatures made from their spawn rules (§9) instead of the default 100 hits. Each lands as its own PR and adds its section here.
 
 ### 8. Regeneration (phase 3)
 
@@ -75,6 +75,16 @@ Hits, stamina and mana come back with time, at ModernUO's rates before Age of Sh
 - **A gain is a command.** `GameCommand::Regenerate { mobile, hits, stam, mana }` (`CommandKind` 117) adds the gains, each capped at its pool's max; it is refused for a ghost. Its actor is `mobile`. One command carries every pool that came due for that mobile on that tick.
 - **The planner watches only the weary.** `regen::Regen` keeps, per mobile with a pool below its max, the tick each pool gains its next point; a pool starts its clock when it is found below its max, so its first point comes a full period later. A mobile joins when a command may have lowered its pools or brought it back (`Strike` on the defender, `Resurrect`, `LogIn`) and leaves once full, dead, offline or gone. The clocks are never saved: after a restart the first tick takes every mobile below its max (`EcsrWorld::wearied`) and starts its clocks afresh.
 - **What players see.** A hit regained sends `0xA1` like a blow does (exact to its own player, out of 25 to the rest); stamina and mana go only to the mobile's own player, as `0xA3` (Update Stamina) and `0xA2` (Update Mana).
+
+### 9. Creatures from their spawn rules (phase 3)
+
+A spawn rule may say what each of its creatures is made of: `hits`, `str`, `dex`, `int`, `damage = [min, max]` and `skills` by name (`{ wrestling = 7.5, tactics = 7.5 }`, in points). `GameCommand::SpawnCreature` carries it as `stats: Option<CreatureStats>` (`hits`, `Stats`, `DamageRange`, skill ids with values in tenths), so a replay makes the same creature; a rule that names none of it carries `None` and the creature keeps a mobile's defaults (100 hits, attributes of 50, fists, no skills), as before.
+
+- **Born full.** The creature gets its attributes, hits and max hits from `hits`, stamina as much as Dexterity, mana as much as Intelligence, and its skills. Left out of the rule, hits default to Strength, an attribute to 50 and damage to fists' `[1, 8]`.
+- **Its own damage.** `Creature` keeps the range; the combat roll takes a number in it in place of fists' 1 to 8, then scales it by Tactics and adds Strength as for anyone (§3). Weapons will do the same for players.
+- **Refused before it appears.** `SpawnCreature` is refused when `hits` is 0, the range is upside down or a skill is past the list or the cap; the config is checked the same way when the shard starts, and an unknown skill name stops it.
+- **The default rules** (no `creatures` key in the config) are ModernUO's animals: a rabbit has 5 hits, Str 8, Dex 32, Int 10 and 7.5 in Wrestling, Tactics and Resisting Spells; a cat has 6 hits, Str 9, Dex 35, Int 5, Wrestling 5, Tactics 4 and Resisting Spells 5. Both hit for 1 before scaling. ModernUO gives them no mana; here mana is Intelligence for every creature until spells need otherwise.
+- **Ranges** (a rabbit with 4 to 6 hits) and a table of creature kinds are left to the creature front that adds aggressive creatures and loot; a rule here is one fixed set of values.
 
 ## Invariants
 

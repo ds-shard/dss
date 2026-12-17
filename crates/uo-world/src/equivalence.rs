@@ -14,7 +14,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 
 use tokio::sync::mpsc;
 use uo_db::WorldDb;
-use uo_ecsr::{EcsrWorld, GameCommand, Temper, WorldSnapshot};
+use uo_ecsr::{CreatureStats, DamageRange, EcsrWorld, GameCommand, Stats, Temper, WorldSnapshot};
 use uo_net::SessionId;
 use uo_types::{Direction, Facet, Point3D, SKILL_COUNT, Serial, SkillLock};
 
@@ -213,6 +213,24 @@ async fn act(state: &mut ShardState, rng: &mut Rng, cast: &mut Cast) {
                     Temper::Timid
                 } else {
                     Temper::Calm
+                },
+                stats: if rng.coin() {
+                    let min = u16::try_from(rng.below(4)).unwrap_or(0);
+                    Some(CreatureStats {
+                        hits: 1 + u16::try_from(rng.below(20)).unwrap_or(0),
+                        stats: Stats {
+                            str_val: u16::try_from(rng.below(60)).unwrap_or(0),
+                            dex_val: u16::try_from(rng.below(60)).unwrap_or(0),
+                            int_val: u16::try_from(rng.below(60)).unwrap_or(0),
+                        },
+                        damage: DamageRange {
+                            min,
+                            max: min + u16::try_from(rng.below(4)).unwrap_or(0),
+                        },
+                        skills: vec![(43, u16::try_from(rng.below(1001)).unwrap_or(0))],
+                    })
+                } else {
+                    None
                 },
             }
         }
