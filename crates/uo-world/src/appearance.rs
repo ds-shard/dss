@@ -26,6 +26,11 @@ const LONG_PANTS: u16 = 0x1539;
 /// Skirt for women.
 const SKIRT: u16 = 0x1516;
 
+/// The weapon a new character starts with for each fighting skill, in the order that breaks a
+/// tie: Swordsmanship gets a katana, Mace Fighting a club, Fencing a kryss (ModernUO's starting
+/// weapons, RFC-0023 §7).
+const STARTER_WEAPONS: [(u8, u16); 3] = [(40, 0x13FF), (41, 0x13B4), (42, 0x1401)];
+
 /// The races the creation screen offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Race {
@@ -62,6 +67,7 @@ pub(crate) fn settle_look(request: &CharacterCreation, version: ClientVersion) -
             hue: hair_hue(race, request.beard_hue),
         });
     }
+    let skills = settle_skills(request);
     if race != Race::Gargoyle {
         worn.push(WornLook {
             layer: Layer::Shirt,
@@ -81,6 +87,13 @@ pub(crate) fn settle_look(request: &CharacterCreation, version: ClientVersion) -
                 hue: dyed_hue(request.pants_hue),
             }
         });
+        if let Some(graphic) = starter_weapon(&skills) {
+            worn.push(WornLook {
+                layer: Layer::OneHanded,
+                graphic,
+                hue: 0,
+            });
+        }
     }
     // Every race starts with a backpack, the container its belongings go in.
     worn.push(WornLook {
@@ -94,8 +107,23 @@ pub(crate) fn settle_look(request: &CharacterCreation, version: ClientVersion) -
         hue,
         stats: settle_stats(request),
         worn,
-        skills: settle_skills(request),
+        skills,
     }
+}
+
+/// The weapon for the fighting skill a new character starts highest in, if it starts with any
+/// of Swordsmanship, Mace Fighting or Fencing. Gargoyles wait for their own weapons.
+fn starter_weapon(skills: &[(u8, u16)]) -> Option<u16> {
+    let mut best: Option<(u16, u16)> = None;
+    for &(skill, graphic) in &STARTER_WEAPONS {
+        let Some(&(_, base)) = skills.iter().find(|&&(id, _)| id == skill) else {
+            continue;
+        };
+        if best.is_none_or(|(highest, _)| base > highest) {
+            best = Some((base, graphic));
+        }
+    }
+    best.map(|(_, graphic)| graphic)
 }
 
 /// Highest value one starting skill may take on the creation screen.
@@ -301,6 +329,41 @@ mod tests {
             pants_hue: 0x0022,
             ..CharacterCreation::default()
         }
+    }
+
+    #[test]
+    fn a_fighter_starts_with_the_weapon_of_its_best_fighting_skill() {
+        let weapon = |skills: Vec<(u8, u8)>| {
+            let look = settle_look(
+                &CharacterCreation {
+                    skills,
+                    ..request()
+                },
+                ClientVersion::DEFAULT_CLASSIC_UO,
+            );
+            look.worn
+                .iter()
+                .find(|w| w.layer == Layer::OneHanded)
+                .map(|w| w.graphic)
+        };
+        assert_eq!(weapon(vec![(40, 50), (1, 50)]), Some(0x13FF), "katana");
+        assert_eq!(
+            weapon(vec![(41, 30), (42, 40), (1, 30)]),
+            Some(0x1401),
+            "kryss"
+        );
+        assert_eq!(
+            weapon(vec![(41, 50), (40, 50)]),
+            Some(0x13FF),
+            "a tie goes to swords"
+        );
+        assert_eq!(weapon(vec![(41, 50), (1, 50)]), Some(0x13B4), "club");
+        assert_eq!(weapon(vec![(1, 50), (2, 50)]), None, "no fighting skill");
+        assert_eq!(
+            weapon(vec![(40, 50), (40, 50)]),
+            None,
+            "a refused skill list"
+        );
     }
 
     #[test]

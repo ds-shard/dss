@@ -26,6 +26,7 @@ RFC-0012 bound one character to each account. Its first `0x5D` made the characte
   - Hair, beards and horns outside the race and sex's list are dropped (bald, no beard). Women and elves get no beard.
   - Stats are kept when each is `10..=60` and they add up to 90 (four skills) or 80 (three); otherwise 10 each.
   - Humans and elves start in a shirt, and long pants or a skirt, in the colors chosen. Gargoyles start with nothing.
+  - A human or elf whose starting skills include Swordsmanship, Mace Fighting or Fencing also holds the weapon of the highest of them, as ModernUO gives it: a katana (`0x13FF`), a club (`0x13B4`) or a kryss (`0x1401`) on the one-handed layer; a tie goes in that order. Gargoyles wait for their own weapons.
 - The settled look is logged inside `CreateCharacter` (`look`), so a replay builds the same character whatever the rules are by then. Records written before this RFC have no `look` and replay with the prefab's defaults.
 - The new character is then logged in (`LogIn`) and enters the world with the same packets as `0x5D`, plus one `0x2E` for each item it wears.
 - Skills, profession and starting city are read but not used yet: the shard has no skill system and one spawn point.
