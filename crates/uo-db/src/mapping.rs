@@ -17,11 +17,11 @@
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uo_ecsr::{
     Amount, AuthoritySeal, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveRole, Creature,
-    Crisis, CrisisStage, DamageRange, Dead, EquipSlot, Facing, Hue, LiftOrigin, MATERIAL_SCALE_MAX,
-    MAX_SEAL_QUALITY, MarkKind, MaterialProps, MaterialState, Mind, MindTier, MirrorPhase,
-    MirrorSpirit, Murders, Name, OPINION_MAX, OPINION_MIN, PlayerCharacter, Position, RelationData,
-    RelationKind, SkillValue, Skills, SnapshotComponent, StatLocks, Stats, Temper, TerrainMark,
-    Vitals, WarMode, Weight,
+    Crisis, CrisisStage, DamageRange, Dead, EquipSlot, Facing, HUNGER_MAX, Hue, Hunger, LiftOrigin,
+    MATERIAL_SCALE_MAX, MAX_SEAL_QUALITY, MarkKind, MaterialProps, MaterialState, Mind, MindTier,
+    MirrorPhase, MirrorSpirit, Murders, Name, OPINION_MAX, OPINION_MIN, PlayerCharacter, Position,
+    RelationData, RelationKind, SkillValue, Skills, SnapshotComponent, StatLocks, Stats, Temper,
+    TerrainMark, Vitals, WarMode, Weight,
 };
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, SKILL_COUNT, Serial, SkillLock};
 
@@ -433,6 +433,13 @@ struct DeadJson {
 #[serde(deny_unknown_fields)]
 struct MurdersJson {
     count: u16,
+}
+
+/// `{"hunger": 14}`: how fed a mobile is, `0` (starving) to `20` (full).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HungerJson {
+    hunger: u8,
 }
 
 /// `{"str": "up", "dex": "down", "int": "locked"}`: the lock arrows of a mobile's stats
@@ -955,6 +962,24 @@ impl ComponentJson for MurdersJson {
     }
 }
 
+impl ComponentJson for HungerJson {
+    type Domain = Hunger;
+
+    fn from_domain(value: &Hunger) -> Self {
+        Self { hunger: value.0 }
+    }
+
+    fn into_domain(self, context: &str) -> Result<Hunger, DbError> {
+        if self.hunger > HUNGER_MAX {
+            return Err(DbError::invalid(
+                context,
+                format_args!("hunger {} is above {HUNGER_MAX}", self.hunger),
+            ));
+        }
+        Ok(Hunger(self.hunger))
+    }
+}
+
 impl ComponentJson for DeadJson {
     type Domain = Dead;
 
@@ -1322,6 +1347,7 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::MirrorSpirit(value) => encode::<MirrorSpiritJson>(value),
         SnapshotComponent::Dead(value) => encode::<DeadJson>(value),
         SnapshotComponent::Murders(value) => encode::<MurdersJson>(value),
+        SnapshotComponent::Hunger(value) => encode::<HungerJson>(value),
         SnapshotComponent::StatLocks(value) => encode::<StatLocksJson>(value),
     }
 }
@@ -1380,6 +1406,7 @@ pub(crate) fn decode_component(
         }
         "Dead" => decode::<DeadJson>(json, context).map(SnapshotComponent::Dead),
         "Murders" => decode::<MurdersJson>(json, context).map(SnapshotComponent::Murders),
+        "Hunger" => decode::<HungerJson>(json, context).map(SnapshotComponent::Hunger),
         "StatLocks" => decode::<StatLocksJson>(json, context).map(SnapshotComponent::StatLocks),
         other => Err(DbError::invalid(
             context,
@@ -1816,6 +1843,7 @@ mod tests {
                 }),
                 r#"{"issuer":"0x00000001","intact":false,"forged_quality":650}"#,
             ),
+            (SnapshotComponent::Hunger(Hunger(14)), r#"{"hunger":14}"#),
         ]
     }
 
@@ -1847,6 +1875,7 @@ mod tests {
                 "EquipSlot",
                 "Facing",
                 "Hue",
+                "Hunger",
                 "LiftOrigin",
                 "MaterialProps",
                 "MaterialState",

@@ -11,7 +11,7 @@ use uo_types::{Facet, Serial};
 
 use crate::components::{
     Amount, AuthoritySeal, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveRole, Creature,
-    Crisis, Dead, EquipSlot, Facing, Hue, LiftOrigin, MaterialProps, MaterialState, Mind,
+    Crisis, Dead, EquipSlot, Facing, Hue, Hunger, LiftOrigin, MaterialProps, MaterialState, Mind,
     MirrorSpirit, Murders, Name, PlayerCharacter, Position, Skills, StatLocks, Stats, TerrainMark,
     Vitals, WarMode, Weight,
 };
@@ -76,6 +76,8 @@ pub enum SnapshotComponent {
     Dead(Dead),
     /// Murders a mobile was reported for (RFC-0027).
     Murders(Murders),
+    /// How fed a mobile is (basic parity front 8).
+    Hunger(Hunger),
     /// The lock arrows of a mobile's stats (RFC-0015 §5).
     StatLocks(StatLocks),
 }

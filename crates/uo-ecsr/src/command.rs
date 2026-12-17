@@ -34,6 +34,12 @@ pub enum DropTarget {
         /// shard when it shows the item.
         pos: Option<Point3D>,
     },
+    /// Onto `stack`, an item of the same type and hue, which takes the held item's units; the
+    /// held item is gone (RFC-0025 §1).
+    Stack {
+        /// The stack it joins.
+        stack: Serial,
+    },
 }
 
 /// Where a newly created physical claim document is placed.
@@ -286,6 +292,50 @@ pub enum GameCommand {
         /// Mana gained.
         mana: u16,
     },
+    /// `mobile` uses up one unit of `item`: a bandage applied, a potion drunk, food eaten
+    /// (basic parity front 8). A stack loses one; the last unit is despawned. The shard checks
+    /// that the item is in the mobile's reach before it asks.
+    ConsumeItem {
+        /// Who uses it.
+        mobile: Serial,
+        /// What is used up.
+        item: Serial,
+    },
+    /// `patient` gets back hits, stamina and mana from something `actor` did: a bandage
+    /// applied, a potion drunk (basic parity front 8). The shard rolled the amounts; the command
+    /// carries them, each capped at its pool's max, so a replay never rolls. Refused for a
+    /// ghost.
+    Restore {
+        /// Who heals: the healer, or the drinker for a potion.
+        actor: Serial,
+        /// Who gets the points back.
+        patient: Serial,
+        /// Hits restored.
+        hits: u16,
+        /// Stamina restored.
+        stam: u16,
+        /// Mana restored.
+        mana: u16,
+    },
+    /// `mobile` eats one unit of `item` (basic parity front 8): it is `fill` less hungry, up
+    /// to full, and gets `stam` stamina back. The shard knows how filling the food is and
+    /// rolled the stamina; refused for a ghost or a mobile already full.
+    Eat {
+        /// Who eats.
+        mobile: Serial,
+        /// The food, one unit of which is used up.
+        item: Serial,
+        /// How much less hungry it gets.
+        fill: u8,
+        /// Stamina it gets back.
+        stam: u16,
+    },
+    /// `mobile` grows one step hungrier with time (ModernUO's food decay, basic parity front
+    /// 8). Refused once it is starving.
+    GrowHungry {
+        /// Who grows hungry.
+        mobile: Serial,
+    },
     /// A corpse decays: it and everything in it are despawned (RFC-0023).
     DecayCorpse {
         /// The corpse.
@@ -530,6 +580,9 @@ pub enum GameCommand {
         mobile: Serial,
         /// Item being lifted.
         item: Serial,
+        /// Units lifted from a stack; fewer than it holds splits it (RFC-0025 §1). `None` lifts
+        /// it all.
+        amount: Option<u16>,
     },
     /// A mobile drops its currently held item on the ground or into a container (`0x08`).
     DropItem {
@@ -795,6 +848,9 @@ impl GameCommand {
             | Self::Attack { mobile, .. }
             | Self::Resurrect { mobile }
             | Self::Regenerate { mobile, .. }
+            | Self::ConsumeItem { mobile, .. }
+            | Self::Eat { mobile, .. }
+            | Self::GrowHungry { mobile }
             | Self::LiftItem { mobile, .. }
             | Self::DropItem { mobile, .. }
             | Self::ReturnHeldItem { mobile }
@@ -804,6 +860,7 @@ impl GameCommand {
             Self::BreakSeal { actor, .. } | Self::DestroyDocument { actor, .. } => Some(*actor),
             Self::Strike { attacker, .. } => Some(*attacker),
             Self::CountMurder { murderer, .. } => Some(*murderer),
+            Self::Restore { actor, .. } => Some(*actor),
             Self::VerifyClaim { verifier, .. } => Some(*verifier),
         }
     }
@@ -921,6 +978,36 @@ mod tests {
             .actor(),
             Some(mobile)
         );
+        assert_eq!(
+            GameCommand::ConsumeItem {
+                mobile,
+                item: Serial::new(0x4000_0001),
+            }
+            .actor(),
+            Some(mobile)
+        );
+        assert_eq!(
+            GameCommand::Restore {
+                actor: mobile,
+                patient: Serial::new(8),
+                hits: 5,
+                stam: 0,
+                mana: 0,
+            }
+            .actor(),
+            Some(mobile)
+        );
+        assert_eq!(
+            GameCommand::Eat {
+                mobile,
+                item: Serial::new(0x4000_0001),
+                fill: 3,
+                stam: 7,
+            }
+            .actor(),
+            Some(mobile)
+        );
+        assert_eq!(GameCommand::GrowHungry { mobile }.actor(), Some(mobile));
         assert_eq!(
             GameCommand::GainSkill {
                 mobile,

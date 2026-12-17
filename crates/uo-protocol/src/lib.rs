@@ -10,6 +10,6 @@ pub use packets::{
     CharacterCreation, CharacterSlot, CityEntry, ClientPacket, ContainedItem,
     DeleteCharacterRefusal, GroundItem, LiftRejectReason, LoginPopup, LoginRejectReason,
     MobileItem, ServerPacket, ShardEntry, SkillEntry, StatusDetails, StatusRequest,
-    WorldItemLayout, decode_client_packet, decode_server_packet, encode_client_packet,
-    encode_server_packet,
+    TARGET_CANCEL_FLAGS, TARGET_GROUND, TARGET_OBJECT, TargetFlags, WorldItemLayout,
+    decode_client_packet, decode_server_packet, encode_client_packet, encode_server_packet,
 };

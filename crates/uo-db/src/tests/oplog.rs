@@ -945,6 +945,36 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             },
             Ok(()),
         ),
+        record(
+            GameCommand::ConsumeItem {
+                mobile,
+                item: Serial::new(0x4000_0002),
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::Restore {
+                actor: mobile,
+                patient: Serial::new(2),
+                hits: 12,
+                stam: 3,
+                mana: 0,
+            },
+            Err(CommandRejection::Failed),
+        ),
+        record(
+            GameCommand::Eat {
+                mobile,
+                item: Serial::new(0x4000_0003),
+                fill: 3,
+                stam: 7,
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::GrowHungry { mobile },
+            Err(CommandRejection::Failed),
+        ),
     ]
 }
 
@@ -1081,10 +1111,11 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
         [
             100, 102, 102, 103, 113, 113, 114, 115, 116, 200, 201, 117, 117, 118, 101, 104, 105,
             106, 104, 107, 108, 109, 110, 111, 111, 112, 160, 161, 162, 163, 164, 140, 141, 142,
-            143, 120, 121, 122, 123, 124, 125, 150, 151, 152, 153, 170, 171, 172
+            143, 120, 121, 122, 123, 124, 125, 150, 151, 152, 153, 170, 171, 172, 180, 181, 182,
+            183,
         ]
     );
-    let payloads: Vec<String> = (1..=48).map(|id| payload_of(&db, id)).collect();
+    let payloads: Vec<String> = (1..=52).map(|id| payload_of(&db, id)).collect();
     assert_eq!(
         payloads,
         [
@@ -1180,6 +1211,13 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             r#"{"mobile":"0x00000001","skill":43,"amount":3,"lower":true,"result":"ok"}"#,
             r#"{"mobile":"0x00000001","stat":1,"atrophy":true,"result":"ok"}"#,
             r#"{"mobile":"0x00000001","stat":2,"lock":1,"result":"ok"}"#,
+            r#"{"mobile":"0x00000001","item":"0x40000002","result":"ok"}"#,
+            concat!(
+                r#"{"actor":"0x00000001","patient":"0x00000002","hits":12,"stam":3,"mana":0,"#,
+                r#""result":"failed"}"#
+            ),
+            r#"{"mobile":"0x00000001","item":"0x40000003","fill":3,"stam":7,"result":"ok"}"#,
+            r#"{"mobile":"0x00000001","result":"failed"}"#,
         ]
     );
     Ok(())
@@ -1341,7 +1379,14 @@ fn physical_claims_and_item_agency_commands_round_trip_with_reserved_kinds() -> 
     let container = Serial::new(0x4000_0002);
 
     let records = vec![
-        record(GameCommand::LiftItem { mobile, item }, Ok(())),
+        record(
+            GameCommand::LiftItem {
+                mobile,
+                item,
+                amount: None,
+            },
+            Ok(()),
+        ),
         record(
             GameCommand::DropItem {
                 mobile,
@@ -1445,6 +1490,22 @@ fn physical_claims_and_item_agency_commands_round_trip_with_reserved_kinds() -> 
             Err(CommandRejection::Failed),
         ),
         record(GameCommand::ReturnHeldItem { mobile }, Ok(())),
+        record(
+            GameCommand::LiftItem {
+                mobile,
+                item,
+                amount: Some(20),
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::DropItem {
+                mobile,
+                item,
+                target: DropTarget::Stack { stack: container },
+            },
+            Ok(()),
+        ),
     ];
 
     let entries: Vec<LogEntry> = records
@@ -1464,8 +1525,12 @@ fn physical_claims_and_item_agency_commands_round_trip_with_reserved_kinds() -> 
     };
     assert_eq!(
         kinds,
-        [130, 131, 131, 131, 132, 133, 134, 135, 136, 137, 138, 139]
+        [
+            130, 131, 131, 131, 132, 133, 134, 135, 136, 137, 138, 139, 130, 131
+        ]
     );
+    // A whole lift keeps the payload it had before stacks could split.
+    assert!(!payload_of(&db, 1).contains("\"amount\""));
     // A container drop without a position keeps the payload it had before
     // positions existed, so older logs read back unchanged.
     assert!(!payload_of(&db, 3).contains("\"pos\""));

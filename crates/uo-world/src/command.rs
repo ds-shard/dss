@@ -284,6 +284,62 @@ pub(crate) fn execute(
             .regenerate(*mobile, *hits, *stam, *mana)
             .map(|_| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::Eat {
+            mobile,
+            item,
+            fill,
+            stam,
+        } => {
+            living(world, *mobile).map_err(|err| failed(command, &err))?;
+            let hunger = world
+                .hunger_of(*mobile)
+                .map_err(|err| failed(command, &err))?;
+            if hunger >= uo_ecsr::HUNGER_MAX {
+                return Err(failed(command, &"too full to eat"));
+            }
+            world
+                .consume_item(*item)
+                .map_err(|err| failed(command, &err))?;
+            world
+                .set_hunger(*mobile, hunger.saturating_add(*fill))
+                .map_err(|err| failed(command, &err))?;
+            world
+                .regenerate(*mobile, 0, *stam, 0)
+                .map(|_| None)
+                .map_err(|err| failed(command, &err))
+        }
+        GameCommand::GrowHungry { mobile } => {
+            let hunger = world
+                .hunger_of(*mobile)
+                .map_err(|err| failed(command, &err))?;
+            if hunger == 0 {
+                return Err(failed(command, &"already starving"));
+            }
+            world
+                .set_hunger(*mobile, hunger - 1)
+                .map(|_| None)
+                .map_err(|err| failed(command, &err))
+        }
+        GameCommand::ConsumeItem { mobile, item } => {
+            living(world, *mobile).map_err(|err| failed(command, &err))?;
+            world
+                .consume_item(*item)
+                .map(|_| None)
+                .map_err(|err| failed(command, &err))
+        }
+        GameCommand::Restore {
+            actor,
+            patient,
+            hits,
+            stam,
+            mana,
+        } => {
+            living(world, *actor).map_err(|err| failed(command, &err))?;
+            world
+                .regenerate(*patient, *hits, *stam, *mana)
+                .map(|_| None)
+                .map_err(|err| failed(command, &err))
+        }
         GameCommand::DecayCorpse { item } => world
             .decay_corpse(*item)
             .map(|()| None)
@@ -471,9 +527,13 @@ pub(crate) fn execute(
             )
             .map(Some)
             .map_err(|err| failed(command, &err)),
-        GameCommand::LiftItem { mobile, item } => world
-            .lift_item(*mobile, *item)
-            .map(|_| None)
+        GameCommand::LiftItem {
+            mobile,
+            item,
+            amount,
+        } => world
+            .lift_part(*mobile, *item, *amount)
+            .map(|(_, remainder)| remainder)
             .map_err(|err| failed(command, &err)),
         GameCommand::DropItem {
             mobile,
@@ -486,6 +546,10 @@ pub(crate) fn execute(
                 .map_err(|err| failed(command, &err)),
             DropTarget::Container { container, pos } => world
                 .drop_item_in_container(*mobile, *item, container, pos)
+                .map(|()| None)
+                .map_err(|err| failed(command, &err)),
+            DropTarget::Stack { stack } => world
+                .drop_item_on_stack(*mobile, *item, stack)
                 .map(|()| None)
                 .map_err(|err| failed(command, &err)),
         },
@@ -789,6 +853,15 @@ fn strike(
 fn resurrect(world: &mut EcsrWorld, mobile: Serial) -> Result<(), uo_ecsr::EcsrError> {
     let hits_max = world.vitals_of(mobile)?.hits_max;
     world.resurrect(mobile, hits_max / 10)
+}
+
+/// Refuses a mobile that is unknown or a ghost: only the living use items and heal.
+fn living(world: &EcsrWorld, mobile: Serial) -> Result<(), uo_ecsr::EcsrError> {
+    world.vitals_of(mobile)?;
+    if world.dead(mobile).is_some() {
+        return Err(uo_ecsr::EcsrError::Dead(mobile));
+    }
+    Ok(())
 }
 
 /// Why a creature's stats cannot be: no hits, a damage range upside down, or a skill past the

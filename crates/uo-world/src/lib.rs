@@ -44,8 +44,10 @@ mod containers;
 mod creatures;
 #[cfg(test)]
 mod equivalence;
+mod food;
 mod gains;
 mod guards;
+mod healing;
 mod history;
 mod items;
 mod law;
@@ -57,7 +59,11 @@ mod regen;
 mod regions;
 mod replay;
 mod sky;
+mod stacks;
+mod targeting;
+mod uses;
 mod weapons;
+mod weather;
 
 use accounts::{
     AfterCheck, CheckOutcome, CheckRequest, PasswordCheck, PasswordDigest, credential_problem,
@@ -562,6 +568,11 @@ struct SessionState {
     capabilities_answered: bool,
     /// The global light level this client was last sent (`0x4F`), once in the world.
     light: Option<u8>,
+    /// The region music this client was last sent (`0x6D`); `None` outside a region that has
+    /// music.
+    music: Option<u16>,
+    /// The weather this client was last sent (`0x65`), `None` when it stands under no front.
+    weather: Option<weather::Weather>,
 }
 
 impl Default for SessionState {
@@ -581,6 +592,8 @@ impl Default for SessionState {
             capabilities: Capabilities::NONE,
             capabilities_answered: false,
             light: None,
+            music: None,
+            weather: None,
         }
     }
 }
@@ -657,6 +670,16 @@ struct ShardState {
     combat: combat::Combat,
     /// The regeneration planner (RFC-0023 §10): never saved.
     regen: regen::Regen,
+    /// Bandages being applied (basic parity front 8): never saved.
+    bandaging: healing::Bandaging,
+    /// The target cursor each session has out (basic parity front 8): never saved.
+    targets: BTreeMap<SessionId, targeting::Pending>,
+    /// Id of the last target cursor sent.
+    next_cursor: u32,
+    /// The tick each mobile may drink a heal potion again (basic parity front 8): never saved.
+    potion_ready: BTreeMap<Serial, u64>,
+    /// The tick the players online next grow hungrier (basic parity front 8).
+    next_hunger_decay: u64,
     /// When each stat last rolled to gain (RFC-0015 §5). Not world state: never saved or logged.
     stat_gains: gains::StatGains,
     /// Crimes, attacks and guard calls (RFC-0027). Not world state: never saved or logged.
@@ -669,6 +692,8 @@ struct ShardState {
     next_item_check: u64,
     /// The tick at which the shard next looks at every player's light (RFC-0024 §2).
     next_light_check: u64,
+    /// The tick at which the shard next looks at every player's weather (RFC-0024 §3).
+    next_weather_check: u64,
     /// What the shard measures about itself (RFC-0022). Write-only: the simulation never
     /// reads it.
     metrics: ShardMetrics,
@@ -750,12 +775,18 @@ impl ShardState {
             wander: Wander::default(),
             combat: combat::Combat::default(),
             regen: regen::Regen::default(),
+            bandaging: healing::Bandaging::default(),
+            targets: BTreeMap::new(),
+            next_cursor: 0,
+            potion_ready: BTreeMap::new(),
+            next_hunger_decay: food::HUNGER_DECAY_TICKS,
             stat_gains: gains::StatGains::default(),
             law: law::Law::default(),
             guards: guards::Guards::default(),
             next_spawn_check: 0,
             next_item_check: 0,
             next_light_check: 0,
+            next_weather_check: 0,
             metrics,
             mind_scheduler: MindScheduler::new(),
             mind_provider: ActiveMindProvider::Calibrated(CalibratedChoiceProvider::new(
@@ -1105,7 +1136,12 @@ impl ShardState {
         self.metrics.lap("combat", &mut lap);
         self.run_regen().await;
         self.metrics.lap("regen", &mut lap);
+        self.run_targets().await;
+        self.run_bandages().await;
+        self.run_hunger();
+        self.metrics.lap("uses", &mut lap);
         self.run_sky().await;
+        self.run_weather().await;
         self.metrics.lap("sky", &mut lap);
         self.run_chemistry().await;
         self.metrics.lap("chemistry", &mut lap);
@@ -1339,6 +1375,9 @@ impl ShardState {
             }
             ClientPacket::SingleClick { serial } => {
                 self.handle_single_click(session, serial).await;
+            }
+            packet @ ClientPacket::TargetResponse { .. } => {
+                self.handle_target_response(session, packet).await;
             }
             ClientPacket::DoubleClick { serial, paperdoll } => {
                 self.handle_double_click(session, serial, paperdoll).await;
@@ -1928,6 +1967,10 @@ impl ShardState {
         };
 
         let look = appearance::settle_look(&request, version);
+        let healer = look
+            .skills
+            .iter()
+            .any(|&(skill, base)| skill == healing::HEALING && base > 0);
         let entered = self
             .apply_command(GameCommand::CreateCharacter {
                 account: id,
@@ -1936,9 +1979,13 @@ impl ShardState {
                 look: Some(look),
             })
             .and_then(|created| match created {
-                Some(mobile) => self
-                    .apply_command(GameCommand::LogIn { mobile })
-                    .map(|_| Some(mobile)),
+                Some(mobile) => {
+                    if healer {
+                        self.give_starter_bandages(mobile);
+                    }
+                    self.apply_command(GameCommand::LogIn { mobile })
+                        .map(|_| Some(mobile))
+                }
                 None => Ok(None),
             });
         self.enter_world(session, entered, u32::from(slot)).await;
@@ -2160,11 +2207,15 @@ impl ShardState {
         // Nothing a player carries lights it yet; Night Sight will (RFC-0024 §2).
         self.send_packet(session, ServerPacket::PersonalLight { serial, level: 0 })
             .await;
-        // A client entering the world (again) has no light yet.
+        // A client entering the world (again) has no light, music or weather yet.
         if let Some(state) = self.sessions.get_mut(&session) {
             state.light = None;
+            state.music = None;
+            state.weather = None;
         }
         self.send_light(session, &snapshot).await;
+        self.send_music(session, &snapshot).await;
+        self.send_weather(session, &snapshot).await;
 
         // Everyone already in view appears to the newcomer, and the newcomer to them (RFC-0014).
         let nearby = self.others_in_view(&snapshot);
@@ -2217,6 +2268,75 @@ impl ShardState {
             if let Ok(snapshot) = self.world.mobile_snapshot(serial) {
                 self.send_light(session, &snapshot).await;
             }
+        }
+    }
+
+    /// Every [`weather::STAGE_TICKS`], sends each player the weather it stands under, as
+    /// ModernUO's fronts do each stage, and tells one that walked out from under its front to
+    /// stop (RFC-0024 §3).
+    async fn run_weather(&mut self) {
+        if self.tick < self.next_weather_check {
+            return;
+        }
+        self.next_weather_check = self.tick.saturating_add(weather::STAGE_TICKS);
+        if !self.config.sky.weather {
+            return;
+        }
+        let players: Vec<(SessionId, Serial)> = self
+            .session_to_serial
+            .iter()
+            .map(|(&session, &serial)| (session, serial))
+            .collect();
+        for (session, serial) in players {
+            if let Ok(snapshot) = self.world.mobile_snapshot(serial) {
+                self.send_weather(session, &snapshot).await;
+            }
+        }
+    }
+
+    /// Sends `session` the `0x65` weather `snapshot` stands under, or a stop when it stands
+    /// under none and its client last got some.
+    async fn send_weather(&mut self, session: SessionId, snapshot: &MobileSnapshot) {
+        let now = if self.config.sky.weather {
+            weather::at(self.tick, snapshot.facet, snapshot.pos)
+        } else {
+            None
+        };
+        let Some(state) = self.sessions.get_mut(&session) else {
+            return;
+        };
+        let before = std::mem::replace(&mut state.weather, now);
+        let packet = match (now, before) {
+            (Some(w), _) => ServerPacket::SetWeather {
+                kind: w.kind,
+                density: w.density,
+                temperature: w.temperature,
+            },
+            (None, Some(w)) if w.kind != weather::NO_WEATHER => ServerPacket::SetWeather {
+                kind: weather::STOP_WEATHER,
+                density: 0,
+                temperature: 0,
+            },
+            (None, _) => return,
+        };
+        self.send_packet(session, packet).await;
+    }
+
+    /// Sends `session` the `0x6D` music of the region `snapshot` stands in, when it differs
+    /// from the last music its client got (ModernUO `Region.OnRegionChange`). Walking out of a
+    /// region with music into one without lets the tune play out.
+    async fn send_music(&mut self, session: SessionId, snapshot: &MobileSnapshot) {
+        let music = regions::at(snapshot.facet, snapshot.pos).and_then(|region| region.music);
+        let Some(state) = self.sessions.get_mut(&session) else {
+            return;
+        };
+        if state.music == music {
+            return;
+        }
+        state.music = music;
+        if let Some(music) = music {
+            self.send_packet(session, ServerPacket::PlayMusic { music })
+                .await;
         }
     }
 
@@ -2373,6 +2493,7 @@ impl ShardState {
                 if let Some(before) = pos_before {
                     self.warn_murderer_entering(serial, before, &snapshot).await;
                 }
+                self.send_music(session, &snapshot).await;
                 self.resurrect_near_ankh(serial).await;
             }
             Err(err) => {
@@ -2903,6 +3024,9 @@ impl ShardState {
         }
         self.animate(&struck, bodies::hurt(struck.body)).await;
         self.announce_hits(&struck).await;
+        if damage > 0 {
+            self.slip_bandage(defender).await;
+        }
         if let Some(command) = combat::retaliation(&self.world, attacker, defender) {
             let _ = self.apply_command(command);
         }
@@ -3276,8 +3400,7 @@ impl ShardState {
         let Ok(item) = r.read_serial() else {
             return;
         };
-        // A partial lift of a stack takes the whole stack until stacks can be split.
-        let Ok(_amount) = r.read_u16_be() else {
+        let Ok(amount) = r.read_u16_be() else {
             return;
         };
         if self.world.held_item(mobile).is_some() {
@@ -3299,21 +3422,33 @@ impl ShardState {
                 .corpse_clothing(contained.container)
                 .is_ok_and(|clothing| clothing.iter().any(|&(worn, _)| worn == item))
         });
-        if self
-            .apply_command(GameCommand::LiftItem { mobile, item })
-            .is_err()
-        {
+        // Only a stack splits: a partial lift of anything else takes it whole (RFC-0025 §1).
+        let amount = self
+            .world
+            .item_stack(item)
+            .is_ok_and(|stack| self.stackable(stack.graphic))
+            .then_some(amount);
+        let Ok(remainder) = self.apply_command(GameCommand::LiftItem {
+            mobile,
+            item,
+            amount,
+        }) else {
             self.reject_lift(session, LiftRejectReason::CannotLift)
                 .await;
             return;
-        }
+        };
         if let Some(contained) = prior_container {
             self.hide_from_container(session, contained.container, item)
                 .await;
+            if let Some(left) = remainder {
+                self.show_in_container(contained.container, left).await;
+            }
             if worn_by_corpse {
                 self.undress_corpse(session, contained.container, item)
                     .await;
             }
+        } else if let Some(left) = remainder {
+            self.announce_item(left).await;
         }
         if let ClaimControl::OnGround {
             via_container: Some(container),
@@ -3548,7 +3683,10 @@ impl ShardState {
             self.container_drop_target(mobile, target_serial, Point3D::new(x, y, 0))
                 .ok_or(LiftRejectReason::OutOfRange)
         };
-        let target = match target {
+        let stack = (target_serial != Serial::MINUS_ONE && target_serial.raw() != 0)
+            .then(|| self.stack_drop_target(&actor, item, target_serial, (x, y)))
+            .flatten();
+        let target = match stack.map_or(target, Ok) {
             Ok(target) => target,
             Err(reason) => {
                 debug!(?session, %item, ?reason, "0x08 drop refused");
@@ -3572,6 +3710,15 @@ impl ShardState {
             DropTarget::Ground { .. } => self.announce_item(item).await,
             DropTarget::Container { container, .. } => {
                 self.show_in_container(container, item).await;
+            }
+            DropTarget::Stack { stack } => {
+                // The held item joined the stack and is gone; the stack shows its new amount.
+                self.send_packet(session, ServerPacket::RemoveEntity { serial: item })
+                    .await;
+                match self.world.contained_item(stack) {
+                    Ok(contained) => self.show_in_container(contained.container, stack).await,
+                    Err(_) => self.announce_item(stack).await,
+                }
             }
         }
         if client_version.container_grid_lines() {
@@ -3819,10 +3966,12 @@ impl ShardState {
     }
 
     /// `0x06`: double-clicking a person in view, or the paperdoll button, opens a paperdoll;
-    /// double-clicking a container opens it.
+    /// double-clicking a container opens it, and an item that does something is used.
     async fn handle_double_click(&mut self, session: SessionId, serial: Serial, paperdoll: bool) {
         if !paperdoll && serial.is_item() {
-            self.open_container(session, serial).await;
+            if !self.use_item(session, serial).await {
+                self.open_container(session, serial).await;
+            }
             return;
         }
         let target = if paperdoll {
@@ -3959,6 +4108,7 @@ impl ShardState {
     }
 
     async fn handle_disconnect(&mut self, session: SessionId) {
+        self.targets.remove(&session);
         let account = self.sessions.remove(&session).and_then(|s| s.account);
         if let Some(id) = account
             && self.online_accounts.get(&id) == Some(&session)
@@ -4014,7 +4164,7 @@ impl ShardState {
     }
 
     /// A system message to `mobile`'s player, if it has one.
-    async fn tell(&self, mobile: Serial, text: &str) {
+    async fn tell_mobile(&self, mobile: Serial, text: &str) {
         let Some(&session) = self.serial_to_session.get(&mobile) else {
             return;
         };
@@ -4045,7 +4195,8 @@ impl ShardState {
     /// and a new fight redraws both sides.
     async fn after_act(&mut self, doer: Serial, act: law::Act, other: Option<Serial>) {
         if act.became_criminal {
-            self.tell(doer, "You've committed a criminal act!!").await;
+            self.tell_mobile(doer, "You've committed a criminal act!!")
+                .await;
         }
         if act.criminal {
             let in_town = |serial: Serial| {
@@ -4056,7 +4207,8 @@ impl ShardState {
             if (in_town(doer) || other.is_some_and(in_town))
                 && self.law.make_callable(doer, self.tick)
             {
-                self.tell(doer, "Guards can now be called on you!").await;
+                self.tell_mobile(doer, "Guards can now be called on you!")
+                    .await;
             }
         }
         if act.became_criminal || act.new_aggression {
@@ -4077,10 +4229,10 @@ impl ShardState {
             {
                 continue;
             }
-            self.tell(murderer, "You have been reported for murder!")
+            self.tell_mobile(murderer, "You have been reported for murder!")
                 .await;
             if self.world.murders(murderer) == uo_ecsr::MURDERER_COUNT {
-                self.tell(murderer, "You are now known as a murderer!")
+                self.tell_mobile(murderer, "You are now known as a murderer!")
                     .await;
             }
         }
@@ -4112,7 +4264,7 @@ impl ShardState {
         }
         self.refresh_notoriety(&changed).await;
         for mobile in expired.calls {
-            self.tell(mobile, "Guards can no longer be called on you.")
+            self.tell_mobile(mobile, "Guards can no longer be called on you.")
                 .await;
         }
         for guard in self.guards.dismissed(&self.world, self.tick) {
@@ -4183,7 +4335,7 @@ impl ShardState {
                 .mobile_snapshot(target)
                 .is_ok_and(|snapshot| self.always_callable(&snapshot));
             if !always {
-                self.tell(target, "Guards can no longer be called on you.")
+                self.tell_mobile(target, "Guards can no longer be called on you.")
                     .await;
             }
         }
@@ -4226,7 +4378,8 @@ impl ShardState {
             && !law::guarded(&self.config.guarded, facet, pos)
             && law::guarded(&self.config.guarded, now.facet, now.pos)
         {
-            self.tell(mobile, "Guards can now be called on you!").await;
+            self.tell_mobile(mobile, "Guards can now be called on you!")
+                .await;
         }
     }
 
@@ -5723,6 +5876,11 @@ mod tests {
             ServerPacket::GlobalLight { level: 0 },
             "a new world starts in the morning"
         );
+        assert_eq!(
+            reader.read_packet().await?,
+            ServerPacket::PlayMusic { music: 9 },
+            "Britain plays its tune (RFC-0024 §3); its sky is dry this early"
+        );
         assert_eq!(reader.read_packet().await?, ServerPacket::LoginComplete);
         assert!(matches!(
             reader.read_packet().await?,
@@ -5944,6 +6102,9 @@ mod tests {
         /// The season `0xBC` and the global light `0x4F` the client was sent.
         season: u8,
         light: Option<u8>,
+        /// The region music `0x6D` and the weather `0x65` the client was sent, if any.
+        music: Option<u16>,
+        weather: Option<(u8, u8, u8)>,
     }
 
     /// A worn item as a test compares it: layer, graphic, hue.
@@ -5983,6 +6144,8 @@ mod tests {
         let mut ground = Vec::new();
         let mut backpack = None;
         let mut light = None;
+        let mut music = None;
+        let mut weather = None;
         loop {
             let packet = reader.read_packet().await?;
             if let ServerPacket::MobileIncoming { serial: other, .. } = packet
@@ -6008,6 +6171,12 @@ mod tests {
                 ServerPacket::WorldItem { item, layout } => ground.push((item, layout)),
                 ServerPacket::GlobalLight { level } if others.is_empty() => light = Some(level),
                 ServerPacket::PersonalLight { serial: own, .. } if own == serial => {}
+                ServerPacket::PlayMusic { music: tune } if others.is_empty() => music = Some(tune),
+                ServerPacket::SetWeather {
+                    kind,
+                    density,
+                    temperature,
+                } if others.is_empty() => weather = Some((kind, density, temperature)),
                 ServerPacket::LoginComplete => break,
                 other => return Err(format!("expected 0x2E, 0x78, 0x1A or 0x55, got {other:?}")),
             }
@@ -6024,6 +6193,8 @@ mod tests {
             backpack,
             season,
             light,
+            music,
+            weather,
         })
     }
 
@@ -6218,6 +6389,67 @@ mod tests {
         Ok(())
     }
 
+    /// RFC-0024 §3: a player hears the music of the region it enters, on entry and when it
+    /// walks in; it sees the weather of the front it stands under, unless the shard keeps the
+    /// sky dry.
+    #[tokio::test]
+    async fn music_and_weather_reach_a_player() -> Result<(), String> {
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        // Just north of Britain, in the open.
+        let outside = Point3D::new(1450, 1497, 0);
+        let ice_island = Point3D::new(4000, 300, 0);
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.spawn = (Facet::Felucca, outside);
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let (mut reader, entry) = login_entry(shard.local_addr, "Bard", "pw", ver).await?;
+        assert_eq!(entry.music, None, "the open land plays no tune");
+        // Face south, then step into Britain.
+        for sequence in 0..2 {
+            send(
+                &mut reader,
+                &ClientPacket::MoveRequest {
+                    direction: Direction::South,
+                    running: false,
+                    sequence,
+                    fastwalk_key: 0,
+                },
+            )
+            .await?;
+        }
+        send(&mut reader, &ClientPacket::Ping { sequence: 5 }).await?;
+        let mut heard = Vec::new();
+        loop {
+            match reader.read_packet().await? {
+                ServerPacket::PlayMusic { music } => heard.push(music),
+                ServerPacket::PingAck { .. } => break,
+                _ => {}
+            }
+        }
+        assert_eq!(heard, [9], "Britain's tune, once");
+        drop(reader);
+        shard.shutdown_and_wait().await;
+
+        for weather in [true, false] {
+            let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+            cfg.spawn = (Facet::Felucca, ice_island);
+            cfg.sky.weather = weather;
+            let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+            let (reader, entry) = login_entry(shard.local_addr, "Frost", "pw", ver).await?;
+            let expected = weather
+                .then(|| weather::at(0, Facet::Felucca, ice_island))
+                .flatten()
+                .map(|w| (w.kind, w.density, w.temperature));
+            assert!(
+                expected.is_some() == weather,
+                "the ice island always has a front"
+            );
+            assert_eq!(entry.weather, expected);
+            drop(reader);
+            shard.shutdown_and_wait().await;
+        }
+        Ok(())
+    }
+
     /// RFC-0024 §2: the season and the light reach a player as it enters; a dungeon is dark at
     /// any hour and a fixed light holds everywhere.
     #[tokio::test]
@@ -6231,6 +6463,7 @@ mod tests {
                 SkyConfig {
                     season: Season::Winter,
                     fixed_light: Some(9),
+                    weather: true,
                 },
                 despise,
                 3,
@@ -8891,11 +9124,23 @@ mod tests {
         ver: ClientVersion,
         item: Serial,
         target: Serial,
+        spot: (u16, u16),
+    ) -> Result<(), String> {
+        lift_part_and_drop(reader, ver, item, 1, target, spot).await
+    }
+
+    /// `0x07` for `amount` units of `item`, then `0x08` onto `target` at `(x, y)`.
+    async fn lift_part_and_drop(
+        reader: &mut GameReader,
+        ver: ClientVersion,
+        item: Serial,
+        amount: u16,
+        target: Serial,
         (x, y): (u16, u16),
     ) -> Result<(), String> {
         let mut bytes = vec![0x07u8];
         bytes.extend_from_slice(&item.raw().to_be_bytes());
-        bytes.extend_from_slice(&1u16.to_be_bytes());
+        bytes.extend_from_slice(&amount.to_be_bytes());
         bytes.push(0x08);
         bytes.extend_from_slice(&item.raw().to_be_bytes());
         bytes.extend_from_slice(&x.to_be_bytes());
@@ -8924,6 +9169,124 @@ mod tests {
                 other => return Err(format!("expected 0x25 and 0x29, got {other:?}")),
             }
         }
+    }
+
+    /// RFC-0025 §1: lifting part of a gold pile leaves the rest on the ground under a new
+    /// serial, and gold dropped on the player joins the gold already in its backpack.
+    #[tokio::test]
+    async fn gold_splits_on_a_partial_lift_and_joins_the_gold_in_the_backpack() -> Result<(), String>
+    {
+        let (dir, path) = temp_db("gold-stacks")?;
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.db_path = Some(path);
+        let (facet, spawn) = cfg.spawn;
+        cfg.item_types = vec![ItemType {
+            item_type: "GoldCoin".to_string(),
+            name: "gold coin".to_string(),
+            graphic: 0x0EED,
+            hue: 0,
+            weight: 0,
+        }];
+        let at = Point3D::new(spawn.x + 1, spawn.y, spawn.z);
+        cfg.items = vec![ItemPlacement {
+            item_type: "GoldCoin".to_string(),
+            facet,
+            at,
+            amount: 50,
+            hue: None,
+        }];
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        let (mut reader, ann) = login_entry(shard.local_addr, "Ann", "pw", ver).await?;
+        let pack = ann.backpack.ok_or("a new character wears a backpack")?;
+        let pile = ann
+            .ground
+            .iter()
+            .find(|(item, _)| item.pos == at)
+            .map(|(item, _)| item.serial)
+            .ok_or("the gold lies at the player's feet")?;
+        while maybe_packet(&mut reader).await?.is_some() {}
+        send(
+            &mut reader,
+            &ClientPacket::DoubleClick {
+                serial: pack,
+                paperdoll: false,
+            },
+        )
+        .await?;
+        drain(&mut reader).await?;
+
+        // 20 of 50 go to the cursor and then the backpack; 30 stay on the ground.
+        lift_part_and_drop(&mut reader, ver, pile, 20, ann.serial, (0xFFFF, 0xFFFF)).await?;
+        let packets = drain_through(&mut reader, |p| matches!(p, ServerPacket::DropAck)).await?;
+        let rest = packets
+            .iter()
+            .find_map(|p| match p {
+                ServerPacket::WorldItem { item, .. } if item.pos == at => Some(*item),
+                _ => None,
+            })
+            .ok_or_else(|| format!("the rest is shown on the ground: {packets:?}"))?;
+        assert_ne!(
+            rest.serial, pile,
+            "the cursor keeps the serial it asked for"
+        );
+        assert_eq!(rest.amount, 30);
+        let in_pack = packets
+            .iter()
+            .find_map(|p| match p {
+                ServerPacket::ContainerItem { item, .. } => Some(*item),
+                _ => None,
+            })
+            .ok_or_else(|| format!("the gold is shown in the backpack: {packets:?}"))?;
+        assert_eq!(
+            (in_pack.serial, in_pack.amount, in_pack.container),
+            (pile, 20, pack)
+        );
+
+        // 5 more, dropped on the player, join those 20 instead of lying beside them. The 5 keep
+        // the serial of the 30 they were lifted from; the 25 left get a new one.
+        lift_part_and_drop(
+            &mut reader,
+            ver,
+            rest.serial,
+            5,
+            ann.serial,
+            (0xFFFF, 0xFFFF),
+        )
+        .await?;
+        let packets = drain_through(&mut reader, |p| matches!(p, ServerPacket::DropAck)).await?;
+        assert!(
+            packets.iter().any(|p| matches!(
+                p,
+                ServerPacket::WorldItem { item, .. } if item.pos == at && item.amount == 25
+            )),
+            "25 stay on the ground: {packets:?}"
+        );
+        let joined = packets
+            .iter()
+            .filter_map(|p| match p {
+                ServerPacket::ContainerItem { item, .. } => Some(*item),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            joined
+                .iter()
+                .map(|i| (i.serial, i.amount))
+                .collect::<Vec<_>>(),
+            vec![(pile, 25)]
+        );
+        assert!(
+            packets.iter().any(|p| matches!(
+                p,
+                ServerPacket::RemoveEntity { serial } if *serial == rest.serial
+            )),
+            "the 5 coins that joined are gone: {packets:?}"
+        );
+        assert!(lift_rejects(&packets).is_empty(), "{packets:?}");
+        shard.shutdown_and_wait().await;
+        drop(dir);
+        Ok(())
     }
 
     /// A new character wears a backpack; double-clicking it opens it (`0x24` and `0x3C`), and
@@ -9109,6 +9472,337 @@ mod tests {
                 result: Ok(()),
             }]
         );
+        Ok(())
+    }
+
+    /// Basic parity front 8: a new healer finds bandages in its pack. Double-clicking them asks
+    /// for a target (`0x6C`, beneficial); picking itself while unhurt is refused, Escape closes
+    /// the cursor and so does the timeout. Picking itself while hurt uses one bandage up, and
+    /// when the work is done the bandage heals through a logged `Restore`.
+    #[tokio::test]
+    async fn a_healer_bandages_itself_through_the_target_cursor() -> Result<(), String> {
+        let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+        let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+        let (tx, mut rx) = mpsc::channel(65_536);
+        let mut state = ShardState::new(
+            ShardConfig::default(),
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence {
+                db: Some(db),
+                world,
+                tick,
+            },
+        );
+        let session = SessionId(9);
+        state.sessions.entry(session).or_default().account = Some(7);
+        let mut request = creation("Medic");
+        request.skills = vec![(17, 50), (1, 50), (2, 0), (3, 0)];
+        state.handle_create_character(session, request).await;
+        let medic = *state
+            .session_to_serial
+            .get(&session)
+            .ok_or("the healer is in the world")?;
+        let pack = state
+            .world
+            .worn_items(medic)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|worn| worn.layer == Layer::Backpack)
+            .map(|worn| worn.serial)
+            .ok_or("a backpack")?;
+        let bandage = state
+            .world
+            .items_in_container(pack)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|&item| state.world.item_graphic(item) == Ok(0x0E21))
+            .ok_or("a healer starts with bandages")?;
+        assert_eq!(state.world.amount_of(bandage), Ok(uses::STARTER_BANDAGES));
+        let sent = |rx: &mut mpsc::Receiver<NetCommand>| {
+            let mut packets = Vec::new();
+            while let Ok(command) = rx.try_recv() {
+                if let NetCommand::Send {
+                    session: to,
+                    packet,
+                } = command
+                    && to == session
+                {
+                    packets.push(packet);
+                }
+            }
+            packets
+        };
+        let cursor_of = |packets: &[ServerPacket]| {
+            packets.iter().find_map(|packet| match packet {
+                ServerPacket::TargetCursor {
+                    ground,
+                    cursor,
+                    flags,
+                } => Some((*ground, *cursor, *flags)),
+                _ => None,
+            })
+        };
+        let pick = |cursor: u32, serial: Serial| ClientPacket::TargetResponse {
+            cursor_type: uo_protocol::TARGET_OBJECT,
+            cursor,
+            flags: 2,
+            serial,
+            x: 0,
+            y: 0,
+            z: 0,
+            graphic: 0,
+        };
+        sent(&mut rx);
+
+        // Unhurt, the healer is told there is nothing to heal; no bandage is used.
+        state.handle_double_click(session, bandage, false).await;
+        let (ground, cursor, flags) = cursor_of(&sent(&mut rx)).ok_or("a target cursor")?;
+        assert_eq!(
+            (ground, flags),
+            (false, uo_protocol::TargetFlags::Beneficial)
+        );
+        state
+            .handle_target_response(session, pick(cursor, medic))
+            .await;
+        assert!(state.bandaging.is_idle());
+        assert_eq!(state.world.amount_of(bandage), Ok(uses::STARTER_BANDAGES));
+
+        // Escape closes the cursor; a pick that comes after it does nothing.
+        state.handle_double_click(session, bandage, false).await;
+        let (_, cursor, _) = cursor_of(&sent(&mut rx)).ok_or("a second cursor")?;
+        let escape = ClientPacket::TargetResponse {
+            cursor_type: uo_protocol::TARGET_OBJECT,
+            cursor,
+            flags: uo_protocol::TARGET_OBJECT,
+            serial: Serial::ZERO,
+            x: 0xFFFF,
+            y: 0xFFFF,
+            z: 0,
+            graphic: 0,
+        };
+        state.handle_target_response(session, escape).await;
+        assert!(!state.targets.contains_key(&session));
+
+        // A cursor left open is cancelled by the shard when it times out.
+        state.handle_double_click(session, bandage, false).await;
+        let (_, cursor, _) = cursor_of(&sent(&mut rx)).ok_or("a third cursor")?;
+        for _ in 0..=targeting::TARGET_TIMEOUT_TICKS {
+            state.run_tick(0.05).await;
+        }
+        assert_eq!(
+            cursor_of(&sent(&mut rx)),
+            Some((false, cursor, uo_protocol::TargetFlags::Cancel))
+        );
+        assert!(!state.targets.contains_key(&session));
+
+        // Hurt, the healer bandages itself: one bandage is used up at once.
+        let mut vitals = state.world.vitals_of(medic).map_err(|e| e.to_string())?;
+        vitals.hits = 1;
+        state
+            .world
+            .set_vitals(medic, vitals)
+            .map_err(|e| e.to_string())?;
+        state.handle_double_click(session, bandage, false).await;
+        let (_, cursor, _) = cursor_of(&sent(&mut rx)).ok_or("a fourth cursor")?;
+        state
+            .handle_target_response(session, pick(cursor, medic))
+            .await;
+        assert_eq!(
+            state.world.amount_of(bandage),
+            Ok(uses::STARTER_BANDAGES - 1)
+        );
+        assert!(!state.bandaging.is_idle());
+        let dex = state
+            .world
+            .stats_of(medic)
+            .map_err(|e| e.to_string())?
+            .map_or(0, |stats| stats.dex_val);
+        for _ in 0..=healing::delay_ticks(true, dex) {
+            state.run_tick(0.05).await;
+        }
+        assert!(state.bandaging.is_idle(), "the bandage is done");
+        let db = state.db.as_ref().ok_or("a database")?;
+        let restored = db
+            .commands_after(0)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .filter(|logged| {
+                matches!(
+                    logged.record.command,
+                    GameCommand::Restore { patient, .. } if patient == medic
+                )
+            })
+            .count();
+        let texts: Vec<String> = sent(&mut rx)
+            .into_iter()
+            .filter_map(|packet| match packet {
+                ServerPacket::UnicodeMessage { text, .. } => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            texts.iter().any(|text| text.contains("bandages")),
+            "the healer hears how it went: {texts:?}"
+        );
+        assert!(
+            restored >= 1 || texts.iter().any(|text| text.contains("barely help")),
+            "a success heals through Restore"
+        );
+        Ok(())
+    }
+
+    /// Basic parity front 8: a heal potion heals and keeps the next one waiting 10 seconds, a
+    /// refresh potion gives stamina back, food fills a hungry player and is refused when it is
+    /// full, and a player online grows hungrier every 5 minutes.
+    #[tokio::test]
+    async fn potions_and_food_fill_what_they_should() -> Result<(), String> {
+        let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+        let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+        let (tx, mut rx) = mpsc::channel(65_536);
+        let mut state = ShardState::new(
+            ShardConfig::default(),
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence {
+                db: Some(db),
+                world,
+                tick,
+            },
+        );
+        let session = SessionId(9);
+        state.sessions.entry(session).or_default().account = Some(7);
+        state
+            .handle_create_character(session, creation("Diner"))
+            .await;
+        let diner = *state
+            .session_to_serial
+            .get(&session)
+            .ok_or("the diner is in the world")?;
+        let pack = state
+            .world
+            .worn_items(diner)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|worn| worn.layer == Layer::Backpack)
+            .map(|worn| worn.serial)
+            .ok_or("a backpack")?;
+        let give = |state: &mut ShardState, item_type: &str, graphic: u16, amount: u16| {
+            state
+                .apply_command(GameCommand::DefineItemType {
+                    item_type: item_type.to_string(),
+                    name: item_type.to_lowercase(),
+                    graphic,
+                    hue: 0,
+                    weight: 1,
+                })
+                .map_err(|e| format!("{e:?}"))?;
+            state
+                .apply_command(GameCommand::SpawnItemIn {
+                    item_type: item_type.to_string(),
+                    container: pack,
+                    at: Point3D::new(50, 50, 0),
+                    amount,
+                    hue: None,
+                })
+                .map_err(|e| format!("{e:?}"))?
+                .ok_or_else(|| "an item".to_string())
+        };
+        let heal = give(&mut state, "HealPotion", 0x0F0C, 2)?;
+        let refresh = give(&mut state, "RefreshPotion", 0x0F0B, 1)?;
+        let apple = give(&mut state, "Apple", 0x09D0, 2)?;
+        let told = |rx: &mut mpsc::Receiver<NetCommand>| {
+            let mut texts = Vec::new();
+            while let Ok(command) = rx.try_recv() {
+                if let NetCommand::Send {
+                    packet: ServerPacket::UnicodeMessage { text, .. },
+                    ..
+                } = command
+                {
+                    texts.push(text);
+                }
+            }
+            texts
+        };
+        told(&mut rx);
+
+        // At full health the potion stays in its bottle.
+        state.handle_double_click(session, heal, false).await;
+        assert_eq!(state.world.amount_of(heal), Ok(2));
+        assert!(
+            told(&mut rx)
+                .iter()
+                .any(|t| t.contains("already at full health"))
+        );
+
+        // Hurt and tired, the diner drinks one heal potion; the second has to wait.
+        let mut vitals = state.world.vitals_of(diner).map_err(|e| e.to_string())?;
+        vitals.hits = 1;
+        vitals.stam = 1;
+        state
+            .world
+            .set_vitals(diner, vitals)
+            .map_err(|e| e.to_string())?;
+        state.handle_double_click(session, heal, false).await;
+        assert_eq!(state.world.amount_of(heal), Ok(1));
+        let hits = state
+            .world
+            .vitals_of(diner)
+            .map_err(|e| e.to_string())?
+            .hits;
+        assert!(
+            (7..=21).contains(&hits),
+            "a heal potion heals 6 to 20: {hits}"
+        );
+        state.handle_double_click(session, heal, false).await;
+        assert_eq!(state.world.amount_of(heal), Ok(1));
+        assert!(
+            told(&mut rx)
+                .iter()
+                .any(|t| t.contains("must wait 10 seconds"))
+        );
+
+        // A refresh potion gives back a quarter of the stamina pool; the bottle is gone.
+        state.handle_double_click(session, refresh, false).await;
+        assert!(!state.world.contains(refresh));
+        let after = state.world.vitals_of(diner).map_err(|e| e.to_string())?;
+        assert_eq!(after.stam, 1 + food::refresh_stamina(after.stam_max));
+
+        // Full, the diner cannot eat; hungry, an apple fills one step and gives stamina.
+        state.handle_double_click(session, apple, false).await;
+        assert_eq!(state.world.amount_of(apple), Ok(2));
+        assert!(told(&mut rx).iter().any(|t| t.contains("too full")));
+        state
+            .world
+            .set_hunger(diner, 5)
+            .map_err(|e| e.to_string())?;
+        let stam = state
+            .world
+            .vitals_of(diner)
+            .map_err(|e| e.to_string())?
+            .stam;
+        state.handle_double_click(session, apple, false).await;
+        assert_eq!(state.world.amount_of(apple), Ok(1));
+        assert_eq!(state.world.hunger_of(diner), Ok(6));
+        let fed = state
+            .world
+            .vitals_of(diner)
+            .map_err(|e| e.to_string())?
+            .stam;
+        assert!((stam + 6..=stam + 8).contains(&fed), "{stam} -> {fed}");
+        assert!(
+            told(&mut rx)
+                .iter()
+                .any(|t| t.contains("begin to feel more satiated"))
+        );
+
+        // Five minutes later the diner is one step hungrier.
+        while state.tick <= food::HUNGER_DECAY_TICKS {
+            state.run_tick(0.05).await;
+        }
+        assert_eq!(state.world.hunger_of(diner), Ok(5));
         Ok(())
     }
 

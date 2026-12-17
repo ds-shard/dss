@@ -80,7 +80,7 @@ fn step(
         1 => item,
         _ => social,
     };
-    match rng.below(56) {
+    match rng.below(58) {
         0 => {
             let prefab = rng.pick(&[None, Some("Human"), Some("NoSuchPrefab")]);
             let body = rng.pick(&[None, Some(0x0009u16)]);
@@ -470,8 +470,24 @@ fn step(
             let lock = rng.pick(&[SkillLock::Up, SkillLock::Down, SkillLock::Locked]);
             w.set_stat_lock(mobile, stat, lock).is_ok()
         }
-        54 => w.count_murder(mobile).is_ok(),
+        54 => {
+            // A stack loses one unit; the last one, or a lone item, is gone (front 8).
+            match w.consume_item(item) {
+                Ok(0) => {
+                    items.retain(|s| w.contains(*s));
+                    true
+                }
+                Ok(_) => true,
+                Err(_) => false,
+            }
+        }
         55 => {
+            // Hunger is capped at full; setting what it already is changes nothing (front 8).
+            let hunger = rng.pick(&[0u8, 7, 20, 30]);
+            matches!(w.set_hunger(mobile, hunger), Ok(true))
+        }
+        56 => w.count_murder(mobile).is_ok(),
+        57 => {
             // Only a creature can be despawned, with all it wears (RFC-0027).
             let worn: Vec<Serial> = w
                 .worn_items(mobile)
