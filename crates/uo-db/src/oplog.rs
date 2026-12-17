@@ -297,6 +297,8 @@ enum CommandKind {
     GainSkill = 170,
     GainStat = 171,
     SetStatLock = 172,
+    ConsumeItem = 180,
+    Restore = 181,
 }
 
 impl CommandKind {
@@ -321,6 +323,8 @@ impl CommandKind {
             GameCommand::GainSkill { .. } => Self::GainSkill,
             GameCommand::GainStat { .. } => Self::GainStat,
             GameCommand::SetStatLock { .. } => Self::SetStatLock,
+            GameCommand::ConsumeItem { .. } => Self::ConsumeItem,
+            GameCommand::Restore { .. } => Self::Restore,
             GameCommand::SpawnCreature { .. } => Self::SpawnCreature,
             GameCommand::DefineItemType { .. } => Self::DefineItemType,
             GameCommand::SpawnItem { .. } => Self::SpawnItem,
@@ -417,6 +421,8 @@ impl CommandKind {
             170 => Self::GainSkill,
             171 => Self::GainStat,
             172 => Self::SetStatLock,
+            180 => Self::ConsumeItem,
+            181 => Self::Restore,
             _ => return None,
         })
     }
@@ -509,6 +515,28 @@ struct GainStatJson {
     mobile: String,
     stat: u8,
     atrophy: bool,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "item": "0x40000002", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConsumeItemJson {
+    mobile: String,
+    item: String,
+    result: String,
+}
+
+/// `{"actor": "0x00000001", "patient": "0x00000002", "hits": 12, "stam": 0, "mana": 0,
+/// "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RestoreJson {
+    actor: String,
+    patient: String,
+    hits: u16,
+    stam: u16,
+    mana: u16,
     result: String,
 }
 
@@ -2236,6 +2264,25 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             atrophy: *atrophy,
             result,
         }),
+        GameCommand::ConsumeItem { mobile, item } => serde_json::to_vec(&ConsumeItemJson {
+            mobile: mobile.to_string(),
+            item: item.to_string(),
+            result,
+        }),
+        GameCommand::Restore {
+            actor,
+            patient,
+            hits,
+            stam,
+            mana,
+        } => serde_json::to_vec(&RestoreJson {
+            actor: actor.to_string(),
+            patient: patient.to_string(),
+            hits: *hits,
+            stam: *stam,
+            mana: *mana,
+            result,
+        }),
         GameCommand::StepMirrorPhase { decay } => serde_json::to_vec(&StepMirrorPhaseJson {
             decay: *decay,
             result,
@@ -2903,6 +2950,29 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                     mobile: serial(&json.mobile)?,
                     stat,
                     atrophy: json.atrophy,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::ConsumeItem => {
+            let json: ConsumeItemJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::ConsumeItem {
+                    mobile: serial(&json.mobile)?,
+                    item: serial(&json.item)?,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::Restore => {
+            let json: RestoreJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::Restore {
+                    actor: serial(&json.actor)?,
+                    patient: serial(&json.patient)?,
+                    hits: json.hits,
+                    stam: json.stam,
+                    mana: json.mana,
                 },
                 result: result(&json.result)?,
             }
