@@ -1,4 +1,4 @@
-//! Town guards (RFC-0024): called by a "guards" shout in a guarded area, they appear on the
+//! Town guards (RFC-0027): called by a "guards" shout in a guarded area, they appear on the
 //! criminal, kill it with one blow and leave once they have no one to fight.
 //!
 //! A guard is a creature with [`Temper::Guard`]: spawned, dressed and sent to attack through

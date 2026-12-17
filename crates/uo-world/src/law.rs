@@ -1,4 +1,4 @@
-//! Notoriety, crimes, murders and guards (RFC-0024).
+//! Notoriety, crimes, murders and guards (RFC-0027).
 //!
 //! Who is a criminal, who attacked whom and who may loot a corpse are planner state, like the
 //! combat planner's swing clocks: never saved or logged, and a restart forgives every crime.
@@ -31,7 +31,7 @@ pub(crate) const GUARD_CALL_RANGE: u16 = 14;
 /// The speech keyword the client sends for "guards" (ModernUO `0x0007`).
 pub(crate) const GUARDS_KEYWORD: u16 = 0x0007;
 
-/// A rectangle of a facet where guards answer a call (a town, RFC-0024). `x2` and `y2` are
+/// A rectangle of a facet where guards answer a call (a town, RFC-0027). `x2` and `y2` are
 /// exclusive, as ModernUO's region rectangles.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GuardedArea {
@@ -131,7 +131,7 @@ pub(crate) struct Expired {
     pub calls: Vec<Serial>,
 }
 
-/// The law planner (RFC-0024): crimes, attacks, corpses and guard calls, by serial.
+/// The law planner (RFC-0027): crimes, attacks, corpses and guard calls, by serial.
 #[derive(Debug, Default)]
 pub(crate) struct Law {
     criminal_until: BTreeMap<Serial, u64>,

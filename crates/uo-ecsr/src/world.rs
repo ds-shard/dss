@@ -15,8 +15,8 @@ use crate::components::{
     CrisisTag, Dead, EntangledWith, EquipSlot, EquippedBy, Facing, HeldBy, HostileTo, Hue, InFacet,
     IssuedBy, ItemTag, Knows, LiftOrigin, MaterialProps, MaterialState, MemberOf, Mind, MindTier,
     MirrorPhase, MirrorSpirit, MobileTag, Murders, Name, OPINION_MAX, OPINION_MIN, Opinion, Owes,
-    PlayerCharacter, Position, SerialComponent, Skills, Stats, Targeting, TerrainMark, TradesWith,
-    Vitals, WarMode, Weight,
+    PlayerCharacter, Position, SerialComponent, Skills, StatLocks, Stats, Targeting, TerrainMark,
+    TradesWith, Vitals, WarMode, Weight,
 };
 use crate::fact::{ComponentKind, Fact};
 use crate::snapshot::{
@@ -173,7 +173,7 @@ pub enum EcsrError {
     /// Only a corpse decays (RFC-0023).
     #[error("{0} is not a corpse")]
     NotACorpse(Serial),
-    /// Only a creature is dismissed (RFC-0024).
+    /// Only a creature is dismissed (RFC-0027).
     #[error("{0} is not a creature")]
     NotACreature(Serial),
 }
@@ -2793,15 +2793,35 @@ impl EcsrWorld {
         }
     }
 
-    /// The locks of `mobile`'s Str, Dex and Int. Stat locks are not kept yet, so every stat
-    /// may rise.
+    /// The locks of `mobile`'s Str, Dex and Int: its own [`StatLocks`], else its prefab's, else
+    /// every stat free to rise.
     ///
     /// # Errors
     ///
     /// Returns an error if `mobile` is not a mobile in this world.
     pub fn stat_locks_of(&self, mobile: Serial) -> Result<[SkillLock; 3], EcsrError> {
-        self.require_mobile(mobile)?;
-        Ok([SkillLock::Up; 3])
+        let id = self.require_mobile(mobile)?;
+        let view = self.world.entity_from_id(id);
+        Ok(view
+            .try_get::<&StatLocks>(|locks| locks.0)
+            .unwrap_or_default())
+    }
+
+    /// Sets the lock of `mobile`'s `stat`, as the status gump's arrow does.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `mobile` is not a mobile in this world.
+    pub fn set_stat_lock(
+        &mut self,
+        mobile: Serial,
+        stat: Stat,
+        lock: SkillLock,
+    ) -> Result<(), EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        let locks = StatLocks(self.stat_locks_of(mobile)?).with(stat, lock);
+        self.set_component(mobile, id, SnapshotComponent::StatLocks(locks));
+        Ok(())
     }
 
     /// Has `mobile`'s `stat` gain a point, with [`Stats::gain`] and its
@@ -3421,7 +3441,7 @@ impl EcsrWorld {
         self.world.entity_from_id(id).try_get::<&Creature>(|c| *c)
     }
 
-    /// How many murders `mobile` was reported for (RFC-0024 §4): `0` for a mobile with none or
+    /// How many murders `mobile` was reported for (RFC-0027 §4): `0` for a mobile with none or
     /// for an unknown serial.
     #[must_use]
     pub fn murders(&self, mobile: Serial) -> u16 {
@@ -3433,7 +3453,7 @@ impl EcsrWorld {
         })
     }
 
-    /// Counts one more murder against `mobile` (RFC-0024 §4) and returns its new count, which
+    /// Counts one more murder against `mobile` (RFC-0027 §4) and returns its new count, which
     /// stops at `u16::MAX`.
     ///
     /// # Errors
@@ -3447,7 +3467,7 @@ impl EcsrWorld {
     }
 
     /// Despawns the creature `mobile` with everything it wears, contents first, in serial
-    /// order (RFC-0024 §7: a guard whose work is done).
+    /// order (RFC-0027 §7: a guard whose work is done).
     ///
     /// # Errors
     ///
@@ -4989,6 +5009,7 @@ fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) -> bool {
         ComponentKind::MirrorSpirit => remove_owned!(MirrorSpirit),
         ComponentKind::Dead => remove_owned!(Dead),
         ComponentKind::Murders => remove_owned!(Murders),
+        ComponentKind::StatLocks => remove_owned!(StatLocks),
     }
 }
 
@@ -5101,6 +5122,7 @@ fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(MirrorSpirit);
     owned!(Dead);
     owned!(Murders);
+    owned!(StatLocks);
     if view.owns(<Skills>::id())
         && let Some(value) = view.try_get::<&Skills>(|c| *c)
     {
@@ -5188,6 +5210,9 @@ fn apply_components(view: EntityView<'_>, components: &[SnapshotComponent]) {
             SnapshotComponent::MirrorSpirit(c) => {
                 view.set(c);
             }
+            SnapshotComponent::StatLocks(c) => {
+                view.set(c);
+            }
             SnapshotComponent::Dead(c) => {
                 view.set(c);
             }
@@ -5266,6 +5291,7 @@ mod tests {
                         home: Point3D::new(1495, 1629, 10),
                         range: 4,
                         temper: crate::components::Temper::Calm,
+                        damage: None,
                     },
                 )
                 .expect("creature");

@@ -65,8 +65,10 @@ pub enum ComponentKind {
     MirrorSpirit,
     /// A ghost's living body and hue (RFC-0023).
     Dead,
-    /// Murders a mobile was reported for (RFC-0024).
+    /// Murders a mobile was reported for (RFC-0027).
     Murders,
+    /// The lock arrows of a mobile's stats (RFC-0015 §5).
+    StatLocks,
 }
 
 impl ComponentKind {
@@ -99,6 +101,7 @@ impl ComponentKind {
         Self::MirrorSpirit,
         Self::Dead,
         Self::Murders,
+        Self::StatLocks,
     ];
 
     /// Stable storage key, identical to [`SnapshotComponent::type_name`] for the same type.
@@ -132,6 +135,7 @@ impl ComponentKind {
             Self::MirrorSpirit => "MirrorSpirit",
             Self::Dead => "Dead",
             Self::Murders => "Murders",
+            Self::StatLocks => "StatLocks",
         }
     }
 
@@ -245,6 +249,7 @@ impl SnapshotComponent {
             Self::MirrorSpirit(_) => ComponentKind::MirrorSpirit,
             Self::Dead(_) => ComponentKind::Dead,
             Self::Murders(_) => ComponentKind::Murders,
+            Self::StatLocks(_) => ComponentKind::StatLocks,
         }
     }
 }

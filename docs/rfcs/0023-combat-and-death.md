@@ -95,9 +95,19 @@ Hits, stamina and mana come back with time, at ModernUO's rates before Age of Sh
 - **The planner watches only the weary.** `regen::Regen` keeps, per mobile with a pool below its max, the tick each pool gains its next point; a pool starts its clock when it is found below its max, so its first point comes a full period later. A mobile joins when a command may have lowered its pools or brought it back (`Strike` on the defender, `Resurrect`, `LogIn`) and leaves once full, dead, offline or gone. The clocks are never saved: after a restart the first tick takes every mobile below its max (`EcsrWorld::wearied`) and starts its clocks afresh.
 - **What players see.** A hit regained sends `0xA1` like a blow does (exact to its own player, out of 25 to the rest); stamina and mana go only to the mobile's own player, as `0xA3` (Update Stamina) and `0xA2` (Update Mana).
 
-### 11. Later in phase 3
+### 11. Creatures from their spawn rules (phase 3)
 
-Hits for creatures from their spawn rules instead of the default 100. Notoriety (who may attack whom, criminals, murderers, looting rights and guards) is RFC-0024.
+A spawn rule may say what each of its creatures is made of: `hits`, `str`, `dex`, `int`, `damage = [min, max]` and `skills` by name (`{ wrestling = 7.5, tactics = 7.5 }`, in points). `GameCommand::SpawnCreature` carries it as `stats: Option<CreatureStats>` (`hits`, `Stats`, `DamageRange`, skill ids with values in tenths), so a replay makes the same creature; a rule that names none of it carries `None` and the creature keeps a mobile's defaults (100 hits, attributes of 50, fists, no skills), as before.
+
+- **Born full.** The creature gets its attributes, hits and max hits from `hits`, stamina as much as Dexterity, mana as much as Intelligence, and its skills. Left out of the rule, hits default to Strength, an attribute to 50 and damage to fists' `[1, 8]`.
+- **Its own damage.** `Creature` keeps the range. A creature that wields no weapon (§7) swings with bare hands whose damage is that range (`weapons::bare_hands`); Wrestling, speed and swing stay those of fists, and Tactics, Strength, the halving and armor apply as for any blow (§3, §9). The status bar of a player is unchanged.
+- **Refused before it appears.** `SpawnCreature` is refused when `hits` is 0, the range is upside down or a skill is past the list or the cap; the config is checked the same way when the shard starts, and an unknown skill name stops it.
+- **The default rules** (no `creatures` key in the config) take ModernUO's values, at the middle of its ranges where it has one: a rabbit has 5 hits, Str 8, Dex 32, Int 10 and 7.5 in Wrestling, Tactics and Resisting Spells; a cat 6 hits, Str 9, Dex 35, Int 5, Wrestling 5, Tactics 4 and Resisting Spells 5, both hitting for 1; a skeleton 41 hits, Str 68, Dex 65, Int 28, Wrestling 50, Tactics and Resisting Spells 52.5; a zombie 35 hits, Str 58, Dex 40, Int 33, Wrestling and Tactics 42.5, Resisting Spells 27.5, both undead hitting for 3 to 7. ModernUO gives the animals no mana; here mana is Intelligence for every creature until spells need otherwise.
+- **Ranges** (a skeleton with 34 to 48 hits, rolled when it spawns) wait for a creature table; a rule here is one fixed set of values.
+
+### 12. Later in phase 3
+
+Notoriety (who may attack whom, criminals, murderers, looting rights and guards) is RFC-0027.
 
 ## Invariants
 

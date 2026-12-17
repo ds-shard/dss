@@ -12,8 +12,8 @@ use uo_types::{Facet, Serial};
 use crate::components::{
     Amount, AuthoritySeal, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveRole, Creature,
     Crisis, Dead, EquipSlot, Facing, Hue, LiftOrigin, MaterialProps, MaterialState, Mind,
-    MirrorSpirit, Murders, Name, PlayerCharacter, Position, Skills, Stats, TerrainMark, Vitals,
-    WarMode, Weight,
+    MirrorSpirit, Murders, Name, PlayerCharacter, Position, Skills, StatLocks, Stats, TerrainMark,
+    Vitals, WarMode, Weight,
 };
 
 /// Snapshot format version carried by [`WorldSnapshot::format_version`].
@@ -74,8 +74,10 @@ pub enum SnapshotComponent {
     MirrorSpirit(MirrorSpirit),
     /// A ghost's living body and hue (RFC-0023).
     Dead(Dead),
-    /// Murders a mobile was reported for (RFC-0024).
+    /// Murders a mobile was reported for (RFC-0027).
     Murders(Murders),
+    /// The lock arrows of a mobile's stats (RFC-0015 §5).
+    StatLocks(StatLocks),
 }
 
 impl SnapshotComponent {

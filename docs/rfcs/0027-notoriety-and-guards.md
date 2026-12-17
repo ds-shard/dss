@@ -1,4 +1,4 @@
-# RFC-0024: Notoriety and Guards
+# RFC-0027: Notoriety and Guards
 
 - **Status:** Proposed (2026-12-17)
 - **Owner:** `uo-world` (the law planner, guards, per-viewer notoriety in packets), `uo-ecsr` (`Murders`, `Temper::Guard`, `CountMurder`, `DespawnCreature`), `uo-db` (storage, `CommandKind` 119 and 172), `uo-server` (`[[guarded]]`)
@@ -26,7 +26,7 @@ How a mobile looks depends on who looks: someone who attacked you is gray to you
 
 ### 2. The murder count is world state
 
-`Murders { count }` is an instance-owned component on a mobile: saved, logged as facts and rewound. Only `GameCommand::CountMurder { murderer, victim }` (`CommandKind` 119) raises it, by one; the planner decides who counts, the command carries the result. Its actor is `murderer`. The count never decays yet (a follow-up).
+`Murders { count }` is an instance-owned component on a mobile: saved, logged as facts and rewound. Only `GameCommand::CountMurder { murderer, victim }` (`CommandKind` 200) raises it, by one; the planner decides who counts, the command carries the result. Its actor is `murderer`. The count never decays yet (a follow-up).
 
 Everything else in this RFC is planner state, like RFC-0023's swing clocks: never saved or logged, and a restart forgives every crime and ends every fight.
 
@@ -70,7 +70,7 @@ A guard is a creature with `Temper::Guard`, brought by logged commands, so a rep
 
 In the combat planner a guard's swing never misses and its damage is every hit its target has left: one blow kills. A guard fights back when attacked (RFC-0023 §4), and attacking one is a crime. It never chases past `CHASE_RANGE`; a criminal who runs far enough gets away (a guard that teleports after its target is a follow-up).
 
-`guards::Guards` dismisses a guard 10 seconds (`GUARD_LINGER`) after it last had a combatant, with `GameCommand::DespawnCreature { mobile }` (`CommandKind` 172): the creature and all it wears leave the world, with no corpse; it is refused for anything that is not a creature. At boot every guard already in the world gets a full linger. A guard that dies leaves a corpse that decays at once, so its plate is never loot. Spawn rules may not use the guard temper.
+`guards::Guards` dismisses a guard 10 seconds (`GUARD_LINGER`) after it last had a combatant, with `GameCommand::DespawnCreature { mobile }` (`CommandKind` 201): the creature and all it wears leave the world, with no corpse; it is refused for anything that is not a creature. At boot every guard already in the world gets a full linger. A guard that dies leaves a corpse that decays at once, so its plate is never loot. Spawn rules may not use the guard temper.
 
 ## Invariants
 
