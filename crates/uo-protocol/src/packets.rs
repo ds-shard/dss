@@ -997,6 +997,27 @@ pub enum ServerPacket {
         /// Where it plays.
         pos: Point3D,
     },
+    /// `0x4F` (2 bytes): Global Light Level, how dark the whole screen is: `0` full day, `26`
+    /// as dark as a dungeon (the client draws up to `0x1F`).
+    GlobalLight {
+        /// Light level, `0` brightest.
+        level: u8,
+    },
+    /// `0x4E` (6 bytes): Personal Light Level, light a mobile carries itself (Night Sight,
+    /// light sources), drawn over the global light; `0` adds nothing.
+    PersonalLight {
+        /// The mobile whose light it is.
+        serial: Serial,
+        /// Light level, `0` none.
+        level: u8,
+    },
+    /// `0xBC` (3 bytes): Season, which art the client draws for trees and plants.
+    Season {
+        /// `0` spring, `1` summer, `2` fall, `3` winter, `4` desolation.
+        season: u8,
+        /// Whether the client plays the season's sound when it changes.
+        play_sound: bool,
+    },
     /// `0xAE` (dynamic): Unicode Speech / System Message (Big-Endian UTF-16).
     UnicodeMessage {
         /// Speaker serial (`Serial::MINUS_ONE` for system message).
@@ -2092,6 +2113,23 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
             w.write_i16_be(i16::from(pos.z));
             w.finish()
         }
+        ServerPacket::GlobalLight { level } => {
+            let mut w = PacketWriter::fixed(0x4F, 2);
+            w.write_u8(*level);
+            w.finish()
+        }
+        ServerPacket::PersonalLight { serial, level } => {
+            let mut w = PacketWriter::fixed(0x4E, 6);
+            w.write_serial(*serial);
+            w.write_u8(*level);
+            w.finish()
+        }
+        ServerPacket::Season { season, play_sound } => {
+            let mut w = PacketWriter::fixed(0xBC, 3);
+            w.write_u8(*season);
+            w.write_u8(u8::from(*play_sound));
+            w.finish()
+        }
         ServerPacket::SkillList { skills } => {
             let mut w = PacketWriter::dynamic(0x3A, 6 + skills.len() * 9);
             w.write_u8(SKILL_LIST_WITH_CAPS);
@@ -2968,6 +3006,17 @@ pub fn decode_server_packet(
                 pos: Point3D::new(x, y, i8::try_from(z).unwrap_or_default()),
             })
         }
+        0x4F => Ok(ServerPacket::GlobalLight {
+            level: r.read_u8()?,
+        }),
+        0x4E => Ok(ServerPacket::PersonalLight {
+            serial: r.read_serial()?,
+            level: r.read_u8()?,
+        }),
+        0xBC => Ok(ServerPacket::Season {
+            season: r.read_u8()?,
+            play_sound: r.read_u8()? != 0,
+        }),
         0x88 => {
             let serial = r.read_serial()?;
             let text = r.read_latin1_fixed(PAPERDOLL_TEXT_WIDTH)?;
@@ -3179,6 +3228,15 @@ mod tests {
                 sound: 0x6B,
                 pos: Point3D::new(1500, 1622, -5),
             },
+            ServerPacket::GlobalLight { level: 12 },
+            ServerPacket::PersonalLight {
+                serial: Serial::new(2),
+                level: 0,
+            },
+            ServerPacket::Season {
+                season: 1,
+                play_sound: true,
+            },
         ];
         for packet in packets {
             let bytes = encode_server_packet(&packet).expect("encode");
@@ -3226,6 +3284,18 @@ mod tests {
             ],
             "mode 1 plays once; Z is a signed 16-bit value"
         );
+        let light = encode_server_packet(&ServerPacket::PersonalLight {
+            serial: Serial::new(0x42),
+            level: 9,
+        })
+        .expect("encode");
+        assert_eq!(light, [0x4E, 0, 0, 0, 0x42, 9]);
+        let season = encode_server_packet(&ServerPacket::Season {
+            season: 3,
+            play_sound: false,
+        })
+        .expect("encode");
+        assert_eq!(season, [0xBC, 3, 0], "ModernUO SendSeasonChange");
         let clothing = ServerPacket::CorpseClothing {
             corpse: Serial::new(0x4000_0010),
             items: vec![

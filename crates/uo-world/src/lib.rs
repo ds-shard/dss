@@ -52,7 +52,9 @@ mod loot;
 pub mod metrics;
 pub mod minds;
 mod regen;
+mod regions;
 mod replay;
+mod sky;
 mod weapons;
 
 use accounts::{
@@ -76,6 +78,7 @@ pub use minds::{
     WakeEntry, WakeMetrics, WakeReason,
 };
 pub use replay::{Divergence, ReplayReport, replay_op_log, replay_op_log_from};
+pub use sky::{Season, SkyConfig};
 pub use uo_db::{Branch, Fork, Retention};
 pub use uo_ecsr::{CreatureStats, DamageRange, Stats, Temper, is_valid_prefab_name};
 
@@ -157,6 +160,8 @@ pub struct ShardConfig {
     /// commands, so a replay from the boot checkpoint covers them (a test shard's testers,
     /// notatree-cuo RFC-0002 §4). Needs [`Self::db_path`] when not empty.
     pub seed_accounts: Vec<SeedAccount>,
+    /// The season and light the shard shows (RFC-0024 §2): summer and the clock by default.
+    pub sky: SkyConfig,
 }
 
 impl Default for ShardConfig {
@@ -179,6 +184,7 @@ impl Default for ShardConfig {
             item_types: Vec::new(),
             items: Vec::new(),
             seed_accounts: Vec::new(),
+            sky: SkyConfig::default(),
         }
     }
 }
@@ -547,6 +553,8 @@ struct SessionState {
     capabilities: Capabilities,
     /// Whether the capability answer went out (once per connection).
     capabilities_answered: bool,
+    /// The global light level this client was last sent (`0x4F`), once in the world.
+    light: Option<u8>,
 }
 
 impl Default for SessionState {
@@ -565,6 +573,7 @@ impl Default for SessionState {
             announced_capabilities: None,
             capabilities: Capabilities::NONE,
             capabilities_answered: false,
+            light: None,
         }
     }
 }
@@ -647,6 +656,8 @@ struct ShardState {
     next_spawn_check: u64,
     /// The tick at which the shard next defines its item types and fills its placements.
     next_item_check: u64,
+    /// The tick at which the shard next looks at every player's light (RFC-0024 §2).
+    next_light_check: u64,
     /// What the shard measures about itself (RFC-0022). Write-only: the simulation never
     /// reads it.
     metrics: ShardMetrics,
@@ -731,6 +742,7 @@ impl ShardState {
             stat_gains: gains::StatGains::default(),
             next_spawn_check: 0,
             next_item_check: 0,
+            next_light_check: 0,
             metrics,
             mind_scheduler: MindScheduler::new(),
             mind_provider: ActiveMindProvider::Calibrated(CalibratedChoiceProvider::new(
@@ -1078,6 +1090,8 @@ impl ShardState {
         self.metrics.lap("combat", &mut lap);
         self.run_regen().await;
         self.metrics.lap("regen", &mut lap);
+        self.run_sky().await;
+        self.metrics.lap("sky", &mut lap);
         self.run_chemistry().await;
         self.metrics.lap("chemistry", &mut lap);
         self.run_minds().await;
@@ -2100,6 +2114,14 @@ impl ShardState {
             },
         )
         .await;
+        self.send_packet(
+            session,
+            ServerPacket::Season {
+                season: self.config.sky.season.id(),
+                play_sound: true,
+            },
+        )
+        .await;
 
         self.send_draw_game_player(session, &snapshot).await;
         for worn in self.world.worn_items(serial).unwrap_or_default() {
@@ -2115,6 +2137,14 @@ impl ShardState {
             )
             .await;
         }
+        // Nothing a player carries lights it yet; Night Sight will (RFC-0024 §2).
+        self.send_packet(session, ServerPacket::PersonalLight { serial, level: 0 })
+            .await;
+        // A client entering the world (again) has no light yet.
+        if let Some(state) = self.sessions.get_mut(&session) {
+            state.light = None;
+        }
+        self.send_light(session, &snapshot).await;
 
         // Everyone already in view appears to the newcomer, and the newcomer to them (RFC-0014).
         let nearby = self.others_in_view(&snapshot);
@@ -2149,6 +2179,40 @@ impl ShardState {
             }
         }
         self.startle_near(serial);
+    }
+
+    /// Every [`sky::LIGHT_CHECK_TICKS`], sends each player whose light changed (the hour
+    /// turned, or it walked into or out of a dungeon) its new global light (RFC-0024 §2).
+    async fn run_sky(&mut self) {
+        if self.tick < self.next_light_check {
+            return;
+        }
+        self.next_light_check = self.tick.saturating_add(sky::LIGHT_CHECK_TICKS);
+        let players: Vec<(SessionId, Serial)> = self
+            .session_to_serial
+            .iter()
+            .map(|(&session, &serial)| (session, serial))
+            .collect();
+        for (session, serial) in players {
+            if let Ok(snapshot) = self.world.mobile_snapshot(serial) {
+                self.send_light(session, &snapshot).await;
+            }
+        }
+    }
+
+    /// Sends `session` the global light `0x4F` of where `snapshot` stands, unless it was the
+    /// last level that client got.
+    async fn send_light(&mut self, session: SessionId, snapshot: &MobileSnapshot) {
+        let level = sky::global_light(self.config.sky, self.tick, snapshot.facet, snapshot.pos);
+        let Some(state) = self.sessions.get_mut(&session) else {
+            return;
+        };
+        if state.light == Some(level) {
+            return;
+        }
+        state.light = Some(level);
+        self.send_packet(session, ServerPacket::GlobalLight { level })
+            .await;
     }
 
     /// Mobiles other than `snapshot`'s own within its view range, sorted by serial.
@@ -5339,10 +5403,30 @@ mod tests {
                 facet: Facet::Felucca
             }
         );
-        assert!(matches!(
+        assert_eq!(
             reader.read_packet().await?,
-            ServerPacket::DrawGamePlayer { pos, .. } if pos == DEFAULT_SPAWN_POS
-        ));
+            ServerPacket::Season {
+                season: 1,
+                play_sound: true
+            },
+            "summer by default, after the map (RFC-0024 §2)"
+        );
+        let own = match reader.read_packet().await? {
+            ServerPacket::DrawGamePlayer { serial, pos, .. } if pos == DEFAULT_SPAWN_POS => serial,
+            other => return Err(format!("expected 0x20, got {other:?}")),
+        };
+        assert_eq!(
+            reader.read_packet().await?,
+            ServerPacket::PersonalLight {
+                serial: own,
+                level: 0
+            }
+        );
+        assert_eq!(
+            reader.read_packet().await?,
+            ServerPacket::GlobalLight { level: 0 },
+            "a new world starts in the morning"
+        );
         assert_eq!(reader.read_packet().await?, ServerPacket::LoginComplete);
         assert!(matches!(
             reader.read_packet().await?,
@@ -5561,6 +5645,9 @@ mod tests {
         ground: Vec<(GroundItem, WorldItemLayout)>,
         /// The serial of the backpack the character wears, if it wears one.
         backpack: Option<Serial>,
+        /// The season `0xBC` and the global light `0x4F` the client was sent.
+        season: u8,
+        light: Option<u8>,
     }
 
     /// A worn item as a test compares it: layer, graphic, hue.
@@ -5587,6 +5674,10 @@ mod tests {
             other => return Err(format!("expected 0x1B, got {other:?}")),
         };
         let _ = reader.read_packet().await?; // 0xBF MapChange
+        let season = match reader.read_packet().await? {
+            ServerPacket::Season { season, .. } => season,
+            other => return Err(format!("expected 0xBC, got {other:?}")),
+        };
         let (body, hue) = match reader.read_packet().await? {
             ServerPacket::DrawGamePlayer { body, hue, .. } => (body, hue),
             other => return Err(format!("expected 0x20, got {other:?}")),
@@ -5595,6 +5686,7 @@ mod tests {
         let mut others = Vec::new();
         let mut ground = Vec::new();
         let mut backpack = None;
+        let mut light = None;
         loop {
             let packet = reader.read_packet().await?;
             if let ServerPacket::MobileIncoming { serial: other, .. } = packet
@@ -5618,6 +5710,8 @@ mod tests {
                     worn.push((layer, graphic, hue));
                 }
                 ServerPacket::WorldItem { item, layout } => ground.push((item, layout)),
+                ServerPacket::GlobalLight { level } if others.is_empty() => light = Some(level),
+                ServerPacket::PersonalLight { serial: own, .. } if own == serial => {}
                 ServerPacket::LoginComplete => break,
                 other => return Err(format!("expected 0x2E, 0x78, 0x1A or 0x55, got {other:?}")),
             }
@@ -5632,6 +5726,8 @@ mod tests {
             others,
             ground,
             backpack,
+            season,
+            light,
         })
     }
 
@@ -5823,6 +5919,38 @@ mod tests {
             shard.shutdown_and_wait().await;
         }
         let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    /// RFC-0024 §2: the season and the light reach a player as it enters; a dungeon is dark at
+    /// any hour and a fixed light holds everywhere.
+    #[tokio::test]
+    async fn season_and_light_reach_a_player_on_entry() -> Result<(), String> {
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        let despise = Point3D::new(5500, 600, 0);
+        let cases = [
+            (SkyConfig::default(), DEFAULT_SPAWN_POS, 1, sky::DAY_LIGHT),
+            (SkyConfig::default(), despise, 1, sky::DUNGEON_LIGHT),
+            (
+                SkyConfig {
+                    season: Season::Winter,
+                    fixed_light: Some(9),
+                },
+                despise,
+                3,
+                9,
+            ),
+        ];
+        for (sky, at, season, light) in cases {
+            let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+            cfg.spawn = (Facet::Felucca, at);
+            cfg.sky = sky;
+            let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+            let (reader, entry) = login_entry(shard.local_addr, "Sky", "pw", ver).await?;
+            assert_eq!((entry.season, entry.light), (season, Some(light)), "{at:?}");
+            drop(reader);
+            shard.shutdown_and_wait().await;
+        }
         Ok(())
     }
 
