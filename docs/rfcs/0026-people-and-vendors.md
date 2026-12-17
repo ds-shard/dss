@@ -1,7 +1,7 @@
 # RFC-0026: People the Shard Plays: Bankers and Vendors
 
 - **Status:** Proposed (2026-12-17)
-- **Owner:** `uo-ecsr` (`SpawnNpc`, `Buy`, `set_notoriety`, invulnerable mobiles), `uo-world` (`[[npcs]]` rules, roles, keywords, stock, the buy gump, healing), `uo-protocol` (`0x74`, `0x3B`), `uo-types` (shop layers), `uo-db` (the `SpawnNpc` and `Buy` payloads), `uo-server` (the `[[npcs]]` table)
+- **Owner:** `uo-ecsr` (`SpawnNpc`, `Buy`, `Sell`, `trade`, `set_notoriety`, invulnerable mobiles), `uo-world` (`[[npcs]]` rules, roles, keywords, stock, the buy and sell gumps, healing), `uo-protocol` (`0x74`, `0x3B`, `0x9E`), `uo-types` (shop layers), `uo-db` (the `SpawnNpc`, `Buy` and `Sell` payloads), `uo-server` (the `[[npcs]]` table)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0019 (creatures, wandering), RFC-0023 (combat), RFC-0025 §3 (the bank box), `docs/design/basic-uo-parity.md` front 7
 
 ## Context
@@ -38,13 +38,25 @@ A player's speech is heard by people with a role within their range. A keyword c
 
 **The order.** The gump's `0x3B` lists display serials and units. Within 10 tiles of the vendor (ModernUO `VendorBuyReply`) and alive, the player gets each ware cut to the units left. The gold comes from the piles in the backpack, at any depth, when they hold the whole price; otherwise from the bank box, when it does (ModernUO `Banker.Withdraw`); otherwise the vendor says "Begging thy pardon, but thou canst not afford that." and the gump stays open. A ware that stacks (tile data, RFC-0025 §1) comes as stacks of at most 60,000; any other as one item a unit, at spots the shard picks in the backpack's gump. An order that would put the backpack over 550 stones is refused ("Thy backpack cannot hold all that."), where ModernUO drops what does not fit at the player's feet.
 
-All of it is one logged `GameCommand::Buy { buyer, vendor, paid: [(pile, units)], into, wares: [(item type, units, spot)] }` (op-log code 181). The shard prices the order, picks the piles and the spots before the command, so the command neither prices nor looks: it checks that every pile and the backpack are carried by the buyer (bank box included), that no pile pays more than it holds and that every ware is an item type, then takes the gold (a pile paid out whole is gone) and puts the new stacks in, all or nothing. The vendor thanks the player with the total, the status bar shows the gold left, and `0x3B` from the shard closes the gump.
+All of it is one logged `GameCommand::Buy { buyer, vendor, paid: [(pile, units)], into, wares: [(item type, units, spot)] }` (op-log code 191). The shard prices the order, picks the piles and the spots before the command, so the command neither prices nor looks: it checks that every pile and the backpack are carried by the buyer (bank box included), that no pile pays more than it holds and that every ware is an item type, then takes the gold (a pile paid out whole is gone) and puts the new stacks in, all or nothing. The vendor thanks the player with the total, the status bar shows the gold left, and `0x3B` from the shard closes the gump.
 
 **Stock is the shard's, not the world's.** What a vendor has left lives in the shard's memory, refills every hour and on a restart (ModernUO `RestockDelay`), and never enters a checkpoint or the op-log: a replay re-runs each `Buy` as logged, and the units it carries were already cut to the stock.
 
 ### 5. Healers
 
 `role = "healer"`: a ghost that walks within 4 tiles of a healer (ModernUO `BaseHealer.OnMovement`) hears "Thou art dead, but 'tis within my power to resurrect thee. Live!" and comes back to life through the same logged `Resurrect` an ankh uses (RFC-0023), shown the same way. ModernUO asks first with its resurrection gump; here the ghost walked up to be raised, as it walks up to an ankh. A healer neither looks for line of sight nor charges, and the ghost's own step is what raises it, not the healer's.
+
+### 6. Vendors: buying from players
+
+A vendor with `[[npcs.buys]]` (an item type and the gold it pays a unit) buys those items back. "sell" within 3 tiles opens the sell gump of the nearest vendor that buys something; when nothing in the player's backpack is wanted, the vendor says "You have nothing I would be interested in." instead.
+
+**The gump.** `0x9E` lists the items themselves, by their world serials: every item in the backpack, at any depth, whose type the vendor buys, with its graphic, hue, amount, the price of one unit and its name (ASCII, as ClassicUO reads it). A container that holds items is never offered, so nothing is sold with what is inside it. A vendor offers to buy at most 250 items at a time.
+
+**The sale.** The gump's `0x9F` lists `(serial, units)` pairs; ClassicUO closes the gump itself. Within 10 tiles of the vendor and alive, the player sells each item still offered once, cut to the units in it; anything else in the list is dropped. The gold, price times units, comes as gold stacks of at most 60,000 at spots in the backpack's gump. Gold is never weighed against the backpack's limit here: a coin weighs nothing a sale could matter for (RFC-0025 §2).
+
+All of it is one logged `GameCommand::Sell { seller, vendor, sold: [(item, units)], into, paid: [(item type, units, spot)] }` (op-log code 192). `Buy` and `Sell` are the same exchange seen from the two sides, units leaving piles the player carries and new stacks arriving in the backpack, so both run one world primitive, `trade`, with its all-or-nothing checks; they stay two commands so the op-log says which way the gold went. The vendor says "Thank you! I bought N items. Here is your G gold." and the status bar shows the new gold.
+
+What a vendor buys is not resold (layer `0x1B` stays empty) and its stock does not grow: the items are gone from the world, as ModernUO deletes them.
 
 ## Invariants
 
@@ -55,6 +67,7 @@ All of it is one logged `GameCommand::Buy { buyer, vendor, paid: [(pile, units)]
 5. A vendor sells no more than it has, and only for gold the player has and to a backpack that can hold it (`a_vendor_sells_its_stock_for_gold_from_the_backpack`).
 6. The buy gump's serials never name a world entity (`display_serials_stay_out_of_the_world_and_name_their_ware`).
 7. Only a healer at its post raises a ghost away from an ankh, and only within 4 tiles (`a_healer_resurrects_a_ghost_nearby`).
+8. A vendor buys only what it lists, each item once and never for more units than it holds, and pays the gold in the same command that takes the items (`a_vendor_sells_its_stock_for_gold_from_the_backpack`, the `Sell` op-log round trip).
 
 ## Alternatives rejected
 
@@ -64,7 +77,7 @@ All of it is one logged `GameCommand::Buy { buyer, vendor, paid: [(pile, units)]
 
 ## Follow-ups
 
-- Vendors buying from players (`0x9E`, `0x9F`) and reselling what they bought (layer `0x1B`).
+- Vendors reselling what they bought (layer `0x1B`), and selling by dragging items onto a vendor.
 - Buying by double-click or context menu, and items that do not fit dropped at the player's feet.
 - The resurrection gump, line of sight to the healer, and healers who heal the living for a fee.
 - Random names from a name list, as ModernUO picks them.

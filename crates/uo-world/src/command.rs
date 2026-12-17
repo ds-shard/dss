@@ -306,7 +306,17 @@ pub(crate) fn execute(
             into,
             wares,
         } => world
-            .buy(*buyer, *vendor, paid, *into, wares)
+            .trade(*buyer, *vendor, paid, *into, wares)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::Sell {
+            seller,
+            vendor,
+            sold,
+            into,
+            paid,
+        } => world
+            .trade(*seller, *vendor, sold, *into, paid)
             .map(|_| None)
             .map_err(|err| failed(command, &err)),
         GameCommand::SetWarMode { mobile, war_mode } => world
