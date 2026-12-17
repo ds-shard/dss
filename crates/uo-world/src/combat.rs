@@ -18,7 +18,6 @@ use uo_ecsr::{EcsrWorld, GameCommand, MobileSnapshot, Temper};
 use uo_types::{Facet, Point3D, Serial};
 
 use crate::creatures::{AGGRO_RANGE, RUN_PERIOD, Step, direction_of, mix};
-use crate::creatures::{RUN_PERIOD, Step, direction_of, mix};
 use crate::gains::{ODDS, TACTICS, WRESTLING};
 
 /// How far a melee blow reaches, in tiles (Chebyshev).
