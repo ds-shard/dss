@@ -18,10 +18,10 @@ use tracing_subscriber::EnvFilter;
 use uo_net::NetConfig;
 use uo_types::{ClientVersion, Facet, Point3D};
 use uo_world::{
-    Branch, CreatureSpawn, ItemPlacement, ItemType, Loot, MetricsLine, Retention, SeedAccount,
-    ShardConfig, ShardMetrics, Temper, TimelineStart, add_account, branches, is_valid_prefab_name,
-    open_client_data, replay_op_log, replay_op_log_from, reset_password, spawn_shard,
-    world_at_tick,
+    Branch, CreatureSpawn, ItemPlacement, ItemType, Loot, MetricsLine, Retention, Season,
+    SeedAccount, ShardConfig, ShardMetrics, SkyConfig, Temper, TimelineStart, add_account,
+    branches, is_valid_prefab_name, open_client_data, replay_op_log, replay_op_log_from,
+    reset_password, spawn_shard, world_at_tick,
 };
 
 const DEFAULT_IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -63,6 +63,13 @@ struct FileConfig {
     ground_items: GroundItems,
     /// `[test]`: makes this a test shard (notatree-cuo RFC-0002 §4).
     test: Option<TestFile>,
+    /// The season every facet shows (RFC-0024 §2): `"summer"` by default.
+    season: Option<String>,
+    /// A light level kept at every hour instead of day and night, `0` (day) to `31`.
+    light: Option<u8>,
+    /// `season` and `light`, checked by [`FileConfig::parse`].
+    #[serde(skip)]
+    sky: SkyConfig,
 }
 
 /// The `[test]` table: a test shard for automated testers. It binds only to loopback, starts
@@ -322,6 +329,22 @@ impl FileConfig {
             std::mem::take(&mut cfg.item_types),
             std::mem::take(&mut cfg.items),
         )?;
+        cfg.sky = SkyConfig {
+            season: match cfg.season.as_deref() {
+                None => Season::default(),
+                Some(name) => Season::parse(name).ok_or_else(|| {
+                    format!(
+                        "season {name:?}: one of \"spring\", \"summer\", \"fall\", \"winter\" or \"desolation\""
+                    )
+                })?,
+            },
+            fixed_light: match cfg.light {
+                Some(level) if level > 31 => {
+                    return Err(format!("light {level}: from 0 (day) to 31 (darkest)"));
+                }
+                level => level,
+            },
+        };
         Ok(cfg)
     }
 
@@ -392,6 +415,8 @@ struct CliOptions {
     ground_items: GroundItems,
     /// The accounts of `[test]`, when the config makes this a test shard.
     test_accounts: Option<Vec<SeedAccount>>,
+    /// The season and light (RFC-0024 §2).
+    sky: SkyConfig,
 }
 
 fn parse_args<I>(args: I) -> Result<CliArgs, String>
@@ -592,6 +617,7 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
             }
         }),
         ground_items: file.ground_items,
+        sky: file.sky,
         test_accounts: file.test.map(|test| {
             test.accounts
                 .into_iter()
@@ -758,6 +784,7 @@ async fn main() -> ExitCode {
     config.creatures = opts.creatures;
     config.item_types = opts.ground_items.types;
     config.items = opts.ground_items.placements;
+    config.sky = opts.sky;
     if let Some(action) = &opts.account {
         return run_account(&config, action);
     }
@@ -1127,6 +1154,18 @@ mod tests {
         )?;
         assert!(file.creature_spawns.is_some_and(|rules| !rules.is_empty()));
         assert!(!file.ground_items.placements.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn season_and_light_are_checked() -> Result<(), String> {
+        let file = FileConfig::parse("season = \"winter\"\nlight = 26\n", Path::new("."))?;
+        let sky = resolve(args(&[])?, file).sky;
+        assert_eq!((sky.season, sky.fixed_light), (Season::Winter, Some(26)));
+        let default = resolve(args(&[])?, FileConfig::parse("", Path::new("."))?).sky;
+        assert_eq!(default, SkyConfig::default());
+        assert!(FileConfig::parse("season = \"monsoon\"\n", Path::new(".")).is_err());
+        assert!(FileConfig::parse("light = 32\n", Path::new(".")).is_err());
         Ok(())
     }
 

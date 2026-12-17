@@ -25,6 +25,14 @@ port = 2593
 # `uo-server --add-account <name>` (password on stdin, shard stopped). Default true.
 # auto_create_accounts = true
 
+# The sky (RFC-0024 §2). The world keeps its own clock: a UO day lasts two real hours, and a
+# new world starts at 8 AM. Light follows the hour (night from 10 PM to 6 AM) and dungeons are
+# always dark. `season` is what every facet shows: "spring", "summer" (the default), "fall",
+# "winter" or "desolation". `light` keeps one level everywhere at every hour, from 0 (full day)
+# to 31 (darkest); 12 is a deep night and 26 a dungeon. Leave it out to follow the clock.
+# season = "summer"
+# light = 12
+
 # Creatures the shard plays by itself (RFC-0019). Each [[creatures]] table keeps `count` of
 # one kind alive within `range` tiles of its home (x, y on map `facet`, 0 = Felucca). They
 # appear at boot and come back within 10 s when one is gone, and walk around their home while
