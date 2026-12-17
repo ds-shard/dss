@@ -1108,6 +1108,21 @@ pub enum ServerPacket {
         /// Whether the client plays the season's sound when it changes.
         play_sound: bool,
     },
+    /// `0x6D` (3 bytes): Play Music, the background tune the client plays, an index into its
+    /// music list (`0x1FFF` stops the music).
+    PlayMusic {
+        /// Music index (ModernUO `MusicName`).
+        music: u16,
+    },
+    /// `0x65` (4 bytes): Set Weather, the rain or snow the client draws.
+    SetWeather {
+        /// `0` rain, `1` fierce storm, `2` snow, `3` a storm brewing; `0xFE` and `0xFF` none.
+        kind: u8,
+        /// How many drops or flakes, up to `70`.
+        density: u8,
+        /// Temperature, a signed byte.
+        temperature: u8,
+    },
     /// `0xAE` (dynamic): Unicode Speech / System Message (Big-Endian UTF-16).
     UnicodeMessage {
         /// Speaker serial (`Serial::MINUS_ONE` for system message).
@@ -2278,6 +2293,22 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
             w.write_u8(u8::from(*play_sound));
             w.finish()
         }
+        ServerPacket::PlayMusic { music } => {
+            let mut w = PacketWriter::fixed(0x6D, 3);
+            w.write_u16_be(*music);
+            w.finish()
+        }
+        ServerPacket::SetWeather {
+            kind,
+            density,
+            temperature,
+        } => {
+            let mut w = PacketWriter::fixed(0x65, 4);
+            w.write_u8(*kind);
+            w.write_u8(*density);
+            w.write_u8(*temperature);
+            w.finish()
+        }
         ServerPacket::SkillList { skills } => {
             let mut w = PacketWriter::dynamic(0x3A, 6 + skills.len() * 9);
             w.write_u8(SKILL_LIST_WITH_CAPS);
@@ -3180,6 +3211,14 @@ pub fn decode_server_packet(
             season: r.read_u8()?,
             play_sound: r.read_u8()? != 0,
         }),
+        0x6D => Ok(ServerPacket::PlayMusic {
+            music: r.read_u16_be()?,
+        }),
+        0x65 => Ok(ServerPacket::SetWeather {
+            kind: r.read_u8()?,
+            density: r.read_u8()?,
+            temperature: r.read_u8()?,
+        }),
         0x88 => {
             let serial = r.read_serial()?;
             let text = r.read_latin1_fixed(PAPERDOLL_TEXT_WIDTH)?;
@@ -3400,6 +3439,12 @@ mod tests {
                 season: 1,
                 play_sound: true,
             },
+            ServerPacket::PlayMusic { music: 9 },
+            ServerPacket::SetWeather {
+                kind: 2,
+                density: 40,
+                temperature: 0xF1,
+            },
         ];
         for packet in packets {
             let bytes = encode_server_packet(&packet).expect("encode");
@@ -3459,6 +3504,16 @@ mod tests {
         })
         .expect("encode");
         assert_eq!(season, [0xBC, 3, 0], "ModernUO SendSeasonChange");
+        let music =
+            encode_server_packet(&ServerPacket::PlayMusic { music: 0x1FFF }).expect("encode");
+        assert_eq!(music, [0x6D, 0x1F, 0xFF], "ModernUO SendStopMusic");
+        let weather = encode_server_packet(&ServerPacket::SetWeather {
+            kind: 0,
+            density: 70,
+            temperature: 15,
+        })
+        .expect("encode");
+        assert_eq!(weather, [0x65, 0, 70, 15], "ModernUO SendWeather");
         let clothing = ServerPacket::CorpseClothing {
             corpse: Serial::new(0x4000_0010),
             items: vec![

@@ -34,6 +34,12 @@ pub enum DropTarget {
         /// shard when it shows the item.
         pos: Option<Point3D>,
     },
+    /// Onto `stack`, an item of the same type and hue, which takes the held item's units; the
+    /// held item is gone (RFC-0025 §1).
+    Stack {
+        /// The stack it joins.
+        stack: Serial,
+    },
 }
 
 /// Where a newly created physical claim document is placed.
@@ -540,6 +546,9 @@ pub enum GameCommand {
         mobile: Serial,
         /// Item being lifted.
         item: Serial,
+        /// Units lifted from a stack; fewer than it holds splits it (RFC-0025 §1). `None` lifts
+        /// it all.
+        amount: Option<u16>,
     },
     /// A mobile drops its currently held item on the ground or into a container (`0x08`).
     DropItem {
