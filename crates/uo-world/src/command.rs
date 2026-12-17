@@ -261,6 +261,26 @@ pub(crate) fn execute(
             .regenerate(*mobile, *hits, *stam, *mana)
             .map(|_| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::ConsumeItem { mobile, item } => {
+            living(world, *mobile).map_err(|err| failed(command, &err))?;
+            world
+                .consume_item(*item)
+                .map(|_| None)
+                .map_err(|err| failed(command, &err))
+        }
+        GameCommand::Restore {
+            actor,
+            patient,
+            hits,
+            stam,
+            mana,
+        } => {
+            living(world, *actor).map_err(|err| failed(command, &err))?;
+            world
+                .regenerate(*patient, *hits, *stam, *mana)
+                .map(|_| None)
+                .map_err(|err| failed(command, &err))
+        }
         GameCommand::DecayCorpse { item } => world
             .decay_corpse(*item)
             .map(|()| None)
@@ -758,6 +778,15 @@ fn strike(
 fn resurrect(world: &mut EcsrWorld, mobile: Serial) -> Result<(), uo_ecsr::EcsrError> {
     let hits_max = world.vitals_of(mobile)?.hits_max;
     world.resurrect(mobile, hits_max / 10)
+}
+
+/// Refuses a mobile that is unknown or a ghost: only the living use items and heal.
+fn living(world: &EcsrWorld, mobile: Serial) -> Result<(), uo_ecsr::EcsrError> {
+    world.vitals_of(mobile)?;
+    if world.dead(mobile).is_some() {
+        return Err(uo_ecsr::EcsrError::Dead(mobile));
+    }
+    Ok(())
 }
 
 fn failed(command: &GameCommand, err: &dyn std::fmt::Display) -> CommandRejection {

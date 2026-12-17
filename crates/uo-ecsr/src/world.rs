@@ -116,6 +116,9 @@ pub enum EcsrError {
     /// The item is not inside a container.
     #[error("{0} is not in a container")]
     NotInContainer(Serial),
+    /// The item holds other items.
+    #[error("{0} holds other items")]
+    NotEmpty(Serial),
     /// The prefab is not an item type: it owns more than an item's look (the `Human` prefab
     /// owns `Stats`, for one).
     #[error("{0} is not an item type")]
@@ -3024,6 +3027,44 @@ impl EcsrWorld {
             self.set_component(mobile, id, SnapshotComponent::Vitals(vitals));
         }
         Ok(vitals)
+    }
+
+    /// Units in `item`'s stack: its own `Amount`, else 1.
+    ///
+    /// # Errors
+    /// [`EcsrError::NotAnItem`] for a mobile or unknown serial.
+    pub fn amount_of(&self, item: Serial) -> Result<u16, EcsrError> {
+        let id = self.require_item(item)?;
+        Ok(self
+            .world
+            .entity_from_id(id)
+            .try_get::<&Amount>(|a| a.0)
+            .unwrap_or(1))
+    }
+
+    /// Uses up one unit of `item` (RFC-0021, a bandage or a potion used): a stack loses one,
+    /// and the last unit is despawned. Returns the units left (0 when it is gone).
+    ///
+    /// # Errors
+    /// [`EcsrError::NotAnItem`] for a mobile or unknown serial, and [`EcsrError::NotEmpty`]
+    /// for an item that holds others (a container is never used up with its contents).
+    pub fn consume_item(&mut self, item: Serial) -> Result<u16, EcsrError> {
+        let id = self.require_item(item)?;
+        if !self.items_in_container(item)?.is_empty() {
+            return Err(EcsrError::NotEmpty(item));
+        }
+        let amount = self.amount_of(item)?;
+        if amount <= 1 {
+            self.despawn(item)?;
+            return Ok(0);
+        }
+        let left = amount - 1;
+        if left == 1 {
+            self.remove_component(item, id, ComponentKind::Amount);
+        } else {
+            self.set_component(item, id, SnapshotComponent::Amount(Amount(left)));
+        }
+        Ok(left)
     }
 
     /// Kills `mobile` where it stands (RFC-0023 §6) and returns its corpse: a [`CORPSE_GRAPHIC`]

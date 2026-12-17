@@ -20,6 +20,51 @@ use uo_types::{
 
 use crate::codec::{PacketReader, PacketWriter, ProtocolError};
 
+/// What a `0x6C` target cursor is for, as the server asks for it (ModernUO `TargetFlags`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetFlags {
+    /// A neutral cursor (`0x00`): using an item on something.
+    Neutral,
+    /// A harmful cursor (`0x01`): the client warns before targeting an innocent.
+    Harmful,
+    /// A beneficial cursor (`0x02`): healing, curing.
+    Beneficial,
+    /// Takes the client's cursor away (`0x03`).
+    Cancel,
+}
+
+impl TargetFlags {
+    /// Wire byte.
+    #[must_use]
+    pub fn to_wire(self) -> u8 {
+        match self {
+            Self::Neutral => 0,
+            Self::Harmful => 1,
+            Self::Beneficial => 2,
+            Self::Cancel => 3,
+        }
+    }
+
+    /// Decodes the wire byte.
+    #[must_use]
+    pub fn from_wire(raw: u8) -> Option<Self> {
+        match raw {
+            0 => Some(Self::Neutral),
+            1 => Some(Self::Harmful),
+            2 => Some(Self::Beneficial),
+            3 => Some(Self::Cancel),
+            _ => None,
+        }
+    }
+}
+
+/// `0x6C` cursor type of a target that asks for an object (`0x00`).
+pub const TARGET_OBJECT: u8 = 0;
+/// `0x6C` cursor type of a target that also takes a spot on the ground (`0x01`).
+pub const TARGET_GROUND: u8 = 1;
+/// `0x6C` flags byte of a cancelled target (Escape in the client).
+pub const TARGET_CANCEL_FLAGS: u8 = 3;
+
 /// Account Login Rejection (`0x82`) reason codes (ModernUO `ALRReason`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -557,6 +602,27 @@ pub enum ClientPacket {
         /// Bit `0x80000000` was set: the player asks for their own paperdoll.
         paperdoll: bool,
     },
+    /// `0x6C` (19 bytes): the player's answer to a target cursor. `cursor_type` and `flags`
+    /// are echoed raw, as the client sends them; [`Self::is_target_cancel`] tells a cancel.
+    /// ClassicUO writes `z` as a 16-bit value and ModernUO reads its low byte.
+    TargetResponse {
+        /// [`TARGET_OBJECT`] or [`TARGET_GROUND`], as the cursor was asked for.
+        cursor_type: u8,
+        /// The id the server gave the cursor.
+        cursor: u32,
+        /// The cursor's flags; [`TARGET_CANCEL_FLAGS`] when the player pressed Escape.
+        flags: u8,
+        /// The object clicked, or zero on the ground.
+        serial: Serial,
+        /// Tile x (`0xFFFF` on a cancel).
+        x: u16,
+        /// Tile y (`0xFFFF` on a cancel).
+        y: u16,
+        /// Altitude.
+        z: i8,
+        /// Graphic of the static clicked, or zero for land and objects.
+        graphic: u16,
+    },
     /// `0x09` (5 bytes): Single Click on an object, asking for its name.
     SingleClick {
         /// What was clicked.
@@ -615,6 +681,20 @@ pub enum ClientPacket {
         /// Complete raw frame bytes.
         raw: Vec<u8>,
     },
+}
+
+impl ClientPacket {
+    /// Whether this is a `0x6C` answer that cancels the cursor: Escape in the client, which
+    /// ClassicUO sends with flags `3`, a zero serial and `0xFFFF` for x and y (ModernUO checks
+    /// the last three).
+    #[must_use]
+    pub fn is_target_cancel(&self) -> bool {
+        matches!(
+            self,
+            Self::TargetResponse { flags, serial, x, y, .. }
+                if *flags == TARGET_CANCEL_FLAGS || (*x == 0xFFFF && *y == 0xFFFF && serial.0 == 0)
+        )
+    }
 }
 
 /// Typed Server -> Client Ultima Online packets.
@@ -957,6 +1037,16 @@ pub enum ServerPacket {
         /// `2` dead, `1` alive again.
         action: u8,
     },
+    /// `0x6C` (19 bytes): Target Cursor. The client shows a cursor and answers with the
+    /// same id; [`TargetFlags::Cancel`] takes the cursor away instead.
+    TargetCursor {
+        /// Whether a spot on the ground may be picked too (cursor type `1`).
+        ground: bool,
+        /// Id the answer carries back.
+        cursor: u32,
+        /// What the cursor is for.
+        flags: TargetFlags,
+    },
     /// `0x54` (12 bytes): Play Sound, a sound effect played once at a place.
     PlaySound {
         /// Sound id (`0x6B` is a cat's attack).
@@ -1170,6 +1260,27 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
             Ok(ClientPacket::DoubleClick {
                 serial: Serial(raw & !PAPERDOLL_REQUEST_BIT),
                 paperdoll: raw & PAPERDOLL_REQUEST_BIT != 0,
+            })
+        }
+        0x6C => {
+            let cursor_type = r.read_u8()?;
+            let cursor = r.read_u32_be()?;
+            let flags = r.read_u8()?;
+            let serial = r.read_serial()?;
+            let x = r.read_u16_be()?;
+            let y = r.read_u16_be()?;
+            r.skip(1)?;
+            let z = r.read_i8()?;
+            let graphic = r.read_u16_be()?;
+            Ok(ClientPacket::TargetResponse {
+                cursor_type,
+                cursor,
+                flags,
+                serial,
+                x,
+                y,
+                z,
+                graphic,
             })
         }
         0x09 => Ok(ClientPacket::SingleClick {
@@ -1520,6 +1631,27 @@ pub fn encode_client_packet(pkt: &ClientPacket) -> Result<Vec<u8>, ProtocolError
             let mut w = PacketWriter::fixed(0x06, 5);
             let bit = if *paperdoll { PAPERDOLL_REQUEST_BIT } else { 0 };
             w.write_u32_be(serial.0 | bit);
+            w.finish()
+        }
+        ClientPacket::TargetResponse {
+            cursor_type,
+            cursor,
+            flags,
+            serial,
+            x,
+            y,
+            z,
+            graphic,
+        } => {
+            let mut w = PacketWriter::fixed(0x6C, 19);
+            w.write_u8(*cursor_type);
+            w.write_u32_be(*cursor);
+            w.write_u8(*flags);
+            w.write_serial(*serial);
+            w.write_u16_be(*x);
+            w.write_u16_be(*y);
+            w.write_i16_be(i16::from(*z));
+            w.write_u16_be(*graphic);
             w.finish()
         }
         ClientPacket::SingleClick { serial } => {
@@ -2003,6 +2135,22 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
         ServerPacket::DeathStatus { action } => {
             let mut w = PacketWriter::fixed(0x2C, 2);
             w.write_u8(*action);
+            w.finish()
+        }
+        ServerPacket::TargetCursor {
+            ground,
+            cursor,
+            flags,
+        } => {
+            let mut w = PacketWriter::fixed(0x6C, 19);
+            w.write_u8(if *ground {
+                TARGET_GROUND
+            } else {
+                TARGET_OBJECT
+            });
+            w.write_u32_be(*cursor);
+            w.write_u8(flags.to_wire());
+            w.write_zeros(12);
             w.finish()
         }
         ServerPacket::PlaySound { sound, pos } => {
@@ -2849,6 +2997,21 @@ pub fn decode_server_packet(
         0x2C => Ok(ServerPacket::DeathStatus {
             action: r.read_u8()?,
         }),
+        0x6C => {
+            let ground = r.read_u8()? == TARGET_GROUND;
+            let cursor = r.read_u32_be()?;
+            let raw = r.read_u8()?;
+            let flags = TargetFlags::from_wire(raw).ok_or(ProtocolError::FieldOutOfRange {
+                field: "0x6C target flags",
+                value: u32::from(raw),
+            })?;
+            r.skip(12)?;
+            Ok(ServerPacket::TargetCursor {
+                ground,
+                cursor,
+                flags,
+            })
+        }
         0x54 => {
             r.skip(1)?;
             let sound = r.read_u16_be()?;
@@ -3700,6 +3863,74 @@ mod tests {
             encode_client_packet(&decoded.expect("decoded")).expect("encode"),
             odd
         );
+    }
+
+    #[test]
+    fn target_0x6c_round_trips_both_ways_and_tells_a_cancel() {
+        let ask = ServerPacket::TargetCursor {
+            ground: false,
+            cursor: 0x0102_0304,
+            flags: TargetFlags::Beneficial,
+        };
+        let wire = encode_server_packet(&ask).expect("encode 0x6C");
+        let mut expected = vec![0x6C, 0, 1, 2, 3, 4, 2];
+        expected.extend([0; 12]);
+        assert_eq!(wire, expected);
+        assert_eq!(
+            decode_server_packet(&wire, ClientVersion::DEFAULT_CLASSIC_UO),
+            Ok(ask)
+        );
+        let mut odd = wire.clone();
+        odd[6] = 9;
+        assert!(
+            decode_server_packet(&odd, ClientVersion::DEFAULT_CLASSIC_UO).is_err(),
+            "unknown flags"
+        );
+
+        // ClassicUO's Send_TargetObject: z as a sign-extended 16-bit value.
+        let object = [
+            0x6C, 0, 0, 0, 0, 7, 2, 0, 0, 0, 0x2A, 0x05, 0xDC, 0x06, 0x56, 0xFF, 0xFB, 0, 0,
+        ];
+        let answer = ClientPacket::TargetResponse {
+            cursor_type: TARGET_OBJECT,
+            cursor: 7,
+            flags: 2,
+            serial: Serial(0x2A),
+            x: 0x05DC,
+            y: 0x0656,
+            z: -5,
+            graphic: 0,
+        };
+        assert_eq!(decode_client_packet(&object), Ok(answer.clone()));
+        assert_eq!(encode_client_packet(&answer).expect("encode"), object);
+        assert!(!answer.is_target_cancel());
+
+        // ClassicUO's Send_TargetCancel.
+        let cancel = [
+            0x6C, 0, 0, 0, 0, 7, 3, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0,
+        ];
+        let decoded = decode_client_packet(&cancel).expect("decode cancel");
+        assert!(decoded.is_target_cancel());
+        assert_eq!(encode_client_packet(&decoded).expect("encode"), cancel);
+        let mut escape = cancel;
+        escape[6] = 2;
+        assert!(
+            decode_client_packet(&escape)
+                .expect("decode")
+                .is_target_cancel(),
+            "ModernUO's test: no serial and x, y at -1"
+        );
+
+        for cut in 1..object.len() {
+            assert!(
+                decode_client_packet(&object[..cut]).is_err(),
+                "0x6C cut {cut}"
+            );
+            assert!(
+                decode_server_packet(&wire[..cut], ClientVersion::DEFAULT_CLASSIC_UO).is_err(),
+                "server 0x6C cut {cut}"
+            );
+        }
     }
 
     #[test]

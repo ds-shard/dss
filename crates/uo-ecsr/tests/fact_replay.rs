@@ -80,7 +80,7 @@ fn step(
         1 => item,
         _ => social,
     };
-    match rng.below(52) {
+    match rng.below(53) {
         0 => {
             let prefab = rng.pick(&[None, Some("Human"), Some("NoSuchPrefab")]);
             let body = rng.pick(&[None, Some(0x0009u16)]);
@@ -453,6 +453,17 @@ fn step(
             let amount = rng.pick(&[1u16, 4]);
             let lower = rng.below(2) == 0;
             matches!(w.gain_skill(mobile, skill, amount, lower), Ok(true))
+        }
+        52 => {
+            // A stack loses one unit; the last one, or a lone item, is gone (front 8).
+            match w.consume_item(item) {
+                Ok(0) => {
+                    items.retain(|s| w.contains(*s));
+                    true
+                }
+                Ok(_) => true,
+                Err(_) => false,
+            }
         }
         50 => {
             let ok = w.decay_corpse(item).is_ok();
