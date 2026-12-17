@@ -20,7 +20,7 @@ use uo_data::TileFlags;
 use uo_db::{CommandRecord, DbError, LogEntry, Recovery, WorldDb};
 use uo_ecsr::{
     ClaimControl, CommandRejection, Creature, DropTarget, EcsrWorld, Fact, GameCommand,
-    MobileSnapshot, RelationTarget, SkillValue, Stats, WorldSnapshot,
+    MobileSnapshot, RelationTarget, SkillValue, WorldSnapshot,
 };
 use uo_net::{NetCommand, NetConfig, NetEvent, SessionId, spawn_network_server};
 use uo_protocol::{
@@ -30,7 +30,7 @@ use uo_protocol::{
 };
 use uo_types::{
     Capabilities, ClientVersion, Direction, Facet, Layer, MoveSequence, Notoriety, Point3D,
-    SKILL_CAP, SKILL_COUNT, STAT_CAP, Serial, SkillLock,
+    SKILL_CAP, SKILL_COUNT, STAT_CAP, Serial, SkillLock, Stat,
 };
 
 mod accounts;
@@ -80,7 +80,7 @@ pub use minds::{
 pub use replay::{Divergence, ReplayReport, replay_op_log, replay_op_log_from};
 pub use sky::{Season, SkyConfig};
 pub use uo_db::{Branch, Fork, Retention};
-pub use uo_ecsr::{Temper, is_valid_prefab_name};
+pub use uo_ecsr::{CreatureStats, DamageRange, Stats, Temper, is_valid_prefab_name};
 
 /// Default Felucca spawn point (Britain / New Haven plaza).
 pub const DEFAULT_SPAWN_POS: Point3D = Point3D::new(1495, 1629, 10);
@@ -1318,6 +1318,9 @@ impl ShardState {
             }
             ClientPacket::SkillLockRequest { skill, lock } => {
                 self.handle_skill_lock(session, skill, lock).await;
+            }
+            ClientPacket::StatLockRequest { stat, lock } => {
+                self.handle_stat_lock(session, stat, lock).await;
             }
             ClientPacket::SingleClick { serial } => {
                 self.handle_single_click(session, serial).await;
@@ -3670,6 +3673,9 @@ impl ShardState {
         };
         if request == StatusRequest::Status {
             self.send_status(session, own, serial).await;
+            if serial == own {
+                self.send_stat_locks(session, own).await;
+            }
             return;
         }
         if request != StatusRequest::Skills || serial != own {
@@ -3809,6 +3815,34 @@ impl ShardState {
     }
 
     /// `0x3A`: the player changed the arrow beside one of their skills.
+    /// `0xBF` `0x1A`: the player changed a stat's lock arrow in the status gump (RFC-0015 §5).
+    /// The change is logged as `SetStatLock` and answered with the locks as they now stand.
+    async fn handle_stat_lock(&mut self, session: SessionId, stat: Stat, lock: SkillLock) {
+        let Some(&mobile) = self.session_to_serial.get(&session) else {
+            return;
+        };
+        if self
+            .apply_command(GameCommand::SetStatLock { mobile, stat, lock })
+            .is_ok()
+        {
+            self.send_stat_locks(session, mobile).await;
+        }
+    }
+
+    /// `0xBF` `0x19` type 2: `mobile`'s stat locks, for its own status gump.
+    async fn send_stat_locks(&mut self, session: SessionId, mobile: Serial) {
+        if let Ok(locks) = self.world.stat_locks_of(mobile) {
+            self.send_packet(
+                session,
+                ServerPacket::StatLocks {
+                    serial: mobile,
+                    locks,
+                },
+            )
+            .await;
+        }
+    }
+
     async fn handle_skill_lock(&mut self, session: SessionId, skill: u16, lock: SkillLock) {
         let Some(&mobile) = self.session_to_serial.get(&session) else {
             return;
@@ -6092,6 +6126,76 @@ mod tests {
         Ok(())
     }
 
+    /// RFC-0015 §5: the own status gump gets the stat locks after the `0x11`; an arrow the
+    /// player changes is answered, kept, and still there after a restart.
+    #[tokio::test]
+    async fn stat_locks_reach_the_status_gump_and_are_kept() -> Result<(), String> {
+        async fn own_status(
+            reader: &mut GameReader,
+            serial: Serial,
+        ) -> Result<[SkillLock; 3], String> {
+            send(
+                reader,
+                &ClientPacket::StatusRequest {
+                    request: StatusRequest::Status,
+                    serial,
+                },
+            )
+            .await?;
+            let status = reader.read_packet().await?;
+            assert!(
+                matches!(
+                    status,
+                    ServerPacket::MobileStatus {
+                        details: Some(_),
+                        ..
+                    }
+                ),
+                "{status:?}"
+            );
+            match reader.read_packet().await? {
+                ServerPacket::StatLocks { serial: of, locks } if of == serial => Ok(locks),
+                other => Err(format!("stat locks after the status: {other:?}")),
+            }
+        }
+
+        let (dir, path) = temp_db("stat-locks")?;
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.db_path = Some(path);
+        let shard = spawn_shard(cfg.clone()).await.map_err(|e| e.to_string())?;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        let (mut sam, serial, _) = login_as(shard.local_addr, "Sam", "pw", ver).await?;
+        assert_eq!(own_status(&mut sam, serial).await?, [SkillLock::Up; 3]);
+
+        send(
+            &mut sam,
+            &ClientPacket::StatLockRequest {
+                stat: Stat::Dex,
+                lock: SkillLock::Down,
+            },
+        )
+        .await?;
+        let changed = [SkillLock::Up, SkillLock::Down, SkillLock::Up];
+        assert_eq!(
+            sam.read_packet().await?,
+            ServerPacket::StatLocks {
+                serial,
+                locks: changed
+            }
+        );
+        drop(sam);
+        shard.shutdown_and_wait().await;
+
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let (mut sam, again, _) = login_again(shard.local_addr, "Sam", "pw", ver).await?;
+        assert_eq!(again, serial);
+        assert_eq!(own_status(&mut sam, serial).await?, changed);
+        drop(sam);
+        shard.shutdown_and_wait().await;
+        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     /// RFC-0016: a click shows a name, a double click opens a paperdoll and `0x34` type `4`
     /// fills a status bar, for the player and for others in view, never for what is not.
     #[tokio::test]
@@ -7455,6 +7559,7 @@ mod tests {
             range: 2,
             count: 2,
             loot: Vec::new(),
+            stats: None,
         };
         let world = EcsrWorld::new();
         let (commands, more) =
@@ -7488,6 +7593,7 @@ mod tests {
             range: 3,
             count: 3,
             loot: Vec::new(),
+            stats: None,
         }];
         let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
         let (mut reader, entered) = login_entry(
@@ -7550,6 +7656,7 @@ mod tests {
             range: 1,
             count: 3,
             loot: Vec::new(),
+            stats: None,
         }];
         let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
         let (mut reader, entered) = login_entry(
@@ -7612,6 +7719,7 @@ mod tests {
             range: 1,
             count: 1,
             loot: Vec::new(),
+            stats: None,
         }];
         let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
         let (mut reader, entered) = login_entry(
@@ -7661,6 +7769,7 @@ mod tests {
                 min: 7,
                 max: 7,
             }],
+            stats: None,
         }];
         let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
         let ver = ClientVersion::DEFAULT_CLASSIC_UO;
@@ -8588,6 +8697,93 @@ mod tests {
                 result: Ok(()),
             }]
         );
+        Ok(())
+    }
+
+    /// RFC-0023 §11: a creature is born with what its rule says it is made of, and a rule that
+    /// cannot be is refused before anything appears.
+    #[test]
+    fn a_creature_is_born_with_its_rule_stats() -> Result<(), String> {
+        let (tx, _rx) = mpsc::channel(1);
+        let mut state = ShardState::new(
+            ShardConfig::default(),
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence {
+                db: None,
+                world: EcsrWorld::new(),
+                tick: 0,
+            },
+        );
+        let at = Point3D::new(100, 100, 0);
+        let cat = CreatureStats {
+            hits: 6,
+            stats: Stats {
+                str_val: 9,
+                dex_val: 35,
+                int_val: 5,
+            },
+            damage: DamageRange { min: 1, max: 1 },
+            skills: vec![(27, 40), (43, 50)],
+        };
+        let spawn = |stats| GameCommand::SpawnCreature {
+            name: "a cat".to_string(),
+            body: 0x00C9,
+            hue: 0,
+            facet: Facet::Felucca,
+            at,
+            home: at,
+            range: 4,
+            temper: Temper::Calm,
+            stats,
+        };
+        let serial = state
+            .apply_command(spawn(Some(cat.clone())))
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("the cat's serial")?;
+        let vitals = state.world.vitals_of(serial).map_err(|e| e.to_string())?;
+        assert_eq!(
+            (vitals.hits, vitals.hits_max, vitals.stam, vitals.stam_max),
+            (6, 6, 35, 35)
+        );
+        assert_eq!((vitals.mana, vitals.mana_max), (5, 5));
+        assert_eq!(
+            state.world.stats_of(serial).map_err(|e| e.to_string())?,
+            Some(cat.stats)
+        );
+        let skills = state.world.skills_of(serial).map_err(|e| e.to_string())?;
+        assert_eq!(skills.get(43).map(|value| value.base), Some(50));
+        assert_eq!(skills.get(27).map(|value| value.base), Some(40));
+        assert_eq!(
+            state
+                .world
+                .creature(serial)
+                .and_then(|creature| creature.damage),
+            Some(cat.damage)
+        );
+
+        let before = state.world.creatures().len();
+        for bad in [
+            CreatureStats {
+                hits: 0,
+                ..cat.clone()
+            },
+            CreatureStats {
+                damage: DamageRange { min: 3, max: 2 },
+                ..cat.clone()
+            },
+            CreatureStats {
+                skills: vec![(200, 1)],
+                ..cat.clone()
+            },
+        ] {
+            assert_eq!(
+                state.apply_command(spawn(Some(bad))),
+                Err(CommandRejection::Failed)
+            );
+        }
+        assert_eq!(state.world.creatures().len(), before, "nothing appeared");
         Ok(())
     }
 }

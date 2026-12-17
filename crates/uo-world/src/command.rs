@@ -8,8 +8,8 @@
 use tracing::warn;
 use uo_data::{ClientData, StepOutcome};
 use uo_ecsr::{
-    Body, CharacterLook, ClaimRecord, CommandRejection, Creature, DropTarget, EcsrWorld,
-    GameCommand, Hue, MindAction, Name, Skills, SnapshotComponent, Weight,
+    Body, CharacterLook, ClaimRecord, CommandRejection, Creature, CreatureStats, DropTarget,
+    EcsrWorld, GameCommand, Hue, MindAction, Name, Skills, SnapshotComponent, Vitals, Weight,
 };
 use uo_types::{Direction, Facet, Layer, Point3D, SKILL_COUNT, Serial};
 
@@ -171,6 +171,10 @@ pub(crate) fn execute(
             .gain_skill(*mobile, *skill, *amount, *lower)
             .map(|_| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::SetStatLock { mobile, stat, lock } => world
+            .set_stat_lock(*mobile, *stat, *lock)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::GainStat {
             mobile,
             stat,
@@ -188,7 +192,13 @@ pub(crate) fn execute(
             home,
             range,
             temper,
+            stats,
         } => {
+            if let Some(stats) = stats
+                && let Err(reason) = check_creature_stats(stats)
+            {
+                return Err(failed(command, &reason));
+            }
             let mobile = world
                 .spawn_mobile(name.clone(), None, *facet, *at, Some(*body))
                 .map_err(|err| failed(command, &err))?;
@@ -196,10 +206,15 @@ pub(crate) fn execute(
                 home: *home,
                 range: *range,
                 temper: *temper,
+                damage: stats.as_ref().map(|stats| stats.damage),
             };
             if let Err(err) = world
                 .set_body(mobile, *body, *hue)
                 .and_then(|()| world.set_creature(mobile, creature))
+                .and_then(|()| match stats {
+                    Some(stats) => make_creature(world, mobile, stats),
+                    None => Ok(()),
+                })
             {
                 let _ = world.despawn(mobile);
                 return Err(failed(command, &err));
@@ -766,6 +781,55 @@ fn strike(
 fn resurrect(world: &mut EcsrWorld, mobile: Serial) -> Result<(), uo_ecsr::EcsrError> {
     let hits_max = world.vitals_of(mobile)?.hits_max;
     world.resurrect(mobile, hits_max / 10)
+}
+
+/// Why a creature's stats cannot be: no hits, a damage range upside down, or a skill past the
+/// list or the cap.
+fn check_creature_stats(stats: &CreatureStats) -> Result<(), String> {
+    if stats.hits == 0 {
+        return Err("a creature needs at least 1 hit".to_string());
+    }
+    if stats.damage.min > stats.damage.max {
+        return Err(format!(
+            "damage {} to {} is upside down",
+            stats.damage.min, stats.damage.max
+        ));
+    }
+    for &(skill, base) in &stats.skills {
+        if usize::from(skill) >= uo_types::SKILL_COUNT || base > uo_types::SKILL_CAP {
+            return Err(format!("skill {skill} at {base} is out of range"));
+        }
+    }
+    Ok(())
+}
+
+/// Gives a new creature what its rule says it is made of (RFC-0023 §11): its attributes, full
+/// hits, as much stamina as Dexterity and as much mana as Intelligence, and its skills.
+fn make_creature(
+    world: &mut EcsrWorld,
+    mobile: Serial,
+    stats: &CreatureStats,
+) -> Result<(), uo_ecsr::EcsrError> {
+    world.set_stats(mobile, stats.stats)?;
+    world.set_vitals(
+        mobile,
+        Vitals {
+            hits: stats.hits,
+            hits_max: stats.hits,
+            stam: stats.stats.dex_val,
+            stam_max: stats.stats.dex_val,
+            mana: stats.stats.int_val,
+            mana_max: stats.stats.int_val,
+        },
+    )?;
+    if !stats.skills.is_empty() {
+        let mut skills = Skills::default();
+        for &(skill, base) in &stats.skills {
+            skills.0[usize::from(skill)].base = base;
+        }
+        world.set_skills(mobile, skills)?;
+    }
+    Ok(())
 }
 
 fn failed(command: &GameCommand, err: &dyn std::fmt::Display) -> CommandRejection {
