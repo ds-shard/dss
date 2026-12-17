@@ -20,7 +20,7 @@ use uo_data::TileFlags;
 use uo_db::{CommandRecord, DbError, LogEntry, Recovery, WorldDb};
 use uo_ecsr::{
     ClaimControl, CommandRejection, Creature, DropTarget, EcsrWorld, Fact, GameCommand,
-    MobileSnapshot, RelationTarget, SkillValue, Stats, WorldSnapshot,
+    MobileSnapshot, RelationTarget, SkillValue, WorldSnapshot,
 };
 use uo_net::{NetCommand, NetConfig, NetEvent, SessionId, spawn_network_server};
 use uo_protocol::{
@@ -77,7 +77,7 @@ pub use minds::{
 };
 pub use replay::{Divergence, ReplayReport, replay_op_log, replay_op_log_from};
 pub use uo_db::{Branch, Fork, Retention};
-pub use uo_ecsr::{Temper, is_valid_prefab_name};
+pub use uo_ecsr::{CreatureStats, DamageRange, Stats, Temper, is_valid_prefab_name};
 
 /// Default Felucca spawn point (Britain / New Haven plaza).
 pub const DEFAULT_SPAWN_POS: Point3D = Point3D::new(1495, 1629, 10);
@@ -7327,6 +7327,7 @@ mod tests {
             range: 2,
             count: 2,
             loot: Vec::new(),
+            stats: None,
         };
         let world = EcsrWorld::new();
         let (commands, more) =
@@ -7360,6 +7361,7 @@ mod tests {
             range: 3,
             count: 3,
             loot: Vec::new(),
+            stats: None,
         }];
         let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
         let (mut reader, entered) = login_entry(
@@ -7422,6 +7424,7 @@ mod tests {
             range: 1,
             count: 3,
             loot: Vec::new(),
+            stats: None,
         }];
         let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
         let (mut reader, entered) = login_entry(
@@ -7484,6 +7487,7 @@ mod tests {
             range: 1,
             count: 1,
             loot: Vec::new(),
+            stats: None,
         }];
         let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
         let (mut reader, entered) = login_entry(
@@ -7533,6 +7537,7 @@ mod tests {
                 min: 7,
                 max: 7,
             }],
+            stats: None,
         }];
         let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
         let ver = ClientVersion::DEFAULT_CLASSIC_UO;
@@ -8460,6 +8465,93 @@ mod tests {
                 result: Ok(()),
             }]
         );
+        Ok(())
+    }
+
+    /// RFC-0023 §11: a creature is born with what its rule says it is made of, and a rule that
+    /// cannot be is refused before anything appears.
+    #[test]
+    fn a_creature_is_born_with_its_rule_stats() -> Result<(), String> {
+        let (tx, _rx) = mpsc::channel(1);
+        let mut state = ShardState::new(
+            ShardConfig::default(),
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence {
+                db: None,
+                world: EcsrWorld::new(),
+                tick: 0,
+            },
+        );
+        let at = Point3D::new(100, 100, 0);
+        let cat = CreatureStats {
+            hits: 6,
+            stats: Stats {
+                str_val: 9,
+                dex_val: 35,
+                int_val: 5,
+            },
+            damage: DamageRange { min: 1, max: 1 },
+            skills: vec![(27, 40), (43, 50)],
+        };
+        let spawn = |stats| GameCommand::SpawnCreature {
+            name: "a cat".to_string(),
+            body: 0x00C9,
+            hue: 0,
+            facet: Facet::Felucca,
+            at,
+            home: at,
+            range: 4,
+            temper: Temper::Calm,
+            stats,
+        };
+        let serial = state
+            .apply_command(spawn(Some(cat.clone())))
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("the cat's serial")?;
+        let vitals = state.world.vitals_of(serial).map_err(|e| e.to_string())?;
+        assert_eq!(
+            (vitals.hits, vitals.hits_max, vitals.stam, vitals.stam_max),
+            (6, 6, 35, 35)
+        );
+        assert_eq!((vitals.mana, vitals.mana_max), (5, 5));
+        assert_eq!(
+            state.world.stats_of(serial).map_err(|e| e.to_string())?,
+            Some(cat.stats)
+        );
+        let skills = state.world.skills_of(serial).map_err(|e| e.to_string())?;
+        assert_eq!(skills.get(43).map(|value| value.base), Some(50));
+        assert_eq!(skills.get(27).map(|value| value.base), Some(40));
+        assert_eq!(
+            state
+                .world
+                .creature(serial)
+                .and_then(|creature| creature.damage),
+            Some(cat.damage)
+        );
+
+        let before = state.world.creatures().len();
+        for bad in [
+            CreatureStats {
+                hits: 0,
+                ..cat.clone()
+            },
+            CreatureStats {
+                damage: DamageRange { min: 3, max: 2 },
+                ..cat.clone()
+            },
+            CreatureStats {
+                skills: vec![(200, 1)],
+                ..cat.clone()
+            },
+        ] {
+            assert_eq!(
+                state.apply_command(spawn(Some(bad))),
+                Err(CommandRejection::Failed)
+            );
+        }
+        assert_eq!(state.world.creatures().len(), before, "nothing appeared");
         Ok(())
     }
 }

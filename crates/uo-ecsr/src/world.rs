@@ -5210,6 +5210,7 @@ mod tests {
                         home: Point3D::new(1495, 1629, 10),
                         range: 4,
                         temper: crate::components::Temper::Calm,
+                        damage: None,
                     },
                 )
                 .expect("creature");

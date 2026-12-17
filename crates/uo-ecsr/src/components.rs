@@ -458,6 +458,33 @@ pub struct Creature {
     pub range: u8,
     /// How it reacts to a player coming near (RFC-0020).
     pub temper: Temper,
+    /// The hits its blows deal before Tactics and Strength, from its spawn rule; `None`
+    /// fights with fists (RFC-0023 §11).
+    pub damage: Option<DamageRange>,
+}
+
+/// The hits a blow deals before Tactics and Strength: `min` to `max`, both included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DamageRange {
+    /// Least damage.
+    pub min: u16,
+    /// Most damage (at least `min`).
+    pub max: u16,
+}
+
+/// What a creature is made of, from its spawn rule (RFC-0023 §11): its hits, attributes, the
+/// damage of its blows and its skills. It spawns with full hits, as much stamina as
+/// Dexterity and as much mana as Intelligence, as in ModernUO.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreatureStats {
+    /// Max hits.
+    pub hits: u16,
+    /// Strength, Dexterity and Intelligence.
+    pub stats: Stats,
+    /// The damage of its blows.
+    pub damage: DamageRange,
+    /// Base values in tenths by zero-based skill id, sorted by id; skills left out are `0.0`.
+    pub skills: Vec<(u8, u16)>,
 }
 
 /// How a creature reacts to a player coming near (RFC-0020): its reflex, a rule with no model

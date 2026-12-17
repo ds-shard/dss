@@ -29,9 +29,9 @@ use std::fmt;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uo_ecsr::{
-    CausalRecord, CharacterLook, CommandRejection, ComponentKind, DocumentPlacement, DropTarget,
-    Fact, GameCommand, MATERIAL_SCALE_MAX, MindAction, RelationKind, RelationTarget,
-    SnapshotRelation, SocialRelation, Stats, StimulusKind, WorldSnapshot, WornLook,
+    CausalRecord, CharacterLook, CommandRejection, ComponentKind, CreatureStats, DamageRange,
+    DocumentPlacement, DropTarget, Fact, GameCommand, MATERIAL_SCALE_MAX, MindAction, RelationKind,
+    RelationTarget, SnapshotRelation, SocialRelation, Stats, StimulusKind, WorldSnapshot, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, SKILL_COUNT, SkillLock, Stat};
 
@@ -521,7 +521,72 @@ struct SpawnCreatureJson {
     range: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     temper: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stats: Option<CreatureStatsJson>,
     result: String,
+}
+
+/// `{"hits": 6, "str": 9, "dex": 35, "int": 5, "damage": [1, 1], "skills": [...]}`: what a
+/// creature is made of (RFC-0023 §11); `skills` is left out when it has none.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreatureStatsJson {
+    hits: u16,
+    #[serde(rename = "str")]
+    strength: u16,
+    #[serde(rename = "dex")]
+    dexterity: u16,
+    #[serde(rename = "int")]
+    intelligence: u16,
+    damage: [u16; 2],
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    skills: Vec<StartingSkillJson>,
+}
+
+impl From<&CreatureStats> for CreatureStatsJson {
+    fn from(stats: &CreatureStats) -> Self {
+        Self {
+            hits: stats.hits,
+            strength: stats.stats.str_val,
+            dexterity: stats.stats.dex_val,
+            intelligence: stats.stats.int_val,
+            damage: [stats.damage.min, stats.damage.max],
+            skills: stats
+                .skills
+                .iter()
+                .map(|&(skill, base)| StartingSkillJson { skill, base })
+                .collect(),
+        }
+    }
+}
+
+impl CreatureStatsJson {
+    fn into_stats(self) -> Result<CreatureStats, String> {
+        let skills = self
+            .skills
+            .into_iter()
+            .map(|entry| {
+                if usize::from(entry.skill) < SKILL_COUNT {
+                    Ok((entry.skill, entry.base))
+                } else {
+                    Err(format!("unknown skill {}", entry.skill))
+                }
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(CreatureStats {
+            hits: self.hits,
+            stats: Stats {
+                str_val: self.strength,
+                dex_val: self.dexterity,
+                int_val: self.intelligence,
+            },
+            damage: DamageRange {
+                min: self.damage[0],
+                max: self.damage[1],
+            },
+            skills,
+        })
+    }
 }
 
 /// `{"item_type": "GoldCoin", "name": "gold coin", "graphic": 3821, "hue": 0, "weight": 0,
@@ -2010,6 +2075,7 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             home,
             range,
             temper,
+            stats,
         } => serde_json::to_vec(&SpawnCreatureJson {
             name: name.clone(),
             body: *body,
@@ -2019,6 +2085,7 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             home: (*home).into(),
             range: *range,
             temper: temper_json(*temper),
+            stats: stats.as_ref().map(CreatureStatsJson::from),
             result,
         }),
         GameCommand::DefineItemType {
@@ -2613,6 +2680,11 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                 .ok_or_else(|| context.error(format_args!("unknown facet {}", json.facet)))?;
             let temper = temper_from_json(json.temper.as_deref(), "temper")
                 .map_err(|err| context.wrap(err))?;
+            let stats = json
+                .stats
+                .map(CreatureStatsJson::into_stats)
+                .transpose()
+                .map_err(|err| context.error(err))?;
             CommandRecord {
                 command: GameCommand::SpawnCreature {
                     name: json.name,
@@ -2623,6 +2695,7 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                     home: json.home.into(),
                     range: json.range,
                     temper,
+                    stats,
                 },
                 result: result(&json.result)?,
             }

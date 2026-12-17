@@ -246,7 +246,7 @@ pub(crate) fn weapon_of(graphic: u16) -> Option<Weapon> {
 }
 
 /// The weapon `mobile` fights with: the first item on its one- or two-handed layer that is a
-/// weapon, or [`FISTS`].
+/// weapon, or its bare hands ([`bare_hands`]).
 pub(crate) fn wielded(world: &EcsrWorld, mobile: Serial) -> Weapon {
     world
         .worn_items(mobile)
@@ -254,7 +254,19 @@ pub(crate) fn wielded(world: &EcsrWorld, mobile: Serial) -> Weapon {
         .into_iter()
         .filter(|worn| matches!(worn.layer, Layer::OneHanded | Layer::TwoHanded))
         .find_map(|worn| weapon_of(worn.graphic))
-        .unwrap_or(FISTS)
+        .unwrap_or_else(|| bare_hands(world, mobile))
+}
+
+/// [`FISTS`], with the damage range of a creature whose spawn rule gives one (RFC-0023 §11).
+pub(crate) fn bare_hands(world: &EcsrWorld, mobile: Serial) -> Weapon {
+    match world.creature(mobile).and_then(|creature| creature.damage) {
+        Some(range) => Weapon {
+            min_damage: range.min,
+            max_damage: range.max.max(range.min),
+            ..FISTS
+        },
+        None => FISTS,
+    }
 }
 
 #[cfg(test)]
