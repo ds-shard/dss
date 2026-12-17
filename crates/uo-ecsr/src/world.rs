@@ -5,7 +5,7 @@ use std::fmt;
 
 use flecs_ecs::prelude::*;
 use thiserror::Error;
-use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock};
+use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock, Stat};
 
 use crate::chemistry::{PARCHMENT_PROPS, SEEDED_MATERIALS, WAX_PROPS};
 use crate::command::{DocumentPlacement, SocialRelation};
@@ -2719,6 +2719,40 @@ impl EcsrWorld {
         }
         match skills.gain(skill, amount, lower) {
             Some(next) => self.set_skills(mobile, next).map(|()| true),
+            None => Ok(false),
+        }
+    }
+
+    /// The locks of `mobile`'s Str, Dex and Int. Stat locks are not kept yet, so every stat
+    /// may rise.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `mobile` is not a mobile in this world.
+    pub fn stat_locks_of(&self, mobile: Serial) -> Result<[SkillLock; 3], EcsrError> {
+        self.require_mobile(mobile)?;
+        Ok([SkillLock::Up; 3])
+    }
+
+    /// Has `mobile`'s `stat` gain a point, with [`Stats::gain`] and its
+    /// [`Self::stat_locks_of`], and tells whether its stats changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `mobile` is not a mobile in this world or is dead.
+    pub fn gain_stat(
+        &mut self,
+        mobile: Serial,
+        stat: Stat,
+        atrophy: bool,
+    ) -> Result<bool, EcsrError> {
+        self.require_mobile(mobile)?;
+        let stats = self.stats_of(mobile)?.unwrap_or_default();
+        if self.dead(mobile).is_some() {
+            return Err(EcsrError::Dead(mobile));
+        }
+        match stats.gain(stat, atrophy, self.stat_locks_of(mobile)?) {
+            Some(next) => self.set_stats(mobile, next).map(|()| true),
             None => Ok(false),
         }
     }

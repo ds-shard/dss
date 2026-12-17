@@ -171,6 +171,14 @@ pub(crate) fn execute(
             .gain_skill(*mobile, *skill, *amount, *lower)
             .map(|_| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::GainStat {
+            mobile,
+            stat,
+            atrophy,
+        } => world
+            .gain_stat(*mobile, *stat, *atrophy)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::SpawnCreature {
             name,
             body,
