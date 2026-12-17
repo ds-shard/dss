@@ -19,8 +19,8 @@ pub use uo_data::ClientData;
 use uo_data::TileFlags;
 use uo_db::{CommandRecord, DbError, LogEntry, Recovery, WorldDb};
 use uo_ecsr::{
-    ClaimControl, CommandRejection, DropTarget, EcsrWorld, Fact, GameCommand, MobileSnapshot,
-    RelationTarget, SkillValue, Stats, WorldSnapshot,
+    ClaimControl, CommandRejection, Creature, DropTarget, EcsrWorld, Fact, GameCommand,
+    MobileSnapshot, RelationTarget, SkillValue, Stats, WorldSnapshot,
 };
 use uo_net::{NetCommand, NetConfig, NetEvent, SessionId, spawn_network_server};
 use uo_protocol::{
@@ -47,6 +47,7 @@ mod gains;
 mod history;
 mod items;
 mod login_guard;
+mod loot;
 pub mod metrics;
 pub mod minds;
 mod replay;
@@ -64,6 +65,7 @@ use creatures::Wander;
 pub use history::{TimelineStart, WorldAtTick, branches, world_at_tick};
 pub use items::{ItemPlacement, ItemType};
 use login_guard::{LoginGuard, Refusal};
+pub use loot::{GOLD, Loot, gold_coin};
 pub use metrics::{Histogram, MetricsLine, ShardMetrics};
 pub use minds::{
     BudgetMetrics, CalibratedChoiceProvider, DigestItem, DigestMobile, DigestRelation,
@@ -430,6 +432,8 @@ pub async fn spawn_shard(mut config: ShardConfig) -> io::Result<ShardHandle> {
     let (done_tx, done_rx) = oneshot::channel();
     let (metrics_tx, metrics_rx) = watch::channel(ShardMetrics::new(config.tick_interval));
 
+    // A rule that loots gold needs the gold coin type (RFC-0023 §8).
+    config.item_types = loot::with_gold(std::mem::take(&mut config.item_types), &config.creatures);
     let shard_config = config.clone();
     thread::Builder::new()
         .name("uo-world-loop".to_string())
@@ -2720,6 +2724,7 @@ impl ShardState {
         let Ok(struck) = self.world.mobile_snapshot(defender) else {
             return;
         };
+        let creature = self.world.creature(defender);
         let Ok(corpse) = self.apply_command(GameCommand::Strike {
             attacker,
             defender,
@@ -2743,6 +2748,9 @@ impl ShardState {
             self.play_sound(&swinger, sound).await;
         }
         if let Some(corpse) = corpse {
+            if let Some(creature) = creature {
+                self.fill_corpse(&creature, &struck, corpse);
+            }
             self.announce_death(&struck, corpse).await;
             return;
         }
@@ -2840,6 +2848,19 @@ impl ShardState {
                 },
             )
             .await;
+        }
+    }
+
+    /// Fills the corpse of the creature `fallen` with its rule's loot (RFC-0023 §8), before
+    /// anyone is shown the corpse, so its contents go out with it.
+    fn fill_corpse(&mut self, creature: &Creature, fallen: &MobileSnapshot, corpse: Serial) {
+        let Some(rule) = loot::rule_of(&self.config.creatures, creature, fallen) else {
+            return;
+        };
+        for command in loot::loot_commands(&self.world, rule, corpse, self.tick) {
+            if let Err(rejection) = self.apply_command(command.clone()) {
+                warn!(?command, ?rejection, "loot not put in the corpse");
+            }
         }
     }
 
@@ -6998,6 +7019,7 @@ mod tests {
             home: Point3D::new(x, y, 0),
             range: 2,
             count: 2,
+            loot: Vec::new(),
         };
         let world = EcsrWorld::new();
         let (commands, more) =
@@ -7030,6 +7052,7 @@ mod tests {
             home: Point3D::new(12, 11, 0),
             range: 3,
             count: 3,
+            loot: Vec::new(),
         }];
         let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
         let (mut reader, entered) = login_entry(
@@ -7091,6 +7114,7 @@ mod tests {
             home: Point3D::new(12, 12, 0),
             range: 1,
             count: 3,
+            loot: Vec::new(),
         }];
         let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
         let (mut reader, entered) = login_entry(
@@ -7152,6 +7176,7 @@ mod tests {
             home: Point3D::new(spawn.x + 4, spawn.y, spawn.z),
             range: 1,
             count: 1,
+            loot: Vec::new(),
         }];
         let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
         let (mut reader, entered) = login_entry(
@@ -7177,6 +7202,83 @@ mod tests {
         })
         .await;
         struck.map_err(|_| format!("{skeleton} never struck the player"))??;
+        shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_slain_creature_leaves_its_loot_in_a_corpse_that_opens() -> Result<(), String> {
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.tick_interval = Duration::from_millis(5);
+        let (facet, spawn) = cfg.spawn;
+        cfg.creatures = vec![CreatureSpawn {
+            name: "a rabbit".to_string(),
+            body: 205,
+            hue: 0,
+            temper: Temper::Calm,
+            facet,
+            home: Point3D::new(spawn.x + 1, spawn.y, spawn.z),
+            range: 0,
+            count: 1,
+            loot: vec![Loot {
+                item_type: GOLD.to_string(),
+                chance: 100,
+                min: 7,
+                max: 7,
+            }],
+        }];
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        let (mut reader, hunter) = login_entry(shard.local_addr, "Hunter", "pw", ver).await?;
+        let [(rabbit, _)] = hunter.others[..] else {
+            return Err(format!("one rabbit in view: {:?}", hunter.others));
+        };
+        send(
+            &mut reader,
+            &ClientPacket::WarModeRequest { war_mode: true },
+        )
+        .await?;
+        send(&mut reader, &ClientPacket::AttackRequest { serial: rabbit }).await?;
+
+        // Blows land until the rabbit falls and leaves a corpse.
+        let fell = tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                if let ServerPacket::DeathAnimation { killed, corpse } =
+                    reader.read_packet().await?
+                    && killed == rabbit
+                {
+                    return Ok::<Serial, String>(corpse);
+                }
+            }
+        })
+        .await;
+        let corpse = fell.map_err(|_| format!("{rabbit} never fell"))??;
+
+        // Opened, the corpse shows the gold it was filled with.
+        send(
+            &mut reader,
+            &ClientPacket::DoubleClick {
+                serial: corpse,
+                paperdoll: false,
+            },
+        )
+        .await?;
+        let contents = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let ServerPacket::ContainerContents { items, .. } = reader.read_packet().await? {
+                    return Ok::<Vec<ContainedItem>, String>(items);
+                }
+            }
+        })
+        .await;
+        let contents = contents.map_err(|_| "the corpse never opened".to_string())??;
+        let [coins] = contents[..] else {
+            return Err(format!("one stack of gold in the corpse: {contents:?}"));
+        };
+        assert_eq!(
+            (coins.graphic, coins.amount, coins.container),
+            (0x0EED, 7, corpse)
+        );
         shard.shutdown_and_wait().await;
         Ok(())
     }
