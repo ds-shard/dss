@@ -7038,6 +7038,29 @@ mod tests {
         Ok(packets)
     }
 
+    /// Reads `reader` until a packet that `awaited` matches arrives (5 s at most), then drains
+    /// what follows, so a slow tick on a busy machine is not taken for silence.
+    async fn drain_through(
+        reader: &mut GameReader,
+        awaited: impl Fn(&ServerPacket) -> bool,
+    ) -> Result<Vec<ServerPacket>, String> {
+        let mut packets = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let packet = reader.read_packet().await?;
+                let found = awaited(&packet);
+                packets.push(packet);
+                if found {
+                    return Ok::<(), String>(());
+                }
+            }
+        })
+        .await
+        .map_err(|_| format!("the awaited packet never came: {packets:?}"))??;
+        packets.extend(drain(reader).await?);
+        Ok(packets)
+    }
+
     fn lift_rejects(packets: &[ServerPacket]) -> Vec<LiftRejectReason> {
         packets
             .iter()
@@ -7268,15 +7291,17 @@ mod tests {
             drain(&mut alice).await?;
 
             send_equip(&mut bob, shirt, layer, wearer).await?;
-            let to_bob = drain(&mut bob).await?;
+            let to_bob =
+                drain_through(&mut bob, |p| matches!(p, ServerPacket::LiftReject { .. })).await?;
             assert_eq!(lift_rejects(&to_bob), vec![reason], "{layer:?}");
-            assert!(
-                drain(&mut alice).await?.iter().any(|p| matches!(
+            drain_through(&mut alice, |p| {
+                matches!(
                     p,
                     ServerPacket::WornItem { serial, layer: Layer::Shirt, .. } if *serial == shirt
-                )),
-                "Alice sees the shirt back on Bob after {layer:?}"
-            );
+                )
+            })
+            .await
+            .map_err(|e| format!("Alice sees the shirt back on Bob after {layer:?}: {e}"))?;
         }
         shard.shutdown_and_wait().await;
         std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
