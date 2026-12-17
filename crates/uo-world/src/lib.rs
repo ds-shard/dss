@@ -57,6 +57,7 @@ mod replay;
 mod sky;
 mod stacks;
 mod weapons;
+mod weather;
 mod weight;
 
 use accounts::{
@@ -557,6 +558,11 @@ struct SessionState {
     capabilities_answered: bool,
     /// The global light level this client was last sent (`0x4F`), once in the world.
     light: Option<u8>,
+    /// The region music this client was last sent (`0x6D`); `None` outside a region that has
+    /// music.
+    music: Option<u16>,
+    /// The weather this client was last sent (`0x65`), `None` when it stands under no front.
+    weather: Option<weather::Weather>,
 }
 
 impl Default for SessionState {
@@ -576,6 +582,8 @@ impl Default for SessionState {
             capabilities: Capabilities::NONE,
             capabilities_answered: false,
             light: None,
+            music: None,
+            weather: None,
         }
     }
 }
@@ -660,6 +668,8 @@ struct ShardState {
     next_item_check: u64,
     /// The tick at which the shard next looks at every player's light (RFC-0024 §2).
     next_light_check: u64,
+    /// The tick at which the shard next looks at every player's weather (RFC-0024 §3).
+    next_weather_check: u64,
     /// What the shard measures about itself (RFC-0022). Write-only: the simulation never
     /// reads it.
     metrics: ShardMetrics,
@@ -745,6 +755,7 @@ impl ShardState {
             next_spawn_check: 0,
             next_item_check: 0,
             next_light_check: 0,
+            next_weather_check: 0,
             metrics,
             mind_scheduler: MindScheduler::new(),
             mind_provider: ActiveMindProvider::Calibrated(CalibratedChoiceProvider::new(
@@ -1093,6 +1104,7 @@ impl ShardState {
         self.run_regen().await;
         self.metrics.lap("regen", &mut lap);
         self.run_sky().await;
+        self.run_weather().await;
         self.metrics.lap("sky", &mut lap);
         self.run_chemistry().await;
         self.metrics.lap("chemistry", &mut lap);
@@ -2142,11 +2154,15 @@ impl ShardState {
         // Nothing a player carries lights it yet; Night Sight will (RFC-0024 §2).
         self.send_packet(session, ServerPacket::PersonalLight { serial, level: 0 })
             .await;
-        // A client entering the world (again) has no light yet.
+        // A client entering the world (again) has no light, music or weather yet.
         if let Some(state) = self.sessions.get_mut(&session) {
             state.light = None;
+            state.music = None;
+            state.weather = None;
         }
         self.send_light(session, &snapshot).await;
+        self.send_music(session, &snapshot).await;
+        self.send_weather(session, &snapshot).await;
 
         // Everyone already in view appears to the newcomer, and the newcomer to them (RFC-0014).
         let nearby = self.others_in_view(&snapshot);
@@ -2199,6 +2215,75 @@ impl ShardState {
             if let Ok(snapshot) = self.world.mobile_snapshot(serial) {
                 self.send_light(session, &snapshot).await;
             }
+        }
+    }
+
+    /// Every [`weather::STAGE_TICKS`], sends each player the weather it stands under, as
+    /// ModernUO's fronts do each stage, and tells one that walked out from under its front to
+    /// stop (RFC-0024 §3).
+    async fn run_weather(&mut self) {
+        if self.tick < self.next_weather_check {
+            return;
+        }
+        self.next_weather_check = self.tick.saturating_add(weather::STAGE_TICKS);
+        if !self.config.sky.weather {
+            return;
+        }
+        let players: Vec<(SessionId, Serial)> = self
+            .session_to_serial
+            .iter()
+            .map(|(&session, &serial)| (session, serial))
+            .collect();
+        for (session, serial) in players {
+            if let Ok(snapshot) = self.world.mobile_snapshot(serial) {
+                self.send_weather(session, &snapshot).await;
+            }
+        }
+    }
+
+    /// Sends `session` the `0x65` weather `snapshot` stands under, or a stop when it stands
+    /// under none and its client last got some.
+    async fn send_weather(&mut self, session: SessionId, snapshot: &MobileSnapshot) {
+        let now = if self.config.sky.weather {
+            weather::at(self.tick, snapshot.facet, snapshot.pos)
+        } else {
+            None
+        };
+        let Some(state) = self.sessions.get_mut(&session) else {
+            return;
+        };
+        let before = std::mem::replace(&mut state.weather, now);
+        let packet = match (now, before) {
+            (Some(w), _) => ServerPacket::SetWeather {
+                kind: w.kind,
+                density: w.density,
+                temperature: w.temperature,
+            },
+            (None, Some(w)) if w.kind != weather::NO_WEATHER => ServerPacket::SetWeather {
+                kind: weather::STOP_WEATHER,
+                density: 0,
+                temperature: 0,
+            },
+            (None, _) => return,
+        };
+        self.send_packet(session, packet).await;
+    }
+
+    /// Sends `session` the `0x6D` music of the region `snapshot` stands in, when it differs
+    /// from the last music its client got (ModernUO `Region.OnRegionChange`). Walking out of a
+    /// region with music into one without lets the tune play out.
+    async fn send_music(&mut self, session: SessionId, snapshot: &MobileSnapshot) {
+        let music = regions::at(snapshot.facet, snapshot.pos).and_then(|region| region.music);
+        let Some(state) = self.sessions.get_mut(&session) else {
+            return;
+        };
+        if state.music == music {
+            return;
+        }
+        state.music = music;
+        if let Some(music) = music {
+            self.send_packet(session, ServerPacket::PlayMusic { music })
+                .await;
         }
     }
 
@@ -2364,6 +2449,7 @@ impl ShardState {
                 self.announce_move(serial, &in_view_before).await;
                 self.refresh_items_in_view(session, &items_before, &snapshot)
                     .await;
+                self.send_music(session, &snapshot).await;
                 self.resurrect_near_ankh(serial).await;
             }
             Err(err) => {
@@ -5563,6 +5649,11 @@ mod tests {
             ServerPacket::GlobalLight { level: 0 },
             "a new world starts in the morning"
         );
+        assert_eq!(
+            reader.read_packet().await?,
+            ServerPacket::PlayMusic { music: 9 },
+            "Britain plays its tune (RFC-0024 §3); its sky is dry this early"
+        );
         assert_eq!(reader.read_packet().await?, ServerPacket::LoginComplete);
         assert!(matches!(
             reader.read_packet().await?,
@@ -5784,6 +5875,9 @@ mod tests {
         /// The season `0xBC` and the global light `0x4F` the client was sent.
         season: u8,
         light: Option<u8>,
+        /// The region music `0x6D` and the weather `0x65` the client was sent, if any.
+        music: Option<u16>,
+        weather: Option<(u8, u8, u8)>,
     }
 
     /// A worn item as a test compares it: layer, graphic, hue.
@@ -5823,6 +5917,8 @@ mod tests {
         let mut ground = Vec::new();
         let mut backpack = None;
         let mut light = None;
+        let mut music = None;
+        let mut weather = None;
         loop {
             let packet = reader.read_packet().await?;
             if let ServerPacket::MobileIncoming { serial: other, .. } = packet
@@ -5848,6 +5944,12 @@ mod tests {
                 ServerPacket::WorldItem { item, layout } => ground.push((item, layout)),
                 ServerPacket::GlobalLight { level } if others.is_empty() => light = Some(level),
                 ServerPacket::PersonalLight { serial: own, .. } if own == serial => {}
+                ServerPacket::PlayMusic { music: tune } if others.is_empty() => music = Some(tune),
+                ServerPacket::SetWeather {
+                    kind,
+                    density,
+                    temperature,
+                } if others.is_empty() => weather = Some((kind, density, temperature)),
                 ServerPacket::LoginComplete => break,
                 other => return Err(format!("expected 0x2E, 0x78, 0x1A or 0x55, got {other:?}")),
             }
@@ -5864,6 +5966,8 @@ mod tests {
             backpack,
             season,
             light,
+            music,
+            weather,
         })
     }
 
@@ -6058,6 +6162,67 @@ mod tests {
         Ok(())
     }
 
+    /// RFC-0024 §3: a player hears the music of the region it enters, on entry and when it
+    /// walks in; it sees the weather of the front it stands under, unless the shard keeps the
+    /// sky dry.
+    #[tokio::test]
+    async fn music_and_weather_reach_a_player() -> Result<(), String> {
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        // Just north of Britain, in the open.
+        let outside = Point3D::new(1450, 1497, 0);
+        let ice_island = Point3D::new(4000, 300, 0);
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.spawn = (Facet::Felucca, outside);
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let (mut reader, entry) = login_entry(shard.local_addr, "Bard", "pw", ver).await?;
+        assert_eq!(entry.music, None, "the open land plays no tune");
+        // Face south, then step into Britain.
+        for sequence in 0..2 {
+            send(
+                &mut reader,
+                &ClientPacket::MoveRequest {
+                    direction: Direction::South,
+                    running: false,
+                    sequence,
+                    fastwalk_key: 0,
+                },
+            )
+            .await?;
+        }
+        send(&mut reader, &ClientPacket::Ping { sequence: 5 }).await?;
+        let mut heard = Vec::new();
+        loop {
+            match reader.read_packet().await? {
+                ServerPacket::PlayMusic { music } => heard.push(music),
+                ServerPacket::PingAck { .. } => break,
+                _ => {}
+            }
+        }
+        assert_eq!(heard, [9], "Britain's tune, once");
+        drop(reader);
+        shard.shutdown_and_wait().await;
+
+        for weather in [true, false] {
+            let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+            cfg.spawn = (Facet::Felucca, ice_island);
+            cfg.sky.weather = weather;
+            let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+            let (reader, entry) = login_entry(shard.local_addr, "Frost", "pw", ver).await?;
+            let expected = weather
+                .then(|| weather::at(0, Facet::Felucca, ice_island))
+                .flatten()
+                .map(|w| (w.kind, w.density, w.temperature));
+            assert!(
+                expected.is_some() == weather,
+                "the ice island always has a front"
+            );
+            assert_eq!(entry.weather, expected);
+            drop(reader);
+            shard.shutdown_and_wait().await;
+        }
+        Ok(())
+    }
+
     /// RFC-0024 §2: the season and the light reach a player as it enters; a dungeon is dark at
     /// any hour and a fixed light holds everywhere.
     #[tokio::test]
@@ -6071,6 +6236,7 @@ mod tests {
                 SkyConfig {
                     season: Season::Winter,
                     fixed_light: Some(9),
+                    weather: true,
                 },
                 despise,
                 3,
