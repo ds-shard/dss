@@ -2706,9 +2706,10 @@ impl ShardState {
     /// Shows `attacker`'s swing at `defender` and, for a hit, lands it (RFC-0023 §5): `0x2F`
     /// to the attacker, `0x6E` to everyone who sees it, then `0x0B` damage to both sides and
     /// `0xA1` hits to everyone who sees the defender, exact to the defender and out of 25 to
-    /// the rest. A blow that lands plays the attacker's attack sound, the defender's hurt sound
-    /// and its flinch (`0x54`, `0x6E`); a killing blow plays its death sound instead. A
-    /// creature struck down is removed from view (`0x1D`).
+    /// the rest. A blow that lands plays the attacker's attack sound (its body's, or else its
+    /// weapon's hit sound), the defender's hurt sound and its flinch (`0x54`, `0x6E`); a killing
+    /// blow plays its death sound instead. A miss by a body with no attack sound plays its
+    /// weapon's miss sound. A creature struck down is removed from view (`0x1D`).
     async fn swing(
         &mut self,
         attacker: Serial,
@@ -2736,9 +2737,18 @@ impl ShardState {
             chance,
             success: damage.is_some(),
         };
-        let weapon_skill = weapons::wielded(&self.world, attacker).skill;
-        self.use_skill(attacker, weapon_skill, difficulty).await;
+        let weapon = weapons::wielded(&self.world, attacker);
+        self.use_skill(attacker, weapon.skill, difficulty).await;
+        // A body with an attack sound of its own (a creature) makes it on a hit and nothing on
+        // a miss; anyone else sounds the weapon (ModernUO `GetHitAttackSound`,
+        // `GetMissAttackSound`). Bare hands make no sound.
+        let body_sound = bodies::sounds(swinger.body).attack;
         let Some(damage) = damage else {
+            if body_sound.is_none()
+                && let Some(sounds) = weapon.sounds
+            {
+                self.play_sound(&swinger, sounds.miss).await;
+            }
             return;
         };
         // A blow that lands checks Tactics and Anatomy, ModernUO's passive checks.
@@ -2772,7 +2782,7 @@ impl ShardState {
                 .await;
             }
         }
-        if let Some(sound) = bodies::sounds(swinger.body).attack {
+        if let Some(sound) = body_sound.or(weapon.sounds.map(|sounds| sounds.hit)) {
             self.play_sound(&swinger, sound).await;
         }
         if let Some(corpse) = corpse {
@@ -4389,6 +4399,33 @@ mod tests {
             sounds,
             [0xC9],
             "the rabbit bites, a person does not cry at a scratch"
+        );
+
+        state
+            .world
+            .spawn_worn(player, "katana", Layer::OneHanded, 0x13FF, 0)
+            .map_err(|e| e.to_string())?;
+        let sounds_of = |packets: Vec<ServerPacket>| -> Vec<u16> {
+            packets
+                .iter()
+                .filter_map(|packet| match packet {
+                    ServerPacket::PlaySound { sound, .. } => Some(*sound),
+                    _ => None,
+                })
+                .collect()
+        };
+        state.swing(player, rabbit, 9, Some(1)).await;
+        assert_eq!(
+            sounds_of(sent(&mut rx)),
+            [0x23B, 0xCA],
+            "a katana that lands, then the rabbit"
+        );
+        state.swing(player, rabbit, 9, None).await;
+        assert_eq!(sounds_of(sent(&mut rx)), [0x23A], "a katana that misses");
+        state.swing(rabbit, player, 5, None).await;
+        assert!(
+            sounds_of(sent(&mut rx)).is_empty(),
+            "a creature's miss is silent"
         );
         Ok(())
     }
