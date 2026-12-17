@@ -19,3 +19,4 @@ An RFC here already plays the role an ADR (Architecture Decision Record) plays e
 | Document | Covers |
 | :--- | :--- |
 | [social-world.md](social-world.md) | Everything social as entities, tiers of protagonism, crises, collectives and chroniclers |
+| [basic-uo-parity.md](basic-uo-parity.md) | What the shard still lacks to play as a basic UO, in fronts ordered by value |

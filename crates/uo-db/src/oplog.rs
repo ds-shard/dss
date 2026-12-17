@@ -262,6 +262,7 @@ enum CommandKind {
     Strike = 114,
     Resurrect = 115,
     DecayCorpse = 116,
+    SpawnItemIn = 117,
     SpawnCollective = 120,
     SetSocialRelation = 121,
     RemoveSocialRelation = 122,
@@ -291,6 +292,7 @@ enum CommandKind {
     SeverEntanglement = 162,
     PerturbMirror = 163,
     StepMirrorPhase = 164,
+    GainSkill = 170,
 }
 
 impl CommandKind {
@@ -304,11 +306,13 @@ impl CommandKind {
             GameCommand::Strike { .. } => Self::Strike,
             GameCommand::Resurrect { .. } => Self::Resurrect,
             GameCommand::DecayCorpse { .. } => Self::DecayCorpse,
+            GameCommand::SpawnItemIn { .. } => Self::SpawnItemIn,
             GameCommand::CreateCharacter { .. } => Self::CreateCharacter,
             GameCommand::LogIn { .. } => Self::LogIn,
             GameCommand::LogOut { .. } => Self::LogOut,
             GameCommand::DeleteCharacter { .. } => Self::DeleteCharacter,
             GameCommand::SetSkillLock { .. } => Self::SetSkillLock,
+            GameCommand::GainSkill { .. } => Self::GainSkill,
             GameCommand::SpawnCreature { .. } => Self::SpawnCreature,
             GameCommand::DefineItemType { .. } => Self::DefineItemType,
             GameCommand::SpawnItem { .. } => Self::SpawnItem,
@@ -370,6 +374,7 @@ impl CommandKind {
             114 => Self::Strike,
             115 => Self::Resurrect,
             116 => Self::DecayCorpse,
+            117 => Self::SpawnItemIn,
             120 => Self::SpawnCollective,
             121 => Self::SetSocialRelation,
             122 => Self::RemoveSocialRelation,
@@ -399,6 +404,7 @@ impl CommandKind {
             162 => Self::SeverEntanglement,
             163 => Self::PerturbMirror,
             164 => Self::StepMirrorPhase,
+            170 => Self::GainSkill,
             _ => return None,
         })
     }
@@ -469,6 +475,17 @@ struct SetSkillLockJson {
     mobile: String,
     skill: u8,
     lock: u8,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "skill": 43, "amount": 1, "lower": false, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GainSkillJson {
+    mobile: String,
+    skill: u8,
+    amount: u16,
+    lower: bool,
     result: String,
 }
 
@@ -707,6 +724,21 @@ struct ResurrectJson {
 #[serde(deny_unknown_fields)]
 struct DecayCorpseJson {
     item: String,
+    result: String,
+}
+
+/// `{"item_type": "GoldCoin", "container": "0x40000001", "at": {...}, "amount": 12,
+/// "hue": 53, "result": "ok"}`; `at` is the spot in the container's gump, and `hue` is left
+/// out when the item has its type's.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SpawnItemInJson {
+    item_type: String,
+    container: String,
+    at: PointJson,
+    amount: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hue: Option<u16>,
     result: String,
 }
 
@@ -1889,6 +1921,20 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             mobile: mobile.to_string(),
             result,
         }),
+        GameCommand::SpawnItemIn {
+            item_type,
+            container,
+            at,
+            amount,
+            hue,
+        } => serde_json::to_vec(&SpawnItemInJson {
+            item_type: item_type.clone(),
+            container: container.to_string(),
+            at: (*at).into(),
+            amount: *amount,
+            hue: *hue,
+            result,
+        }),
         GameCommand::DecayCorpse { item } => serde_json::to_vec(&DecayCorpseJson {
             item: item.to_string(),
             result,
@@ -2016,6 +2062,18 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             anchor: anchor.to_string(),
             intensity: *intensity,
             reason: reason.clone(),
+            result,
+        }),
+        GameCommand::GainSkill {
+            mobile,
+            skill,
+            amount,
+            lower,
+        } => serde_json::to_vec(&GainSkillJson {
+            mobile: mobile.to_string(),
+            skill: *skill,
+            amount: *amount,
+            lower: *lower,
             result,
         }),
         GameCommand::StepMirrorPhase { decay } => serde_json::to_vec(&StepMirrorPhaseJson {
@@ -2436,6 +2494,19 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                 result: result(&json.result)?,
             }
         }
+        CommandKind::SpawnItemIn => {
+            let json: SpawnItemInJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::SpawnItemIn {
+                    item_type: json.item_type,
+                    container: serial(&json.container)?,
+                    at: json.at.into(),
+                    amount: json.amount,
+                    hue: json.hue,
+                },
+                result: result(&json.result)?,
+            }
+        }
         CommandKind::DecayCorpse => {
             let json: DecayCorpseJson = parse_payload(payload, context)?;
             CommandRecord {
@@ -2596,6 +2667,18 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                     anchor: serial(&json.anchor)?,
                     intensity: json.intensity,
                     reason: json.reason,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::GainSkill => {
+            let json: GainSkillJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::GainSkill {
+                    mobile: serial(&json.mobile)?,
+                    skill: json.skill,
+                    amount: json.amount,
+                    lower: json.lower,
                 },
                 result: result(&json.result)?,
             }

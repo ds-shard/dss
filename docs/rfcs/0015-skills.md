@@ -1,6 +1,6 @@
-# RFC-0015: Skills, Phase 1 — Starting Skills, the Skill Window and Locks
+# RFC-0015: Skills — Starting Skills, the Skill Window, Locks and Gains
 
-- **Status:** Accepted (2026-12-12)
+- **Status:** Accepted (2026-12-12); phase 2, gains from use (§5), 2026-12-16
 - **Owner:** `uo-ecsr` (`Skills`), `uo-world` (starting skills, `0x34` / `0x3A`), `uo-protocol` (`0x34`, `0x3A`), `uo-db` (storage)
 - **Depends on:** RFC-0013 (character creation), RFC-0008 (op-log)
 
@@ -33,14 +33,27 @@ Value equals base until there are modifiers. The cap is `SKILL_CAP` (100.0) for 
 
 A lock change is the command `SetSkillLock { mobile, skill, lock }` (`CommandKind` 108). The shard answers it with `0x3A` type `0xDF`.
 
+### 5. Gains from use (phase 2)
+
+Skills rise as they are used, with ModernUO's pre-AOS `SkillCheck` odds, so the shard plays like the classic game.
+
+- **A use** is either *direct*, with a chance the use already rolled (a blow's chance to hit), or a *range* `min..max` in tenths, where the chance grows from nothing at `min` to a sure success at `max` and the outcome is rolled with the gain. A use that was no challenge (a chance of 100 % or more, or a base at or above `max`) and a use below `min` never gain.
+- **Who gains**: a living mobile with hits left that is not a creature: players and guests. A creature keeps the skills its spawn rule gives it (RFC-0019).
+- **The chance to gain**: always below `10.0`. Above, `((room in the total cap + room under the skill's cap) / 2 + (1 − chance) × (0.5 on success, 0.2 on failure)) / 2`, each room as a share, at least 1 %.
+- **The gain**: 1 to 4 tenths below `10.0` (inclusive), else 1, never past `SKILL_CAP`, and only for a skill whose lock is `Up`. With a chance equal to the share of the total cap in use, the first other skill set to `Down` that holds at least the gain gives it up first. The skill then rises only while the total is below `SKILL_TOTAL_CAP` (700.0), so at the total cap a skill rises only as far as another falls.
+- **The first uses**: every swing checks Wrestling (direct, with its chance to hit); every blow that lands checks Tactics and Anatomy (range `0..SKILL_CAP`), ModernUO's passive checks. Other skills gain as their fronts land (`docs/design/basic-uo-parity.md`).
+- **Op-log**: a gain is the command `GainSkill { mobile, skill, amount, lower }` (`CommandKind` 170). The shard rolls (hashing the serial, the tick and the skill, never a clock); the command carries the outcome and the world applies `Skills::gain`, so a replay never rolls. The shard only issues a gain that changes a skill, so a capped or locked skill never fills the log.
+- **Wire**: the player gets `0x3A` type `0xDF` for each skill that moved: the one that rose and one that gave way.
+
 ## Invariants
 
 1. Each skill id in `Skills` is below `SKILL_COUNT`; `set_skill_lock` refuses others with `UnknownSkill`.
 2. `0x3A` full lists count ids from one; single updates count from zero.
 3. The skill window shows exactly what `skills_of` returns.
+4. A gain moves only a skill set to `Up` (rising) and one set to `Down` (falling); a skill rises only while the total is below `SKILL_TOTAL_CAP`, and only through a logged `GainSkill`.
 
 ## Follow-ups
 
-- Skill gain on use (phase 2), honoring locks, the total cap (700.0) and per-skill caps.
+- Gains from the uses of later fronts (Healing, Magery, Hiding, crafting…), the anti-macro check and power scrolls (per-skill caps above 100.0).
 - Professions (creation profession other than 0) and race limits on starting skills.
 - `0x34` type `4` status bars; modifiers that make value differ from base.
