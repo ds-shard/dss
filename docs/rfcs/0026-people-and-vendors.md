@@ -1,7 +1,7 @@
 # RFC-0026: People the Shard Plays: Bankers and Vendors
 
 - **Status:** Proposed (2026-12-17)
-- **Owner:** `uo-ecsr` (`SpawnNpc`, `Buy`, `set_notoriety`, invulnerable mobiles), `uo-world` (`[[npcs]]` rules, roles, keywords, stock, the buy gump), `uo-protocol` (`0x74`, `0x3B`), `uo-types` (shop layers), `uo-db` (the `SpawnNpc` and `Buy` payloads), `uo-server` (the `[[npcs]]` table)
+- **Owner:** `uo-ecsr` (`SpawnNpc`, `Buy`, `set_notoriety`, invulnerable mobiles), `uo-world` (`[[npcs]]` rules, roles, keywords, stock, the buy gump, healing), `uo-protocol` (`0x74`, `0x3B`), `uo-types` (shop layers), `uo-db` (the `SpawnNpc` and `Buy` payloads), `uo-server` (the `[[npcs]]` table)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0019 (creatures, wandering), RFC-0023 (combat), RFC-0025 §3 (the bank box), `docs/design/basic-uo-parity.md` front 7
 
 ## Context
@@ -42,6 +42,10 @@ All of it is one logged `GameCommand::Buy { buyer, vendor, paid: [(pile, units)]
 
 **Stock is the shard's, not the world's.** What a vendor has left lives in the shard's memory, refills every hour and on a restart (ModernUO `RestockDelay`), and never enters a checkpoint or the op-log: a replay re-runs each `Buy` as logged, and the units it carries were already cut to the stock.
 
+### 5. Healers
+
+`role = "healer"`: a ghost that walks within 4 tiles of a healer (ModernUO `BaseHealer.OnMovement`) hears "Thou art dead, but 'tis within my power to resurrect thee. Live!" and comes back to life through the same logged `Resurrect` an ankh uses (RFC-0023), shown the same way. ModernUO asks first with its resurrection gump; here the ghost walked up to be raised, as it walks up to an ankh. A healer neither looks for line of sight nor charges, and the ghost's own step is what raises it, not the healer's.
+
 ## Invariants
 
 1. A person wears its outfit from the command that spawns it, and a replay dresses it the same (`a_banker_keeps_the_gold_of_a_player_in_its_bank_box`, the `SpawnNpc` op-log round trip).
@@ -50,6 +54,7 @@ All of it is one logged `GameCommand::Buy { buyer, vendor, paid: [(pile, units)]
 4. A purchase takes the gold and gives the wares together or not at all, from piles the buyer carries (`a_buyer_pays_from_its_piles_and_gets_new_stacks_all_or_nothing`).
 5. A vendor sells no more than it has, and only for gold the player has and to a backpack that can hold it (`a_vendor_sells_its_stock_for_gold_from_the_backpack`).
 6. The buy gump's serials never name a world entity (`display_serials_stay_out_of_the_world_and_name_their_ware`).
+7. Only a healer at its post raises a ghost away from an ankh, and only within 4 tiles (`a_healer_resurrects_a_ghost_nearby`).
 
 ## Alternatives rejected
 
@@ -61,5 +66,5 @@ All of it is one logged `GameCommand::Buy { buyer, vendor, paid: [(pile, units)]
 
 - Vendors buying from players (`0x9E`, `0x9F`) and reselling what they bought (layer `0x1B`).
 - Buying by double-click or context menu, and items that do not fit dropped at the player's feet.
-- Healers who resurrect ghosts.
+- The resurrection gump, line of sight to the healer, and healers who heal the living for a fee.
 - Random names from a name list, as ModernUO picks them.

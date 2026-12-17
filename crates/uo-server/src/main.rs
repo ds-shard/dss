@@ -485,7 +485,7 @@ impl NpcFile {
             .map(|name| {
                 NpcRole::parse(name).ok_or_else(|| {
                     format!(
-                        "npcs {:?}: unknown role {name:?} (banker, vendor)",
+                        "npcs {:?}: unknown role {name:?} (banker, vendor, healer)",
                         self.name
                     )
                 })
