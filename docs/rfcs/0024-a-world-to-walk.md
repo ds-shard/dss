@@ -1,7 +1,7 @@
 # RFC-0024: A World to Walk
 
 - **Status:** Proposed (2026-12-17)
-- **Owner:** `uo-world` (regions, the sky planner), `uo-protocol` (`0x4F`, `0x4E`, `0xBC`), `uo-server` (`season`, `light`)
+- **Owner:** `uo-world` (regions, the sky planner), `uo-protocol` (`0x4F`, `0x4E`, `0xBC`, `0x6D`, `0x65`), `uo-server` (`season`, `light`, `weather`)
 - **Depends on:** RFC-0008 (the tick is the clock; planners are never saved), RFC-0014 (what is in view), RFC-0021 (items on the ground)
 - **Front:** 10 of [Basic UO Parity](../design/basic-uo-parity.md)
 
@@ -29,7 +29,18 @@ A player entering the world gets `0xBC` (the season, with its sound) right after
 
 The season is the same on every facet, `ShardConfig::sky.season` (`season`), summer by default. Rejected: seasons that turn with the clock. The client's winter and desolation art change how the land reads, so a season is a choice for the shard, not something that happens to a player in the middle of a hunt.
 
+### 3. Music and weather
+
+A region's music (`0x6D`) reaches a player as it enters the world and whenever an accepted step takes it into a region whose music differs from the last tune its client got (ModernUO `Region.OnRegionChange`). `SessionState::music` remembers that tune. Stepping out of a region with music into the open land sends nothing and forgets the tune, so the client lets it play out and the next town starts its own; walking back into the same town plays it again, as on ModernUO.
+
+The weather (`0x65`) is ModernUO's `Weather`: three fixed fronts (the ice island, snow at -15; around the entrances of Covetous and Despise, rain at +15 half the time) and fifteen 400 by 400 storms on each of Felucca and Trammel that drift 8 tiles a stage. A front runs a cycle of 30 stages of 600 ticks (30 s): when a cycle starts it brings weather or not, and 5% of the time its temperature turns over (rain becomes snow); a front that brings weather thickens by 5 drops a stage for fifteen stages, then thins to 10. Where ModernUO rolls dice, a front hashes its facet, its index and the cycle, so the weather is a function of the tick, like the light. A storm is placed anywhere in bounds when its cycle starts and drifts on a heading from sixteen points of the compass, turning when it would leave the map; storms may overlap, and where fronts overlap the first in order wins. Dungeons are dry.
+
+Every 600 ticks the weather planner sends each player the weather it stands under, as ModernUO's fronts do each stage; a client draws it only when the kind changes. A player that walked out from under a front is sent `0xFF`, which stops its client's weather at once instead of letting it run out. `ShardConfig::sky.weather` (`weather = false`) keeps the sky dry.
+
+Rejected: weather as world state with a planner that rolls dice each stage. It would have to be saved or logged to replay the same rain, and no rule of the game reads the weather.
+
 ## Invariants
 
-1. The sky never changes the world: light, season and region are computed from the tick, the configuration and a mobile's position, and nothing about them is saved or logged.
-2. A client is sent `0x4F` only when its level differs from the last one it got.
+1. The sky never changes the world: light, season, music, weather and region are computed from the tick, the configuration and a mobile's position, and nothing about them is saved or logged.
+2. A client is sent `0x4F` only when its level differs from the last one it got, and `0x6D` only when its region's music differs from the last tune it got.
+3. Rain and snow never fall in a dungeon or outside Felucca and Trammel.

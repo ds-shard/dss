@@ -73,7 +73,7 @@ impl Season {
 }
 
 /// How the shard draws its sky.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SkyConfig {
     /// The season every facet shows.
     pub season: Season,
@@ -81,6 +81,19 @@ pub struct SkyConfig {
     /// to `31` (darkest; higher is drawn as `31`), as ModernUO's `[GlobalLight` command does for
     /// a test shard that has to see the night now. `None` follows the clock.
     pub fixed_light: Option<u8>,
+    /// Whether rain and snow fall (RFC-0024 §3).
+    pub weather: bool,
+}
+
+impl Default for SkyConfig {
+    /// Summer, the clock's light, and weather.
+    fn default() -> Self {
+        Self {
+            season: Season::default(),
+            fixed_light: None,
+            weather: true,
+        }
+    }
 }
 
 /// The UO time, `(hours, minutes)`, at `tick` on tile column `x` of `facet`: the clock runs

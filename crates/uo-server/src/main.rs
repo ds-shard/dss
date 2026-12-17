@@ -67,6 +67,8 @@ struct FileConfig {
     season: Option<String>,
     /// A light level kept at every hour instead of day and night, `0` (day) to `31`.
     light: Option<u8>,
+    /// Whether rain and snow fall (RFC-0024 §3): yes unless `false`.
+    weather: Option<bool>,
     /// `season` and `light`, checked by [`FileConfig::parse`].
     #[serde(skip)]
     sky: SkyConfig,
@@ -344,6 +346,7 @@ impl FileConfig {
                 }
                 level => level,
             },
+            weather: cfg.weather.unwrap_or(true),
         };
         Ok(cfg)
     }
@@ -1166,6 +1169,9 @@ mod tests {
         assert_eq!(default, SkyConfig::default());
         assert!(FileConfig::parse("season = \"monsoon\"\n", Path::new(".")).is_err());
         assert!(FileConfig::parse("light = 32\n", Path::new(".")).is_err());
+        assert!(default.weather);
+        let dry = FileConfig::parse("weather = false\n", Path::new("."))?;
+        assert!(!resolve(args(&[])?, dry).sky.weather);
         Ok(())
     }
 
