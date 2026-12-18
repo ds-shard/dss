@@ -12,11 +12,11 @@ use crate::command::{DocumentPlacement, GoldTaken, SocialRelation, WareBought};
 use crate::components::{
     AlliedWith, Amount, AuthoritySeal, BackedBy, Body, ChronicleEntry, ClaimRecord, Collective,
     CollectiveMember, CollectiveRole, CollectiveTag, ContainedIn, Creature, Crisis, CrisisStage,
-    CrisisTag, Dead, EntangledWith, EquipSlot, EquippedBy, Facing, HUNGER_MAX, HeldBy, HostileTo,
-    Hue, Hunger, InFacet, IssuedBy, ItemTag, Knows, LiftOrigin, MaterialProps, MaterialState,
-    MemberOf, Mind, MindTier, MirrorPhase, MirrorSpirit, MobileTag, Murders, Name, OPINION_MAX,
-    OPINION_MIN, Opinion, Owes, PlayerCharacter, Position, SerialComponent, Skills, StatLocks,
-    Stats, Targeting, TerrainMark, TradesWith, Vitals, WarMode, Weight,
+    CrisisTag, Dead, EntangledWith, EquipSlot, EquippedBy, Facing, HUNGER_MAX, HeldBy, Hidden,
+    HostileTo, Hue, Hunger, InFacet, IssuedBy, ItemTag, Knows, LiftOrigin, MaterialProps,
+    MaterialState, MemberOf, Mind, MindTier, MirrorPhase, MirrorSpirit, MobileTag, Murders, Name,
+    OPINION_MAX, OPINION_MIN, Opinion, Owes, PlayerCharacter, Position, SerialComponent, Skills,
+    StatLocks, Stats, Targeting, TerrainMark, TradesWith, Vitals, WarMode, Weight,
 };
 use crate::fact::{ComponentKind, Fact};
 use crate::snapshot::{
@@ -468,6 +468,8 @@ pub struct MobileSnapshot {
     pub war_mode: bool,
     /// Notoriety.
     pub notoriety: Notoriety,
+    /// Hidden from sight (see [`EcsrWorld::hidden`]).
+    pub hidden: bool,
 }
 
 /// An item a mobile wears, for the wire (`0x2E`).
@@ -574,7 +576,7 @@ pub struct GroundItemSnapshot {
 /// Components only an instance can have, never a prefab: where it is, who plays it, how
 /// many units its stack holds, dynamic material state, ground marks, and entity-specific
 /// claim/seal records.
-const INSTANCE_ONLY: [ComponentKind; 12] = [
+const INSTANCE_ONLY: [ComponentKind; 13] = [
     ComponentKind::Position,
     ComponentKind::EquipSlot,
     ComponentKind::LiftOrigin,
@@ -587,6 +589,7 @@ const INSTANCE_ONLY: [ComponentKind; 12] = [
     ComponentKind::Dead,
     ComponentKind::Murders,
     ComponentKind::Hunger,
+    ComponentKind::Hidden,
 ];
 
 /// What an item type may own: the look its items share (RFC-0021).
@@ -3014,6 +3017,7 @@ impl EcsrWorld {
             facet,
             war_mode: war.active,
             notoriety: war.notoriety,
+            hidden: view.owns(Hidden::id()),
         })
     }
 
@@ -3314,6 +3318,7 @@ impl EcsrWorld {
         if fallen.war_mode {
             self.set_war_mode(mobile, false)?;
         }
+        self.reveal(mobile)?;
         self.spawn_worn(
             mobile,
             "a death robe",
@@ -3333,6 +3338,45 @@ impl EcsrWorld {
         let id = self.require_mobile(mobile)?;
         let view = self.world.entity_from_id(id);
         Ok(view.try_get::<&Hunger>(|h| h.0).unwrap_or(HUNGER_MAX))
+    }
+
+    /// How `mobile` is hidden, or `None` when it is in plain sight.
+    #[must_use]
+    pub fn hidden(&self, mobile: Serial) -> Option<Hidden> {
+        let id = self.require_mobile(mobile).ok()?;
+        let view = self.world.entity_from_id(id);
+        if !view.owns(Hidden::id()) {
+            return None;
+        }
+        view.try_get::<&Hidden>(|h| *h)
+    }
+
+    /// Hides `mobile` from sight, able to take `stealth_steps` steps before it shows itself.
+    /// Returns whether anything changed.
+    ///
+    /// # Errors
+    /// An error if `mobile` is not a mobile.
+    pub fn hide(&mut self, mobile: Serial, stealth_steps: u16) -> Result<bool, EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        let hidden = Hidden { stealth_steps };
+        if self.hidden(mobile) == Some(hidden) {
+            return Ok(false);
+        }
+        self.set_component(mobile, id, SnapshotComponent::Hidden(hidden));
+        Ok(true)
+    }
+
+    /// Brings `mobile` back into plain sight. Returns whether it was hidden.
+    ///
+    /// # Errors
+    /// An error if `mobile` is not a mobile.
+    pub fn reveal(&mut self, mobile: Serial) -> Result<bool, EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        if self.hidden(mobile).is_none() {
+            return Ok(false);
+        }
+        self.remove_component(mobile, id, ComponentKind::Hidden);
+        Ok(true)
     }
 
     /// Sets how fed `mobile` is, capped at [`HUNGER_MAX`] (eating, or hunger growing with
@@ -4069,7 +4113,7 @@ impl EcsrWorld {
             let s = entity.serial;
             let _ = writeln!(
                 out,
-                "{s} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
+                "{s} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
                 self.mobile_snapshot(s),
                 self.ground_item(s),
                 self.contained_item(s),
@@ -4077,6 +4121,7 @@ impl EcsrWorld {
                 self.stats_of(s),
                 self.vitals_of(s),
                 self.hunger_of(s),
+                self.hidden(s),
                 self.skills_of(s).map(|skills| skills.0.to_vec()),
                 self.worn_items(s),
                 self.equipped_items(s),
@@ -5376,6 +5421,7 @@ fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) -> bool {
         ComponentKind::Murders => remove_owned!(Murders),
         ComponentKind::Hunger => remove_owned!(Hunger),
         ComponentKind::StatLocks => remove_owned!(StatLocks),
+        ComponentKind::Hidden => remove_owned!(Hidden),
     }
 }
 
@@ -5490,6 +5536,7 @@ fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(Murders);
     owned!(Hunger);
     owned!(StatLocks);
+    owned!(Hidden);
     if view.owns(<Skills>::id())
         && let Some(value) = view.try_get::<&Skills>(|c| *c)
     {
@@ -5587,6 +5634,9 @@ fn apply_components(view: EntityView<'_>, components: &[SnapshotComponent]) {
                 view.set(c);
             }
             SnapshotComponent::Hunger(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Hidden(c) => {
                 view.set(c);
             }
         };

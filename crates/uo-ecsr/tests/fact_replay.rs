@@ -80,7 +80,7 @@ fn step(
         1 => item,
         _ => social,
     };
-    match rng.below(58) {
+    match rng.below(59) {
         0 => {
             let prefab = rng.pick(&[None, Some("Human"), Some("NoSuchPrefab")]);
             let body = rng.pick(&[None, Some(0x0009u16)]);
@@ -499,6 +499,15 @@ fn step(
                 items.retain(|s| !worn.contains(s) && w.contains(*s));
             }
             ok
+        }
+        58 => {
+            // Hiding sets a removable component; revealing someone in sight changes nothing.
+            if rng.below(2) == 0 {
+                let steps = rng.pick(&[0u16, 4]);
+                matches!(w.hide(mobile, steps), Ok(true))
+            } else {
+                matches!(w.reveal(mobile), Ok(true))
+            }
         }
         50 => {
             let ok = w.decay_corpse(item).is_ok();

@@ -50,6 +50,7 @@ mod food;
 mod gains;
 mod guards;
 mod healing;
+mod hiding;
 mod history;
 mod items;
 mod law;
@@ -124,6 +125,8 @@ const CHARACTER_SLOTS: u8 = 5;
 const MAX_REFUSED_CHARACTER_REQUESTS: u8 = 3;
 /// Mobile status flag bit for War Mode (`0x40`).
 const MOBILE_FLAG_WAR_MODE: u8 = 0x40;
+/// Mobile flag bit of a hidden mobile, drawn gray to its own player (`0x80`).
+const MOBILE_FLAG_HIDDEN: u8 = 0x80;
 
 /// Configuration for booting a `uo-world` shard instance.
 #[derive(Debug, Clone)]
@@ -692,6 +695,8 @@ struct ShardState {
     next_cursor: u32,
     /// The tick each mobile may drink a heal potion again (basic parity front 8): never saved.
     potion_ready: BTreeMap<Serial, u64>,
+    /// The tick each mobile may use a skill again (basic parity front 8): never saved.
+    skill_ready: BTreeMap<Serial, u64>,
     /// The tick the players online next grow hungrier (basic parity front 8).
     next_hunger_decay: u64,
     /// When each stat last rolled to gain (RFC-0015 §5). Not world state: never saved or logged.
@@ -797,6 +802,7 @@ impl ShardState {
             targets: BTreeMap::new(),
             next_cursor: 0,
             potion_ready: BTreeMap::new(),
+            skill_ready: BTreeMap::new(),
             next_hunger_decay: food::HUNGER_DECAY_TICKS,
             stat_gains: gains::StatGains::default(),
             law: law::Law::default(),
@@ -1387,6 +1393,13 @@ impl ShardState {
             }
             ClientPacket::StatusRequest { request, serial } => {
                 self.handle_status_request(session, request, serial).await;
+            }
+            packet @ ClientPacket::TextCommand { .. } => {
+                if let Some(skill) = packet.used_skill() {
+                    self.handle_use_skill(session, skill).await;
+                } else {
+                    debug!(?session, ?packet, "0x12 text command ignored");
+                }
             }
             ClientPacket::SkillLockRequest { skill, lock } => {
                 self.handle_skill_lock(session, skill, lock).await;
@@ -2547,6 +2560,11 @@ impl ShardState {
                 self.close_bank_if_far(session, serial).await;
                 self.refresh_items_in_view(session, &items_before, &snapshot)
                     .await;
+                if pos_before.map(|(_, pos)| pos) != Some(snapshot.pos)
+                    && self.world.hidden(serial).is_some()
+                {
+                    self.step_while_hidden(serial).await;
+                }
                 if let Some(before) = pos_before {
                     self.warn_murderer_entering(serial, before, &snapshot).await;
                 }
@@ -3013,6 +3031,7 @@ impl ShardState {
         let Some(&mobile) = self.session_to_serial.get(&session) else {
             return;
         };
+        self.reveal(mobile).await;
         let accepted = self
             .apply_command(GameCommand::Attack {
                 mobile,
@@ -3521,6 +3540,9 @@ impl ShardState {
     /// (`0x77`); a ghost that enters war mode manifests to the living in view (`0x78`) and
     /// fades from them when it leaves it (`0x1D`), see [`Self::sees`].
     async fn handle_war_mode(&mut self, session: SessionId, war_mode: bool) {
+        if war_mode && let Some(&serial) = self.session_to_serial.get(&session) {
+            self.reveal(serial).await;
+        }
         if let Some(&serial) = self.session_to_serial.get(&session)
             && let Ok(before) = self.world.mobile_snapshot(serial)
         {
@@ -3751,11 +3773,50 @@ impl ShardState {
     /// Whether `viewer` sees `target` in its view range (RFC-0023 §6): the living see a ghost
     /// only while it is in war mode (it manifests), and ghosts see everyone, as ModernUO's
     /// `Mobile.CanSee`.
+    /// A hidden mobile is seen by no one else, ghosts included.
     fn sees(&self, viewer: Serial, target: &MobileSnapshot) -> bool {
         viewer == target.serial
-            || target.war_mode
-            || self.world.dead(target.serial).is_none()
-            || self.world.dead(viewer).is_some()
+            || (!target.hidden
+                && (target.war_mode
+                    || self.world.dead(target.serial).is_none()
+                    || self.world.dead(viewer).is_some()))
+    }
+
+    /// After `mobile` changed how it is seen (hidden or not): its own player gets it redrawn
+    /// (`0x20`); who saw it before (`saw`, from [`Self::sessions_seeing`]) and still does gets
+    /// `0x77`, who now sees it gets `0x78`, and who no longer does gets `0x1D`.
+    pub(crate) async fn show_change(&mut self, mobile: Serial, saw: &BTreeSet<SessionId>) {
+        let Ok(after) = self.world.mobile_snapshot(mobile) else {
+            return;
+        };
+        let own = self.serial_to_session.get(&mobile).copied();
+        if let Some(session) = own {
+            self.send_draw_game_player(session, &after).await;
+        }
+        let sees: BTreeSet<SessionId> = self.sessions_seeing(&after).into_iter().collect();
+        let moving = ServerPacket::MobileMoving {
+            serial: mobile,
+            body: after.body,
+            pos: after.pos,
+            direction: after.direction,
+            running: after.running,
+            hue: after.hue,
+            flags: mobile_flags(&after),
+            notoriety: after.notoriety,
+        };
+        for &other in sees.iter().filter(|&&other| Some(other) != own) {
+            if saw.contains(&other) {
+                self.send_packet(other, moving.clone()).await;
+            } else {
+                self.send_mobile_incoming(other, mobile).await;
+            }
+        }
+        for &other in saw.difference(&sees) {
+            if Some(other) != own {
+                self.send_packet(other, ServerPacket::RemoveEntity { serial: mobile })
+                    .await;
+            }
+        }
     }
 
     /// Shows the ghosts in `viewer`'s view that do not manifest (see [`Self::sees`]) to its
@@ -4768,11 +4829,17 @@ fn next_tick_deadline(
 }
 
 const fn mobile_flags(snapshot: &MobileSnapshot) -> u8 {
-    if snapshot.war_mode {
+    let war = if snapshot.war_mode {
         MOBILE_FLAG_WAR_MODE
     } else {
         0x00
-    }
+    };
+    let hidden = if snapshot.hidden {
+        MOBILE_FLAG_HIDDEN
+    } else {
+        0x00
+    };
+    war | hidden
 }
 
 /// Whether a relayed `0x91` is the same account and password as the `0x80` that earned the
@@ -10585,6 +10652,136 @@ mod tests {
     /// Basic parity front 8: a heal potion heals and keeps the next one waiting 10 seconds, a
     /// refresh potion gives stamina back, food fills a hungry player and is refused when it is
     /// full, and a player online grows hungrier every 5 minutes.
+    #[tokio::test]
+    async fn a_hider_vanishes_and_shows_itself_again() -> Result<(), String> {
+        let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+        let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+        let (tx, mut rx) = mpsc::channel(65_536);
+        let mut state = ShardState::new(
+            ShardConfig::default(),
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence {
+                db: Some(db),
+                world,
+                tick,
+            },
+        );
+        let (hider_session, watcher_session) = (SessionId(9), SessionId(10));
+        state.sessions.entry(hider_session).or_default().account = Some(7);
+        state.sessions.entry(watcher_session).or_default().account = Some(8);
+        state
+            .handle_create_character(hider_session, creation("Shade"))
+            .await;
+        state
+            .handle_create_character(watcher_session, creation("Lookout"))
+            .await;
+        let hider = *state
+            .session_to_serial
+            .get(&hider_session)
+            .ok_or("the hider is in the world")?;
+        let watcher = *state
+            .session_to_serial
+            .get(&watcher_session)
+            .ok_or("the watcher is in the world")?;
+        let mut skills = state.world.skills_of(hider).map_err(|e| e.to_string())?;
+        skills.0[usize::from(hiding::HIDING)].base = 1000;
+        state
+            .world
+            .set_skills(hider, skills)
+            .map_err(|e| e.to_string())?;
+        let drain = |rx: &mut mpsc::Receiver<NetCommand>| {
+            let mut sent = Vec::new();
+            while let Ok(command) = rx.try_recv() {
+                if let NetCommand::Send { session, packet } = command {
+                    sent.push((session, packet));
+                }
+            }
+            sent
+        };
+        let said = |sent: &[(SessionId, ServerPacket)], text: &str| {
+            sent.iter().any(|(session, packet)| {
+                *session == hider_session
+                    && matches!(packet, ServerPacket::UnicodeMessage { text: t, .. } if t == text)
+            })
+        };
+        drain(&mut rx);
+
+        // A grandmaster hides: drawn gray to itself, gone for the watcher.
+        let use_hiding = ClientPacket::TextCommand {
+            kind: uo_protocol::TEXT_COMMAND_USE_SKILL,
+            text: "21 0".to_string(),
+        };
+        let skill = use_hiding.used_skill().ok_or("0x12 names a skill")?;
+        state.handle_use_skill(hider_session, skill).await;
+        assert!(state.world.hidden(hider).is_some());
+        let sent = drain(&mut rx);
+        assert!(said(&sent, "You have hidden yourself well."));
+        assert!(
+            sent.iter()
+                .any(|(session, packet)| *session == hider_session
+                    && matches!(packet, ServerPacket::DrawGamePlayer { flags, .. }
+                if flags & MOBILE_FLAG_HIDDEN != 0))
+        );
+        assert!(
+            sent.iter()
+                .any(|(session, packet)| *session == watcher_session
+                    && *packet == ServerPacket::RemoveEntity { serial: hider })
+        );
+        let seen = state
+            .world
+            .mobile_snapshot(hider)
+            .map_err(|e| e.to_string())?;
+        assert!(!state.sees(watcher, &seen));
+        assert!(state.sees(hider, &seen));
+
+        // Skills wait ten seconds between uses; only Hiding is usable yet.
+        state.handle_use_skill(hider_session, skill).await;
+        assert!(said(
+            &drain(&mut rx),
+            "You must wait to perform another action."
+        ));
+        state.tick += hiding::SKILL_DELAY_TICKS;
+        state.handle_use_skill(hider_session, 1).await;
+        assert!(said(&drain(&mut rx), "That skill cannot be used directly."));
+
+        // A step shows the hider again, to the watcher too.
+        state
+            .handle_move_request(hider_session, Direction::North, false, 0)
+            .await;
+        assert!(state.world.hidden(hider).is_none());
+        assert!(drain(&mut rx).iter().any(|(session, packet)| *session
+            == watcher_session
+            && matches!(packet, ServerPacket::MobileIncoming { serial, .. } if *serial == hider)));
+
+        // Nobody hides from someone fighting them close by.
+        state.tick += hiding::SKILL_DELAY_TICKS;
+        state
+            .apply_command(GameCommand::Attack {
+                mobile: watcher,
+                target: Some(hider),
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        state.handle_use_skill(hider_session, skill).await;
+        assert!(state.world.hidden(hider).is_none());
+        assert!(said(&drain(&mut rx), "You can't seem to hide right now."));
+
+        // Out of the fight it hides again, and war mode shows it.
+        state
+            .apply_command(GameCommand::Attack {
+                mobile: watcher,
+                target: None,
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        state.tick += hiding::SKILL_DELAY_TICKS;
+        state.handle_use_skill(hider_session, skill).await;
+        assert!(state.world.hidden(hider).is_some());
+        state.handle_war_mode(hider_session, true).await;
+        assert!(state.world.hidden(hider).is_none());
+        Ok(())
+    }
+
     #[tokio::test]
     async fn potions_and_food_fill_what_they_should() -> Result<(), String> {
         let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
