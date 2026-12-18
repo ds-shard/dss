@@ -192,6 +192,38 @@ pub struct VendorWare {
     pub name: String,
 }
 
+/// What a player does in a secure trade window (`0x6F` from the client, RFC-0030 §2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TradeAction {
+    /// Action `1`: closes the window, cancelling the trade.
+    Cancel,
+    /// Action `2`: ticks (`true`) or clears (`false`) the player's accept box.
+    Accept(bool),
+    /// Action `3`: the gold and platinum the player offers from its bank (clients with the
+    /// gold ledger, from 7.0.45.65).
+    Gold {
+        /// Gold offered.
+        gold: u32,
+        /// Platinum offered.
+        platinum: u32,
+    },
+}
+
+/// `0x6F` action of the window that opens a trade (ModernUO `DisplaySecureTrade`).
+const TRADE_OPEN: u8 = 0;
+/// `0x6F` action that closes a trade window, and that a client sends to cancel.
+const TRADE_CLOSE: u8 = 1;
+/// `0x6F` action that updates the accept boxes, and that a client sends to tick its own.
+const TRADE_CHECK: u8 = 2;
+/// `0x6F` action a client sends with the gold it offers from its bank.
+const TRADE_GOLD: u8 = 3;
+/// Length of the `0x6F` that opens a trade window.
+const TRADE_OPEN_LEN: usize = 47;
+/// Length of a `0x6F` that closes or updates a trade window.
+const TRADE_UPDATE_LEN: usize = 17;
+/// Width of the partner's name in the `0x6F` that opens a trade window.
+const TRADE_NAME_WIDTH: usize = 30;
+
 /// Which World Item layout a client reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorldItemLayout {
@@ -693,6 +725,13 @@ pub enum ClientPacket {
         /// The new lock.
         lock: SkillLock,
     },
+    /// `0x6F` (dynamic): the player acts in a secure trade window (RFC-0030 §2).
+    SecureTrade {
+        /// The trade container the window is for, as the server named it.
+        container: Serial,
+        /// What it does.
+        action: TradeAction,
+    },
     /// `0xBF` (dynamic): General Information subcommand packet.
     GeneralInfo {
         /// Big-endian subcommand ID (e.g. `0x05` ScreenSize, `0x0B` ClientLanguage).
@@ -954,6 +993,33 @@ pub enum ServerPacket {
     EndVendorBuy {
         /// The vendor.
         vendor: Serial,
+    },
+    /// `0x6F` action `0` (47 bytes): opens a secure trade window with `partner` (RFC-0030 §2).
+    /// Both containers must already be known to the client, sent with `0x25` on their
+    /// players, or ClassicUO draws nothing.
+    TradeOpen {
+        /// The other player.
+        partner: Serial,
+        /// The receiver's trade container, the box it drops its offers in.
+        mine: Serial,
+        /// The partner's trade container.
+        theirs: Serial,
+        /// The partner's name (Latin-1, at most 30 bytes).
+        name: String,
+    },
+    /// `0x6F` action `1` (17 bytes): closes the trade window of `container`.
+    TradeClose {
+        /// The receiver's trade container.
+        container: Serial,
+    },
+    /// `0x6F` action `2` (17 bytes): the accept boxes of the window of `container`.
+    TradeChecks {
+        /// The receiver's trade container.
+        container: Serial,
+        /// Whether the receiver accepted.
+        mine: bool,
+        /// Whether its partner accepted.
+        theirs: bool,
     },
     /// `0x1D` (5 bytes): Remove Entity from client view.
     RemoveEntity {
@@ -1389,6 +1455,26 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
             Ok(ClientPacket::SkillLockRequest { skill, lock })
         }
         0xAD => decode_unicode_speech_request(&mut r),
+        0x6F => {
+            let _len = r.read_u16_be()?;
+            let raw = r.read_u8()?;
+            let container = r.read_serial()?;
+            let action = match raw {
+                TRADE_CLOSE => TradeAction::Cancel,
+                TRADE_CHECK => TradeAction::Accept(r.read_u32_be()? != 0),
+                TRADE_GOLD => TradeAction::Gold {
+                    gold: r.read_u32_be()?,
+                    platinum: r.read_u32_be()?,
+                },
+                _ => {
+                    return Err(ProtocolError::FieldOutOfRange {
+                        field: "0x6F trade action",
+                        value: u32::from(raw),
+                    });
+                }
+            };
+            Ok(ClientPacket::SecureTrade { container, action })
+        }
         0xBF => {
             let _len = r.read_u16_be()?;
             let subcommand = r.read_u16_be()?;
@@ -1769,6 +1855,27 @@ pub fn encode_client_packet(pkt: &ClientPacket) -> Result<Vec<u8>, ProtocolError
             let mut w = PacketWriter::dynamic(0x3A, 6);
             w.write_u16_be(*skill);
             w.write_u8(lock.to_wire());
+            w.finish()
+        }
+        ClientPacket::SecureTrade { container, action } => {
+            let mut w = PacketWriter::dynamic(0x6F, 16);
+            match action {
+                TradeAction::Cancel => {
+                    w.write_u8(TRADE_CLOSE);
+                    w.write_serial(*container);
+                }
+                TradeAction::Accept(accepted) => {
+                    w.write_u8(TRADE_CHECK);
+                    w.write_serial(*container);
+                    w.write_u32_be(u32::from(*accepted));
+                }
+                TradeAction::Gold { gold, platinum } => {
+                    w.write_u8(TRADE_GOLD);
+                    w.write_serial(*container);
+                    w.write_u32_be(*gold);
+                    w.write_u32_be(*platinum);
+                }
+            }
             w.finish()
         }
         ClientPacket::StatLockRequest { stat, lock } => {
@@ -2186,6 +2293,41 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
         ServerPacket::EndVendorBuy { vendor } => {
             let mut w = PacketWriter::dynamic(0x3B, 8);
             w.write_serial(*vendor);
+            w.write_u8(0);
+            w.finish()
+        }
+        ServerPacket::TradeOpen {
+            partner,
+            mine,
+            theirs,
+            name,
+        } => {
+            let mut w = PacketWriter::dynamic(0x6F, TRADE_OPEN_LEN);
+            w.write_u8(TRADE_OPEN);
+            w.write_serial(*partner);
+            w.write_serial(*mine);
+            w.write_serial(*theirs);
+            w.write_u8(1);
+            w.write_latin1_fixed(name, TRADE_NAME_WIDTH);
+            w.finish()
+        }
+        ServerPacket::TradeClose { container } => {
+            let mut w = PacketWriter::dynamic(0x6F, TRADE_UPDATE_LEN);
+            w.write_u8(TRADE_CLOSE);
+            w.write_serial(*container);
+            w.write_zeros(9);
+            w.finish()
+        }
+        ServerPacket::TradeChecks {
+            container,
+            mine,
+            theirs,
+        } => {
+            let mut w = PacketWriter::dynamic(0x6F, TRADE_UPDATE_LEN);
+            w.write_u8(TRADE_CHECK);
+            w.write_serial(*container);
+            w.write_u32_be(u32::from(*mine));
+            w.write_u32_be(u32::from(*theirs));
             w.write_u8(0);
             w.finish()
         }
@@ -3168,6 +3310,37 @@ pub fn decode_server_packet(
         0x1D => Ok(ServerPacket::RemoveEntity {
             serial: r.read_serial()?,
         }),
+        0x6F => {
+            let _len = r.read_u16_be()?;
+            let action = r.read_u8()?;
+            match action {
+                TRADE_OPEN => {
+                    let partner = r.read_serial()?;
+                    let mine = r.read_serial()?;
+                    let theirs = r.read_serial()?;
+                    let _named = r.read_u8()?;
+                    let name = r.read_latin1_fixed(TRADE_NAME_WIDTH)?;
+                    Ok(ServerPacket::TradeOpen {
+                        partner,
+                        mine,
+                        theirs,
+                        name,
+                    })
+                }
+                TRADE_CLOSE => Ok(ServerPacket::TradeClose {
+                    container: r.read_serial()?,
+                }),
+                TRADE_CHECK => Ok(ServerPacket::TradeChecks {
+                    container: r.read_serial()?,
+                    mine: r.read_u32_be()? != 0,
+                    theirs: r.read_u32_be()? != 0,
+                }),
+                _ => Err(ProtocolError::FieldOutOfRange {
+                    field: "0x6F trade action",
+                    value: u32::from(action),
+                }),
+            }
+        }
         0x27 => {
             let raw = r.read_u8()?;
             let reason =
@@ -4582,6 +4755,65 @@ mod tests {
         let wire = encode_server_packet(&end).expect("encode 0x3B");
         assert_eq!(wire, [0x3B, 0x00, 0x08, 0x00, 0x00, 0x00, 0x42, 0x00]);
         assert_eq!(decode_server_packet(&wire, version), Ok(end));
+    }
+
+    #[test]
+    fn secure_trade_0x6f_both_ways() {
+        let version = ClientVersion::DEFAULT_CLASSIC_UO;
+        let open = ServerPacket::TradeOpen {
+            partner: Serial::new(0x0000_0002),
+            mine: Serial::new(0x7E00_0000),
+            theirs: Serial::new(0x7E00_0001),
+            name: "Bob".to_string(),
+        };
+        let wire = encode_server_packet(&open).expect("encode 0x6F open");
+        assert_eq!(wire.len(), 47, "ModernUO DisplaySecureTrade");
+        assert_eq!(&wire[..4], &[0x6F, 0x00, 47, 0]);
+        assert_eq!(&wire[16..20], &[1, b'B', b'o', b'b']);
+        assert_eq!(decode_server_packet(&wire, version), Ok(open));
+
+        let checks = ServerPacket::TradeChecks {
+            container: Serial::new(0x7E00_0000),
+            mine: true,
+            theirs: false,
+        };
+        let wire = encode_server_packet(&checks).expect("encode 0x6F update");
+        assert_eq!(
+            wire,
+            [0x6F, 0, 17, 2, 0x7E, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0]
+        );
+        assert_eq!(decode_server_packet(&wire, version), Ok(checks));
+        let close = ServerPacket::TradeClose {
+            container: Serial::new(0x7E00_0000),
+        };
+        let wire = encode_server_packet(&close).expect("encode 0x6F close");
+        assert_eq!(wire.len(), 17);
+        assert_eq!(decode_server_packet(&wire, version), Ok(close));
+
+        // ClassicUO's Send_TradeResponse: action, container, then the state or the gold.
+        let container = Serial::new(0x7E00_0001);
+        for action in [
+            TradeAction::Cancel,
+            TradeAction::Accept(true),
+            TradeAction::Accept(false),
+            TradeAction::Gold {
+                gold: 1_500,
+                platinum: 2,
+            },
+        ] {
+            let packet = ClientPacket::SecureTrade { container, action };
+            let wire = encode_client_packet(&packet).expect("encode client 0x6F");
+            assert_eq!(decode_client_packet(&wire), Ok(packet));
+        }
+        let accept = [0x6F, 0, 12, 2, 0x7E, 0, 0, 1, 0, 0, 0, 1];
+        assert_eq!(
+            decode_client_packet(&accept),
+            Ok(ClientPacket::SecureTrade {
+                container,
+                action: TradeAction::Accept(true),
+            })
+        );
+        assert!(decode_client_packet(&[0x6F, 0, 8, 9, 0x7E, 0, 0, 1]).is_err());
     }
 
     fn ground_item(direction: u8, hue: u16, flags: u8) -> GroundItem {
