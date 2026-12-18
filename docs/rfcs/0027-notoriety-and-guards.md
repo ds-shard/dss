@@ -1,0 +1,95 @@
+# RFC-0027: Notoriety and Guards
+
+- **Status:** Proposed (2026-12-17)
+- **Owner:** `uo-world` (the law planner, guards, per-viewer notoriety in packets), `uo-ecsr` (`Murders`, `Temper::Guard`, `CountMurder`, `DespawnCreature`), `uo-db` (storage, `CommandKind` 119 and 172), `uo-server` (`[[guarded]]`)
+- **Depends on:** RFC-0008 (op-log, command replay), RFC-0014 (mobiles in view), RFC-0019 (creatures), RFC-0020 (tempers, the planner pattern), RFC-0023 (combat and death)
+
+## Context
+
+Since RFC-0023 anyone can attack anyone, and every name shows blue: the notoriety byte the classic packets carry (`0x78`, `0x77`, `0x22`) and the name color of a click (`0x09` answered with `0x1C`/`0xAE`) came from a stored `WarMode.notoriety` that nothing ever changed. Basic UO needs the opposite: attacking an innocent makes you a criminal (gray) whom anyone may attack, killing innocents makes you a murderer (red) after five counts, and in town a shout of "guards" brings a guard that kills the criminal (front 11 of `docs/design/basic-uo-parity.md`).
+
+The rules follow ModernUO's pre-AOS ones (`NotorietyHandlers.MobileNotoriety`, `GuardedRegion`, `BaseGuard`), without guilds, factions, pets, stealing or beneficial acts.
+
+## Decision
+
+### 1. Notoriety is computed per viewer
+
+How a mobile looks depends on who looks: someone who attacked you is gray to you alone. So the shard no longer reads `WarMode.notoriety`; every packet with a notoriety byte or a name color is built for its viewer by `Law::notoriety(world, viewer, target, tick)`, in this order:
+
+1. **Murderer (red):** a person with 5 murders or more (`MURDERER_COUNT`), or an aggressive creature (RFC-0020), as OSI shows evil monsters.
+2. **Criminal (gray):** a mobile whose crime is fresh (§3).
+3. **Attackable (gray):** a creature whose body is not human (animals, monsters).
+4. **Attackable (gray), to this viewer only:** the target attacked the viewer, or the viewer attacked the target without crime, and that attack has not run out (§3).
+5. **Innocent (blue):** everyone else, guards included.
+
+`0x78` (MobileIncoming), `0x77` (MobileMoving), `0x22` (MoveAck) and the name over a clicked mobile use it. When a mobile's standing changes (it becomes or stops being a criminal or a murderer, a fight begins or runs out), the shard redraws it with `0x77` for everyone who sees it, its own player included (ClassicUO takes only the notoriety and flags from a `0x77` about the player itself).
+
+### 2. The murder count is world state
+
+`Murders { count }` is an instance-owned component on a mobile: saved, logged as facts and rewound. Only `GameCommand::CountMurder { murderer, victim }` (`CommandKind` 200) raises it, by one; the planner decides who counts, the command carries the result. Its actor is `murderer`. The count never decays yet (a follow-up).
+
+Everything else in this RFC is planner state, like RFC-0023's swing clocks: never saved or logged, and a restart forgives every crime and ends every fight.
+
+### 3. The law planner
+
+`law::Law` keeps, by serial:
+
+- **Criminals:** the tick each one's crime runs out, 2 minutes (`CRIMINAL_TICKS`, 2,400 ticks) after its last crime.
+- **Attacks:** for each pair (attacker, defender), when it runs out (2 minutes after its last blow, `AGGRESSION_TICKS`) and whether it was a crime.
+- **Corpses:** who may loot each person's corpse without crime.
+- **Guard windows:** the tick until which guards can be called on someone for a crime in town, 15 seconds (`GUARD_CALL_TICKS`).
+
+Only a person (a character, not a creature) commits crimes. Two acts are crimes:
+
+- **Attacking someone innocent to you** (step 5 above): choosing them as combatant (`0x05` accepted) and each swing at them. Each swing renews the attack. Fighting back against your attacker is no crime, since they are gray to you.
+- **Lifting anything out of the corpse of a person who died innocent**, unless it is your own, or you were fighting them when they died.
+
+A crime makes its doer a criminal (`You've committed a criminal act!!` the first time) for 2 minutes from the last one. Every tick the planner drops what ran out and the shard redraws whoever changed.
+
+### 4. Murders are counted at death
+
+When a person dies, every person whose criminal attack on the victim had not run out gets a `CountMurder`, as if the victim reported them all (ModernUO asks the victim with a gump; the gump is a follow-up). The murderer reads `You have been reported for murder!`, and at the fifth `You are now known as a murderer!`. The victim's fights end with its death, and the corpse remembers whether its owner died innocent and who was fighting it.
+
+### 5. Guarded areas
+
+`ShardConfig::guarded` lists rectangles of a facet (`GuardedArea`, `x2` and `y2` excluded, as ModernUO's regions). `uo-server` reads them from `[[guarded]]` tables; with no key it guards Britain on Felucca as ModernUO's `regions.json` draws it (`GuardedArea::britain`, six rectangles, the graveyard outside), `guarded = []` guards nowhere, and a `[test]` shard guards nowhere unless it asks.
+
+A crime committed while the doer or the victim stands in a guarded area opens the doer's guard window (`Guards can now be called on you!`, renewed by each crime) and its end says `Guards can no longer be called on you.`. A murderer who walks into a guarded area reads `Guards can now be called on you!` too.
+
+### 6. "guards"
+
+A living player inside a guarded area whose speech carries keyword `0x0007` (ClassicUO sends it for "guards") or the word itself calls the guards. Every mobile within 14 tiles of the caller (`GUARD_CALL_RANGE`) is a candidate when it is alive, not a guard, and either a criminal whose guard window is open, or, standing in a guarded area, a murderer or an aggressive creature. The caller can be one: a criminal who shouts "guards" gets its guard. Each candidate's window closes and a guard comes for it.
+
+### 7. Guards
+
+A guard is a creature with `Temper::Guard`, brought by logged commands, so a replay sees it come and go:
+
+1. `SpawnCreature` on the candidate's tile: "a guard", body `0x190`, range 0.
+2. `GiveWornItem` for full platemail (`0x1415`, `0x1411`, `0x1410`, `0x1414`, `0x1413`, `0x1412`) and a halberd (`0x143E`, two-handed).
+3. `Attack` on the candidate.
+
+In the combat planner a guard's swing never misses and its damage is every hit its target has left: one blow kills. A guard fights back when attacked (RFC-0023 §4), and attacking one is a crime. It never chases past `CHASE_RANGE`; a criminal who runs far enough gets away (a guard that teleports after its target is a follow-up).
+
+`guards::Guards` dismisses a guard 10 seconds (`GUARD_LINGER`) after it last had a combatant, with `GameCommand::DespawnCreature { mobile }` (`CommandKind` 201): the creature and all it wears leave the world, with no corpse; it is refused for anything that is not a creature. At boot every guard already in the world gets a full linger. A guard that dies leaves a corpse that decays at once, so its plate is never loot. Spawn rules may not use the guard temper.
+
+## Invariants
+
+1. The law changes the world only through `CountMurder`, and guards only through `SpawnCreature`, `GiveWornItem`, `Attack`, `Strike` and `DespawnCreature`, all applied by `apply_command` and replayed by the command replay.
+2. The law planner's work each tick is proportional to the criminals, fights, corpses and guard windows it holds, never to the mobiles in the world; it walks the mobiles near a caller only when someone calls the guards.
+3. Every notoriety byte and name color a player receives is computed for that player.
+4. A creature commits no crime and is counted no murder.
+
+## Alternatives rejected
+
+- **Saving the criminal flag and the attacks.** They last two minutes; saving them would add facts on every swing for state a restart can forgive. The murder count, which lasts, is saved.
+- **Keeping one notoriety per mobile in `WarMode`.** It cannot say "gray to you, blue to everyone else", which self-defense needs.
+- **Gray for every creature.** Monsters that attack on sight read as harmless; red tells a new player to run, as OSI does.
+- **Guards that patrol town.** Hundreds of standing guards would cost planner time all day for a rare event; a guard that appears on call costs nothing until then.
+
+## Follow-ups
+
+- The report-murder gump (`0x7C`-style menu or a server-driven gump) instead of the automatic report, and murder counts that decay with play time.
+- NPCs in town who call the guards themselves (ModernUO's fake call by a nearby human), once front 7 brings townsfolk and vendors; vendors that refuse murderers.
+- Guards for monsters that wander into town without a call, and guards that teleport after a fleeing criminal.
+- Beneficial acts (healing a criminal makes you one), stealing, and looting rights on creature corpses (who did the most damage).
+- The notoriety of corpses in their name color, and a confirmation before attacking an innocent (the client asks for it only when the server sends the flag).

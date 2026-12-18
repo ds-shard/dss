@@ -19,7 +19,7 @@ use uo_ecsr::{
     Amount, AuthoritySeal, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveRole, Creature,
     Crisis, CrisisStage, DamageRange, Dead, EquipSlot, Facing, HUNGER_MAX, Hue, Hunger, LiftOrigin,
     MATERIAL_SCALE_MAX, MAX_SEAL_QUALITY, MarkKind, MaterialProps, MaterialState, Mind, MindTier,
-    MirrorPhase, MirrorSpirit, Name, OPINION_MAX, OPINION_MIN, PlayerCharacter, Position,
+    MirrorPhase, MirrorSpirit, Murders, Name, OPINION_MAX, OPINION_MIN, PlayerCharacter, Position,
     RelationData, RelationKind, SkillValue, Skills, SnapshotComponent, StatLocks, Stats, Temper,
     TerrainMark, Vitals, WarMode, Weight,
 };
@@ -90,6 +90,9 @@ storage_names!(
         Layer::OuterTorso => "OuterTorso",
         Layer::OuterLegs => "OuterLegs",
         Layer::Mount => "Mount",
+        Layer::ShopBuy => "ShopBuy",
+        Layer::ShopResale => "ShopResale",
+        Layer::ShopSell => "ShopSell",
         Layer::Bank => "Bank",
     }
 );
@@ -426,6 +429,13 @@ struct PlayerCharacterJson {
 struct DeadJson {
     body: u16,
     hue: u16,
+}
+
+/// `{"count": 5}`: a mobile's murder count (RFC-0027).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MurdersJson {
+    count: u16,
 }
 
 /// `{"hunger": 14}`: how fed a mobile is, `0` (starving) to `20` (full).
@@ -943,6 +953,18 @@ impl ComponentJson for CreatureJson {
     }
 }
 
+impl ComponentJson for MurdersJson {
+    type Domain = Murders;
+
+    fn from_domain(value: &Murders) -> Self {
+        Self { count: value.count }
+    }
+
+    fn into_domain(self, _context: &str) -> Result<Murders, DbError> {
+        Ok(Murders { count: self.count })
+    }
+}
+
 impl ComponentJson for HungerJson {
     type Domain = Hunger;
 
@@ -1327,6 +1349,7 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::TerrainMark(value) => encode::<TerrainMarkJson>(value),
         SnapshotComponent::MirrorSpirit(value) => encode::<MirrorSpiritJson>(value),
         SnapshotComponent::Dead(value) => encode::<DeadJson>(value),
+        SnapshotComponent::Murders(value) => encode::<MurdersJson>(value),
         SnapshotComponent::Hunger(value) => encode::<HungerJson>(value),
         SnapshotComponent::StatLocks(value) => encode::<StatLocksJson>(value),
     }
@@ -1385,6 +1408,7 @@ pub(crate) fn decode_component(
             decode::<MirrorSpiritJson>(json, context).map(SnapshotComponent::MirrorSpirit)
         }
         "Dead" => decode::<DeadJson>(json, context).map(SnapshotComponent::Dead),
+        "Murders" => decode::<MurdersJson>(json, context).map(SnapshotComponent::Murders),
         "Hunger" => decode::<HungerJson>(json, context).map(SnapshotComponent::Hunger),
         "StatLocks" => decode::<StatLocksJson>(json, context).map(SnapshotComponent::StatLocks),
         other => Err(DbError::invalid(
@@ -1666,6 +1690,10 @@ mod tests {
             ),
             (WeightComponent(Weight(7)), r#"{"weight":7}"#),
             (
+                SnapshotComponent::Murders(Murders { count: 5 }),
+                r#"{"count":5}"#,
+            ),
+            (
                 StatsComponent(Stats {
                     str_val: 60,
                     dex_val: 50,
@@ -1856,6 +1884,7 @@ mod tests {
                 "MaterialState",
                 "Mind",
                 "MirrorSpirit",
+                "Murders",
                 "Name",
                 "Position",
                 "Stats",

@@ -150,7 +150,7 @@ impl ShardState {
     }
 
     /// The client version of `session`, for the packet layouts that depend on it.
-    fn version_of(&self, session: SessionId) -> ClientVersion {
+    pub(crate) fn version_of(&self, session: SessionId) -> ClientVersion {
         self.sessions
             .get(&session)
             .map_or(ClientVersion::DEFAULT_CLASSIC_UO, |s| s.client_version)
