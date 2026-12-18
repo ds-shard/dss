@@ -3469,9 +3469,10 @@ impl ShardState {
         self.announce_hits(&ghost).await;
     }
 
-    /// Resurrects `mobile` when it is a ghost within [`combat::ANKH_RANGE`] of an ankh, and
-    /// shows it: `0x2C` and `0x20` to its own player, `0x78` to everyone else, then `0xA1`.
-    /// Its player no longer sees the ghosts around it that do not manifest (`0x1D`).
+    /// Resurrects `mobile` when it is a ghost within [`combat::ANKH_RANGE`] of an ankh or
+    /// [`npcs::HEALER_RANGE`] of a healer (RFC-0026 §5), and shows it: the healer's line, then
+    /// `0x2C` and `0x20` to its own player, `0x78` to everyone else, then `0xA1`. Its player
+    /// no longer sees the ghosts around it that do not manifest (`0x1D`).
     async fn resurrect_near_ankh(&mut self, mobile: Serial) {
         if self.world.dead(mobile).is_none() {
             return;
@@ -3479,8 +3480,21 @@ impl ShardState {
         let Ok(ghost) = self.world.mobile_snapshot(mobile) else {
             return;
         };
-        if !combat::near_ankh(&self.world, &ghost) {
+        let healer = npcs::near(
+            &self.world,
+            &self.config.npcs,
+            NpcRole::Healer,
+            ghost.facet,
+            ghost.pos,
+            npcs::HEALER_RANGE,
+        )
+        .first()
+        .copied();
+        if healer.is_none() && !combat::near_ankh(&self.world, &ghost) {
             return;
+        }
+        if let Some(healer) = healer {
+            self.npc_say(healer, npcs::HEALER_LINE).await;
         }
         if self
             .apply_command(GameCommand::Resurrect { mobile })
@@ -5434,6 +5448,89 @@ mod tests {
         assert_eq!(told(&sent, bob_session, cy).0, "I");
         assert_eq!(told(&sent, ann_session, cy).0, "R");
         assert!(state.visible_to(cy_session, bob).is_some());
+        Ok(())
+    }
+
+    /// RFC-0026 §5: a ghost within four tiles of a healer comes back to life, and the healer
+    /// says so; with no healer at its post, the ghost stays dead.
+    #[tokio::test]
+    async fn a_healer_resurrects_a_ghost_nearby() -> Result<(), String> {
+        let (world, tick) = build_world(None, None, None).map_err(|e| e.to_string())?;
+        let (tx, mut rx) = mpsc::channel(4_096);
+        let mut config = ShardConfig::default();
+        let (facet, spawn) = config.spawn;
+        config.npcs = vec![NpcSpawn {
+            name: "Hal the healer".to_string(),
+            role: Some(NpcRole::Healer),
+            body: 0x0190,
+            hue: 0x83EA,
+            facet,
+            home: Point3D::new(spawn.x, spawn.y + 3, spawn.z),
+            range: 0,
+            outfit: default_outfit(0x0190),
+            sells: Vec::new(),
+        }];
+        let mut state = ShardState::new(
+            config,
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence {
+                db: None,
+                world,
+                tick,
+            },
+        );
+        let (ann_session, bob_session) = (SessionId(3), SessionId(4));
+        for (session, name) in [(ann_session, "Ann"), (bob_session, "Bob")] {
+            state
+                .handle_login_character(session, name.to_string(), 0)
+                .await;
+        }
+        let ann = *state.session_to_serial.get(&ann_session).ok_or("Ann")?;
+        let bob = *state.session_to_serial.get(&bob_session).ok_or("Bob")?;
+        let hits = state.world.vitals_of(bob).map_err(|e| e.to_string())?.hits;
+        state
+            .apply_command(GameCommand::Strike {
+                attacker: ann,
+                defender: bob,
+                damage: hits,
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        state.resurrect_near_ankh(bob).await;
+        assert!(
+            state.world.dead(bob).is_some(),
+            "no healer yet: Bob stays a ghost"
+        );
+
+        state.run_tick(0.05).await;
+        let healer = npcs::near(
+            &state.world,
+            &state.config.npcs,
+            NpcRole::Healer,
+            facet,
+            spawn,
+            npcs::HEALER_RANGE,
+        );
+        assert_eq!(healer.len(), 1, "Hal stands at his post");
+        while rx.try_recv().is_ok() {}
+        state.resurrect_near_ankh(bob).await;
+        assert!(state.world.dead(bob).is_none(), "Hal brings Bob back");
+        let mut heard = false;
+        let mut back = false;
+        while let Ok(command) = rx.try_recv() {
+            if let NetCommand::Send { session, packet } = command
+                && session == bob_session
+            {
+                heard |= matches!(&packet, ServerPacket::UnicodeMessage { serial, text, .. }
+                    if *serial == healer[0] && text == npcs::HEALER_LINE);
+                back |= matches!(packet, ServerPacket::DeathStatus { action: 1 });
+            }
+        }
+        assert!(
+            heard && back,
+            "Bob hears Hal ({heard}) and lives again ({back})"
+        );
         Ok(())
     }
 
