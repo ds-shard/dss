@@ -115,6 +115,26 @@ pub struct WareBought {
     pub at: Point3D,
 }
 
+/// Units a crafter uses up from one of its piles (RFC-0028 §3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnitsUsed {
+    /// The pile.
+    pub pile: Serial,
+    /// Units taken from it.
+    pub amount: u16,
+}
+
+/// The item a craft makes (RFC-0028 §3): one new item in a container the crafter carries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemMade {
+    /// Its item type.
+    pub item_type: String,
+    /// The container it goes into.
+    pub into: Serial,
+    /// Where it lies in that container's gump, in gump pixels.
+    pub at: Point3D,
+}
+
 /// A world-changing intent, applied at a tick boundary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GameCommand {
@@ -263,6 +283,17 @@ pub enum GameCommand {
         into: Serial,
         /// What it gets.
         wares: Vec<WareBought>,
+    },
+    /// A player crafts (RFC-0028 §3): `used` units leave its piles, and on a success `made`
+    /// is a new item in a container it carries. On a failure `made` is `None` and `used` is
+    /// what it lost. The shard rolled the craft and picked the piles and the spot.
+    Craft {
+        /// The crafter.
+        mobile: Serial,
+        /// Resources it uses up, pile by pile.
+        used: Vec<UnitsUsed>,
+        /// What it makes, if the craft succeeded.
+        made: Option<ItemMade>,
     },
     /// A player gathers a resource into its backpack (RFC-0028 §2): ore it mined or logs it
     /// chopped. The shard already checked the tile, the bank and the skill, and picked the
@@ -948,6 +979,7 @@ impl GameCommand {
             | Self::GrowHungry { mobile }
             | Self::Buy { buyer: mobile, .. }
             | Self::Gather { mobile, .. }
+            | Self::Craft { mobile, .. }
             | Self::LiftItem { mobile, .. }
             | Self::DropItem { mobile, .. }
             | Self::ReturnHeldItem { mobile }

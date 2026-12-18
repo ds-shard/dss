@@ -4,9 +4,9 @@ use rusqlite::Connection;
 use uo_ecsr::{
     CausalRecord, CharacterLook, CollectiveRole, CommandRejection, ComponentKind, CreatureStats,
     CrisisStage, DamageRange, DocumentPlacement, DropTarget, EcsrWorld, Fact, GameCommand,
-    GoldTaken, Hue, MarkKind, MaterialProps, MindAction, MindTier, RelationData, RelationKind,
-    RelationTarget, SnapshotComponent, SnapshotRelation, SocialRelation, Stats, StimulusKind,
-    Temper, WareBought, WornLook,
+    GoldTaken, Hue, ItemMade, MarkKind, MaterialProps, MindAction, MindTier, RelationData,
+    RelationKind, RelationTarget, SnapshotComponent, SnapshotRelation, SocialRelation, Stats,
+    StimulusKind, Temper, UnitsUsed, WareBought, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock, Stat};
 
@@ -1041,6 +1041,32 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             },
             Err(CommandRejection::Failed),
         ),
+        record(
+            GameCommand::Craft {
+                mobile,
+                used: vec![UnitsUsed {
+                    pile: Serial::new(0x4000_0003),
+                    amount: 9,
+                }],
+                made: Some(ItemMade {
+                    item_type: "Stool".to_string(),
+                    into: Serial::new(0x4000_0001),
+                    at: Point3D::new(60, 80, 0),
+                }),
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::Craft {
+                mobile,
+                used: vec![UnitsUsed {
+                    pile: Serial::new(0x4000_0003),
+                    amount: 4,
+                }],
+                made: None,
+            },
+            Ok(()),
+        ),
     ]
 }
 
@@ -1178,10 +1204,10 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             100, 102, 102, 103, 113, 113, 114, 115, 116, 200, 201, 117, 117, 118, 119, 101, 104,
             105, 106, 104, 107, 108, 109, 110, 111, 111, 112, 160, 161, 162, 163, 164, 140, 141,
             142, 143, 120, 121, 122, 123, 124, 125, 150, 151, 152, 153, 170, 171, 172, 180, 181,
-            182, 183, 190, 191, 210, 240, 240,
+            182, 183, 190, 191, 210, 240, 240, 241, 241,
         ]
     );
-    let payloads: Vec<String> = (1..=58).map(|id| payload_of(&db, id)).collect();
+    let payloads: Vec<String> = (1..=60).map(|id| payload_of(&db, id)).collect();
     assert_eq!(
         payloads,
         [
@@ -1304,6 +1330,12 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
                 r#"{"mobile":"0x00000001","item_type":"Log","amount":10,"into":"0x40000001","#,
                 r#""at":{"x":44,"y":65,"z":0},"result":"failed"}"#
             ),
+            concat!(
+                r#"{"mobile":"0x00000001","used":[{"pile":"0x40000003","amount":9}],"#,
+                r#""made":{"item_type":"Stool","into":"0x40000001","at":{"x":60,"y":80,"z":0}},"#,
+                r#""result":"ok"}"#
+            ),
+            r#"{"mobile":"0x00000001","used":[{"pile":"0x40000003","amount":4}],"result":"ok"}"#,
         ]
     );
     Ok(())

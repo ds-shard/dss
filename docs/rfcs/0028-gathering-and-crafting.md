@@ -1,7 +1,7 @@
 # RFC-0028: Gathering and Crafting
 
 - **Status:** Proposed (2026-12-18)
-- **Owner:** `uo-world` (`harvest.rs`: tools, tiles, banks, the timed swing; crafting), `uo-ecsr` (`Gather`), `uo-db` (the `Gather` payload)
+- **Owner:** `uo-world` (`harvest.rs`: tools, tiles, banks, the timed swing; `crafting.rs`: the craft menu and carpentry), `uo-ecsr` (`Gather`, `Craft`), `uo-db` (their payloads), `uo-protocol` (`0xB1`)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0015 §5 (skill gains), RFC-0021 (item types), RFC-0025 (stacks, weight), `docs/design/basic-uo-parity.md` front 15 and front 8 (the target cursor)
 
 ## Context
@@ -31,13 +31,19 @@ A new character with Mining finds a pickaxe in its pack, one with Lumberjacking 
 
 ### 3. Crafting
 
-Comes in the following PRs of front 15: a tool opens the classic craft menu (the gump), a pick checks the skill against the item's range, uses up the resources and puts the item in the backpack through one logged command. Carpentry from logs first, then smelting ore at a forge and blacksmithing from ingots.
+**The menu.** Double-clicking a carpentry tool the player carries (saw, dovetail saw, the planes, draw knife, froe, inshave, scorp) opens ModernUO's craft gump (`0xDD`, 530×437): the categories on the left, the items of the one picked on the right, a notice area, EXIT and MAKE LAST. Names are the client's clilocs. Buttons keep ModernUO's ids (`1 + kind + index × 7`: kind 0 a category, 1 an item, 6 the menu's own). The client answers with `0xB1`; the shard keeps which menu each session has open and ignores an answer to any other. Any reply button closes the gump in the client, so the shard sends it again after every answer but EXIT.
+
+**The recipes.** Carpentry before Age of Shadows, the items made of logs alone, in plain wood (ModernUO `DefCarpentry`): barrel staves and lid; foot stool, stool, chairs, bench, thrones, nightstand, tables; wooden box, crates, wooden chest; shepherd's crook, quarter staff, gnarled staff, wooden shield. Each needs a range of Carpentry and a number of logs from anywhere in the backpack. The items are built-in item types like ore and logs; their graphics make the containers open, and the staves and shield fight, as the existing tables say.
+
+**The craft.** Below the item's lowest skill the notice says so, as it does when the logs are too few. Otherwise the saw sounds and the craft is done 1.25 s later (25 ticks). The chance is a half at the lowest skill and grows to sure at the highest (ModernUO's `GetChanceAtMin` of 0.5), rolled from the crafter and the tick; the skill gains as any use. A success uses up the logs and puts the item in the backpack; a failure loses half of them, at least one ("You failed to create the item, and some of your materials are lost."). Both are one logged `GameCommand::Craft { mobile, used, made }` (op-log code 241): units leave the piles the shard picked, a pile used up whole is gone, and `made`, on a success, is one new item in a container the crafter carries. An item that would take the backpack past 550 stones is not made and nothing is lost. A new character with Carpentry starts with a saw.
 
 ## Invariants
 
 1. A tool gathers only what its tile gives, within reach, from a bank that holds enough (`a_miner_digs_ore_and_a_lumberjack_chops_logs_into_the_backpack`, `ore_lies_in_mountains_and_caves_and_wood_in_trees`).
 2. A bank empties and fills again only after its wait (`a_bank_empties_and_fills_again_after_its_wait`).
 3. Gathered units join only a carried stack of their type and hue with room, or make a new one, and a replay re-runs the logged `Gather` without rolling (`gathered_units_join_a_carried_stack_of_their_type_or_make_a_new_one`, the op-log round trip).
+4. A craft uses up only carried piles that hold the units and makes at most one item in a carried container, all or nothing (`a_crafter_uses_up_its_logs_and_makes_one_item_all_or_nothing`).
+5. The menu answers only the session that has it open; too little skill or wood changes nothing; a craft that succeeds makes the item after its time (`a_carpenter_makes_a_stool_from_logs_through_the_craft_menu`, `the_chance_is_a_half_at_the_lowest_skill_and_sure_at_the_highest`).
 
 ## Alternatives rejected
 
@@ -50,3 +56,5 @@ Comes in the following PRs of front 15: a tool opens the classic craft menu (the
 - Tools that wear out (`UsesRemaining`), and a hatchet equipped at character creation.
 - Fishing; skinning and carving corpses with a blade.
 - Items that do not fit dropped at the player's feet, as ModernUO's `PlaceAtFeetIfFull`.
+- Boards, exceptional quality and the maker's mark, colored woods, the item details page, LAST TEN, more pages, and items that need other resources (kegs, instruments, cloth).
+- Tailoring, tinkering and the other craft skills on the same menu.

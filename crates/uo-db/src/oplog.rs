@@ -30,9 +30,9 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uo_ecsr::{
     CausalRecord, CharacterLook, CommandRejection, ComponentKind, CreatureStats, DamageRange,
-    DocumentPlacement, DropTarget, Fact, GameCommand, GoldTaken, MATERIAL_SCALE_MAX, MindAction,
-    RelationKind, RelationTarget, SnapshotRelation, SocialRelation, Stats, StimulusKind,
-    WareBought, WorldSnapshot, WornLook,
+    DocumentPlacement, DropTarget, Fact, GameCommand, GoldTaken, ItemMade, MATERIAL_SCALE_MAX,
+    MindAction, RelationKind, RelationTarget, SnapshotRelation, SocialRelation, Stats,
+    StimulusKind, UnitsUsed, WareBought, WorldSnapshot, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, SKILL_COUNT, SkillLock, Stat};
 
@@ -308,6 +308,7 @@ enum CommandKind {
     Buy = 191,
     Teleport = 210,
     Gather = 240,
+    Craft = 241,
 }
 
 impl CommandKind {
@@ -343,6 +344,7 @@ impl CommandKind {
             GameCommand::SpawnNpc { .. } => Self::SpawnNpc,
             GameCommand::Buy { .. } => Self::Buy,
             GameCommand::Gather { .. } => Self::Gather,
+            GameCommand::Craft { .. } => Self::Craft,
             GameCommand::DefineItemType { .. } => Self::DefineItemType,
             GameCommand::SpawnItem { .. } => Self::SpawnItem,
             GameCommand::GiveWornItem { .. } => Self::GiveWornItem,
@@ -448,6 +450,7 @@ impl CommandKind {
             191 => Self::Buy,
             210 => Self::Teleport,
             240 => Self::Gather,
+            241 => Self::Craft,
             _ => return None,
         })
     }
@@ -1012,6 +1015,28 @@ struct GatherJson {
     joins: Option<String>,
     at: PointJson,
     result: String,
+}
+
+/// `{"mobile": "0x00000001", "used": [{"pile": "0x40000003", "amount": 9}], "made":
+/// {"item_type": "Stool", "into": "0x40000001", "at": {"x": 60, "y": 80, "z": 0}},
+/// "result": "ok"}` (`made` is omitted for a failure)
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CraftJson {
+    mobile: String,
+    used: Vec<GoldTakenJson>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    made: Option<ItemMadeJson>,
+    result: String,
+}
+
+/// `{"item_type": "Stool", "into": "0x40000001", "at": {"x": 60, "y": 80, "z": 0}}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ItemMadeJson {
+    item_type: String,
+    into: String,
+    at: PointJson,
 }
 
 /// `{"mobile": "0x00000001", "stam": 6, "result": "ok"}`
@@ -2296,6 +2321,22 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             at: (*at).into(),
             result,
         }),
+        GameCommand::Craft { mobile, used, made } => serde_json::to_vec(&CraftJson {
+            mobile: mobile.to_string(),
+            used: used
+                .iter()
+                .map(|taken| GoldTakenJson {
+                    pile: taken.pile.to_string(),
+                    amount: taken.amount,
+                })
+                .collect(),
+            made: made.as_ref().map(|made| ItemMadeJson {
+                item_type: made.item_type.clone(),
+                into: made.into.to_string(),
+                at: made.at.into(),
+            }),
+            result,
+        }),
         GameCommand::Tire { mobile, stam } => serde_json::to_vec(&TireJson {
             mobile: mobile.to_string(),
             stam: *stam,
@@ -3051,6 +3092,37 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                     into: serial(&json.into)?,
                     joins: json.joins.as_deref().map(serial).transpose()?,
                     at: json.at.into(),
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::Craft => {
+            let json: CraftJson = parse_payload(payload, context)?;
+            let used = json
+                .used
+                .iter()
+                .map(|taken| {
+                    Ok(UnitsUsed {
+                        pile: serial(&taken.pile)?,
+                        amount: taken.amount,
+                    })
+                })
+                .collect::<Result<_, DbError>>()?;
+            let made = json
+                .made
+                .map(|made| {
+                    Ok::<_, DbError>(ItemMade {
+                        item_type: made.item_type,
+                        into: serial(&made.into)?,
+                        at: made.at.into(),
+                    })
+                })
+                .transpose()?;
+            CommandRecord {
+                command: GameCommand::Craft {
+                    mobile: serial(&json.mobile)?,
+                    used,
+                    made,
                 },
                 result: result(&json.result)?,
             }

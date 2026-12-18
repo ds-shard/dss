@@ -8,7 +8,9 @@ use thiserror::Error;
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock, Stat};
 
 use crate::chemistry::{PARCHMENT_PROPS, SEEDED_MATERIALS, WAX_PROPS};
-use crate::command::{DocumentPlacement, GoldTaken, SocialRelation, WareBought};
+use crate::command::{
+    DocumentPlacement, GoldTaken, ItemMade, SocialRelation, UnitsUsed, WareBought,
+};
 use crate::components::{
     AlliedWith, Amount, AuthoritySeal, BackedBy, Body, ChronicleEntry, ClaimRecord, Collective,
     CollectiveMember, CollectiveRole, CollectiveTag, ContainedIn, Creature, Crisis, CrisisStage,
@@ -3470,23 +3472,8 @@ impl EcsrWorld {
             }),
         };
         carried(self, into)?;
-        for (i, payment) in paid.iter().enumerate() {
-            carried(self, payment.pile)?;
-            let owed: u32 = paid[..=i]
-                .iter()
-                .filter(|p| p.pile == payment.pile)
-                .map(|p| u32::from(p.amount))
-                .sum();
-            if payment.amount == 0 {
-                return Err(EcsrError::ZeroAmount);
-            }
-            if owed > u32::from(self.item_stack(payment.pile)?.amount) {
-                return Err(EcsrError::TooFewUnits {
-                    item: payment.pile,
-                    amount: payment.amount,
-                });
-            }
-        }
+        let taken: Vec<(Serial, u16)> = paid.iter().map(|p| (p.pile, p.amount)).collect();
+        self.check_units(buyer, &taken)?;
         for ware in wares {
             if !self.is_spawnable_item(&ware.item_type) {
                 return Err(EcsrError::NotAnItemType(ware.item_type.clone()));
@@ -3495,19 +3482,95 @@ impl EcsrWorld {
                 return Err(EcsrError::ZeroAmount);
             }
         }
-        for payment in paid {
-            let id = self.require_item(payment.pile)?;
-            let left = self.item_stack(payment.pile)?.amount - payment.amount;
-            if left == 0 {
-                self.despawn(payment.pile)?;
-            } else {
-                self.set_amount(payment.pile, id, left);
-            }
-        }
+        self.take_units(&taken)?;
         wares
             .iter()
             .map(|ware| self.spawn_item_in(&ware.item_type, into, ware.at, ware.amount, None))
             .collect()
+    }
+
+    /// Checks that `owner` carries every pile of `taken` and that each holds the units taken
+    /// from it, counting a pile named twice once for both.
+    fn check_units(&self, owner: Serial, taken: &[(Serial, u16)]) -> Result<(), EcsrError> {
+        for (i, &(pile, amount)) in taken.iter().enumerate() {
+            match self.item_root(pile)? {
+                ItemRoot::Worn { mobile, .. } if mobile == owner => {}
+                _ => {
+                    return Err(EcsrError::NotCarried {
+                        mobile: owner,
+                        item: pile,
+                    });
+                }
+            }
+            if amount == 0 {
+                return Err(EcsrError::ZeroAmount);
+            }
+            let owed: u32 = taken[..=i]
+                .iter()
+                .filter(|(p, _)| *p == pile)
+                .map(|(_, n)| u32::from(*n))
+                .sum();
+            if owed > u32::from(self.item_stack(pile)?.amount) {
+                return Err(EcsrError::TooFewUnits { item: pile, amount });
+            }
+        }
+        Ok(())
+    }
+
+    /// Takes the units [`Self::check_units`] checked; a pile taken whole is gone.
+    fn take_units(&mut self, taken: &[(Serial, u16)]) -> Result<(), EcsrError> {
+        for &(pile, amount) in taken {
+            let id = self.require_item(pile)?;
+            let left = self.item_stack(pile)?.amount - amount;
+            if left == 0 {
+                self.despawn(pile)?;
+            } else {
+                self.set_amount(pile, id, left);
+            }
+        }
+        Ok(())
+    }
+
+    /// `mobile` crafts (RFC-0028 §3): `used` units leave its piles (a pile used up whole is
+    /// gone) and `made`, when given, becomes one new item in a container it carries. Every pile
+    /// and the container must be worn by the crafter or inside what it wears. Nothing changes
+    /// unless all of it can be done. Returns the new item.
+    ///
+    /// # Errors
+    ///
+    /// [`EcsrError::Dead`] for a ghost, [`EcsrError::NotCarried`] for a pile or container it
+    /// does not carry, [`EcsrError::TooFewUnits`] for a pile used past what it holds,
+    /// [`EcsrError::ZeroAmount`] for an empty use, [`EcsrError::NotAnItemType`] for an item
+    /// no type names, and the lookup errors.
+    pub fn craft(
+        &mut self,
+        mobile: Serial,
+        used: &[UnitsUsed],
+        made: Option<&ItemMade>,
+    ) -> Result<Option<Serial>, EcsrError> {
+        self.require_mobile(mobile)?;
+        if self.dead(mobile).is_some() {
+            return Err(EcsrError::Dead(mobile));
+        }
+        let taken: Vec<(Serial, u16)> = used.iter().map(|u| (u.pile, u.amount)).collect();
+        self.check_units(mobile, &taken)?;
+        if let Some(made) = made {
+            match self.item_root(made.into)? {
+                ItemRoot::Worn { mobile: wearer, .. } if wearer == mobile => {}
+                _ => {
+                    return Err(EcsrError::NotCarried {
+                        mobile,
+                        item: made.into,
+                    });
+                }
+            }
+            if !self.is_spawnable_item(&made.item_type) {
+                return Err(EcsrError::NotAnItemType(made.item_type.clone()));
+            }
+        }
+        self.take_units(&taken)?;
+        made.map(|made| self.spawn_item_in(&made.item_type, made.into, made.at, 1, None))
+            .transpose()
     }
 
     /// `mobile` gathers `amount` units of `item_type` into `into`, a container it carries
@@ -5947,6 +6010,54 @@ mod tests {
         assert!(matches!(err, Err(EcsrError::NotCarried { .. })));
         assert_eq!(w.items_in_container(pack).expect("pack"), vec![ore]);
         assert_eq!(w.amount_of(ore), Ok(3));
+    }
+
+    #[test]
+    fn a_crafter_uses_up_its_logs_and_makes_one_item_all_or_nothing() {
+        let mut w = EcsrWorld::new();
+        for (name, graphic) in [("Log", 0x1BDD), ("Stool", 0x0A2A)] {
+            w.define_item_type(name, &[SnapshotComponent::Body(Body(graphic))])
+                .expect("type");
+        }
+        let carpenter = w
+            .spawn_mobile("Jo", Some("Human"), Facet::Felucca, felucca(50, 50), None)
+            .expect("spawn");
+        let pack = w.spawn_item("Pack", None, Some(0x0E75)).expect("pack");
+        w.equip_item(pack, carpenter, Layer::Backpack)
+            .expect("equip");
+        let spot = Point3D::new(60, 80, 0);
+        let logs = w
+            .gather(carpenter, "Log", 10, pack, None, spot)
+            .expect("logs");
+        let used = |amount| UnitsUsed { pile: logs, amount };
+        let stool = ItemMade {
+            item_type: "Stool".to_string(),
+            into: pack,
+            at: spot,
+        };
+
+        let made = w
+            .craft(carpenter, &[used(9)], Some(&stool))
+            .expect("a stool");
+        let Some(made) = made else {
+            panic!("a success makes an item");
+        };
+        assert_eq!(w.item_graphic(made), Ok(0x0A2A));
+        assert_eq!(w.amount_of(logs), Ok(1));
+        // Too few logs, or an item no type names: nothing changes.
+        let err = w.craft(carpenter, &[used(9)], Some(&stool));
+        assert!(matches!(err, Err(EcsrError::TooFewUnits { .. })));
+        let chair = ItemMade {
+            item_type: "Chair".to_string(),
+            ..stool.clone()
+        };
+        let err = w.craft(carpenter, &[used(1)], Some(&chair));
+        assert!(matches!(err, Err(EcsrError::NotAnItemType(_))));
+        assert_eq!(w.amount_of(logs), Ok(1));
+        // A failure loses the logs and makes nothing; the last log leaves the pack.
+        assert_eq!(w.craft(carpenter, &[used(1)], None), Ok(None));
+        assert!(!w.contains(logs));
+        assert_eq!(w.items_in_container(pack).expect("pack"), vec![made]);
     }
 
     #[test]
