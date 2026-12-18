@@ -306,6 +306,7 @@ enum CommandKind {
     DespawnCreature = 201,
     SpawnNpc = 190,
     Buy = 191,
+    Teleport = 210,
 }
 
 impl CommandKind {
@@ -336,6 +337,7 @@ impl CommandKind {
             GameCommand::Restore { .. } => Self::Restore,
             GameCommand::Eat { .. } => Self::Eat,
             GameCommand::GrowHungry { .. } => Self::GrowHungry,
+            GameCommand::Teleport { .. } => Self::Teleport,
             GameCommand::SpawnCreature { .. } => Self::SpawnCreature,
             GameCommand::SpawnNpc { .. } => Self::SpawnNpc,
             GameCommand::Buy { .. } => Self::Buy,
@@ -442,6 +444,7 @@ impl CommandKind {
             201 => Self::DespawnCreature,
             190 => Self::SpawnNpc,
             191 => Self::Buy,
+            210 => Self::Teleport,
             _ => return None,
         })
     }
@@ -914,6 +917,16 @@ struct CountMurderJson {
 #[serde(deny_unknown_fields)]
 struct DespawnCreatureJson {
     mobile: String,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "facet": 0, "to": {"x": 5394, "y": 127, "z": 0}, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TeleportJson {
+    mobile: String,
+    facet: u8,
+    to: PointJson,
     result: String,
 }
 
@@ -2176,6 +2189,12 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             mobile: mobile.to_string(),
             result,
         }),
+        GameCommand::Teleport { mobile, facet, to } => serde_json::to_vec(&TeleportJson {
+            mobile: mobile.to_string(),
+            facet: facet.id(),
+            to: (*to).into(),
+            result,
+        }),
         GameCommand::SpawnItemIn {
             item_type,
             container,
@@ -2886,6 +2905,19 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
             CommandRecord {
                 command: GameCommand::Resurrect {
                     mobile: serial(&json.mobile)?,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::Teleport => {
+            let json: TeleportJson = parse_payload(payload, context)?;
+            let facet = Facet::from_id(json.facet)
+                .ok_or_else(|| context.error(format_args!("unknown facet {}", json.facet)))?;
+            CommandRecord {
+                command: GameCommand::Teleport {
+                    mobile: serial(&json.mobile)?,
+                    facet,
+                    to: json.to.into(),
                 },
                 result: result(&json.result)?,
             }

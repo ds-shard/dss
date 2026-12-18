@@ -1,7 +1,7 @@
 # RFC-0024: A World to Walk
 
 - **Status:** Proposed (2026-12-17)
-- **Owner:** `uo-world` (regions, the sky planner, doors), `uo-protocol` (`0x4F`, `0x4E`, `0xBC`, `0x6D`, `0x65`), `uo-server` (`season`, `light`, `weather`)
+- **Owner:** `uo-world` (regions, the sky planner, doors, teleporters, the `Teleport` command), `uo-db` (its op-log code, 210), `uo-protocol` (`0x4F`, `0x4E`, `0xBC`, `0x6D`, `0x65`), `uo-server` (`season`, `light`, `weather`)
 - **Depends on:** RFC-0008 (the tick is the clock; planners are never saved), RFC-0014 (what is in view), RFC-0021 (items on the ground)
 - **Front:** 10 of [Basic UO Parity](../design/basic-uo-parity.md)
 
@@ -47,9 +47,18 @@ A door reaches a client with the ground items in view, as a `0x1A`/`0xF3` World 
 
 Which doors stand open is kept in `ShardState`, not in the world: it is not saved or logged, and every door is closed when the shard starts. Nothing in the world reads it, since the server does not check a step against items yet; the client already refuses to walk into a closed door. Rejected: doors as world items with a door component and `OpenDoor`/`CloseDoor` commands. That is where doors go once something in the game depends on them (locks and keys, houses, a step blocked by a closed door), and the table here becomes the placements that create them.
 
+### 5. Teleporters
+
+`teleporters.rs` holds the teleporters of ModernUO's `Distribution/Data/teleporters.json` on Felucca and Trammel, as its `[TelGen` places them: the stairs, ladders and holes of the dungeons and their entrances, about 900 tiles, each a source tile with its height and a destination on the same facet (an entry marked `back` adds the way back; a later entry replaces an earlier one on its tile within 12 Z, as `GenTeleporter` deletes those). Moongates, which ask where to go, are not here: they need a gump and come in their own part. The table is compiled in and read-only, and a teleporter is not an item and never reaches a client.
+
+After each accepted step of a player, the shard looks for a teleporter on the tile it reached, from its height up to 14 above it, as ModernUO's `Mobile.Move` hands a mobile to an item at its Z or less than 15 above. Where it finds one it applies `GameCommand::Teleport { mobile, facet, to }`, a logged command (op-log code 210) that moves the mobile with `set_mobile_position`, so a replay puts it where the shard did. The client is told where it now stands with `0x20` (after `0xBF` 8 when the facet changes), which also restarts the step sequence at 0 on both sides; the players around the old and the new place see it leave and arrive as after any step, and its light, music and weather are sent if they changed. Only a player's step looks for a teleporter: creatures keep to their side, as ModernUO's teleporters do by default, and arriving on a teleporter takes nothing, so a destination next to a way back does not bounce.
+
+Rejected: teleporters as world items with a destination component. As with the doors, they become items when something can change them (a gate a player opens, a moongate cast by a spell).
+
 ## Invariants
 
 1. The sky never changes the world: light, season, music, weather and region are computed from the tick, the configuration and a mobile's position, and nothing about them is saved or logged.
 2. A client is sent `0x4F` only when its level differs from the last one it got, and `0x6D` only when its region's music differs from the last tune it got.
 3. Rain and snow never fall in a dungeon or outside Felucca and Trammel.
 4. A door serial never names a world item, and no one can lift a door.
+5. A teleporter moves a mobile only through the logged `Teleport` command, and only on a player's accepted step.

@@ -322,6 +322,12 @@ pub(crate) fn execute(
             defender,
             damage,
         } => strike(world, *attacker, *defender, *damage).map_err(|err| failed(command, &err)),
+        GameCommand::Teleport { mobile, facet, to } => {
+            world
+                .set_mobile_position(*mobile, *facet, *to)
+                .map_err(|err| failed(command, &err))?;
+            Ok(None)
+        }
         GameCommand::Resurrect { mobile } => resurrect(world, *mobile)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
