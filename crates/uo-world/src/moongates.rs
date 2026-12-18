@@ -15,7 +15,7 @@ use uo_net::SessionId;
 use uo_protocol::{GroundItem, ServerPacket, WorldItemLayout};
 use uo_types::{Facet, Point3D, Serial};
 
-use crate::{DEFAULT_AOI_RANGE, ShardState};
+use crate::{DEFAULT_AOI_RANGE, ShardState, law};
 
 /// The serial of the first gate of the first list; gate `entry` of list `list` is
 /// `FIRST_SERIAL + list * 100 + entry`. Below the doors' `0x7FFF_0000`.
@@ -213,28 +213,33 @@ pub(crate) fn at(facet: Facet, pos: Point3D) -> Option<Gate> {
 /// The `0xDD` layout of the list a gate on `facet` opens (ModernUO `MoongateGump`): a tab per
 /// facet down the left, in [`LISTS`] order, each opening its page of radio buttons, with the
 /// player's own facet's page first; OKAY (button `1`) and CANCEL (`0`). A radio's switch id is
-/// `list * 100 + entry`, so the answer names a gate whatever page it was on.
-pub(crate) fn layout(facet: Facet) -> String {
-    let mut order: Vec<usize> = (0..LISTS.len()).collect();
-    if let Some(own) = LISTS.iter().position(|l| l.facet == facet) {
+/// `list * 100 + entry`, so the answer names a gate whatever page it was on. A murderer sees
+/// only Felucca's list (ModernUO `PMList.RedLists`).
+pub(crate) fn layout(facet: Facet, murderer: bool) -> String {
+    let shown: Vec<usize> = (0..LISTS.len())
+        .filter(|&list| allowed(list, murderer))
+        .collect();
+    let mut order = shown.clone();
+    if let Some(own) = order.iter().position(|&l| LISTS[l].facet == facet) {
         order.swap(0, own);
     }
     let page_of = |list: usize| order.iter().position(|&l| l == list).unwrap_or(0) + 1;
+    let slot_of = |list: usize| shown.iter().position(|&l| l == list).unwrap_or(0);
     let mut out = String::from("{ page 0 }{ resizepic 0 0 5054 380 280 }");
     out.push_str("{ button 10 210 4005 4007 1 0 1 }{ xmfhtmlgump 45 210 140 25 1011036 0 0 }");
     out.push_str("{ button 10 235 4005 4007 1 0 0 }{ xmfhtmlgump 45 235 140 25 1011012 0 0 }");
     out.push_str("{ xmfhtmlgump 5 5 200 20 1012011 0 0 }");
-    for (slot, list) in LISTS.iter().enumerate() {
-        let y = 35 + slot * 25;
+    for &list in &shown {
+        let y = 35 + slot_of(list) * 25;
         out.push_str(&format!(
             "{{ button 10 {y} 2117 2118 0 {} 0 }}{{ xmfhtmlgump 30 {y} 150 20 {} 0 0 }}",
-            page_of(slot),
-            list.tab
+            page_of(list),
+            LISTS[list].tab
         ));
     }
     for &list in &order {
         let l = &LISTS[list];
-        let y = 35 + list * 25;
+        let y = 35 + slot_of(list) * 25;
         out.push_str(&format!(
             "{{ page {} }}{{ button 10 {y} 2117 2118 0 {} 0 }}{{ xmfhtmlgump 30 {y} 150 20 {} 0 0 }}",
             page_of(list),
@@ -253,13 +258,28 @@ pub(crate) fn layout(facet: Facet) -> String {
     out
 }
 
+/// Whether a player may travel to list `list`'s gates: a murderer only to Felucca's.
+fn allowed(list: usize, murderer: bool) -> bool {
+    !murderer || LISTS.get(list).is_some_and(|l| l.facet == Facet::Felucca)
+}
+
 impl ShardState {
     /// Opens gate `gate`'s list for the player on `session`, with the gate's sound to those
     /// near it, and remembers which gate it was opened at.
+    /// A criminal or a player in the heat of a fight is told why and gets no list (ModernUO
+    /// `PublicMoongate.UseGate`).
     pub(crate) async fn open_moongate(&mut self, session: SessionId, gate: Gate) {
         let Some((facet, at)) = gate.place() else {
             return;
         };
+        let Some(&own) = self.session_to_serial.get(&session) else {
+            return;
+        };
+        if let Some(why) = self.cannot_flee(own) {
+            self.tell(session, why).await;
+            return;
+        }
+        let murderer = law::is_murderer(&self.world, own);
         self.sessions.entry(session).or_default().moongate = Some(gate);
         self.send_packet(
             session,
@@ -268,7 +288,7 @@ impl ShardState {
                 gump_id: GUMP_ID,
                 x: GUMP_AT.0,
                 y: GUMP_AT.1,
-                layout: layout(facet),
+                layout: layout(facet, murderer),
                 texts: Vec::new(),
             },
         )
@@ -282,6 +302,18 @@ impl ShardState {
             self.open_moongate(session, gate).await;
         } else {
             self.tell(session, "That is too far away.").await;
+        }
+    }
+
+    /// Why `mobile` cannot leave through a gate now, if it cannot: it is a criminal, or it
+    /// struck or was struck by a person in the last [`law::COMBAT_HEAT_TICKS`].
+    fn cannot_flee(&self, mobile: Serial) -> Option<&'static str> {
+        if self.law.is_criminal(mobile, self.tick) {
+            Some("Thou'rt a criminal and cannot escape so easily.")
+        } else if self.law.in_combat_heat(&self.world, mobile, self.tick) {
+            Some("Wouldst thou flee during the heat of battle??")
+        } else {
+            None
         }
     }
 
@@ -319,11 +351,10 @@ impl ShardState {
         if button != 1 {
             return;
         }
-        let Some((to_facet, to)) = switches
-            .first()
-            .and_then(|&id| Gate::from_switch(id))
-            .and_then(Gate::place)
-        else {
+        let Some(picked) = switches.first().and_then(|&id| Gate::from_switch(id)) else {
+            return;
+        };
+        let Some((to_facet, to)) = picked.place() else {
             return;
         };
         if !self.near_gate(session, gate) {
@@ -334,6 +365,15 @@ impl ShardState {
         let Some(&own) = self.session_to_serial.get(&session) else {
             return;
         };
+        if !allowed(picked.list, law::is_murderer(&self.world, own)) {
+            self.tell(session, "You are not allowed to travel there.")
+                .await;
+            return;
+        }
+        if let Some(why) = self.cannot_flee(own) {
+            self.tell(session, why).await;
+            return;
+        }
         let Ok(before) = self.world.mobile_snapshot(own) else {
             return;
         };
@@ -436,7 +476,7 @@ mod tests {
 
     #[test]
     fn the_list_opens_on_the_players_own_facet() {
-        let felucca = layout(Facet::Felucca);
+        let felucca = layout(Facet::Felucca, false);
         // Felucca is page 1, Trammel page 2; the tabs stay in ModernUO's order.
         assert!(
             felucca.contains(
@@ -454,7 +494,7 @@ mod tests {
                 "{ radio 200 235 210 211 0 108 }{ xmfhtmlgump 225 235 150 20 1019001 0 0 }"
             )
         );
-        let trammel = layout(Facet::Trammel);
+        let trammel = layout(Facet::Trammel, false);
         assert!(trammel.contains("{ page 1 }{ button 10 35 2117 2118 0 1 0 }"));
         assert!(
             trammel.contains(
@@ -466,5 +506,22 @@ mod tests {
             Some(Facet::Felucca)
         );
         assert_eq!(Gate::from_switch(9), None);
+    }
+
+    #[test]
+    fn a_murderer_sees_only_felucca() {
+        let red = layout(Facet::Trammel, true);
+        assert!(
+            red.contains(
+                "{ button 10 35 2117 2118 0 1 0 }{ xmfhtmlgump 30 35 150 20 1012001 0 0 }"
+            )
+        );
+        assert!(red.contains("{ page 1 }{ button 10 35 2117 2118 0 1 0 }"));
+        assert!(!red.contains("1012000"), "no Trammel tab");
+        assert!(!red.contains("{ page 2 }"));
+        assert!(!red.contains("{ radio 200 35 210 211 0 0 }"));
+        assert!(allowed(1, true));
+        assert!(!allowed(0, true));
+        assert!(allowed(0, false));
     }
 }

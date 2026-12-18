@@ -2606,7 +2606,8 @@ impl ShardState {
     /// Moves a player at once to `to` on `facet`, as a teleporter or a moongate does (RFC-0024
     /// §5, §6): the move is logged as a [`GameCommand::Teleport`], the client is told where it
     /// now stands (`0x20`, after `0xBF` 8 when the facet changed), and the world around it, its
-    /// light, music and weather are brought up to date as for any move. `in_view_before` and
+    /// light, music and weather are brought up to date as for any move: an open bank box far behind
+    /// closes, and a murderer arriving in a guarded town is warned. `in_view_before` and
     /// `items_before` are what it saw before. Whether it moved.
     async fn move_player(
         &mut self,
@@ -2617,7 +2618,11 @@ impl ShardState {
         in_view_before: &BTreeSet<Serial>,
         items_before: &BTreeSet<Serial>,
     ) -> bool {
-        let from_facet = self.world.mobile_snapshot(serial).map(|s| s.facet).ok();
+        let from = self
+            .world
+            .mobile_snapshot(serial)
+            .map(|s| (s.facet, s.pos))
+            .ok();
         if let Err(err) = self.apply_command(GameCommand::Teleport {
             mobile: serial,
             facet,
@@ -2633,7 +2638,7 @@ impl ShardState {
                 return false;
             }
         };
-        if from_facet != Some(snapshot.facet) {
+        if from.map(|(facet, _)| facet) != Some(snapshot.facet) {
             self.send_packet(
                 session,
                 ServerPacket::MapChange {
@@ -2644,8 +2649,12 @@ impl ShardState {
         }
         self.send_draw_game_player(session, &snapshot).await;
         self.announce_move(serial, in_view_before).await;
+        self.close_bank_if_far(session, serial).await;
         self.refresh_items_in_view(session, items_before, &snapshot)
             .await;
+        if let Some(before) = from {
+            self.warn_murderer_entering(serial, before, &snapshot).await;
+        }
         self.send_light(session, &snapshot).await;
         self.send_music(session, &snapshot).await;
         self.send_weather(session, &snapshot).await;

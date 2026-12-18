@@ -61,8 +61,11 @@ Rejected: teleporters as world items with a destination component. As with the d
 
 Stepping into a gate (at its Z or up to 14 below it, as for a teleporter) or double-clicking one from the next tile opens its list: a `0xDD` gump laid out as ModernUO's `MoongateGump`, a tab per facet with the player's own facet's page open, a radio per destination and OKAY and CANCEL, with the gate's sound `0x20E`. `SessionState::moongate` remembers the gate. A radio's switch id is `100 × list + entry`, so the answer, `0xB1`, names a destination whatever page it was on. OKAY with a destination moves the player there with the logged `Teleport` of §5 and plays `0x1FE` at the far gate, if it still stands within a tile of the gate it opened the list at ("You are too far away to use the gate.") and is not already by the destination ("You are already there."). An answer to a list the session was not sent, a second answer, CANCEL or OKAY with nothing picked does nothing.
 
-Not yet: ModernUO also refuses criminals, a player in combat and one casting, and sends a murderer to Felucca only. Those wait for notoriety (front 11) and spells (front 9). Nothing travels with the player yet, since there are no pets.
+A criminal, or a player that struck a person or was struck by one in the last 30 seconds (ModernUO `SpellHelper.CheckCombat`, kept from RFC-0027's aggressions), gets no list ("Thou'rt a criminal and cannot escape so easily.", "Wouldst thou flee during the heat of battle??"), and the same is checked again on the answer. A murderer's list has only Felucca's tab (ModernUO `PMList.RedLists`), and an answer naming a Trammel gate is refused ("You are not allowed to travel there."). Arriving through a gate or a teleporter closes a bank box left far behind and warns a murderer that walks into a guarded town, as a step does.
 
+Not yet: ModernUO also refuses a player that is casting; that waits for spells (front 9). Nothing travels with the player yet, since there are no pets.
+
+## Invariants
 
 1. The sky never changes the world: light, season, music, weather and region are computed from the tick, the configuration and a mobile's position, and nothing about them is saved or logged.
 2. A client is sent `0x4F` only when its level differs from the last one it got, and `0x6D` only when its region's music differs from the last tune it got.
