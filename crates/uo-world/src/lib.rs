@@ -9312,7 +9312,10 @@ mod tests {
         while maybe_packet(&mut reader).await?.is_some() {}
 
         send(&mut reader, &ClientPacket::AttackRequest { serial: banker }).await?;
-        let packets = drain(&mut reader).await?;
+        let packets = drain_through(&mut reader, |p| {
+            matches!(p, ServerPacket::ChangeCombatant { .. })
+        })
+        .await?;
         assert!(
             packets.iter().any(|p| matches!(
                 p,
@@ -9322,7 +9325,10 @@ mod tests {
         );
 
         say(&mut reader, "Bank, please").await?;
-        let packets = drain(&mut reader).await?;
+        let packets = drain_through(&mut reader, |p| {
+            matches!(p, ServerPacket::OpenContainer { .. })
+        })
+        .await?;
         let bank = packets
             .iter()
             .find_map(|p| match p {
@@ -9358,7 +9364,11 @@ mod tests {
         );
 
         say(&mut reader, "balance").await?;
-        let packets = drain(&mut reader).await?;
+        let packets = drain_through(
+            &mut reader,
+            |p| matches!(p, ServerPacket::UnicodeMessage { serial, .. } if *serial == banker),
+        )
+        .await?;
         assert!(
             packets.iter().any(|p| matches!(
                 p,
@@ -9381,7 +9391,11 @@ mod tests {
             )
             .await?;
         }
-        let packets = drain(&mut reader).await?;
+        let packets = drain_through(
+            &mut reader,
+            |p| matches!(p, ServerPacket::RemoveEntity { serial } if *serial == bank),
+        )
+        .await?;
         assert!(
             packets.iter().any(|p| matches!(
                 p,
@@ -9397,7 +9411,10 @@ mod tests {
             .write_all(&lift)
             .await
             .map_err(|e| e.to_string())?;
-        let packets = drain(&mut reader).await?;
+        let packets = drain_through(&mut reader, |p| {
+            matches!(p, ServerPacket::LiftReject { .. })
+        })
+        .await?;
         assert!(!lift_rejects(&packets).is_empty(), "{packets:?}");
         shard.shutdown_and_wait().await;
         drop(dir);
@@ -9490,7 +9507,10 @@ mod tests {
         while maybe_packet(&mut reader).await?.is_some() {}
 
         say(&mut reader, "I'd like to buy").await?;
-        let packets = drain(&mut reader).await?;
+        let packets = drain_through(&mut reader, |p| {
+            matches!(p, ServerPacket::OpenContainer { .. })
+        })
+        .await?;
         let shop_layers: Vec<(Layer, Serial)> = packets
             .iter()
             .filter_map(|p| match p {
@@ -9543,7 +9563,11 @@ mod tests {
         );
 
         order(&mut reader, vendor, &[(torches, 2)]).await?;
-        let packets = drain(&mut reader).await?;
+        let packets = drain_through(
+            &mut reader,
+            |p| matches!(p, ServerPacket::UnicodeMessage { serial, .. } if *serial == vendor),
+        )
+        .await?;
         assert!(
             packets.iter().any(|p| matches!(
                 p,
@@ -9560,7 +9584,10 @@ mod tests {
         lift_part_and_drop(&mut reader, ver, pile, 30, ann.serial, (0xFFFF, 0xFFFF)).await?;
         drain_through(&mut reader, |p| matches!(p, ServerPacket::DropAck)).await?;
         order(&mut reader, vendor, &[(torches, 5)]).await?;
-        let packets = drain(&mut reader).await?;
+        let packets = drain_through(&mut reader, |p| {
+            matches!(p, ServerPacket::EndVendorBuy { .. })
+        })
+        .await?;
         assert!(
             packets.iter().any(|p| matches!(
                 p,
@@ -9590,7 +9617,10 @@ mod tests {
             },
         )
         .await?;
-        let packets = drain(&mut reader).await?;
+        let packets = drain_through(&mut reader, |p| {
+            matches!(p, ServerPacket::ContainerContents { .. })
+        })
+        .await?;
         let inside: Vec<(u16, u16)> = packets
             .iter()
             .find_map(|p| match p {
@@ -9608,7 +9638,10 @@ mod tests {
         assert!(inside.contains(&(0x0EED, 6)), "{inside:?}");
 
         say(&mut reader, "buy").await?;
-        let packets = drain(&mut reader).await?;
+        let packets = drain_through(&mut reader, |p| {
+            matches!(p, ServerPacket::OpenContainer { .. })
+        })
+        .await?;
         let shown = packets
             .iter()
             .find_map(|p| match p {
@@ -9621,7 +9654,11 @@ mod tests {
         assert_eq!(shown, [boulders], "the torches are sold out");
 
         order(&mut reader, vendor, &[(boulders, 2)]).await?;
-        let packets = drain(&mut reader).await?;
+        let packets = drain_through(
+            &mut reader,
+            |p| matches!(p, ServerPacket::UnicodeMessage { serial, .. } if *serial == vendor),
+        )
+        .await?;
         assert!(
             packets.iter().any(|p| matches!(
                 p,
