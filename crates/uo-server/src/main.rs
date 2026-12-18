@@ -19,11 +19,11 @@ use tracing_subscriber::EnvFilter;
 use uo_net::NetConfig;
 use uo_types::{ClientVersion, Facet, Layer, Point3D, SKILL_CAP, skill_id};
 use uo_world::{
-    Branch, CreatureSpawn, CreatureStats, DamageRange, ItemPlacement, ItemType, Loot, MAX_WARES,
-    MetricsLine, NpcRole, NpcSpawn, Retention, Season, SeedAccount, ShardConfig, ShardMetrics,
-    SkyConfig, Stats, Temper, TimelineStart, Ware, WornLook, add_account, branches, default_outfit,
-    is_valid_prefab_name, open_client_data, replay_op_log, replay_op_log_from, reset_password,
-    spawn_shard, world_at_tick,
+    Branch, CreatureSpawn, CreatureStats, DamageRange, GuardedArea, ItemPlacement, ItemType, Loot,
+    MAX_WARES, MetricsLine, NpcRole, NpcSpawn, Retention, Season, SeedAccount, ShardConfig,
+    ShardMetrics, SkyConfig, Stats, Temper, TimelineStart, Ware, WornLook, add_account, branches,
+    default_outfit, is_valid_prefab_name, open_client_data, replay_op_log, replay_op_log_from,
+    reset_password, spawn_shard, world_at_tick,
 };
 
 const DEFAULT_IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
