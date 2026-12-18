@@ -23,11 +23,13 @@ ClassicUO sends no graphic for land, so a land tile is looked up in the map: wit
 
 **The swing.** The player swings (action 11 for ore, 13 for wood, a mining or chopping sound) and the work is done 1.6 s later (32 ticks). One player gathers once at a time. When it is done the player must still be alive, have the tool and stand within reach, and the bank still hold enough; then the skill (Mining or Lumberjacking) is checked with the chance growing from 0.0 to sure at 100.0, and gains as any use (RFC-0015 §5).
 
-**The units.** A success gives one iron ore or ten logs. They join a stack of their type in the backpack when the type stacks (tile data, RFC-0025 §1), else make a new one, through one logged `GameCommand::Gather { mobile, item_type, amount, into, joins, at }` (op-log code 240). The shard picked the stack or the spot, so the command neither looks nor rolls: it checks that the player lives, carries `into` and `joins`, and that `joins` is a stack of the same type and plain hue with room. A backpack that would go past 550 stones loses the units ("Your backpack is full, so the ore you mined is lost."). Iron ore (`IronOre`, `0x19B9`, 12 stones) and logs (`Log`, `0x1BDD`, 2 stones) are built-in item types, defined the first time they are needed unless the configuration defines them.
+### 2. The units gathered
 
-**Starting tools.** A new character with Mining finds a pickaxe in its pack, one with Lumberjacking a hatchet, as ModernUO gives them (it puts the hatchet in the hands; here the player equips it).
+A success gives one iron ore or ten logs. They join a stack of their type in the backpack when the type stacks (tile data, RFC-0025 §1), else make a new one, through one logged `GameCommand::Gather { mobile, item_type, amount, into, joins, at }` (op-log code 240). The shard picked the stack or the spot, so the command neither looks nor rolls: it checks that the player lives, carries `into` and `joins`, and that `joins` is a stack of the same type and plain hue with room. A backpack that would go past 550 stones loses the units ("Your backpack is full, so the ore you mined is lost."). Iron ore (`IronOre`, `0x19B9`, 12 stones) and logs (`Log`, `0x1BDD`, 2 stones) are built-in item types, defined the first time they are needed unless the configuration defines them.
 
-### 2. Crafting
+A new character with Mining finds a pickaxe in its pack, one with Lumberjacking a hatchet, as ModernUO gives them (it puts the hatchet in the hands; here the player equips it).
+
+### 3. Crafting
 
 Comes in the following PRs of front 15: a tool opens the classic craft menu (the gump), a pick checks the skill against the item's range, uses up the resources and puts the item in the backpack through one logged command. Carpentry from logs first, then smelting ore at a forge and blacksmithing from ingots.
 
