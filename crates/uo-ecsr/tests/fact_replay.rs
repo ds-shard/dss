@@ -80,7 +80,7 @@ fn step(
         1 => item,
         _ => social,
     };
-    match rng.below(59) {
+    match rng.below(60) {
         0 => {
             let prefab = rng.pick(&[None, Some("Human"), Some("NoSuchPrefab")]);
             let body = rng.pick(&[None, Some(0x0009u16)]);
@@ -487,6 +487,16 @@ fn step(
             matches!(w.set_hunger(mobile, hunger), Ok(true))
         }
         56 => w.count_murder(mobile).is_ok(),
+        59 => {
+            // Poison sets a removable component, capped at Lethal; a ghost cannot be poisoned
+            // and curing the healthy changes nothing (front 12).
+            if rng.below(2) == 0 {
+                let level = rng.pick(&[0u8, 2, 4, 9]);
+                matches!(w.poison(mobile, level), Ok(true))
+            } else {
+                matches!(w.cure(mobile), Ok(true))
+            }
+        }
         57 => {
             // Only a creature can be despawned, with all it wears (RFC-0027).
             let worn: Vec<Serial> = w

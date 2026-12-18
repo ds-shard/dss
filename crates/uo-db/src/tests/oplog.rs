@@ -1027,6 +1027,22 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             },
             Ok(()),
         ),
+        record(
+            GameCommand::Poison {
+                actor: Serial::new(0x24),
+                mobile,
+                level: 2,
+            },
+            Ok(()),
+        ),
+        record(GameCommand::PoisonDamage { mobile, damage: 6 }, Ok(())),
+        record(
+            GameCommand::CurePoison {
+                actor: mobile,
+                mobile,
+            },
+            Err(CommandRejection::Failed),
+        ),
     ]
 }
 
@@ -1164,10 +1180,10 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             100, 102, 102, 103, 113, 113, 114, 115, 116, 200, 201, 117, 117, 118, 119, 101, 104,
             105, 106, 104, 107, 108, 109, 110, 111, 111, 112, 160, 161, 162, 163, 164, 140, 141,
             142, 143, 120, 121, 122, 123, 124, 125, 150, 151, 152, 153, 170, 171, 172, 180, 181,
-            182, 183, 184, 185, 190, 191, 210,
+            182, 183, 184, 185, 190, 191, 210, 270, 271, 272,
         ]
     );
-    let payloads: Vec<String> = (1..=58).map(|id| payload_of(&db, id)).collect();
+    let payloads: Vec<String> = (1..=61).map(|id| payload_of(&db, id)).collect();
     assert_eq!(
         payloads,
         [
@@ -1284,6 +1300,9 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
                 r#""wares":[{"item_type":"Torch","amount":2,"at":{"x":60,"y":80,"z":0}}],"result":"ok"}"#
             ),
             r#"{"mobile":"0x00000001","facet":1,"to":{"x":5394,"y":127,"z":-3},"result":"ok"}"#,
+            r#"{"actor":"0x00000024","mobile":"0x00000001","level":2,"result":"ok"}"#,
+            r#"{"mobile":"0x00000001","damage":6,"result":"ok"}"#,
+            r#"{"actor":"0x00000001","mobile":"0x00000001","result":"failed"}"#,
         ]
     );
     Ok(())
