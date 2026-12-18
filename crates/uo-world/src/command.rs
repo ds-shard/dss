@@ -76,7 +76,7 @@ impl CommandRules<'_> {
 /// Applies `command` to `world` and returns the mobile it created
 /// ([`GameCommand::EnterWorld`], [`GameCommand::CreateCharacter`] or
 /// [`GameCommand::SpawnCreature`]) or the item it placed ([`GameCommand::SpawnItem`],
-/// [`GameCommand::GiveWornItem`]), if any.
+/// [`GameCommand::GiveWornItem`]) or the stack it filled ([`GameCommand::Gather`]), if any.
 /// A rejected command leaves the world unchanged, except that a terrain step the world refuses
 /// halfway may already have turned the mobile.
 pub(crate) fn execute(
@@ -308,6 +308,17 @@ pub(crate) fn execute(
         } => world
             .buy(*buyer, *vendor, paid, *into, wares)
             .map(|_| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::Gather {
+            mobile,
+            item_type,
+            amount,
+            into,
+            joins,
+            at,
+        } => world
+            .gather(*mobile, item_type, *amount, *into, *joins, *at)
+            .map(Some)
             .map_err(|err| failed(command, &err)),
         GameCommand::SetWarMode { mobile, war_mode } => world
             .set_war_mode(*mobile, *war_mode)

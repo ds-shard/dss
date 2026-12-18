@@ -22,7 +22,7 @@ use crate::food::{self, Potion};
 use crate::healing::{self, Outcome};
 use crate::items::ItemType;
 use crate::targeting::{Picked, Purpose};
-use crate::{ShardState, gains, weapons};
+use crate::{ShardState, gains, harvest, weapons};
 
 /// How far, in tiles, an item on the ground may be from the player who uses it (ModernUO
 /// `Bandage.Range` before Age of Shadows).
@@ -46,6 +46,8 @@ pub(crate) enum ItemUse {
     Potion(Potion),
     /// Food that fills this much.
     Food(u8),
+    /// A tool that gathers a resource (RFC-0028 §1).
+    Harvest(harvest::Resource),
 }
 
 /// What an item of `graphic` does when used, if anything.
@@ -53,12 +55,20 @@ pub(crate) const fn use_of(graphic: u16) -> Option<ItemUse> {
     match graphic {
         // Clean bandages, both ways round.
         0x0E21 | 0x0EE9 => Some(ItemUse::Bandage),
-        _ => match food::potion_of(graphic) {
-            Some(potion) => Some(ItemUse::Potion(potion)),
-            None => match food::food_fill(graphic) {
-                Some(fill) => Some(ItemUse::Food(fill)),
-                None => None,
-            },
+        _ => match harvest::tool_of(graphic) {
+            Some(resource) => Some(ItemUse::Harvest(resource)),
+            None => other_use_of(graphic),
+        },
+    }
+}
+
+/// What a potion or food of `graphic` does.
+const fn other_use_of(graphic: u16) -> Option<ItemUse> {
+    match food::potion_of(graphic) {
+        Some(potion) => Some(ItemUse::Potion(potion)),
+        None => match food::food_fill(graphic) {
+            Some(fill) => Some(ItemUse::Food(fill)),
+            None => None,
         },
     }
 }
@@ -154,6 +164,9 @@ impl ShardState {
             }
             ItemUse::Potion(potion) => self.drink(session, own, item, potion).await,
             ItemUse::Food(fill) => self.eat(session, own, item, fill).await,
+            ItemUse::Harvest(resource) => {
+                self.use_harvest_tool(session, own, item, resource).await;
+            }
         }
         true
     }

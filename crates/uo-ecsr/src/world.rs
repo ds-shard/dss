@@ -3510,6 +3510,71 @@ impl EcsrWorld {
             .collect()
     }
 
+    /// `mobile` gathers `amount` units of `item_type` into `into`, a container it carries
+    /// (gathering, RFC-0028 §2): they join `joins`, a stack of the same type and hue directly
+    /// inside a container the mobile carries, when one is given; otherwise they make a new
+    /// stack at `at` in `into`. The shard picked the stack and the spot, so a replay neither
+    /// looks nor rolls. Returns the stack the units are in.
+    ///
+    /// # Errors
+    ///
+    /// [`EcsrError::Dead`] for a ghost, [`EcsrError::NotCarried`] for a container or stack it
+    /// does not carry, [`EcsrError::ZeroAmount`], [`EcsrError::NotAnItemType`] for a type that
+    /// names no item type, [`EcsrError::NotStackable`] for a stack of another type or hue or
+    /// one that would grow past [`MAX_STACK`], and the lookup errors, all before anything
+    /// changes.
+    pub fn gather(
+        &mut self,
+        mobile: Serial,
+        item_type: &str,
+        amount: u16,
+        into: Serial,
+        joins: Option<Serial>,
+        at: Point3D,
+    ) -> Result<Serial, EcsrError> {
+        self.require_mobile(mobile)?;
+        if self.dead(mobile).is_some() {
+            return Err(EcsrError::Dead(mobile));
+        }
+        if amount == 0 {
+            return Err(EcsrError::ZeroAmount);
+        }
+        if !self.is_spawnable_item(item_type) {
+            return Err(EcsrError::NotAnItemType(item_type.to_string()));
+        }
+        let carried = |world: &Self, item: Serial| match world.item_root(item)? {
+            ItemRoot::Worn { mobile: wearer, .. } if wearer == mobile => Ok(()),
+            _ => Err(EcsrError::NotCarried { mobile, item }),
+        };
+        carried(self, into)?;
+        let Some(stack) = joins else {
+            return self.spawn_item_in(item_type, into, at, amount, None);
+        };
+        carried(self, stack)?;
+        let stack_id = self.require_item(stack)?;
+        let mismatch = EcsrError::NotStackable { item: into, stack };
+        let pile = self.item_stack(stack)?;
+        let type_hue = self.prefabs.get(item_type).map_or(0, |&id| {
+            self.world
+                .entity_from_id(id)
+                .try_get::<&Hue>(|h| h.0)
+                .unwrap_or(0)
+        });
+        if pile.item_type.as_deref() != Some(item_type)
+            || pile.hue != type_hue
+            || self.contained_item(stack).is_err()
+        {
+            return Err(mismatch);
+        }
+        let total = u32::from(pile.amount) + u32::from(amount);
+        let total = u16::try_from(total)
+            .ok()
+            .filter(|&total| total <= MAX_STACK)
+            .ok_or(mismatch)?;
+        self.set_amount(stack, stack_id, total);
+        Ok(stack)
+    }
+
     /// Updates a mobile's war mode state.
     pub fn set_war_mode(&mut self, serial: Serial, active: bool) -> Result<(), EcsrError> {
         let id = self.lookup_id(serial)?;
@@ -5834,6 +5899,54 @@ mod tests {
             w.set_combatant(thug, Some(banker)),
             Err(EcsrError::Invulnerable(_))
         ));
+    }
+
+    #[test]
+    fn gathered_units_join_a_carried_stack_of_their_type_or_make_a_new_one() {
+        let mut w = EcsrWorld::new();
+        for (name, graphic) in [("IronOre", 0x19B9), ("Log", 0x1BDD)] {
+            w.define_item_type(name, &[SnapshotComponent::Body(Body(graphic))])
+                .expect("type");
+        }
+        let miner = w
+            .spawn_mobile(
+                "Miner",
+                Some("Human"),
+                Facet::Felucca,
+                felucca(50, 50),
+                None,
+            )
+            .expect("spawn");
+        let pack = w.spawn_item("Pack", None, Some(0x0E75)).expect("pack");
+        w.equip_item(pack, miner, Layer::Backpack).expect("equip");
+        let spot = Point3D::new(60, 80, 0);
+
+        let ore = w
+            .gather(miner, "IronOre", 1, pack, None, spot)
+            .expect("a new stack");
+        assert_eq!(w.items_in_container(pack).expect("pack"), vec![ore]);
+        assert_eq!(
+            w.gather(miner, "IronOre", 2, pack, Some(ore), spot),
+            Ok(ore)
+        );
+        assert_eq!(w.amount_of(ore), Ok(3));
+        // Logs never join ore, and nothing joins past the most a stack holds.
+        let err = w.gather(miner, "Log", 10, pack, Some(ore), spot);
+        assert!(matches!(err, Err(EcsrError::NotStackable { .. })));
+        let err = w.gather(miner, "IronOre", MAX_STACK, pack, Some(ore), spot);
+        assert!(matches!(err, Err(EcsrError::NotStackable { .. })));
+        assert!(matches!(
+            w.gather(miner, "IronOre", 0, pack, None, spot),
+            Err(EcsrError::ZeroAmount)
+        ));
+        // A pack on the ground is nobody's.
+        let loose = w.spawn_item("Pack", None, Some(0x0E75)).expect("pack");
+        w.place_item_on_ground(loose, Facet::Felucca, felucca(50, 51))
+            .expect("on the ground");
+        let err = w.gather(miner, "IronOre", 1, loose, None, spot);
+        assert!(matches!(err, Err(EcsrError::NotCarried { .. })));
+        assert_eq!(w.items_in_container(pack).expect("pack"), vec![ore]);
+        assert_eq!(w.amount_of(ore), Ok(3));
     }
 
     #[test]

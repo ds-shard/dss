@@ -307,6 +307,7 @@ enum CommandKind {
     SpawnNpc = 190,
     Buy = 191,
     Teleport = 210,
+    Gather = 240,
 }
 
 impl CommandKind {
@@ -341,6 +342,7 @@ impl CommandKind {
             GameCommand::SpawnCreature { .. } => Self::SpawnCreature,
             GameCommand::SpawnNpc { .. } => Self::SpawnNpc,
             GameCommand::Buy { .. } => Self::Buy,
+            GameCommand::Gather { .. } => Self::Gather,
             GameCommand::DefineItemType { .. } => Self::DefineItemType,
             GameCommand::SpawnItem { .. } => Self::SpawnItem,
             GameCommand::GiveWornItem { .. } => Self::GiveWornItem,
@@ -445,6 +447,7 @@ impl CommandKind {
             190 => Self::SpawnNpc,
             191 => Self::Buy,
             210 => Self::Teleport,
+            240 => Self::Gather,
             _ => return None,
         })
     }
@@ -993,6 +996,22 @@ struct WareBoughtJson {
     item_type: String,
     amount: u16,
     at: PointJson,
+}
+
+/// `{"mobile": "0x00000001", "item_type": "IronOre", "amount": 1, "into": "0x40000001",
+/// "joins": "0x40000005", "at": {"x": 60, "y": 80, "z": 0}, "result": "ok"}` (`joins` is
+/// omitted for a new stack)
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GatherJson {
+    mobile: String,
+    item_type: String,
+    amount: u16,
+    into: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    joins: Option<String>,
+    at: PointJson,
+    result: String,
 }
 
 /// `{"mobile": "0x00000001", "stam": 6, "result": "ok"}`
@@ -2261,6 +2280,22 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
                 .collect(),
             result,
         }),
+        GameCommand::Gather {
+            mobile,
+            item_type,
+            amount,
+            into,
+            joins,
+            at,
+        } => serde_json::to_vec(&GatherJson {
+            mobile: mobile.to_string(),
+            item_type: item_type.clone(),
+            amount: *amount,
+            into: into.to_string(),
+            joins: joins.map(|stack| stack.to_string()),
+            at: (*at).into(),
+            result,
+        }),
         GameCommand::Tire { mobile, stam } => serde_json::to_vec(&TireJson {
             mobile: mobile.to_string(),
             stam: *stam,
@@ -3002,6 +3037,20 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                             at: ware.at.into(),
                         })
                         .collect(),
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::Gather => {
+            let json: GatherJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::Gather {
+                    mobile: serial(&json.mobile)?,
+                    item_type: json.item_type,
+                    amount: json.amount,
+                    into: serial(&json.into)?,
+                    joins: json.joins.as_deref().map(serial).transpose()?,
+                    at: json.at.into(),
                 },
                 result: result(&json.result)?,
             }

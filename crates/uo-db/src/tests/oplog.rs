@@ -1019,6 +1019,28 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             },
             Ok(()),
         ),
+        record(
+            GameCommand::Gather {
+                mobile,
+                item_type: "IronOre".to_string(),
+                amount: 1,
+                into: Serial::new(0x4000_0001),
+                joins: Some(Serial::new(0x4000_0005)),
+                at: Point3D::new(60, 80, 0),
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::Gather {
+                mobile,
+                item_type: "Log".to_string(),
+                amount: 10,
+                into: Serial::new(0x4000_0001),
+                joins: None,
+                at: Point3D::new(44, 65, 0),
+            },
+            Err(CommandRejection::Failed),
+        ),
     ]
 }
 
@@ -1156,10 +1178,10 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             100, 102, 102, 103, 113, 113, 114, 115, 116, 200, 201, 117, 117, 118, 119, 101, 104,
             105, 106, 104, 107, 108, 109, 110, 111, 111, 112, 160, 161, 162, 163, 164, 140, 141,
             142, 143, 120, 121, 122, 123, 124, 125, 150, 151, 152, 153, 170, 171, 172, 180, 181,
-            182, 183, 190, 191, 210,
+            182, 183, 190, 191, 210, 240, 240,
         ]
     );
-    let payloads: Vec<String> = (1..=56).map(|id| payload_of(&db, id)).collect();
+    let payloads: Vec<String> = (1..=58).map(|id| payload_of(&db, id)).collect();
     assert_eq!(
         payloads,
         [
@@ -1274,6 +1296,14 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
                 r#""wares":[{"item_type":"Torch","amount":2,"at":{"x":60,"y":80,"z":0}}],"result":"ok"}"#
             ),
             r#"{"mobile":"0x00000001","facet":1,"to":{"x":5394,"y":127,"z":-3},"result":"ok"}"#,
+            concat!(
+                r#"{"mobile":"0x00000001","item_type":"IronOre","amount":1,"into":"0x40000001","#,
+                r#""joins":"0x40000005","at":{"x":60,"y":80,"z":0},"result":"ok"}"#
+            ),
+            concat!(
+                r#"{"mobile":"0x00000001","item_type":"Log","amount":10,"into":"0x40000001","#,
+                r#""at":{"x":44,"y":65,"z":0},"result":"failed"}"#
+            ),
         ]
     );
     Ok(())
