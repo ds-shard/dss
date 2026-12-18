@@ -3532,16 +3532,18 @@ impl EcsrWorld {
     }
 
     /// `mobile` crafts (RFC-0028 §3): `used` units leave its piles (a pile used up whole is
-    /// gone) and `made`, when given, becomes one new item in a container it carries. Every pile
-    /// and the container must be worn by the crafter or inside what it wears. Nothing changes
-    /// unless all of it can be done. Returns the new item.
+    /// gone) and `made`, when given, goes into a container it carries: joining the stack it
+    /// names, as [`Self::gather`] does, or as a new stack. Every pile, the container and the
+    /// stack must be worn by the crafter or inside what it wears. Nothing changes unless all
+    /// of it can be done. Returns the stack made or joined.
     ///
     /// # Errors
     ///
-    /// [`EcsrError::Dead`] for a ghost, [`EcsrError::NotCarried`] for a pile or container it
-    /// does not carry, [`EcsrError::TooFewUnits`] for a pile used past what it holds,
+    /// [`EcsrError::Dead`] for a ghost, [`EcsrError::NotCarried`] for a pile, container or
+    /// stack it does not carry, [`EcsrError::TooFewUnits`] for a pile used past what it holds,
     /// [`EcsrError::ZeroAmount`] for an empty use, [`EcsrError::NotAnItemType`] for an item
-    /// no type names, and the lookup errors.
+    /// no type names, [`EcsrError::NotStackable`] for a stack the units cannot join (or one
+    /// that is also used), and the lookup errors.
     pub fn craft(
         &mut self,
         mobile: Serial,
@@ -3554,22 +3556,26 @@ impl EcsrWorld {
         }
         let taken: Vec<(Serial, u16)> = used.iter().map(|u| (u.pile, u.amount)).collect();
         self.check_units(mobile, &taken)?;
-        if let Some(made) = made {
-            match self.item_root(made.into)? {
-                ItemRoot::Worn { mobile: wearer, .. } if wearer == mobile => {}
-                _ => {
-                    return Err(EcsrError::NotCarried {
-                        mobile,
-                        item: made.into,
-                    });
-                }
-            }
-            if !self.is_spawnable_item(&made.item_type) {
-                return Err(EcsrError::NotAnItemType(made.item_type.clone()));
+        let joined = made
+            .map(|made| {
+                self.check_units_made(mobile, &made.item_type, made.amount, made.into, made.joins)
+                    .map(|total| made.joins.zip(total))
+            })
+            .transpose()?;
+        if let (Some(made), Some(Some((stack, _)))) = (made, joined) {
+            // A stack that is also used up would be gone before the units join it.
+            if taken.iter().any(|&(pile, _)| pile == stack) {
+                return Err(EcsrError::NotStackable {
+                    item: made.into,
+                    stack,
+                });
             }
         }
         self.take_units(&taken)?;
-        made.map(|made| self.spawn_item_in(&made.item_type, made.into, made.at, 1, None))
+        made.zip(joined)
+            .map(|(made, joined)| {
+                self.put_units_made(&made.item_type, made.amount, made.into, joined, made.at)
+            })
             .transpose()
     }
 
@@ -3599,6 +3605,21 @@ impl EcsrWorld {
         if self.dead(mobile).is_some() {
             return Err(EcsrError::Dead(mobile));
         }
+        let total = self.check_units_made(mobile, item_type, amount, into, joins)?;
+        self.put_units_made(item_type, amount, into, joins.zip(total), at)
+    }
+
+    /// Checks that `amount` units of `item_type` can go into `into`, a container `mobile`
+    /// carries, joining `joins` when given: a carried stack of the same type and plain hue,
+    /// directly in a container, with room. Returns the stack's new amount when it joins one.
+    fn check_units_made(
+        &self,
+        mobile: Serial,
+        item_type: &str,
+        amount: u16,
+        into: Serial,
+        joins: Option<Serial>,
+    ) -> Result<Option<u16>, EcsrError> {
         if amount == 0 {
             return Err(EcsrError::ZeroAmount);
         }
@@ -3611,10 +3632,9 @@ impl EcsrWorld {
         };
         carried(self, into)?;
         let Some(stack) = joins else {
-            return self.spawn_item_in(item_type, into, at, amount, None);
+            return Ok(None);
         };
         carried(self, stack)?;
-        let stack_id = self.require_item(stack)?;
         let mismatch = EcsrError::NotStackable { item: into, stack };
         let pile = self.item_stack(stack)?;
         let type_hue = self.prefabs.get(item_type).map_or(0, |&id| {
@@ -3630,12 +3650,31 @@ impl EcsrWorld {
             return Err(mismatch);
         }
         let total = u32::from(pile.amount) + u32::from(amount);
-        let total = u16::try_from(total)
+        u16::try_from(total)
             .ok()
             .filter(|&total| total <= MAX_STACK)
-            .ok_or(mismatch)?;
-        self.set_amount(stack, stack_id, total);
-        Ok(stack)
+            .map(Some)
+            .ok_or(mismatch)
+    }
+
+    /// Puts what [`Self::check_units_made`] checked: the stack and its new amount, or a new
+    /// stack at `at`. Returns the stack.
+    fn put_units_made(
+        &mut self,
+        item_type: &str,
+        amount: u16,
+        into: Serial,
+        joined: Option<(Serial, u16)>,
+        at: Point3D,
+    ) -> Result<Serial, EcsrError> {
+        match joined {
+            Some((stack, total)) => {
+                let id = self.require_item(stack)?;
+                self.set_amount(stack, id, total);
+                Ok(stack)
+            }
+            None => self.spawn_item_in(item_type, into, at, amount, None),
+        }
     }
 
     /// Updates a mobile's war mode state.
@@ -6032,7 +6071,9 @@ mod tests {
         let used = |amount| UnitsUsed { pile: logs, amount };
         let stool = ItemMade {
             item_type: "Stool".to_string(),
+            amount: 1,
             into: pack,
+            joins: None,
             at: spot,
         };
 
@@ -6058,6 +6099,48 @@ mod tests {
         assert_eq!(w.craft(carpenter, &[used(1)], None), Ok(None));
         assert!(!w.contains(logs));
         assert_eq!(w.items_in_container(pack).expect("pack"), vec![made]);
+    }
+
+    #[test]
+    fn smelted_ingots_join_a_carried_stack_or_start_one() {
+        let mut w = EcsrWorld::new();
+        for (name, graphic) in [("IronOre", 0x19B9), ("IronIngot", 0x1BF2)] {
+            w.define_item_type(name, &[SnapshotComponent::Body(Body(graphic))])
+                .expect("type");
+        }
+        let smith = w
+            .spawn_mobile("Jo", Some("Human"), Facet::Felucca, felucca(50, 50), None)
+            .expect("spawn");
+        let pack = w.spawn_item("Pack", None, Some(0x0E75)).expect("pack");
+        w.equip_item(pack, smith, Layer::Backpack).expect("equip");
+        let spot = Point3D::new(60, 80, 0);
+        let ore = w
+            .gather(smith, "IronOre", 5, pack, None, spot)
+            .expect("ore");
+        let ingots = |joins| ItemMade {
+            item_type: "IronIngot".to_string(),
+            amount: 4,
+            into: pack,
+            joins,
+            at: spot,
+        };
+        let used = |amount| UnitsUsed { pile: ore, amount };
+
+        let stack = w
+            .craft(smith, &[used(2)], Some(&ingots(None)))
+            .expect("smelt")
+            .expect("a stack");
+        assert_eq!(w.amount_of(stack), Ok(4));
+        assert_eq!(
+            w.craft(smith, &[used(2)], Some(&ingots(Some(stack)))),
+            Ok(Some(stack))
+        );
+        assert_eq!(w.amount_of(stack), Ok(8));
+        assert_eq!(w.amount_of(ore), Ok(1));
+        // A stack of another type, or one the craft also uses, takes nothing.
+        let err = w.craft(smith, &[used(1)], Some(&ingots(Some(ore))));
+        assert!(matches!(err, Err(EcsrError::NotStackable { .. })));
+        assert_eq!(w.amount_of(ore), Ok(1));
     }
 
     #[test]

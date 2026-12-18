@@ -1030,13 +1030,30 @@ struct CraftJson {
     result: String,
 }
 
-/// `{"item_type": "Stool", "into": "0x40000001", "at": {"x": 60, "y": 80, "z": 0}}`
+/// `{"item_type": "IronIngot", "amount": 4, "into": "0x40000001", "joins": "0x40000005",
+/// "at": {"x": 60, "y": 80, "z": 0}}` (`amount` is omitted when it is one, `joins` when the
+/// units make a new stack)
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ItemMadeJson {
     item_type: String,
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    amount: u16,
     into: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    joins: Option<String>,
     at: PointJson,
+}
+
+/// The default of an amount the JSON omits.
+const fn one() -> u16 {
+    1
+}
+
+/// Whether an amount is the default the JSON omits.
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde passes a reference
+const fn is_one(amount: &u16) -> bool {
+    *amount == 1
 }
 
 /// `{"mobile": "0x00000001", "stam": 6, "result": "ok"}`
@@ -2332,7 +2349,9 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
                 .collect(),
             made: made.as_ref().map(|made| ItemMadeJson {
                 item_type: made.item_type.clone(),
+                amount: made.amount,
                 into: made.into.to_string(),
+                joins: made.joins.map(|stack| stack.to_string()),
                 at: made.at.into(),
             }),
             result,
@@ -3113,7 +3132,9 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                 .map(|made| {
                     Ok::<_, DbError>(ItemMade {
                         item_type: made.item_type,
+                        amount: made.amount,
                         into: serial(&made.into)?,
+                        joins: made.joins.as_deref().map(serial).transpose()?,
                         at: made.at.into(),
                     })
                 })

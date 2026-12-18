@@ -124,14 +124,19 @@ pub struct UnitsUsed {
     pub amount: u16,
 }
 
-/// The item a craft makes (RFC-0028 §3): one new item in a container the crafter carries.
+/// What a craft makes (RFC-0028 §3): units of one item type in a container the crafter
+/// carries, joining a stack of theirs or making a new one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemMade {
     /// Its item type.
     pub item_type: String,
+    /// How many units: one for a made item, more for smelted ingots.
+    pub amount: u16,
     /// The container it goes into.
     pub into: Serial,
-    /// Where it lies in that container's gump, in gump pixels.
+    /// A stack of the same type and plain hue the units join, when the shard found one.
+    pub joins: Option<Serial>,
+    /// Where a new stack lies in that container's gump, in gump pixels.
     pub at: Point3D,
 }
 

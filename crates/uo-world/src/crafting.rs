@@ -760,7 +760,9 @@ impl ShardState {
             .map_or(Point3D::new(44, 65, 0), |gump| gump.default_spot(spot));
         let made = success.then(|| ItemMade {
             item_type: recipe.item_type.to_string(),
+            amount: 1,
             into: pack,
+            joins: None,
             at,
         });
         let crafted = match self.apply_command(GameCommand::Craft {
