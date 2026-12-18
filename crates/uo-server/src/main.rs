@@ -4,6 +4,7 @@
 //! The config file is `--config <file>` or, when present, `uo-server.toml` in the working
 //! directory (see `uo-server.example.toml`). Relative paths in it resolve against its directory.
 
+use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::io::{self, BufRead};
@@ -16,12 +17,13 @@ use serde::Deserialize;
 use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
 use uo_net::NetConfig;
-use uo_types::{ClientVersion, Facet, Point3D};
+use uo_types::{ClientVersion, Facet, Layer, Point3D, SKILL_CAP, skill_id};
 use uo_world::{
-    Branch, CreatureSpawn, ItemPlacement, ItemType, Loot, MetricsLine, Retention, SeedAccount,
-    ShardConfig, ShardMetrics, Temper, TimelineStart, add_account, branches, is_valid_prefab_name,
-    open_client_data, replay_op_log, replay_op_log_from, reset_password, spawn_shard,
-    world_at_tick,
+    Branch, CreatureSpawn, CreatureStats, DamageRange, GuardedArea, ItemPlacement, ItemType, Loot,
+    MAX_WARES, MetricsLine, NpcRole, NpcSpawn, Retention, Season, SeedAccount, ShardConfig,
+    ShardMetrics, SkyConfig, Stats, Temper, TimelineStart, Ware, WornLook, add_account, branches,
+    default_outfit, is_valid_prefab_name, open_client_data, replay_op_log, replay_op_log_from,
+    reset_password, spawn_shard, world_at_tick,
 };
 
 const DEFAULT_IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -52,6 +54,12 @@ struct FileConfig {
     /// `creatures`, checked by [`FileConfig::parse`]; `None` when the key is absent.
     #[serde(skip)]
     creature_spawns: Option<Vec<CreatureSpawn>>,
+    /// `[[guarded]]` areas (RFC-0027); without the key a shard guards Britain
+    /// ([`GuardedArea::britain`]), and `guarded = []` guards nowhere.
+    guarded: Option<Vec<GuardedFile>>,
+    /// `guarded`, checked by [`FileConfig::parse`]; `None` when the key is absent.
+    #[serde(skip)]
+    guarded_areas: Option<Vec<GuardedArea>>,
     /// `[[item_types]]` (RFC-0021).
     #[serde(default)]
     item_types: Vec<ItemTypeFile>,
@@ -61,8 +69,23 @@ struct FileConfig {
     /// `item_types` and `items`, checked by [`FileConfig::parse`].
     #[serde(skip)]
     ground_items: GroundItems,
+    /// `[[npcs]]`: people the shard keeps at their posts (RFC-0026).
+    #[serde(default)]
+    npcs: Vec<NpcFile>,
+    /// `npcs`, checked by [`FileConfig::parse`].
+    #[serde(skip)]
+    npc_spawns: Vec<NpcSpawn>,
     /// `[test]`: makes this a test shard (notatree-cuo RFC-0002 §4).
     test: Option<TestFile>,
+    /// The season every facet shows (RFC-0024 §2): `"summer"` by default.
+    season: Option<String>,
+    /// A light level kept at every hour instead of day and night, `0` (day) to `31`.
+    light: Option<u8>,
+    /// Whether rain and snow fall (RFC-0024 §3): yes unless `false`.
+    weather: Option<bool>,
+    /// `season` and `light`, checked by [`FileConfig::parse`].
+    #[serde(skip)]
+    sky: SkyConfig,
 }
 
 /// The `[test]` table: a test shard for automated testers. It binds only to loopback, starts
@@ -220,9 +243,64 @@ struct CreatureFile {
     /// (attacks a player who comes near, RFC-0020 §5).
     #[serde(default)]
     temper: Option<String>,
+    /// Hits each one is born with and its max (RFC-0023 §11). Defaults to its Strength.
+    #[serde(default)]
+    hits: Option<u16>,
+    /// Strength, Dexterity and Intelligence. Each defaults to 50. Stamina is as much as
+    /// Dexterity and mana as much as Intelligence.
+    #[serde(default, rename = "str")]
+    str_val: Option<u16>,
+    #[serde(default, rename = "dex")]
+    dex_val: Option<u16>,
+    #[serde(default, rename = "int")]
+    int_val: Option<u16>,
+    /// `[min, max]` hits a swing does before Tactics and Strength. Defaults to fists, `[1, 8]`.
+    #[serde(default)]
+    damage: Option<[u16; 2]>,
+    /// Skill name to value in points, `{ wrestling = 7.5, tactics = 7.5 }`.
+    #[serde(default)]
+    skills: BTreeMap<String, f64>,
     /// What a corpse of one of them holds (RFC-0023 §8).
     #[serde(default)]
     loot: Vec<LootFile>,
+}
+
+/// One `[[guarded]]` table: a rectangle where guards answer a call (RFC-0027).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GuardedFile {
+    name: String,
+    /// Map id (`0` Felucca to `5` Ter Mur).
+    #[serde(default)]
+    facet: u8,
+    x1: u16,
+    y1: u16,
+    /// Excluded.
+    x2: u16,
+    /// Excluded.
+    y2: u16,
+}
+
+impl GuardedFile {
+    fn into_area(self) -> Result<GuardedArea, String> {
+        let facet = Facet::from_id(self.facet)
+            .ok_or_else(|| format!("guarded {:?}: unknown facet {}", self.name, self.facet))?;
+        let (width, height) = facet.dimensions();
+        if self.x1 >= self.x2 || self.y1 >= self.y2 || self.x2 > width || self.y2 > height {
+            return Err(format!(
+                "guarded {:?}: ({}, {}) to ({}, {}) is not a rectangle on the {facet:?} map",
+                self.name, self.x1, self.y1, self.x2, self.y2
+            ));
+        }
+        Ok(GuardedArea {
+            name: self.name,
+            facet,
+            x1: self.x1,
+            y1: self.y1,
+            x2: self.x2,
+            y2: self.y2,
+        })
+    }
 }
 
 /// One line of a `[[creatures]]` table's `loot`: `{ type = "GoldCoin", min = 10, max = 25 }`.
@@ -277,13 +355,17 @@ impl CreatureFile {
         }
         let temper = match self.temper.as_deref() {
             None => Temper::Calm,
-            Some(name) => Temper::from_name(name).ok_or_else(|| {
-                format!(
-                    "creatures {:?}: unknown temper {name:?} (calm, timid or aggressive)",
-                    self.name
-                )
-            })?,
+            // Guards come only when called (RFC-0027).
+            Some(name) => Temper::from_name(name)
+                .filter(|&temper| temper != Temper::Guard)
+                .ok_or_else(|| {
+                    format!(
+                        "creatures {:?}: unknown temper {name:?} (calm, timid or aggressive)",
+                        self.name
+                    )
+                })?,
         };
+        let stats = self.stats()?;
         let loot = self
             .loot
             .into_iter()
@@ -298,7 +380,236 @@ impl CreatureFile {
             home: Point3D::new(self.x, self.y, self.z),
             range: self.range,
             count: self.count,
+            stats,
             loot,
+        })
+    }
+
+    /// What each creature of the rule is made of, or `None` when the rule names none of it.
+    fn stats(&self) -> Result<Option<CreatureStats>, String> {
+        if self.hits.is_none()
+            && self.str_val.is_none()
+            && self.dex_val.is_none()
+            && self.int_val.is_none()
+            && self.damage.is_none()
+            && self.skills.is_empty()
+        {
+            return Ok(None);
+        }
+        let defaults = Stats::default();
+        let stats = Stats {
+            str_val: self.str_val.unwrap_or(defaults.str_val),
+            dex_val: self.dex_val.unwrap_or(defaults.dex_val),
+            int_val: self.int_val.unwrap_or(defaults.int_val),
+        };
+        let hits = self.hits.unwrap_or(stats.str_val);
+        if hits == 0 {
+            return Err(format!(
+                "creatures {:?}: hits must be at least 1",
+                self.name
+            ));
+        }
+        let [min, max] = self.damage.unwrap_or([1, 8]);
+        if min > max {
+            return Err(format!(
+                "creatures {:?}: damage [{min}, {max}] is upside down",
+                self.name
+            ));
+        }
+        let mut skills = Vec::with_capacity(self.skills.len());
+        for (name, &points) in &self.skills {
+            let skill = skill_id(name)
+                .ok_or_else(|| format!("creatures {:?}: unknown skill {name:?}", self.name))?;
+            let tenths = (points * 10.0).round();
+            if !(0.0..=f64::from(SKILL_CAP)).contains(&tenths) {
+                return Err(format!(
+                    "creatures {:?}: {name} {points} is out of 0 to {}",
+                    self.name,
+                    SKILL_CAP / 10
+                ));
+            }
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            skills.push((skill, tenths as u16));
+        }
+        skills.sort_unstable();
+        skills.dedup_by_key(|(skill, _)| *skill);
+        Ok(Some(CreatureStats {
+            hits,
+            stats,
+            damage: DamageRange { min, max },
+            skills,
+        }))
+    }
+}
+
+/// One `[[npcs]]` table: a person the shard keeps at its post (RFC-0026).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NpcFile {
+    name: String,
+    /// Shown after the name; defaults to the role's (`"the banker"`).
+    title: Option<String>,
+    /// `"banker"`, `"vendor"`, or none for a townsperson who only stands around.
+    role: Option<String>,
+    /// `0x0190` a man (the default), `0x0191` a woman.
+    #[serde(default = "man")]
+    body: u16,
+    /// Skin hue (default `0x83EA`, a light skin).
+    #[serde(default = "light_skin")]
+    hue: u16,
+    /// Map id (`0` Felucca to `5` Ter Mur).
+    #[serde(default)]
+    facet: u8,
+    x: u16,
+    y: u16,
+    /// Used as is on a flat world; with terrain it is snapped to the tile.
+    #[serde(default)]
+    z: i8,
+    /// How far from its post it wanders, in tiles (default `2`).
+    #[serde(default = "two")]
+    range: u8,
+    /// What it wears; without it, hair, a shirt, pants or a skirt and shoes.
+    outfit: Option<Vec<WornFile>>,
+    /// What a vendor sells: `[[npcs.sells]]`.
+    #[serde(default)]
+    sells: Vec<WareFile>,
+}
+
+/// One ware of a vendor: `{ item_type = "Torch", price = 8, stock = 20 }`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WareFile {
+    /// An `[[item_types]]` name.
+    item_type: String,
+    /// Gold for one unit.
+    price: u32,
+    /// Units after a restock (default `20`).
+    #[serde(default = "twenty")]
+    stock: u16,
+}
+
+const fn twenty() -> u16 {
+    20
+}
+
+/// One item of an `[[npcs]]` outfit: `{ layer = 5, graphic = 0x1F03, hue = 0 }`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WornFile {
+    /// Wire layer (`0x05` shirt, `0x04` pants, `0x16` robe...).
+    layer: u8,
+    graphic: u16,
+    #[serde(default)]
+    hue: u16,
+}
+
+const fn man() -> u16 {
+    0x0190
+}
+
+const fn light_skin() -> u16 {
+    0x83EA
+}
+
+const fn two() -> u8 {
+    2
+}
+
+impl NpcFile {
+    fn into_spawn(self) -> Result<NpcSpawn, String> {
+        let facet = Facet::from_id(self.facet)
+            .ok_or_else(|| format!("npcs {:?}: unknown facet {}", self.name, self.facet))?;
+        let (width, height) = facet.dimensions();
+        if self.x >= width || self.y >= height {
+            return Err(format!(
+                "npcs {:?}: post ({}, {}) is off the {facet:?} map",
+                self.name, self.x, self.y
+            ));
+        }
+        let role = self
+            .role
+            .as_deref()
+            .map(|name| {
+                NpcRole::parse(name).ok_or_else(|| {
+                    format!(
+                        "npcs {:?}: unknown role {name:?} (banker, vendor)",
+                        self.name
+                    )
+                })
+            })
+            .transpose()?;
+        let outfit = match self.outfit {
+            None => default_outfit(self.body),
+            Some(worn) => worn
+                .into_iter()
+                .map(|w| {
+                    Layer::from_wire(w.layer)
+                        .filter(|layer| {
+                            !matches!(
+                                layer,
+                                Layer::ShopBuy | Layer::ShopResale | Layer::ShopSell | Layer::Bank
+                            )
+                        })
+                        .map(|layer| WornLook {
+                            layer,
+                            graphic: w.graphic,
+                            hue: w.hue,
+                        })
+                        .ok_or_else(|| format!("npcs {:?}: unknown layer {}", self.name, w.layer))
+                })
+                .collect::<Result<_, _>>()?,
+        };
+        if role == Some(NpcRole::Vendor) && self.sells.is_empty() {
+            return Err(format!("npcs {:?}: a vendor sells nothing", self.name));
+        }
+        if role != Some(NpcRole::Vendor) && !self.sells.is_empty() {
+            return Err(format!("npcs {:?}: only a vendor sells", self.name));
+        }
+        if self.sells.len() > MAX_WARES {
+            return Err(format!(
+                "npcs {:?}: sells {} wares, at most {MAX_WARES}",
+                self.name,
+                self.sells.len()
+            ));
+        }
+        let sells = self
+            .sells
+            .into_iter()
+            .map(|ware| {
+                if !is_valid_prefab_name(&ware.item_type) {
+                    return Err(format!(
+                        "npcs {:?}: bad item type {:?}",
+                        self.name, ware.item_type
+                    ));
+                }
+                if ware.stock == 0 {
+                    return Err(format!(
+                        "npcs {:?}: {} has no stock",
+                        self.name, ware.item_type
+                    ));
+                }
+                Ok(Ware {
+                    item_type: ware.item_type,
+                    price: ware.price,
+                    stock: ware.stock,
+                })
+            })
+            .collect::<Result<_, _>>()?;
+        let title = self.title.or_else(|| role.map(|r| r.title().to_string()));
+        let name = match title {
+            Some(title) if !title.is_empty() => format!("{} {title}", self.name),
+            _ => self.name,
+        };
+        Ok(NpcSpawn {
+            name,
+            role,
+            body: self.body,
+            hue: self.hue,
+            facet,
+            home: Point3D::new(self.x, self.y, self.z),
+            range: self.range,
+            outfit,
+            sells,
         })
     }
 }
@@ -318,10 +629,41 @@ impl FileConfig {
                     .collect::<Result<_, _>>()
             })
             .transpose()?;
+        cfg.guarded_areas = cfg
+            .guarded
+            .take()
+            .map(|areas| {
+                areas
+                    .into_iter()
+                    .map(GuardedFile::into_area)
+                    .collect::<Result<_, _>>()
+            })
+            .transpose()?;
+        cfg.npc_spawns = std::mem::take(&mut cfg.npcs)
+            .into_iter()
+            .map(NpcFile::into_spawn)
+            .collect::<Result<_, _>>()?;
         cfg.ground_items = GroundItems::parse(
             std::mem::take(&mut cfg.item_types),
             std::mem::take(&mut cfg.items),
         )?;
+        cfg.sky = SkyConfig {
+            season: match cfg.season.as_deref() {
+                None => Season::default(),
+                Some(name) => Season::parse(name).ok_or_else(|| {
+                    format!(
+                        "season {name:?}: one of \"spring\", \"summer\", \"fall\", \"winter\" or \"desolation\""
+                    )
+                })?,
+            },
+            fixed_light: match cfg.light {
+                Some(level) if level > 31 => {
+                    return Err(format!("light {level}: from 0 (day) to 31 (darkest)"));
+                }
+                level => level,
+            },
+            weather: cfg.weather.unwrap_or(true),
+        };
         Ok(cfg)
     }
 
@@ -390,8 +732,14 @@ struct CliOptions {
     creatures: Vec<CreatureSpawn>,
     /// Item types and ground item placements (RFC-0021).
     ground_items: GroundItems,
+    /// Where guards answer a call (RFC-0027).
+    guarded: Vec<GuardedArea>,
+    /// People at their posts (RFC-0026).
+    npcs: Vec<NpcSpawn>,
     /// The accounts of `[test]`, when the config makes this a test shard.
     test_accounts: Option<Vec<SeedAccount>>,
+    /// The season and light (RFC-0024 §2).
+    sky: SkyConfig,
 }
 
 fn parse_args<I>(args: I) -> Result<CliArgs, String>
@@ -514,8 +862,12 @@ fn number(flag: &str, raw: &str) -> Result<u64, String> {
 /// is something to fight (RFC-0023) on a shard started with no config at all, and aggressive
 /// skeletons and zombies (RFC-0020 §5) in Britain's cemetery, about 150 tiles north-west of
 /// the birth tile, so a new character meets them only when it goes looking. The undead carry
-/// a little gold (RFC-0023 §8).
+/// a little gold (RFC-0023 §8). Each is made of ModernUO's hits, attributes, damage and skills
+/// for the same creature, at the middle of its ranges (RFC-0023 §11).
 fn default_creatures() -> Vec<CreatureSpawn> {
+    const WRESTLING: u8 = 43;
+    const TACTICS: u8 = 27;
+    const MAGIC_RESIST: u8 = 26;
     let gold = |min, max| {
         vec![Loot {
             item_type: uo_world::GOLD.to_string(),
@@ -524,7 +876,7 @@ fn default_creatures() -> Vec<CreatureSpawn> {
             max,
         }]
     };
-    let rule = |name: &str, body, x, y, range, count, temper| CreatureSpawn {
+    let rule = |name: &str, body, x, y, range, count, temper, stats| CreatureSpawn {
         name: name.to_string(),
         body,
         hue: 0,
@@ -534,17 +886,70 @@ fn default_creatures() -> Vec<CreatureSpawn> {
         range,
         count,
         loot: Vec::new(),
+        stats: Some(stats),
     };
+    // Resisting Spells, Tactics and Wrestling, in tenths.
+    let made =
+        |hits, str_val, dex_val, int_val, [min, max]: [u16; 2], skills: [u16; 3]| CreatureStats {
+            hits,
+            stats: Stats {
+                str_val,
+                dex_val,
+                int_val,
+            },
+            damage: DamageRange { min, max },
+            skills: vec![
+                (MAGIC_RESIST, skills[0]),
+                (TACTICS, skills[1]),
+                (WRESTLING, skills[2]),
+            ],
+        };
     vec![
-        rule("a rabbit", 205, 1500, 1622, 6, 4, Temper::Timid),
-        rule("a cat", 201, 1490, 1634, 4, 2, Temper::Calm),
+        rule(
+            "a rabbit",
+            205,
+            1500,
+            1622,
+            6,
+            4,
+            Temper::Timid,
+            made(5, 8, 32, 10, [1, 1], [75, 75, 75]),
+        ),
+        rule(
+            "a cat",
+            201,
+            1490,
+            1634,
+            4,
+            2,
+            Temper::Calm,
+            made(6, 9, 35, 5, [1, 1], [50, 40, 50]),
+        ),
         CreatureSpawn {
             loot: gold(10, 25),
-            ..rule("a skeleton", 50, 1367, 1474, 6, 3, Temper::Aggressive)
+            ..rule(
+                "a skeleton",
+                50,
+                1367,
+                1474,
+                6,
+                3,
+                Temper::Aggressive,
+                made(41, 68, 65, 28, [3, 7], [525, 525, 500]),
+            )
         },
         CreatureSpawn {
             loot: gold(15, 35),
-            ..rule("a zombie", 3, 1367, 1474, 6, 2, Temper::Aggressive)
+            ..rule(
+                "a zombie",
+                3,
+                1367,
+                1474,
+                6,
+                2,
+                Temper::Aggressive,
+                made(35, 58, 40, 33, [3, 7], [275, 425, 425]),
+            )
         },
     ]
 }
@@ -592,6 +997,16 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
             }
         }),
         ground_items: file.ground_items,
+        // A test shard guards nowhere unless it asks, like its creatures.
+        guarded: file.guarded_areas.unwrap_or_else(|| {
+            if file.test.is_some() {
+                Vec::new()
+            } else {
+                GuardedArea::britain()
+            }
+        }),
+        npcs: file.npc_spawns,
+        sky: file.sky,
         test_accounts: file.test.map(|test| {
             test.accounts
                 .into_iter()
@@ -758,6 +1173,9 @@ async fn main() -> ExitCode {
     config.creatures = opts.creatures;
     config.item_types = opts.ground_items.types;
     config.items = opts.ground_items.placements;
+    config.guarded = opts.guarded;
+    config.npcs = opts.npcs;
+    config.sky = opts.sky;
     if let Some(action) = &opts.account {
         return run_account(&config, action);
     }
@@ -1028,6 +1446,7 @@ mod tests {
                 home: Point3D::new(1500, 1625, 10),
                 range: 8,
                 count: 4,
+                stats: None,
                 loot: vec![
                     Loot {
                         item_type: "GoldCoin".to_string(),
@@ -1044,6 +1463,25 @@ mod tests {
                 ],
             }]
         );
+        let file = FileConfig::parse(
+            "[[creatures]]\nname = \"a cat\"\nbody = 201\nx = 1\ny = 1\nrange = 1\ncount = 1\n\
+             str = 9\ndex = 35\ndamage = [1, 2]\nskills = { wrestling = 5, \"resisting_spells\" = 7.5 }\n",
+            Path::new("/repo"),
+        )?;
+        assert_eq!(
+            resolve(args(&[])?, file).creatures[0].stats,
+            Some(CreatureStats {
+                hits: 9,
+                stats: Stats {
+                    str_val: 9,
+                    dex_val: 35,
+                    int_val: 50,
+                },
+                damage: DamageRange { min: 1, max: 2 },
+                skills: vec![(26, 75), (43, 50)],
+            }),
+            "hits default to Strength and other attributes to 50"
+        );
         // No `creatures` key: the built-in ones near the birth tile; `creatures = []`: none;
         // a test shard: none unless it asks.
         assert_eq!(
@@ -1059,6 +1497,10 @@ mod tests {
             "[[creatures]]\nname = \"a\"\nbody = 1\nx = 9000\ny = 1\nrange = 1\ncount = 1\n",
             "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\n",
             "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\ntemper = \"angry\"\n",
+            "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\nhits = 0\n",
+            "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\ndamage = [3, 2]\n",
+            "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\nskills = { cooking = 101 }\n",
+            "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\nskills = { juggling = 1 }\n",
             "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\nloot = [{ type = \"G\", chance = 0 }]\n",
             "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\nloot = [{ type = \"G\", min = 0 }]\n",
             "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\nloot = [{ type = \"G\", min = 3, max = 2 }]\n",
@@ -1120,13 +1562,207 @@ mod tests {
     }
 
     #[test]
+    fn guarded_areas_default_to_britain_and_are_checked() -> Result<(), String> {
+        // No `guarded` key: Britain; `guarded = []`: nowhere; a test shard: nowhere.
+        assert_eq!(
+            resolve(args(&[])?, FileConfig::default()).guarded,
+            GuardedArea::britain()
+        );
+        let file = FileConfig::parse("guarded = []\n", Path::new("/repo"))?;
+        assert!(resolve(args(&[])?, file).guarded.is_empty());
+        let file = FileConfig::parse("[test]\n", Path::new("/repo"))?;
+        assert!(resolve(args(&[])?, file).guarded.is_empty());
+        let file = FileConfig::parse(
+            "[[guarded]]\nname = \"Moonglow\"\nx1 = 4400\ny1 = 1040\nx2 = 4520\ny2 = 1200\n",
+            Path::new("/repo"),
+        )?;
+        assert_eq!(
+            resolve(args(&[])?, file).guarded,
+            vec![GuardedArea {
+                name: "Moonglow".to_string(),
+                facet: Facet::Felucca,
+                x1: 4400,
+                y1: 1040,
+                x2: 4520,
+                y2: 1200,
+            }]
+        );
+        for bad in [
+            "[[guarded]]\nname = \"a\"\nx1 = 5\ny1 = 1\nx2 = 5\ny2 = 9\n",
+            "[[guarded]]\nname = \"a\"\nx1 = 1\ny1 = 1\nx2 = 9000\ny2 = 9\n",
+            "[[guarded]]\nname = \"a\"\nfacet = 9\nx1 = 1\ny1 = 1\nx2 = 5\ny2 = 9\n",
+            "[[guarded]]\nname = \"a\"\nx1 = 1\ny1 = 1\nx2 = 5\n",
+            "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\ntemper = \"guard\"\n",
+        ] {
+            assert!(
+                FileConfig::parse(bad, Path::new("/repo")).is_err(),
+                "{bad:?} is refused"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn the_example_config_parses() -> Result<(), String> {
         let file = FileConfig::parse(
             include_str!("../../../uo-server.example.toml"),
             Path::new("."),
         )?;
-        assert!(file.creature_spawns.is_some_and(|rules| !rules.is_empty()));
+        let stats = |rules: &[CreatureSpawn]| {
+            rules
+                .iter()
+                .map(|rule| (rule.name.clone(), rule.stats.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            file.creature_spawns.as_deref().map(stats),
+            Some(stats(&default_creatures())),
+            "the example's creatures are made like the ones a config without creatures gets"
+        );
         assert!(!file.ground_items.placements.is_empty());
+        assert!(
+            file.npc_spawns
+                .iter()
+                .any(|npc| npc.name == "Ada the banker" && npc.role == Some(NpcRole::Banker))
+        );
+        let types: Vec<&str> = file
+            .ground_items
+            .types
+            .iter()
+            .map(|t| t.item_type.as_str())
+            .collect();
+        let vendor = file
+            .npc_spawns
+            .iter()
+            .find(|npc| npc.role == Some(NpcRole::Vendor))
+            .ok_or("the example has no vendor")?;
+        assert!(
+            vendor
+                .sells
+                .iter()
+                .all(|ware| types.contains(&ware.item_type.as_str())),
+            "every ware is an item type the example defines"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn npcs_take_a_title_from_their_role_and_clothes_by_default() -> Result<(), String> {
+        let file = FileConfig::parse(
+            "[[npcs]]
+name = \"Bo\"
+role = \"banker\"
+x = 10
+y = 20
+             [[npcs]]
+name = \"Cy\"
+title = \"the tailor\"
+body = 0x0191
+x = 11
+y = 20
+             outfit = [{ layer = 0x16, graphic = 0x1F03, hue = 2 }]
+             [[npcs]]
+name = \"Di\"
+role = \"vendor\"
+x = 12
+y = 20
+             sells = [{ item_type = \"Torch\", price = 8 }]
+",
+            Path::new("."),
+        )?;
+        let npcs = resolve(args(&[])?, file).npcs;
+        assert_eq!(npcs.len(), 3);
+        assert_eq!(npcs[2].name, "Di the vendor");
+        assert_eq!(
+            npcs[2].sells,
+            vec![Ware {
+                item_type: "Torch".to_string(),
+                price: 8,
+                stock: 20
+            }]
+        );
+        assert_eq!(npcs[0].name, "Bo the banker");
+        assert_eq!(npcs[0].outfit, default_outfit(0x0190));
+        assert_eq!((npcs[0].range, npcs[0].body), (2, 0x0190));
+        assert_eq!(
+            (npcs[1].name.as_str(), npcs[1].role),
+            ("Cy the tailor", None)
+        );
+        assert_eq!(
+            npcs[1].outfit,
+            vec![WornLook {
+                layer: Layer::OuterTorso,
+                graphic: 0x1F03,
+                hue: 2
+            }]
+        );
+        for bad in [
+            "[[npcs]]
+name = \"a\"
+x = 1
+y = 1
+role = \"thief\"
+",
+            "[[npcs]]
+name = \"a\"
+x = 1
+y = 1
+facet = 9
+",
+            "[[npcs]]
+name = \"a\"
+x = 9000
+y = 1
+",
+            "[[npcs]]
+name = \"a\"
+x = 1
+y = 1
+outfit = [{ layer = 0x99, graphic = 1 }]
+",
+            "[[npcs]]
+name = \"a\"
+x = 1
+y = 1
+outfit = [{ layer = 0x1A, graphic = 0x0E75 }]
+",
+            "[[npcs]]
+name = \"a\"
+x = 1
+y = 1
+role = \"vendor\"
+",
+            "[[npcs]]
+name = \"a\"
+x = 1
+y = 1
+sells = [{ item_type = \"Torch\", price = 8 }]
+",
+            "[[npcs]]
+name = \"a\"
+x = 1
+y = 1
+role = \"vendor\"
+sells = [{ item_type = \"Torch\", price = 8, stock = 0 }]
+",
+        ] {
+            assert!(FileConfig::parse(bad, Path::new(".")).is_err(), "{bad}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn season_and_light_are_checked() -> Result<(), String> {
+        let file = FileConfig::parse("season = \"winter\"\nlight = 26\n", Path::new("."))?;
+        let sky = resolve(args(&[])?, file).sky;
+        assert_eq!((sky.season, sky.fixed_light), (Season::Winter, Some(26)));
+        let default = resolve(args(&[])?, FileConfig::parse("", Path::new("."))?).sky;
+        assert_eq!(default, SkyConfig::default());
+        assert!(FileConfig::parse("season = \"monsoon\"\n", Path::new(".")).is_err());
+        assert!(FileConfig::parse("light = 32\n", Path::new(".")).is_err());
+        assert!(default.weather);
+        let dry = FileConfig::parse("weather = false\n", Path::new("."))?;
+        assert!(!resolve(args(&[])?, dry).sky.weather);
         Ok(())
     }
 

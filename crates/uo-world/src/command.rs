@@ -8,10 +8,11 @@
 use tracing::warn;
 use uo_data::{ClientData, StepOutcome};
 use uo_ecsr::{
-    Body, CharacterLook, ClaimRecord, CommandRejection, Creature, DropTarget, EcsrWorld,
-    GameCommand, Hue, MindAction, Name, Skills, SnapshotComponent, Weight,
+    Body, CharacterLook, ClaimRecord, CommandRejection, Creature, CreatureStats, DropTarget,
+    EcsrWorld, GameCommand, Hue, MindAction, Name, Skills, SnapshotComponent, Temper, Vitals,
+    Weight, WornLook,
 };
-use uo_types::{Direction, Facet, Layer, Point3D, SKILL_COUNT, Serial};
+use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, SKILL_COUNT, Serial};
 
 use crate::combat::MELEE_REACH;
 
@@ -121,7 +122,7 @@ pub(crate) fn execute(
             look,
         } => {
             if let Some(look) = look
-                && !layers_are_distinct(look)
+                && !layers_are_distinct(&look.worn)
             {
                 return Err(failed(command, &"two worn items share a layer"));
             }
@@ -171,6 +172,10 @@ pub(crate) fn execute(
             .gain_skill(*mobile, *skill, *amount, *lower)
             .map(|_| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::SetStatLock { mobile, stat, lock } => world
+            .set_stat_lock(*mobile, *stat, *lock)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::GainStat {
             mobile,
             stat,
@@ -188,7 +193,13 @@ pub(crate) fn execute(
             home,
             range,
             temper,
+            stats,
         } => {
+            if let Some(stats) = stats
+                && let Err(reason) = check_creature_stats(stats)
+            {
+                return Err(failed(command, &reason));
+            }
             let mobile = world
                 .spawn_mobile(name.clone(), None, *facet, *at, Some(*body))
                 .map_err(|err| failed(command, &err))?;
@@ -196,11 +207,55 @@ pub(crate) fn execute(
                 home: *home,
                 range: *range,
                 temper: *temper,
+                damage: stats.as_ref().map(|stats| stats.damage),
             };
             if let Err(err) = world
                 .set_body(mobile, *body, *hue)
                 .and_then(|()| world.set_creature(mobile, creature))
+                .and_then(|()| match stats {
+                    Some(stats) => make_creature(world, mobile, stats),
+                    None => Ok(()),
+                })
             {
+                let _ = world.despawn(mobile);
+                return Err(failed(command, &err));
+            }
+            Ok(Some(mobile))
+        }
+        GameCommand::SpawnNpc {
+            name,
+            body,
+            hue,
+            facet,
+            at,
+            home,
+            range,
+            outfit,
+        } => {
+            if !layers_are_distinct(outfit) {
+                return Err(failed(command, &"two worn items share a layer"));
+            }
+            let mobile = world
+                .spawn_mobile(name.clone(), None, *facet, *at, Some(*body))
+                .map_err(|err| failed(command, &err))?;
+            let creature = Creature {
+                home: *home,
+                range: *range,
+                temper: Temper::Calm,
+                // A banker or vendor never fights: it is invulnerable (RFC-0026).
+                damage: None,
+            };
+            let dressed = world
+                .set_body(mobile, *body, *hue)
+                .and_then(|()| world.set_creature(mobile, creature))
+                .and_then(|()| world.set_notoriety(mobile, Notoriety::Invulnerable))
+                .and_then(|()| {
+                    outfit.iter().try_for_each(|worn| {
+                        give_worn_item(world, mobile, worn.layer, worn.graphic, worn.hue)
+                            .map(|_| ())
+                    })
+                });
+            if let Err(err) = dressed {
                 let _ = world.despawn(mobile);
                 return Err(failed(command, &err));
             }
@@ -244,6 +299,16 @@ pub(crate) fn execute(
             .spawn_item_in(item_type, *container, *at, *amount, *hue)
             .map(Some)
             .map_err(|err| failed(command, &err)),
+        GameCommand::Buy {
+            buyer,
+            vendor,
+            paid,
+            into,
+            wares,
+        } => world
+            .buy(*buyer, *vendor, paid, *into, wares)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::SetWarMode { mobile, war_mode } => world
             .set_war_mode(*mobile, *war_mode)
             .map(|()| None)
@@ -269,8 +334,76 @@ pub(crate) fn execute(
             .regenerate(*mobile, *hits, *stam, *mana)
             .map(|_| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::Tire { mobile, stam } => world
+            .tire(*mobile, *stam)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::Eat {
+            mobile,
+            item,
+            fill,
+            stam,
+        } => {
+            living(world, *mobile).map_err(|err| failed(command, &err))?;
+            let hunger = world
+                .hunger_of(*mobile)
+                .map_err(|err| failed(command, &err))?;
+            if hunger >= uo_ecsr::HUNGER_MAX {
+                return Err(failed(command, &"too full to eat"));
+            }
+            world
+                .consume_item(*item)
+                .map_err(|err| failed(command, &err))?;
+            world
+                .set_hunger(*mobile, hunger.saturating_add(*fill))
+                .map_err(|err| failed(command, &err))?;
+            world
+                .regenerate(*mobile, 0, *stam, 0)
+                .map(|_| None)
+                .map_err(|err| failed(command, &err))
+        }
+        GameCommand::GrowHungry { mobile } => {
+            let hunger = world
+                .hunger_of(*mobile)
+                .map_err(|err| failed(command, &err))?;
+            if hunger == 0 {
+                return Err(failed(command, &"already starving"));
+            }
+            world
+                .set_hunger(*mobile, hunger - 1)
+                .map(|_| None)
+                .map_err(|err| failed(command, &err))
+        }
+        GameCommand::ConsumeItem { mobile, item } => {
+            living(world, *mobile).map_err(|err| failed(command, &err))?;
+            world
+                .consume_item(*item)
+                .map(|_| None)
+                .map_err(|err| failed(command, &err))
+        }
+        GameCommand::Restore {
+            actor,
+            patient,
+            hits,
+            stam,
+            mana,
+        } => {
+            living(world, *actor).map_err(|err| failed(command, &err))?;
+            world
+                .regenerate(*patient, *hits, *stam, *mana)
+                .map(|_| None)
+                .map_err(|err| failed(command, &err))
+        }
         GameCommand::DecayCorpse { item } => world
             .decay_corpse(*item)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::CountMurder { murderer, .. } => world
+            .count_murder(*murderer)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::DespawnCreature { mobile } => world
+            .despawn_creature(*mobile)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
         GameCommand::SpawnMirrorSpirit {
@@ -448,9 +581,13 @@ pub(crate) fn execute(
             )
             .map(Some)
             .map_err(|err| failed(command, &err)),
-        GameCommand::LiftItem { mobile, item } => world
-            .lift_item(*mobile, *item)
-            .map(|_| None)
+        GameCommand::LiftItem {
+            mobile,
+            item,
+            amount,
+        } => world
+            .lift_part(*mobile, *item, *amount)
+            .map(|(_, remainder)| remainder)
             .map_err(|err| failed(command, &err)),
         GameCommand::DropItem {
             mobile,
@@ -463,6 +600,10 @@ pub(crate) fn execute(
                 .map_err(|err| failed(command, &err)),
             DropTarget::Container { container, pos } => world
                 .drop_item_in_container(*mobile, *item, container, pos)
+                .map(|()| None)
+                .map_err(|err| failed(command, &err)),
+            DropTarget::Stack { stack } => world
+                .drop_item_on_stack(*mobile, *item, stack)
                 .map(|()| None)
                 .map_err(|err| failed(command, &err)),
         },
@@ -666,8 +807,8 @@ fn execute_mind_act(
 }
 
 /// Whether every item of `look` goes on its own layer.
-fn layers_are_distinct(look: &CharacterLook) -> bool {
-    let mut layers: Vec<u8> = look.worn.iter().map(|w| w.layer.to_wire()).collect();
+fn layers_are_distinct(worn: &[WornLook]) -> bool {
+    let mut layers: Vec<u8> = worn.iter().map(|w| w.layer.to_wire()).collect();
     layers.sort_unstable();
     layers.windows(2).all(|pair| pair[0] != pair[1])
 }
@@ -750,6 +891,9 @@ fn strike(
     if from.facet != to.facet || from.pos.chebyshev_distance(to.pos) > MELEE_REACH {
         return Err(uo_ecsr::EcsrError::OutOfReach { attacker, defender });
     }
+    if to.notoriety == Notoriety::Invulnerable {
+        return Err(uo_ecsr::EcsrError::Invulnerable(defender));
+    }
     let hits = world.vitals_of(defender)?.hits;
     if hits == 0 {
         return Err(uo_ecsr::EcsrError::NoHitsLeft(defender));
@@ -766,6 +910,64 @@ fn strike(
 fn resurrect(world: &mut EcsrWorld, mobile: Serial) -> Result<(), uo_ecsr::EcsrError> {
     let hits_max = world.vitals_of(mobile)?.hits_max;
     world.resurrect(mobile, hits_max / 10)
+}
+
+/// Refuses a mobile that is unknown or a ghost: only the living use items and heal.
+fn living(world: &EcsrWorld, mobile: Serial) -> Result<(), uo_ecsr::EcsrError> {
+    world.vitals_of(mobile)?;
+    if world.dead(mobile).is_some() {
+        return Err(uo_ecsr::EcsrError::Dead(mobile));
+    }
+    Ok(())
+}
+
+/// Why a creature's stats cannot be: no hits, a damage range upside down, or a skill past the
+/// list or the cap.
+fn check_creature_stats(stats: &CreatureStats) -> Result<(), String> {
+    if stats.hits == 0 {
+        return Err("a creature needs at least 1 hit".to_string());
+    }
+    if stats.damage.min > stats.damage.max {
+        return Err(format!(
+            "damage {} to {} is upside down",
+            stats.damage.min, stats.damage.max
+        ));
+    }
+    for &(skill, base) in &stats.skills {
+        if usize::from(skill) >= uo_types::SKILL_COUNT || base > uo_types::SKILL_CAP {
+            return Err(format!("skill {skill} at {base} is out of range"));
+        }
+    }
+    Ok(())
+}
+
+/// Gives a new creature what its rule says it is made of (RFC-0023 §11): its attributes, full
+/// hits, as much stamina as Dexterity and as much mana as Intelligence, and its skills.
+fn make_creature(
+    world: &mut EcsrWorld,
+    mobile: Serial,
+    stats: &CreatureStats,
+) -> Result<(), uo_ecsr::EcsrError> {
+    world.set_stats(mobile, stats.stats)?;
+    world.set_vitals(
+        mobile,
+        Vitals {
+            hits: stats.hits,
+            hits_max: stats.hits,
+            stam: stats.stats.dex_val,
+            stam_max: stats.stats.dex_val,
+            mana: stats.stats.int_val,
+            mana_max: stats.stats.int_val,
+        },
+    )?;
+    if !stats.skills.is_empty() {
+        let mut skills = Skills::default();
+        for &(skill, base) in &stats.skills {
+            skills.0[usize::from(skill)].base = base;
+        }
+        world.set_skills(mobile, skills)?;
+    }
+    Ok(())
 }
 
 fn failed(command: &GameCommand, err: &dyn std::fmt::Display) -> CommandRejection {

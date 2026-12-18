@@ -235,6 +235,7 @@ async fn forged_charter_and_stolen_debt_counterfactual_experiment() {
         .apply_command(GameCommand::LiftItem {
             mobile: thief,
             item: debt_iou,
+            amount: None,
         })
         .expect("lift debt iou");
     assert_eq!(

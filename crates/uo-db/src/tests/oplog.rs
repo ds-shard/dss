@@ -2,10 +2,11 @@
 
 use rusqlite::Connection;
 use uo_ecsr::{
-    CausalRecord, CharacterLook, CollectiveRole, CommandRejection, ComponentKind, CrisisStage,
-    DocumentPlacement, DropTarget, EcsrWorld, Fact, GameCommand, Hue, MarkKind, MaterialProps,
-    MindAction, MindTier, RelationData, RelationKind, RelationTarget, SnapshotComponent,
-    SnapshotRelation, SocialRelation, Stats, StimulusKind, Temper, WornLook,
+    CausalRecord, CharacterLook, CollectiveRole, CommandRejection, ComponentKind, CreatureStats,
+    CrisisStage, DamageRange, DocumentPlacement, DropTarget, EcsrWorld, Fact, GameCommand,
+    GoldTaken, Hue, MarkKind, MaterialProps, MindAction, MindTier, RelationData, RelationKind,
+    RelationTarget, SnapshotComponent, SnapshotRelation, SocialRelation, Stats, StimulusKind,
+    Temper, WareBought, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock, Stat};
 
@@ -589,6 +590,19 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             Err(CommandRejection::Failed),
         ),
         record(
+            GameCommand::CountMurder {
+                murderer: mobile,
+                victim: Serial::new(0x22),
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::DespawnCreature {
+                mobile: Serial::new(0x23),
+            },
+            Err(CommandRejection::Failed),
+        ),
+        record(
             GameCommand::SpawnItemIn {
                 item_type: "GoldCoin".to_string(),
                 container: Serial::new(0x4000_0009),
@@ -617,6 +631,7 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             },
             Ok(()),
         ),
+        record(GameCommand::Tire { mobile, stam: 6 }, Ok(())),
         record(
             GameCommand::LeaveWorld { mobile },
             Err(CommandRejection::Failed),
@@ -677,6 +692,16 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
                 home: Point3D::new(1495, 1629, 10),
                 range: 8,
                 temper: Temper::Timid,
+                stats: Some(CreatureStats {
+                    hits: 5,
+                    stats: Stats {
+                        str_val: 8,
+                        dex_val: 32,
+                        int_val: 10,
+                    },
+                    damage: DamageRange { min: 1, max: 1 },
+                    skills: vec![(43, 75)],
+                }),
             },
             Ok(()),
         ),
@@ -914,6 +939,78 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             },
             Ok(()),
         ),
+        record(
+            GameCommand::SetStatLock {
+                mobile,
+                stat: Stat::Int,
+                lock: SkillLock::Down,
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::ConsumeItem {
+                mobile,
+                item: Serial::new(0x4000_0002),
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::Restore {
+                actor: mobile,
+                patient: Serial::new(2),
+                hits: 12,
+                stam: 3,
+                mana: 0,
+            },
+            Err(CommandRejection::Failed),
+        ),
+        record(
+            GameCommand::Eat {
+                mobile,
+                item: Serial::new(0x4000_0003),
+                fill: 3,
+                stam: 7,
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::GrowHungry { mobile },
+            Err(CommandRejection::Failed),
+        ),
+        record(
+            GameCommand::SpawnNpc {
+                name: "Ada the banker".to_string(),
+                body: 0x0191,
+                hue: 0x83EA,
+                facet: Facet::Felucca,
+                at: Point3D::new(1494, 1627, 10),
+                home: Point3D::new(1494, 1627, 10),
+                range: 1,
+                outfit: vec![WornLook {
+                    layer: Layer::Shirt,
+                    graphic: 0x1EFD,
+                    hue: 0x35,
+                }],
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::Buy {
+                buyer: mobile,
+                vendor: Serial::new(0x0000_0002),
+                paid: vec![GoldTaken {
+                    pile: Serial::new(0x4000_0003),
+                    amount: 16,
+                }],
+                into: Serial::new(0x4000_0001),
+                wares: vec![WareBought {
+                    item_type: "Torch".to_string(),
+                    amount: 2,
+                    at: Point3D::new(60, 80, 0),
+                }],
+            },
+            Ok(()),
+        ),
     ]
 }
 
@@ -1048,12 +1145,13 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
     assert_eq!(
         kinds,
         [
-            100, 102, 102, 103, 113, 113, 114, 115, 116, 117, 117, 118, 101, 104, 105, 106, 104,
-            107, 108, 109, 110, 111, 111, 112, 160, 161, 162, 163, 164, 140, 141, 142, 143, 120,
-            121, 122, 123, 124, 125, 150, 151, 152, 153, 170, 171
+            100, 102, 102, 103, 113, 113, 114, 115, 116, 200, 201, 117, 117, 118, 119, 101, 104,
+            105, 106, 104, 107, 108, 109, 110, 111, 111, 112, 160, 161, 162, 163, 164, 140, 141,
+            142, 143, 120, 121, 122, 123, 124, 125, 150, 151, 152, 153, 170, 171, 172, 180, 181,
+            182, 183, 190, 191,
         ]
     );
-    let payloads: Vec<String> = (1..=45).map(|id| payload_of(&db, id)).collect();
+    let payloads: Vec<String> = (1..=55).map(|id| payload_of(&db, id)).collect();
     assert_eq!(
         payloads,
         [
@@ -1066,6 +1164,8 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             r#"{"attacker":"0x00000001","defender":"0x00000022","damage":7,"result":"failed"}"#,
             r#"{"mobile":"0x00000001","result":"ok"}"#,
             r#"{"item":"0x40000009","result":"failed"}"#,
+            r#"{"murderer":"0x00000001","victim":"0x00000022","result":"ok"}"#,
+            r#"{"mobile":"0x00000023","result":"failed"}"#,
             concat!(
                 r#"{"item_type":"GoldCoin","container":"0x40000009","#,
                 r#""at":{"x":44,"y":90,"z":0},"amount":23,"hue":53,"result":"ok"}"#
@@ -1075,6 +1175,7 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
                 r#""at":{"x":0,"y":0,"z":0},"amount":1,"result":"failed"}"#
             ),
             r#"{"mobile":"0x00000001","hits":1,"stam":0,"mana":1,"result":"ok"}"#,
+            r#"{"mobile":"0x00000001","stam":6,"result":"ok"}"#,
             r#"{"mobile":"0x00000001","result":"failed"}"#,
             r#"{"account":7,"slot":0,"name":"Ann","result":"ok"}"#,
             r#"{"mobile":"0x00000001","result":"ok"}"#,
@@ -1089,7 +1190,8 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             concat!(
                 r#"{"name":"a rabbit","body":205,"hue":0,"facet":1,"#,
                 r#""at":{"x":1497,"y":1630,"z":10},"home":{"x":1495,"y":1629,"z":10},"#,
-                r#""range":8,"temper":"timid","result":"ok"}"#
+                r#""range":8,"temper":"timid","stats":{"hits":5,"str":8,"dex":32,"int":10,"#,
+                r#""damage":[1,1],"skills":[{"skill":43,"base":75}]},"result":"ok"}"#
             ),
             concat!(
                 r#"{"item_type":"GoldCoin","name":"gold coin","graphic":3821,"hue":0,"#,
@@ -1145,6 +1247,24 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             r#"{"chronicler":"0x00000003","facet":0,"at":{"x":1495,"y":1629,"z":10},"title":"Chronicle of Britain","body":"Hero stood firm.","source_op_id":99,"result":"ok"}"#,
             r#"{"mobile":"0x00000001","skill":43,"amount":3,"lower":true,"result":"ok"}"#,
             r#"{"mobile":"0x00000001","stat":1,"atrophy":true,"result":"ok"}"#,
+            r#"{"mobile":"0x00000001","stat":2,"lock":1,"result":"ok"}"#,
+            r#"{"mobile":"0x00000001","item":"0x40000002","result":"ok"}"#,
+            concat!(
+                r#"{"actor":"0x00000001","patient":"0x00000002","hits":12,"stam":3,"mana":0,"#,
+                r#""result":"failed"}"#
+            ),
+            r#"{"mobile":"0x00000001","item":"0x40000003","fill":3,"stam":7,"result":"ok"}"#,
+            r#"{"mobile":"0x00000001","result":"failed"}"#,
+            concat!(
+                r#"{"name":"Ada the banker","body":401,"hue":33770,"facet":0,"#,
+                r#""at":{"x":1494,"y":1627,"z":10},"home":{"x":1494,"y":1627,"z":10},"range":1,"#,
+                r#""outfit":[{"layer":5,"graphic":7933,"hue":53}],"result":"ok"}"#
+            ),
+            concat!(
+                r#"{"buyer":"0x00000001","vendor":"0x00000002","#,
+                r#""paid":[{"pile":"0x40000003","amount":16}],"into":"0x40000001","#,
+                r#""wares":[{"item_type":"Torch","amount":2,"at":{"x":60,"y":80,"z":0}}],"result":"ok"}"#
+            ),
         ]
     );
     Ok(())
@@ -1306,7 +1426,14 @@ fn physical_claims_and_item_agency_commands_round_trip_with_reserved_kinds() -> 
     let container = Serial::new(0x4000_0002);
 
     let records = vec![
-        record(GameCommand::LiftItem { mobile, item }, Ok(())),
+        record(
+            GameCommand::LiftItem {
+                mobile,
+                item,
+                amount: None,
+            },
+            Ok(()),
+        ),
         record(
             GameCommand::DropItem {
                 mobile,
@@ -1410,6 +1537,22 @@ fn physical_claims_and_item_agency_commands_round_trip_with_reserved_kinds() -> 
             Err(CommandRejection::Failed),
         ),
         record(GameCommand::ReturnHeldItem { mobile }, Ok(())),
+        record(
+            GameCommand::LiftItem {
+                mobile,
+                item,
+                amount: Some(20),
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::DropItem {
+                mobile,
+                item,
+                target: DropTarget::Stack { stack: container },
+            },
+            Ok(()),
+        ),
     ];
 
     let entries: Vec<LogEntry> = records
@@ -1429,8 +1572,12 @@ fn physical_claims_and_item_agency_commands_round_trip_with_reserved_kinds() -> 
     };
     assert_eq!(
         kinds,
-        [130, 131, 131, 131, 132, 133, 134, 135, 136, 137, 138, 139]
+        [
+            130, 131, 131, 131, 132, 133, 134, 135, 136, 137, 138, 139, 130, 131
+        ]
     );
+    // A whole lift keeps the payload it had before stacks could split.
+    assert!(!payload_of(&db, 1).contains("\"amount\""));
     // A container drop without a position keeps the payload it had before
     // positions existed, so older logs read back unchanged.
     assert!(!payload_of(&db, 3).contains("\"pos\""));

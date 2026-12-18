@@ -1,0 +1,217 @@
+//! The target cursor (basic parity front 8): whatever asks "on what?" sends `0x6C` and waits
+//! for the player's pick.
+//!
+//! A session has at most one cursor out. Asking again replaces it (ModernUO cancels the old
+//! target as overridden); the answer must carry the cursor's id, and a cursor nobody answers
+//! is taken back after [`TARGET_TIMEOUT_TICKS`] with a cancelling `0x6C`. Escape in the client
+//! cancels. What a cursor is for is a [`Purpose`], which the shard dispatches when the answer
+//! comes; magic (front 9) adds its own purposes. Cursors are session plumbing, never world
+//! state: nothing here is saved or logged, and only the purpose's effect is a command.
+
+use tracing::debug;
+use uo_net::SessionId;
+use uo_protocol::{ClientPacket, ServerPacket, TARGET_GROUND, TargetFlags};
+use uo_types::{Point3D, Serial};
+
+use crate::ShardState;
+
+/// Ticks a target cursor waits for its answer: 30 s at 20 ticks a second (ModernUO's spell
+/// targets).
+pub(crate) const TARGET_TIMEOUT_TICKS: u64 = 600;
+
+/// What a target cursor is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Purpose {
+    /// Applying the bandage `bandage` to the mobile picked.
+    Bandage {
+        /// The bandage double-clicked.
+        bandage: Serial,
+    },
+}
+
+/// A target cursor a session has out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Pending {
+    /// Id the answer must carry back.
+    pub cursor: u32,
+    /// What it is for.
+    pub purpose: Purpose,
+    /// Whether a spot on the ground may be picked.
+    pub ground: bool,
+    /// The tick it is taken back unanswered.
+    pub expires: u64,
+}
+
+/// What the player picked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Picked {
+    /// A mobile or an item.
+    Object(Serial),
+    /// A spot on the ground: land when `graphic` is zero, else a static of that graphic.
+    Ground {
+        /// The tile.
+        pos: Point3D,
+        /// The static's graphic, or zero for land.
+        graphic: u16,
+    },
+}
+
+/// Reads a `0x6C` answer: `None` for a cancel or a pick the cursor did not allow (the ground on
+/// an object cursor, or no object).
+pub(crate) fn picked(packet: &ClientPacket, ground_allowed: bool) -> Option<Picked> {
+    if packet.is_target_cancel() {
+        return None;
+    }
+    let ClientPacket::TargetResponse {
+        cursor_type,
+        serial,
+        x,
+        y,
+        z,
+        graphic,
+        ..
+    } = *packet
+    else {
+        return None;
+    };
+    if cursor_type == TARGET_GROUND {
+        return ground_allowed.then_some(Picked::Ground {
+            pos: Point3D::new(x, y, z),
+            graphic,
+        });
+    }
+    (serial.0 != 0).then_some(Picked::Object(serial))
+}
+
+impl ShardState {
+    /// Sends `session` a target cursor for `purpose`, replacing any cursor it had out.
+    pub(crate) async fn ask_target(
+        &mut self,
+        session: SessionId,
+        purpose: Purpose,
+        flags: TargetFlags,
+        ground: bool,
+    ) {
+        self.next_cursor = self.next_cursor.wrapping_add(1).max(1);
+        // ModernUO ignores answers carrying this id.
+        if self.next_cursor == 0xDEAD_BEEF {
+            self.next_cursor += 1;
+        }
+        let cursor = self.next_cursor;
+        self.targets.insert(
+            session,
+            Pending {
+                cursor,
+                purpose,
+                ground,
+                expires: self.tick.saturating_add(TARGET_TIMEOUT_TICKS),
+            },
+        );
+        self.send_packet(
+            session,
+            ServerPacket::TargetCursor {
+                ground,
+                cursor,
+                flags,
+            },
+        )
+        .await;
+    }
+
+    /// `0x6C`: the player answered a target cursor. An answer to a cursor that is not out (an
+    /// old id, or none) is ignored; a cancel or a pick the cursor does not take drops it.
+    pub(crate) async fn handle_target_response(
+        &mut self,
+        session: SessionId,
+        packet: ClientPacket,
+    ) {
+        let ClientPacket::TargetResponse { cursor, .. } = packet else {
+            return;
+        };
+        let Some(pending) = self.targets.get(&session).copied() else {
+            debug!(?session, cursor, "0x6C with no cursor out ignored");
+            return;
+        };
+        if !packet.is_target_cancel() && pending.cursor != cursor {
+            debug!(
+                ?session,
+                cursor,
+                expected = pending.cursor,
+                "0x6C for an old cursor ignored"
+            );
+            return;
+        }
+        self.targets.remove(&session);
+        let Some(picked) = picked(&packet, pending.ground) else {
+            debug!(?session, cursor, "target cancelled");
+            return;
+        };
+        match pending.purpose {
+            Purpose::Bandage { bandage } => self.bandage_target(session, bandage, picked).await,
+        }
+    }
+
+    /// Takes back the cursors nobody answered in time, with a cancelling `0x6C`.
+    pub(crate) async fn run_targets(&mut self) {
+        let tick = self.tick;
+        let expired: Vec<SessionId> = self
+            .targets
+            .iter()
+            .filter(|(_, pending)| pending.expires <= tick)
+            .map(|(&session, _)| session)
+            .collect();
+        for session in expired {
+            if let Some(pending) = self.targets.remove(&session) {
+                self.send_packet(
+                    session,
+                    ServerPacket::TargetCursor {
+                        ground: pending.ground,
+                        cursor: pending.cursor,
+                        flags: TargetFlags::Cancel,
+                    },
+                )
+                .await;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use uo_protocol::{TARGET_CANCEL_FLAGS, TARGET_OBJECT};
+
+    fn answer(cursor_type: u8, flags: u8, serial: u32, graphic: u16) -> ClientPacket {
+        ClientPacket::TargetResponse {
+            cursor_type,
+            cursor: 1,
+            flags,
+            serial: Serial(serial),
+            x: 10,
+            y: 20,
+            z: 5,
+            graphic,
+        }
+    }
+
+    #[test]
+    fn a_pick_is_an_object_or_a_spot_the_cursor_takes() {
+        assert_eq!(
+            picked(&answer(TARGET_OBJECT, 2, 7, 0), false),
+            Some(Picked::Object(Serial(7)))
+        );
+        assert_eq!(picked(&answer(TARGET_OBJECT, 2, 0, 0), false), None);
+        assert_eq!(
+            picked(&answer(TARGET_GROUND, 0, 0, 0x0E21), true),
+            Some(Picked::Ground {
+                pos: Point3D::new(10, 20, 5),
+                graphic: 0x0E21
+            })
+        );
+        assert_eq!(picked(&answer(TARGET_GROUND, 0, 0, 0), false), None);
+        assert_eq!(
+            picked(&answer(TARGET_OBJECT, TARGET_CANCEL_FLAGS, 7, 0), false),
+            None
+        );
+    }
+}

@@ -4,6 +4,9 @@
 # `agy_swarm` has one under .agents/worktrees/, and `other` has none.
 # Exercises both Claude Code and Antigravity (`agy`) JSON hook contracts.
 set -uo pipefail
+# stop-gate.sh runs `cargo xtask guards` (and so this test) with this set to
+# avoid recursing; left set, every stop-gate case below would short-circuit to allow.
+unset NOTATREE_STOP_GATE_ACTIVE
 hooks_dir="$(cd "$(dirname "$0")" && pwd)"
 hook="$hooks_dir/guard-git.sh"
 post_edit="$hooks_dir/post-edit-guard.sh"

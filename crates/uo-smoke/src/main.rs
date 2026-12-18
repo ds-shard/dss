@@ -369,6 +369,9 @@ async fn run_smoke_protocol(login_addr: SocketAddr, expect: CharacterStep) -> Re
     let mut facing: Option<Direction> = None;
     let mut login_complete = false;
     let mut welcome_msg: Option<String> = None;
+    let mut season: Option<u8> = None;
+    let mut global_light: Option<u8> = None;
+    let mut music: Option<u16> = None;
 
     while login_confirm.is_none()
         || map_change.is_none()
@@ -412,6 +415,39 @@ async fn run_smoke_protocol(login_addr: SocketAddr, expect: CharacterStep) -> Re
             ServerPacket::LoginComplete => {
                 login_complete = true;
             }
+            // The season follows the map, before the player is drawn (RFC-0024 §2).
+            ServerPacket::Season { season: id, .. } => {
+                if map_change.is_none() || draw_player.is_some() {
+                    return Err("0xBC Season arrived outside its place after 0xBF(0x08)".into());
+                }
+                season = Some(id);
+            }
+            // The light follows the player, before 0x55 (RFC-0024 §2).
+            ServerPacket::GlobalLight { level } => {
+                if draw_player.is_none() || login_complete {
+                    return Err("0x4F GlobalLight arrived outside the player's world entry".into());
+                }
+                global_light = Some(level);
+            }
+            // The region's music and the weather follow the light, before 0x55 (RFC-0024 §3).
+            ServerPacket::PlayMusic { music: tune } => {
+                if draw_player.is_none() || login_complete {
+                    return Err("0x6D PlayMusic arrived outside the player's world entry".into());
+                }
+                music = Some(tune);
+            }
+            ServerPacket::SetWeather { .. } => {
+                if draw_player.is_none() || login_complete {
+                    return Err("0x65 SetWeather arrived outside the player's world entry".into());
+                }
+            }
+            ServerPacket::PersonalLight { serial, .. } => {
+                if login_complete || draw_player.is_none_or(|(own, _)| own != serial) {
+                    return Err(format!(
+                        "0x4E PersonalLight for {serial} arrived outside the player's world entry"
+                    ));
+                }
+            }
             ServerPacket::WornItem { mobile, .. } => {
                 // A dressed character's clothes and hair arrive before 0x55.
                 if login_complete || draw_player.is_none_or(|(serial, _)| serial != mobile) {
@@ -453,13 +489,16 @@ async fn run_smoke_protocol(login_addr: SocketAddr, expect: CharacterStep) -> Re
         draw_player.ok_or_else(|| "missing 0x20 DrawGamePlayer".to_string())?;
     let facet = map_change.ok_or_else(|| "missing 0xBF(0x08) MapChange".to_string())?;
     let welcome = welcome_msg.ok_or_else(|| "missing welcome 0xAE UnicodeMessage".to_string())?;
+    let season = season.ok_or_else(|| "missing 0xBC Season".to_string())?;
+    let global_light =
+        global_light.ok_or_else(|| "missing 0x4F GlobalLight before 0x55".to_string())?;
     if confirm_serial != draw_serial || spawn_pos != draw_pos {
         return Err(format!(
             "0x1B ({confirm_serial} @ {spawn_pos:?}) disagreed with 0x20 ({draw_serial} @ {draw_pos:?})"
         ));
     }
     println!(
-        "[smoke] (f) Entered world via 0x5D: 0x1B + 0xBF(0x08 {facet:?}) + 0x20 + 0x55 + 0xAE (serial={confirm_serial}, pos=({},{},{}), welcome='{}')",
+        "[smoke] (f) Entered world via 0x5D: 0x1B + 0xBF(0x08 {facet:?}) + 0xBC({season}) + 0x20 + 0x4F({global_light}) + 0x6D({music:?}) + 0x55 + 0xAE (serial={confirm_serial}, pos=({},{},{}), welcome='{}')",
         spawn_pos.x, spawn_pos.y, spawn_pos.z, welcome
     );
 

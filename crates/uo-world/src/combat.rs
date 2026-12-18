@@ -88,6 +88,8 @@ struct Fighter {
     stamina: u16,
     war_mode: bool,
     creature: bool,
+    /// A guard (RFC-0027): its every swing kills.
+    guard: bool,
     online: bool,
 }
 
@@ -104,6 +106,9 @@ impl Fighter {
             stamina: vitals.stam,
             war_mode: snapshot.war_mode,
             creature: world.creature(serial).is_some(),
+            guard: world
+                .creature(serial)
+                .is_some_and(|creature| creature.temper == Temper::Guard),
             // An offline character keeps its place but leaves the spatial grid.
             online: world
                 .player_character(serial)
@@ -186,11 +191,17 @@ impl Combat {
                     running: false,
                 }));
             }
+            // A guard never misses, and its blow takes every hit left (RFC-0027).
+            let damage = if me.guard {
+                Some(target.hits)
+            } else {
+                roll(world, attacker, defender, &weapon, tick)
+            };
             actions.push(Action::Swing {
                 attacker,
                 defender,
                 action: swing_action(me.body, &weapon),
-                damage: roll(world, attacker, defender, &weapon, tick),
+                damage,
             });
         }
         actions
@@ -234,6 +245,13 @@ impl Combat {
     /// Starts `corpse`'s decay clock at `tick`.
     pub(crate) fn corpse_fell(&mut self, corpse: Serial, tick: u64) {
         self.decay.insert((tick + CORPSE_DECAY, corpse));
+    }
+
+    /// Lets `corpse` decay at `tick`, at once: a guard's, so no one loots its plate
+    /// (RFC-0027).
+    pub(crate) fn decay_now(&mut self, corpse: Serial, tick: u64) {
+        self.decay.retain(|&(_, queued)| queued != corpse);
+        self.decay.insert((tick, corpse));
     }
 
     /// The corpses that decay at `tick`, by serial. The first call gives every corpse already in
@@ -449,10 +467,34 @@ mod tests {
                     home: at,
                     range: 5,
                     temper,
+                    damage: None,
                 },
             )
             .expect("creature");
         serial
+    }
+
+    /// RFC-0023 §11: a creature hits for its own range, scaled like fists.
+    #[test]
+    fn a_creature_hits_for_its_own_damage() {
+        let (mut world, a, b) = world_with_two(1);
+        world
+            .set_creature(
+                a,
+                Creature {
+                    home: Point3D::new(100, 100, 0),
+                    range: 5,
+                    temper: Temper::Calm,
+                    damage: Some(uo_ecsr::DamageRange { min: 20, max: 21 }),
+                },
+            )
+            .expect("creature");
+        let blows: Vec<u16> = (0..400)
+            .filter_map(|tick| roll(&world, a, b, &weapons::wielded(&world, a), tick))
+            .collect();
+        assert!(!blows.is_empty(), "some blows land");
+        // No Tactics halves 20 or 21, Strength 50 adds 2, and a creature's blow is halved.
+        assert!(blows.iter().all(|&damage| damage == 6), "{blows:?}");
     }
 
     #[test]

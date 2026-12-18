@@ -8,15 +8,15 @@ use thiserror::Error;
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock, Stat};
 
 use crate::chemistry::{PARCHMENT_PROPS, SEEDED_MATERIALS, WAX_PROPS};
-use crate::command::{DocumentPlacement, SocialRelation};
+use crate::command::{DocumentPlacement, GoldTaken, SocialRelation, WareBought};
 use crate::components::{
     AlliedWith, Amount, AuthoritySeal, BackedBy, Body, ChronicleEntry, ClaimRecord, Collective,
     CollectiveMember, CollectiveRole, CollectiveTag, ContainedIn, Creature, Crisis, CrisisStage,
-    CrisisTag, Dead, EntangledWith, EquipSlot, EquippedBy, Facing, HeldBy, HostileTo, Hue, InFacet,
-    IssuedBy, ItemTag, Knows, LiftOrigin, MaterialProps, MaterialState, MemberOf, Mind, MindTier,
-    MirrorPhase, MirrorSpirit, MobileTag, Name, OPINION_MAX, OPINION_MIN, Opinion, Owes,
-    PlayerCharacter, Position, SerialComponent, Skills, Stats, Targeting, TerrainMark, TradesWith,
-    Vitals, WarMode, Weight,
+    CrisisTag, Dead, EntangledWith, EquipSlot, EquippedBy, Facing, HUNGER_MAX, HeldBy, HostileTo,
+    Hue, Hunger, InFacet, IssuedBy, ItemTag, Knows, LiftOrigin, MaterialProps, MaterialState,
+    MemberOf, Mind, MindTier, MirrorPhase, MirrorSpirit, MobileTag, Murders, Name, OPINION_MAX,
+    OPINION_MIN, Opinion, Owes, PlayerCharacter, Position, SerialComponent, Skills, StatLocks,
+    Stats, Targeting, TerrainMark, TradesWith, Vitals, WarMode, Weight,
 };
 use crate::fact::{ComponentKind, Fact};
 use crate::snapshot::{
@@ -110,12 +110,45 @@ pub enum EcsrError {
     /// A stack of an item must hold at least one unit.
     #[error("an item stack cannot be empty")]
     ZeroAmount,
+    /// Two items cannot be one stack: another type or hue, or more than [`MAX_STACK`] units
+    /// together (RFC-0025 §1).
+    #[error("{item} cannot join the stack {stack}")]
+    NotStackable {
+        /// The item that would join.
+        item: Serial,
+        /// The stack it would join.
+        stack: Serial,
+    },
+    /// The mobile cannot be harmed: a person the shard plays (RFC-0026).
+    #[error("{0} cannot be harmed")]
+    Invulnerable(Serial),
+
+    /// The item is not carried by the mobile that would use it.
+    #[error("{item} is not carried by {mobile}")]
+    NotCarried {
+        /// The mobile.
+        mobile: Serial,
+        /// The item.
+        item: Serial,
+    },
+
+    /// More units were asked of a stack than it holds.
+    #[error("{item} holds fewer than {amount} units")]
+    TooFewUnits {
+        /// The stack.
+        item: Serial,
+        /// Units asked for.
+        amount: u16,
+    },
     /// The item is not lying on the ground.
     #[error("{0} is not on the ground")]
     NotOnGround(Serial),
     /// The item is not inside a container.
     #[error("{0} is not in a container")]
     NotInContainer(Serial),
+    /// The item holds other items.
+    #[error("{0} holds other items")]
+    NotEmpty(Serial),
     /// The prefab is not an item type: it owns more than an item's look (the `Human` prefab
     /// owns `Stats`, for one).
     #[error("{0} is not an item type")]
@@ -173,6 +206,9 @@ pub enum EcsrError {
     /// Only a corpse decays (RFC-0023).
     #[error("{0} is not a corpse")]
     NotACorpse(Serial),
+    /// Only a creature is dismissed (RFC-0027).
+    #[error("{0} is not a creature")]
+    NotACreature(Serial),
 }
 
 /// Phase transition recorded when a [`MirrorSpirit`] shifts across resonance thresholds.
@@ -447,6 +483,9 @@ pub struct WornItem {
     pub hue: u16,
 }
 
+/// Most units one stack holds (ModernUO's `Item.MaxAmount` before it was raised past `u16`).
+pub const MAX_STACK: u16 = 60_000;
+
 /// Most containers walked up from an item (`ContainedIn` is acyclic; this only bounds a walk).
 const MAX_CONTAINER_DEPTH: usize = 128;
 
@@ -495,6 +534,22 @@ pub enum ItemRoot {
     Nowhere,
 }
 
+/// Any item as a stack, wherever it is (RFC-0025): what decides whether two items are one
+/// stack, and what it weighs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemStack {
+    /// The prefab (item type) it is an instance of, if any.
+    pub item_type: Option<String>,
+    /// Item graphic, its own or its type's.
+    pub graphic: u16,
+    /// Hue, its own or its type's.
+    pub hue: u16,
+    /// Units in the stack (1 when the item owns no `Amount`).
+    pub amount: u16,
+    /// Weight of one unit in stones, its own or its type's (0 when it has none).
+    pub weight: u16,
+}
+
 /// An item lying on the ground, for the wire (`0x1A`/`0xF3`, RFC-0021).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GroundItemSnapshot {
@@ -519,7 +574,7 @@ pub struct GroundItemSnapshot {
 /// Components only an instance can have, never a prefab: where it is, who plays it, how
 /// many units its stack holds, dynamic material state, ground marks, and entity-specific
 /// claim/seal records.
-const INSTANCE_ONLY: [ComponentKind; 10] = [
+const INSTANCE_ONLY: [ComponentKind; 12] = [
     ComponentKind::Position,
     ComponentKind::EquipSlot,
     ComponentKind::LiftOrigin,
@@ -530,6 +585,8 @@ const INSTANCE_ONLY: [ComponentKind; 10] = [
     ComponentKind::ClaimRecord,
     ComponentKind::AuthoritySeal,
     ComponentKind::Dead,
+    ComponentKind::Murders,
+    ComponentKind::Hunger,
 ];
 
 /// What an item type may own: the look its items share (RFC-0021).
@@ -1164,6 +1221,21 @@ impl EcsrWorld {
         self.init_material_state_if_applicable(serial, id);
         self.sync_grid(serial, id);
         Ok(serial)
+    }
+
+    /// `item` as a stack: its type, look, units and weight, wherever it is.
+    ///
+    /// # Errors
+    /// [`EcsrError::NotAnItem`] for a mobile or unknown serial.
+    pub fn item_stack(&self, item: Serial) -> Result<ItemStack, EcsrError> {
+        let view = self.world.entity_from_id(self.require_item(item)?);
+        Ok(ItemStack {
+            item_type: self.prefab_name_of(view),
+            graphic: view.try_get::<&Body>(|b| b.0).unwrap_or(0),
+            hue: view.try_get::<&Hue>(|h| h.0).unwrap_or(0),
+            amount: view.try_get::<&Amount>(|a| a.0).unwrap_or(1),
+            weight: view.try_get::<&Weight>(|w| w.0).unwrap_or(0),
+        })
     }
 
     /// What a client needs to draw `item` lying on the ground.
@@ -2789,15 +2861,35 @@ impl EcsrWorld {
         }
     }
 
-    /// The locks of `mobile`'s Str, Dex and Int. Stat locks are not kept yet, so every stat
-    /// may rise.
+    /// The locks of `mobile`'s Str, Dex and Int: its own [`StatLocks`], else its prefab's, else
+    /// every stat free to rise.
     ///
     /// # Errors
     ///
     /// Returns an error if `mobile` is not a mobile in this world.
     pub fn stat_locks_of(&self, mobile: Serial) -> Result<[SkillLock; 3], EcsrError> {
-        self.require_mobile(mobile)?;
-        Ok([SkillLock::Up; 3])
+        let id = self.require_mobile(mobile)?;
+        let view = self.world.entity_from_id(id);
+        Ok(view
+            .try_get::<&StatLocks>(|locks| locks.0)
+            .unwrap_or_default())
+    }
+
+    /// Sets the lock of `mobile`'s `stat`, as the status gump's arrow does.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `mobile` is not a mobile in this world.
+    pub fn set_stat_lock(
+        &mut self,
+        mobile: Serial,
+        stat: Stat,
+        lock: SkillLock,
+    ) -> Result<(), EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        let locks = StatLocks(self.stat_locks_of(mobile)?).with(stat, lock);
+        self.set_component(mobile, id, SnapshotComponent::StatLocks(locks));
+        Ok(())
     }
 
     /// Has `mobile`'s `stat` gain a point, with [`Stats::gain`] and its
@@ -2975,6 +3067,9 @@ impl EcsrWorld {
                 if self.vitals_of(target)?.hits == 0 {
                     return Err(EcsrError::NoHitsLeft(target));
                 }
+                if self.mobile_snapshot(target)?.notoriety == Notoriety::Invulnerable {
+                    return Err(EcsrError::Invulnerable(target));
+                }
                 Some(target_id)
             }
             None => None,
@@ -3079,6 +3174,66 @@ impl EcsrWorld {
         Ok(vitals)
     }
 
+    /// Takes `stam` from `mobile`'s stamina, floored at 0 (walking overloaded, RFC-0025 §2).
+    /// Returns the vitals it now has; a loss that changes nothing records nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `mobile` is not a mobile in this world, or is a ghost.
+    pub fn tire(&mut self, mobile: Serial, stam: u16) -> Result<Vitals, EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        if self.dead(mobile).is_some() {
+            return Err(EcsrError::Dead(mobile));
+        }
+        let before = self.vitals_of(mobile)?;
+        let vitals = Vitals {
+            stam: before.stam.saturating_sub(stam),
+            ..before
+        };
+        if vitals != before {
+            self.set_component(mobile, id, SnapshotComponent::Vitals(vitals));
+        }
+        Ok(vitals)
+    }
+
+    /// Units in `item`'s stack: its own `Amount`, else 1.
+    ///
+    /// # Errors
+    /// [`EcsrError::NotAnItem`] for a mobile or unknown serial.
+    pub fn amount_of(&self, item: Serial) -> Result<u16, EcsrError> {
+        let id = self.require_item(item)?;
+        Ok(self
+            .world
+            .entity_from_id(id)
+            .try_get::<&Amount>(|a| a.0)
+            .unwrap_or(1))
+    }
+
+    /// Uses up one unit of `item` (RFC-0021, a bandage or a potion used): a stack loses one,
+    /// and the last unit is despawned. Returns the units left (0 when it is gone).
+    ///
+    /// # Errors
+    /// [`EcsrError::NotAnItem`] for a mobile or unknown serial, and [`EcsrError::NotEmpty`]
+    /// for an item that holds others (a container is never used up with its contents).
+    pub fn consume_item(&mut self, item: Serial) -> Result<u16, EcsrError> {
+        let id = self.require_item(item)?;
+        if !self.items_in_container(item)?.is_empty() {
+            return Err(EcsrError::NotEmpty(item));
+        }
+        let amount = self.amount_of(item)?;
+        if amount <= 1 {
+            self.despawn(item)?;
+            return Ok(0);
+        }
+        let left = amount - 1;
+        if left == 1 {
+            self.remove_component(item, id, ComponentKind::Amount);
+        } else {
+            self.set_component(item, id, SnapshotComponent::Amount(Amount(left)));
+        }
+        Ok(left)
+    }
+
     /// Kills `mobile` where it stands (RFC-0023 §6) and returns its corpse: a [`CORPSE_GRAPHIC`]
     /// item on the ground, named after it, whose amount is its body and whose hue is its skin.
     /// What it holds goes back first; its combatant and every combatant aimed at it are
@@ -3123,7 +3278,7 @@ impl EcsrWorld {
         // Serial order (`equipped_items`), so a replayed death moves items in the same order.
         for (item, layer) in self.equipped_items(mobile)? {
             match layer {
-                Layer::Hair | Layer::FacialHair if !creature => {}
+                Layer::Hair | Layer::FacialHair | Layer::Bank if !creature => {}
                 Layer::Backpack if !creature => {
                     for carried in self.items_in_container(item)? {
                         self.put_in_container(carried, corpse)?;
@@ -3167,6 +3322,32 @@ impl EcsrWorld {
             0,
         )?;
         Ok(corpse)
+    }
+
+    /// How fed `mobile` is, `0` to [`HUNGER_MAX`]; a mobile with no [`Hunger`] of its own is
+    /// full.
+    ///
+    /// # Errors
+    /// An error if `mobile` is not a mobile.
+    pub fn hunger_of(&self, mobile: Serial) -> Result<u8, EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        let view = self.world.entity_from_id(id);
+        Ok(view.try_get::<&Hunger>(|h| h.0).unwrap_or(HUNGER_MAX))
+    }
+
+    /// Sets how fed `mobile` is, capped at [`HUNGER_MAX`] (eating, or hunger growing with
+    /// time). Returns whether it changed.
+    ///
+    /// # Errors
+    /// An error if `mobile` is not a mobile.
+    pub fn set_hunger(&mut self, mobile: Serial, hunger: u8) -> Result<bool, EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        let hunger = hunger.min(HUNGER_MAX);
+        if self.hunger_of(mobile)? == hunger {
+            return Ok(false);
+        }
+        self.set_component(mobile, id, SnapshotComponent::Hunger(Hunger(hunger)));
+        Ok(true)
     }
 
     /// The living body and hue a ghost keeps, or `None` for the living.
@@ -3238,6 +3419,95 @@ impl EcsrWorld {
             });
         out.sort_unstable();
         out
+    }
+
+    /// Sets the notoriety a mobile is shown with (yellow for a person the shard plays).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `serial` is not a mobile in this world.
+    pub fn set_notoriety(&mut self, serial: Serial, notoriety: Notoriety) -> Result<(), EcsrError> {
+        let id = self.require_mobile(serial)?;
+        let mut war = self
+            .world
+            .entity_from_id(id)
+            .try_get::<&WarMode>(|w| *w)
+            .unwrap_or_default();
+        war.notoriety = notoriety;
+        self.set_component(serial, id, SnapshotComponent::WarMode(war));
+        Ok(())
+    }
+
+    /// `buyer` pays a vendor and gets its wares (RFC-0026 §4): `paid` units leave its gold
+    /// piles (a pile paid out whole is gone) and each ware becomes a new stack in `into`. Every
+    /// pile and `into` must be worn by the buyer or inside what it wears, bank box included.
+    /// Nothing changes unless all of it can be done. Returns the new stacks.
+    ///
+    /// # Errors
+    ///
+    /// [`EcsrError::Dead`] for a ghost buyer, [`EcsrError::NotCarried`] for a pile or
+    /// container it does not carry, [`EcsrError::TooFewUnits`] for a pile paid more than it
+    /// holds (or paid twice), [`EcsrError::ZeroAmount`] for an empty payment or ware,
+    /// [`EcsrError::NotAnItemType`] for a ware no item type names, and the lookup errors.
+    pub fn buy(
+        &mut self,
+        buyer: Serial,
+        vendor: Serial,
+        paid: &[GoldTaken],
+        into: Serial,
+        wares: &[WareBought],
+    ) -> Result<Vec<Serial>, EcsrError> {
+        self.require_mobile(buyer)?;
+        self.require_mobile(vendor)?;
+        if self.dead(buyer).is_some() {
+            return Err(EcsrError::Dead(buyer));
+        }
+        let carried = |world: &Self, item: Serial| match world.item_root(item)? {
+            ItemRoot::Worn { mobile, .. } if mobile == buyer => Ok(()),
+            _ => Err(EcsrError::NotCarried {
+                mobile: buyer,
+                item,
+            }),
+        };
+        carried(self, into)?;
+        for (i, payment) in paid.iter().enumerate() {
+            carried(self, payment.pile)?;
+            let owed: u32 = paid[..=i]
+                .iter()
+                .filter(|p| p.pile == payment.pile)
+                .map(|p| u32::from(p.amount))
+                .sum();
+            if payment.amount == 0 {
+                return Err(EcsrError::ZeroAmount);
+            }
+            if owed > u32::from(self.item_stack(payment.pile)?.amount) {
+                return Err(EcsrError::TooFewUnits {
+                    item: payment.pile,
+                    amount: payment.amount,
+                });
+            }
+        }
+        for ware in wares {
+            if !self.is_spawnable_item(&ware.item_type) {
+                return Err(EcsrError::NotAnItemType(ware.item_type.clone()));
+            }
+            if ware.amount == 0 {
+                return Err(EcsrError::ZeroAmount);
+            }
+        }
+        for payment in paid {
+            let id = self.require_item(payment.pile)?;
+            let left = self.item_stack(payment.pile)?.amount - payment.amount;
+            if left == 0 {
+                self.despawn(payment.pile)?;
+            } else {
+                self.set_amount(payment.pile, id, left);
+            }
+        }
+        wares
+            .iter()
+            .map(|ware| self.spawn_item_in(&ware.item_type, into, ware.at, ware.amount, None))
+            .collect()
     }
 
     /// Updates a mobile's war mode state.
@@ -3417,6 +3687,53 @@ impl EcsrWorld {
         self.world.entity_from_id(id).try_get::<&Creature>(|c| *c)
     }
 
+    /// How many murders `mobile` was reported for (RFC-0027 §4): `0` for a mobile with none or
+    /// for an unknown serial.
+    #[must_use]
+    pub fn murders(&self, mobile: Serial) -> u16 {
+        self.by_serial.get(&mobile).copied().map_or(0, |id| {
+            self.world
+                .entity_from_id(id)
+                .try_get::<&Murders>(|m| m.count)
+                .unwrap_or(0)
+        })
+    }
+
+    /// Counts one more murder against `mobile` (RFC-0027 §4) and returns its new count, which
+    /// stops at `u16::MAX`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `mobile` is not a mobile in this world.
+    pub fn count_murder(&mut self, mobile: Serial) -> Result<u16, EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        let count = self.murders(mobile).saturating_add(1);
+        self.set_component(mobile, id, SnapshotComponent::Murders(Murders { count }));
+        Ok(count)
+    }
+
+    /// Despawns the creature `mobile` with everything it wears, contents first, in serial
+    /// order (RFC-0027 §7: a guard whose work is done).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `mobile` is not a creature in this world.
+    pub fn despawn_creature(&mut self, mobile: Serial) -> Result<(), EcsrError> {
+        self.require_mobile(mobile)?;
+        if self.creature(mobile).is_none() {
+            return Err(EcsrError::NotACreature(mobile));
+        }
+        let worn: Vec<Serial> = self
+            .equipped_items(mobile)?
+            .into_iter()
+            .map(|(item, _)| item)
+            .collect();
+        for item in worn {
+            self.despawn_with_contents(item)?;
+        }
+        self.despawn(mobile)
+    }
+
     /// Every creature, sorted by serial.
     #[must_use]
     pub fn creatures(&self) -> Vec<(Serial, Creature)> {
@@ -3467,6 +3784,21 @@ impl EcsrWorld {
     /// `(HeldBy, mobile)` pair and remembers its [`LiftOrigin`] so the drag can be rolled back.
     /// Nothing changes when the lift is refused.
     pub fn lift_item(&mut self, mobile: Serial, item: Serial) -> Result<LiftOrigin, EcsrError> {
+        self.lift_part(mobile, item, None).map(|(origin, _)| origin)
+    }
+
+    /// Lifts `amount` units of the stack `item` (RFC-0025 §1): with fewer units than the stack
+    /// holds, `item` keeps its serial and goes on the cursor with `amount` units, and a new item
+    /// of the same type and hue with the rest stays where the stack was (as ModernUO's
+    /// `LiftItemDupe`, so the client's cursor keeps the serial it asked for). `None`, zero, or
+    /// at least the whole stack lifts it all, like [`Self::lift_item`]. A worn item is never
+    /// split. Returns where the item came from and the item left behind, if it was split.
+    pub fn lift_part(
+        &mut self,
+        mobile: Serial,
+        item: Serial,
+        amount: Option<u16>,
+    ) -> Result<(LiftOrigin, Option<Serial>), EcsrError> {
         let mobile_id = self.require_mobile(mobile)?;
         let item_id = self.require_item(item)?;
         if self.dead(mobile).is_some() {
@@ -3506,6 +3838,19 @@ impl EcsrWorld {
             return Err(EcsrError::NotLiftable(item));
         };
 
+        let units = view.try_get::<&Amount>(|a| a.0).unwrap_or(1);
+        let left = match (amount, origin) {
+            (_, LiftOrigin::Equipped { .. }) | (None | Some(0), _) => 0,
+            (Some(lifted), _) => units.saturating_sub(lifted),
+        };
+        let remainder = if left > 0 {
+            let remainder = self.split_off(item, item_id, origin, left)?;
+            self.set_amount(item, item_id, units - left);
+            Some(remainder)
+        } else {
+            None
+        };
+
         // The ground facet stays on the item through `(InFacet, _)` so a rollback can use it.
         self.unrelate_all(item, item_id, RelationKind::ContainedIn);
         self.unrelate_all(item, item_id, RelationKind::EquippedBy);
@@ -3514,7 +3859,7 @@ impl EcsrWorld {
         self.relate(item, item_id, RelationKind::HeldBy, mobile_id);
         self.set_component(item, item_id, SnapshotComponent::LiftOrigin(origin));
         self.sync_grid(item, item_id);
-        Ok(origin)
+        Ok((origin, remainder))
     }
 
     /// Drops the held `item` on the ground (client `0x08` with serial `0xFFFFFFFF` target).
@@ -3565,6 +3910,96 @@ impl EcsrWorld {
             });
         }
         self.equip_item(item, wearer, layer)
+    }
+
+    /// Drops the held `item` onto the stack `stack` (RFC-0025 §1): the stack takes its units and
+    /// the held item is despawned. Both must be instances of the same item type with the same
+    /// hue, hold at most [`MAX_STACK`] units together, and `stack` must not be on a cursor.
+    /// On error the item stays on the cursor.
+    pub fn drop_item_on_stack(
+        &mut self,
+        mobile: Serial,
+        item: Serial,
+        stack: Serial,
+    ) -> Result<(), EcsrError> {
+        self.require_holding(mobile, item)?;
+        let stack_id = self.require_item(stack)?;
+        let item_id = self.require_item(item)?;
+        let mismatch = EcsrError::NotStackable { item, stack };
+        let held = self.world.entity_from_id(item_id);
+        let target = self.world.entity_from_id(stack_id);
+        if item == stack || target.has((HeldBy::id(), flecs::Wildcard::id())) {
+            return Err(mismatch);
+        }
+        let item_type = self.prefab_name_of(held);
+        if item_type.is_none() || item_type != self.prefab_name_of(target) {
+            return Err(mismatch);
+        }
+        let hue = |view: EntityView<'_>| view.try_get::<&Hue>(|h| h.0).unwrap_or(0);
+        if hue(held) != hue(target) {
+            return Err(mismatch);
+        }
+        let units = |view: EntityView<'_>| u32::from(view.try_get::<&Amount>(|a| a.0).unwrap_or(1));
+        let total = units(held) + units(target);
+        let total = u16::try_from(total)
+            .ok()
+            .filter(|&total| total <= MAX_STACK)
+            .ok_or(mismatch)?;
+        self.set_amount(stack, stack_id, total);
+        self.despawn(item)
+    }
+
+    /// Sets the units of a stack: one unit owns no `Amount` (RFC-0021 §2).
+    fn set_amount(&mut self, serial: Serial, id: Entity, amount: u16) {
+        if amount == 1 {
+            self.remove_component(serial, id, ComponentKind::Amount);
+        } else {
+            self.set_component(serial, id, SnapshotComponent::Amount(Amount(amount)));
+        }
+    }
+
+    /// Leaves a new item with `units` units of `item`'s type and hue where `item` lies (on the
+    /// ground or in its container, at its spot), for a partial lift.
+    fn split_off(
+        &mut self,
+        item: Serial,
+        item_id: Entity,
+        origin: LiftOrigin,
+        units: u16,
+    ) -> Result<Serial, EcsrError> {
+        let view = self.world.entity_from_id(item_id);
+        let prefab = self
+            .prefab_name_of(view)
+            .ok_or(EcsrError::NotLiftable(item))?;
+        let own_hue = view
+            .owns(Hue::id())
+            .then(|| view.try_get::<&Hue>(|h| h.0))
+            .flatten();
+        let pos = view.try_get::<&Position>(|p| p.0);
+        let place = match origin {
+            LiftOrigin::Container { container } => Some(self.lookup_id(container)?),
+            LiftOrigin::Ground { .. } => view.target(InFacet::id(), 0).map(|facet| facet.id()),
+            LiftOrigin::Equipped { .. } => None,
+        }
+        .ok_or(EcsrError::NotLiftable(item))?;
+        let serial = self.serials.alloc_item()?;
+        let id = self.spawn_entity(serial, false, Some(&prefab));
+        self.set_amount(serial, id, units);
+        if let Some(hue) = own_hue {
+            self.set_component(serial, id, SnapshotComponent::Hue(Hue(hue)));
+        }
+        if let Some(pos) = pos {
+            self.set_component(serial, id, SnapshotComponent::Position(Position(pos)));
+        }
+        let relation = if matches!(origin, LiftOrigin::Container { .. }) {
+            RelationKind::ContainedIn
+        } else {
+            RelationKind::InFacet
+        };
+        self.relate(serial, id, relation, place);
+        self.init_material_state_if_applicable(serial, id);
+        self.sync_grid(serial, id);
+        Ok(serial)
     }
 
     /// Puts the item on `mobile`'s cursor back where it was lifted from (`0x27` LiftReject,
@@ -3634,13 +4069,14 @@ impl EcsrWorld {
             let s = entity.serial;
             let _ = writeln!(
                 out,
-                "{s} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
+                "{s} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
                 self.mobile_snapshot(s),
                 self.ground_item(s),
                 self.contained_item(s),
                 self.item_root(s),
                 self.stats_of(s),
                 self.vitals_of(s),
+                self.hunger_of(s),
                 self.skills_of(s).map(|skills| skills.0.to_vec()),
                 self.worn_items(s),
                 self.equipped_items(s),
@@ -4937,6 +5373,9 @@ fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) -> bool {
         ComponentKind::TerrainMark => remove_owned!(TerrainMark),
         ComponentKind::MirrorSpirit => remove_owned!(MirrorSpirit),
         ComponentKind::Dead => remove_owned!(Dead),
+        ComponentKind::Murders => remove_owned!(Murders),
+        ComponentKind::Hunger => remove_owned!(Hunger),
+        ComponentKind::StatLocks => remove_owned!(StatLocks),
     }
 }
 
@@ -5048,6 +5487,9 @@ fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(TerrainMark);
     owned!(MirrorSpirit);
     owned!(Dead);
+    owned!(Murders);
+    owned!(Hunger);
+    owned!(StatLocks);
     if view.owns(<Skills>::id())
         && let Some(value) = view.try_get::<&Skills>(|c| *c)
     {
@@ -5135,7 +5577,16 @@ fn apply_components(view: EntityView<'_>, components: &[SnapshotComponent]) {
             SnapshotComponent::MirrorSpirit(c) => {
                 view.set(c);
             }
+            SnapshotComponent::StatLocks(c) => {
+                view.set(c);
+            }
             SnapshotComponent::Dead(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Murders(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Hunger(c) => {
                 view.set(c);
             }
         };
@@ -5210,6 +5661,7 @@ mod tests {
                         home: Point3D::new(1495, 1629, 10),
                         range: 4,
                         temper: crate::components::Temper::Calm,
+                        damage: None,
                     },
                 )
                 .expect("creature");
@@ -5353,6 +5805,130 @@ mod tests {
     }
 
     #[test]
+    fn a_ghost_keeps_its_bank_box_and_a_banker_cannot_be_harmed() {
+        let mut w = EcsrWorld::new();
+        let hero = w
+            .spawn_mobile("Hero", Some("Human"), Facet::Felucca, felucca(50, 50), None)
+            .expect("spawn");
+        let bank = w.spawn_item("Bank", None, Some(0x09AB)).expect("bank");
+        let gold = w.spawn_item("Gold", None, Some(0x0EED)).expect("gold");
+        w.equip_item(bank, hero, Layer::Bank).expect("equip");
+        w.put_in_container(gold, bank).expect("gold in bank");
+        w.kill(hero).expect("kill");
+        assert!(
+            w.equipped_items(hero)
+                .expect("worn")
+                .contains(&(bank, Layer::Bank))
+        );
+        assert_eq!(w.items_in_container(bank).expect("bank"), vec![gold]);
+
+        let banker = w
+            .spawn_mobile("Ada", None, Facet::Felucca, felucca(51, 50), None)
+            .expect("spawn");
+        let thug = w
+            .spawn_mobile("Thug", None, Facet::Felucca, felucca(52, 50), None)
+            .expect("spawn");
+        w.set_notoriety(banker, Notoriety::Invulnerable)
+            .expect("notoriety");
+        assert!(matches!(
+            w.set_combatant(thug, Some(banker)),
+            Err(EcsrError::Invulnerable(_))
+        ));
+    }
+
+    #[test]
+    fn a_buyer_pays_from_its_piles_and_gets_new_stacks_all_or_nothing() {
+        let mut w = EcsrWorld::new();
+        w.define_item_type(
+            "Torch",
+            &[
+                SnapshotComponent::Body(Body(0x0F6B)),
+                SnapshotComponent::Name(Name("torch".into())),
+            ],
+        )
+        .expect("torch");
+        let hero = w
+            .spawn_mobile("Hero", Some("Human"), Facet::Felucca, felucca(50, 50), None)
+            .expect("spawn");
+        let vendor = w
+            .spawn_mobile("Bram", None, Facet::Felucca, felucca(51, 50), None)
+            .expect("spawn");
+        let pack = w.spawn_item("Pack", None, Some(0x0E75)).expect("pack");
+        let bank = w.spawn_item("Bank", None, Some(0x09AB)).expect("bank");
+        w.equip_item(pack, hero, Layer::Backpack).expect("equip");
+        w.equip_item(bank, hero, Layer::Bank).expect("equip");
+        let coins = w.spawn_item("Gold", None, Some(0x0EED)).expect("gold");
+        let saved = w.spawn_item("Gold", None, Some(0x0EED)).expect("gold");
+        w.put_in_container(coins, pack).expect("in pack");
+        w.put_in_container(saved, bank).expect("in bank");
+        let id = w.require_item(saved).expect("saved");
+        w.set_amount(saved, id, 100);
+        let spot = Point3D::new(60, 80, 0);
+        let torches = |amount| WareBought {
+            item_type: "Torch".into(),
+            amount,
+            at: spot,
+        };
+        let paid = |pile, amount| GoldTaken { pile, amount };
+
+        // Two units from a one-coin pile: nothing changes.
+        let err = w.buy(
+            hero,
+            vendor,
+            &[paid(coins, 1), paid(coins, 1)],
+            pack,
+            &[torches(2)],
+        );
+        assert!(matches!(err, Err(EcsrError::TooFewUnits { .. })));
+        assert!(w.items_in_container(pack).expect("pack") == vec![coins]);
+        // A ware no item type names: nothing changes either.
+        let err = w.buy(
+            hero,
+            vendor,
+            &[paid(coins, 1)],
+            pack,
+            &[WareBought {
+                item_type: "Nothing".into(),
+                amount: 1,
+                at: spot,
+            }],
+        );
+        assert!(matches!(err, Err(EcsrError::NotAnItemType(_))));
+        // Gold lying on the ground is nobody's to pay with.
+        let loose = w.spawn_item("Gold", None, Some(0x0EED)).expect("gold");
+        w.place_item_on_ground(loose, Facet::Felucca, felucca(50, 51))
+            .expect("on the ground");
+        let err = w.buy(hero, vendor, &[paid(loose, 1)], pack, &[torches(1)]);
+        assert!(matches!(err, Err(EcsrError::NotCarried { .. })));
+
+        let bought = w
+            .buy(
+                hero,
+                vendor,
+                &[paid(coins, 1), paid(saved, 15)],
+                pack,
+                &[torches(2)],
+            )
+            .expect("buy");
+        assert_eq!(bought.len(), 1);
+        assert!(!w.contains(coins), "a pile paid out whole is gone");
+        assert_eq!(w.item_stack(saved).expect("saved").amount, 85);
+        let stack = w.item_stack(bought[0]).expect("torches");
+        assert_eq!(
+            (stack.item_type.as_deref(), stack.amount),
+            (Some("Torch"), 2)
+        );
+        assert_eq!(
+            w.contained_item(bought[0]).expect("in pack").pos,
+            Some(spot)
+        );
+
+        w.kill(hero).expect("kill");
+        let err = w.buy(hero, vendor, &[paid(saved, 1)], bank, &[torches(1)]);
+        assert!(matches!(err, Err(EcsrError::Dead(_))));
+    }
+
+    #[test]
     fn contained_items_keep_their_gump_spot_and_know_their_root() {
         let mut w = EcsrWorld::new();
         let hero = w
@@ -5414,6 +5990,133 @@ mod tests {
         );
         let loose = w.spawn_item("Loose", None, None).expect("loose");
         assert_eq!(w.item_root(loose).expect("root"), ItemRoot::Nowhere);
+    }
+
+    /// A world with a hero standing at (100, 100) and the `Coin` item type.
+    fn coin_world() -> (EcsrWorld, Serial) {
+        let mut w = EcsrWorld::new();
+        let hero = w
+            .spawn_mobile(
+                "Hero",
+                Some("Human"),
+                Facet::Felucca,
+                felucca(100, 100),
+                None,
+            )
+            .expect("spawn");
+        w.define_item_type(
+            "Coin",
+            &[
+                SnapshotComponent::Name(Name("gold coin".to_string())),
+                SnapshotComponent::Body(Body(0x0EED)),
+            ],
+        )
+        .expect("coin type");
+        (w, hero)
+    }
+
+    #[test]
+    fn a_partial_lift_leaves_the_rest_where_the_stack_was() {
+        let (mut w, hero) = coin_world();
+        let pile = w
+            .spawn_ground_item("Coin", Facet::Felucca, felucca(101, 100), 50, Some(0x35))
+            .expect("pile");
+        let (origin, left) = w.lift_part(hero, pile, Some(20)).expect("lift 20");
+        assert_eq!(
+            origin,
+            LiftOrigin::Ground {
+                pos: felucca(101, 100)
+            }
+        );
+        let left = left.expect("a remainder");
+        let rest = w.ground_item(left).expect("the rest lies there");
+        assert_eq!(
+            (rest.pos, rest.amount, rest.hue),
+            (felucca(101, 100), 30, 0x35)
+        );
+        assert_eq!(rest.item_type.as_deref(), Some("Coin"));
+        assert_eq!(w.held_item(hero), Some(pile));
+        assert_eq!(w.item_stack(pile).expect("held").amount, 20);
+
+        // Back where it came from: no split happens on a rollback, so two stacks lie there.
+        w.rollback_held_item(hero).expect("rollback");
+        assert_eq!(
+            w.items_in_range(Facet::Felucca, felucca(101, 100), 0).len(),
+            2
+        );
+
+        // Lifting all of it, or more, takes the stack whole.
+        for amount in [None, Some(0), Some(30), Some(99)] {
+            let (_, left) = w.lift_part(hero, left, amount).expect("lift whole");
+            assert_eq!(left, None, "{amount:?}");
+            w.rollback_held_item(hero).expect("rollback");
+        }
+    }
+
+    #[test]
+    fn a_partial_lift_from_a_container_leaves_the_rest_at_its_spot() {
+        let (mut w, hero) = coin_world();
+        let bag = w.spawn_item("Bag", None, Some(0x0E75)).expect("bag");
+        w.place_item_on_ground(bag, Facet::Felucca, felucca(101, 100))
+            .expect("ground");
+        let coins = w
+            .spawn_item_in("Coin", bag, Point3D::new(60, 80, 0), 12, None)
+            .expect("coins");
+        let (_, left) = w.lift_part(hero, coins, Some(5)).expect("lift 5");
+        let left = left.expect("a remainder");
+        let rest = w.contained_item(left).expect("still in the bag");
+        assert_eq!(
+            (rest.container, rest.pos, rest.amount),
+            (bag, Some(Point3D::new(60, 80, 0)), 7)
+        );
+        assert_eq!(w.items_in_container(bag).expect("bag"), vec![left]);
+    }
+
+    #[test]
+    fn a_dropped_stack_joins_a_stack_of_its_type_and_hue() {
+        let (mut w, hero) = coin_world();
+        let pile = w
+            .spawn_ground_item("Coin", Facet::Felucca, felucca(101, 100), 40, None)
+            .expect("pile");
+        let purse = w
+            .spawn_ground_item("Coin", Facet::Felucca, felucca(102, 100), 10, None)
+            .expect("purse");
+        let red = w
+            .spawn_ground_item("Coin", Facet::Felucca, felucca(102, 101), 10, Some(0x21))
+            .expect("red");
+        let full = w
+            .spawn_ground_item(
+                "Coin",
+                Facet::Felucca,
+                felucca(103, 100),
+                MAX_STACK - 5,
+                None,
+            )
+            .expect("full");
+        let other = w.spawn_item("Gem", None, Some(0x0F13)).expect("gem");
+        w.place_item_on_ground(other, Facet::Felucca, felucca(103, 101))
+            .expect("ground");
+
+        w.lift_item(hero, purse).expect("lift");
+        for refused in [red, full, other, purse] {
+            assert_eq!(
+                w.drop_item_on_stack(hero, purse, refused),
+                Err(EcsrError::NotStackable {
+                    item: purse,
+                    stack: refused
+                }),
+                "{refused}"
+            );
+            assert_eq!(
+                w.held_item(hero),
+                Some(purse),
+                "a refused join keeps it held"
+            );
+        }
+        w.drop_item_on_stack(hero, purse, pile).expect("join");
+        assert_eq!(w.ground_item(pile).expect("pile").amount, 50);
+        assert!(!w.contains(purse), "the joined item is gone");
+        assert_eq!(w.held_item(hero), None);
     }
 
     #[test]

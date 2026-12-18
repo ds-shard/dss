@@ -1,0 +1,55 @@
+# RFC-0024: A World to Walk
+
+- **Status:** Proposed (2026-12-17)
+- **Owner:** `uo-world` (regions, the sky planner, doors), `uo-protocol` (`0x4F`, `0x4E`, `0xBC`, `0x6D`, `0x65`), `uo-server` (`season`, `light`, `weather`)
+- **Depends on:** RFC-0008 (the tick is the clock; planners are never saved), RFC-0014 (what is in view), RFC-0021 (items on the ground)
+- **Front:** 10 of [Basic UO Parity](../design/basic-uo-parity.md)
+
+## Context
+
+Walking around the shard shows a world that never changes: always noon, no music, no rain, doorways with no doors and dungeon entrances that lead nowhere. ClassicUO already draws all of it from classic packets; what is missing is the server side that decides the hour, the region, the weather and the decoration.
+
+The front lands in small parts, one per theme. This RFC grows with them.
+
+## Decision
+
+### 1. Regions are read-only data
+
+`regions.rs` holds the towns and dungeons of Britannia: ModernUO's `regions.json`, its Felucca `TownRegion`s and `DungeonRegion`s (and the fields and districts whose parent is neither), each with a name, a kind, its `0x6D` music and its rectangles. Trammel has the same map and uses the same table; the other facets have none yet. A region is not world state: it is compiled in, never saved, and no command changes it. Lookup is a scan of about a hundred rectangles, made only by planners that run every few seconds.
+
+Rejected: regions as entities with `(InRegion, region)` pairs. Nothing changes a region while the shard runs, and a relation per tile or per mobile would be state to save and replay for no gain. When regions become editable (housing, guards set by players) they move into the world.
+
+### 2. The clock, light and season
+
+The world's clock is its tick. A UO minute is 100 ticks (5 s at 20 ticks a second), so a UO day lasts two real hours, as ModernUO's `Clock`. Tick 0 is 8 AM at `x = 0`; each facet is 320 minutes ahead of the one before it, and every 16 columns east are a minute later. The clock is never saved on its own: it follows the tick the world is restored at.
+
+The global light (`0x4F`) is ModernUO's `LightCycle`: night (12) until 4 AM, brightening to day (0) by 6 AM, day until 10 PM, then darkening to night by midnight. Inside a dungeon region it is 26 at every hour. `ShardConfig::sky.fixed_light` (`light` in `uo-server.toml`) keeps one level everywhere instead, as ModernUO's `[GlobalLight` does for a staff member who has to see the night now.
+
+A player entering the world gets `0xBC` (the season, with its sound) right after the map, then, after what it wears, its personal light `0x4E` (0: nothing lights a player yet; Night Sight will, front 9) and its global light. Every 100 ticks the sky planner looks at each player in the world and sends `0x4F` only when its level changed; `SessionState::light` remembers the last level sent, and is cleared when a character enters the world.
+
+The season is the same on every facet, `ShardConfig::sky.season` (`season`), summer by default. Rejected: seasons that turn with the clock. The client's winter and desolation art change how the land reads, so a season is a choice for the shard, not something that happens to a player in the middle of a hunt.
+
+### 3. Music and weather
+
+A region's music (`0x6D`) reaches a player as it enters the world and whenever an accepted step takes it into a region whose music differs from the last tune its client got (ModernUO `Region.OnRegionChange`). `SessionState::music` remembers that tune. Stepping out of a region with music into the open land sends nothing and forgets the tune, so the client lets it play out and the next town starts its own; walking back into the same town plays it again, as on ModernUO.
+
+The weather (`0x65`) is ModernUO's `Weather`: three fixed fronts (the ice island, snow at -15; around the entrances of Covetous and Despise, rain at +15 half the time) and fifteen 400 by 400 storms on each of Felucca and Trammel that drift 8 tiles a stage. A front runs a cycle of 30 stages of 600 ticks (30 s): when a cycle starts it brings weather or not, and 5% of the time its temperature turns over (rain becomes snow); a front that brings weather thickens by 5 drops a stage for fifteen stages, then thins to 10. Where ModernUO rolls dice, a front hashes its facet, its index and the cycle, so the weather is a function of the tick, like the light. A storm is placed anywhere in bounds when its cycle starts and drifts on a heading from sixteen points of the compass, turning when it would leave the map; storms may overlap, and where fronts overlap the first in order wins. Dungeons are dry.
+
+Every 600 ticks the weather planner sends each player the weather it stands under, as ModernUO's fronts do each stage; a client draws it only when the kind changes. A player that walked out from under a front is sent `0xFF`, which stops its client's weather at once instead of letting it run out. `ShardConfig::sky.weather` (`weather = false`) keeps the sky dry.
+
+Rejected: weather as world state with a planner that rolls dice each stage. It would have to be saved or logged to replay the same rain, and no rule of the game reads the weather.
+
+### 4. Doors
+
+`doors.rs` holds every door and gate of ModernUO's decoration (`Distribution/Data/Decoration`, its `Britannia`, `Felucca` and `Trammel` folders): about 650 on each of Felucca and Trammel, one row per facet, with the closed graphic, the facing, the sound and the other half of a double door (ModernUO's `Decorate` links a door to one of its type at its height within a tile). Like the regions, the table is compiled in and read-only.
+
+A door reaches a client with the ground items in view, as a `0x1A`/`0xF3` World Item that no one can lift, with the serial `0x7FFF_0000` plus its row (the world allocates its own item serials from `0x4000_0000` and would reach that range only after a billion items). A double-click from within two tiles opens it, and its other half, or closes it (ModernUO `BaseDoor.Use`): the graphic becomes the next one, the door moves by its facing's offset, and the players near it get the new `0x1A` and the `0x54` sound. A door does not close while a mobile stands where it closes to. Every 200 ticks the shard closes the doors that have been open for 400 ticks (20 s) and are not in the way.
+
+Which doors stand open is kept in `ShardState`, not in the world: it is not saved or logged, and every door is closed when the shard starts. Nothing in the world reads it, since the server does not check a step against items yet; the client already refuses to walk into a closed door. Rejected: doors as world items with a door component and `OpenDoor`/`CloseDoor` commands. That is where doors go once something in the game depends on them (locks and keys, houses, a step blocked by a closed door), and the table here becomes the placements that create them.
+
+## Invariants
+
+1. The sky never changes the world: light, season, music, weather and region are computed from the tick, the configuration and a mobile's position, and nothing about them is saved or logged.
+2. A client is sent `0x4F` only when its level differs from the last one it got, and `0x6D` only when its region's music differs from the last tune it got.
+3. Rain and snow never fall in a dungeon or outside Felucca and Trammel.
+4. A door serial never names a world item, and no one can lift a door.

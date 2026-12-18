@@ -20,7 +20,7 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use uo_data::ClientData;
-use uo_ecsr::{Creature, EcsrWorld, GameCommand, Temper};
+use uo_ecsr::{Creature, CreatureStats, EcsrWorld, GameCommand, Temper};
 use uo_types::{Direction, Facet, Point3D, Serial};
 
 /// A spawn rule: keep `count` creatures of one kind wandering within `range` tiles of `home`.
@@ -45,6 +45,9 @@ pub struct CreatureSpawn {
     pub count: u16,
     /// What the corpse of one of its creatures holds, rolled when it dies (RFC-0023 §8).
     pub loot: Vec<crate::Loot>,
+    /// What each one is made of: hits, attributes, damage and skills (RFC-0023 §11). `None`
+    /// keeps a mobile's defaults (100 hits, attributes of 50, fists, no skills).
+    pub stats: Option<CreatureStats>,
 }
 
 /// A creature moves only while a player is within this many tiles of it: a few tiles past the
@@ -555,6 +558,7 @@ pub(crate) fn spawn_commands(
                 home,
                 range: rule.range,
                 temper: rule.temper,
+                stats: rule.stats.clone(),
             });
         }
     }
@@ -563,7 +567,7 @@ pub(crate) fn spawn_commands(
 
 /// `pos` with Z on the highest standable surface of its tile, when terrain is loaded and the
 /// tile has one.
-fn snapped(terrain: Option<&ClientData>, facet: Facet, pos: Point3D) -> Point3D {
+pub(crate) fn snapped(terrain: Option<&ClientData>, facet: Facet, pos: Point3D) -> Point3D {
     let z = terrain
         .and_then(|data| data.top_z(facet, pos.x, pos.y).ok().flatten())
         .unwrap_or(pos.z);
@@ -676,6 +680,7 @@ mod tests {
             range: 5,
             count,
             loot: Vec::new(),
+            stats: None,
         }
     }
 
@@ -731,6 +736,7 @@ mod tests {
                     home: rule.home,
                     range: 5,
                     temper: Temper::Calm,
+                    damage: None,
                 })
             );
         }
@@ -1183,6 +1189,7 @@ mod tests {
             home: Point3D::new(10, 10, 0),
             range: 0,
             temper: Temper::Timid,
+            damage: None,
         };
         // At the edge of its leash with the player just past it, it can only run back across
         // its home: the tiles 7 away from the player first, in direction order, then those 6

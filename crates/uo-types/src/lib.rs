@@ -716,13 +716,19 @@ pub enum Layer {
     OuterLegs = 0x17,
     /// Mount (`0x19`).
     Mount = 0x19,
+    /// A vendor's container of the wares it sells (`0x1A`, ClassicUO `ShopBuyRestock`).
+    ShopBuy = 0x1A,
+    /// A vendor's container of wares players sold it (`0x1B`, ClassicUO `ShopBuy`).
+    ShopResale = 0x1B,
+    /// A vendor's container of what it buys (`0x1C`).
+    ShopSell = 0x1C,
     /// Bank box container (`0x1D`).
     Bank = 0x1D,
 }
 
 impl Layer {
     /// Every layer, in wire order.
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 27] = [
         Self::OneHanded,
         Self::TwoHanded,
         Self::Shoes,
@@ -746,6 +752,9 @@ impl Layer {
         Self::OuterTorso,
         Self::OuterLegs,
         Self::Mount,
+        Self::ShopBuy,
+        Self::ShopResale,
+        Self::ShopSell,
         Self::Bank,
     ];
 
@@ -769,6 +778,85 @@ pub const SKILL_COUNT: usize = 58;
 
 /// Highest base value a skill reaches without a power scroll, in tenths (`100.0`).
 pub const SKILL_CAP: u16 = 1000;
+
+/// The skills' names by zero-based id, as the client's skill window shows them.
+pub const SKILL_NAMES: [&str; SKILL_COUNT] = [
+    "Alchemy",
+    "Anatomy",
+    "Animal Lore",
+    "Item Identification",
+    "Arms Lore",
+    "Parrying",
+    "Begging",
+    "Blacksmithy",
+    "Bowcraft/Fletching",
+    "Peacemaking",
+    "Camping",
+    "Carpentry",
+    "Cartography",
+    "Cooking",
+    "Detecting Hidden",
+    "Discordance",
+    "Evaluating Intelligence",
+    "Healing",
+    "Fishing",
+    "Forensic Evaluation",
+    "Herding",
+    "Hiding",
+    "Provocation",
+    "Inscription",
+    "Lockpicking",
+    "Magery",
+    "Resisting Spells",
+    "Tactics",
+    "Snooping",
+    "Musicianship",
+    "Poisoning",
+    "Archery",
+    "Spirit Speak",
+    "Stealing",
+    "Tailoring",
+    "Animal Taming",
+    "Taste Identification",
+    "Tinkering",
+    "Tracking",
+    "Veterinary",
+    "Swordsmanship",
+    "Mace Fighting",
+    "Fencing",
+    "Wrestling",
+    "Lumberjacking",
+    "Mining",
+    "Meditation",
+    "Stealth",
+    "Remove Trap",
+    "Necromancy",
+    "Focus",
+    "Chivalry",
+    "Bushido",
+    "Ninjitsu",
+    "Spellweaving",
+    "Mysticism",
+    "Imbuing",
+    "Throwing",
+];
+
+/// The zero-based id of the skill called `name`, ignoring case and taking `_` for a space
+/// (`"wrestling"`, `"Animal_Lore"`, `"resisting spells"`); `"bowcraft"` and `"fletching"`
+/// both name Bowcraft/Fletching.
+#[must_use]
+pub fn skill_id(name: &str) -> Option<u8> {
+    let wanted = name.trim().replace('_', " ");
+    SKILL_NAMES
+        .iter()
+        .position(|skill| {
+            skill.eq_ignore_ascii_case(&wanted)
+                || skill
+                    .split('/')
+                    .any(|part| part.eq_ignore_ascii_case(&wanted))
+        })
+        .and_then(|id| u8::try_from(id).ok())
+}
 
 /// Highest sum of a character's base skills, in tenths (`700.0`). A skill stops rising once
 /// the total reaches it, unless another skill set to fall makes room (RFC-0015 phase 2).
@@ -882,6 +970,19 @@ impl MoveSequence {
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skills_are_found_by_name() {
+        assert_eq!(skill_id("Alchemy"), Some(0));
+        assert_eq!(skill_id("wrestling"), Some(43));
+        assert_eq!(skill_id("TACTICS"), Some(27));
+        assert_eq!(skill_id("resisting_spells"), Some(26));
+        assert_eq!(skill_id("Animal Lore"), Some(2));
+        assert_eq!(skill_id("fletching"), Some(8));
+        assert_eq!(skill_id("meditation"), Some(46));
+        assert_eq!(skill_id("Throwing"), Some(57));
+        assert_eq!(skill_id("juggling"), None);
+    }
 
     #[test]
     fn serial_ranges_match_uo_spec() {

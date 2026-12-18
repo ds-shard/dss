@@ -20,10 +20,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, params};
 use uo_ecsr::{
-    Amount, Body, Creature, Dead, EquipSlot, Facing, Hue, LiftOrigin, Name, PlayerCharacter,
-    Position, PrefabSnapshot, RelationKind, RelationTarget, SNAPSHOT_FORMAT_VERSION, SerialCursors,
-    SkillValue, Skills, SnapshotComponent, SnapshotEntity, SnapshotRelation, Stats, Temper, Vitals,
-    WarMode, Weight, WorldSnapshot,
+    Amount, Body, Creature, DamageRange, Dead, EquipSlot, Facing, Hue, LiftOrigin, Name,
+    PlayerCharacter, Position, PrefabSnapshot, RelationKind, RelationTarget,
+    SNAPSHOT_FORMAT_VERSION, SerialCursors, SkillValue, Skills, SnapshotComponent, SnapshotEntity,
+    SnapshotRelation, Stats, Temper, Vitals, WarMode, Weight, WorldSnapshot,
 };
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock};
 
@@ -194,6 +194,10 @@ fn rich_snapshot() -> WorldSnapshot {
                         home: Point3D::new(u16::MAX, 0, -128),
                         range: u8::MAX,
                         temper: Temper::Timid,
+                        damage: Some(DamageRange {
+                            min: 0,
+                            max: u16::MAX,
+                        }),
                     }),
                     SnapshotComponent::Dead(Dead {
                         body: 0x0191,
@@ -267,6 +271,7 @@ fn rich_snapshot() -> WorldSnapshot {
                         home: Point3D::new(1498, 1627, 10),
                         range: 6,
                         temper: Temper::Calm,
+                        damage: None,
                     }),
                 ],
             ),
@@ -584,7 +589,12 @@ fn plant_relation(db: &WorldDb, column: &str, value: &str) {
 
 #[test]
 fn every_temper_is_stored_by_name_and_read_back() {
-    for temper in [Temper::Calm, Temper::Timid, Temper::Aggressive] {
+    for temper in [
+        Temper::Calm,
+        Temper::Timid,
+        Temper::Aggressive,
+        Temper::Guard,
+    ] {
         let stored = crate::mapping::temper_json(temper);
         assert_eq!(stored.is_none(), temper == Temper::Calm, "calm is left out");
         assert_eq!(
