@@ -19,11 +19,11 @@ use tracing_subscriber::EnvFilter;
 use uo_net::NetConfig;
 use uo_types::{ClientVersion, Facet, Layer, Point3D, SKILL_CAP, skill_id};
 use uo_world::{
-    Branch, CreatureSpawn, CreatureStats, DamageRange, ItemPlacement, ItemType, Loot, MetricsLine,
-    NpcRole, NpcSpawn, Retention, Season, SeedAccount, ShardConfig, ShardMetrics, SkyConfig, Stats,
-    Temper, TimelineStart, WornLook, add_account, branches, default_outfit, is_valid_prefab_name,
-    open_client_data, replay_op_log, replay_op_log_from, reset_password, spawn_shard,
-    world_at_tick,
+    Branch, CreatureSpawn, CreatureStats, DamageRange, GuardedArea, ItemPlacement, ItemType, Loot,
+    MAX_WARES, MetricsLine, NpcRole, NpcSpawn, Retention, Season, SeedAccount, ShardConfig,
+    ShardMetrics, SkyConfig, Stats, Temper, TimelineStart, Ware, WornLook, add_account, branches,
+    default_outfit, is_valid_prefab_name, open_client_data, replay_op_log, replay_op_log_from,
+    reset_password, spawn_shard, world_at_tick,
 };
 
 const DEFAULT_IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -54,6 +54,12 @@ struct FileConfig {
     /// `creatures`, checked by [`FileConfig::parse`]; `None` when the key is absent.
     #[serde(skip)]
     creature_spawns: Option<Vec<CreatureSpawn>>,
+    /// `[[guarded]]` areas (RFC-0027); without the key a shard guards Britain
+    /// ([`GuardedArea::britain`]), and `guarded = []` guards nowhere.
+    guarded: Option<Vec<GuardedFile>>,
+    /// `guarded`, checked by [`FileConfig::parse`]; `None` when the key is absent.
+    #[serde(skip)]
+    guarded_areas: Option<Vec<GuardedArea>>,
     /// `[[item_types]]` (RFC-0021).
     #[serde(default)]
     item_types: Vec<ItemTypeFile>,
@@ -259,6 +265,44 @@ struct CreatureFile {
     loot: Vec<LootFile>,
 }
 
+/// One `[[guarded]]` table: a rectangle where guards answer a call (RFC-0027).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GuardedFile {
+    name: String,
+    /// Map id (`0` Felucca to `5` Ter Mur).
+    #[serde(default)]
+    facet: u8,
+    x1: u16,
+    y1: u16,
+    /// Excluded.
+    x2: u16,
+    /// Excluded.
+    y2: u16,
+}
+
+impl GuardedFile {
+    fn into_area(self) -> Result<GuardedArea, String> {
+        let facet = Facet::from_id(self.facet)
+            .ok_or_else(|| format!("guarded {:?}: unknown facet {}", self.name, self.facet))?;
+        let (width, height) = facet.dimensions();
+        if self.x1 >= self.x2 || self.y1 >= self.y2 || self.x2 > width || self.y2 > height {
+            return Err(format!(
+                "guarded {:?}: ({}, {}) to ({}, {}) is not a rectangle on the {facet:?} map",
+                self.name, self.x1, self.y1, self.x2, self.y2
+            ));
+        }
+        Ok(GuardedArea {
+            name: self.name,
+            facet,
+            x1: self.x1,
+            y1: self.y1,
+            x2: self.x2,
+            y2: self.y2,
+        })
+    }
+}
+
 /// One line of a `[[creatures]]` table's `loot`: `{ type = "GoldCoin", min = 10, max = 25 }`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -311,12 +355,15 @@ impl CreatureFile {
         }
         let temper = match self.temper.as_deref() {
             None => Temper::Calm,
-            Some(name) => Temper::from_name(name).ok_or_else(|| {
-                format!(
-                    "creatures {:?}: unknown temper {name:?} (calm, timid or aggressive)",
-                    self.name
-                )
-            })?,
+            // Guards come only when called (RFC-0027).
+            Some(name) => Temper::from_name(name)
+                .filter(|&temper| temper != Temper::Guard)
+                .ok_or_else(|| {
+                    format!(
+                        "creatures {:?}: unknown temper {name:?} (calm, timid or aggressive)",
+                        self.name
+                    )
+                })?,
         };
         let stats = self.stats()?;
         let loot = self
@@ -402,7 +449,7 @@ struct NpcFile {
     name: String,
     /// Shown after the name; defaults to the role's (`"the banker"`).
     title: Option<String>,
-    /// `"banker"`, or none for a townsperson who only stands around.
+    /// `"banker"`, `"vendor"`, or none for a townsperson who only stands around.
     role: Option<String>,
     /// `0x0190` a man (the default), `0x0191` a woman.
     #[serde(default = "man")]
@@ -423,6 +470,26 @@ struct NpcFile {
     range: u8,
     /// What it wears; without it, hair, a shirt, pants or a skirt and shoes.
     outfit: Option<Vec<WornFile>>,
+    /// What a vendor sells: `[[npcs.sells]]`.
+    #[serde(default)]
+    sells: Vec<WareFile>,
+}
+
+/// One ware of a vendor: `{ item_type = "Torch", price = 8, stock = 20 }`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WareFile {
+    /// An `[[item_types]]` name.
+    item_type: String,
+    /// Gold for one unit.
+    price: u32,
+    /// Units after a restock (default `20`).
+    #[serde(default = "twenty")]
+    stock: u16,
+}
+
+const fn twenty() -> u16 {
+    20
 }
 
 /// One item of an `[[npcs]]` outfit: `{ layer = 5, graphic = 0x1F03, hue = 0 }`.
@@ -463,8 +530,12 @@ impl NpcFile {
             .role
             .as_deref()
             .map(|name| {
-                NpcRole::parse(name)
-                    .ok_or_else(|| format!("npcs {:?}: unknown role {name:?} (banker)", self.name))
+                NpcRole::parse(name).ok_or_else(|| {
+                    format!(
+                        "npcs {:?}: unknown role {name:?} (banker, vendor)",
+                        self.name
+                    )
+                })
             })
             .transpose()?;
         let outfit = match self.outfit {
@@ -473,6 +544,12 @@ impl NpcFile {
                 .into_iter()
                 .map(|w| {
                     Layer::from_wire(w.layer)
+                        .filter(|layer| {
+                            !matches!(
+                                layer,
+                                Layer::ShopBuy | Layer::ShopResale | Layer::ShopSell | Layer::Bank
+                            )
+                        })
                         .map(|layer| WornLook {
                             layer,
                             graphic: w.graphic,
@@ -482,6 +559,42 @@ impl NpcFile {
                 })
                 .collect::<Result<_, _>>()?,
         };
+        if role == Some(NpcRole::Vendor) && self.sells.is_empty() {
+            return Err(format!("npcs {:?}: a vendor sells nothing", self.name));
+        }
+        if role != Some(NpcRole::Vendor) && !self.sells.is_empty() {
+            return Err(format!("npcs {:?}: only a vendor sells", self.name));
+        }
+        if self.sells.len() > MAX_WARES {
+            return Err(format!(
+                "npcs {:?}: sells {} wares, at most {MAX_WARES}",
+                self.name,
+                self.sells.len()
+            ));
+        }
+        let sells = self
+            .sells
+            .into_iter()
+            .map(|ware| {
+                if !is_valid_prefab_name(&ware.item_type) {
+                    return Err(format!(
+                        "npcs {:?}: bad item type {:?}",
+                        self.name, ware.item_type
+                    ));
+                }
+                if ware.stock == 0 {
+                    return Err(format!(
+                        "npcs {:?}: {} has no stock",
+                        self.name, ware.item_type
+                    ));
+                }
+                Ok(Ware {
+                    item_type: ware.item_type,
+                    price: ware.price,
+                    stock: ware.stock,
+                })
+            })
+            .collect::<Result<_, _>>()?;
         let title = self.title.or_else(|| role.map(|r| r.title().to_string()));
         let name = match title {
             Some(title) if !title.is_empty() => format!("{} {title}", self.name),
@@ -496,6 +609,7 @@ impl NpcFile {
             home: Point3D::new(self.x, self.y, self.z),
             range: self.range,
             outfit,
+            sells,
         })
     }
 }
@@ -512,6 +626,16 @@ impl FileConfig {
                 rules
                     .into_iter()
                     .map(CreatureFile::into_spawn)
+                    .collect::<Result<_, _>>()
+            })
+            .transpose()?;
+        cfg.guarded_areas = cfg
+            .guarded
+            .take()
+            .map(|areas| {
+                areas
+                    .into_iter()
+                    .map(GuardedFile::into_area)
                     .collect::<Result<_, _>>()
             })
             .transpose()?;
@@ -608,6 +732,8 @@ struct CliOptions {
     creatures: Vec<CreatureSpawn>,
     /// Item types and ground item placements (RFC-0021).
     ground_items: GroundItems,
+    /// Where guards answer a call (RFC-0027).
+    guarded: Vec<GuardedArea>,
     /// People at their posts (RFC-0026).
     npcs: Vec<NpcSpawn>,
     /// The accounts of `[test]`, when the config makes this a test shard.
@@ -871,6 +997,14 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
             }
         }),
         ground_items: file.ground_items,
+        // A test shard guards nowhere unless it asks, like its creatures.
+        guarded: file.guarded_areas.unwrap_or_else(|| {
+            if file.test.is_some() {
+                Vec::new()
+            } else {
+                GuardedArea::britain()
+            }
+        }),
         npcs: file.npc_spawns,
         sky: file.sky,
         test_accounts: file.test.map(|test| {
@@ -1039,6 +1173,7 @@ async fn main() -> ExitCode {
     config.creatures = opts.creatures;
     config.item_types = opts.ground_items.types;
     config.items = opts.ground_items.placements;
+    config.guarded = opts.guarded;
     config.npcs = opts.npcs;
     config.sky = opts.sky;
     if let Some(action) = &opts.account {
@@ -1427,6 +1562,47 @@ mod tests {
     }
 
     #[test]
+    fn guarded_areas_default_to_britain_and_are_checked() -> Result<(), String> {
+        // No `guarded` key: Britain; `guarded = []`: nowhere; a test shard: nowhere.
+        assert_eq!(
+            resolve(args(&[])?, FileConfig::default()).guarded,
+            GuardedArea::britain()
+        );
+        let file = FileConfig::parse("guarded = []\n", Path::new("/repo"))?;
+        assert!(resolve(args(&[])?, file).guarded.is_empty());
+        let file = FileConfig::parse("[test]\n", Path::new("/repo"))?;
+        assert!(resolve(args(&[])?, file).guarded.is_empty());
+        let file = FileConfig::parse(
+            "[[guarded]]\nname = \"Moonglow\"\nx1 = 4400\ny1 = 1040\nx2 = 4520\ny2 = 1200\n",
+            Path::new("/repo"),
+        )?;
+        assert_eq!(
+            resolve(args(&[])?, file).guarded,
+            vec![GuardedArea {
+                name: "Moonglow".to_string(),
+                facet: Facet::Felucca,
+                x1: 4400,
+                y1: 1040,
+                x2: 4520,
+                y2: 1200,
+            }]
+        );
+        for bad in [
+            "[[guarded]]\nname = \"a\"\nx1 = 5\ny1 = 1\nx2 = 5\ny2 = 9\n",
+            "[[guarded]]\nname = \"a\"\nx1 = 1\ny1 = 1\nx2 = 9000\ny2 = 9\n",
+            "[[guarded]]\nname = \"a\"\nfacet = 9\nx1 = 1\ny1 = 1\nx2 = 5\ny2 = 9\n",
+            "[[guarded]]\nname = \"a\"\nx1 = 1\ny1 = 1\nx2 = 5\n",
+            "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\ntemper = \"guard\"\n",
+        ] {
+            assert!(
+                FileConfig::parse(bad, Path::new("/repo")).is_err(),
+                "{bad:?} is refused"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn the_example_config_parses() -> Result<(), String> {
         let file = FileConfig::parse(
             include_str!("../../../uo-server.example.toml"),
@@ -1449,6 +1625,24 @@ mod tests {
                 .iter()
                 .any(|npc| npc.name == "Ada the banker" && npc.role == Some(NpcRole::Banker))
         );
+        let types: Vec<&str> = file
+            .ground_items
+            .types
+            .iter()
+            .map(|t| t.item_type.as_str())
+            .collect();
+        let vendor = file
+            .npc_spawns
+            .iter()
+            .find(|npc| npc.role == Some(NpcRole::Vendor))
+            .ok_or("the example has no vendor")?;
+        assert!(
+            vendor
+                .sells
+                .iter()
+                .all(|ware| types.contains(&ware.item_type.as_str())),
+            "every ware is an item type the example defines"
+        );
         Ok(())
     }
 
@@ -1467,11 +1661,26 @@ body = 0x0191
 x = 11
 y = 20
              outfit = [{ layer = 0x16, graphic = 0x1F03, hue = 2 }]
+             [[npcs]]
+name = \"Di\"
+role = \"vendor\"
+x = 12
+y = 20
+             sells = [{ item_type = \"Torch\", price = 8 }]
 ",
             Path::new("."),
         )?;
         let npcs = resolve(args(&[])?, file).npcs;
-        assert_eq!(npcs.len(), 2);
+        assert_eq!(npcs.len(), 3);
+        assert_eq!(npcs[2].name, "Di the vendor");
+        assert_eq!(
+            npcs[2].sells,
+            vec![Ware {
+                item_type: "Torch".to_string(),
+                price: 8,
+                stock: 20
+            }]
+        );
         assert_eq!(npcs[0].name, "Bo the banker");
         assert_eq!(npcs[0].outfit, default_outfit(0x0190));
         assert_eq!((npcs[0].range, npcs[0].body), (2, 0x0190));
@@ -1510,6 +1719,31 @@ name = \"a\"
 x = 1
 y = 1
 outfit = [{ layer = 0x99, graphic = 1 }]
+",
+            "[[npcs]]
+name = \"a\"
+x = 1
+y = 1
+outfit = [{ layer = 0x1A, graphic = 0x0E75 }]
+",
+            "[[npcs]]
+name = \"a\"
+x = 1
+y = 1
+role = \"vendor\"
+",
+            "[[npcs]]
+name = \"a\"
+x = 1
+y = 1
+sells = [{ item_type = \"Torch\", price = 8 }]
+",
+            "[[npcs]]
+name = \"a\"
+x = 1
+y = 1
+role = \"vendor\"
+sells = [{ item_type = \"Torch\", price = 8, stock = 0 }]
 ",
         ] {
             assert!(FileConfig::parse(bad, Path::new(".")).is_err(), "{bad}");

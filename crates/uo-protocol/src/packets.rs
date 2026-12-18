@@ -183,6 +183,15 @@ pub struct ContainedItem {
     pub hue: u16,
 }
 
+/// One ware of a vendor's buy list (`0x74`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VendorWare {
+    /// Price of one unit, in gold.
+    pub price: u32,
+    /// Name the gump shows (Latin-1; a number is read as a cliloc id).
+    pub name: String,
+}
+
 /// Which World Item layout a client reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorldItemLayout {
@@ -931,6 +940,20 @@ pub enum ServerPacket {
         items: Vec<ContainedItem>,
         /// `true` for clients `>= 6.0.1.7`, which read the grid index byte.
         grid: bool,
+    },
+    /// `0x74` (dynamic): the prices and names of the wares a vendor shows in its buy gump, in
+    /// the order of the `0x3C` that put them in `container` read backwards (ModernUO
+    /// `VendorBuyList`).
+    VendorBuyList {
+        /// The vendor's container of wares (on layer `0x1A`).
+        container: Serial,
+        /// Each ware's price in gold and name.
+        wares: Vec<VendorWare>,
+    },
+    /// `0x3B` (8 bytes): the vendor is done with a purchase; the client closes its buy gump.
+    EndVendorBuy {
+        /// The vendor.
+        vendor: Serial,
     },
     /// `0x1D` (5 bytes): Remove Entity from client view.
     RemoveEntity {
@@ -2137,6 +2160,35 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
             }
             w.finish()
         }
+        ServerPacket::VendorBuyList { container, wares } => {
+            let count = u8::try_from(wares.len()).map_err(|_| ProtocolError::FieldOutOfRange {
+                field: "0x74 ware count",
+                value: u32::try_from(wares.len()).unwrap_or(u32::MAX),
+            })?;
+            let mut w = PacketWriter::dynamic(0x74, 8 + wares.len() * 64);
+            w.write_serial(*container);
+            w.write_u8(count);
+            for ware in wares {
+                let name: Vec<u8> = ware
+                    .name
+                    .chars()
+                    .take(MAX_WARE_NAME)
+                    .map(|ch| u8::try_from(u32::from(ch)).unwrap_or(b'?'))
+                    .collect();
+                w.write_u32_be(ware.price);
+                // The length counts the NUL that ends the name.
+                w.write_u8(u8::try_from(name.len() + 1).unwrap_or(u8::MAX));
+                w.write_bytes(&name);
+                w.write_u8(0);
+            }
+            w.finish()
+        }
+        ServerPacket::EndVendorBuy { vendor } => {
+            let mut w = PacketWriter::dynamic(0x3B, 8);
+            w.write_serial(*vendor);
+            w.write_u8(0);
+            w.finish()
+        }
         ServerPacket::RemoveEntity { serial } => {
             let mut w = PacketWriter::fixed(0x1D, 5);
             w.write_serial(*serial);
@@ -2585,6 +2637,9 @@ fn encode_world_item(item: &GroundItem, layout: WorldItemLayout) -> Result<Vec<u
         }
     }
 }
+
+/// Longest ware name a `0x74` carries: its length byte also counts the closing NUL.
+const MAX_WARE_NAME: usize = 254;
 
 /// `0x24`: what clients `>= 7.0.9.0` read after the gump id (ModernUO writes `0x7D`).
 const OPEN_CONTAINER_HIGH_SEAS_TRAILER: u16 = 0x007D;
@@ -3090,6 +3145,25 @@ pub fn decode_server_packet(
                 items.push(read_contained_item(&mut r, grid)?);
             }
             Ok(ServerPacket::ContainerContents { items, grid })
+        }
+        0x74 => {
+            let _len = r.read_u16_be()?;
+            let container = r.read_serial()?;
+            let count = r.read_u8()?;
+            let mut wares = Vec::with_capacity(usize::from(count));
+            for _ in 0..count {
+                let price = r.read_u32_be()?;
+                let len = usize::from(r.read_u8()?);
+                let name = r.read_latin1_fixed(len)?;
+                wares.push(VendorWare { price, name });
+            }
+            Ok(ServerPacket::VendorBuyList { container, wares })
+        }
+        0x3B => {
+            let _len = r.read_u16_be()?;
+            let vendor = r.read_serial()?;
+            let _flag = r.read_u8()?;
+            Ok(ServerPacket::EndVendorBuy { vendor })
         }
         0x1D => Ok(ServerPacket::RemoveEntity {
             serial: r.read_serial()?,
@@ -4469,6 +4543,45 @@ mod tests {
         let mut lying = wire;
         lying[4] = 0x01;
         assert!(decode_server_packet(&lying, ClientVersion::DEFAULT_CLASSIC_UO).is_err());
+    }
+
+    #[test]
+    fn vendor_buy_list_0x74_and_end_vendor_buy_0x3b() {
+        let version = ClientVersion::DEFAULT_CLASSIC_UO;
+        let list = ServerPacket::VendorBuyList {
+            container: Serial::new(0x7F00_0000),
+            wares: vec![
+                VendorWare {
+                    price: 8,
+                    name: "torch".to_string(),
+                },
+                VendorWare {
+                    price: 1_000,
+                    name: "1041361".to_string(),
+                },
+            ],
+        };
+        let wire = encode_server_packet(&list).expect("encode 0x74");
+        assert_eq!(wire.len(), 8 + (4 + 1 + 6) + (4 + 1 + 8));
+        assert_eq!(&wire[..8], &[0x74, 0x00, 32, 0x7F, 0x00, 0x00, 0x00, 0x02]);
+        assert_eq!(
+            &wire[8..19],
+            &[0, 0, 0, 8, 6, b't', b'o', b'r', b'c', b'h', 0]
+        );
+        assert_eq!(decode_server_packet(&wire, version), Ok(list));
+        for cut in 1..wire.len() {
+            assert!(
+                decode_server_packet(&wire[..cut], version).is_err(),
+                "0x74 cut {cut}"
+            );
+        }
+
+        let end = ServerPacket::EndVendorBuy {
+            vendor: Serial::new(0x0000_0042),
+        };
+        let wire = encode_server_packet(&end).expect("encode 0x3B");
+        assert_eq!(wire, [0x3B, 0x00, 0x08, 0x00, 0x00, 0x00, 0x42, 0x00]);
+        assert_eq!(decode_server_packet(&wire, version), Ok(end));
     }
 
     fn ground_item(direction: u8, hue: u16, flags: u8) -> GroundItem {
