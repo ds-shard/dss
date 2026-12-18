@@ -25,12 +25,12 @@ use uo_ecsr::{
 use uo_net::{NetCommand, NetConfig, NetEvent, SessionId, spawn_network_server};
 use uo_protocol::{
     CharacterCreation, CharacterSlot, CityEntry, ClientPacket, DeleteCharacterRefusal, GroundItem,
-    LiftRejectReason, LoginPopup, LoginRejectReason, MobileItem, PacketReader, ServerPacket,
-    ShardEntry, SkillEntry, StatusDetails, StatusRequest, WorldItemLayout,
+    HEALTHBAR_POISON, LiftRejectReason, LoginPopup, LoginRejectReason, MobileItem, PacketReader,
+    ServerPacket, ShardEntry, SkillEntry, StatusDetails, StatusRequest, WorldItemLayout,
 };
 use uo_types::{
-    Capabilities, ClientVersion, Direction, Facet, Layer, MoveSequence, Notoriety, Point3D,
-    SKILL_CAP, SKILL_COUNT, STAT_CAP, Serial, SkillLock, Stat,
+    Capabilities, ClientVersion, Direction, Facet, Layer, MobileFlags, MoveSequence, Notoriety,
+    Point3D, SKILL_CAP, SKILL_COUNT, STAT_CAP, Serial, SkillLock, Stat,
 };
 
 mod accounts;
@@ -58,6 +58,7 @@ mod loot;
 pub mod metrics;
 pub mod minds;
 mod npcs;
+mod poison;
 mod regen;
 mod regions;
 mod replay;
@@ -122,8 +123,8 @@ const CHARACTER_LIST_FLAGS: u32 = 0x0000_0010;
 const CHARACTER_SLOTS: u8 = 5;
 /// Refused creations or deletions a connection may have before it is closed (RFC-0013 §5).
 const MAX_REFUSED_CHARACTER_REQUESTS: u8 = 3;
-/// Mobile status flag bit for War Mode (`0x40`).
-const MOBILE_FLAG_WAR_MODE: u8 = 0x40;
+/// Hue of what a poisoned mobile feels and shows (ModernUO `OnPoisoned`).
+const POISON_HUE: u16 = 0x21;
 
 /// Configuration for booting a `uo-world` shard instance.
 #[derive(Debug, Clone)]
@@ -684,6 +685,8 @@ struct ShardState {
     combat: combat::Combat,
     /// The regeneration planner (RFC-0023 §10): never saved.
     regen: regen::Regen,
+    /// The poison planner (RFC-0031): never saved.
+    poisons: poison::Poisons,
     /// Bandages being applied (basic parity front 8): never saved.
     bandaging: healing::Bandaging,
     /// The target cursor each session has out (basic parity front 8): never saved.
@@ -793,6 +796,7 @@ impl ShardState {
             wander: Wander::default(),
             combat: combat::Combat::default(),
             regen: regen::Regen::default(),
+            poisons: poison::Poisons::default(),
             bandaging: healing::Bandaging::default(),
             targets: BTreeMap::new(),
             next_cursor: 0,
@@ -902,6 +906,9 @@ impl ShardState {
         {
             self.regen.watch(mobile);
         }
+        if result.is_ok() {
+            self.poisons.note(&self.world, &command, self.tick);
+        }
         let facts = if self.world.is_recording_facts() {
             self.take_logged_facts()
         } else {
@@ -1007,9 +1014,32 @@ impl ShardState {
                 serial: snapshot.serial,
                 body: snapshot.body,
                 hue: snapshot.hue,
-                flags: mobile_flags(snapshot),
+                flags: mobile_flags(snapshot, self.version_of(session)),
                 pos: snapshot.pos,
                 direction: snapshot.direction,
+            },
+        )
+        .await;
+        self.send_poison_bar(session, snapshot).await;
+    }
+
+    /// `0x17` with `mobile`'s poison to a session whose client reads poison from it (from
+    /// `7.0.0.0`, RFC-0031 §4), when `mobile` is poisoned. Older clients see it in the mobile
+    /// flags.
+    async fn send_poison_bar(&self, session: SessionId, mobile: &MobileSnapshot) {
+        if !mobile.poisoned || !self.version_of(session).stygian_abyss() {
+            return;
+        }
+        let value = self
+            .world
+            .poison_of(mobile.serial)
+            .map_or(0, |level| level.saturating_add(1));
+        self.send_packet(
+            session,
+            ServerPacket::Healthbar {
+                serial: mobile.serial,
+                color: HEALTHBAR_POISON,
+                value,
             },
         )
         .await;
@@ -1156,6 +1186,8 @@ impl ShardState {
         self.metrics.lap("combat", &mut lap);
         self.run_regen().await;
         self.metrics.lap("regen", &mut lap);
+        self.run_poison().await;
+        self.metrics.lap("poison", &mut lap);
         self.run_targets().await;
         self.run_bandages().await;
         self.run_hunger();
@@ -2432,7 +2464,7 @@ impl ShardState {
                 pos: snapshot.pos,
                 direction: snapshot.direction,
                 hue: snapshot.hue,
-                flags: mobile_flags(&snapshot),
+                flags: mobile_flags(&snapshot, self.version_of(session)),
                 notoriety: self
                     .notoriety_for(self.session_to_serial.get(&session).copied(), mobile),
                 items,
@@ -2440,6 +2472,7 @@ impl ShardState {
             },
         )
         .await;
+        self.send_poison_bar(session, &snapshot).await;
     }
 
     async fn handle_move_request(
@@ -3176,18 +3209,7 @@ impl ShardState {
             self.play_sound(&swinger, sound).await;
         }
         if let Some(corpse) = corpse {
-            if let Some(creature) = creature {
-                self.fill_corpse(&creature, &struck, corpse);
-            }
-            if creature.is_some_and(|creature| creature.temper == Temper::Guard) {
-                // A fallen guard leaves nothing to loot (RFC-0027).
-                self.combat.decay_now(corpse, self.tick);
-            }
-            self.law
-                .corpse_fell(&self.world, defender, corpse, self.tick);
-            let murderers = self.law.murderers_of(&self.world, defender, self.tick);
-            self.announce_death(&struck, corpse).await;
-            self.judge_death(defender, &murderers).await;
+            self.fall(&struck, creature, corpse).await;
             return;
         }
         if let Some(sound) = bodies::sounds(struck.body).hurt {
@@ -3200,6 +3222,187 @@ impl ShardState {
         }
         if let Some(command) = combat::retaliation(&self.world, attacker, defender) {
             let _ = self.apply_command(command);
+        }
+    }
+
+    /// `fallen` died and left `corpse` (RFC-0023 §6): a creature's corpse gets its loot (a
+    /// guard's decays at once, RFC-0027), the law weighs the death, everyone around sees it,
+    /// and a poison bar it carried is cleared. `fallen` is the mobile as it stood before the
+    /// blow; `creature` is what it was, if a creature.
+    async fn fall(&mut self, fallen: &MobileSnapshot, creature: Option<Creature>, corpse: Serial) {
+        let mobile = fallen.serial;
+        if let Some(creature) = creature {
+            self.fill_corpse(&creature, fallen, corpse);
+        }
+        if creature.is_some_and(|creature| creature.temper == Temper::Guard) {
+            // A fallen guard leaves nothing to loot (RFC-0027).
+            self.combat.decay_now(corpse, self.tick);
+        }
+        self.law.corpse_fell(&self.world, mobile, corpse, self.tick);
+        let murderers = self.law.murderers_of(&self.world, mobile, self.tick);
+        self.announce_death(fallen, corpse).await;
+        self.judge_death(mobile, &murderers).await;
+        if fallen.poisoned {
+            self.show_poison(mobile).await;
+        }
+    }
+
+    /// Runs the poison in every poisoned mobile (RFC-0031 §2): each pulse due goes through
+    /// `PoisonDamage` and a poison that has run its course through `CurePoison`.
+    async fn run_poison(&mut self) {
+        for pulse in self.poisons.due(&self.world, self.tick) {
+            match pulse {
+                poison::Pulse::Damage {
+                    mobile,
+                    damage,
+                    source,
+                    felt,
+                } => self.poison_pulse(mobile, damage, source, felt).await,
+                poison::Pulse::WearOff { mobile } => {
+                    if self
+                        .apply_command(GameCommand::CurePoison {
+                            actor: mobile,
+                            mobile,
+                        })
+                        .is_ok()
+                    {
+                        if let Some(&session) = self.serial_to_session.get(&mobile) {
+                            self.tell(session, "The poison seems to have worn off.")
+                                .await;
+                        }
+                        self.show_poison(mobile).await;
+                    }
+                }
+            }
+        }
+    }
+
+    /// One pulse of poison in `mobile` (RFC-0031 §2): `damage` hits through `PoisonDamage`,
+    /// shown like a blow (`0x0B` to the victim and whoever poisoned it, `0xA1` around), with
+    /// the bandage on it slipping. A pulse that kills is a death like any other, which the law
+    /// weighs against whoever poisoned it. Every second pulse the victim feels it again.
+    async fn poison_pulse(
+        &mut self,
+        mobile: Serial,
+        damage: u16,
+        source: Option<Serial>,
+        felt: bool,
+    ) {
+        let Ok(victim) = self.world.mobile_snapshot(mobile) else {
+            return;
+        };
+        let level = self.world.poison_of(mobile).unwrap_or_default();
+        let source = source.filter(|&source| self.world.mobile_snapshot(source).is_ok());
+        if let Some(source) = source {
+            self.harm(source, mobile).await;
+        }
+        let creature = self.world.creature(mobile);
+        let Ok(corpse) = self.apply_command(GameCommand::PoisonDamage { mobile, damage }) else {
+            return;
+        };
+        for side in std::iter::once(mobile).chain(source) {
+            if let Some(&session) = self.serial_to_session.get(&side) {
+                self.send_packet(
+                    session,
+                    ServerPacket::Damage {
+                        serial: mobile,
+                        amount: damage,
+                    },
+                )
+                .await;
+            }
+        }
+        if let Some(corpse) = corpse {
+            self.fall(&victim, creature, corpse).await;
+            return;
+        }
+        self.announce_hits(&victim).await;
+        self.slip_bandage(mobile).await;
+        if felt {
+            self.announce_poison(&victim, level).await;
+        }
+    }
+
+    /// `actor` poisons `mobile` at `level` through `Poison` (RFC-0031 §1): unless a poison as
+    /// strong is already in it, the victim and those around are told and its bar turns green.
+    /// Poisoning someone else is an attack the law weighs. Returns whether the poison took.
+    pub(crate) async fn poison_mobile(&mut self, actor: Serial, mobile: Serial, level: u8) -> bool {
+        if actor != mobile {
+            self.harm(actor, mobile).await;
+        }
+        if self
+            .apply_command(GameCommand::Poison {
+                actor,
+                mobile,
+                level,
+            })
+            .is_err()
+        {
+            return false;
+        }
+        if let Ok(victim) = self.world.mobile_snapshot(mobile) {
+            self.announce_poison(&victim, level).await;
+        }
+        self.show_poison(mobile).await;
+        true
+    }
+
+    /// What poison `level` does to `victim`, over its head (`0xAE`, hue `0x21`): its own
+    /// player feels it, those around see it.
+    async fn announce_poison(&self, victim: &MobileSnapshot, level: u8) {
+        let own = self.serial_to_session.get(&victim.serial).copied();
+        for session in self.sessions_seeing(victim) {
+            let text = if Some(session) == own {
+                poison::felt_by_victim(level).to_string()
+            } else {
+                poison::seen_by_others(level, &victim.name)
+            };
+            self.send_packet(
+                session,
+                ServerPacket::UnicodeMessage {
+                    serial: victim.serial,
+                    graphic: victim.body,
+                    msg_type: 0x00,
+                    hue: POISON_HUE,
+                    font: 3,
+                    lang: "ENU".to_string(),
+                    name: victim.name.clone(),
+                    text,
+                },
+            )
+            .await;
+        }
+    }
+
+    /// Shows `mobile`'s poison as it stands now to everyone who sees it (RFC-0031 §4): `0x17`
+    /// to clients from `7.0.0.0`, the mobile flags to older ones (`0x20` to its own player,
+    /// `0x77` to the others).
+    async fn show_poison(&mut self, mobile: Serial) {
+        let Ok(snapshot) = self.world.mobile_snapshot(mobile) else {
+            return;
+        };
+        let own = self.serial_to_session.get(&mobile).copied();
+        let value = self
+            .world
+            .poison_of(mobile)
+            .map_or(0, |level| level.saturating_add(1));
+        for session in self.sessions_seeing(&snapshot) {
+            if self.version_of(session).stygian_abyss() {
+                self.send_packet(
+                    session,
+                    ServerPacket::Healthbar {
+                        serial: mobile,
+                        color: HEALTHBAR_POISON,
+                        value,
+                    },
+                )
+                .await;
+            } else if Some(session) == own {
+                self.send_draw_game_player(session, &snapshot).await;
+            } else if let Some(&viewer) = self.session_to_serial.get(&session) {
+                let moving = self.moving_packet(&snapshot, viewer);
+                self.send_packet(session, moving).await;
+            }
         }
     }
 
@@ -4372,7 +4575,14 @@ impl ShardState {
             direction: mobile.direction,
             running: mobile.running,
             hue: mobile.hue,
-            flags: mobile_flags(mobile),
+            flags: mobile_flags(
+                mobile,
+                self.serial_to_session
+                    .get(&viewer)
+                    .map_or(ClientVersion::DEFAULT_CLASSIC_UO, |&session| {
+                        self.version_of(session)
+                    }),
+            ),
             notoriety: self.notoriety_for(Some(viewer), mobile.serial),
         }
     }
@@ -4767,12 +4977,15 @@ fn next_tick_deadline(
     )
 }
 
-const fn mobile_flags(snapshot: &MobileSnapshot) -> u8 {
-    if snapshot.war_mode {
-        MOBILE_FLAG_WAR_MODE
+/// The mobile flags of `snapshot` for a client of `version`: war mode, and poison in bit
+/// `0x04` before `7.0.0.0` (RFC-0031 §4).
+const fn mobile_flags(snapshot: &MobileSnapshot, version: ClientVersion) -> u8 {
+    let flags = if snapshot.war_mode {
+        MobileFlags::WAR_MODE
     } else {
-        0x00
-    }
+        MobileFlags::EMPTY
+    };
+    flags.with_poisoned(snapshot.poisoned, version).to_wire()
 }
 
 /// Whether a relayed `0x91` is the same account and password as the `0x80` that earned the
@@ -10732,6 +10945,200 @@ mod tests {
             state.run_tick(0.05).await;
         }
         assert_eq!(state.world.hunger_of(diner), Ok(5));
+        Ok(())
+    }
+
+    /// RFC-0031: a poison potion poisons whoever drinks it, the poison bites in pulses shown
+    /// like blows and over the victim's head, a strong enough cure potion ends it, a cure with
+    /// nothing to cure keeps its bottle, and a poison left alone wears off. Every step is in the
+    /// op-log.
+    #[tokio::test]
+    async fn poison_bites_in_pulses_until_cured_or_worn_off() -> Result<(), String> {
+        let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+        let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+        let (tx, mut rx) = mpsc::channel(65_536);
+        let mut state = ShardState::new(
+            ShardConfig::default(),
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence {
+                db: Some(db),
+                world,
+                tick,
+            },
+        );
+        let session = SessionId(9);
+        state.sessions.entry(session).or_default().account = Some(7);
+        state
+            .handle_create_character(session, creation("Taster"))
+            .await;
+        let taster = *state
+            .session_to_serial
+            .get(&session)
+            .ok_or("the taster is in the world")?;
+        let mut vitals = state.world.vitals_of(taster).map_err(|e| e.to_string())?;
+        vitals.hits_max = 200;
+        vitals.hits = 200;
+        state
+            .world
+            .set_vitals(taster, vitals)
+            .map_err(|e| e.to_string())?;
+        let pack = state
+            .world
+            .worn_items(taster)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|worn| worn.layer == Layer::Backpack)
+            .map(|worn| worn.serial)
+            .ok_or("a backpack")?;
+        let give = |state: &mut ShardState, item_type: &str, name: &str, graphic: u16| {
+            state
+                .apply_command(GameCommand::DefineItemType {
+                    item_type: item_type.to_string(),
+                    name: name.to_string(),
+                    graphic,
+                    hue: 0,
+                    weight: 1,
+                })
+                .map_err(|e| format!("{e:?}"))?;
+            state
+                .apply_command(GameCommand::SpawnItemIn {
+                    item_type: item_type.to_string(),
+                    container: pack,
+                    at: Point3D::new(50, 50, 0),
+                    amount: 1,
+                    hue: None,
+                })
+                .map_err(|e| format!("{e:?}"))?
+                .ok_or_else(|| "an item".to_string())
+        };
+        let poison = give(&mut state, "PoisonPotion", "poison potion", 0x0F0A)?;
+        let lesser = give(
+            &mut state,
+            "LesserPoisonPotion",
+            "lesser poison potion",
+            0x0F0A,
+        )?;
+        let cure = give(
+            &mut state,
+            "GreaterCurePotion",
+            "greater cure potion",
+            0x0F07,
+        )?;
+        let spare = give(&mut state, "LesserCurePotion", "lesser cure potion", 0x0F07)?;
+        let sent = |rx: &mut mpsc::Receiver<NetCommand>| {
+            let mut packets = Vec::new();
+            while let Ok(command) = rx.try_recv() {
+                if let NetCommand::Send {
+                    session: to,
+                    packet,
+                } = command
+                    && to == session
+                {
+                    packets.push(packet);
+                }
+            }
+            packets
+        };
+        let texts = |packets: &[ServerPacket]| -> Vec<String> {
+            packets
+                .iter()
+                .filter_map(|packet| match packet {
+                    ServerPacket::UnicodeMessage { text, .. } => Some(text.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let bar = |packets: &[ServerPacket]| {
+            packets.iter().rev().find_map(|packet| match packet {
+                ServerPacket::Healthbar {
+                    serial,
+                    color: HEALTHBAR_POISON,
+                    value,
+                } if *serial == taster => Some(*value),
+                _ => None,
+            })
+        };
+        sent(&mut rx);
+
+        // Nothing to cure: the bottle stays.
+        state.handle_double_click(session, spare, false).await;
+        assert!(state.world.contains(spare));
+        assert!(
+            texts(&sent(&mut rx))
+                .iter()
+                .any(|t| t == "You are not poisoned.")
+        );
+
+        // The regular poison takes: felt over the head, a green bar at level 1 plus one.
+        state.handle_double_click(session, poison, false).await;
+        assert!(!state.world.contains(poison), "the bottle is used");
+        assert_eq!(state.world.poison_of(taster), Some(1));
+        let packets = sent(&mut rx);
+        assert!(
+            texts(&packets)
+                .iter()
+                .any(|t| t == "* You feel disoriented and nauseous! *")
+        );
+        assert_eq!(bar(&packets), Some(2));
+
+        // Three pulses, each shown as damage.
+        for _ in 0..poison::DELAY + 2 * poison::strength(1).interval + 1 {
+            state.run_tick(0.05).await;
+        }
+        let packets = sent(&mut rx);
+        let pulses = packets
+            .iter()
+            .filter(
+                |packet| matches!(packet, ServerPacket::Damage { serial, .. } if *serial == taster),
+            )
+            .count();
+        assert_eq!(pulses, 3, "a pulse at 3.5 s, then every 3 s");
+        let hits = state
+            .world
+            .vitals_of(taster)
+            .map_err(|e| e.to_string())?
+            .hits;
+        assert!(hits <= 200 - 3 * 5, "each pulse takes at least 5: {hits}");
+
+        // A greater cure always beats a regular poison.
+        state.handle_double_click(session, cure, false).await;
+        assert_eq!(state.world.poison_of(taster), None);
+        let packets = sent(&mut rx);
+        assert!(
+            texts(&packets)
+                .iter()
+                .any(|t| t == "You feel cured of poison!")
+        );
+        assert_eq!(bar(&packets), Some(0), "the bar is green no more");
+
+        // A lesser poison left alone wears off after ten pulses.
+        state.handle_double_click(session, lesser, false).await;
+        assert_eq!(state.world.poison_of(taster), Some(0));
+        for _ in 0..=poison::DELAY + 10 * poison::strength(0).interval {
+            state.run_tick(0.05).await;
+        }
+        assert_eq!(state.world.poison_of(taster), None);
+        let packets = sent(&mut rx);
+        assert!(
+            texts(&packets)
+                .iter()
+                .any(|t| t == "The poison seems to have worn off.")
+        );
+        assert_eq!(bar(&packets), Some(0));
+
+        let db = state.db.as_ref().ok_or("a database")?;
+        let logged: Vec<GameCommand> = db
+            .commands_after(0)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|logged| logged.record.command)
+            .collect();
+        let count = |kind: fn(&GameCommand) -> bool| logged.iter().filter(|c| kind(c)).count();
+        assert_eq!(count(|c| matches!(c, GameCommand::Poison { .. })), 2);
+        assert_eq!(count(|c| matches!(c, GameCommand::PoisonDamage { .. })), 13);
+        assert_eq!(count(|c| matches!(c, GameCommand::CurePoison { .. })), 2);
         Ok(())
     }
 

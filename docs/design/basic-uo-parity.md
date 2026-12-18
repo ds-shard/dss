@@ -96,6 +96,8 @@ Delivers poison (the status flag, damage over time, cure by spell or potion) and
 
 Depends on: fronts 2 and 9.
 
+Poison decided in RFC-0031 (2026-12-18): a saved poison level, pulses of damage shown like blows, the green bar (`0x17` from `7.0.0.0`, flag `0x04` before), and poison and cure potions. Creatures' poison, bandages that cure and paralysis follow; spells wait for front 9.
+
 ### 13. Mounts and taming (L)
 
 Delivers horses and other mounts (the mount layer, riding speed), the Animal Taming skill, and pets that follow, guard and attack on command.

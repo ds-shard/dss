@@ -376,6 +376,36 @@ pub enum GameCommand {
         /// What is used up.
         item: Serial,
     },
+    /// `actor` poisons `mobile` at `level` (`0` Lesser to `4` Lethal, basic parity front 12): a
+    /// poison potion drunk (`actor` is `mobile`), a poisonous bite. Refused for a ghost, for a
+    /// level past Lethal, and when a poison as strong or stronger is already working (ModernUO
+    /// `Mobile.ApplyPoison`).
+    Poison {
+        /// Who poisons: the drinker, the biting creature.
+        actor: Serial,
+        /// Who is poisoned.
+        mobile: Serial,
+        /// How strong the poison is.
+        level: u8,
+    },
+    /// The poison in `mobile` hurts it for `damage` hits (basic parity front 12). The poison
+    /// planner times and rolls the damage; the command carries it, so a replay never rolls. A
+    /// dose that leaves no hits kills. Refused when `mobile` is not poisoned.
+    PoisonDamage {
+        /// Who is hurt.
+        mobile: Serial,
+        /// Hits taken.
+        damage: u16,
+    },
+    /// `actor` takes the poison out of `mobile`: a cure potion, a bandage, the poison wearing
+    /// off by itself (`actor` is `mobile`). The shard rolled whether the cure works. Refused
+    /// when `mobile` is not poisoned or `actor` is a ghost.
+    CurePoison {
+        /// Who cures.
+        actor: Serial,
+        /// Who is cured.
+        mobile: Serial,
+    },
     /// `patient` gets back hits, stamina and mana from something `actor` did: a bandage
     /// applied, a potion drunk (basic parity front 8). The shard rolled the amounts; the command
     /// carries them, each capped at its pool's max, so a replay never rolls. Refused for a
@@ -929,6 +959,7 @@ impl GameCommand {
             | Self::ConsumeItem { mobile, .. }
             | Self::Eat { mobile, .. }
             | Self::GrowHungry { mobile }
+            | Self::PoisonDamage { mobile, .. }
             | Self::Buy { buyer: mobile, .. }
             | Self::LiftItem { mobile, .. }
             | Self::DropItem { mobile, .. }
@@ -939,7 +970,9 @@ impl GameCommand {
             Self::BreakSeal { actor, .. } | Self::DestroyDocument { actor, .. } => Some(*actor),
             Self::Strike { attacker, .. } => Some(*attacker),
             Self::CountMurder { murderer, .. } => Some(*murderer),
-            Self::Restore { actor, .. } => Some(*actor),
+            Self::Restore { actor, .. }
+            | Self::Poison { actor, .. }
+            | Self::CurePoison { actor, .. } => Some(*actor),
             Self::VerifyClaim { verifier, .. } => Some(*verifier),
         }
     }
@@ -1088,6 +1121,28 @@ mod tests {
             Some(mobile)
         );
         assert_eq!(GameCommand::GrowHungry { mobile }.actor(), Some(mobile));
+        let biter = Serial::new(9);
+        assert_eq!(
+            GameCommand::Poison {
+                actor: biter,
+                mobile,
+                level: 1
+            }
+            .actor(),
+            Some(biter)
+        );
+        assert_eq!(
+            GameCommand::PoisonDamage { mobile, damage: 4 }.actor(),
+            Some(mobile)
+        );
+        assert_eq!(
+            GameCommand::CurePoison {
+                actor: biter,
+                mobile
+            }
+            .actor(),
+            Some(biter)
+        );
         assert_eq!(
             GameCommand::GainSkill {
                 mobile,
