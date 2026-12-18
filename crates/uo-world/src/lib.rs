@@ -10861,6 +10861,151 @@ mod tests {
         Ok(())
     }
 
+    /// RFC-0031 §7: a bandage on a poisoned patient cures instead of healing. Below 60 Healing
+    /// and Anatomy it never cures; at 100 it always cures greater poison, through a logged
+    /// `CurePoison` whose actor is the healer. A poisoned patient may be bandaged unhurt.
+    #[tokio::test]
+    async fn a_bandage_cures_poison_with_enough_healing_and_anatomy() -> Result<(), String> {
+        let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+        let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+        let (tx, mut rx) = mpsc::channel(65_536);
+        let mut state = ShardState::new(
+            ShardConfig::default(),
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence {
+                db: Some(db),
+                world,
+                tick,
+            },
+        );
+        let session = SessionId(9);
+        state.sessions.entry(session).or_default().account = Some(7);
+        let mut request = creation("Medic");
+        request.skills = vec![(17, 50), (1, 50), (2, 0), (3, 0)];
+        state.handle_create_character(session, request).await;
+        let medic = *state
+            .session_to_serial
+            .get(&session)
+            .ok_or("the healer is in the world")?;
+        let pack = state
+            .world
+            .worn_items(medic)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|worn| worn.layer == Layer::Backpack)
+            .map(|worn| worn.serial)
+            .ok_or("a backpack")?;
+        let bandage = state
+            .world
+            .items_in_container(pack)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|&item| state.world.item_graphic(item) == Ok(0x0E21))
+            .ok_or("a healer starts with bandages")?;
+        let texts = |rx: &mut mpsc::Receiver<NetCommand>| {
+            let mut texts = Vec::new();
+            while let Ok(command) = rx.try_recv() {
+                if let NetCommand::Send {
+                    session: to,
+                    packet: ServerPacket::UnicodeMessage { text, .. },
+                } = command
+                    && to == session
+                {
+                    texts.push(text);
+                }
+            }
+            texts
+        };
+        let dex = state
+            .world
+            .stats_of(medic)
+            .map_err(|e| e.to_string())?
+            .map_or(0, |stats| stats.dex_val);
+        // Bandages itself through the cursor and waits until the work is done.
+        let bandage_self = async |state: &mut ShardState, rx: &mut mpsc::Receiver<NetCommand>| {
+            state.handle_double_click(session, bandage, false).await;
+            let mut cursor = None;
+            while let Ok(command) = rx.try_recv() {
+                if let NetCommand::Send {
+                    packet: ServerPacket::TargetCursor { cursor: id, .. },
+                    ..
+                } = command
+                {
+                    cursor = Some(id);
+                }
+            }
+            let cursor = cursor.ok_or("a target cursor")?;
+            state
+                .handle_target_response(
+                    session,
+                    ClientPacket::TargetResponse {
+                        cursor_type: uo_protocol::TARGET_OBJECT,
+                        cursor,
+                        flags: 2,
+                        serial: medic,
+                        x: 0,
+                        y: 0,
+                        z: 0,
+                        graphic: 0,
+                    },
+                )
+                .await;
+            for _ in 0..=healing::delay_ticks(true, dex) {
+                state.run_tick(0.05).await;
+            }
+            Ok::<(), String>(())
+        };
+
+        // 5.0 Healing never cures; the poison stays.
+        assert!(state.poison_mobile(medic, medic, 1).await);
+        texts(&mut rx);
+        bandage_self(&mut state, &mut rx).await?;
+        let heard = texts(&mut rx);
+        assert!(
+            heard
+                .iter()
+                .any(|text| text == "You have failed to cure your target!"),
+            "{heard:?}"
+        );
+        assert_eq!(state.world.poison_of(medic), Some(1));
+
+        // 100.0 Healing and Anatomy always cure greater poison, which takes over the regular
+        // one and starts its clock afresh.
+        let mut skills = state.world.skills_of(medic).map_err(|e| e.to_string())?;
+        skills.0[usize::from(healing::HEALING)].base = 1000;
+        skills.0[usize::from(healing::ANATOMY)].base = 1000;
+        state
+            .world
+            .set_skills(medic, skills)
+            .map_err(|e| e.to_string())?;
+        assert!(state.poison_mobile(medic, medic, 2).await);
+        bandage_self(&mut state, &mut rx).await?;
+        let heard = texts(&mut rx);
+        assert!(
+            heard
+                .iter()
+                .any(|text| text == "You have been cured of all poisons."),
+            "{heard:?}"
+        );
+        assert_eq!(state.world.poison_of(medic), None);
+        let db = state.db.as_ref().ok_or("a database")?;
+        let cures = db
+            .commands_after(0)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .filter(|logged| {
+                matches!(
+                    logged.record.command,
+                    GameCommand::CurePoison { actor, mobile } if actor == medic && mobile == medic
+                )
+            })
+            .count();
+        assert_eq!(cures, 1, "one bandage cured, through the log");
+        Ok(())
+    }
+
     /// Basic parity front 8: a heal potion heals and keeps the next one waiting 10 seconds, a
     /// refresh potion gives stamina back, food fills a hungry player and is refused when it is
     /// full, and a player online grows hungrier every 5 minutes.

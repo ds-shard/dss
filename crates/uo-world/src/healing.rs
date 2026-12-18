@@ -35,6 +35,8 @@ pub(crate) const BANDAGE_RANGE: u16 = 1;
 const TICKS_PER_TENTH: i64 = 2;
 /// Salt that keeps bandage rolls apart from the other rolls of the same tick.
 const BANDAGE_SALT: u64 = 0xBA4D_A6E0_0000_0001;
+/// Salt for the roll of a bandage that cures poison.
+const CURE_SALT: u64 = 0xBA4D_A6E0_C0BE_0031;
 
 /// One bandage being applied.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -175,9 +177,63 @@ pub(crate) fn finish(
     }
 }
 
+/// Skill, in tenths, that both the healer's primary and secondary skill need to cure poison
+/// with a bandage (60.0).
+pub(crate) const CURE_SKILL: u16 = 600;
+
+/// Rolls a finished bandage on a poisoned patient (RFC-0031 §7, ModernUO's `BandageContext`
+/// before Age of Shadows): with `primary` and `secondary` both at [`CURE_SKILL`], it cures with
+/// a chance of `(primary - 30) / 50`, less 10 % a poison level and 2 % a slip. Below that skill
+/// it never cures. Hashed like [`finish`], with its own salt.
+pub(crate) fn cures_poison(
+    healer: Serial,
+    tick: u64,
+    primary: u16,
+    secondary: u16,
+    level: u8,
+    slips: u16,
+) -> bool {
+    if primary < CURE_SKILL || secondary < CURE_SKILL {
+        return false;
+    }
+    let odds = i64::try_from(ODDS).unwrap_or(i64::MAX);
+    let chance = (i64::from(primary) - 300) * odds / 500
+        - i64::from(level) * odds / 10
+        - i64::from(slips) * odds / 50;
+    let Ok(chance) = u64::try_from(chance) else {
+        return false;
+    };
+    let seed = mix(u64::from(healer.raw()) ^ mix(tick ^ CURE_SALT));
+    seed % ODDS < chance
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bandages_cure_poison_only_from_sixty_and_by_level() {
+        let healer = Serial::new(5);
+        let cured = |primary, secondary, level, slips| {
+            (0..2000)
+                .filter(|&tick| cures_poison(healer, tick, primary, secondary, level, slips))
+                .count()
+        };
+        assert_eq!(cured(599, 1000, 0, 0), 0, "Healing below 60 never cures");
+        assert_eq!(cured(1000, 599, 0, 0), 0, "Anatomy below 60 never cures");
+        // 60.0: 60 % on lesser poison, 30 % on deadly, 20 % on lethal.
+        assert!((1100..=1300).contains(&cured(600, 600, 0, 0)));
+        assert!((500..=700).contains(&cured(600, 600, 3, 0)));
+        assert!((300..=500).contains(&cured(600, 600, 4, 0)));
+        // 80.0: always on lesser, 60 % on lethal; 100.0: always, even on lethal.
+        assert_eq!(cured(800, 800, 0, 0), 2000);
+        assert!((1100..=1300).contains(&cured(800, 800, 4, 0)));
+        assert_eq!(cured(1000, 1000, 4, 0), 2000);
+        assert!(
+            cured(600, 600, 0, 10) < cured(600, 600, 0, 0),
+            "slips lower the chance"
+        );
+    }
 
     #[test]
     fn bandages_take_modernuo_pre_aos_times() {
