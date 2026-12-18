@@ -3220,6 +3220,11 @@ impl ShardState {
         if damage > 0 {
             self.slip_bandage(defender).await;
         }
+        if let Some(level) = self.venom_of(&swinger)
+            && poison::venom_lands(attacker, self.tick)
+        {
+            self.poison_mobile(attacker, defender, level).await;
+        }
         if let Some(command) = combat::retaliation(&self.world, attacker, defender) {
             let _ = self.apply_command(command);
         }
@@ -3556,6 +3561,13 @@ impl ShardState {
             )
             .await;
         }
+    }
+
+    /// The poison level the blows of `swinger` carry: its spawn rule's (RFC-0031 §6), when it
+    /// is a creature whose rule names one.
+    fn venom_of(&self, swinger: &MobileSnapshot) -> Option<u8> {
+        let creature = self.world.creature(swinger.serial)?;
+        loot::rule_of(&self.config.creatures, &creature, swinger)?.poison
     }
 
     /// Fills the corpse of the creature `fallen` with its rule's loot (RFC-0023 §8), before
@@ -8692,6 +8704,7 @@ mod tests {
             count: 2,
             loot: Vec::new(),
             stats: None,
+            poison: None,
         };
         let world = EcsrWorld::new();
         let (commands, more) =
@@ -8726,6 +8739,7 @@ mod tests {
             count: 3,
             loot: Vec::new(),
             stats: None,
+            poison: None,
         }];
         let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
         let (mut reader, entered) = login_entry(
@@ -8789,6 +8803,7 @@ mod tests {
             count: 3,
             loot: Vec::new(),
             stats: None,
+            poison: None,
         }];
         let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
         let (mut reader, entered) = login_entry(
@@ -8852,6 +8867,7 @@ mod tests {
             count: 1,
             loot: Vec::new(),
             stats: None,
+            poison: None,
         }];
         let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
         let (mut reader, entered) = login_entry(
@@ -8877,6 +8893,55 @@ mod tests {
         })
         .await;
         struck.map_err(|_| format!("{skeleton} never struck the player"))??;
+        shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
+    /// RFC-0031 §6: a creature whose rule names a poison poisons the player it strikes, and the
+    /// player's bar turns green (value 2: regular poison is level 1).
+    #[tokio::test]
+    async fn a_venomous_creature_poisons_the_player_it_strikes() -> Result<(), String> {
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.tick_interval = Duration::from_millis(5);
+        let (facet, spawn) = cfg.spawn;
+        cfg.creatures = vec![CreatureSpawn {
+            name: "a giant spider".to_string(),
+            body: 28,
+            hue: 0,
+            temper: Temper::Aggressive,
+            facet,
+            home: Point3D::new(spawn.x + 2, spawn.y, spawn.z),
+            range: 1,
+            count: 1,
+            loot: Vec::new(),
+            stats: None,
+            poison: Some(1),
+        }];
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let (mut reader, entered) = login_entry(
+            shard.local_addr,
+            "Prey",
+            "pw",
+            ClientVersion::DEFAULT_CLASSIC_UO,
+        )
+        .await?;
+        let poisoned = tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                if let ServerPacket::Healthbar {
+                    serial,
+                    color,
+                    value,
+                } = reader.read_packet().await?
+                    && serial == entered.serial
+                    && color == HEALTHBAR_POISON
+                    && value == 2
+                {
+                    return Ok::<(), String>(());
+                }
+            }
+        })
+        .await;
+        poisoned.map_err(|_| "the spider never poisoned the player".to_string())??;
         shard.shutdown_and_wait().await;
         Ok(())
     }
@@ -9018,6 +9083,7 @@ mod tests {
                 max: 7,
             }],
             stats: None,
+            poison: None,
         }];
         let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
         let ver = ClientVersion::DEFAULT_CLASSIC_UO;

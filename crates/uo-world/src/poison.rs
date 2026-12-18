@@ -29,6 +29,8 @@ pub(crate) const DELAY: u64 = 70;
 const MESSAGE_INTERVAL: u8 = 2;
 /// Salt for the hashed roll, so poison rolls differ from combat's on the same tick.
 const POISON_SALT: u64 = 0x5045_4953_4f4e_0012;
+/// Salt for the roll of a venomous blow, apart from the pulses' rolls.
+const VENOM_SALT: u64 = 0x5645_4e4f_4d00_0012;
 
 /// How hard one level of poison bites.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -230,6 +232,12 @@ impl Poisons {
     }
 }
 
+/// Whether a blow that `attacker` landed at `tick` carries its venom: half of them do
+/// (ModernUO's `HitPoisonChance` of 0.5 before Age of Shadows). Hashed, like every roll.
+pub(crate) fn venom_lands(attacker: Serial, tick: u64) -> bool {
+    mix(u64::from(attacker.raw()) ^ mix(tick ^ VENOM_SALT)).is_multiple_of(2)
+}
+
 /// The damage of one pulse of `strength` on a mobile with `hits` left: 1 plus the poison's
 /// share of them, held between its floor and ceiling.
 pub(crate) fn bite(strength: Strength, hits: u16) -> u16 {
@@ -266,6 +274,14 @@ pub(crate) fn seen_by_others(level: u8, name: &str) -> String {
 mod tests {
     use super::*;
     use uo_types::{Facet, Point3D};
+
+    #[test]
+    fn about_half_the_blows_carry_venom_and_the_roll_repeats() {
+        let spider = Serial::new(0x24);
+        let landed = (0..1000).filter(|&tick| venom_lands(spider, tick)).count();
+        assert!((400..=600).contains(&landed), "{landed} of 1000");
+        assert_eq!(venom_lands(spider, 7), venom_lands(spider, 7));
+    }
 
     fn victim(world: &mut EcsrWorld, hits: u16) -> Serial {
         let mobile = world

@@ -263,7 +263,14 @@ struct CreatureFile {
     /// What a corpse of one of them holds (RFC-0023 §8).
     #[serde(default)]
     loot: Vec<LootFile>,
+    /// The poison its blows carry, `"lesser"`, `"regular"`, `"greater"`, `"deadly"` or
+    /// `"lethal"`: half the blows that land poison the one struck (RFC-0031 §6).
+    #[serde(default)]
+    poison: Option<String>,
 }
+
+/// The poison levels a `[[creatures]]` table may name, from lesser (`0`) to lethal (`4`).
+const POISON_LEVELS: [&str; 5] = ["lesser", "regular", "greater", "deadly", "lethal"];
 
 /// One `[[guarded]]` table: a rectangle where guards answer a call (RFC-0027).
 #[derive(Debug, Deserialize)]
@@ -366,6 +373,22 @@ impl CreatureFile {
                 })?,
         };
         let stats = self.stats()?;
+        let poison = match self.poison.as_deref() {
+            None => None,
+            Some(name) => Some(
+                POISON_LEVELS
+                    .iter()
+                    .position(|&level| level == name)
+                    .and_then(|level| u8::try_from(level).ok())
+                    .ok_or_else(|| {
+                        format!(
+                            "creatures {:?}: unknown poison {name:?} (lesser, regular, greater, \
+                             deadly or lethal)",
+                            self.name
+                        )
+                    })?,
+            ),
+        };
         let loot = self
             .loot
             .into_iter()
@@ -382,6 +405,7 @@ impl CreatureFile {
             count: self.count,
             stats,
             loot,
+            poison,
         })
     }
 
@@ -887,6 +911,7 @@ fn default_creatures() -> Vec<CreatureSpawn> {
         count,
         loot: Vec::new(),
         stats: Some(stats),
+        poison: None,
     };
     // Resisting Spells, Tactics and Wrestling, in tenths.
     let made =
@@ -949,6 +974,21 @@ fn default_creatures() -> Vec<CreatureSpawn> {
                 2,
                 Temper::Aggressive,
                 made(35, 58, 40, 33, [3, 7], [275, 425, 425]),
+            )
+        },
+        // ModernUO's `GiantSpider`: its bite carries regular poison (RFC-0031 §6).
+        CreatureSpawn {
+            loot: gold(10, 30),
+            poison: Some(1),
+            ..rule(
+                "a giant spider",
+                28,
+                1367,
+                1474,
+                6,
+                1,
+                Temper::Aggressive,
+                made(53, 88, 85, 48, [5, 17], [325, 425, 575]),
             )
         },
     ]
@@ -1447,6 +1487,7 @@ mod tests {
                 range: 8,
                 count: 4,
                 stats: None,
+                poison: None,
                 loot: vec![
                     Loot {
                         item_type: "GoldCoin".to_string(),
@@ -1488,6 +1529,12 @@ mod tests {
             resolve(args(&[])?, FileConfig::default()).creatures,
             default_creatures()
         );
+        let file = FileConfig::parse(
+            "[[creatures]]\nname = \"a scorpion\"\nbody = 48\nx = 1\ny = 1\nrange = 1\ncount = 1\n\
+             poison = \"greater\"\n",
+            Path::new("/repo"),
+        )?;
+        assert_eq!(resolve(args(&[])?, file).creatures[0].poison, Some(2));
         let file = FileConfig::parse("creatures = []\n", Path::new("/repo"))?;
         assert!(resolve(args(&[])?, file).creatures.is_empty());
         let file = FileConfig::parse("[test]\n", Path::new("/repo"))?;
@@ -1504,6 +1551,7 @@ mod tests {
             "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\nloot = [{ type = \"G\", chance = 0 }]\n",
             "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\nloot = [{ type = \"G\", min = 0 }]\n",
             "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\nloot = [{ type = \"G\", min = 3, max = 2 }]\n",
+            "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\npoison = \"deadlier\"\n",
         ] {
             assert!(FileConfig::parse(bad, Path::new(".")).is_err(), "{bad}");
         }
@@ -1611,7 +1659,7 @@ mod tests {
         let stats = |rules: &[CreatureSpawn]| {
             rules
                 .iter()
-                .map(|rule| (rule.name.clone(), rule.stats.clone()))
+                .map(|rule| (rule.name.clone(), rule.stats.clone(), rule.poison))
                 .collect::<Vec<_>>()
         };
         assert_eq!(
