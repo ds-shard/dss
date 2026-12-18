@@ -302,8 +302,11 @@ enum CommandKind {
     Restore = 181,
     Eat = 182,
     GrowHungry = 183,
+    CountMurder = 200,
+    DespawnCreature = 201,
     SpawnNpc = 190,
     Buy = 191,
+    Teleport = 210,
 }
 
 impl CommandKind {
@@ -319,6 +322,8 @@ impl CommandKind {
             GameCommand::DecayCorpse { .. } => Self::DecayCorpse,
             GameCommand::SpawnItemIn { .. } => Self::SpawnItemIn,
             GameCommand::Regenerate { .. } => Self::Regenerate,
+            GameCommand::CountMurder { .. } => Self::CountMurder,
+            GameCommand::DespawnCreature { .. } => Self::DespawnCreature,
             GameCommand::Tire { .. } => Self::Tire,
             GameCommand::CreateCharacter { .. } => Self::CreateCharacter,
             GameCommand::LogIn { .. } => Self::LogIn,
@@ -332,6 +337,7 @@ impl CommandKind {
             GameCommand::Restore { .. } => Self::Restore,
             GameCommand::Eat { .. } => Self::Eat,
             GameCommand::GrowHungry { .. } => Self::GrowHungry,
+            GameCommand::Teleport { .. } => Self::Teleport,
             GameCommand::SpawnCreature { .. } => Self::SpawnCreature,
             GameCommand::SpawnNpc { .. } => Self::SpawnNpc,
             GameCommand::Buy { .. } => Self::Buy,
@@ -434,8 +440,11 @@ impl CommandKind {
             181 => Self::Restore,
             182 => Self::Eat,
             183 => Self::GrowHungry,
+            200 => Self::CountMurder,
+            201 => Self::DespawnCreature,
             190 => Self::SpawnNpc,
             191 => Self::Buy,
+            210 => Self::Teleport,
             _ => return None,
         })
     }
@@ -891,6 +900,33 @@ struct StrikeJson {
 #[serde(deny_unknown_fields)]
 struct ResurrectJson {
     mobile: String,
+    result: String,
+}
+
+/// `{"murderer": "0x00000001", "victim": "0x00000002", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CountMurderJson {
+    murderer: String,
+    victim: String,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DespawnCreatureJson {
+    mobile: String,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "facet": 0, "to": {"x": 5394, "y": 127, "z": 0}, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TeleportJson {
+    mobile: String,
+    facet: u8,
+    to: PointJson,
     result: String,
 }
 
@@ -2153,6 +2189,12 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             mobile: mobile.to_string(),
             result,
         }),
+        GameCommand::Teleport { mobile, facet, to } => serde_json::to_vec(&TeleportJson {
+            mobile: mobile.to_string(),
+            facet: facet.id(),
+            to: (*to).into(),
+            result,
+        }),
         GameCommand::SpawnItemIn {
             item_type,
             container,
@@ -2169,6 +2211,15 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
         }),
         GameCommand::DecayCorpse { item } => serde_json::to_vec(&DecayCorpseJson {
             item: item.to_string(),
+            result,
+        }),
+        GameCommand::CountMurder { murderer, victim } => serde_json::to_vec(&CountMurderJson {
+            murderer: murderer.to_string(),
+            victim: victim.to_string(),
+            result,
+        }),
+        GameCommand::DespawnCreature { mobile } => serde_json::to_vec(&DespawnCreatureJson {
+            mobile: mobile.to_string(),
             result,
         }),
         GameCommand::Regenerate {
@@ -2858,6 +2909,19 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                 result: result(&json.result)?,
             }
         }
+        CommandKind::Teleport => {
+            let json: TeleportJson = parse_payload(payload, context)?;
+            let facet = Facet::from_id(json.facet)
+                .ok_or_else(|| context.error(format_args!("unknown facet {}", json.facet)))?;
+            CommandRecord {
+                command: GameCommand::Teleport {
+                    mobile: serial(&json.mobile)?,
+                    facet,
+                    to: json.to.into(),
+                },
+                result: result(&json.result)?,
+            }
+        }
         CommandKind::SpawnItemIn => {
             let json: SpawnItemInJson = parse_payload(payload, context)?;
             CommandRecord {
@@ -2867,6 +2931,25 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                     at: json.at.into(),
                     amount: json.amount,
                     hue: json.hue,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::CountMurder => {
+            let json: CountMurderJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::CountMurder {
+                    murderer: serial(&json.murderer)?,
+                    victim: serial(&json.victim)?,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::DespawnCreature => {
+            let json: DespawnCreatureJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::DespawnCreature {
+                    mobile: serial(&json.mobile)?,
                 },
                 result: result(&json.result)?,
             }

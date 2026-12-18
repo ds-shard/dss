@@ -335,6 +335,16 @@ pub enum GameCommand {
         /// The ghost.
         mobile: Serial,
     },
+    /// A mobile is moved at once to `to` on `facet`, as a teleporter in the world does
+    /// (RFC-0024 §5).
+    Teleport {
+        /// The mobile that is moved.
+        mobile: Serial,
+        /// Facet it arrives in.
+        facet: Facet,
+        /// Where it arrives.
+        to: Point3D,
+    },
     /// A mobile gets back hits, stamina and mana with time (regeneration, RFC-0023 §7). The
     /// regeneration planner times the gains; the command carries them, each capped at its
     /// pool's max. Refused for a ghost.
@@ -420,6 +430,21 @@ pub enum GameCommand {
         amount: u16,
         /// Hue, when it differs from its type's.
         hue: Option<u16>,
+    },
+    /// A mobile's murder count goes up by one (RFC-0027): `victim` died while `murderer`'s
+    /// criminal aggression on it was fresh, and the victim reports it. The law planner decides
+    /// who counts; the command carries the result, so a replay never re-decides.
+    CountMurder {
+        /// Who gets the count.
+        murderer: Serial,
+        /// Who died.
+        victim: Serial,
+    },
+    /// A creature leaves the world for good, with everything it wears (RFC-0027): a guard
+    /// dismissed after its work, so it leaves no corpse.
+    DespawnCreature {
+        /// The creature.
+        mobile: Serial,
     },
     /// Spawns a Mirror Spirit entity at congruent coordinates `at` in `mirror_facet` (RFC-0006 B4).
     SpawnMirrorSpirit {
@@ -847,6 +872,7 @@ impl GameCommand {
             | Self::SpawnItem { .. }
             | Self::GiveWornItem { .. }
             | Self::DecayCorpse { .. }
+            | Self::DespawnCreature { .. }
             | Self::SpawnItemIn { .. }
             | Self::SpawnMirrorSpirit { .. }
             | Self::EntangleEntities { .. }
@@ -897,6 +923,7 @@ impl GameCommand {
             | Self::SetWarMode { mobile, .. }
             | Self::Attack { mobile, .. }
             | Self::Resurrect { mobile }
+            | Self::Teleport { mobile, .. }
             | Self::Regenerate { mobile, .. }
             | Self::Tire { mobile, .. }
             | Self::ConsumeItem { mobile, .. }
@@ -911,6 +938,7 @@ impl GameCommand {
             Self::ForgeDocument { forger, .. } => Some(*forger),
             Self::BreakSeal { actor, .. } | Self::DestroyDocument { actor, .. } => Some(*actor),
             Self::Strike { attacker, .. } => Some(*attacker),
+            Self::CountMurder { murderer, .. } => Some(*murderer),
             Self::Restore { actor, .. } => Some(*actor),
             Self::VerifyClaim { verifier, .. } => Some(*verifier),
         }

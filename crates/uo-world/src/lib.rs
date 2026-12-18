@@ -43,13 +43,16 @@ mod combat;
 mod command;
 mod containers;
 mod creatures;
+mod doors;
 #[cfg(test)]
 mod equivalence;
 mod food;
 mod gains;
+mod guards;
 mod healing;
 mod history;
 mod items;
+mod law;
 mod login_guard;
 mod loot;
 pub mod metrics;
@@ -61,6 +64,7 @@ mod replay;
 mod sky;
 mod stacks;
 mod targeting;
+mod teleporters;
 mod uses;
 mod vendors;
 mod weapons;
@@ -79,6 +83,7 @@ pub use creatures::CreatureSpawn;
 use creatures::Wander;
 pub use history::{TimelineStart, WorldAtTick, branches, world_at_tick};
 pub use items::{ItemPlacement, ItemType};
+pub use law::GuardedArea;
 use login_guard::{LoginGuard, Refusal};
 pub use loot::{GOLD, Loot, gold_coin};
 pub use metrics::{Histogram, MetricsLine, ShardMetrics};
@@ -168,6 +173,9 @@ pub struct ShardConfig {
     pub item_types: Vec<ItemType>,
     /// Items the shard keeps lying on the ground, by type (RFC-0021). Empty by default.
     pub items: Vec<ItemPlacement>,
+    /// Where guards answer a "guards" call (RFC-0027). Empty by default: no guards anywhere.
+    /// [`GuardedArea::britain`] gives Britain.
+    pub guarded: Vec<GuardedArea>,
     /// People the shard keeps at their posts, bankers among them (RFC-0026). Empty by default.
     pub npcs: Vec<NpcSpawn>,
     /// Accounts and characters made at boot when missing; the characters through logged
@@ -197,6 +205,7 @@ impl Default for ShardConfig {
             creatures: Vec::new(),
             item_types: Vec::new(),
             items: Vec::new(),
+            guarded: Vec::new(),
             npcs: Vec::new(),
             seed_accounts: Vec::new(),
             sky: SkyConfig::default(),
@@ -687,6 +696,10 @@ struct ShardState {
     next_hunger_decay: u64,
     /// When each stat last rolled to gain (RFC-0015 §5). Not world state: never saved or logged.
     stat_gains: gains::StatGains,
+    /// Crimes, attacks and guard calls (RFC-0027). Not world state: never saved or logged.
+    law: law::Law,
+    /// The guards on duty and when each leaves (RFC-0027). Never saved.
+    guards: guards::Guards,
     /// What each vendor has left, by its place in `config.npcs` (RFC-0026 §4): never saved.
     vendor_stock: BTreeMap<usize, vendors::Stock>,
     /// The tick at which the spawner next tops the creature rules up.
@@ -697,6 +710,8 @@ struct ShardState {
     next_light_check: u64,
     /// The tick at which the shard next looks at every player's weather (RFC-0024 §3).
     next_weather_check: u64,
+    /// Which doors stand open (RFC-0024 §4); never saved.
+    doors: doors::OpenDoors,
     /// What the shard measures about itself (RFC-0022). Write-only: the simulation never
     /// reads it.
     metrics: ShardMetrics,
@@ -784,11 +799,14 @@ impl ShardState {
             potion_ready: BTreeMap::new(),
             next_hunger_decay: food::HUNGER_DECAY_TICKS,
             stat_gains: gains::StatGains::default(),
+            law: law::Law::default(),
+            guards: guards::Guards::default(),
             vendor_stock: BTreeMap::new(),
             next_spawn_check: 0,
             next_item_check: 0,
             next_light_check: 0,
             next_weather_check: 0,
+            doors: doors::OpenDoors::default(),
             metrics,
             mind_scheduler: MindScheduler::new(),
             mind_provider: ActiveMindProvider::Calibrated(CalibratedChoiceProvider::new(
@@ -1132,6 +1150,8 @@ impl ShardState {
         self.metrics.lap("items", &mut lap);
         self.run_creatures().await;
         self.metrics.lap("creatures", &mut lap);
+        self.run_law().await;
+        self.metrics.lap("law", &mut lap);
         self.run_combat().await;
         self.metrics.lap("combat", &mut lap);
         self.run_regen().await;
@@ -1142,6 +1162,7 @@ impl ShardState {
         self.metrics.lap("uses", &mut lap);
         self.run_sky().await;
         self.run_weather().await;
+        self.run_doors().await;
         self.metrics.lap("sky", &mut lap);
         self.run_chemistry().await;
         self.metrics.lap("chemistry", &mut lap);
@@ -1387,11 +1408,16 @@ impl ShardState {
                 hue,
                 font,
                 lang,
-                keywords: _,
+                keywords,
                 text,
             } => {
+                let shouts_guards = keywords.contains(&law::GUARDS_KEYWORD)
+                    || text.to_ascii_lowercase().contains("guards");
                 self.handle_unicode_speech(session, speech_type, hue, font, lang, text)
                     .await;
+                if shouts_guards && let Some(&caller) = self.session_to_serial.get(&session) {
+                    self.call_guards(caller).await;
+                }
             }
             ClientPacket::Capabilities { announced } => {
                 self.handle_capabilities(session, announced).await;
@@ -2407,7 +2433,8 @@ impl ShardState {
                 direction: snapshot.direction,
                 hue: snapshot.hue,
                 flags: mobile_flags(&snapshot),
-                notoriety: snapshot.notoriety,
+                notoriety: self
+                    .notoriety_for(self.session_to_serial.get(&session).copied(), mobile),
                 items,
                 item_hues,
             },
@@ -2467,6 +2494,11 @@ impl ShardState {
             self.system_message(session, TOO_HEAVY_TO_MOVE).await;
             return;
         }
+        let pos_before = self
+            .world
+            .mobile_snapshot(serial)
+            .ok()
+            .map(|before| (before.facet, before.pos));
         let moved = self.apply_command(GameCommand::Move {
             mobile: serial,
             direction,
@@ -2495,15 +2527,29 @@ impl ShardState {
                     session,
                     ServerPacket::MoveAck {
                         sequence,
-                        notoriety: snapshot.notoriety,
+                        notoriety: self.notoriety_for(Some(serial), serial),
                     },
                 )
                 .await;
 
+                if let Some(teleporter) = teleporters::at(snapshot.facet, snapshot.pos) {
+                    self.take_teleporter(
+                        session,
+                        serial,
+                        teleporter,
+                        &in_view_before,
+                        &items_before,
+                    )
+                    .await;
+                    return;
+                }
                 self.announce_move(serial, &in_view_before).await;
                 self.close_bank_if_far(session, serial).await;
                 self.refresh_items_in_view(session, &items_before, &snapshot)
                     .await;
+                if let Some(before) = pos_before {
+                    self.warn_murderer_entering(serial, before, &snapshot).await;
+                }
                 self.send_music(session, &snapshot).await;
                 self.resurrect_near_ankh(serial).await;
             }
@@ -2511,6 +2557,54 @@ impl ShardState {
                 warn!(?session, %serial, %err, "mobile_snapshot failed after move");
             }
         }
+    }
+
+    /// A player's step was accepted onto `teleporter` (RFC-0024 §5): the move to its far end is
+    /// logged as a [`GameCommand::Teleport`], the client is told where it now stands (`0x20`,
+    /// after `0xBF` 8 when the facet changed), and the world around it, its light, music and
+    /// weather are brought up to date as for any move. `in_view_before` and `items_before` are
+    /// from before the step.
+    async fn take_teleporter(
+        &mut self,
+        session: SessionId,
+        serial: Serial,
+        teleporter: &teleporters::Teleporter,
+        in_view_before: &BTreeSet<Serial>,
+        items_before: &BTreeSet<Serial>,
+    ) {
+        if let Err(err) = self.apply_command(GameCommand::Teleport {
+            mobile: serial,
+            facet: teleporter.to_facet,
+            to: teleporter.to,
+        }) {
+            warn!(?session, %serial, ?err, "teleport refused");
+            return;
+        }
+        let snapshot = match self.world.mobile_snapshot(serial) {
+            Ok(snapshot) => snapshot,
+            Err(err) => {
+                warn!(?session, %serial, %err, "mobile_snapshot failed after teleport");
+                return;
+            }
+        };
+        debug!(?session, %serial, from = ?teleporter.at, to = ?snapshot.pos, "teleported");
+        if teleporter.to_facet != teleporter.facet {
+            self.send_packet(
+                session,
+                ServerPacket::MapChange {
+                    facet: snapshot.facet,
+                },
+            )
+            .await;
+        }
+        self.send_draw_game_player(session, &snapshot).await;
+        self.announce_move(serial, in_view_before).await;
+        self.refresh_items_in_view(session, items_before, &snapshot)
+            .await;
+        self.send_light(session, &snapshot).await;
+        self.send_music(session, &snapshot).await;
+        self.send_weather(session, &snapshot).await;
+        self.resurrect_near_ankh(serial).await;
     }
 
     /// Shows a turn or a step of `mobile` to everyone it concerns (RFC-0014). `in_view_before`
@@ -2528,23 +2622,14 @@ impl ShardState {
         };
         let own_session = self.serial_to_session.get(&mobile).copied();
         let in_view = self.others_in_view(&snapshot);
-        let moving_pkt = ServerPacket::MobileMoving {
-            serial: snapshot.serial,
-            body: snapshot.body,
-            pos: snapshot.pos,
-            direction: snapshot.direction,
-            running: snapshot.running,
-            hue: snapshot.hue,
-            flags: mobile_flags(&snapshot),
-            notoriety: snapshot.notoriety,
-        };
         for &other in &in_view {
             let other_session = self.serial_to_session.get(&other).copied();
             if in_view_before.contains(&other) {
                 if let Some(other_session) = other_session
                     && self.sees(other, &snapshot)
                 {
-                    self.send_packet(other_session, moving_pkt.clone()).await;
+                    let moving = self.moving_packet(&snapshot, other);
+                    self.send_packet(other_session, moving).await;
                 }
             } else {
                 if let Some(own_session) = own_session {
@@ -2755,11 +2840,16 @@ impl ShardState {
         }
     }
 
-    /// Items lying on the ground within `snapshot`'s view range, sorted by serial.
+    /// Items lying on the ground within `snapshot`'s view range, doors included (RFC-0024 §4),
+    /// sorted by serial.
     fn items_in_view(&self, snapshot: &MobileSnapshot) -> BTreeSet<Serial> {
         self.world
             .items_in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE)
             .into_iter()
+            .chain(
+                doors::in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE)
+                    .map(doors::serial_of),
+            )
             .collect()
     }
 
@@ -2767,6 +2857,10 @@ impl ShardState {
     /// in the layout the session's client reads (RFC-0021). A legacy client cannot be sent an
     /// item graphic of `0x4000` or more, which its packet reads as a multi, so it is not sent.
     async fn send_world_item(&self, session: SessionId, item: Serial) {
+        if let Some(door) = doors::index_of(item) {
+            self.send_door(session, door).await;
+            return;
+        }
         let ground = match self.world.ground_item(item) {
             Ok(ground) => ground,
             Err(err) => {
@@ -2928,6 +3022,9 @@ impl ShardState {
         let combatant = if accepted { target } else { Serial::ZERO };
         self.send_packet(session, ServerPacket::ChangeCombatant { combatant })
             .await;
+        if accepted {
+            self.harm(mobile, target).await;
+        }
     }
 
     /// Plays the fights for one tick (RFC-0023): the attacks of aggressive creatures provoked
@@ -3012,6 +3109,7 @@ impl ShardState {
         let Ok(swinger) = self.world.mobile_snapshot(attacker) else {
             return;
         };
+        self.harm(attacker, defender).await;
         if let Some(&session) = self.serial_to_session.get(&attacker) {
             self.send_packet(session, ServerPacket::Swing { attacker, defender })
                 .await;
@@ -3081,7 +3179,15 @@ impl ShardState {
             if let Some(creature) = creature {
                 self.fill_corpse(&creature, &struck, corpse);
             }
+            if creature.is_some_and(|creature| creature.temper == Temper::Guard) {
+                // A fallen guard leaves nothing to loot (RFC-0027).
+                self.combat.decay_now(corpse, self.tick);
+            }
+            self.law
+                .corpse_fell(&self.world, defender, corpse, self.tick);
+            let murderers = self.law.murderers_of(&self.world, defender, self.tick);
             self.announce_death(&struck, corpse).await;
+            self.judge_death(defender, &murderers).await;
             return;
         }
         if let Some(sound) = bodies::sounds(struck.body).hurt {
@@ -3412,6 +3518,7 @@ impl ShardState {
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
+            self.law.corpse_gone(corpse);
             if self
                 .apply_command(GameCommand::DecayCorpse { item: corpse })
                 .is_ok()
@@ -3441,19 +3548,13 @@ impl ShardState {
                 && let Ok(after) = self.world.mobile_snapshot(serial)
             {
                 let sees: BTreeSet<SessionId> = self.sessions_seeing(&after).into_iter().collect();
-                let moving = ServerPacket::MobileMoving {
-                    serial,
-                    body: after.body,
-                    pos: after.pos,
-                    direction: after.direction,
-                    running: after.running,
-                    hue: after.hue,
-                    flags: mobile_flags(&after),
-                    notoriety: after.notoriety,
-                };
                 for &other in sees.iter().filter(|&&other| other != session) {
                     if saw.contains(&other) {
-                        self.send_packet(other, moving.clone()).await;
+                        let Some(&viewer) = self.session_to_serial.get(&other) else {
+                            continue;
+                        };
+                        let moving = self.moving_packet(&after, viewer);
+                        self.send_packet(other, moving).await;
                     } else {
                         self.send_mobile_incoming(other, serial).await;
                     }
@@ -3534,6 +3635,16 @@ impl ShardState {
             }
         } else if let Some(left) = remainder {
             self.announce_item(left).await;
+        }
+        if let ClaimControl::OnGround {
+            via_container: Some(container),
+            ..
+        } = from
+        {
+            let corpse = self.outermost_container(container);
+            if let Some(act) = self.law.loot(&self.world, mobile, corpse, self.tick) {
+                self.after_act(mobile, act, None).await;
+            }
         }
         match from {
             ClaimControl::OnGround {
@@ -4083,7 +4194,9 @@ impl ShardState {
                 serial,
                 graphic: seen.body,
                 msg_type: LABEL_MESSAGE,
-                hue: notoriety_hue(seen.notoriety),
+                hue: notoriety_hue(
+                    self.notoriety_for(self.session_to_serial.get(&session).copied(), serial),
+                ),
                 font: 3,
                 lang: "ENU".to_string(),
                 name: seen.name.clone(),
@@ -4096,6 +4209,10 @@ impl ShardState {
     /// `0x06`: double-clicking a person in view, or the paperdoll button, opens a paperdoll;
     /// double-clicking a container opens it, and an item that does something is used.
     async fn handle_double_click(&mut self, session: SessionId, serial: Serial, paperdoll: bool) {
+        if !paperdoll && let Some(door) = doors::index_of(serial) {
+            self.use_door(session, door).await;
+            return;
+        }
         if !paperdoll && serial.is_item() {
             if !self.use_item(session, serial).await {
                 self.open_container(session, serial).await;
@@ -4253,6 +4370,266 @@ impl ShardState {
         self.serial_to_session.remove(&serial);
         self.remove_from_others_view(serial).await;
         let _ = self.apply_command(leave_command(account, serial));
+    }
+
+    /// How `target` looks to `viewer`, or to a bystander with `None` (RFC-0027).
+    fn notoriety_for(&self, viewer: Option<Serial>, target: Serial) -> Notoriety {
+        self.law.notoriety(&self.world, viewer, target, self.tick)
+    }
+
+    /// `0x77` for `mobile` as `viewer` sees it, in its notoriety color for that viewer.
+    fn moving_packet(&self, mobile: &MobileSnapshot, viewer: Serial) -> ServerPacket {
+        ServerPacket::MobileMoving {
+            serial: mobile.serial,
+            body: mobile.body,
+            pos: mobile.pos,
+            direction: mobile.direction,
+            running: mobile.running,
+            hue: mobile.hue,
+            flags: mobile_flags(mobile),
+            notoriety: self.notoriety_for(Some(viewer), mobile.serial),
+        }
+    }
+
+    /// Redraws each of `mobiles` (`0x77`) for everyone who sees it, its own player included,
+    /// after its notoriety may have changed (RFC-0027).
+    async fn refresh_notoriety(&self, mobiles: &BTreeSet<Serial>) {
+        for &mobile in mobiles {
+            let Ok(snapshot) = self.world.mobile_snapshot(mobile) else {
+                continue;
+            };
+            for seer in self
+                .world
+                .mobiles_in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE)
+            {
+                if let Some(&session) = self.serial_to_session.get(&seer)
+                    && self.sees(seer, &snapshot)
+                {
+                    let moving = self.moving_packet(&snapshot, seer);
+                    self.send_packet(session, moving).await;
+                }
+            }
+        }
+    }
+
+    /// A system message to `mobile`'s player, if it has one.
+    async fn tell_mobile(&self, mobile: Serial, text: &str) {
+        let Some(&session) = self.serial_to_session.get(&mobile) else {
+            return;
+        };
+        self.send_packet(
+            session,
+            ServerPacket::UnicodeMessage {
+                serial: Serial::MINUS_ONE,
+                graphic: 0xFFFF,
+                msg_type: 0x00,
+                hue: 0x0035,
+                font: 3,
+                lang: "ENU".to_string(),
+                name: "System".to_string(),
+                text: text.to_string(),
+            },
+        )
+        .await;
+    }
+
+    /// `attacker` attacks or swings at `defender` (RFC-0027): the law weighs it.
+    async fn harm(&mut self, attacker: Serial, defender: Serial) {
+        let act = self.law.attack(&self.world, attacker, defender, self.tick);
+        self.after_act(attacker, act, Some(defender)).await;
+    }
+
+    /// Tells `doer` and those around what its act changed (RFC-0027): a new criminal hears so
+    /// and turns gray, a crime in a guarded area lets guards be called on it for 15 seconds,
+    /// and a new fight redraws both sides.
+    async fn after_act(&mut self, doer: Serial, act: law::Act, other: Option<Serial>) {
+        if act.became_criminal {
+            self.tell_mobile(doer, "You've committed a criminal act!!")
+                .await;
+        }
+        if act.criminal {
+            let in_town = |serial: Serial| {
+                self.world.mobile_snapshot(serial).is_ok_and(|snapshot| {
+                    law::guarded(&self.config.guarded, snapshot.facet, snapshot.pos)
+                })
+            };
+            if (in_town(doer) || other.is_some_and(in_town))
+                && self.law.make_callable(doer, self.tick)
+            {
+                self.tell_mobile(doer, "Guards can now be called on you!")
+                    .await;
+            }
+        }
+        if act.became_criminal || act.new_aggression {
+            let mut changed = BTreeSet::from([doer]);
+            changed.extend(other);
+            self.refresh_notoriety(&changed).await;
+        }
+    }
+
+    /// `victim` died (RFC-0027): each person whose crime against it was fresh is counted a
+    /// murder (`CountMurder`), as if the victim reported it, and the fight is over for everyone
+    /// in it.
+    async fn judge_death(&mut self, victim: Serial, murderers: &[Serial]) {
+        for &murderer in murderers {
+            if self
+                .apply_command(GameCommand::CountMurder { murderer, victim })
+                .is_err()
+            {
+                continue;
+            }
+            self.tell_mobile(murderer, "You have been reported for murder!")
+                .await;
+            if self.world.murders(murderer) == uo_ecsr::MURDERER_COUNT {
+                self.tell_mobile(murderer, "You are now known as a murderer!")
+                    .await;
+            }
+        }
+        let fighters = self.law.end_fights(victim);
+        self.refresh_notoriety(&fighters).await;
+    }
+
+    /// The container at the top of the chain that holds `container`, or itself.
+    fn outermost_container(&self, container: Serial) -> Serial {
+        let mut top = container;
+        for _ in 0..64 {
+            match self.world.contained_item(top) {
+                Ok(contained) => top = contained.container,
+                Err(_) => break,
+            }
+        }
+        top
+    }
+
+    /// Plays the law for one tick (RFC-0027): redraws whoever stopped being a criminal or
+    /// stopped fighting someone, tells whoever guards can no longer be called on, and sends
+    /// away the guards whose work is done (`DespawnCreature`).
+    async fn run_law(&mut self) {
+        let expired = self.law.expire(self.tick);
+        let mut changed: BTreeSet<Serial> = expired.criminals.into_iter().collect();
+        for (attacker, defender) in expired.aggressions {
+            changed.insert(attacker);
+            changed.insert(defender);
+        }
+        self.refresh_notoriety(&changed).await;
+        for mobile in expired.calls {
+            self.tell_mobile(mobile, "Guards can no longer be called on you.")
+                .await;
+        }
+        for guard in self.guards.dismissed(&self.world, self.tick) {
+            self.remove_from_others_view(guard).await;
+            if let Err(rejection) =
+                self.apply_command(GameCommand::DespawnCreature { mobile: guard })
+            {
+                warn!(%guard, ?rejection, "guard not dismissed");
+            }
+        }
+    }
+
+    /// Whether guards called now near `mobile` would come for it (ModernUO
+    /// `IsGuardCandidate`): a living criminal whose crime in a guarded area is fresh, or,
+    /// inside a guarded area, a murderer or an aggressive creature. Never a guard.
+    fn guard_candidate(&self, mobile: Serial) -> bool {
+        let Ok(snapshot) = self.world.mobile_snapshot(mobile) else {
+            return false;
+        };
+        let alive = self.world.dead(mobile).is_none()
+            && self
+                .world
+                .vitals_of(mobile)
+                .is_ok_and(|vitals| vitals.hits > 0);
+        if !alive || guards::is_guard(&self.world, mobile) {
+            return false;
+        }
+        if self.law.is_callable(mobile, self.tick) && self.law.is_criminal(mobile, self.tick) {
+            return true;
+        }
+        self.always_callable(&snapshot)
+    }
+
+    /// Whether `mobile` can have guards called on it for as long as it stays in a guarded area:
+    /// a murderer or an aggressive creature there.
+    fn always_callable(&self, mobile: &MobileSnapshot) -> bool {
+        law::guarded(&self.config.guarded, mobile.facet, mobile.pos)
+            && (law::is_murderer(&self.world, mobile.serial)
+                || self
+                    .world
+                    .creature(mobile.serial)
+                    .is_some_and(|creature| creature.temper == Temper::Aggressive))
+    }
+
+    /// `caller` shouted "guards" (RFC-0027). Alive and in a guarded area, it brings a guard
+    /// onto every guard candidate within [`law::GUARD_CALL_RANGE`] tiles
+    /// ([`Self::guard_candidate`]), by serial.
+    async fn call_guards(&mut self, caller: Serial) {
+        let Ok(me) = self.world.mobile_snapshot(caller) else {
+            return;
+        };
+        if self.world.dead(caller).is_some()
+            || !law::guarded(&self.config.guarded, me.facet, me.pos)
+        {
+            return;
+        }
+        let candidates: Vec<Serial> = self
+            .world
+            .mobiles_in_range(me.facet, me.pos, law::GUARD_CALL_RANGE)
+            .into_iter()
+            .filter(|&mobile| self.guard_candidate(mobile))
+            .collect();
+        for target in candidates {
+            self.law.called(target);
+            self.dispatch_guard(target).await;
+            let always = self
+                .world
+                .mobile_snapshot(target)
+                .is_ok_and(|snapshot| self.always_callable(&snapshot));
+            if !always {
+                self.tell_mobile(target, "Guards can no longer be called on you.")
+                    .await;
+            }
+        }
+    }
+
+    /// Brings a guard onto `target`'s tile, dressed in plate with a halberd, shows it, and
+    /// sets it on `target` (`SpawnCreature`, `GiveWornItem`, `Attack`).
+    async fn dispatch_guard(&mut self, target: Serial) {
+        let Ok(prey) = self.world.mobile_snapshot(target) else {
+            return;
+        };
+        let Ok(Some(guard)) = self.apply_command(guards::spawn_command(prey.facet, prey.pos))
+        else {
+            warn!(%target, "no guard could be brought");
+            return;
+        };
+        for command in guards::dress_commands(guard) {
+            if let Err(rejection) = self.apply_command(command) {
+                warn!(%guard, ?rejection, "guard not dressed");
+            }
+        }
+        self.guards.arrived(guard);
+        self.announce_arrival(guard).await;
+        if let Err(rejection) = self.apply_command(GameCommand::Attack {
+            mobile: guard,
+            target: Some(target),
+        }) {
+            warn!(%guard, %target, ?rejection, "guard did not attack");
+        }
+    }
+
+    /// Tells a murderer who just walked into a guarded area that guards can be called on it.
+    async fn warn_murderer_entering(
+        &self,
+        mobile: Serial,
+        (facet, pos): (Facet, Point3D),
+        now: &MobileSnapshot,
+    ) {
+        if law::is_murderer(&self.world, mobile)
+            && !law::guarded(&self.config.guarded, facet, pos)
+            && law::guarded(&self.config.guarded, now.facet, now.pos)
+        {
+            self.tell_mobile(mobile, "Guards can now be called on you!")
+                .await;
+        }
     }
 
     /// Sends `0x1D` for `serial` to every player who has it in view. Call it while the mobile is
@@ -6348,6 +6725,70 @@ mod tests {
         Ok(())
     }
 
+    /// RFC-0024 §4: doors show up with the ground; a double-click in reach swings a door and
+    /// its other half open with their sound, and a second one closes the first.
+    #[tokio::test]
+    async fn a_door_opens_with_its_other_half_and_closes() -> Result<(), String> {
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        let door_at = Point3D::new(1411, 1621, 30);
+        let door = doors::in_range(Facet::Felucca, door_at, 0)
+            .find(|&i| doors::DOORS[i].at == door_at)
+            .ok_or("a door at the Britain bank")?;
+        let serial = doors::serial_of(door);
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.spawn = (Facet::Felucca, Point3D::new(1411, 1623, 30));
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let (mut reader, entry) = login_entry(shard.local_addr, "Porter", "pw", ver).await?;
+        let shown = entry
+            .ground
+            .iter()
+            .find(|(item, _)| item.serial == serial)
+            .map(|(item, _)| *item)
+            .ok_or("the door is shown on entry")?;
+        assert_eq!(
+            (shown.graphic, shown.pos, shown.flags),
+            (0x0675, door_at, 0)
+        );
+
+        let mut swung = Vec::new();
+        for _ in 0..2 {
+            send(
+                &mut reader,
+                &ClientPacket::DoubleClick {
+                    serial,
+                    paperdoll: false,
+                },
+            )
+            .await?;
+            send(&mut reader, &ClientPacket::Ping { sequence: 1 }).await?;
+            loop {
+                match reader.read_packet().await? {
+                    ServerPacket::WorldItem { item, .. } => {
+                        swung.push((item.graphic, (item.pos.x, item.pos.y)));
+                    }
+                    ServerPacket::PlaySound { sound, .. } => swung.push((sound, (0, 0))),
+                    ServerPacket::PingAck { .. } => break,
+                    _ => {}
+                }
+            }
+        }
+        assert_eq!(
+            swung,
+            [
+                (0x0676, (1410, 1622)),
+                (0xEC, (0, 0)),
+                (0x0678, (1413, 1622)),
+                (0xEC, (0, 0)),
+                (0x0675, (1411, 1621)),
+                (0xF3, (0, 0)),
+            ],
+            "both halves open; the first closes alone"
+        );
+        drop(reader);
+        shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
     /// RFC-0024 §3: a player hears the music of the region it enters, on entry and when it
     /// walks in; it sees the weather of the front it stands under, unless the shard keeps the
     /// sky dry.
@@ -6406,6 +6847,93 @@ mod tests {
             drop(reader);
             shard.shutdown_and_wait().await;
         }
+        Ok(())
+    }
+
+    /// RFC-0024 §5: a step onto Shame's entrance takes the player into the dungeon, where the
+    /// client is told where it stands, the light goes dark, and its next step starts again at
+    /// sequence 0.
+    #[tokio::test]
+    async fn a_step_onto_a_teleporter_takes_the_player_through() -> Result<(), String> {
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        let entrance = Point3D::new(512, 1559, 0);
+        let inside = teleporters::at(Facet::Felucca, entrance)
+            .map(|t| t.to)
+            .ok_or("Shame's entrance is a teleporter")?;
+        let dungeon = regions::at(Facet::Felucca, inside).ok_or("Shame is a region")?;
+        assert_eq!(dungeon.kind, regions::RegionKind::Dungeon);
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.spawn = (Facet::Felucca, Point3D::new(512, 1560, 0));
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let (mut reader, entry) = login_entry(shard.local_addr, "Delver", "pw", ver).await?;
+        assert_ne!(
+            entry.light,
+            Some(sky::DUNGEON_LIGHT),
+            "outside it is not dark"
+        );
+
+        // The first request may only turn the player north; the second steps.
+        let mut drawn = None;
+        let mut lights = Vec::new();
+        let mut music = Vec::new();
+        for sequence in 0..2 {
+            send(
+                &mut reader,
+                &ClientPacket::MoveRequest {
+                    direction: Direction::North,
+                    running: false,
+                    sequence,
+                    fastwalk_key: 0,
+                },
+            )
+            .await?;
+            send(&mut reader, &ClientPacket::Ping { sequence }).await?;
+            loop {
+                match reader.read_packet().await? {
+                    ServerPacket::MoveReject { .. } => return Err("the step was refused".into()),
+                    ServerPacket::DrawGamePlayer { serial, pos, .. } => {
+                        assert_eq!(serial, entry.serial);
+                        drawn = Some(pos);
+                    }
+                    ServerPacket::GlobalLight { level } => lights.push(level),
+                    ServerPacket::PlayMusic { music: tune } => music.push(tune),
+                    ServerPacket::PingAck { .. } => break,
+                    _ => {}
+                }
+            }
+            if drawn.is_some() {
+                break;
+            }
+        }
+        assert_eq!(drawn, Some(inside), "the client is told where it arrived");
+        assert_eq!(lights, [sky::DUNGEON_LIGHT]);
+        assert_eq!(music, dungeon.music.into_iter().collect::<Vec<_>>());
+
+        // `0x20` started the walk over: the next step is sequence 0 again.
+        send(
+            &mut reader,
+            &ClientPacket::MoveRequest {
+                direction: Direction::North,
+                running: false,
+                sequence: 0,
+                fastwalk_key: 0,
+            },
+        )
+        .await?;
+        loop {
+            match reader.read_packet().await? {
+                ServerPacket::MoveAck { sequence, .. } => {
+                    assert_eq!(sequence, 0);
+                    break;
+                }
+                ServerPacket::MoveReject { .. } => {
+                    return Err("the first step inside was refused".into());
+                }
+                _ => {}
+            }
+        }
+        drop(reader);
+        shard.shutdown_and_wait().await;
         Ok(())
     }
 
@@ -8233,6 +8761,122 @@ mod tests {
         })
         .await;
         struck.map_err(|_| format!("{skeleton} never struck the player"))??;
+        shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
+    /// Reads `reader` until a system message with `text` arrives.
+    async fn system_text(reader: &mut GameReader, text: &str) -> Result<(), String> {
+        let found = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let ServerPacket::UnicodeMessage {
+                    serial, text: got, ..
+                } = reader.read_packet().await?
+                    && serial == Serial::MINUS_ONE
+                    && got == text
+                {
+                    return Ok::<(), String>(());
+                }
+            }
+        })
+        .await;
+        found.map_err(|_| format!("no \"{text}\""))?
+    }
+
+    /// RFC-0027: attacking an innocent in Britain makes the attacker a criminal, gray to the
+    /// victim; the victim shouts "guards", a guard appears on the attacker and kills it with
+    /// one blow, then leaves.
+    #[tokio::test]
+    async fn guards_called_on_a_criminal_in_town_kill_it_and_leave() -> Result<(), String> {
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.tick_interval = Duration::from_millis(5);
+        cfg.guarded = GuardedArea::britain();
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        let (mut thief, thief_entry) = login_entry(shard.local_addr, "Thief", "pw", ver).await?;
+        let (mut victim, victim_entry) = login_entry(shard.local_addr, "Victim", "pw", ver).await?;
+        assert!(
+            victim_entry
+                .others
+                .iter()
+                .any(|(serial, _)| *serial == thief_entry.serial),
+            "the victim sees the thief"
+        );
+
+        send(&mut thief, &ClientPacket::WarModeRequest { war_mode: true }).await?;
+        send(
+            &mut thief,
+            &ClientPacket::AttackRequest {
+                serial: victim_entry.serial,
+            },
+        )
+        .await?;
+        system_text(&mut thief, "You've committed a criminal act!!").await?;
+        system_text(&mut thief, "Guards can now be called on you!").await?;
+
+        // The victim sees the thief turn gray.
+        let gray = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let ServerPacket::MobileMoving {
+                    serial, notoriety, ..
+                } = victim.read_packet().await?
+                    && serial == thief_entry.serial
+                    && notoriety == Notoriety::Criminal
+                {
+                    return Ok::<(), String>(());
+                }
+            }
+        })
+        .await;
+        gray.map_err(|_| "the thief never turned gray".to_string())??;
+
+        send(
+            &mut victim,
+            &ClientPacket::UnicodeSpeechRequest {
+                speech_type: 0,
+                hue: 0x03B2,
+                font: 3,
+                lang: "ENU".to_string(),
+                keywords: vec![law::GUARDS_KEYWORD],
+                text: "Guards!".to_string(),
+            },
+        )
+        .await?;
+
+        // A guard in plate appears and the thief falls; then the guard leaves.
+        let mut guard = None;
+        let watched = tokio::time::timeout(Duration::from_secs(20), async {
+            let mut thief_fell = false;
+            loop {
+                match victim.read_packet().await? {
+                    ServerPacket::MobileIncoming {
+                        serial,
+                        body,
+                        items,
+                        ..
+                    } if serial != thief_entry.serial && guard.is_none() => {
+                        assert_eq!(body, 0x0190, "a guard is a man");
+                        assert!(
+                            items.iter().any(|item| item.graphic == 0x143E),
+                            "with a halberd"
+                        );
+                        guard = Some(serial);
+                    }
+                    ServerPacket::DeathAnimation { killed, .. } if killed == thief_entry.serial => {
+                        assert!(guard.is_some(), "the guard came first");
+                        thief_fell = true;
+                    }
+                    ServerPacket::RemoveEntity { serial } if Some(serial) == guard => {
+                        assert!(thief_fell, "the guard leaves after its work");
+                        return Ok::<(), String>(());
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .await;
+        watched.map_err(|_| format!("the guard never finished: {guard:?}"))??;
+        system_text(&mut thief, "Guards can no longer be called on you.").await?;
         shard.shutdown_and_wait().await;
         Ok(())
     }

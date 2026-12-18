@@ -322,6 +322,12 @@ pub(crate) fn execute(
             defender,
             damage,
         } => strike(world, *attacker, *defender, *damage).map_err(|err| failed(command, &err)),
+        GameCommand::Teleport { mobile, facet, to } => {
+            world
+                .set_mobile_position(*mobile, *facet, *to)
+                .map_err(|err| failed(command, &err))?;
+            Ok(None)
+        }
         GameCommand::Resurrect { mobile } => resurrect(world, *mobile)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
@@ -396,6 +402,14 @@ pub(crate) fn execute(
         }
         GameCommand::DecayCorpse { item } => world
             .decay_corpse(*item)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::CountMurder { murderer, .. } => world
+            .count_murder(*murderer)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::DespawnCreature { mobile } => world
+            .despawn_creature(*mobile)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
         GameCommand::SpawnMirrorSpirit {
