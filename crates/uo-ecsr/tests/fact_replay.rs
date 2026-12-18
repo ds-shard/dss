@@ -8,8 +8,8 @@
 
 use uo_ecsr::{
     Body, ClaimRecord, CollectiveRole, Creature, CrisisStage, DocumentPlacement, EcsrWorld, Fact,
-    Hue, MindTier, Name, RelationKind, SkillValue, Skills, SnapshotComponent, SocialRelation,
-    Stats, Temper, Weight,
+    Hue, MindTier, Name, PetOrder, RelationKind, SkillValue, Skills, SnapshotComponent,
+    SocialRelation, Stats, Temper, Weight,
 };
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock, Stat};
 
@@ -80,7 +80,7 @@ fn step(
         1 => item,
         _ => social,
     };
-    match rng.below(59) {
+    match rng.below(60) {
         0 => {
             let prefab = rng.pick(&[None, Some("Human"), Some("NoSuchPrefab")]);
             let body = rng.pick(&[None, Some(0x0009u16)]);
@@ -507,6 +507,21 @@ fn step(
                 matches!(w.hide(mobile, steps), Ok(true))
             } else {
                 matches!(w.reveal(mobile), Ok(true))
+            }
+        }
+        59 => {
+            // Taming relates the creature to its master; an order changes a pet's component.
+            match rng.below(3) {
+                0 => w.tame(mobile, mobile2).is_ok(),
+                1 => {
+                    let order =
+                        rng.pick(&[PetOrder::Follow(mobile2), PetOrder::Guard, PetOrder::Stay]);
+                    matches!(w.set_pet_order(mobile, order), Ok(true))
+                }
+                _ => {
+                    let _ = w.pets_of(mobile2);
+                    false
+                }
             }
         }
         50 => {
@@ -1366,4 +1381,50 @@ fn material_chemistry_and_marks_replay_losslessly_and_inherit_props() {
 
     let restored = EcsrWorld::from_snapshot(&w.snapshot()).expect("restore");
     assert_eq!(restored.snapshot(), w.snapshot());
+}
+
+#[test]
+fn a_tamed_creature_follows_its_master_and_replays() {
+    let mut w = EcsrWorld::new();
+    w.set_fact_recording(true);
+    let start = w.snapshot();
+    let home = Point3D { x: 30, y: 30, z: 0 };
+    let ann = w
+        .spawn_mobile("Ann", None, Facet::Felucca, home, None)
+        .expect("player");
+    let bo = w
+        .spawn_mobile("Bo", None, Facet::Felucca, home, None)
+        .expect("player");
+    let horse = w
+        .spawn_mobile("a horse", None, Facet::Felucca, home, Some(0x00C8))
+        .expect("horse");
+    let calm = Creature {
+        home,
+        range: 5,
+        temper: Temper::Calm,
+        damage: None,
+    };
+    assert!(w.tame(horse, ann).is_err(), "only a creature can be tamed");
+    w.set_creature(horse, calm).expect("horse is a mobile");
+    w.set_combatant(horse, Some(bo)).expect("horse fights Bo");
+    w.tame(horse, ann).expect("Ann tames the horse");
+
+    assert_eq!(w.controlled_by(horse), Some(ann));
+    assert_eq!(w.pet_order(horse), Some(PetOrder::Follow(ann)));
+    assert_eq!(w.combatant(horse), None, "a new pet stops fighting");
+    assert_eq!(w.pets(), vec![(horse, ann)]);
+    assert_eq!(w.pets_of(ann), vec![horse]);
+    assert!(w.pets_of(bo).is_empty());
+    assert!(w.tame(horse, bo).is_err(), "a pet keeps its master");
+    assert!(
+        w.set_pet_order(ann, PetOrder::Stay).is_err(),
+        "Ann is no pet"
+    );
+    assert_eq!(w.set_pet_order(horse, PetOrder::Stay), Ok(true));
+    assert_eq!(w.set_pet_order(horse, PetOrder::Stay), Ok(false));
+
+    let replayed = replay(&start, &w.drain_facts());
+    assert_eq!(replayed.snapshot(), w.snapshot());
+    assert_eq!(replayed.controlled_by(horse), Some(ann));
+    assert_eq!(replayed.pet_order(horse), Some(PetOrder::Stay));
 }

@@ -11,12 +11,12 @@ use crate::chemistry::{PARCHMENT_PROPS, SEEDED_MATERIALS, WAX_PROPS};
 use crate::command::{DocumentPlacement, GoldTaken, SocialRelation, WareBought};
 use crate::components::{
     AlliedWith, Amount, AuthoritySeal, BackedBy, Body, ChronicleEntry, ClaimRecord, Collective,
-    CollectiveMember, CollectiveRole, CollectiveTag, ContainedIn, Creature, Crisis, CrisisStage,
-    CrisisTag, Dead, EntangledWith, EquipSlot, EquippedBy, Facing, HUNGER_MAX, HeldBy, Hidden,
-    HostileTo, Hue, Hunger, InFacet, IssuedBy, ItemTag, Knows, LiftOrigin, MaterialProps,
+    CollectiveMember, CollectiveRole, CollectiveTag, ContainedIn, ControlledBy, Creature, Crisis,
+    CrisisStage, CrisisTag, Dead, EntangledWith, EquipSlot, EquippedBy, Facing, HUNGER_MAX, HeldBy,
+    Hidden, HostileTo, Hue, Hunger, InFacet, IssuedBy, ItemTag, Knows, LiftOrigin, MaterialProps,
     MaterialState, MemberOf, Mind, MindTier, MirrorPhase, MirrorSpirit, MobileTag, Murders, Name,
-    OPINION_MAX, OPINION_MIN, Opinion, Owes, PlayerCharacter, Position, SerialComponent, Skills,
-    StatLocks, Stats, Targeting, TerrainMark, TradesWith, Vitals, WarMode, Weight,
+    OPINION_MAX, OPINION_MIN, Opinion, Owes, PetOrder, PlayerCharacter, Position, SerialComponent,
+    Skills, StatLocks, Stats, Targeting, TerrainMark, TradesWith, Vitals, WarMode, Weight,
 };
 use crate::fact::{ComponentKind, Fact};
 use crate::snapshot::{
@@ -209,6 +209,12 @@ pub enum EcsrError {
     /// Only a creature is dismissed (RFC-0027).
     #[error("{0} is not a creature")]
     NotACreature(Serial),
+    /// A creature that already has a master cannot be tamed again (RFC-0031).
+    #[error("{0} already has a master")]
+    AlreadyControlled(Serial),
+    /// Only a creature with a master takes orders (RFC-0031).
+    #[error("{0} has no master")]
+    NotAPet(Serial),
 }
 
 /// Phase transition recorded when a [`MirrorSpirit`] shifts across resonance thresholds.
@@ -576,7 +582,7 @@ pub struct GroundItemSnapshot {
 /// Components only an instance can have, never a prefab: where it is, who plays it, how
 /// many units its stack holds, dynamic material state, ground marks, and entity-specific
 /// claim/seal records.
-const INSTANCE_ONLY: [ComponentKind; 13] = [
+const INSTANCE_ONLY: [ComponentKind; 14] = [
     ComponentKind::Position,
     ComponentKind::EquipSlot,
     ComponentKind::LiftOrigin,
@@ -589,6 +595,7 @@ const INSTANCE_ONLY: [ComponentKind; 13] = [
     ComponentKind::Dead,
     ComponentKind::Murders,
     ComponentKind::Hunger,
+    ComponentKind::PetOrder,
     ComponentKind::Hidden,
 ];
 
@@ -726,6 +733,7 @@ impl EcsrWorld {
         world.component::<HeldBy>().add(flecs::Exclusive);
         world.component::<Targeting>().add(flecs::Exclusive);
         world.component::<IssuedBy>().add(flecs::Exclusive);
+        world.component::<ControlledBy>().add(flecs::Exclusive);
         world.component::<HostileTo>().add(flecs::Symmetric);
         world.component::<AlliedWith>().add(flecs::Symmetric);
         world.component::<EntangledWith>().add(flecs::Symmetric);
@@ -3756,6 +3764,115 @@ impl EcsrWorld {
         Ok(count)
     }
 
+    /// The master of the tamed creature `pet`, if it has one (RFC-0031 §1).
+    #[must_use]
+    pub fn controlled_by(&self, pet: Serial) -> Option<Serial> {
+        let id = self.by_serial.get(&pet).copied()?;
+        let target = self
+            .world
+            .entity_from_id(id)
+            .target(ControlledBy::id(), 0)?;
+        self.serial_of(target.id())
+    }
+
+    /// The standing order of the tamed creature `pet` (RFC-0031 §1).
+    #[must_use]
+    pub fn pet_order(&self, pet: Serial) -> Option<PetOrder> {
+        let id = self.by_serial.get(&pet).copied()?;
+        let view = self.world.entity_from_id(id);
+        if !view.owns(PetOrder::id()) {
+            return None;
+        }
+        view.try_get::<&PetOrder>(|o| *o)
+    }
+
+    /// Every tamed creature with its master, sorted by the creature's serial. Its cost follows
+    /// the number of pets, not the number of mobiles.
+    #[must_use]
+    pub fn pets(&self) -> Vec<(Serial, Serial)> {
+        let mut pets = Vec::new();
+        self.world
+            .query::<&SerialComponent>()
+            .with((ControlledBy::id(), flecs::Wildcard::ID))
+            .build()
+            .each_entity(|entity, serial| pets.push((serial.0, entity.id())));
+        let mut out: Vec<_> = pets
+            .into_iter()
+            .filter_map(|(serial, id)| {
+                let master = self
+                    .world
+                    .entity_from_id(id)
+                    .target(ControlledBy::id(), 0)?;
+                Some((serial, self.serial_of(master.id())?))
+            })
+            .collect();
+        out.sort_by_key(|(serial, _)| *serial);
+        out
+    }
+
+    /// The creatures `master` has tamed, sorted by serial.
+    #[must_use]
+    pub fn pets_of(&self, master: Serial) -> Vec<Serial> {
+        self.pets()
+            .into_iter()
+            .filter(|(_, m)| *m == master)
+            .map(|(pet, _)| pet)
+            .collect()
+    }
+
+    /// Makes `master` the master of the creature `creature` (RFC-0031 §1): the exclusive
+    /// `(ControlledBy, master)` pair, its fight dropped, and an order to follow its master.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `creature` is not a living creature, if it already has a master, or
+    /// if `master` is not a living mobile other than `creature`.
+    pub fn tame(&mut self, creature: Serial, master: Serial) -> Result<(), EcsrError> {
+        let id = self.require_mobile(creature)?;
+        let master_id = self.require_mobile(master)?;
+        if self.creature(creature).is_none() {
+            return Err(EcsrError::NotACreature(creature));
+        }
+        if creature == master {
+            return Err(EcsrError::SelfTarget(creature));
+        }
+        if self.dead(creature).is_some() {
+            return Err(EcsrError::Dead(creature));
+        }
+        if self.dead(master).is_some() {
+            return Err(EcsrError::Dead(master));
+        }
+        if self.controlled_by(creature).is_some() {
+            return Err(EcsrError::AlreadyControlled(creature));
+        }
+        self.set_combatant(creature, None)?;
+        self.relate(creature, id, RelationKind::ControlledBy, master_id);
+        self.set_component(
+            creature,
+            id,
+            SnapshotComponent::PetOrder(PetOrder::Follow(master)),
+        );
+        Ok(())
+    }
+
+    /// Gives the tamed creature `pet` a new standing order (RFC-0031 §3). Returns whether it
+    /// changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `pet` is not a mobile or has no master.
+    pub fn set_pet_order(&mut self, pet: Serial, order: PetOrder) -> Result<bool, EcsrError> {
+        let id = self.require_mobile(pet)?;
+        if self.controlled_by(pet).is_none() {
+            return Err(EcsrError::NotAPet(pet));
+        }
+        if self.pet_order(pet) == Some(order) {
+            return Ok(false);
+        }
+        self.set_component(pet, id, SnapshotComponent::PetOrder(order));
+        Ok(true)
+    }
+
     /// Despawns the creature `mobile` with everything it wears, contents first, in serial
     /// order (RFC-0027 §7: a guard whose work is done).
     ///
@@ -5262,7 +5379,7 @@ impl EcsrWorld {
     }
 }
 
-const TAG_RELATIONS: [RelationKind; 13] = [
+const TAG_RELATIONS: [RelationKind; 14] = [
     RelationKind::InFacet,
     RelationKind::ContainedIn,
     RelationKind::EquippedBy,
@@ -5276,6 +5393,7 @@ const TAG_RELATIONS: [RelationKind; 13] = [
     RelationKind::BackedBy,
     RelationKind::IssuedBy,
     RelationKind::EntangledWith,
+    RelationKind::ControlledBy,
 ];
 
 fn validate_relation_data(kind: RelationKind, data: Option<RelationData>) -> Result<(), String> {
@@ -5323,6 +5441,7 @@ fn relation_target(view: EntityView<'_>, kind: RelationKind, index: i32) -> Opti
         RelationKind::BackedBy => view.target(BackedBy::id(), index),
         RelationKind::IssuedBy => view.target(IssuedBy::id(), index),
         RelationKind::EntangledWith => view.target(EntangledWith::id(), index),
+        RelationKind::ControlledBy => view.target(ControlledBy::id(), index),
     }
 }
 
@@ -5344,6 +5463,7 @@ fn has_relation(view: EntityView<'_>, kind: RelationKind, target: Entity) -> boo
         RelationKind::BackedBy => view.has((BackedBy::id(), target)),
         RelationKind::IssuedBy => view.has((IssuedBy::id(), target)),
         RelationKind::EntangledWith => view.has((EntangledWith::id(), target)),
+        RelationKind::ControlledBy => view.has((ControlledBy::id(), target)),
     }
 }
 
@@ -5365,6 +5485,7 @@ fn remove_relation(view: EntityView<'_>, kind: RelationKind, target: Entity) {
         RelationKind::BackedBy => view.remove((BackedBy::id(), target)),
         RelationKind::IssuedBy => view.remove((IssuedBy::id(), target)),
         RelationKind::EntangledWith => view.remove((EntangledWith::id(), target)),
+        RelationKind::ControlledBy => view.remove((ControlledBy::id(), target)),
     };
 }
 
@@ -5420,6 +5541,7 @@ fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) -> bool {
         ComponentKind::Dead => remove_owned!(Dead),
         ComponentKind::Murders => remove_owned!(Murders),
         ComponentKind::Hunger => remove_owned!(Hunger),
+        ComponentKind::PetOrder => remove_owned!(PetOrder),
         ComponentKind::StatLocks => remove_owned!(StatLocks),
         ComponentKind::Hidden => remove_owned!(Hidden),
     }
@@ -5489,6 +5611,9 @@ fn add_relation_with_data(
         (RelationKind::EntangledWith, _) => {
             view.add((EntangledWith::id(), target));
         }
+        (RelationKind::ControlledBy, _) => {
+            view.add((ControlledBy::id(), target));
+        }
     }
 }
 
@@ -5535,6 +5660,7 @@ fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(Dead);
     owned!(Murders);
     owned!(Hunger);
+    owned!(PetOrder);
     owned!(StatLocks);
     owned!(Hidden);
     if view.owns(<Skills>::id())
@@ -5634,6 +5760,9 @@ fn apply_components(view: EntityView<'_>, components: &[SnapshotComponent]) {
                 view.set(c);
             }
             SnapshotComponent::Hunger(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::PetOrder(c) => {
                 view.set(c);
             }
             SnapshotComponent::Hidden(c) => {

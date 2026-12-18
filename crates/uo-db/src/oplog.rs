@@ -306,6 +306,7 @@ enum CommandKind {
     Reveal = 185,
     CountMurder = 200,
     DespawnCreature = 201,
+    Tame = 220,
     SpawnNpc = 190,
     Buy = 191,
     Teleport = 210,
@@ -326,6 +327,7 @@ impl CommandKind {
             GameCommand::Regenerate { .. } => Self::Regenerate,
             GameCommand::CountMurder { .. } => Self::CountMurder,
             GameCommand::DespawnCreature { .. } => Self::DespawnCreature,
+            GameCommand::Tame { .. } => Self::Tame,
             GameCommand::Tire { .. } => Self::Tire,
             GameCommand::CreateCharacter { .. } => Self::CreateCharacter,
             GameCommand::LogIn { .. } => Self::LogIn,
@@ -448,6 +450,7 @@ impl CommandKind {
             185 => Self::Reveal,
             200 => Self::CountMurder,
             201 => Self::DespawnCreature,
+            220 => Self::Tame,
             190 => Self::SpawnNpc,
             191 => Self::Buy,
             210 => Self::Teleport,
@@ -942,6 +945,15 @@ struct TeleportJson {
     mobile: String,
     facet: u8,
     to: PointJson,
+    result: String,
+}
+
+/// `{"tamer": "0x00000001", "creature": "0x00000002", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TameJson {
+    tamer: String,
+    creature: String,
     result: String,
 }
 
@@ -2237,6 +2249,11 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             mobile: mobile.to_string(),
             result,
         }),
+        GameCommand::Tame { tamer, creature } => serde_json::to_vec(&TameJson {
+            tamer: tamer.to_string(),
+            creature: creature.to_string(),
+            result,
+        }),
         GameCommand::Regenerate {
             mobile,
             hits,
@@ -2975,6 +2992,16 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
             CommandRecord {
                 command: GameCommand::DespawnCreature {
                     mobile: serial(&json.mobile)?,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::Tame => {
+            let json: TameJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::Tame {
+                    tamer: serial(&json.tamer)?,
+                    creature: serial(&json.creature)?,
                 },
                 result: result(&json.result)?,
             }

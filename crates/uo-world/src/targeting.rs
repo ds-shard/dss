@@ -27,6 +27,8 @@ pub(crate) enum Purpose {
         /// The bandage double-clicked.
         bandage: Serial,
     },
+    /// Taming the creature picked (RFC-0031 §2).
+    Tame,
 }
 
 /// A target cursor a session has out.
@@ -148,6 +150,7 @@ impl ShardState {
         };
         match pending.purpose {
             Purpose::Bandage { bandage } => self.bandage_target(session, bandage, picked).await,
+            Purpose::Tame => self.tame_target(session, picked).await,
         }
     }
 

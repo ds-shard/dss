@@ -59,6 +59,11 @@ pub struct HeldBy;
 #[derive(Component, Debug, Default, Clone, Copy)]
 pub struct Targeting;
 
+/// Exclusive ownership relationship: `(Pet, ControlledBy, Master)` marks a creature tamed by
+/// a mobile (RFC-0031 §1).
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct ControlledBy;
+
 /// Symmetric cross-realm entanglement relationship: `(EntityA, EntangledWith, EntityB)`.
 #[derive(Component, Debug, Default, Clone, Copy)]
 pub struct EntangledWith;
@@ -494,6 +499,60 @@ pub struct Hidden {
     /// Steps it may still take without showing itself (Stealth); `0` for plain Hiding, where
     /// the first step reveals it.
     pub stealth_steps: u16,
+}
+
+/// The standing order of a pet (RFC-0031 §1): what a creature with a master does when it is
+/// not fighting. Owned by each pet, saved and logged with it.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PetOrder {
+    /// Walks to within one tile of the mobile, running when it is far.
+    Follow(Serial),
+    /// Follows its master and attacks whoever fights its master.
+    Guard,
+    /// Fights the mobile; when the fight ends it stops.
+    Attack(Serial),
+    /// Stands where it is.
+    Stay,
+    /// Stands where it is and ends its fight.
+    Stop,
+}
+
+impl PetOrder {
+    /// The name used in the op-log and in saves (`"follow"`, `"guard"`, `"attack"`, `"stay"`,
+    /// `"stop"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Follow(_) => "follow",
+            Self::Guard => "guard",
+            Self::Attack(_) => "attack",
+            Self::Stay => "stay",
+            Self::Stop => "stop",
+        }
+    }
+
+    /// The mobile the order is about, for `Follow` and `Attack`.
+    #[must_use]
+    pub const fn target(self) -> Option<Serial> {
+        match self {
+            Self::Follow(target) | Self::Attack(target) => Some(target),
+            Self::Guard | Self::Stay | Self::Stop => None,
+        }
+    }
+
+    /// The order named `name` (see [`Self::as_str`]), with `target` for the orders that take
+    /// one. `None` when the name is unknown or the target is missing or not wanted.
+    #[must_use]
+    pub fn from_parts(name: &str, target: Option<Serial>) -> Option<Self> {
+        match (name, target) {
+            ("follow", Some(target)) => Some(Self::Follow(target)),
+            ("attack", Some(target)) => Some(Self::Attack(target)),
+            ("guard", None) => Some(Self::Guard),
+            ("stay", None) => Some(Self::Stay),
+            ("stop", None) => Some(Self::Stop),
+            _ => None,
+        }
+    }
 }
 
 /// Marks a mobile the shard plays by itself: a creature (RFC-0019). It wanders within

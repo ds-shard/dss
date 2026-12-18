@@ -69,6 +69,8 @@ pub enum ComponentKind {
     Murders,
     /// How fed a mobile is.
     Hunger,
+    /// The standing order of a pet (RFC-0031).
+    PetOrder,
     /// The lock arrows of a mobile's stats (RFC-0015 §5).
     StatLocks,
     /// A mobile hidden from sight.
@@ -77,7 +79,7 @@ pub enum ComponentKind {
 
 impl ComponentKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 31] = [
         Self::Name,
         Self::Position,
         Self::Facing,
@@ -106,6 +108,7 @@ impl ComponentKind {
         Self::Dead,
         Self::Murders,
         Self::Hunger,
+        Self::PetOrder,
         Self::StatLocks,
         Self::Hidden,
     ];
@@ -142,6 +145,7 @@ impl ComponentKind {
             Self::Dead => "Dead",
             Self::Murders => "Murders",
             Self::Hunger => "Hunger",
+            Self::PetOrder => "PetOrder",
             Self::StatLocks => "StatLocks",
             Self::Hidden => "Hidden",
         }
@@ -258,6 +262,7 @@ impl SnapshotComponent {
             Self::Dead(_) => ComponentKind::Dead,
             Self::Murders(_) => ComponentKind::Murders,
             Self::Hunger(_) => ComponentKind::Hunger,
+            Self::PetOrder(_) => ComponentKind::PetOrder,
             Self::StatLocks(_) => ComponentKind::StatLocks,
             Self::Hidden(_) => ComponentKind::Hidden,
         }
