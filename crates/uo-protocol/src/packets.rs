@@ -74,6 +74,24 @@ pub const TARGET_GROUND: u8 = 1;
 /// `0x6C` flags byte of a cancelled target (Escape in the client).
 pub const TARGET_CANCEL_FLAGS: u8 = 3;
 
+/// `0x12` command type of a skill used from the skill window or a macro: the text is the
+/// zero-based skill id, a space and `0` (`"21 0"` for Hiding).
+pub const TEXT_COMMAND_USE_SKILL: u8 = 0x24;
+
+impl ClientPacket {
+    /// The zero-based skill a `0x12` "use skill" command asks for, if this is one with a
+    /// readable id.
+    #[must_use]
+    pub fn used_skill(&self) -> Option<u16> {
+        match self {
+            Self::TextCommand { kind, text } if *kind == TEXT_COMMAND_USE_SKILL => {
+                text.split_whitespace().next()?.parse().ok()
+            }
+            _ => None,
+        }
+    }
+}
+
 /// Account Login Rejection (`0x82`) reason codes (ModernUO `ALRReason`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -721,6 +739,14 @@ pub enum ClientPacket {
     SingleClick {
         /// What was clicked.
         serial: Serial,
+    },
+    /// `0x12` (dynamic): a text command: use a skill ([`TEXT_COMMAND_USE_SKILL`]), cast a
+    /// spell, open a door or a spellbook, or an action like a bow, by `kind`.
+    TextCommand {
+        /// Command type.
+        kind: u8,
+        /// ASCII argument, without its NUL.
+        text: String,
     },
     /// `0x3A` (dynamic, 6 bytes): the arrow beside a skill in the skill window was changed.
     SkillLockRequest {
@@ -1548,6 +1574,14 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
             };
             Ok(ClientPacket::SecureTrade { container, action })
         }
+        0x12 => {
+            let _len = r.read_u16_be()?;
+            let kind = r.read_u8()?;
+            Ok(ClientPacket::TextCommand {
+                kind,
+                text: r.read_utf8_null(),
+            })
+        }
         0xBF => {
             let _len = r.read_u16_be()?;
             let subcommand = r.read_u16_be()?;
@@ -1996,6 +2030,13 @@ pub fn encode_client_packet(pkt: &ClientPacket) -> Result<Vec<u8>, ProtocolError
         ClientPacket::SingleClick { serial } => {
             let mut w = PacketWriter::fixed(0x09, 5);
             w.write_serial(*serial);
+            w.finish()
+        }
+        ClientPacket::TextCommand { kind, text } => {
+            let mut w = PacketWriter::dynamic(0x12, 5 + text.len());
+            w.write_u8(*kind);
+            w.write_bytes(text.as_bytes());
+            w.write_u8(0);
             w.finish()
         }
         ClientPacket::SkillLockRequest { skill, lock } => {
@@ -4528,6 +4569,32 @@ mod tests {
             decode_server_packet(&bad_type, ClientVersion::DEFAULT_CLASSIC_UO),
             Err(ProtocolError::FieldOutOfRange { .. })
         ));
+    }
+
+    #[test]
+    fn text_command_0x12_reads_the_skill_a_player_uses() {
+        let wire = [0x12, 0x00, 0x09, 0x24, b'2', b'1', b' ', b'0', 0x00];
+        let packet = decode_client_packet(&wire).expect("decode 0x12");
+        assert_eq!(
+            packet,
+            ClientPacket::TextCommand {
+                kind: TEXT_COMMAND_USE_SKILL,
+                text: "21 0".to_string(),
+            }
+        );
+        assert_eq!(packet.used_skill(), Some(21));
+        assert_eq!(encode_client_packet(&packet).expect("encode 0x12"), wire);
+        let door = ClientPacket::TextCommand {
+            kind: 0x58,
+            text: String::new(),
+        };
+        assert_eq!(door.used_skill(), None);
+        let junk = ClientPacket::TextCommand {
+            kind: TEXT_COMMAND_USE_SKILL,
+            text: "hide".to_string(),
+        };
+        assert_eq!(junk.used_skill(), None);
+        assert!(decode_client_packet(&wire[..3]).is_err());
     }
 
     #[test]

@@ -22,12 +22,12 @@ pub use components::{
     AMBIENT_TEMPERATURE_C, AlliedWith, Amount, AuthoritySeal, BackedBy, Body, ChronicleEntry,
     ClaimRecord, Collective, CollectiveMember, CollectiveRole, CollectiveTag, ContainedIn,
     Creature, CreatureStats, Crisis, CrisisStage, CrisisTag, DamageRange, Dead, EntangledWith,
-    EquipSlot, EquippedBy, Facing, HUNGER_MAX, HeldBy, HostileTo, Hue, Hunger, InFacet, IssuedBy,
-    ItemTag, Knows, LiftOrigin, MATERIAL_SCALE_MAX, MURDERER_COUNT, MarkKind, MaterialProps,
-    MaterialState, MemberOf, Mind, MindTier, MirrorPhase, MirrorSpirit, MobileTag, Murders, Name,
-    OPINION_MAX, OPINION_MIN, Opinion, Owes, PlayerCharacter, Position, SerialComponent,
-    SkillValue, Skills, StatLocks, Stats, StimulusKind, Targeting, Temper, TerrainMark, TradesWith,
-    Vitals, WarMode, Weight,
+    EquipSlot, EquippedBy, Facing, HUNGER_MAX, HeldBy, Hidden, HostileTo, Hue, Hunger, InFacet,
+    IssuedBy, ItemTag, Knows, LiftOrigin, MATERIAL_SCALE_MAX, MURDERER_COUNT, MarkKind,
+    MaterialProps, MaterialState, MemberOf, Mind, MindTier, MirrorPhase, MirrorSpirit, MobileTag,
+    Murders, Name, OPINION_MAX, OPINION_MIN, Opinion, Owes, PlayerCharacter, Position,
+    SerialComponent, SkillValue, Skills, StatLocks, Stats, StimulusKind, Targeting, Temper,
+    TerrainMark, TradesWith, Vitals, WarMode, Weight,
 };
 pub use fact::{ComponentKind, Fact};
 pub use snapshot::{
