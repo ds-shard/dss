@@ -65,6 +65,8 @@ pub enum ComponentKind {
     MirrorSpirit,
     /// A ghost's living body and hue (RFC-0023).
     Dead,
+    /// Murders a mobile was reported for (RFC-0027).
+    Murders,
     /// How fed a mobile is.
     Hunger,
     /// The lock arrows of a mobile's stats (RFC-0015 §5).
@@ -75,7 +77,7 @@ pub enum ComponentKind {
 
 impl ComponentKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 30] = [
         Self::Name,
         Self::Position,
         Self::Facing,
@@ -102,6 +104,7 @@ impl ComponentKind {
         Self::TerrainMark,
         Self::MirrorSpirit,
         Self::Dead,
+        Self::Murders,
         Self::Hunger,
         Self::StatLocks,
         Self::Hidden,
@@ -137,6 +140,7 @@ impl ComponentKind {
             Self::TerrainMark => "TerrainMark",
             Self::MirrorSpirit => "MirrorSpirit",
             Self::Dead => "Dead",
+            Self::Murders => "Murders",
             Self::Hunger => "Hunger",
             Self::StatLocks => "StatLocks",
             Self::Hidden => "Hidden",
@@ -252,6 +256,7 @@ impl SnapshotComponent {
             Self::TerrainMark(_) => ComponentKind::TerrainMark,
             Self::MirrorSpirit(_) => ComponentKind::MirrorSpirit,
             Self::Dead(_) => ComponentKind::Dead,
+            Self::Murders(_) => ComponentKind::Murders,
             Self::Hunger(_) => ComponentKind::Hunger,
             Self::StatLocks(_) => ComponentKind::StatLocks,
             Self::Hidden(_) => ComponentKind::Hidden,

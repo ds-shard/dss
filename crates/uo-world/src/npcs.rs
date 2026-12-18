@@ -11,12 +11,15 @@ use uo_ecsr::{EcsrWorld, GameCommand, WornLook};
 use uo_types::{Facet, Layer, Notoriety, Point3D, Serial};
 
 use crate::creatures::snapped;
+use crate::vendors::Ware;
 
 /// What an NPC does for the players who speak to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NpcRole {
     /// Opens a player's bank box when it hears "bank", and tells the gold in it on "balance".
     Banker,
+    /// Sells its wares (RFC-0026 §4) when it hears "buy".
+    Vendor,
 }
 
 impl NpcRole {
@@ -25,6 +28,7 @@ impl NpcRole {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Banker => "banker",
+            Self::Vendor => "vendor",
         }
     }
 
@@ -33,6 +37,7 @@ impl NpcRole {
     pub fn parse(name: &str) -> Option<Self> {
         match name {
             "banker" => Some(Self::Banker),
+            "vendor" => Some(Self::Vendor),
             _ => None,
         }
     }
@@ -42,6 +47,7 @@ impl NpcRole {
     pub const fn title(self) -> &'static str {
         match self {
             Self::Banker => "the banker",
+            Self::Vendor => "the vendor",
         }
     }
 }
@@ -65,6 +71,8 @@ pub struct NpcSpawn {
     pub range: u8,
     /// What it wears, one item a layer.
     pub outfit: Vec<WornLook>,
+    /// What it sells, for a vendor (at most [`MAX_WARES`](crate::vendors::MAX_WARES)).
+    pub sells: Vec<Ware>,
 }
 
 /// How far a player may be from a banker to be heard, and to keep the bank box open (ModernUO
@@ -149,12 +157,17 @@ pub(crate) fn rule_of<'a>(
     npcs: &'a [NpcSpawn],
     mobile: Serial,
 ) -> Option<&'a NpcSpawn> {
+    index_of(world, npcs, mobile).map(|index| &npcs[index])
+}
+
+/// Where the rule of `mobile` stands in `npcs`, when it is an NPC at one of their posts.
+pub(crate) fn index_of(world: &EcsrWorld, npcs: &[NpcSpawn], mobile: Serial) -> Option<usize> {
     let creature = world.creature(mobile)?;
     let snapshot = world.mobile_snapshot(mobile).ok()?;
     if snapshot.notoriety != Notoriety::Invulnerable {
         return None;
     }
-    npcs.iter().find(|npc| {
+    npcs.iter().position(|npc| {
         (npc.home.x, npc.home.y) == (creature.home.x, creature.home.y)
             && npc.facet == snapshot.facet
             && npc.name == snapshot.name

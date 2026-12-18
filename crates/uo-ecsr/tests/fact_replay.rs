@@ -80,7 +80,7 @@ fn step(
         1 => item,
         _ => social,
     };
-    match rng.below(57) {
+    match rng.below(59) {
         0 => {
             let prefab = rng.pick(&[None, Some("Human"), Some("NoSuchPrefab")]);
             let body = rng.pick(&[None, Some(0x0009u16)]);
@@ -395,7 +395,12 @@ fn step(
             let creature = Creature {
                 home: tile(rng),
                 range: u8::try_from(rng.below(8)).unwrap_or(0),
-                temper: rng.pick(&[Temper::Calm, Temper::Timid, Temper::Aggressive]),
+                temper: rng.pick(&[
+                    Temper::Calm,
+                    Temper::Timid,
+                    Temper::Aggressive,
+                    Temper::Guard,
+                ]),
                 damage: rng.pick(&[None, Some(uo_ecsr::DamageRange { min: 1, max: 4 })]),
             };
             w.set_creature(mobile, creature).is_ok()
@@ -481,7 +486,21 @@ fn step(
             let hunger = rng.pick(&[0u8, 7, 20, 30]);
             matches!(w.set_hunger(mobile, hunger), Ok(true))
         }
-        56 => {
+        56 => w.count_murder(mobile).is_ok(),
+        57 => {
+            // Only a creature can be despawned, with all it wears (RFC-0027).
+            let worn: Vec<Serial> = w
+                .worn_items(mobile)
+                .map(|worn| worn.iter().map(|i| i.serial).collect())
+                .unwrap_or_default();
+            let ok = w.despawn_creature(mobile).is_ok();
+            if ok {
+                mobiles.retain(|&s| s != mobile);
+                items.retain(|s| !worn.contains(s) && w.contains(*s));
+            }
+            ok
+        }
+        58 => {
             // Hiding sets a removable component; revealing someone in sight changes nothing.
             if rng.below(2) == 0 {
                 let steps = rng.pick(&[0u16, 4]);

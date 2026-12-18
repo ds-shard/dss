@@ -67,6 +67,27 @@ pub(crate) fn gold_inside(world: &EcsrWorld, container: Serial) -> u32 {
 }
 
 /// What the items inside `container` weigh, all the way down, without the container itself.
+/// Every gold pile inside `container`, at any depth, with its coins: the piles a purchase
+/// pays from, in the order the world lists them.
+pub(crate) fn gold_piles(world: &EcsrWorld, container: Serial) -> Vec<(Serial, u16)> {
+    let mut piles = Vec::new();
+    let mut stack = vec![(container, 0)];
+    while let Some((at, depth)) = stack.pop() {
+        if depth > MAX_DEPTH {
+            continue;
+        }
+        for item in world.items_in_container(at).unwrap_or_default() {
+            if let Ok(pile) = world.item_stack(item)
+                && is_gold(&pile)
+            {
+                piles.push((item, pile.amount.max(1)));
+            }
+            stack.push((item, depth + 1));
+        }
+    }
+    piles
+}
+
 pub(crate) fn contents_weight(world: &EcsrWorld, container: Serial) -> u32 {
     let mut inside = Carried::default();
     for item in world.items_in_container(container).unwrap_or_default() {
