@@ -27,6 +27,8 @@ pub(crate) enum Purpose {
         /// The bandage double-clicked.
         bandage: Serial,
     },
+    /// Inviting the player picked to the party of the one who asked (RFC-0030 §3).
+    PartyInvite,
 }
 
 /// A target cursor a session has out.
@@ -148,6 +150,7 @@ impl ShardState {
         };
         match pending.purpose {
             Purpose::Bandage { bandage } => self.bandage_target(session, bandage, picked).await,
+            Purpose::PartyInvite => self.party_invite_target(session, picked).await,
         }
     }
 

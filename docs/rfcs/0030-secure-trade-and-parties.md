@@ -1,14 +1,14 @@
 # RFC-0030: Secure Trade and Parties
 
 - **Status:** Proposed (2026-12-18)
-- **Owner:** `uo-world` (trade windows, `trade.rs`), `uo-ecsr` (`GameCommand::Trade`), `uo-protocol` (`0x6F` both ways), `uo-db` (`CommandKind` 250)
+- **Owner:** `uo-world` (trade windows, `trade.rs`; parties, `party.rs`), `uo-ecsr` (`GameCommand::Trade`), `uo-protocol` (`0x6F` and `0xBF` sub `0x06` both ways), `uo-db` (`CommandKind` 250)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0025 (backpack weight limit), RFC-0026 (gold)
 
 ## Context
 
-Two players cannot hand each other anything safely: one drops an item on the ground and hopes the other picks it up first. Basic UO has the secure trade window for that, and parties for playing together (front 14 of `docs/design/basic-uo-parity.md`). This RFC covers the trade; parties follow in their own section, in a later change.
+Two players cannot hand each other anything safely: one drops an item on the ground and hopes the other picks it up first. Basic UO has the secure trade window for that, and parties for playing together (front 14 of `docs/design/basic-uo-parity.md`). This RFC covers both.
 
-The rules follow ModernUO's `SecureTrade`, `SecureTradeContainer` and `PlayerMobile.CheckTrade`, and the window follows ClassicUO's `TradingGump`.
+The rules follow ModernUO's `SecureTrade`, `SecureTradeContainer`, `PlayerMobile.CheckTrade` and `Party`, and the windows follow ClassicUO's `TradingGump` and `PartyGump`.
 
 ## Decision
 
@@ -37,12 +37,32 @@ The two boxes are containers only the clients know, with serials from `0x7E00_00
 
 From the client, `0x6F` names the player's own box: action 1 cancels, action 2 carries the new state of its accept box as a `u32`, action 3 the gold and platinum offered from the bank.
 
+### 3. Parties
+
+A party is the shard's, as an open trade is: nothing saves or logs it, so it changes nothing in the world and a restart forgets it. Its first member is its leader, the others follow in the order they joined; it holds at most 10 players, counting those invited.
+
+**Inviting.** The add button of the party gump asks the shard for a target cursor ("Who would you like to add to your party?"). Only a leader, or a player in no party, may ask; a full party is refused. The player picked must be another living player online, in no party and with no invitation pending; otherwise the leader reads why, in ModernUO's words. The invited player gets the invitation ("{leader} : You are invited to join the party. Type /accept to join or /decline to decline the offer."), the leader "You have invited them to join the party." A player has at most one invitation; it is declined after 30 seconds.
+
+**Joining.** Accepting makes a party of the leader and the new member if the leader had none. The members read "{name} has joined the party.", the newcomer "You have been added to the party.", and every member gets the new list. A declined or expired invitation tells the leader "{name} : Does not wish to join the party.".
+
+**Talking.** A message to the whole party (`/` in the client) goes to every member; a private one (`/name` or the gump) to its sender and the member it names. Text is trimmed and cut to 128 characters; a player in no party, or naming someone outside its party, reads "You are not in a party.".
+
+**Leaving.** A player leaves with the gump, or the leader removes it; logging out leaves too. The one who leaves reads "You have been removed from the party.", the rest "A player has been removed from your party." and the new list. A party whose leader leaves disbands ("Your party has disbanded."), and so does one left with a single member ("The last person has left the party..."); the leader's pending invitations go with it.
+
+**Shared health bars.** Members see each other's real hits, wherever they are, where anyone else sees hits out of 25 (RFC-0016): every `0xA1` of a member's hits also goes to the rest of its party, exact, and a status bar (`0x11`) of a member asked for by another is exact. On joining, the newcomer and each member get each other's bar.
+
+Loot rights (client sub-command 6) are read and ignored: corpses are not yet anyone's to loot.
+
+On the wire, all of it is `0xBF` sub-command `0x06`. From the client: 1 add, 2 remove (a serial; zero or its own to leave), 3 private message (a member and text), 4 public message (text), 6 loot rights, 8 accept and 9 decline (the leader), text in big-endian UTF-16 ending in a zero. From the shard: 1 the member list (count and serials), 2 a removal (the one removed, then the count and serials of who remains, none on a disband), 3 a private and 4 a public message (the sender and the text), 7 an invitation (the leader).
+
 ## Invariants
 
 1. Nothing changes hands unless both players accepted what both windows show, and then all of it does, in one logged `Trade` (`two_players_swap_gold_through_a_secure_trade`, `a_trade_swaps_what_each_side_gives_all_or_nothing`).
 2. Only its owner lifts an offer, and an offer is never in two places on a client: in the window, not the backpack gump (`two_players_swap_gold_through_a_secure_trade`).
 3. A cancelled trade moves nothing in the world.
 4. The `Trade` payload keeps its pinned JSON shape (`command_payloads_keep_their_pinned_json_shape`), and `0x6F` encodes and decodes both ways (`secure_trade_0x6f_both_ways`).
+5. A party never changes the world, and only a party member sees another player's real hits (`two_players_form_a_party_talk_and_disband`, `a_party_counts_its_invitations_and_knows_who_is_together`).
+6. `0xBF` sub `0x06` encodes and decodes both ways (`party_0xbf_0x06_both_ways`).
 
 ## Alternatives rejected
 
@@ -51,6 +71,8 @@ From the client, `0x6F` names the player's own box: action 1 cancels, action 2 c
 
 ## Follow-ups
 
-- Parties: invite, accept and decline, party chat, leaving, shared health bars (`0xBF` sub `0x06`), in a section of their own.
+- Party loot rights, once corpses belong to someone.
+- Shared mana and stamina of party members (`0xA2`, `0xA3`) and the party's map positions, for clients that draw them.
+- The `/accept` and `/decline` typed as speech, for clients that send them as text.
 - Gold and platinum from the bank in the window (`0x6F` actions 3 and 4).
 - Letting the partner open an offered container to look inside.
