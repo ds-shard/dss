@@ -411,6 +411,21 @@ pub enum GameCommand {
         /// Who grows hungry.
         mobile: Serial,
     },
+    /// `mobile` hides itself from sight (the Hiding skill, basic parity front 8), able to
+    /// take `stealth_steps` steps before it shows itself. The shard rolled the skill; this
+    /// also leaves war mode. Refused for a ghost.
+    Hide {
+        /// Who hides.
+        mobile: Serial,
+        /// Steps it may take while hidden.
+        stealth_steps: u16,
+    },
+    /// `mobile` shows itself again: it moved, fought or used something. Refused when it was
+    /// not hidden.
+    Reveal {
+        /// Who shows itself.
+        mobile: Serial,
+    },
     /// A corpse decays: it and everything in it are despawned (RFC-0023).
     DecayCorpse {
         /// The corpse.
@@ -929,6 +944,8 @@ impl GameCommand {
             | Self::ConsumeItem { mobile, .. }
             | Self::Eat { mobile, .. }
             | Self::GrowHungry { mobile }
+            | Self::Hide { mobile, .. }
+            | Self::Reveal { mobile }
             | Self::Buy { buyer: mobile, .. }
             | Self::LiftItem { mobile, .. }
             | Self::DropItem { mobile, .. }
@@ -1088,6 +1105,15 @@ mod tests {
             Some(mobile)
         );
         assert_eq!(GameCommand::GrowHungry { mobile }.actor(), Some(mobile));
+        assert_eq!(
+            GameCommand::Hide {
+                mobile,
+                stealth_steps: 0
+            }
+            .actor(),
+            Some(mobile)
+        );
+        assert_eq!(GameCommand::Reveal { mobile }.actor(), Some(mobile));
         assert_eq!(
             GameCommand::GainSkill {
                 mobile,

@@ -71,11 +71,13 @@ pub enum ComponentKind {
     Hunger,
     /// The lock arrows of a mobile's stats (RFC-0015 §5).
     StatLocks,
+    /// A mobile hidden from sight.
+    Hidden,
 }
 
 impl ComponentKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 30] = [
         Self::Name,
         Self::Position,
         Self::Facing,
@@ -105,6 +107,7 @@ impl ComponentKind {
         Self::Murders,
         Self::Hunger,
         Self::StatLocks,
+        Self::Hidden,
     ];
 
     /// Stable storage key, identical to [`SnapshotComponent::type_name`] for the same type.
@@ -140,6 +143,7 @@ impl ComponentKind {
             Self::Murders => "Murders",
             Self::Hunger => "Hunger",
             Self::StatLocks => "StatLocks",
+            Self::Hidden => "Hidden",
         }
     }
 
@@ -255,6 +259,7 @@ impl SnapshotComponent {
             Self::Murders(_) => ComponentKind::Murders,
             Self::Hunger(_) => ComponentKind::Hunger,
             Self::StatLocks(_) => ComponentKind::StatLocks,
+            Self::Hidden(_) => ComponentKind::Hidden,
         }
     }
 }
