@@ -302,6 +302,8 @@ enum CommandKind {
     Restore = 181,
     Eat = 182,
     GrowHungry = 183,
+    Hide = 184,
+    Reveal = 185,
     CountMurder = 200,
     DespawnCreature = 201,
     SpawnNpc = 190,
@@ -338,6 +340,8 @@ impl CommandKind {
             GameCommand::Restore { .. } => Self::Restore,
             GameCommand::Eat { .. } => Self::Eat,
             GameCommand::GrowHungry { .. } => Self::GrowHungry,
+            GameCommand::Hide { .. } => Self::Hide,
+            GameCommand::Reveal { .. } => Self::Reveal,
             GameCommand::Teleport { .. } => Self::Teleport,
             GameCommand::SpawnCreature { .. } => Self::SpawnCreature,
             GameCommand::SpawnNpc { .. } => Self::SpawnNpc,
@@ -442,6 +446,8 @@ impl CommandKind {
             181 => Self::Restore,
             182 => Self::Eat,
             183 => Self::GrowHungry,
+            184 => Self::Hide,
+            185 => Self::Reveal,
             200 => Self::CountMurder,
             201 => Self::DespawnCreature,
             190 => Self::SpawnNpc,
@@ -592,6 +598,15 @@ struct SetStatLockJson {
     mobile: String,
     stat: u8,
     lock: u8,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "stealth_steps": 0, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HideJson {
+    mobile: String,
+    stealth_steps: u16,
     result: String,
 }
 
@@ -2516,8 +2531,18 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             stam: *stam,
             result,
         }),
-        GameCommand::GrowHungry { mobile } => serde_json::to_vec(&GrowHungryJson {
+        GameCommand::GrowHungry { mobile } | GameCommand::Reveal { mobile } => {
+            serde_json::to_vec(&GrowHungryJson {
+                mobile: mobile.to_string(),
+                result,
+            })
+        }
+        GameCommand::Hide {
+            mobile,
+            stealth_steps,
+        } => serde_json::to_vec(&HideJson {
             mobile: mobile.to_string(),
+            stealth_steps: *stealth_steps,
             result,
         }),
         GameCommand::StepMirrorPhase { decay } => serde_json::to_vec(&StepMirrorPhaseJson {
@@ -3341,11 +3366,24 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                 result: result(&json.result)?,
             }
         }
-        CommandKind::GrowHungry => {
+        CommandKind::GrowHungry | CommandKind::Reveal => {
             let json: GrowHungryJson = parse_payload(payload, context)?;
+            let mobile = serial(&json.mobile)?;
             CommandRecord {
-                command: GameCommand::GrowHungry {
+                command: if kind == CommandKind::Reveal {
+                    GameCommand::Reveal { mobile }
+                } else {
+                    GameCommand::GrowHungry { mobile }
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::Hide => {
+            let json: HideJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::Hide {
                     mobile: serial(&json.mobile)?,
+                    stealth_steps: json.stealth_steps,
                 },
                 result: result(&json.result)?,
             }
