@@ -62,6 +62,7 @@ mod sky;
 mod stacks;
 mod targeting;
 mod uses;
+mod vendors;
 mod weapons;
 mod weather;
 mod weight;
@@ -91,6 +92,7 @@ pub use replay::{Divergence, ReplayReport, replay_op_log, replay_op_log_from};
 pub use sky::{Season, SkyConfig};
 pub use uo_db::{Branch, Fork, Retention};
 pub use uo_ecsr::{CreatureStats, DamageRange, Stats, Temper, WornLook, is_valid_prefab_name};
+pub use vendors::{MAX_WARES, Ware};
 
 /// Default Felucca spawn point (Britain / New Haven plaza).
 pub const DEFAULT_SPAWN_POS: Point3D = Point3D::new(1495, 1629, 10);
@@ -685,6 +687,8 @@ struct ShardState {
     next_hunger_decay: u64,
     /// When each stat last rolled to gain (RFC-0015 §5). Not world state: never saved or logged.
     stat_gains: gains::StatGains,
+    /// What each vendor has left, by its place in `config.npcs` (RFC-0026 §4): never saved.
+    vendor_stock: BTreeMap<usize, vendors::Stock>,
     /// The tick at which the spawner next tops the creature rules up.
     next_spawn_check: u64,
     /// The tick at which the shard next defines its item types and fills its placements.
@@ -780,6 +784,7 @@ impl ShardState {
             potion_ready: BTreeMap::new(),
             next_hunger_decay: food::HUNGER_DECAY_TICKS,
             stat_gains: gains::StatGains::default(),
+            vendor_stock: BTreeMap::new(),
             next_spawn_check: 0,
             next_item_check: 0,
             next_light_check: 0,
@@ -1414,6 +1419,12 @@ impl ShardState {
             } => {
                 self.handle_drop_request(session, net_client_version, &raw)
                     .await;
+            }
+            ClientPacket::Unknown {
+                packet_id: 0x3B,
+                raw,
+            } => {
+                self.handle_buy_order(session, &raw).await;
             }
             ClientPacket::Unknown {
                 packet_id: 0x13,
@@ -3923,7 +3934,13 @@ impl ShardState {
             .filter(|layer| {
                 !matches!(
                     layer,
-                    Layer::Hair | Layer::FacialHair | Layer::Mount | Layer::Bank
+                    Layer::Hair
+                        | Layer::FacialHair
+                        | Layer::Mount
+                        | Layer::ShopBuy
+                        | Layer::ShopResale
+                        | Layer::ShopSell
+                        | Layer::Bank
                 )
             })
             .ok_or(LiftRejectReason::CannotLift)?;
@@ -4204,6 +4221,7 @@ impl ShardState {
         }
         if let ServerPacket::UnicodeMessage { text, .. } = message {
             self.hear(session, serial, &text).await;
+            self.hear_buyer(session, serial, &text).await;
         }
     }
 
@@ -9171,6 +9189,7 @@ mod tests {
             home: Point3D::new(spawn.x - 2, spawn.y, spawn.z),
             range: 0,
             outfit: default_outfit(0x0191),
+            sells: Vec::new(),
         }];
         let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -9196,7 +9215,10 @@ mod tests {
         while maybe_packet(&mut reader).await?.is_some() {}
 
         send(&mut reader, &ClientPacket::AttackRequest { serial: banker }).await?;
-        let packets = drain(&mut reader).await?;
+        let packets = drain_through(&mut reader, |p| {
+            matches!(p, ServerPacket::ChangeCombatant { .. })
+        })
+        .await?;
         assert!(
             packets.iter().any(|p| matches!(
                 p,
@@ -9206,7 +9228,10 @@ mod tests {
         );
 
         say(&mut reader, "Bank, please").await?;
-        let packets = drain(&mut reader).await?;
+        let packets = drain_through(&mut reader, |p| {
+            matches!(p, ServerPacket::OpenContainer { .. })
+        })
+        .await?;
         let bank = packets
             .iter()
             .find_map(|p| match p {
@@ -9242,7 +9267,11 @@ mod tests {
         );
 
         say(&mut reader, "balance").await?;
-        let packets = drain(&mut reader).await?;
+        let packets = drain_through(
+            &mut reader,
+            |p| matches!(p, ServerPacket::UnicodeMessage { serial, .. } if *serial == banker),
+        )
+        .await?;
         assert!(
             packets.iter().any(|p| matches!(
                 p,
@@ -9265,7 +9294,11 @@ mod tests {
             )
             .await?;
         }
-        let packets = drain(&mut reader).await?;
+        let packets = drain_through(
+            &mut reader,
+            |p| matches!(p, ServerPacket::RemoveEntity { serial } if *serial == bank),
+        )
+        .await?;
         assert!(
             packets.iter().any(|p| matches!(
                 p,
@@ -9281,8 +9314,261 @@ mod tests {
             .write_all(&lift)
             .await
             .map_err(|e| e.to_string())?;
-        let packets = drain(&mut reader).await?;
+        let packets = drain_through(&mut reader, |p| {
+            matches!(p, ServerPacket::LiftReject { .. })
+        })
+        .await?;
         assert!(!lift_rejects(&packets).is_empty(), "{packets:?}");
+        shard.shutdown_and_wait().await;
+        drop(dir);
+        Ok(())
+    }
+
+    /// The `0x3B` order a buy gump sends: `(display serial, units)` pairs.
+    async fn order(
+        reader: &mut GameReader,
+        vendor: Serial,
+        wares: &[(Serial, u16)],
+    ) -> Result<(), String> {
+        let len = u16::try_from(8 + 7 * wares.len()).map_err(|e| e.to_string())?;
+        let mut bytes = vec![0x3Bu8];
+        bytes.extend_from_slice(&len.to_be_bytes());
+        bytes.extend_from_slice(&vendor.raw().to_be_bytes());
+        bytes.push(0x02);
+        for (serial, amount) in wares {
+            bytes.push(0x1A);
+            bytes.extend_from_slice(&serial.raw().to_be_bytes());
+            bytes.extend_from_slice(&amount.to_be_bytes());
+        }
+        reader
+            .stream
+            .write_all(&bytes)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    /// A vendor shows its wares on "buy", sells what it has for the gold in the backpack, cuts
+    /// an order to its stock, and refuses an order the player cannot pay for or carry.
+    #[tokio::test]
+    async fn a_vendor_sells_its_stock_for_gold_from_the_backpack() -> Result<(), String> {
+        let (dir, path) = temp_db("vendor")?;
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.db_path = Some(path);
+        let (facet, spawn) = cfg.spawn;
+        let item_type = |item_type: &str, name: &str, graphic, weight| ItemType {
+            item_type: item_type.to_string(),
+            name: name.to_string(),
+            graphic,
+            hue: 0,
+            weight,
+        };
+        cfg.item_types = vec![
+            gold_coin(),
+            item_type("Torch", "torch", 0x0F6B, 1),
+            item_type("Boulder", "boulder", 0x1363, 400),
+        ];
+        let gold_at = Point3D::new(spawn.x + 1, spawn.y, spawn.z);
+        cfg.items = vec![ItemPlacement {
+            item_type: GOLD.to_string(),
+            facet,
+            at: gold_at,
+            amount: 30,
+            hue: None,
+        }];
+        let ware = |item_type: &str, price, stock| Ware {
+            item_type: item_type.to_string(),
+            price,
+            stock,
+        };
+        cfg.npcs = vec![NpcSpawn {
+            name: "Bram the provisioner".to_string(),
+            role: Some(NpcRole::Vendor),
+            body: 0x0190,
+            hue: 0x83EA,
+            facet,
+            home: Point3D::new(spawn.x - 2, spawn.y, spawn.z),
+            range: 0,
+            outfit: default_outfit(0x0190),
+            sells: vec![ware("Torch", 8, 3), ware("Boulder", 1, 5)],
+        }];
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        let (mut reader, ann) = login_entry(shard.local_addr, "Ann", "pw", ver).await?;
+        let (vendor, _) = ann
+            .others
+            .first()
+            .cloned()
+            .ok_or("the vendor stands by the spawn")?;
+        let pack = ann.backpack.ok_or("a new character wears a backpack")?;
+        let pile = ann
+            .ground
+            .iter()
+            .find(|(item, _)| item.pos == gold_at)
+            .map(|(item, _)| item.serial)
+            .ok_or("the gold lies at the player's feet")?;
+        while maybe_packet(&mut reader).await?.is_some() {}
+
+        say(&mut reader, "I'd like to buy").await?;
+        let packets = drain_through(&mut reader, |p| {
+            matches!(p, ServerPacket::OpenContainer { .. })
+        })
+        .await?;
+        let shop_layers: Vec<(Layer, Serial)> = packets
+            .iter()
+            .filter_map(|p| match p {
+                ServerPacket::WornItem {
+                    serial,
+                    layer,
+                    mobile,
+                    ..
+                } if *mobile == vendor => Some((*layer, *serial)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            shop_layers.iter().map(|&(l, _)| l).collect::<Vec<_>>(),
+            [Layer::ShopBuy, Layer::ShopResale, Layer::ShopSell],
+            "ClassicUO needs all three shop containers: {packets:?}"
+        );
+        let shop = shop_layers[0].1;
+        let shown: Vec<ContainedItem> = packets
+            .iter()
+            .find_map(|p| match p {
+                ServerPacket::ContainerContents { items, .. } => Some(items.clone()),
+                _ => None,
+            })
+            .ok_or_else(|| format!("the wares are shown: {packets:?}"))?;
+        assert_eq!(
+            shown
+                .iter()
+                .map(|i| (i.graphic, i.amount, i.container))
+                .collect::<Vec<_>>(),
+            [(0x1363, 5, shop), (0x0F6B, 3, shop)],
+            "the last ware first, with its stock"
+        );
+        let (torches, boulders) = (shown[1].serial, shown[0].serial);
+        assert!(
+            packets.iter().any(|p| matches!(
+                p,
+                ServerPacket::VendorBuyList { container, wares }
+                    if *container == shop
+                        && wares.iter().map(|w| (w.price, w.name.as_str())).eq([(8, "torch"), (1, "boulder")])
+            )),
+            "{packets:?}"
+        );
+        assert!(
+            packets.iter().any(|p| matches!(
+                p,
+                ServerPacket::OpenContainer { serial, gump, .. } if *serial == vendor && *gump == 0x30
+            )),
+            "{packets:?}"
+        );
+
+        order(&mut reader, vendor, &[(torches, 2)]).await?;
+        let packets = drain_through(
+            &mut reader,
+            |p| matches!(p, ServerPacket::UnicodeMessage { serial, .. } if *serial == vendor),
+        )
+        .await?;
+        assert!(
+            packets.iter().any(|p| matches!(
+                p,
+                ServerPacket::UnicodeMessage { text, .. } if text.contains("canst not afford")
+            )),
+            "no gold, no torches: {packets:?}"
+        );
+        assert!(
+            !packets
+                .iter()
+                .any(|p| matches!(p, ServerPacket::EndVendorBuy { .. }))
+        );
+
+        lift_part_and_drop(&mut reader, ver, pile, 30, ann.serial, (0xFFFF, 0xFFFF)).await?;
+        drain_through(&mut reader, |p| matches!(p, ServerPacket::DropAck)).await?;
+        order(&mut reader, vendor, &[(torches, 5)]).await?;
+        let packets = drain_through(&mut reader, |p| {
+            matches!(p, ServerPacket::EndVendorBuy { .. })
+        })
+        .await?;
+        assert!(
+            packets.iter().any(|p| matches!(
+                p,
+                ServerPacket::UnicodeMessage { text, .. }
+                    if text == "The total of thy purchase is 24 gold. My thanks for the patronage."
+            )),
+            "five torches asked, the three it has sold: {packets:?}"
+        );
+        assert!(
+            packets.iter().any(|p| matches!(
+                p,
+                ServerPacket::MobileStatus { details: Some(d), .. } if d.gold == 6
+            )),
+            "{packets:?}"
+        );
+        assert!(
+            packets
+                .iter()
+                .any(|p| matches!(p, ServerPacket::EndVendorBuy { vendor: v } if *v == vendor))
+        );
+
+        send(
+            &mut reader,
+            &ClientPacket::DoubleClick {
+                serial: pack,
+                paperdoll: false,
+            },
+        )
+        .await?;
+        let packets = drain_through(&mut reader, |p| {
+            matches!(p, ServerPacket::ContainerContents { .. })
+        })
+        .await?;
+        let inside: Vec<(u16, u16)> = packets
+            .iter()
+            .find_map(|p| match p {
+                ServerPacket::ContainerContents { items, .. } => {
+                    Some(items.iter().map(|i| (i.graphic, i.amount)).collect())
+                }
+                _ => None,
+            })
+            .ok_or_else(|| format!("the backpack opens: {packets:?}"))?;
+        assert_eq!(
+            inside.iter().filter(|&&(g, _)| g == 0x0F6B).count(),
+            3,
+            "{inside:?}"
+        );
+        assert!(inside.contains(&(0x0EED, 6)), "{inside:?}");
+
+        say(&mut reader, "buy").await?;
+        let packets = drain_through(&mut reader, |p| {
+            matches!(p, ServerPacket::OpenContainer { .. })
+        })
+        .await?;
+        let shown = packets
+            .iter()
+            .find_map(|p| match p {
+                ServerPacket::ContainerContents { items, .. } => {
+                    Some(items.iter().map(|i| i.serial).collect::<Vec<_>>())
+                }
+                _ => None,
+            })
+            .ok_or_else(|| format!("{packets:?}"))?;
+        assert_eq!(shown, [boulders], "the torches are sold out");
+
+        order(&mut reader, vendor, &[(boulders, 2)]).await?;
+        let packets = drain_through(
+            &mut reader,
+            |p| matches!(p, ServerPacket::UnicodeMessage { serial, .. } if *serial == vendor),
+        )
+        .await?;
+        assert!(
+            packets.iter().any(|p| matches!(
+                p,
+                ServerPacket::UnicodeMessage { text, .. } if text == "Thy backpack cannot hold all that."
+            )),
+            "800 stones do not fit a backpack: {packets:?}"
+        );
         shard.shutdown_and_wait().await;
         drop(dir);
         Ok(())

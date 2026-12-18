@@ -299,6 +299,16 @@ pub(crate) fn execute(
             .spawn_item_in(item_type, *container, *at, *amount, *hue)
             .map(Some)
             .map_err(|err| failed(command, &err)),
+        GameCommand::Buy {
+            buyer,
+            vendor,
+            paid,
+            into,
+            wares,
+        } => world
+            .buy(*buyer, *vendor, paid, *into, wares)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::SetWarMode { mobile, war_mode } => world
             .set_war_mode(*mobile, *war_mode)
             .map(|()| None)

@@ -95,6 +95,26 @@ pub struct WornLook {
     pub hue: u16,
 }
 
+/// Gold a buyer pays out of one of its piles (RFC-0026 §4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GoldTaken {
+    /// The pile.
+    pub pile: Serial,
+    /// Units taken from it.
+    pub amount: u16,
+}
+
+/// A new stack a buyer gets (RFC-0026 §4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WareBought {
+    /// Its item type.
+    pub item_type: String,
+    /// Units in the stack (at least 1).
+    pub amount: u16,
+    /// Where it lies in the backpack's gump, in gump pixels.
+    pub at: Point3D,
+}
+
 /// A world-changing intent, applied at a tick boundary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GameCommand {
@@ -228,6 +248,21 @@ pub enum GameCommand {
         range: u8,
         /// What it wears, one item a layer.
         outfit: Vec<WornLook>,
+    },
+    /// A player buys from a vendor (RFC-0026 §4): the units in `paid` leave its gold piles and
+    /// the stacks in `wares` go into `into`, its backpack, all or nothing. The shard already
+    /// priced the order, chose the piles and the spots, so a replay neither prices nor looks.
+    Buy {
+        /// The player.
+        buyer: Serial,
+        /// The vendor it buys from.
+        vendor: Serial,
+        /// Gold it pays, pile by pile.
+        paid: Vec<GoldTaken>,
+        /// The container the wares go into.
+        into: Serial,
+        /// What it gets.
+        wares: Vec<WareBought>,
     },
     /// The shard defines an item type, or redefines it, from its configuration (RFC-0021).
     /// Every item of the type shares its name, graphic, hue and weight.
@@ -867,6 +902,7 @@ impl GameCommand {
             | Self::ConsumeItem { mobile, .. }
             | Self::Eat { mobile, .. }
             | Self::GrowHungry { mobile }
+            | Self::Buy { buyer: mobile, .. }
             | Self::LiftItem { mobile, .. }
             | Self::DropItem { mobile, .. }
             | Self::ReturnHeldItem { mobile }
