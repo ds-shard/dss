@@ -16,7 +16,7 @@ pub use chemistry::{
 };
 pub use command::{
     CausalRecord, CharacterLook, CommandRejection, DocumentPlacement, DropTarget, GameCommand,
-    MindAction, SocialRelation, WornLook,
+    GoldTaken, MindAction, SocialRelation, WareBought, WornLook,
 };
 pub use components::{
     AMBIENT_TEMPERATURE_C, AlliedWith, Amount, AuthoritySeal, BackedBy, Body, ChronicleEntry,

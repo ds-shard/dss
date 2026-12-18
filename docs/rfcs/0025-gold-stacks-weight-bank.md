@@ -2,7 +2,7 @@
 
 - **Status:** Proposed (2026-12-17)
 - **Owner:** `uo-ecsr` (`lift_part`, `drop_item_on_stack`, `ItemStack`), `uo-world` (which graphics stack, which stack a drop joins, carried weight, the bank box), `uo-db` (the `amount` of `LiftItem` and the `Stack` drop target)
-- **Depends on:** RFC-0008 (op-log, command replay), RFC-0021 (item types, `Amount`), RFC-0023 (loot fills corpses with gold), `docs/design/basic-uo-parity.md` front 6
+- **Depends on:** RFC-0008 (op-log, command replay), RFC-0021 (item types, `Amount`), RFC-0023 (loot fills corpses with gold), RFC-0026 (bankers), `docs/design/basic-uo-parity.md` front 6
 
 ## Context
 
@@ -38,6 +38,14 @@ A mobile carries its body (14 stones), what it wears but its bank box, everythin
 
 Nothing limits what a player lifts: ModernUO lets a player lift anything it can reach, and the overload is what stops it from walking away with it.
 
+### 3. The bank box
+
+A player's bank box is a container (`0x09AB`, gump `0x4A`) worn on the bank layer (`0x1D`), given through the op-log (`GiveWornItem`) the first time the player asks a banker (RFC-0026) for it. Saying "bank" as a word of its own, in any case, within 12 tiles of a banker opens it; "balance" has the banker say "Thy current bank balance is N gold.", counting the coins in the box and in containers inside it (ModernUO `Banker.OnSpeech`, range 12). A ghost gets neither.
+
+Whether the box is open is the session's, not the world's: it stays open until the player walks more than 12 tiles from the banker who opened it, or that banker is gone, and the shard then removes the box from the owner's client (`0x1D`), which closes its gump. While it is closed, the box and everything in it are out of the owner's reach (lifting, dropping and opening are refused), and the box itself never moves.
+
+Nobody else sees a bank box: `0x78` leaves it out of a mobile's items, and only the owner gets the `0x2E` that ClassicUO needs to know the box before `0x24` opens it. A dying player keeps it, as a ghost (it never goes into the corpse), and its weight and gold never count as carried (§2).
+
 ## Invariants
 
 1. A partial lift leaves the rest under a new serial in the same place, and the cursor holds the serial the client asked for (`a_partial_lift_leaves_the_rest_where_the_stack_was`, `gold_splits_on_a_partial_lift_and_joins_the_gold_in_the_backpack`).
@@ -46,6 +54,7 @@ Nothing limits what a player lifts: ModernUO lets a player lift anything it can 
 4. A `LiftItem` that lifts a whole stack keeps the stored payload it had before stacks could split.
 5. Weight and gold count only what a mobile carries: never its bank box (`weight_shows_tires_walkers_and_fills_backpacks`, `gold_weighs_a_fiftieth_of_a_stone_a_coin_rounded_up`).
 6. Only a step past the allowance costs stamina, and only through a logged `Tire` (`steps_cost_stamina_only_past_the_allowance`).
+7. Only its owner sees or reaches a bank box, only near a banker, and a ghost keeps it (`a_banker_keeps_the_gold_of_a_player_in_its_bank_box`, `a_ghost_keeps_its_bank_box_and_a_banker_cannot_be_harmed`).
 
 ## Alternatives rejected
 

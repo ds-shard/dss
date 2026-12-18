@@ -1,0 +1,227 @@
+//! People the shard plays (RFC-0026): townsfolk with a name, a title, clothes and a trade, who
+//! stand around their post and cannot be harmed. A banker opens a player's bank box.
+//!
+//! An NPC is a creature that wanders like a calm one, spawned by [`GameCommand::SpawnNpc`]
+//! with yellow notoriety. What it does for players (its [`NpcRole`]) is the shard's config, not
+//! world state: the shard finds an NPC's rule by its name, facet and home tile, the way the
+//! creature spawner counts its creatures.
+
+use uo_data::ClientData;
+use uo_ecsr::{EcsrWorld, GameCommand, WornLook};
+use uo_types::{Facet, Layer, Notoriety, Point3D, Serial};
+
+use crate::creatures::snapped;
+use crate::vendors::Ware;
+
+/// What an NPC does for the players who speak to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NpcRole {
+    /// Opens a player's bank box when it hears "bank", and tells the gold in it on "balance".
+    Banker,
+    /// Sells its wares (RFC-0026 §4) when it hears "buy".
+    Vendor,
+}
+
+impl NpcRole {
+    /// The role's name in the config (`"banker"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Banker => "banker",
+            Self::Vendor => "vendor",
+        }
+    }
+
+    /// The role named `name` in the config.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "banker" => Some(Self::Banker),
+            "vendor" => Some(Self::Vendor),
+            _ => None,
+        }
+    }
+
+    /// The title shown after an NPC's name when the config gives none (`"the banker"`).
+    #[must_use]
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Banker => "the banker",
+            Self::Vendor => "the vendor",
+        }
+    }
+}
+
+/// A person the shard keeps at its post.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NpcSpawn {
+    /// Name, title included (`"Ada the banker"`).
+    pub name: String,
+    /// What it does for players; `None` for a townsperson who only stands around.
+    pub role: Option<NpcRole>,
+    /// Body graphic (`0x0190` a man, `0x0191` a woman).
+    pub body: u16,
+    /// Skin hue.
+    pub hue: u16,
+    /// Facet of its post.
+    pub facet: Facet,
+    /// Its post, the tile it wanders around. With terrain, Z is snapped to the tile.
+    pub home: Point3D,
+    /// How far from its post it wanders, in tiles.
+    pub range: u8,
+    /// What it wears, one item a layer.
+    pub outfit: Vec<WornLook>,
+    /// What it sells, for a vendor (at most [`MAX_WARES`](crate::vendors::MAX_WARES)).
+    pub sells: Vec<Ware>,
+}
+
+/// How far a player may be from a banker to be heard, and to keep the bank box open (ModernUO
+/// `Banker.OnSpeech`, 12 tiles).
+pub(crate) const BANKER_RANGE: u16 = 12;
+
+/// The graphic of a bank box (ModernUO `BankBox`, `0x09AB`): it opens the gump `0x4A`.
+pub(crate) const BANK_BOX: u16 = 0x09AB;
+
+/// The clothes a person wears when its config lists none: hair, a fancy shirt, long pants (a
+/// skirt for a woman) and shoes, as ModernUO dresses a vendor.
+#[must_use]
+pub fn default_outfit(body: u16) -> Vec<WornLook> {
+    let female = matches!(body, 0x0191 | 0x025E | 0x029B);
+    let worn = |layer, graphic, hue| WornLook {
+        layer,
+        graphic,
+        hue,
+    };
+    vec![
+        worn(Layer::Hair, if female { 0x203C } else { 0x203B }, 0x044E),
+        worn(Layer::Shirt, 0x1EFD, 0x0035),
+        if female {
+            worn(Layer::OuterLegs, 0x1516, 0x01BB)
+        } else {
+            worn(Layer::Pants, 0x1539, 0x01BB)
+        },
+        worn(Layer::Shoes, 0x170F, 0),
+    ]
+}
+
+/// The [`GameCommand::SpawnNpc`]s that bring back every person missing from its post: one
+/// whose name, facet and home tile no living NPC has. A post with no place to stand spawns
+/// nobody.
+pub(crate) fn spawn_commands(
+    world: &EcsrWorld,
+    terrain: Option<&ClientData>,
+    npcs: &[NpcSpawn],
+) -> Vec<GameCommand> {
+    npcs.iter()
+        .filter(|npc| at_post(world, npc).is_none())
+        .filter(|npc| {
+            terrain.is_none_or(|data| {
+                matches!(data.top_z(npc.facet, npc.home.x, npc.home.y), Ok(Some(_)))
+            })
+        })
+        .map(|npc| {
+            let home = snapped(terrain, npc.facet, npc.home);
+            GameCommand::SpawnNpc {
+                name: npc.name.clone(),
+                body: npc.body,
+                hue: npc.hue,
+                facet: npc.facet,
+                at: home,
+                home,
+                range: npc.range,
+                outfit: npc.outfit.clone(),
+            }
+        })
+        .collect()
+}
+
+/// The living NPC that keeps `npc`'s post, if any.
+fn at_post(world: &EcsrWorld, npc: &NpcSpawn) -> Option<Serial> {
+    world
+        .creatures()
+        .into_iter()
+        .find(|&(serial, creature)| {
+            (creature.home.x, creature.home.y) == (npc.home.x, npc.home.y)
+                && world.mobile_snapshot(serial).is_ok_and(|snapshot| {
+                    snapshot.notoriety == Notoriety::Invulnerable
+                        && snapshot.facet == npc.facet
+                        && snapshot.name == npc.name
+                })
+        })
+        .map(|(serial, _)| serial)
+}
+
+/// The rule of `mobile` among `npcs`, when it is an NPC at one of their posts.
+pub(crate) fn rule_of<'a>(
+    world: &EcsrWorld,
+    npcs: &'a [NpcSpawn],
+    mobile: Serial,
+) -> Option<&'a NpcSpawn> {
+    index_of(world, npcs, mobile).map(|index| &npcs[index])
+}
+
+/// Where the rule of `mobile` stands in `npcs`, when it is an NPC at one of their posts.
+pub(crate) fn index_of(world: &EcsrWorld, npcs: &[NpcSpawn], mobile: Serial) -> Option<usize> {
+    let creature = world.creature(mobile)?;
+    let snapshot = world.mobile_snapshot(mobile).ok()?;
+    if snapshot.notoriety != Notoriety::Invulnerable {
+        return None;
+    }
+    npcs.iter().position(|npc| {
+        (npc.home.x, npc.home.y) == (creature.home.x, creature.home.y)
+            && npc.facet == snapshot.facet
+            && npc.name == snapshot.name
+    })
+}
+
+/// The NPCs with `role` within `range` tiles of `pos`, nearest first.
+pub(crate) fn near(
+    world: &EcsrWorld,
+    npcs: &[NpcSpawn],
+    role: NpcRole,
+    facet: Facet,
+    pos: Point3D,
+    range: u16,
+) -> Vec<Serial> {
+    let mut found: Vec<(u16, Serial)> = world
+        .mobiles_in_range(facet, pos, range)
+        .into_iter()
+        .filter(|&mobile| rule_of(world, npcs, mobile).is_some_and(|npc| npc.role == Some(role)))
+        .filter_map(|mobile| {
+            let at = world.mobile_snapshot(mobile).ok()?.pos;
+            Some((at.chebyshev_distance(pos), mobile))
+        })
+        .collect();
+    found.sort_unstable();
+    found.into_iter().map(|(_, mobile)| mobile).collect()
+}
+
+/// Whether `text` says `word` as a word of its own, in any case ("Bank!" says "bank").
+pub(crate) fn says(text: &str, word: &str) -> bool {
+    text.split(|c: char| !c.is_alphanumeric())
+        .any(|said| said.eq_ignore_ascii_case(word))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keywords_are_whole_words_in_any_case() {
+        assert!(says("Bank!", "bank"));
+        assert!(says("I want my BANK please", "bank"));
+        assert!(!says("banker", "bank"));
+        assert!(!says("", "bank"));
+    }
+
+    #[test]
+    fn default_outfits_wear_one_item_a_layer() {
+        for body in [0x0190, 0x0191] {
+            let outfit = default_outfit(body);
+            let mut layers: Vec<_> = outfit.iter().map(|w| w.layer.to_wire()).collect();
+            layers.sort_unstable();
+            layers.dedup();
+            assert_eq!(layers.len(), outfit.len());
+        }
+    }
+}

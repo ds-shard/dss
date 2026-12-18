@@ -3,9 +3,10 @@
 use rusqlite::Connection;
 use uo_ecsr::{
     CausalRecord, CharacterLook, CollectiveRole, CommandRejection, ComponentKind, CreatureStats,
-    CrisisStage, DamageRange, DocumentPlacement, DropTarget, EcsrWorld, Fact, GameCommand, Hue,
-    MarkKind, MaterialProps, MindAction, MindTier, RelationData, RelationKind, RelationTarget,
-    SnapshotComponent, SnapshotRelation, SocialRelation, Stats, StimulusKind, Temper, WornLook,
+    CrisisStage, DamageRange, DocumentPlacement, DropTarget, EcsrWorld, Fact, GameCommand,
+    GoldTaken, Hue, MarkKind, MaterialProps, MindAction, MindTier, RelationData, RelationKind,
+    RelationTarget, SnapshotComponent, SnapshotRelation, SocialRelation, Stats, StimulusKind,
+    Temper, WareBought, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock, Stat};
 
@@ -976,6 +977,40 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             GameCommand::GrowHungry { mobile },
             Err(CommandRejection::Failed),
         ),
+        record(
+            GameCommand::SpawnNpc {
+                name: "Ada the banker".to_string(),
+                body: 0x0191,
+                hue: 0x83EA,
+                facet: Facet::Felucca,
+                at: Point3D::new(1494, 1627, 10),
+                home: Point3D::new(1494, 1627, 10),
+                range: 1,
+                outfit: vec![WornLook {
+                    layer: Layer::Shirt,
+                    graphic: 0x1EFD,
+                    hue: 0x35,
+                }],
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::Buy {
+                buyer: mobile,
+                vendor: Serial::new(0x0000_0002),
+                paid: vec![GoldTaken {
+                    pile: Serial::new(0x4000_0003),
+                    amount: 16,
+                }],
+                into: Serial::new(0x4000_0001),
+                wares: vec![WareBought {
+                    item_type: "Torch".to_string(),
+                    amount: 2,
+                    at: Point3D::new(60, 80, 0),
+                }],
+            },
+            Ok(()),
+        ),
     ]
 }
 
@@ -1110,10 +1145,10 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
     assert_eq!(
         kinds,
         [
-            100, 102, 102, 103, 113, 113, 114, 115, 116, 200, 201, 117, 117, 118, 119, 101, 104,
-            105, 106, 104, 107, 108, 109, 110, 111, 111, 112, 160, 161, 162, 163, 164, 140, 141,
-            142, 143, 120, 121, 122, 123, 124, 125, 150, 151, 152, 153, 170, 171, 172, 180, 181,
-            182, 183,
+            100, 102, 102, 103, 113, 113, 114, 115, 116, 117, 117, 118, 119, 101, 104, 105, 106,
+            104, 107, 108, 109, 110, 111, 111, 112, 160, 161, 162, 163, 164, 140, 141, 142, 143,
+            120, 121, 122, 123, 124, 125, 150, 151, 152, 153, 170, 171, 172, 180, 181, 182, 183,
+            190, 191,
         ]
     );
     let payloads: Vec<String> = (1..=53).map(|id| payload_of(&db, id)).collect();
@@ -1220,6 +1255,16 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             ),
             r#"{"mobile":"0x00000001","item":"0x40000003","fill":3,"stam":7,"result":"ok"}"#,
             r#"{"mobile":"0x00000001","result":"failed"}"#,
+            concat!(
+                r#"{"name":"Ada the banker","body":401,"hue":33770,"facet":0,"#,
+                r#""at":{"x":1494,"y":1627,"z":10},"home":{"x":1494,"y":1627,"z":10},"range":1,"#,
+                r#""outfit":[{"layer":5,"graphic":7933,"hue":53}],"result":"ok"}"#
+            ),
+            concat!(
+                r#"{"buyer":"0x00000001","vendor":"0x00000002","#,
+                r#""paid":[{"pile":"0x40000003","amount":16}],"into":"0x40000001","#,
+                r#""wares":[{"item_type":"Torch","amount":2,"at":{"x":60,"y":80,"z":0}}],"result":"ok"}"#
+            ),
         ]
     );
     Ok(())

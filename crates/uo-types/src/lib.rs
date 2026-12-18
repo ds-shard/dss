@@ -716,13 +716,19 @@ pub enum Layer {
     OuterLegs = 0x17,
     /// Mount (`0x19`).
     Mount = 0x19,
+    /// A vendor's container of the wares it sells (`0x1A`, ClassicUO `ShopBuyRestock`).
+    ShopBuy = 0x1A,
+    /// A vendor's container of wares players sold it (`0x1B`, ClassicUO `ShopBuy`).
+    ShopResale = 0x1B,
+    /// A vendor's container of what it buys (`0x1C`).
+    ShopSell = 0x1C,
     /// Bank box container (`0x1D`).
     Bank = 0x1D,
 }
 
 impl Layer {
     /// Every layer, in wire order.
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 27] = [
         Self::OneHanded,
         Self::TwoHanded,
         Self::Shoes,
@@ -746,6 +752,9 @@ impl Layer {
         Self::OuterTorso,
         Self::OuterLegs,
         Self::Mount,
+        Self::ShopBuy,
+        Self::ShopResale,
+        Self::ShopSell,
         Self::Bank,
     ];
 

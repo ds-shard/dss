@@ -30,8 +30,9 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uo_ecsr::{
     CausalRecord, CharacterLook, CommandRejection, ComponentKind, CreatureStats, DamageRange,
-    DocumentPlacement, DropTarget, Fact, GameCommand, MATERIAL_SCALE_MAX, MindAction, RelationKind,
-    RelationTarget, SnapshotRelation, SocialRelation, Stats, StimulusKind, WorldSnapshot, WornLook,
+    DocumentPlacement, DropTarget, Fact, GameCommand, GoldTaken, MATERIAL_SCALE_MAX, MindAction,
+    RelationKind, RelationTarget, SnapshotRelation, SocialRelation, Stats, StimulusKind,
+    WareBought, WorldSnapshot, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, SKILL_COUNT, SkillLock, Stat};
 
@@ -303,6 +304,8 @@ enum CommandKind {
     GrowHungry = 183,
     CountMurder = 200,
     DespawnCreature = 201,
+    SpawnNpc = 190,
+    Buy = 191,
 }
 
 impl CommandKind {
@@ -334,6 +337,8 @@ impl CommandKind {
             GameCommand::Eat { .. } => Self::Eat,
             GameCommand::GrowHungry { .. } => Self::GrowHungry,
             GameCommand::SpawnCreature { .. } => Self::SpawnCreature,
+            GameCommand::SpawnNpc { .. } => Self::SpawnNpc,
+            GameCommand::Buy { .. } => Self::Buy,
             GameCommand::DefineItemType { .. } => Self::DefineItemType,
             GameCommand::SpawnItem { .. } => Self::SpawnItem,
             GameCommand::GiveWornItem { .. } => Self::GiveWornItem,
@@ -435,6 +440,8 @@ impl CommandKind {
             183 => Self::GrowHungry,
             200 => Self::CountMurder,
             201 => Self::DespawnCreature,
+            190 => Self::SpawnNpc,
+            191 => Self::Buy,
             _ => return None,
         })
     }
@@ -599,6 +606,22 @@ struct SpawnCreatureJson {
     temper: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     stats: Option<CreatureStatsJson>,
+    result: String,
+}
+
+/// `{"name": "Ada the banker", "body": 401, "hue": 33770, "facet": 0, "at": {...}, "home":
+/// {...}, "range": 2, "outfit": [{"layer": 22, "graphic": 7939, "hue": 0}], "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SpawnNpcJson {
+    name: String,
+    body: u16,
+    hue: u16,
+    facet: u8,
+    at: PointJson,
+    home: PointJson,
+    range: u8,
+    outfit: Vec<WornLookJson>,
     result: String,
 }
 
@@ -926,6 +949,37 @@ struct RegenerateJson {
     stam: u16,
     mana: u16,
     result: String,
+}
+
+/// `{"buyer": "0x00000001", "vendor": "0x00000002", "paid": [{"pile": "0x40000003", "amount":
+/// 16}], "into": "0x40000001", "wares": [{"item_type": "Torch", "amount": 2, "at": {...}}],
+/// "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BuyJson {
+    buyer: String,
+    vendor: String,
+    paid: Vec<GoldTakenJson>,
+    into: String,
+    wares: Vec<WareBoughtJson>,
+    result: String,
+}
+
+/// `{"pile": "0x40000003", "amount": 16}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GoldTakenJson {
+    pile: String,
+    amount: u16,
+}
+
+/// `{"item_type": "Torch", "amount": 2, "at": {"x": 60, "y": 80, "z": 0}}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WareBoughtJson {
+    item_type: String,
+    amount: u16,
+    at: PointJson,
 }
 
 /// `{"mobile": "0x00000001", "stam": 6, "result": "ok"}`
@@ -2161,6 +2215,33 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             mana: *mana,
             result,
         }),
+        GameCommand::Buy {
+            buyer,
+            vendor,
+            paid,
+            into,
+            wares,
+        } => serde_json::to_vec(&BuyJson {
+            buyer: buyer.to_string(),
+            vendor: vendor.to_string(),
+            paid: paid
+                .iter()
+                .map(|taken| GoldTakenJson {
+                    pile: taken.pile.to_string(),
+                    amount: taken.amount,
+                })
+                .collect(),
+            into: into.to_string(),
+            wares: wares
+                .iter()
+                .map(|ware| WareBoughtJson {
+                    item_type: ware.item_type.clone(),
+                    amount: ware.amount,
+                    at: ware.at.into(),
+                })
+                .collect(),
+            result,
+        }),
         GameCommand::Tire { mobile, stam } => serde_json::to_vec(&TireJson {
             mobile: mobile.to_string(),
             stam: *stam,
@@ -2208,6 +2289,33 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             range: *range,
             temper: temper_json(*temper),
             stats: stats.as_ref().map(CreatureStatsJson::from),
+            result,
+        }),
+        GameCommand::SpawnNpc {
+            name,
+            body,
+            hue,
+            facet,
+            at,
+            home,
+            range,
+            outfit,
+        } => serde_json::to_vec(&SpawnNpcJson {
+            name: name.clone(),
+            body: *body,
+            hue: *hue,
+            facet: facet.id(),
+            at: (*at).into(),
+            home: (*home).into(),
+            range: *range,
+            outfit: outfit
+                .iter()
+                .map(|worn| WornLookJson {
+                    layer: worn.layer.to_wire(),
+                    graphic: worn.graphic,
+                    hue: worn.hue,
+                })
+                .collect(),
             result,
         }),
         GameCommand::DefineItemType {
@@ -2835,6 +2943,37 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                 result: result(&json.result)?,
             }
         }
+        CommandKind::Buy => {
+            let json: BuyJson = parse_payload(payload, context)?;
+            let paid = json
+                .paid
+                .iter()
+                .map(|taken| {
+                    Ok(GoldTaken {
+                        pile: serial(&taken.pile)?,
+                        amount: taken.amount,
+                    })
+                })
+                .collect::<Result<_, DbError>>()?;
+            CommandRecord {
+                command: GameCommand::Buy {
+                    buyer: serial(&json.buyer)?,
+                    vendor: serial(&json.vendor)?,
+                    paid,
+                    into: serial(&json.into)?,
+                    wares: json
+                        .wares
+                        .into_iter()
+                        .map(|ware| WareBought {
+                            item_type: ware.item_type,
+                            amount: ware.amount,
+                            at: ware.at.into(),
+                        })
+                        .collect(),
+                },
+                result: result(&json.result)?,
+            }
+        }
         CommandKind::Tire => {
             let json: TireJson = parse_payload(payload, context)?;
             CommandRecord {
@@ -2896,6 +3035,37 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                     range: json.range,
                     temper,
                     stats,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::SpawnNpc => {
+            let json: SpawnNpcJson = parse_payload(payload, context)?;
+            let facet = Facet::from_id(json.facet)
+                .ok_or_else(|| context.error(format_args!("unknown facet {}", json.facet)))?;
+            let outfit = json
+                .outfit
+                .into_iter()
+                .map(|worn| {
+                    Layer::from_wire(worn.layer)
+                        .map(|layer| WornLook {
+                            layer,
+                            graphic: worn.graphic,
+                            hue: worn.hue,
+                        })
+                        .ok_or_else(|| context.error(format_args!("unknown layer {}", worn.layer)))
+                })
+                .collect::<Result<_, _>>()?;
+            CommandRecord {
+                command: GameCommand::SpawnNpc {
+                    name: json.name,
+                    body: json.body,
+                    hue: json.hue,
+                    facet,
+                    at: json.at.into(),
+                    home: json.home.into(),
+                    range: json.range,
+                    outfit,
                 },
                 result: result(&json.result)?,
             }

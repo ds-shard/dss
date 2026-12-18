@@ -95,6 +95,26 @@ pub struct WornLook {
     pub hue: u16,
 }
 
+/// Gold a buyer pays out of one of its piles (RFC-0026 §4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GoldTaken {
+    /// The pile.
+    pub pile: Serial,
+    /// Units taken from it.
+    pub amount: u16,
+}
+
+/// A new stack a buyer gets (RFC-0026 §4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WareBought {
+    /// Its item type.
+    pub item_type: String,
+    /// Units in the stack (at least 1).
+    pub amount: u16,
+    /// Where it lies in the backpack's gump, in gump pixels.
+    pub at: Point3D,
+}
+
 /// A world-changing intent, applied at a tick boundary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GameCommand {
@@ -207,6 +227,42 @@ pub enum GameCommand {
         /// Its hits, attributes, damage and skills from its rule (RFC-0023 §11); `None` keeps
         /// the defaults (100 hits, fists, no skills), as for creatures logged before.
         stats: Option<CreatureStats>,
+    },
+    /// The shard spawns a person it plays (RFC-0026): a creature that wanders around `home`
+    /// like a calm one, wears `outfit`, and is invulnerable. The spawn rule already chose the
+    /// tile.
+    SpawnNpc {
+        /// Name shown when the person is clicked, title included (`"Ada the banker"`).
+        name: String,
+        /// Body graphic (`0x0190` a man, `0x0191` a woman).
+        body: u16,
+        /// Skin hue.
+        hue: u16,
+        /// Facet it appears in.
+        facet: Facet,
+        /// Tile it appears on.
+        at: Point3D,
+        /// Tile it wanders around.
+        home: Point3D,
+        /// How far from `home` it wanders, in tiles.
+        range: u8,
+        /// What it wears, one item a layer.
+        outfit: Vec<WornLook>,
+    },
+    /// A player buys from a vendor (RFC-0026 §4): the units in `paid` leave its gold piles and
+    /// the stacks in `wares` go into `into`, its backpack, all or nothing. The shard already
+    /// priced the order, chose the piles and the spots, so a replay neither prices nor looks.
+    Buy {
+        /// The player.
+        buyer: Serial,
+        /// The vendor it buys from.
+        vendor: Serial,
+        /// Gold it pays, pile by pile.
+        paid: Vec<GoldTaken>,
+        /// The container the wares go into.
+        into: Serial,
+        /// What it gets.
+        wares: Vec<WareBought>,
     },
     /// The shard defines an item type, or redefines it, from its configuration (RFC-0021).
     /// Every item of the type shares its name, graphic, hue and weight.
@@ -801,6 +857,7 @@ impl GameCommand {
             Self::EnterWorld { .. }
             | Self::CreateCharacter { .. }
             | Self::SpawnCreature { .. }
+            | Self::SpawnNpc { .. }
             | Self::DefineItemType { .. }
             | Self::SpawnItem { .. }
             | Self::GiveWornItem { .. }
@@ -861,6 +918,7 @@ impl GameCommand {
             | Self::ConsumeItem { mobile, .. }
             | Self::Eat { mobile, .. }
             | Self::GrowHungry { mobile }
+            | Self::Buy { buyer: mobile, .. }
             | Self::LiftItem { mobile, .. }
             | Self::DropItem { mobile, .. }
             | Self::ReturnHeldItem { mobile }
