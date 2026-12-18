@@ -302,6 +302,8 @@ enum CommandKind {
     Restore = 181,
     Eat = 182,
     GrowHungry = 183,
+    CountMurder = 200,
+    DespawnCreature = 201,
     SpawnNpc = 190,
     Buy = 191,
 }
@@ -319,6 +321,8 @@ impl CommandKind {
             GameCommand::DecayCorpse { .. } => Self::DecayCorpse,
             GameCommand::SpawnItemIn { .. } => Self::SpawnItemIn,
             GameCommand::Regenerate { .. } => Self::Regenerate,
+            GameCommand::CountMurder { .. } => Self::CountMurder,
+            GameCommand::DespawnCreature { .. } => Self::DespawnCreature,
             GameCommand::Tire { .. } => Self::Tire,
             GameCommand::CreateCharacter { .. } => Self::CreateCharacter,
             GameCommand::LogIn { .. } => Self::LogIn,
@@ -434,6 +438,8 @@ impl CommandKind {
             181 => Self::Restore,
             182 => Self::Eat,
             183 => Self::GrowHungry,
+            200 => Self::CountMurder,
+            201 => Self::DespawnCreature,
             190 => Self::SpawnNpc,
             191 => Self::Buy,
             _ => return None,
@@ -890,6 +896,23 @@ struct StrikeJson {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ResurrectJson {
+    mobile: String,
+    result: String,
+}
+
+/// `{"murderer": "0x00000001", "victim": "0x00000002", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CountMurderJson {
+    murderer: String,
+    victim: String,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DespawnCreatureJson {
     mobile: String,
     result: String,
 }
@@ -2171,6 +2194,15 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             item: item.to_string(),
             result,
         }),
+        GameCommand::CountMurder { murderer, victim } => serde_json::to_vec(&CountMurderJson {
+            murderer: murderer.to_string(),
+            victim: victim.to_string(),
+            result,
+        }),
+        GameCommand::DespawnCreature { mobile } => serde_json::to_vec(&DespawnCreatureJson {
+            mobile: mobile.to_string(),
+            result,
+        }),
         GameCommand::Regenerate {
             mobile,
             hits,
@@ -2867,6 +2899,25 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                     at: json.at.into(),
                     amount: json.amount,
                     hue: json.hue,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::CountMurder => {
+            let json: CountMurderJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::CountMurder {
+                    murderer: serial(&json.murderer)?,
+                    victim: serial(&json.victim)?,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::DespawnCreature => {
+            let json: DespawnCreatureJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::DespawnCreature {
+                    mobile: serial(&json.mobile)?,
                 },
                 result: result(&json.result)?,
             }

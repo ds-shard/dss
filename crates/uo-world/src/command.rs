@@ -398,6 +398,14 @@ pub(crate) fn execute(
             .decay_corpse(*item)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::CountMurder { murderer, .. } => world
+            .count_murder(*murderer)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::DespawnCreature { mobile } => world
+            .despawn_creature(*mobile)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::SpawnMirrorSpirit {
             name,
             body,

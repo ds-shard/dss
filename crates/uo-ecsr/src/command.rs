@@ -421,6 +421,21 @@ pub enum GameCommand {
         /// Hue, when it differs from its type's.
         hue: Option<u16>,
     },
+    /// A mobile's murder count goes up by one (RFC-0027): `victim` died while `murderer`'s
+    /// criminal aggression on it was fresh, and the victim reports it. The law planner decides
+    /// who counts; the command carries the result, so a replay never re-decides.
+    CountMurder {
+        /// Who gets the count.
+        murderer: Serial,
+        /// Who died.
+        victim: Serial,
+    },
+    /// A creature leaves the world for good, with everything it wears (RFC-0027): a guard
+    /// dismissed after its work, so it leaves no corpse.
+    DespawnCreature {
+        /// The creature.
+        mobile: Serial,
+    },
     /// Spawns a Mirror Spirit entity at congruent coordinates `at` in `mirror_facet` (RFC-0006 B4).
     SpawnMirrorSpirit {
         /// Spirit name shown on click/inspection.
@@ -847,6 +862,7 @@ impl GameCommand {
             | Self::SpawnItem { .. }
             | Self::GiveWornItem { .. }
             | Self::DecayCorpse { .. }
+            | Self::DespawnCreature { .. }
             | Self::SpawnItemIn { .. }
             | Self::SpawnMirrorSpirit { .. }
             | Self::EntangleEntities { .. }
@@ -911,6 +927,7 @@ impl GameCommand {
             Self::ForgeDocument { forger, .. } => Some(*forger),
             Self::BreakSeal { actor, .. } | Self::DestroyDocument { actor, .. } => Some(*actor),
             Self::Strike { attacker, .. } => Some(*attacker),
+            Self::CountMurder { murderer, .. } => Some(*murderer),
             Self::Restore { actor, .. } => Some(*actor),
             Self::VerifyClaim { verifier, .. } => Some(*verifier),
         }

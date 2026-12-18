@@ -107,7 +107,7 @@ A spawn rule may say what each of its creatures is made of: `hits`, `str`, `dex`
 
 ### 12. Later in phase 3
 
-Notoriety (who may attack whom, criminals, guards).
+Notoriety (who may attack whom, criminals, murderers, looting rights and guards) is RFC-0027.
 
 ## Invariants
 

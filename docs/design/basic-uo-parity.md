@@ -88,6 +88,8 @@ Delivers who may attack whom (innocent, criminal, murderer, attackable), name co
 
 Depends on: fronts 5 and 7.
 
+Decided in RFC-0027 (2026-12-17): per-viewer notoriety in the classic packets, crimes for attacking innocents and looting their corpses, murder counts reported at death, guarded areas from `[[guarded]]` (Britain by default) and guards that come on "guards", kill with one blow and leave. NPCs who call the guards wait for front 7.
+
 ### 12. States: poison and paralysis (S–M)
 
 Delivers poison (the status flag, damage over time, cure by spell or potion) and paralysis, with their bar colors (`0x17`).
