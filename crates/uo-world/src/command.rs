@@ -440,6 +440,14 @@ pub(crate) fn execute(
             .tame(*creature, *tamer)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::OrderPet { master, pet, order } => world
+            .order_pet(*master, *pet, *order)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::ReleasePet { master, pet } => world
+            .release_pet_of(*master, *pet)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::SpawnMirrorSpirit {
             name,
             body,

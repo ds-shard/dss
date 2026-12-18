@@ -215,6 +215,14 @@ pub enum EcsrError {
     /// Only a creature with a master takes orders (RFC-0031).
     #[error("{0} has no master")]
     NotAPet(Serial),
+    /// A pet takes orders only from its own master (RFC-0031).
+    #[error("{pet} is not a pet of {master}")]
+    NotTheMaster {
+        /// The pet.
+        pet: Serial,
+        /// Who gave the order.
+        master: Serial,
+    },
 }
 
 /// Phase transition recorded when a [`MirrorSpirit`] shifts across resonance thresholds.
@@ -3855,6 +3863,23 @@ impl EcsrWorld {
         Ok(())
     }
 
+    /// Turns the tamed creature `pet` wild again (RFC-0031 §3): its master and order are
+    /// dropped, and so is its fight.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `pet` is not a mobile or has no master.
+    pub fn release_pet(&mut self, pet: Serial) -> Result<(), EcsrError> {
+        let id = self.require_mobile(pet)?;
+        if self.controlled_by(pet).is_none() {
+            return Err(EcsrError::NotAPet(pet));
+        }
+        self.set_combatant(pet, None)?;
+        self.unrelate_all(pet, id, RelationKind::ControlledBy);
+        self.remove_component(pet, id, ComponentKind::PetOrder);
+        Ok(())
+    }
+
     /// Gives the tamed creature `pet` a new standing order (RFC-0031 §3). Returns whether it
     /// changed.
     ///
@@ -3871,6 +3896,64 @@ impl EcsrWorld {
         }
         self.set_component(pet, id, SnapshotComponent::PetOrder(order));
         Ok(true)
+    }
+
+    /// `master` orders its pet `pet` (RFC-0031 §3): the order is stored, an attack order also
+    /// sets the pet's combatant, and stop drops its fight.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `pet` is not a pet of `master`, if either is dead, or if the attack
+    /// target is the pet itself, its master, or not a living mobile.
+    pub fn order_pet(
+        &mut self,
+        master: Serial,
+        pet: Serial,
+        order: PetOrder,
+    ) -> Result<(), EcsrError> {
+        self.require_mobile(master)?;
+        self.require_mobile(pet)?;
+        if self.controlled_by(pet) != Some(master) {
+            return Err(EcsrError::NotTheMaster { pet, master });
+        }
+        if self.dead(master).is_some() {
+            return Err(EcsrError::Dead(master));
+        }
+        if self.dead(pet).is_some() {
+            return Err(EcsrError::Dead(pet));
+        }
+        match order {
+            PetOrder::Attack(target) => {
+                if target == master {
+                    return Err(EcsrError::SelfTarget(master));
+                }
+                if self.dead(target).is_some() {
+                    return Err(EcsrError::Dead(target));
+                }
+                self.set_combatant(pet, Some(target))?;
+            }
+            PetOrder::Stop => self.set_combatant(pet, None)?,
+            PetOrder::Follow(target) => {
+                self.require_mobile(target)?;
+            }
+            PetOrder::Guard | PetOrder::Stay => {}
+        }
+        self.set_pet_order(pet, order)?;
+        Ok(())
+    }
+
+    /// `master` lets its pet `pet` go wild again (RFC-0031 §3).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `pet` is not a pet of `master`.
+    pub fn release_pet_of(&mut self, master: Serial, pet: Serial) -> Result<(), EcsrError> {
+        self.require_mobile(master)?;
+        self.require_mobile(pet)?;
+        if self.controlled_by(pet) != Some(master) {
+            return Err(EcsrError::NotTheMaster { pet, master });
+        }
+        self.release_pet(pet)
     }
 
     /// Despawns the creature `mobile` with everything it wears, contents first, in serial

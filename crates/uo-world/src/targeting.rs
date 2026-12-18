@@ -29,6 +29,13 @@ pub(crate) enum Purpose {
     },
     /// Taming the creature picked (RFC-0031 §2).
     Tame,
+    /// Sending pets after the mobile picked (RFC-0031 §3).
+    PetOrder {
+        /// Attack it, or else follow it.
+        attack: bool,
+        /// The pet spoken to by name, or `None` for all of them.
+        pet: Option<Serial>,
+    },
 }
 
 /// A target cursor a session has out.
@@ -151,6 +158,9 @@ impl ShardState {
         match pending.purpose {
             Purpose::Bandage { bandage } => self.bandage_target(session, bandage, picked).await,
             Purpose::Tame => self.tame_target(session, picked).await,
+            Purpose::PetOrder { attack, pet } => {
+                self.pet_order_target(session, attack, pet, picked).await;
+            }
         }
     }
 

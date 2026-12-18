@@ -4,9 +4,9 @@ use rusqlite::Connection;
 use uo_ecsr::{
     CausalRecord, CharacterLook, CollectiveRole, CommandRejection, ComponentKind, CreatureStats,
     CrisisStage, DamageRange, DocumentPlacement, DropTarget, EcsrWorld, Fact, GameCommand,
-    GoldTaken, Hue, MarkKind, MaterialProps, MindAction, MindTier, RelationData, RelationKind,
-    RelationTarget, SnapshotComponent, SnapshotRelation, SocialRelation, Stats, StimulusKind,
-    Temper, WareBought, WornLook,
+    GoldTaken, Hue, MarkKind, MaterialProps, MindAction, MindTier, PetOrder, RelationData,
+    RelationKind, RelationTarget, SnapshotComponent, SnapshotRelation, SocialRelation, Stats,
+    StimulusKind, Temper, WareBought, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock, Stat};
 
@@ -993,6 +993,29 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             Ok(()),
         ),
         record(
+            GameCommand::OrderPet {
+                master: mobile,
+                pet: Serial::new(0x24),
+                order: PetOrder::Attack(Serial::new(0x25)),
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::OrderPet {
+                master: mobile,
+                pet: Serial::new(0x24),
+                order: PetOrder::Stay,
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::ReleasePet {
+                master: mobile,
+                pet: Serial::new(0x24),
+            },
+            Err(CommandRejection::Failed),
+        ),
+        record(
             GameCommand::SpawnNpc {
                 name: "Ada the banker".to_string(),
                 body: 0x0191,
@@ -1171,10 +1194,10 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             100, 102, 102, 103, 113, 113, 114, 115, 116, 200, 201, 117, 117, 118, 119, 101, 104,
             105, 106, 104, 107, 108, 109, 110, 111, 111, 112, 160, 161, 162, 163, 164, 140, 141,
             142, 143, 120, 121, 122, 123, 124, 125, 150, 151, 152, 153, 170, 171, 172, 180, 181,
-            182, 183, 184, 185, 220, 190, 191, 210,
+            182, 183, 184, 185, 220, 221, 221, 222, 190, 191, 210,
         ]
     );
-    let payloads: Vec<String> = (1..=59).map(|id| payload_of(&db, id)).collect();
+    let payloads: Vec<String> = (1..=62).map(|id| payload_of(&db, id)).collect();
     assert_eq!(
         payloads,
         [
@@ -1281,6 +1304,12 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             r#"{"mobile":"0x00000001","stealth_steps":0,"result":"ok"}"#,
             r#"{"mobile":"0x00000001","result":"ok"}"#,
             r#"{"tamer":"0x00000001","creature":"0x00000024","result":"ok"}"#,
+            concat!(
+                r#"{"master":"0x00000001","pet":"0x00000024","order":"attack","#,
+                r#""target":"0x00000025","result":"ok"}"#
+            ),
+            r#"{"master":"0x00000001","pet":"0x00000024","order":"stay","result":"ok"}"#,
+            r#"{"master":"0x00000001","pet":"0x00000024","result":"failed"}"#,
             concat!(
                 r#"{"name":"Ada the banker","body":401,"hue":33770,"facet":0,"#,
                 r#""at":{"x":1494,"y":1627,"z":10},"home":{"x":1494,"y":1627,"z":10},"range":1,"#,

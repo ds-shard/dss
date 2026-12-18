@@ -2772,6 +2772,12 @@ impl ShardState {
             }
             self.announce_move(mobile, &in_view_before).await;
         }
+        for (pet, foe) in pets::guard_attacks(&self.world) {
+            let _ = self.apply_command(GameCommand::Attack {
+                mobile: pet,
+                target: Some(foe),
+            });
+        }
     }
 
     /// Drives tiered minds (wake queue, cadenced collective aggregate refreshes, protagonist
@@ -4423,6 +4429,7 @@ impl ShardState {
         if let ServerPacket::UnicodeMessage { text, .. } = message {
             self.hear(session, serial, &text).await;
             self.hear_buyer(session, serial, &text).await;
+            self.hear_pets(session, serial, &text).await;
         }
     }
 
@@ -11230,6 +11237,65 @@ mod tests {
             .pos;
         assert!(after.x < before.x, "the horse walked west");
         assert!(after.chebyshev_distance(master) <= pets::FOLLOW_DISTANCE);
+
+        // Orders by speech: by name (without its article) or to all.
+        let say = |text: &str| text.to_string();
+        state
+            .handle_unicode_speech(session, 0, 0x34, 3, "ENU".to_string(), say("Horse stay"))
+            .await;
+        assert_eq!(state.world.pet_order(horse), Some(uo_ecsr::PetOrder::Stay));
+        state
+            .handle_unicode_speech(session, 0, 0x34, 3, "ENU".to_string(), say("all guard"))
+            .await;
+        assert_eq!(state.world.pet_order(horse), Some(uo_ecsr::PetOrder::Guard));
+
+        // A guarding horse turns on whoever fights its master.
+        state
+            .apply_command(GameCommand::Attack {
+                mobile: daemon,
+                target: Some(tamer),
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        state.tick += 1;
+        state.run_creatures().await;
+        assert_eq!(state.world.combatant(horse), Some(daemon));
+        state
+            .handle_unicode_speech(session, 0, 0x34, 3, "ENU".to_string(), say("all stop"))
+            .await;
+        assert_eq!(state.world.combatant(horse), None, "stop ends the fight");
+
+        // `kill` asks whom, then sends the horse.
+        sent(&mut rx);
+        state
+            .handle_unicode_speech(session, 0, 0x34, 3, "ENU".to_string(), say("all kill"))
+            .await;
+        let cursor = cursor_of(&sent(&mut rx)).ok_or("a target cursor")?;
+        state
+            .handle_target_response(session, pick(cursor, daemon))
+            .await;
+        assert_eq!(state.world.combatant(horse), Some(daemon));
+        assert_eq!(
+            state.world.pet_order(horse),
+            Some(uo_ecsr::PetOrder::Attack(daemon))
+        );
+
+        // Only a pet spoken to by name can be released.
+        state
+            .handle_unicode_speech(session, 0, 0x34, 3, "ENU".to_string(), say("all release"))
+            .await;
+        assert_eq!(state.world.controlled_by(horse), Some(tamer));
+        state
+            .handle_unicode_speech(
+                session,
+                0,
+                0x34,
+                3,
+                "ENU".to_string(),
+                say("a horse release"),
+            )
+            .await;
+        assert_eq!(state.world.controlled_by(horse), None);
+        assert_eq!(state.world.combatant(horse), None);
         Ok(())
     }
 }
