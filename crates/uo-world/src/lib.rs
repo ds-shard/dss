@@ -58,6 +58,7 @@ mod login_guard;
 mod loot;
 pub mod metrics;
 pub mod minds;
+mod moongates;
 mod npcs;
 mod regen;
 mod regions;
@@ -589,6 +590,8 @@ struct SessionState {
     music: Option<u16>,
     /// The weather this client was last sent (`0x65`), `None` when it stands under no front.
     weather: Option<weather::Weather>,
+    /// The moongate whose list this client was last sent and has not answered (RFC-0024 §6).
+    moongate: Option<moongates::Gate>,
 }
 
 impl Default for SessionState {
@@ -611,6 +614,7 @@ impl Default for SessionState {
             light: None,
             music: None,
             weather: None,
+            moongate: None,
         }
     }
 }
@@ -1415,6 +1419,20 @@ impl ShardState {
             }
             ClientPacket::DoubleClick { serial, paperdoll } => {
                 self.handle_double_click(session, serial, paperdoll).await;
+            }
+            ClientPacket::GumpResponse {
+                serial,
+                gump_id,
+                button,
+                switches,
+                ..
+            } => {
+                if gump_id == moongates::GUMP_ID {
+                    self.answer_moongate(session, serial, button, &switches)
+                        .await;
+                } else {
+                    debug!(?session, %serial, gump_id, "0xB1 to a gump this shard never sends");
+                }
             }
             ClientPacket::UnicodeSpeechRequest {
                 speech_type,
@@ -2251,6 +2269,7 @@ impl ShardState {
         if let Some(state) = self.sessions.get_mut(&session) {
             state.light = None;
             state.music = None;
+            state.moongate = None;
             state.weather = None;
         }
         self.send_light(session, &snapshot).await;
@@ -2570,6 +2589,9 @@ impl ShardState {
                 }
                 self.send_music(session, &snapshot).await;
                 self.resurrect_near_ankh(serial).await;
+                if let Some(gate) = moongates::at(snapshot.facet, snapshot.pos) {
+                    self.open_moongate(session, gate).await;
+                }
             }
             Err(err) => {
                 warn!(?session, %serial, %err, "mobile_snapshot failed after move");
@@ -2577,11 +2599,8 @@ impl ShardState {
         }
     }
 
-    /// A player's step was accepted onto `teleporter` (RFC-0024 §5): the move to its far end is
-    /// logged as a [`GameCommand::Teleport`], the client is told where it now stands (`0x20`,
-    /// after `0xBF` 8 when the facet changed), and the world around it, its light, music and
-    /// weather are brought up to date as for any move. `in_view_before` and `items_before` are
-    /// from before the step.
+    /// A player's step was accepted onto `teleporter` (RFC-0024 §5): it is moved to the far
+    /// end. `in_view_before` and `items_before` are from before the step.
     async fn take_teleporter(
         &mut self,
         session: SessionId,
@@ -2590,23 +2609,54 @@ impl ShardState {
         in_view_before: &BTreeSet<Serial>,
         items_before: &BTreeSet<Serial>,
     ) {
+        debug!(?session, %serial, from = ?teleporter.at, to = ?teleporter.to, "teleporter");
+        self.move_player(
+            session,
+            serial,
+            teleporter.to_facet,
+            teleporter.to,
+            in_view_before,
+            items_before,
+        )
+        .await;
+    }
+
+    /// Moves a player at once to `to` on `facet`, as a teleporter or a moongate does (RFC-0024
+    /// §5, §6): the move is logged as a [`GameCommand::Teleport`], the client is told where it
+    /// now stands (`0x20`, after `0xBF` 8 when the facet changed), and the world around it, its
+    /// light, music and weather are brought up to date as for any move: an open bank box far behind
+    /// closes, and a murderer arriving in a guarded town is warned. `in_view_before` and
+    /// `items_before` are what it saw before. Whether it moved.
+    async fn move_player(
+        &mut self,
+        session: SessionId,
+        serial: Serial,
+        facet: Facet,
+        to: Point3D,
+        in_view_before: &BTreeSet<Serial>,
+        items_before: &BTreeSet<Serial>,
+    ) -> bool {
+        let from = self
+            .world
+            .mobile_snapshot(serial)
+            .map(|s| (s.facet, s.pos))
+            .ok();
         if let Err(err) = self.apply_command(GameCommand::Teleport {
             mobile: serial,
-            facet: teleporter.to_facet,
-            to: teleporter.to,
+            facet,
+            to,
         }) {
             warn!(?session, %serial, ?err, "teleport refused");
-            return;
+            return false;
         }
         let snapshot = match self.world.mobile_snapshot(serial) {
             Ok(snapshot) => snapshot,
             Err(err) => {
                 warn!(?session, %serial, %err, "mobile_snapshot failed after teleport");
-                return;
+                return false;
             }
         };
-        debug!(?session, %serial, from = ?teleporter.at, to = ?snapshot.pos, "teleported");
-        if teleporter.to_facet != teleporter.facet {
+        if from.map(|(facet, _)| facet) != Some(snapshot.facet) {
             self.send_packet(
                 session,
                 ServerPacket::MapChange {
@@ -2617,12 +2667,17 @@ impl ShardState {
         }
         self.send_draw_game_player(session, &snapshot).await;
         self.announce_move(serial, in_view_before).await;
+        self.close_bank_if_far(session, serial).await;
         self.refresh_items_in_view(session, items_before, &snapshot)
             .await;
+        if let Some(before) = from {
+            self.warn_murderer_entering(serial, before, &snapshot).await;
+        }
         self.send_light(session, &snapshot).await;
         self.send_music(session, &snapshot).await;
         self.send_weather(session, &snapshot).await;
         self.resurrect_near_ankh(serial).await;
+        true
     }
 
     /// Shows a turn or a step of `mobile` to everyone it concerns (RFC-0014). `in_view_before`
@@ -2868,6 +2923,10 @@ impl ShardState {
                 doors::in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE)
                     .map(doors::serial_of),
             )
+            .chain(
+                moongates::in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE)
+                    .map(moongates::Gate::serial),
+            )
             .collect()
     }
 
@@ -2877,6 +2936,10 @@ impl ShardState {
     async fn send_world_item(&self, session: SessionId, item: Serial) {
         if let Some(door) = doors::index_of(item) {
             self.send_door(session, door).await;
+            return;
+        }
+        if let Some(gate) = moongates::gate_of(item) {
+            self.send_moongate(session, gate).await;
             return;
         }
         let ground = match self.world.ground_item(item) {
@@ -4272,6 +4335,10 @@ impl ShardState {
     async fn handle_double_click(&mut self, session: SessionId, serial: Serial, paperdoll: bool) {
         if !paperdoll && let Some(door) = doors::index_of(serial) {
             self.use_door(session, door).await;
+            return;
+        }
+        if !paperdoll && let Some(gate) = moongates::gate_of(serial) {
+            self.use_moongate(session, gate).await;
             return;
         }
         if !paperdoll && serial.is_item() {
@@ -6999,6 +7066,111 @@ mod tests {
                 _ => {}
             }
         }
+        drop(reader);
+        shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
+    /// RFC-0024 §6: a step into Britain's moongate opens its list; picking Yew sends the
+    /// player there, an answer to a list that was not sent does nothing, and picking the gate
+    /// it stands at says so.
+    #[tokio::test]
+    async fn a_moongate_sends_a_player_to_the_gate_it_picks() -> Result<(), String> {
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        let britain = moongates::at(Facet::Felucca, Point3D::new(1336, 1997, 5))
+            .ok_or("Britain has a gate")?;
+        let yew = Point3D::new(771, 752, 5);
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.spawn = (Facet::Felucca, Point3D::new(1336, 1998, 5));
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let (mut reader, entry) = login_entry(shard.local_addr, "Traveller", "pw", ver).await?;
+        assert!(
+            entry
+                .ground
+                .iter()
+                .any(|(item, _)| item.serial == britain.serial()
+                    && item.graphic == moongates::GRAPHIC),
+            "the gate is shown on entry"
+        );
+
+        let mut opened = None;
+        let mut sounds = Vec::new();
+        for sequence in 0..2 {
+            send(
+                &mut reader,
+                &ClientPacket::MoveRequest {
+                    direction: Direction::North,
+                    running: false,
+                    sequence,
+                    fastwalk_key: 0,
+                },
+            )
+            .await?;
+            send(&mut reader, &ClientPacket::Ping { sequence }).await?;
+            loop {
+                match reader.read_packet().await? {
+                    ServerPacket::CompressedGump {
+                        serial, gump_id, ..
+                    } => opened = Some((serial, gump_id)),
+                    ServerPacket::PlaySound { sound, .. } => sounds.push(sound),
+                    ServerPacket::PingAck { .. } => break,
+                    _ => {}
+                }
+            }
+            if opened.is_some() {
+                break;
+            }
+        }
+        assert_eq!(opened, Some((britain.serial(), moongates::GUMP_ID)));
+        assert_eq!(sounds, [0x020E]);
+
+        let pick = |serial, switch| ClientPacket::GumpResponse {
+            serial,
+            gump_id: moongates::GUMP_ID,
+            button: 1,
+            switches: vec![switch],
+            texts: Vec::new(),
+        };
+        // Felucca is the second list; Yew its fourth gate.
+        send(&mut reader, &pick(britain.serial(), 103)).await?;
+        send(&mut reader, &ClientPacket::Ping { sequence: 7 }).await?;
+        let mut drawn = None;
+        let mut sounds = Vec::new();
+        loop {
+            match reader.read_packet().await? {
+                ServerPacket::DrawGamePlayer { pos, .. } => drawn = Some(pos),
+                ServerPacket::PlaySound { sound, .. } => sounds.push(sound),
+                ServerPacket::PingAck { .. } => break,
+                _ => {}
+            }
+        }
+        assert_eq!(drawn, Some(yew));
+        assert_eq!(sounds, [0x01FE]);
+
+        // The list was answered: the same answer again does nothing.
+        send(&mut reader, &pick(britain.serial(), 101)).await?;
+        // At Yew's gate, picking Yew.
+        let yew_gate = moongates::at(Facet::Felucca, yew).ok_or("Yew has a gate")?;
+        send(
+            &mut reader,
+            &ClientPacket::DoubleClick {
+                serial: yew_gate.serial(),
+                paperdoll: false,
+            },
+        )
+        .await?;
+        send(&mut reader, &pick(yew_gate.serial(), 103)).await?;
+        send(&mut reader, &ClientPacket::Ping { sequence: 8 }).await?;
+        let mut said = Vec::new();
+        loop {
+            match reader.read_packet().await? {
+                ServerPacket::DrawGamePlayer { .. } => return Err("moved again".into()),
+                ServerPacket::UnicodeMessage { text, .. } => said.push(text),
+                ServerPacket::PingAck { .. } => break,
+                _ => {}
+            }
+        }
+        assert_eq!(said, ["You are already there."]);
         drop(reader);
         shard.shutdown_and_wait().await;
         Ok(())
