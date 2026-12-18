@@ -1282,8 +1282,10 @@ fn decode_gump_response(r: &mut PacketReader<'_>) -> Result<ClientPacket, Protoc
         let units = usize::from(r.read_u16_be()?);
         let bytes = r.read_bytes(units * 2)?;
         let utf16: Vec<u16> = bytes
-            .chunks_exact(2)
-            .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&pair| u16::from_be_bytes(pair))
             .collect();
         texts.push(GumpTextEntry {
             id,
