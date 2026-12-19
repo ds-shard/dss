@@ -2,13 +2,17 @@
 //!
 //! [`SpatialGrid`] is a pure index. It records *where* every positioned entity is, keyed by
 //! facet and cell, so a range query visits only the cells overlapping the search square
-//! instead of scanning every entity. [`EcsrWorld`](crate::world::EcsrWorld) owns one grid and
-//! keeps it in sync with the `Position` / `(InFacet, _)` components through a single
-//! choke-point; nothing else writes to it. Entities inside containers or held on a cursor
-//! carry no position and are therefore never indexed.
+//! instead of scanning every entity. [`EcsrWorld`](crate::world::EcsrWorld) owns one grid as a
+//! [`SharedGrid`] and Flecs observers keep it in sync with the components that place an
+//! entity (`Position`, `(InFacet, _)`, the parent relations, an offline character); nothing
+//! else writes to it but a despawn (RFC-0033 §4.2). Entities inside containers or held on a
+//! cursor carry no position and are therefore never indexed.
 
+use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::fmt;
+use std::rc::Rc;
 
 use uo_types::{Facet, Point3D, Serial};
 
@@ -234,6 +238,107 @@ impl SpatialGrid {
         }
         out.sort_unstable();
         out
+    }
+}
+
+/// The world's [`SpatialGrid`], shared with the Flecs observers that keep it current.
+///
+/// Readers get the same answers as from a [`SpatialGrid`]; each call borrows the grid only for
+/// its own duration, so a caller can mutate the world while it walks a result. Writes happen
+/// only inside observer callbacks and a despawn, never while a read is in progress (the world
+/// is single-threaded and no read calls back into Flecs).
+#[derive(Default)]
+pub struct SharedGrid(Rc<RefCell<SpatialGrid>>);
+
+impl SharedGrid {
+    /// Creates an empty grid.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Another handle on the same grid, for an observer closure.
+    pub(crate) fn share(&self) -> Self {
+        Self(Rc::clone(&self.0))
+    }
+
+    /// Runs `f` on the grid for writing.
+    pub(crate) fn update<R>(&self, f: impl FnOnce(&mut SpatialGrid) -> R) -> R {
+        f(&mut self.0.borrow_mut())
+    }
+
+    /// A copy of the whole grid as it is now.
+    #[must_use]
+    pub fn to_grid(&self) -> SpatialGrid {
+        self.0.borrow().clone()
+    }
+
+    /// See [`SpatialGrid::len`].
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.0.borrow().len()
+    }
+
+    /// See [`SpatialGrid::is_empty`].
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.borrow().is_empty()
+    }
+
+    /// See [`SpatialGrid::cell_count`].
+    #[must_use]
+    pub fn cell_count(&self) -> usize {
+        self.0.borrow().cell_count()
+    }
+
+    /// See [`SpatialGrid::contains`].
+    #[must_use]
+    pub fn contains(&self, serial: Serial) -> bool {
+        self.0.borrow().contains(serial)
+    }
+
+    /// See [`SpatialGrid::cell_of`].
+    #[must_use]
+    pub fn cell_of(&self, serial: Serial) -> Option<GridCell> {
+        self.0.borrow().cell_of(serial)
+    }
+
+    /// See [`SpatialGrid::entry_of`].
+    #[must_use]
+    pub fn entry_of(&self, serial: Serial) -> Option<GridEntry> {
+        self.0.borrow().entry_of(serial)
+    }
+
+    /// See [`SpatialGrid::mobiles_in_range`].
+    #[must_use]
+    pub fn mobiles_in_range(&self, facet: Facet, center: Point3D, range: u16) -> Vec<Serial> {
+        self.0.borrow().mobiles_in_range(facet, center, range)
+    }
+
+    /// See [`SpatialGrid::items_in_range`].
+    #[must_use]
+    pub fn items_in_range(&self, facet: Facet, center: Point3D, range: u16) -> Vec<Serial> {
+        self.0.borrow().items_in_range(facet, center, range)
+    }
+
+    /// See [`SpatialGrid::entities_in_range`].
+    #[must_use]
+    pub fn entities_in_range(&self, facet: Facet, center: Point3D, range: u16) -> Vec<Serial> {
+        self.0.borrow().entities_in_range(facet, center, range)
+    }
+}
+
+impl PartialEq for SharedGrid {
+    fn eq(&self, other: &Self) -> bool {
+        *self.0.borrow() == *other.0.borrow()
+    }
+}
+
+impl Eq for SharedGrid {}
+
+impl fmt::Debug for SharedGrid {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.borrow().fmt(f)
     }
 }
 

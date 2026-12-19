@@ -41,7 +41,6 @@ impl EcsrWorld {
             }),
         );
         self.relate(serial, id, RelationKind::InFacet, facet_id);
-        self.sync_grid(serial, id);
         Ok(serial)
     }
 
@@ -72,9 +71,8 @@ impl EcsrWorld {
     #[must_use]
     pub fn mirror_spirits(&self) -> Vec<(Serial, MirrorSpirit)> {
         let mut out = Vec::new();
-        self.world
-            .query::<(&SerialComponent, &MirrorSpirit)>()
-            .build()
+        self.queries
+            .mirror_spirits
             .each(|(serial, spirit)| out.push((serial.0, *spirit)));
         out.sort_by_key(|(serial, _)| *serial);
         out

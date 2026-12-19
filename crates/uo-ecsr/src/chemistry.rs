@@ -12,8 +12,8 @@ use uo_types::{Facet, Point3D, Serial};
 
 use crate::components::{
     AMBIENT_TEMPERATURE_C, Body, ContainedIn, EquippedBy, Hue, MATERIAL_SCALE_MAX, MarkKind,
-    MaterialProps, MaterialState, Name, PlayerCharacter, Position, SerialComponent, StimulusKind,
-    TerrainMark, Weight,
+    MaterialProps, MaterialState, Name, PlayerCharacter, Position, StimulusKind, TerrainMark,
+    Weight,
 };
 use crate::fact::ComponentKind;
 use crate::snapshot::{RelationKind, SnapshotComponent};
@@ -480,7 +480,6 @@ impl EcsrWorld {
             }),
         );
         self.relate(serial, id, RelationKind::InFacet, facet_id);
-        self.sync_grid(serial, id);
         Ok(serial)
     }
 
@@ -513,7 +512,7 @@ impl EcsrWorld {
     #[must_use]
     pub fn has_active_chemistry(&self) -> bool {
         let mut active = false;
-        self.world.query::<&MaterialState>().build().each(|state| {
+        self.queries.active_chemistry.each(|(_, state)| {
             if state.ignited || state.temperature != AMBIENT_TEMPERATURE_C || state.wetness > 0 {
                 active = true;
             }
@@ -521,7 +520,7 @@ impl EcsrWorld {
         if active {
             return true;
         }
-        self.world.query::<&TerrainMark>().build().each(|mark| {
+        self.queries.terrain_marks.each(|(_, mark, _)| {
             if mark.decay_ticks > 0 {
                 active = true;
             }
@@ -699,9 +698,8 @@ impl EcsrWorld {
 
         // 1. Collect all material entities in deterministic Serial order.
         let mut material_serials = Vec::new();
-        self.world
-            .query::<(&SerialComponent, &MaterialState)>()
-            .build()
+        self.queries
+            .active_chemistry
             .each(|(s, _)| material_serials.push(s.0));
         material_serials.sort_unstable();
         material_serials.dedup();
@@ -865,10 +863,9 @@ impl EcsrWorld {
 
         // 4. MiasmaResidue spread and transient mark decay in deterministic Serial order.
         let mut mark_serials = Vec::new();
-        self.world
-            .query::<(&SerialComponent, &TerrainMark)>()
-            .build()
-            .each(|(s, _)| mark_serials.push(s.0));
+        self.queries
+            .terrain_marks
+            .each(|(s, _, _)| mark_serials.push(s.0));
         mark_serials.sort_unstable();
         mark_serials.dedup();
 
@@ -1506,16 +1503,13 @@ impl EcsrWorld {
     #[must_use]
     pub fn all_marks(&self) -> BTreeMap<Serial, (Facet, Point3D, TerrainMark)> {
         let mut out = BTreeMap::new();
-        self.world
-            .query::<(&SerialComponent, &TerrainMark, &Position)>()
-            .build()
-            .each(|(s, mark, pos)| {
-                if let Some(&id) = self.by_serial.get(&s.0)
-                    && let Some(facet) = self.facet_of_entity(id)
-                {
-                    out.insert(s.0, (facet, pos.0, *mark));
-                }
-            });
+        self.queries.terrain_marks.each(|(s, mark, pos)| {
+            if let Some(&id) = self.by_serial.get(&s.0)
+                && let Some(facet) = self.facet_of_entity(id)
+            {
+                out.insert(s.0, (facet, pos.0, *mark));
+            }
+        });
         out
     }
 }

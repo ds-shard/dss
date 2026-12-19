@@ -130,9 +130,8 @@ impl EcsrWorld {
     #[must_use]
     pub fn collectives(&self) -> Vec<(Serial, Collective)> {
         let mut out = Vec::new();
-        self.world
-            .query::<(&SerialComponent, &Collective)>()
-            .build()
+        self.queries
+            .collectives
             .each(|(serial, collective)| out.push((serial.0, collective.clone())));
         out.sort_by_key(|(serial, _)| *serial);
         out
@@ -142,9 +141,8 @@ impl EcsrWorld {
     #[must_use]
     pub fn crises(&self) -> Vec<(Serial, Crisis)> {
         let mut out = Vec::new();
-        self.world
-            .query::<(&SerialComponent, &Crisis)>()
-            .build()
+        self.queries
+            .crises
             .each(|(serial, crisis)| out.push((serial.0, *crisis)));
         out.sort_by_key(|(serial, _)| *serial);
         out

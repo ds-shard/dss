@@ -218,9 +218,8 @@ impl EcsrWorld {
     #[must_use]
     pub fn claim_records(&self) -> Vec<(Serial, ClaimRecord)> {
         let mut out = Vec::new();
-        self.world
-            .query::<(&SerialComponent, &ClaimRecord)>()
-            .build()
+        self.queries
+            .claim_records
             .each(|(serial, claim)| out.push((serial.0, claim.clone())));
         out.sort_by_key(|(serial, _)| *serial);
         out
@@ -468,18 +467,15 @@ impl EcsrWorld {
                 let facet_id = self.facet_entity(facet, pos)?;
                 self.set_component(doc, doc_id, SnapshotComponent::Position(Position(pos)));
                 self.relate(doc, doc_id, RelationKind::InFacet, facet_id);
-                self.sync_grid(doc, doc_id);
             }
             DocumentPlacement::Container { container } => {
                 let container_id = self.lookup_id(container)?;
                 self.relate(doc, doc_id, RelationKind::ContainedIn, container_id);
-                self.sync_grid(doc, doc_id);
             }
             DocumentPlacement::Equipped { mobile, layer } => {
                 let mobile_id = self.require_mobile(mobile)?;
                 self.relate(doc, doc_id, RelationKind::EquippedBy, mobile_id);
                 self.set_component(doc, doc_id, SnapshotComponent::EquipSlot(EquipSlot(layer)));
-                self.sync_grid(doc, doc_id);
             }
         }
         Ok(())

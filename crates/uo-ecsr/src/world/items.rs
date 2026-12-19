@@ -63,7 +63,6 @@ impl EcsrWorld {
         self.set_component(serial, id, SnapshotComponent::Position(Position(pos)));
         self.relate(serial, id, RelationKind::InFacet, facet_id);
         self.init_material_state_if_applicable(serial, id);
-        self.sync_grid(serial, id);
         Ok(serial)
     }
 
@@ -110,7 +109,6 @@ impl EcsrWorld {
         self.set_component(serial, id, SnapshotComponent::Position(Position(pos)));
         self.relate(serial, id, RelationKind::ContainedIn, container_id);
         self.init_material_state_if_applicable(serial, id);
-        self.sync_grid(serial, id);
         Ok(serial)
     }
 
@@ -198,7 +196,6 @@ impl EcsrWorld {
         if let Some(pos) = pos {
             self.set_component(item, item_id, SnapshotComponent::Position(Position(pos)));
         }
-        self.sync_grid(item, item_id);
         Ok(())
     }
 
@@ -219,7 +216,6 @@ impl EcsrWorld {
             item_id,
             SnapshotComponent::EquipSlot(EquipSlot(layer)),
         );
-        self.sync_grid(item, item_id);
         Ok(())
     }
 
@@ -228,12 +224,9 @@ impl EcsrWorld {
     pub fn items_in_container(&self, container: Serial) -> Result<Vec<Serial>, EcsrError> {
         let container_id = self.lookup_id(container)?;
         let mut results = Vec::new();
-        let q = self
-            .world
-            .query::<&SerialComponent>()
-            .with((ContainedIn::id(), container_id))
-            .build();
-        q.each(|s| results.push(s.0));
+        self.queries
+            .contained_in
+            .each(container_id, |s| results.push(s.0));
         results.sort_unstable();
         Ok(results)
     }
@@ -243,12 +236,9 @@ impl EcsrWorld {
     pub fn equipped_items(&self, mobile: Serial) -> Result<Vec<(Serial, Layer)>, EcsrError> {
         let mobile_id = self.lookup_id(mobile)?;
         let mut results = Vec::new();
-        let q = self
-            .world
-            .query::<(&SerialComponent, &EquipSlot)>()
-            .with((EquippedBy::id(), mobile_id))
-            .build();
-        q.each(|(s, slot)| results.push((s.0, slot.0)));
+        self.queries
+            .equipped_by
+            .each(mobile_id, |(s, slot)| results.push((s.0, slot.0)));
         results.sort_unstable_by_key(|&(serial, _)| serial);
         Ok(results)
     }
@@ -262,12 +252,9 @@ impl EcsrWorld {
     pub fn corpse_clothing(&self, corpse: Serial) -> Result<Vec<(Serial, Layer)>, EcsrError> {
         let corpse_id = self.lookup_id(corpse)?;
         let mut results = Vec::new();
-        let q = self
-            .world
-            .query::<(&SerialComponent, &EquipSlot)>()
-            .with((ContainedIn::id(), corpse_id))
-            .build();
-        q.each(|(s, slot)| results.push((s.0, slot.0)));
+        self.queries
+            .slots_contained_in
+            .each(corpse_id, |(s, slot)| results.push((s.0, slot.0)));
         results.sort_unstable_by_key(|&(serial, _)| serial);
         Ok(results)
     }
@@ -439,7 +426,6 @@ impl EcsrWorld {
         self.detach(item, item_id);
         self.set_component(item, item_id, SnapshotComponent::Position(Position(pos)));
         self.relate(item, item_id, RelationKind::InFacet, facet_id);
-        self.sync_grid(item, item_id);
         Ok(())
     }
 
@@ -492,7 +478,6 @@ impl EcsrWorld {
         };
         self.relate(serial, id, relation, place);
         self.init_material_state_if_applicable(serial, id);
-        self.sync_grid(serial, id);
         Ok(serial)
     }
 

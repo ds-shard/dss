@@ -161,11 +161,6 @@ impl EcsrWorld {
         }
 
         world.serials = SerialAllocator::from_cursors(snapshot.cursors);
-        let indexed: Vec<(Serial, Entity)> =
-            world.by_serial.iter().map(|(&s, &id)| (s, id)).collect();
-        for (serial, id) in indexed {
-            world.sync_grid(serial, id);
-        }
         Ok(world)
     }
 }

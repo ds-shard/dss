@@ -273,7 +273,7 @@ Each leaf uses the same fields:
 
 ### 7.1 Spatial grid
 
-- **Now:** `SpatialGrid` (`crates/uo-ecsr/src/spatial.rs`): 16×16-tile cells keyed by `(facet, cx, cy)` in a `BTreeMap`, entries sorted by serial, kind mobile or item. Kept in sync by one choke-point in `EcsrWorld`. Range queries visit only overlapping cells: `mobiles_in_range`, `items_in_range`, `entities_in_range`.
+- **Now:** `SpatialGrid` (`crates/uo-ecsr/src/spatial.rs`): 16×16-tile cells keyed by `(facet, cx, cy)` in a `BTreeMap`, entries sorted by serial, kind mobile or item. Kept in sync by Flecs observers on the components that place an entity (RFC-0033 §4.2). Range queries visit only overlapping cells: `mobiles_in_range`, `items_in_range`, `entities_in_range`.
 - **To decide:** cell size; integer quadtree keys for regions (RFC-0024 §6).
 
 ### 7.2 View range and who sees whom
