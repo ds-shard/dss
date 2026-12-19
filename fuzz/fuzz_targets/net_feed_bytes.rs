@@ -116,6 +116,9 @@ fuzz_target!(|input: Input| {
 
     // Encrypted login detection has a documented quirk that looks at exactly 62 buffered
     // bytes (ModernUO), so only unencrypted connections must not depend on the split.
+    // Joining the reads can only fail where the split did not by passing `MAX_RECV_BUFFER`
+    // (128 KiB) in one read; libFuzzer's default `-max_len` of 4096 keeps inputs far below it.
+    // Raise `-max_len` past that and this check needs to account for it.
     if matches!(policy, EncryptionPolicy::UnencryptedOnly) && !split_failed {
         let joined: Vec<u8> = input.reads.concat();
         let (whole, whole_failed) = run(policy, &prefix, &[&joined]);
