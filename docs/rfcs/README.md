@@ -42,3 +42,4 @@ If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same
 | [0026](0026-people-and-vendors.md) | People the Shard Plays: Bankers and Vendors | Proposed |
 | [0028](0028-gathering-and-crafting.md) | Gathering and Crafting | Proposed |
 | [0030](0030-secure-trade-and-parties.md) | Secure Trade and Parties | Proposed |
+| [0034](0034-answer-archive-and-borrowed-minds.md) | The Answer Archive: Keeping Every Model Call and Letting Lesser Minds Reuse It | Proposed |
