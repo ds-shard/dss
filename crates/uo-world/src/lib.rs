@@ -76,6 +76,7 @@ mod stacks;
 mod taming;
 mod targeting;
 mod teleporters;
+mod tester_box;
 mod trade;
 mod uses;
 mod vendors;
@@ -107,6 +108,7 @@ pub use minds::{
 pub use npcs::{NpcRole, NpcSpawn, default_outfit};
 pub use replay::{Divergence, ReplayReport, replay_op_log, replay_op_log_from};
 pub use sky::{Season, SkyConfig};
+pub use tester_box::TESTER_BOX_POS;
 pub use uo_db::{Branch, Fork, Retention};
 pub use uo_ecsr::{CreatureStats, DamageRange, Stats, Temper, WornLook, is_valid_prefab_name};
 pub use vendors::{MAX_WARES, Purchase, Ware};
@@ -196,6 +198,10 @@ pub struct ShardConfig {
     pub seed_accounts: Vec<SeedAccount>,
     /// The season and light the shard shows (RFC-0024 §2): summer and the clock by default.
     pub sky: SkyConfig,
+    /// Where the tester's box lies, a test aid: a box of bags with tools, resources, weapons,
+    /// armor, bandages, potions, food and gold, with an anvil and a forge beside it, kept full
+    /// (`tester_box.rs`). `None` by default; [`TESTER_BOX_POS`] puts it by the birth tile.
+    pub tester_box: Option<(Facet, Point3D)>,
 }
 
 impl Default for ShardConfig {
@@ -221,6 +227,7 @@ impl Default for ShardConfig {
             npcs: Vec::new(),
             seed_accounts: Vec::new(),
             sky: SkyConfig::default(),
+            tester_box: None,
         }
     }
 }
@@ -737,6 +744,8 @@ struct ShardState {
     next_spawn_check: u64,
     /// The tick at which the shard next defines its item types and fills its placements.
     next_item_check: u64,
+    /// The tick at which the shard next fills the tester's box.
+    next_tester_box_check: u64,
     /// The tick at which the shard next looks at every player's light (RFC-0024 §2).
     next_light_check: u64,
     /// The tick at which the shard next looks at every player's weather (RFC-0024 §3).
@@ -843,6 +852,7 @@ impl ShardState {
             vendor_stock: BTreeMap::new(),
             next_spawn_check: 0,
             next_item_check: 0,
+            next_tester_box_check: 0,
             next_light_check: 0,
             next_weather_check: 0,
             doors: doors::OpenDoors::default(),
@@ -1214,6 +1224,7 @@ impl ShardState {
         self.run_trades().await;
         self.run_parties().await;
         self.run_items().await;
+        self.run_tester_box().await;
         self.metrics.lap("items", &mut lap);
         self.run_creatures().await;
         self.metrics.lap("creatures", &mut lap);
@@ -3279,8 +3290,8 @@ impl ShardState {
     /// the rest. A blow that lands plays the attacker's attack sound (its body's, or else its
     /// weapon's hit sound, a person's punch for bare hands), the defender's hurt sound (a
     /// person's grunt) and its flinch (`0x54`, `0x6E`); a killing blow plays its death sound
-    /// instead. A miss plays the attacker's body attack sound, or else its weapon's miss sound.
-    /// A creature struck down is removed from view (`0x1D`).
+    /// instead. A miss by a body with no attack sound plays its weapon's miss sound (a person's
+    /// fist cutting air). A creature struck down is removed from view (`0x1D`).
     async fn swing(
         &mut self,
         attacker: Serial,
@@ -3311,14 +3322,16 @@ impl ShardState {
         };
         let weapon = weapons::wielded(&self.world, attacker);
         self.use_skill(attacker, weapon.skill, difficulty).await;
-        // A body with an attack sound of its own (a creature) lunges with it, hit or miss;
-        // anyone else sounds the weapon (ModernUO `GetHitAttackSound`, `GetMissAttackSound`),
-        // a person's bare hands their punches.
+        // A body with an attack sound of its own (a creature) makes it on a hit and nothing on
+        // a miss; anyone else sounds the weapon (ModernUO `GetHitAttackSound`,
+        // `GetMissAttackSound`), a person's bare hands their punches.
         let body_sound = bodies::sounds(swinger.body).attack;
         let weapon_sounds = weapon.sounds_for(swinger.body);
         let Some(damage) = damage else {
-            if let Some(sound) = body_sound.or(weapon_sounds.map(|sounds| sounds.miss)) {
-                self.play_sound(&swinger, sound).await;
+            if body_sound.is_none()
+                && let Some(sounds) = weapon_sounds
+            {
+                self.play_sound(&swinger, sounds.miss).await;
             }
             return;
         };
@@ -5610,8 +5623,8 @@ mod tests {
 
     /// RFC-0023 §5: a swing plays the attacker's animation and a miss its miss sound; a blow
     /// that lands plays the struck mobile's flinch and the bodies' sounds for everyone who sees
-    /// them. People fight bare-handed with punches and grunt when hurt; creatures lunge with
-    /// their attack sound, hit or miss.
+    /// them. People fight bare-handed with punches and grunt when hurt; a creature's miss is
+    /// silent.
     #[tokio::test]
     async fn swings_miss_flinch_and_sound_by_body() -> Result<(), String> {
         let (world, tick) = build_world(None, None, None).map_err(|e| e.to_string())?;
@@ -5755,10 +5768,9 @@ mod tests {
         state.swing(player, rabbit, 9, None).await;
         assert_eq!(sounds_of(&sent(&mut rx)), [0x23A], "a katana that misses");
         state.swing(rabbit, player, 5, None).await;
-        assert_eq!(
-            sounds_of(&sent(&mut rx)),
-            [0xC9],
-            "the rabbit lunges and misses"
+        assert!(
+            sounds_of(&sent(&mut rx)).is_empty(),
+            "a creature's miss is silent"
         );
         Ok(())
     }

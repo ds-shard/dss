@@ -27,7 +27,7 @@ use crate::creatures::mix;
 use crate::items::ItemType;
 use crate::targeting::{Picked, Purpose};
 use crate::{ShardState, weight};
-use crate::{blacksmithy, containers, crafting, smelting};
+use crate::{blacksmithy, containers, crafting, smelting, tester_box};
 
 /// Zero-based id of Lumberjacking.
 pub(crate) const LUMBERJACKING: u8 = 44;
@@ -462,8 +462,9 @@ fn near(me: &MobileSnapshot, facet: Facet, pos: Point3D, range: u16) -> bool {
 }
 
 impl ShardState {
-    /// Defines `item_type` from [`builtin_type`] unless the world already has it. Returns
-    /// whether the type exists now.
+    /// Defines `item_type` from [`builtin_type`], or from crafting's, smelting's or the tester's
+    /// box's built-in types, unless the world already has it. Returns whether the type exists
+    /// now.
     pub(crate) fn ensure_builtin_type(&mut self, item_type: &str) -> bool {
         if self.world.is_item_type(item_type) {
             return true;
@@ -471,6 +472,7 @@ impl ShardState {
         let Some(t) = builtin_type(item_type)
             .or_else(|| crafting::builtin_type(item_type))
             .or_else(|| smelting::builtin_type(item_type))
+            .or_else(|| tester_box::builtin_type(item_type))
         else {
             return false;
         };
