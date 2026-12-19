@@ -2,7 +2,8 @@
 //!
 //! Models every verified ModernUO / ClassicUO / POL wire quirk deterministically:
 //! - 21-byte `0xEF` extended seed vs. raw 4-byte seed
-//! - Legacy `< 6.0.5.0` 4-byte seed followed by `0x80` vs. game relay 4-byte AuthID followed by `0x91`
+//! - Clients older than [`MIN_CLIENT_VERSION`] refused (RFC-0036): by their `0xEF` or `0xBD` version, or by
+//!   a raw 4-byte seed followed by `0x80` (a `< 6.0.5.0` login); a raw seed followed by `0x91` is a game relay AuthID
 //! - ClassicUO / Orion same-socket reset after `0x8C` relay
 //! - Automatic Login XOR encryption detection (`EncryptionPolicy`)
 //! - Version-calibrated `PacketLengthTable` updates on `0xEF` and `0xBD`
@@ -23,6 +24,10 @@ use uo_types::{ClientVersion, MAX_PACKET_SIZE};
 /// Maximum queued unread bytes per connection before disconnecting (anti-OOM ratchet).
 pub const MAX_RECV_BUFFER: usize = MAX_PACKET_SIZE * 2;
 
+/// The oldest client the shard serves (RFC-0036): ClassicUO and GUO from `7.0.18.0`, where
+/// character creation is `0xF8` at 106 bytes. Older clients are refused at their seed.
+pub const MIN_CLIENT_VERSION: ClientVersion = ClientVersion::CV_70180;
+
 /// Connection phase in the Ultima Online handshake & gameplay lifecycle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProtocolState {
@@ -34,7 +39,8 @@ pub enum ProtocolState {
     LoginAwaitingServerSelect,
     /// `0x8C` relay has been sent; client may disconnect OR reuse the same socket (ClassicUO/Orion quirk).
     LoginRelaySent,
-    /// Raw 4-byte seed received; waiting for either `0x91` (Game Login) or `0x80` (legacy Login).
+    /// Raw 4-byte seed received; waiting for `0x91` (Game Login). A `0x80` here is a login from a
+    /// client older than `6.0.5.0`, which is refused.
     GameAwaitingLogin,
     /// Game session authenticated (`0x91` accepted); `S -> C` Huffman compression is active.
     InGame,
@@ -74,6 +80,18 @@ pub enum NetError {
         /// Active server policy.
         policy: EncryptionPolicy,
     },
+    /// The client reported a version older than [`MIN_CLIENT_VERSION`] (RFC-0036).
+    #[error("client {version} is older than {MIN_CLIENT_VERSION}, the oldest this shard serves")]
+    ClientTooOld {
+        /// The version the client reported in `0xEF` or `0xBD`.
+        version: ClientVersion,
+    },
+    /// A raw seed followed by `0x80`: a login from a client older than `6.0.5.0`, which sends no
+    /// `0xEF` (RFC-0036).
+    #[error(
+        "raw seed then 0x80: a login from a client older than 6.0.5.0, which this shard does not serve"
+    )]
+    LegacyLogin,
     /// Failed to decode a framed packet.
     #[error("protocol codec error: {0}")]
     Protocol(#[from] ProtocolError),
@@ -215,6 +233,9 @@ impl NetStateMachine {
                 if seed == 0 {
                     return Err(NetError::NullSeed);
                 }
+                if version < MIN_CLIENT_VERSION {
+                    return Err(NetError::ClientTooOld { version });
+                }
                 self.seed = Some(seed);
                 self.version = Some(version);
                 self.packet_table = PacketLengthTable::for_version(version);
@@ -240,7 +261,7 @@ impl NetStateMachine {
             return Err(NetError::NullSeed);
         }
         self.seed = Some(seed);
-        // After a 4-byte raw seed, the client may send 0x91 (game server) OR 0x80 (legacy login).
+        // After a 4-byte raw seed comes 0x91 (game server); a 0x80 (legacy login) is refused.
         self.state = ProtocolState::GameAwaitingLogin;
         Ok(StepOutcome::ConsumedSeed)
     }
@@ -304,21 +325,19 @@ impl NetStateMachine {
     fn step_game_login(&mut self) -> Result<StepOutcome, NetError> {
         let first = self.recv_buf[0];
 
-        // Legacy (< 6.0.5) login clients send 4-byte raw seed followed by 62-byte 0x80.
+        // Legacy (< 6.0.5) login clients send a 4-byte raw seed followed by 62-byte 0x80; every
+        // client from MIN_CLIENT_VERSION sends 0xEF instead, so this is too old (RFC-0036).
         if first == 0x80 {
-            self.state = ProtocolState::LoginAwaitingAccount;
-            return self.step_login_account();
+            return Err(NetError::LegacyLogin);
         }
 
         if self.recv_buf.len() < 65 {
-            // Check if a legacy encrypted 62-byte 0x80 arrived alone (ModernUO quirk).
+            // A legacy encrypted 62-byte 0x80 arriving alone (ModernUO quirk) is too old as well.
             if self.recv_buf.len() == 62
-                && self.policy.allows_encrypted()
                 && LoginCipher::try_detect(None, self.seed.unwrap_or(0), &self.recv_buf[..62])
                     .is_some()
             {
-                self.state = ProtocolState::LoginAwaitingAccount;
-                return self.step_login_account();
+                return Err(NetError::LegacyLogin);
             }
             return Ok(StepOutcome::NeedMoreData);
         }
@@ -381,6 +400,9 @@ impl NetStateMachine {
         if let ClientPacket::ClientVersionReport { ref version } = pkt
             && let Ok(parsed) = version.parse::<ClientVersion>()
         {
+            if parsed < MIN_CLIENT_VERSION {
+                return Err(NetError::ClientTooOld { version: parsed });
+            }
             self.version = Some(parsed);
             self.packet_table = PacketLengthTable::for_version(parsed);
         }
@@ -595,5 +617,113 @@ mod tests {
             assert_eq!(pkts[i], ClientPacket::CreateCharacter(creation.clone()));
             assert!(matches!(pkts[i + 1], ClientPacket::Ping { sequence: 7 }));
         }
+    }
+
+    fn account_login() -> Vec<u8> {
+        encode_client_packet(&ClientPacket::AccountLogin {
+            username: "hero".to_string(),
+            password: "pass".to_string(),
+            next_login_key: 0,
+        })
+        .expect("encode 0x80")
+    }
+
+    /// RFC-0036: a client older than `7.0.18.0` is refused at its `0xEF` seed; `7.0.18.0` is
+    /// served.
+    #[test]
+    fn a_client_older_than_7_0_18_is_refused_at_its_seed() {
+        let seed_of = |version| {
+            encode_client_packet(&ClientPacket::SeedExtended {
+                seed: 0x7F00_0001,
+                version,
+            })
+            .expect("encode 0xEF")
+        };
+        let version = ClientVersion::new(7, 0, 17, 0);
+        let mut old = NetStateMachine::new(EncryptionPolicy::UnencryptedOnly);
+        assert_eq!(
+            old.feed_bytes(&seed_of(version)),
+            Err(NetError::ClientTooOld { version })
+        );
+
+        let mut oldest = NetStateMachine::new(EncryptionPolicy::UnencryptedOnly);
+        let pkts = oldest
+            .feed_bytes(&seed_of(MIN_CLIENT_VERSION))
+            .expect("7.0.18.0 is served");
+        assert!(matches!(
+            pkts[..],
+            [ClientPacket::SeedExtended { version, .. }] if version == MIN_CLIENT_VERSION
+        ));
+        assert_eq!(oldest.state(), ProtocolState::LoginAwaitingAccount);
+    }
+
+    /// RFC-0036: a raw seed followed by `0x80`, plain or encrypted, is a login from a client
+    /// older than `6.0.5.0`, whatever the encryption policy.
+    #[test]
+    fn a_raw_seed_then_0x80_is_a_legacy_login_and_is_refused() {
+        let seed = 0x7F00_0001u32;
+        let mut encrypted = account_login();
+        LoginCipher::new(seed, LoginKeys::compute(5, 0, 0)).apply_in_place(&mut encrypted);
+        for policy in [EncryptionPolicy::UnencryptedOnly, EncryptionPolicy::Auto] {
+            for login in [account_login(), encrypted.clone()] {
+                let mut sm = NetStateMachine::new(policy);
+                let mut wire = seed.to_be_bytes().to_vec();
+                wire.extend_from_slice(&login);
+                assert_eq!(
+                    sm.feed_bytes(&wire),
+                    Err(NetError::LegacyLogin),
+                    "{policy:?}"
+                );
+            }
+        }
+    }
+
+    /// RFC-0036: a `0xBD` in game that reports a version older than `7.0.18.0` is refused.
+    #[test]
+    fn a_0xbd_older_than_7_0_18_is_refused_in_game() {
+        let mut sm = NetStateMachine::new(EncryptionPolicy::UnencryptedOnly);
+        let auth = 0x0102_0304u32;
+        let mut wire = auth.to_be_bytes().to_vec();
+        wire.extend(
+            encode_client_packet(&ClientPacket::GameServerLogin {
+                auth_id: auth,
+                username: "u".to_string(),
+                password: "p".to_string(),
+            })
+            .expect("encode 0x91"),
+        );
+        assert_eq!(sm.feed_bytes(&wire).expect("feed auth + 0x91").len(), 1);
+        let report = |version: &str| {
+            encode_client_packet(&ClientPacket::ClientVersionReport {
+                version: version.to_string(),
+            })
+            .expect("encode 0xBD")
+        };
+        assert_eq!(sm.feed_bytes(&report("7.0.18.0")).map(|p| p.len()), Ok(1));
+        assert_eq!(
+            sm.feed_bytes(&report("7.0.17.0")),
+            Err(NetError::ClientTooOld {
+                version: ClientVersion::new(7, 0, 17, 0)
+            })
+        );
+    }
+
+    /// RFC-0036: with the default [`crate::NetConfig`], the official client's encrypted `0x80` is
+    /// refused at once, not after it reaches the game server.
+    #[test]
+    fn the_default_policy_refuses_an_encrypted_login() {
+        let policy = crate::NetConfig::default().encryption_policy;
+        let version = ClientVersion::new(7, 0, 103, 2);
+        let seed = 0x7F00_0001;
+        let mut wire = encode_client_packet(&ClientPacket::SeedExtended { seed, version })
+            .expect("encode 0xEF");
+        let mut login = account_login();
+        LoginCipher::new(seed, LoginKeys::from_version(version)).apply_in_place(&mut login);
+        wire.extend_from_slice(&login);
+        let mut sm = NetStateMachine::new(policy);
+        assert_eq!(
+            sm.feed_bytes(&wire),
+            Err(NetError::EncryptionPolicyRejected { policy })
+        );
     }
 }

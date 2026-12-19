@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-11)
 - **Amends:** [RFC-0012](0012-accounts-and-characters.md) §4 (five slots; a character is made on the creation screen, not on the first `0x5D`)
-- **Amended by:** [RFC-0015](0015-skills.md) §2 (the starting skills chosen on the screen are kept)
+- **Amended by:** [RFC-0015](0015-skills.md) §2 (the starting skills chosen on the screen are kept), [RFC-0036](0036-clients-served.md) §1 (no client older than 7.0.18 reaches the creation screen)
 - **Owner:** `uo-world` (creation screen handlers, appearance rules), `uo-ecsr` (`CharacterLook`, `DeleteCharacter`), `uo-protocol` (`0x00`/`0xF8`, `0x83`, `0x85`, `0x86`, `0x53`, `0x2E`), `uo-db` (op-log code 107)
 - **Depends on:** RFC-0012 (accounts and characters), RFC-0008 (op-log)
 
@@ -20,6 +20,9 @@ RFC-0012 bound one character to each account. Its first `0x5D` made the characte
 ### 2. Creating a character (`0x00` and `0xF8`)
 
 - Clients from 7.0.16 on send `0xF8` (106 bytes, four skills); older ones send `0x00` (104 bytes, three skills). Both decode to one `CharacterCreation`.
+
+  > Amended by [RFC-0036](0036-clients-served.md) §1: the shard serves clients from 7.0.18 only, which send a 106-byte `0xF8`. Before 7.0.18, ClassicUO sends `0xF8` at 104 bytes (from 7.0.16) or `0x00`; `uo-protocol` still decodes both.
+
 - The shard ignores the slot the client asks for and uses the account's first free slot. With none free it disconnects (the screen never offers creation then).
 - The name is tidied (trimmed, single spaces) and must be 2 to 16 ASCII letters in at most three words. Otherwise `0x53` popup `NameInvalid` (`0x0A`). A name another character on the shard already has, ignoring case, gets `CharacterExists` (`0x02`). After a popup the client goes back to the login screen.
 - The look is settled by `appearance::settle_look`, so a tampered client can only make what the real screen could:
