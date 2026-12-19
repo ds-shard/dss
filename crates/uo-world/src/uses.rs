@@ -22,7 +22,7 @@ use crate::food::{self, Potion};
 use crate::healing::{self, Outcome};
 use crate::items::ItemType;
 use crate::targeting::{Picked, Purpose};
-use crate::{ShardState, crafting, gains, harvest, weapons};
+use crate::{ShardState, crafting, gains, harvest, smelting, weapons};
 
 /// How far, in tiles, an item on the ground may be from the player who uses it (ModernUO
 /// `Bandage.Range` before Age of Shadows).
@@ -50,6 +50,8 @@ pub(crate) enum ItemUse {
     Harvest(harvest::Resource),
     /// A carpentry tool: opens the craft menu (RFC-0028 §3).
     Carpentry,
+    /// Ore: asks for the forge to smelt it at (RFC-0028 §4).
+    Ore,
 }
 
 /// What an item of `graphic` named `name` does when used, if anything.
@@ -58,6 +60,7 @@ pub(crate) fn use_of(graphic: u16, name: &str) -> Option<ItemUse> {
         // Clean bandages, both ways round.
         0x0E21 | 0x0EE9 => Some(ItemUse::Bandage),
         _ if crafting::is_carpentry_tool(graphic) => Some(ItemUse::Carpentry),
+        _ if smelting::is_ore(graphic) => Some(ItemUse::Ore),
         _ => match harvest::tool_of(graphic) {
             Some(resource) => Some(ItemUse::Harvest(resource)),
             None => other_use_of(graphic, name),
@@ -174,6 +177,7 @@ impl ShardState {
                 self.use_harvest_tool(session, own, item, resource).await;
             }
             ItemUse::Carpentry => self.use_carpentry_tool(session, own, item).await,
+            ItemUse::Ore => self.use_ore(session, own, item).await,
         }
         true
     }

@@ -2,7 +2,8 @@
 //!
 //! A mobile carries its body, what it wears but its bank box, everything inside those, and what
 //! it holds on the cursor. Every pile weighs its type's weight times its amount, except gold,
-//! which weighs a fiftieth of a stone a coin, rounded up per pile (ModernUO's 0.02 a coin). The
+//! which weighs a fiftieth of a stone a coin, rounded up per pile (ModernUO's 0.02 a coin), and
+//! iron ingots, a tenth of a stone each, rounded up per pile (ModernUO's 0.1). The
 //! status bar shows the total and the gold among it; more than the strength allows makes every
 //! step cost stamina, and a backpack holds at most [`BACKPACK_MAX_WEIGHT`] stones.
 
@@ -10,6 +11,7 @@ use uo_ecsr::{EcsrWorld, ItemStack};
 use uo_types::{Layer, Serial};
 
 use crate::loot::GOLD;
+use crate::smelting;
 
 /// What a body weighs on its own, in stones (ModernUO `Mobile.BodyWeight`).
 pub(crate) const BODY_WEIGHT: u32 = 14;
@@ -116,6 +118,8 @@ pub(crate) fn pile_weight(stack: &ItemStack) -> u32 {
     let amount = u32::from(stack.amount.max(1));
     if is_gold(stack) {
         (amount * 2).div_ceil(100)
+    } else if stack.item_type.as_deref() == Some(smelting::INGOT) {
+        amount.div_ceil(10)
     } else {
         u32::from(stack.weight) * amount
     }

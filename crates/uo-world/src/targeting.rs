@@ -45,6 +45,11 @@ pub(crate) enum Purpose {
         /// The pet spoken to by name, or `None` for all of them.
         pet: Option<Serial>,
     },
+    /// Smelting the ore `ore` at the forge picked (RFC-0028 §4).
+    Smelt {
+        /// The ore double-clicked.
+        ore: Serial,
+    },
 }
 
 /// A target cursor a session has out.
@@ -174,6 +179,7 @@ impl ShardState {
             Purpose::PetOrder { attack, pet } => {
                 self.pet_order_target(session, attack, pet, picked).await;
             }
+            Purpose::Smelt { ore } => self.smelt_target(session, ore, picked).await,
         }
     }
 
