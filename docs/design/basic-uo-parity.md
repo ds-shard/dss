@@ -112,7 +112,7 @@ Depends on: front 6 for gold in trades.
 
 Delivers mining and lumberjacking (a tool targeting a tile, resources per area that refill), and crafting with the classic menu (smithing, tailoring, carpentry) through skill checks.
 
-Depends on: fronts 3, 4 and 8.
+Depends on: fronts 3, 4 and 8. Designed in RFC-0028.
 
 ## Outside the minimum
 
