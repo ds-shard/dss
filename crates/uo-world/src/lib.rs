@@ -37,6 +37,7 @@ mod accounts;
 mod appearance;
 mod armor;
 mod bank;
+mod blacksmithy;
 mod bodies;
 pub mod chronicler;
 mod combat;
@@ -11782,6 +11783,164 @@ mod tests {
                     && made.item_type == "Stool" && made.into == pack
         ));
         assert!(state.world.contains(stool));
+        Ok(())
+    }
+
+    /// Basic parity front 15, RFC-0028 §5: a smith's hammer opens the blacksmithy menu only by an
+    /// anvil and a forge; a dagger, sure at 50.0 Blacksmithy, uses three ingots after the craft's
+    /// time and lands in the backpack through a logged `Craft`.
+    #[tokio::test]
+    async fn a_smith_makes_a_dagger_from_ingots_at_an_anvil_and_a_forge() -> Result<(), String> {
+        let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+        let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+        let (tx, mut rx) = mpsc::channel(65_536);
+        let mut state = ShardState::new(
+            ShardConfig::default(),
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence {
+                db: Some(db),
+                world,
+                tick,
+            },
+        );
+        let session = SessionId(9);
+        state.sessions.entry(session).or_default().account = Some(7);
+        let mut request = creation("Jo");
+        request.skills = vec![(blacksmithy::BLACKSMITH, 50), (1, 50), (2, 0), (3, 0)];
+        state.handle_create_character(session, request).await;
+        let jo = *state
+            .session_to_serial
+            .get(&session)
+            .ok_or("the smith is in the world")?;
+        let pack = state.worn_backpack(jo).ok_or("a backpack")?;
+        let me = state.world.mobile_snapshot(jo).map_err(|e| e.to_string())?;
+        let find = |state: &ShardState, graphic: u16| {
+            state
+                .world
+                .items_in_container(pack)
+                .unwrap_or_default()
+                .into_iter()
+                .find(|&item| state.world.item_graphic(item) == Ok(graphic))
+        };
+        let hammer =
+            find(&state, blacksmithy::HAMMER_GRAPHIC).ok_or("a smith starts with a hammer")?;
+        assert!(state.ensure_builtin_type(smelting::INGOT));
+        let ingots = state
+            .apply_command(GameCommand::Gather {
+                mobile: jo,
+                item_type: smelting::INGOT.to_string(),
+                amount: 5,
+                into: pack,
+                joins: None,
+                at: Point3D::new(60, 80, 0),
+            })
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("ingots")?;
+        let sent = |rx: &mut mpsc::Receiver<NetCommand>| {
+            let mut packets = Vec::new();
+            while let Ok(command) = rx.try_recv() {
+                if let NetCommand::Send {
+                    session: to,
+                    packet,
+                } = command
+                    && to == session
+                {
+                    packets.push(packet);
+                }
+            }
+            packets
+        };
+        let said = |packets: &[ServerPacket]| -> Vec<String> {
+            packets
+                .iter()
+                .filter_map(|packet| match packet {
+                    ServerPacket::UnicodeMessage { text, .. } => Some(text.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let menu_of = |packets: &[ServerPacket]| {
+            packets.iter().find_map(|packet| match packet {
+                ServerPacket::CompressedGump {
+                    serial,
+                    gump_id: crafting::CRAFT_GUMP,
+                    layout,
+                    ..
+                } if *serial == jo => Some(layout.clone()),
+                _ => None,
+            })
+        };
+        let press = |button: u32| ClientPacket::GumpResponse {
+            serial: jo,
+            gump_id: crafting::CRAFT_GUMP,
+            button,
+            switches: Vec::new(),
+            texts: Vec::new(),
+        };
+        let version = ClientVersion::DEFAULT_CLASSIC_UO;
+        sent(&mut rx);
+
+        // Away from an anvil and a forge the hammer only says so.
+        state.handle_double_click(session, hammer, false).await;
+        let packets = sent(&mut rx);
+        assert!(menu_of(&packets).is_none());
+        assert!(said(&packets).contains(&blacksmithy::NOT_NEAR.to_string()));
+
+        for (item_type, graphic, dx) in [("Anvil", 0x0FAF, 1), ("Forge", 0x0FB1, 2)] {
+            state
+                .apply_command(GameCommand::DefineItemType {
+                    item_type: item_type.to_string(),
+                    name: item_type.to_lowercase(),
+                    graphic,
+                    hue: 0,
+                    weight: 255,
+                })
+                .map_err(|e| format!("{e:?}"))?;
+            state
+                .apply_command(GameCommand::SpawnItem {
+                    item_type: item_type.to_string(),
+                    facet: me.facet,
+                    at: Point3D::new(me.pos.x + dx, me.pos.y, me.pos.z),
+                    amount: 1,
+                    hue: None,
+                })
+                .map_err(|e| format!("{e:?}"))?;
+        }
+
+        // By them it opens on ringmail; bladed is the sixth category, the dagger its third.
+        state.handle_double_click(session, hammer, false).await;
+        let layout = menu_of(&sent(&mut rx)).ok_or("the blacksmithy menu")?;
+        assert!(layout.contains("1044002"), "the blacksmithy title");
+        state.handle_packet(session, version, press(36)).await;
+        let layout = menu_of(&sent(&mut rx)).ok_or("the bladed weapons")?;
+        assert!(layout.contains("1023921"), "the dagger");
+        state.handle_packet(session, version, press(16)).await;
+        for _ in 0..=crafting::CRAFT_DELAY_TICKS {
+            state.run_tick(0.05).await;
+        }
+        let layout = menu_of(&sent(&mut rx)).ok_or("the menu again")?;
+        assert!(layout.contains("1044154"), "you create the item");
+        let dagger = find(&state, 0x0F52).ok_or("a dagger in the pack")?;
+        assert!(weapons::weapon_of(0x0F52).is_some());
+        assert_eq!(state.world.amount_of(ingots), Ok(2));
+
+        let db = state.db.as_ref().ok_or("a database")?;
+        let crafts: Vec<GameCommand> = db
+            .commands_after(0)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|logged| logged.record.command)
+            .filter(|command| matches!(command, GameCommand::Craft { .. }))
+            .collect();
+        assert!(matches!(
+            crafts.as_slice(),
+            [GameCommand::Craft { mobile, used, made: Some(made) }]
+                if *mobile == jo && used.len() == 1 && used[0].amount == 3
+                    && made.item_type == "Dagger"
+        ));
+        assert!(state.world.contains(dagger));
         Ok(())
     }
 

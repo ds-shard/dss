@@ -27,7 +27,7 @@ use crate::creatures::mix;
 use crate::items::ItemType;
 use crate::targeting::{Picked, Purpose};
 use crate::{ShardState, weight};
-use crate::{containers, crafting, smelting};
+use crate::{blacksmithy, containers, crafting, smelting};
 
 /// Zero-based id of Lumberjacking.
 pub(crate) const LUMBERJACKING: u8 = 44;
@@ -421,11 +421,12 @@ pub(crate) fn swing_sound(resource: Resource, mobile: Serial, tick: u64) -> u16 
 
 /// A tool a new character finds in its pack for a starting skill (ModernUO
 /// `CharacterCreation`): a pickaxe for Mining, a hatchet for Lumberjacking, a saw for
-/// Carpentry.
-pub(crate) const STARTER_TOOLS: [(u8, &str); 3] = [
+/// Carpentry, a smith's hammer for Blacksmithy.
+pub(crate) const STARTER_TOOLS: [(u8, &str); 4] = [
     (MINING, "Pickaxe"),
     (LUMBERJACKING, "Hatchet"),
     (crafting::CARPENTRY, "Saw"),
+    (blacksmithy::BLACKSMITH, blacksmithy::HAMMER),
 ];
 
 /// The built-in item types of gathering: the resources and the starter tools, defined when the
