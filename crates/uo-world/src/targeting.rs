@@ -29,6 +29,13 @@ pub(crate) enum Purpose {
     },
     /// Taming the creature picked (RFC-0032 §2).
     Tame,
+    /// Gathering `resource` with the tool `tool` where the player picks (RFC-0028 §1).
+    Harvest {
+        /// The tool double-clicked.
+        tool: Serial,
+        /// What it gathers.
+        resource: crate::harvest::Resource,
+    },
     /// Inviting the player picked to the party of the one who asked (RFC-0030 §3).
     PartyInvite,
     /// Sending pets after the mobile picked (RFC-0032 §3).
@@ -160,6 +167,9 @@ impl ShardState {
         match pending.purpose {
             Purpose::Bandage { bandage } => self.bandage_target(session, bandage, picked).await,
             Purpose::Tame => self.tame_target(session, picked).await,
+            Purpose::Harvest { tool, resource } => {
+                self.harvest_target(session, tool, resource, picked).await;
+            }
             Purpose::PartyInvite => self.party_invite_target(session, picked).await,
             Purpose::PetOrder { attack, pet } => {
                 self.pet_order_target(session, attack, pet, picked).await;

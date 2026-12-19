@@ -302,6 +302,23 @@ pub enum GameCommand {
         /// Its partner.
         second: TradeSide,
     },
+    /// A player gathers a resource into its backpack (RFC-0028 §2): ore it mined or logs it
+    /// chopped. The shard already checked the tile, the bank and the skill, and picked the
+    /// stack the units join (or the spot of a new one), so a replay neither looks nor rolls.
+    Gather {
+        /// The player.
+        mobile: Serial,
+        /// The resource's item type.
+        item_type: String,
+        /// Units gathered (at least 1).
+        amount: u16,
+        /// The container they go into, its backpack.
+        into: Serial,
+        /// The stack they join, if any.
+        joins: Option<Serial>,
+        /// Where a new stack lies in the container's gump, in gump pixels.
+        at: Point3D,
+    },
     /// The shard defines an item type, or redefines it, from its configuration (RFC-0021).
     /// Every item of the type shares its name, graphic, hue and weight.
     DefineItemType {
@@ -1013,6 +1030,7 @@ impl GameCommand {
             | Self::Hide { mobile, .. }
             | Self::Reveal { mobile }
             | Self::Buy { buyer: mobile, .. }
+            | Self::Gather { mobile, .. }
             | Self::Sell { seller: mobile, .. }
             | Self::Trade {
                 first: TradeSide { mobile, .. },
