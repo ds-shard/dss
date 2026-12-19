@@ -357,7 +357,7 @@ Each leaf uses the same fields:
 
 ### 10.2 Swings
 
-- **Timing:** `swing_ticks(stamina, speed)` = ModernUO pre-AOS `15000 / ((stam + 100) × speed)` s at 20 Hz: bare hands every 30 ticks at 100 stamina, 60 at none.
+- **Timing:** `swing_ticks(stamina, speed)` = ModernUO pre-AOS `15000 / ((stam + 100) × speed)` s at 20 Hz, slowed to half pace (`SWING_PACE_PERCENT`): bare hands every 60 ticks at 100 stamina, 120 at none.
 - **Decides:** hit chance `(attack + 50) / (2 × (defend + 50))` in skill points, each side using its wielded weapon's skill, at least 2 % (`MIN_HIT_CHANCE`). Damage: weapon range × `(tactics + 50) / 100` + `strength / 25`, halved unless a person strikes a creature, then armor at the struck body part absorbs half to all of its rating, at least 1 left.
 - **Wire:** `0x2F` swing to the attacker, `0x6E` animation, `0x0B` damage numbers, `0xA1` hits (exact to the defender, out of 25 to others), `0x54` sounds, flinch.
 - **Kept:** `Strike` carries the rolled damage; replays never roll.

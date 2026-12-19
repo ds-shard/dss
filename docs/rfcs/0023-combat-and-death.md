@@ -36,7 +36,7 @@ A miss changes nothing in the world, so it is not a command: the attacker swings
 - its combatant is in the spatial grid (online), on its facet, within `MELEE_REACH`, with hits left;
 - its swing is due. A swing that is due while the target is out of reach waits for it, so a player who closes in strikes at once.
 
-After a swing the next one is due `swing_ticks(stamina, speed)` later: `300000 / ((stamina + 100) × speed)` ticks at 20 Hz, ModernUO's pre-AOS delay, where `speed` is the wielded weapon's (§7). Bare hands have speed 50: 1.5 s at 100 stamina and 3 s at none. Rolls come from a hash of the attacker's serial and the tick, as the wander planner's do:
+After a swing the next one is due `swing_ticks(stamina, speed)` later: ModernUO's pre-AOS delay, `300000 / ((stamina + 100) × speed)` ticks at 20 Hz, where `speed` is the wielded weapon's (§7), slowed by `SWING_PACE_PERCENT` (50: every swing takes twice as long, so a fight lasts long enough to follow; a shard choice, not parity). Bare hands have speed 50: 3 s at 100 stamina and 6 s at none. Rolls come from a hash of the attacker's serial and the tick, as the wander planner's do:
 
 - **To hit:** `(attack + 50) / (2 × (defend + 50))` in whole skill points, at least 2 %, where each side uses the skill of the weapon it wields (§7), Wrestling (id 43) for bare hands.
 - **Damage:** the wielded weapon's range (1 to 8 for bare hands), scaled by Tactics (id 27) as `× (tactics + 50) / 100` and plus `strength / 25`, then halved unless a person (a character or a guest) strikes a creature, as ModernUO's pre-AOS `ComputeDamage` does, and at least 1.
