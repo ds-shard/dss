@@ -465,6 +465,21 @@ pub(crate) fn execute(
             .despawn_creature(*mobile)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::Poison { mobile, level, .. } => {
+            poison(world, *mobile, *level).map_err(|err| failed(command, &err))?;
+            Ok(None)
+        }
+        GameCommand::PoisonDamage { mobile, damage } => {
+            poison_damage(world, *mobile, *damage).map_err(|err| failed(command, &err))
+        }
+        GameCommand::CurePoison { actor, mobile } => {
+            living(world, *actor).map_err(|err| failed(command, &err))?;
+            match world.cure(*mobile) {
+                Ok(true) => Ok(None),
+                Ok(false) => Err(failed(command, &"not poisoned")),
+                Err(err) => Err(failed(command, &err)),
+            }
+        }
         GameCommand::SpawnMirrorSpirit {
             name,
             body,
@@ -963,6 +978,48 @@ fn strike(
         return Ok(None);
     }
     world.kill(defender).map(Some)
+}
+
+/// Poisons a living `mobile` at `level` (RFC-0029 §1). Refused past
+/// [`uo_ecsr::POISON_LEVEL_MAX`], or when a poison as strong or stronger is already in it.
+fn poison(world: &mut EcsrWorld, mobile: Serial, level: u8) -> Result<(), String> {
+    living(world, mobile).map_err(|err| err.to_string())?;
+    if level > uo_ecsr::POISON_LEVEL_MAX {
+        return Err(format!("poison level {level} is out of range"));
+    }
+    if world
+        .poison_of(mobile)
+        .is_some_and(|current| current >= level)
+    {
+        return Err("a poison as strong is already active".to_string());
+    }
+    world.poison(mobile, level).map_err(|err| err.to_string())?;
+    Ok(())
+}
+
+/// One pulse of poison (RFC-0029 §2): a poisoned, living `mobile` loses `damage` hits. A pulse
+/// that leaves no hits kills it and returns its corpse.
+fn poison_damage(
+    world: &mut EcsrWorld,
+    mobile: Serial,
+    damage: u16,
+) -> Result<Option<Serial>, String> {
+    living(world, mobile).map_err(|err| err.to_string())?;
+    if world.poison_of(mobile).is_none() {
+        return Err("not poisoned".to_string());
+    }
+    let hits = world.vitals_of(mobile).map_err(|err| err.to_string())?.hits;
+    if hits == 0 {
+        return Err("no hits left".to_string());
+    }
+    let left = hits.saturating_sub(damage);
+    world
+        .set_hits(mobile, left)
+        .map_err(|err| err.to_string())?;
+    if left > 0 {
+        return Ok(None);
+    }
+    world.kill(mobile).map(Some).map_err(|err| err.to_string())
 }
 
 /// Brings a ghost back with a tenth of its maximum hits (RFC-0023 §6).
