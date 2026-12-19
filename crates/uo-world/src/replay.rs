@@ -638,6 +638,7 @@ mod tests {
             count: 3,
             loot: Vec::new(),
             stats: None,
+            poison: None,
         }];
         // Nobody near: they appear, but stand still.
         state.run_tick(0.05).await;
