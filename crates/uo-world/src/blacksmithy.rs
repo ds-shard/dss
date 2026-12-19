@@ -12,9 +12,9 @@
 
 use uo_types::{Facet, Serial};
 
-use crate::ShardState;
 use crate::crafting::{Category, CraftSystem, recipe};
 use crate::smelting::{self, INGOT};
+use crate::state::ShardState;
 
 /// Zero-based id of Blacksmithy.
 pub(crate) const BLACKSMITH: u8 = 7;

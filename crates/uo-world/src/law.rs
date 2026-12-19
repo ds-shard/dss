@@ -16,6 +16,11 @@ use uo_ecsr::{EcsrWorld, MURDERER_COUNT, Temper};
 use uo_types::{Facet, Notoriety, Point3D, Serial};
 
 use crate::bodies::BodyKind;
+use tracing::warn;
+use uo_ecsr::{GameCommand, MobileSnapshot};
+
+use crate::DEFAULT_AOI_RANGE;
+use crate::state::ShardState;
 
 /// Ticks a criminal act keeps its doer a criminal: 2 minutes at 20 ticks a second, renewed by
 /// each new act (ModernUO `Mobile.ExpireCriminalDelay`).
@@ -423,6 +428,136 @@ impl Law {
             keep
         });
         expired
+    }
+}
+
+impl ShardState {
+    /// How `target` looks to `viewer`, or to a bystander with `None` (RFC-0027).
+    pub(crate) fn notoriety_for(&self, viewer: Option<Serial>, target: Serial) -> Notoriety {
+        self.law.notoriety(&self.world, viewer, target, self.tick)
+    }
+
+    /// Redraws each of `mobiles` (`0x77`) for everyone who sees it, its own player included,
+    /// after its notoriety may have changed (RFC-0027).
+    pub(crate) async fn refresh_notoriety(&self, mobiles: &BTreeSet<Serial>) {
+        // A pet looks like its master (RFC-0032 §1), so it is redrawn with it.
+        let mobiles: BTreeSet<Serial> = mobiles
+            .iter()
+            .flat_map(|&mobile| std::iter::once(mobile).chain(self.world.pets_of(mobile)))
+            .collect();
+        for &mobile in &mobiles {
+            let Ok(snapshot) = self.world.mobile_snapshot(mobile) else {
+                continue;
+            };
+            for seer in self
+                .world
+                .mobiles_in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE)
+            {
+                if let Some(&session) = self.serial_to_session.get(&seer)
+                    && self.sees(seer, &snapshot)
+                {
+                    let moving = self.moving_packet(&snapshot, seer);
+                    self.send_packet(session, moving).await;
+                }
+            }
+        }
+    }
+
+    /// `attacker` attacks or swings at `defender` (RFC-0027): the law weighs it.
+    pub(crate) async fn harm(&mut self, attacker: Serial, defender: Serial) {
+        let act = self.law.attack(&self.world, attacker, defender, self.tick);
+        self.after_act(attacker, act, Some(defender)).await;
+    }
+
+    /// Tells `doer` and those around what its act changed (RFC-0027): a new criminal hears so
+    /// and turns gray, a crime in a guarded area lets guards be called on it for 15 seconds,
+    /// and a new fight redraws both sides.
+    pub(crate) async fn after_act(&mut self, doer: Serial, act: Act, other: Option<Serial>) {
+        if act.became_criminal {
+            self.tell_mobile(doer, "You've committed a criminal act!!")
+                .await;
+        }
+        if act.criminal {
+            let in_town = |serial: Serial| {
+                self.world.mobile_snapshot(serial).is_ok_and(|snapshot| {
+                    guarded(&self.config.guarded, snapshot.facet, snapshot.pos)
+                })
+            };
+            if (in_town(doer) || other.is_some_and(in_town))
+                && self.law.make_callable(doer, self.tick)
+            {
+                self.tell_mobile(doer, "Guards can now be called on you!")
+                    .await;
+            }
+        }
+        if act.became_criminal || act.new_aggression {
+            let mut changed = BTreeSet::from([doer]);
+            changed.extend(other);
+            self.refresh_notoriety(&changed).await;
+        }
+    }
+
+    /// `victim` died (RFC-0027): each person whose crime against it was fresh is counted a
+    /// murder (`CountMurder`), as if the victim reported it, and the fight is over for everyone
+    /// in it.
+    pub(crate) async fn judge_death(&mut self, victim: Serial, murderers: &[Serial]) {
+        for &murderer in murderers {
+            if self
+                .apply_command(GameCommand::CountMurder { murderer, victim })
+                .is_err()
+            {
+                continue;
+            }
+            self.tell_mobile(murderer, "You have been reported for murder!")
+                .await;
+            if self.world.murders(murderer) == uo_ecsr::MURDERER_COUNT {
+                self.tell_mobile(murderer, "You are now known as a murderer!")
+                    .await;
+            }
+        }
+        let fighters = self.law.end_fights(victim);
+        self.refresh_notoriety(&fighters).await;
+    }
+
+    /// Plays the law for one tick (RFC-0027): redraws whoever stopped being a criminal or
+    /// stopped fighting someone, tells whoever guards can no longer be called on, and sends
+    /// away the guards whose work is done (`DespawnCreature`).
+    pub(crate) async fn run_law(&mut self) {
+        let expired = self.law.expire(self.tick);
+        let mut changed: BTreeSet<Serial> = expired.criminals.into_iter().collect();
+        for (attacker, defender) in expired.aggressions {
+            changed.insert(attacker);
+            changed.insert(defender);
+        }
+        self.refresh_notoriety(&changed).await;
+        for mobile in expired.calls {
+            self.tell_mobile(mobile, "Guards can no longer be called on you.")
+                .await;
+        }
+        for guard in self.guards.dismissed(&self.world, self.tick) {
+            self.remove_from_others_view(guard).await;
+            if let Err(rejection) =
+                self.apply_command(GameCommand::DespawnCreature { mobile: guard })
+            {
+                warn!(%guard, ?rejection, "guard not dismissed");
+            }
+        }
+    }
+
+    /// Tells a murderer who just walked into a guarded area that guards can be called on it.
+    pub(crate) async fn warn_murderer_entering(
+        &self,
+        mobile: Serial,
+        (facet, pos): (Facet, Point3D),
+        now: &MobileSnapshot,
+    ) {
+        if is_murderer(&self.world, mobile)
+            && !guarded(&self.config.guarded, facet, pos)
+            && guarded(&self.config.guarded, now.facet, now.pos)
+        {
+            self.tell_mobile(mobile, "Guards can now be called on you!")
+                .await;
+        }
     }
 }
 

@@ -1,0 +1,123 @@
+//! The shard's configuration: every knob `uo-server` reads from its TOML.
+
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use uo_data::ClientData;
+use uo_db::Retention;
+use uo_net::NetConfig;
+use uo_types::{Facet, Point3D};
+
+use crate::DEFAULT_SPAWN_POS;
+use crate::accounts::SeedAccount;
+use crate::creatures::CreatureSpawn;
+use crate::history::TimelineStart;
+use crate::items::{ItemPlacement, ItemType};
+use crate::law::GuardedArea;
+use crate::npcs::NpcSpawn;
+use crate::sky::SkyConfig;
+
+/// Configuration for booting a `uo-world` shard instance.
+#[derive(Debug, Clone)]
+pub struct ShardConfig {
+    /// Human-readable shard name advertised in `0xA8` ServerList and welcome messages.
+    pub shard_name: String,
+    /// Underlying `uo-net` TCP listener configuration.
+    pub net: NetConfig,
+    /// Optional public IPv4 address advertised in `0xA8` and `0x8C`.
+    ///
+    /// When `None`, uses the bound IPv4 address (or `127.0.0.1` if bound to `0.0.0.0` or IPv6).
+    pub advertise_ip: Option<Ipv4Addr>,
+    /// Fixed deterministic simulation tick interval (default: 50 ms / 20 Hz).
+    pub tick_interval: Duration,
+    /// Most ticks run back-to-back to catch up after the loop falls behind wall time; beyond
+    /// that the missed ticks are skipped and logged (RFC-0008 §1).
+    pub max_catch_up_ticks: u32,
+    /// When `true`, accepts a non-zero `0x91` `auth_id` even if no prior `0xA0` relay issued it.
+    /// With a database the password is still checked, on that `0x91`.
+    pub dev_accept_any_auth: bool,
+    /// With a database, whether a login with an unknown account name creates that account with
+    /// the password it gave (RFC-0012). When `false`, only accounts created beforehand (for
+    /// example with `uo-server --add-account`) can log in. Without a database there are no
+    /// accounts: any name and password enter as a guest whose character leaves with its session.
+    pub auto_create_accounts: bool,
+    /// Client terrain (map, statics, tiledata). `None` keeps the legacy flat world where every
+    /// step is accepted at constant Z.
+    pub terrain: Option<Arc<ClientData>>,
+    /// SQLite world database. When set, the world is loaded from it at boot, autosaved every
+    /// [`Self::autosave_interval`] and saved on shutdown.
+    pub db_path: Option<PathBuf>,
+    /// Period between autosaves when [`Self::db_path`] is set.
+    pub autosave_interval: Duration,
+    /// Facet and tile where new characters appear. With terrain, Z is snapped to the highest
+    /// standable surface of that tile.
+    pub spawn: (Facet, Point3D),
+    /// Which timeline branch the shard boots on, and whether it first rewinds to a past tick
+    /// (RFC-0008 phase 4b). Needs [`Self::db_path`] when anything is set.
+    pub timeline: TimelineStart,
+    /// How much op-log history the shard keeps (RFC-0008 phase 4c): applied at boot and after
+    /// every autosave. `None` keeps everything. Defaults to a week of whole history, then one
+    /// checkpoint world per day.
+    pub history_retention: Option<Retention>,
+    /// Spawn rules of the creatures the shard plays by itself (RFC-0019). Empty by default.
+    pub creatures: Vec<CreatureSpawn>,
+    /// Item types the shard defines (RFC-0021). Empty by default.
+    pub item_types: Vec<ItemType>,
+    /// Items the shard keeps lying on the ground, by type (RFC-0021). Empty by default.
+    pub items: Vec<ItemPlacement>,
+    /// Where guards answer a "guards" call (RFC-0027). Empty by default: no guards anywhere.
+    /// [`GuardedArea::britain`] gives Britain.
+    pub guarded: Vec<GuardedArea>,
+    /// People the shard keeps at their posts, bankers among them (RFC-0026). Empty by default.
+    pub npcs: Vec<NpcSpawn>,
+    /// Accounts and characters made at boot when missing; the characters through logged
+    /// commands, so a replay from the boot checkpoint covers them (a test shard's testers,
+    /// notatree-cuo RFC-0002 §4). Needs [`Self::db_path`] when not empty.
+    pub seed_accounts: Vec<SeedAccount>,
+    /// The season and light the shard shows (RFC-0024 §2): summer and the clock by default.
+    pub sky: SkyConfig,
+    /// Where the tester's box lies, a test aid: a box of bags with tools, resources, weapons,
+    /// armor, bandages, potions, food and gold, with an anvil and a forge beside it, kept full
+    /// (`tester_box.rs`). `None` by default; [`crate::TESTER_BOX_POS`] puts it by the birth tile.
+    pub tester_box: Option<(Facet, Point3D)>,
+}
+
+impl Default for ShardConfig {
+    fn default() -> Self {
+        Self {
+            shard_name: "NotATree UO".to_string(),
+            net: NetConfig::default(),
+            advertise_ip: None,
+            tick_interval: Duration::from_millis(50),
+            max_catch_up_ticks: 5,
+            dev_accept_any_auth: true,
+            auto_create_accounts: true,
+            terrain: None,
+            db_path: None,
+            autosave_interval: Duration::from_secs(300),
+            spawn: (Facet::Felucca, DEFAULT_SPAWN_POS),
+            timeline: TimelineStart::default(),
+            history_retention: Some(Retention::WEEK_THEN_DAILY),
+            creatures: Vec::new(),
+            item_types: Vec::new(),
+            items: Vec::new(),
+            guarded: Vec::new(),
+            npcs: Vec::new(),
+            seed_accounts: Vec::new(),
+            sky: SkyConfig::default(),
+            tester_box: None,
+        }
+    }
+}
+
+impl ShardConfig {
+    /// Creates a [`ShardConfig`] bound to `bind_addr` with default shard settings.
+    #[must_use]
+    pub fn for_bind(bind_addr: SocketAddr) -> Self {
+        let mut cfg = Self::default();
+        cfg.net.bind_addr = bind_addr;
+        cfg
+    }
+}

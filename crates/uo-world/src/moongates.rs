@@ -15,7 +15,7 @@ use uo_net::SessionId;
 use uo_protocol::{GroundItem, ServerPacket, WorldItemLayout};
 use uo_types::{Facet, Point3D, Serial};
 
-use crate::{DEFAULT_AOI_RANGE, ShardState, law};
+use crate::{DEFAULT_AOI_RANGE, law, state::ShardState};
 
 /// The serial of the first gate of the first list; gate `entry` of list `list` is
 /// `FIRST_SERIAL + list * 100 + entry`. Below the doors' `0x7FFF_0000`.

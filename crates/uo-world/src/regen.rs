@@ -19,7 +19,10 @@
 use std::collections::BTreeMap;
 
 use uo_ecsr::{EcsrWorld, GameCommand};
+use uo_protocol::ServerPacket;
 use uo_types::Serial;
+
+use crate::state::ShardState;
 
 /// Ticks between two hits regained: 11 s at 20 ticks a second.
 pub(crate) const HITS_PERIOD: u64 = 220;
@@ -197,6 +200,65 @@ fn mana_period(world: &EcsrWorld, mobile: Serial) -> u64 {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let ticks = (seconds * TICKS_PER_SECOND).round() as u64;
     ticks.clamp(1, MANA_PERIOD_MAX)
+}
+
+impl ShardState {
+    /// Gives back the hits, stamina and mana due this tick (RFC-0023 §10) through `Regenerate`
+    /// commands, and shows them: `0xA1` to everyone who sees a mobile whose hits rose, `0xA3`
+    /// and `0xA2` to its own player for stamina and mana.
+    pub(crate) async fn run_regen(&mut self) {
+        let gains = self.regen.due(&self.world, self.tick);
+        for gain in gains {
+            let Gain {
+                mobile,
+                hits,
+                stam,
+                mana,
+            } = gain;
+            if self
+                .apply_command(GameCommand::Regenerate {
+                    mobile,
+                    hits,
+                    stam,
+                    mana,
+                })
+                .is_err()
+            {
+                continue;
+            }
+            if hits > 0
+                && let Ok(snapshot) = self.world.mobile_snapshot(mobile)
+            {
+                self.announce_hits(&snapshot).await;
+            }
+            let Some(&session) = self.serial_to_session.get(&mobile) else {
+                continue;
+            };
+            let vitals = self.world.vitals_of(mobile).unwrap_or_default();
+            if stam > 0 {
+                self.send_packet(
+                    session,
+                    ServerPacket::UpdateStamina {
+                        serial: mobile,
+                        stam_max: vitals.stam_max,
+                        stam: vitals.stam,
+                    },
+                )
+                .await;
+            }
+            if mana > 0 {
+                self.send_packet(
+                    session,
+                    ServerPacket::UpdateMana {
+                        serial: mobile,
+                        mana_max: vitals.mana_max,
+                        mana: vitals.mana,
+                    },
+                )
+                .await;
+            }
+        }
+    }
 }
 
 #[cfg(test)]

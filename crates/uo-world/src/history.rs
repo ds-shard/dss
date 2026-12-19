@@ -21,7 +21,7 @@ use tracing::info;
 use uo_db::{Branch, DbError, PastWorld, WorldDb};
 use uo_ecsr::{EcsrWorld, WorldSnapshot};
 
-use crate::{ShardConfig, invalid_data};
+use crate::{boot::invalid_data, config::ShardConfig};
 
 /// A world rebuilt at a past tick.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -190,7 +190,10 @@ mod tests {
     use uo_types::{Direction, Facet, Point3D, Serial};
 
     use super::*;
-    use crate::{Persistence, ShardState, build_world, open_db, without_session_mobiles};
+    use crate::{
+        boot::build_world, boot::open_db, state::Persistence, state::ShardState,
+        state::without_session_mobiles,
+    };
 
     fn shard(db: WorldDb, world: EcsrWorld, tick: u64) -> ShardState {
         let (tx, _rx) = mpsc::channel(256);

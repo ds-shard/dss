@@ -111,6 +111,7 @@ fn run_guards(root: &Path) -> Result<(), String> {
     guard_catalog_sync(root)?;
     guard_crate_boundaries(root)?;
     guard_sim_ordered_collections(root)?;
+    guard_source_sizes(root)?;
     guard_gitignore_hygiene(root)?;
     guard_agent_configs(root)?;
     guard_agent_hooks(root)?;
@@ -411,6 +412,71 @@ fn guard_sim_ordered_collections(root: &Path) -> Result<(), String> {
         offenders.sort();
         Err(format!(
             "sim-ordered-collections-guard: use BTreeMap/BTreeSet (or a Vec) in uo-ecsr and uo-world, not HashMap/HashSet (RFC-0008):\n  {}",
+            offenders.join("\n  ")
+        ))
+    }
+}
+
+/// Most lines a Rust source file under `crates/*/src` or `xtask/src` may hold. A system lives in
+/// its own file, so agents working on different systems rarely touch the same one.
+const MAX_SOURCE_LINES: usize = 2_000;
+
+/// Files that were already past [`MAX_SOURCE_LINES`] when the limit came in, each with the most
+/// lines it may hold. A ceiling only goes down: split the file by system, then lower or drop it.
+const SOURCE_SIZE_CEILINGS: [(&str, usize); 6] = [
+    ("crates/uo-db/src/mapping.rs", 2_175),
+    ("crates/uo-db/src/oplog.rs", 4_277),
+    ("crates/uo-ecsr/src/world.rs", 7_642),
+    ("crates/uo-protocol/src/packets.rs", 5_965),
+    ("crates/uo-server/src/main.rs", 2_080),
+    ("crates/uo-world/src/minds.rs", 2_257),
+];
+
+/// Ratchet: no Rust source file grows past [`MAX_SOURCE_LINES`] (or its old ceiling).
+fn guard_source_sizes(root: &Path) -> Result<(), String> {
+    let mut stack = vec![root.join("xtask").join("src")];
+    let crates =
+        fs::read_dir(root.join("crates")).map_err(|e| format!("failed to read crates/: {e}"))?;
+    for entry in crates {
+        stack.push(entry.map_err(|e| e.to_string())?.path().join("src"));
+    }
+    let mut offenders = Vec::new();
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries {
+            let path = entry.map_err(|e| e.to_string())?.path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|ext| ext != "rs") {
+                continue;
+            }
+            let text = fs::read_to_string(&path)
+                .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+            let relative = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            let limit = SOURCE_SIZE_CEILINGS
+                .iter()
+                .find(|(file, _)| *file == relative)
+                .map_or(MAX_SOURCE_LINES, |&(_, ceiling)| ceiling);
+            let lines = text.lines().count();
+            if lines > limit {
+                offenders.push(format!("{relative}: {lines} lines (limit {limit})"));
+            }
+        }
+    }
+    if offenders.is_empty() {
+        Ok(())
+    } else {
+        offenders.sort();
+        Err(format!(
+            "source-size-guard: split these by system (one system, one file; see `.agents/guides/parallel-agents.md`):\n  {}",
             offenders.join("\n  ")
         ))
     }

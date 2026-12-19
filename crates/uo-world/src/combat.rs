@@ -22,6 +22,13 @@ use crate::bodies::{self, BodyKind};
 use crate::creatures::{AGGRO_RANGE, RUN_PERIOD, Step, direction_of, mix};
 use crate::gains::{ODDS, TACTICS};
 use crate::weapons::{self, Weapon};
+use uo_net::SessionId;
+use uo_protocol::ServerPacket;
+use uo_types::SKILL_CAP;
+
+use crate::state::ShardState;
+use crate::status::hidden_hits;
+use crate::{creatures, gains, loot, poison};
 
 /// How far a melee blow reaches, in tiles (Chebyshev).
 pub(crate) const MELEE_REACH: u16 = 1;
@@ -434,6 +441,289 @@ pub(crate) fn toward(from: Point3D, to: Point3D) -> Option<uo_types::Direction> 
     let dx = (i32::from(to.x) - i32::from(from.x)).signum();
     let dy = (i32::from(to.y) - i32::from(from.y)).signum();
     direction_of(dx, dy)
+}
+
+impl ShardState {
+    /// `0x05`: the player picks `target` as its combatant (RFC-0023 §1). `0xAA` tells the
+    /// client whom it fights now: the target, or no one when the world refused it.
+    pub(crate) async fn handle_attack_request(&mut self, session: SessionId, target: Serial) {
+        let Some(&mobile) = self.session_to_serial.get(&session) else {
+            return;
+        };
+        self.reveal(mobile).await;
+        let accepted = self
+            .apply_command(GameCommand::Attack {
+                mobile,
+                target: Some(target),
+            })
+            .is_ok();
+        let combatant = if accepted { target } else { Serial::ZERO };
+        self.send_packet(session, ServerPacket::ChangeCombatant { combatant })
+            .await;
+        if accepted {
+            self.harm(mobile, target).await;
+        }
+    }
+
+    /// Plays the fights for one tick (RFC-0023): the attacks of aggressive creatures provoked
+    /// since the last tick (RFC-0020 §5), then the swings, chases and give-ups the combat
+    /// planner has due. Blows, chase steps and changes of combatant go through
+    /// [`Self::apply_command`], so they are logged and replayed; a miss changes nothing and is
+    /// only shown.
+    pub(crate) async fn run_combat(&mut self) {
+        let tick = self.tick;
+        for (mobile, target) in self.combat.provocations(&self.world) {
+            let _ = self.apply_command(GameCommand::Attack {
+                mobile,
+                target: Some(target),
+            });
+        }
+        let actions = self.combat.due(&self.world, tick);
+        for action in actions {
+            match action {
+                Action::Swing {
+                    attacker,
+                    defender,
+                    action,
+                    damage,
+                } => self.swing(attacker, defender, action, damage).await,
+                Action::Chase(step) => {
+                    let mobile = step.mobile;
+                    let in_view_before = self
+                        .world
+                        .mobile_snapshot(mobile)
+                        .map(|before| self.others_in_view(&before))
+                        .unwrap_or_default();
+                    for command in creatures::step_commands(&self.world, step) {
+                        if self.apply_command(command).is_err() {
+                            break;
+                        }
+                    }
+                    self.announce_move(mobile, &in_view_before).await;
+                }
+                Action::Face(step) => {
+                    let mobile = step.mobile;
+                    let in_view_before = self
+                        .world
+                        .mobile_snapshot(mobile)
+                        .map(|before| self.others_in_view(&before))
+                        .unwrap_or_default();
+                    if self
+                        .apply_command(GameCommand::Move {
+                            mobile,
+                            direction: step.direction,
+                            running: false,
+                        })
+                        .is_ok()
+                    {
+                        self.announce_move(mobile, &in_view_before).await;
+                    }
+                }
+                Action::GiveUp(mobile) => {
+                    let _ = self.apply_command(GameCommand::Attack {
+                        mobile,
+                        target: None,
+                    });
+                }
+            }
+        }
+        self.run_decay().await;
+    }
+
+    /// Shows `attacker`'s swing at `defender` and, for a hit, lands it (RFC-0023 §5): `0x2F`
+    /// to the attacker, `0x6E` to everyone who sees it, then `0x0B` damage to both sides and
+    /// `0xA1` hits to everyone who sees the defender, exact to the defender and out of 25 to
+    /// the rest. A blow that lands plays the attacker's attack sound (its body's, or else its
+    /// weapon's hit sound, a person's punch for bare hands), the defender's hurt sound (a
+    /// person's grunt) and its flinch (`0x54`, `0x6E`); a killing blow plays its death sound
+    /// instead. A miss by a body with no attack sound plays its weapon's miss sound (a person's
+    /// fist cutting air). A creature struck down is removed from view (`0x1D`).
+    pub(crate) async fn swing(
+        &mut self,
+        attacker: Serial,
+        defender: Serial,
+        action: u16,
+        damage: Option<u16>,
+    ) {
+        let Ok(swinger) = self.world.mobile_snapshot(attacker) else {
+            return;
+        };
+        self.harm(attacker, defender).await;
+        if let Some(&session) = self.serial_to_session.get(&attacker) {
+            self.send_packet(session, ServerPacket::Swing { attacker, defender })
+                .await;
+        }
+        self.animate(
+            &swinger,
+            bodies::Animation {
+                action,
+                frames: bodies::swing(swinger.body).frames,
+            },
+        )
+        .await;
+        let chance = hit_chance(&self.world, attacker, defender);
+        let difficulty = gains::Difficulty::Direct {
+            chance,
+            success: damage.is_some(),
+        };
+        let weapon = weapons::wielded(&self.world, attacker);
+        self.use_skill(attacker, weapon.skill, difficulty).await;
+        // A body with an attack sound of its own (a creature) makes it on a hit and nothing on
+        // a miss; anyone else sounds the weapon (ModernUO `GetHitAttackSound`,
+        // `GetMissAttackSound`), a person's bare hands their punches.
+        let body_sound = bodies::sounds(swinger.body).attack;
+        let weapon_sounds = weapon.sounds_for(swinger.body);
+        let Some(damage) = damage else {
+            if body_sound.is_none()
+                && let Some(sounds) = weapon_sounds
+            {
+                self.play_sound(&swinger, sounds.miss).await;
+            }
+            return;
+        };
+        // A blow that lands checks Tactics and Anatomy, ModernUO's passive checks.
+        for skill in [gains::TACTICS, gains::ANATOMY] {
+            let difficulty = gains::Difficulty::Range {
+                min: 0,
+                max: SKILL_CAP,
+            };
+            self.use_skill(attacker, skill, difficulty).await;
+        }
+        let Ok(struck) = self.world.mobile_snapshot(defender) else {
+            return;
+        };
+        let creature = self.world.creature(defender);
+        let ridden = self
+            .mount_item_of(defender)
+            .zip(self.world.mount_of(defender));
+        let Ok(corpse) = self.apply_command(GameCommand::Strike {
+            attacker,
+            defender,
+            damage,
+        }) else {
+            return;
+        };
+        for side in [attacker, defender] {
+            if let Some(&session) = self.serial_to_session.get(&side) {
+                self.send_packet(
+                    session,
+                    ServerPacket::Damage {
+                        serial: defender,
+                        amount: damage,
+                    },
+                )
+                .await;
+            }
+        }
+        if let Some(sound) = body_sound.or(weapon_sounds.map(|sounds| sounds.hit)) {
+            self.play_sound(&swinger, sound).await;
+        }
+        if let Some(corpse) = corpse {
+            self.fall(&struck, creature, corpse, ridden).await;
+            return;
+        }
+        // The planner's roll, as for the death cry (`announce_death`), never replayed.
+        let roll = creatures::mix(u64::from(defender.raw()) ^ self.tick);
+        if let Some(sound) = bodies::hurt_sound(struck.body, roll) {
+            self.play_sound(&struck, sound).await;
+        }
+        self.animate(&struck, bodies::hurt(struck.body)).await;
+        self.announce_hits(&struck).await;
+        if damage > 0 {
+            self.slip_bandage(defender).await;
+        }
+        if let Some(level) = self.venom_of(&swinger)
+            && poison::venom_lands(attacker, self.tick)
+        {
+            self.poison_mobile(attacker, defender, level).await;
+        }
+        if let Some(command) = retaliation(&self.world, attacker, defender) {
+            let _ = self.apply_command(command);
+        }
+    }
+
+    /// `0xA1` hits of `mobile` to everyone who sees it: exact to its own player and its party,
+    /// out of 25 to the rest (RFC-0016). Its party gets them wherever it is (RFC-0030 §3).
+    pub(crate) async fn announce_hits(&self, mobile: &MobileSnapshot) {
+        let vitals = self.world.vitals_of(mobile.serial).unwrap_or_default();
+        let own = self.serial_to_session.get(&mobile.serial).copied();
+        let (hidden, hidden_max) = hidden_hits(vitals.hits, vitals.hits_max);
+        let mut sessions = self.sessions_seeing(mobile);
+        for (&member, &session) in &self.serial_to_session {
+            if self.parties.together(member, mobile.serial) && !sessions.contains(&session) {
+                sessions.push(session);
+            }
+        }
+        for session in sessions {
+            let exact = Some(session) == own
+                || self
+                    .session_to_serial
+                    .get(&session)
+                    .is_some_and(|&viewer| self.parties.together(viewer, mobile.serial));
+            let (hits_max, hits) = if exact {
+                (vitals.hits_max, vitals.hits)
+            } else {
+                (hidden_max, hidden)
+            };
+            self.send_packet(
+                session,
+                ServerPacket::UpdateHits {
+                    serial: mobile.serial,
+                    hits_max,
+                    hits,
+                },
+            )
+            .await;
+        }
+    }
+
+    /// The poison level the blows of `swinger` carry: its spawn rule's (RFC-0029 §6), when it
+    /// is a creature whose rule names one.
+    pub(crate) fn venom_of(&self, swinger: &MobileSnapshot) -> Option<u8> {
+        let creature = self.world.creature(swinger.serial)?;
+        loot::rule_of(&self.config.creatures, &creature, swinger)?.poison
+    }
+
+    /// `0x72`: enters or leaves war mode. Who keeps seeing the player gets its new stance
+    /// (`0x77`); a ghost that enters war mode manifests to the living in view (`0x78`) and
+    /// fades from them when it leaves it (`0x1D`), see [`Self::sees`].
+    pub(crate) async fn handle_war_mode(&mut self, session: SessionId, war_mode: bool) {
+        if war_mode && let Some(&serial) = self.session_to_serial.get(&session) {
+            self.reveal(serial).await;
+        }
+        if let Some(&serial) = self.session_to_serial.get(&session)
+            && let Ok(before) = self.world.mobile_snapshot(serial)
+        {
+            let saw: BTreeSet<SessionId> = self.sessions_seeing(&before).into_iter().collect();
+            if self
+                .apply_command(GameCommand::SetWarMode {
+                    mobile: serial,
+                    war_mode,
+                })
+                .is_ok()
+                && let Ok(after) = self.world.mobile_snapshot(serial)
+            {
+                let sees: BTreeSet<SessionId> = self.sessions_seeing(&after).into_iter().collect();
+                for &other in sees.iter().filter(|&&other| other != session) {
+                    if saw.contains(&other) {
+                        let Some(&viewer) = self.session_to_serial.get(&other) else {
+                            continue;
+                        };
+                        let moving = self.moving_packet(&after, viewer);
+                        self.send_packet(other, moving).await;
+                    } else {
+                        self.send_mobile_incoming(other, serial).await;
+                    }
+                }
+                for &other in saw.difference(&sees) {
+                    self.send_packet(other, ServerPacket::RemoveEntity { serial })
+                        .await;
+                }
+            }
+        }
+        self.send_packet(session, ServerPacket::WarModeAck { war_mode })
+            .await;
+    }
 }
 
 #[cfg(test)]

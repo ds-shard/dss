@@ -19,7 +19,9 @@ use uo_net::SessionId;
 use uo_types::{Direction, Facet, Point3D, SKILL_COUNT, Serial, SkillLock, Stat};
 
 use crate::command::CommandRules;
-use crate::{Persistence, ShardConfig, ShardState, build_world, history, replay};
+use crate::{
+    boot::build_world, config::ShardConfig, history, replay, state::Persistence, state::ShardState,
+};
 
 /// A small deterministic generator (xorshift64*), so a failing seed replays exactly.
 struct Rng(u64);
@@ -90,7 +92,7 @@ fn rules(config: &ShardConfig) -> CommandRules<'_> {
 /// The world as the shard would save it now: without the guests online.
 fn saved_view(state: &ShardState) -> WorldSnapshot {
     let online = state.serial_to_session.keys().copied().collect();
-    crate::without_session_mobiles(state.world.snapshot(), &online)
+    crate::state::without_session_mobiles(state.world.snapshot(), &online)
 }
 
 /// What a world rebuilt at one tick must match: the saved world and, while no guest is online

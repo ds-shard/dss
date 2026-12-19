@@ -12,7 +12,7 @@ use uo_net::SessionId;
 use uo_protocol::ServerPacket;
 use uo_types::Serial;
 
-use crate::ShardState;
+use crate::state::ShardState;
 
 /// How near, in tiles, a rider must stand to mount.
 pub(crate) const MOUNT_RANGE: u16 = 1;

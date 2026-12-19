@@ -14,7 +14,7 @@ use uo_protocol::ServerPacket;
 use uo_types::{Layer, Serial};
 
 use crate::npcs::{self, BANK_BOX, BANKER_RANGE, NpcRole};
-use crate::{ShardState, weight};
+use crate::{state::ShardState, weight};
 
 impl ShardState {
     /// The bank box `mobile` wears, if it has one.

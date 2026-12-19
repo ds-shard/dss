@@ -1,0 +1,183 @@
+//! A shard without sockets, for tests, replays and tools that drive it tick by tick.
+
+use std::io;
+use std::net::{Ipv4Addr, SocketAddr};
+
+use tokio::sync::mpsc;
+use uo_db::WorldDb;
+use uo_ecsr::{CommandRejection, EcsrWorld, GameCommand, WorldSnapshot};
+use uo_net::NetCommand;
+use uo_types::Serial;
+
+use crate::boot::{build_world, compact, invalid_data, open_db};
+use crate::config::ShardConfig;
+use crate::minds::{
+    BudgetMetrics, CalibratedChoiceProvider, MindBudgetConfig, RulesProvider, WakeMetrics,
+};
+use crate::state::{ActiveMindProvider, Persistence, ShardState, without_session_mobiles};
+
+/// Deterministic headless shard driver exposing the real `ShardState` simulation and op-log
+/// persistence loop without binding a TCP listener (used for tests and offline simulations).
+pub struct HeadlessShard {
+    pub(crate) state: ShardState,
+    pub(crate) commands_rx: mpsc::Receiver<NetCommand>,
+}
+
+impl std::fmt::Debug for HeadlessShard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HeadlessShard")
+            .field("tick", &self.state.tick)
+            .field("has_db", &self.state.db.is_some())
+            .field("entities", &self.state.world.snapshot().entities.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl HeadlessShard {
+    /// Opens the database (if `config.db_path` is set) and builds a deterministic headless shard.
+    ///
+    /// # Errors
+    /// Propagates database open, timeline rewind/branch switch, recovery, or compaction errors
+    /// from [`ShardConfig::db_path`] and [`ShardConfig::timeline`].
+    pub fn open(config: ShardConfig) -> io::Result<Self> {
+        let (mut db, recovery) = open_db(config.db_path.as_deref(), config.timeline)?;
+        let (world, tick) = build_world(db.as_mut(), recovery.as_ref(), config.db_path.as_deref())?;
+        if let (Some(db), Some(retention)) = (db.as_mut(), config.history_retention) {
+            compact(db, &retention);
+        }
+        let (tx, rx) = mpsc::channel(256);
+        let state = ShardState::new(
+            config,
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence { db, world, tick },
+        );
+        Ok(Self {
+            state,
+            commands_rx: rx,
+        })
+    }
+
+    /// Alias for [`Self::open`] used by physical claims and chemistry harnesses.
+    ///
+    /// # Errors
+    /// Propagates errors from [`Self::open`].
+    pub fn boot(config: ShardConfig) -> io::Result<Self> {
+        Self::open(config)
+    }
+
+    /// Advances one deterministic tick using `config.tick_interval`.
+    pub async fn step_default_tick(&mut self) {
+        while self.commands_rx.try_recv().is_ok() {}
+        let dt_secs = self.state.config.tick_interval.as_secs_f32();
+        self.state.run_tick(dt_secs).await;
+    }
+
+    /// Read-only access to the backing [`WorldDb`], if configured.
+    #[must_use]
+    pub const fn db(&self) -> Option<&WorldDb> {
+        self.state.db.as_ref()
+    }
+
+    /// Configures a deterministic [`CalibratedChoiceProvider`] with custom seed, budgets, and
+    /// per-tick dispatch cap.
+    pub fn configure_calibrated_minds(
+        &mut self,
+        seed: u64,
+        budget: MindBudgetConfig,
+        dispatch_per_tick: usize,
+    ) {
+        self.state.mind_provider =
+            ActiveMindProvider::Calibrated(CalibratedChoiceProvider::new(seed, budget));
+        self.state.mind_dispatch_per_tick = dispatch_per_tick;
+    }
+
+    /// Configures the deterministic [`RulesProvider`] with per-tick dispatch cap.
+    pub fn configure_rules_minds(&mut self, dispatch_per_tick: usize) {
+        self.state.mind_provider = ActiveMindProvider::Rules(RulesProvider);
+        self.state.mind_dispatch_per_tick = dispatch_per_tick;
+    }
+
+    /// Applies one [`GameCommand`] through the shard's command executor and op-log batcher.
+    ///
+    /// # Errors
+    /// Returns [`CommandRejection`] when the world or rules refuse the command.
+    pub fn apply_command(
+        &mut self,
+        command: GameCommand,
+    ) -> Result<Option<Serial>, CommandRejection> {
+        self.state.apply_command(command)
+    }
+
+    /// Runs one deterministic simulation tick (`run_items`, `run_creatures`, `run_chemistry`,
+    /// `run_minds`, `world.progress`, `tick += 1`, `flush_tick`).
+    pub async fn step_tick(&mut self, dt_secs: f32) {
+        while self.commands_rx.try_recv().is_ok() {}
+        self.state.run_tick(dt_secs).await;
+    }
+
+    /// Saves a world checkpoint at the current tick.
+    pub fn save_checkpoint(&mut self) -> bool {
+        self.state.save_world()
+    }
+
+    /// Read-only view of the underlying `EcsrWorld`.
+    #[must_use]
+    pub fn world(&self) -> &EcsrWorld {
+        &self.state.world
+    }
+
+    /// Mutable access to `EcsrWorld` for initial world setup before running ticks.
+    pub fn world_mut(&mut self) -> &mut EcsrWorld {
+        &mut self.state.world
+    }
+
+    /// Current deterministic simulation tick.
+    #[must_use]
+    pub const fn tick(&self) -> u64 {
+        self.state.tick
+    }
+
+    /// Active timeline branch id if a database is attached.
+    ///
+    /// # Errors
+    /// Returns [`io::ErrorKind::InvalidData`] if reading the timeline metadata fails.
+    pub fn active_branch(&self) -> io::Result<Option<u64>> {
+        self.state
+            .db
+            .as_ref()
+            .map(|db| {
+                db.active_branch()
+                    .map_err(|e| invalid_data(format!("read active branch: {e}")))
+            })
+            .transpose()
+    }
+
+    /// Persisted view of the current world (session mobiles omitted, matching checkpoints).
+    #[must_use]
+    pub fn saved_snapshot(&self) -> WorldSnapshot {
+        without_session_mobiles(self.state.world.snapshot(), &self.state.session_mobiles.0)
+    }
+
+    /// Quantitative wake queue metrics from [`crate::MindScheduler`].
+    #[must_use]
+    pub const fn scheduler_metrics(&self) -> WakeMetrics {
+        self.state.mind_scheduler.metrics
+    }
+
+    /// Current wake queue depth.
+    #[must_use]
+    pub fn wake_queue_len(&self) -> usize {
+        self.state.mind_scheduler.queue_len()
+    }
+
+    /// Budget and fallback metrics when using [`CalibratedChoiceProvider`].
+    #[must_use]
+    pub fn budget_metrics(&self) -> Option<BudgetMetrics> {
+        match &self.state.mind_provider {
+            ActiveMindProvider::Calibrated(p) => Some(p.metrics),
+            ActiveMindProvider::Rules(_) => None,
+        }
+    }
+}

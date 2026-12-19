@@ -25,7 +25,7 @@ use uo_types::Serial;
 
 use crate::creatures::{self, Step};
 use crate::targeting::{Picked, Purpose};
-use crate::{ShardState, combat};
+use crate::{combat, state::ShardState};
 
 /// How near, in tiles, a pet stays to the one it follows.
 pub(crate) const FOLLOW_DISTANCE: u16 = 1;

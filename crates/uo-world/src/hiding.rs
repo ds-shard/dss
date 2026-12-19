@@ -20,7 +20,7 @@ use uo_net::SessionId;
 use uo_protocol::ServerPacket;
 use uo_types::Serial;
 
-use crate::{ShardState, gains};
+use crate::{gains, state::ShardState};
 
 /// Zero-based id of Hiding.
 pub(crate) const HIDING: u8 = 21;

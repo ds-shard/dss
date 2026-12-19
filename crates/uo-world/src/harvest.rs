@@ -26,8 +26,8 @@ use crate::bodies::{self, BodyKind};
 use crate::creatures::mix;
 use crate::items::ItemType;
 use crate::targeting::{Picked, Purpose};
-use crate::{ShardState, weight};
 use crate::{blacksmithy, containers, crafting, smelting, tester_box};
+use crate::{state::ShardState, weight};
 
 /// Zero-based id of Lumberjacking.
 pub(crate) const LUMBERJACKING: u8 = 44;

@@ -29,7 +29,7 @@ use uo_ecsr::{CommandRejection, EcsrWorld, Fact, WorldSnapshot};
 use uo_types::Serial;
 
 use crate::command::{self, CommandRules};
-use crate::{SessionMobiles, ShardConfig, invalid_data};
+use crate::{boot::invalid_data, config::ShardConfig, state::SessionMobiles};
 
 /// What a command replay found.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -469,7 +469,8 @@ mod tests {
 
     use super::*;
     use crate::{
-        Persistence, ShardState, TimelineStart, build_world, open_db, without_session_mobiles,
+        TimelineStart, boot::build_world, boot::open_db, state::Persistence, state::ShardState,
+        state::without_session_mobiles,
     };
 
     fn rules(config: &ShardConfig) -> CommandRules<'_> {

@@ -8,6 +8,12 @@
 use uo_types::{Facet, Point3D};
 
 use crate::regions::{self, RegionKind};
+use uo_ecsr::MobileSnapshot;
+use uo_net::SessionId;
+use uo_protocol::ServerPacket;
+use uo_types::Serial;
+
+use crate::state::ShardState;
 
 /// Light level of full day (ModernUO `LightCycle.DayLevel`).
 pub(crate) const DAY_LIGHT: u8 = 0;
@@ -134,6 +140,42 @@ pub(crate) fn global_light(sky: SkyConfig, tick: u64, facet: Facet, pos: Point3D
     }
     let (hours, minutes) = time_at(tick, facet, pos.x);
     light_of_hour(hours, minutes)
+}
+
+impl ShardState {
+    /// Every [`LIGHT_CHECK_TICKS`], sends each player whose light changed (the hour
+    /// turned, or it walked into or out of a dungeon) its new global light (RFC-0024 §2).
+    pub(crate) async fn run_sky(&mut self) {
+        if self.tick < self.next_light_check {
+            return;
+        }
+        self.next_light_check = self.tick.saturating_add(LIGHT_CHECK_TICKS);
+        let players: Vec<(SessionId, Serial)> = self
+            .session_to_serial
+            .iter()
+            .map(|(&session, &serial)| (session, serial))
+            .collect();
+        for (session, serial) in players {
+            if let Ok(snapshot) = self.world.mobile_snapshot(serial) {
+                self.send_light(session, &snapshot).await;
+            }
+        }
+    }
+
+    /// Sends `session` the global light `0x4F` of where `snapshot` stands, unless it was the
+    /// last level that client got.
+    pub(crate) async fn send_light(&mut self, session: SessionId, snapshot: &MobileSnapshot) {
+        let level = global_light(self.config.sky, self.tick, snapshot.facet, snapshot.pos);
+        let Some(state) = self.sessions.get_mut(&session) else {
+            return;
+        };
+        if state.light == Some(level) {
+            return;
+        }
+        state.light = Some(level);
+        self.send_packet(session, ServerPacket::GlobalLight { level })
+            .await;
+    }
 }
 
 #[cfg(test)]

@@ -1,0 +1,387 @@
+//! What each player sees (RFC-0014, RFC-0021): mobiles and items entering and leaving
+//! view, and how they are drawn.
+
+use std::collections::BTreeSet;
+
+use tracing::{debug, warn};
+use uo_ecsr::MobileSnapshot;
+use uo_net::SessionId;
+use uo_protocol::{GroundItem, MobileItem, ServerPacket, WorldItemLayout};
+use uo_types::{ClientVersion, Facet, Layer, MobileFlags, Notoriety, Point3D, Serial};
+
+use crate::state::ShardState;
+use crate::{DEFAULT_AOI_RANGE, doors, moongates};
+
+impl ShardState {
+    /// Mobiles other than `snapshot`'s own within its view range, sorted by serial.
+    pub(crate) fn others_in_view(&self, snapshot: &MobileSnapshot) -> BTreeSet<Serial> {
+        self.world
+            .mobiles_in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE)
+            .into_iter()
+            .filter(|&other| other != snapshot.serial)
+            .collect()
+    }
+
+    /// Sends `0x78` MobileIncoming for `mobile`, with what it wears, in the item format the
+    /// session's client reads. Nothing is sent when the session's player does not see `mobile`
+    /// (a ghost, see [`Self::sees`]).
+    pub(crate) async fn send_mobile_incoming(&self, session: SessionId, mobile: Serial) {
+        let snapshot = match self.world.mobile_snapshot(mobile) {
+            Ok(snapshot) => snapshot,
+            Err(err) => {
+                warn!(?session, %mobile, %err, "mobile_snapshot failed for 0x78");
+                return;
+            }
+        };
+        if let Some(&viewer) = self.session_to_serial.get(&session)
+            && !self.sees(viewer, &snapshot)
+        {
+            return;
+        }
+        let item_hues = self
+            .sessions
+            .get(&session)
+            .is_none_or(|s| s.client_version.new_mobile_incoming());
+        let items = self
+            .world
+            .worn_items(mobile)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|worn| worn.graphic & 0x8000 == 0 && worn.layer != Layer::Bank)
+            .map(|worn| MobileItem {
+                serial: worn.serial,
+                graphic: worn.graphic,
+                layer: worn.layer,
+                hue: worn.hue,
+            })
+            .collect();
+        self.send_packet(
+            session,
+            ServerPacket::MobileIncoming {
+                serial: snapshot.serial,
+                body: snapshot.body,
+                pos: snapshot.pos,
+                direction: snapshot.direction,
+                hue: snapshot.hue,
+                flags: mobile_flags(&snapshot, self.version_of(session)),
+                notoriety: self
+                    .notoriety_for(self.session_to_serial.get(&session).copied(), mobile),
+                items,
+                item_hues,
+            },
+        )
+        .await;
+        self.send_poison_bar(session, &snapshot).await;
+    }
+
+    /// Shows an item that just appeared on the ground to the players who have it in view.
+    pub(crate) async fn announce_item(&mut self, item: Serial) {
+        let Ok(ground) = self.world.ground_item(item) else {
+            return;
+        };
+        for mobile in self
+            .world
+            .mobiles_in_range(ground.facet, ground.pos, DEFAULT_AOI_RANGE)
+        {
+            if let Some(&session) = self.serial_to_session.get(&mobile) {
+                self.send_world_item(session, item).await;
+            }
+        }
+    }
+
+    /// Removes a ground item (`0x1D`) from every player who had `pos` in view.
+    pub(crate) async fn remove_ground_item_from_view(
+        &self,
+        facet: Facet,
+        pos: Point3D,
+        item: Serial,
+    ) {
+        for mobile in self.world.mobiles_in_range(facet, pos, DEFAULT_AOI_RANGE) {
+            if let Some(&session) = self.serial_to_session.get(&mobile) {
+                self.send_packet(session, ServerPacket::RemoveEntity { serial: item })
+                    .await;
+            }
+        }
+    }
+
+    /// Items lying on the ground within `snapshot`'s view range, doors included (RFC-0024 §4),
+    /// sorted by serial.
+    pub(crate) fn items_in_view(&self, snapshot: &MobileSnapshot) -> BTreeSet<Serial> {
+        self.world
+            .items_in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE)
+            .into_iter()
+            .chain(
+                doors::in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE)
+                    .map(doors::serial_of),
+            )
+            .chain(
+                moongates::in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE)
+                    .map(moongates::Gate::serial),
+            )
+            .collect()
+    }
+
+    /// Sends a World Item (`0x1A`, or `0xF3` from 7.0.0.0) for an item lying on the ground,
+    /// in the layout the session's client reads (RFC-0021). A legacy client cannot be sent an
+    /// item graphic of `0x4000` or more, which its packet reads as a multi, so it is not sent.
+    pub(crate) async fn send_world_item(&self, session: SessionId, item: Serial) {
+        if let Some(door) = doors::index_of(item) {
+            self.send_door(session, door).await;
+            return;
+        }
+        if let Some(gate) = moongates::gate_of(item) {
+            self.send_moongate(session, gate).await;
+            return;
+        }
+        let ground = match self.world.ground_item(item) {
+            Ok(ground) => ground,
+            Err(err) => {
+                warn!(?session, %item, %err, "ground_item failed for World Item");
+                return;
+            }
+        };
+        let layout = self
+            .sessions
+            .get(&session)
+            .map_or(WorldItemLayout::Legacy, |s| {
+                WorldItemLayout::for_version(s.client_version)
+            });
+        if layout == WorldItemLayout::Legacy && ground.graphic >= 0x4000 {
+            debug!(?session, %item, graphic = ground.graphic, "item graphic past a legacy client");
+            return;
+        }
+        self.send_packet(
+            session,
+            ServerPacket::WorldItem {
+                item: GroundItem {
+                    serial: ground.serial,
+                    graphic: ground.graphic,
+                    amount: ground.amount,
+                    pos: ground.pos,
+                    direction: 0,
+                    hue: ground.hue,
+                    // Every item on the ground can be lifted by a player within reach.
+                    flags: GroundItem::MOVABLE,
+                },
+                layout,
+            },
+        )
+        .await;
+        if ground.graphic == uo_ecsr::CORPSE_GRAPHIC {
+            self.send_corpse_clothing(session, item, ground.amount)
+                .await;
+        }
+    }
+
+    /// Brings a player's view of the ground up to date after it moved: items that came into
+    /// view are sent, items that left it are removed (`0x1D`).
+    pub(crate) async fn refresh_items_in_view(
+        &self,
+        session: SessionId,
+        before: &BTreeSet<Serial>,
+        snapshot: &MobileSnapshot,
+    ) {
+        let now = self.items_in_view(snapshot);
+        for &item in now.difference(before) {
+            self.send_world_item(session, item).await;
+        }
+        for &item in before.difference(&now) {
+            self.send_packet(session, ServerPacket::RemoveEntity { serial: item })
+                .await;
+        }
+    }
+
+    /// Shows a mobile that just appeared to the players who have it in view (`0x78`).
+    pub(crate) async fn announce_arrival(&mut self, mobile: Serial) {
+        let Ok(snapshot) = self.world.mobile_snapshot(mobile) else {
+            return;
+        };
+        for other in self.others_in_view(&snapshot) {
+            if let Some(&session) = self.serial_to_session.get(&other) {
+                self.send_mobile_incoming(session, mobile).await;
+            }
+        }
+    }
+
+    /// After `mobile` changed how it is seen (hidden or not): its own player gets it redrawn
+    /// (`0x20`); who saw it before (`saw`, from [`Self::sessions_seeing`]) and still does gets
+    /// `0x77`, who now sees it gets `0x78`, and who no longer does gets `0x1D`.
+    pub(crate) async fn show_change(&mut self, mobile: Serial, saw: &BTreeSet<SessionId>) {
+        let Ok(after) = self.world.mobile_snapshot(mobile) else {
+            return;
+        };
+        let own = self.serial_to_session.get(&mobile).copied();
+        if let Some(session) = own {
+            self.send_draw_game_player(session, &after).await;
+        }
+        let sees: BTreeSet<SessionId> = self.sessions_seeing(&after).into_iter().collect();
+        let moving = |version| ServerPacket::MobileMoving {
+            serial: mobile,
+            body: after.body,
+            pos: after.pos,
+            direction: after.direction,
+            running: after.running,
+            hue: after.hue,
+            flags: mobile_flags(&after, version),
+            notoriety: after.notoriety,
+        };
+        for &other in sees.iter().filter(|&&other| Some(other) != own) {
+            if saw.contains(&other) {
+                self.send_packet(other, moving(self.version_of(other)))
+                    .await;
+            } else {
+                self.send_mobile_incoming(other, mobile).await;
+            }
+        }
+        for &other in saw.difference(&sees) {
+            if Some(other) != own {
+                self.send_packet(other, ServerPacket::RemoveEntity { serial: mobile })
+                    .await;
+            }
+        }
+    }
+
+    /// Shows the ghosts in `viewer`'s view that do not manifest (see [`Self::sees`]) to its
+    /// player after it died (`0x78`), or hides them after it came back to life (`0x1D`).
+    pub(crate) async fn reshow_ghosts_to(&self, viewer: &MobileSnapshot) {
+        let Some(&session) = self.serial_to_session.get(&viewer.serial) else {
+            return;
+        };
+        let dead = self.world.dead(viewer.serial).is_some();
+        for other in self.others_in_view(viewer) {
+            let hidden_ghost = self.world.dead(other).is_some()
+                && self
+                    .world
+                    .mobile_snapshot(other)
+                    .is_ok_and(|ghost| !ghost.war_mode);
+            if !hidden_ghost {
+                continue;
+            }
+            if dead {
+                self.send_mobile_incoming(session, other).await;
+            } else {
+                self.send_packet(session, ServerPacket::RemoveEntity { serial: other })
+                    .await;
+            }
+        }
+    }
+
+    /// `0x1D` for an item `wearer` no longer wears, to everyone who sees `wearer`.
+    pub(crate) async fn remove_from_viewers_of(&self, wearer: &MobileSnapshot, item: Serial) {
+        for session in self.sessions_seeing(wearer) {
+            self.send_packet(session, ServerPacket::RemoveEntity { serial: item })
+                .await;
+        }
+    }
+
+    /// `0x2E` for an item `wearer` now wears, to everyone who sees `wearer`.
+    pub(crate) async fn show_worn_item(&self, wearer: Serial, item: Serial) {
+        let Ok(snapshot) = self.world.mobile_snapshot(wearer) else {
+            return;
+        };
+        let Some(worn) = self
+            .world
+            .worn_items(wearer)
+            .unwrap_or_default()
+            .into_iter()
+            .find(|worn| worn.serial == item)
+        else {
+            return;
+        };
+        for session in self.sessions_seeing(&snapshot) {
+            self.send_packet(
+                session,
+                ServerPacket::WornItem {
+                    serial: worn.serial,
+                    graphic: worn.graphic,
+                    layer: worn.layer,
+                    mobile: wearer,
+                    hue: worn.hue,
+                },
+            )
+            .await;
+        }
+    }
+
+    /// The player's own mobile and `target`, if the player may look at it: itself, or a mobile
+    /// in view (RFC-0016).
+    pub(crate) fn visible_to(
+        &self,
+        session: SessionId,
+        target: Serial,
+    ) -> Option<(Serial, MobileSnapshot)> {
+        let own = *self.session_to_serial.get(&session)?;
+        let seen = self.world.mobile_snapshot(target).ok()?;
+        if target != own {
+            let viewer = self.world.mobile_snapshot(own).ok()?;
+            if viewer.facet != seen.facet
+                || viewer.pos.chebyshev_distance(seen.pos) > DEFAULT_AOI_RANGE
+                || !self.sees(own, &seen)
+            {
+                return None;
+            }
+        }
+        Some((own, seen))
+    }
+
+    /// `0x77` for `mobile` as `viewer` sees it, in its notoriety color for that viewer.
+    pub(crate) fn moving_packet(&self, mobile: &MobileSnapshot, viewer: Serial) -> ServerPacket {
+        ServerPacket::MobileMoving {
+            serial: mobile.serial,
+            body: mobile.body,
+            pos: mobile.pos,
+            direction: mobile.direction,
+            running: mobile.running,
+            hue: mobile.hue,
+            flags: mobile_flags(
+                mobile,
+                self.serial_to_session
+                    .get(&viewer)
+                    .map_or(ClientVersion::DEFAULT_CLASSIC_UO, |&session| {
+                        self.version_of(session)
+                    }),
+            ),
+            notoriety: self.notoriety_for(Some(viewer), mobile.serial),
+        }
+    }
+
+    /// Sends `0x1D` for `serial` to every player who has it in view. Call it while the mobile is
+    /// still where they see it, before it leaves the world.
+    pub(crate) async fn remove_from_others_view(&self, serial: Serial) {
+        let Ok(snapshot) = self.world.mobile_snapshot(serial) else {
+            return;
+        };
+        for other in self.others_in_view(&snapshot) {
+            if let Some(&other_session) = self.serial_to_session.get(&other) {
+                self.send_packet(other_session, ServerPacket::RemoveEntity { serial })
+                    .await;
+            }
+        }
+    }
+}
+
+/// The mobile flags of `snapshot` for a client of `version`: war mode, hidden, and poison in bit
+/// `0x04` before `7.0.0.0` (RFC-0029 §4).
+pub(crate) const fn mobile_flags(snapshot: &MobileSnapshot, version: ClientVersion) -> u8 {
+    let flags = if snapshot.war_mode {
+        MobileFlags::WAR_MODE
+    } else {
+        MobileFlags::EMPTY
+    };
+    flags
+        .with_hidden(snapshot.hidden)
+        .with_poisoned(snapshot.poisoned, version)
+        .to_wire()
+}
+
+/// The color of a name shown over a mobile (ModernUO `Notoriety.Hues`).
+pub(crate) const fn notoriety_hue(notoriety: Notoriety) -> u16 {
+    match notoriety {
+        Notoriety::Innocent => 0x0059,
+        Notoriety::Ally => 0x003F,
+        Notoriety::CanBeAttacked | Notoriety::Criminal => 0x03B2,
+        Notoriety::Enemy => 0x0090,
+        Notoriety::Murderer => 0x0022,
+        Notoriety::Invulnerable => 0x0035,
+    }
+}

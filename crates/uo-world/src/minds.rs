@@ -7,6 +7,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use crate::state::ShardState;
 use uo_ecsr::{
     CausalRecord, ClaimControl, Collective, Crisis, CrisisStage, EcsrWorld, Fact, GameCommand,
     MarkKind, Mind, MindAction, MindTier, MirrorPhase, RelationKind, RelationTarget,
@@ -1998,6 +1999,57 @@ impl FnvHasher {
 
     const fn finish(self) -> u64 {
         self.0
+    }
+}
+
+impl ShardState {
+    /// Drives tiered minds (wake queue, cadenced collective aggregate refreshes, protagonist
+    /// homeostasis, and bounded provider dispatches) through [`Self::apply_command`].
+    pub(crate) async fn run_minds(&mut self) {
+        if self.world.minds().is_empty() {
+            return;
+        }
+        if !self.world.is_recording_facts() {
+            self.world.set_fact_recording(true);
+        }
+        self.collect_uncaused_facts();
+        let tick = self.tick.saturating_add(1);
+
+        for cmd in self.mind_scheduler.aggregate_commands(&self.world, tick) {
+            let _ = self.apply_command(cmd);
+        }
+        for cmd in self.mind_scheduler.homeostasis_commands(&self.world, tick) {
+            let _ = self.apply_command(cmd);
+        }
+
+        self.mind_scheduler.enqueue_cadence_wakes(&self.world, tick);
+        let commands = self.mind_scheduler.dispatch_due(
+            &self.world,
+            tick,
+            &mut self.mind_provider,
+            self.mind_dispatch_per_tick,
+        );
+        for cmd in commands {
+            let moved_mobile = match &cmd {
+                GameCommand::MindAct {
+                    mobile,
+                    action: uo_ecsr::MindAction::StepToward { .. },
+                    ..
+                } => Some(*mobile),
+                _ => None,
+            };
+            let in_view_before = moved_mobile.map(|mobile| {
+                self.world
+                    .mobile_snapshot(mobile)
+                    .map(|before| self.others_in_view(&before))
+                    .unwrap_or_default()
+            });
+            if self.apply_command(cmd).is_ok()
+                && let (Some(mobile), Some(before)) = (moved_mobile, in_view_before)
+            {
+                self.announce_move(mobile, &before).await;
+            }
+        }
     }
 }
 

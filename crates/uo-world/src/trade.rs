@@ -17,7 +17,7 @@ use uo_net::SessionId;
 use uo_protocol::{ContainedItem, LiftRejectReason, ServerPacket, TradeAction};
 use uo_types::Serial;
 
-use crate::{CONTAINER_TOO_HEAVY, ShardState, weight};
+use crate::{drag_drop::CONTAINER_TOO_HEAVY, state::ShardState, weight};
 
 /// The serial of trade `0`'s first box; trade `i` has `FIRST_SERIAL + 2i` and the next one.
 pub(crate) const FIRST_SERIAL: u32 = 0x7E00_0000;

@@ -15,7 +15,7 @@ use uo_net::SessionId;
 use uo_protocol::{GroundItem, ServerPacket, WorldItemLayout};
 use uo_types::{Facet, Point3D, Serial};
 
-use crate::{DEFAULT_AOI_RANGE, ShardState};
+use crate::{DEFAULT_AOI_RANGE, state::ShardState};
 
 /// The serial of door `0`; door `i` is `FIRST_SERIAL + i`.
 pub(crate) const FIRST_SERIAL: u32 = 0x7FFF_0000;

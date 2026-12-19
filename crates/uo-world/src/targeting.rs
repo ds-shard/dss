@@ -13,7 +13,7 @@ use uo_net::SessionId;
 use uo_protocol::{ClientPacket, ServerPacket, TARGET_GROUND, TargetFlags};
 use uo_types::{Point3D, Serial};
 
-use crate::ShardState;
+use crate::state::ShardState;
 
 /// Ticks a target cursor waits for its answer: 30 s at 20 ticks a second (ModernUO's spell
 /// targets).

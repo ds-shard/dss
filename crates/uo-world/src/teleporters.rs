@@ -7,7 +7,14 @@
 //! player and, where it finds one, moves the player with a logged
 //! [`uo_ecsr::GameCommand::Teleport`], so a replay of the op-log puts it in the same place.
 
+use std::collections::BTreeSet;
 use uo_types::{Facet, Point3D};
+
+use tracing::debug;
+use uo_net::SessionId;
+use uo_types::Serial;
+
+use crate::state::ShardState;
 
 /// How far above the ground a player stands can a teleporter be and still take it: ModernUO's
 /// `Mobile.Move` hands a mobile to an item whose Z is the mobile's, or above it by less than
@@ -943,6 +950,30 @@ pub(crate) const TELEPORTERS: &[Teleporter] = &[
     Teleporter { facet: Facet::Trammel, at: Point3D::new(6589, 178, 25), to_facet: Facet::Trammel, to: Point3D::new(6519, 116, -20) },
     Teleporter { facet: Facet::Trammel, at: Point3D::new(6984, 338, 0), to_facet: Facet::Trammel, to: Point3D::new(535, 992, 0) },
 ];
+
+impl ShardState {
+    /// A player's step was accepted onto `teleporter` (RFC-0024 §5): it is moved to the far
+    /// end. `in_view_before` and `items_before` are from before the step.
+    pub(crate) async fn take_teleporter(
+        &mut self,
+        session: SessionId,
+        serial: Serial,
+        teleporter: &Teleporter,
+        in_view_before: &BTreeSet<Serial>,
+        items_before: &BTreeSet<Serial>,
+    ) {
+        debug!(?session, %serial, from = ?teleporter.at, to = ?teleporter.to, "teleporter");
+        self.move_player(
+            session,
+            serial,
+            teleporter.to_facet,
+            teleporter.to,
+            in_view_before,
+            items_before,
+        )
+        .await;
+    }
+}
 
 #[cfg(test)]
 mod tests {

@@ -25,7 +25,7 @@ use uo_types::{Layer, Serial};
 use crate::containers::gump_of;
 use crate::loot::GOLD;
 use crate::npcs::{self, NpcRole};
-use crate::{ShardState, weight};
+use crate::{state::ShardState, weight};
 
 /// One ware a vendor sells (RFC-0026 §4).
 #[derive(Debug, Clone, PartialEq, Eq)]
