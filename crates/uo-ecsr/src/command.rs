@@ -11,7 +11,7 @@
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock, Stat};
 
 use crate::components::{
-    CollectiveRole, CreatureStats, CrisisStage, MarkKind, MaterialProps, MindTier, Stats,
+    CollectiveRole, CreatureStats, CrisisStage, MarkKind, MaterialProps, MindTier, PetOrder, Stats,
     StimulusKind, Temper,
 };
 use crate::snapshot::RelationKind;
@@ -582,6 +582,25 @@ pub enum GameCommand {
         /// The creature tamed.
         creature: Serial,
     },
+    /// `master` gives its pet `pet` a standing order by speech (RFC-0032 §3). An `Attack`
+    /// order also makes the target the pet's combatant, and `Stop` ends its fight. Refused
+    /// when `pet` is not `master`'s.
+    OrderPet {
+        /// Who orders.
+        master: Serial,
+        /// The pet ordered.
+        pet: Serial,
+        /// The order.
+        order: PetOrder,
+    },
+    /// `master` releases its pet `pet`, which turns wild (RFC-0032 §3). Refused when `pet` is
+    /// not `master`'s.
+    ReleasePet {
+        /// Who releases it.
+        master: Serial,
+        /// The pet released.
+        pet: Serial,
+    },
     /// Spawns a Mirror Spirit entity at congruent coordinates `at` in `mirror_facet` (RFC-0006 B4).
     SpawnMirrorSpirit {
         /// Spirit name shown on click/inspection.
@@ -1086,6 +1105,7 @@ impl GameCommand {
             Self::Strike { attacker, .. } => Some(*attacker),
             Self::CountMurder { murderer, .. } => Some(*murderer),
             Self::Tame { tamer, .. } => Some(*tamer),
+            Self::OrderPet { master, .. } | Self::ReleasePet { master, .. } => Some(*master),
             Self::Restore { actor, .. }
             | Self::Poison { actor, .. }
             | Self::CurePoison { actor, .. } => Some(*actor),
@@ -1272,6 +1292,23 @@ mod tests {
             GameCommand::Tame {
                 tamer: mobile,
                 creature: Serial::new(8)
+            }
+            .actor(),
+            Some(mobile)
+        );
+        assert_eq!(
+            GameCommand::OrderPet {
+                master: mobile,
+                pet: Serial::new(8),
+                order: PetOrder::Stay
+            }
+            .actor(),
+            Some(mobile)
+        );
+        assert_eq!(
+            GameCommand::ReleasePet {
+                master: mobile,
+                pet: Serial::new(8)
             }
             .actor(),
             Some(mobile)

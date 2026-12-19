@@ -1,20 +1,31 @@
-//! Tamed creatures (RFC-0032 §1): a pet goes where its order sends it.
+//! Tamed creatures (RFC-0032 §1, §3): a pet goes where its order sends it, and its master
+//! gives orders by speech.
 //!
 //! The wander planner leaves a pet alone; this one moves it. A pet told to follow someone
-//! (its master, once tamed) walks straight towards them, one step every
-//! [`creatures::STEP_PERIOD`] ticks, running every [`creatures::RUN_PERIOD`] ticks when it has
-//! fallen [`RUN_DISTANCE`] tiles behind, and stops [`FOLLOW_DISTANCE`] tiles from them. It
-//! waits while the one it follows is out of sight (offline, on another facet or past
-//! [`FOLLOW_RANGE`]). A pet that fights is moved by the combat planner. Like the other
-//! planners it only decides: the steps are `Move` commands, and nothing here is saved.
+//! walks straight towards them, one step every [`creatures::STEP_PERIOD`] ticks, running every
+//! [`creatures::RUN_PERIOD`] ticks when it has fallen [`RUN_DISTANCE`] tiles behind, and stops
+//! [`FOLLOW_DISTANCE`] tiles from them. A guarding pet, and one whose attack is over, follows
+//! its master; a guarding pet also attacks whoever fights its master. A pet waits while the one
+//! it follows is out of sight (offline, on another facet or past [`FOLLOW_RANGE`]). A pet that
+//! fights is moved by the combat planner. Like the other planners it only decides: the steps
+//! are `Move` commands, the guard's attack is `Attack`, and nothing here is saved.
+//!
+//! A living master's speech orders its pets within [`ORDER_RANGE`]: `all <order>` every one,
+//! `<name> <order>` the pets of that name. `follow me`, `come`, `guard`, `guard me`, `stay` and
+//! `stop` are given at once (`OrderPet`); `kill`, `attack` and `follow` ask for a target first;
+//! `<name> release` lets the pet go (`ReleasePet`). Ordering an attack is the master's attack
+//! for the law.
 
 use std::collections::BTreeMap;
 
-use uo_ecsr::{EcsrWorld, PetOrder};
+use uo_ecsr::{EcsrWorld, GameCommand, PetOrder};
+use uo_net::SessionId;
+use uo_protocol::TargetFlags;
 use uo_types::Serial;
 
-use crate::combat;
 use crate::creatures::{self, Step};
+use crate::targeting::{Picked, Purpose};
+use crate::{ShardState, combat};
 
 /// How near, in tiles, a pet stays to the one it follows.
 pub(crate) const FOLLOW_DISTANCE: u16 = 1;
@@ -22,6 +33,110 @@ pub(crate) const FOLLOW_DISTANCE: u16 = 1;
 pub(crate) const RUN_DISTANCE: u16 = 4;
 /// How far, in tiles, a pet still sees the one it follows.
 pub(crate) const FOLLOW_RANGE: u16 = 18;
+/// How far, in tiles, a pet hears its master's orders (ModernUO `RangePerception`).
+pub(crate) const ORDER_RANGE: u16 = 14;
+/// How far, in tiles, a guarding pet sees who fights its master.
+pub(crate) const GUARD_RANGE: u16 = 10;
+
+/// Whom a pet with `order` walks after: the one it follows, or its master while it guards or
+/// once its attack is over. A pet told to stay or stop stands still.
+fn leader(order: PetOrder, master: Serial) -> Option<Serial> {
+    match order {
+        PetOrder::Follow(target) => Some(target),
+        PetOrder::Guard | PetOrder::Attack(_) => Some(master),
+        PetOrder::Stay | PetOrder::Stop => None,
+    }
+}
+
+/// The attacks guarding pets start: each guarding pet that is not fighting turns on the
+/// first mobile, by serial, within [`GUARD_RANGE`] that fights its master. By ascending pet.
+pub(crate) fn guard_attacks(world: &EcsrWorld) -> Vec<(Serial, Serial)> {
+    let mut attacks = Vec::new();
+    for (pet, master) in world.pets() {
+        if world.pet_order(pet) != Some(PetOrder::Guard)
+            || world.combatant(pet).is_some()
+            || world.dead(pet).is_some()
+            || world.dead(master).is_some()
+        {
+            continue;
+        }
+        let Ok(me) = world.mobile_snapshot(pet) else {
+            continue;
+        };
+        let mut near = world.mobiles_in_range(me.facet, me.pos, GUARD_RANGE);
+        near.sort_unstable();
+        let foe = near.into_iter().find(|&other| {
+            other != pet
+                && world.combatant(other) == Some(master)
+                && world.dead(other).is_none()
+                && world.vitals_of(other).is_ok_and(|vitals| vitals.hits > 0)
+        });
+        if let Some(foe) = foe {
+            attacks.push((pet, foe));
+        }
+    }
+    attacks
+}
+
+/// What a master's speech asks of its pets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Spoken {
+    /// `follow me`, `come`.
+    FollowMe,
+    /// `follow`: whom is asked with a target.
+    Follow,
+    /// `guard`, `guard me`.
+    Guard,
+    /// `kill`, `attack`: whom is asked with a target.
+    Attack,
+    /// `stay`.
+    Stay,
+    /// `stop`.
+    Stop,
+    /// `release` (only to a pet by name).
+    Release,
+}
+
+/// The order phrases, longest first so `follow me` wins over `follow`.
+const PHRASES: [(&str, Spoken); 10] = [
+    ("follow me", Spoken::FollowMe),
+    ("guard me", Spoken::Guard),
+    ("release", Spoken::Release),
+    ("follow", Spoken::Follow),
+    ("attack", Spoken::Attack),
+    ("guard", Spoken::Guard),
+    ("come", Spoken::FollowMe),
+    ("kill", Spoken::Attack),
+    ("stay", Spoken::Stay),
+    ("stop", Spoken::Stop),
+];
+
+/// Reads an order from speech: `None` for every pet (`all ...`) or the name it starts with,
+/// lowercase, and the order. Anything else is no order.
+pub(crate) fn parse_order(text: &str) -> Option<(Option<String>, Spoken)> {
+    let said = text.trim().to_ascii_lowercase();
+    let (head, spoken) = PHRASES.iter().find_map(|&(phrase, spoken)| {
+        let head = said.strip_suffix(phrase)?;
+        (head.is_empty() || head.ends_with(' ')).then(|| (head.trim(), spoken))
+    })?;
+    match head {
+        "" => None,
+        "all" if spoken != Spoken::Release => Some((None, spoken)),
+        "all" => None,
+        name => Some((Some(name.to_string()), spoken)),
+    }
+}
+
+/// Whether the pet called `name` answers to `called` (lowercase): its whole name, or its name
+/// without a leading `a ` or `an `.
+fn answers_to(name: &str, called: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let bare = name
+        .strip_prefix("a ")
+        .or_else(|| name.strip_prefix("an "))
+        .unwrap_or(&name);
+    name == called || bare == called
+}
 
 /// The pet planner: when each walking pet steps next, by serial.
 #[derive(Debug, Default)]
@@ -36,11 +151,11 @@ impl Pets {
         self.next_step
             .retain(|serial, _| pets.binary_search_by_key(serial, |(pet, _)| *pet).is_ok());
         let mut steps = Vec::new();
-        for (pet, _master) in pets {
+        for (pet, master) in pets {
             if world.combatant(pet).is_some() || world.dead(pet).is_some() {
                 continue;
             }
-            let Some(PetOrder::Follow(target)) = world.pet_order(pet) else {
+            let Some(target) = world.pet_order(pet).and_then(|order| leader(order, master)) else {
                 self.next_step.remove(&pet);
                 continue;
             };
@@ -87,6 +202,120 @@ impl Pets {
             }
         }
         steps
+    }
+}
+
+impl ShardState {
+    /// `master`'s pets that hear its speech: living, on its facet within [`ORDER_RANGE`], and
+    /// all of them or those answering to `name`. By ascending serial.
+    fn pets_hearing(&self, master: Serial, name: Option<&str>) -> Vec<Serial> {
+        let Ok(me) = self.world.mobile_snapshot(master) else {
+            return Vec::new();
+        };
+        self.world
+            .pets_of(master)
+            .into_iter()
+            .filter(|&pet| {
+                self.world.dead(pet).is_none()
+                    && self.world.mobile_snapshot(pet).is_ok_and(|it| {
+                        it.facet == me.facet
+                            && it.pos.chebyshev_distance(me.pos) <= ORDER_RANGE
+                            && name.is_none_or(|name| answers_to(&it.name, name))
+                    })
+            })
+            .collect()
+    }
+
+    /// `master` said `text` (RFC-0032 §3): an order its pets in earshot obey, at once or once
+    /// it picks a target.
+    pub(crate) async fn hear_pets(&mut self, session: SessionId, master: Serial, text: &str) {
+        if self.world.dead(master).is_some() {
+            return;
+        }
+        let Some((name, spoken)) = parse_order(text) else {
+            return;
+        };
+        let pets = self.pets_hearing(master, name.as_deref());
+        let Some(&first) = pets.first() else {
+            return;
+        };
+        let order = match spoken {
+            Spoken::FollowMe => PetOrder::Follow(master),
+            Spoken::Guard => PetOrder::Guard,
+            Spoken::Stay => PetOrder::Stay,
+            Spoken::Stop => PetOrder::Stop,
+            Spoken::Release => {
+                let released: std::collections::BTreeSet<Serial> = pets
+                    .into_iter()
+                    .filter(|&pet| {
+                        self.apply_command(GameCommand::ReleasePet { master, pet })
+                            .is_ok()
+                    })
+                    .collect();
+                self.refresh_notoriety(&released).await;
+                return;
+            }
+            Spoken::Follow | Spoken::Attack => {
+                let attack = spoken == Spoken::Attack;
+                let pet = name.is_some().then_some(first);
+                let flags = if attack {
+                    TargetFlags::Harmful
+                } else {
+                    TargetFlags::Neutral
+                };
+                self.ask_target(session, Purpose::PetOrder { attack, pet }, flags, false)
+                    .await;
+                return;
+            }
+        };
+        for pet in pets {
+            let _ = self.apply_command(GameCommand::OrderPet { master, pet, order });
+        }
+    }
+
+    /// The master picked whom its pets follow or attack: `pet` alone, or every pet in earshot
+    /// when it spoke to all of them.
+    pub(crate) async fn pet_order_target(
+        &mut self,
+        session: SessionId,
+        attack: bool,
+        pet: Option<Serial>,
+        picked: Picked,
+    ) {
+        let Some(&master) = self.session_to_serial.get(&session) else {
+            return;
+        };
+        let Picked::Object(target) = picked else {
+            return;
+        };
+        if self.world.dead(master).is_some() || self.world.mobile_snapshot(target).is_err() {
+            return;
+        }
+        let pets = match pet {
+            Some(pet) => self
+                .pets_hearing(master, None)
+                .into_iter()
+                .filter(|&p| p == pet)
+                .collect(),
+            None => self.pets_hearing(master, None),
+        };
+        let order = if attack {
+            PetOrder::Attack(target)
+        } else {
+            PetOrder::Follow(target)
+        };
+        let mut obeyed = false;
+        for pet in pets {
+            if pet == target {
+                continue;
+            }
+            obeyed |= self
+                .apply_command(GameCommand::OrderPet { master, pet, order })
+                .is_ok();
+        }
+        if attack && obeyed {
+            self.harm(master, target).await;
+        }
     }
 }
 
@@ -167,6 +396,74 @@ mod tests {
             .set_pet_order(dog, PetOrder::Stay)
             .expect("the dog is a pet");
         assert!(Pets::default().due(&world, 10).is_empty());
+    }
+
+    #[test]
+    fn a_guarding_pet_and_one_whose_attack_is_over_follow_their_master() {
+        let (mut world, ann, dog) = world_with_pet(3);
+        world
+            .set_pet_order(dog, PetOrder::Guard)
+            .expect("the dog is a pet");
+        assert_eq!(Pets::default().due(&world, 10).len(), 1);
+        world
+            .set_pet_order(dog, PetOrder::Attack(ann))
+            .expect("the dog is a pet");
+        assert_eq!(Pets::default().due(&world, 10).len(), 1);
+        world
+            .set_pet_order(dog, PetOrder::Stop)
+            .expect("the dog is a pet");
+        assert!(Pets::default().due(&world, 10).is_empty());
+    }
+
+    #[test]
+    fn a_guarding_pet_attacks_whoever_fights_its_master() {
+        let (mut world, ann, dog) = world_with_pet(1);
+        let bob = world
+            .spawn_mobile(
+                "Bob".to_string(),
+                None,
+                Facet::Felucca,
+                Point3D::new(102, 100, 0),
+                None,
+            )
+            .expect("Bob");
+        world
+            .set_combatant(bob, Some(ann))
+            .expect("Bob attacks Ann");
+        assert!(guard_attacks(&world).is_empty(), "the dog only follows");
+        world
+            .set_pet_order(dog, PetOrder::Guard)
+            .expect("the dog is a pet");
+        assert_eq!(guard_attacks(&world), vec![(dog, bob)]);
+        world
+            .set_combatant(dog, Some(bob))
+            .expect("the dog fights Bob");
+        assert!(guard_attacks(&world).is_empty(), "it already fights");
+    }
+
+    #[test]
+    fn speech_orders_name_all_pets_or_one_by_name() {
+        assert_eq!(parse_order("all follow me"), Some((None, Spoken::FollowMe)));
+        assert_eq!(parse_order("All Come"), Some((None, Spoken::FollowMe)));
+        assert_eq!(parse_order("all follow"), Some((None, Spoken::Follow)));
+        assert_eq!(parse_order("all guard me"), Some((None, Spoken::Guard)));
+        assert_eq!(parse_order("all kill"), Some((None, Spoken::Attack)));
+        assert_eq!(
+            parse_order(" Rex attack "),
+            Some((Some("rex".to_string()), Spoken::Attack))
+        );
+        assert_eq!(
+            parse_order("a horse release"),
+            Some((Some("a horse".to_string()), Spoken::Release))
+        );
+        assert_eq!(parse_order("all release"), None, "release names one pet");
+        assert_eq!(parse_order("stay"), None, "an order names its pets");
+        assert_eq!(parse_order("all unstoppable"), None);
+        assert_eq!(parse_order("hello there"), None);
+        assert!(answers_to("a horse", "horse"));
+        assert!(answers_to("an ostard", "an ostard"));
+        assert!(answers_to("Rex", "rex"));
+        assert!(!answers_to("a horse", "dog"));
     }
 
     #[test]

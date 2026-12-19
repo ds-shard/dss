@@ -37,9 +37,9 @@ Taming takes 4 to 7 rounds of 3 seconds (rolled by hashing tamer and tick). Each
 
 ### 3. Orders by speech
 
-A living master's speech orders its pets within 14 tiles (ModernUO `RangePerception`): `all ...` orders every pet, a speech starting with a pet's name orders that one. `follow me`, `come` follow the master; `guard`/`guard me` guard; `stay`, `stop` as above; `kill`/`attack` and `follow` without `me` ask for a target (`0x6C`). `release` turns the pet wild (`GameCommand::ReleasePet`, `CommandKind` 222). Each order is `GameCommand::OrderPet { master, pet, order }` (`CommandKind` 221), refused when the pet is not the master's; `Attack` also sets the combatant.
+A living master's speech orders its pets within 14 tiles (ModernUO `RangePerception`): `all ...` orders every pet, a speech starting with a pet's name orders that one. `follow me`, `come` follow the master; `guard`/`guard me` guard; `stay`, `stop` as above; `kill`/`attack` and `follow` without `me` ask for a target (`0x6C`). `release` turns the pet wild (`GameCommand::ReleasePet`, `CommandKind` 222). Each order is `GameCommand::OrderPet { master, pet, order }` (`CommandKind` 221), refused when the pet is not the master's or either is dead; `Attack` also sets the combatant (never the master) and `Stop` drops it. Ordering an attack counts for the law as the master's own attack on the target. A pet answers to its name with or without a leading `a`/`an`. There is no confirmation before release yet.
 
-The pet planner (`pets::Pets`) walks only controlled creatures, like the combat planner walks only fighters: a pet with a `Follow` or `Guard` order and its target more than one tile away steps towards it (one step every walking or running period), and a guarding pet whose master is fought gets `Attack` on the attacker. Steps are `Move` commands, fights are `Attack` and `Strike`, so the replay re-runs them.
+The pet planner (`pets::Pets`) walks only controlled creatures, like the combat planner walks only fighters: a pet with a `Follow` order walks after its target, and one that guards, or whose attack is over, after its master, when more than one tile away (one step every walking or running period); a guarding pet with no fight gets `Attack` on the first mobile within 10 tiles that fights its master. Steps are `Move` commands, fights are `Attack` and `Strike`, so the replay re-runs them.
 
 ### 4. Mounts
 
@@ -61,5 +61,5 @@ Horses, llamas and ostards are mountable (`taming::mount_item`, ModernUO's body 
 
 - Bonding, pet friends, transfer, stables, renaming (`0x75`), pack animals' packs, and a confirmation before release.
 - Pets that get angry while being tamed, loyalty and hunger, and pets that go wild when neglected.
-- Crimes committed by pets counting against their master, and attacking someone's pet as a crime.
+- Each blow of a pet counting against its master (today only the order to attack does).
 - Animal Lore gains during taming, and creatures that take several tamers to tame.
