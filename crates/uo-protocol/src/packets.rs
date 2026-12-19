@@ -1334,7 +1334,7 @@ pub enum ServerPacket {
     },
     /// `0x54` (12 bytes): Play Sound, a sound effect played once at a place.
     PlaySound {
-        /// Sound id (`0x6B` is a cat's attack).
+        /// Sound id (`0x6B` is a cat's attack, `0x135` a person's punch).
         sound: u16,
         /// Where it plays.
         pos: Point3D,

@@ -4,7 +4,8 @@
 //! Bodies are told apart by range until a body table exists (`docs/design/basic-uo-parity.md`
 //! front 5): the people's bodies, then low ids for monsters and the rest for animals. Sounds
 //! come from ModernUO: a creature's `BaseSoundID` gives its attack (`+2`), hurt (`+3`) and
-//! death (`+4`) sounds; a person makes no sound when hurt and one of a few cries when it dies.
+//! death (`+4`) sounds; a person grunts when hurt and cries out when it dies, in a few voices
+//! by sex. A person's bare hands sound their punches in `weapons.rs`.
 
 /// The animation group a body draws with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,9 +72,9 @@ pub(crate) const fn hurt(body: u16) -> Animation {
 pub(crate) struct Sounds {
     /// When it lands a blow.
     pub attack: Option<u16>,
-    /// When it takes one.
+    /// When it takes one. People pick one of a few grunts, see [`hurt_sound`].
     pub hurt: Option<u16>,
-    /// When it dies. People pick one of a few cries; this is the first, see [`death_sound`].
+    /// When it dies. People pick one of a few cries, see [`death_sound`].
     pub death: Option<u16>,
 }
 
@@ -110,6 +111,19 @@ pub(crate) const fn sounds(body: u16) -> Sounds {
 /// Whether `body` is a woman's.
 pub(crate) const fn female(body: u16) -> bool {
     matches!(body, 0x191 | 0x193 | 0x25E | 0x260 | 0x29B)
+}
+
+/// The sound of `body` taking a blow that does not kill it, picked by `roll` among a person's
+/// grunts: 5 for women from `0x14B`, 6 for men from `0x154` (the classic client's `foomph*`
+/// and `moomph*`; ModernUO's people take blows in silence).
+pub(crate) const fn hurt_sound(body: u16, roll: u64) -> Option<u16> {
+    if let BodyKind::Human = BodyKind::of(body) {
+        let (first, count) = if female(body) { (0x14B, 5) } else { (0x154, 6) };
+        // `roll % count` is below 6, so it fits.
+        #[allow(clippy::cast_possible_truncation)]
+        return Some(first + (roll % count) as u16);
+    }
+    sounds(body).hurt
 }
 
 /// The sound of `body` dying, picked by `roll` among a person's cries: 4 for women from
@@ -151,10 +165,20 @@ mod tests {
     }
 
     #[test]
-    fn creatures_sound_from_their_base_and_people_cry_when_they_die() {
+    fn creatures_sound_from_their_base_and_people_grunt_and_cry() {
         assert_eq!(sounds(0xC9).attack, Some(0x6B), "a cat");
         assert_eq!(sounds(0xCD).hurt, Some(0xCA), "a rabbit");
-        assert_eq!(sounds(0x190), Sounds::default(), "a man is not hurt aloud");
+        assert_eq!(
+            sounds(0x190),
+            Sounds::default(),
+            "a man's sounds are picked by roll"
+        );
+        assert_eq!(hurt_sound(0x190, 0), Some(0x154), "a man's first grunt");
+        assert_eq!(hurt_sound(0x190, 5), Some(0x159), "a man's last grunt");
+        assert_eq!(hurt_sound(0x191, 0), Some(0x14B), "a woman's first grunt");
+        assert_eq!(hurt_sound(0x191, 4), Some(0x14F), "a woman's last grunt");
+        assert_eq!(hurt_sound(0xCD, 7), Some(0xCA), "a rabbit squeals");
+        assert_eq!(hurt_sound(0x11, 7), None, "an orc has no sounds yet");
         assert_eq!(death_sound(0x190, 7), Some(0x425));
         assert_eq!(death_sound(0x191, 7), Some(0x317));
         assert_eq!(death_sound(0xCD, 7), Some(0xCB));
