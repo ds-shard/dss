@@ -4,9 +4,9 @@ use rusqlite::Connection;
 use uo_ecsr::{
     CausalRecord, CharacterLook, CollectiveRole, CommandRejection, ComponentKind, CreatureStats,
     CrisisStage, DamageRange, DocumentPlacement, DropTarget, EcsrWorld, Fact, GameCommand, Hue,
-    MarkKind, MaterialProps, MindAction, MindTier, NewStack, PetOrder, RelationData, RelationKind,
-    RelationTarget, SnapshotComponent, SnapshotRelation, SocialRelation, Stats, StimulusKind,
-    Temper, TradeSide, UnitsTaken, WornLook,
+    ItemMade, MarkKind, MaterialProps, MindAction, MindTier, NewStack, PetOrder, RelationData,
+    RelationKind, RelationTarget, SnapshotComponent, SnapshotRelation, SocialRelation, Stats,
+    StimulusKind, Temper, TradeSide, UnitsTaken, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock, Stat};
 
@@ -1127,6 +1127,51 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             },
             Err(CommandRejection::Failed),
         ),
+        record(
+            GameCommand::Craft {
+                mobile,
+                used: vec![UnitsTaken {
+                    pile: Serial::new(0x4000_0003),
+                    amount: 9,
+                }],
+                made: Some(ItemMade {
+                    item_type: "Stool".to_string(),
+                    amount: 1,
+                    into: Serial::new(0x4000_0001),
+                    joins: None,
+                    at: Point3D::new(60, 80, 0),
+                }),
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::Craft {
+                mobile,
+                used: vec![UnitsTaken {
+                    pile: Serial::new(0x4000_0004),
+                    amount: 2,
+                }],
+                made: Some(ItemMade {
+                    item_type: "IronIngot".to_string(),
+                    amount: 4,
+                    into: Serial::new(0x4000_0001),
+                    joins: Some(Serial::new(0x4000_0006)),
+                    at: Point3D::new(60, 80, 0),
+                }),
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::Craft {
+                mobile,
+                used: vec![UnitsTaken {
+                    pile: Serial::new(0x4000_0003),
+                    amount: 4,
+                }],
+                made: None,
+            },
+            Ok(()),
+        ),
     ]
 }
 
@@ -1265,10 +1310,10 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             105, 106, 104, 107, 108, 109, 110, 111, 111, 112, 160, 161, 162, 163, 164, 140, 141,
             142, 143, 120, 121, 122, 123, 124, 125, 150, 151, 152, 153, 170, 171, 172, 180, 181,
             182, 183, 184, 185, 220, 221, 221, 222, 190, 191, 192, 210, 240, 240, 250, 270, 271,
-            272,
+            272, 241, 241, 241,
         ]
     );
-    let payloads: Vec<String> = (1..=69).map(|id| payload_of(&db, id)).collect();
+    let payloads: Vec<String> = (1..=72).map(|id| payload_of(&db, id)).collect();
     assert_eq!(
         payloads,
         [
@@ -1413,6 +1458,17 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             r#"{"actor":"0x00000024","mobile":"0x00000001","level":2,"result":"ok"}"#,
             r#"{"mobile":"0x00000001","damage":6,"result":"ok"}"#,
             r#"{"actor":"0x00000001","mobile":"0x00000001","result":"failed"}"#,
+            concat!(
+                r#"{"mobile":"0x00000001","used":[{"pile":"0x40000003","amount":9}],"#,
+                r#""made":{"item_type":"Stool","into":"0x40000001","at":{"x":60,"y":80,"z":0}},"#,
+                r#""result":"ok"}"#
+            ),
+            concat!(
+                r#"{"mobile":"0x00000001","used":[{"pile":"0x40000004","amount":2}],"#,
+                r#""made":{"item_type":"IronIngot","amount":4,"into":"0x40000001","#,
+                r#""joins":"0x40000006","at":{"x":60,"y":80,"z":0}},"result":"ok"}"#
+            ),
+            r#"{"mobile":"0x00000001","used":[{"pile":"0x40000003","amount":4}],"result":"ok"}"#,
         ]
     );
     Ok(())

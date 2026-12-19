@@ -42,6 +42,7 @@ pub mod chronicler;
 mod combat;
 mod command;
 mod containers;
+mod crafting;
 mod creatures;
 mod doors;
 #[cfg(test)]
@@ -705,6 +706,8 @@ struct ShardState {
     pets: pets::Pets,
     /// Harvest banks and harvests under way (RFC-0028 §1): never saved.
     harvesting: harvest::Harvesting,
+    /// Craft menus open and crafts under way (RFC-0028 §3): never saved.
+    crafting: crafting::Crafting,
     /// The target cursor each session has out (basic parity front 8): never saved.
     targets: BTreeMap<SessionId, targeting::Pending>,
     /// Id of the last target cursor sent.
@@ -823,6 +826,7 @@ impl ShardState {
             taming: taming::Taming::default(),
             pets: pets::Pets::default(),
             harvesting: harvest::Harvesting::default(),
+            crafting: crafting::Crafting::default(),
             targets: BTreeMap::new(),
             next_cursor: 0,
             potion_ready: BTreeMap::new(),
@@ -1222,6 +1226,7 @@ impl ShardState {
         self.run_bandages().await;
         self.run_taming().await;
         self.run_harvests().await;
+        self.run_crafts().await;
         self.run_hunger();
         self.metrics.lap("uses", &mut lap);
         self.run_sky().await;
@@ -1484,6 +1489,8 @@ impl ShardState {
                 if gump_id == moongates::GUMP_ID {
                     self.answer_moongate(session, serial, button, &switches)
                         .await;
+                } else if gump_id == crafting::CRAFT_GUMP {
+                    self.answer_craft_menu(session, serial, button).await;
                 } else {
                     debug!(?session, %serial, gump_id, "0xB1 to a gump this shard never sends");
                 }
@@ -4793,6 +4800,7 @@ impl ShardState {
             self.leave_party(serial).await;
         }
         self.targets.remove(&session);
+        self.crafting.forget(session);
         let account = self.sessions.remove(&session).and_then(|s| s.account);
         if let Some(id) = account
             && self.online_accounts.get(&id) == Some(&session)
@@ -12077,6 +12085,157 @@ mod tests {
             })
             .count();
         assert_eq!(cures, 1, "one bandage cured, through the log");
+        Ok(())
+    }
+
+    /// A carpenter's saw opens the craft menu (`0xDD`); picking a category shows its items,
+    /// and picking one it has the skill and the logs for uses the logs up after the craft's
+    /// time and puts the item in the backpack through a logged `Craft`, then shows the menu
+    /// again with what happened. Make last repeats it; too little skill or wood only says so.
+    #[tokio::test]
+    async fn a_carpenter_makes_a_stool_from_logs_through_the_craft_menu() -> Result<(), String> {
+        let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+        let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+        let (tx, mut rx) = mpsc::channel(65_536);
+        let mut state = ShardState::new(
+            ShardConfig::default(),
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence {
+                db: Some(db),
+                world,
+                tick,
+            },
+        );
+        let session = SessionId(9);
+        state.sessions.entry(session).or_default().account = Some(7);
+        let mut request = creation("Jo");
+        request.skills = vec![(crafting::CARPENTRY, 50), (1, 50), (2, 0), (3, 0)];
+        state.handle_create_character(session, request).await;
+        let jo = *state
+            .session_to_serial
+            .get(&session)
+            .ok_or("the carpenter is in the world")?;
+        let pack = state.worn_backpack(jo).ok_or("a backpack")?;
+        let find = |state: &ShardState, graphic: u16| {
+            state
+                .world
+                .items_in_container(pack)
+                .unwrap_or_default()
+                .into_iter()
+                .find(|&item| state.world.item_graphic(item) == Ok(graphic))
+        };
+        let saw = find(&state, 0x1034).ok_or("a carpenter starts with a saw")?;
+        assert!(state.ensure_builtin_type("Log"));
+        let logs = state
+            .apply_command(GameCommand::Gather {
+                mobile: jo,
+                item_type: "Log".to_string(),
+                amount: 20,
+                into: pack,
+                joins: None,
+                at: Point3D::new(60, 80, 0),
+            })
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("a log pile")?;
+        let sent = |rx: &mut mpsc::Receiver<NetCommand>| {
+            let mut packets = Vec::new();
+            while let Ok(command) = rx.try_recv() {
+                if let NetCommand::Send {
+                    session: to,
+                    packet,
+                } = command
+                    && to == session
+                {
+                    packets.push(packet);
+                }
+            }
+            packets
+        };
+        let menu_of = |packets: &[ServerPacket]| {
+            packets.iter().find_map(|packet| match packet {
+                ServerPacket::CompressedGump {
+                    serial,
+                    gump_id: crafting::CRAFT_GUMP,
+                    layout,
+                    ..
+                } if *serial == jo => Some(layout.clone()),
+                _ => None,
+            })
+        };
+        let press = |button: u32| ClientPacket::GumpResponse {
+            serial: jo,
+            gump_id: crafting::CRAFT_GUMP,
+            button,
+            switches: Vec::new(),
+            texts: Vec::new(),
+        };
+        let notice =
+            |cliloc: u32| format!("{{ xmfhtmlgumpcolor 170 295 350 40 {cliloc} 0 0 32767 }}");
+        let version = ClientVersion::DEFAULT_CLASSIC_UO;
+        sent(&mut rx);
+
+        // The saw opens the menu on its first category; furniture lists the stool second.
+        state.handle_double_click(session, saw, false).await;
+        let layout = menu_of(&sent(&mut rx)).ok_or("the craft menu")?;
+        assert!(layout.contains("1027857"), "barrel staves, under Other");
+        state.handle_packet(session, version, press(8)).await;
+        let layout = menu_of(&sent(&mut rx)).ok_or("the furniture")?;
+        assert!(layout.contains("{ xmfhtmlgumpcolor 255 83 220 18 1022602 0 0 32767 }"));
+
+        // A stool (11.0 to 36.0) is sure at 50.0 Carpentry: nine logs make one.
+        state.handle_packet(session, version, press(9)).await;
+        assert!(
+            menu_of(&sent(&mut rx)).is_none(),
+            "the menu waits for the craft"
+        );
+        assert!(!state.crafting.is_idle());
+        for _ in 0..=crafting::CRAFT_DELAY_TICKS {
+            state.run_tick(0.05).await;
+        }
+        let layout = menu_of(&sent(&mut rx)).ok_or("the menu again")?;
+        assert!(layout.contains(&notice(1_044_154)), "you create the item");
+        let stool = find(&state, 0x0A2A).ok_or("a stool in the pack")?;
+        assert_eq!(state.world.amount_of(logs), Ok(11));
+
+        // A large table needs 84.2; make last makes a second stool; then the wood runs short.
+        state.handle_packet(session, version, press(58)).await;
+        let layout = menu_of(&sent(&mut rx)).ok_or("the menu with a notice")?;
+        assert!(layout.contains(&notice(1_044_153)), "not the skill");
+        state.handle_packet(session, version, press(21)).await;
+        for _ in 0..=crafting::CRAFT_DELAY_TICKS {
+            state.run_tick(0.05).await;
+        }
+        let layout = menu_of(&sent(&mut rx)).ok_or("the menu after the second stool")?;
+        assert!(layout.contains(&notice(1_044_154)));
+        assert_eq!(state.world.amount_of(logs), Ok(2));
+        state.handle_packet(session, version, press(21)).await;
+        let layout = menu_of(&sent(&mut rx)).ok_or("the menu with no wood")?;
+        assert!(layout.contains(&notice(1_044_351)), "not the wood");
+
+        // Exit closes the menu; an answer to it then makes nothing.
+        state.handle_packet(session, version, press(0)).await;
+        state.handle_packet(session, version, press(21)).await;
+        assert!(state.crafting.is_idle());
+        assert!(menu_of(&sent(&mut rx)).is_none());
+
+        let db = state.db.as_ref().ok_or("a database")?;
+        let crafts: Vec<GameCommand> = db
+            .commands_after(0)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|logged| logged.record.command)
+            .filter(|command| matches!(command, GameCommand::Craft { .. }))
+            .collect();
+        assert_eq!(crafts.len(), 2, "two stools, two logged crafts");
+        assert!(matches!(
+            &crafts[0],
+            GameCommand::Craft { mobile, used, made: Some(made) }
+                if *mobile == jo && used.len() == 1 && used[0].amount == 9
+                    && made.item_type == "Stool" && made.into == pack
+        ));
+        assert!(state.world.contains(stool));
         Ok(())
     }
 
