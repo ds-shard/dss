@@ -166,7 +166,8 @@ Each leaf uses the same fields:
 ### 4.1 Facets and coordinates
 
 - **Now:** `Facet` (Felucca 7168×4096, Trammel 7168×4096, Ilshenar 2304×1600, Malas 2560×2048, Tokuno 1448×1448, TerMur 1280×4096) and `Point3D { x: u16, y: u16, z: i8 }` in `uo-types`. Distances are Chebyshev (`chebyshev_distance`).
-- **To decide:** procedural facets: sizes, whether more than six, whether any are spherical (RFC-0031 §alternatives).
+- **Gaps:** RFC-0033 §1's facets (Rafdonia at 2400×2400, labyrinth floors as facets 1 to 10, rifts made on demand) are not built yet.
+- **To decide:** the floors' and rifts' sizes, whether any are spherical (RFC-0031 §alternatives).
 
 ### 4.2 Client data
 
@@ -176,8 +177,8 @@ Each leaf uses the same fields:
 ### 4.3 Terrain sources
 
 - **Now:** `TerrainSource` trait (`terrain.rs`): client files, the seeded integer fractal generator (`procgen.rs`, biomes from height), and copy-on-write `TerrainOverlay` edits with dirty blocks (`overlay.rs`). `writer.rs` exports any source back to client files, byte-identically.
-- **Gaps:** edits are not streamed to clients yet (UltimaLive `0x3F`, RFC-0009 §constraints); the shard does not edit terrain at runtime yet.
-- **To decide:** cell size for simulated terrain (8×8 or 16×16, RFC-0009 §3); how far procgen replaces authored maps.
+- **Gaps:** edits are not streamed to clients yet (UltimaLive `0x3F`, RFC-0009 §constraints); the shard does not edit terrain at runtime yet; there are no simulated terrain cells yet, and they will be 8×8 (RFC-0033 §1, amending RFC-0009 §3).
+- **To decide:** how far procgen replaces authored maps.
 
 ### 4.4 Walk physics
 
@@ -273,8 +274,8 @@ Each leaf uses the same fields:
 
 ### 7.1 Spatial grid
 
-- **Now:** `SpatialGrid` (`crates/uo-ecsr/src/spatial.rs`): 16×16-tile cells keyed by `(facet, cx, cy)` in a `BTreeMap`, entries sorted by serial, kind mobile or item. Kept in sync by one choke-point in `EcsrWorld`. Range queries visit only overlapping cells: `mobiles_in_range`, `items_in_range`, `entities_in_range`.
-- **To decide:** cell size; integer quadtree keys for regions (RFC-0031 §6).
+- **Now:** `SpatialGrid` (`crates/uo-ecsr/src/spatial.rs`): 16×16-tile cells (RFC-0035) keyed by `(facet, cx, cy)` in a `BTreeMap`, entries sorted by serial, kind mobile or item. Kept in sync by one choke-point in `EcsrWorld` (RFC-0033 §4.2 plans observers instead). Range queries visit only overlapping cells: `mobiles_in_range`, `items_in_range`, `entities_in_range`.
+- **To decide:** integer quadtree keys for regions (RFC-0031 §6).
 
 ### 7.2 View range and who sees whom
 
@@ -370,8 +371,8 @@ Each leaf uses the same fields:
 ### 10.4 Death, corpses, loot, resurrection
 
 - **Now:** `EcsrWorld::kill`: a creature goes into its corpse whole and is despawned; anyone else becomes a ghost (body `0x192`/`0x193`, hits 0, war mode off, death robe), with what it wore (except hair and backpack) and its backpack's contents moved into the corpse. Loot rolls fill a creature's corpse via `SpawnItemIn`. Corpses decay after `CORPSE_DECAY` (6,000 ticks, 5 min). A ghost within `ANKH_RANGE` of an `ankh` item is resurrected on its next step.
-- **Gaps:** no healers, no resurrection spells, no murder counts, no insurance or bless.
-- **To decide:** death penalties (skill loss, stat loss), corpse looting rules and notoriety, what ghosts can do.
+- **Gaps:** no resurrection spells, no insurance or bless (healers came with RFC-0026 §5, murder counts and corpse-looting crimes with RFC-0027). RFC-0033 §6 replaces ghosts with three knockout charges (`Downed`) and permanent death at the fourth fall; not built yet.
+- **To decide:** skill or stat loss on a fall.
 
 ---
 

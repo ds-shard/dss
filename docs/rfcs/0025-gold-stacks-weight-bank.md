@@ -2,6 +2,7 @@
 
 - **Status:** Accepted (2026-12-19; proposed 2026-12-17)
 - **Amends:** [RFC-0016](0016-names-paperdolls-status.md) §4 (carried weight and gold on the status bar)
+- **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §7 (Magic Stones are the currency; physical lockboxes beside the bank)
 - **Owner:** `uo-ecsr` (`lift_part`, `drop_item_on_stack`, `ItemStack`), `uo-world` (which graphics stack, which stack a drop joins, carried weight, the bank box), `uo-db` (the `amount` of `LiftItem` and the `Stack` drop target)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0021 (item types, `Amount`), RFC-0023 (loot fills corpses with gold), RFC-0026 (bankers), `docs/design/basic-uo-parity.md` front 6
 
@@ -40,6 +41,8 @@ A mobile carries its body (14 stones), what it wears but its bank box, everythin
 Nothing limits what a player lifts: ModernUO lets a player lift anything it can reach, and the overload is what stops it from walking away with it.
 
 ### 3. The bank box
+
+> Amended by [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §7 (front 6): the currency becomes Magic Stones, heavy in the pack and exchanged at the Casa de Câmbio, and iron lockboxes keep valuables beside the bank. Until RFC-0033's phase 1 lands, gold coins are the currency as here.
 
 A player's bank box is a container (`0x09AB`, gump `0x4A`) worn on the bank layer (`0x1D`), given through the op-log (`GiveWornItem`) the first time the player asks a banker (RFC-0026) for it. Saying "bank" as a word of its own, in any case, within 12 tiles of a banker opens it; "balance" has the banker say "Thy current bank balance is N gold.", counting the coins in the box and in containers inside it (ModernUO `Banker.OnSpeech`, range 12). A ghost gets neither.
 
