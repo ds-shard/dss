@@ -1,0 +1,54 @@
+# Fuzz targets for the wire layers (issue #153). Run with `cargo xtask fuzz`.
+#
+# Deliberately its own workspace, not a member of the root one: libFuzzer needs unstable
+# compiler flags, and keeping it out means `cargo xtask check` never builds it.
+[package]
+name = "uo-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+members = ["."]
+
+[dependencies]
+arbitrary = { version = "1", features = ["derive"] }
+libfuzzer-sys = "0.4"
+uo-crypto = { path = "../crates/uo-crypto" }
+uo-net = { path = "../crates/uo-net" }
+uo-protocol = { path = "../crates/uo-protocol" }
+uo-types = { path = "../crates/uo-types" }
+
+[[bin]]
+name = "net_feed_bytes"
+path = "fuzz_targets/net_feed_bytes.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "protocol_client_packets"
+path = "fuzz_targets/protocol_client_packets.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "protocol_reader"
+path = "fuzz_targets/protocol_reader.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "crypto_huffman"
+path = "fuzz_targets/crypto_huffman.rs"
+test = false
+doc = false
+bench = false
+
+[profile.release]
+debug = 1
