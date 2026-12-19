@@ -423,10 +423,9 @@ const MAX_SOURCE_LINES: usize = 2_000;
 
 /// Files that were already past [`MAX_SOURCE_LINES`] when the limit came in, each with the most
 /// lines it may hold. A ceiling only goes down: split the file by system, then lower or drop it.
-const SOURCE_SIZE_CEILINGS: [(&str, usize); 6] = [
+const SOURCE_SIZE_CEILINGS: [(&str, usize); 5] = [
     ("crates/uo-db/src/mapping.rs", 2_175),
     ("crates/uo-db/src/oplog.rs", 4_277),
-    ("crates/uo-ecsr/src/world.rs", 7_642),
     ("crates/uo-protocol/src/packets.rs", 5_965),
     ("crates/uo-server/src/main.rs", 2_080),
     ("crates/uo-world/src/minds.rs", 2_257),
@@ -441,6 +440,14 @@ fn guard_source_sizes(root: &Path) -> Result<(), String> {
         stack.push(entry.map_err(|e| e.to_string())?.path().join("src"));
     }
     let mut offenders = Vec::new();
+    for (file, _) in SOURCE_SIZE_CEILINGS {
+        let lines = fs::read_to_string(root.join(file)).map_or(0, |text| text.lines().count());
+        if lines <= MAX_SOURCE_LINES {
+            offenders.push(format!(
+                "{file}: {lines} lines, within {MAX_SOURCE_LINES}: drop its entry from SOURCE_SIZE_CEILINGS"
+            ));
+        }
+    }
     while let Some(dir) = stack.pop() {
         let Ok(entries) = fs::read_dir(&dir) else {
             continue;

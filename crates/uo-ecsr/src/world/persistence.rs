@@ -1,0 +1,326 @@
+//! Snapshots: the lossless `WorldSnapshot` a world saves to and loads from.
+
+use super::*;
+
+impl EcsrWorld {
+    /// Exports the whole world as a deterministic, lossless [`WorldSnapshot`].
+    ///
+    /// Only instance-owned components are written. What an instance shares through `IsA` stays
+    /// on the prefab, so restoring re-links the instance instead of copying the template; what
+    /// it copied when it spawned is its own and is written with it (RFC-0021).
+    #[must_use]
+    pub fn snapshot(&self) -> WorldSnapshot {
+        let mut prefab_names: Vec<(&String, &Entity)> = self.prefabs.iter().collect();
+        prefab_names.sort();
+        let prefabs = prefab_names
+            .into_iter()
+            .map(|(name, &id)| PrefabSnapshot {
+                name: name.clone(),
+                components: owned_components(self.world.entity_from_id(id)),
+            })
+            .collect();
+
+        let mut factions: Vec<String> = self.factions.keys().cloned().collect();
+        factions.sort();
+
+        let mut serials: Vec<Serial> = self.by_serial.keys().copied().collect();
+        serials.sort();
+        let mut entities = Vec::with_capacity(serials.len());
+        let mut relations = Vec::new();
+        for serial in serials {
+            let Some(&id) = self.by_serial.get(&serial) else {
+                continue;
+            };
+            let view = self.world.entity_from_id(id);
+            let prefab = self.prefab_name_of(view);
+            entities.push(SnapshotEntity {
+                serial,
+                mobile: view.has(MobileTag::id()),
+                item: view.has(ItemTag::id()),
+                prefab,
+                components: owned_components(view),
+            });
+            for kind in TAG_RELATIONS {
+                let mut index = 0;
+                while let Some(target) = relation_target(view, kind, index) {
+                    index += 1;
+                    if let Some(target) = self.relation_target_of(target.id()) {
+                        relations.push(SnapshotRelation {
+                            subject: serial,
+                            kind,
+                            target,
+                            data: None,
+                        });
+                    }
+                }
+            }
+        }
+        self.collect_pair_relations::<Opinion, _>(RelationKind::Opinion, &mut relations, |op| {
+            RelationData::Opinion(op.score())
+        });
+        self.collect_pair_relations::<Owes, _>(RelationKind::Owes, &mut relations, |ow| {
+            RelationData::Owes(ow.amount())
+        });
+        self.collect_pair_relations::<CollectiveMember, _>(
+            RelationKind::CollectiveMember,
+            &mut relations,
+            |cm| RelationData::CollectiveMember(cm.0),
+        );
+        relations.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
+        relations.dedup();
+
+        WorldSnapshot {
+            format_version: SNAPSHOT_FORMAT_VERSION,
+            prefabs,
+            factions,
+            entities,
+            relations,
+            cursors: self.serials.cursors(),
+        }
+    }
+
+    /// Rebuilds a world from a [`WorldSnapshot`] (the inverse of [`Self::snapshot`]).
+    ///
+    /// # Errors
+    /// [`EcsrError::InvalidSnapshot`] for an unknown format version, duplicate or
+    /// out-of-range serials, unknown prefabs, or relations to unknown entities.
+    pub fn from_snapshot(snapshot: &WorldSnapshot) -> Result<Self, EcsrError> {
+        let invalid = |what: String| EcsrError::InvalidSnapshot(what);
+        if snapshot.format_version != SNAPSHOT_FORMAT_VERSION {
+            return Err(invalid(format!(
+                "format version {} (expected {SNAPSHOT_FORMAT_VERSION})",
+                snapshot.format_version
+            )));
+        }
+        let mut world = Self::new();
+        // A saved prefab owns exactly what it owned when saved, so a seeded one that was
+        // redefined does not get back what `new()` gave it.
+        for prefab in &snapshot.prefabs {
+            world.define_prefab_unrecorded(&prefab.name, &prefab.components);
+        }
+        for name in &snapshot.factions {
+            world.ensure_faction(name);
+        }
+
+        let mut seen = BTreeSet::new();
+        for entity in &snapshot.entities {
+            let serial = entity.serial;
+            let range_ok = (entity.mobile && !entity.item && serial.is_mobile())
+                || (entity.item && !entity.mobile && serial.is_item())
+                || (!entity.mobile && !entity.item && serial.is_social());
+            if !range_ok {
+                return Err(invalid(format!(
+                    "{serial} has an inconsistent mobile/item/social kind"
+                )));
+            }
+            if !seen.insert(serial) {
+                return Err(invalid(format!("{serial} appears twice")));
+            }
+            let view = world.world.entity().set(SerialComponent(serial));
+            if entity.mobile {
+                view.add(MobileTag);
+            } else if entity.item {
+                view.add(ItemTag);
+            }
+            if let Some(prefab) = &entity.prefab {
+                let &prefab_id = world
+                    .prefabs
+                    .get(prefab)
+                    .ok_or_else(|| invalid(format!("{serial} uses unknown prefab {prefab}")))?;
+                view.is_a(prefab_id);
+            }
+            apply_components(view, &entity.components);
+            world.by_serial.insert(serial, view.id());
+        }
+
+        for relation in &snapshot.relations {
+            validate_relation_data(relation.kind, relation.data).map_err(invalid)?;
+            let subject = world
+                .by_serial
+                .get(&relation.subject)
+                .copied()
+                .ok_or_else(|| invalid(format!("relation from unknown {}", relation.subject)))?;
+            let target = match &relation.target {
+                RelationTarget::Entity(serial) => world
+                    .by_serial
+                    .get(serial)
+                    .copied()
+                    .ok_or_else(|| invalid(format!("relation to unknown {serial}")))?,
+                RelationTarget::Facet(facet) => *world
+                    .facets
+                    .get(facet)
+                    .ok_or_else(|| invalid(format!("unknown facet {facet:?}")))?,
+                RelationTarget::Faction(name) => world.ensure_faction(name),
+            };
+            add_relation_with_data(
+                world.world.entity_from_id(subject),
+                relation.kind,
+                target,
+                relation.data,
+            );
+        }
+
+        world.serials = SerialAllocator::from_cursors(snapshot.cursors);
+        let indexed: Vec<(Serial, Entity)> =
+            world.by_serial.iter().map(|(&s, &id)| (s, id)).collect();
+        for (serial, id) in indexed {
+            world.sync_grid(serial, id);
+        }
+        Ok(world)
+    }
+}
+
+/// Components the entity owns itself (not inherited through `IsA`), sorted by type name.
+pub(super) fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
+    let mut out = Vec::new();
+    macro_rules! owned {
+        ($ty:ident) => {
+            if view.owns(<$ty>::id())
+                && let Some(value) = view.try_get::<&$ty>(|c| c.clone())
+            {
+                out.push(SnapshotComponent::$ty(value));
+            }
+        };
+    }
+    owned!(Name);
+    owned!(Position);
+    owned!(Facing);
+    owned!(Body);
+    owned!(Hue);
+    owned!(EquipSlot);
+    owned!(Weight);
+    owned!(Stats);
+    owned!(Vitals);
+    owned!(WarMode);
+    owned!(LiftOrigin);
+    owned!(PlayerCharacter);
+    owned!(Creature);
+    owned!(Amount);
+    owned!(Collective);
+    owned!(Crisis);
+    owned!(Mind);
+    owned!(ChronicleEntry);
+    owned!(ClaimRecord);
+    owned!(AuthoritySeal);
+    owned!(MaterialProps);
+    owned!(MaterialState);
+    owned!(TerrainMark);
+    owned!(MirrorSpirit);
+    owned!(Dead);
+    owned!(Murders);
+    owned!(Hunger);
+    owned!(PetOrder);
+    owned!(StatLocks);
+    owned!(Hidden);
+    owned!(Poisoned);
+    if view.owns(<Skills>::id())
+        && let Some(value) = view.try_get::<&Skills>(|c| *c)
+    {
+        out.push(SnapshotComponent::Skills(Box::new(value)));
+    }
+    out.sort_by_key(SnapshotComponent::type_name);
+    out
+}
+
+pub(super) fn apply_components(view: EntityView<'_>, components: &[SnapshotComponent]) {
+    for component in components {
+        match component.clone() {
+            SnapshotComponent::Name(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Position(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Facing(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Body(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Hue(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::EquipSlot(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Weight(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Stats(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Vitals(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::WarMode(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::LiftOrigin(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::PlayerCharacter(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Skills(c) => {
+                view.set(*c);
+            }
+            SnapshotComponent::Creature(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Amount(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Collective(c) => {
+                view.add(CollectiveTag).set(c);
+            }
+            SnapshotComponent::Crisis(c) => {
+                view.add(CrisisTag).set(c);
+            }
+            SnapshotComponent::Mind(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::ChronicleEntry(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::ClaimRecord(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::AuthoritySeal(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::MaterialProps(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::MaterialState(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::TerrainMark(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::MirrorSpirit(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::StatLocks(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Dead(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Murders(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Hunger(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::PetOrder(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Hidden(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Poisoned(c) => {
+                view.set(c);
+            }
+        };
+    }
+}

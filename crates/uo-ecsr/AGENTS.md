@@ -1,5 +1,6 @@
 # AGENTS.md — `uo-ecsr`
 
+- **Layout (one domain, one file)**: `world/mod.rs` holds the public types, `EcsrWorld::new` and fact recording; each domain keeps its `impl EcsrWorld` in `world/<domain>.rs` (`items`, `drag`, `combat`, `creatures`, `social`, `documents`, ...) on `entities.rs` plumbing. A new domain is a new file.
 - **Not-a-Tree Philosophy (RFC-0001)**:
   - Model containment (`ContainedIn`), equipment (`EquippedBy`), facet placement (`InFacet`), faction membership (`MemberOf`), combat hostility (`HostileTo`), alliances (`AlliedWith`), and templates (`flecs::IsA`) as Flecs v4 `(Relationship, Target)` pairs.
   - Never introduce OOP class hierarchies or mega-enums of entity kinds.
