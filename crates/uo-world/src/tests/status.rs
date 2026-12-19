@@ -531,3 +531,64 @@ async fn a_hider_vanishes_and_shows_itself_again() -> Result<(), String> {
     assert!(state.world.hidden(hider).is_none());
     Ok(())
 }
+
+/// RFC-0027 invariant 3 (#162): a player who still sees a mobile after `show_change` gets its
+/// `0x77` in the color that player sees, not the one stored on the mobile.
+#[tokio::test]
+async fn show_change_colors_each_viewer_s_0x77_for_that_viewer() -> Result<(), String> {
+    let (world, tick) = build_world(None, None, None).map_err(|e| e.to_string())?;
+    let (tx, mut rx) = mpsc::channel(4_096);
+    let mut state = ShardState::new(
+        ShardConfig::default(),
+        SocketAddr::from(([127, 0, 0, 1], 2593)),
+        Ipv4Addr::LOCALHOST,
+        tx,
+        Persistence {
+            db: None,
+            world,
+            tick,
+        },
+    );
+    let (rogue_session, watcher_session) = (SessionId(3), SessionId(4));
+    for (session, name) in [(rogue_session, "Rogue"), (watcher_session, "Lookout")] {
+        state
+            .handle_login_character(session, name.to_string(), 0)
+            .await;
+    }
+    let rogue = *state
+        .session_to_serial
+        .get(&rogue_session)
+        .ok_or("the rogue is in the world")?;
+    for _ in 0..uo_ecsr::MURDERER_COUNT {
+        state.world.count_murder(rogue).map_err(|e| e.to_string())?;
+    }
+    let before = state
+        .world
+        .mobile_snapshot(rogue)
+        .map_err(|e| e.to_string())?;
+    // The stored value is not what anyone sees, so a packet built from it would be wrong.
+    assert_eq!(before.notoriety, uo_types::Notoriety::Innocent);
+    let saw: std::collections::BTreeSet<SessionId> =
+        state.sessions_seeing(&before).into_iter().collect();
+    assert!(saw.contains(&watcher_session));
+    while rx.try_recv().is_ok() {}
+
+    state.show_change(rogue, &saw).await;
+
+    let mut colors = Vec::new();
+    while let Ok(command) = rx.try_recv() {
+        if let NetCommand::Send {
+            session,
+            packet: ServerPacket::MobileMoving {
+                serial, notoriety, ..
+            },
+        } = command
+            && session == watcher_session
+            && serial == rogue
+        {
+            colors.push(notoriety);
+        }
+    }
+    assert_eq!(colors, vec![uo_types::Notoriety::Murderer]);
+    Ok(())
+}
