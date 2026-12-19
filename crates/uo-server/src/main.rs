@@ -20,10 +20,10 @@ use uo_net::NetConfig;
 use uo_types::{ClientVersion, Facet, Layer, Point3D, SKILL_CAP, skill_id};
 use uo_world::{
     Branch, CreatureSpawn, CreatureStats, DamageRange, GuardedArea, ItemPlacement, ItemType, Loot,
-    MAX_WARES, MetricsLine, NpcRole, NpcSpawn, Retention, Season, SeedAccount, ShardConfig,
-    ShardMetrics, SkyConfig, Stats, Temper, TimelineStart, Ware, WornLook, add_account, branches,
-    default_outfit, is_valid_prefab_name, open_client_data, replay_op_log, replay_op_log_from,
-    reset_password, spawn_shard, world_at_tick,
+    MAX_WARES, MetricsLine, NpcRole, NpcSpawn, Purchase, Retention, Season, SeedAccount,
+    ShardConfig, ShardMetrics, SkyConfig, Stats, Temper, TimelineStart, Ware, WornLook,
+    add_account, branches, default_outfit, is_valid_prefab_name, open_client_data, replay_op_log,
+    replay_op_log_from, reset_password, spawn_shard, world_at_tick,
 };
 
 const DEFAULT_IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -264,7 +264,7 @@ struct CreatureFile {
     #[serde(default)]
     loot: Vec<LootFile>,
     /// The poison its blows carry, `"lesser"`, `"regular"`, `"greater"`, `"deadly"` or
-    /// `"lethal"`: half the blows that land poison the one struck (RFC-0031 §6).
+    /// `"lethal"`: half the blows that land poison the one struck (RFC-0029 §6).
     #[serde(default)]
     poison: Option<String>,
 }
@@ -497,6 +497,19 @@ struct NpcFile {
     /// What a vendor sells: `[[npcs.sells]]`.
     #[serde(default)]
     sells: Vec<WareFile>,
+    /// What a vendor buys from players: `[[npcs.buys]]`.
+    #[serde(default)]
+    buys: Vec<PurchaseFile>,
+}
+
+/// One item type a vendor buys: `{ item_type = "Torch", price = 4 }`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PurchaseFile {
+    /// An `[[item_types]]` name.
+    item_type: String,
+    /// Gold for one unit (at least 1).
+    price: u16,
 }
 
 /// One ware of a vendor: `{ item_type = "Torch", price = 8, stock = 20 }`.
@@ -556,7 +569,7 @@ impl NpcFile {
             .map(|name| {
                 NpcRole::parse(name).ok_or_else(|| {
                     format!(
-                        "npcs {:?}: unknown role {name:?} (banker, vendor)",
+                        "npcs {:?}: unknown role {name:?} (banker, vendor, healer)",
                         self.name
                     )
                 })
@@ -583,19 +596,45 @@ impl NpcFile {
                 })
                 .collect::<Result<_, _>>()?,
         };
-        if role == Some(NpcRole::Vendor) && self.sells.is_empty() {
-            return Err(format!("npcs {:?}: a vendor sells nothing", self.name));
-        }
-        if role != Some(NpcRole::Vendor) && !self.sells.is_empty() {
-            return Err(format!("npcs {:?}: only a vendor sells", self.name));
-        }
-        if self.sells.len() > MAX_WARES {
+        if role == Some(NpcRole::Vendor) && self.sells.is_empty() && self.buys.is_empty() {
             return Err(format!(
-                "npcs {:?}: sells {} wares, at most {MAX_WARES}",
-                self.name,
-                self.sells.len()
+                "npcs {:?}: a vendor neither sells nor buys",
+                self.name
             ));
         }
+        if role != Some(NpcRole::Vendor) && !(self.sells.is_empty() && self.buys.is_empty()) {
+            return Err(format!("npcs {:?}: only a vendor sells or buys", self.name));
+        }
+        if self.sells.len() > MAX_WARES || self.buys.len() > MAX_WARES {
+            return Err(format!(
+                "npcs {:?}: sells {} wares and buys {}, at most {MAX_WARES} each",
+                self.name,
+                self.sells.len(),
+                self.buys.len()
+            ));
+        }
+        let buys = self
+            .buys
+            .into_iter()
+            .map(|purchase| {
+                if !is_valid_prefab_name(&purchase.item_type) {
+                    return Err(format!(
+                        "npcs {:?}: bad item type {:?}",
+                        self.name, purchase.item_type
+                    ));
+                }
+                if purchase.price == 0 {
+                    return Err(format!(
+                        "npcs {:?}: buys {} for nothing",
+                        self.name, purchase.item_type
+                    ));
+                }
+                Ok(Purchase {
+                    item_type: purchase.item_type,
+                    price: purchase.price,
+                })
+            })
+            .collect::<Result<_, _>>()?;
         let sells = self
             .sells
             .into_iter()
@@ -634,6 +673,7 @@ impl NpcFile {
             range: self.range,
             outfit,
             sells,
+            buys,
         })
     }
 }
@@ -976,7 +1016,7 @@ fn default_creatures() -> Vec<CreatureSpawn> {
                 made(35, 58, 40, 33, [3, 7], [275, 425, 425]),
             )
         },
-        // ModernUO's `GiantSpider`: its bite carries regular poison (RFC-0031 §6).
+        // ModernUO's `GiantSpider`: its bite carries regular poison (RFC-0029 §6).
         CreatureSpawn {
             loot: gold(10, 30),
             poison: Some(1),
@@ -1688,9 +1728,14 @@ mod tests {
             vendor
                 .sells
                 .iter()
-                .all(|ware| types.contains(&ware.item_type.as_str())),
+                .all(|ware| types.contains(&ware.item_type.as_str()))
+                && vendor
+                    .buys
+                    .iter()
+                    .all(|purchase| types.contains(&purchase.item_type.as_str())),
             "every ware is an item type the example defines"
         );
+        assert!(!vendor.buys.is_empty(), "the example vendor buys too");
         Ok(())
     }
 
@@ -1715,6 +1760,7 @@ role = \"vendor\"
 x = 12
 y = 20
              sells = [{ item_type = \"Torch\", price = 8 }]
+             buys = [{ item_type = \"Torch\", price = 4 }]
 ",
             Path::new("."),
         )?;
@@ -1727,6 +1773,13 @@ y = 20
                 item_type: "Torch".to_string(),
                 price: 8,
                 stock: 20
+            }]
+        );
+        assert_eq!(
+            npcs[2].buys,
+            vec![Purchase {
+                item_type: "Torch".to_string(),
+                price: 4
             }]
         );
         assert_eq!(npcs[0].name, "Bo the banker");
@@ -1792,6 +1845,19 @@ x = 1
 y = 1
 role = \"vendor\"
 sells = [{ item_type = \"Torch\", price = 8, stock = 0 }]
+",
+            "[[npcs]]
+name = \"a\"
+x = 1
+y = 1
+buys = [{ item_type = \"Torch\", price = 4 }]
+",
+            "[[npcs]]
+name = \"a\"
+x = 1
+y = 1
+role = \"vendor\"
+buys = [{ item_type = \"Torch\", price = 0 }]
 ",
         ] {
             assert!(FileConfig::parse(bad, Path::new(".")).is_err(), "{bad}");

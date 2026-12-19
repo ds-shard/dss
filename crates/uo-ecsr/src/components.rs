@@ -487,6 +487,15 @@ pub const HUNGER_MAX: u8 = 20;
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Hunger(pub u8);
 
+/// A mobile hidden from sight, by the Hiding skill (basic parity front 8). Owned by each
+/// hidden mobile; one without it is in plain sight.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Hidden {
+    /// Steps it may still take without showing itself (Stealth); `0` for plain Hiding, where
+    /// the first step reveals it.
+    pub stealth_steps: u16,
+}
+
 /// The strongest poison there is: Lethal (ModernUO `Poison.Lethal`, level 4).
 pub const POISON_LEVEL_MAX: u8 = 4;
 

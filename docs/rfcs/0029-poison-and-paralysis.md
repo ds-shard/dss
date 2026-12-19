@@ -1,4 +1,4 @@
-# RFC-0031: Poison and Paralysis
+# RFC-0029: Poison and Paralysis
 
 - **Status:** Proposed (2026-12-18)
 - **Owner:** `uo-world` (the poison planner, potions, bars and flags in packets), `uo-ecsr` (`Poisoned`, `Poison`, `PoisonDamage`, `CurePoison`), `uo-db` (storage, `CommandKind` 270 to 272), `uo-protocol` (`0x17`)
@@ -83,4 +83,4 @@ The built-in creatures get a giant spider among the skeletons and zombies of Bri
 - Poison from poisoned weapons, the Poisoning skill, and the Cure and Arch Cure spells (front 9).
 - Bandages that cure poison with Healing and Anatomy, and Magery's poison spell.
 - The particle effects of a cure (`0x373A`) once effects (`0x70`, `0xC0`) exist.
-- Revealing a hidden victim on a pulse, once hiding is on `main`.
+- Whether a pulse reveals a hidden victim, now that Hiding is on `main` (#128).

@@ -23,6 +23,9 @@ pub(crate) const CRIMINAL_TICKS: u64 = 2_400;
 /// Ticks an attack lets the two sides fight without crime: 2 minutes, renewed by each blow
 /// (ModernUO `Mobile.ExpireAggressorsDelay`).
 pub(crate) const AGGRESSION_TICKS: u64 = 2_400;
+/// Ticks after a blow between two people in which neither can flee through a moongate: 30
+/// seconds (ModernUO `SpellHelper.CombatHeatDelay`).
+pub(crate) const COMBAT_HEAT_TICKS: u64 = 600;
 /// Ticks guards can be called on someone after a crime in a guarded area: 15 seconds
 /// (ModernUO `GuardedRegion.GuardTimer`).
 pub(crate) const GUARD_CALL_TICKS: u64 = 300;
@@ -157,6 +160,25 @@ impl Law {
         self.criminal_until
             .get(&mobile)
             .is_some_and(|&until| until > tick)
+    }
+
+    /// Whether `mobile` struck a person, or was struck by one, less than [`COMBAT_HEAT_TICKS`]
+    /// before `tick` (ModernUO `SpellHelper.CheckCombat`). Each blow renews an aggression, so
+    /// the last one fell [`AGGRESSION_TICKS`] before it expires.
+    pub(crate) fn in_combat_heat(&self, world: &EcsrWorld, mobile: Serial, tick: u64) -> bool {
+        self.aggressions
+            .iter()
+            .any(|(&(attacker, defender), aggression)| {
+                let other = if attacker == mobile {
+                    defender
+                } else if defender == mobile {
+                    attacker
+                } else {
+                    return false;
+                };
+                let last_blow = aggression.expires.saturating_sub(AGGRESSION_TICKS);
+                last_blow + COMBAT_HEAT_TICKS > tick && is_person(world, other)
+            })
     }
 
     /// How `target` looks to `viewer` at `tick` (ModernUO `MobileNotoriety`, without guilds,
@@ -611,5 +633,26 @@ mod tests {
             Facet::Trammel,
             Point3D::new(1495, 1629, 10)
         ));
+    }
+
+    #[test]
+    fn a_blow_between_people_keeps_both_in_the_heat_of_battle_for_thirty_seconds() {
+        let mut world = EcsrWorld::new();
+        let ann = person(&mut world, "Ann", 1495);
+        let bob = person(&mut world, "Bob", 1496);
+        let carl = person(&mut world, "Carl", 1497);
+        let orc = creature(&mut world, 0x11, Temper::Aggressive);
+        let mut law = Law::default();
+
+        law.attack(&world, ann, bob, 100);
+        law.attack(&world, ann, orc, 100);
+        assert!(law.in_combat_heat(&world, ann, 100));
+        assert!(law.in_combat_heat(&world, bob, 100 + COMBAT_HEAT_TICKS - 1));
+        assert!(!law.in_combat_heat(&world, bob, 100 + COMBAT_HEAT_TICKS));
+        assert!(!law.in_combat_heat(&world, carl, 100));
+        // A fight with a creature is not one a gate refuses.
+        let mut law = Law::default();
+        law.attack(&world, ann, orc, 100);
+        assert!(!law.in_combat_heat(&world, ann, 100));
     }
 }
