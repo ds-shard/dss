@@ -76,9 +76,9 @@ impl CommandRules<'_> {
 /// Applies `command` to `world` and returns the mobile it created
 /// ([`GameCommand::EnterWorld`], [`GameCommand::CreateCharacter`] or
 /// [`GameCommand::SpawnCreature`]) or the item it placed ([`GameCommand::SpawnItem`],
-/// [`GameCommand::GiveWornItem`]) or the stack it filled ([`GameCommand::Gather`]), the mount
-/// item it put on ([`GameCommand::Mount`]) or the mount it put down
-/// ([`GameCommand::Dismount`]), if any.
+/// [`GameCommand::GiveWornItem`]) or the stack it filled ([`GameCommand::Gather`]), the stack it
+/// made ([`GameCommand::Craft`]), the mount item it put on ([`GameCommand::Mount`]) or the mount
+/// it put down ([`GameCommand::Dismount`]), if any.
 /// A rejected command leaves the world unchanged, except that a terrain step the world refuses
 /// halfway may already have turned the mobile.
 pub(crate) fn execute(
@@ -335,6 +335,9 @@ pub(crate) fn execute(
         GameCommand::Trade { first, second } => world
             .trade(first, second)
             .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::Craft { mobile, used, made } => world
+            .craft(*mobile, used, made.as_ref())
             .map_err(|err| failed(command, &err)),
         GameCommand::SetWarMode { mobile, war_mode } => world
             .set_war_mode(*mobile, *war_mode)
