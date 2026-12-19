@@ -107,8 +107,8 @@ const fn mix64(mut z: u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// Hash of `(seed, salt, x, y)`.
-const fn hash(seed: u64, salt: u64, x: u64, y: u64) -> u64 {
+/// Hash of `(seed, salt, x, y)`: the one source of randomness of every generator.
+pub(crate) const fn hash(seed: u64, salt: u64, x: u64, y: u64) -> u64 {
     let h = mix64(seed ^ salt);
     let h = mix64(h ^ x);
     mix64(h ^ y.wrapping_mul(0x9E37_79B9_7F4A_7C15))

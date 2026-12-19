@@ -1,0 +1,518 @@
+//! Rafdonia (RFC-0033 §1): the island facet, generated block by block.
+//!
+//! A [`ISLAND_SIDE`]-tile island sits in the middle of a facet of sea. From the centre out:
+//!
+//! - **The walled core** ([`CORE_SIDE`] tiles square): a flat city of thirteen districts on
+//!   islands, cut by rivers and canals after the silhouette of Recife. Water separates every
+//!   district from every other, a moat runs inside the wall, and bridges are the only way
+//!   from one district to the next (forced crossings). Four gate bridges cross the wall and
+//!   the moat. District 1 holds the Dimensional Plaza ([`RafdoniaTerrain::plaza`]).
+//! - **The wild ring**: rolling meadows (herbs), forests (lumber) and rocky ground
+//!   (boulders to mine), with ruins scattered about.
+//! - **The grey perimeter**: where the witch's miasma ([`RafdoniaTerrain::miasma`]) reaches
+//!   [`MIASMA_GREY_THRESHOLD`], the ground turns grey. It runs all round the coast and
+//!   swells inland at Bipron, the exile zone on the south coast.
+//!
+//! Like [`crate::FractalTerrain`], everything is integer math on SplitMix64 hashes
+//! ([`crate::procgen`]), so a seed yields the same tiles on every platform, in any request
+//! order. The bridges are planned once in [`RafdoniaTerrain::new`]; every query after that
+//! is a pure function of the tile.
+
+mod bridges;
+mod core;
+mod palette;
+#[cfg(test)]
+mod tests;
+
+use uo_types::Point3D;
+
+use crate::error::DataError;
+use crate::map::{LAND_BLOCK_SIDE, LAND_CELLS, LandBlock, LandCell};
+use crate::procgen::{FractalConfig, FractalTerrain, WATER_Z, hash};
+use crate::statics::StaticTile;
+use crate::terrain::{BlockPos, TerrainSource, block_out_of_range, validate_dimensions};
+
+use self::core::Core;
+
+/// Side of the island's square, in tiles. A facet must be at least this big on both axes.
+pub const ISLAND_SIDE: u16 = 2400;
+/// Side of the walled core, in tiles.
+pub const CORE_SIDE: u16 = core::SIDE as u16;
+/// Number of districts in the core, numbered `1..=DISTRICT_COUNT`.
+pub const DISTRICT_COUNT: usize = 13;
+/// The district that holds the Dimensional Plaza.
+pub const PLAZA_DISTRICT: u8 = 1;
+/// Miasma at and above which a cell is grey: the ground is grey there and the shard dims
+/// and greys the view of whoever stands in it.
+pub const MIASMA_GREY_THRESHOLD: u8 = 128;
+
+/// Island-local tile of the island's centre.
+const CENTER: i32 = ISLAND_SIDE as i32 / 2;
+/// Island-local tile of the core's north-west corner.
+const CORE_MIN: i32 = CENTER - core::SIDE / 2;
+/// Mean radius of the coastline.
+const SHORE_RADIUS: i32 = 1100;
+/// Largest displacement of the coastline by its warp noise.
+const COAST_WARP: i64 = 96;
+/// Width of the beach inside the coastline.
+const BEACH_WIDTH: i32 = 8;
+/// The miasma starts rising this far inside the coastline...
+const MIASMA_BAND: i32 = 150;
+/// ...and reaches its full strength over this many tiles.
+const MIASMA_RAMP: i32 = 64;
+/// Centre of Bipron, island-local, on the south coast where the wild ring is widest: the
+/// miasma swells inland around it.
+const BIPRON: (i32, i32) = (800, 2240);
+/// Reach of Bipron's miasma from its centre.
+const BIPRON_RADIUS: i32 = 330;
+/// Highest Z of the wild ring's hills.
+const RELIEF_Z: i32 = 18;
+/// Hills flatten to Z 0 over this many tiles towards the wall and the beach.
+const RELIEF_RAMP: i32 = 64;
+/// Half side of the Dimensional Plaza around the seed of district 1.
+const PLAZA_HALF: i32 = 24;
+/// Ruins are placed one per square of this many tiles at most.
+const RUIN_SECTOR: u32 = 64;
+/// Percentage of sectors that hold a ruin.
+const RUIN_PERCENT: u64 = 22;
+/// Percentage of a ruin's outline still standing.
+const RUIN_STANDING: u64 = 70;
+/// Trees per thousand forest tiles.
+const TREE_PERMILLE: u64 = 100;
+/// Boulders per thousand rocky tiles.
+const BOULDER_PERMILLE: u64 = 60;
+/// Herbs per thousand meadow tiles.
+const HERB_PERMILLE: u64 = 15;
+
+const SALT_COAST_X: u64 = 0x2F0F_5A8B_0C2D_9E11;
+const SALT_COAST_Y: u64 = 0x7C3A_91E4_55D0_B6A3;
+const SALT_RELIEF: u64 = 0x4A1D_C0FF_EE15_8E77;
+const SALT_COVER: u64 = 0x1B87_3593_CC9E_2D51;
+const SALT_VARIANT: u64 = 0x6C62_272E_07BB_0142;
+const SALT_SCATTER: u64 = 0x85EB_CA6B_C2B2_AE35;
+const SALT_PICK: u64 = 0x27D4_EB2F_1656_67C5;
+const SALT_RUIN: u64 = 0x1656_67B1_9E37_79F9;
+const SALT_RUIN_GAP: u64 = 0xD6E8_FEB8_6659_FD93;
+
+/// What a tile of Rafdonia is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Zone {
+    /// Open sea, off the island or past its coast.
+    Sea,
+    /// The beach.
+    Shore,
+    /// Grey ground: the miasma is at or above [`MIASMA_GREY_THRESHOLD`].
+    Miasma,
+    /// The wild ring between the walls and the grey perimeter.
+    Wild,
+    /// The city wall.
+    Wall,
+    /// Water inside the walls: rivers, canals and the moat.
+    Canal,
+    /// A bridge deck (over water, the wall of a gate, or the land at its ends).
+    Bridge,
+    /// Land of a district (`1..=DISTRICT_COUNT`).
+    District(u8),
+}
+
+/// A district of the walled core.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct District {
+    /// `1..=DISTRICT_COUNT`.
+    pub id: u8,
+    /// Facet tile at the heart of the district (always its own land, at Z 0).
+    pub center: (u16, u16),
+}
+
+/// A bridge deck: the only way between two districts, or through a gate in the wall.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Bridge {
+    /// The district it leaves, or `None` for a gate (it leaves the wild ring).
+    pub from: Option<u8>,
+    /// The district it reaches.
+    pub to: u8,
+    /// Westmost facet column of the deck.
+    pub west: u16,
+    /// Northmost facet row of the deck.
+    pub north: u16,
+    /// Eastmost facet column (inclusive).
+    pub east: u16,
+    /// Southmost facet row (inclusive).
+    pub south: u16,
+}
+
+impl Bridge {
+    /// Whether facet tile `(x, y)` is on the deck.
+    #[must_use]
+    pub fn contains(&self, x: u16, y: u16) -> bool {
+        (self.west..=self.east).contains(&x) && (self.north..=self.south).contains(&y)
+    }
+}
+
+/// The Rafdonia generator (see the module docs).
+#[derive(Debug, Clone)]
+pub struct RafdoniaTerrain {
+    seed: u64,
+    width: u16,
+    height: u16,
+    /// Facet tile of the island's north-west corner.
+    origin: (i32, i32),
+    coast_x: FractalTerrain,
+    coast_y: FractalTerrain,
+    relief: FractalTerrain,
+    cover: FractalTerrain,
+    core: Core,
+    districts: [District; DISTRICT_COUNT],
+    bridges: Vec<Bridge>,
+}
+
+/// Ground of the wild ring.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cover {
+    Rocky,
+    Meadow,
+    Forest,
+}
+
+impl RafdoniaTerrain {
+    /// Rafdonia from `seed`, in the middle of a `width`x`height`-tile facet of sea (for
+    /// facet 0, pass `Facet::Felucca.dimensions()` so exports stay readable by clients).
+    ///
+    /// # Errors
+    /// A dimension is not a non-zero multiple of 8 or is smaller than [`ISLAND_SIDE`], or
+    /// the seed's layout leaves a district without a bridge to the plaza or a side of the
+    /// wall without a gate.
+    pub fn new(seed: u64, width: u16, height: u16) -> Result<Self, DataError> {
+        if width < ISLAND_SIDE || height < ISLAND_SIDE {
+            return Err(DataError::Malformed {
+                what: format!(
+                    "Rafdonia needs a facet of at least {ISLAND_SIDE}x{ISLAND_SIDE} tiles, got {width}x{height}"
+                ),
+            });
+        }
+        let side = LAND_BLOCK_SIDE as u16;
+        let origin = (
+            i32::from((width - ISLAND_SIDE) / 2 / side * side),
+            i32::from((height - ISLAND_SIDE) / 2 / side * side),
+        );
+        let noise = |salt: u64, base_shift: u8, octaves: u8| {
+            let config = FractalConfig {
+                base_shift,
+                octaves,
+                ..FractalConfig::default()
+            };
+            FractalTerrain::with_config(seed ^ salt, width, height, config)
+        };
+        let core_origin = ((origin.0 + CORE_MIN) as u32, (origin.1 + CORE_MIN) as u32);
+        let core = Core::new(seed, core_origin, width, height)?;
+        let mut districts = [District {
+            id: 0,
+            center: (0, 0),
+        }; DISTRICT_COUNT];
+        for (index, district) in districts.iter_mut().enumerate() {
+            let id = index as u8 + 1;
+            let (x, y) = core.seed_of(id);
+            *district = District {
+                id,
+                center: (
+                    (origin.0 + CORE_MIN + x) as u16,
+                    (origin.1 + CORE_MIN + y) as u16,
+                ),
+            };
+        }
+        let mut terrain = Self {
+            seed,
+            width,
+            height,
+            origin,
+            coast_x: noise(SALT_COAST_X, 9, 3)?,
+            coast_y: noise(SALT_COAST_Y, 9, 3)?,
+            relief: noise(SALT_RELIEF, 7, 3)?,
+            cover: noise(SALT_COVER, 6, 2)?,
+            core,
+            districts,
+            bridges: Vec::new(),
+        };
+        validate_dimensions(&terrain)?;
+        terrain.bridges = bridges::plan(&terrain)?;
+        Ok(terrain)
+    }
+
+    /// The seed this generator was built from.
+    #[must_use]
+    pub fn seed(&self) -> u64 {
+        self.seed
+    }
+
+    /// Facet tile of the island square's north-west corner.
+    #[must_use]
+    pub fn origin(&self) -> (u16, u16) {
+        (self.origin.0 as u16, self.origin.1 as u16)
+    }
+
+    /// The thirteen districts, district `n` at index `n - 1`.
+    #[must_use]
+    pub fn districts(&self) -> &[District] {
+        &self.districts
+    }
+
+    /// Every bridge: district bridges first, then the four gates (north, east, south, west).
+    #[must_use]
+    pub fn bridges(&self) -> &[Bridge] {
+        &self.bridges
+    }
+
+    /// The centre of the Dimensional Plaza, where explorers arrive.
+    #[must_use]
+    pub fn plaza(&self) -> Point3D {
+        let (x, y) = self.districts[usize::from(PLAZA_DISTRICT - 1)].center;
+        Point3D::new(x, y, 0)
+    }
+
+    /// `(west, north, east, south)` facet tiles of the plaza, inclusive.
+    #[must_use]
+    pub fn plaza_bounds(&self) -> (u16, u16, u16, u16) {
+        let (x, y) = self.districts[usize::from(PLAZA_DISTRICT - 1)].center;
+        let half = PLAZA_HALF as u16;
+        (x - half, y - half, x + half, y + half)
+    }
+
+    /// What lies at facet tile `(x, y)`.
+    #[must_use]
+    pub fn zone(&self, x: u16, y: u16) -> Zone {
+        if self.bridges.iter().any(|bridge| bridge.contains(x, y)) {
+            return Zone::Bridge;
+        }
+        let (lx, ly) = self.local(x, y);
+        self.base_zone(lx, ly)
+    }
+
+    /// The district whose land (bridges excluded) is at facet tile `(x, y)`.
+    #[must_use]
+    pub fn district_at(&self, x: u16, y: u16) -> Option<u8> {
+        match self.zone(x, y) {
+            Zone::District(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// The witch's miasma at facet tile `(x, y)`: 0 inside the walls and over the wild
+    /// ring, rising towards the coast and around Bipron to 255, and 255 over the sea.
+    /// Grey from [`MIASMA_GREY_THRESHOLD`] up.
+    #[must_use]
+    pub fn miasma(&self, x: u16, y: u16) -> u8 {
+        let (lx, ly) = self.local(x, y);
+        if !in_island(lx, ly) {
+            return u8::MAX;
+        }
+        if in_core(lx, ly) {
+            return 0;
+        }
+        self.miasma_at(lx, ly, self.radius(lx, ly))
+    }
+
+    /// The miasma of the 8x8 cell (block) `cell` (RFC-0009 cells): the miasma at its middle
+    /// tile, so every tile of a cell agrees on whether it is grey.
+    #[must_use]
+    pub fn cell_miasma(&self, cell: BlockPos) -> u8 {
+        let (x, y) = cell.origin();
+        let half = LAND_BLOCK_SIDE as u16 / 2;
+        self.miasma(x.saturating_add(half), y.saturating_add(half))
+    }
+
+    /// Island-local coordinates of facet tile `(x, y)`.
+    fn local(&self, x: u16, y: u16) -> (i32, i32) {
+        (i32::from(x) - self.origin.0, i32::from(y) - self.origin.1)
+    }
+
+    /// Island-local tile of the core's north-west corner.
+    fn core_origin(&self) -> (i32, i32) {
+        (CORE_MIN, CORE_MIN)
+    }
+
+    /// Distance of island-local `(lx, ly)` from the island's centre through the coast warp,
+    /// so that the coastline (`SHORE_RADIUS`) wanders.
+    fn radius(&self, lx: i32, ly: i32) -> i32 {
+        let (fx, fy) = ((lx + self.origin.0) as u32, (ly + self.origin.1) as u32);
+        let shift =
+            |noise: &FractalTerrain| (i64::from(noise.height(fx, fy)) - 512) * COAST_WARP / 512;
+        let dx = i64::from(lx - CENTER) + shift(&self.coast_x);
+        let dy = i64::from(ly - CENTER) + shift(&self.coast_y);
+        (dx * dx + dy * dy).unsigned_abs().isqrt() as i32
+    }
+
+    /// Miasma outside the core at island-local `(lx, ly)`, `r` being its [`Self::radius`].
+    fn miasma_at(&self, lx: i32, ly: i32, r: i32) -> u8 {
+        let ramp = |depth: i32| (depth.clamp(0, MIASMA_RAMP) * 255 / MIASMA_RAMP) as u8;
+        let coast = ramp(r - (SHORE_RADIUS - MIASMA_BAND));
+        let bipron = ramp(BIPRON_RADIUS - core::distance((lx, ly), BIPRON) as i32);
+        coast.max(bipron)
+    }
+
+    /// What lies at island-local `(lx, ly)`, bridges aside.
+    pub(super) fn base_zone(&self, lx: i32, ly: i32) -> Zone {
+        if !in_island(lx, ly) {
+            return Zone::Sea;
+        }
+        if in_core(lx, ly) {
+            return self.core.zone(lx - CORE_MIN, ly - CORE_MIN);
+        }
+        let r = self.radius(lx, ly);
+        if r >= SHORE_RADIUS {
+            Zone::Sea
+        } else if r >= SHORE_RADIUS - BEACH_WIDTH {
+            Zone::Shore
+        } else if self.miasma_at(lx, ly, r) >= MIASMA_GREY_THRESHOLD {
+            Zone::Miasma
+        } else {
+            Zone::Wild
+        }
+    }
+
+    /// Hill height at island-local `(lx, ly)` outside the core: noise, flattened towards
+    /// the wall and the beach.
+    fn relief(&self, lx: i32, ly: i32) -> i8 {
+        let (fx, fy) = ((lx + self.origin.0) as u32, (ly + self.origin.1) as u32);
+        let r = self.radius(lx, ly);
+        let from_core = (CORE_MIN - lx)
+            .max(lx - (CORE_MIN + core::SIDE - 1))
+            .max(CORE_MIN - ly)
+            .max(ly - (CORE_MIN + core::SIDE - 1));
+        let from_beach = SHORE_RADIUS - BEACH_WIDTH - r;
+        let ramp = from_core.min(from_beach).clamp(0, RELIEF_RAMP);
+        let z = self.relief.height(fx, fy) as i32 * RELIEF_Z / 1024;
+        (z * ramp / RELIEF_RAMP) as i8
+    }
+
+    fn cover(&self, fx: u32, fy: u32) -> Cover {
+        match self.cover.height(fx, fy) {
+            0..430 => Cover::Rocky,
+            430..610 => Cover::Meadow,
+            _ => Cover::Forest,
+        }
+    }
+
+    /// Whether a ruined wall stands at facet `(fx, fy)`: at most one ruin per sector, an
+    /// outline with a doorway in the middle of its south side and gaps where it fell.
+    fn ruin(&self, fx: u32, fy: u32) -> bool {
+        let (sx, sy) = (fx / RUIN_SECTOR, fy / RUIN_SECTOR);
+        let h = hash(self.seed, SALT_RUIN, u64::from(sx), u64::from(sy));
+        if h % 100 >= RUIN_PERCENT {
+            return false;
+        }
+        let w = 8 + ((h >> 8) % 13) as u32;
+        let d = 8 + ((h >> 16) % 13) as u32;
+        let x0 = sx * RUIN_SECTOR + 4 + ((h >> 24) % u64::from(RUIN_SECTOR - 8 - w)) as u32;
+        let y0 = sy * RUIN_SECTOR + 4 + ((h >> 40) % u64::from(RUIN_SECTOR - 8 - d)) as u32;
+        let (x1, y1) = (x0 + w - 1, y0 + d - 1);
+        if !(x0..=x1).contains(&fx) || !(y0..=y1).contains(&fy) {
+            return false;
+        }
+        let outline = fx == x0 || fx == x1 || fy == y0 || fy == y1;
+        let door = fy == y1 && (fx == x0 + w / 2 || fx + 1 == x0 + w / 2);
+        outline
+            && !door
+            && hash(self.seed, SALT_RUIN_GAP, u64::from(fx), u64::from(fy)) % 100 < RUIN_STANDING
+    }
+
+    /// Land and static of facet tile `(x, y)`; the static's `x`/`y` are block-local.
+    fn tile(&self, x: u16, y: u16) -> (LandCell, Option<StaticTile>) {
+        let (lx, ly) = self.local(x, y);
+        let (fx, fy) = (u64::from(x), u64::from(y));
+        let variant = (hash(self.seed, SALT_VARIANT, fx, fy) & 3) as usize;
+        let roll = hash(self.seed, SALT_SCATTER, fx, fy) % 1000;
+        let pick = (hash(self.seed, SALT_PICK, fx, fy) & 3) as usize;
+        let base = self.base_zone(lx, ly);
+        let (land, z) = match base {
+            Zone::Sea | Zone::Canal => (palette::WATER[variant], WATER_Z),
+            Zone::Shore => (palette::SAND[variant], 0),
+            Zone::Miasma => (palette::ASH[variant], self.relief(lx, ly)),
+            Zone::Wild => {
+                let ids = match self.cover(u32::from(x), u32::from(y)) {
+                    Cover::Rocky => &palette::DIRT,
+                    Cover::Meadow => &palette::GRASS,
+                    Cover::Forest => &palette::FOREST,
+                };
+                (ids[variant], self.relief(lx, ly))
+            }
+            Zone::Wall | Zone::Bridge => (palette::COBBLES[variant], 0),
+            Zone::District(_) => {
+                let (w, n, e, s) = self.plaza_bounds();
+                let plaza = (w..=e).contains(&x) && (n..=s).contains(&y);
+                let ids = if plaza {
+                    &palette::FLAGSTONE
+                } else {
+                    &palette::COBBLES
+                };
+                (ids[variant], 0)
+            }
+        };
+        let land = LandCell { id: land, z };
+        let item = |id: u16, z: i8| StaticTile {
+            id,
+            x: (u32::from(x) % LAND_BLOCK_SIDE) as u8,
+            y: (u32::from(y) % LAND_BLOCK_SIDE) as u8,
+            z,
+            hue: 0,
+        };
+        if self.bridges.iter().any(|bridge| bridge.contains(x, y)) {
+            return (land, Some(item(palette::DECK[variant], 0)));
+        }
+        let placed = match base {
+            Zone::Wall => Some(palette::WALL[pick % palette::WALL.len()]),
+            Zone::Wild if self.ruin(u32::from(x), u32::from(y)) => Some(palette::RUINS[pick]),
+            Zone::Wild => {
+                let (ids, permille) = match self.cover(u32::from(x), u32::from(y)) {
+                    Cover::Rocky => (&palette::BOULDERS, BOULDER_PERMILLE),
+                    Cover::Meadow => (&palette::HERBS, HERB_PERMILLE),
+                    Cover::Forest => (&palette::TREES, TREE_PERMILLE),
+                };
+                (roll < permille).then_some(ids[pick])
+            }
+            _ => None,
+        };
+        (land, placed.map(|id| item(id, z)))
+    }
+
+    fn check(&self, pos: BlockPos) -> Result<(u16, u16), DataError> {
+        if !self.contains_block(pos) {
+            return Err(block_out_of_range(self, pos));
+        }
+        Ok(pos.origin())
+    }
+}
+
+/// Whether island-local `(lx, ly)` lies in the island's square.
+fn in_island(lx: i32, ly: i32) -> bool {
+    let side = i32::from(ISLAND_SIDE);
+    (0..side).contains(&lx) && (0..side).contains(&ly)
+}
+
+/// Whether island-local `(lx, ly)` lies in the walled core.
+fn in_core(lx: i32, ly: i32) -> bool {
+    let core = CORE_MIN..CORE_MIN + core::SIDE;
+    core.contains(&lx) && core.contains(&ly)
+}
+
+impl TerrainSource for RafdoniaTerrain {
+    fn dimensions(&self) -> (u16, u16) {
+        (self.width, self.height)
+    }
+
+    fn land_block(&self, pos: BlockPos) -> Result<LandBlock, DataError> {
+        let (ox, oy) = self.check(pos)?;
+        let mut cells = [LandCell::ZERO; LAND_CELLS];
+        for (index, cell) in cells.iter_mut().enumerate() {
+            let (lx, ly) = (index as u16 % 8, index as u16 / 8);
+            *cell = self.tile(ox + lx, oy + ly).0;
+        }
+        Ok(LandBlock { header: 0, cells })
+    }
+
+    fn static_block(&self, pos: BlockPos) -> Result<Vec<StaticTile>, DataError> {
+        let (ox, oy) = self.check(pos)?;
+        Ok((0..LAND_CELLS as u16)
+            .filter_map(|index| self.tile(ox + index % 8, oy + index / 8).1)
+            .collect())
+    }
+}
