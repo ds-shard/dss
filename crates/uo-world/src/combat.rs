@@ -314,11 +314,16 @@ pub(crate) fn near_ankh(world: &EcsrWorld, mobile: &MobileSnapshot) -> bool {
         .any(|ground| ground.item_type.as_deref() == Some(ANKH))
 }
 
+/// How fast every mobile swings, in percent of ModernUO's pre-AOS pace: at 50 a swing takes
+/// twice as long. A shard choice, not parity: fights last long enough to follow.
+pub(crate) const SWING_PACE_PERCENT: u64 = 50;
+
 /// Ticks between two swings at `stamina` with a weapon of `speed`: ModernUO's pre-AOS delay,
-/// `15000 / ((stamina + 100) * speed)` seconds, at 20 ticks a second. Bare hands (speed 50)
-/// swing every 30 ticks (1.5 s) at 100 stamina and 60 ticks (3 s) at none.
+/// `15000 / ((stamina + 100) * speed)` seconds, slowed to [`SWING_PACE_PERCENT`], at 20 ticks
+/// a second. Bare hands (speed 50) swing every 60 ticks (3 s) at 100 stamina and 120 ticks
+/// (6 s) at none.
 pub(crate) fn swing_ticks(stamina: u16, speed: u16) -> u64 {
-    300_000 / ((u64::from(stamina) + 100) * u64::from(speed.max(1)))
+    300_000 * 100 / ((u64::from(stamina) + 100) * u64::from(speed.max(1)) * SWING_PACE_PERCENT)
 }
 
 /// The `0x6E` action of a swing by `body` with `weapon` (ModernUO): the weapon's own swing for
@@ -504,14 +509,18 @@ mod tests {
 
     #[test]
     fn swings_follow_stamina() {
-        assert_eq!(swing_ticks(100, 50), 30, "bare hands");
-        assert_eq!(swing_ticks(0, 50), 60);
+        assert_eq!(
+            swing_ticks(100, 50),
+            60,
+            "bare hands, at half ModernUO's pace"
+        );
+        assert_eq!(swing_ticks(0, 50), 120);
         assert_eq!(swing_ticks(u16::MAX, 50), 0);
-        assert_eq!(swing_ticks(100, 58), 25, "a katana swings faster");
-        assert_eq!(swing_ticks(100, 25), 60, "a halberd slower");
+        assert_eq!(swing_ticks(100, 58), 51, "a katana swings faster");
+        assert_eq!(swing_ticks(100, 25), 120, "a halberd slower");
         assert_eq!(
             swing_ticks(100, 0),
-            1_500,
+            3_000,
             "a speed of 0 never divides by zero"
         );
     }
