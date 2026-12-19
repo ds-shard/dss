@@ -201,6 +201,15 @@ pub struct ContainedItem {
     pub hue: u16,
 }
 
+/// A text entry of a gump the player answered (`0xB1`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GumpTextEntry {
+    /// The id the gump gave the entry.
+    pub id: u16,
+    /// What the player typed.
+    pub text: String,
+}
+
 /// One ware of a vendor's buy list (`0x74`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VendorWare {
@@ -658,6 +667,20 @@ pub enum ClientPacket {
         z: i8,
         /// Graphic of the static clicked, or zero for land and objects.
         graphic: u16,
+    },
+    /// `0xB1` (dynamic): the player pressed a button of a gump, or closed it (button `0`).
+    /// Carries every switch (checkbox or radio) that is on and every text entry.
+    GumpResponse {
+        /// The serial the gump was sent with.
+        serial: Serial,
+        /// The gump id it was sent with.
+        gump_id: u32,
+        /// The button pressed, `0` when the gump was closed.
+        button: u32,
+        /// Ids of the switches that are on.
+        switches: Vec<u32>,
+        /// The text entries.
+        texts: Vec<GumpTextEntry>,
     },
     /// `0x09` (5 bytes): Single Click on an object, asking for its name.
     SingleClick {
@@ -1281,6 +1304,44 @@ fn read_skill_values(r: &mut PacketReader<'_>, id: u16) -> Result<SkillEntry, Pr
 }
 
 /// Decodes a complete framed Client -> Server packet slice.
+/// Reads a `0xB1` after its id: length, serial, gump id, button, the switches that are on,
+/// then the text entries as id, length in UTF-16 units and Big-Endian UTF-16 text.
+fn decode_gump_response(r: &mut PacketReader<'_>) -> Result<ClientPacket, ProtocolError> {
+    let _len = r.read_u16_be()?;
+    let serial = r.read_serial()?;
+    let gump_id = r.read_u32_be()?;
+    let button = r.read_u32_be()?;
+    let switch_count = r.read_u32_be()?;
+    let mut switches = Vec::new();
+    for _ in 0..switch_count {
+        switches.push(r.read_u32_be()?);
+    }
+    let text_count = r.read_u32_be()?;
+    let mut texts = Vec::new();
+    for _ in 0..text_count {
+        let id = r.read_u16_be()?;
+        let units = usize::from(r.read_u16_be()?);
+        let bytes = r.read_bytes(units * 2)?;
+        let utf16: Vec<u16> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&pair| u16::from_be_bytes(pair))
+            .collect();
+        texts.push(GumpTextEntry {
+            id,
+            text: String::from_utf16_lossy(&utf16),
+        });
+    }
+    Ok(ClientPacket::GumpResponse {
+        serial,
+        gump_id,
+        button,
+        switches,
+        texts,
+    })
+}
+
 pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError> {
     let mut r = PacketReader::new(frame);
     let id = r.read_u8()?;
@@ -1419,6 +1480,7 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
         0x09 => Ok(ClientPacket::SingleClick {
             serial: r.read_serial()?,
         }),
+        0xB1 => decode_gump_response(&mut r),
         0x3A => {
             let _len = r.read_u16_be()?;
             let skill = r.read_u16_be()?;
@@ -1830,6 +1892,37 @@ pub fn encode_client_packet(pkt: &ClientPacket) -> Result<Vec<u8>, ProtocolError
             w.write_u32_be(STATUS_REQUEST_PATTERN);
             w.write_u8(request.to_wire());
             w.write_serial(*serial);
+            w.finish()
+        }
+        ClientPacket::GumpResponse {
+            serial,
+            gump_id,
+            button,
+            switches,
+            texts,
+        } => {
+            let mut w = PacketWriter::dynamic(0xB1, 23 + switches.len() * 4);
+            w.write_serial(*serial);
+            w.write_u32_be(*gump_id);
+            w.write_u32_be(*button);
+            w.write_u32_be(switches.len() as u32);
+            for switch in switches {
+                w.write_u32_be(*switch);
+            }
+            w.write_u32_be(texts.len() as u32);
+            for entry in texts {
+                let units: Vec<u16> = entry.text.encode_utf16().collect();
+                let len =
+                    u16::try_from(units.len()).map_err(|_| ProtocolError::FieldOutOfRange {
+                        field: "0xB1 text length",
+                        value: units.len() as u32,
+                    })?;
+                w.write_u16_be(entry.id);
+                w.write_u16_be(len);
+                for unit in units {
+                    w.write_u16_be(unit);
+                }
+            }
             w.finish()
         }
         ClientPacket::DoubleClick { serial, paperdoll } => {
@@ -4414,6 +4507,61 @@ mod tests {
                 "server 0x6C cut {cut}"
             );
         }
+    }
+
+    #[test]
+    fn a_gump_answer_carries_its_button_switches_and_texts() {
+        // ClassicUO's Send_GumpResponse: two switches on and one text entry "Hi".
+        let wire = [
+            0xB1, 0x00, 0x27, // id and length
+            0x00, 0x00, 0x00, 0x01, // serial
+            0x00, 0x00, 0x01, 0x2C, // gump id
+            0x00, 0x00, 0x00, 0x05, // button
+            0x00, 0x00, 0x00, 0x02, // switch count
+            0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x00, 0x0B, // switches
+            0x00, 0x00, 0x00, 0x01, // text count
+            0x00, 0x03, 0x00, 0x02, 0x00, 0x48, 0x00, 0x69, // id 3, two units, "Hi"
+        ];
+        assert_eq!(
+            usize::from(u16::from_be_bytes([wire[1], wire[2]])),
+            wire.len()
+        );
+        let answer = ClientPacket::GumpResponse {
+            serial: Serial(1),
+            gump_id: 300,
+            button: 5,
+            switches: vec![10, 11],
+            texts: vec![GumpTextEntry {
+                id: 3,
+                text: "Hi".to_string(),
+            }],
+        };
+        assert_eq!(decode_client_packet(&wire), Ok(answer.clone()));
+        assert_eq!(encode_client_packet(&answer).expect("encode"), wire);
+
+        let closed = ClientPacket::GumpResponse {
+            serial: Serial(1),
+            gump_id: 300,
+            button: 0,
+            switches: Vec::new(),
+            texts: Vec::new(),
+        };
+        let closed_wire = encode_client_packet(&closed).expect("encode closed");
+        assert_eq!(closed_wire.len(), 23);
+        assert_eq!(decode_client_packet(&closed_wire), Ok(closed));
+
+        for cut in 1..wire.len() {
+            assert!(
+                decode_client_packet(&wire[..cut]).is_err(),
+                "0xB1 cut {cut}"
+            );
+        }
+        let mut too_many = wire;
+        too_many[18] = 0x09;
+        assert!(
+            decode_client_packet(&too_many).is_err(),
+            "more switches than the frame holds"
+        );
     }
 
     #[test]
