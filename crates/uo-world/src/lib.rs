@@ -101,7 +101,7 @@ pub use replay::{Divergence, ReplayReport, replay_op_log, replay_op_log_from};
 pub use sky::{Season, SkyConfig};
 pub use uo_db::{Branch, Fork, Retention};
 pub use uo_ecsr::{CreatureStats, DamageRange, Stats, Temper, WornLook, is_valid_prefab_name};
-pub use vendors::{MAX_WARES, Ware};
+pub use vendors::{MAX_WARES, Purchase, Ware};
 
 /// Default Felucca spawn point (Britain / New Haven plaza).
 pub const DEFAULT_SPAWN_POS: Point3D = Point3D::new(1495, 1629, 10);
@@ -1498,6 +1498,12 @@ impl ShardState {
                 raw,
             } => {
                 self.handle_buy_order(session, &raw).await;
+            }
+            ClientPacket::Unknown {
+                packet_id: 0x9F,
+                raw,
+            } => {
+                self.handle_sell_order(session, &raw).await;
             }
             ClientPacket::Unknown {
                 packet_id: 0x13,
@@ -4526,6 +4532,7 @@ impl ShardState {
         if let ServerPacket::UnicodeMessage { text, .. } = message {
             self.hear(session, serial, &text).await;
             self.hear_buyer(session, serial, &text).await;
+            self.hear_seller(session, serial, &text).await;
         }
     }
 
@@ -5587,6 +5594,7 @@ mod tests {
             range: 0,
             outfit: default_outfit(0x0190),
             sells: Vec::new(),
+            buys: Vec::new(),
         }];
         let mut state = ShardState::new(
             config,
@@ -10559,6 +10567,7 @@ mod tests {
             range: 0,
             outfit: default_outfit(0x0191),
             sells: Vec::new(),
+            buys: Vec::new(),
         }];
         let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -10716,6 +10725,29 @@ mod tests {
             .map_err(|e| e.to_string())
     }
 
+    /// The `0x9F` sale a sell gump sends: `(item serial, units)` pairs.
+    async fn sell(
+        reader: &mut GameReader,
+        vendor: Serial,
+        items: &[(Serial, u16)],
+    ) -> Result<(), String> {
+        let count = u16::try_from(items.len()).map_err(|e| e.to_string())?;
+        let len = u16::try_from(9 + 6 * items.len()).map_err(|e| e.to_string())?;
+        let mut bytes = vec![0x9Fu8];
+        bytes.extend_from_slice(&len.to_be_bytes());
+        bytes.extend_from_slice(&vendor.raw().to_be_bytes());
+        bytes.extend_from_slice(&count.to_be_bytes());
+        for (serial, amount) in items {
+            bytes.extend_from_slice(&serial.raw().to_be_bytes());
+            bytes.extend_from_slice(&amount.to_be_bytes());
+        }
+        reader
+            .stream
+            .write_all(&bytes)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
     /// A vendor shows its wares on "buy", sells what it has for the gold in the backpack, cuts
     /// an order to its stock, and refuses an order the player cannot pay for or carry.
     #[tokio::test]
@@ -10759,6 +10791,10 @@ mod tests {
             range: 0,
             outfit: default_outfit(0x0190),
             sells: vec![ware("Torch", 8, 3), ware("Boulder", 1, 5)],
+            buys: vec![Purchase {
+                item_type: "Torch".to_string(),
+                price: 4,
+            }],
         }];
         let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -10937,6 +10973,75 @@ mod tests {
                 ServerPacket::UnicodeMessage { text, .. } if text == "Thy backpack cannot hold all that."
             )),
             "800 stones do not fit a backpack: {packets:?}"
+        );
+
+        // RFC-0026 §6: Bram buys torches back at 4 gold each.
+        say(&mut reader, "sell").await?;
+        let packets = drain_through(&mut reader, |p| {
+            matches!(p, ServerPacket::VendorSellList { .. })
+        })
+        .await?;
+        let offers = packets
+            .iter()
+            .find_map(|p| match p {
+                ServerPacket::VendorSellList { vendor: v, offers } if *v == vendor => {
+                    Some(offers.clone())
+                }
+                _ => None,
+            })
+            .ok_or_else(|| format!("the sell gump opens: {packets:?}"))?;
+        assert_eq!(
+            offers
+                .iter()
+                .map(|o| (o.graphic, o.amount, o.price, o.name.as_str()))
+                .collect::<Vec<_>>(),
+            [(0x0F6B, 1, 4, "torch"); 3],
+            "the three torches, and not the gold: {offers:?}"
+        );
+        let left = offers[2].serial;
+        sell(
+            &mut reader,
+            vendor,
+            &[
+                (offers[0].serial, 1),
+                (offers[0].serial, 1),
+                (offers[1].serial, 9),
+                (pile, 6),
+            ],
+        )
+        .await?;
+        let packets = drain_through(
+            &mut reader,
+            |p| matches!(p, ServerPacket::UnicodeMessage { serial, .. } if *serial == vendor),
+        )
+        .await?;
+        assert!(
+            packets.iter().any(|p| matches!(
+                p,
+                ServerPacket::UnicodeMessage { text, .. }
+                    if text == "Thank you! I bought 2 items. Here is your 8 gold."
+            )),
+            "each torch once, one unit each, and never the gold: {packets:?}"
+        );
+        assert!(
+            packets.iter().any(|p| matches!(
+                p,
+                ServerPacket::MobileStatus { details: Some(d), .. } if d.gold == 14
+            )),
+            "{packets:?}"
+        );
+        say(&mut reader, "sell").await?;
+        let packets = drain_through(&mut reader, |p| {
+            matches!(p, ServerPacket::VendorSellList { .. })
+        })
+        .await?;
+        assert!(
+            packets.iter().any(|p| matches!(
+                p,
+                ServerPacket::VendorSellList { offers, .. }
+                    if offers.len() == 1 && offers[0].serial == left
+            )),
+            "one torch is left: {packets:?}"
         );
         shard.shutdown_and_wait().await;
         drop(dir);

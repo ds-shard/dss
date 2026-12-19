@@ -12,14 +12,15 @@ use uo_ecsr::{EcsrWorld, GameCommand, WornLook};
 use uo_types::{Facet, Layer, Notoriety, Point3D, Serial};
 
 use crate::creatures::snapped;
-use crate::vendors::Ware;
+use crate::vendors::{Purchase, Ware};
 
 /// What an NPC does for the players who speak to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NpcRole {
     /// Opens a player's bank box when it hears "bank", and tells the gold in it on "balance".
     Banker,
-    /// Sells its wares (RFC-0026 §4) when it hears "buy".
+    /// Sells its wares (RFC-0026 §4) when it hears "buy", and buys what it lists (§6) on
+    /// "sell".
     Vendor,
     /// Resurrects a ghost that walks within 4 tiles of it (RFC-0026 §5).
     Healer,
@@ -79,6 +80,8 @@ pub struct NpcSpawn {
     pub outfit: Vec<WornLook>,
     /// What it sells, for a vendor (at most [`MAX_WARES`](crate::vendors::MAX_WARES)).
     pub sells: Vec<Ware>,
+    /// What it buys from players, for a vendor (at most [`MAX_WARES`](crate::vendors::MAX_WARES)).
+    pub buys: Vec<Purchase>,
 }
 
 /// How far a player may be from a banker to be heard, and to keep the bank box open (ModernUO
