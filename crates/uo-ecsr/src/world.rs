@@ -8,7 +8,9 @@ use thiserror::Error;
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock, Stat};
 
 use crate::chemistry::{PARCHMENT_PROPS, SEEDED_MATERIALS, WAX_PROPS};
-use crate::command::{DocumentPlacement, NewStack, SocialRelation, TradeSide, UnitsTaken};
+use crate::command::{
+    DocumentPlacement, ItemMade, NewStack, SocialRelation, TradeSide, UnitsTaken,
+};
 use crate::components::{
     AlliedWith, Amount, AuthoritySeal, BackedBy, Body, ChronicleEntry, ClaimRecord, Collective,
     CollectiveMember, CollectiveRole, CollectiveTag, ContainedIn, Creature, Crisis, CrisisStage,
@@ -3618,6 +3620,96 @@ impl EcsrWorld {
             .collect()
     }
 
+    /// Checks that `owner` carries every pile of `taken` and that each holds the units taken
+    /// from it, counting a pile named twice once for both.
+    fn check_units(&self, owner: Serial, taken: &[(Serial, u16)]) -> Result<(), EcsrError> {
+        for (i, &(pile, amount)) in taken.iter().enumerate() {
+            match self.item_root(pile)? {
+                ItemRoot::Worn { mobile, .. } if mobile == owner => {}
+                _ => {
+                    return Err(EcsrError::NotCarried {
+                        mobile: owner,
+                        item: pile,
+                    });
+                }
+            }
+            if amount == 0 {
+                return Err(EcsrError::ZeroAmount);
+            }
+            let owed: u32 = taken[..=i]
+                .iter()
+                .filter(|(p, _)| *p == pile)
+                .map(|(_, n)| u32::from(*n))
+                .sum();
+            if owed > u32::from(self.item_stack(pile)?.amount) {
+                return Err(EcsrError::TooFewUnits { item: pile, amount });
+            }
+        }
+        Ok(())
+    }
+
+    /// Takes the units [`Self::check_units`] checked; a pile taken whole is gone.
+    fn take_units(&mut self, taken: &[(Serial, u16)]) -> Result<(), EcsrError> {
+        for &(pile, amount) in taken {
+            let id = self.require_item(pile)?;
+            let left = self.item_stack(pile)?.amount - amount;
+            if left == 0 {
+                self.despawn(pile)?;
+            } else {
+                self.set_amount(pile, id, left);
+            }
+        }
+        Ok(())
+    }
+
+    /// `mobile` crafts (RFC-0028 §3): `used` units leave its piles (a pile used up whole is
+    /// gone) and `made`, when given, goes into a container it carries: joining the stack it
+    /// names, as [`Self::gather`] does, or as a new stack. Every pile, the container and the
+    /// stack must be worn by the crafter or inside what it wears. Nothing changes unless all
+    /// of it can be done. Returns the stack made or joined.
+    ///
+    /// # Errors
+    ///
+    /// [`EcsrError::Dead`] for a ghost, [`EcsrError::NotCarried`] for a pile, container or
+    /// stack it does not carry, [`EcsrError::TooFewUnits`] for a pile used past what it holds,
+    /// [`EcsrError::ZeroAmount`] for an empty use, [`EcsrError::NotAnItemType`] for an item
+    /// no type names, [`EcsrError::NotStackable`] for a stack the units cannot join (or one
+    /// that is also used), and the lookup errors.
+    pub fn craft(
+        &mut self,
+        mobile: Serial,
+        used: &[UnitsTaken],
+        made: Option<&ItemMade>,
+    ) -> Result<Option<Serial>, EcsrError> {
+        self.require_mobile(mobile)?;
+        if self.dead(mobile).is_some() {
+            return Err(EcsrError::Dead(mobile));
+        }
+        let taken: Vec<(Serial, u16)> = used.iter().map(|u| (u.pile, u.amount)).collect();
+        self.check_units(mobile, &taken)?;
+        let joined = made
+            .map(|made| {
+                self.check_units_made(mobile, &made.item_type, made.amount, made.into, made.joins)
+                    .map(|total| made.joins.zip(total))
+            })
+            .transpose()?;
+        if let (Some(made), Some(Some((stack, _)))) = (made, joined) {
+            // A stack that is also used up would be gone before the units join it.
+            if taken.iter().any(|&(pile, _)| pile == stack) {
+                return Err(EcsrError::NotStackable {
+                    item: made.into,
+                    stack,
+                });
+            }
+        }
+        self.take_units(&taken)?;
+        made.zip(joined)
+            .map(|(made, joined)| {
+                self.put_units_made(&made.item_type, made.amount, made.into, joined, made.at)
+            })
+            .transpose()
+    }
+
     /// `mobile` gathers `amount` units of `item_type` into `into`, a container it carries
     /// (gathering, RFC-0028 §2): they join `joins`, a stack of the same type and hue directly
     /// inside a container the mobile carries, when one is given; otherwise they make a new
@@ -3644,6 +3736,21 @@ impl EcsrWorld {
         if self.dead(mobile).is_some() {
             return Err(EcsrError::Dead(mobile));
         }
+        let total = self.check_units_made(mobile, item_type, amount, into, joins)?;
+        self.put_units_made(item_type, amount, into, joins.zip(total), at)
+    }
+
+    /// Checks that `amount` units of `item_type` can go into `into`, a container `mobile`
+    /// carries, joining `joins` when given: a carried stack of the same type and plain hue,
+    /// directly in a container, with room. Returns the stack's new amount when it joins one.
+    fn check_units_made(
+        &self,
+        mobile: Serial,
+        item_type: &str,
+        amount: u16,
+        into: Serial,
+        joins: Option<Serial>,
+    ) -> Result<Option<u16>, EcsrError> {
         if amount == 0 {
             return Err(EcsrError::ZeroAmount);
         }
@@ -3656,10 +3763,9 @@ impl EcsrWorld {
         };
         carried(self, into)?;
         let Some(stack) = joins else {
-            return self.spawn_item_in(item_type, into, at, amount, None);
+            return Ok(None);
         };
         carried(self, stack)?;
-        let stack_id = self.require_item(stack)?;
         let mismatch = EcsrError::NotStackable { item: into, stack };
         let pile = self.item_stack(stack)?;
         let type_hue = self.prefabs.get(item_type).map_or(0, |&id| {
@@ -3675,12 +3781,31 @@ impl EcsrWorld {
             return Err(mismatch);
         }
         let total = u32::from(pile.amount) + u32::from(amount);
-        let total = u16::try_from(total)
+        u16::try_from(total)
             .ok()
             .filter(|&total| total <= MAX_STACK)
-            .ok_or(mismatch)?;
-        self.set_amount(stack, stack_id, total);
-        Ok(stack)
+            .map(Some)
+            .ok_or(mismatch)
+    }
+
+    /// Puts what [`Self::check_units_made`] checked: the stack and its new amount, or a new
+    /// stack at `at`. Returns the stack.
+    fn put_units_made(
+        &mut self,
+        item_type: &str,
+        amount: u16,
+        into: Serial,
+        joined: Option<(Serial, u16)>,
+        at: Point3D,
+    ) -> Result<Serial, EcsrError> {
+        match joined {
+            Some((stack, total)) => {
+                let id = self.require_item(stack)?;
+                self.set_amount(stack, id, total);
+                Ok(stack)
+            }
+            None => self.spawn_item_in(item_type, into, at, amount, None),
+        }
     }
 
     /// Completes a secure trade (RFC-0030 §1): every item `first` gives goes into `second`'s
@@ -6106,6 +6231,98 @@ mod tests {
         assert!(matches!(err, Err(EcsrError::NotCarried { .. })));
         assert_eq!(w.items_in_container(pack).expect("pack"), vec![ore]);
         assert_eq!(w.amount_of(ore), Ok(3));
+    }
+
+    #[test]
+    fn a_crafter_uses_up_its_logs_and_makes_one_item_all_or_nothing() {
+        let mut w = EcsrWorld::new();
+        for (name, graphic) in [("Log", 0x1BDD), ("Stool", 0x0A2A)] {
+            w.define_item_type(name, &[SnapshotComponent::Body(Body(graphic))])
+                .expect("type");
+        }
+        let carpenter = w
+            .spawn_mobile("Jo", Some("Human"), Facet::Felucca, felucca(50, 50), None)
+            .expect("spawn");
+        let pack = w.spawn_item("Pack", None, Some(0x0E75)).expect("pack");
+        w.equip_item(pack, carpenter, Layer::Backpack)
+            .expect("equip");
+        let spot = Point3D::new(60, 80, 0);
+        let logs = w
+            .gather(carpenter, "Log", 10, pack, None, spot)
+            .expect("logs");
+        let used = |amount| UnitsTaken { pile: logs, amount };
+        let stool = ItemMade {
+            item_type: "Stool".to_string(),
+            amount: 1,
+            into: pack,
+            joins: None,
+            at: spot,
+        };
+
+        let made = w
+            .craft(carpenter, &[used(9)], Some(&stool))
+            .expect("a stool");
+        let Some(made) = made else {
+            panic!("a success makes an item");
+        };
+        assert_eq!(w.item_graphic(made), Ok(0x0A2A));
+        assert_eq!(w.amount_of(logs), Ok(1));
+        // Too few logs, or an item no type names: nothing changes.
+        let err = w.craft(carpenter, &[used(9)], Some(&stool));
+        assert!(matches!(err, Err(EcsrError::TooFewUnits { .. })));
+        let chair = ItemMade {
+            item_type: "Chair".to_string(),
+            ..stool.clone()
+        };
+        let err = w.craft(carpenter, &[used(1)], Some(&chair));
+        assert!(matches!(err, Err(EcsrError::NotAnItemType(_))));
+        assert_eq!(w.amount_of(logs), Ok(1));
+        // A failure loses the logs and makes nothing; the last log leaves the pack.
+        assert_eq!(w.craft(carpenter, &[used(1)], None), Ok(None));
+        assert!(!w.contains(logs));
+        assert_eq!(w.items_in_container(pack).expect("pack"), vec![made]);
+    }
+
+    #[test]
+    fn smelted_ingots_join_a_carried_stack_or_start_one() {
+        let mut w = EcsrWorld::new();
+        for (name, graphic) in [("IronOre", 0x19B9), ("IronIngot", 0x1BF2)] {
+            w.define_item_type(name, &[SnapshotComponent::Body(Body(graphic))])
+                .expect("type");
+        }
+        let smith = w
+            .spawn_mobile("Jo", Some("Human"), Facet::Felucca, felucca(50, 50), None)
+            .expect("spawn");
+        let pack = w.spawn_item("Pack", None, Some(0x0E75)).expect("pack");
+        w.equip_item(pack, smith, Layer::Backpack).expect("equip");
+        let spot = Point3D::new(60, 80, 0);
+        let ore = w
+            .gather(smith, "IronOre", 5, pack, None, spot)
+            .expect("ore");
+        let ingots = |joins| ItemMade {
+            item_type: "IronIngot".to_string(),
+            amount: 4,
+            into: pack,
+            joins,
+            at: spot,
+        };
+        let used = |amount| UnitsTaken { pile: ore, amount };
+
+        let stack = w
+            .craft(smith, &[used(2)], Some(&ingots(None)))
+            .expect("smelt")
+            .expect("a stack");
+        assert_eq!(w.amount_of(stack), Ok(4));
+        assert_eq!(
+            w.craft(smith, &[used(2)], Some(&ingots(Some(stack)))),
+            Ok(Some(stack))
+        );
+        assert_eq!(w.amount_of(stack), Ok(8));
+        assert_eq!(w.amount_of(ore), Ok(1));
+        // A stack of another type, or one the craft also uses, takes nothing.
+        let err = w.craft(smith, &[used(1)], Some(&ingots(Some(ore))));
+        assert!(matches!(err, Err(EcsrError::NotStackable { .. })));
+        assert_eq!(w.amount_of(ore), Ok(1));
     }
 
     #[test]

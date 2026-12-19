@@ -129,6 +129,22 @@ pub struct TradeSide {
     pub gives: Vec<Serial>,
 }
 
+/// What a craft makes (RFC-0028 §3): units of one item type in a container the crafter
+/// carries, joining a stack of theirs or making a new one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemMade {
+    /// Its item type.
+    pub item_type: String,
+    /// How many units: one for a made item, more for smelted ingots.
+    pub amount: u16,
+    /// The container it goes into.
+    pub into: Serial,
+    /// A stack of the same type and plain hue the units join, when the shard found one.
+    pub joins: Option<Serial>,
+    /// Where a new stack lies in that container's gump, in gump pixels.
+    pub at: Point3D,
+}
+
 /// A world-changing intent, applied at a tick boundary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GameCommand {
@@ -301,6 +317,17 @@ pub enum GameCommand {
         first: TradeSide,
         /// Its partner.
         second: TradeSide,
+    },
+    /// A player crafts (RFC-0028 §3): `used` units leave its piles, and on a success `made`
+    /// is a new item in a container it carries. On a failure `made` is `None` and `used` is
+    /// what it lost. The shard rolled the craft and picked the piles and the spot.
+    Craft {
+        /// The crafter.
+        mobile: Serial,
+        /// Resources it uses up, pile by pile.
+        used: Vec<UnitsTaken>,
+        /// What it makes, if the craft succeeded.
+        made: Option<ItemMade>,
     },
     /// A player gathers a resource into its backpack (RFC-0028 §2): ore it mined or logs it
     /// chopped. The shard already checked the tile, the bank and the skill, and picked the
@@ -1034,6 +1061,7 @@ impl GameCommand {
             | Self::PoisonDamage { mobile, .. }
             | Self::Buy { buyer: mobile, .. }
             | Self::Gather { mobile, .. }
+            | Self::Craft { mobile, .. }
             | Self::Sell { seller: mobile, .. }
             | Self::Trade {
                 first: TradeSide { mobile, .. },
