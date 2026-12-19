@@ -468,7 +468,7 @@ impl ShardState {
     }
 
     /// `mobile`'s backpack and its graphic.
-    fn backpack_of(&self, mobile: Serial) -> Option<(Serial, u16)> {
+    pub(crate) fn backpack_of(&self, mobile: Serial) -> Option<(Serial, u16)> {
         let (pack, _) = self
             .world
             .equipped_items(mobile)

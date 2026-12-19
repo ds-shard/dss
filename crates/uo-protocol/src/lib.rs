@@ -11,6 +11,6 @@ pub use packets::{
     DeleteCharacterRefusal, GroundItem, LiftRejectReason, LoginPopup, LoginRejectReason,
     MobileItem, ServerPacket, ShardEntry, SkillEntry, StatusDetails, StatusRequest,
     TARGET_CANCEL_FLAGS, TARGET_GROUND, TARGET_OBJECT, TEXT_COMMAND_USE_SKILL, TargetFlags,
-    VendorWare, WorldItemLayout, decode_client_packet, decode_server_packet, encode_client_packet,
-    encode_server_packet,
+    TradeAction, VendorWare, WorldItemLayout, decode_client_packet, decode_server_packet,
+    encode_client_packet, encode_server_packet,
 };

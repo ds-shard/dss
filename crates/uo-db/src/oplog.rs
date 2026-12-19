@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uo_ecsr::{
     CausalRecord, CharacterLook, CommandRejection, ComponentKind, CreatureStats, DamageRange,
     DocumentPlacement, DropTarget, Fact, GameCommand, GoldTaken, MATERIAL_SCALE_MAX, MindAction,
-    RelationKind, RelationTarget, SnapshotRelation, SocialRelation, Stats, StimulusKind,
+    RelationKind, RelationTarget, SnapshotRelation, SocialRelation, Stats, StimulusKind, TradeSide,
     WareBought, WorldSnapshot, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, SKILL_COUNT, SkillLock, Stat};
@@ -309,6 +309,7 @@ enum CommandKind {
     SpawnNpc = 190,
     Buy = 191,
     Teleport = 210,
+    Trade = 250,
 }
 
 impl CommandKind {
@@ -345,6 +346,7 @@ impl CommandKind {
             GameCommand::SpawnCreature { .. } => Self::SpawnCreature,
             GameCommand::SpawnNpc { .. } => Self::SpawnNpc,
             GameCommand::Buy { .. } => Self::Buy,
+            GameCommand::Trade { .. } => Self::Trade,
             GameCommand::DefineItemType { .. } => Self::DefineItemType,
             GameCommand::SpawnItem { .. } => Self::SpawnItem,
             GameCommand::GiveWornItem { .. } => Self::GiveWornItem,
@@ -451,6 +453,7 @@ impl CommandKind {
             190 => Self::SpawnNpc,
             191 => Self::Buy,
             210 => Self::Teleport,
+            250 => Self::Trade,
             _ => return None,
         })
     }
@@ -991,6 +994,35 @@ struct BuyJson {
     into: String,
     wares: Vec<WareBoughtJson>,
     result: String,
+}
+
+/// `{"first": {"mobile": "0x00000001", "pack": "0x40000001", "gives": ["0x40000005"]},
+/// "second": {...}, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TradeJson {
+    first: TradeSideJson,
+    second: TradeSideJson,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "pack": "0x40000001", "gives": ["0x40000005"]}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TradeSideJson {
+    mobile: String,
+    pack: String,
+    gives: Vec<String>,
+}
+
+impl From<&TradeSide> for TradeSideJson {
+    fn from(side: &TradeSide) -> Self {
+        Self {
+            mobile: side.mobile.to_string(),
+            pack: side.pack.to_string(),
+            gives: side.gives.iter().map(ToString::to_string).collect(),
+        }
+    }
 }
 
 /// `{"pile": "0x40000003", "amount": 16}`
@@ -2276,6 +2308,11 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
                 .collect(),
             result,
         }),
+        GameCommand::Trade { first, second } => serde_json::to_vec(&TradeJson {
+            first: first.into(),
+            second: second.into(),
+            result,
+        }),
         GameCommand::Tire { mobile, stam } => serde_json::to_vec(&TireJson {
             mobile: mobile.to_string(),
             stam: *stam,
@@ -3027,6 +3064,27 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                             at: ware.at.into(),
                         })
                         .collect(),
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::Trade => {
+            let json: TradeJson = parse_payload(payload, context)?;
+            let side = |side: &TradeSideJson| -> Result<TradeSide, DbError> {
+                Ok(TradeSide {
+                    mobile: serial(&side.mobile)?,
+                    pack: serial(&side.pack)?,
+                    gives: side
+                        .gives
+                        .iter()
+                        .map(|item| serial(item))
+                        .collect::<Result<_, _>>()?,
+                })
+            };
+            CommandRecord {
+                command: GameCommand::Trade {
+                    first: side(&json.first)?,
+                    second: side(&json.second)?,
                 },
                 result: result(&json.result)?,
             }
