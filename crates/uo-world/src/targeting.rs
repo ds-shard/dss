@@ -34,6 +34,8 @@ pub(crate) enum Purpose {
         /// What it gathers.
         resource: crate::harvest::Resource,
     },
+    /// Inviting the player picked to the party of the one who asked (RFC-0030 §3).
+    PartyInvite,
 }
 
 /// A target cursor a session has out.
@@ -158,6 +160,7 @@ impl ShardState {
             Purpose::Harvest { tool, resource } => {
                 self.harvest_target(session, tool, resource, picked).await;
             }
+            Purpose::PartyInvite => self.party_invite_target(session, picked).await,
         }
     }
 

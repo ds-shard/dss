@@ -95,18 +95,20 @@ pub struct WornLook {
     pub hue: u16,
 }
 
-/// Gold a buyer pays out of one of its piles (RFC-0026 §4).
+/// Units a trade takes out of one stack (RFC-0026 §4): gold a buyer pays, or wares a seller
+/// sells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GoldTaken {
+pub struct UnitsTaken {
     /// The pile.
     pub pile: Serial,
     /// Units taken from it.
     pub amount: u16,
 }
 
-/// A new stack a buyer gets (RFC-0026 §4).
+/// A new stack a trade puts in a backpack (RFC-0026 §4): wares a buyer gets, or gold a seller
+/// is paid.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WareBought {
+pub struct NewStack {
     /// Its item type.
     pub item_type: String,
     /// Units in the stack (at least 1).
@@ -115,13 +117,16 @@ pub struct WareBought {
     pub at: Point3D,
 }
 
-/// Units a crafter uses up from one of its piles (RFC-0028 §3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct UnitsUsed {
-    /// The pile.
-    pub pile: Serial,
-    /// Units taken from it.
-    pub amount: u16,
+/// One side of a secure trade (RFC-0030 §1): what a player gives and where the other side's
+/// items land.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TradeSide {
+    /// The player.
+    pub mobile: Serial,
+    /// Its backpack, where the other side's items land.
+    pub pack: Serial,
+    /// The items it gives, each carried by it.
+    pub gives: Vec<Serial>,
 }
 
 /// What a craft makes (RFC-0028 §3): units of one item type in a container the crafter
@@ -283,11 +288,35 @@ pub enum GameCommand {
         /// The vendor it buys from.
         vendor: Serial,
         /// Gold it pays, pile by pile.
-        paid: Vec<GoldTaken>,
+        paid: Vec<UnitsTaken>,
         /// The container the wares go into.
         into: Serial,
         /// What it gets.
-        wares: Vec<WareBought>,
+        wares: Vec<NewStack>,
+    },
+    /// A player sells to a vendor (RFC-0026 §6): the units in `sold` leave its stacks and the
+    /// gold in `paid` goes into `into`, its backpack, all or nothing. The shard already chose
+    /// what the vendor takes, priced it and picked the spots.
+    Sell {
+        /// The player.
+        seller: Serial,
+        /// The vendor it sells to.
+        vendor: Serial,
+        /// What it sells, stack by stack.
+        sold: Vec<UnitsTaken>,
+        /// The container the gold goes into.
+        into: Serial,
+        /// The gold it gets.
+        paid: Vec<NewStack>,
+    },
+    /// Two players complete a secure trade (RFC-0030 §1): each side's items go into the other
+    /// side's backpack, all or nothing. The offers lived in the shard's sessions; only the
+    /// exchange both accepted is a world change.
+    Trade {
+        /// The player who opened the trade.
+        first: TradeSide,
+        /// Its partner.
+        second: TradeSide,
     },
     /// A player crafts (RFC-0028 §3): `used` units leave its piles, and on a success `made`
     /// is a new item in a container it carries. On a failure `made` is `None` and `used` is
@@ -296,7 +325,7 @@ pub enum GameCommand {
         /// The crafter.
         mobile: Serial,
         /// Resources it uses up, pile by pile.
-        used: Vec<UnitsUsed>,
+        used: Vec<UnitsTaken>,
         /// What it makes, if the craft succeeded.
         made: Option<ItemMade>,
     },
@@ -462,6 +491,21 @@ pub enum GameCommand {
     /// 8). Refused once it is starving.
     GrowHungry {
         /// Who grows hungry.
+        mobile: Serial,
+    },
+    /// `mobile` hides itself from sight (the Hiding skill, basic parity front 8), able to
+    /// take `stealth_steps` steps before it shows itself. The shard rolled the skill; this
+    /// also leaves war mode. Refused for a ghost.
+    Hide {
+        /// Who hides.
+        mobile: Serial,
+        /// Steps it may take while hidden.
+        stealth_steps: u16,
+    },
+    /// `mobile` shows itself again: it moved, fought or used something. Refused when it was
+    /// not hidden.
+    Reveal {
+        /// Who shows itself.
         mobile: Serial,
     },
     /// A corpse decays: it and everything in it are despawned (RFC-0023).
@@ -982,9 +1026,16 @@ impl GameCommand {
             | Self::ConsumeItem { mobile, .. }
             | Self::Eat { mobile, .. }
             | Self::GrowHungry { mobile }
+            | Self::Hide { mobile, .. }
+            | Self::Reveal { mobile }
             | Self::Buy { buyer: mobile, .. }
             | Self::Gather { mobile, .. }
             | Self::Craft { mobile, .. }
+            | Self::Sell { seller: mobile, .. }
+            | Self::Trade {
+                first: TradeSide { mobile, .. },
+                ..
+            }
             | Self::LiftItem { mobile, .. }
             | Self::DropItem { mobile, .. }
             | Self::ReturnHeldItem { mobile }
@@ -1143,6 +1194,15 @@ mod tests {
             Some(mobile)
         );
         assert_eq!(GameCommand::GrowHungry { mobile }.actor(), Some(mobile));
+        assert_eq!(
+            GameCommand::Hide {
+                mobile,
+                stealth_steps: 0
+            }
+            .actor(),
+            Some(mobile)
+        );
+        assert_eq!(GameCommand::Reveal { mobile }.actor(), Some(mobile));
         assert_eq!(
             GameCommand::GainSkill {
                 mobile,

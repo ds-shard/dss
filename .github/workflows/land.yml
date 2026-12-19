@@ -62,6 +62,16 @@ jobs:
               }
 
               const sha = pr.head.sha;
+              // Checks count only when they ran on a head that already holds the tip of
+              // main. Otherwise a PR whose conflict disappeared when main moved lands on
+              // stale checks: #136 broke main that way (two `GumpResponse`s after #135).
+              const { data: cmp } = await github.rest.repos.compareCommits({
+                owner, repo, base: sha, head: defaultBranch,
+              });
+              if (cmp.ahead_by > 0) {
+                core.info(`PR #${pr.number} is ${cmp.ahead_by} commit(s) behind ${defaultBranch}; merge origin/${defaultBranch} into it so its checks run on what would land.`);
+                continue;
+              }
               const checks = await github.rest.checks.listForRef({ owner, repo, ref: sha });
               const runs = checks.data.check_runs;
 

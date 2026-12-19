@@ -18,7 +18,7 @@
 use std::collections::BTreeMap;
 
 use tracing::{debug, warn};
-use uo_ecsr::{GameCommand, ItemMade, ItemRoot, UnitsUsed};
+use uo_ecsr::{GameCommand, ItemMade, ItemRoot, UnitsTaken};
 use uo_net::SessionId;
 use uo_protocol::ServerPacket;
 use uo_types::{Point3D, Serial};
@@ -752,7 +752,7 @@ impl ShardState {
                 break;
             }
             let take = amount.min(left);
-            used.push(UnitsUsed { pile, amount: take });
+            used.push(UnitsTaken { pile, amount: take });
             left -= take;
         }
         let spot = Serial::new(own.raw() ^ (self.tick as u32));
