@@ -425,7 +425,7 @@ fn clamp(damage: u64) -> u16 {
 }
 
 /// The one-tile step from `from` straight towards `to`, if they are on different tiles.
-fn toward(from: Point3D, to: Point3D) -> Option<uo_types::Direction> {
+pub(crate) fn toward(from: Point3D, to: Point3D) -> Option<uo_types::Direction> {
     let dx = (i32::from(to.x) - i32::from(from.x)).signum();
     let dy = (i32::from(to.y) - i32::from(from.y)).signum();
     direction_of(dx, dy)

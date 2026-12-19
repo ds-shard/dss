@@ -986,6 +986,13 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
         ),
         record(GameCommand::Reveal { mobile }, Ok(())),
         record(
+            GameCommand::Tame {
+                tamer: mobile,
+                creature: Serial::new(0x24),
+            },
+            Ok(()),
+        ),
+        record(
             GameCommand::SpawnNpc {
                 name: "Ada the banker".to_string(),
                 body: 0x0191,
@@ -1279,10 +1286,11 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             100, 102, 102, 103, 113, 113, 114, 115, 116, 200, 201, 117, 117, 118, 119, 101, 104,
             105, 106, 104, 107, 108, 109, 110, 111, 111, 112, 160, 161, 162, 163, 164, 140, 141,
             142, 143, 120, 121, 122, 123, 124, 125, 150, 151, 152, 153, 170, 171, 172, 180, 181,
-            182, 183, 184, 185, 190, 191, 192, 210, 240, 240, 250, 270, 271, 272, 241, 241, 241,
+            182, 183, 184, 185, 220, 190, 191, 192, 210, 240, 240, 250, 270, 271, 272, 241, 241,
+            241,
         ]
     );
-    let payloads: Vec<String> = (1..=68).map(|id| payload_of(&db, id)).collect();
+    let payloads: Vec<String> = (1..=69).map(|id| payload_of(&db, id)).collect();
     assert_eq!(
         payloads,
         [
@@ -1388,6 +1396,7 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             r#"{"mobile":"0x00000001","result":"failed"}"#,
             r#"{"mobile":"0x00000001","stealth_steps":0,"result":"ok"}"#,
             r#"{"mobile":"0x00000001","result":"ok"}"#,
+            r#"{"tamer":"0x00000001","creature":"0x00000024","result":"ok"}"#,
             concat!(
                 r#"{"name":"Ada the banker","body":401,"hue":33770,"facet":0,"#,
                 r#""at":{"x":1494,"y":1627,"z":10},"home":{"x":1494,"y":1627,"z":10},"range":1,"#,

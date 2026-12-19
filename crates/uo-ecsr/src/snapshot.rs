@@ -12,8 +12,8 @@ use uo_types::{Facet, Serial};
 use crate::components::{
     Amount, AuthoritySeal, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveRole, Creature,
     Crisis, Dead, EquipSlot, Facing, Hidden, Hue, Hunger, LiftOrigin, MaterialProps, MaterialState,
-    Mind, MirrorSpirit, Murders, Name, PlayerCharacter, Poisoned, Position, Skills, StatLocks,
-    Stats, TerrainMark, Vitals, WarMode, Weight,
+    Mind, MirrorSpirit, Murders, Name, PetOrder, PlayerCharacter, Poisoned, Position, Skills,
+    StatLocks, Stats, TerrainMark, Vitals, WarMode, Weight,
 };
 
 /// Snapshot format version carried by [`WorldSnapshot::format_version`].
@@ -78,6 +78,8 @@ pub enum SnapshotComponent {
     Murders(Murders),
     /// How fed a mobile is (basic parity front 8).
     Hunger(Hunger),
+    /// The standing order of a pet (RFC-0032).
+    PetOrder(PetOrder),
     /// The lock arrows of a mobile's stats (RFC-0015 §5).
     StatLocks(StatLocks),
     /// A mobile hidden from sight (basic parity front 8).
@@ -130,11 +132,13 @@ pub enum RelationKind {
     IssuedBy,
     /// Symmetric cross-realm entanglement `(EntityA, EntangledWith, EntityB)`.
     EntangledWith,
+    /// `(Pet, ControlledBy, Master)` a tamed creature's owner (RFC-0032).
+    ControlledBy,
 }
 
 impl RelationKind {
     /// Every relationship kind, in canonical order.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::InFacet,
         Self::ContainedIn,
         Self::EquippedBy,
@@ -151,6 +155,7 @@ impl RelationKind {
         Self::BackedBy,
         Self::IssuedBy,
         Self::EntangledWith,
+        Self::ControlledBy,
     ];
 
     /// Whether this relation carries a [`RelationData`] payload.
@@ -188,6 +193,7 @@ impl RelationKind {
             Self::BackedBy => "BackedBy",
             Self::IssuedBy => "IssuedBy",
             Self::EntangledWith => "EntangledWith",
+            Self::ControlledBy => "ControlledBy",
         }
     }
 
