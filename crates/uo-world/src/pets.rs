@@ -54,6 +54,7 @@ pub(crate) fn guard_attacks(world: &EcsrWorld) -> Vec<(Serial, Serial)> {
     let mut attacks = Vec::new();
     for (pet, master) in world.pets() {
         if world.pet_order(pet) != Some(PetOrder::Guard)
+            || world.ridden_by(pet).is_some()
             || world.combatant(pet).is_some()
             || world.dead(pet).is_some()
             || world.dead(master).is_some()
@@ -152,7 +153,10 @@ impl Pets {
             .retain(|serial, _| pets.binary_search_by_key(serial, |(pet, _)| *pet).is_ok());
         let mut steps = Vec::new();
         for (pet, master) in pets {
-            if world.combatant(pet).is_some() || world.dead(pet).is_some() {
+            if world.combatant(pet).is_some()
+                || world.dead(pet).is_some()
+                || world.ridden_by(pet).is_some()
+            {
                 continue;
             }
             let Some(target) = world.pet_order(pet).and_then(|order| leader(order, master)) else {
@@ -217,6 +221,7 @@ impl ShardState {
             .into_iter()
             .filter(|&pet| {
                 self.world.dead(pet).is_none()
+                    && self.world.ridden_by(pet).is_none()
                     && self.world.mobile_snapshot(pet).is_ok_and(|it| {
                         it.facet == me.facet
                             && it.pos.chebyshev_distance(me.pos) <= ORDER_RANGE

@@ -64,6 +64,29 @@ pub struct Targeting;
 #[derive(Component, Debug, Default, Clone, Copy)]
 pub struct ControlledBy;
 
+/// The graphic of the worn item that draws a rider on the mount with `body`, or `None` when
+/// the body cannot be ridden (RFC-0032 §4; ModernUO's `Mount` table): horses, the llama and
+/// the ostards.
+#[must_use]
+pub const fn mount_item(body: u16) -> Option<u16> {
+    Some(match body {
+        0x00C8 => 0x3E9F,
+        0x00E2 => 0x3EA0,
+        0x00E4 => 0x3EA1,
+        0x00CC => 0x3EA2,
+        0x00D2 => 0x3EA3,
+        0x00DA => 0x3EA4,
+        0x00DB => 0x3EA5,
+        0x00DC => 0x3EA6,
+        _ => return None,
+    })
+}
+
+/// Exclusive riding relationship: `(Mount, RiddenBy, Rider)` marks a pet its master rides
+/// (RFC-0032 §4). A ridden mount keeps its place but leaves the spatial grid.
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct RiddenBy;
+
 /// Symmetric cross-realm entanglement relationship: `(EntityA, EntangledWith, EntityB)`.
 #[derive(Component, Debug, Default, Clone, Copy)]
 pub struct EntangledWith;

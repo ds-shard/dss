@@ -309,6 +309,8 @@ enum CommandKind {
     Tame = 220,
     OrderPet = 221,
     ReleasePet = 222,
+    Mount = 223,
+    Dismount = 224,
     SpawnNpc = 190,
     Buy = 191,
     Sell = 192,
@@ -335,6 +337,8 @@ impl CommandKind {
             GameCommand::Tame { .. } => Self::Tame,
             GameCommand::OrderPet { .. } => Self::OrderPet,
             GameCommand::ReleasePet { .. } => Self::ReleasePet,
+            GameCommand::Mount { .. } => Self::Mount,
+            GameCommand::Dismount { .. } => Self::Dismount,
             GameCommand::Tire { .. } => Self::Tire,
             GameCommand::CreateCharacter { .. } => Self::CreateCharacter,
             GameCommand::LogIn { .. } => Self::LogIn,
@@ -463,6 +467,8 @@ impl CommandKind {
             220 => Self::Tame,
             221 => Self::OrderPet,
             222 => Self::ReleasePet,
+            223 => Self::Mount,
+            224 => Self::Dismount,
             190 => Self::SpawnNpc,
             191 => Self::Buy,
             192 => Self::Sell,
@@ -991,6 +997,23 @@ struct OrderPetJson {
 struct ReleasePetJson {
     master: String,
     pet: String,
+    result: String,
+}
+
+/// `{"rider": "0x00000001", "mount": "0x00000002", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MountJson {
+    rider: String,
+    mount: String,
+    result: String,
+}
+
+/// `{"rider": "0x00000001", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DismountJson {
+    rider: String,
     result: String,
 }
 
@@ -2362,6 +2385,15 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             pet: pet.to_string(),
             result,
         }),
+        GameCommand::Mount { rider, mount } => serde_json::to_vec(&MountJson {
+            rider: rider.to_string(),
+            mount: mount.to_string(),
+            result,
+        }),
+        GameCommand::Dismount { rider } => serde_json::to_vec(&DismountJson {
+            rider: rider.to_string(),
+            result,
+        }),
         GameCommand::Regenerate {
             mobile,
             hits,
@@ -3186,6 +3218,25 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                 command: GameCommand::ReleasePet {
                     master: serial(&json.master)?,
                     pet: serial(&json.pet)?,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::Mount => {
+            let json: MountJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::Mount {
+                    rider: serial(&json.rider)?,
+                    mount: serial(&json.mount)?,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::Dismount => {
+            let json: DismountJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::Dismount {
+                    rider: serial(&json.rider)?,
                 },
                 result: result(&json.result)?,
             }

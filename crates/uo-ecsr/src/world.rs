@@ -15,8 +15,9 @@ use crate::components::{
     CrisisStage, CrisisTag, Dead, EntangledWith, EquipSlot, EquippedBy, Facing, HUNGER_MAX, HeldBy,
     Hidden, HostileTo, Hue, Hunger, InFacet, IssuedBy, ItemTag, Knows, LiftOrigin, MaterialProps,
     MaterialState, MemberOf, Mind, MindTier, MirrorPhase, MirrorSpirit, MobileTag, Murders, Name,
-    OPINION_MAX, OPINION_MIN, Opinion, Owes, PetOrder, PlayerCharacter, Position, SerialComponent,
-    Skills, StatLocks, Stats, Targeting, TerrainMark, TradesWith, Vitals, WarMode, Weight,
+    OPINION_MAX, OPINION_MIN, Opinion, Owes, PetOrder, PlayerCharacter, Position, RiddenBy,
+    SerialComponent, Skills, StatLocks, Stats, Targeting, TerrainMark, TradesWith, Vitals, WarMode,
+    Weight, mount_item,
 };
 use crate::fact::{ComponentKind, Fact};
 use crate::snapshot::{
@@ -223,6 +224,15 @@ pub enum EcsrError {
         /// Who gave the order.
         master: Serial,
     },
+    /// Only horses, llamas and ostards are ridden (RFC-0032).
+    #[error("{0} cannot be ridden")]
+    NotMountable(Serial),
+    /// A rider has one mount, and a mount one rider (RFC-0032).
+    #[error("{0} already rides or is ridden")]
+    AlreadyMounted(Serial),
+    /// Only a rider dismounts (RFC-0032).
+    #[error("{0} rides nothing")]
+    NotRiding(Serial),
 }
 
 /// Phase transition recorded when a [`MirrorSpirit`] shifts across resonance thresholds.
@@ -742,6 +752,7 @@ impl EcsrWorld {
         world.component::<Targeting>().add(flecs::Exclusive);
         world.component::<IssuedBy>().add(flecs::Exclusive);
         world.component::<ControlledBy>().add(flecs::Exclusive);
+        world.component::<RiddenBy>().add(flecs::Exclusive);
         world.component::<HostileTo>().add(flecs::Symmetric);
         world.component::<AlliedWith>().add(flecs::Symmetric);
         world.component::<EntangledWith>().add(flecs::Symmetric);
@@ -2967,6 +2978,9 @@ impl EcsrWorld {
         if character.online {
             return Err(EcsrError::CharacterOnline(mobile));
         }
+        if self.mount_of(mobile).is_some() {
+            self.dismount(mobile)?;
+        }
         // Serial order (`equipped_items`), so a replayed deletion despawns in the same order.
         let worn: Vec<Serial> = self
             .equipped_items(mobile)?
@@ -3070,7 +3084,7 @@ impl EcsrWorld {
     /// # Errors
     ///
     /// Returns an error if `mobile` or `target` is not a mobile in this world, if `target` is
-    /// `mobile` itself, or if `target` has no hits left.
+    /// `mobile` itself, if `target` has no hits left, or if `target` is a ridden mount.
     pub fn set_combatant(
         &mut self,
         mobile: Serial,
@@ -3084,6 +3098,9 @@ impl EcsrWorld {
             Some(target) if target == mobile => return Err(EcsrError::SelfTarget(mobile)),
             Some(target) => {
                 let target_id = self.require_mobile(target)?;
+                if self.ridden_by(target).is_some() {
+                    return Err(EcsrError::AlreadyMounted(target));
+                }
                 if self.vitals_of(target)?.hits == 0 {
                     return Err(EcsrError::NoHitsLeft(target));
                 }
@@ -3271,6 +3288,9 @@ impl EcsrWorld {
         let id = self.require_mobile(mobile)?;
         if self.dead(mobile).is_some() {
             return Err(EcsrError::Dead(mobile));
+        }
+        if self.mount_of(mobile).is_some() {
+            self.dismount(mobile)?;
         }
         let fallen = self.mobile_snapshot(mobile)?;
         if self.held_item(mobile).is_some() {
@@ -3979,6 +3999,9 @@ impl EcsrWorld {
         if self.controlled_by(pet).is_none() {
             return Err(EcsrError::NotAPet(pet));
         }
+        if self.ridden_by(pet).is_some() {
+            return Err(EcsrError::AlreadyMounted(pet));
+        }
         self.set_combatant(pet, None)?;
         self.unrelate_all(pet, id, RelationKind::ControlledBy);
         self.remove_component(pet, id, ComponentKind::PetOrder);
@@ -4027,6 +4050,9 @@ impl EcsrWorld {
         if self.dead(pet).is_some() {
             return Err(EcsrError::Dead(pet));
         }
+        if self.ridden_by(pet).is_some() {
+            return Err(EcsrError::AlreadyMounted(pet));
+        }
         match order {
             PetOrder::Attack(target) => {
                 if target == master {
@@ -4059,6 +4085,101 @@ impl EcsrWorld {
             return Err(EcsrError::NotTheMaster { pet, master });
         }
         self.release_pet(pet)
+    }
+
+    /// Who rides `mount`, if anyone (RFC-0032 §4).
+    #[must_use]
+    pub fn ridden_by(&self, mount: Serial) -> Option<Serial> {
+        let id = self.lookup_id(mount).ok()?;
+        let rider = self.world.entity_from_id(id).target(RiddenBy::id(), 0)?;
+        self.serial_of(rider.id())
+    }
+
+    /// The mount `rider` rides, if any (RFC-0032 §4).
+    #[must_use]
+    pub fn mount_of(&self, rider: Serial) -> Option<Serial> {
+        self.pets_of(rider)
+            .into_iter()
+            .find(|&pet| self.ridden_by(pet) == Some(rider))
+    }
+
+    /// `rider` mounts its pet `mount` (RFC-0032 §4): the exclusive `(RiddenBy, rider)` pair takes
+    /// the mount out of the spatial grid and out of any fight, and the rider wears an item on
+    /// [`Layer::Mount`] with the mount's name, hue and [`mount_item`] graphic. Returns that item.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `mount` is not a living pet of the living `rider` that can be
+    /// ridden, or if either already rides or is ridden.
+    pub fn mount(&mut self, rider: Serial, mount: Serial) -> Result<Serial, EcsrError> {
+        self.require_mobile(rider)?;
+        let id = self.require_mobile(mount)?;
+        if self.controlled_by(mount) != Some(rider) {
+            return Err(EcsrError::NotTheMaster {
+                pet: mount,
+                master: rider,
+            });
+        }
+        for side in [rider, mount] {
+            if self.dead(side).is_some() {
+                return Err(EcsrError::Dead(side));
+            }
+        }
+        if self.ridden_by(mount).is_some() || self.ridden_by(rider).is_some() {
+            return Err(EcsrError::AlreadyMounted(mount));
+        }
+        if self.mount_of(rider).is_some()
+            || self
+                .equipped_items(rider)?
+                .iter()
+                .any(|&(_, layer)| layer == Layer::Mount)
+        {
+            return Err(EcsrError::AlreadyMounted(rider));
+        }
+        let it = self.mobile_snapshot(mount)?;
+        let graphic = mount_item(it.body).ok_or(EcsrError::NotMountable(mount))?;
+        for (attacker, defender) in self.combatants() {
+            if attacker == mount || defender == mount {
+                self.set_combatant(attacker, None)?;
+            }
+        }
+        let item = self.spawn_worn(rider, it.name, Layer::Mount, graphic, it.hue)?;
+        let rider_id = self.lookup_id(rider)?;
+        self.relate(mount, id, RelationKind::RiddenBy, rider_id);
+        self.sync_grid(mount, id);
+        Ok(item)
+    }
+
+    /// `rider` gets off its mount (RFC-0032 §4): the mount item goes, the pair is dropped and
+    /// the mount stands on the rider's tile, facing its way. Returns the mount.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `rider` is not a mobile or rides nothing.
+    pub fn dismount(&mut self, rider: Serial) -> Result<Serial, EcsrError> {
+        let me = self.mobile_snapshot(rider)?;
+        let mount = self.mount_of(rider).ok_or(EcsrError::NotRiding(rider))?;
+        let id = self.lookup_id(mount)?;
+        let worn: Vec<Serial> = self
+            .equipped_items(rider)?
+            .into_iter()
+            .filter(|&(_, layer)| layer == Layer::Mount)
+            .map(|(item, _)| item)
+            .collect();
+        for item in worn {
+            self.despawn_with_contents(item)?;
+        }
+        self.unrelate_all(mount, id, RelationKind::RiddenBy);
+        self.set_component(
+            mount,
+            id,
+            SnapshotComponent::Facing(Facing {
+                direction: me.direction,
+                running: false,
+            }),
+        );
+        self.set_mobile_position(mount, me.facet, me.pos)?;
+        Ok(mount)
     }
 
     /// Despawns the creature `mobile` with everything it wears, contents first, in serial
@@ -5486,6 +5607,7 @@ impl EcsrWorld {
         let parented = view.has((ContainedIn::id(), flecs::Wildcard::id()))
             || view.has((EquippedBy::id(), flecs::Wildcard::id()))
             || view.has((HeldBy::id(), flecs::Wildcard::id()))
+            || view.has((RiddenBy::id(), flecs::Wildcard::id()))
             || view
                 .try_get::<&PlayerCharacter>(|c| !c.online)
                 .unwrap_or(false);
@@ -5567,7 +5689,7 @@ impl EcsrWorld {
     }
 }
 
-const TAG_RELATIONS: [RelationKind; 14] = [
+const TAG_RELATIONS: [RelationKind; 15] = [
     RelationKind::InFacet,
     RelationKind::ContainedIn,
     RelationKind::EquippedBy,
@@ -5582,6 +5704,7 @@ const TAG_RELATIONS: [RelationKind; 14] = [
     RelationKind::IssuedBy,
     RelationKind::EntangledWith,
     RelationKind::ControlledBy,
+    RelationKind::RiddenBy,
 ];
 
 fn validate_relation_data(kind: RelationKind, data: Option<RelationData>) -> Result<(), String> {
@@ -5630,6 +5753,7 @@ fn relation_target(view: EntityView<'_>, kind: RelationKind, index: i32) -> Opti
         RelationKind::IssuedBy => view.target(IssuedBy::id(), index),
         RelationKind::EntangledWith => view.target(EntangledWith::id(), index),
         RelationKind::ControlledBy => view.target(ControlledBy::id(), index),
+        RelationKind::RiddenBy => view.target(RiddenBy::id(), index),
     }
 }
 
@@ -5652,6 +5776,7 @@ fn has_relation(view: EntityView<'_>, kind: RelationKind, target: Entity) -> boo
         RelationKind::IssuedBy => view.has((IssuedBy::id(), target)),
         RelationKind::EntangledWith => view.has((EntangledWith::id(), target)),
         RelationKind::ControlledBy => view.has((ControlledBy::id(), target)),
+        RelationKind::RiddenBy => view.has((RiddenBy::id(), target)),
     }
 }
 
@@ -5674,6 +5799,7 @@ fn remove_relation(view: EntityView<'_>, kind: RelationKind, target: Entity) {
         RelationKind::IssuedBy => view.remove((IssuedBy::id(), target)),
         RelationKind::EntangledWith => view.remove((EntangledWith::id(), target)),
         RelationKind::ControlledBy => view.remove((ControlledBy::id(), target)),
+        RelationKind::RiddenBy => view.remove((RiddenBy::id(), target)),
     };
 }
 
@@ -5801,6 +5927,9 @@ fn add_relation_with_data(
         }
         (RelationKind::ControlledBy, _) => {
             view.add((ControlledBy::id(), target));
+        }
+        (RelationKind::RiddenBy, _) => {
+            view.add((RiddenBy::id(), target));
         }
     }
 }

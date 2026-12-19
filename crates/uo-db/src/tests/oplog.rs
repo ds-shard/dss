@@ -1016,6 +1016,14 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             Err(CommandRejection::Failed),
         ),
         record(
+            GameCommand::Mount {
+                rider: mobile,
+                mount: Serial::new(0x24),
+            },
+            Ok(()),
+        ),
+        record(GameCommand::Dismount { rider: mobile }, Ok(())),
+        record(
             GameCommand::SpawnNpc {
                 name: "Ada the banker".to_string(),
                 body: 0x0191,
@@ -1248,10 +1256,10 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             100, 102, 102, 103, 113, 113, 114, 115, 116, 200, 201, 117, 117, 118, 119, 101, 104,
             105, 106, 104, 107, 108, 109, 110, 111, 111, 112, 160, 161, 162, 163, 164, 140, 141,
             142, 143, 120, 121, 122, 123, 124, 125, 150, 151, 152, 153, 170, 171, 172, 180, 181,
-            182, 183, 184, 185, 220, 221, 221, 222, 190, 191, 192, 210, 240, 240, 250,
+            182, 183, 184, 185, 220, 221, 221, 222, 223, 224, 190, 191, 192, 210, 240, 240, 250,
         ]
     );
-    let payloads: Vec<String> = (1..=66).map(|id| payload_of(&db, id)).collect();
+    let payloads: Vec<String> = (1..=68).map(|id| payload_of(&db, id)).collect();
     assert_eq!(
         payloads,
         [
@@ -1364,6 +1372,8 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             ),
             r#"{"master":"0x00000001","pet":"0x00000024","order":"stay","result":"ok"}"#,
             r#"{"master":"0x00000001","pet":"0x00000024","result":"failed"}"#,
+            r#"{"rider":"0x00000001","mount":"0x00000024","result":"ok"}"#,
+            r#"{"rider":"0x00000001","result":"ok"}"#,
             concat!(
                 r#"{"name":"Ada the banker","body":401,"hue":33770,"facet":0,"#,
                 r#""at":{"x":1494,"y":1627,"z":10},"home":{"x":1494,"y":1627,"z":10},"range":1,"#,

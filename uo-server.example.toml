@@ -85,6 +85,22 @@ int = 5
 damage = [1, 1]
 skills = { wrestling = 5.0, tactics = 4.0, resisting_spells = 5.0 }
 
+# Horses to tame and ride (RFC-0032).
+[[creatures]]
+name = "a horse"
+body = 200
+x = 1505
+y = 1636
+z = 10
+range = 6
+count = 2
+hits = 36
+str = 60
+dex = 65
+int = 8
+damage = [3, 4]
+skills = { wrestling = 36.5, tactics = 36.5, resisting_spells = 27.5 }
+
 # Britain's cemetery, about 150 tiles north-west of the birth tile.
 [[creatures]]
 name = "a skeleton"

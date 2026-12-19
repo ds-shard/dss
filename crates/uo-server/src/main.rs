@@ -897,8 +897,8 @@ fn number(flag: &str, raw: &str) -> Result<u64, String> {
         .map_err(|e| format!("invalid {flag} '{raw}': {e}"))
 }
 
-/// The creatures of a shard whose config has no `creatures` key: timid rabbits and calm cats
-/// a few steps from where a new character is born (`uo_world::DEFAULT_SPAWN_POS`), so there
+/// The creatures of a shard whose config has no `creatures` key: timid rabbits, calm cats and
+/// horses to tame and ride (RFC-0032) a few steps from where a new character is born (`uo_world::DEFAULT_SPAWN_POS`), so there
 /// is something to fight (RFC-0023) on a shard started with no config at all, and aggressive
 /// skeletons and zombies (RFC-0020 §5) in Britain's cemetery, about 150 tiles north-west of
 /// the birth tile, so a new character meets them only when it goes looking. The undead carry
@@ -964,6 +964,17 @@ fn default_creatures() -> Vec<CreatureSpawn> {
             2,
             Temper::Calm,
             made(6, 9, 35, 5, [1, 1], [50, 40, 50]),
+        ),
+        // Tamable and ridden (RFC-0032).
+        rule(
+            "a horse",
+            200,
+            1505,
+            1636,
+            6,
+            2,
+            Temper::Calm,
+            made(36, 60, 65, 8, [3, 4], [275, 365, 365]),
         ),
         CreatureSpawn {
             loot: gold(10, 25),

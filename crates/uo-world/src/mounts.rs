@@ -1,0 +1,119 @@
+//! Riding a pet (RFC-0032 §4).
+//!
+//! A living master double-clicks its own horse, llama or ostard within [`MOUNT_RANGE`] to
+//! mount it (`Mount`): the mount leaves everyone's view and the rider wears the mount item on
+//! layer `0x19`, which ClassicUO draws as the rider on the animal and moves at riding speed.
+//! Double-clicking oneself while riding gets off (`Dismount`): the item goes and the mount
+//! stands on the rider's tile. A rider who dies falls off first (`EcsrWorld::kill`), and the
+//! mount is shown where the rider fell.
+
+use uo_ecsr::GameCommand;
+use uo_net::SessionId;
+use uo_protocol::ServerPacket;
+use uo_types::Serial;
+
+use crate::ShardState;
+
+/// How near, in tiles, a rider must stand to mount.
+pub(crate) const MOUNT_RANGE: u16 = 1;
+
+impl ShardState {
+    /// `own` double-clicked the mobile `target` (`0x06`): mounts it when it is `own`'s pet that
+    /// can be ridden. Returns whether the click was about riding, so the paperdoll does not
+    /// open.
+    pub(crate) async fn try_mount(
+        &mut self,
+        session: SessionId,
+        own: Serial,
+        target: Serial,
+    ) -> bool {
+        let Ok(it) = self.world.mobile_snapshot(target) else {
+            return false;
+        };
+        if target == own || uo_ecsr::mount_item(it.body).is_none() {
+            return false;
+        }
+        if self.world.dead(own).is_some() {
+            self.tell(session, "You can't do that while dead.").await;
+            return true;
+        }
+        if self.world.controlled_by(target) != Some(own) {
+            self.tell(session, "You don't own that mount.").await;
+            return true;
+        }
+        let Ok(me) = self.world.mobile_snapshot(own) else {
+            return true;
+        };
+        if me.facet != it.facet || me.pos.chebyshev_distance(it.pos) > MOUNT_RANGE {
+            self.tell(session, "That is too far away.").await;
+            return true;
+        }
+        if self.world.mount_of(own).is_some() {
+            self.tell(session, "You are already riding.").await;
+            return true;
+        }
+        let viewers = self.sessions_near(&it);
+        let Ok(Some(item)) = self.apply_command(GameCommand::Mount {
+            rider: own,
+            mount: target,
+        }) else {
+            return true;
+        };
+        for session in viewers {
+            self.send_packet(session, ServerPacket::RemoveEntity { serial: target })
+                .await;
+        }
+        self.show_worn_item(own, item).await;
+        true
+    }
+
+    /// `own` double-clicked itself (`0x06`): gets off its mount if it rides one. Returns whether
+    /// it did.
+    pub(crate) async fn try_dismount(&mut self, own: Serial) -> bool {
+        let Some(item) = self.mount_item_of(own) else {
+            return false;
+        };
+        let Ok(me) = self.world.mobile_snapshot(own) else {
+            return false;
+        };
+        let viewers = self.sessions_near(&me);
+        let Ok(mount) = self.apply_command(GameCommand::Dismount { rider: own }) else {
+            return false;
+        };
+        self.show_dismounted(&viewers, item, mount).await;
+        true
+    }
+
+    /// The mount item `rider` wears, if it rides.
+    pub(crate) fn mount_item_of(&self, rider: Serial) -> Option<Serial> {
+        self.world.mount_of(rider)?;
+        self.world
+            .equipped_items(rider)
+            .ok()?
+            .into_iter()
+            .find(|&(_, layer)| layer == uo_types::Layer::Mount)
+            .map(|(item, _)| item)
+    }
+
+    /// Tells `viewers` a rider got off: the mount item goes, and the mount appears.
+    pub(crate) async fn show_dismounted(
+        &self,
+        viewers: &[SessionId],
+        item: Serial,
+        mount: Option<Serial>,
+    ) {
+        for &session in viewers {
+            self.send_packet(session, ServerPacket::RemoveEntity { serial: item })
+                .await;
+        }
+        let Some(mount) = mount else {
+            return;
+        };
+        let Ok(it) = self.world.mobile_snapshot(mount) else {
+            return;
+        };
+        for session in self.sessions_seeing(&it) {
+            self.send_mobile_incoming(session, mount).await;
+        }
+    }
+}
