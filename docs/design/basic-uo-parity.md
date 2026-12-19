@@ -1,5 +1,7 @@
 # Basic UO Parity
 
+> Reordered by [RFC-0033](../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §7: its table says which fronts the Rafdonia vertical slice keeps, adapts, replaces or cuts, and in what priority. The order below is the original, OSI one.
+
 > A living list of what the shard and its client still lack to play as a basic Ultima Online: fight, heal, grow skills, loot, buy and sell, cast, travel. It is the queue the work is cut from; each front below becomes one task and a few small PRs.
 
 - **Owner's word (2026-12-16):** "feature-parity mínimo com o uo básico". Parity is with UO as a game, not with OSI systems the shard does not want (RFC-0017 §4 and §9: the client keeps the classic machinery and assets; shard systems reach it through the server-driven UI when the classic gumps do not fit).

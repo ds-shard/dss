@@ -1,6 +1,7 @@
 # RFC-0024: A World to Walk
 
-- **Status:** Proposed (2026-12-17)
+- **Status:** Accepted (2026-12-19; proposed 2026-12-17)
+- **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1, §2 and §7 (Rafdonia and the labyrinth floors replace Felucca and Trammel; the labyrinth's clock and light; the Blue, Red and descent portals)
 - **Owner:** `uo-world` (regions, the sky planner, doors, teleporters, moongates, the `Teleport` command), `uo-db` (its op-log code, 210), `uo-protocol` (`0x4F`, `0x4E`, `0xBC`, `0x6D`, `0x65`, `0xB1`), `uo-server` (`season`, `light`, `weather`)
 - **Depends on:** RFC-0008 (the tick is the clock; planners are never saved), RFC-0014 (what is in view), RFC-0021 (items on the ground)
 - **Front:** 10 of [Basic UO Parity](../design/basic-uo-parity.md)
@@ -15,11 +16,15 @@ The front lands in small parts, one per theme. This RFC grows with them.
 
 ### 1. Regions are read-only data
 
+> Amended by [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1: the world leaves Britannia for Rafdonia (2400×2400, a walled core of districts) and the labyrinth floors. Until RFC-0033's phase 1 lands, the regions below are the shard's.
+
 `regions.rs` holds the towns and dungeons of Britannia: ModernUO's `regions.json`, its Felucca `TownRegion`s and `DungeonRegion`s (and the fields and districts whose parent is neither), each with a name, a kind, its `0x6D` music and its rectangles. Trammel has the same map and uses the same table; the other facets have none yet. A region is not world state: it is compiled in, never saved, and no command changes it. Lookup is a scan of about a hundred rectangles, made only by planners that run every few seconds.
 
 Rejected: regions as entities with `(InRegion, region)` pairs. Nothing changes a region while the shard runs, and a relation per tile or per mobile would be state to save and replay for no gain. When regions become editable (housing, guards set by players) they move into the world.
 
 ### 2. The clock, light and season
+
+> Amended by [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §2 and §7 (front 10): Rafdonia keeps two real hours a day, but on the labyrinth floors a day lasts 18 real minutes and light reaches 10 tiles.
 
 The world's clock is its tick. A UO minute is 100 ticks (5 s at 20 ticks a second), so a UO day lasts two real hours, as ModernUO's `Clock`. Tick 0 is 8 AM at `x = 0`; each facet is 320 minutes ahead of the one before it, and every 16 columns east are a minute later. The clock is never saved on its own: it follows the tick the world is restored at.
 
@@ -49,6 +54,8 @@ Which doors stand open is kept in `ShardState`, not in the world: it is not save
 
 ### 5. Teleporters
 
+> Amended by [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1: Britannia's dungeons, and so these teleporters, give way to the labyrinth floors and their descent portals.
+
 `teleporters.rs` holds the teleporters of ModernUO's `Distribution/Data/teleporters.json` on Felucca and Trammel, as its `[TelGen` places them: the stairs, ladders and holes of the dungeons and their entrances, about 900 tiles, each a source tile with its height and a destination on the same facet (an entry marked `back` adds the way back; a later entry replaces an earlier one on its tile within 12 Z, as `GenTeleporter` deletes those). Moongates, which ask where to go, are not here: they need a gump and come in their own part. The table is compiled in and read-only, and a teleporter is not an item and never reaches a client.
 
 After each accepted step of a player, the shard looks for a teleporter on the tile it reached, from its height up to 14 above it, as ModernUO's `Mobile.Move` hands a mobile to an item at its Z or less than 15 above. Where it finds one it applies `GameCommand::Teleport { mobile, facet, to }`, a logged command (op-log code 210) that moves the mobile with `set_mobile_position`, so a replay puts it where the shard did. The client is told where it now stands with `0x20` (after `0xBF` 8 when the facet changes), which also restarts the step sequence at 0 on both sides; the players around the old and the new place see it leave and arrive as after any step, and its light, music and weather are sent if they changed. Only a player's step looks for a teleporter: creatures keep to their side, as ModernUO's teleporters do by default, and arriving on a teleporter takes nothing, so a destination next to a way back does not bounce.
@@ -57,13 +64,15 @@ Rejected: teleporters as world items with a destination component. As with the d
 
 ### 6. Public moongates
 
+> Amended by [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §2 and §7 (front 10): travel is through the Blue and Red portals of the Praça Dimensional, which open on a cycle, not through moongates. Until RFC-0033's phase 1 lands, the moongates below are the shard's.
+
 `moongates.rs` holds ModernUO's `PMList.Trammel` and `PMList.Felucca`: nine gates on each facet, by Moonglow, Britain, Jhelom, Yew, Minoc, Trinsic, Skara Brae and Magincia, and New Haven on Trammel or Buccaneer's Den on Felucca. (ModernUO places Magincia at the map's average Z; the table puts it at 31, where that lands on the classic map.) A gate reaches a client like a door, as a World Item with graphic `0xF6C` that no one can lift, with the serial `0x7FFE_FF00` plus `100 × list + entry`, below the doors.
 
 Stepping into a gate (at its Z or up to 14 below it, as for a teleporter) or double-clicking one from the next tile opens its list: a `0xDD` gump laid out as ModernUO's `MoongateGump`, a tab per facet with the player's own facet's page open, a radio per destination and OKAY and CANCEL, with the gate's sound `0x20E`. `SessionState::moongate` remembers the gate. A radio's switch id is `100 × list + entry`, so the answer, `0xB1`, names a destination whatever page it was on. OKAY with a destination moves the player there with the logged `Teleport` of §5 and plays `0x1FE` at the far gate, if it still stands within a tile of the gate it opened the list at ("You are too far away to use the gate.") and is not already by the destination ("You are already there."). An answer to a list the session was not sent, a second answer, CANCEL or OKAY with nothing picked does nothing.
 
 A criminal, or a player that struck a person or was struck by one in the last 30 seconds (ModernUO `SpellHelper.CheckCombat`, kept from RFC-0027's aggressions), gets no list ("Thou'rt a criminal and cannot escape so easily.", "Wouldst thou flee during the heat of battle??"), and the same is checked again on the answer. A murderer's list has only Felucca's tab (ModernUO `PMList.RedLists`), and an answer naming a Trammel gate is refused ("You are not allowed to travel there."). Arriving through a gate or a teleporter closes a bank box left far behind and warns a murderer that walks into a guarded town, as a step does.
 
-Not yet: ModernUO also refuses a player that is casting; that waits for spells (front 9). Nothing travels with the player yet, since there are no pets.
+Not yet: ModernUO also refuses a player that is casting; that waits for spells (front 9). Nothing travels with the player yet: a pet whose master goes through a gate or a teleporter stays behind and waits, as a pet does for a target that is elsewhere or far away ([RFC-0032](0032-taming-pets-and-mounts.md) §1).
 
 ## Invariants
 

@@ -1,6 +1,8 @@
 # RFC-0016: Names, Paperdolls and Status Bars
 
 - **Status:** Accepted (2026-12-12)
+- **Amends:** [RFC-0005](0005-pol-lessons-for-rhizomatic-ecsr.md) §2.3 (another mobile's hits are sent out of 25, not out of 1000), [RFC-0015](0015-skills.md) §3 (`0x34` type `4` is answered with a status bar)
+- **Amended by:** [RFC-0023](0023-combat-and-death.md) §5 and §9 (damage range and armor on the player's own bar), [RFC-0025](0025-gold-stacks-weight-bank.md) §2 (carried weight and gold), [RFC-0027](0027-notoriety-and-guards.md) §1 (a clicked mobile's name color is computed for its viewer), [RFC-0030](0030-secure-trade-and-parties.md) §3 (party members see each other's real hits)
 - **Owner:** `uo-world` (who may look at what), `uo-protocol` (`0x06`, `0x09`, `0x88`, `0x11`)
 - **Depends on:** RFC-0014 (mobiles in view), RFC-0015 (`0x34`)
 
@@ -18,6 +20,8 @@ The player's own mobile, or a mobile on the same facet within `DEFAULT_AOI_RANGE
 
 A single click on a mobile is answered with a `0xAE` from that mobile: type `0x06` (label), font `3`, its name, in its notoriety color (ModernUO `Notoriety.Hues`: innocent `0x59`, ally `0x3F`, attackable and criminal `0x3B2`, enemy `0x90`, murderer `0x22`, invulnerable `0x35`). Titles and guild tags come later.
 
+> Amended by [RFC-0027](0027-notoriety-and-guards.md) §1: the color is computed for the viewer (someone who attacked you is gray to you alone), not read from the mobile.
+
 ### 3. Paperdolls (`0x06` → `0x88`)
 
 - `0x06` with bit `0x80000000` set is the paperdoll button: it opens the player's own paperdoll whatever the rest of the serial says. Without the bit it is a double click on that serial.
@@ -28,6 +32,7 @@ A single click on a mobile is answered with a `0xAE` from that mobile: type `0x0
 
 - **The player's own bar** is status version `5` (ModernUO's Mondain's Legacy layout, 91 bytes): name, hits, then sex, the three stats, stamina, mana, gold, armor, weight, max weight, race, stat cap, followers, resistances, luck, damage and tithing.
 - What the world does not model yet reads `0`: gold, armor, resistances, luck, damage, tithing, followers. Weight is the body's 14 stones; max weight is `40 + 3.5 × strength`; the stat cap is 225 and max followers 5 (ModernUO defaults).
+  > Amended by [RFC-0023](0023-combat-and-death.md) §5 and §9 (damage and armor) and [RFC-0025](0025-gold-stacks-weight-bank.md) §2 (carried weight and gold): those now read what the world holds. Followers, resistances, luck and tithing still read `0`.
 - **Another mobile's bar** is version `0` (43 bytes): name and hits counted out of 25, rounded up so a living mobile never reads as dead. ModernUO does the same, so players cannot read each other's real hits.
 
 None of these change the world, so none is a `GameCommand` or goes in the op-log.
@@ -37,8 +42,10 @@ None of these change the world, so none is a `GameCommand` or goes in the op-log
 1. No name, paperdoll or status bar is sent for a mobile the player cannot see.
 2. Only the player's own status bar carries real hits and details.
 
+> Invariant 2 is amended by [RFC-0030](0030-secure-trade-and-parties.md) §3: party members see each other's real hits too.
+
 ## Follow-ups
 
 - Titles and guild tags in names and paperdolls; names of items.
 - Pushing `0x11` when hits, stats or mana change, instead of waiting for the client to ask.
-- Gold, weight from carried items, armor and resistances once items have them.
+- ~~Gold, weight from carried items, armor~~ ([RFC-0025](0025-gold-stacks-weight-bank.md) §2, [RFC-0023](0023-combat-and-death.md) §9); resistances once items have them.

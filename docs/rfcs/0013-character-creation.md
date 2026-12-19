@@ -1,6 +1,8 @@
 # RFC-0013: Character Creation, Slots and Deletion
 
 - **Status:** Accepted (2026-12-11)
+- **Amends:** [RFC-0012](0012-accounts-and-characters.md) §4 (five slots; a character is made on the creation screen, not on the first `0x5D`)
+- **Amended by:** [RFC-0015](0015-skills.md) §2 (the starting skills chosen on the screen are kept)
 - **Owner:** `uo-world` (creation screen handlers, appearance rules), `uo-ecsr` (`CharacterLook`, `DeleteCharacter`), `uo-protocol` (`0x00`/`0xF8`, `0x83`, `0x85`, `0x86`, `0x53`, `0x2E`), `uo-db` (op-log code 107)
 - **Depends on:** RFC-0012 (accounts and characters), RFC-0008 (op-log)
 
@@ -29,7 +31,7 @@ RFC-0012 bound one character to each account. Its first `0x5D` made the characte
   - A human or elf whose starting skills include Swordsmanship, Mace Fighting or Fencing also holds the weapon of the highest of them, as ModernUO gives it: a katana (`0x13FF`), a club (`0x13B4`) or a kryss (`0x1401`) on the one-handed layer; a tie goes in that order. Gargoyles wait for their own weapons.
 - The settled look is logged inside `CreateCharacter` (`look`), so a replay builds the same character whatever the rules are by then. Records written before this RFC have no `look` and replay with the prefab's defaults.
 - The new character is then logged in (`LogIn`) and enters the world with the same packets as `0x5D`, plus one `0x2E` for each item it wears.
-- Skills, profession and starting city are read but not used yet: the shard has no skill system and one spawn point.
+- ~~Skills, profession and starting city are read but not used yet: the shard has no skill system and one spawn point.~~ Skills are kept since [RFC-0015](0015-skills.md) §2; profession and starting city are still read and not used.
 
 ### 3. Picking a character (`0x5D`)
 
@@ -55,5 +57,5 @@ RFC-0012 bound one character to each account. Its first `0x5D` made the characte
 ## Follow-ups
 
 - ~~Show what other players wear (`0x78` with equipment)~~: RFC-0014.
-- A skill system, to keep the skills chosen at creation.
+- ~~A skill system, to keep the skills chosen at creation.~~ [RFC-0015](0015-skills.md).
 - Starting cities and professions.
