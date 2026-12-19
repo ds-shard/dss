@@ -1,4 +1,4 @@
-//! Poison (RFC-0031): a poisoned mobile loses hits in pulses until the poison wears off.
+//! Poison (RFC-0029): a poisoned mobile loses hits in pulses until the poison wears off.
 //!
 //! Like the other planners, nothing here touches the world. The planner keeps, per poisoned
 //! mobile, the tick of its next pulse, how many pulses it has taken and the last damage, and

@@ -306,8 +306,22 @@ pub(crate) fn execute(
             into,
             wares,
         } => world
-            .buy(*buyer, *vendor, paid, *into, wares)
+            .vendor_exchange(*buyer, *vendor, paid, *into, wares)
             .map(|_| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::Sell {
+            seller,
+            vendor,
+            sold,
+            into,
+            paid,
+        } => world
+            .vendor_exchange(*seller, *vendor, sold, *into, paid)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::Trade { first, second } => world
+            .trade(first, second)
+            .map(|()| None)
             .map_err(|err| failed(command, &err)),
         GameCommand::SetWarMode { mobile, war_mode } => world
             .set_war_mode(*mobile, *war_mode)
@@ -368,6 +382,30 @@ pub(crate) fn execute(
                 .map(|_| None)
                 .map_err(|err| failed(command, &err))
         }
+        GameCommand::Hide {
+            mobile,
+            stealth_steps,
+        } => {
+            living(world, *mobile).map_err(|err| failed(command, &err))?;
+            let war = world
+                .mobile_snapshot(*mobile)
+                .map_err(|err| failed(command, &err))?
+                .war_mode;
+            if war {
+                world
+                    .set_war_mode(*mobile, false)
+                    .map_err(|err| failed(command, &err))?;
+            }
+            world
+                .hide(*mobile, *stealth_steps)
+                .map(|_| None)
+                .map_err(|err| failed(command, &err))
+        }
+        GameCommand::Reveal { mobile } => match world.reveal(*mobile) {
+            Ok(true) => Ok(None),
+            Ok(false) => Err(failed(command, &"not hidden")),
+            Err(err) => Err(failed(command, &err)),
+        },
         GameCommand::GrowHungry { mobile } => {
             let hunger = world
                 .hunger_of(*mobile)
@@ -927,7 +965,7 @@ fn strike(
     world.kill(defender).map(Some)
 }
 
-/// Poisons a living `mobile` at `level` (RFC-0031 §1). Refused past
+/// Poisons a living `mobile` at `level` (RFC-0029 §1). Refused past
 /// [`uo_ecsr::POISON_LEVEL_MAX`], or when a poison as strong or stronger is already in it.
 fn poison(world: &mut EcsrWorld, mobile: Serial, level: u8) -> Result<(), String> {
     living(world, mobile).map_err(|err| err.to_string())?;
@@ -944,7 +982,7 @@ fn poison(world: &mut EcsrWorld, mobile: Serial, level: u8) -> Result<(), String
     Ok(())
 }
 
-/// One pulse of poison (RFC-0031 §2): a poisoned, living `mobile` loses `damage` hits. A pulse
+/// One pulse of poison (RFC-0029 §2): a poisoned, living `mobile` loses `damage` hits. A pulse
 /// that leaves no hits kills it and returns its corpse.
 fn poison_damage(
     world: &mut EcsrWorld,

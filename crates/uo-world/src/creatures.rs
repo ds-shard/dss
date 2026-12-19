@@ -48,7 +48,7 @@ pub struct CreatureSpawn {
     /// What each one is made of: hits, attributes, damage and skills (RFC-0023 §11). `None`
     /// keeps a mobile's defaults (100 hits, attributes of 50, fists, no skills).
     pub stats: Option<CreatureStats>,
-    /// The poison level its blows carry (0 lesser to 4 lethal, RFC-0031 §6): half the blows
+    /// The poison level its blows carry (0 lesser to 4 lethal, RFC-0029 §6): half the blows
     /// that land poison the one struck. `None` for a creature whose blows carry no poison.
     pub poison: Option<u8>,
 }

@@ -120,7 +120,7 @@ int = 33
 damage = [3, 7]
 skills = { wrestling = 42.5, tactics = 42.5, resisting_spells = 27.5 }
 
-# `poison` (RFC-0031): half the blows that land poison the one struck, at "lesser", "regular",
+# `poison` (RFC-0029): half the blows that land poison the one struck, at "lesser", "regular",
 # "greater", "deadly" or "lethal" strength.
 [[creatures]]
 name = "a giant spider"
@@ -199,7 +199,11 @@ amount = 50
 # `role = "vendor"` opens the buy gump when a player says "buy" within 3 tiles. Each
 # [[npcs.sells]] is one ware: an [[item_types]] name, its price in gold and the units the vendor
 # has (`stock`, default 20), which come back every hour and on a restart. Gold comes from the
-# backpack, or else from the bank box when the backpack lacks it.
+# backpack, or else from the bank box when the backpack lacks it. "sell" opens the sell gump
+# with what in the backpack the vendor buys: each [[npcs.buys]] is an [[item_types]] name and the
+# gold it pays for one unit.
+#
+# `role = "healer"` brings a ghost back to life when it walks within 4 tiles.
 [[npcs]]
 name = "Ada"
 role = "banker"
@@ -232,6 +236,23 @@ stock = 40
 item_type = "Bag"
 price = 6
 stock = 10
+
+[[npcs.buys]]
+item_type = "Torch"
+price = 4
+
+[[npcs.buys]]
+item_type = "Apple"
+price = 1
+
+[[npcs]]
+name = "Hana"
+role = "healer"
+body = 0x0191
+x = 1497
+y = 1633
+z = 10
+range = 1
 
 # A test shard for automated testers (notatree-cuo RFC-0002 §4). With a [test] table the shard
 # binds only to loopback, starts on a fresh database (a new one under the temp dir when db_path

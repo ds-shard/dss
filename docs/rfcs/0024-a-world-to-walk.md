@@ -1,7 +1,7 @@
 # RFC-0024: A World to Walk
 
 - **Status:** Proposed (2026-12-17)
-- **Owner:** `uo-world` (regions, the sky planner, doors, teleporters, the `Teleport` command), `uo-db` (its op-log code, 210), `uo-protocol` (`0x4F`, `0x4E`, `0xBC`, `0x6D`, `0x65`), `uo-server` (`season`, `light`, `weather`)
+- **Owner:** `uo-world` (regions, the sky planner, doors, teleporters, moongates, the `Teleport` command), `uo-db` (its op-log code, 210), `uo-protocol` (`0x4F`, `0x4E`, `0xBC`, `0x6D`, `0x65`, `0xB1`), `uo-server` (`season`, `light`, `weather`)
 - **Depends on:** RFC-0008 (the tick is the clock; planners are never saved), RFC-0014 (what is in view), RFC-0021 (items on the ground)
 - **Front:** 10 of [Basic UO Parity](../design/basic-uo-parity.md)
 
@@ -55,6 +55,16 @@ After each accepted step of a player, the shard looks for a teleporter on the ti
 
 Rejected: teleporters as world items with a destination component. As with the doors, they become items when something can change them (a gate a player opens, a moongate cast by a spell).
 
+### 6. Public moongates
+
+`moongates.rs` holds ModernUO's `PMList.Trammel` and `PMList.Felucca`: nine gates on each facet, by Moonglow, Britain, Jhelom, Yew, Minoc, Trinsic, Skara Brae and Magincia, and New Haven on Trammel or Buccaneer's Den on Felucca. (ModernUO places Magincia at the map's average Z; the table puts it at 31, where that lands on the classic map.) A gate reaches a client like a door, as a World Item with graphic `0xF6C` that no one can lift, with the serial `0x7FFE_FF00` plus `100 × list + entry`, below the doors.
+
+Stepping into a gate (at its Z or up to 14 below it, as for a teleporter) or double-clicking one from the next tile opens its list: a `0xDD` gump laid out as ModernUO's `MoongateGump`, a tab per facet with the player's own facet's page open, a radio per destination and OKAY and CANCEL, with the gate's sound `0x20E`. `SessionState::moongate` remembers the gate. A radio's switch id is `100 × list + entry`, so the answer, `0xB1`, names a destination whatever page it was on. OKAY with a destination moves the player there with the logged `Teleport` of §5 and plays `0x1FE` at the far gate, if it still stands within a tile of the gate it opened the list at ("You are too far away to use the gate.") and is not already by the destination ("You are already there."). An answer to a list the session was not sent, a second answer, CANCEL or OKAY with nothing picked does nothing.
+
+A criminal, or a player that struck a person or was struck by one in the last 30 seconds (ModernUO `SpellHelper.CheckCombat`, kept from RFC-0027's aggressions), gets no list ("Thou'rt a criminal and cannot escape so easily.", "Wouldst thou flee during the heat of battle??"), and the same is checked again on the answer. A murderer's list has only Felucca's tab (ModernUO `PMList.RedLists`), and an answer naming a Trammel gate is refused ("You are not allowed to travel there."). Arriving through a gate or a teleporter closes a bank box left far behind and warns a murderer that walks into a guarded town, as a step does.
+
+Not yet: ModernUO also refuses a player that is casting; that waits for spells (front 9). Nothing travels with the player yet, since there are no pets.
+
 ## Invariants
 
 1. The sky never changes the world: light, season, music, weather and region are computed from the tick, the configuration and a mobile's position, and nothing about them is saved or logged.
@@ -62,3 +72,4 @@ Rejected: teleporters as world items with a destination component. As with the d
 3. Rain and snow never fall in a dungeon or outside Felucca and Trammel.
 4. A door serial never names a world item, and no one can lift a door.
 5. A teleporter moves a mobile only through the logged `Teleport` command, and only on a player's accepted step.
+6. A moongate moves a player only through the logged `Teleport` command, only to a destination in its list, and only on the answer to the list that gate sent it.

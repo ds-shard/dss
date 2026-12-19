@@ -8,14 +8,14 @@ use thiserror::Error;
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock, Stat};
 
 use crate::chemistry::{PARCHMENT_PROPS, SEEDED_MATERIALS, WAX_PROPS};
-use crate::command::{DocumentPlacement, GoldTaken, SocialRelation, WareBought};
+use crate::command::{DocumentPlacement, NewStack, SocialRelation, TradeSide, UnitsTaken};
 use crate::components::{
     AlliedWith, Amount, AuthoritySeal, BackedBy, Body, ChronicleEntry, ClaimRecord, Collective,
     CollectiveMember, CollectiveRole, CollectiveTag, ContainedIn, Creature, Crisis, CrisisStage,
-    CrisisTag, Dead, EntangledWith, EquipSlot, EquippedBy, Facing, HUNGER_MAX, HeldBy, HostileTo,
-    Hue, Hunger, InFacet, IssuedBy, ItemTag, Knows, LiftOrigin, MaterialProps, MaterialState,
-    MemberOf, Mind, MindTier, MirrorPhase, MirrorSpirit, MobileTag, Murders, Name, OPINION_MAX,
-    OPINION_MIN, Opinion, Owes, POISON_LEVEL_MAX, PlayerCharacter, Poisoned, Position,
+    CrisisTag, Dead, EntangledWith, EquipSlot, EquippedBy, Facing, HUNGER_MAX, HeldBy, Hidden,
+    HostileTo, Hue, Hunger, InFacet, IssuedBy, ItemTag, Knows, LiftOrigin, MaterialProps,
+    MaterialState, MemberOf, Mind, MindTier, MirrorPhase, MirrorSpirit, MobileTag, Murders, Name,
+    OPINION_MAX, OPINION_MIN, Opinion, Owes, POISON_LEVEL_MAX, PlayerCharacter, Poisoned, Position,
     SerialComponent, Skills, StatLocks, Stats, Targeting, TerrainMark, TradesWith, Vitals, WarMode,
     Weight,
 };
@@ -469,6 +469,8 @@ pub struct MobileSnapshot {
     pub war_mode: bool,
     /// Notoriety.
     pub notoriety: Notoriety,
+    /// Hidden from sight (see [`EcsrWorld::hidden`]).
+    pub hidden: bool,
     /// Poisoned (see [`EcsrWorld::poison_of`]).
     pub poisoned: bool,
 }
@@ -577,7 +579,7 @@ pub struct GroundItemSnapshot {
 /// Components only an instance can have, never a prefab: where it is, who plays it, how
 /// many units its stack holds, dynamic material state, ground marks, and entity-specific
 /// claim/seal records.
-const INSTANCE_ONLY: [ComponentKind; 13] = [
+const INSTANCE_ONLY: [ComponentKind; 14] = [
     ComponentKind::Position,
     ComponentKind::EquipSlot,
     ComponentKind::LiftOrigin,
@@ -590,6 +592,7 @@ const INSTANCE_ONLY: [ComponentKind; 13] = [
     ComponentKind::Dead,
     ComponentKind::Murders,
     ComponentKind::Hunger,
+    ComponentKind::Hidden,
     ComponentKind::Poisoned,
 ];
 
@@ -3018,6 +3021,7 @@ impl EcsrWorld {
             facet,
             war_mode: war.active,
             notoriety: war.notoriety,
+            hidden: view.owns(Hidden::id()),
             poisoned: view.owns(Poisoned::id()),
         })
     }
@@ -3320,6 +3324,7 @@ impl EcsrWorld {
         if fallen.war_mode {
             self.set_war_mode(mobile, false)?;
         }
+        self.reveal(mobile)?;
         self.spawn_worn(
             mobile,
             "a death robe",
@@ -3339,6 +3344,45 @@ impl EcsrWorld {
         let id = self.require_mobile(mobile)?;
         let view = self.world.entity_from_id(id);
         Ok(view.try_get::<&Hunger>(|h| h.0).unwrap_or(HUNGER_MAX))
+    }
+
+    /// How `mobile` is hidden, or `None` when it is in plain sight.
+    #[must_use]
+    pub fn hidden(&self, mobile: Serial) -> Option<Hidden> {
+        let id = self.require_mobile(mobile).ok()?;
+        let view = self.world.entity_from_id(id);
+        if !view.owns(Hidden::id()) {
+            return None;
+        }
+        view.try_get::<&Hidden>(|h| *h)
+    }
+
+    /// Hides `mobile` from sight, able to take `stealth_steps` steps before it shows itself.
+    /// Returns whether anything changed.
+    ///
+    /// # Errors
+    /// An error if `mobile` is not a mobile.
+    pub fn hide(&mut self, mobile: Serial, stealth_steps: u16) -> Result<bool, EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        let hidden = Hidden { stealth_steps };
+        if self.hidden(mobile) == Some(hidden) {
+            return Ok(false);
+        }
+        self.set_component(mobile, id, SnapshotComponent::Hidden(hidden));
+        Ok(true)
+    }
+
+    /// Brings `mobile` back into plain sight. Returns whether it was hidden.
+    ///
+    /// # Errors
+    /// An error if `mobile` is not a mobile.
+    pub fn reveal(&mut self, mobile: Serial) -> Result<bool, EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        if self.hidden(mobile).is_none() {
+            return Ok(false);
+        }
+        self.remove_component(mobile, id, ComponentKind::Hidden);
+        Ok(true)
     }
 
     /// Sets how fed `mobile` is, capped at [`HUNGER_MAX`] (eating, or hunger growing with
@@ -3501,76 +3545,116 @@ impl EcsrWorld {
         Ok(())
     }
 
-    /// `buyer` pays a vendor and gets its wares (RFC-0026 §4): `paid` units leave its gold
-    /// piles (a pile paid out whole is gone) and each ware becomes a new stack in `into`. Every
-    /// pile and `into` must be worn by the buyer or inside what it wears, bank box included.
-    /// Nothing changes unless all of it can be done. Returns the new stacks.
+    /// `player` trades with a vendor (RFC-0026 §4, §6): the `taken` units leave its stacks (a
+    /// stack taken whole is gone) and each of `given` becomes a new stack in `into`. A player
+    /// gives gold and gets given; a seller gives given and gets gold. Every stack taken and
+    /// `into` must be worn by the player or inside what it wears, bank box included. Nothing
+    /// changes unless all of it can be done. Returns the new stacks.
     ///
     /// # Errors
     ///
-    /// [`EcsrError::Dead`] for a ghost buyer, [`EcsrError::NotCarried`] for a pile or
-    /// container it does not carry, [`EcsrError::TooFewUnits`] for a pile paid more than it
-    /// holds (or paid twice), [`EcsrError::ZeroAmount`] for an empty payment or ware,
-    /// [`EcsrError::NotAnItemType`] for a ware no item type names, and the lookup errors.
-    pub fn buy(
+    /// [`EcsrError::Dead`] for a ghost player, [`EcsrError::NotCarried`] for a stack or
+    /// container it does not carry, [`EcsrError::TooFewUnits`] for a stack asked more than it
+    /// holds (or taken twice), [`EcsrError::ZeroAmount`] for nothing taken or given,
+    /// [`EcsrError::NotAnItemType`] for a new stack no item type names, and the lookup errors.
+    pub fn vendor_exchange(
         &mut self,
-        buyer: Serial,
+        player: Serial,
         vendor: Serial,
-        paid: &[GoldTaken],
+        taken: &[UnitsTaken],
         into: Serial,
-        wares: &[WareBought],
+        given: &[NewStack],
     ) -> Result<Vec<Serial>, EcsrError> {
-        self.require_mobile(buyer)?;
+        self.require_mobile(player)?;
         self.require_mobile(vendor)?;
-        if self.dead(buyer).is_some() {
-            return Err(EcsrError::Dead(buyer));
+        if self.dead(player).is_some() {
+            return Err(EcsrError::Dead(player));
         }
         let carried = |world: &Self, item: Serial| match world.item_root(item)? {
-            ItemRoot::Worn { mobile, .. } if mobile == buyer => Ok(()),
+            ItemRoot::Worn { mobile, .. } if mobile == player => Ok(()),
             _ => Err(EcsrError::NotCarried {
-                mobile: buyer,
+                mobile: player,
                 item,
             }),
         };
         carried(self, into)?;
-        for (i, payment) in paid.iter().enumerate() {
-            carried(self, payment.pile)?;
-            let owed: u32 = paid[..=i]
+        for (i, taking) in taken.iter().enumerate() {
+            carried(self, taking.pile)?;
+            let owed: u32 = taken[..=i]
                 .iter()
-                .filter(|p| p.pile == payment.pile)
+                .filter(|p| p.pile == taking.pile)
                 .map(|p| u32::from(p.amount))
                 .sum();
-            if payment.amount == 0 {
+            if taking.amount == 0 {
                 return Err(EcsrError::ZeroAmount);
             }
-            if owed > u32::from(self.item_stack(payment.pile)?.amount) {
+            if owed > u32::from(self.item_stack(taking.pile)?.amount) {
                 return Err(EcsrError::TooFewUnits {
-                    item: payment.pile,
-                    amount: payment.amount,
+                    item: taking.pile,
+                    amount: taking.amount,
                 });
             }
         }
-        for ware in wares {
-            if !self.is_spawnable_item(&ware.item_type) {
-                return Err(EcsrError::NotAnItemType(ware.item_type.clone()));
+        for stack in given {
+            if !self.is_spawnable_item(&stack.item_type) {
+                return Err(EcsrError::NotAnItemType(stack.item_type.clone()));
             }
-            if ware.amount == 0 {
+            if stack.amount == 0 {
                 return Err(EcsrError::ZeroAmount);
             }
         }
-        for payment in paid {
-            let id = self.require_item(payment.pile)?;
-            let left = self.item_stack(payment.pile)?.amount - payment.amount;
+        for taking in taken {
+            let id = self.require_item(taking.pile)?;
+            let left = self.item_stack(taking.pile)?.amount - taking.amount;
             if left == 0 {
-                self.despawn(payment.pile)?;
+                self.despawn(taking.pile)?;
             } else {
-                self.set_amount(payment.pile, id, left);
+                self.set_amount(taking.pile, id, left);
             }
         }
-        wares
+        given
             .iter()
-            .map(|ware| self.spawn_item_in(&ware.item_type, into, ware.at, ware.amount, None))
+            .map(|stack| self.spawn_item_in(&stack.item_type, into, stack.at, stack.amount, None))
             .collect()
+    }
+
+    /// Completes a secure trade (RFC-0030 §1): every item `first` gives goes into `second`'s
+    /// pack and every item `second` gives goes into `first`'s, each keeping its spot. Both
+    /// players must be alive, each pack worn by its player, and each item given carried by its
+    /// giver and given once. Nothing changes unless all of it can be done.
+    ///
+    /// # Errors
+    ///
+    /// [`EcsrError::Dead`] for a ghost, [`EcsrError::NotCarried`] for a pack or an item its
+    /// side does not carry (or an item given twice), and the lookup errors.
+    pub fn trade(&mut self, first: &TradeSide, second: &TradeSide) -> Result<(), EcsrError> {
+        let mut given = BTreeSet::new();
+        for side in [first, second] {
+            self.require_mobile(side.mobile)?;
+            if self.dead(side.mobile).is_some() {
+                return Err(EcsrError::Dead(side.mobile));
+            }
+            for (i, &item) in std::iter::once(&side.pack).chain(&side.gives).enumerate() {
+                let carried = matches!(
+                    self.item_root(item)?,
+                    ItemRoot::Worn { mobile, .. } if mobile == side.mobile
+                );
+                let a_pack = item == first.pack || item == second.pack;
+                if !carried || (i > 0 && (a_pack || !given.insert(item))) {
+                    return Err(EcsrError::NotCarried {
+                        mobile: side.mobile,
+                        item,
+                    });
+                }
+            }
+        }
+        for (giver, taker) in [(first, second), (second, first)] {
+            for &item in &giver.gives {
+                let spot = self.contained_item(item).ok().and_then(|held| held.pos);
+                self.put_in_container_at(item, taker.pack, spot)?;
+            }
+        }
+        Ok(())
     }
 
     /// Updates a mobile's war mode state.
@@ -4132,7 +4216,7 @@ impl EcsrWorld {
             let s = entity.serial;
             let _ = writeln!(
                 out,
-                "{s} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
+                "{s} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
                 self.mobile_snapshot(s),
                 self.ground_item(s),
                 self.contained_item(s),
@@ -4140,6 +4224,7 @@ impl EcsrWorld {
                 self.stats_of(s),
                 self.vitals_of(s),
                 self.hunger_of(s),
+                self.hidden(s),
                 self.poison_of(s),
                 self.skills_of(s).map(|skills| skills.0.to_vec()),
                 self.worn_items(s),
@@ -5440,6 +5525,7 @@ fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) -> bool {
         ComponentKind::Murders => remove_owned!(Murders),
         ComponentKind::Hunger => remove_owned!(Hunger),
         ComponentKind::StatLocks => remove_owned!(StatLocks),
+        ComponentKind::Hidden => remove_owned!(Hidden),
         ComponentKind::Poisoned => remove_owned!(Poisoned),
     }
 }
@@ -5555,6 +5641,7 @@ fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(Murders);
     owned!(Hunger);
     owned!(StatLocks);
+    owned!(Hidden);
     owned!(Poisoned);
     if view.owns(<Skills>::id())
         && let Some(value) = view.try_get::<&Skills>(|c| *c)
@@ -5653,6 +5740,9 @@ fn apply_components(view: EntityView<'_>, components: &[SnapshotComponent]) {
                 view.set(c);
             }
             SnapshotComponent::Hunger(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Hidden(c) => {
                 view.set(c);
             }
             SnapshotComponent::Poisoned(c) => {
@@ -5933,15 +6023,15 @@ mod tests {
         let id = w.require_item(saved).expect("saved");
         w.set_amount(saved, id, 100);
         let spot = Point3D::new(60, 80, 0);
-        let torches = |amount| WareBought {
+        let torches = |amount| NewStack {
             item_type: "Torch".into(),
             amount,
             at: spot,
         };
-        let paid = |pile, amount| GoldTaken { pile, amount };
+        let paid = |pile, amount| UnitsTaken { pile, amount };
 
         // Two units from a one-coin pile: nothing changes.
-        let err = w.buy(
+        let err = w.vendor_exchange(
             hero,
             vendor,
             &[paid(coins, 1), paid(coins, 1)],
@@ -5951,12 +6041,12 @@ mod tests {
         assert!(matches!(err, Err(EcsrError::TooFewUnits { .. })));
         assert!(w.items_in_container(pack).expect("pack") == vec![coins]);
         // A ware no item type names: nothing changes either.
-        let err = w.buy(
+        let err = w.vendor_exchange(
             hero,
             vendor,
             &[paid(coins, 1)],
             pack,
-            &[WareBought {
+            &[NewStack {
                 item_type: "Nothing".into(),
                 amount: 1,
                 at: spot,
@@ -5967,11 +6057,11 @@ mod tests {
         let loose = w.spawn_item("Gold", None, Some(0x0EED)).expect("gold");
         w.place_item_on_ground(loose, Facet::Felucca, felucca(50, 51))
             .expect("on the ground");
-        let err = w.buy(hero, vendor, &[paid(loose, 1)], pack, &[torches(1)]);
+        let err = w.vendor_exchange(hero, vendor, &[paid(loose, 1)], pack, &[torches(1)]);
         assert!(matches!(err, Err(EcsrError::NotCarried { .. })));
 
         let bought = w
-            .buy(
+            .vendor_exchange(
                 hero,
                 vendor,
                 &[paid(coins, 1), paid(saved, 15)],
@@ -5993,7 +6083,54 @@ mod tests {
         );
 
         w.kill(hero).expect("kill");
-        let err = w.buy(hero, vendor, &[paid(saved, 1)], bank, &[torches(1)]);
+        let err = w.vendor_exchange(hero, vendor, &[paid(saved, 1)], bank, &[torches(1)]);
+        assert!(matches!(err, Err(EcsrError::Dead(_))));
+    }
+
+    #[test]
+    fn a_trade_swaps_what_each_side_gives_all_or_nothing() {
+        let mut w = EcsrWorld::new();
+        let player = |w: &mut EcsrWorld, name: &str, x| {
+            let mobile = w
+                .spawn_mobile(name, Some("Human"), Facet::Felucca, felucca(x, 50), None)
+                .expect("spawn");
+            let pack = w.spawn_item("Pack", None, Some(0x0E75)).expect("pack");
+            w.equip_item(pack, mobile, Layer::Backpack).expect("equip");
+            let gem = w.spawn_item("Gem", None, Some(0x0F26)).expect("gem");
+            w.put_in_container_at(gem, pack, Some(Point3D::new(70, 90, 0)))
+                .expect("in pack");
+            (mobile, pack, gem)
+        };
+        let (ann, ann_pack, ruby) = player(&mut w, "Ann", 50);
+        let (bob, bob_pack, opal) = player(&mut w, "Bob", 51);
+        let side = |mobile, pack, gives: &[Serial]| TradeSide {
+            mobile,
+            pack,
+            gives: gives.to_vec(),
+        };
+
+        // Bob cannot give what Ann carries, nor Ann the same gem twice.
+        let err = w.trade(&side(ann, ann_pack, &[]), &side(bob, bob_pack, &[ruby]));
+        assert!(matches!(err, Err(EcsrError::NotCarried { .. })));
+        let err = w.trade(
+            &side(ann, ann_pack, &[ruby, ruby]),
+            &side(bob, bob_pack, &[]),
+        );
+        assert!(matches!(err, Err(EcsrError::NotCarried { .. })));
+        assert_eq!(w.items_in_container(ann_pack).expect("pack"), vec![ruby]);
+
+        w.trade(&side(ann, ann_pack, &[ruby]), &side(bob, bob_pack, &[opal]))
+            .expect("trade");
+        assert_eq!(w.items_in_container(ann_pack).expect("pack"), vec![opal]);
+        assert_eq!(w.items_in_container(bob_pack).expect("pack"), vec![ruby]);
+        assert_eq!(
+            w.contained_item(ruby).expect("in Bob's pack").pos,
+            Some(Point3D::new(70, 90, 0)),
+            "an item keeps its spot"
+        );
+
+        w.kill(bob).expect("kill");
+        let err = w.trade(&side(ann, ann_pack, &[opal]), &side(bob, bob_pack, &[]));
         assert!(matches!(err, Err(EcsrError::Dead(_))));
     }
 

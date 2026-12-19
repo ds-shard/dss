@@ -1,4 +1,5 @@
-//! Vendors (RFC-0026 §4): people the shard plays who sell wares for gold.
+//! Vendors (RFC-0026 §4, §6): people the shard plays who sell wares for gold, and buy back
+//! what they list.
 //!
 //! A player says "buy" near a vendor and gets the classic buy gump: the vendor's wares, with
 //! the units it has left and their prices. The gump's order (`0x3B`) becomes one logged
@@ -10,14 +11,19 @@
 //! does. The gump shows wares as items the client alone knows: three containers worn on the
 //! shop layers (`0x1A` to `0x1C`) and one item a ware in the first, with serials from
 //! [`DISPLAY_SERIALS`] that the world never hands out.
+//!
+//! A player says "sell" and gets the sell gump (`0x9E`): the items in its backpack the vendor
+//! buys, with their prices. The gump's order (`0x9F`) becomes one logged
+//! [`GameCommand::Sell`]: the items leave the backpack and the gold comes in.
 
 use tracing::{debug, warn};
-use uo_ecsr::{GameCommand, GoldTaken, MAX_STACK, SnapshotComponent, WareBought};
+use uo_ecsr::{GameCommand, MAX_STACK, NewStack, SnapshotComponent, UnitsTaken};
 use uo_net::SessionId;
-use uo_protocol::{ContainedItem, PacketReader, ServerPacket, VendorWare};
+use uo_protocol::{ContainedItem, PacketReader, ServerPacket, VendorSellOffer, VendorWare};
 use uo_types::{Layer, Serial};
 
 use crate::containers::gump_of;
+use crate::loot::GOLD;
 use crate::npcs::{self, NpcRole};
 use crate::{ShardState, weight};
 
@@ -32,6 +38,15 @@ pub struct Ware {
     pub stock: u16,
 }
 
+/// What a vendor buys from players (RFC-0026 §6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Purchase {
+    /// The item type it buys (an `[[item_types]]` name).
+    pub item_type: String,
+    /// What it pays for one unit, in gold (`0x9E` carries it in 16 bits).
+    pub price: u16,
+}
+
 /// How far a player may be from a vendor for it to hear "buy" (ModernUO
 /// `BaseVendor.HandlesOnSpeech`, 3 tiles).
 pub(crate) const VENDOR_RANGE: u16 = 3;
@@ -39,6 +54,9 @@ pub(crate) const VENDOR_RANGE: u16 = 3;
 /// How far a player may be from a vendor for an order to count (ModernUO
 /// `VendorBuyReply`, 10 tiles).
 const TRADE_RANGE: u16 = 10;
+
+/// How deep the sell gump looks into a backpack's bags.
+const MAX_DEPTH: usize = 32;
 
 /// Ticks between restocks: an hour at 20 ticks a second (ModernUO `BaseVendor.RestockDelay`).
 pub(crate) const RESTOCK_TICKS: u64 = 20 * 60 * 60;
@@ -80,6 +98,24 @@ fn ware_of(index: usize, serial: Serial) -> Option<usize> {
     let base = display_serial(index, 0)?;
     let slot = usize::try_from(serial.0.checked_sub(base.0)?).ok()?;
     slot.checked_sub(3).filter(|_| slot <= 0xFF)
+}
+
+/// A sell gump's order: the vendor and `(item, units)` pairs, from `0x9F`.
+fn parse_sale(raw: &[u8]) -> Option<(Serial, Vec<(Serial, u16)>)> {
+    let mut r = PacketReader::new(raw);
+    if r.read_u8().ok()? != 0x9F {
+        return None;
+    }
+    let _len = r.read_u16_be().ok()?;
+    let vendor = r.read_serial().ok()?;
+    let count = r.read_u16_be().ok()?;
+    let mut sale = Vec::new();
+    for _ in 0..count {
+        let item = r.read_serial().ok()?;
+        let amount = r.read_u16_be().ok()?;
+        sale.push((item, amount));
+    }
+    Some((vendor, sale))
 }
 
 /// A gump's order: `(display serial, units)` pairs, from `0x3B` with flag `0x02`.
@@ -335,7 +371,7 @@ impl ShardState {
                     .tick
                     .wrapping_mul(0x9E37_79B9_7F4A_7C15)
                     .wrapping_add(wares.len() as u64 * 0x2545_F491);
-                wares.push(WareBought {
+                wares.push(NewStack {
                     item_type: ware.item_type.clone(),
                     amount,
                     at: gump.spot(seed),
@@ -373,7 +409,7 @@ impl ShardState {
                 break;
             }
             let take = u16::try_from(owed.min(u32::from(units))).unwrap_or(units);
-            paid.push(GoldTaken { pile, amount: take });
+            paid.push(UnitsTaken { pile, amount: take });
             owed -= u32::from(take);
         }
         let gold_out = if from_bank {
@@ -435,7 +471,212 @@ impl ShardState {
             *left = left.saturating_sub(*n);
         }
 
-        for (pile, container) in containers {
+        self.show_trade(containers, bought, pack).await;
+        self.send_status(session, buyer, buyer).await;
+        let thanks = if from_bank {
+            format!(
+                "The total of thy purchase is {cost} gold, which has been withdrawn from your bank account. My thanks for the patronage."
+            )
+        } else {
+            format!("The total of thy purchase is {cost} gold. My thanks for the patronage.")
+        };
+        self.say_to(session, vendor, &thanks).await;
+        self.send_packet(session, ServerPacket::EndVendorBuy { vendor })
+            .await;
+    }
+
+    /// "sell" near a vendor within [`VENDOR_RANGE`] that buys something: the nearest one
+    /// offers to buy what in the backpack it lists (`0x9E`), or says it wants nothing.
+    pub(crate) async fn hear_seller(&mut self, session: SessionId, mobile: Serial, text: &str) {
+        if !npcs::says(text, "sell") || self.world.dead(mobile).is_some() {
+            return;
+        }
+        let Ok(me) = self.world.mobile_snapshot(mobile) else {
+            return;
+        };
+        let Some(vendor) = npcs::near(
+            &self.world,
+            &self.config.npcs,
+            NpcRole::Vendor,
+            me.facet,
+            me.pos,
+            VENDOR_RANGE,
+        )
+        .into_iter()
+        .find(|&vendor| {
+            npcs::rule_of(&self.world, &self.config.npcs, vendor)
+                .is_some_and(|npc| !npc.buys.is_empty())
+        }) else {
+            return;
+        };
+        let offers = self.sell_offers(mobile, vendor);
+        if offers.is_empty() {
+            self.say_to(
+                session,
+                vendor,
+                "You have nothing I would be interested in.",
+            )
+            .await;
+            return;
+        }
+        self.send_packet(session, ServerPacket::VendorSellList { vendor, offers })
+            .await;
+    }
+
+    /// The items in `mobile`'s backpack, at any depth, that `vendor` buys, with its price for
+    /// one unit: at most [`MAX_WARES`], and never a container with something in it.
+    fn sell_offers(&self, mobile: Serial, vendor: Serial) -> Vec<VendorSellOffer> {
+        let Some(npc) = npcs::rule_of(&self.world, &self.config.npcs, vendor) else {
+            return Vec::new();
+        };
+        let Some((pack, _)) = self.backpack_of(mobile) else {
+            return Vec::new();
+        };
+        let mut offers = Vec::new();
+        let mut stack = vec![(pack, 0usize)];
+        while let Some((at, depth)) = stack.pop() {
+            if depth > MAX_DEPTH {
+                continue;
+            }
+            for item in self.world.items_in_container(at).unwrap_or_default() {
+                if !self
+                    .world
+                    .items_in_container(item)
+                    .unwrap_or_default()
+                    .is_empty()
+                {
+                    stack.push((item, depth + 1));
+                    continue;
+                }
+                let Ok(pile) = self.world.item_stack(item) else {
+                    continue;
+                };
+                let Some(item_type) = pile.item_type.as_deref() else {
+                    continue;
+                };
+                let Some(purchase) = npc.buys.iter().find(|p| p.item_type == item_type) else {
+                    continue;
+                };
+                let name = self
+                    .look_of(item_type)
+                    .map_or_else(|| item_type.to_string(), |(_, _, name)| name);
+                offers.push(VendorSellOffer {
+                    serial: item,
+                    graphic: pile.graphic,
+                    hue: pile.hue,
+                    amount: pile.amount.max(1),
+                    price: purchase.price,
+                    name,
+                });
+                if offers.len() == MAX_WARES {
+                    return offers;
+                }
+            }
+        }
+        offers
+    }
+
+    /// `0x9F`: the sell gump's order. Each item the vendor still offers to buy, cut to the
+    /// units in it, leaves the backpack; the gold comes in as stacks of at most
+    /// [`MAX_STACK`]. One logged [`GameCommand::Sell`] does it all.
+    pub(crate) async fn handle_sell_order(&mut self, session: SessionId, raw: &[u8]) {
+        let Some(&seller) = self.session_to_serial.get(&session) else {
+            return;
+        };
+        let Some((vendor, sale)) = parse_sale(raw) else {
+            return;
+        };
+        let near = match (
+            self.world.mobile_snapshot(seller),
+            self.world.mobile_snapshot(vendor),
+        ) {
+            (Ok(me), Ok(them)) => {
+                me.facet == them.facet && me.pos.chebyshev_distance(them.pos) <= TRADE_RANGE
+            }
+            _ => false,
+        };
+        if !near || self.world.dead(seller).is_some() {
+            return;
+        }
+        let offers = self.sell_offers(seller, vendor);
+        let mut sold: Vec<UnitsTaken> = Vec::new();
+        let mut gold: u32 = 0;
+        for (item, amount) in sale {
+            if amount == 0 || sold.iter().any(|taken| taken.pile == item) {
+                continue;
+            }
+            let Some(offer) = offers.iter().find(|offer| offer.serial == item) else {
+                continue;
+            };
+            let amount = amount.min(offer.amount);
+            gold = gold.saturating_add(u32::from(offer.price) * u32::from(amount));
+            sold.push(UnitsTaken { pile: item, amount });
+        }
+        if sold.is_empty() {
+            return;
+        }
+        let Some((pack, pack_graphic)) = self.backpack_of(seller) else {
+            return;
+        };
+        let Some(gump) = gump_of(pack_graphic) else {
+            return;
+        };
+        let mut paid = Vec::new();
+        let mut rest = gold;
+        while rest > 0 {
+            let amount = u16::try_from(rest.min(u32::from(MAX_STACK))).unwrap_or(MAX_STACK);
+            let seed = self
+                .tick
+                .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                .wrapping_add(paid.len() as u64 * 0x2545_F491);
+            paid.push(NewStack {
+                item_type: GOLD.to_string(),
+                amount,
+                at: gump.spot(seed),
+            });
+            rest -= u32::from(amount);
+        }
+        let units: u32 = sold.iter().map(|taken| u32::from(taken.amount)).sum();
+        let containers: Vec<(Serial, Serial)> = sold
+            .iter()
+            .filter_map(|taken| {
+                let container = self.world.contained_item(taken.pile).ok()?.container;
+                Some((taken.pile, container))
+            })
+            .collect();
+        let before: Vec<Serial> = self.world.items_in_container(pack).unwrap_or_default();
+        if let Err(err) = self.apply_command(GameCommand::Sell {
+            seller,
+            vendor,
+            sold,
+            into: pack,
+            paid,
+        }) {
+            warn!(%seller, %vendor, ?err, "a sale failed");
+            return;
+        }
+        let new_gold: Vec<Serial> = self
+            .world
+            .items_in_container(pack)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|item| !before.contains(item))
+            .collect();
+        self.show_trade(containers, new_gold, pack).await;
+        self.send_status(session, seller, seller).await;
+        let plural = if units == 1 { "" } else { "s" };
+        self.say_to(
+            session,
+            vendor,
+            &format!("Thank you! I bought {units} item{plural}. Here is your {gold} gold."),
+        )
+        .await;
+    }
+
+    /// Shows a trade to who has the containers open: each stack taken, changed (`0x25`) or
+    /// gone (`0x1D`), and each new stack in `into` (`0x25`).
+    async fn show_trade(&mut self, taken: Vec<(Serial, Serial)>, new: Vec<Serial>, into: Serial) {
+        for (pile, container) in taken {
             if self.world.contains(pile) {
                 self.show_in_container(container, pile).await;
             } else {
@@ -451,24 +692,13 @@ impl ShardState {
                 }
             }
         }
-        for item in bought {
-            self.show_in_container(pack, item).await;
+        for item in new {
+            self.show_in_container(into, item).await;
         }
-        self.send_status(session, buyer, buyer).await;
-        let thanks = if from_bank {
-            format!(
-                "The total of thy purchase is {cost} gold, which has been withdrawn from your bank account. My thanks for the patronage."
-            )
-        } else {
-            format!("The total of thy purchase is {cost} gold. My thanks for the patronage.")
-        };
-        self.say_to(session, vendor, &thanks).await;
-        self.send_packet(session, ServerPacket::EndVendorBuy { vendor })
-            .await;
     }
 
     /// `mobile`'s backpack and its graphic.
-    fn backpack_of(&self, mobile: Serial) -> Option<(Serial, u16)> {
+    pub(crate) fn backpack_of(&self, mobile: Serial) -> Option<(Serial, u16)> {
         let (pack, _) = self
             .world
             .equipped_items(mobile)
@@ -532,5 +762,19 @@ mod tests {
         );
         let closed = [0x3B, 0x00, 0x08, 0x00, 0x00, 0x00, 0x42, 0x00];
         assert_eq!(parse_order(&closed), Some((Serial(0x42), Vec::new())));
+    }
+
+    #[test]
+    fn a_sale_lists_item_serials_and_units() {
+        let mut raw = vec![0x9F, 0x00, 21, 0x00, 0x00, 0x00, 0x42, 0x00, 0x02];
+        raw.extend([0x40, 0x00, 0x00, 0x07, 0x00, 0x03]);
+        raw.extend([0x40, 0x00, 0x00, 0x09, 0x00, 0x01]);
+        let (vendor, sale) = parse_sale(&raw).expect("sale");
+        assert_eq!(vendor, Serial(0x42));
+        assert_eq!(
+            sale,
+            vec![(Serial(0x4000_0007), 3), (Serial(0x4000_0009), 1)]
+        );
+        assert_eq!(parse_sale(&raw[..15]), None, "a cut sale is dropped");
     }
 }

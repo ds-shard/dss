@@ -56,13 +56,13 @@ Depends on: fronts 1 and 2; loot needs front 6's gold.
 
 Delivers gold as stacks with amounts (lift a part of a stack, merge on drop), the gold total and the carried weight on the status bar, weight limits on lifting and walking, and a bank box on the bank layer that opens near a banker.
 
-Depends on: front 7 for the banker; stacks and weight can land first.
+Depends on: front 7 for the banker; stacks and weight can land first. Designed in RFC-0025.
 
 ### 7. Human NPCs and vendors (L)
 
 No human NPCs exist. Delivers NPC mobiles with names, titles and clothes from a table, speech keywords ("vendor buy", "vendor sell", "bank", "balance"), buying (`0x74` price list, `0x24` gump `0x30` with `0x3C`, `0x3B` the player's order), selling (`0x9E`, `0x9F`), a banker, a healer who resurrects ghosts, and vendors restocking on a timer.
 
-Depends on: front 6.
+Depends on: front 6. Designed in RFC-0026, which keeps what is left (reselling, buying by context menu, paid healing) as follow-ups.
 
 ### 8. Targeting and using things (M)
 
@@ -96,7 +96,7 @@ Delivers poison (the status flag, damage over time, cure by spell or potion) and
 
 Depends on: fronts 2 and 9.
 
-Poison decided in RFC-0031 (2026-12-18): a saved poison level, pulses of damage shown like blows, the green bar (`0x17` from `7.0.0.0`, flag `0x04` before), and poison and cure potions. Creatures' poison, bandages that cure and paralysis follow; spells wait for front 9.
+Poison decided in RFC-0029 (2026-12-18): a saved poison level, pulses of damage shown like blows, the green bar (`0x17` from `7.0.0.0`, flag `0x04` before), and poison and cure potions. Creatures' poison, bandages that cure and paralysis follow; spells wait for front 9.
 
 ### 13. Mounts and taming (L)
 

@@ -11,9 +11,9 @@ use uo_types::{Facet, Serial};
 
 use crate::components::{
     Amount, AuthoritySeal, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveRole, Creature,
-    Crisis, Dead, EquipSlot, Facing, Hue, Hunger, LiftOrigin, MaterialProps, MaterialState, Mind,
-    MirrorSpirit, Murders, Name, PlayerCharacter, Poisoned, Position, Skills, StatLocks, Stats,
-    TerrainMark, Vitals, WarMode, Weight,
+    Crisis, Dead, EquipSlot, Facing, Hidden, Hue, Hunger, LiftOrigin, MaterialProps, MaterialState,
+    Mind, MirrorSpirit, Murders, Name, PlayerCharacter, Poisoned, Position, Skills, StatLocks,
+    Stats, TerrainMark, Vitals, WarMode, Weight,
 };
 
 /// Snapshot format version carried by [`WorldSnapshot::format_version`].
@@ -80,6 +80,8 @@ pub enum SnapshotComponent {
     Hunger(Hunger),
     /// The lock arrows of a mobile's stats (RFC-0015 §5).
     StatLocks(StatLocks),
+    /// A mobile hidden from sight (basic parity front 8).
+    Hidden(Hidden),
     /// A poisoned mobile (basic parity front 12).
     Poisoned(Poisoned),
 }

@@ -1,5 +1,6 @@
 //! People the shard plays (RFC-0026): townsfolk with a name, a title, clothes and a trade, who
-//! stand around their post and cannot be harmed. A banker opens a player's bank box.
+//! stand around their post and cannot be harmed. A banker opens a player's bank box, a vendor
+//! sells its wares and a healer brings ghosts back to life.
 //!
 //! An NPC is a creature that wanders like a calm one, spawned by [`GameCommand::SpawnNpc`]
 //! with yellow notoriety. What it does for players (its [`NpcRole`]) is the shard's config, not
@@ -11,15 +12,18 @@ use uo_ecsr::{EcsrWorld, GameCommand, WornLook};
 use uo_types::{Facet, Layer, Notoriety, Point3D, Serial};
 
 use crate::creatures::snapped;
-use crate::vendors::Ware;
+use crate::vendors::{Purchase, Ware};
 
 /// What an NPC does for the players who speak to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NpcRole {
     /// Opens a player's bank box when it hears "bank", and tells the gold in it on "balance".
     Banker,
-    /// Sells its wares (RFC-0026 §4) when it hears "buy".
+    /// Sells its wares (RFC-0026 §4) when it hears "buy", and buys what it lists (§6) on
+    /// "sell".
     Vendor,
+    /// Resurrects a ghost that walks within 4 tiles of it (RFC-0026 §5).
+    Healer,
 }
 
 impl NpcRole {
@@ -29,6 +33,7 @@ impl NpcRole {
         match self {
             Self::Banker => "banker",
             Self::Vendor => "vendor",
+            Self::Healer => "healer",
         }
     }
 
@@ -38,6 +43,7 @@ impl NpcRole {
         match name {
             "banker" => Some(Self::Banker),
             "vendor" => Some(Self::Vendor),
+            "healer" => Some(Self::Healer),
             _ => None,
         }
     }
@@ -48,6 +54,7 @@ impl NpcRole {
         match self {
             Self::Banker => "the banker",
             Self::Vendor => "the vendor",
+            Self::Healer => "the healer",
         }
     }
 }
@@ -73,11 +80,21 @@ pub struct NpcSpawn {
     pub outfit: Vec<WornLook>,
     /// What it sells, for a vendor (at most [`MAX_WARES`](crate::vendors::MAX_WARES)).
     pub sells: Vec<Ware>,
+    /// What it buys from players, for a vendor (at most [`MAX_WARES`](crate::vendors::MAX_WARES)).
+    pub buys: Vec<Purchase>,
 }
 
 /// How far a player may be from a banker to be heard, and to keep the bank box open (ModernUO
 /// `Banker.OnSpeech`, 12 tiles).
 pub(crate) const BANKER_RANGE: u16 = 12;
+
+/// How near a ghost walks to a healer to be resurrected (ModernUO `BaseHealer.OnMovement`, 4
+/// tiles).
+pub(crate) const HEALER_RANGE: u16 = 4;
+
+/// What a healer says as it resurrects a ghost (ModernUO `BaseHealer`).
+pub(crate) const HEALER_LINE: &str =
+    "Thou art dead, but 'tis within my power to resurrect thee. Live!";
 
 /// The graphic of a bank box (ModernUO `BankBox`, `0x09AB`): it opens the gump `0x4A`.
 pub(crate) const BANK_BOX: u16 = 0x09AB;

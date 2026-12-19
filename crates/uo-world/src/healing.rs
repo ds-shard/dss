@@ -181,7 +181,7 @@ pub(crate) fn finish(
 /// with a bandage (60.0).
 pub(crate) const CURE_SKILL: u16 = 600;
 
-/// Rolls a finished bandage on a poisoned patient (RFC-0031 §7, ModernUO's `BandageContext`
+/// Rolls a finished bandage on a poisoned patient (RFC-0029 §7, ModernUO's `BandageContext`
 /// before Age of Shadows): with `primary` and `secondary` both at [`CURE_SKILL`], it cures with
 /// a chance of `(primary - 30) / 50`, less 10 % a poison level and 2 % a slip. Below that skill
 /// it never cures. Hashed like [`finish`], with its own salt.

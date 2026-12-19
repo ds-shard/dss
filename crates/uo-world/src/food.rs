@@ -14,7 +14,7 @@
 //! potion gives back a quarter of the stamina pool. Both need a free hand and are refused when
 //! the pool is already full.
 //!
-//! Cure and poison potions (RFC-0031, `BaseCurePotion.cs`, `BasePoisonPotion.cs`) share one
+//! Cure and poison potions (RFC-0029, `BaseCurePotion.cs`, `BasePoisonPotion.cs`) share one
 //! graphic per kind across strengths, so the strength goes by the first word of the item's
 //! name, as the client shows it: "lesser", "greater", "deadly", or none for the regular one. A
 //! poison potion poisons whoever drinks it; a cure potion cures the poison by a chance that

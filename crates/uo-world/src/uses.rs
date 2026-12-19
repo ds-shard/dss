@@ -142,6 +142,7 @@ impl ShardState {
             self.tell(session, "You are too far away to do that.").await;
             return true;
         }
+        self.reveal(own).await;
         match used {
             ItemUse::Bandage => {
                 self.tell(session, "Who will you use the bandages on?")
@@ -288,7 +289,7 @@ impl ShardState {
         self.eat_motion(&me, food::DRINK_SOUND).await;
     }
 
-    /// `own` drinks the cure potion `item` of `strength` (RFC-0031 §5): refused when it is not
+    /// `own` drinks the cure potion `item` of `strength` (RFC-0029 §5): refused when it is not
     /// poisoned; otherwise the bottle is used and the poison goes by [`food::cures`]
     /// (`CurePoison`).
     async fn drink_cure(&mut self, session: SessionId, own: Serial, item: Serial, strength: u8) {
@@ -325,7 +326,7 @@ impl ShardState {
         self.show_poison(own).await;
     }
 
-    /// `own` drinks the poison potion `item` at `level` (RFC-0031 §5): the bottle is used and
+    /// `own` drinks the poison potion `item` at `level` (RFC-0029 §5): the bottle is used and
     /// the poison takes unless a stronger one is already in it.
     async fn drink_poison(&mut self, own: Serial, item: Serial, level: u8) {
         if !self.consume(own, item).await {
@@ -635,7 +636,7 @@ impl ShardState {
         }
     }
 
-    /// A bandage on the poisoned `patient` is done (RFC-0031 §7): it cures the poison instead
+    /// A bandage on the poisoned `patient` is done (RFC-0029 §7): it cures the poison instead
     /// of healing, through `CurePoison`, when `cured` (rolled by [`healing::cures_poison`]).
     /// The healer and a patient other than the healer are told how it went.
     async fn finish_cure(
