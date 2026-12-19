@@ -97,6 +97,8 @@ pub(crate) const fn sounds(body: u16) -> Sounds {
             death: Some(0xCB),
         },
         0xC9 => from_base(0x69),
+        // A giant spider.
+        0x1C => from_base(0x388),
         _ => Sounds {
             attack: None,
             hurt: None,
