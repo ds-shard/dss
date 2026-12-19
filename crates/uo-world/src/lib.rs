@@ -67,6 +67,7 @@ mod sky;
 mod stacks;
 mod targeting;
 mod teleporters;
+mod trade;
 mod uses;
 mod vendors;
 mod weapons;
@@ -709,6 +710,8 @@ struct ShardState {
     law: law::Law,
     /// The guards on duty and when each leaves (RFC-0027). Never saved.
     guards: guards::Guards,
+    /// The secure trades open between players (RFC-0030 §1): never saved.
+    trades: trade::Trades,
     /// What each vendor has left, by its place in `config.npcs` (RFC-0026 §4): never saved.
     vendor_stock: BTreeMap<usize, vendors::Stock>,
     /// The tick at which the spawner next tops the creature rules up.
@@ -811,6 +814,7 @@ impl ShardState {
             stat_gains: gains::StatGains::default(),
             law: law::Law::default(),
             guards: guards::Guards::default(),
+            trades: trade::Trades::default(),
             vendor_stock: BTreeMap::new(),
             next_spawn_check: 0,
             next_item_check: 0,
@@ -1156,6 +1160,7 @@ impl ShardState {
             }
         }
         self.metrics.lap("events", &mut lap);
+        self.run_trades().await;
         self.run_items().await;
         self.metrics.lap("items", &mut lap);
         self.run_creatures().await;
@@ -1453,6 +1458,9 @@ impl ShardState {
             ClientPacket::Capabilities { announced } => {
                 self.handle_capabilities(session, announced).await;
             }
+            ClientPacket::SecureTrade { container, action } => {
+                self.handle_trade_action(session, container, action).await;
+            }
             ClientPacket::GeneralInfo {
                 subcommand,
                 payload,
@@ -1462,14 +1470,6 @@ impl ShardState {
                     subcommand = format_args!("0x{subcommand:04X}"),
                     len = payload.len(),
                     "0xBF general info ignored"
-                );
-            }
-            ClientPacket::GumpResponse {
-                gump_id, button, ..
-            } => {
-                debug!(
-                    ?session,
-                    gump_id, button, "0xB1 answer to no open gump ignored"
                 );
             }
             ClientPacket::Unknown {
@@ -3700,6 +3700,10 @@ impl ShardState {
                 return;
             }
         };
+        if !self.lift_from_trade(mobile, item).await {
+            self.reject_lift(session, LiftRejectReason::NotYours).await;
+            return;
+        }
         let prior_container = self.world.contained_item(item).ok();
         let carried_before = weight::carried(&self.world, mobile);
         let worn_by_corpse = prior_container.as_ref().is_some_and(|contained| {
@@ -4010,6 +4014,12 @@ impl ShardState {
         };
         if self.world.held_item(mobile) != Some(item) {
             debug!(?session, %item, "0x08 drop of an item not on the cursor ignored");
+            return;
+        }
+        if self
+            .drop_into_trade(session, mobile, item, target_serial, (x, y))
+            .await
+        {
             return;
         }
         let target = if target_serial == Serial::MINUS_ONE || target_serial.raw() == 0 {
@@ -4356,6 +4366,9 @@ impl ShardState {
             return;
         }
         if !paperdoll && serial.is_item() {
+            if !self.usable_outside_trade(session, serial).await {
+                return;
+            }
             if !self.use_item(session, serial).await {
                 self.open_container(session, serial).await;
             }
@@ -4500,6 +4513,9 @@ impl ShardState {
     }
 
     async fn handle_disconnect(&mut self, session: SessionId) {
+        if let Some(&serial) = self.session_to_serial.get(&session) {
+            self.cancel_trade_of(serial).await;
+        }
         self.targets.remove(&session);
         let account = self.sessions.remove(&session).and_then(|s| s.account);
         if let Some(id) = account
@@ -5228,7 +5244,7 @@ mod tests {
     use uo_crypto::huffman::HuffmanDecoder;
     use uo_data::FacetImages;
     use uo_ecsr::{PlayerCharacter, SnapshotComponent, Temper};
-    use uo_protocol::{ContainedItem, decode_server_packet, encode_client_packet};
+    use uo_protocol::{ContainedItem, TradeAction, decode_server_packet, encode_client_packet};
     use uo_types::packet_table::{PacketLength, PacketLengthTable};
     use uo_types::{Layer, Notoriety};
 
@@ -10161,6 +10177,209 @@ mod tests {
     /// A banker stands at its post dressed, cannot be attacked, opens the bank box of a player
     /// who says "bank" near it and tells the gold in it on "balance"; the box closes, and its
     /// gold is out of reach, once the player walks away (RFC-0025 §3, RFC-0026).
+    /// The box of the window a `0x6F` opened for its reader, and the partner's box.
+    fn trade_boxes(packets: &[ServerPacket]) -> Option<(Serial, Serial)> {
+        packets.iter().find_map(|p| match p {
+            ServerPacket::TradeOpen { mine, theirs, .. } => Some((*mine, *theirs)),
+            _ => None,
+        })
+    }
+
+    /// RFC-0030 §1: gold dropped on another player opens a secure trade; what each puts in
+    /// its box shows in both windows, clears both accept boxes, and changes hands only once
+    /// both accepted. A cancelled trade leaves an offer in its owner's backpack.
+    #[tokio::test]
+    async fn two_players_swap_gold_through_a_secure_trade() -> Result<(), String> {
+        let (dir, path) = temp_db("trade")?;
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.db_path = Some(path);
+        let (facet, spawn) = cfg.spawn;
+        cfg.item_types = vec![gold_coin()];
+        let pile = |x, amount| ItemPlacement {
+            item_type: GOLD.to_string(),
+            facet,
+            at: Point3D::new(x, spawn.y, spawn.z),
+            amount,
+            hue: None,
+        };
+        cfg.items = vec![pile(spawn.x + 1, 30), pile(spawn.x - 1, 20)];
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        // Bob first: a client learns its own backpack before anyone else is in view.
+        let (mut bob, bob_entry) = login_entry(shard.local_addr, "Bob", "pw", ver).await?;
+        let (mut ann, ann_entry) = login_entry(shard.local_addr, "Ann", "pw", ver).await?;
+        let pile_at = |entry: &Entry, x| {
+            entry
+                .ground
+                .iter()
+                .find(|(item, _)| item.pos.x == x)
+                .map(|(item, _)| item.serial)
+                .ok_or("a pile lies beside the spawn")
+        };
+        let thirty = pile_at(&ann_entry, spawn.x + 1)?;
+        let twenty = pile_at(&bob_entry, spawn.x - 1)?;
+        let bob_pack = bob_entry
+            .backpack
+            .ok_or_else(|| format!("Bob wears a backpack: {:?}", bob_entry.worn))?;
+        while maybe_packet(&mut ann).await?.is_some() {}
+        while maybe_packet(&mut bob).await?.is_some() {}
+
+        // Ann drops her thirty coins on Bob: a trade opens for both, with her offer in it.
+        lift_part_and_drop(&mut ann, ver, thirty, 30, bob_entry.serial, (30, 30)).await?;
+        let packets = drain_through(&mut ann, |p| matches!(p, ServerPacket::DropAck)).await?;
+        let (ann_box, bob_box) =
+            trade_boxes(&packets).ok_or_else(|| format!("Ann's window opens: {packets:?}"))?;
+        assert!(
+            packets.iter().any(|p| matches!(
+                p,
+                ServerPacket::ContainerItem { item, .. }
+                    if item.serial == thirty && item.container == ann_box && item.amount == 30
+            )),
+            "the gold lies in Ann's box: {packets:?}"
+        );
+        let packets = drain_through(
+            &mut bob,
+            |p| matches!(p, ServerPacket::ContainerItem { item, .. } if item.serial == thirty),
+        )
+        .await?;
+        assert_eq!(
+            trade_boxes(&packets),
+            Some((bob_box, ann_box)),
+            "{packets:?}"
+        );
+        assert!(
+            packets.iter().any(|p| matches!(
+                p,
+                ServerPacket::TradeOpen { partner, name, .. }
+                    if *partner == ann_entry.serial && name == "Ann"
+            )),
+            "{packets:?}"
+        );
+
+        // Bob cannot take Ann's gold out of her box.
+        lift_part_and_drop(&mut bob, ver, thirty, 30, bob_pack, (50, 50)).await?;
+        let packets =
+            drain_through(&mut bob, |p| matches!(p, ServerPacket::LiftReject { .. })).await?;
+        assert_eq!(lift_rejects(&packets), vec![LiftRejectReason::NotYours]);
+
+        // Ann accepts; Bob's offer clears her box before he accepts too.
+        let accept = |container, yes| ClientPacket::SecureTrade {
+            container,
+            action: TradeAction::Accept(yes),
+        };
+        send(&mut ann, &accept(ann_box, true)).await?;
+        let packets = drain_through(&mut bob, |p| {
+            matches!(
+                p,
+                ServerPacket::TradeChecks {
+                    mine: false,
+                    theirs: true,
+                    ..
+                }
+            )
+        })
+        .await?;
+        assert!(!packets.is_empty());
+        lift_part_and_drop(&mut bob, ver, twenty, 20, bob_box, (10, 10)).await?;
+        let packets = drain_through(&mut ann, |p| {
+            matches!(
+                p,
+                ServerPacket::TradeChecks {
+                    mine: false,
+                    theirs: false,
+                    ..
+                }
+            )
+        })
+        .await?;
+        assert!(
+            packets.iter().any(|p| matches!(
+                p,
+                ServerPacket::ContainerItem { item, .. }
+                    if item.serial == twenty && item.container == bob_box && item.amount == 20
+            )),
+            "Ann sees Bob's offer in his box: {packets:?}"
+        );
+        while maybe_packet(&mut bob).await?.is_some() {}
+        send(&mut ann, &accept(ann_box, true)).await?;
+        send(&mut bob, &accept(bob_box, true)).await?;
+        let packets = drain_through(
+            &mut ann,
+            |p| matches!(p, ServerPacket::MobileStatus { details: Some(d), .. } if d.gold == 20),
+        )
+        .await?;
+        assert!(
+            packets.iter().any(
+                |p| matches!(p, ServerPacket::TradeClose { container } if *container == ann_box)
+            ),
+            "the window closes: {packets:?}"
+        );
+        let packets = drain_through(
+            &mut bob,
+            |p| matches!(p, ServerPacket::MobileStatus { details: Some(d), .. } if d.gold == 30),
+        )
+        .await?;
+        assert!(
+            packets
+                .iter()
+                .any(|p| matches!(p, ServerPacket::RemoveEntity { serial } if *serial == ann_box)),
+            "{packets:?}"
+        );
+
+        // A second trade, cancelled: Bob's thirty coins stay in his backpack.
+        lift_part_and_drop(&mut bob, ver, thirty, 30, ann_entry.serial, (0, 0)).await?;
+        let packets = drain_through(&mut bob, |p| matches!(p, ServerPacket::DropAck)).await?;
+        let (bob_box, _) = trade_boxes(&packets).ok_or_else(|| format!("{packets:?}"))?;
+        send(
+            &mut bob,
+            &ClientPacket::DoubleClick {
+                serial: bob_pack,
+                paperdoll: false,
+            },
+        )
+        .await?;
+        let packets = drain_through(&mut bob, |p| {
+            matches!(p, ServerPacket::ContainerContents { .. })
+        })
+        .await?;
+        assert!(
+            packets.iter().any(|p| matches!(
+                p,
+                ServerPacket::ContainerContents { items, .. }
+                    if items.iter().all(|item| item.serial != thirty)
+            )),
+            "an offer is not shown in the backpack: {packets:?}"
+        );
+        send(
+            &mut bob,
+            &ClientPacket::SecureTrade {
+                container: bob_box,
+                action: TradeAction::Cancel,
+            },
+        )
+        .await?;
+        let packets = drain_through(&mut bob, |p| {
+            matches!(p, ServerPacket::ContainerItem { item, .. }
+                if item.serial == thirty && item.container == bob_pack)
+        })
+        .await?;
+        assert!(
+            packets.iter().any(
+                |p| matches!(p, ServerPacket::TradeClose { container } if *container == bob_box)
+            ),
+            "{packets:?}"
+        );
+        drain_through(
+            &mut ann,
+            |p| matches!(p, ServerPacket::RemoveEntity { serial } if *serial == bob_box),
+        )
+        .await?;
+        shard.shutdown_and_wait().await;
+        drop(dir);
+        Ok(())
+    }
+
     #[tokio::test]
     async fn a_banker_keeps_the_gold_of_a_player_in_its_bank_box() -> Result<(), String> {
         let (dir, path) = temp_db("bank")?;

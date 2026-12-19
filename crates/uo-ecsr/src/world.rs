@@ -8,7 +8,7 @@ use thiserror::Error;
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock, Stat};
 
 use crate::chemistry::{PARCHMENT_PROPS, SEEDED_MATERIALS, WAX_PROPS};
-use crate::command::{DocumentPlacement, NewStack, SocialRelation, UnitsTaken};
+use crate::command::{DocumentPlacement, NewStack, SocialRelation, TradeSide, UnitsTaken};
 use crate::components::{
     AlliedWith, Amount, AuthoritySeal, BackedBy, Body, ChronicleEntry, ClaimRecord, Collective,
     CollectiveMember, CollectiveRole, CollectiveTag, ContainedIn, Creature, Crisis, CrisisStage,
@@ -3494,7 +3494,7 @@ impl EcsrWorld {
     /// container it does not carry, [`EcsrError::TooFewUnits`] for a stack asked more than it
     /// holds (or taken twice), [`EcsrError::ZeroAmount`] for nothing taken or given,
     /// [`EcsrError::NotAnItemType`] for a new stack no item type names, and the lookup errors.
-    pub fn trade(
+    pub fn vendor_exchange(
         &mut self,
         player: Serial,
         vendor: Serial,
@@ -3553,6 +3553,45 @@ impl EcsrWorld {
             .iter()
             .map(|stack| self.spawn_item_in(&stack.item_type, into, stack.at, stack.amount, None))
             .collect()
+    }
+
+    /// Completes a secure trade (RFC-0030 §1): every item `first` gives goes into `second`'s
+    /// pack and every item `second` gives goes into `first`'s, each keeping its spot. Both
+    /// players must be alive, each pack worn by its player, and each item given carried by its
+    /// giver and given once. Nothing changes unless all of it can be done.
+    ///
+    /// # Errors
+    ///
+    /// [`EcsrError::Dead`] for a ghost, [`EcsrError::NotCarried`] for a pack or an item its
+    /// side does not carry (or an item given twice), and the lookup errors.
+    pub fn trade(&mut self, first: &TradeSide, second: &TradeSide) -> Result<(), EcsrError> {
+        let mut given = BTreeSet::new();
+        for side in [first, second] {
+            self.require_mobile(side.mobile)?;
+            if self.dead(side.mobile).is_some() {
+                return Err(EcsrError::Dead(side.mobile));
+            }
+            for (i, &item) in std::iter::once(&side.pack).chain(&side.gives).enumerate() {
+                let carried = matches!(
+                    self.item_root(item)?,
+                    ItemRoot::Worn { mobile, .. } if mobile == side.mobile
+                );
+                let a_pack = item == first.pack || item == second.pack;
+                if !carried || (i > 0 && (a_pack || !given.insert(item))) {
+                    return Err(EcsrError::NotCarried {
+                        mobile: side.mobile,
+                        item,
+                    });
+                }
+            }
+        }
+        for (giver, taker) in [(first, second), (second, first)] {
+            for &item in &giver.gives {
+                let spot = self.contained_item(item).ok().and_then(|held| held.pos);
+                self.put_in_container_at(item, taker.pack, spot)?;
+            }
+        }
+        Ok(())
     }
 
     /// Updates a mobile's war mode state.
@@ -5923,7 +5962,7 @@ mod tests {
         let paid = |pile, amount| UnitsTaken { pile, amount };
 
         // Two units from a one-coin pile: nothing changes.
-        let err = w.trade(
+        let err = w.vendor_exchange(
             hero,
             vendor,
             &[paid(coins, 1), paid(coins, 1)],
@@ -5933,7 +5972,7 @@ mod tests {
         assert!(matches!(err, Err(EcsrError::TooFewUnits { .. })));
         assert!(w.items_in_container(pack).expect("pack") == vec![coins]);
         // A ware no item type names: nothing changes either.
-        let err = w.trade(
+        let err = w.vendor_exchange(
             hero,
             vendor,
             &[paid(coins, 1)],
@@ -5949,11 +5988,11 @@ mod tests {
         let loose = w.spawn_item("Gold", None, Some(0x0EED)).expect("gold");
         w.place_item_on_ground(loose, Facet::Felucca, felucca(50, 51))
             .expect("on the ground");
-        let err = w.trade(hero, vendor, &[paid(loose, 1)], pack, &[torches(1)]);
+        let err = w.vendor_exchange(hero, vendor, &[paid(loose, 1)], pack, &[torches(1)]);
         assert!(matches!(err, Err(EcsrError::NotCarried { .. })));
 
         let bought = w
-            .trade(
+            .vendor_exchange(
                 hero,
                 vendor,
                 &[paid(coins, 1), paid(saved, 15)],
@@ -5975,7 +6014,54 @@ mod tests {
         );
 
         w.kill(hero).expect("kill");
-        let err = w.trade(hero, vendor, &[paid(saved, 1)], bank, &[torches(1)]);
+        let err = w.vendor_exchange(hero, vendor, &[paid(saved, 1)], bank, &[torches(1)]);
+        assert!(matches!(err, Err(EcsrError::Dead(_))));
+    }
+
+    #[test]
+    fn a_trade_swaps_what_each_side_gives_all_or_nothing() {
+        let mut w = EcsrWorld::new();
+        let player = |w: &mut EcsrWorld, name: &str, x| {
+            let mobile = w
+                .spawn_mobile(name, Some("Human"), Facet::Felucca, felucca(x, 50), None)
+                .expect("spawn");
+            let pack = w.spawn_item("Pack", None, Some(0x0E75)).expect("pack");
+            w.equip_item(pack, mobile, Layer::Backpack).expect("equip");
+            let gem = w.spawn_item("Gem", None, Some(0x0F26)).expect("gem");
+            w.put_in_container_at(gem, pack, Some(Point3D::new(70, 90, 0)))
+                .expect("in pack");
+            (mobile, pack, gem)
+        };
+        let (ann, ann_pack, ruby) = player(&mut w, "Ann", 50);
+        let (bob, bob_pack, opal) = player(&mut w, "Bob", 51);
+        let side = |mobile, pack, gives: &[Serial]| TradeSide {
+            mobile,
+            pack,
+            gives: gives.to_vec(),
+        };
+
+        // Bob cannot give what Ann carries, nor Ann the same gem twice.
+        let err = w.trade(&side(ann, ann_pack, &[]), &side(bob, bob_pack, &[ruby]));
+        assert!(matches!(err, Err(EcsrError::NotCarried { .. })));
+        let err = w.trade(
+            &side(ann, ann_pack, &[ruby, ruby]),
+            &side(bob, bob_pack, &[]),
+        );
+        assert!(matches!(err, Err(EcsrError::NotCarried { .. })));
+        assert_eq!(w.items_in_container(ann_pack).expect("pack"), vec![ruby]);
+
+        w.trade(&side(ann, ann_pack, &[ruby]), &side(bob, bob_pack, &[opal]))
+            .expect("trade");
+        assert_eq!(w.items_in_container(ann_pack).expect("pack"), vec![opal]);
+        assert_eq!(w.items_in_container(bob_pack).expect("pack"), vec![ruby]);
+        assert_eq!(
+            w.contained_item(ruby).expect("in Bob's pack").pos,
+            Some(Point3D::new(70, 90, 0)),
+            "an item keeps its spot"
+        );
+
+        w.kill(bob).expect("kill");
+        let err = w.trade(&side(ann, ann_pack, &[opal]), &side(bob, bob_pack, &[]));
         assert!(matches!(err, Err(EcsrError::Dead(_))));
     }
 

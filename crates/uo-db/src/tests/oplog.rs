@@ -6,7 +6,7 @@ use uo_ecsr::{
     CrisisStage, DamageRange, DocumentPlacement, DropTarget, EcsrWorld, Fact, GameCommand, Hue,
     MarkKind, MaterialProps, MindAction, MindTier, NewStack, RelationData, RelationKind,
     RelationTarget, SnapshotComponent, SnapshotRelation, SocialRelation, Stats, StimulusKind,
-    Temper, UnitsTaken, WornLook,
+    Temper, TradeSide, UnitsTaken, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock, Stat};
 
@@ -1044,6 +1044,21 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             },
             Ok(()),
         ),
+        record(
+            GameCommand::Trade {
+                first: TradeSide {
+                    mobile,
+                    pack: Serial::new(0x4000_0001),
+                    gives: vec![Serial::new(0x4000_0005), Serial::new(0x4000_0006)],
+                },
+                second: TradeSide {
+                    mobile: Serial::new(0x0000_0002),
+                    pack: Serial::new(0x4000_0002),
+                    gives: Vec::new(),
+                },
+            },
+            Ok(()),
+        ),
     ]
 }
 
@@ -1181,10 +1196,10 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             100, 102, 102, 103, 113, 113, 114, 115, 116, 200, 201, 117, 117, 118, 119, 101, 104,
             105, 106, 104, 107, 108, 109, 110, 111, 111, 112, 160, 161, 162, 163, 164, 140, 141,
             142, 143, 120, 121, 122, 123, 124, 125, 150, 151, 152, 153, 170, 171, 172, 180, 181,
-            182, 183, 184, 185, 190, 191, 192, 210,
+            182, 183, 184, 185, 190, 191, 192, 210, 250,
         ]
     );
-    let payloads: Vec<String> = (1..=59).map(|id| payload_of(&db, id)).collect();
+    let payloads: Vec<String> = (1..=60).map(|id| payload_of(&db, id)).collect();
     assert_eq!(
         payloads,
         [
@@ -1306,6 +1321,11 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
                 r#""paid":[{"item_type":"GoldCoin","amount":12,"at":{"x":44,"y":90,"z":0}}],"result":"ok"}"#
             ),
             r#"{"mobile":"0x00000001","facet":1,"to":{"x":5394,"y":127,"z":-3},"result":"ok"}"#,
+            concat!(
+                r#"{"first":{"mobile":"0x00000001","pack":"0x40000001","#,
+                r#""gives":["0x40000005","0x40000006"]},"#,
+                r#""second":{"mobile":"0x00000002","pack":"0x40000002","gives":[]},"result":"ok"}"#
+            ),
         ]
     );
     Ok(())

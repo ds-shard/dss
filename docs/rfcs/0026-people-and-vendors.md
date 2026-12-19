@@ -1,7 +1,7 @@
 # RFC-0026: People the Shard Plays: Bankers and Vendors
 
 - **Status:** Proposed (2026-12-17)
-- **Owner:** `uo-ecsr` (`SpawnNpc`, `Buy`, `Sell`, `trade`, `set_notoriety`, invulnerable mobiles), `uo-world` (`[[npcs]]` rules, roles, keywords, stock, the buy and sell gumps, healing), `uo-protocol` (`0x74`, `0x3B`, `0x9E`), `uo-types` (shop layers), `uo-db` (the `SpawnNpc`, `Buy` and `Sell` payloads), `uo-server` (the `[[npcs]]` table)
+- **Owner:** `uo-ecsr` (`SpawnNpc`, `Buy`, `Sell`, `vendor_exchange`, `set_notoriety`, invulnerable mobiles), `uo-world` (`[[npcs]]` rules, roles, keywords, stock, the buy and sell gumps, healing), `uo-protocol` (`0x74`, `0x3B`, `0x9E`), `uo-types` (shop layers), `uo-db` (the `SpawnNpc`, `Buy` and `Sell` payloads), `uo-server` (the `[[npcs]]` table)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0019 (creatures, wandering), RFC-0023 (combat), RFC-0025 §3 (the bank box), `docs/design/basic-uo-parity.md` front 7
 
 ## Context
@@ -54,7 +54,7 @@ A vendor with `[[npcs.buys]]` (an item type and the gold it pays a unit) buys th
 
 **The sale.** The gump's `0x9F` lists `(serial, units)` pairs; ClassicUO closes the gump itself. Within 10 tiles of the vendor and alive, the player sells each item still offered once, cut to the units in it; anything else in the list is dropped. The gold, price times units, comes as gold stacks of at most 60,000 at spots in the backpack's gump. Gold is never weighed against the backpack's limit here: a coin weighs nothing a sale could matter for (RFC-0025 §2).
 
-All of it is one logged `GameCommand::Sell { seller, vendor, sold: [(item, units)], into, paid: [(item type, units, spot)] }` (op-log code 192). `Buy` and `Sell` are the same exchange seen from the two sides, units leaving piles the player carries and new stacks arriving in the backpack, so both run one world primitive, `trade`, with its all-or-nothing checks; they stay two commands so the op-log says which way the gold went. The vendor says "Thank you! I bought N items. Here is your G gold." and the status bar shows the new gold.
+All of it is one logged `GameCommand::Sell { seller, vendor, sold: [(item, units)], into, paid: [(item type, units, spot)] }` (op-log code 192). `Buy` and `Sell` are the same exchange seen from the two sides, units leaving piles the player carries and new stacks arriving in the backpack, so both run one world primitive, `vendor_exchange`, with its all-or-nothing checks; they stay two commands so the op-log says which way the gold went. The vendor says "Thank you! I bought N items. Here is your G gold." and the status bar shows the new gold.
 
 What a vendor buys is not resold (layer `0x1B` stays empty) and its stock does not grow: the items are gone from the world, as ModernUO deletes them.
 

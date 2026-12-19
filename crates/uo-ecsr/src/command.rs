@@ -117,6 +117,18 @@ pub struct NewStack {
     pub at: Point3D,
 }
 
+/// One side of a secure trade (RFC-0030 §1): what a player gives and where the other side's
+/// items land.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TradeSide {
+    /// The player.
+    pub mobile: Serial,
+    /// Its backpack, where the other side's items land.
+    pub pack: Serial,
+    /// The items it gives, each carried by it.
+    pub gives: Vec<Serial>,
+}
+
 /// A world-changing intent, applied at a tick boundary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GameCommand {
@@ -280,6 +292,15 @@ pub enum GameCommand {
         into: Serial,
         /// The gold it gets.
         paid: Vec<NewStack>,
+    },
+    /// Two players complete a secure trade (RFC-0030 §1): each side's items go into the other
+    /// side's backpack, all or nothing. The offers lived in the shard's sessions; only the
+    /// exchange both accepted is a world change.
+    Trade {
+        /// The player who opened the trade.
+        first: TradeSide,
+        /// Its partner.
+        second: TradeSide,
     },
     /// The shard defines an item type, or redefines it, from its configuration (RFC-0021).
     /// Every item of the type shares its name, graphic, hue and weight.
@@ -965,6 +986,10 @@ impl GameCommand {
             | Self::Reveal { mobile }
             | Self::Buy { buyer: mobile, .. }
             | Self::Sell { seller: mobile, .. }
+            | Self::Trade {
+                first: TradeSide { mobile, .. },
+                ..
+            }
             | Self::LiftItem { mobile, .. }
             | Self::DropItem { mobile, .. }
             | Self::ReturnHeldItem { mobile }
