@@ -49,6 +49,7 @@ mod equivalence;
 mod food;
 mod gains;
 mod guards;
+mod harvest;
 mod healing;
 mod hiding;
 mod history;
@@ -696,6 +697,8 @@ struct ShardState {
     poisons: poison::Poisons,
     /// Bandages being applied (basic parity front 8): never saved.
     bandaging: healing::Bandaging,
+    /// Harvest banks and harvests under way (RFC-0028 §1): never saved.
+    harvesting: harvest::Harvesting,
     /// The target cursor each session has out (basic parity front 8): never saved.
     targets: BTreeMap<SessionId, targeting::Pending>,
     /// Id of the last target cursor sent.
@@ -811,6 +814,7 @@ impl ShardState {
             regen: regen::Regen::default(),
             poisons: poison::Poisons::default(),
             bandaging: healing::Bandaging::default(),
+            harvesting: harvest::Harvesting::default(),
             targets: BTreeMap::new(),
             next_cursor: 0,
             potion_ready: BTreeMap::new(),
@@ -1208,6 +1212,7 @@ impl ShardState {
         self.metrics.lap("poison", &mut lap);
         self.run_targets().await;
         self.run_bandages().await;
+        self.run_harvests().await;
         self.run_hunger();
         self.metrics.lap("uses", &mut lap);
         self.run_sky().await;
@@ -2081,6 +2086,7 @@ impl ShardState {
             .skills
             .iter()
             .any(|&(skill, base)| skill == healing::HEALING && base > 0);
+        let skills = look.skills.clone();
         let entered = self
             .apply_command(GameCommand::CreateCharacter {
                 account: id,
@@ -2093,6 +2099,7 @@ impl ShardState {
                     if healer {
                         self.give_starter_bandages(mobile);
                     }
+                    self.give_starter_tools(mobile, &skills);
                     self.apply_command(GameCommand::LogIn { mobile })
                         .map(|_| Some(mobile))
                 }
@@ -11684,6 +11691,212 @@ mod tests {
             restored >= 1 || texts.iter().any(|text| text.contains("barely help")),
             "a success heals through Restore"
         );
+        Ok(())
+    }
+
+    /// Basic parity front 15 (RFC-0028 §1–2): a new miner and lumberjack finds a pickaxe and
+    /// a hatchet in its pack. The pickaxe asks where to dig (`0x6C`, ground allowed); grass is
+    /// refused, a cave floor within two tiles starts a swing, and when the work is done the
+    /// Mining check either fails or puts iron ore in the backpack through a logged `Gather`.
+    /// The hatchet works only from the hands, on a tree.
+    #[tokio::test]
+    async fn a_miner_digs_ore_and_a_lumberjack_chops_logs_into_the_backpack() -> Result<(), String>
+    {
+        let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+        let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+        let (tx, mut rx) = mpsc::channel(65_536);
+        let mut state = ShardState::new(
+            ShardConfig::default(),
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence {
+                db: Some(db),
+                world,
+                tick,
+            },
+        );
+        let session = SessionId(9);
+        state.sessions.entry(session).or_default().account = Some(7);
+        let mut request = creation("Digger");
+        request.skills = vec![
+            (harvest::MINING, 50),
+            (harvest::LUMBERJACKING, 50),
+            (2, 0),
+            (3, 0),
+        ];
+        state.handle_create_character(session, request).await;
+        let digger = *state
+            .session_to_serial
+            .get(&session)
+            .ok_or("the digger is in the world")?;
+        let pack = state.worn_backpack(digger).ok_or("a backpack")?;
+        let find = |state: &ShardState, graphic: u16| {
+            state
+                .world
+                .items_in_container(pack)
+                .unwrap_or_default()
+                .into_iter()
+                .find(|&item| state.world.item_graphic(item) == Ok(graphic))
+        };
+        let pickaxe = find(&state, 0x0E86).ok_or("a miner starts with a pickaxe")?;
+        let hatchet = find(&state, 0x0F44).ok_or("a lumberjack starts with a hatchet")?;
+        let sent = |rx: &mut mpsc::Receiver<NetCommand>| {
+            let mut packets = Vec::new();
+            while let Ok(command) = rx.try_recv() {
+                if let NetCommand::Send {
+                    session: to,
+                    packet,
+                } = command
+                    && to == session
+                {
+                    packets.push(packet);
+                }
+            }
+            packets
+        };
+        let said = |packets: &[ServerPacket]| -> Vec<String> {
+            packets
+                .iter()
+                .filter_map(|packet| match packet {
+                    ServerPacket::UnicodeMessage { text, .. } => Some(text.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let cursor_of = |packets: &[ServerPacket]| {
+            packets.iter().find_map(|packet| match packet {
+                ServerPacket::TargetCursor {
+                    ground,
+                    cursor,
+                    flags,
+                } => Some((*ground, *cursor, *flags)),
+                _ => None,
+            })
+        };
+        let me = state
+            .world
+            .mobile_snapshot(digger)
+            .map_err(|e| e.to_string())?;
+        let spot = |cursor: u32, dx: u16, graphic: u16| ClientPacket::TargetResponse {
+            cursor_type: uo_protocol::TARGET_GROUND,
+            cursor,
+            flags: 0,
+            serial: Serial::ZERO,
+            x: me.pos.x + dx,
+            y: me.pos.y,
+            z: me.pos.z,
+            graphic,
+        };
+        sent(&mut rx);
+
+        // Grass gives no ore; a cave floor three tiles off is too far.
+        state.handle_double_click(session, pickaxe, false).await;
+        let packets = sent(&mut rx);
+        let (ground, cursor, flags) = cursor_of(&packets).ok_or("a target cursor")?;
+        assert_eq!((ground, flags), (true, uo_protocol::TargetFlags::Neutral));
+        assert!(said(&packets).contains(&"Where do you wish to dig?".to_string()));
+        state
+            .handle_target_response(session, spot(cursor, 1, 0x0004))
+            .await;
+        assert!(said(&sent(&mut rx)).contains(&"You can't mine there.".to_string()));
+        state.handle_double_click(session, pickaxe, false).await;
+        let (_, cursor, _) = cursor_of(&sent(&mut rx)).ok_or("a second cursor")?;
+        state
+            .handle_target_response(session, spot(cursor, 3, 0x053B))
+            .await;
+        assert!(said(&sent(&mut rx)).contains(&"That is too far away.".to_string()));
+        assert!(state.harvesting.is_idle());
+
+        // A cave floor next to the miner: each swing either fails or gives one ore.
+        let mut ore = None;
+        for _ in 0..30 {
+            state.handle_double_click(session, pickaxe, false).await;
+            let (_, cursor, _) = cursor_of(&sent(&mut rx)).ok_or("a digging cursor")?;
+            state
+                .handle_target_response(session, spot(cursor, 1, 0x053B))
+                .await;
+            assert!(!state.harvesting.is_idle(), "the swing started");
+            for _ in 0..=harvest::HARVEST_DELAY_TICKS {
+                state.run_tick(0.05).await;
+            }
+            assert!(state.harvesting.is_idle(), "the swing is done");
+            let text = said(&sent(&mut rx));
+            ore = find(&state, harvest::MINING_DEFINITION.graphic);
+            if ore.is_some() {
+                assert!(text.contains(&harvest::MINING_DEFINITION.success.to_string()));
+                break;
+            }
+            assert!(text.contains(&harvest::MINING_DEFINITION.fail.to_string()));
+        }
+        let ore = ore.ok_or("thirty swings at 50.0 Mining dig some ore")?;
+        assert_eq!(state.world.amount_of(ore), Ok(1));
+        let db = state.db.as_ref().ok_or("a database")?;
+        let gathered: Vec<GameCommand> = db
+            .commands_after(0)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|logged| logged.record.command)
+            .filter(|command| matches!(command, GameCommand::Gather { .. }))
+            .collect();
+        assert_eq!(
+            gathered,
+            [GameCommand::Gather {
+                mobile: digger,
+                item_type: "IronOre".to_string(),
+                amount: 1,
+                into: pack,
+                joins: None,
+                at: match gathered.first() {
+                    Some(GameCommand::Gather { at, .. }) => *at,
+                    _ => Point3D::new(0, 0, 0),
+                },
+            }]
+        );
+
+        // The hatchet chops only from the hands, and only trees.
+        state.handle_double_click(session, hatchet, false).await;
+        let packets = sent(&mut rx);
+        assert!(cursor_of(&packets).is_none());
+        assert!(said(&packets).contains(&harvest::AXE_NOT_EQUIPPED.to_string()));
+        state
+            .apply_command(GameCommand::LiftItem {
+                mobile: digger,
+                item: hatchet,
+                amount: None,
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        state
+            .apply_command(GameCommand::EquipItem {
+                mobile: digger,
+                item: hatchet,
+                wearer: digger,
+                layer: Layer::TwoHanded,
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        state.handle_double_click(session, hatchet, false).await;
+        let (_, cursor, _) = cursor_of(&sent(&mut rx)).ok_or("a chopping cursor")?;
+        state
+            .handle_target_response(session, spot(cursor, 1, 0x053B))
+            .await;
+        assert!(said(&sent(&mut rx)).contains(&"You can't use an axe on that.".to_string()));
+        let mut logs = None;
+        for _ in 0..30 {
+            state.handle_double_click(session, hatchet, false).await;
+            let (_, cursor, _) = cursor_of(&sent(&mut rx)).ok_or("a chopping cursor")?;
+            state
+                .handle_target_response(session, spot(cursor, 1, 0x0CCA))
+                .await;
+            for _ in 0..=harvest::HARVEST_DELAY_TICKS {
+                state.run_tick(0.05).await;
+            }
+            logs = find(&state, harvest::LUMBERJACKING_DEFINITION.graphic);
+            if logs.is_some() {
+                break;
+            }
+        }
+        let logs = logs.ok_or("thirty swings at 50.0 Lumberjacking chop some logs")?;
+        assert_eq!(state.world.amount_of(logs), Ok(10));
         Ok(())
     }
 

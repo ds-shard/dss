@@ -27,6 +27,13 @@ pub(crate) enum Purpose {
         /// The bandage double-clicked.
         bandage: Serial,
     },
+    /// Gathering `resource` with the tool `tool` where the player picks (RFC-0028 §1).
+    Harvest {
+        /// The tool double-clicked.
+        tool: Serial,
+        /// What it gathers.
+        resource: crate::harvest::Resource,
+    },
     /// Inviting the player picked to the party of the one who asked (RFC-0030 §3).
     PartyInvite,
 }
@@ -150,6 +157,9 @@ impl ShardState {
         };
         match pending.purpose {
             Purpose::Bandage { bandage } => self.bandage_target(session, bandage, picked).await,
+            Purpose::Harvest { tool, resource } => {
+                self.harvest_target(session, tool, resource, picked).await;
+            }
             Purpose::PartyInvite => self.party_invite_target(session, picked).await,
         }
     }
