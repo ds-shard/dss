@@ -219,6 +219,23 @@ pub struct VendorWare {
     pub name: String,
 }
 
+/// One item of a player's that a vendor offers to buy (`0x9E`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VendorSellOffer {
+    /// The player's item.
+    pub serial: Serial,
+    /// Its graphic.
+    pub graphic: u16,
+    /// Its hue.
+    pub hue: u16,
+    /// Units in it.
+    pub amount: u16,
+    /// What the vendor pays for one unit, in gold.
+    pub price: u16,
+    /// Name the gump shows (ASCII; a number is read as a cliloc id).
+    pub name: String,
+}
+
 /// What a player does in a secure trade window (`0x6F` from the client, RFC-0030 §2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TradeAction {
@@ -1037,6 +1054,14 @@ pub enum ServerPacket {
         container: Serial,
         /// Each ware's price in gold and name.
         wares: Vec<VendorWare>,
+    },
+    /// `0x9E` (dynamic): what of a player's a vendor would buy, and for how much: ClassicUO
+    /// opens its sell gump on it (ModernUO `VendorSellList`).
+    VendorSellList {
+        /// The vendor.
+        vendor: Serial,
+        /// The player's items it offers to buy.
+        offers: Vec<VendorSellOffer>,
     },
     /// `0x3B` (8 bytes): the vendor is done with a purchase; the client closes its buy gump.
     EndVendorBuy {
@@ -2438,6 +2463,37 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
             }
             w.finish()
         }
+        ServerPacket::VendorSellList { vendor, offers } => {
+            let count =
+                u16::try_from(offers.len()).map_err(|_| ProtocolError::FieldOutOfRange {
+                    field: "0x9E offer count",
+                    value: u32::try_from(offers.len()).unwrap_or(u32::MAX),
+                })?;
+            let mut w = PacketWriter::dynamic(0x9E, 9 + offers.len() * 64);
+            w.write_serial(*vendor);
+            w.write_u16_be(count);
+            for offer in offers {
+                let name: Vec<u8> = offer
+                    .name
+                    .chars()
+                    .take(MAX_WARE_NAME)
+                    .map(|ch| {
+                        u8::try_from(u32::from(ch))
+                            .ok()
+                            .filter(u8::is_ascii)
+                            .unwrap_or(b'?')
+                    })
+                    .collect();
+                w.write_serial(offer.serial);
+                w.write_u16_be(offer.graphic);
+                w.write_u16_be(offer.hue);
+                w.write_u16_be(offer.amount);
+                w.write_u16_be(offer.price);
+                w.write_u16_be(u16::try_from(name.len()).unwrap_or(u16::MAX));
+                w.write_bytes(&name);
+            }
+            w.finish()
+        }
         ServerPacket::EndVendorBuy { vendor } => {
             let mut w = PacketWriter::dynamic(0x3B, 8);
             w.write_serial(*vendor);
@@ -3448,6 +3504,30 @@ pub fn decode_server_packet(
                 wares.push(VendorWare { price, name });
             }
             Ok(ServerPacket::VendorBuyList { container, wares })
+        }
+        0x9E => {
+            let _len = r.read_u16_be()?;
+            let vendor = r.read_serial()?;
+            let count = r.read_u16_be()?;
+            let mut offers = Vec::with_capacity(usize::from(count).min(256));
+            for _ in 0..count {
+                let serial = r.read_serial()?;
+                let graphic = r.read_u16_be()?;
+                let hue = r.read_u16_be()?;
+                let amount = r.read_u16_be()?;
+                let price = r.read_u16_be()?;
+                let len = usize::from(r.read_u16_be()?);
+                let name = r.read_latin1_fixed(len)?;
+                offers.push(VendorSellOffer {
+                    serial,
+                    graphic,
+                    hue,
+                    amount,
+                    price,
+                    name,
+                });
+            }
+            Ok(ServerPacket::VendorSellList { vendor, offers })
         }
         0x3B => {
             let _len = r.read_u16_be()?;
@@ -4945,6 +5025,42 @@ mod tests {
         let mut lying = wire;
         lying[4] = 0x01;
         assert!(decode_server_packet(&lying, ClientVersion::DEFAULT_CLASSIC_UO).is_err());
+    }
+
+    #[test]
+    fn vendor_sell_list_0x9e() {
+        let version = ClientVersion::DEFAULT_CLASSIC_UO;
+        let list = ServerPacket::VendorSellList {
+            vendor: Serial::new(0x0000_0042),
+            offers: vec![VendorSellOffer {
+                serial: Serial::new(0x4000_0007),
+                graphic: 0x0F6B,
+                hue: 0,
+                amount: 3,
+                price: 4,
+                name: "torch".to_string(),
+            }],
+        };
+        let wire = encode_server_packet(&list).expect("encode 0x9E");
+        assert_eq!(wire.len(), 9 + 14 + 5);
+        assert_eq!(
+            &wire[..9],
+            &[0x9E, 0x00, 28, 0x00, 0x00, 0x00, 0x42, 0x00, 0x01]
+        );
+        assert_eq!(
+            &wire[9..],
+            &[
+                0x40, 0x00, 0x00, 0x07, 0x0F, 0x6B, 0, 0, 0, 3, 0, 4, 0, 5, b't', b'o', b'r', b'c',
+                b'h'
+            ]
+        );
+        assert_eq!(decode_server_packet(&wire, version), Ok(list));
+        for cut in 1..wire.len() {
+            assert!(
+                decode_server_packet(&wire[..cut], version).is_err(),
+                "0x9E cut {cut}"
+            );
+        }
     }
 
     #[test]

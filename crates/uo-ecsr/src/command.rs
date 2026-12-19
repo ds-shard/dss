@@ -95,18 +95,20 @@ pub struct WornLook {
     pub hue: u16,
 }
 
-/// Gold a buyer pays out of one of its piles (RFC-0026 §4).
+/// Units a trade takes out of one stack (RFC-0026 §4): gold a buyer pays, or wares a seller
+/// sells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GoldTaken {
+pub struct UnitsTaken {
     /// The pile.
     pub pile: Serial,
     /// Units taken from it.
     pub amount: u16,
 }
 
-/// A new stack a buyer gets (RFC-0026 §4).
+/// A new stack a trade puts in a backpack (RFC-0026 §4): wares a buyer gets, or gold a seller
+/// is paid.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WareBought {
+pub struct NewStack {
     /// Its item type.
     pub item_type: String,
     /// Units in the stack (at least 1).
@@ -270,11 +272,26 @@ pub enum GameCommand {
         /// The vendor it buys from.
         vendor: Serial,
         /// Gold it pays, pile by pile.
-        paid: Vec<GoldTaken>,
+        paid: Vec<UnitsTaken>,
         /// The container the wares go into.
         into: Serial,
         /// What it gets.
-        wares: Vec<WareBought>,
+        wares: Vec<NewStack>,
+    },
+    /// A player sells to a vendor (RFC-0026 §6): the units in `sold` leave its stacks and the
+    /// gold in `paid` goes into `into`, its backpack, all or nothing. The shard already chose
+    /// what the vendor takes, priced it and picked the spots.
+    Sell {
+        /// The player.
+        seller: Serial,
+        /// The vendor it sells to.
+        vendor: Serial,
+        /// What it sells, stack by stack.
+        sold: Vec<UnitsTaken>,
+        /// The container the gold goes into.
+        into: Serial,
+        /// The gold it gets.
+        paid: Vec<NewStack>,
     },
     /// Two players complete a secure trade (RFC-0030 §1): each side's items go into the other
     /// side's backpack, all or nothing. The offers lived in the shard's sessions; only the
@@ -968,6 +985,7 @@ impl GameCommand {
             | Self::Hide { mobile, .. }
             | Self::Reveal { mobile }
             | Self::Buy { buyer: mobile, .. }
+            | Self::Sell { seller: mobile, .. }
             | Self::Trade {
                 first: TradeSide { mobile, .. },
                 ..
