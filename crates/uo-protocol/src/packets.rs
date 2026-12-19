@@ -74,6 +74,24 @@ pub const TARGET_GROUND: u8 = 1;
 /// `0x6C` flags byte of a cancelled target (Escape in the client).
 pub const TARGET_CANCEL_FLAGS: u8 = 3;
 
+/// `0x12` command type of a skill used from the skill window or a macro: the text is the
+/// zero-based skill id, a space and `0` (`"21 0"` for Hiding).
+pub const TEXT_COMMAND_USE_SKILL: u8 = 0x24;
+
+impl ClientPacket {
+    /// The zero-based skill a `0x12` "use skill" command asks for, if this is one with a
+    /// readable id.
+    #[must_use]
+    pub fn used_skill(&self) -> Option<u16> {
+        match self {
+            Self::TextCommand { kind, text } if *kind == TEXT_COMMAND_USE_SKILL => {
+                text.split_whitespace().next()?.parse().ok()
+            }
+            _ => None,
+        }
+    }
+}
+
 /// Account Login Rejection (`0x82`) reason codes (ModernUO `ALRReason`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -663,6 +681,14 @@ pub enum ClientPacket {
         /// What was clicked.
         serial: Serial,
     },
+    /// `0x12` (dynamic): a text command: use a skill ([`TEXT_COMMAND_USE_SKILL`]), cast a
+    /// spell, open a door or a spellbook, or an action like a bow, by `kind`.
+    TextCommand {
+        /// Command type.
+        kind: u8,
+        /// ASCII argument, without its NUL.
+        text: String,
+    },
     /// `0x3A` (dynamic, 6 bytes): the arrow beside a skill in the skill window was changed.
     SkillLockRequest {
         /// Zero-based skill id.
@@ -709,6 +735,21 @@ pub enum ClientPacket {
         stat: Stat,
         /// The new lock.
         lock: SkillLock,
+    },
+    /// `0xB1` (dynamic): Gump Menu Selection, the answer to a gump the server sent with
+    /// `0xDD`: the button that closed it, the checkboxes and radios that were on, and the text
+    /// in its entries.
+    GumpResponse {
+        /// The serial the gump was sent with.
+        serial: Serial,
+        /// The gump type id it was sent with.
+        gump_id: u32,
+        /// The reply button pressed; `0` when the gump was closed with a right-click.
+        button: u32,
+        /// The ids of the checkboxes and radios that were on.
+        switches: Vec<u32>,
+        /// Each text entry's id and text.
+        texts: Vec<(u16, String)>,
     },
     /// `0xBF` (dynamic): General Information subcommand packet.
     GeneralInfo {
@@ -1414,6 +1455,15 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
             Ok(ClientPacket::SkillLockRequest { skill, lock })
         }
         0xAD => decode_unicode_speech_request(&mut r),
+        0xB1 => decode_gump_response(&mut r),
+        0x12 => {
+            let _len = r.read_u16_be()?;
+            let kind = r.read_u8()?;
+            Ok(ClientPacket::TextCommand {
+                kind,
+                text: r.read_utf8_null(),
+            })
+        }
         0xBF => {
             let _len = r.read_u16_be()?;
             let subcommand = r.read_u16_be()?;
@@ -1447,6 +1497,55 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
             raw: frame.to_vec(),
         }),
     }
+}
+
+/// Reads a `0xB1` after its id. Counts are checked against what is left of the frame before
+/// anything is allocated, so a forged count cannot make the server reserve gigabytes.
+fn decode_gump_response(r: &mut PacketReader<'_>) -> Result<ClientPacket, ProtocolError> {
+    let _len = r.read_u16_be()?;
+    let serial = r.read_serial()?;
+    let gump_id = r.read_u32_be()?;
+    let button = r.read_u32_be()?;
+    let switch_count = r.read_u32_be()?;
+    let switch_count = usize::try_from(switch_count)
+        .ok()
+        .filter(|&n| n <= r.remaining() / 4)
+        .ok_or(ProtocolError::FieldOutOfRange {
+            field: "0xB1 switch count",
+            value: switch_count,
+        })?;
+    let mut switches = Vec::with_capacity(switch_count);
+    for _ in 0..switch_count {
+        switches.push(r.read_u32_be()?);
+    }
+    let text_count = r.read_u32_be()?;
+    let text_count = usize::try_from(text_count)
+        .ok()
+        .filter(|&n| n <= r.remaining() / 4)
+        .ok_or(ProtocolError::FieldOutOfRange {
+            field: "0xB1 text count",
+            value: text_count,
+        })?;
+    let mut texts = Vec::with_capacity(text_count);
+    for _ in 0..text_count {
+        let id = r.read_u16_be()?;
+        let chars = usize::from(r.read_u16_be()?);
+        let bytes = r.read_bytes(chars * 2)?;
+        let units: Vec<u16> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&pair| u16::from_be_bytes(pair))
+            .collect();
+        texts.push((id, String::from_utf16_lossy(&units)));
+    }
+    Ok(ClientPacket::GumpResponse {
+        serial,
+        gump_id,
+        button,
+        switches,
+        texts,
+    })
 }
 
 /// Reads the capability bitset that follows the `0xBF` subcommand. The payload is exactly
@@ -1790,6 +1889,13 @@ pub fn encode_client_packet(pkt: &ClientPacket) -> Result<Vec<u8>, ProtocolError
             w.write_serial(*serial);
             w.finish()
         }
+        ClientPacket::TextCommand { kind, text } => {
+            let mut w = PacketWriter::dynamic(0x12, 5 + text.len());
+            w.write_u8(*kind);
+            w.write_bytes(text.as_bytes());
+            w.write_u8(0);
+            w.finish()
+        }
         ClientPacket::SkillLockRequest { skill, lock } => {
             let mut w = PacketWriter::dynamic(0x3A, 6);
             w.write_u16_be(*skill);
@@ -1801,6 +1907,32 @@ pub fn encode_client_packet(pkt: &ClientPacket) -> Result<Vec<u8>, ProtocolError
             w.write_u16_be(STAT_LOCK_SUBCOMMAND);
             w.write_u8(stat.to_wire());
             w.write_u8(lock.to_wire());
+            w.finish()
+        }
+        ClientPacket::GumpResponse {
+            serial,
+            gump_id,
+            button,
+            switches,
+            texts,
+        } => {
+            let mut w = PacketWriter::dynamic(0xB1, 23 + switches.len() * 4 + texts.len() * 64);
+            w.write_serial(*serial);
+            w.write_u32_be(*gump_id);
+            w.write_u32_be(*button);
+            w.write_u32_be(u32::try_from(switches.len()).unwrap_or(u32::MAX));
+            for &switch in switches {
+                w.write_u32_be(switch);
+            }
+            w.write_u32_be(u32::try_from(texts.len()).unwrap_or(u32::MAX));
+            for (id, text) in texts {
+                let units: Vec<u16> = text.encode_utf16().collect();
+                w.write_u16_be(*id);
+                w.write_u16_be(u16::try_from(units.len()).unwrap_or(u16::MAX));
+                for unit in units {
+                    w.write_u16_be(unit);
+                }
+            }
             w.finish()
         }
         ClientPacket::UnicodeSpeechRequest {
@@ -4211,6 +4343,32 @@ mod tests {
     }
 
     #[test]
+    fn text_command_0x12_reads_the_skill_a_player_uses() {
+        let wire = [0x12, 0x00, 0x09, 0x24, b'2', b'1', b' ', b'0', 0x00];
+        let packet = decode_client_packet(&wire).expect("decode 0x12");
+        assert_eq!(
+            packet,
+            ClientPacket::TextCommand {
+                kind: TEXT_COMMAND_USE_SKILL,
+                text: "21 0".to_string(),
+            }
+        );
+        assert_eq!(packet.used_skill(), Some(21));
+        assert_eq!(encode_client_packet(&packet).expect("encode 0x12"), wire);
+        let door = ClientPacket::TextCommand {
+            kind: 0x58,
+            text: String::new(),
+        };
+        assert_eq!(door.used_skill(), None);
+        let junk = ClientPacket::TextCommand {
+            kind: TEXT_COMMAND_USE_SKILL,
+            text: "hide".to_string(),
+        };
+        assert_eq!(junk.used_skill(), None);
+        assert!(decode_client_packet(&wire[..3]).is_err());
+    }
+
+    #[test]
     fn skill_lock_request_0x3a_round_trips_and_rejects_unknown_locks() {
         let request = ClientPacket::SkillLockRequest {
             skill: 25,
@@ -5044,6 +5202,34 @@ mod tests {
             decode_server_packet(&long, ClientVersion::DEFAULT_CLASSIC_UO),
             Err(ProtocolError::FieldOutOfRange { value: 5, .. })
         ));
+    }
+
+    #[test]
+    fn a_gump_answer_0xb1_round_trips_and_refuses_forged_counts() {
+        let answer = ClientPacket::GumpResponse {
+            serial: Serial::new(0x7FFE_0001),
+            gump_id: 0x4D47,
+            button: 1,
+            switches: vec![102],
+            texts: vec![(3, "Yew".to_string())],
+        };
+        let wire = encode_client_packet(&answer).expect("encode");
+        assert_eq!(
+            wire,
+            vec![
+                0xB1, 0x00, 0x25, 0x7F, 0xFE, 0x00, 0x01, 0x00, 0x00, 0x4D, 0x47, 0x00, 0x00, 0x00,
+                0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x66, 0x00, 0x00, 0x00, 0x01, 0x00,
+                0x03, 0x00, 0x03, 0x00, b'Y', 0x00, b'e', 0x00, b'w',
+            ]
+        );
+        assert_eq!(decode_client_packet(&wire).expect("decode"), answer);
+
+        // A count of four billion switches in a 23-byte frame.
+        let forged = [
+            0xB1, 0x00, 0x17, 0x7F, 0xFE, 0x00, 0x01, 0x00, 0x00, 0x4D, 0x47, 0x00, 0x00, 0x00,
+            0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00,
+        ];
+        assert!(decode_client_packet(&forged).is_err());
     }
 
     #[test]

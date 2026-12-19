@@ -332,6 +332,12 @@ pub(crate) fn execute(
             defender,
             damage,
         } => strike(world, *attacker, *defender, *damage).map_err(|err| failed(command, &err)),
+        GameCommand::Teleport { mobile, facet, to } => {
+            world
+                .set_mobile_position(*mobile, *facet, *to)
+                .map_err(|err| failed(command, &err))?;
+            Ok(None)
+        }
         GameCommand::Resurrect { mobile } => resurrect(world, *mobile)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
@@ -372,6 +378,30 @@ pub(crate) fn execute(
                 .map(|_| None)
                 .map_err(|err| failed(command, &err))
         }
+        GameCommand::Hide {
+            mobile,
+            stealth_steps,
+        } => {
+            living(world, *mobile).map_err(|err| failed(command, &err))?;
+            let war = world
+                .mobile_snapshot(*mobile)
+                .map_err(|err| failed(command, &err))?
+                .war_mode;
+            if war {
+                world
+                    .set_war_mode(*mobile, false)
+                    .map_err(|err| failed(command, &err))?;
+            }
+            world
+                .hide(*mobile, *stealth_steps)
+                .map(|_| None)
+                .map_err(|err| failed(command, &err))
+        }
+        GameCommand::Reveal { mobile } => match world.reveal(*mobile) {
+            Ok(true) => Ok(None),
+            Ok(false) => Err(failed(command, &"not hidden")),
+            Err(err) => Err(failed(command, &err)),
+        },
         GameCommand::GrowHungry { mobile } => {
             let hunger = world
                 .hunger_of(*mobile)
@@ -406,6 +436,14 @@ pub(crate) fn execute(
         }
         GameCommand::DecayCorpse { item } => world
             .decay_corpse(*item)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::CountMurder { murderer, .. } => world
+            .count_murder(*murderer)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::DespawnCreature { mobile } => world
+            .despawn_creature(*mobile)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
         GameCommand::SpawnMirrorSpirit {

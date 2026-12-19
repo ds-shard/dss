@@ -590,6 +590,19 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             Err(CommandRejection::Failed),
         ),
         record(
+            GameCommand::CountMurder {
+                murderer: mobile,
+                victim: Serial::new(0x22),
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::DespawnCreature {
+                mobile: Serial::new(0x23),
+            },
+            Err(CommandRejection::Failed),
+        ),
+        record(
             GameCommand::SpawnItemIn {
                 item_type: "GoldCoin".to_string(),
                 container: Serial::new(0x4000_0009),
@@ -965,6 +978,14 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             Err(CommandRejection::Failed),
         ),
         record(
+            GameCommand::Hide {
+                mobile,
+                stealth_steps: 0,
+            },
+            Ok(()),
+        ),
+        record(GameCommand::Reveal { mobile }, Ok(())),
+        record(
             GameCommand::SpawnNpc {
                 name: "Ada the banker".to_string(),
                 body: 0x0191,
@@ -1012,6 +1033,14 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
                     amount: 12,
                     at: Point3D::new(44, 90, 0),
                 }],
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::Teleport {
+                mobile,
+                facet: Facet::Trammel,
+                to: Point3D::new(5394, 127, -3),
             },
             Ok(()),
         ),
@@ -1149,13 +1178,13 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
     assert_eq!(
         kinds,
         [
-            100, 102, 102, 103, 113, 113, 114, 115, 116, 117, 117, 118, 119, 101, 104, 105, 106,
-            104, 107, 108, 109, 110, 111, 111, 112, 160, 161, 162, 163, 164, 140, 141, 142, 143,
-            120, 121, 122, 123, 124, 125, 150, 151, 152, 153, 170, 171, 172, 180, 181, 182, 183,
-            190, 191, 192,
+            100, 102, 102, 103, 113, 113, 114, 115, 116, 200, 201, 117, 117, 118, 119, 101, 104,
+            105, 106, 104, 107, 108, 109, 110, 111, 111, 112, 160, 161, 162, 163, 164, 140, 141,
+            142, 143, 120, 121, 122, 123, 124, 125, 150, 151, 152, 153, 170, 171, 172, 180, 181,
+            182, 183, 184, 185, 190, 191, 192, 210,
         ]
     );
-    let payloads: Vec<String> = (1..=54).map(|id| payload_of(&db, id)).collect();
+    let payloads: Vec<String> = (1..=59).map(|id| payload_of(&db, id)).collect();
     assert_eq!(
         payloads,
         [
@@ -1168,6 +1197,8 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             r#"{"attacker":"0x00000001","defender":"0x00000022","damage":7,"result":"failed"}"#,
             r#"{"mobile":"0x00000001","result":"ok"}"#,
             r#"{"item":"0x40000009","result":"failed"}"#,
+            r#"{"murderer":"0x00000001","victim":"0x00000022","result":"ok"}"#,
+            r#"{"mobile":"0x00000023","result":"failed"}"#,
             concat!(
                 r#"{"item_type":"GoldCoin","container":"0x40000009","#,
                 r#""at":{"x":44,"y":90,"z":0},"amount":23,"hue":53,"result":"ok"}"#
@@ -1257,6 +1288,8 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             ),
             r#"{"mobile":"0x00000001","item":"0x40000003","fill":3,"stam":7,"result":"ok"}"#,
             r#"{"mobile":"0x00000001","result":"failed"}"#,
+            r#"{"mobile":"0x00000001","stealth_steps":0,"result":"ok"}"#,
+            r#"{"mobile":"0x00000001","result":"ok"}"#,
             concat!(
                 r#"{"name":"Ada the banker","body":401,"hue":33770,"facet":0,"#,
                 r#""at":{"x":1494,"y":1627,"z":10},"home":{"x":1494,"y":1627,"z":10},"range":1,"#,
@@ -1272,6 +1305,7 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
                 r#""sold":[{"pile":"0x40000004","amount":3}],"into":"0x40000001","#,
                 r#""paid":[{"item_type":"GoldCoin","amount":12,"at":{"x":44,"y":90,"z":0}}],"result":"ok"}"#
             ),
+            r#"{"mobile":"0x00000001","facet":1,"to":{"x":5394,"y":127,"z":-3},"result":"ok"}"#,
         ]
     );
     Ok(())

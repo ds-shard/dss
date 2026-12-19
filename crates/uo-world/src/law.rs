@@ -1,0 +1,658 @@
+//! Notoriety, crimes, murders and guards (RFC-0027).
+//!
+//! Who is a criminal, who attacked whom and who may loot a corpse are planner state, like the
+//! combat planner's swing clocks: never saved or logged, and a restart forgives every crime.
+//! The one lasting mark is a murder count, the `Murders` component, which only the logged
+//! `CountMurder` command raises, so a replay rebuilds it. The planner only decides: it hands
+//! back serials and the shard applies the commands and sends the packets.
+//!
+//! What a mobile looks like to a viewer ([`Law::notoriety`]) depends on the pair: someone who
+//! attacked you shows gray to you alone. So every packet that carries a notoriety byte is
+//! built per viewer.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use uo_ecsr::{EcsrWorld, MURDERER_COUNT, Temper};
+use uo_types::{Facet, Notoriety, Point3D, Serial};
+
+use crate::bodies::BodyKind;
+
+/// Ticks a criminal act keeps its doer a criminal: 2 minutes at 20 ticks a second, renewed by
+/// each new act (ModernUO `Mobile.ExpireCriminalDelay`).
+pub(crate) const CRIMINAL_TICKS: u64 = 2_400;
+/// Ticks an attack lets the two sides fight without crime: 2 minutes, renewed by each blow
+/// (ModernUO `Mobile.ExpireAggressorsDelay`).
+pub(crate) const AGGRESSION_TICKS: u64 = 2_400;
+/// Ticks after a blow between two people in which neither can flee through a moongate: 30
+/// seconds (ModernUO `SpellHelper.CombatHeatDelay`).
+pub(crate) const COMBAT_HEAT_TICKS: u64 = 600;
+/// Ticks guards can be called on someone after a crime in a guarded area: 15 seconds
+/// (ModernUO `GuardedRegion.GuardTimer`).
+pub(crate) const GUARD_CALL_TICKS: u64 = 300;
+/// How far from the caller "guards" reaches, in tiles (ModernUO `CallGuards`).
+pub(crate) const GUARD_CALL_RANGE: u16 = 14;
+/// The speech keyword the client sends for "guards" (ModernUO `0x0007`).
+pub(crate) const GUARDS_KEYWORD: u16 = 0x0007;
+
+/// A rectangle of a facet where guards answer a call (a town, RFC-0027). `x2` and `y2` are
+/// exclusive, as ModernUO's region rectangles.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuardedArea {
+    /// The town or place, for logs.
+    pub name: String,
+    /// The facet it lies in.
+    pub facet: Facet,
+    /// West edge, included.
+    pub x1: u16,
+    /// North edge, included.
+    pub y1: u16,
+    /// East edge, excluded.
+    pub x2: u16,
+    /// South edge, excluded.
+    pub y2: u16,
+}
+
+impl GuardedArea {
+    /// Whether `pos` on `facet` lies inside.
+    #[must_use]
+    pub fn contains(&self, facet: Facet, pos: Point3D) -> bool {
+        facet == self.facet
+            && pos.x >= self.x1
+            && pos.x < self.x2
+            && pos.y >= self.y1
+            && pos.y < self.y2
+    }
+
+    /// Britain on Felucca, as ModernUO's `regions.json` draws it: the city, its farms and the
+    /// road east, without the graveyard. The shard's guarded areas when its configuration
+    /// names none.
+    #[must_use]
+    pub fn britain() -> Vec<Self> {
+        [
+            (1416, 1498, 1740, 1777),
+            (1500, 1408, 1546, 1498),
+            (1385, 1538, 1416, 1777),
+            (1416, 1777, 1740, 1837),
+            (1385, 1777, 1416, 1907),
+            (1093, 1538, 1385, 1907),
+        ]
+        .into_iter()
+        .map(|(x1, y1, x2, y2)| Self {
+            name: "Britain".to_string(),
+            facet: Facet::Felucca,
+            x1,
+            y1,
+            x2,
+            y2,
+        })
+        .collect()
+    }
+}
+
+/// Whether `pos` on `facet` lies in any of `areas`.
+pub(crate) fn guarded(areas: &[GuardedArea], facet: Facet, pos: Point3D) -> bool {
+    areas.iter().any(|area| area.contains(facet, pos))
+}
+
+/// One mobile's attack on another, alive until `expires`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Aggression {
+    expires: u64,
+    /// Whether the attack was a crime: the victim was innocent to the attacker.
+    criminal: bool,
+}
+
+/// Who may loot a person's corpse without crime.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CorpseRights {
+    owner: Serial,
+    /// Whether the owner died innocent (neither criminal nor murderer).
+    innocent: bool,
+    /// Who was fighting the owner when it died.
+    aggressors: BTreeSet<Serial>,
+}
+
+/// What an attack did to the law.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Act {
+    /// The act was a crime.
+    pub criminal: bool,
+    /// Its doer was not a criminal before.
+    pub became_criminal: bool,
+    /// The two sides were not already at war: how they look to each other may change.
+    pub new_aggression: bool,
+}
+
+/// What ran out at a tick.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Expired {
+    /// Mobiles that stopped being criminals.
+    pub criminals: Vec<Serial>,
+    /// Pairs (attacker, defender) whose attack ran out.
+    pub aggressions: Vec<(Serial, Serial)>,
+    /// Mobiles guards can no longer be called on.
+    pub calls: Vec<Serial>,
+}
+
+/// The law planner (RFC-0027): crimes, attacks, corpses and guard calls, by serial.
+#[derive(Debug, Default)]
+pub(crate) struct Law {
+    criminal_until: BTreeMap<Serial, u64>,
+    aggressions: BTreeMap<(Serial, Serial), Aggression>,
+    corpses: BTreeMap<Serial, CorpseRights>,
+    callable_until: BTreeMap<Serial, u64>,
+}
+
+/// Whether `mobile` is a person: a player's character, not a creature. Only people commit
+/// crimes, are counted murders, and count them.
+pub(crate) fn is_person(world: &EcsrWorld, mobile: Serial) -> bool {
+    world.contains(mobile) && mobile.is_mobile() && world.creature(mobile).is_none()
+}
+
+/// Whether `mobile` is a murderer: [`MURDERER_COUNT`] murders or more.
+pub(crate) fn is_murderer(world: &EcsrWorld, mobile: Serial) -> bool {
+    world.murders(mobile) >= MURDERER_COUNT
+}
+
+impl Law {
+    /// Whether `mobile` is a criminal at `tick`.
+    pub(crate) fn is_criminal(&self, mobile: Serial, tick: u64) -> bool {
+        self.criminal_until
+            .get(&mobile)
+            .is_some_and(|&until| until > tick)
+    }
+
+    /// Whether `mobile` struck a person, or was struck by one, less than [`COMBAT_HEAT_TICKS`]
+    /// before `tick` (ModernUO `SpellHelper.CheckCombat`). Each blow renews an aggression, so
+    /// the last one fell [`AGGRESSION_TICKS`] before it expires.
+    pub(crate) fn in_combat_heat(&self, world: &EcsrWorld, mobile: Serial, tick: u64) -> bool {
+        self.aggressions
+            .iter()
+            .any(|(&(attacker, defender), aggression)| {
+                let other = if attacker == mobile {
+                    defender
+                } else if defender == mobile {
+                    attacker
+                } else {
+                    return false;
+                };
+                let last_blow = aggression.expires.saturating_sub(AGGRESSION_TICKS);
+                last_blow + COMBAT_HEAT_TICKS > tick && is_person(world, other)
+            })
+    }
+
+    /// How `target` looks to `viewer` at `tick` (ModernUO `MobileNotoriety`, without guilds,
+    /// factions or pets): red for a murderer or an aggressive creature, gray for a criminal,
+    /// for a creature that is not human, and for whoever is at war with the viewer, and blue
+    /// for anyone else, guards included. With no viewer (`None`), how it looks to a bystander.
+    pub(crate) fn notoriety(
+        &self,
+        world: &EcsrWorld,
+        viewer: Option<Serial>,
+        target: Serial,
+        tick: u64,
+    ) -> Notoriety {
+        let creature = world.creature(target);
+        if is_murderer(world, target)
+            || creature.is_some_and(|creature| creature.temper == Temper::Aggressive)
+        {
+            return Notoriety::Murderer;
+        }
+        if self.is_criminal(target, tick) {
+            return Notoriety::Criminal;
+        }
+        if creature.is_some()
+            && world
+                .mobile_snapshot(target)
+                .is_ok_and(|snapshot| BodyKind::of(snapshot.body) != BodyKind::Human)
+        {
+            return Notoriety::CanBeAttacked;
+        }
+        if let Some(viewer) = viewer
+            && viewer != target
+        {
+            let attacked_me = self
+                .aggressions
+                .get(&(target, viewer))
+                .is_some_and(|a| a.expires > tick);
+            let i_fight_it = self
+                .aggressions
+                .get(&(viewer, target))
+                .is_some_and(|a| a.expires > tick && !a.criminal);
+            if attacked_me || i_fight_it {
+                return Notoriety::CanBeAttacked;
+            }
+        }
+        Notoriety::Innocent
+    }
+
+    /// `attacker` picks a fight with, or swings at, `defender` at `tick` (ModernUO
+    /// `DoHarmful`). Attacking someone innocent to you is a crime, and a creature commits
+    /// none. The attack is remembered for [`AGGRESSION_TICKS`], renewed by each blow.
+    pub(crate) fn attack(
+        &mut self,
+        world: &EcsrWorld,
+        attacker: Serial,
+        defender: Serial,
+        tick: u64,
+    ) -> Act {
+        if attacker == defender || !is_person(world, attacker) || !world.contains(defender) {
+            return Act::default();
+        }
+        let criminal = self.notoriety(world, Some(attacker), defender, tick) == Notoriety::Innocent;
+        let key = (attacker, defender);
+        let before = self.aggressions.get(&key).filter(|a| a.expires > tick);
+        let new_aggression = before.is_none();
+        let aggression = Aggression {
+            expires: tick + AGGRESSION_TICKS,
+            criminal: criminal || before.is_some_and(|a| a.criminal),
+        };
+        self.aggressions.insert(key, aggression);
+        let became_criminal = criminal && self.commit_crime(attacker, tick);
+        Act {
+            criminal,
+            became_criminal,
+            new_aggression,
+        }
+    }
+
+    /// Makes `mobile` a criminal for [`CRIMINAL_TICKS`] from `tick`, and says whether it was
+    /// not one before.
+    fn commit_crime(&mut self, mobile: Serial, tick: u64) -> bool {
+        let was = self.is_criminal(mobile, tick);
+        self.criminal_until.insert(mobile, tick + CRIMINAL_TICKS);
+        !was
+    }
+
+    /// The people whose crime against `victim` was still fresh when it died at `tick`: each
+    /// gets a murder count (ModernUO's report-murder gump, reported for the victim). Only a
+    /// person's death counts. By ascending serial.
+    pub(crate) fn murderers_of(&self, world: &EcsrWorld, victim: Serial, tick: u64) -> Vec<Serial> {
+        if !is_person(world, victim) {
+            return Vec::new();
+        }
+        self.aggressions
+            .iter()
+            .filter(|&(&(attacker, defender), a)| {
+                defender == victim
+                    && attacker != victim
+                    && a.criminal
+                    && a.expires > tick
+                    && is_person(world, attacker)
+            })
+            .map(|(&(attacker, _), _)| attacker)
+            .collect()
+    }
+
+    /// `owner` died at `tick` and left `corpse`: remembers who may loot it without crime.
+    /// Call it before the murders are counted, so a fresh murderer still counts as innocent's
+    /// killer, not as a murderer's.
+    pub(crate) fn corpse_fell(
+        &mut self,
+        world: &EcsrWorld,
+        owner: Serial,
+        corpse: Serial,
+        tick: u64,
+    ) {
+        if !is_person(world, owner) {
+            return;
+        }
+        let innocent = !self.is_criminal(owner, tick) && !is_murderer(world, owner);
+        let aggressors = self
+            .aggressions
+            .iter()
+            .filter(|&(&(_, defender), a)| defender == owner && a.expires > tick)
+            .map(|(&(attacker, _), _)| attacker)
+            .collect();
+        self.corpses.insert(
+            corpse,
+            CorpseRights {
+                owner,
+                innocent,
+                aggressors,
+            },
+        );
+    }
+
+    /// `victim` died: every fight it was in is over. Returns the mobiles on the other side
+    /// of those fights, and the victim, whose looks to each other may change.
+    pub(crate) fn end_fights(&mut self, victim: Serial) -> BTreeSet<Serial> {
+        let mut changed = BTreeSet::new();
+        self.aggressions.retain(|&(attacker, defender), _| {
+            let ends = attacker == victim || defender == victim;
+            if ends {
+                changed.insert(attacker);
+                changed.insert(defender);
+            }
+            !ends
+        });
+        changed
+    }
+
+    /// `corpse` decayed or is gone.
+    pub(crate) fn corpse_gone(&mut self, corpse: Serial) {
+        self.corpses.remove(&corpse);
+    }
+
+    /// `looter` lifted something out of `corpse` at `tick`. Looting the corpse of someone who
+    /// died innocent is a crime, unless it is your own or you were fighting them (ModernUO
+    /// `CorpseNotoriety`, `Corpse.CheckLoot`). Returns the act, or `None` when it was no
+    /// crime.
+    pub(crate) fn loot(
+        &mut self,
+        world: &EcsrWorld,
+        looter: Serial,
+        corpse: Serial,
+        tick: u64,
+    ) -> Option<Act> {
+        let rights = self.corpses.get(&corpse)?;
+        let crime = rights.innocent
+            && rights.owner != looter
+            && !rights.aggressors.contains(&looter)
+            && is_person(world, looter);
+        if !crime {
+            return None;
+        }
+        let became_criminal = self.commit_crime(looter, tick);
+        Some(Act {
+            criminal: true,
+            became_criminal,
+            new_aggression: false,
+        })
+    }
+
+    /// Lets guards be called on `mobile` for [`GUARD_CALL_TICKS`] from `tick`, and says
+    /// whether they could not be before (ModernUO `CheckGuardCandidate`).
+    pub(crate) fn make_callable(&mut self, mobile: Serial, tick: u64) -> bool {
+        let was = self.is_callable(mobile, tick);
+        self.callable_until.insert(mobile, tick + GUARD_CALL_TICKS);
+        !was
+    }
+
+    /// Whether guards can be called on `mobile` at `tick` for a crime in a guarded area.
+    pub(crate) fn is_callable(&self, mobile: Serial, tick: u64) -> bool {
+        self.callable_until
+            .get(&mobile)
+            .is_some_and(|&until| until > tick)
+    }
+
+    /// Guards were called on `mobile`: its window closes.
+    pub(crate) fn called(&mut self, mobile: Serial) {
+        self.callable_until.remove(&mobile);
+    }
+
+    /// Drops what ran out at `tick`, and says what it was, each list by ascending serial.
+    pub(crate) fn expire(&mut self, tick: u64) -> Expired {
+        let mut expired = Expired::default();
+        self.criminal_until.retain(|&mobile, &mut until| {
+            let keep = until > tick;
+            if !keep {
+                expired.criminals.push(mobile);
+            }
+            keep
+        });
+        self.aggressions.retain(|&pair, a| {
+            let keep = a.expires > tick;
+            if !keep {
+                expired.aggressions.push(pair);
+            }
+            keep
+        });
+        self.callable_until.retain(|&mobile, &mut until| {
+            let keep = until > tick;
+            if !keep {
+                expired.calls.push(mobile);
+            }
+            keep
+        });
+        expired
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use super::*;
+    use uo_ecsr::Creature;
+
+    fn person(world: &mut EcsrWorld, name: &str, x: u16) -> Serial {
+        world
+            .spawn_mobile(
+                name,
+                None,
+                Facet::Felucca,
+                Point3D::new(x, 1600, 0),
+                Some(0x190),
+            )
+            .expect("spawn")
+    }
+
+    fn creature(world: &mut EcsrWorld, body: u16, temper: Temper) -> Serial {
+        let mobile = world
+            .spawn_mobile(
+                "a thing",
+                None,
+                Facet::Felucca,
+                Point3D::new(1500, 1600, 0),
+                Some(body),
+            )
+            .expect("spawn");
+        world
+            .set_creature(
+                mobile,
+                Creature {
+                    home: Point3D::new(1500, 1600, 0),
+                    range: 0,
+                    temper,
+                    damage: None,
+                },
+            )
+            .expect("creature");
+        mobile
+    }
+
+    #[test]
+    fn people_are_blue_monsters_red_animals_gray_and_guards_blue() {
+        let mut world = EcsrWorld::new();
+        let ann = person(&mut world, "Ann", 1495);
+        let bob = person(&mut world, "Bob", 1496);
+        let orc = creature(&mut world, 0x11, Temper::Aggressive);
+        let rabbit = creature(&mut world, 0xCD, Temper::Timid);
+        let guard = creature(&mut world, 0x190, Temper::Guard);
+        let law = Law::default();
+        let of = |target| law.notoriety(&world, Some(ann), target, 0);
+        assert_eq!(of(bob), Notoriety::Innocent);
+        assert_eq!(of(orc), Notoriety::Murderer);
+        assert_eq!(of(rabbit), Notoriety::CanBeAttacked);
+        assert_eq!(of(guard), Notoriety::Innocent);
+    }
+
+    #[test]
+    fn attacking_an_innocent_is_a_crime_and_fighting_back_is_not() {
+        let mut world = EcsrWorld::new();
+        let ann = person(&mut world, "Ann", 1495);
+        let bob = person(&mut world, "Bob", 1496);
+        let carl = person(&mut world, "Carl", 1497);
+        let mut law = Law::default();
+
+        let act = law.attack(&world, ann, bob, 10);
+        assert_eq!(
+            act,
+            Act {
+                criminal: true,
+                became_criminal: true,
+                new_aggression: true,
+            }
+        );
+        assert_eq!(
+            law.notoriety(&world, Some(bob), ann, 10),
+            Notoriety::Criminal
+        );
+        assert_eq!(
+            law.notoriety(&world, Some(carl), ann, 10),
+            Notoriety::Criminal
+        );
+        // Bob fights back: Ann is a criminal, so it is no crime.
+        let back = law.attack(&world, bob, ann, 11);
+        assert!(!back.criminal);
+        assert!(!law.is_criminal(bob, 11));
+        // Bob fought back, so Ann's next blow is no new crime, but the fight stays one: it
+        // still counts as a murder if Bob dies.
+        let again = law.attack(&world, ann, bob, 12);
+        assert_eq!(again, Act::default());
+        assert_eq!(law.murderers_of(&world, bob, 12), vec![ann]);
+
+        // The crime runs out first, then each side's attack, two minutes after its last blow.
+        let expired = law.expire(10 + CRIMINAL_TICKS);
+        assert_eq!(expired.criminals, vec![ann]);
+        assert!(expired.aggressions.is_empty());
+        assert_eq!(
+            law.expire(11 + AGGRESSION_TICKS).aggressions,
+            vec![(bob, ann)]
+        );
+        assert_eq!(
+            law.expire(12 + AGGRESSION_TICKS).aggressions,
+            vec![(ann, bob)]
+        );
+
+        // Once the crime ran out, Ann stays gray to Bob alone while her attack lasts.
+        let mut law2 = Law::default();
+        law2.attack(&world, ann, bob, 0);
+        law2.criminal_until.clear();
+        assert_eq!(
+            law2.notoriety(&world, Some(bob), ann, 1),
+            Notoriety::CanBeAttacked
+        );
+        assert_eq!(
+            law2.notoriety(&world, Some(carl), ann, 1),
+            Notoriety::Innocent
+        );
+        // Ann's crime does not make Bob attackable to Ann.
+        assert_eq!(
+            law2.notoriety(&world, Some(ann), bob, 1),
+            Notoriety::Innocent
+        );
+    }
+
+    #[test]
+    fn creatures_commit_no_crimes_and_attacking_one_is_none() {
+        let mut world = EcsrWorld::new();
+        let ann = person(&mut world, "Ann", 1495);
+        let orc = creature(&mut world, 0x11, Temper::Aggressive);
+        let guard = creature(&mut world, 0x190, Temper::Guard);
+        let mut law = Law::default();
+        assert_eq!(law.attack(&world, orc, ann, 0), Act::default());
+        assert!(!law.attack(&world, ann, orc, 0).criminal);
+        assert!(
+            law.attack(&world, ann, guard, 0).criminal,
+            "a guard is innocent"
+        );
+    }
+
+    #[test]
+    fn a_fresh_crime_against_a_dead_person_is_a_murder() {
+        let mut world = EcsrWorld::new();
+        let ann = person(&mut world, "Ann", 1495);
+        let bob = person(&mut world, "Bob", 1496);
+        let carl = person(&mut world, "Carl", 1497);
+        let orc = creature(&mut world, 0x11, Temper::Aggressive);
+        let mut law = Law::default();
+        law.attack(&world, ann, bob, 0);
+        law.attack(&world, carl, ann, 1); // no crime: Ann is a criminal
+        law.attack(&world, orc, bob, 1);
+        assert_eq!(law.murderers_of(&world, bob, 5), vec![ann]);
+        assert!(law.murderers_of(&world, ann, 5).is_empty());
+        assert!(
+            law.murderers_of(&world, bob, AGGRESSION_TICKS).is_empty(),
+            "a stale crime counts no murder"
+        );
+        assert!(law.murderers_of(&world, orc, 5).is_empty());
+    }
+
+    #[test]
+    fn looting_an_innocent_corpse_is_a_crime_except_for_its_killers() {
+        let mut world = EcsrWorld::new();
+        let ann = person(&mut world, "Ann", 1495);
+        let bob = person(&mut world, "Bob", 1496);
+        let carl = person(&mut world, "Carl", 1497);
+        let corpse = Serial::new(0x4000_0100);
+        let other = Serial::new(0x4000_0101);
+        let mut law = Law::default();
+        law.attack(&world, ann, bob, 0);
+        law.corpse_fell(&world, bob, corpse, 5);
+        assert_eq!(
+            law.loot(&world, ann, corpse, 6),
+            None,
+            "its killer loots freely"
+        );
+        assert_eq!(law.loot(&world, bob, corpse, 6), None, "its owner too");
+        let act = law.loot(&world, carl, corpse, 6).expect("a crime");
+        assert!(act.became_criminal);
+        assert_eq!(
+            law.loot(&world, carl, other, 6),
+            None,
+            "a corpse it never saw"
+        );
+
+        // A criminal's corpse is free to loot.
+        law.corpse_fell(&world, ann, other, 7);
+        let dave = person(&mut world, "Dave", 1498);
+        assert_eq!(law.loot(&world, dave, other, 8), None);
+        law.corpse_gone(corpse);
+        assert_eq!(law.loot(&world, dave, corpse, 9), None);
+    }
+
+    #[test]
+    fn a_guard_window_opens_once_and_closes() {
+        let mut law = Law::default();
+        let ann = Serial::new(1);
+        assert!(law.make_callable(ann, 0));
+        assert!(!law.make_callable(ann, 10), "a second crime only renews it");
+        assert!(law.is_callable(ann, 10 + GUARD_CALL_TICKS - 1));
+        assert_eq!(law.expire(10 + GUARD_CALL_TICKS).calls, vec![ann]);
+        assert!(law.make_callable(ann, 400));
+        law.called(ann);
+        assert!(!law.is_callable(ann, 401));
+    }
+
+    #[test]
+    fn britain_holds_the_birth_tile_and_not_the_graveyard() {
+        let areas = GuardedArea::britain();
+        assert!(guarded(
+            &areas,
+            Facet::Felucca,
+            Point3D::new(1495, 1629, 10)
+        ));
+        assert!(!guarded(
+            &areas,
+            Facet::Felucca,
+            Point3D::new(1367, 1474, 0)
+        ));
+        assert!(!guarded(
+            &areas,
+            Facet::Trammel,
+            Point3D::new(1495, 1629, 10)
+        ));
+    }
+
+    #[test]
+    fn a_blow_between_people_keeps_both_in_the_heat_of_battle_for_thirty_seconds() {
+        let mut world = EcsrWorld::new();
+        let ann = person(&mut world, "Ann", 1495);
+        let bob = person(&mut world, "Bob", 1496);
+        let carl = person(&mut world, "Carl", 1497);
+        let orc = creature(&mut world, 0x11, Temper::Aggressive);
+        let mut law = Law::default();
+
+        law.attack(&world, ann, bob, 100);
+        law.attack(&world, ann, orc, 100);
+        assert!(law.in_combat_heat(&world, ann, 100));
+        assert!(law.in_combat_heat(&world, bob, 100 + COMBAT_HEAT_TICKS - 1));
+        assert!(!law.in_combat_heat(&world, bob, 100 + COMBAT_HEAT_TICKS));
+        assert!(!law.in_combat_heat(&world, carl, 100));
+        // A fight with a creature is not one a gate refuses.
+        let mut law = Law::default();
+        law.attack(&world, ann, orc, 100);
+        assert!(!law.in_combat_heat(&world, ann, 100));
+    }
+}

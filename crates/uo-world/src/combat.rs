@@ -88,6 +88,8 @@ struct Fighter {
     stamina: u16,
     war_mode: bool,
     creature: bool,
+    /// A guard (RFC-0027): its every swing kills.
+    guard: bool,
     online: bool,
 }
 
@@ -104,6 +106,9 @@ impl Fighter {
             stamina: vitals.stam,
             war_mode: snapshot.war_mode,
             creature: world.creature(serial).is_some(),
+            guard: world
+                .creature(serial)
+                .is_some_and(|creature| creature.temper == Temper::Guard),
             // An offline character keeps its place but leaves the spatial grid.
             online: world
                 .player_character(serial)
@@ -138,8 +143,12 @@ impl Combat {
             if me.hits == 0 || !me.online || (!me.creature && !me.war_mode) {
                 continue;
             }
-            let target = Fighter::read(world, defender)
-                .filter(|target| target.online && target.hits > 0 && target.facet == me.facet);
+            let target = Fighter::read(world, defender).filter(|target| {
+                target.online
+                    && target.hits > 0
+                    && target.facet == me.facet
+                    && (!me.creature || world.hidden(defender).is_none())
+            });
             let distance = target
                 .as_ref()
                 .map(|target| target.pos.chebyshev_distance(me.pos));
@@ -186,11 +195,17 @@ impl Combat {
                     running: false,
                 }));
             }
+            // A guard never misses, and its blow takes every hit left (RFC-0027).
+            let damage = if me.guard {
+                Some(target.hits)
+            } else {
+                roll(world, attacker, defender, &weapon, tick)
+            };
             actions.push(Action::Swing {
                 attacker,
                 defender,
                 action: swing_action(me.body, &weapon),
-                damage: roll(world, attacker, defender, &weapon, tick),
+                damage,
             });
         }
         actions
@@ -225,6 +240,7 @@ impl Combat {
                     && prey.online
                     && prey.hits > 0
                     && world.dead(target).is_none()
+                    && world.hidden(target).is_none()
                     && prey.facet == me.facet
                     && prey.pos.chebyshev_distance(me.pos) <= AGGRO_RANGE
             })
@@ -234,6 +250,13 @@ impl Combat {
     /// Starts `corpse`'s decay clock at `tick`.
     pub(crate) fn corpse_fell(&mut self, corpse: Serial, tick: u64) {
         self.decay.insert((tick + CORPSE_DECAY, corpse));
+    }
+
+    /// Lets `corpse` decay at `tick`, at once: a guard's, so no one loots its plate
+    /// (RFC-0027).
+    pub(crate) fn decay_now(&mut self, corpse: Serial, tick: u64) {
+        self.decay.retain(|&(_, queued)| queued != corpse);
+        self.decay.insert((tick, corpse));
     }
 
     /// The corpses that decay at `tick`, by serial. The first call gives every corpse already in
