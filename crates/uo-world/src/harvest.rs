@@ -23,11 +23,11 @@ use uo_protocol::TargetFlags;
 use uo_types::{Facet, Layer, Point3D, SKILL_CAP, Serial};
 
 use crate::bodies::{self, BodyKind};
-use crate::containers;
 use crate::creatures::mix;
 use crate::items::ItemType;
 use crate::targeting::{Picked, Purpose};
 use crate::{ShardState, weight};
+use crate::{containers, crafting};
 
 /// Zero-based id of Lumberjacking.
 pub(crate) const LUMBERJACKING: u8 = 44;
@@ -420,8 +420,13 @@ pub(crate) fn swing_sound(resource: Resource, mobile: Serial, tick: u64) -> u16 
 }
 
 /// A tool a new character finds in its pack for a starting skill (ModernUO
-/// `CharacterCreation`): a pickaxe for Mining, a hatchet for Lumberjacking.
-pub(crate) const STARTER_TOOLS: [(u8, &str); 2] = [(MINING, "Pickaxe"), (LUMBERJACKING, "Hatchet")];
+/// `CharacterCreation`): a pickaxe for Mining, a hatchet for Lumberjacking, a saw for
+/// Carpentry.
+pub(crate) const STARTER_TOOLS: [(u8, &str); 3] = [
+    (MINING, "Pickaxe"),
+    (LUMBERJACKING, "Hatchet"),
+    (crafting::CARPENTRY, "Saw"),
+];
 
 /// The built-in item types of gathering: the resources and the starter tools, defined when the
 /// shard first needs them and the configuration does not define them.
@@ -462,7 +467,7 @@ impl ShardState {
         if self.world.is_item_type(item_type) {
             return true;
         }
-        let Some(t) = builtin_type(item_type) else {
+        let Some(t) = builtin_type(item_type).or_else(|| crafting::builtin_type(item_type)) else {
             return false;
         };
         self.apply_command(GameCommand::DefineItemType {
