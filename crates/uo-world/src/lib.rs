@@ -61,6 +61,7 @@ mod loot;
 pub mod metrics;
 pub mod minds;
 mod moongates;
+mod mounts;
 mod npcs;
 mod party;
 mod pets;
@@ -3332,6 +3333,9 @@ impl ShardState {
             return;
         };
         let creature = self.world.creature(defender);
+        let ridden = self
+            .mount_item_of(defender)
+            .zip(self.world.mount_of(defender));
         let Ok(corpse) = self.apply_command(GameCommand::Strike {
             attacker,
             defender,
@@ -3355,7 +3359,7 @@ impl ShardState {
             self.play_sound(&swinger, sound).await;
         }
         if let Some(corpse) = corpse {
-            self.fall(&struck, creature, corpse).await;
+            self.fall(&struck, creature, corpse, ridden).await;
             return;
         }
         if let Some(sound) = bodies::sounds(struck.body).hurt {
@@ -3379,9 +3383,20 @@ impl ShardState {
     /// `fallen` died and left `corpse` (RFC-0023 §6): a creature's corpse gets its loot (a
     /// guard's decays at once, RFC-0027), the law weighs the death, everyone around sees it,
     /// and a poison bar it carried is cleared. `fallen` is the mobile as it stood before the
-    /// blow; `creature` is what it was, if a creature.
-    async fn fall(&mut self, fallen: &MobileSnapshot, creature: Option<Creature>, corpse: Serial) {
+    /// blow; `creature` is what it was, if a creature; `ridden` is the mount item it wore and
+    /// the mount it rode, if it rode one: the rider fell off before it died (RFC-0032 §4).
+    async fn fall(
+        &mut self,
+        fallen: &MobileSnapshot,
+        creature: Option<Creature>,
+        corpse: Serial,
+        ridden: Option<(Serial, Serial)>,
+    ) {
         let mobile = fallen.serial;
+        if let Some((item, mount)) = ridden {
+            let viewers = self.sessions_near(fallen);
+            self.show_dismounted(&viewers, item, Some(mount)).await;
+        }
         if let Some(creature) = creature {
             self.fill_corpse(&creature, fallen, corpse);
         }
@@ -3448,6 +3463,7 @@ impl ShardState {
             self.harm(source, mobile).await;
         }
         let creature = self.world.creature(mobile);
+        let ridden = self.mount_item_of(mobile).zip(self.world.mount_of(mobile));
         let Ok(corpse) = self.apply_command(GameCommand::PoisonDamage { mobile, damage }) else {
             return;
         };
@@ -3464,7 +3480,7 @@ impl ShardState {
             }
         }
         if let Some(corpse) = corpse {
-            self.fall(&victim, creature, corpse).await;
+            self.fall(&victim, creature, corpse, ridden).await;
             return;
         }
         self.announce_hits(&victim).await;
@@ -4655,6 +4671,17 @@ impl ShardState {
                 self.open_container(session, serial).await;
             }
             return;
+        }
+        if !paperdoll && let Some(&own) = self.session_to_serial.get(&session) {
+            if serial == own && self.try_dismount(own).await {
+                return;
+            }
+            if serial != own
+                && self.visible_to(session, serial).is_some()
+                && self.try_mount(session, own, serial).await
+            {
+                return;
+            }
         }
         let target = if paperdoll {
             match self.session_to_serial.get(&session) {
@@ -12975,6 +13002,163 @@ mod tests {
             );
         }
         assert_eq!(state.world.creatures().len(), before, "nothing appeared");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_master_mounts_its_horse_by_double_click_and_gets_off_again() -> Result<(), String> {
+        let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+        let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+        let (tx, mut rx) = mpsc::channel(65_536);
+        let mut state = ShardState::new(
+            ShardConfig::default(),
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence {
+                db: Some(db),
+                world,
+                tick,
+            },
+        );
+        let session = SessionId(9);
+        state.sessions.entry(session).or_default().account = Some(7);
+        state
+            .handle_create_character(session, creation("Rider"))
+            .await;
+        let rider = *state
+            .session_to_serial
+            .get(&session)
+            .ok_or("the rider is in the world")?;
+        let me = state
+            .world
+            .mobile_snapshot(rider)
+            .map_err(|e| e.to_string())?;
+        let spawn = |name: &str, body: u16, dx: u16| GameCommand::SpawnCreature {
+            name: name.to_string(),
+            body,
+            hue: 0,
+            facet: me.facet,
+            at: Point3D::new(me.pos.x + dx, me.pos.y, me.pos.z),
+            home: Point3D::new(me.pos.x + dx, me.pos.y, me.pos.z),
+            range: 4,
+            temper: Temper::Calm,
+            stats: None,
+        };
+        let horse = state
+            .apply_command(spawn("a horse", 0x00C8, 3))
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("the horse's serial")?;
+        let sent = |rx: &mut mpsc::Receiver<NetCommand>| {
+            let mut packets = Vec::new();
+            while let Ok(command) = rx.try_recv() {
+                if let NetCommand::Send {
+                    session: to,
+                    packet,
+                } = command
+                    && to == session
+                {
+                    packets.push(packet);
+                }
+            }
+            packets
+        };
+        let said = |packets: &[ServerPacket], text: &str| {
+            packets.iter().any(
+                |packet| matches!(packet, ServerPacket::UnicodeMessage { text: t, .. } if t == text),
+            )
+        };
+        sent(&mut rx);
+
+        // Someone else's horse, then one too far away.
+        state.handle_double_click(session, horse, false).await;
+        assert!(said(&sent(&mut rx), "You don't own that mount."));
+        state
+            .apply_command(GameCommand::Tame {
+                tamer: rider,
+                creature: horse,
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        state
+            .apply_command(GameCommand::OrderPet {
+                master: rider,
+                pet: horse,
+                order: uo_ecsr::PetOrder::Stay,
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        state.handle_double_click(session, horse, false).await;
+        assert!(said(&sent(&mut rx), "That is too far away."));
+
+        // Next to it, the rider mounts: the horse leaves view and the rider wears it.
+        state
+            .apply_command(GameCommand::Teleport {
+                mobile: rider,
+                facet: me.facet,
+                to: Point3D::new(me.pos.x + 2, me.pos.y, me.pos.z),
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        sent(&mut rx);
+        state.handle_double_click(session, horse, false).await;
+        let packets = sent(&mut rx);
+        assert_eq!(state.world.ridden_by(horse), Some(rider));
+        assert!(packets.contains(&ServerPacket::RemoveEntity { serial: horse }));
+        assert!(packets.iter().any(|packet| matches!(
+            packet,
+            ServerPacket::WornItem { graphic: 0x3E9F, layer, mobile, .. }
+                if *layer == Layer::Mount && *mobile == rider
+        )));
+        assert!(
+            state
+                .pending
+                .iter()
+                .filter_map(|entry| entry.command.as_ref())
+                .any(|record| record.command
+                    == GameCommand::Mount {
+                        rider,
+                        mount: horse
+                    }),
+            "mounting is logged"
+        );
+        let item = state.mount_item_of(rider).ok_or("the mount item")?;
+
+        // Speech does not reach a ridden mount.
+        state
+            .handle_unicode_speech(
+                session,
+                0,
+                0x34,
+                3,
+                "ENU".to_string(),
+                "all come".to_string(),
+            )
+            .await;
+        assert_eq!(state.world.pet_order(horse), Some(uo_ecsr::PetOrder::Stay));
+
+        // Double-clicking oneself gets off, where the rider stands.
+        sent(&mut rx);
+        state.handle_double_click(session, rider, false).await;
+        let packets = sent(&mut rx);
+        assert_eq!(state.world.ridden_by(horse), None);
+        assert!(packets.contains(&ServerPacket::RemoveEntity { serial: item }));
+        let now = state
+            .world
+            .mobile_snapshot(rider)
+            .map_err(|e| e.to_string())?;
+        assert_eq!(
+            state
+                .world
+                .mobile_snapshot(horse)
+                .map_err(|e| e.to_string())?
+                .pos,
+            now.pos
+        );
+        // Not riding, it opens the paperdoll as before.
+        state.handle_double_click(session, rider, false).await;
+        assert!(
+            sent(&mut rx)
+                .iter()
+                .any(|packet| matches!(packet, ServerPacket::OpenPaperdoll { .. }))
+        );
         Ok(())
     }
 

@@ -43,11 +43,11 @@ The pet planner (`pets::Pets`) walks only controlled creatures, like the combat 
 
 ### 4. Mounts
 
-Horses, llamas and ostards are mountable (`taming::mount_item`, ModernUO's body to mount-item table). A living master double-clicks its own mountable pet within one tile and not already riding: `GameCommand::Mount { rider, mount }` (`CommandKind` 223) relates `(mount, RiddenBy, rider)`, takes the mount out of the spatial grid (like an offline character, it keeps its place) and gives the rider a worn mount item on layer `0x19` with the mount's graphic and name. ClassicUO draws the rider mounted and moves it at riding speed. Double-clicking oneself while riding dismounts: `GameCommand::Dismount { rider }` (`CommandKind` 224) deletes the mount item, drops the pair and puts the mount on the rider's tile facing its way. A rider dismounts when it dies; logging out keeps it mounted.
+Horses, llamas and ostards are mountable (`uo_ecsr::mount_item`, ModernUO's body to mount-item table). A living master double-clicks its own mountable pet within one tile and not already riding: `GameCommand::Mount { rider, mount }` (`CommandKind` 223) relates `(mount, RiddenBy, rider)`, takes the mount out of the spatial grid (like an offline character, it keeps its place) and gives the rider a worn mount item on layer `0x19` with the mount's graphic and name. ClassicUO draws the rider mounted and moves it at riding speed. Double-clicking oneself while riding dismounts: `GameCommand::Dismount { rider }` (`CommandKind` 224) deletes the mount item, drops the pair and puts the mount on the rider's tile facing its way. A rider dismounts when it dies (`kill` first gets it off, so the mount is not left in the corpse) or is deleted; logging out keeps it mounted. While ridden, the mount cannot be a combatant, hears no orders, is not walked by the pet planner and cannot be released. The default shard spawns two calm horses near the birth tile.
 
 ## Invariants
 
-1. Ownership, orders and riding change only through `Tame`, `OrderPet`, `ReleasePet`, `Mount` and `Dismount`, applied by `apply_command` and replayed by the command replay; a mount item and its `RiddenBy` pair always come and go together.
+1. Ownership, orders and riding change only through `Tame`, `OrderPet`, `ReleasePet`, `Mount` and `Dismount` (and a rider's death or deletion, which dismounts it), applied by `apply_command` and replayed by the command replay; a mount item and its `RiddenBy` pair always come and go together.
 2. The pet and taming planners' work each tick is proportional to the controlled creatures and the tamings in progress, never to the creatures in the world.
 3. A ridden mount is never in the spatial grid, never planned, never attacked.
 

@@ -76,8 +76,9 @@ impl CommandRules<'_> {
 /// Applies `command` to `world` and returns the mobile it created
 /// ([`GameCommand::EnterWorld`], [`GameCommand::CreateCharacter`] or
 /// [`GameCommand::SpawnCreature`]) or the item it placed ([`GameCommand::SpawnItem`],
-/// [`GameCommand::GiveWornItem`]) or the stack it filled ([`GameCommand::Gather`]) or the stack it
-/// made ([`GameCommand::Craft`]), if any.
+/// [`GameCommand::GiveWornItem`]) or the stack it filled ([`GameCommand::Gather`]), the stack it
+/// made ([`GameCommand::Craft`]), the mount item it put on ([`GameCommand::Mount`]) or the mount
+/// it put down ([`GameCommand::Dismount`]), if any.
 /// A rejected command leaves the world unchanged, except that a terrain step the world refuses
 /// halfway may already have turned the mobile.
 pub(crate) fn execute(
@@ -476,6 +477,14 @@ pub(crate) fn execute(
         GameCommand::ReleasePet { master, pet } => world
             .release_pet_of(*master, *pet)
             .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::Mount { rider, mount } => world
+            .mount(*rider, *mount)
+            .map(Some)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::Dismount { rider } => world
+            .dismount(*rider)
+            .map(Some)
             .map_err(|err| failed(command, &err)),
         GameCommand::Poison { mobile, level, .. } => {
             poison(world, *mobile, *level).map_err(|err| failed(command, &err))?;

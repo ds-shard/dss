@@ -601,6 +601,19 @@ pub enum GameCommand {
         /// The pet released.
         pet: Serial,
     },
+    /// `rider` mounts its pet `mount` (RFC-0032 §4) and wears the mount item. Refused unless
+    /// `mount` is a living, rideable pet of the living `rider` and neither already rides.
+    Mount {
+        /// Who mounts.
+        rider: Serial,
+        /// The pet ridden.
+        mount: Serial,
+    },
+    /// `rider` gets off its mount, which stands on the rider's tile (RFC-0032 §4).
+    Dismount {
+        /// Who dismounts.
+        rider: Serial,
+    },
     /// Spawns a Mirror Spirit entity at congruent coordinates `at` in `mirror_facet` (RFC-0006 B4).
     SpawnMirrorSpirit {
         /// Spirit name shown on click/inspection.
@@ -1106,6 +1119,7 @@ impl GameCommand {
             Self::CountMurder { murderer, .. } => Some(*murderer),
             Self::Tame { tamer, .. } => Some(*tamer),
             Self::OrderPet { master, .. } | Self::ReleasePet { master, .. } => Some(*master),
+            Self::Mount { rider, .. } | Self::Dismount { rider } => Some(*rider),
             Self::Restore { actor, .. }
             | Self::Poison { actor, .. }
             | Self::CurePoison { actor, .. } => Some(*actor),
@@ -1311,6 +1325,18 @@ mod tests {
                 pet: Serial::new(8)
             }
             .actor(),
+            Some(mobile)
+        );
+        assert_eq!(
+            GameCommand::Mount {
+                rider: mobile,
+                mount: Serial::new(8)
+            }
+            .actor(),
+            Some(mobile)
+        );
+        assert_eq!(
+            GameCommand::Dismount { rider: mobile }.actor(),
             Some(mobile)
         );
         assert_eq!(

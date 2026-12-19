@@ -521,7 +521,7 @@ fn step(
         }
         60 => {
             // Taming relates the creature to its master; an order changes a pet's component.
-            match rng.below(5) {
+            match rng.below(7) {
                 0 => w.tame(mobile, mobile2).is_ok(),
                 1 => {
                     let order =
@@ -534,6 +534,8 @@ fn step(
                     w.order_pet(mobile2, mobile, order).is_ok()
                 }
                 3 => w.release_pet_of(mobile2, mobile).is_ok(),
+                4 => w.mount(mobile2, mobile).is_ok(),
+                5 => w.dismount(mobile2).is_ok(),
                 _ => {
                     let _ = w.pets_of(mobile2);
                     false
@@ -1469,4 +1471,82 @@ fn a_tamed_creature_follows_its_master_and_replays() {
     assert!(w.pets().is_empty());
     let replayed = replay(&before_release, &w.drain_facts());
     assert_eq!(replayed.snapshot(), w.snapshot());
+}
+
+#[test]
+fn a_rider_mounts_its_horse_and_gets_off_and_both_replay() {
+    let mut w = EcsrWorld::new();
+    w.set_fact_recording(true);
+    let start = w.snapshot();
+    let home = Point3D { x: 30, y: 30, z: 0 };
+    let ann = w
+        .spawn_mobile("Ann", None, Facet::Felucca, home, None)
+        .expect("player");
+    let horse = w
+        .spawn_mobile("a horse", None, Facet::Felucca, home, Some(0x00C8))
+        .expect("horse");
+    let dog = w
+        .spawn_mobile("a dog", None, Facet::Felucca, home, Some(0x00D9))
+        .expect("dog");
+    let calm = Creature {
+        home,
+        range: 5,
+        temper: Temper::Calm,
+        damage: None,
+    };
+    for pet in [horse, dog] {
+        w.set_creature(pet, calm).expect("a creature");
+    }
+    assert!(w.mount(ann, horse).is_err(), "only her own pet");
+    w.tame(horse, ann).expect("Ann tames the horse");
+    w.tame(dog, ann).expect("Ann tames the dog");
+    assert!(w.mount(ann, dog).is_err(), "a dog cannot be ridden");
+
+    let item = w.mount(ann, horse).expect("Ann mounts");
+    assert_eq!(w.ridden_by(horse), Some(ann));
+    assert_eq!(w.mount_of(ann), Some(horse));
+    assert_eq!(w.item_graphic(item), Ok(0x3E9F));
+    assert!(
+        w.equipped_items(ann)
+            .expect("Ann")
+            .contains(&(item, Layer::Mount))
+    );
+    assert!(
+        !w.mobiles_in_range(Facet::Felucca, home, 2).contains(&horse),
+        "a ridden mount leaves the grid"
+    );
+    assert!(w.mount(ann, horse).is_err(), "one ride at a time");
+    assert!(
+        w.set_combatant(dog, Some(horse)).is_err(),
+        "a ridden mount is never attacked"
+    );
+    assert!(w.release_pet(horse).is_err(), "a ridden pet is not let go");
+
+    let there = Point3D { x: 33, y: 31, z: 0 };
+    w.set_mobile_position(ann, Facet::Felucca, there)
+        .expect("Ann rides away");
+    assert_eq!(w.dismount(ann), Ok(horse));
+    assert_eq!(w.ridden_by(horse), None);
+    assert!(!w.contains(item), "the mount item is gone");
+    assert_eq!(w.mobile_snapshot(horse).expect("horse").pos, there);
+    assert!(
+        w.mobiles_in_range(Facet::Felucca, there, 0)
+            .contains(&horse)
+    );
+    assert!(w.dismount(ann).is_err(), "nothing left to get off");
+
+    // A rider who dies falls off first, so the mount is not left in the corpse.
+    w.mount(ann, horse).expect("Ann mounts again");
+    let corpse = w.kill(ann).expect("Ann dies");
+    assert_eq!(w.ridden_by(horse), None);
+    assert!(
+        w.items_in_container(corpse)
+            .expect("corpse")
+            .iter()
+            .all(|&inside| w.item_graphic(inside) != Ok(0x3E9F))
+    );
+
+    let replayed = replay(&start, &w.drain_facts());
+    assert_eq!(replayed.snapshot(), w.snapshot());
+    assert_eq!(replayed.ridden_by(horse), None);
 }
