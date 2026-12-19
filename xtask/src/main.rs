@@ -6,7 +6,9 @@
 //! - `cargo xtask check [--skip-smoke]` — full local === CI parity gate
 //! - `cargo xtask swarm route|record|calibrate` — confidence-gated worker routing (RFC-0011)
 //! - `cargo xtask perf --base <rev> [--head <rev>] [--scenario <name>]...` — compare two revisions under load (RFC-0022)
+//! - `cargo xtask fuzz [target]... [--time <secs>] [--build-only]` — libFuzzer targets for the wire layers (`fuzz/`)
 
+mod fuzz;
 mod perf;
 mod swarm;
 
@@ -38,8 +40,9 @@ fn main() -> ExitCode {
         "check" => run_check(&root, skip_smoke),
         "swarm" => swarm::run(&args[1..]),
         "perf" => perf::run_perf(&root, &args[1..]),
+        "fuzz" => fuzz::run_fuzz(&root, &args[1..]),
         other => Err(format!(
-            "unknown xtask command '{other}'. Expected: check [--skip-smoke] | guards | smoke | swarm | perf"
+            "unknown xtask command '{other}'. Expected: check [--skip-smoke] | guards | smoke | swarm | perf | fuzz"
         )),
     };
 
