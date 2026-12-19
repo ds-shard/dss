@@ -29,8 +29,12 @@ if [ "$mode" = add ]; then
 fi
 
 verdict() {
-  gh pr view "$pr" --json state,isDraft,mergeable,labels,statusCheckRollup,baseRefName | python3 -c '
-import json, sys
+  local json behind
+  json=$(gh pr view "$pr" --json state,isDraft,mergeable,labels,statusCheckRollup,baseRefName,headRefOid)
+  # Commits on main the head lacks: land.yml lands only a head that holds main's tip.
+  behind=$(gh api "repos/{owner}/{repo}/compare/$(python3 -c 'import json,sys; print(json.load(sys.stdin)["headRefOid"])' <<<"$json")...main" --jq .ahead_by 2>/dev/null || echo 0)
+  BEHIND=$behind python3 -c '
+import json, os, sys
 p = json.load(sys.stdin)
 labels = {l["name"] for l in p["labels"]}
 if p["state"] == "MERGED": print("0 merged"); sys.exit()
@@ -41,13 +45,14 @@ blocking = labels & {"incomplete", "hold"}
 if blocking: print("3 blocked by label: " + ", ".join(sorted(blocking))); sys.exit()
 if p["baseRefName"] != "main": print("3 stacked on " + p["baseRefName"] + ": land.yml lands only PRs on main; once the base lands, gh pr edit <n> --base main and merge origin/main"); sys.exit()
 if p["mergeable"] == "CONFLICTING": print("3 conflict: merge origin/main into the branch (no rebase, no force-push)"); sys.exit()
+if p["state"] == "OPEN" and int(os.environ.get("BEHIND") or 0) > 0: print("3 behind main by " + os.environ["BEHIND"] + " commit(s): merge origin/main into the branch so its checks run on what would land"); sys.exit()
 failed = [c.get("name") or c.get("context") for c in p["statusCheckRollup"]
           if (c.get("conclusion") or c.get("state") or "").upper() in ("FAILURE", "ERROR", "TIMED_OUT", "CANCELLED")]
 if failed: print("3 failed checks: " + ", ".join(failed)); sys.exit()
 pending = [c.get("name") or c.get("context") for c in p["statusCheckRollup"]
            if (c.get("status") or "").upper() not in ("COMPLETED", "") or (c.get("state") or "").upper() == "PENDING"]
 print("1 waiting on: " + (", ".join(pending) if pending else "land.yml merge"))
-'
+' <<<"$json"
 }
 
 if [ "$mode" = status ]; then
