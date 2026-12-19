@@ -63,12 +63,14 @@ pub mod minds;
 mod moongates;
 mod npcs;
 mod party;
+mod pets;
 mod poison;
 mod regen;
 mod regions;
 mod replay;
 mod sky;
 mod stacks;
+mod taming;
 mod targeting;
 mod teleporters;
 mod trade;
@@ -698,6 +700,10 @@ struct ShardState {
     poisons: poison::Poisons,
     /// Bandages being applied (basic parity front 8): never saved.
     bandaging: healing::Bandaging,
+    /// Tamings under way (RFC-0032): never saved.
+    taming: taming::Taming,
+    /// When each pet steps next (RFC-0032): never saved.
+    pets: pets::Pets,
     /// Harvest banks and harvests under way (RFC-0028 §1): never saved.
     harvesting: harvest::Harvesting,
     /// Craft menus open and crafts under way (RFC-0028 §3): never saved.
@@ -817,6 +823,8 @@ impl ShardState {
             regen: regen::Regen::default(),
             poisons: poison::Poisons::default(),
             bandaging: healing::Bandaging::default(),
+            taming: taming::Taming::default(),
+            pets: pets::Pets::default(),
             harvesting: harvest::Harvesting::default(),
             crafting: crafting::Crafting::default(),
             targets: BTreeMap::new(),
@@ -1216,6 +1224,7 @@ impl ShardState {
         self.metrics.lap("poison", &mut lap);
         self.run_targets().await;
         self.run_bandages().await;
+        self.run_taming().await;
         self.run_harvests().await;
         self.run_crafts().await;
         self.run_hunger();
@@ -2866,6 +2875,20 @@ impl ShardState {
             for command in creatures::step_commands(&self.world, step) {
                 if self.apply_command(command).is_err() {
                     self.wander.refused(mobile, tick);
+                    break;
+                }
+            }
+            self.announce_move(mobile, &in_view_before).await;
+        }
+        for step in self.pets.due(&self.world, tick) {
+            let mobile = step.mobile;
+            let in_view_before = self
+                .world
+                .mobile_snapshot(mobile)
+                .map(|before| self.others_in_view(&before))
+                .unwrap_or_default();
+            for command in creatures::step_commands(&self.world, step) {
+                if self.apply_command(command).is_err() {
                     break;
                 }
             }
@@ -4814,7 +4837,12 @@ impl ShardState {
     /// Redraws each of `mobiles` (`0x77`) for everyone who sees it, its own player included,
     /// after its notoriety may have changed (RFC-0027).
     async fn refresh_notoriety(&self, mobiles: &BTreeSet<Serial>) {
-        for &mobile in mobiles {
+        // A pet looks like its master (RFC-0032 §1), so it is redrawn with it.
+        let mobiles: BTreeSet<Serial> = mobiles
+            .iter()
+            .flat_map(|&mobile| std::iter::once(mobile).chain(self.world.pets_of(mobile)))
+            .collect();
+        for &mobile in &mobiles {
             let Ok(snapshot) = self.world.mobile_snapshot(mobile) else {
                 continue;
             };
@@ -12765,6 +12793,192 @@ mod tests {
             );
         }
         assert_eq!(state.world.creatures().len(), before, "nothing appeared");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_tamer_tames_a_horse_that_then_follows_it() -> Result<(), String> {
+        let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+        let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+        let (tx, mut rx) = mpsc::channel(65_536);
+        let mut state = ShardState::new(
+            ShardConfig::default(),
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence {
+                db: Some(db),
+                world,
+                tick,
+            },
+        );
+        let session = SessionId(9);
+        state.sessions.entry(session).or_default().account = Some(7);
+        state
+            .handle_create_character(session, creation("Tamer"))
+            .await;
+        let tamer = *state
+            .session_to_serial
+            .get(&session)
+            .ok_or("the tamer is in the world")?;
+        let me = state
+            .world
+            .mobile_snapshot(tamer)
+            .map_err(|e| e.to_string())?;
+        let mut skills = state.world.skills_of(tamer).map_err(|e| e.to_string())?;
+        skills.0[usize::from(taming::ANIMAL_TAMING)].base = 1000;
+        state
+            .world
+            .set_skills(tamer, skills)
+            .map_err(|e| e.to_string())?;
+        let spawn = |name: &str, body: u16, dx: u16| GameCommand::SpawnCreature {
+            name: name.to_string(),
+            body,
+            hue: 0,
+            facet: me.facet,
+            at: Point3D::new(me.pos.x + dx, me.pos.y, me.pos.z),
+            home: Point3D::new(me.pos.x + dx, me.pos.y, me.pos.z),
+            range: 4,
+            temper: Temper::Calm,
+            stats: None,
+        };
+        let horse = state
+            .apply_command(spawn("a horse", 0x00C8, 1))
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("the horse's serial")?;
+        let daemon = state
+            .apply_command(spawn("a daemon", 0x0009, 2))
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("the daemon's serial")?;
+        let sent = |rx: &mut mpsc::Receiver<NetCommand>| {
+            let mut packets = Vec::new();
+            while let Ok(command) = rx.try_recv() {
+                if let NetCommand::Send {
+                    session: to,
+                    packet,
+                } = command
+                    && to == session
+                {
+                    packets.push(packet);
+                }
+            }
+            packets
+        };
+        let said = |packets: &[ServerPacket], text: &str| {
+            packets.iter().any(
+                |packet| matches!(packet, ServerPacket::UnicodeMessage { text: t, .. } if t == text),
+            )
+        };
+        let cursor_of = |packets: &[ServerPacket]| {
+            packets.iter().find_map(|packet| match packet {
+                ServerPacket::TargetCursor { cursor, .. } => Some(*cursor),
+                _ => None,
+            })
+        };
+        let pick = |cursor: u32, serial: Serial| ClientPacket::TargetResponse {
+            cursor_type: uo_protocol::TARGET_OBJECT,
+            cursor,
+            flags: 0,
+            serial,
+            x: 0,
+            y: 0,
+            z: 0,
+            graphic: 0,
+        };
+        sent(&mut rx);
+
+        // A daemon cannot be tamed.
+        state
+            .handle_use_skill(session, u16::from(taming::ANIMAL_TAMING))
+            .await;
+        let packets = sent(&mut rx);
+        assert!(said(&packets, "Tame which animal?"));
+        let cursor = cursor_of(&packets).ok_or("a target cursor")?;
+        state
+            .handle_target_response(session, pick(cursor, daemon))
+            .await;
+        assert!(said(&sent(&mut rx), "You can't tame that!"));
+
+        // The horse is tamed after a few rounds of coaxing.
+        state.tick += hiding::SKILL_DELAY_TICKS;
+        state
+            .handle_use_skill(session, u16::from(taming::ANIMAL_TAMING))
+            .await;
+        let cursor = cursor_of(&sent(&mut rx)).ok_or("a target cursor")?;
+        state
+            .handle_target_response(session, pick(cursor, horse))
+            .await;
+        assert!(said(&sent(&mut rx), "You start to tame the creature."));
+        let mut tamed = false;
+        for _ in 0..(taming::ROUND_TICKS * u64::from(taming::MAX_ROUNDS)) {
+            state.tick += 1;
+            state.run_taming().await;
+            if said(&sent(&mut rx), "It seems to accept you as master.") {
+                tamed = true;
+                break;
+            }
+        }
+        assert!(tamed, "a grandmaster always tames a horse");
+        assert_eq!(state.world.controlled_by(horse), Some(tamer));
+        assert_eq!(
+            state.world.pet_order(horse),
+            Some(uo_ecsr::PetOrder::Follow(tamer))
+        );
+        assert!(
+            state
+                .pending
+                .iter()
+                .filter_map(|entry| entry.command.as_ref())
+                .any(|record| record.command
+                    == GameCommand::Tame {
+                        tamer,
+                        creature: horse
+                    }),
+            "taming is logged"
+        );
+
+        // A tamed animal cannot be tamed again.
+        state.tick += hiding::SKILL_DELAY_TICKS;
+        state
+            .handle_use_skill(session, u16::from(taming::ANIMAL_TAMING))
+            .await;
+        let cursor = cursor_of(&sent(&mut rx)).ok_or("a target cursor")?;
+        state
+            .handle_target_response(session, pick(cursor, horse))
+            .await;
+        assert!(said(&sent(&mut rx), "That animal looks tame already."));
+
+        // The horse follows its master once it falls behind.
+        for _ in 0..3 {
+            state
+                .apply_command(GameCommand::Move {
+                    mobile: tamer,
+                    direction: Direction::West,
+                    running: false,
+                })
+                .map_err(|e| format!("{e:?}"))?;
+        }
+        let before = state
+            .world
+            .mobile_snapshot(horse)
+            .map_err(|e| e.to_string())?
+            .pos;
+        for _ in 0..(creatures::STEP_PERIOD * 4) {
+            state.tick += 1;
+            state.run_creatures().await;
+        }
+        let after = state
+            .world
+            .mobile_snapshot(horse)
+            .map_err(|e| e.to_string())?
+            .pos;
+        let master = state
+            .world
+            .mobile_snapshot(tamer)
+            .map_err(|e| e.to_string())?
+            .pos;
+        assert!(after.x < before.x, "the horse walked west");
+        assert!(after.chebyshev_distance(master) <= pets::FOLLOW_DISTANCE);
         Ok(())
     }
 }

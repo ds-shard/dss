@@ -465,6 +465,10 @@ pub(crate) fn execute(
             .despawn_creature(*mobile)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::Tame { tamer, creature } => world
+            .tame(*creature, *tamer)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::Poison { mobile, level, .. } => {
             poison(world, *mobile, *level).map_err(|err| failed(command, &err))?;
             Ok(None)

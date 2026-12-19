@@ -20,7 +20,7 @@ use uo_ecsr::{
     Crisis, CrisisStage, DamageRange, Dead, EquipSlot, Facing, HUNGER_MAX, Hidden, Hue, Hunger,
     LiftOrigin, MATERIAL_SCALE_MAX, MAX_SEAL_QUALITY, MarkKind, MaterialProps, MaterialState, Mind,
     MindTier, MirrorPhase, MirrorSpirit, Murders, Name, OPINION_MAX, OPINION_MIN, POISON_LEVEL_MAX,
-    PlayerCharacter, Poisoned, Position, RelationData, RelationKind, SkillValue, Skills,
+    PetOrder, PlayerCharacter, Poisoned, Position, RelationData, RelationKind, SkillValue, Skills,
     SnapshotComponent, StatLocks, Stats, Temper, TerrainMark, Vitals, WarMode, Weight,
 };
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, SKILL_COUNT, Serial, SkillLock};
@@ -467,6 +467,16 @@ struct StatLocksJson {
 #[serde(deny_unknown_fields)]
 struct HiddenJson {
     stealth_steps: u16,
+}
+
+/// `{"order": "follow", "target": "0x00000001"}`: a tamed creature's standing order
+/// (RFC-0032); `target` is left out for the orders that take none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PetOrderJson {
+    order: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    target: Option<String>,
 }
 
 /// `{"home": {"x": 1495, "y": 1629, "z": 10}, "range": 8, "temper": "timid"}`; `temper` is
@@ -983,6 +993,31 @@ impl ComponentJson for HiddenJson {
     }
 }
 
+impl ComponentJson for PetOrderJson {
+    type Domain = PetOrder;
+
+    fn from_domain(value: &PetOrder) -> Self {
+        Self {
+            order: value.as_str().to_string(),
+            target: value.target().map(|target| target.to_string()),
+        }
+    }
+
+    fn into_domain(self, context: &str) -> Result<PetOrder, DbError> {
+        let target = self
+            .target
+            .as_deref()
+            .map(|target| parse_serial(target, context))
+            .transpose()?;
+        PetOrder::from_parts(&self.order, target).ok_or_else(|| {
+            DbError::invalid(
+                context,
+                format_args!("pet order {:?} with target {target:?}", self.order),
+            )
+        })
+    }
+}
+
 impl ComponentJson for MurdersJson {
     type Domain = Murders;
 
@@ -1401,6 +1436,7 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::Hunger(value) => encode::<HungerJson>(value),
         SnapshotComponent::StatLocks(value) => encode::<StatLocksJson>(value),
         SnapshotComponent::Hidden(value) => encode::<HiddenJson>(value),
+        SnapshotComponent::PetOrder(value) => encode::<PetOrderJson>(value),
         SnapshotComponent::Poisoned(value) => encode::<PoisonedJson>(value),
     }
 }
@@ -1462,6 +1498,7 @@ pub(crate) fn decode_component(
         "Hunger" => decode::<HungerJson>(json, context).map(SnapshotComponent::Hunger),
         "StatLocks" => decode::<StatLocksJson>(json, context).map(SnapshotComponent::StatLocks),
         "Hidden" => decode::<HiddenJson>(json, context).map(SnapshotComponent::Hidden),
+        "PetOrder" => decode::<PetOrderJson>(json, context).map(SnapshotComponent::PetOrder),
         "Poisoned" => decode::<PoisonedJson>(json, context).map(SnapshotComponent::Poisoned),
         other => Err(DbError::invalid(
             context,
@@ -1904,6 +1941,14 @@ mod tests {
                 r#"{"stealth_steps":4}"#,
             ),
             (
+                SnapshotComponent::PetOrder(PetOrder::Follow(Serial::new(0x0000_0001))),
+                r#"{"order":"follow","target":"0x00000001"}"#,
+            ),
+            (
+                SnapshotComponent::PetOrder(PetOrder::Stay),
+                r#"{"order":"stay"}"#,
+            ),
+            (
                 SnapshotComponent::Poisoned(Poisoned { level: 3 }),
                 r#"{"level":3}"#,
             ),
@@ -1947,6 +1992,7 @@ mod tests {
                 "MirrorSpirit",
                 "Murders",
                 "Name",
+                "PetOrder",
                 "Poisoned",
                 "Position",
                 "Stats",

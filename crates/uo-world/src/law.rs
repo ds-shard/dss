@@ -181,10 +181,12 @@ impl Law {
             })
     }
 
-    /// How `target` looks to `viewer` at `tick` (ModernUO `MobileNotoriety`, without guilds,
-    /// factions or pets): red for a murderer or an aggressive creature, gray for a criminal,
-    /// for a creature that is not human, and for whoever is at war with the viewer, and blue
-    /// for anyone else, guards included. With no viewer (`None`), how it looks to a bystander.
+    /// How `target` looks to `viewer` at `tick` (ModernUO `MobileNotoriety`, without guilds
+    /// or factions): red for a murderer or an aggressive creature, gray for a criminal, for a
+    /// creature that is not human, and for whoever is at war with the viewer, and blue for
+    /// anyone else, guards included. A tamed creature looks like its master (RFC-0032 §1),
+    /// unless it is at war with the viewer itself. With no viewer (`None`), how it looks to a
+    /// bystander.
     pub(crate) fn notoriety(
         &self,
         world: &EcsrWorld,
@@ -192,6 +194,15 @@ impl Law {
         target: Serial,
         tick: u64,
     ) -> Notoriety {
+        if let Some(master) = world.controlled_by(target)
+            && master != target
+            && world.controlled_by(master).is_none()
+        {
+            if self.at_war(viewer, target, tick) {
+                return Notoriety::CanBeAttacked;
+            }
+            return self.notoriety(world, viewer, master, tick);
+        }
         let creature = world.creature(target);
         if is_murderer(world, target)
             || creature.is_some_and(|creature| creature.temper == Temper::Aggressive)
@@ -208,27 +219,32 @@ impl Law {
         {
             return Notoriety::CanBeAttacked;
         }
-        if let Some(viewer) = viewer
-            && viewer != target
-        {
-            let attacked_me = self
-                .aggressions
-                .get(&(target, viewer))
-                .is_some_and(|a| a.expires > tick);
-            let i_fight_it = self
-                .aggressions
-                .get(&(viewer, target))
-                .is_some_and(|a| a.expires > tick && !a.criminal);
-            if attacked_me || i_fight_it {
-                return Notoriety::CanBeAttacked;
-            }
+        if self.at_war(viewer, target, tick) {
+            return Notoriety::CanBeAttacked;
         }
         Notoriety::Innocent
     }
 
+    /// Whether `target` attacked `viewer`, or `viewer` fights `target` without a crime, and
+    /// the aggression is still fresh at `tick`.
+    fn at_war(&self, viewer: Option<Serial>, target: Serial, tick: u64) -> bool {
+        let Some(viewer) = viewer.filter(|&viewer| viewer != target) else {
+            return false;
+        };
+        let attacked_me = self
+            .aggressions
+            .get(&(target, viewer))
+            .is_some_and(|a| a.expires > tick);
+        let i_fight_it = self
+            .aggressions
+            .get(&(viewer, target))
+            .is_some_and(|a| a.expires > tick && !a.criminal);
+        attacked_me || i_fight_it
+    }
+
     /// `attacker` picks a fight with, or swings at, `defender` at `tick` (ModernUO
-    /// `DoHarmful`). Attacking someone innocent to you is a crime, and a creature commits
-    /// none. The attack is remembered for [`AGGRESSION_TICKS`], renewed by each blow.
+    /// `DoHarmful`). Attacking someone innocent to you is a crime, unless it is your own pet,
+    /// and a creature commits none. The attack is remembered for [`AGGRESSION_TICKS`], renewed by each blow.
     pub(crate) fn attack(
         &mut self,
         world: &EcsrWorld,
@@ -239,7 +255,8 @@ impl Law {
         if attacker == defender || !is_person(world, attacker) || !world.contains(defender) {
             return Act::default();
         }
-        let criminal = self.notoriety(world, Some(attacker), defender, tick) == Notoriety::Innocent;
+        let criminal = self.notoriety(world, Some(attacker), defender, tick) == Notoriety::Innocent
+            && world.controlled_by(defender) != Some(attacker);
         let key = (attacker, defender);
         let before = self.aggressions.get(&key).filter(|a| a.expires > tick);
         let new_aggression = before.is_none();
@@ -465,6 +482,38 @@ mod tests {
         assert_eq!(of(orc), Notoriety::Murderer);
         assert_eq!(of(rabbit), Notoriety::CanBeAttacked);
         assert_eq!(of(guard), Notoriety::Innocent);
+    }
+
+    #[test]
+    fn a_pet_looks_like_its_master_and_harming_it_is_like_harming_its_master() {
+        let mut world = EcsrWorld::new();
+        let ann = person(&mut world, "Ann", 1495);
+        let bob = person(&mut world, "Bob", 1496);
+        let horse = creature(&mut world, 0xC8, Temper::Calm);
+        let wolf = creature(&mut world, 0x19, Temper::Aggressive);
+        world.tame(horse, ann).expect("Ann tames the horse");
+        world.tame(wolf, ann).expect("Ann tames the wolf");
+        let mut law = Law::default();
+        assert_eq!(
+            law.notoriety(&world, Some(bob), horse, 0),
+            Notoriety::Innocent
+        );
+        assert_eq!(
+            law.notoriety(&world, Some(bob), wolf, 0),
+            Notoriety::Innocent,
+            "a tamed monster is no longer red"
+        );
+        assert!(!law.attack(&world, ann, horse, 1).criminal, "it is hers");
+        assert!(law.attack(&world, bob, horse, 1).criminal);
+        assert_eq!(
+            law.notoriety(&world, Some(ann), wolf, 2),
+            Notoriety::Innocent
+        );
+        assert_eq!(
+            law.notoriety(&world, Some(ann), bob, 2),
+            Notoriety::Criminal,
+            "Bob is a criminal now"
+        );
     }
 
     #[test]

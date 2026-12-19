@@ -573,6 +573,15 @@ pub enum GameCommand {
         /// The creature.
         mobile: Serial,
     },
+    /// `tamer` becomes the master of `creature` (RFC-0032 §2): Animal Taming succeeded, so
+    /// the creature drops its fight and follows its new master. The shard rolled the skill;
+    /// the command carries the result.
+    Tame {
+        /// Who tamed it.
+        tamer: Serial,
+        /// The creature tamed.
+        creature: Serial,
+    },
     /// Spawns a Mirror Spirit entity at congruent coordinates `at` in `mirror_facet` (RFC-0006 B4).
     SpawnMirrorSpirit {
         /// Spirit name shown on click/inspection.
@@ -1076,6 +1085,7 @@ impl GameCommand {
             Self::BreakSeal { actor, .. } | Self::DestroyDocument { actor, .. } => Some(*actor),
             Self::Strike { attacker, .. } => Some(*attacker),
             Self::CountMurder { murderer, .. } => Some(*murderer),
+            Self::Tame { tamer, .. } => Some(*tamer),
             Self::Restore { actor, .. }
             | Self::Poison { actor, .. }
             | Self::CurePoison { actor, .. } => Some(*actor),
@@ -1258,6 +1268,14 @@ mod tests {
             Some(mobile)
         );
         assert_eq!(GameCommand::Reveal { mobile }.actor(), Some(mobile));
+        assert_eq!(
+            GameCommand::Tame {
+                tamer: mobile,
+                creature: Serial::new(8)
+            }
+            .actor(),
+            Some(mobile)
+        );
         assert_eq!(
             GameCommand::GainSkill {
                 mobile,
