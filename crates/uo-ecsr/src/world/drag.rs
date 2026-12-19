@@ -1,0 +1,240 @@
+//! Dragging (RFC-0021): lifting an item into a player's hand and dropping it on the ground,
+//! in a container, on a stack or on the body.
+
+use super::*;
+
+impl EcsrWorld {
+    /// The item on `mobile`'s cursor, if any.
+    #[must_use]
+    pub fn held_item(&self, mobile: Serial) -> Option<Serial> {
+        let mobile_id = self.by_serial.get(&mobile).copied()?;
+        let mut held = None;
+        self.world
+            .query::<&SerialComponent>()
+            .with((HeldBy::id(), mobile_id))
+            .build()
+            .each(|s| held = Some(s.0));
+        held
+    }
+
+    /// Where a held item came from, if it is on a cursor.
+    pub fn lift_origin(&self, item: Serial) -> Result<Option<LiftOrigin>, EcsrError> {
+        let id = self.lookup_id(item)?;
+        Ok(self.world.entity_from_id(id).try_get::<&LiftOrigin>(|o| *o))
+    }
+
+    /// Lifts `item` onto `mobile`'s cursor (client `0x07`).
+    ///
+    /// The item leaves the ground, its container or its wearer, gains the exclusive
+    /// `(HeldBy, mobile)` pair and remembers its [`LiftOrigin`] so the drag can be rolled back.
+    /// Nothing changes when the lift is refused.
+    pub fn lift_item(&mut self, mobile: Serial, item: Serial) -> Result<LiftOrigin, EcsrError> {
+        self.lift_part(mobile, item, None).map(|(origin, _)| origin)
+    }
+
+    /// Lifts `amount` units of the stack `item` (RFC-0025 §1): with fewer units than the stack
+    /// holds, `item` keeps its serial and goes on the cursor with `amount` units, and a new item
+    /// of the same type and hue with the rest stays where the stack was (as ModernUO's
+    /// `LiftItemDupe`, so the client's cursor keeps the serial it asked for). `None`, zero, or
+    /// at least the whole stack lifts it all, like [`Self::lift_item`]. A worn item is never
+    /// split. Returns where the item came from and the item left behind, if it was split.
+    pub fn lift_part(
+        &mut self,
+        mobile: Serial,
+        item: Serial,
+        amount: Option<u16>,
+    ) -> Result<(LiftOrigin, Option<Serial>), EcsrError> {
+        let mobile_id = self.require_mobile(mobile)?;
+        let item_id = self.require_item(item)?;
+        if self.dead(mobile).is_some() {
+            return Err(EcsrError::Dead(mobile));
+        }
+        if let Some(held) = self.held_item(mobile) {
+            return Err(EcsrError::AlreadyHolding { mobile, held });
+        }
+        let view = self.world.entity_from_id(item_id);
+        if view.has(TerrainMark::id())
+            || (view.owns(Body::id()) && view.try_get::<&Body>(|b| b.0) == Some(CORPSE_GRAPHIC))
+        {
+            return Err(EcsrError::NotLiftable(item));
+        }
+        if view.has((HeldBy::id(), flecs::Wildcard::id())) {
+            return Err(EcsrError::ItemAlreadyHeld(item));
+        }
+        let origin = if let Some(container) = view.target(ContainedIn::id(), 0) {
+            LiftOrigin::Container {
+                container: self
+                    .serial_of(container.id())
+                    .ok_or(EcsrError::NotLiftable(item))?,
+            }
+        } else if let Some(wearer) = view.target(EquippedBy::id(), 0) {
+            let layer = view
+                .try_get::<&EquipSlot>(|slot| slot.0)
+                .ok_or(EcsrError::NotLiftable(item))?;
+            LiftOrigin::Equipped {
+                mobile: self
+                    .serial_of(wearer.id())
+                    .ok_or(EcsrError::NotLiftable(item))?,
+                layer,
+            }
+        } else if let Some(pos) = view.try_get::<&Position>(|p| p.0) {
+            LiftOrigin::Ground { pos }
+        } else {
+            return Err(EcsrError::NotLiftable(item));
+        };
+
+        let units = view.try_get::<&Amount>(|a| a.0).unwrap_or(1);
+        let left = match (amount, origin) {
+            (_, LiftOrigin::Equipped { .. }) | (None | Some(0), _) => 0,
+            (Some(lifted), _) => units.saturating_sub(lifted),
+        };
+        let remainder = if left > 0 {
+            let remainder = self.split_off(item, item_id, origin, left)?;
+            self.set_amount(item, item_id, units - left);
+            Some(remainder)
+        } else {
+            None
+        };
+
+        // The ground facet stays on the item through `(InFacet, _)` so a rollback can use it.
+        self.unrelate_all(item, item_id, RelationKind::ContainedIn);
+        self.unrelate_all(item, item_id, RelationKind::EquippedBy);
+        self.remove_component(item, item_id, ComponentKind::EquipSlot);
+        self.remove_component(item, item_id, ComponentKind::Position);
+        self.relate(item, item_id, RelationKind::HeldBy, mobile_id);
+        self.set_component(item, item_id, SnapshotComponent::LiftOrigin(origin));
+        self.sync_grid(item, item_id);
+        Ok((origin, remainder))
+    }
+
+    /// Drops the held `item` on the ground (client `0x08` with serial `0xFFFFFFFF` target).
+    /// On error the item stays on the cursor; call [`Self::rollback_held_item`] to bounce it.
+    pub fn drop_item_on_ground(
+        &mut self,
+        mobile: Serial,
+        item: Serial,
+        facet: Facet,
+        pos: Point3D,
+    ) -> Result<(), EcsrError> {
+        self.require_holding(mobile, item)?;
+        self.place_item_on_ground(item, facet, pos)
+    }
+
+    /// Drops the held `item` into `container`, at `pos` in its gump when given. Cycles are
+    /// refused and the item stays held.
+    pub fn drop_item_in_container(
+        &mut self,
+        mobile: Serial,
+        item: Serial,
+        container: Serial,
+        pos: Option<Point3D>,
+    ) -> Result<(), EcsrError> {
+        self.require_holding(mobile, item)?;
+        self.put_in_container_at(item, container, pos)
+    }
+
+    /// Equips the held `item` on `wearer` at `layer` (client `0x13`). An occupied layer is
+    /// refused and the item stays held.
+    pub fn drop_item_equip(
+        &mut self,
+        mobile: Serial,
+        item: Serial,
+        wearer: Serial,
+        layer: Layer,
+    ) -> Result<(), EcsrError> {
+        self.require_holding(mobile, item)?;
+        self.require_mobile(wearer)?;
+        if self
+            .equipped_items(wearer)?
+            .iter()
+            .any(|&(_, taken)| taken == layer)
+        {
+            return Err(EcsrError::LayerOccupied {
+                mobile: wearer,
+                layer,
+            });
+        }
+        self.equip_item(item, wearer, layer)
+    }
+
+    /// Drops the held `item` onto the stack `stack` (RFC-0025 §1): the stack takes its units and
+    /// the held item is despawned. Both must be instances of the same item type with the same
+    /// hue, hold at most [`MAX_STACK`] units together, and `stack` must not be on a cursor.
+    /// On error the item stays on the cursor.
+    pub fn drop_item_on_stack(
+        &mut self,
+        mobile: Serial,
+        item: Serial,
+        stack: Serial,
+    ) -> Result<(), EcsrError> {
+        self.require_holding(mobile, item)?;
+        let stack_id = self.require_item(stack)?;
+        let item_id = self.require_item(item)?;
+        let mismatch = EcsrError::NotStackable { item, stack };
+        let held = self.world.entity_from_id(item_id);
+        let target = self.world.entity_from_id(stack_id);
+        if item == stack || target.has((HeldBy::id(), flecs::Wildcard::id())) {
+            return Err(mismatch);
+        }
+        let item_type = self.prefab_name_of(held);
+        if item_type.is_none() || item_type != self.prefab_name_of(target) {
+            return Err(mismatch);
+        }
+        let hue = |view: EntityView<'_>| view.try_get::<&Hue>(|h| h.0).unwrap_or(0);
+        if hue(held) != hue(target) {
+            return Err(mismatch);
+        }
+        let units = |view: EntityView<'_>| u32::from(view.try_get::<&Amount>(|a| a.0).unwrap_or(1));
+        let total = units(held) + units(target);
+        let total = u16::try_from(total)
+            .ok()
+            .filter(|&total| total <= MAX_STACK)
+            .ok_or(mismatch)?;
+        self.set_amount(stack, stack_id, total);
+        self.despawn(item)
+    }
+
+    /// Puts the item on `mobile`'s cursor back where it was lifted from (`0x27` LiftReject,
+    /// invalid drop, or disconnect). Returns the item, or `None` when nothing was held.
+    ///
+    /// If the origin is gone (container deleted, layer taken meanwhile), the item lands at the
+    /// holder's feet instead, so a rollback never loses or duplicates an item.
+    pub fn rollback_held_item(&mut self, mobile: Serial) -> Result<Option<Serial>, EcsrError> {
+        let mobile_id = self.require_mobile(mobile)?;
+        let Some(item) = self.held_item(mobile) else {
+            return Ok(None);
+        };
+        let item_id = self.lookup_id(item)?;
+        let origin = self
+            .world
+            .entity_from_id(item_id)
+            .try_get::<&LiftOrigin>(|o| *o);
+        let item_facet = self.facet_of_entity(item_id);
+
+        let restored = match origin {
+            Some(LiftOrigin::Container { container }) => {
+                self.put_in_container(item, container).is_ok()
+            }
+            Some(LiftOrigin::Equipped {
+                mobile: wearer,
+                layer,
+            }) => {
+                let free = self
+                    .equipped_items(wearer)
+                    .is_ok_and(|worn| worn.iter().all(|&(_, taken)| taken != layer));
+                free && self.equip_item(item, wearer, layer).is_ok()
+            }
+            Some(LiftOrigin::Ground { pos }) => {
+                item_facet.is_some_and(|facet| self.place_item_on_ground(item, facet, pos).is_ok())
+            }
+            None => false,
+        };
+        if !restored {
+            let holder = self.world.entity_from_id(mobile_id);
+            let pos = holder.try_get::<&Position>(|p| p.0).unwrap_or_default();
+            let facet = self.facet_of_entity(mobile_id).unwrap_or(Facet::Felucca);
+            self.place_item_on_ground(item, facet, pos)?;
+        }
+        Ok(Some(item))
+    }
+}
