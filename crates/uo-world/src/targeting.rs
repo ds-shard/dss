@@ -29,6 +29,8 @@ pub(crate) enum Purpose {
     },
     /// Taming the creature picked (RFC-0032 §2).
     Tame,
+    /// Inviting the player picked to the party of the one who asked (RFC-0030 §3).
+    PartyInvite,
 }
 
 /// A target cursor a session has out.
@@ -151,6 +153,7 @@ impl ShardState {
         match pending.purpose {
             Purpose::Bandage { bandage } => self.bandage_target(session, bandage, picked).await,
             Purpose::Tame => self.tame_target(session, picked).await,
+            Purpose::PartyInvite => self.party_invite_target(session, picked).await,
         }
     }
 
