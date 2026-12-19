@@ -1,6 +1,7 @@
 # RFC-0026: People the Shard Plays: Bankers and Vendors
 
-- **Status:** Proposed (2026-12-17)
+- **Status:** Accepted (2026-12-19; proposed 2026-12-17)
+- **Amends:** [RFC-0023](0023-combat-and-death.md) §6 (resurrection: a healer, besides an ankh)
 - **Owner:** `uo-ecsr` (`SpawnNpc`, `Buy`, `Sell`, `vendor_exchange`, `set_notoriety`, invulnerable mobiles), `uo-world` (`[[npcs]]` rules, roles, keywords, stock, the buy and sell gumps, healing), `uo-protocol` (`0x74`, `0x3B`, `0x9E`), `uo-types` (shop layers), `uo-db` (the `SpawnNpc`, `Buy` and `Sell` payloads), `uo-server` (the `[[npcs]]` table)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0019 (creatures, wandering), RFC-0023 (combat), RFC-0025 §3 (the bank box), `docs/design/basic-uo-parity.md` front 7
 

@@ -1,6 +1,7 @@
 # RFC-0025: Gold, Stacks, Weight and the Bank
 
-- **Status:** Proposed (2026-12-17)
+- **Status:** Accepted (2026-12-19; proposed 2026-12-17)
+- **Amends:** [RFC-0016](0016-names-paperdolls-status.md) §4 (carried weight and gold on the status bar)
 - **Owner:** `uo-ecsr` (`lift_part`, `drop_item_on_stack`, `ItemStack`), `uo-world` (which graphics stack, which stack a drop joins, carried weight, the bank box), `uo-db` (the `amount` of `LiftItem` and the `Stack` drop target)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0021 (item types, `Amount`), RFC-0023 (loot fills corpses with gold), RFC-0026 (bankers), `docs/design/basic-uo-parity.md` front 6
 
@@ -65,4 +66,4 @@ Nobody else sees a bank box: `0x78` leaves it out of a mobile's items, and only 
 ## Follow-ups
 
 - A weight limit for other containers (ModernUO's 400 stones for most) and an item count limit (125).
-- The bank box and the banker (this RFC, §3, with front 7's human NPCs).
+- ~~The bank box and the banker (this RFC, §3, with front 7's human NPCs).~~ [RFC-0026](0026-people-and-vendors.md) §3.

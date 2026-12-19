@@ -1,6 +1,6 @@
 # RFC-0024: A World to Walk
 
-- **Status:** Proposed (2026-12-17)
+- **Status:** Accepted (2026-12-19; proposed 2026-12-17)
 - **Owner:** `uo-world` (regions, the sky planner, doors, teleporters, moongates, the `Teleport` command), `uo-db` (its op-log code, 210), `uo-protocol` (`0x4F`, `0x4E`, `0xBC`, `0x6D`, `0x65`, `0xB1`), `uo-server` (`season`, `light`, `weather`)
 - **Depends on:** RFC-0008 (the tick is the clock; planners are never saved), RFC-0014 (what is in view), RFC-0021 (items on the ground)
 - **Front:** 10 of [Basic UO Parity](../design/basic-uo-parity.md)
@@ -63,7 +63,7 @@ Stepping into a gate (at its Z or up to 14 below it, as for a teleporter) or dou
 
 A criminal, or a player that struck a person or was struck by one in the last 30 seconds (ModernUO `SpellHelper.CheckCombat`, kept from RFC-0027's aggressions), gets no list ("Thou'rt a criminal and cannot escape so easily.", "Wouldst thou flee during the heat of battle??"), and the same is checked again on the answer. A murderer's list has only Felucca's tab (ModernUO `PMList.RedLists`), and an answer naming a Trammel gate is refused ("You are not allowed to travel there."). Arriving through a gate or a teleporter closes a bank box left far behind and warns a murderer that walks into a guarded town, as a step does.
 
-Not yet: ModernUO also refuses a player that is casting; that waits for spells (front 9). Nothing travels with the player yet, since there are no pets.
+Not yet: ModernUO also refuses a player that is casting; that waits for spells (front 9). Nothing travels with the player yet: a pet whose master goes through a gate or a teleporter stays behind and waits, as a pet does for a target that is elsewhere or far away ([RFC-0032](0032-taming-pets-and-mounts.md) §1).
 
 ## Invariants
 

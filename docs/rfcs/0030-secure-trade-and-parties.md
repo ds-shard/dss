@@ -1,6 +1,7 @@
 # RFC-0030: Secure Trade and Parties
 
-- **Status:** Proposed (2026-12-18)
+- **Status:** Accepted (2026-12-19; proposed 2026-12-18)
+- **Amends:** [RFC-0016](0016-names-paperdolls-status.md) §4 and invariant 2 (party members see each other's real hits)
 - **Owner:** `uo-world` (trade windows, `trade.rs`; parties, `party.rs`), `uo-ecsr` (`GameCommand::Trade`), `uo-protocol` (`0x6F` and `0xBF` sub `0x06` both ways), `uo-db` (`CommandKind` 250)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0025 (backpack weight limit), RFC-0026 (gold)
 
@@ -51,7 +52,7 @@ A party is the shard's, as an open trade is: nothing saves or logs it, so it cha
 
 **Shared health bars.** Members see each other's real hits, wherever they are, where anyone else sees hits out of 25 (RFC-0016): every `0xA1` of a member's hits also goes to the rest of its party, exact, and a status bar (`0x11`) of a member asked for by another is exact. On joining, the newcomer and each member get each other's bar.
 
-Loot rights (client sub-command 6) are read and ignored: corpses are not yet anyone's to loot.
+Loot rights (client sub-command 6) are read and ignored: who may loot a person's corpse without committing a crime is the law's to say ([RFC-0027](0027-notoriety-and-guards.md) §3), not the party's.
 
 On the wire, all of it is `0xBF` sub-command `0x06`. From the client: 1 add, 2 remove (a serial; zero or its own to leave), 3 private message (a member and text), 4 public message (text), 6 loot rights, 8 accept and 9 decline (the leader), text in big-endian UTF-16 ending in a zero. From the shard: 1 the member list (count and serials), 2 a removal (the one removed, then the count and serials of who remains, none on a disband), 3 a private and 4 a public message (the sender and the text), 7 an invitation (the leader).
 

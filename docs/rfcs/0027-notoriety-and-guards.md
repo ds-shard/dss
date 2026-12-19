@@ -1,7 +1,8 @@
 # RFC-0027: Notoriety and Guards
 
-- **Status:** Proposed (2026-12-17)
-- **Owner:** `uo-world` (the law planner, guards, per-viewer notoriety in packets), `uo-ecsr` (`Murders`, `Temper::Guard`, `CountMurder`, `DespawnCreature`), `uo-db` (storage, `CommandKind` 119 and 172), `uo-server` (`[[guarded]]`)
+- **Status:** Accepted (2026-12-19; proposed 2026-12-17)
+- **Amends:** [RFC-0016](0016-names-paperdolls-status.md) §2 (a clicked mobile's name color is computed for its viewer), [RFC-0020](0020-reflexes.md) §1 (a fourth temper, `Guard`)
+- **Owner:** `uo-world` (the law planner, guards, per-viewer notoriety in packets), `uo-ecsr` (`Murders`, `Temper::Guard`, `CountMurder`, `DespawnCreature`), `uo-db` (storage, `CommandKind` 200 and 201), `uo-server` (`[[guarded]]`)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0014 (mobiles in view), RFC-0019 (creatures), RFC-0020 (tempers, the planner pattern), RFC-0023 (combat and death)
 
 ## Context
@@ -14,7 +15,7 @@ The rules follow ModernUO's pre-AOS ones (`NotorietyHandlers.MobileNotoriety`, `
 
 ### 1. Notoriety is computed per viewer
 
-How a mobile looks depends on who looks: someone who attacked you is gray to you alone. So the shard no longer reads `WarMode.notoriety`; every packet with a notoriety byte or a name color is built for its viewer by `Law::notoriety(world, viewer, target, tick)`, in this order:
+How a mobile looks depends on who looks: someone who attacked you is gray to you alone. So the shard no longer reads `WarMode.notoriety` for those bytes (it still holds the `Invulnerable` base of a person the shard plays, RFC-0026 §1); every packet with a notoriety byte or a name color is built for its viewer by `Law::notoriety(world, viewer, target, tick)`, in this order:
 
 1. **Murderer (red):** a person with 5 murders or more (`MURDERER_COUNT`), or an aggressive creature (RFC-0020), as OSI shows evil monsters.
 2. **Criminal (gray):** a mobile whose crime is fresh (§3).

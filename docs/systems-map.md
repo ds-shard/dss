@@ -92,7 +92,7 @@ Each leaf uses the same fields:
 
 - **Now:** One table, `crates/uo-types/src/packet_table.rs`, calibrated by `ClientVersion` (`for_version` plus named constants for packets with two layouts). Dynamic lengths are rejected below 3 or above 65,535 bytes.
 - **Codec:** `uo-protocol` (`codec.rs` reader/writer, `packets.rs` typed packets).
-- **To decide:** how per-session layouts such as fine movement would enter the table (RFC-0024, suggested).
+- **To decide:** how per-session layouts such as fine movement would enter the table (RFC-0031, suggested).
 
 ### 1.5 Capabilities
 
@@ -166,7 +166,7 @@ Each leaf uses the same fields:
 ### 4.1 Facets and coordinates
 
 - **Now:** `Facet` (Felucca 7168×4096, Trammel 7168×4096, Ilshenar 2304×1600, Malas 2560×2048, Tokuno 1448×1448, TerMur 1280×4096) and `Point3D { x: u16, y: u16, z: i8 }` in `uo-types`. Distances are Chebyshev (`chebyshev_distance`).
-- **To decide:** procedural facets: sizes, whether more than six, whether any are spherical (RFC-0024 §alternatives).
+- **To decide:** procedural facets: sizes, whether more than six, whether any are spherical (RFC-0031 §alternatives).
 
 ### 4.2 Client data
 
@@ -204,7 +204,7 @@ Each leaf uses the same fields:
 
 - **Stores:** `Position(Point3D)` (tile and Z) plus the `(InFacet, facet)` pair; `Facing { direction, running }`. No sub-tile offset, no velocity.
 - **Indexed:** every positioned, online entity is in `SpatialGrid` (§7.1). Items in containers or on a cursor have no position.
-- **To decide:** sub-tile positions and 16 facings (RFC-0024, suggested).
+- **To decide:** sub-tile positions and 16 facings (RFC-0031, suggested).
 
 ### 5.2 Player steps
 
@@ -228,7 +228,7 @@ Each leaf uses the same fields:
 
 ### 5.5 Fine movement (suggested)
 
-- **Now:** nothing. RFC-0024 (Suggested) studies the ultimate-dream "uohd" 22×22 grid, 16 facings and swept footprints, and what it would cost.
+- **Now:** nothing. RFC-0031 (Suggested) studies the ultimate-dream "uohd" 22×22 grid, 16 facings and swept footprints, and what it would cost.
 
 ---
 
@@ -240,7 +240,7 @@ Each leaf uses the same fields:
 - **Stores:** per search: `BTreeMap` cost and came-from maps and a binary heap; nothing kept between searches.
 - **Timing:** about 3 µs per expanded node (release build). `DEFAULT_PATH_NODES` (1024) ≈ 3 ms when the goal is unreachable.
 - **Gaps:** terrain only: mobiles, items and doors are invisible to it. No caching, no hierarchy, no reachability pre-check, so an unreachable goal costs the whole budget.
-- **To decide:** the RFC-0024 stack (dense closed set, reachability labels, HPA*, PIBT for mobile conflicts) or something else; whether paths should avoid other mobiles, doors or dangerous marks; whether minds may request long routes.
+- **To decide:** the RFC-0031 stack (dense closed set, reachability labels, HPA*, PIBT for mobile conflicts) or something else; whether paths should avoid other mobiles, doors or dangerous marks; whether minds may request long routes.
 
 ### 6.2 Who searches, with what budget
 
@@ -274,7 +274,7 @@ Each leaf uses the same fields:
 ### 7.1 Spatial grid
 
 - **Now:** `SpatialGrid` (`crates/uo-ecsr/src/spatial.rs`): 16×16-tile cells keyed by `(facet, cx, cy)` in a `BTreeMap`, entries sorted by serial, kind mobile or item. Kept in sync by one choke-point in `EcsrWorld`. Range queries visit only overlapping cells: `mobiles_in_range`, `items_in_range`, `entities_in_range`.
-- **To decide:** cell size; integer quadtree keys for regions (RFC-0024 §6).
+- **To decide:** cell size; integer quadtree keys for regions (RFC-0031 §6).
 
 ### 7.2 View range and who sees whom
 
@@ -490,4 +490,4 @@ Each leaf uses the same fields:
 
 ## 19. Not built yet
 
-From [`docs/design/basic-uo-parity.md`](design/basic-uo-parity.md), in its order: gold, bank and weight; human NPCs and vendors; targeting and using things; magic; doors, travel, light and weather; notoriety and guards; poison and paralysis; mounts and taming; secure trade and parties; gathering and crafting. Beyond parity: houses and multis, boats, terrain streaming to clients, fine movement (RFC-0024), the shard client (RFC-0017).
+From [`docs/design/basic-uo-parity.md`](design/basic-uo-parity.md), in its order: gold, bank and weight; human NPCs and vendors; targeting and using things; magic; doors, travel, light and weather; notoriety and guards; poison and paralysis; mounts and taming; secure trade and parties; gathering and crafting. Beyond parity: houses and multis, boats, terrain streaming to clients, fine movement (RFC-0031), the shard client (RFC-0017).
