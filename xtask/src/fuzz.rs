@@ -72,18 +72,34 @@ pub(crate) fn run_fuzz(root: &Path, args: &[String]) -> Result<(), String> {
     }
 
     let bootstrap = [("RUSTC_BOOTSTRAP", "1")];
+    let all = args.targets.len() == TARGETS.len();
     if args.build_only {
-        return crate::run_cmd(
-            root,
-            "cargo",
-            &["fuzz", "build", "--sanitizer", "none"],
-            &bootstrap,
-        );
+        if all {
+            return crate::run_cmd(
+                root,
+                "cargo",
+                &["fuzz", "build", "--sanitizer", "none"],
+                &bootstrap,
+            );
+        }
+        for target in &args.targets {
+            crate::run_cmd(
+                root,
+                "cargo",
+                &["fuzz", "build", "--sanitizer", "none", target],
+                &bootstrap,
+            )?;
+        }
+        return Ok(());
     }
+
+    // Keep going after a crash so one failing target does not stop the others being fuzzed
+    // (a nightly run should report every target), then fail with the list at the end.
     let max_time = format!("-max_total_time={}", args.seconds);
+    let mut failed = Vec::new();
     for target in &args.targets {
         println!("[xtask] fuzzing {target} for {}s", args.seconds);
-        crate::run_cmd(
+        if let Err(e) = crate::run_cmd(
             root,
             "cargo",
             &[
@@ -96,9 +112,19 @@ pub(crate) fn run_fuzz(root: &Path, args: &[String]) -> Result<(), String> {
                 &max_time,
             ],
             &bootstrap,
-        )?;
+        ) {
+            eprintln!("[xtask] {target} failed: {e}");
+            failed.push(target.as_str());
+        }
     }
-    Ok(())
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "fuzz targets failed: {} (inputs in fuzz/artifacts/<target>/)",
+            failed.join(", ")
+        ))
+    }
 }
 
 #[cfg(test)]
