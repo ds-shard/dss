@@ -150,6 +150,7 @@ impl ShardState {
             self.tell(session, "You are too far away to do that.").await;
             return true;
         }
+        self.reveal(own).await;
         match used {
             ItemUse::Bandage => {
                 self.tell(session, "Who will you use the bandages on?")
