@@ -1,6 +1,7 @@
 # RFC-0029: Poison and Paralysis
 
-- **Status:** Proposed (2026-12-18)
+- **Status:** Accepted (2026-12-19; proposed 2026-12-18)
+- **Amends:** [RFC-0019](0019-creatures-that-wander.md) §3 (a spawn rule may name the poison its creatures carry)
 - **Owner:** `uo-world` (the poison planner, potions, bars and flags in packets), `uo-ecsr` (`Poisoned`, `Poison`, `PoisonDamage`, `CurePoison`), `uo-db` (storage, `CommandKind` 270 to 272), `uo-protocol` (`0x17`)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0014 (mobiles in view), RFC-0023 (combat, death, regeneration), RFC-0027 (the law)
 

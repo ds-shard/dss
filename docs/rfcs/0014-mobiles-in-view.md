@@ -1,6 +1,7 @@
 # RFC-0014: Mobiles in View and What They Wear
 
 - **Status:** Accepted (2026-12-11)
+- **Amended by:** [RFC-0023](0023-combat-and-death.md) §6 (invariant 2: the living see a ghost only while it is in war mode)
 - **Owner:** `uo-world` (view enter and leave), `uo-protocol` (`0x78`)
 - **Depends on:** RFC-0013 (character creation), RFC-0012 (accounts and characters)
 
@@ -35,8 +36,10 @@ A turn changes no position, so it changes no one's view and only sends `0x77`.
 1. A player who can see a mobile has had its `0x78` since it last came into view.
 2. Seeing is mutual: the shard never shows A to B without showing B to A.
 
+> Invariant 2 is amended by [RFC-0023](0023-combat-and-death.md) §6, and by Hiding (#128, which has no RFC): the living see a ghost only while it is in war mode, and nobody else sees a hidden mobile. The range is still the same both ways; who is shown is no longer always mutual.
+
 ## Follow-ups
 
-- Send `0x78` again when what a mobile wears changes, once equipping and unequipping exist.
-- Names over heads (`0x98` / single click), status bars and paperdolls of other players.
-- Ground items in view (`0xF3` / `0x1A`), which follow the same enter and leave rules.
+- ~~Send `0x78` again when what a mobile wears changes, once equipping and unequipping exist.~~ A worn item now reaches everyone who sees the wearer as `0x2E`, and one taken off as `0x1D` (#78).
+- ~~Names over heads (`0x98` / single click), status bars and paperdolls of other players.~~ [RFC-0016](0016-names-paperdolls-status.md).
+- ~~Ground items in view (`0xF3` / `0x1A`), which follow the same enter and leave rules.~~ [RFC-0021](0021-items-on-the-ground.md).
