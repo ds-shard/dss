@@ -78,7 +78,7 @@ pub enum SnapshotComponent {
     Murders(Murders),
     /// How fed a mobile is (basic parity front 8).
     Hunger(Hunger),
-    /// The standing order of a pet (RFC-0031).
+    /// The standing order of a pet (RFC-0032).
     PetOrder(PetOrder),
     /// The lock arrows of a mobile's stats (RFC-0015 §5).
     StatLocks(StatLocks),
@@ -130,7 +130,7 @@ pub enum RelationKind {
     IssuedBy,
     /// Symmetric cross-realm entanglement `(EntityA, EntangledWith, EntityB)`.
     EntangledWith,
-    /// `(Pet, ControlledBy, Master)` a tamed creature's owner (RFC-0031).
+    /// `(Pet, ControlledBy, Master)` a tamed creature's owner (RFC-0032).
     ControlledBy,
 }
 

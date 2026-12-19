@@ -461,7 +461,7 @@ pub enum GameCommand {
         /// The creature.
         mobile: Serial,
     },
-    /// `tamer` becomes the master of `creature` (RFC-0031 §2): Animal Taming succeeded, so
+    /// `tamer` becomes the master of `creature` (RFC-0032 §2): Animal Taming succeeded, so
     /// the creature drops its fight and follows its new master. The shard rolled the skill;
     /// the command carries the result.
     Tame {

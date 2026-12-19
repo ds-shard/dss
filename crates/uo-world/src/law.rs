@@ -162,7 +162,7 @@ impl Law {
     /// How `target` looks to `viewer` at `tick` (ModernUO `MobileNotoriety`, without guilds
     /// or factions): red for a murderer or an aggressive creature, gray for a criminal, for a
     /// creature that is not human, and for whoever is at war with the viewer, and blue for
-    /// anyone else, guards included. A tamed creature looks like its master (RFC-0031 §1),
+    /// anyone else, guards included. A tamed creature looks like its master (RFC-0032 §1),
     /// unless it is at war with the viewer itself. With no viewer (`None`), how it looks to a
     /// bystander.
     pub(crate) fn notoriety(

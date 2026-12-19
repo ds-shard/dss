@@ -1,4 +1,4 @@
-//! Tamed creatures (RFC-0031 §1): a pet goes where its order sends it.
+//! Tamed creatures (RFC-0032 §1): a pet goes where its order sends it.
 //!
 //! The wander planner leaves a pet alone; this one moves it. A pet told to follow someone
 //! (its master, once tamed) walks straight towards them, one step every

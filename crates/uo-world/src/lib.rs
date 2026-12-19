@@ -691,9 +691,9 @@ struct ShardState {
     regen: regen::Regen,
     /// Bandages being applied (basic parity front 8): never saved.
     bandaging: healing::Bandaging,
-    /// Tamings under way (RFC-0031): never saved.
+    /// Tamings under way (RFC-0032): never saved.
     taming: taming::Taming,
-    /// When each pet steps next (RFC-0031): never saved.
+    /// When each pet steps next (RFC-0032): never saved.
     pets: pets::Pets,
     /// The target cursor each session has out (basic parity front 8): never saved.
     targets: BTreeMap<SessionId, targeting::Pending>,
@@ -4464,7 +4464,7 @@ impl ShardState {
     /// Redraws each of `mobiles` (`0x77`) for everyone who sees it, its own player included,
     /// after its notoriety may have changed (RFC-0027).
     async fn refresh_notoriety(&self, mobiles: &BTreeSet<Serial>) {
-        // A pet looks like its master (RFC-0031 §1), so it is redrawn with it.
+        // A pet looks like its master (RFC-0032 §1), so it is redrawn with it.
         let mobiles: BTreeSet<Serial> = mobiles
             .iter()
             .flat_map(|&mobile| std::iter::once(mobile).chain(self.world.pets_of(mobile)))

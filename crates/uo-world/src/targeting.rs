@@ -27,7 +27,7 @@ pub(crate) enum Purpose {
         /// The bandage double-clicked.
         bandage: Serial,
     },
-    /// Taming the creature picked (RFC-0031 §2).
+    /// Taming the creature picked (RFC-0032 §2).
     Tame,
 }
 

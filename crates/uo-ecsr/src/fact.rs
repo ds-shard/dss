@@ -69,7 +69,7 @@ pub enum ComponentKind {
     Murders,
     /// How fed a mobile is.
     Hunger,
-    /// The standing order of a pet (RFC-0031).
+    /// The standing order of a pet (RFC-0032).
     PetOrder,
     /// The lock arrows of a mobile's stats (RFC-0015 §5).
     StatLocks,

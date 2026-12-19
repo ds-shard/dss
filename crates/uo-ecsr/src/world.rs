@@ -209,10 +209,10 @@ pub enum EcsrError {
     /// Only a creature is dismissed (RFC-0027).
     #[error("{0} is not a creature")]
     NotACreature(Serial),
-    /// A creature that already has a master cannot be tamed again (RFC-0031).
+    /// A creature that already has a master cannot be tamed again (RFC-0032).
     #[error("{0} already has a master")]
     AlreadyControlled(Serial),
-    /// Only a creature with a master takes orders (RFC-0031).
+    /// Only a creature with a master takes orders (RFC-0032).
     #[error("{0} has no master")]
     NotAPet(Serial),
 }
@@ -3764,7 +3764,7 @@ impl EcsrWorld {
         Ok(count)
     }
 
-    /// The master of the tamed creature `pet`, if it has one (RFC-0031 §1).
+    /// The master of the tamed creature `pet`, if it has one (RFC-0032 §1).
     #[must_use]
     pub fn controlled_by(&self, pet: Serial) -> Option<Serial> {
         let id = self.by_serial.get(&pet).copied()?;
@@ -3775,7 +3775,7 @@ impl EcsrWorld {
         self.serial_of(target.id())
     }
 
-    /// The standing order of the tamed creature `pet` (RFC-0031 §1).
+    /// The standing order of the tamed creature `pet` (RFC-0032 §1).
     #[must_use]
     pub fn pet_order(&self, pet: Serial) -> Option<PetOrder> {
         let id = self.by_serial.get(&pet).copied()?;
@@ -3820,7 +3820,7 @@ impl EcsrWorld {
             .collect()
     }
 
-    /// Makes `master` the master of the creature `creature` (RFC-0031 §1): the exclusive
+    /// Makes `master` the master of the creature `creature` (RFC-0032 §1): the exclusive
     /// `(ControlledBy, master)` pair, its fight dropped, and an order to follow its master.
     ///
     /// # Errors
@@ -3855,7 +3855,7 @@ impl EcsrWorld {
         Ok(())
     }
 
-    /// Gives the tamed creature `pet` a new standing order (RFC-0031 §3). Returns whether it
+    /// Gives the tamed creature `pet` a new standing order (RFC-0032 §3). Returns whether it
     /// changed.
     ///
     /// # Errors

@@ -136,7 +136,7 @@ impl Wander {
         tick: u64,
         awake: impl Fn(Facet, Point3D) -> bool,
     ) -> Vec<Step> {
-        // A tamed creature goes where its master sends it (RFC-0031): the pet planner moves it.
+        // A tamed creature goes where its master sends it (RFC-0032): the pet planner moves it.
         let creatures: Vec<_> = world
             .creatures()
             .into_iter()
@@ -500,7 +500,7 @@ pub(crate) fn spawn_commands(
     let living: Vec<_> = world
         .creatures()
         .into_iter()
-        // A tamed creature left its rule (RFC-0031): the rule spawns another in its place.
+        // A tamed creature left its rule (RFC-0032): the rule spawns another in its place.
         .filter(|(serial, _)| world.controlled_by(*serial).is_none())
         .filter_map(|(serial, creature)| {
             let snapshot = world.mobile_snapshot(serial).ok()?;
