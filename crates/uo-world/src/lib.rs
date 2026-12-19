@@ -1464,14 +1464,6 @@ impl ShardState {
                     "0xBF general info ignored"
                 );
             }
-            ClientPacket::GumpResponse {
-                gump_id, button, ..
-            } => {
-                debug!(
-                    ?session,
-                    gump_id, button, "0xB1 answer to no open gump ignored"
-                );
-            }
             ClientPacket::Unknown {
                 packet_id: 0x07,
                 raw,
