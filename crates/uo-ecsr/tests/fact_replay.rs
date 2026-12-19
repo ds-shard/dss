@@ -1550,3 +1550,54 @@ fn a_rider_mounts_its_horse_and_gets_off_and_both_replay() {
     assert_eq!(replayed.snapshot(), w.snapshot());
     assert_eq!(replayed.ridden_by(horse), None);
 }
+
+#[test]
+fn a_guest_leaves_with_all_it_wears_and_its_mount_stays_behind() {
+    let mut w = EcsrWorld::new();
+    w.set_fact_recording(true);
+    let start = w.snapshot();
+    let home = Point3D { x: 40, y: 40, z: 0 };
+    let guest = w
+        .spawn_mobile("Guest", Some("Human"), Facet::Felucca, home, None)
+        .expect("guest");
+    let pack = w
+        .spawn_worn(guest, "Backpack", Layer::Backpack, 0x0E75, 0)
+        .expect("backpack");
+    let bag = w.spawn_item("Bag", None, None).expect("bag");
+    w.put_in_container(bag, pack).expect("in the pack");
+    let ring = w.spawn_item("Ring", None, None).expect("ring");
+    w.put_in_container(ring, bag).expect("in the bag");
+    let horse = w
+        .spawn_mobile("a horse", None, Facet::Felucca, home, Some(0x00C8))
+        .expect("horse");
+    w.set_creature(
+        horse,
+        Creature {
+            home,
+            range: 5,
+            temper: Temper::Calm,
+            damage: None,
+        },
+    )
+    .expect("a creature");
+    w.tame(horse, guest).expect("tamed");
+    let mount_item = w.mount(guest, horse).expect("mounted");
+    let there = Point3D { x: 42, y: 41, z: 0 };
+    w.set_mobile_position(guest, Facet::Felucca, there)
+        .expect("rides away");
+
+    w.leave_world(guest).expect("leaves");
+    for gone in [guest, pack, bag, ring, mount_item] {
+        assert!(!w.contains(gone), "{gone} went with the guest");
+    }
+    assert_eq!(w.ridden_by(horse), None, "the horse is left unridden");
+    assert!(
+        w.mobiles_in_range(Facet::Felucca, there, 0)
+            .contains(&horse),
+        "where the guest left it"
+    );
+    assert!(w.leave_world(guest).is_err(), "gone already");
+
+    let replayed = replay(&start, &w.drain_facts());
+    assert_eq!(replayed.snapshot(), w.snapshot());
+}

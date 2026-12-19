@@ -153,7 +153,8 @@ pub enum GameCommand {
         /// Character name shown to other players.
         name: String,
     },
-    /// A player mobile leaves the world and is despawned.
+    /// A guest's mobile leaves the world and is despawned with everything it wears, off its
+    /// mount first (`EcsrWorld::leave_world`).
     LeaveWorld {
         /// The mobile that leaves.
         mobile: Serial,

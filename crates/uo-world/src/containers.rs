@@ -360,8 +360,9 @@ impl ShardState {
         }
     }
 
-    /// Gives an account character with no backpack (one made before backpacks were part of
-    /// the starting outfit) a new one, through the op-log.
+    /// Gives a player with no backpack a new one, through the op-log: a guest, whose mobile is
+    /// made bare on each login, or an account character made before backpacks were part of the
+    /// starting outfit.
     pub(crate) fn ensure_backpack(&mut self, mobile: Serial) {
         let has_one = self
             .world

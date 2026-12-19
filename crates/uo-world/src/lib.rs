@@ -2020,8 +2020,7 @@ impl ShardState {
             // A guest's mobile is made on each login and named as asked.
             if let Some(prev_serial) = self.session_to_serial.remove(&session) {
                 self.serial_to_session.remove(&prev_serial);
-                self.remove_from_others_view(prev_serial).await;
-                let _ = self.apply_command(leave_command(account, prev_serial));
+                self.leave(account, prev_serial).await;
             }
             let name = if requested_name.trim().is_empty() {
                 self.guest_name(session)
@@ -2282,13 +2281,8 @@ impl ShardState {
 
         self.session_to_serial.insert(session, serial);
         self.serial_to_session.insert(serial, session);
-        if self
-            .sessions
-            .get(&session)
-            .is_some_and(|s| s.account.is_some())
-        {
-            self.ensure_backpack(serial);
-        }
+        // Before the snapshot below, so the worn items sent to the client include it.
+        self.ensure_backpack(serial);
 
         let snapshot = match self.world.mobile_snapshot(serial) {
             Ok(snap) => snap,
@@ -4855,6 +4849,17 @@ impl ShardState {
             return;
         };
         self.serial_to_session.remove(&serial);
+        self.leave(account, serial).await;
+    }
+
+    /// `serial` goes with its session: out of the others' view, then logged out when it is an
+    /// account's character, which stays in the world as it is, or removed with all it wears
+    /// when it is a guest's. A guest first gets off its mount, shown to those around, so the
+    /// mount stays behind in view.
+    async fn leave(&mut self, account: Option<u64>, serial: Serial) {
+        if account.is_none() {
+            self.try_dismount(serial).await;
+        }
         self.remove_from_others_view(serial).await;
         let _ = self.apply_command(leave_command(account, serial));
     }
@@ -6350,6 +6355,13 @@ mod tests {
                 ok(GameCommand::EnterWorld {
                     name: "Ann".to_string()
                 }),
+                // A guest gets its backpack through the op-log, so a replay makes it too.
+                ok(GameCommand::GiveWornItem {
+                    mobile: player,
+                    layer: Layer::Backpack,
+                    graphic: containers::BACKPACK,
+                    hue: 0,
+                }),
                 ok(GameCommand::Move {
                     mobile: player,
                     direction: Direction::East,
@@ -6389,14 +6401,28 @@ mod tests {
             (&Fact::ReserveSerial { serial: player }, Some(first_command)),
             "Ann's spawn is logged only as the serial it used"
         );
-        let guard_turn_id = commands[4].id;
+        // The backpack is an item, not the session mobile: it is logged as it comes and goes.
+        let (given, left, guard_turn_id) = (commands[1].id, commands[4].id, commands[5].id);
+        let (pack, turn): (Vec<&uo_db::LoggedFact>, Vec<_>) = turn
+            .iter()
+            .copied()
+            .partition(|logged| logged.cause != Some(guard_turn_id));
+        let causes: Vec<_> = pack.iter().map(|logged| logged.cause).collect();
         assert!(
-            !turn.is_empty()
-                && turn
+            matches!(
+                (pack.first().map(|l| &l.fact), pack.last().map(|l| &l.fact)),
+                (
+                    Some(Fact::Spawn { mobile: false, .. }),
+                    Some(Fact::Despawn { .. })
+                )
+            ) && causes.first() == Some(&Some(given))
+                && causes.last() == Some(&Some(left))
+                && causes
                     .iter()
-                    .all(|logged| logged.cause == Some(guard_turn_id)),
-            "every later fact is the guard's turn: {turn:?}"
+                    .all(|cause| [Some(given), Some(left)].contains(cause)),
+            "Ann's backpack is given at login and goes when she leaves: {pack:?}"
         );
+        assert!(!turn.is_empty(), "the guard's turn is logged");
         Ok(())
     }
 
@@ -6720,6 +6746,19 @@ mod tests {
             ServerPacket::DrawGamePlayer { serial, pos, .. } if pos == DEFAULT_SPAWN_POS => serial,
             other => return Err(format!("expected 0x20, got {other:?}")),
         };
+        let pack = reader.read_packet().await?;
+        assert!(
+            matches!(
+                pack,
+                ServerPacket::WornItem {
+                    layer: Layer::Backpack,
+                    graphic: containers::BACKPACK,
+                    mobile,
+                    ..
+                } if mobile == own
+            ),
+            "a guest wears a backpack: {pack:?}"
+        );
         assert_eq!(
             reader.read_packet().await?,
             ServerPacket::PersonalLight {
@@ -8595,6 +8634,134 @@ mod tests {
         );
 
         shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
+    /// A guest enters with a backpack, as a new account character does, and it opens. Without
+    /// a database there was none, so every item, tool and craft was out of a guest's reach.
+    #[tokio::test]
+    async fn a_guest_enters_with_a_backpack_that_opens() -> Result<(), String> {
+        let cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        let (mut reader, gus) = login_entry(shard.local_addr, "Gus", "pw", ver).await?;
+        let pack = gus.backpack.ok_or("a guest wears a backpack")?;
+        assert!(gus.worn.contains(&(Layer::Backpack, 0x0E75, 0)));
+        while maybe_packet(&mut reader).await?.is_some() {}
+        send(
+            &mut reader,
+            &ClientPacket::DoubleClick {
+                serial: pack,
+                paperdoll: false,
+            },
+        )
+        .await?;
+        assert_eq!(
+            reader.read_packet().await?,
+            ServerPacket::OpenContainer {
+                serial: pack,
+                gump: 0x3C,
+                high_seas: ver.high_seas(),
+            }
+        );
+        shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
+    /// A guest's mobile leaves with everything it wears and carries, whether it logs in again
+    /// or goes, so no backpack is left in the world with nowhere to be; a horse it rode stays
+    /// behind, unridden, where it left it.
+    #[tokio::test]
+    async fn a_guest_leaves_with_what_it_carries() -> Result<(), String> {
+        let (world, tick) = build_world(None, None, None).map_err(|e| e.to_string())?;
+        let (tx, _rx) = mpsc::channel(4_096);
+        let mut state = ShardState::new(
+            ShardConfig::default(),
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence {
+                db: None,
+                world,
+                tick,
+            },
+        );
+        let session = SessionId(5);
+        state
+            .handle_login_character(session, "Gus".to_string(), 0)
+            .await;
+        let first = *state
+            .session_to_serial
+            .get(&session)
+            .ok_or("the guest is in the world")?;
+        let pack = state
+            .worn_backpack(first)
+            .ok_or("a guest wears a backpack")?;
+        let ring = state
+            .world
+            .spawn_item("Ring", None, None)
+            .map_err(|e| e.to_string())?;
+        state
+            .world
+            .put_in_container(ring, pack)
+            .map_err(|e| e.to_string())?;
+
+        state
+            .handle_login_character(session, "Gus".to_string(), 0)
+            .await;
+        let second = *state
+            .session_to_serial
+            .get(&session)
+            .ok_or("the guest is back")?;
+        assert_ne!(second, first);
+        for gone in [first, pack, ring] {
+            assert!(
+                !state.world.contains(gone),
+                "{gone} left with the first mobile"
+            );
+        }
+        let pack = state
+            .worn_backpack(second)
+            .ok_or("the new mobile wears its own")?;
+
+        let at = state
+            .world
+            .mobile_snapshot(second)
+            .map_err(|e| e.to_string())?
+            .pos;
+        let horse = state
+            .world
+            .spawn_mobile("a horse", None, Facet::Felucca, at, Some(0x00C8))
+            .map_err(|e| e.to_string())?;
+        state
+            .world
+            .set_creature(
+                horse,
+                uo_ecsr::Creature {
+                    home: at,
+                    range: 5,
+                    temper: Temper::Calm,
+                    damage: None,
+                },
+            )
+            .map_err(|e| e.to_string())?;
+        state.world.tame(horse, second).map_err(|e| e.to_string())?;
+        state
+            .world
+            .mount(second, horse)
+            .map_err(|e| e.to_string())?;
+        state.handle_disconnect(session).await;
+        for gone in [second, pack] {
+            assert!(!state.world.contains(gone), "{gone} left with the guest");
+        }
+        assert_eq!(state.world.ridden_by(horse), None);
+        assert!(
+            state
+                .world
+                .mobiles_in_range(Facet::Felucca, at, 0)
+                .contains(&horse),
+            "the horse stays where the guest left it"
+        );
         Ok(())
     }
 
