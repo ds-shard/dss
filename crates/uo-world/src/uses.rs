@@ -464,7 +464,7 @@ impl ShardState {
             return;
         }
         let vitals = self.world.vitals_of(patient).unwrap_or_default();
-        if vitals.hits >= vitals.hits_max {
+        if vitals.hits >= vitals.hits_max && self.world.poison_of(patient).is_none() {
             self.tell(session, "That being is not damaged!").await;
             return;
         }
@@ -580,14 +580,6 @@ impl ShardState {
                 }
                 continue;
             }
-            let vitals = self.world.vitals_of(work.patient).unwrap_or_default();
-            if vitals.hits >= vitals.hits_max {
-                if let Some(session) = session {
-                    self.tell(session, "You heal what little damage your patient had.")
-                        .await;
-                }
-                continue;
-            }
             let people = BodyKind::of(them.body) == BodyKind::Human;
             let (primary, secondary) = if people {
                 (healing::HEALING, healing::ANATOMY)
@@ -596,6 +588,32 @@ impl ShardState {
             };
             let skills = self.world.skills_of(healer).unwrap_or_default();
             let base = |skill: u8| skills.get(skill).map_or(0, |value| value.base);
+            let difficulty = gains::Difficulty::Range {
+                min: 0,
+                max: SKILL_CAP + SKILL_CAP / 5,
+            };
+            if let Some(level) = self.world.poison_of(work.patient) {
+                let cured = healing::cures_poison(
+                    healer,
+                    tick,
+                    base(primary),
+                    base(secondary),
+                    level,
+                    work.slips,
+                );
+                self.finish_cure(healer, session, &them, cured).await;
+                self.use_skill(healer, secondary, difficulty).await;
+                self.use_skill(healer, primary, difficulty).await;
+                continue;
+            }
+            let vitals = self.world.vitals_of(work.patient).unwrap_or_default();
+            if vitals.hits >= vitals.hits_max {
+                if let Some(session) = session {
+                    self.tell(session, "You heal what little damage your patient had.")
+                        .await;
+                }
+                continue;
+            }
             let outcome = healing::finish(
                 healer,
                 tick,
@@ -636,13 +654,55 @@ impl ShardState {
                     }
                 }
             }
-            let difficulty = gains::Difficulty::Range {
-                min: 0,
-                max: SKILL_CAP + SKILL_CAP / 5,
-            };
             self.use_skill(healer, secondary, difficulty).await;
             self.use_skill(healer, primary, difficulty).await;
         }
+    }
+
+    /// A bandage on the poisoned `patient` is done (RFC-0029 §7): it cures the poison instead
+    /// of healing, through `CurePoison`, when `cured` (rolled by [`healing::cures_poison`]).
+    /// The healer and a patient other than the healer are told how it went.
+    async fn finish_cure(
+        &mut self,
+        healer: Serial,
+        session: Option<SessionId>,
+        patient: &MobileSnapshot,
+        cured: bool,
+    ) {
+        if let Some(session) = session {
+            self.tell(session, "You finish applying the bandages.")
+                .await;
+        }
+        let cured = cured
+            && self
+                .apply_command(GameCommand::CurePoison {
+                    actor: healer,
+                    mobile: patient.serial,
+                })
+                .is_ok();
+        if !cured {
+            if let Some(session) = session {
+                self.tell(session, "You have failed to cure your target!")
+                    .await;
+            }
+            return;
+        }
+        if let Some(session) = session {
+            let text = if healer == patient.serial {
+                "You have been cured of all poisons."
+            } else {
+                "You have cured the target of all poisons!"
+            };
+            self.tell(session, text).await;
+        }
+        if healer != patient.serial
+            && let Some(&other) = self.serial_to_session.get(&patient.serial)
+        {
+            self.tell(other, "You have been cured of all poisons.")
+                .await;
+        }
+        self.play_sound(patient, BANDAGE_SOUND).await;
+        self.show_poison(patient.serial).await;
     }
 
     /// Puts [`STARTER_BANDAGES`] bandages in a new healer's pack, defining the bandage type

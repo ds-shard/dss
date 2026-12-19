@@ -133,6 +133,7 @@ mod tests {
             count: 1,
             loot,
             stats: None,
+            poison: None,
         }
     }
 
