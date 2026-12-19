@@ -86,6 +86,9 @@ struct FileConfig {
     /// `season` and `light`, checked by [`FileConfig::parse`].
     #[serde(skip)]
     sky: SkyConfig,
+    /// Whether the tester's box lies by the birth tile ([`uo_world::TESTER_BOX_POS`]): yes
+    /// unless `false`, except on a `[test]` shard.
+    tester_box: Option<bool>,
 }
 
 /// The `[test]` table: a test shard for automated testers. It binds only to loopback, starts
@@ -804,6 +807,8 @@ struct CliOptions {
     test_accounts: Option<Vec<SeedAccount>>,
     /// The season and light (RFC-0024 §2).
     sky: SkyConfig,
+    /// Whether the tester's box lies by the birth tile.
+    tester_box: bool,
 }
 
 fn parse_args<I>(args: I) -> Result<CliArgs, String>
@@ -1098,6 +1103,8 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
         }),
         npcs: file.npc_spawns,
         sky: file.sky,
+        // A test shard lays no box unless it asks, like its creatures.
+        tester_box: file.tester_box.unwrap_or(file.test.is_none()),
         test_accounts: file.test.map(|test| {
             test.accounts
                 .into_iter()
@@ -1267,6 +1274,9 @@ async fn main() -> ExitCode {
     config.guarded = opts.guarded;
     config.npcs = opts.npcs;
     config.sky = opts.sky;
+    config.tester_box = opts
+        .tester_box
+        .then_some((Facet::Felucca, uo_world::TESTER_BOX_POS));
     if let Some(action) = &opts.account {
         return run_account(&config, action);
     }
@@ -1888,6 +1898,18 @@ buys = [{ item_type = \"Torch\", price = 0 }]
         assert!(default.weather);
         let dry = FileConfig::parse("weather = false\n", Path::new("."))?;
         assert!(!resolve(args(&[])?, dry).sky.weather);
+        Ok(())
+    }
+
+    #[test]
+    fn the_testers_box_lies_unless_turned_off() -> Result<(), String> {
+        let config = |text: &str| -> Result<bool, String> {
+            Ok(resolve(args(&[])?, FileConfig::parse(text, Path::new("."))?).tester_box)
+        };
+        assert!(config("")?, "on by default");
+        assert!(!config("tester_box = false\n")?);
+        assert!(!config("[test]\n")?, "a test shard starts empty");
+        assert!(config("tester_box = true\n[test]\n")?);
         Ok(())
     }
 
