@@ -76,6 +76,7 @@ mod stacks;
 mod taming;
 mod targeting;
 mod teleporters;
+mod tester_box;
 mod trade;
 mod uses;
 mod vendors;
@@ -107,6 +108,7 @@ pub use minds::{
 pub use npcs::{NpcRole, NpcSpawn, default_outfit};
 pub use replay::{Divergence, ReplayReport, replay_op_log, replay_op_log_from};
 pub use sky::{Season, SkyConfig};
+pub use tester_box::TESTER_BOX_POS;
 pub use uo_db::{Branch, Fork, Retention};
 pub use uo_ecsr::{CreatureStats, DamageRange, Stats, Temper, WornLook, is_valid_prefab_name};
 pub use vendors::{MAX_WARES, Purchase, Ware};
@@ -196,6 +198,10 @@ pub struct ShardConfig {
     pub seed_accounts: Vec<SeedAccount>,
     /// The season and light the shard shows (RFC-0024 §2): summer and the clock by default.
     pub sky: SkyConfig,
+    /// Where the tester's box lies, a test aid: a box of bags with tools, resources, weapons,
+    /// armor, bandages, potions, food and gold, with an anvil and a forge beside it, kept full
+    /// (`tester_box.rs`). `None` by default; [`TESTER_BOX_POS`] puts it by the birth tile.
+    pub tester_box: Option<(Facet, Point3D)>,
 }
 
 impl Default for ShardConfig {
@@ -221,6 +227,7 @@ impl Default for ShardConfig {
             npcs: Vec::new(),
             seed_accounts: Vec::new(),
             sky: SkyConfig::default(),
+            tester_box: None,
         }
     }
 }
@@ -737,6 +744,8 @@ struct ShardState {
     next_spawn_check: u64,
     /// The tick at which the shard next defines its item types and fills its placements.
     next_item_check: u64,
+    /// The tick at which the shard next fills the tester's box.
+    next_tester_box_check: u64,
     /// The tick at which the shard next looks at every player's light (RFC-0024 §2).
     next_light_check: u64,
     /// The tick at which the shard next looks at every player's weather (RFC-0024 §3).
@@ -843,6 +852,7 @@ impl ShardState {
             vendor_stock: BTreeMap::new(),
             next_spawn_check: 0,
             next_item_check: 0,
+            next_tester_box_check: 0,
             next_light_check: 0,
             next_weather_check: 0,
             doors: doors::OpenDoors::default(),
@@ -1214,6 +1224,7 @@ impl ShardState {
         self.run_trades().await;
         self.run_parties().await;
         self.run_items().await;
+        self.run_tester_box().await;
         self.metrics.lap("items", &mut lap);
         self.run_creatures().await;
         self.metrics.lap("creatures", &mut lap);
