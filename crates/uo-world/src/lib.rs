@@ -9973,11 +9973,13 @@ mod tests {
 
         send_lift(&mut bob, shirt).await?;
         assert!(lift_rejects(&drain(&mut bob).await?).is_empty());
+        // Alice hears of it on the next tick, which a busy CI runner can run late.
+        let came_off = |p: &ServerPacket| matches!(p, ServerPacket::RemoveEntity { serial } if *serial == shirt);
         assert!(
-            drain(&mut alice)
+            drain_through(&mut alice, came_off)
                 .await?
                 .iter()
-                .any(|p| matches!(p, ServerPacket::RemoveEntity { serial } if *serial == shirt)),
+                .any(came_off),
             "Alice sees the shirt come off"
         );
 
@@ -9995,7 +9997,15 @@ mod tests {
             ),
             "Bob's status bar is refreshed for the armor he now wears: {to_bob:?}"
         );
-        for (who, packets) in [("Bob", &to_bob), ("Alice", &drain(&mut alice).await?)] {
+        let worn_again = |p: &ServerPacket| {
+            matches!(
+                p,
+                ServerPacket::WornItem { serial, layer: Layer::Shirt, mobile, .. }
+                    if *serial == shirt && *mobile == bob_wears.0
+            )
+        };
+        let to_alice = drain_through(&mut alice, worn_again).await?;
+        for (who, packets) in [("Bob", &to_bob), ("Alice", &to_alice)] {
             assert!(
                 packets.iter().any(|p| matches!(
                     p,
