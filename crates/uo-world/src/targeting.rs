@@ -38,6 +38,11 @@ pub(crate) enum Purpose {
     },
     /// Inviting the player picked to the party of the one who asked (RFC-0030 §3).
     PartyInvite,
+    /// Smelting the ore `ore` at the forge picked (RFC-0028 §4).
+    Smelt {
+        /// The ore double-clicked.
+        ore: Serial,
+    },
 }
 
 /// A target cursor a session has out.
@@ -164,6 +169,7 @@ impl ShardState {
                 self.harvest_target(session, tool, resource, picked).await;
             }
             Purpose::PartyInvite => self.party_invite_target(session, picked).await,
+            Purpose::Smelt { ore } => self.smelt_target(session, ore, picked).await,
         }
     }
 
