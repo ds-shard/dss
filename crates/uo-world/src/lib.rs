@@ -60,6 +60,7 @@ pub mod metrics;
 pub mod minds;
 mod moongates;
 mod npcs;
+mod party;
 mod regen;
 mod regions;
 mod replay;
@@ -712,6 +713,8 @@ struct ShardState {
     guards: guards::Guards,
     /// The secure trades open between players (RFC-0030 §1): never saved.
     trades: trade::Trades,
+    /// Parties and invitations out (RFC-0030 §3): session state, never saved.
+    parties: party::Parties,
     /// What each vendor has left, by its place in `config.npcs` (RFC-0026 §4): never saved.
     vendor_stock: BTreeMap<usize, vendors::Stock>,
     /// The tick at which the spawner next tops the creature rules up.
@@ -815,6 +818,7 @@ impl ShardState {
             law: law::Law::default(),
             guards: guards::Guards::default(),
             trades: trade::Trades::default(),
+            parties: party::Parties::default(),
             vendor_stock: BTreeMap::new(),
             next_spawn_check: 0,
             next_item_check: 0,
@@ -1161,6 +1165,7 @@ impl ShardState {
         }
         self.metrics.lap("events", &mut lap);
         self.run_trades().await;
+        self.run_parties().await;
         self.run_items().await;
         self.metrics.lap("items", &mut lap);
         self.run_creatures().await;
@@ -1460,6 +1465,9 @@ impl ShardState {
             }
             ClientPacket::SecureTrade { container, action } => {
                 self.handle_trade_action(session, container, action).await;
+            }
+            ClientPacket::Party(request) => {
+                self.handle_party_request(session, request).await;
             }
             ClientPacket::GeneralInfo {
                 subcommand,
@@ -3427,14 +3435,25 @@ impl ShardState {
         }
     }
 
-    /// `0xA1` hits of `mobile` to everyone who sees it: exact to its own player, out of 25 to
-    /// the rest (RFC-0016).
+    /// `0xA1` hits of `mobile` to everyone who sees it: exact to its own player and its party,
+    /// out of 25 to the rest (RFC-0016). Its party gets them wherever it is (RFC-0030 §3).
     async fn announce_hits(&self, mobile: &MobileSnapshot) {
         let vitals = self.world.vitals_of(mobile.serial).unwrap_or_default();
         let own = self.serial_to_session.get(&mobile.serial).copied();
         let (hidden, hidden_max) = hidden_hits(vitals.hits, vitals.hits_max);
-        for session in self.sessions_seeing(mobile) {
-            let (hits_max, hits) = if Some(session) == own {
+        let mut sessions = self.sessions_seeing(mobile);
+        for (&member, &session) in &self.serial_to_session {
+            if self.parties.together(member, mobile.serial) && !sessions.contains(&session) {
+                sessions.push(session);
+            }
+        }
+        for session in sessions {
+            let exact = Some(session) == own
+                || self
+                    .session_to_serial
+                    .get(&session)
+                    .is_some_and(|&viewer| self.parties.together(viewer, mobile.serial));
+            let (hits_max, hits) = if exact {
                 (vitals.hits_max, vitals.hits)
             } else {
                 (hidden_max, hidden)
@@ -4285,7 +4304,8 @@ impl ShardState {
     }
 
     /// `0x34` type `4`: the status bar. The player's own has every detail; another mobile's
-    /// has its name and hits out of 25, as ModernUO hides real hits (RFC-0016).
+    /// has its name and hits out of 25, as ModernUO hides real hits (RFC-0016), but a party
+    /// member's real ones (RFC-0030 §3).
     async fn send_status(&mut self, session: SessionId, own: Serial, target: Serial) {
         let Some((_, seen)) = self.visible_to(session, target) else {
             debug!(?session, %target, "0x34 status request for a mobile out of view ignored");
@@ -4317,7 +4337,11 @@ impl ShardState {
                 )),
             }
         } else {
-            let (hits, hits_max) = hidden_hits(vitals.hits, vitals.hits_max);
+            let (hits, hits_max) = if self.parties.together(own, target) {
+                (vitals.hits, vitals.hits_max)
+            } else {
+                hidden_hits(vitals.hits, vitals.hits_max)
+            };
             ServerPacket::MobileStatus {
                 serial: target,
                 name: seen.name,
@@ -4515,6 +4539,7 @@ impl ShardState {
     async fn handle_disconnect(&mut self, session: SessionId) {
         if let Some(&serial) = self.session_to_serial.get(&session) {
             self.cancel_trade_of(serial).await;
+            self.leave_party(serial).await;
         }
         self.targets.remove(&session);
         let account = self.sessions.remove(&session).and_then(|s| s.account);
@@ -5244,7 +5269,9 @@ mod tests {
     use uo_crypto::huffman::HuffmanDecoder;
     use uo_data::FacetImages;
     use uo_ecsr::{PlayerCharacter, SnapshotComponent, Temper};
-    use uo_protocol::{ContainedItem, TradeAction, decode_server_packet, encode_client_packet};
+    use uo_protocol::{
+        ContainedItem, PartyRequest, TradeAction, decode_server_packet, encode_client_packet,
+    };
     use uo_types::packet_table::{PacketLength, PacketLengthTable};
     use uo_types::{Layer, Notoriety};
 
@@ -10377,6 +10404,141 @@ mod tests {
         .await?;
         shard.shutdown_and_wait().await;
         drop(dir);
+        Ok(())
+    }
+
+    /// Whether `packets` hold the system line `text`.
+    fn said(packets: &[ServerPacket], text: &str) -> bool {
+        packets.iter().any(
+            |p| matches!(p, ServerPacket::UnicodeMessage { name, text: t, .. } if name == "System" && t == text),
+        )
+    }
+
+    /// RFC-0030 §3: a player invites another with the party gump's target cursor; the invited
+    /// one accepts, both get the member list and each other's real hits, talk on the party
+    /// line, and the party disbands when one of the two leaves.
+    #[tokio::test]
+    async fn two_players_form_a_party_talk_and_disband() -> Result<(), String> {
+        let cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        let (mut ann, ann_entry) = login_entry(shard.local_addr, "Ann", "pw", ver).await?;
+        let (mut bob, bob_entry) = login_entry(shard.local_addr, "Bob", "pw", ver).await?;
+        let (ann_serial, bob_serial) = (ann_entry.serial, bob_entry.serial);
+        while maybe_packet(&mut ann).await?.is_some() {}
+        while maybe_packet(&mut bob).await?.is_some() {}
+
+        // Ann asks to add a member and picks Bob; Bob is invited.
+        send(&mut ann, &ClientPacket::Party(PartyRequest::Add)).await?;
+        let packets =
+            drain_through(&mut ann, |p| matches!(p, ServerPacket::TargetCursor { .. })).await?;
+        assert!(said(&packets, "Who would you like to add to your party?"));
+        let cursor = packets
+            .iter()
+            .find_map(|p| match p {
+                ServerPacket::TargetCursor { cursor, .. } => Some(*cursor),
+                _ => None,
+            })
+            .ok_or("a target cursor")?;
+        send(
+            &mut ann,
+            &ClientPacket::TargetResponse {
+                cursor_type: uo_protocol::TARGET_OBJECT,
+                cursor,
+                flags: 0,
+                serial: bob_serial,
+                x: 0,
+                y: 0,
+                z: 0,
+                graphic: 0,
+            },
+        )
+        .await?;
+        let packets = drain_through(&mut ann, |p| {
+            matches!(p, ServerPacket::UnicodeMessage { text, .. }
+                if text == "You have invited them to join the party.")
+        })
+        .await?;
+        assert!(!packets.is_empty());
+        let packets = drain_through(
+            &mut bob,
+            |p| matches!(p, ServerPacket::UnicodeMessage { text, .. } if text.contains("/accept")),
+        )
+        .await?;
+        assert!(
+            packets.iter().any(
+                |p| matches!(p, ServerPacket::PartyInvite { leader } if *leader == ann_serial)
+            ),
+            "{packets:?}"
+        );
+
+        // Bob accepts: both learn the list, Ann first, and each other's real hits.
+        send(
+            &mut bob,
+            &ClientPacket::Party(PartyRequest::Accept(ann_serial)),
+        )
+        .await?;
+        let members = vec![ann_serial, bob_serial];
+        for (client, other) in [(&mut ann, bob_serial), (&mut bob, ann_serial)] {
+            let packets = drain_through(client, |p| {
+                matches!(p, ServerPacket::MobileStatus { serial, details: None, .. }
+                    if *serial == other)
+            })
+            .await?;
+            assert!(
+                packets.iter().any(
+                    |p| matches!(p, ServerPacket::PartyMembers { members: m } if *m == members)
+                ),
+                "{packets:?}"
+            );
+            assert!(
+                packets.iter().any(|p| matches!(p,
+                    ServerPacket::MobileStatus { serial, hits, hits_max, .. }
+                        if *serial == other && *hits == *hits_max && *hits_max > 25)),
+                "a party member's bar shows real hits: {packets:?}"
+            );
+        }
+
+        // Ann speaks on the party line; Bob hears it.
+        send(
+            &mut ann,
+            &ClientPacket::Party(PartyRequest::Say("  to the dungeon  ".to_string())),
+        )
+        .await?;
+        let packets = drain_through(&mut bob, |p| {
+            matches!(p, ServerPacket::PartyText { from, text, private: false }
+                if *from == ann_serial && text == "to the dungeon")
+        })
+        .await?;
+        assert!(!packets.is_empty());
+
+        // Bob leaves: a party of one disbands.
+        send(
+            &mut bob,
+            &ClientPacket::Party(PartyRequest::Remove(bob_serial)),
+        )
+        .await?;
+        let packets = drain_through(
+            &mut ann,
+            |p| matches!(p, ServerPacket::PartyRemoved { members, .. } if members.is_empty()),
+        )
+        .await?;
+        assert!(
+            said(&packets, "The last person has left the party..."),
+            "{packets:?}"
+        );
+        send(
+            &mut ann,
+            &ClientPacket::Party(PartyRequest::Say("anyone?".to_string())),
+        )
+        .await?;
+        let packets = drain_through(&mut ann, |p| {
+            matches!(p, ServerPacket::UnicodeMessage { text, .. } if text == "You are not in a party.")
+        })
+        .await?;
+        assert!(!packets.is_empty());
+        shard.shutdown_and_wait().await;
         Ok(())
     }
 
