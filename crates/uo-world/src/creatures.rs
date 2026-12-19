@@ -139,7 +139,12 @@ impl Wander {
         tick: u64,
         awake: impl Fn(Facet, Point3D) -> bool,
     ) -> Vec<Step> {
-        let creatures = world.creatures();
+        // A tamed creature goes where its master sends it (RFC-0032): the pet planner moves it.
+        let creatures: Vec<_> = world
+            .creatures()
+            .into_iter()
+            .filter(|(serial, _)| world.controlled_by(*serial).is_none())
+            .collect();
         let alive = |serial: &Serial| creatures.binary_search_by_key(serial, |(s, _)| *s).is_ok();
         self.plans.retain(|serial, _| alive(serial));
         self.startled.retain(|serial, _| alive(serial));
@@ -322,6 +327,7 @@ pub(crate) fn startled_by(
         world
             .creature(serial)
             .is_some_and(|creature| creature.temper == Temper::Timid)
+            && world.controlled_by(serial).is_none()
     };
     let near = world
         .mobiles_in_range(snapshot.facet, snapshot.pos, FLEE_RANGE)
@@ -363,6 +369,7 @@ pub(crate) fn provoked_by(
             .creature(serial)
             .is_some_and(|creature| creature.temper == Temper::Aggressive)
             && world.combatant(serial).is_none()
+            && world.controlled_by(serial).is_none()
     };
     let prey = |serial: Serial| is_player(serial) && world.dead(serial).is_none();
     let near = world
@@ -496,6 +503,8 @@ pub(crate) fn spawn_commands(
     let living: Vec<_> = world
         .creatures()
         .into_iter()
+        // A tamed creature left its rule (RFC-0032): the rule spawns another in its place.
+        .filter(|(serial, _)| world.controlled_by(*serial).is_none())
         .filter_map(|(serial, creature)| {
             let snapshot = world.mobile_snapshot(serial).ok()?;
             Some((
@@ -1012,6 +1021,46 @@ mod tests {
             provoked_by(&world, ann, is_player).is_empty(),
             "a creature already fighting is not provoked again"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_tamed_creature_leaves_its_rule_and_minds_only_its_master() -> Result<(), String> {
+        let mut world = EcsrWorld::new();
+        let home = rule_home();
+        let fierce = CreatureSpawn {
+            name: "a grey wolf".to_string(),
+            body: 0x0019,
+            temper: Temper::Aggressive,
+            ..rabbits(1)
+        };
+        let wolf = spawn(&mut world, std::slice::from_ref(&fierce))[0];
+        let rabbit = spawn(&mut world, &[timid_rabbits(1)])[0];
+        let ann = world
+            .spawn_mobile("Ann", None, Facet::Felucca, home, None)
+            .map_err(|e| e.to_string())?;
+        for mobile in [wolf, rabbit] {
+            world
+                .set_mobile_position(mobile, Facet::Felucca, home)
+                .map_err(|e| e.to_string())?;
+            world.tame(mobile, ann).map_err(|e| e.to_string())?;
+        }
+        let is_player = |serial| serial == ann;
+        assert!(provoked_by(&world, ann, is_player).is_empty());
+        assert!(provoked_by(&world, wolf, is_player).is_empty());
+        assert!(startled_by(&world, ann, is_player).is_empty());
+        assert!(startled_by(&world, rabbit, is_player).is_empty());
+
+        let (again, _) = spawn_commands(&world, None, &[fierce, timid_rabbits(1)], 0);
+        assert_eq!(again.len(), 2, "each rule spawns one in its pet's place");
+
+        let mut wander = Wander::default();
+        for tick in 0..2_000 {
+            assert!(
+                wander.due_steps(&world, None, tick, |_, _| true).is_empty(),
+                "a pet never wanders"
+            );
+        }
         Ok(())
     }
 

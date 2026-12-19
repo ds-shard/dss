@@ -27,6 +27,8 @@ pub(crate) enum Purpose {
         /// The bandage double-clicked.
         bandage: Serial,
     },
+    /// Taming the creature picked (RFC-0032 §2).
+    Tame,
     /// Gathering `resource` with the tool `tool` where the player picks (RFC-0028 §1).
     Harvest {
         /// The tool double-clicked.
@@ -162,6 +164,7 @@ impl ShardState {
         };
         match pending.purpose {
             Purpose::Bandage { bandage } => self.bandage_target(session, bandage, picked).await,
+            Purpose::Tame => self.tame_target(session, picked).await,
             Purpose::Harvest { tool, resource } => {
                 self.harvest_target(session, tool, resource, picked).await;
             }
