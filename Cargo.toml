@@ -14,6 +14,8 @@ members = [
     "crates/uo-bench",
     "xtask",
 ]
+# Fuzz targets are their own workspace (unstable compiler flags); run them with `cargo xtask fuzz`.
+exclude = ["fuzz"]
 
 [workspace.package]
 version = "0.1.0"
