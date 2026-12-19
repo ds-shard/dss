@@ -3,9 +3,12 @@
 
 use std::path::PathBuf;
 
+use std::sync::Arc;
+
 use uo_data::{
-    BlockPos, ClientData, DataError, FacetImages, LandBlock, StaticTile, StepOutcome,
-    TerrainSource, TileDataLayout, encode_land_block, write_map_mul, write_statics_mul,
+    BlockPos, ClientData, DataError, FacetImages, LandBlock, RafdoniaTerrain, StaticTile,
+    StepOutcome, TerrainSource, TileDataLayout, Zone, encode_land_block, write_map_mul,
+    write_statics_mul,
 };
 use uo_types::{Direction, Facet, Point3D};
 
@@ -146,5 +149,44 @@ fn britain_round_trips_byte_for_byte_through_the_writers() -> Result<(), DataErr
     // Land blocks keep their header, so the written map is the client's bytes verbatim.
     let first = felucca.land_block(window.origin)?;
     assert_eq!(map[..196], encode_land_block(&first));
+    Ok(())
+}
+
+#[test]
+fn rafdonia_is_walkable_with_the_real_tiledata() -> Result<(), DataError> {
+    let Some(dir) = data_dir() else {
+        return Ok(());
+    };
+    // The real tile flags (not the unit tests' copy of them): water stops a walker, decks
+    // carry one over it, the wall stands, and the gates open onto the wild ring.
+    let (width, height) = Facet::Felucca.dimensions();
+    let terrain = RafdoniaTerrain::new(0x5EED, width, height)?;
+    let mut data = ClientData::open(&dir, &[])?;
+    data.mount(Facet::Felucca, Arc::new(terrain.clone()))?;
+    let plaza = terrain.plaza();
+    assert_eq!(data.top_z(Facet::Felucca, plaza.x, plaza.y)?, Some(0));
+    let mut walked = 0;
+    for bridge in terrain.bridges() {
+        let from = match bridge.from {
+            Some(id) => terrain.districts()[usize::from(id - 1)].center,
+            None => continue,
+        };
+        let to = terrain.districts()[usize::from(bridge.to - 1)].center;
+        let (from, to) = (Point3D::new(from.0, from.1, 0), Point3D::new(to.0, to.1, 0));
+        let path = data.find_path(Facet::Felucca, from, to, 40_000)?;
+        assert!(path.is_some(), "{bridge:?}");
+        walked += 1;
+    }
+    assert!(walked >= 12);
+    // Water and wall tiles offer nothing to stand on.
+    let y = plaza.y;
+    let mut blocked = 0;
+    for x in 0..width {
+        if matches!(terrain.zone(x, y), Zone::Sea | Zone::Canal | Zone::Wall) {
+            assert_eq!(data.top_z(Facet::Felucca, x, y)?, None, "({x}, {y})");
+            blocked += 1;
+        }
+    }
+    assert!(blocked > 100);
     Ok(())
 }

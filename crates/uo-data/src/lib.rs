@@ -20,6 +20,7 @@ mod overlay;
 mod path;
 mod physics;
 mod procgen;
+mod rafdonia;
 mod statics;
 mod terrain;
 #[cfg(test)]
@@ -37,6 +38,10 @@ pub use overlay::{Layered, TerrainOverlay};
 pub use path::DEFAULT_PATH_NODES;
 pub use physics::{MAX_STEP_HEIGHT, MOBILE_HEIGHT, StepOutcome, land_average_z, land_direction_z};
 pub use procgen::{Biome, FractalConfig, FractalTerrain, HEIGHT_RANGE, WATER_Z};
+pub use rafdonia::{
+    Bridge, CORE_SIDE, DISTRICT_COUNT, District, ISLAND_SIDE, MIASMA_GREY_THRESHOLD,
+    PLAZA_DISTRICT, RafdoniaTerrain, Zone,
+};
 pub use statics::{
     MAX_STATIC_BLOCK_BYTES, STATIC_BLOCK_EMPTY, STATIC_INDEX_ENTRY_BYTES, STATIC_TILE_BYTES,
     StaticBlockIndex, StaticTile, decode_static_tiles,
