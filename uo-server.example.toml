@@ -120,6 +120,26 @@ int = 33
 damage = [3, 7]
 skills = { wrestling = 42.5, tactics = 42.5, resisting_spells = 27.5 }
 
+# `poison` (RFC-0029): half the blows that land poison the one struck, at "lesser", "regular",
+# "greater", "deadly" or "lethal" strength.
+[[creatures]]
+name = "a giant spider"
+body = 28
+x = 1367
+y = 1474
+z = 0
+range = 6
+count = 1
+temper = "aggressive"
+loot = [{ type = "GoldCoin", min = 10, max = 30 }]
+poison = "regular"
+hits = 53
+str = 88
+dex = 85
+int = 48
+damage = [5, 17]
+skills = { wrestling = 57.5, tactics = 42.5, resisting_spells = 32.5 }
+
 # Guarded areas (RFC-0027): rectangles where a player who shouts "guards" brings a guard onto
 # every criminal (fresh crime) and murderer nearby, which kills it with one blow. `x2` and `y2`
 # are excluded; `facet` defaults to 0 (Felucca). Without any [[guarded]] table the shard

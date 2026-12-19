@@ -139,11 +139,13 @@ impl Regen {
 }
 
 /// The mobile whose pools `command` may have lowered or that it brought back online, so
-/// regeneration should watch it: the defender of a blow, a resurrected ghost (it comes back
+/// regeneration should watch it: the defender of a blow, a poisoned mobile losing hits, a
+/// resurrected ghost (it comes back
 /// with a tenth of its hits) and a character logging in.
 pub(crate) fn watched_by(command: &GameCommand) -> Option<Serial> {
     match command {
         GameCommand::Strike { defender, .. } => Some(*defender),
+        GameCommand::PoisonDamage { mobile, .. } => Some(*mobile),
         GameCommand::Resurrect { mobile } | GameCommand::LogIn { mobile } => Some(*mobile),
         _ => None,
     }

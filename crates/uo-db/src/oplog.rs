@@ -315,6 +315,9 @@ enum CommandKind {
     Teleport = 210,
     Gather = 240,
     Trade = 250,
+    Poison = 270,
+    PoisonDamage = 271,
+    CurePoison = 272,
 }
 
 impl CommandKind {
@@ -335,6 +338,9 @@ impl CommandKind {
             GameCommand::Tame { .. } => Self::Tame,
             GameCommand::OrderPet { .. } => Self::OrderPet,
             GameCommand::ReleasePet { .. } => Self::ReleasePet,
+            GameCommand::Poison { .. } => Self::Poison,
+            GameCommand::PoisonDamage { .. } => Self::PoisonDamage,
+            GameCommand::CurePoison { .. } => Self::CurePoison,
             GameCommand::Tire { .. } => Self::Tire,
             GameCommand::CreateCharacter { .. } => Self::CreateCharacter,
             GameCommand::LogIn { .. } => Self::LogIn,
@@ -469,6 +475,9 @@ impl CommandKind {
             210 => Self::Teleport,
             240 => Self::Gather,
             250 => Self::Trade,
+            270 => Self::Poison,
+            271 => Self::PoisonDamage,
+            272 => Self::CurePoison,
             _ => return None,
         })
     }
@@ -991,6 +1000,34 @@ struct OrderPetJson {
 struct ReleasePetJson {
     master: String,
     pet: String,
+    result: String,
+}
+/// `{"actor": "0x00000001", "mobile": "0x00000002", "level": 1, "result": "ok"}`; `level`
+/// is 0 (lesser) through 4 (lethal).
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PoisonJson {
+    actor: String,
+    mobile: String,
+    level: u8,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "damage": 4, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PoisonDamageJson {
+    mobile: String,
+    damage: u16,
+    result: String,
+}
+
+/// `{"actor": "0x00000001", "mobile": "0x00000002", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CurePoisonJson {
+    actor: String,
+    mobile: String,
     result: String,
 }
 
@@ -2362,6 +2399,26 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             pet: pet.to_string(),
             result,
         }),
+        GameCommand::Poison {
+            actor,
+            mobile,
+            level,
+        } => serde_json::to_vec(&PoisonJson {
+            actor: actor.to_string(),
+            mobile: mobile.to_string(),
+            level: *level,
+            result,
+        }),
+        GameCommand::PoisonDamage { mobile, damage } => serde_json::to_vec(&PoisonDamageJson {
+            mobile: mobile.to_string(),
+            damage: *damage,
+            result,
+        }),
+        GameCommand::CurePoison { actor, mobile } => serde_json::to_vec(&CurePoisonJson {
+            actor: actor.to_string(),
+            mobile: mobile.to_string(),
+            result,
+        }),
         GameCommand::Regenerate {
             mobile,
             hits,
@@ -3180,12 +3237,43 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                 result: result(&json.result)?,
             }
         }
+        CommandKind::Poison => {
+            let json: PoisonJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::Poison {
+                    actor: serial(&json.actor)?,
+                    mobile: serial(&json.mobile)?,
+                    level: json.level,
+                },
+                result: result(&json.result)?,
+            }
+        }
         CommandKind::ReleasePet => {
             let json: ReleasePetJson = parse_payload(payload, context)?;
             CommandRecord {
                 command: GameCommand::ReleasePet {
                     master: serial(&json.master)?,
                     pet: serial(&json.pet)?,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::PoisonDamage => {
+            let json: PoisonDamageJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::PoisonDamage {
+                    mobile: serial(&json.mobile)?,
+                    damage: json.damage,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::CurePoison => {
+            let json: CurePoisonJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::CurePoison {
+                    actor: serial(&json.actor)?,
+                    mobile: serial(&json.mobile)?,
                 },
                 result: result(&json.result)?,
             }

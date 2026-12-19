@@ -15,8 +15,9 @@ use crate::components::{
     CrisisStage, CrisisTag, Dead, EntangledWith, EquipSlot, EquippedBy, Facing, HUNGER_MAX, HeldBy,
     Hidden, HostileTo, Hue, Hunger, InFacet, IssuedBy, ItemTag, Knows, LiftOrigin, MaterialProps,
     MaterialState, MemberOf, Mind, MindTier, MirrorPhase, MirrorSpirit, MobileTag, Murders, Name,
-    OPINION_MAX, OPINION_MIN, Opinion, Owes, PetOrder, PlayerCharacter, Position, SerialComponent,
-    Skills, StatLocks, Stats, Targeting, TerrainMark, TradesWith, Vitals, WarMode, Weight,
+    OPINION_MAX, OPINION_MIN, Opinion, Owes, POISON_LEVEL_MAX, PetOrder, PlayerCharacter, Poisoned,
+    Position, SerialComponent, Skills, StatLocks, Stats, Targeting, TerrainMark, TradesWith,
+    Vitals, WarMode, Weight,
 };
 use crate::fact::{ComponentKind, Fact};
 use crate::snapshot::{
@@ -484,6 +485,8 @@ pub struct MobileSnapshot {
     pub notoriety: Notoriety,
     /// Hidden from sight (see [`EcsrWorld::hidden`]).
     pub hidden: bool,
+    /// Poisoned (see [`EcsrWorld::poison_of`]).
+    pub poisoned: bool,
 }
 
 /// An item a mobile wears, for the wire (`0x2E`).
@@ -590,7 +593,7 @@ pub struct GroundItemSnapshot {
 /// Components only an instance can have, never a prefab: where it is, who plays it, how
 /// many units its stack holds, dynamic material state, ground marks, and entity-specific
 /// claim/seal records.
-const INSTANCE_ONLY: [ComponentKind; 14] = [
+const INSTANCE_ONLY: [ComponentKind; 15] = [
     ComponentKind::Position,
     ComponentKind::EquipSlot,
     ComponentKind::LiftOrigin,
@@ -605,6 +608,7 @@ const INSTANCE_ONLY: [ComponentKind; 14] = [
     ComponentKind::Hunger,
     ComponentKind::PetOrder,
     ComponentKind::Hidden,
+    ComponentKind::Poisoned,
 ];
 
 /// What an item type may own: the look its items share (RFC-0021).
@@ -3034,6 +3038,7 @@ impl EcsrWorld {
             war_mode: war.active,
             notoriety: war.notoriety,
             hidden: view.owns(Hidden::id()),
+            poisoned: view.owns(Poisoned::id()),
         })
     }
 
@@ -3331,6 +3336,7 @@ impl EcsrWorld {
         );
         self.set_body(mobile, ghost_body(fallen.body), fallen.hue)?;
         self.set_hits(mobile, 0)?;
+        self.cure(mobile)?;
         if fallen.war_mode {
             self.set_war_mode(mobile, false)?;
         }
@@ -3408,6 +3414,63 @@ impl EcsrWorld {
         }
         self.set_component(mobile, id, SnapshotComponent::Hunger(Hunger(hunger)));
         Ok(true)
+    }
+
+    /// How strong the poison in `mobile` is, `0` (Lesser) to [`POISON_LEVEL_MAX`] (Lethal), or
+    /// `None` when it is not poisoned or not a mobile.
+    #[must_use]
+    pub fn poison_of(&self, mobile: Serial) -> Option<u8> {
+        let id = self.require_mobile(mobile).ok()?;
+        let view = self.world.entity_from_id(id);
+        if !view.owns(Poisoned::id()) {
+            return None;
+        }
+        view.try_get::<&Poisoned>(|p| p.level)
+    }
+
+    /// Poisons `mobile` at `level`, capped at [`POISON_LEVEL_MAX`], in place of any poison it
+    /// had. Returns whether anything changed. Which poison may replace which is the shard's
+    /// rule (basic parity front 12).
+    ///
+    /// # Errors
+    /// [`EcsrError::Dead`] for a ghost, or an error if `mobile` is not a mobile.
+    pub fn poison(&mut self, mobile: Serial, level: u8) -> Result<bool, EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        if self.dead(mobile).is_some() {
+            return Err(EcsrError::Dead(mobile));
+        }
+        let level = level.min(POISON_LEVEL_MAX);
+        if self.poison_of(mobile) == Some(level) {
+            return Ok(false);
+        }
+        self.set_component(mobile, id, SnapshotComponent::Poisoned(Poisoned { level }));
+        Ok(true)
+    }
+
+    /// Takes the poison out of `mobile`. Returns whether it was poisoned.
+    ///
+    /// # Errors
+    /// An error if `mobile` is not a mobile.
+    pub fn cure(&mut self, mobile: Serial) -> Result<bool, EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        if self.poison_of(mobile).is_none() {
+            return Ok(false);
+        }
+        self.remove_component(mobile, id, ComponentKind::Poisoned);
+        Ok(true)
+    }
+
+    /// Every poisoned mobile, by serial: what the poison planner starts from after a restart.
+    #[must_use]
+    pub fn poisoned(&self) -> Vec<Serial> {
+        let mut out = Vec::new();
+        self.world
+            .query::<(&SerialComponent, &Poisoned)>()
+            .with(MobileTag::id())
+            .build()
+            .each(|(serial, _)| out.push(serial.0));
+        out.sort_unstable();
+        out
     }
 
     /// The living body and hue a ghost keeps, or `None` for the living.
@@ -4418,7 +4481,7 @@ impl EcsrWorld {
             let s = entity.serial;
             let _ = writeln!(
                 out,
-                "{s} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
+                "{s} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
                 self.mobile_snapshot(s),
                 self.ground_item(s),
                 self.contained_item(s),
@@ -4427,6 +4490,7 @@ impl EcsrWorld {
                 self.vitals_of(s),
                 self.hunger_of(s),
                 self.hidden(s),
+                self.poison_of(s),
                 self.skills_of(s).map(|skills| skills.0.to_vec()),
                 self.worn_items(s),
                 self.equipped_items(s),
@@ -5732,6 +5796,7 @@ fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) -> bool {
         ComponentKind::PetOrder => remove_owned!(PetOrder),
         ComponentKind::StatLocks => remove_owned!(StatLocks),
         ComponentKind::Hidden => remove_owned!(Hidden),
+        ComponentKind::Poisoned => remove_owned!(Poisoned),
     }
 }
 
@@ -5851,6 +5916,7 @@ fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(PetOrder);
     owned!(StatLocks);
     owned!(Hidden);
+    owned!(Poisoned);
     if view.owns(<Skills>::id())
         && let Some(value) = view.try_get::<&Skills>(|c| *c)
     {
@@ -5954,6 +6020,9 @@ fn apply_components(view: EntityView<'_>, components: &[SnapshotComponent]) {
                 view.set(c);
             }
             SnapshotComponent::Hidden(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Poisoned(c) => {
                 view.set(c);
             }
         };

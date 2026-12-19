@@ -50,26 +50,23 @@ pub(crate) enum ItemUse {
     Harvest(harvest::Resource),
 }
 
-/// What an item of `graphic` does when used, if anything.
-pub(crate) const fn use_of(graphic: u16) -> Option<ItemUse> {
+/// What an item of `graphic` named `name` does when used, if anything.
+pub(crate) fn use_of(graphic: u16, name: &str) -> Option<ItemUse> {
     match graphic {
         // Clean bandages, both ways round.
         0x0E21 | 0x0EE9 => Some(ItemUse::Bandage),
         _ => match harvest::tool_of(graphic) {
             Some(resource) => Some(ItemUse::Harvest(resource)),
-            None => other_use_of(graphic),
+            None => other_use_of(graphic, name),
         },
     }
 }
 
-/// What a potion or food of `graphic` does.
-const fn other_use_of(graphic: u16) -> Option<ItemUse> {
-    match food::potion_of(graphic) {
+/// What a potion or food of `graphic` named `name` does.
+fn other_use_of(graphic: u16, name: &str) -> Option<ItemUse> {
+    match food::potion_of(graphic, name) {
         Some(potion) => Some(ItemUse::Potion(potion)),
-        None => match food::food_fill(graphic) {
-            Some(fill) => Some(ItemUse::Food(fill)),
-            None => None,
-        },
+        None => food::food_fill(graphic).map(ItemUse::Food),
     }
 }
 
@@ -137,7 +134,12 @@ impl ShardState {
         let Some(&own) = self.session_to_serial.get(&session) else {
             return false;
         };
-        let graphic = self.world.item_graphic(item).ok().and_then(use_of);
+        let name = self.world.entity_name(item).unwrap_or_default();
+        let graphic = self
+            .world
+            .item_graphic(item)
+            .ok()
+            .and_then(|graphic| use_of(graphic, &name));
         let Some(used) = graphic else {
             return false;
         };
@@ -226,6 +228,14 @@ impl ShardState {
         let vitals = self.world.vitals_of(own).unwrap_or_default();
         let tick = self.tick;
         let (hits, stam) = match potion {
+            Potion::Cure(strength) => {
+                self.drink_cure(session, own, item, strength).await;
+                return;
+            }
+            Potion::Poison(level) => {
+                self.drink_poison(own, item, level).await;
+                return;
+            }
             Potion::Heal => {
                 if vitals.hits >= vitals.hits_max {
                     self.tell(
@@ -290,6 +300,55 @@ impl ShardState {
             self.show_stamina(own).await;
         }
         self.eat_motion(&me, food::DRINK_SOUND).await;
+    }
+
+    /// `own` drinks the cure potion `item` of `strength` (RFC-0029 §5): refused when it is not
+    /// poisoned; otherwise the bottle is used and the poison goes by [`food::cures`]
+    /// (`CurePoison`).
+    async fn drink_cure(&mut self, session: SessionId, own: Serial, item: Serial, strength: u8) {
+        let Some(level) = self.world.poison_of(own) else {
+            self.tell(session, "You are not poisoned.").await;
+            return;
+        };
+        if !self.consume(own, item).await {
+            return;
+        }
+        let Ok(me) = self.world.mobile_snapshot(own) else {
+            return;
+        };
+        self.eat_motion(&me, food::DRINK_SOUND).await;
+        if !food::cures(own, self.tick, strength, level) {
+            self.tell(
+                session,
+                "That potion was not strong enough to cure your ailment!",
+            )
+            .await;
+            return;
+        }
+        if self
+            .apply_command(GameCommand::CurePoison {
+                actor: own,
+                mobile: own,
+            })
+            .is_err()
+        {
+            return;
+        }
+        self.tell(session, "You feel cured of poison!").await;
+        self.play_sound(&me, food::CURE_SOUND).await;
+        self.show_poison(own).await;
+    }
+
+    /// `own` drinks the poison potion `item` at `level` (RFC-0029 §5): the bottle is used and
+    /// the poison takes unless a stronger one is already in it.
+    async fn drink_poison(&mut self, own: Serial, item: Serial, level: u8) {
+        if !self.consume(own, item).await {
+            return;
+        }
+        if let Ok(me) = self.world.mobile_snapshot(own) {
+            self.eat_motion(&me, food::DRINK_SOUND).await;
+        }
+        self.poison_mobile(own, own, level).await;
     }
 
     /// `own` eats one unit of the food `item`, which fills `fill` (`Eat`): refused when it is
@@ -372,7 +431,7 @@ impl ShardState {
         }
         if self
             .usable_graphic(healer, bandage)
-            .and_then(use_of)
+            .and_then(|graphic| use_of(graphic, ""))
             .is_none()
         {
             self.tell(session, "You are too far away to do that.").await;
@@ -395,7 +454,7 @@ impl ShardState {
             return;
         }
         let vitals = self.world.vitals_of(patient).unwrap_or_default();
-        if vitals.hits >= vitals.hits_max {
+        if vitals.hits >= vitals.hits_max && self.world.poison_of(patient).is_none() {
             self.tell(session, "That being is not damaged!").await;
             return;
         }
@@ -511,14 +570,6 @@ impl ShardState {
                 }
                 continue;
             }
-            let vitals = self.world.vitals_of(work.patient).unwrap_or_default();
-            if vitals.hits >= vitals.hits_max {
-                if let Some(session) = session {
-                    self.tell(session, "You heal what little damage your patient had.")
-                        .await;
-                }
-                continue;
-            }
             let people = BodyKind::of(them.body) == BodyKind::Human;
             let (primary, secondary) = if people {
                 (healing::HEALING, healing::ANATOMY)
@@ -527,6 +578,32 @@ impl ShardState {
             };
             let skills = self.world.skills_of(healer).unwrap_or_default();
             let base = |skill: u8| skills.get(skill).map_or(0, |value| value.base);
+            let difficulty = gains::Difficulty::Range {
+                min: 0,
+                max: SKILL_CAP + SKILL_CAP / 5,
+            };
+            if let Some(level) = self.world.poison_of(work.patient) {
+                let cured = healing::cures_poison(
+                    healer,
+                    tick,
+                    base(primary),
+                    base(secondary),
+                    level,
+                    work.slips,
+                );
+                self.finish_cure(healer, session, &them, cured).await;
+                self.use_skill(healer, secondary, difficulty).await;
+                self.use_skill(healer, primary, difficulty).await;
+                continue;
+            }
+            let vitals = self.world.vitals_of(work.patient).unwrap_or_default();
+            if vitals.hits >= vitals.hits_max {
+                if let Some(session) = session {
+                    self.tell(session, "You heal what little damage your patient had.")
+                        .await;
+                }
+                continue;
+            }
             let outcome = healing::finish(
                 healer,
                 tick,
@@ -567,13 +644,55 @@ impl ShardState {
                     }
                 }
             }
-            let difficulty = gains::Difficulty::Range {
-                min: 0,
-                max: SKILL_CAP + SKILL_CAP / 5,
-            };
             self.use_skill(healer, secondary, difficulty).await;
             self.use_skill(healer, primary, difficulty).await;
         }
+    }
+
+    /// A bandage on the poisoned `patient` is done (RFC-0029 §7): it cures the poison instead
+    /// of healing, through `CurePoison`, when `cured` (rolled by [`healing::cures_poison`]).
+    /// The healer and a patient other than the healer are told how it went.
+    async fn finish_cure(
+        &mut self,
+        healer: Serial,
+        session: Option<SessionId>,
+        patient: &MobileSnapshot,
+        cured: bool,
+    ) {
+        if let Some(session) = session {
+            self.tell(session, "You finish applying the bandages.")
+                .await;
+        }
+        let cured = cured
+            && self
+                .apply_command(GameCommand::CurePoison {
+                    actor: healer,
+                    mobile: patient.serial,
+                })
+                .is_ok();
+        if !cured {
+            if let Some(session) = session {
+                self.tell(session, "You have failed to cure your target!")
+                    .await;
+            }
+            return;
+        }
+        if let Some(session) = session {
+            let text = if healer == patient.serial {
+                "You have been cured of all poisons."
+            } else {
+                "You have cured the target of all poisons!"
+            };
+            self.tell(session, text).await;
+        }
+        if healer != patient.serial
+            && let Some(&other) = self.serial_to_session.get(&patient.serial)
+        {
+            self.tell(other, "You have been cured of all poisons.")
+                .await;
+        }
+        self.play_sound(patient, BANDAGE_SOUND).await;
+        self.show_poison(patient.serial).await;
     }
 
     /// Puts [`STARTER_BANDAGES`] bandages in a new healer's pack, defining the bandage type
@@ -619,9 +738,9 @@ mod tests {
 
     #[test]
     fn bandages_are_used_both_ways_round() {
-        assert_eq!(use_of(0x0E21), Some(ItemUse::Bandage));
-        assert_eq!(use_of(0x0EE9), Some(ItemUse::Bandage));
-        assert_eq!(use_of(containers::BACKPACK), None);
-        assert_eq!(use_of(bandage_type().graphic), Some(ItemUse::Bandage));
+        assert_eq!(use_of(0x0E21, ""), Some(ItemUse::Bandage));
+        assert_eq!(use_of(0x0EE9, ""), Some(ItemUse::Bandage));
+        assert_eq!(use_of(containers::BACKPACK, ""), None);
+        assert_eq!(use_of(bandage_type().graphic, ""), Some(ItemUse::Bandage));
     }
 }
