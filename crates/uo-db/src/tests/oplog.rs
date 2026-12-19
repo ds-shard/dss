@@ -3,10 +3,10 @@
 use rusqlite::Connection;
 use uo_ecsr::{
     CausalRecord, CharacterLook, CollectiveRole, CommandRejection, ComponentKind, CreatureStats,
-    CrisisStage, DamageRange, DocumentPlacement, DropTarget, EcsrWorld, Fact, GameCommand,
-    GoldTaken, Hue, MarkKind, MaterialProps, MindAction, MindTier, RelationData, RelationKind,
+    CrisisStage, DamageRange, DocumentPlacement, DropTarget, EcsrWorld, Fact, GameCommand, Hue,
+    MarkKind, MaterialProps, MindAction, MindTier, NewStack, RelationData, RelationKind,
     RelationTarget, SnapshotComponent, SnapshotRelation, SocialRelation, Stats, StimulusKind,
-    Temper, WareBought, WornLook,
+    Temper, TradeSide, UnitsTaken, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock, Stat};
 
@@ -1006,15 +1006,32 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
             GameCommand::Buy {
                 buyer: mobile,
                 vendor: Serial::new(0x0000_0002),
-                paid: vec![GoldTaken {
+                paid: vec![UnitsTaken {
                     pile: Serial::new(0x4000_0003),
                     amount: 16,
                 }],
                 into: Serial::new(0x4000_0001),
-                wares: vec![WareBought {
+                wares: vec![NewStack {
                     item_type: "Torch".to_string(),
                     amount: 2,
                     at: Point3D::new(60, 80, 0),
+                }],
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::Sell {
+                seller: mobile,
+                vendor: Serial::new(0x0000_0002),
+                sold: vec![UnitsTaken {
+                    pile: Serial::new(0x4000_0004),
+                    amount: 3,
+                }],
+                into: Serial::new(0x4000_0001),
+                paid: vec![NewStack {
+                    item_type: "GoldCoin".to_string(),
+                    amount: 12,
+                    at: Point3D::new(44, 90, 0),
                 }],
             },
             Ok(()),
@@ -1024,6 +1041,21 @@ fn every_kind_of_command() -> Vec<CommandRecord> {
                 mobile,
                 facet: Facet::Trammel,
                 to: Point3D::new(5394, 127, -3),
+            },
+            Ok(()),
+        ),
+        record(
+            GameCommand::Trade {
+                first: TradeSide {
+                    mobile,
+                    pack: Serial::new(0x4000_0001),
+                    gives: vec![Serial::new(0x4000_0005), Serial::new(0x4000_0006)],
+                },
+                second: TradeSide {
+                    mobile: Serial::new(0x0000_0002),
+                    pack: Serial::new(0x4000_0002),
+                    gives: Vec::new(),
+                },
             },
             Ok(()),
         ),
@@ -1180,10 +1212,10 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
             100, 102, 102, 103, 113, 113, 114, 115, 116, 200, 201, 117, 117, 118, 119, 101, 104,
             105, 106, 104, 107, 108, 109, 110, 111, 111, 112, 160, 161, 162, 163, 164, 140, 141,
             142, 143, 120, 121, 122, 123, 124, 125, 150, 151, 152, 153, 170, 171, 172, 180, 181,
-            182, 183, 184, 185, 190, 191, 210, 270, 271, 272,
+            182, 183, 184, 185, 190, 191, 192, 210, 250, 270, 271, 272,
         ]
     );
-    let payloads: Vec<String> = (1..=61).map(|id| payload_of(&db, id)).collect();
+    let payloads: Vec<String> = (1..=63).map(|id| payload_of(&db, id)).collect();
     assert_eq!(
         payloads,
         [
@@ -1299,7 +1331,17 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
                 r#""paid":[{"pile":"0x40000003","amount":16}],"into":"0x40000001","#,
                 r#""wares":[{"item_type":"Torch","amount":2,"at":{"x":60,"y":80,"z":0}}],"result":"ok"}"#
             ),
+            concat!(
+                r#"{"seller":"0x00000001","vendor":"0x00000002","#,
+                r#""sold":[{"pile":"0x40000004","amount":3}],"into":"0x40000001","#,
+                r#""paid":[{"item_type":"GoldCoin","amount":12,"at":{"x":44,"y":90,"z":0}}],"result":"ok"}"#
+            ),
             r#"{"mobile":"0x00000001","facet":1,"to":{"x":5394,"y":127,"z":-3},"result":"ok"}"#,
+            concat!(
+                r#"{"first":{"mobile":"0x00000001","pack":"0x40000001","#,
+                r#""gives":["0x40000005","0x40000006"]},"#,
+                r#""second":{"mobile":"0x00000002","pack":"0x40000002","gives":[]},"result":"ok"}"#
+            ),
             r#"{"actor":"0x00000024","mobile":"0x00000001","level":2,"result":"ok"}"#,
             r#"{"mobile":"0x00000001","damage":6,"result":"ok"}"#,
             r#"{"actor":"0x00000001","mobile":"0x00000001","result":"failed"}"#,

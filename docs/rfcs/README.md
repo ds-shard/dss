@@ -39,3 +39,4 @@ If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same
 | [0027](0027-notoriety-and-guards.md) | Notoriety and Guards | Proposed |
 | [0029](0029-poison-and-paralysis.md) | Poison and Paralysis | Proposed |
 | [0026](0026-people-and-vendors.md) | People the Shard Plays: Bankers and Vendors | Proposed |
+| [0030](0030-secure-trade-and-parties.md) | Secure Trade and Parties | Proposed |

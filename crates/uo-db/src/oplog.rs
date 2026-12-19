@@ -30,9 +30,9 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uo_ecsr::{
     CausalRecord, CharacterLook, CommandRejection, ComponentKind, CreatureStats, DamageRange,
-    DocumentPlacement, DropTarget, Fact, GameCommand, GoldTaken, MATERIAL_SCALE_MAX, MindAction,
-    RelationKind, RelationTarget, SnapshotRelation, SocialRelation, Stats, StimulusKind,
-    WareBought, WorldSnapshot, WornLook,
+    DocumentPlacement, DropTarget, Fact, GameCommand, MATERIAL_SCALE_MAX, MindAction, NewStack,
+    RelationKind, RelationTarget, SnapshotRelation, SocialRelation, Stats, StimulusKind, TradeSide,
+    UnitsTaken, WorldSnapshot, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, SKILL_COUNT, SkillLock, Stat};
 
@@ -308,7 +308,9 @@ enum CommandKind {
     DespawnCreature = 201,
     SpawnNpc = 190,
     Buy = 191,
+    Sell = 192,
     Teleport = 210,
+    Trade = 250,
     Poison = 270,
     PoisonDamage = 271,
     CurePoison = 272,
@@ -351,6 +353,8 @@ impl CommandKind {
             GameCommand::SpawnCreature { .. } => Self::SpawnCreature,
             GameCommand::SpawnNpc { .. } => Self::SpawnNpc,
             GameCommand::Buy { .. } => Self::Buy,
+            GameCommand::Sell { .. } => Self::Sell,
+            GameCommand::Trade { .. } => Self::Trade,
             GameCommand::DefineItemType { .. } => Self::DefineItemType,
             GameCommand::SpawnItem { .. } => Self::SpawnItem,
             GameCommand::GiveWornItem { .. } => Self::GiveWornItem,
@@ -456,7 +460,9 @@ impl CommandKind {
             201 => Self::DespawnCreature,
             190 => Self::SpawnNpc,
             191 => Self::Buy,
+            192 => Self::Sell,
             210 => Self::Teleport,
+            250 => Self::Trade,
             270 => Self::Poison,
             271 => Self::PoisonDamage,
             272 => Self::CurePoison,
@@ -1025,16 +1031,59 @@ struct RegenerateJson {
 struct BuyJson {
     buyer: String,
     vendor: String,
-    paid: Vec<GoldTakenJson>,
+    paid: Vec<UnitsTakenJson>,
     into: String,
-    wares: Vec<WareBoughtJson>,
+    wares: Vec<NewStackJson>,
     result: String,
+}
+
+/// `{"seller": "0x00000001", "vendor": "0x00000002", "sold": [{"pile": "0x40000004", "amount":
+/// 3}], "into": "0x40000001", "paid": [{"item_type": "GoldCoin", "amount": 12, "at": {...}}],
+/// "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SellJson {
+    seller: String,
+    vendor: String,
+    sold: Vec<UnitsTakenJson>,
+    into: String,
+    paid: Vec<NewStackJson>,
+    result: String,
+}
+
+/// `{"first": {"mobile": "0x00000001", "pack": "0x40000001", "gives": ["0x40000005"]},
+/// "second": {...}, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TradeJson {
+    first: TradeSideJson,
+    second: TradeSideJson,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "pack": "0x40000001", "gives": ["0x40000005"]}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TradeSideJson {
+    mobile: String,
+    pack: String,
+    gives: Vec<String>,
+}
+
+impl From<&TradeSide> for TradeSideJson {
+    fn from(side: &TradeSide) -> Self {
+        Self {
+            mobile: side.mobile.to_string(),
+            pack: side.pack.to_string(),
+            gives: side.gives.iter().map(ToString::to_string).collect(),
+        }
+    }
 }
 
 /// `{"pile": "0x40000003", "amount": 16}`
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct GoldTakenJson {
+struct UnitsTakenJson {
     pile: String,
     amount: u16,
 }
@@ -1042,7 +1091,7 @@ struct GoldTakenJson {
 /// `{"item_type": "Torch", "amount": 2, "at": {"x": 60, "y": 80, "z": 0}}`
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct WareBoughtJson {
+struct NewStackJson {
     item_type: String,
     amount: u16,
     at: PointJson,
@@ -2318,7 +2367,7 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             vendor: vendor.to_string(),
             paid: paid
                 .iter()
-                .map(|taken| GoldTakenJson {
+                .map(|taken| UnitsTakenJson {
                     pile: taken.pile.to_string(),
                     amount: taken.amount,
                 })
@@ -2326,12 +2375,44 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             into: into.to_string(),
             wares: wares
                 .iter()
-                .map(|ware| WareBoughtJson {
+                .map(|ware| NewStackJson {
                     item_type: ware.item_type.clone(),
                     amount: ware.amount,
                     at: ware.at.into(),
                 })
                 .collect(),
+            result,
+        }),
+        GameCommand::Sell {
+            seller,
+            vendor,
+            sold,
+            into,
+            paid,
+        } => serde_json::to_vec(&SellJson {
+            seller: seller.to_string(),
+            vendor: vendor.to_string(),
+            sold: sold
+                .iter()
+                .map(|taken| UnitsTakenJson {
+                    pile: taken.pile.to_string(),
+                    amount: taken.amount,
+                })
+                .collect(),
+            into: into.to_string(),
+            paid: paid
+                .iter()
+                .map(|stack| NewStackJson {
+                    item_type: stack.item_type.clone(),
+                    amount: stack.amount,
+                    at: stack.at.into(),
+                })
+                .collect(),
+            result,
+        }),
+        GameCommand::Trade { first, second } => serde_json::to_vec(&TradeJson {
+            first: first.into(),
+            second: second.into(),
             result,
         }),
         GameCommand::Tire { mobile, stam } => serde_json::to_vec(&TireJson {
@@ -3095,7 +3176,7 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                 .paid
                 .iter()
                 .map(|taken| {
-                    Ok(GoldTaken {
+                    Ok(UnitsTaken {
                         pile: serial(&taken.pile)?,
                         amount: taken.amount,
                     })
@@ -3110,12 +3191,64 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                     wares: json
                         .wares
                         .into_iter()
-                        .map(|ware| WareBought {
+                        .map(|ware| NewStack {
                             item_type: ware.item_type,
                             amount: ware.amount,
                             at: ware.at.into(),
                         })
                         .collect(),
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::Sell => {
+            let json: SellJson = parse_payload(payload, context)?;
+            let sold = json
+                .sold
+                .iter()
+                .map(|taken| {
+                    Ok(UnitsTaken {
+                        pile: serial(&taken.pile)?,
+                        amount: taken.amount,
+                    })
+                })
+                .collect::<Result<_, DbError>>()?;
+            CommandRecord {
+                command: GameCommand::Sell {
+                    seller: serial(&json.seller)?,
+                    vendor: serial(&json.vendor)?,
+                    sold,
+                    into: serial(&json.into)?,
+                    paid: json
+                        .paid
+                        .into_iter()
+                        .map(|stack| NewStack {
+                            item_type: stack.item_type,
+                            amount: stack.amount,
+                            at: stack.at.into(),
+                        })
+                        .collect(),
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::Trade => {
+            let json: TradeJson = parse_payload(payload, context)?;
+            let side = |side: &TradeSideJson| -> Result<TradeSide, DbError> {
+                Ok(TradeSide {
+                    mobile: serial(&side.mobile)?,
+                    pack: serial(&side.pack)?,
+                    gives: side
+                        .gives
+                        .iter()
+                        .map(|item| serial(item))
+                        .collect::<Result<_, _>>()?,
+                })
+            };
+            CommandRecord {
+                command: GameCommand::Trade {
+                    first: side(&json.first)?,
+                    second: side(&json.second)?,
                 },
                 result: result(&json.result)?,
             }

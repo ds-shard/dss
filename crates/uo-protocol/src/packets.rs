@@ -206,6 +206,15 @@ pub struct ContainedItem {
     pub hue: u16,
 }
 
+/// A text entry of a gump the player answered (`0xB1`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GumpTextEntry {
+    /// The id the gump gave the entry.
+    pub id: u16,
+    /// What the player typed.
+    pub text: String,
+}
+
 /// One ware of a vendor's buy list (`0x74`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VendorWare {
@@ -214,6 +223,99 @@ pub struct VendorWare {
     /// Name the gump shows (Latin-1; a number is read as a cliloc id).
     pub name: String,
 }
+
+/// One item of a player's that a vendor offers to buy (`0x9E`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VendorSellOffer {
+    /// The player's item.
+    pub serial: Serial,
+    /// Its graphic.
+    pub graphic: u16,
+    /// Its hue.
+    pub hue: u16,
+    /// Units in it.
+    pub amount: u16,
+    /// What the vendor pays for one unit, in gold.
+    pub price: u16,
+    /// Name the gump shows (ASCII; a number is read as a cliloc id).
+    pub name: String,
+}
+
+/// What a player does in a secure trade window (`0x6F` from the client, RFC-0030 §2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TradeAction {
+    /// Action `1`: closes the window, cancelling the trade.
+    Cancel,
+    /// Action `2`: ticks (`true`) or clears (`false`) the player's accept box.
+    Accept(bool),
+    /// Action `3`: the gold and platinum the player offers from its bank (clients with the
+    /// gold ledger, from 7.0.45.65).
+    Gold {
+        /// Gold offered.
+        gold: u32,
+        /// Platinum offered.
+        platinum: u32,
+    },
+}
+
+/// `0xBF` subcommand of everything about parties (`0x06`), both ways (RFC-0030 §3).
+pub const PARTY_SUBCOMMAND: u16 = 0x0006;
+/// Party command: add a member (from a client), or the member list (from the server).
+const PARTY_ADD: u8 = 0x01;
+/// Party command: remove a member, both ways.
+const PARTY_REMOVE: u8 = 0x02;
+/// Party command: a private message to one member, both ways.
+const PARTY_TELL: u8 = 0x03;
+/// Party command: a message to the whole party, both ways.
+const PARTY_SAY: u8 = 0x04;
+/// Party command from a client: whether members may loot its corpse.
+const PARTY_CAN_LOOT: u8 = 0x06;
+/// Party command from the server: an invitation from a leader.
+const PARTY_INVITE: u8 = 0x07;
+/// Party command from a client: accepts a leader's invitation.
+const PARTY_ACCEPT: u8 = 0x08;
+/// Party command from a client: declines a leader's invitation.
+const PARTY_DECLINE: u8 = 0x09;
+
+/// What a player asks of its party (`0xBF` sub `0x06` from the client, RFC-0030 §3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PartyRequest {
+    /// Command `1`: add a member. ClassicUO sends no one (a zero serial): the server asks
+    /// for a target.
+    Add,
+    /// Command `2`: remove `0` (the player itself, leaving) or another member.
+    Remove(Serial),
+    /// Command `3`: a private message to one member.
+    Tell {
+        /// The member.
+        to: Serial,
+        /// What it says.
+        text: String,
+    },
+    /// Command `4`: a message to the whole party.
+    Say(String),
+    /// Command `6`: whether party members may loot the player's corpse.
+    CanLoot(bool),
+    /// Command `8`: accepts the invitation of `leader`.
+    Accept(Serial),
+    /// Command `9`: declines the invitation of `leader`.
+    Decline(Serial),
+}
+
+/// `0x6F` action of the window that opens a trade (ModernUO `DisplaySecureTrade`).
+const TRADE_OPEN: u8 = 0;
+/// `0x6F` action that closes a trade window, and that a client sends to cancel.
+const TRADE_CLOSE: u8 = 1;
+/// `0x6F` action that updates the accept boxes, and that a client sends to tick its own.
+const TRADE_CHECK: u8 = 2;
+/// `0x6F` action a client sends with the gold it offers from its bank.
+const TRADE_GOLD: u8 = 3;
+/// Length of the `0x6F` that opens a trade window.
+const TRADE_OPEN_LEN: usize = 47;
+/// Length of a `0x6F` that closes or updates a trade window.
+const TRADE_UPDATE_LEN: usize = 17;
+/// Width of the partner's name in the `0x6F` that opens a trade window.
+const TRADE_NAME_WIDTH: usize = 30;
 
 /// Which World Item layout a client reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -664,6 +766,20 @@ pub enum ClientPacket {
         /// Graphic of the static clicked, or zero for land and objects.
         graphic: u16,
     },
+    /// `0xB1` (dynamic): the player pressed a button of a gump, or closed it (button `0`).
+    /// Carries every switch (checkbox or radio) that is on and every text entry.
+    GumpResponse {
+        /// The serial the gump was sent with.
+        serial: Serial,
+        /// The gump id it was sent with.
+        gump_id: u32,
+        /// The button pressed, `0` when the gump was closed.
+        button: u32,
+        /// Ids of the switches that are on.
+        switches: Vec<u32>,
+        /// The text entries.
+        texts: Vec<GumpTextEntry>,
+    },
     /// `0x09` (5 bytes): Single Click on an object, asking for its name.
     SingleClick {
         /// What was clicked.
@@ -723,6 +839,15 @@ pub enum ClientPacket {
         stat: Stat,
         /// The new lock.
         lock: SkillLock,
+    },
+    /// `0xBF` sub [`PARTY_SUBCOMMAND`] (dynamic): the player asks something of its party.
+    Party(PartyRequest),
+    /// `0x6F` (dynamic): the player acts in a secure trade window (RFC-0030 §2).
+    SecureTrade {
+        /// The trade container the window is for, as the server named it.
+        container: Serial,
+        /// What it does.
+        action: TradeAction,
     },
     /// `0xBF` (dynamic): General Information subcommand packet.
     GeneralInfo {
@@ -981,10 +1106,72 @@ pub enum ServerPacket {
         /// Each ware's price in gold and name.
         wares: Vec<VendorWare>,
     },
+    /// `0x9E` (dynamic): what of a player's a vendor would buy, and for how much: ClassicUO
+    /// opens its sell gump on it (ModernUO `VendorSellList`).
+    VendorSellList {
+        /// The vendor.
+        vendor: Serial,
+        /// The player's items it offers to buy.
+        offers: Vec<VendorSellOffer>,
+    },
     /// `0x3B` (8 bytes): the vendor is done with a purchase; the client closes its buy gump.
     EndVendorBuy {
         /// The vendor.
         vendor: Serial,
+    },
+    /// `0xBF` sub `0x06` command `1` (dynamic): the receiver's party, leader first.
+    PartyMembers {
+        /// Every member.
+        members: Vec<Serial>,
+    },
+    /// `0xBF` sub `0x06` command `2` (dynamic): `removed` left the party; `members` is who is
+    /// still in it, empty for the one who left or a party that disbanded.
+    PartyRemoved {
+        /// Who left.
+        removed: Serial,
+        /// Who is left.
+        members: Vec<Serial>,
+    },
+    /// `0xBF` sub `0x06` command `3` or `4` (dynamic): a party member's message.
+    PartyText {
+        /// Who says it.
+        from: Serial,
+        /// What it says.
+        text: String,
+        /// `true` for a private message (command `3`), `false` for the whole party (`4`).
+        private: bool,
+    },
+    /// `0xBF` sub `0x06` command `7` (10 bytes): `leader` invites the receiver to its party.
+    PartyInvite {
+        /// Who invites.
+        leader: Serial,
+    },
+    /// `0x6F` action `0` (47 bytes): opens a secure trade window with `partner` (RFC-0030 §2).
+    /// Both containers must already be known to the client, sent with `0x25` on their
+    /// players, or ClassicUO draws nothing.
+    TradeOpen {
+        /// The other player.
+        partner: Serial,
+        /// The receiver's trade container, the box it drops its offers in.
+        mine: Serial,
+        /// The partner's trade container.
+        theirs: Serial,
+        /// The partner's name (Latin-1, at most 30 bytes).
+        name: String,
+    },
+    /// `0x6F` action `1` (17 bytes): closes the trade window of `container`.
+    TradeClose {
+        /// The receiver's trade container.
+        container: Serial,
+    },
+    /// `0x6F` action `2` (17 bytes): the accept boxes of the window of `container`.
+    TradeChecks {
+        /// The receiver's trade container.
+        container: Serial,
+        /// Whether the receiver accepted.
+        mine: bool,
+        /// Whether its partner accepted.
+        theirs: bool,
     },
     /// `0x1D` (5 bytes): Remove Entity from client view.
     RemoveEntity {
@@ -1420,6 +1607,7 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
         0x09 => Ok(ClientPacket::SingleClick {
             serial: r.read_serial()?,
         }),
+        0xB1 => decode_gump_response(&mut r),
         0x3A => {
             let _len = r.read_u16_be()?;
             let skill = r.read_u16_be()?;
@@ -1431,6 +1619,26 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
             Ok(ClientPacket::SkillLockRequest { skill, lock })
         }
         0xAD => decode_unicode_speech_request(&mut r),
+        0x6F => {
+            let _len = r.read_u16_be()?;
+            let raw = r.read_u8()?;
+            let container = r.read_serial()?;
+            let action = match raw {
+                TRADE_CLOSE => TradeAction::Cancel,
+                TRADE_CHECK => TradeAction::Accept(r.read_u32_be()? != 0),
+                TRADE_GOLD => TradeAction::Gold {
+                    gold: r.read_u32_be()?,
+                    platinum: r.read_u32_be()?,
+                },
+                _ => {
+                    return Err(ProtocolError::FieldOutOfRange {
+                        field: "0x6F trade action",
+                        value: u32::from(raw),
+                    });
+                }
+            };
+            Ok(ClientPacket::SecureTrade { container, action })
+        }
         0x12 => {
             let _len = r.read_u16_be()?;
             let kind = r.read_u8()?;
@@ -1446,6 +1654,9 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
                 return Ok(ClientPacket::Capabilities {
                     announced: read_capabilities(&mut r)?,
                 });
+            }
+            if subcommand == PARTY_SUBCOMMAND {
+                return decode_party_request(&mut r).map(ClientPacket::Party);
             }
             if subcommand == STAT_LOCK_SUBCOMMAND {
                 let raw_stat = r.read_u8()?;
@@ -1472,6 +1683,129 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
             raw: frame.to_vec(),
         }),
     }
+}
+
+/// Reads what the server tells a client about its party, after the `0xBF` subcommand.
+fn decode_party_news(r: &mut PacketReader<'_>) -> Result<ServerPacket, ProtocolError> {
+    let command = r.read_u8()?;
+    match command {
+        PARTY_ADD => {
+            let count = r.read_u8()?;
+            let members = (0..count)
+                .map(|_| r.read_serial())
+                .collect::<Result<_, _>>()?;
+            Ok(ServerPacket::PartyMembers { members })
+        }
+        PARTY_REMOVE => {
+            let count = r.read_u8()?;
+            let removed = r.read_serial()?;
+            let members = (0..count)
+                .map(|_| r.read_serial())
+                .collect::<Result<_, _>>()?;
+            Ok(ServerPacket::PartyRemoved { removed, members })
+        }
+        PARTY_TELL | PARTY_SAY => Ok(ServerPacket::PartyText {
+            from: r.read_serial()?,
+            text: r.read_utf16_be_null(),
+            private: command == PARTY_TELL,
+        }),
+        PARTY_INVITE => Ok(ServerPacket::PartyInvite {
+            leader: r.read_serial()?,
+        }),
+        _ => Err(ProtocolError::FieldOutOfRange {
+            field: "0xBF 0x06 party command",
+            value: u32::from(command),
+        }),
+    }
+}
+
+/// The member count byte of a party list.
+fn party_count(len: usize) -> Result<u8, ProtocolError> {
+    u8::try_from(len).map_err(|_| ProtocolError::FieldOutOfRange {
+        field: "0xBF 0x06 party size",
+        value: u32::try_from(len).unwrap_or(u32::MAX),
+    })
+}
+
+/// Reads a party request after its `0xBF` subcommand.
+fn decode_party_request(r: &mut PacketReader<'_>) -> Result<PartyRequest, ProtocolError> {
+    let command = r.read_u8()?;
+    Ok(match command {
+        PARTY_ADD => {
+            // ClassicUO sends a serial, always zero; older clients may send nothing.
+            if r.remaining() >= 4 {
+                let _ = r.read_serial()?;
+            }
+            PartyRequest::Add
+        }
+        PARTY_REMOVE => PartyRequest::Remove(r.read_serial()?),
+        PARTY_TELL => PartyRequest::Tell {
+            to: r.read_serial()?,
+            text: r.read_utf16_be_null(),
+        },
+        PARTY_SAY => PartyRequest::Say(r.read_utf16_be_null()),
+        PARTY_CAN_LOOT => PartyRequest::CanLoot(r.read_u8()? != 0),
+        PARTY_ACCEPT => PartyRequest::Accept(r.read_serial()?),
+        PARTY_DECLINE => PartyRequest::Decline(r.read_serial()?),
+        _ => {
+            return Err(ProtocolError::FieldOutOfRange {
+                field: "0xBF 0x06 party command",
+                value: u32::from(command),
+            });
+        }
+    })
+}
+
+/// Reads a `0xB1` after its id. Counts are checked against what is left of the frame before
+/// anything is allocated, so a forged count cannot make the server reserve gigabytes.
+fn decode_gump_response(r: &mut PacketReader<'_>) -> Result<ClientPacket, ProtocolError> {
+    let _len = r.read_u16_be()?;
+    let serial = r.read_serial()?;
+    let gump_id = r.read_u32_be()?;
+    let button = r.read_u32_be()?;
+    let switch_count = r.read_u32_be()?;
+    let switch_count = usize::try_from(switch_count)
+        .ok()
+        .filter(|&n| n <= r.remaining() / 4)
+        .ok_or(ProtocolError::FieldOutOfRange {
+            field: "0xB1 switch count",
+            value: switch_count,
+        })?;
+    let mut switches = Vec::with_capacity(switch_count);
+    for _ in 0..switch_count {
+        switches.push(r.read_u32_be()?);
+    }
+    let text_count = r.read_u32_be()?;
+    let text_count = usize::try_from(text_count)
+        .ok()
+        .filter(|&n| n <= r.remaining() / 4)
+        .ok_or(ProtocolError::FieldOutOfRange {
+            field: "0xB1 text count",
+            value: text_count,
+        })?;
+    let mut texts = Vec::with_capacity(text_count);
+    for _ in 0..text_count {
+        let id = r.read_u16_be()?;
+        let chars = usize::from(r.read_u16_be()?);
+        let bytes = r.read_bytes(chars * 2)?;
+        let units: Vec<u16> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&pair| u16::from_be_bytes(pair))
+            .collect();
+        texts.push(GumpTextEntry {
+            id,
+            text: String::from_utf16_lossy(&units),
+        });
+    }
+    Ok(ClientPacket::GumpResponse {
+        serial,
+        gump_id,
+        button,
+        switches,
+        texts,
+    })
 }
 
 /// Reads the capability bitset that follows the `0xBF` subcommand. The payload is exactly
@@ -1783,6 +2117,37 @@ pub fn encode_client_packet(pkt: &ClientPacket) -> Result<Vec<u8>, ProtocolError
             w.write_serial(*serial);
             w.finish()
         }
+        ClientPacket::GumpResponse {
+            serial,
+            gump_id,
+            button,
+            switches,
+            texts,
+        } => {
+            let mut w = PacketWriter::dynamic(0xB1, 23 + switches.len() * 4);
+            w.write_serial(*serial);
+            w.write_u32_be(*gump_id);
+            w.write_u32_be(*button);
+            w.write_u32_be(switches.len() as u32);
+            for switch in switches {
+                w.write_u32_be(*switch);
+            }
+            w.write_u32_be(texts.len() as u32);
+            for entry in texts {
+                let units: Vec<u16> = entry.text.encode_utf16().collect();
+                let len =
+                    u16::try_from(units.len()).map_err(|_| ProtocolError::FieldOutOfRange {
+                        field: "0xB1 text length",
+                        value: units.len() as u32,
+                    })?;
+                w.write_u16_be(entry.id);
+                w.write_u16_be(len);
+                for unit in units {
+                    w.write_u16_be(unit);
+                }
+            }
+            w.finish()
+        }
         ClientPacket::DoubleClick { serial, paperdoll } => {
             let mut w = PacketWriter::fixed(0x06, 5);
             let bit = if *paperdoll { PAPERDOLL_REQUEST_BIT } else { 0 };
@@ -1826,6 +2191,63 @@ pub fn encode_client_packet(pkt: &ClientPacket) -> Result<Vec<u8>, ProtocolError
             let mut w = PacketWriter::dynamic(0x3A, 6);
             w.write_u16_be(*skill);
             w.write_u8(lock.to_wire());
+            w.finish()
+        }
+        ClientPacket::Party(request) => {
+            let mut w = PacketWriter::dynamic(0xBF, 16);
+            w.write_u16_be(PARTY_SUBCOMMAND);
+            match request {
+                PartyRequest::Add => {
+                    w.write_u8(PARTY_ADD);
+                    w.write_serial(Serial::ZERO);
+                }
+                PartyRequest::Remove(member) => {
+                    w.write_u8(PARTY_REMOVE);
+                    w.write_serial(*member);
+                }
+                PartyRequest::Tell { to, text } => {
+                    w.write_u8(PARTY_TELL);
+                    w.write_serial(*to);
+                    w.write_utf16_be_null(text);
+                }
+                PartyRequest::Say(text) => {
+                    w.write_u8(PARTY_SAY);
+                    w.write_utf16_be_null(text);
+                }
+                PartyRequest::CanLoot(can) => {
+                    w.write_u8(PARTY_CAN_LOOT);
+                    w.write_u8(u8::from(*can));
+                }
+                PartyRequest::Accept(leader) => {
+                    w.write_u8(PARTY_ACCEPT);
+                    w.write_serial(*leader);
+                }
+                PartyRequest::Decline(leader) => {
+                    w.write_u8(PARTY_DECLINE);
+                    w.write_serial(*leader);
+                }
+            }
+            w.finish()
+        }
+        ClientPacket::SecureTrade { container, action } => {
+            let mut w = PacketWriter::dynamic(0x6F, 16);
+            match action {
+                TradeAction::Cancel => {
+                    w.write_u8(TRADE_CLOSE);
+                    w.write_serial(*container);
+                }
+                TradeAction::Accept(accepted) => {
+                    w.write_u8(TRADE_CHECK);
+                    w.write_serial(*container);
+                    w.write_u32_be(u32::from(*accepted));
+                }
+                TradeAction::Gold { gold, platinum } => {
+                    w.write_u8(TRADE_GOLD);
+                    w.write_serial(*container);
+                    w.write_u32_be(*gold);
+                    w.write_u32_be(*platinum);
+                }
+            }
             w.finish()
         }
         ClientPacket::StatLockRequest { stat, lock } => {
@@ -2240,9 +2662,117 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
             }
             w.finish()
         }
+        ServerPacket::VendorSellList { vendor, offers } => {
+            let count =
+                u16::try_from(offers.len()).map_err(|_| ProtocolError::FieldOutOfRange {
+                    field: "0x9E offer count",
+                    value: u32::try_from(offers.len()).unwrap_or(u32::MAX),
+                })?;
+            let mut w = PacketWriter::dynamic(0x9E, 9 + offers.len() * 64);
+            w.write_serial(*vendor);
+            w.write_u16_be(count);
+            for offer in offers {
+                let name: Vec<u8> = offer
+                    .name
+                    .chars()
+                    .take(MAX_WARE_NAME)
+                    .map(|ch| {
+                        u8::try_from(u32::from(ch))
+                            .ok()
+                            .filter(u8::is_ascii)
+                            .unwrap_or(b'?')
+                    })
+                    .collect();
+                w.write_serial(offer.serial);
+                w.write_u16_be(offer.graphic);
+                w.write_u16_be(offer.hue);
+                w.write_u16_be(offer.amount);
+                w.write_u16_be(offer.price);
+                w.write_u16_be(u16::try_from(name.len()).unwrap_or(u16::MAX));
+                w.write_bytes(&name);
+            }
+            w.finish()
+        }
         ServerPacket::EndVendorBuy { vendor } => {
             let mut w = PacketWriter::dynamic(0x3B, 8);
             w.write_serial(*vendor);
+            w.write_u8(0);
+            w.finish()
+        }
+        ServerPacket::PartyMembers { members } => {
+            let count = party_count(members.len())?;
+            let mut w = PacketWriter::dynamic(0xBF, 7 + members.len() * 4);
+            w.write_u16_be(PARTY_SUBCOMMAND);
+            w.write_u8(PARTY_ADD);
+            w.write_u8(count);
+            for &member in members {
+                w.write_serial(member);
+            }
+            w.finish()
+        }
+        ServerPacket::PartyRemoved { removed, members } => {
+            let count = party_count(members.len())?;
+            let mut w = PacketWriter::dynamic(0xBF, 11 + members.len() * 4);
+            w.write_u16_be(PARTY_SUBCOMMAND);
+            w.write_u8(PARTY_REMOVE);
+            w.write_u8(count);
+            w.write_serial(*removed);
+            for &member in members {
+                w.write_serial(member);
+            }
+            w.finish()
+        }
+        ServerPacket::PartyText {
+            from,
+            text,
+            private,
+        } => {
+            let mut w = PacketWriter::dynamic(0xBF, 12 + text.len() * 2);
+            w.write_u16_be(PARTY_SUBCOMMAND);
+            w.write_u8(if *private { PARTY_TELL } else { PARTY_SAY });
+            w.write_serial(*from);
+            w.write_utf16_be_null(text);
+            w.finish()
+        }
+        ServerPacket::PartyInvite { leader } => {
+            let mut w = PacketWriter::dynamic(0xBF, 10);
+            w.write_u16_be(PARTY_SUBCOMMAND);
+            w.write_u8(PARTY_INVITE);
+            w.write_serial(*leader);
+            w.finish()
+        }
+        ServerPacket::TradeOpen {
+            partner,
+            mine,
+            theirs,
+            name,
+        } => {
+            let mut w = PacketWriter::dynamic(0x6F, TRADE_OPEN_LEN);
+            w.write_u8(TRADE_OPEN);
+            w.write_serial(*partner);
+            w.write_serial(*mine);
+            w.write_serial(*theirs);
+            w.write_u8(1);
+            w.write_latin1_fixed(name, TRADE_NAME_WIDTH);
+            w.finish()
+        }
+        ServerPacket::TradeClose { container } => {
+            let mut w = PacketWriter::dynamic(0x6F, TRADE_UPDATE_LEN);
+            w.write_u8(TRADE_CLOSE);
+            w.write_serial(*container);
+            w.write_zeros(9);
+            w.finish()
+        }
+        ServerPacket::TradeChecks {
+            container,
+            mine,
+            theirs,
+        } => {
+            let mut w = PacketWriter::dynamic(0x6F, TRADE_UPDATE_LEN);
+            w.write_u8(TRADE_CHECK);
+            w.write_serial(*container);
+            w.write_u32_be(u32::from(*mine));
+            w.write_u32_be(u32::from(*theirs));
             w.write_u8(0);
             w.finish()
         }
@@ -3016,6 +3546,8 @@ pub fn decode_server_packet(
                 Ok(ServerPacket::CapabilitiesAccepted {
                     accepted: read_capabilities(&mut r)?,
                 })
+            } else if sub == PARTY_SUBCOMMAND {
+                decode_party_news(&mut r)
             } else if sub == EXTENDED_STATS_SUBCOMMAND && r.read_u8()? == STAT_LOCKS_TYPE {
                 let serial = r.read_serial()?;
                 let _refresh = r.read_u8()?;
@@ -3229,6 +3761,30 @@ pub fn decode_server_packet(
             }
             Ok(ServerPacket::VendorBuyList { container, wares })
         }
+        0x9E => {
+            let _len = r.read_u16_be()?;
+            let vendor = r.read_serial()?;
+            let count = r.read_u16_be()?;
+            let mut offers = Vec::with_capacity(usize::from(count).min(256));
+            for _ in 0..count {
+                let serial = r.read_serial()?;
+                let graphic = r.read_u16_be()?;
+                let hue = r.read_u16_be()?;
+                let amount = r.read_u16_be()?;
+                let price = r.read_u16_be()?;
+                let len = usize::from(r.read_u16_be()?);
+                let name = r.read_latin1_fixed(len)?;
+                offers.push(VendorSellOffer {
+                    serial,
+                    graphic,
+                    hue,
+                    amount,
+                    price,
+                    name,
+                });
+            }
+            Ok(ServerPacket::VendorSellList { vendor, offers })
+        }
         0x3B => {
             let _len = r.read_u16_be()?;
             let vendor = r.read_serial()?;
@@ -3238,6 +3794,37 @@ pub fn decode_server_packet(
         0x1D => Ok(ServerPacket::RemoveEntity {
             serial: r.read_serial()?,
         }),
+        0x6F => {
+            let _len = r.read_u16_be()?;
+            let action = r.read_u8()?;
+            match action {
+                TRADE_OPEN => {
+                    let partner = r.read_serial()?;
+                    let mine = r.read_serial()?;
+                    let theirs = r.read_serial()?;
+                    let _named = r.read_u8()?;
+                    let name = r.read_latin1_fixed(TRADE_NAME_WIDTH)?;
+                    Ok(ServerPacket::TradeOpen {
+                        partner,
+                        mine,
+                        theirs,
+                        name,
+                    })
+                }
+                TRADE_CLOSE => Ok(ServerPacket::TradeClose {
+                    container: r.read_serial()?,
+                }),
+                TRADE_CHECK => Ok(ServerPacket::TradeChecks {
+                    container: r.read_serial()?,
+                    mine: r.read_u32_be()? != 0,
+                    theirs: r.read_u32_be()? != 0,
+                }),
+                _ => Err(ProtocolError::FieldOutOfRange {
+                    field: "0x6F trade action",
+                    value: u32::from(action),
+                }),
+            }
+        }
         0x27 => {
             let raw = r.read_u8()?;
             let reason =
@@ -4403,6 +4990,61 @@ mod tests {
     }
 
     #[test]
+    fn a_gump_answer_carries_its_button_switches_and_texts() {
+        // ClassicUO's Send_GumpResponse: two switches on and one text entry "Hi".
+        let wire = [
+            0xB1, 0x00, 0x27, // id and length
+            0x00, 0x00, 0x00, 0x01, // serial
+            0x00, 0x00, 0x01, 0x2C, // gump id
+            0x00, 0x00, 0x00, 0x05, // button
+            0x00, 0x00, 0x00, 0x02, // switch count
+            0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x00, 0x0B, // switches
+            0x00, 0x00, 0x00, 0x01, // text count
+            0x00, 0x03, 0x00, 0x02, 0x00, 0x48, 0x00, 0x69, // id 3, two units, "Hi"
+        ];
+        assert_eq!(
+            usize::from(u16::from_be_bytes([wire[1], wire[2]])),
+            wire.len()
+        );
+        let answer = ClientPacket::GumpResponse {
+            serial: Serial(1),
+            gump_id: 300,
+            button: 5,
+            switches: vec![10, 11],
+            texts: vec![GumpTextEntry {
+                id: 3,
+                text: "Hi".to_string(),
+            }],
+        };
+        assert_eq!(decode_client_packet(&wire), Ok(answer.clone()));
+        assert_eq!(encode_client_packet(&answer).expect("encode"), wire);
+
+        let closed = ClientPacket::GumpResponse {
+            serial: Serial(1),
+            gump_id: 300,
+            button: 0,
+            switches: Vec::new(),
+            texts: Vec::new(),
+        };
+        let closed_wire = encode_client_packet(&closed).expect("encode closed");
+        assert_eq!(closed_wire.len(), 23);
+        assert_eq!(decode_client_packet(&closed_wire), Ok(closed));
+
+        for cut in 1..wire.len() {
+            assert!(
+                decode_client_packet(&wire[..cut]).is_err(),
+                "0xB1 cut {cut}"
+            );
+        }
+        let mut too_many = wire;
+        too_many[18] = 0x09;
+        assert!(
+            decode_client_packet(&too_many).is_err(),
+            "more switches than the frame holds"
+        );
+    }
+
+    #[test]
     fn double_click_0x06_splits_off_the_paperdoll_bit() {
         let plain = [0x06, 0x00, 0x00, 0x00, 0x05];
         let use_it = ClientPacket::DoubleClick {
@@ -4690,6 +5332,42 @@ mod tests {
     }
 
     #[test]
+    fn vendor_sell_list_0x9e() {
+        let version = ClientVersion::DEFAULT_CLASSIC_UO;
+        let list = ServerPacket::VendorSellList {
+            vendor: Serial::new(0x0000_0042),
+            offers: vec![VendorSellOffer {
+                serial: Serial::new(0x4000_0007),
+                graphic: 0x0F6B,
+                hue: 0,
+                amount: 3,
+                price: 4,
+                name: "torch".to_string(),
+            }],
+        };
+        let wire = encode_server_packet(&list).expect("encode 0x9E");
+        assert_eq!(wire.len(), 9 + 14 + 5);
+        assert_eq!(
+            &wire[..9],
+            &[0x9E, 0x00, 28, 0x00, 0x00, 0x00, 0x42, 0x00, 0x01]
+        );
+        assert_eq!(
+            &wire[9..],
+            &[
+                0x40, 0x00, 0x00, 0x07, 0x0F, 0x6B, 0, 0, 0, 3, 0, 4, 0, 5, b't', b'o', b'r', b'c',
+                b'h'
+            ]
+        );
+        assert_eq!(decode_server_packet(&wire, version), Ok(list));
+        for cut in 1..wire.len() {
+            assert!(
+                decode_server_packet(&wire[..cut], version).is_err(),
+                "0x9E cut {cut}"
+            );
+        }
+    }
+
+    #[test]
     fn vendor_buy_list_0x74_and_end_vendor_buy_0x3b() {
         let version = ClientVersion::DEFAULT_CLASSIC_UO;
         let list = ServerPacket::VendorBuyList {
@@ -4726,6 +5404,124 @@ mod tests {
         let wire = encode_server_packet(&end).expect("encode 0x3B");
         assert_eq!(wire, [0x3B, 0x00, 0x08, 0x00, 0x00, 0x00, 0x42, 0x00]);
         assert_eq!(decode_server_packet(&wire, version), Ok(end));
+    }
+
+    #[test]
+    fn secure_trade_0x6f_both_ways() {
+        let version = ClientVersion::DEFAULT_CLASSIC_UO;
+        let open = ServerPacket::TradeOpen {
+            partner: Serial::new(0x0000_0002),
+            mine: Serial::new(0x7E00_0000),
+            theirs: Serial::new(0x7E00_0001),
+            name: "Bob".to_string(),
+        };
+        let wire = encode_server_packet(&open).expect("encode 0x6F open");
+        assert_eq!(wire.len(), 47, "ModernUO DisplaySecureTrade");
+        assert_eq!(&wire[..4], &[0x6F, 0x00, 47, 0]);
+        assert_eq!(&wire[16..20], &[1, b'B', b'o', b'b']);
+        assert_eq!(decode_server_packet(&wire, version), Ok(open));
+
+        let checks = ServerPacket::TradeChecks {
+            container: Serial::new(0x7E00_0000),
+            mine: true,
+            theirs: false,
+        };
+        let wire = encode_server_packet(&checks).expect("encode 0x6F update");
+        assert_eq!(
+            wire,
+            [0x6F, 0, 17, 2, 0x7E, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0]
+        );
+        assert_eq!(decode_server_packet(&wire, version), Ok(checks));
+        let close = ServerPacket::TradeClose {
+            container: Serial::new(0x7E00_0000),
+        };
+        let wire = encode_server_packet(&close).expect("encode 0x6F close");
+        assert_eq!(wire.len(), 17);
+        assert_eq!(decode_server_packet(&wire, version), Ok(close));
+
+        // ClassicUO's Send_TradeResponse: action, container, then the state or the gold.
+        let container = Serial::new(0x7E00_0001);
+        for action in [
+            TradeAction::Cancel,
+            TradeAction::Accept(true),
+            TradeAction::Accept(false),
+            TradeAction::Gold {
+                gold: 1_500,
+                platinum: 2,
+            },
+        ] {
+            let packet = ClientPacket::SecureTrade { container, action };
+            let wire = encode_client_packet(&packet).expect("encode client 0x6F");
+            assert_eq!(decode_client_packet(&wire), Ok(packet));
+        }
+        let accept = [0x6F, 0, 12, 2, 0x7E, 0, 0, 1, 0, 0, 0, 1];
+        assert_eq!(
+            decode_client_packet(&accept),
+            Ok(ClientPacket::SecureTrade {
+                container,
+                action: TradeAction::Accept(true),
+            })
+        );
+        assert!(decode_client_packet(&[0x6F, 0, 8, 9, 0x7E, 0, 0, 1]).is_err());
+    }
+
+    #[test]
+    fn party_0xbf_0x06_both_ways() {
+        let version = ClientVersion::DEFAULT_CLASSIC_UO;
+        let (ann, bob) = (Serial::new(1), Serial::new(2));
+        let list = ServerPacket::PartyMembers {
+            members: vec![ann, bob],
+        };
+        let wire = encode_server_packet(&list).expect("encode member list");
+        assert_eq!(
+            wire,
+            [0xBF, 0, 15, 0, 6, 1, 2, 0, 0, 0, 1, 0, 0, 0, 2],
+            "ModernUO PartyMemberList"
+        );
+        assert_eq!(decode_server_packet(&wire, version), Ok(list));
+        let removed = ServerPacket::PartyRemoved {
+            removed: bob,
+            members: vec![ann],
+        };
+        let wire = encode_server_packet(&removed).expect("encode remove");
+        assert_eq!(wire.len(), 11 + 4);
+        assert_eq!(decode_server_packet(&wire, version), Ok(removed));
+        let text = ServerPacket::PartyText {
+            from: ann,
+            text: "hi".to_string(),
+            private: false,
+        };
+        let wire = encode_server_packet(&text).expect("encode text");
+        assert_eq!(wire.len(), 12 + 4);
+        assert_eq!(&wire[5..10], &[4, 0, 0, 0, 1]);
+        assert_eq!(decode_server_packet(&wire, version), Ok(text));
+        let invite = ServerPacket::PartyInvite { leader: ann };
+        let wire = encode_server_packet(&invite).expect("encode invite");
+        assert_eq!(wire, [0xBF, 0, 10, 0, 6, 7, 0, 0, 0, 1]);
+        assert_eq!(decode_server_packet(&wire, version), Ok(invite));
+
+        for request in [
+            PartyRequest::Add,
+            PartyRequest::Remove(bob),
+            PartyRequest::Tell {
+                to: bob,
+                text: "psst".to_string(),
+            },
+            PartyRequest::Say("all of you".to_string()),
+            PartyRequest::CanLoot(true),
+            PartyRequest::Accept(ann),
+            PartyRequest::Decline(ann),
+        ] {
+            let packet = ClientPacket::Party(request);
+            let wire = encode_client_packet(&packet).expect("encode party request");
+            assert_eq!(decode_client_packet(&wire), Ok(packet));
+        }
+        // ClassicUO's Send_PartyInviteRequest: command 1 and a zero serial.
+        assert_eq!(
+            decode_client_packet(&[0xBF, 0, 10, 0, 6, 1, 0, 0, 0, 0]),
+            Ok(ClientPacket::Party(PartyRequest::Add))
+        );
+        assert!(decode_client_packet(&[0xBF, 0, 6, 0, 6, 0x0B]).is_err());
     }
 
     fn ground_item(direction: u8, hue: u16, flags: u8) -> GroundItem {
@@ -5072,6 +5868,37 @@ mod tests {
             decode_server_packet(&long, ClientVersion::DEFAULT_CLASSIC_UO),
             Err(ProtocolError::FieldOutOfRange { value: 5, .. })
         ));
+    }
+
+    #[test]
+    fn a_gump_answer_0xb1_round_trips_and_refuses_forged_counts() {
+        let answer = ClientPacket::GumpResponse {
+            serial: Serial::new(0x7FFE_0001),
+            gump_id: 0x4D47,
+            button: 1,
+            switches: vec![102],
+            texts: vec![GumpTextEntry {
+                id: 3,
+                text: "Yew".to_string(),
+            }],
+        };
+        let wire = encode_client_packet(&answer).expect("encode");
+        assert_eq!(
+            wire,
+            vec![
+                0xB1, 0x00, 0x25, 0x7F, 0xFE, 0x00, 0x01, 0x00, 0x00, 0x4D, 0x47, 0x00, 0x00, 0x00,
+                0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x66, 0x00, 0x00, 0x00, 0x01, 0x00,
+                0x03, 0x00, 0x03, 0x00, b'Y', 0x00, b'e', 0x00, b'w',
+            ]
+        );
+        assert_eq!(decode_client_packet(&wire).expect("decode"), answer);
+
+        // A count of four billion switches in a 23-byte frame.
+        let forged = [
+            0xB1, 0x00, 0x17, 0x7F, 0xFE, 0x00, 0x01, 0x00, 0x00, 0x4D, 0x47, 0x00, 0x00, 0x00,
+            0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00,
+        ];
+        assert!(decode_client_packet(&forged).is_err());
     }
 
     #[test]

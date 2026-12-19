@@ -58,7 +58,9 @@ mod login_guard;
 mod loot;
 pub mod metrics;
 pub mod minds;
+mod moongates;
 mod npcs;
+mod party;
 mod poison;
 mod regen;
 mod regions;
@@ -67,6 +69,7 @@ mod sky;
 mod stacks;
 mod targeting;
 mod teleporters;
+mod trade;
 mod uses;
 mod vendors;
 mod weapons;
@@ -99,7 +102,7 @@ pub use replay::{Divergence, ReplayReport, replay_op_log, replay_op_log_from};
 pub use sky::{Season, SkyConfig};
 pub use uo_db::{Branch, Fork, Retention};
 pub use uo_ecsr::{CreatureStats, DamageRange, Stats, Temper, WornLook, is_valid_prefab_name};
-pub use vendors::{MAX_WARES, Ware};
+pub use vendors::{MAX_WARES, Purchase, Ware};
 
 /// Default Felucca spawn point (Britain / New Haven plaza).
 pub const DEFAULT_SPAWN_POS: Point3D = Point3D::new(1495, 1629, 10);
@@ -588,6 +591,8 @@ struct SessionState {
     music: Option<u16>,
     /// The weather this client was last sent (`0x65`), `None` when it stands under no front.
     weather: Option<weather::Weather>,
+    /// The moongate whose list this client was last sent and has not answered (RFC-0024 §6).
+    moongate: Option<moongates::Gate>,
 }
 
 impl Default for SessionState {
@@ -610,6 +615,7 @@ impl Default for SessionState {
             light: None,
             music: None,
             weather: None,
+            moongate: None,
         }
     }
 }
@@ -706,6 +712,10 @@ struct ShardState {
     law: law::Law,
     /// The guards on duty and when each leaves (RFC-0027). Never saved.
     guards: guards::Guards,
+    /// The secure trades open between players (RFC-0030 §1): never saved.
+    trades: trade::Trades,
+    /// Parties and invitations out (RFC-0030 §3): session state, never saved.
+    parties: party::Parties,
     /// What each vendor has left, by its place in `config.npcs` (RFC-0026 §4): never saved.
     vendor_stock: BTreeMap<usize, vendors::Stock>,
     /// The tick at which the spawner next tops the creature rules up.
@@ -809,6 +819,8 @@ impl ShardState {
             stat_gains: gains::StatGains::default(),
             law: law::Law::default(),
             guards: guards::Guards::default(),
+            trades: trade::Trades::default(),
+            parties: party::Parties::default(),
             vendor_stock: BTreeMap::new(),
             next_spawn_check: 0,
             next_item_check: 0,
@@ -1180,6 +1192,8 @@ impl ShardState {
             }
         }
         self.metrics.lap("events", &mut lap);
+        self.run_trades().await;
+        self.run_parties().await;
         self.run_items().await;
         self.metrics.lap("items", &mut lap);
         self.run_creatures().await;
@@ -1446,6 +1460,20 @@ impl ShardState {
             ClientPacket::DoubleClick { serial, paperdoll } => {
                 self.handle_double_click(session, serial, paperdoll).await;
             }
+            ClientPacket::GumpResponse {
+                serial,
+                gump_id,
+                button,
+                switches,
+                ..
+            } => {
+                if gump_id == moongates::GUMP_ID {
+                    self.answer_moongate(session, serial, button, &switches)
+                        .await;
+                } else {
+                    debug!(?session, %serial, gump_id, "0xB1 to a gump this shard never sends");
+                }
+            }
             ClientPacket::UnicodeSpeechRequest {
                 speech_type,
                 hue,
@@ -1464,6 +1492,12 @@ impl ShardState {
             }
             ClientPacket::Capabilities { announced } => {
                 self.handle_capabilities(session, announced).await;
+            }
+            ClientPacket::SecureTrade { container, action } => {
+                self.handle_trade_action(session, container, action).await;
+            }
+            ClientPacket::Party(request) => {
+                self.handle_party_request(session, request).await;
             }
             ClientPacket::GeneralInfo {
                 subcommand,
@@ -1494,6 +1528,12 @@ impl ShardState {
                 raw,
             } => {
                 self.handle_buy_order(session, &raw).await;
+            }
+            ClientPacket::Unknown {
+                packet_id: 0x9F,
+                raw,
+            } => {
+                self.handle_sell_order(session, &raw).await;
             }
             ClientPacket::Unknown {
                 packet_id: 0x13,
@@ -2281,6 +2321,7 @@ impl ShardState {
         if let Some(state) = self.sessions.get_mut(&session) {
             state.light = None;
             state.music = None;
+            state.moongate = None;
             state.weather = None;
         }
         self.send_light(session, &snapshot).await;
@@ -2601,6 +2642,9 @@ impl ShardState {
                 }
                 self.send_music(session, &snapshot).await;
                 self.resurrect_near_ankh(serial).await;
+                if let Some(gate) = moongates::at(snapshot.facet, snapshot.pos) {
+                    self.open_moongate(session, gate).await;
+                }
             }
             Err(err) => {
                 warn!(?session, %serial, %err, "mobile_snapshot failed after move");
@@ -2608,11 +2652,8 @@ impl ShardState {
         }
     }
 
-    /// A player's step was accepted onto `teleporter` (RFC-0024 §5): the move to its far end is
-    /// logged as a [`GameCommand::Teleport`], the client is told where it now stands (`0x20`,
-    /// after `0xBF` 8 when the facet changed), and the world around it, its light, music and
-    /// weather are brought up to date as for any move. `in_view_before` and `items_before` are
-    /// from before the step.
+    /// A player's step was accepted onto `teleporter` (RFC-0024 §5): it is moved to the far
+    /// end. `in_view_before` and `items_before` are from before the step.
     async fn take_teleporter(
         &mut self,
         session: SessionId,
@@ -2621,23 +2662,54 @@ impl ShardState {
         in_view_before: &BTreeSet<Serial>,
         items_before: &BTreeSet<Serial>,
     ) {
+        debug!(?session, %serial, from = ?teleporter.at, to = ?teleporter.to, "teleporter");
+        self.move_player(
+            session,
+            serial,
+            teleporter.to_facet,
+            teleporter.to,
+            in_view_before,
+            items_before,
+        )
+        .await;
+    }
+
+    /// Moves a player at once to `to` on `facet`, as a teleporter or a moongate does (RFC-0024
+    /// §5, §6): the move is logged as a [`GameCommand::Teleport`], the client is told where it
+    /// now stands (`0x20`, after `0xBF` 8 when the facet changed), and the world around it, its
+    /// light, music and weather are brought up to date as for any move: an open bank box far behind
+    /// closes, and a murderer arriving in a guarded town is warned. `in_view_before` and
+    /// `items_before` are what it saw before. Whether it moved.
+    async fn move_player(
+        &mut self,
+        session: SessionId,
+        serial: Serial,
+        facet: Facet,
+        to: Point3D,
+        in_view_before: &BTreeSet<Serial>,
+        items_before: &BTreeSet<Serial>,
+    ) -> bool {
+        let from = self
+            .world
+            .mobile_snapshot(serial)
+            .map(|s| (s.facet, s.pos))
+            .ok();
         if let Err(err) = self.apply_command(GameCommand::Teleport {
             mobile: serial,
-            facet: teleporter.to_facet,
-            to: teleporter.to,
+            facet,
+            to,
         }) {
             warn!(?session, %serial, ?err, "teleport refused");
-            return;
+            return false;
         }
         let snapshot = match self.world.mobile_snapshot(serial) {
             Ok(snapshot) => snapshot,
             Err(err) => {
                 warn!(?session, %serial, %err, "mobile_snapshot failed after teleport");
-                return;
+                return false;
             }
         };
-        debug!(?session, %serial, from = ?teleporter.at, to = ?snapshot.pos, "teleported");
-        if teleporter.to_facet != teleporter.facet {
+        if from.map(|(facet, _)| facet) != Some(snapshot.facet) {
             self.send_packet(
                 session,
                 ServerPacket::MapChange {
@@ -2648,12 +2720,17 @@ impl ShardState {
         }
         self.send_draw_game_player(session, &snapshot).await;
         self.announce_move(serial, in_view_before).await;
+        self.close_bank_if_far(session, serial).await;
         self.refresh_items_in_view(session, items_before, &snapshot)
             .await;
+        if let Some(before) = from {
+            self.warn_murderer_entering(serial, before, &snapshot).await;
+        }
         self.send_light(session, &snapshot).await;
         self.send_music(session, &snapshot).await;
         self.send_weather(session, &snapshot).await;
         self.resurrect_near_ankh(serial).await;
+        true
     }
 
     /// Shows a turn or a step of `mobile` to everyone it concerns (RFC-0014). `in_view_before`
@@ -2899,6 +2976,10 @@ impl ShardState {
                 doors::in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE)
                     .map(doors::serial_of),
             )
+            .chain(
+                moongates::in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE)
+                    .map(moongates::Gate::serial),
+            )
             .collect()
     }
 
@@ -2908,6 +2989,10 @@ impl ShardState {
     async fn send_world_item(&self, session: SessionId, item: Serial) {
         if let Some(door) = doors::index_of(item) {
             self.send_door(session, door).await;
+            return;
+        }
+        if let Some(gate) = moongates::gate_of(item) {
+            self.send_moongate(session, gate).await;
             return;
         }
         let ground = match self.world.ground_item(item) {
@@ -3551,14 +3636,25 @@ impl ShardState {
         }
     }
 
-    /// `0xA1` hits of `mobile` to everyone who sees it: exact to its own player, out of 25 to
-    /// the rest (RFC-0016).
+    /// `0xA1` hits of `mobile` to everyone who sees it: exact to its own player and its party,
+    /// out of 25 to the rest (RFC-0016). Its party gets them wherever it is (RFC-0030 §3).
     async fn announce_hits(&self, mobile: &MobileSnapshot) {
         let vitals = self.world.vitals_of(mobile.serial).unwrap_or_default();
         let own = self.serial_to_session.get(&mobile.serial).copied();
         let (hidden, hidden_max) = hidden_hits(vitals.hits, vitals.hits_max);
-        for session in self.sessions_seeing(mobile) {
-            let (hits_max, hits) = if Some(session) == own {
+        let mut sessions = self.sessions_seeing(mobile);
+        for (&member, &session) in &self.serial_to_session {
+            if self.parties.together(member, mobile.serial) && !sessions.contains(&session) {
+                sessions.push(session);
+            }
+        }
+        for session in sessions {
+            let exact = Some(session) == own
+                || self
+                    .session_to_serial
+                    .get(&session)
+                    .is_some_and(|&viewer| self.parties.together(viewer, mobile.serial));
+            let (hits_max, hits) = if exact {
                 (vitals.hits_max, vitals.hits)
             } else {
                 (hidden_max, hidden)
@@ -3670,9 +3766,10 @@ impl ShardState {
         self.announce_hits(&ghost).await;
     }
 
-    /// Resurrects `mobile` when it is a ghost within [`combat::ANKH_RANGE`] of an ankh, and
-    /// shows it: `0x2C` and `0x20` to its own player, `0x78` to everyone else, then `0xA1`.
-    /// Its player no longer sees the ghosts around it that do not manifest (`0x1D`).
+    /// Resurrects `mobile` when it is a ghost within [`combat::ANKH_RANGE`] of an ankh or
+    /// [`npcs::HEALER_RANGE`] of a healer (RFC-0026 §5), and shows it: the healer's line, then
+    /// `0x2C` and `0x20` to its own player, `0x78` to everyone else, then `0xA1`. Its player
+    /// no longer sees the ghosts around it that do not manifest (`0x1D`).
     async fn resurrect_near_ankh(&mut self, mobile: Serial) {
         if self.world.dead(mobile).is_none() {
             return;
@@ -3680,8 +3777,21 @@ impl ShardState {
         let Ok(ghost) = self.world.mobile_snapshot(mobile) else {
             return;
         };
-        if !combat::near_ankh(&self.world, &ghost) {
+        let healer = npcs::near(
+            &self.world,
+            &self.config.npcs,
+            NpcRole::Healer,
+            ghost.facet,
+            ghost.pos,
+            npcs::HEALER_RANGE,
+        )
+        .first()
+        .copied();
+        if healer.is_none() && !combat::near_ankh(&self.world, &ghost) {
             return;
+        }
+        if let Some(healer) = healer {
+            self.npc_say(healer, npcs::HEALER_LINE).await;
         }
         if self
             .apply_command(GameCommand::Resurrect { mobile })
@@ -3810,6 +3920,10 @@ impl ShardState {
                 return;
             }
         };
+        if !self.lift_from_trade(mobile, item).await {
+            self.reject_lift(session, LiftRejectReason::NotYours).await;
+            return;
+        }
         let prior_container = self.world.contained_item(item).ok();
         let carried_before = weight::carried(&self.world, mobile);
         let worn_by_corpse = prior_container.as_ref().is_some_and(|contained| {
@@ -4123,6 +4237,12 @@ impl ShardState {
             debug!(?session, %item, "0x08 drop of an item not on the cursor ignored");
             return;
         }
+        if self
+            .drop_into_trade(session, mobile, item, target_serial, (x, y))
+            .await
+        {
+            return;
+        }
         let target = if target_serial == Serial::MINUS_ONE || target_serial.raw() == 0 {
             self.ground_drop(&actor, x, y, z)
         } else {
@@ -4386,7 +4506,8 @@ impl ShardState {
     }
 
     /// `0x34` type `4`: the status bar. The player's own has every detail; another mobile's
-    /// has its name and hits out of 25, as ModernUO hides real hits (RFC-0016).
+    /// has its name and hits out of 25, as ModernUO hides real hits (RFC-0016), but a party
+    /// member's real ones (RFC-0030 §3).
     async fn send_status(&mut self, session: SessionId, own: Serial, target: Serial) {
         let Some((_, seen)) = self.visible_to(session, target) else {
             debug!(?session, %target, "0x34 status request for a mobile out of view ignored");
@@ -4418,7 +4539,11 @@ impl ShardState {
                 )),
             }
         } else {
-            let (hits, hits_max) = hidden_hits(vitals.hits, vitals.hits_max);
+            let (hits, hits_max) = if self.parties.together(own, target) {
+                (vitals.hits, vitals.hits_max)
+            } else {
+                hidden_hits(vitals.hits, vitals.hits_max)
+            };
             ServerPacket::MobileStatus {
                 serial: target,
                 name: seen.name,
@@ -4462,7 +4587,14 @@ impl ShardState {
             self.use_door(session, door).await;
             return;
         }
+        if !paperdoll && let Some(gate) = moongates::gate_of(serial) {
+            self.use_moongate(session, gate).await;
+            return;
+        }
         if !paperdoll && serial.is_item() {
+            if !self.usable_outside_trade(session, serial).await {
+                return;
+            }
             if !self.use_item(session, serial).await {
                 self.open_container(session, serial).await;
             }
@@ -4602,10 +4734,15 @@ impl ShardState {
         if let ServerPacket::UnicodeMessage { text, .. } = message {
             self.hear(session, serial, &text).await;
             self.hear_buyer(session, serial, &text).await;
+            self.hear_seller(session, serial, &text).await;
         }
     }
 
     async fn handle_disconnect(&mut self, session: SessionId) {
+        if let Some(&serial) = self.session_to_serial.get(&session) {
+            self.cancel_trade_of(serial).await;
+            self.leave_party(serial).await;
+        }
         self.targets.remove(&session);
         let account = self.sessions.remove(&session).and_then(|s| s.account);
         if let Some(id) = account
@@ -5341,7 +5478,9 @@ mod tests {
     use uo_crypto::huffman::HuffmanDecoder;
     use uo_data::FacetImages;
     use uo_ecsr::{PlayerCharacter, SnapshotComponent, Temper};
-    use uo_protocol::{ContainedItem, decode_server_packet, encode_client_packet};
+    use uo_protocol::{
+        ContainedItem, PartyRequest, TradeAction, decode_server_packet, encode_client_packet,
+    };
     use uo_types::packet_table::{PacketLength, PacketLengthTable};
     use uo_types::{Layer, Notoriety};
 
@@ -5643,6 +5782,90 @@ mod tests {
         assert_eq!(told(&sent, bob_session, cy).0, "I");
         assert_eq!(told(&sent, ann_session, cy).0, "R");
         assert!(state.visible_to(cy_session, bob).is_some());
+        Ok(())
+    }
+
+    /// RFC-0026 §5: a ghost within four tiles of a healer comes back to life, and the healer
+    /// says so; with no healer at its post, the ghost stays dead.
+    #[tokio::test]
+    async fn a_healer_resurrects_a_ghost_nearby() -> Result<(), String> {
+        let (world, tick) = build_world(None, None, None).map_err(|e| e.to_string())?;
+        let (tx, mut rx) = mpsc::channel(4_096);
+        let mut config = ShardConfig::default();
+        let (facet, spawn) = config.spawn;
+        config.npcs = vec![NpcSpawn {
+            name: "Hal the healer".to_string(),
+            role: Some(NpcRole::Healer),
+            body: 0x0190,
+            hue: 0x83EA,
+            facet,
+            home: Point3D::new(spawn.x, spawn.y + 3, spawn.z),
+            range: 0,
+            outfit: default_outfit(0x0190),
+            sells: Vec::new(),
+            buys: Vec::new(),
+        }];
+        let mut state = ShardState::new(
+            config,
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence {
+                db: None,
+                world,
+                tick,
+            },
+        );
+        let (ann_session, bob_session) = (SessionId(3), SessionId(4));
+        for (session, name) in [(ann_session, "Ann"), (bob_session, "Bob")] {
+            state
+                .handle_login_character(session, name.to_string(), 0)
+                .await;
+        }
+        let ann = *state.session_to_serial.get(&ann_session).ok_or("Ann")?;
+        let bob = *state.session_to_serial.get(&bob_session).ok_or("Bob")?;
+        let hits = state.world.vitals_of(bob).map_err(|e| e.to_string())?.hits;
+        state
+            .apply_command(GameCommand::Strike {
+                attacker: ann,
+                defender: bob,
+                damage: hits,
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        state.resurrect_near_ankh(bob).await;
+        assert!(
+            state.world.dead(bob).is_some(),
+            "no healer yet: Bob stays a ghost"
+        );
+
+        state.run_tick(0.05).await;
+        let healer = npcs::near(
+            &state.world,
+            &state.config.npcs,
+            NpcRole::Healer,
+            facet,
+            spawn,
+            npcs::HEALER_RANGE,
+        );
+        assert_eq!(healer.len(), 1, "Hal stands at his post");
+        while rx.try_recv().is_ok() {}
+        state.resurrect_near_ankh(bob).await;
+        assert!(state.world.dead(bob).is_none(), "Hal brings Bob back");
+        let mut heard = false;
+        let mut back = false;
+        while let Ok(command) = rx.try_recv() {
+            if let NetCommand::Send { session, packet } = command
+                && session == bob_session
+            {
+                heard |= matches!(&packet, ServerPacket::UnicodeMessage { serial, text, .. }
+                    if *serial == healer[0] && text == npcs::HEALER_LINE);
+                back |= matches!(packet, ServerPacket::DeathStatus { action: 1 });
+            }
+        }
+        assert!(
+            heard && back,
+            "Bob hears Hal ({heard}) and lives again ({back})"
+        );
         Ok(())
     }
 
@@ -7111,6 +7334,111 @@ mod tests {
                 _ => {}
             }
         }
+        drop(reader);
+        shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
+    /// RFC-0024 §6: a step into Britain's moongate opens its list; picking Yew sends the
+    /// player there, an answer to a list that was not sent does nothing, and picking the gate
+    /// it stands at says so.
+    #[tokio::test]
+    async fn a_moongate_sends_a_player_to_the_gate_it_picks() -> Result<(), String> {
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        let britain = moongates::at(Facet::Felucca, Point3D::new(1336, 1997, 5))
+            .ok_or("Britain has a gate")?;
+        let yew = Point3D::new(771, 752, 5);
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.spawn = (Facet::Felucca, Point3D::new(1336, 1998, 5));
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        let (mut reader, entry) = login_entry(shard.local_addr, "Traveller", "pw", ver).await?;
+        assert!(
+            entry
+                .ground
+                .iter()
+                .any(|(item, _)| item.serial == britain.serial()
+                    && item.graphic == moongates::GRAPHIC),
+            "the gate is shown on entry"
+        );
+
+        let mut opened = None;
+        let mut sounds = Vec::new();
+        for sequence in 0..2 {
+            send(
+                &mut reader,
+                &ClientPacket::MoveRequest {
+                    direction: Direction::North,
+                    running: false,
+                    sequence,
+                    fastwalk_key: 0,
+                },
+            )
+            .await?;
+            send(&mut reader, &ClientPacket::Ping { sequence }).await?;
+            loop {
+                match reader.read_packet().await? {
+                    ServerPacket::CompressedGump {
+                        serial, gump_id, ..
+                    } => opened = Some((serial, gump_id)),
+                    ServerPacket::PlaySound { sound, .. } => sounds.push(sound),
+                    ServerPacket::PingAck { .. } => break,
+                    _ => {}
+                }
+            }
+            if opened.is_some() {
+                break;
+            }
+        }
+        assert_eq!(opened, Some((britain.serial(), moongates::GUMP_ID)));
+        assert_eq!(sounds, [0x020E]);
+
+        let pick = |serial, switch| ClientPacket::GumpResponse {
+            serial,
+            gump_id: moongates::GUMP_ID,
+            button: 1,
+            switches: vec![switch],
+            texts: Vec::new(),
+        };
+        // Felucca is the second list; Yew its fourth gate.
+        send(&mut reader, &pick(britain.serial(), 103)).await?;
+        send(&mut reader, &ClientPacket::Ping { sequence: 7 }).await?;
+        let mut drawn = None;
+        let mut sounds = Vec::new();
+        loop {
+            match reader.read_packet().await? {
+                ServerPacket::DrawGamePlayer { pos, .. } => drawn = Some(pos),
+                ServerPacket::PlaySound { sound, .. } => sounds.push(sound),
+                ServerPacket::PingAck { .. } => break,
+                _ => {}
+            }
+        }
+        assert_eq!(drawn, Some(yew));
+        assert_eq!(sounds, [0x01FE]);
+
+        // The list was answered: the same answer again does nothing.
+        send(&mut reader, &pick(britain.serial(), 101)).await?;
+        // At Yew's gate, picking Yew.
+        let yew_gate = moongates::at(Facet::Felucca, yew).ok_or("Yew has a gate")?;
+        send(
+            &mut reader,
+            &ClientPacket::DoubleClick {
+                serial: yew_gate.serial(),
+                paperdoll: false,
+            },
+        )
+        .await?;
+        send(&mut reader, &pick(yew_gate.serial(), 103)).await?;
+        send(&mut reader, &ClientPacket::Ping { sequence: 8 }).await?;
+        let mut said = Vec::new();
+        loop {
+            match reader.read_packet().await? {
+                ServerPacket::DrawGamePlayer { .. } => return Err("moved again".into()),
+                ServerPacket::UnicodeMessage { text, .. } => said.push(text),
+                ServerPacket::PingAck { .. } => break,
+                _ => {}
+            }
+        }
+        assert_eq!(said, ["You are already there."]);
         drop(reader);
         shard.shutdown_and_wait().await;
         Ok(())
@@ -10085,6 +10413,344 @@ mod tests {
     /// A banker stands at its post dressed, cannot be attacked, opens the bank box of a player
     /// who says "bank" near it and tells the gold in it on "balance"; the box closes, and its
     /// gold is out of reach, once the player walks away (RFC-0025 §3, RFC-0026).
+    /// The box of the window a `0x6F` opened for its reader, and the partner's box.
+    fn trade_boxes(packets: &[ServerPacket]) -> Option<(Serial, Serial)> {
+        packets.iter().find_map(|p| match p {
+            ServerPacket::TradeOpen { mine, theirs, .. } => Some((*mine, *theirs)),
+            _ => None,
+        })
+    }
+
+    /// RFC-0030 §1: gold dropped on another player opens a secure trade; what each puts in
+    /// its box shows in both windows, clears both accept boxes, and changes hands only once
+    /// both accepted. A cancelled trade leaves an offer in its owner's backpack.
+    #[tokio::test]
+    async fn two_players_swap_gold_through_a_secure_trade() -> Result<(), String> {
+        let (dir, path) = temp_db("trade")?;
+        let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        cfg.db_path = Some(path);
+        let (facet, spawn) = cfg.spawn;
+        cfg.item_types = vec![gold_coin()];
+        let pile = |x, amount| ItemPlacement {
+            item_type: GOLD.to_string(),
+            facet,
+            at: Point3D::new(x, spawn.y, spawn.z),
+            amount,
+            hue: None,
+        };
+        cfg.items = vec![pile(spawn.x + 1, 30), pile(spawn.x - 1, 20)];
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        // Bob first: a client learns its own backpack before anyone else is in view.
+        let (mut bob, bob_entry) = login_entry(shard.local_addr, "Bob", "pw", ver).await?;
+        let (mut ann, ann_entry) = login_entry(shard.local_addr, "Ann", "pw", ver).await?;
+        let pile_at = |entry: &Entry, x| {
+            entry
+                .ground
+                .iter()
+                .find(|(item, _)| item.pos.x == x)
+                .map(|(item, _)| item.serial)
+                .ok_or("a pile lies beside the spawn")
+        };
+        let thirty = pile_at(&ann_entry, spawn.x + 1)?;
+        let twenty = pile_at(&bob_entry, spawn.x - 1)?;
+        let bob_pack = bob_entry
+            .backpack
+            .ok_or_else(|| format!("Bob wears a backpack: {:?}", bob_entry.worn))?;
+        while maybe_packet(&mut ann).await?.is_some() {}
+        while maybe_packet(&mut bob).await?.is_some() {}
+
+        // Ann drops her thirty coins on Bob: a trade opens for both, with her offer in it.
+        lift_part_and_drop(&mut ann, ver, thirty, 30, bob_entry.serial, (30, 30)).await?;
+        let packets = drain_through(&mut ann, |p| matches!(p, ServerPacket::DropAck)).await?;
+        let (ann_box, bob_box) =
+            trade_boxes(&packets).ok_or_else(|| format!("Ann's window opens: {packets:?}"))?;
+        assert!(
+            packets.iter().any(|p| matches!(
+                p,
+                ServerPacket::ContainerItem { item, .. }
+                    if item.serial == thirty && item.container == ann_box && item.amount == 30
+            )),
+            "the gold lies in Ann's box: {packets:?}"
+        );
+        let packets = drain_through(
+            &mut bob,
+            |p| matches!(p, ServerPacket::ContainerItem { item, .. } if item.serial == thirty),
+        )
+        .await?;
+        assert_eq!(
+            trade_boxes(&packets),
+            Some((bob_box, ann_box)),
+            "{packets:?}"
+        );
+        assert!(
+            packets.iter().any(|p| matches!(
+                p,
+                ServerPacket::TradeOpen { partner, name, .. }
+                    if *partner == ann_entry.serial && name == "Ann"
+            )),
+            "{packets:?}"
+        );
+
+        // Bob cannot take Ann's gold out of her box.
+        lift_part_and_drop(&mut bob, ver, thirty, 30, bob_pack, (50, 50)).await?;
+        let packets =
+            drain_through(&mut bob, |p| matches!(p, ServerPacket::LiftReject { .. })).await?;
+        assert_eq!(lift_rejects(&packets), vec![LiftRejectReason::NotYours]);
+
+        // Ann accepts; Bob's offer clears her box before he accepts too.
+        let accept = |container, yes| ClientPacket::SecureTrade {
+            container,
+            action: TradeAction::Accept(yes),
+        };
+        send(&mut ann, &accept(ann_box, true)).await?;
+        let packets = drain_through(&mut bob, |p| {
+            matches!(
+                p,
+                ServerPacket::TradeChecks {
+                    mine: false,
+                    theirs: true,
+                    ..
+                }
+            )
+        })
+        .await?;
+        assert!(!packets.is_empty());
+        lift_part_and_drop(&mut bob, ver, twenty, 20, bob_box, (10, 10)).await?;
+        let packets = drain_through(&mut ann, |p| {
+            matches!(
+                p,
+                ServerPacket::TradeChecks {
+                    mine: false,
+                    theirs: false,
+                    ..
+                }
+            )
+        })
+        .await?;
+        assert!(
+            packets.iter().any(|p| matches!(
+                p,
+                ServerPacket::ContainerItem { item, .. }
+                    if item.serial == twenty && item.container == bob_box && item.amount == 20
+            )),
+            "Ann sees Bob's offer in his box: {packets:?}"
+        );
+        while maybe_packet(&mut bob).await?.is_some() {}
+        send(&mut ann, &accept(ann_box, true)).await?;
+        send(&mut bob, &accept(bob_box, true)).await?;
+        let packets = drain_through(
+            &mut ann,
+            |p| matches!(p, ServerPacket::MobileStatus { details: Some(d), .. } if d.gold == 20),
+        )
+        .await?;
+        assert!(
+            packets.iter().any(
+                |p| matches!(p, ServerPacket::TradeClose { container } if *container == ann_box)
+            ),
+            "the window closes: {packets:?}"
+        );
+        let packets = drain_through(
+            &mut bob,
+            |p| matches!(p, ServerPacket::MobileStatus { details: Some(d), .. } if d.gold == 30),
+        )
+        .await?;
+        assert!(
+            packets
+                .iter()
+                .any(|p| matches!(p, ServerPacket::RemoveEntity { serial } if *serial == ann_box)),
+            "{packets:?}"
+        );
+
+        // A second trade, cancelled: Bob's thirty coins stay in his backpack.
+        lift_part_and_drop(&mut bob, ver, thirty, 30, ann_entry.serial, (0, 0)).await?;
+        let packets = drain_through(&mut bob, |p| matches!(p, ServerPacket::DropAck)).await?;
+        let (bob_box, _) = trade_boxes(&packets).ok_or_else(|| format!("{packets:?}"))?;
+        send(
+            &mut bob,
+            &ClientPacket::DoubleClick {
+                serial: bob_pack,
+                paperdoll: false,
+            },
+        )
+        .await?;
+        let packets = drain_through(&mut bob, |p| {
+            matches!(p, ServerPacket::ContainerContents { .. })
+        })
+        .await?;
+        assert!(
+            packets.iter().any(|p| matches!(
+                p,
+                ServerPacket::ContainerContents { items, .. }
+                    if items.iter().all(|item| item.serial != thirty)
+            )),
+            "an offer is not shown in the backpack: {packets:?}"
+        );
+        send(
+            &mut bob,
+            &ClientPacket::SecureTrade {
+                container: bob_box,
+                action: TradeAction::Cancel,
+            },
+        )
+        .await?;
+        let packets = drain_through(&mut bob, |p| {
+            matches!(p, ServerPacket::ContainerItem { item, .. }
+                if item.serial == thirty && item.container == bob_pack)
+        })
+        .await?;
+        assert!(
+            packets.iter().any(
+                |p| matches!(p, ServerPacket::TradeClose { container } if *container == bob_box)
+            ),
+            "{packets:?}"
+        );
+        drain_through(
+            &mut ann,
+            |p| matches!(p, ServerPacket::RemoveEntity { serial } if *serial == bob_box),
+        )
+        .await?;
+        shard.shutdown_and_wait().await;
+        drop(dir);
+        Ok(())
+    }
+
+    /// Whether `packets` hold the system line `text`.
+    fn said(packets: &[ServerPacket], text: &str) -> bool {
+        packets.iter().any(
+            |p| matches!(p, ServerPacket::UnicodeMessage { name, text: t, .. } if name == "System" && t == text),
+        )
+    }
+
+    /// RFC-0030 §3: a player invites another with the party gump's target cursor; the invited
+    /// one accepts, both get the member list and each other's real hits, talk on the party
+    /// line, and the party disbands when one of the two leaves.
+    #[tokio::test]
+    async fn two_players_form_a_party_talk_and_disband() -> Result<(), String> {
+        let cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
+        let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+        let (mut ann, ann_entry) = login_entry(shard.local_addr, "Ann", "pw", ver).await?;
+        let (mut bob, bob_entry) = login_entry(shard.local_addr, "Bob", "pw", ver).await?;
+        let (ann_serial, bob_serial) = (ann_entry.serial, bob_entry.serial);
+        while maybe_packet(&mut ann).await?.is_some() {}
+        while maybe_packet(&mut bob).await?.is_some() {}
+
+        // Ann asks to add a member and picks Bob; Bob is invited.
+        send(&mut ann, &ClientPacket::Party(PartyRequest::Add)).await?;
+        let packets =
+            drain_through(&mut ann, |p| matches!(p, ServerPacket::TargetCursor { .. })).await?;
+        assert!(said(&packets, "Who would you like to add to your party?"));
+        let cursor = packets
+            .iter()
+            .find_map(|p| match p {
+                ServerPacket::TargetCursor { cursor, .. } => Some(*cursor),
+                _ => None,
+            })
+            .ok_or("a target cursor")?;
+        send(
+            &mut ann,
+            &ClientPacket::TargetResponse {
+                cursor_type: uo_protocol::TARGET_OBJECT,
+                cursor,
+                flags: 0,
+                serial: bob_serial,
+                x: 0,
+                y: 0,
+                z: 0,
+                graphic: 0,
+            },
+        )
+        .await?;
+        let packets = drain_through(&mut ann, |p| {
+            matches!(p, ServerPacket::UnicodeMessage { text, .. }
+                if text == "You have invited them to join the party.")
+        })
+        .await?;
+        assert!(!packets.is_empty());
+        let packets = drain_through(
+            &mut bob,
+            |p| matches!(p, ServerPacket::UnicodeMessage { text, .. } if text.contains("/accept")),
+        )
+        .await?;
+        assert!(
+            packets.iter().any(
+                |p| matches!(p, ServerPacket::PartyInvite { leader } if *leader == ann_serial)
+            ),
+            "{packets:?}"
+        );
+
+        // Bob accepts: both learn the list, Ann first, and each other's real hits.
+        send(
+            &mut bob,
+            &ClientPacket::Party(PartyRequest::Accept(ann_serial)),
+        )
+        .await?;
+        let members = vec![ann_serial, bob_serial];
+        for (client, other) in [(&mut ann, bob_serial), (&mut bob, ann_serial)] {
+            let packets = drain_through(client, |p| {
+                matches!(p, ServerPacket::MobileStatus { serial, details: None, .. }
+                    if *serial == other)
+            })
+            .await?;
+            assert!(
+                packets.iter().any(
+                    |p| matches!(p, ServerPacket::PartyMembers { members: m } if *m == members)
+                ),
+                "{packets:?}"
+            );
+            assert!(
+                packets.iter().any(|p| matches!(p,
+                    ServerPacket::MobileStatus { serial, hits, hits_max, .. }
+                        if *serial == other && *hits == *hits_max && *hits_max > 25)),
+                "a party member's bar shows real hits: {packets:?}"
+            );
+        }
+
+        // Ann speaks on the party line; Bob hears it.
+        send(
+            &mut ann,
+            &ClientPacket::Party(PartyRequest::Say("  to the dungeon  ".to_string())),
+        )
+        .await?;
+        let packets = drain_through(&mut bob, |p| {
+            matches!(p, ServerPacket::PartyText { from, text, private: false }
+                if *from == ann_serial && text == "to the dungeon")
+        })
+        .await?;
+        assert!(!packets.is_empty());
+
+        // Bob leaves: a party of one disbands.
+        send(
+            &mut bob,
+            &ClientPacket::Party(PartyRequest::Remove(bob_serial)),
+        )
+        .await?;
+        let packets = drain_through(
+            &mut ann,
+            |p| matches!(p, ServerPacket::PartyRemoved { members, .. } if members.is_empty()),
+        )
+        .await?;
+        assert!(
+            said(&packets, "The last person has left the party..."),
+            "{packets:?}"
+        );
+        send(
+            &mut ann,
+            &ClientPacket::Party(PartyRequest::Say("anyone?".to_string())),
+        )
+        .await?;
+        let packets = drain_through(&mut ann, |p| {
+            matches!(p, ServerPacket::UnicodeMessage { text, .. } if text == "You are not in a party.")
+        })
+        .await?;
+        assert!(!packets.is_empty());
+        shard.shutdown_and_wait().await;
+        Ok(())
+    }
+
     #[tokio::test]
     async fn a_banker_keeps_the_gold_of_a_player_in_its_bank_box() -> Result<(), String> {
         let (dir, path) = temp_db("bank")?;
@@ -10110,6 +10776,7 @@ mod tests {
             range: 0,
             outfit: default_outfit(0x0191),
             sells: Vec::new(),
+            buys: Vec::new(),
         }];
         let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -10267,6 +10934,29 @@ mod tests {
             .map_err(|e| e.to_string())
     }
 
+    /// The `0x9F` sale a sell gump sends: `(item serial, units)` pairs.
+    async fn sell(
+        reader: &mut GameReader,
+        vendor: Serial,
+        items: &[(Serial, u16)],
+    ) -> Result<(), String> {
+        let count = u16::try_from(items.len()).map_err(|e| e.to_string())?;
+        let len = u16::try_from(9 + 6 * items.len()).map_err(|e| e.to_string())?;
+        let mut bytes = vec![0x9Fu8];
+        bytes.extend_from_slice(&len.to_be_bytes());
+        bytes.extend_from_slice(&vendor.raw().to_be_bytes());
+        bytes.extend_from_slice(&count.to_be_bytes());
+        for (serial, amount) in items {
+            bytes.extend_from_slice(&serial.raw().to_be_bytes());
+            bytes.extend_from_slice(&amount.to_be_bytes());
+        }
+        reader
+            .stream
+            .write_all(&bytes)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
     /// A vendor shows its wares on "buy", sells what it has for the gold in the backpack, cuts
     /// an order to its stock, and refuses an order the player cannot pay for or carry.
     #[tokio::test]
@@ -10310,6 +11000,10 @@ mod tests {
             range: 0,
             outfit: default_outfit(0x0190),
             sells: vec![ware("Torch", 8, 3), ware("Boulder", 1, 5)],
+            buys: vec![Purchase {
+                item_type: "Torch".to_string(),
+                price: 4,
+            }],
         }];
         let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -10488,6 +11182,75 @@ mod tests {
                 ServerPacket::UnicodeMessage { text, .. } if text == "Thy backpack cannot hold all that."
             )),
             "800 stones do not fit a backpack: {packets:?}"
+        );
+
+        // RFC-0026 §6: Bram buys torches back at 4 gold each.
+        say(&mut reader, "sell").await?;
+        let packets = drain_through(&mut reader, |p| {
+            matches!(p, ServerPacket::VendorSellList { .. })
+        })
+        .await?;
+        let offers = packets
+            .iter()
+            .find_map(|p| match p {
+                ServerPacket::VendorSellList { vendor: v, offers } if *v == vendor => {
+                    Some(offers.clone())
+                }
+                _ => None,
+            })
+            .ok_or_else(|| format!("the sell gump opens: {packets:?}"))?;
+        assert_eq!(
+            offers
+                .iter()
+                .map(|o| (o.graphic, o.amount, o.price, o.name.as_str()))
+                .collect::<Vec<_>>(),
+            [(0x0F6B, 1, 4, "torch"); 3],
+            "the three torches, and not the gold: {offers:?}"
+        );
+        let left = offers[2].serial;
+        sell(
+            &mut reader,
+            vendor,
+            &[
+                (offers[0].serial, 1),
+                (offers[0].serial, 1),
+                (offers[1].serial, 9),
+                (pile, 6),
+            ],
+        )
+        .await?;
+        let packets = drain_through(
+            &mut reader,
+            |p| matches!(p, ServerPacket::UnicodeMessage { serial, .. } if *serial == vendor),
+        )
+        .await?;
+        assert!(
+            packets.iter().any(|p| matches!(
+                p,
+                ServerPacket::UnicodeMessage { text, .. }
+                    if text == "Thank you! I bought 2 items. Here is your 8 gold."
+            )),
+            "each torch once, one unit each, and never the gold: {packets:?}"
+        );
+        assert!(
+            packets.iter().any(|p| matches!(
+                p,
+                ServerPacket::MobileStatus { details: Some(d), .. } if d.gold == 14
+            )),
+            "{packets:?}"
+        );
+        say(&mut reader, "sell").await?;
+        let packets = drain_through(&mut reader, |p| {
+            matches!(p, ServerPacket::VendorSellList { .. })
+        })
+        .await?;
+        assert!(
+            packets.iter().any(|p| matches!(
+                p,
+                ServerPacket::VendorSellList { offers, .. }
+                    if offers.len() == 1 && offers[0].serial == left
+            )),
+            "one torch is left: {packets:?}"
         );
         shard.shutdown_and_wait().await;
         drop(dir);

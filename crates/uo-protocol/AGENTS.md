@@ -16,6 +16,7 @@
   - `0xAE` text is **Big-Endian UTF-16** null-terminated; `0xAD` with `(speech_type & 0xC0) != 0` carries 12-bit packed keyword IDs followed by **UTF-8** null-terminated text instead of UTF-16!
   - `0x17` (Healthbar, RFC-0029) carries one bar color: `1` poison (level plus one, `0` clears) or `2` yellow. Clients from `7.0.0.0` read poison only from it; before, mobile flag `0x04` is Poisoned.
   - `0xDD` (Compressed Gump) compresses its inner layout/text sections with zlib (independent of the outer `S -> C` Huffman stream).
+  - `0xB1` (gump answer, RFC-0028) is serial, gump id, button (`0` closed), a `u32` count of switches that are on, then a `u32` count of text entries, each `u16` id, `u16` length in UTF-16 units and Big-Endian UTF-16 with no NUL.
   - `0x6C` (target cursor) is 19 bytes both ways. The C→S z is the low byte of a `u16`. A cancel is flags `3`, or serial `0` with x and y `0xFFFF` (ClassicUO echoes its cursor type as flags); a client answers a server cancel with its own.
   - `0x12` is a text command: type `0x24` uses a skill, text `"<id> 0"` (NUL-ended ASCII).
   - `0xBF` sub `0x4E54` (RFC-0017 §3) decodes to `ClientPacket::Capabilities` / `ServerPacket::CapabilitiesAccepted`: a `u32` BE bitset, exactly 4 payload bytes. Other `0xBF` subcommands stay `GeneralInfo`.
