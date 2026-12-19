@@ -21,8 +21,10 @@ use crate::containers::{self, ContainerGump};
 use crate::food::{self, Potion};
 use crate::healing::{self, Outcome};
 use crate::items::ItemType;
+use crate::status::has_paperdoll;
 use crate::targeting::{Picked, Purpose};
-use crate::{ShardState, crafting, gains, harvest, smelting, weapons};
+use crate::{crafting, gains, harvest, smelting, state::ShardState, weapons};
+use crate::{doors, moongates};
 
 /// How far, in tiles, an item on the ground may be from the player who uses it (ModernUO
 /// `Bandage.Range` before Age of Shadows).
@@ -739,6 +741,72 @@ impl ShardState {
             amount: STARTER_BANDAGES,
             hue: None,
         });
+    }
+}
+
+impl ShardState {
+    /// `0x06`: double-clicking a person in view, or the paperdoll button, opens a paperdoll;
+    /// double-clicking a container opens it, and an item that does something is used.
+    pub(crate) async fn handle_double_click(
+        &mut self,
+        session: SessionId,
+        serial: Serial,
+        paperdoll: bool,
+    ) {
+        if !paperdoll && let Some(door) = doors::index_of(serial) {
+            self.use_door(session, door).await;
+            return;
+        }
+        if !paperdoll && let Some(gate) = moongates::gate_of(serial) {
+            self.use_moongate(session, gate).await;
+            return;
+        }
+        if !paperdoll && serial.is_item() {
+            if !self.usable_outside_trade(session, serial).await {
+                return;
+            }
+            if !self.use_item(session, serial).await {
+                self.open_container(session, serial).await;
+            }
+            return;
+        }
+        if !paperdoll && let Some(&own) = self.session_to_serial.get(&session) {
+            if serial == own && self.try_dismount(own).await {
+                return;
+            }
+            if serial != own
+                && self.visible_to(session, serial).is_some()
+                && self.try_mount(session, own, serial).await
+            {
+                return;
+            }
+        }
+        let target = if paperdoll {
+            match self.session_to_serial.get(&session) {
+                Some(&own) => own,
+                None => return,
+            }
+        } else {
+            serial
+        };
+        let Some((own, seen)) = self.visible_to(session, target) else {
+            debug!(?session, %target, "0x06 double click on nothing in view ignored");
+            return;
+        };
+        if !has_paperdoll(seen.body) {
+            debug!(?session, %target, body = seen.body, "0x06 on a body with no paperdoll");
+            return;
+        }
+        self.send_packet(
+            session,
+            ServerPacket::OpenPaperdoll {
+                serial: target,
+                text: seen.name,
+                war_mode: seen.war_mode,
+                can_lift: target == own,
+            },
+        )
+        .await;
     }
 }
 

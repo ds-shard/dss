@@ -6,9 +6,13 @@
 //! applies through `ShardState::apply_command`, so every type and every item is in the op-log
 //! and the command replay re-runs it (RFC-0008 invariant 2).
 
+use tracing::warn;
 use uo_data::ClientData;
 use uo_ecsr::{Body, EcsrWorld, GameCommand, Hue, Name, SnapshotComponent, Weight};
 use uo_types::{Facet, Point3D};
+
+use crate::creatures;
+use crate::state::ShardState;
 
 /// An item type: what every item of the type shares until it sets its own (RFC-0021).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,6 +137,40 @@ pub(crate) fn place_commands(
         });
     }
     (commands, false)
+}
+
+impl ShardState {
+    /// Defines the configured item types and fills the placements whose tile lacks their item
+    /// (RFC-0021), on the creature spawner's cadence (a few placements per tick while many are
+    /// due). Both go through [`Self::apply_command`], so they are logged and replayed, and
+    /// players in view are shown each new item.
+    pub(crate) async fn run_items(&mut self) {
+        let tick = self.tick;
+        if (self.config.item_types.is_empty() && self.config.items.is_empty())
+            || tick < self.next_item_check
+        {
+            return;
+        }
+        for command in define_commands(&self.world, &self.config.item_types) {
+            if let Err(rejection) = self.apply_command(command.clone()) {
+                warn!(?command, ?rejection, "item type not defined");
+            }
+        }
+        let terrain = self.config.terrain.clone();
+        let (places, more) = place_commands(&self.world, terrain.as_deref(), &self.config.items);
+        self.next_item_check = if more {
+            tick + 1
+        } else {
+            tick + creatures::SPAWN_PERIOD
+        };
+        for command in places {
+            match self.apply_command(command.clone()) {
+                Ok(Some(item)) => self.announce_item(item).await,
+                Ok(None) => {}
+                Err(rejection) => warn!(?command, ?rejection, "item not placed"),
+            }
+        }
+    }
 }
 
 #[cfg(test)]

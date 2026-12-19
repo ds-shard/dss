@@ -1,0 +1,273 @@
+//! Booting a shard: client data, the database, the world it loads, and the handle that
+//! stops it.
+
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::Path;
+use std::sync::Arc;
+use std::{io, thread};
+
+use tokio::sync::{oneshot, watch};
+use tracing::{info, warn};
+use uo_data::ClientData;
+use uo_db::{DbError, Recovery, Retention, WorldDb};
+use uo_ecsr::EcsrWorld;
+use uo_net::spawn_network_server;
+use uo_types::Facet;
+
+use crate::config::ShardConfig;
+use crate::history::TimelineStart;
+use crate::metrics::ShardMetrics;
+use crate::session::advertise_ipv4_for;
+use crate::state::Persistence;
+use crate::tick::{LoopControl, run_shard_loop};
+use crate::{accounts, history, loot};
+
+/// Handle to a running `uo-world` shard instance.
+#[derive(Debug)]
+pub struct ShardHandle {
+    /// Actual bound TCP address (useful when binding `127.0.0.1:0`).
+    pub local_addr: SocketAddr,
+    pub(crate) shutdown_tx: watch::Sender<bool>,
+    pub(crate) done_rx: Option<oneshot::Receiver<()>>,
+    pub(crate) metrics_rx: watch::Receiver<ShardMetrics>,
+}
+
+impl ShardHandle {
+    /// The shard's measurements (RFC-0022): a new snapshot every
+    /// [`crate::metrics::PUBLISH_EVERY_TICKS`] ticks and a last one after the shutdown save.
+    #[must_use]
+    pub fn metrics(&self) -> watch::Receiver<ShardMetrics> {
+        self.metrics_rx.clone()
+    }
+
+    /// Triggers graceful shutdown of the shard loop and underlying TCP listener.
+    pub fn shutdown(&self) {
+        let _ = self.shutdown_tx.send(true);
+    }
+
+    /// Triggers graceful shutdown and awaits shard loop teardown.
+    pub async fn shutdown_and_wait(mut self) {
+        self.shutdown();
+        if let Some(rx) = self.done_rx.take() {
+            let _ = rx.await;
+        }
+    }
+}
+
+impl Drop for ShardHandle {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+/// Opens the client data of Felucca from a UO install (`map0LegacyMUL.uop` or `map0.mul`,
+/// `staidx0.mul`, `statics0.mul`, `tiledata.mul`).
+///
+/// # Errors
+/// Missing or malformed client files, reported as [`io::ErrorKind::InvalidData`].
+pub fn open_client_data(dir: &Path) -> io::Result<Arc<ClientData>> {
+    ClientData::open(dir, &[Facet::Felucca])
+        .map(Arc::new)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.to_string()))
+}
+
+/// Opens the database and reads what recovery needs: the newest checkpoint and the facts
+/// logged after it. The Flecs world itself is built on the shard thread (`build_world`):
+/// `World` is `!Send`, so it never crosses threads.
+/// Opens the world database, moves it to the timeline `timeline` asks for, and reads what
+/// recovery needs.
+pub(crate) fn open_db(
+    db_path: Option<&Path>,
+    timeline: TimelineStart,
+) -> io::Result<(Option<WorldDb>, Option<Recovery>)> {
+    let Some(path) = db_path else {
+        if timeline == TimelineStart::default() {
+            return Ok((None, None));
+        }
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "choosing a timeline branch or rewinding needs a database path",
+        ));
+    };
+    let mut db = WorldDb::open_writer(path).map_err(|e| match e {
+        DbError::InUse(_) => io::Error::new(io::ErrorKind::ResourceBusy, e.to_string()),
+        e => invalid_data(format!("open {}: {e}", path.display())),
+    })?;
+    history::start_timeline(&mut db, timeline, path)?;
+    let recovery = db
+        .load_recovery()
+        .map_err(|e| invalid_data(format!("load {}: {e}", path.display())))?;
+    Ok((Some(db), recovery))
+}
+
+/// Builds the ECSR world on the shard thread and returns it with the tick it is at.
+///
+/// With a database, the newest checkpoint is restored and every fact logged after it is
+/// replayed (RFC-0008 recovery), so a crash loses at most the tick that was running. The world
+/// the shard starts from is then saved as a checkpoint (at tick 0 for a new database) and fact
+/// recording is switched on. So every logged fact has a world to replay onto, and the ops after
+/// the newest checkpoint never span a restart: a command replay ([`replay_op_log`]) never meets
+/// a player who was online before a crash and is gone from the restarted world.
+pub(crate) fn build_world(
+    db: Option<&mut WorldDb>,
+    recovery: Option<&Recovery>,
+    db_path: Option<&Path>,
+) -> io::Result<(EcsrWorld, u64)> {
+    let path = || db_path.map(|p| p.display().to_string()).unwrap_or_default();
+    let (mut world, tick) = match recovery {
+        Some(recovery) => {
+            let mut world = EcsrWorld::from_snapshot(&recovery.snapshot)
+                .map_err(|e| invalid_data(format!("restore {}: {e}", path())))?;
+            for logged in &recovery.facts {
+                world.apply_fact(&logged.fact).map_err(|e| {
+                    invalid_data(format!("replay op {} of {}: {e}", logged.id, path()))
+                })?;
+            }
+            (world, recovery.tick)
+        }
+        None => (EcsrWorld::new(), 0),
+    };
+    if let Some(db) = db {
+        db.save_checkpoint(&world.snapshot(), tick)
+            .map_err(|e| invalid_data(format!("boot checkpoint of {}: {e}", path())))?;
+        world.set_fact_recording(true);
+    }
+    if let Some(recovery) = recovery {
+        info!(
+            tick,
+            checkpoint_tick = recovery.checkpoint.tick,
+            replayed = recovery.facts.len(),
+            "world recovered from the op-log"
+        );
+    }
+    Ok((world, tick))
+}
+
+/// Applies `retention` to `db` and logs what it deleted, or why it could not.
+pub(crate) fn compact(db: &mut WorldDb, retention: &Retention) {
+    match db.compact_history(retention) {
+        Ok(done) if done == uo_db::Compaction::default() => {}
+        Ok(done) => info!(
+            ops = done.ops_deleted,
+            worlds = done.worlds_deleted,
+            "old op-log history compacted"
+        ),
+        Err(err) => warn!(%err, "op-log history compaction failed"),
+    }
+}
+
+pub(crate) fn invalid_data(what: String) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, what)
+}
+
+/// Boots `uo-net` and spawns the deterministic `uo-world` ECSR shard loop on a dedicated thread.
+pub async fn spawn_shard(mut config: ShardConfig) -> io::Result<ShardHandle> {
+    let (mut db, recovery) = open_db(config.db_path.as_deref(), config.timeline)?;
+    // Taken out of the config the loop keeps, so the plain passwords are dropped here, once
+    // they are hashed into the accounts.
+    let seed_accounts = std::mem::take(&mut config.seed_accounts);
+    let seeds = match (&db, seed_accounts.is_empty()) {
+        (_, true) => Vec::new(),
+        (Some(db), false) => accounts::seed_accounts(db, &seed_accounts)?,
+        (None, false) => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "seed accounts need a database path",
+            ));
+        }
+    };
+
+    // The shard thread builds the world first and reports the result, so a restore error
+    // still fails `spawn_shard` before the network boots; it then waits for the network.
+    let (ready_tx, ready_rx) = oneshot::channel::<io::Result<()>>();
+    let (start_tx, start_rx) = oneshot::channel::<(uo_net::NetHandle, SocketAddr, Ipv4Addr)>();
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let (done_tx, done_rx) = oneshot::channel();
+    let (metrics_tx, metrics_rx) = watch::channel(ShardMetrics::new(config.tick_interval));
+
+    // A rule that loots gold needs the gold coin type (RFC-0023 §8).
+    config.item_types = loot::with_gold(std::mem::take(&mut config.item_types), &config.creatures);
+    let shard_config = config.clone();
+    thread::Builder::new()
+        .name("uo-world-loop".to_string())
+        .spawn(move || {
+            // Build everything the loop needs before reporting ready, so a failure here
+            // is reported before the caller boots the network.
+            let built = tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .build()
+                .map_err(|err| io::Error::other(format!("uo-world runtime: {err}")))
+                .and_then(|rt| {
+                    build_world(
+                        db.as_mut(),
+                        recovery.as_ref(),
+                        shard_config.db_path.as_deref(),
+                    )
+                    .map(|world| (rt, world))
+                });
+            drop(recovery);
+            let (rt, (world, tick)) = match built {
+                Ok(built) => {
+                    let _ = ready_tx.send(Ok(()));
+                    built
+                }
+                Err(err) => {
+                    // Close the database before the caller sees the error.
+                    drop(db);
+                    let _ = ready_tx.send(Err(err));
+                    let _ = done_tx.send(());
+                    return;
+                }
+            };
+            // Boot runs the retention too: a shard that was down for a while catches up here.
+            if let (Some(db), Some(retention)) = (db.as_mut(), shard_config.history_retention) {
+                compact(db, &retention);
+            }
+            rt.block_on(async move {
+                // The caller drops `start_tx` if the network fails to boot.
+                let Ok((net_handle, local_addr, advertise_ip)) = start_rx.await else {
+                    return;
+                };
+                run_shard_loop(
+                    shard_config,
+                    local_addr,
+                    advertise_ip,
+                    net_handle,
+                    LoopControl {
+                        shutdown_rx,
+                        metrics_tx,
+                    },
+                    Persistence { db, world, tick },
+                    &seeds,
+                )
+                .await;
+            });
+            let _ = done_tx.send(());
+        })?;
+
+    ready_rx
+        .await
+        .map_err(|_| io::Error::other("uo-world thread exited before building the world"))??;
+
+    let net_handle = spawn_network_server(config.net.clone()).await?;
+    let local_addr = net_handle.local_addr;
+    let advertise_ip = config
+        .advertise_ip
+        .unwrap_or_else(|| advertise_ipv4_for(local_addr));
+    let shard_name = config.shard_name.clone();
+    if let Err((net_handle, ..)) = start_tx.send((net_handle, local_addr, advertise_ip)) {
+        net_handle.shutdown();
+        return Err(io::Error::other(
+            "uo-world thread exited before the network booted",
+        ));
+    }
+
+    info!(%local_addr, %advertise_ip, %shard_name, "uo-world shard booted");
+
+    Ok(ShardHandle {
+        local_addr,
+        shutdown_tx,
+        done_rx: Some(done_rx),
+        metrics_rx,
+    })
+}

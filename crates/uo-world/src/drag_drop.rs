@@ -1,0 +1,468 @@
+//! Dragging and dropping (RFC-0021): lifting items, dropping them on the ground, in
+//! containers or on stacks, and wearing them.
+
+use tracing::debug;
+use uo_data::TileFlags;
+use uo_ecsr::{ClaimControl, DropTarget, GameCommand, ItemRoot, MobileSnapshot};
+use uo_net::SessionId;
+use uo_protocol::{LiftRejectReason, PacketReader, ServerPacket};
+use uo_types::{ClientVersion, Layer, Point3D, Serial};
+
+use crate::state::ShardState;
+use crate::{ITEM_REACH, weight};
+
+/// What a player reads when a drop would put more in a backpack than it holds (cliloc 1080016).
+pub(crate) const CONTAINER_TOO_HEAVY: &str = "That container cannot hold more weight.";
+
+impl ShardState {
+    /// `0x07`: lifts an item within reach (see [`Self::reach`]) onto the player's cursor, or
+    /// refuses it with `0x27`. Who saw it on the ground or worn is sent `0x1D`.
+    pub(crate) async fn handle_lift_request(&mut self, session: SessionId, raw: &[u8]) {
+        let Some(&mobile) = self.session_to_serial.get(&session) else {
+            return;
+        };
+        let Ok(actor) = self.world.mobile_snapshot(mobile) else {
+            return;
+        };
+        let mut r = PacketReader::new(raw);
+        let Ok(0x07) = r.read_u8() else {
+            return;
+        };
+        let Ok(item) = r.read_serial() else {
+            return;
+        };
+        let Ok(amount) = r.read_u16_be() else {
+            return;
+        };
+        if self.world.held_item(mobile).is_some() {
+            self.reject_lift(session, LiftRejectReason::AlreadyHolding)
+                .await;
+            return;
+        }
+        let from = match self.reach(&actor, item) {
+            Ok(from) => from,
+            Err(reason) => {
+                debug!(?session, %item, ?reason, "0x07 lift refused");
+                self.reject_lift(session, reason).await;
+                return;
+            }
+        };
+        if !self.lift_from_trade(mobile, item).await {
+            self.reject_lift(session, LiftRejectReason::NotYours).await;
+            return;
+        }
+        let prior_container = self.world.contained_item(item).ok();
+        let carried_before = weight::carried(&self.world, mobile);
+        let worn_by_corpse = prior_container.as_ref().is_some_and(|contained| {
+            self.world
+                .corpse_clothing(contained.container)
+                .is_ok_and(|clothing| clothing.iter().any(|&(worn, _)| worn == item))
+        });
+        // Only a stack splits: a partial lift of anything else takes it whole (RFC-0025 §1).
+        let amount = self
+            .world
+            .item_stack(item)
+            .is_ok_and(|stack| self.stackable(stack.graphic))
+            .then_some(amount);
+        let Ok(remainder) = self.apply_command(GameCommand::LiftItem {
+            mobile,
+            item,
+            amount,
+        }) else {
+            self.reject_lift(session, LiftRejectReason::CannotLift)
+                .await;
+            return;
+        };
+        if let Some(contained) = prior_container {
+            self.hide_from_container(session, contained.container, item)
+                .await;
+            if let Some(left) = remainder {
+                self.show_in_container(contained.container, left).await;
+            }
+            if worn_by_corpse {
+                self.undress_corpse(session, contained.container, item)
+                    .await;
+            }
+        } else if let Some(left) = remainder {
+            self.announce_item(left).await;
+        }
+        if let ClaimControl::OnGround {
+            via_container: Some(container),
+            ..
+        } = from
+        {
+            let corpse = self.outermost_container(container);
+            if let Some(act) = self.law.loot(&self.world, mobile, corpse, self.tick) {
+                self.after_act(mobile, act, None).await;
+            }
+        }
+        match from {
+            ClaimControl::OnGround {
+                facet,
+                pos,
+                via_container: None,
+            } => self.remove_ground_item_from_view(facet, pos, item).await,
+            ClaimControl::PossessedBy {
+                via_container: None,
+                ..
+            } => {
+                self.remove_from_viewers_of(&actor, item).await;
+                // Taking off a weapon or armor changes the damage and armor on the status bar.
+                self.send_status(session, mobile, mobile).await;
+                return;
+            }
+            _ => {}
+        }
+        if weight::carried(&self.world, mobile) != carried_before {
+            self.send_status(session, mobile, mobile).await;
+        }
+    }
+
+    /// Where `item` is, if `actor` may lift it from there or drop into it: on the ground (or
+    /// in a container on the ground) within [`ITEM_REACH`] tiles on the same facet, or worn or
+    /// carried by `actor` itself. Never from another mobile, or from anyone's cursor.
+    pub(crate) fn reach(
+        &self,
+        actor: &MobileSnapshot,
+        item: Serial,
+    ) -> Result<ClaimControl, LiftRejectReason> {
+        match self.world.effective_claim_holder(item) {
+            Ok(at @ ClaimControl::OnGround { facet, pos, .. }) => {
+                if facet == actor.facet && actor.pos.chebyshev_distance(pos) <= ITEM_REACH {
+                    Ok(at)
+                } else {
+                    Err(LiftRejectReason::OutOfRange)
+                }
+            }
+            Ok(at @ ClaimControl::PossessedBy { mobile, .. }) if mobile == actor.serial => {
+                match self.in_bank(item) {
+                    // The bank box itself never moves; what is in it, only while it is open.
+                    Some((_, bank)) if bank == item => Err(LiftRejectReason::CannotLift),
+                    Some(_) if !self.bank_is_open(mobile) => Err(LiftRejectReason::OutOfRange),
+                    _ => Ok(at),
+                }
+            }
+            Ok(ClaimControl::PossessedBy { .. }) => Err(LiftRejectReason::NotYours),
+            Ok(ClaimControl::HeldOnCursor { .. } | ClaimControl::Unplaced) | Err(_) => {
+                Err(LiftRejectReason::CannotLift)
+            }
+        }
+    }
+
+    /// `0x27`: the client puts the item on its cursor back where it was lifted from.
+    pub(crate) async fn reject_lift(&self, session: SessionId, reason: LiftRejectReason) {
+        self.send_packet(session, ServerPacket::LiftReject { reason })
+            .await;
+    }
+
+    /// A refused drop: the client is told (`0x27`), the item goes back where it was lifted from
+    /// (or to the holder's feet if that place is gone) and everyone who sees it there is shown it.
+    pub(crate) async fn return_held_item(
+        &mut self,
+        session: SessionId,
+        mobile: Serial,
+        reason: LiftRejectReason,
+    ) {
+        self.reject_lift(session, reason).await;
+        let Some(item) = self.world.held_item(mobile) else {
+            return;
+        };
+        if self
+            .apply_command(GameCommand::ReturnHeldItem { mobile })
+            .is_err()
+        {
+            return;
+        }
+        match self.world.effective_claim_holder(item) {
+            Ok(ClaimControl::OnGround {
+                via_container: None,
+                ..
+            }) => self.announce_item(item).await,
+            Ok(ClaimControl::PossessedBy {
+                mobile: wearer,
+                via_container: None,
+            }) => {
+                self.show_worn_item(wearer, item).await;
+                self.send_status(session, mobile, mobile).await;
+            }
+            _ => {
+                if let Ok(contained) = self.world.contained_item(item) {
+                    self.show_in_container(contained.container, item).await;
+                }
+            }
+        }
+    }
+
+    /// `0x08`: drops the held item on the ground or into a container, within [`ITEM_REACH`].
+    /// The ground is `0xFFFFFFFF`, as the game window sends it, or `0`, as ClassicUO's
+    /// `GameActions.DropItem` callers that name no container do (RunUO reads both as ground). A refused drop sends the item back (`0x27`); an accepted one is
+    /// confirmed with `0x29` to clients from 6.0.1.7.
+    pub(crate) async fn handle_drop_request(
+        &mut self,
+        session: SessionId,
+        net_client_version: ClientVersion,
+        raw: &[u8],
+    ) {
+        let Some(&mobile) = self.session_to_serial.get(&session) else {
+            return;
+        };
+        let Ok(actor) = self.world.mobile_snapshot(mobile) else {
+            return;
+        };
+        let client_version = self
+            .sessions
+            .get(&session)
+            .map_or(net_client_version, |s| s.client_version);
+        let mut r = PacketReader::new(raw);
+        let Ok(0x08) = r.read_u8() else {
+            return;
+        };
+        let Ok(item) = r.read_serial() else {
+            return;
+        };
+        let (Ok(x), Ok(y), Ok(z)) = (r.read_u16_be(), r.read_u16_be(), r.read_i8()) else {
+            return;
+        };
+        if client_version.container_grid_lines() && r.read_u8().is_err() {
+            return;
+        }
+        let Ok(target_serial) = r.read_serial() else {
+            return;
+        };
+        if self.world.held_item(mobile) != Some(item) {
+            debug!(?session, %item, "0x08 drop of an item not on the cursor ignored");
+            return;
+        }
+        if self
+            .drop_into_trade(session, mobile, item, target_serial, (x, y))
+            .await
+        {
+            return;
+        }
+        let target = if target_serial == Serial::MINUS_ONE || target_serial.raw() == 0 {
+            self.ground_drop(&actor, x, y, z)
+        } else {
+            self.container_drop_target(mobile, target_serial, Point3D::new(x, y, 0))
+                .ok_or(LiftRejectReason::OutOfRange)
+        };
+        let stack = (target_serial != Serial::MINUS_ONE && target_serial.raw() != 0)
+            .then(|| self.stack_drop_target(&actor, item, target_serial, (x, y)))
+            .flatten();
+        let target = match stack.map_or(target, Ok) {
+            Ok(target) => target,
+            Err(reason) => {
+                debug!(?session, %item, ?reason, "0x08 drop refused");
+                self.return_held_item(session, mobile, reason).await;
+                return;
+            }
+        };
+        if self.overfills_backpack(mobile, item, &target) {
+            debug!(?session, %item, "0x08 drop refused: the backpack is full");
+            self.return_held_item(session, mobile, LiftRejectReason::CannotLift)
+                .await;
+            self.system_message(session, CONTAINER_TOO_HEAVY).await;
+            return;
+        }
+        let carried_before = weight::carried(&self.world, mobile);
+        if self
+            .apply_command(GameCommand::DropItem {
+                mobile,
+                item,
+                target,
+            })
+            .is_err()
+        {
+            self.return_held_item(session, mobile, LiftRejectReason::CannotLift)
+                .await;
+            return;
+        }
+        match target {
+            DropTarget::Ground { .. } => self.announce_item(item).await,
+            DropTarget::Container { container, .. } => {
+                self.show_in_container(container, item).await;
+            }
+            DropTarget::Stack { stack } => {
+                // The held item joined the stack and is gone; the stack shows its new amount.
+                self.send_packet(session, ServerPacket::RemoveEntity { serial: item })
+                    .await;
+                match self.world.contained_item(stack) {
+                    Ok(contained) => self.show_in_container(contained.container, stack).await,
+                    Err(_) => self.announce_item(stack).await,
+                }
+            }
+        }
+        if weight::carried(&self.world, mobile) != carried_before {
+            self.send_status(session, mobile, mobile).await;
+        }
+        if client_version.container_grid_lines() {
+            self.send_packet(session, ServerPacket::DropAck).await;
+        }
+    }
+
+    /// Whether dropping `item` at `target` would put more than [`weight::BACKPACK_MAX_WEIGHT`]
+    /// stones in `mobile`'s own backpack (RFC-0025 §2). Other containers hold any weight.
+    pub(crate) fn overfills_backpack(
+        &self,
+        mobile: Serial,
+        item: Serial,
+        target: &DropTarget,
+    ) -> bool {
+        let inside = match *target {
+            DropTarget::Container { container, .. } => container,
+            DropTarget::Stack { stack } => stack,
+            DropTarget::Ground { .. } => return false,
+        };
+        let Ok(ItemRoot::Worn {
+            item: pack,
+            mobile: wearer,
+        }) = self.world.item_root(inside)
+        else {
+            return false;
+        };
+        let is_backpack = self
+            .world
+            .equipped_items(mobile)
+            .unwrap_or_default()
+            .contains(&(pack, Layer::Backpack));
+        wearer == mobile
+            && is_backpack
+            && weight::contents_weight(&self.world, pack) + weight::load(&self.world, item)
+                > weight::BACKPACK_MAX_WEIGHT
+    }
+
+    /// The ground tile a drop at `(x, y, z)` lands on: within [`ITEM_REACH`] of `actor`, and with
+    /// terrain on the tile's highest standable surface (a tile with none refuses the drop).
+    pub(crate) fn ground_drop(
+        &self,
+        actor: &MobileSnapshot,
+        x: u16,
+        y: u16,
+        z: i8,
+    ) -> Result<DropTarget, LiftRejectReason> {
+        let at = Point3D::new(x, y, z);
+        if actor.pos.chebyshev_distance(at) > ITEM_REACH {
+            return Err(LiftRejectReason::OutOfRange);
+        }
+        let z = match self.config.terrain.as_deref() {
+            Some(data) => match data.top_z(actor.facet, x, y) {
+                Ok(Some(top)) => top,
+                Ok(None) | Err(_) => return Err(LiftRejectReason::CannotLift),
+            },
+            None => z,
+        };
+        Ok(DropTarget::Ground {
+            facet: actor.facet,
+            pos: Point3D::new(x, y, z),
+        })
+    }
+
+    /// `0x13`: wears the item on the player's cursor, as ClassicUO sends it when the item is
+    /// dropped on the paperdoll. Only the player dresses themselves; a refusal sends `0x27` and
+    /// puts the item back. Everyone who sees the player gets `0x2E`, and clients that wait for
+    /// it get `0x29`, which also lets ClassicUO forget the item it was holding.
+    pub(crate) async fn handle_equip_request(
+        &mut self,
+        session: SessionId,
+        net_client_version: ClientVersion,
+        raw: &[u8],
+    ) {
+        let Some(&mobile) = self.session_to_serial.get(&session) else {
+            return;
+        };
+        let mut r = PacketReader::new(raw);
+        let Ok(0x13) = r.read_u8() else {
+            return;
+        };
+        let (Ok(item), Ok(layer), Ok(wearer)) = (r.read_serial(), r.read_u8(), r.read_serial())
+        else {
+            return;
+        };
+        if self.world.held_item(mobile) != Some(item) {
+            debug!(?session, %item, "0x13 equip of an item not on the cursor ignored");
+            return;
+        }
+        // ClassicUO sends `0` (or the player) when the item is dropped on its own paperdoll.
+        let wearer = if wearer.raw() == 0 { mobile } else { wearer };
+        let layer = if wearer == mobile {
+            self.wear_layer(item, layer)
+        } else {
+            Err(LiftRejectReason::NotYours)
+        };
+        let layer = match layer {
+            Ok(layer) => layer,
+            Err(reason) => {
+                debug!(?session, %item, ?reason, "0x13 equip refused");
+                self.return_held_item(session, mobile, reason).await;
+                return;
+            }
+        };
+        if self
+            .apply_command(GameCommand::EquipItem {
+                mobile,
+                item,
+                wearer,
+                layer,
+            })
+            .is_err()
+        {
+            self.return_held_item(session, mobile, LiftRejectReason::CannotLift)
+                .await;
+            return;
+        }
+        self.show_worn_item(wearer, item).await;
+        // What it wields and wears shows on its status bar (damage range, armor rating).
+        self.send_status(session, mobile, mobile).await;
+        let client_version = self
+            .sessions
+            .get(&session)
+            .map_or(net_client_version, |s| s.client_version);
+        if client_version.container_grid_lines() {
+            self.send_packet(session, ServerPacket::DropAck).await;
+        }
+    }
+
+    /// The layer an item may be worn on. The client's choice is taken when it names a layer
+    /// a player dresses (not hair, beard, mount or bank box); with tile data loaded, the item
+    /// must also be wearable there, as its tile data says.
+    pub(crate) fn wear_layer(&self, item: Serial, raw: u8) -> Result<Layer, LiftRejectReason> {
+        let layer = Layer::from_wire(raw)
+            .filter(|layer| {
+                !matches!(
+                    layer,
+                    Layer::Hair
+                        | Layer::FacialHair
+                        | Layer::Mount
+                        | Layer::ShopBuy
+                        | Layer::ShopResale
+                        | Layer::ShopSell
+                        | Layer::Bank
+                )
+            })
+            .ok_or(LiftRejectReason::CannotLift)?;
+        if let Some(data) = self.config.terrain.as_deref() {
+            let graphic = self
+                .world
+                .item_graphic(item)
+                .map_err(|_| LiftRejectReason::CannotLift)?;
+            let wearable = data.tiledata().static_tile(graphic).is_some_and(|tile| {
+                tile.flags.contains(TileFlags::WEARABLE) && tile.quality == raw
+            });
+            if !wearable {
+                return Err(LiftRejectReason::CannotLift);
+            }
+        }
+        Ok(layer)
+    }
+
+    /// The container at the top of the chain that holds `container`, or itself.
+    pub(crate) fn outermost_container(&self, container: Serial) -> Serial {
+        let mut top = container;
+        for _ in 0..64 {
+            match self.world.contained_item(top) {
+                Ok(contained) => top = contained.container,
+                Err(_) => break,
+            }
+        }
+        top
+    }
+}

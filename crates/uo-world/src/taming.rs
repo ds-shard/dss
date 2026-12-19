@@ -23,7 +23,7 @@ use uo_types::Serial;
 
 use crate::creatures::mix;
 use crate::targeting::{Picked, Purpose};
-use crate::{ShardState, gains};
+use crate::{gains, state::ShardState};
 
 /// Zero-based id of Animal Taming.
 pub(crate) const ANIMAL_TAMING: u8 = 35;

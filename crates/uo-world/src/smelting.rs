@@ -20,7 +20,7 @@ use crate::gains::Difficulty;
 use crate::harvest::MINING;
 use crate::items::ItemType;
 use crate::targeting::{Picked, Purpose};
-use crate::{ShardState, containers};
+use crate::{containers, state::ShardState};
 
 /// Item type of the ingots smelting makes.
 pub(crate) const INGOT: &str = "IronIngot";

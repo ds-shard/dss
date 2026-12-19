@@ -9,8 +9,13 @@
 
 use std::collections::BTreeMap;
 
+use tracing::warn;
+use uo_ecsr::MobileSnapshot;
 use uo_ecsr::{EcsrWorld, GameCommand, Temper};
 use uo_types::{Facet, Layer, Point3D, Serial};
+
+use crate::law;
+use crate::state::ShardState;
 
 /// Ticks a guard stays with no one to fight before it leaves: 10 seconds.
 pub(crate) const GUARD_LINGER: u64 = 200;
@@ -111,6 +116,97 @@ impl Guards {
             true
         });
         leaving
+    }
+}
+
+impl ShardState {
+    /// Whether guards called now near `mobile` would come for it (ModernUO
+    /// `IsGuardCandidate`): a living criminal whose crime in a guarded area is fresh, or,
+    /// inside a guarded area, a murderer or an aggressive creature. Never a guard.
+    pub(crate) fn guard_candidate(&self, mobile: Serial) -> bool {
+        let Ok(snapshot) = self.world.mobile_snapshot(mobile) else {
+            return false;
+        };
+        let alive = self.world.dead(mobile).is_none()
+            && self
+                .world
+                .vitals_of(mobile)
+                .is_ok_and(|vitals| vitals.hits > 0);
+        if !alive || is_guard(&self.world, mobile) {
+            return false;
+        }
+        if self.law.is_callable(mobile, self.tick) && self.law.is_criminal(mobile, self.tick) {
+            return true;
+        }
+        self.always_callable(&snapshot)
+    }
+
+    /// Whether `mobile` can have guards called on it for as long as it stays in a guarded area:
+    /// a murderer or an aggressive creature there.
+    pub(crate) fn always_callable(&self, mobile: &MobileSnapshot) -> bool {
+        law::guarded(&self.config.guarded, mobile.facet, mobile.pos)
+            && (law::is_murderer(&self.world, mobile.serial)
+                || self
+                    .world
+                    .creature(mobile.serial)
+                    .is_some_and(|creature| creature.temper == Temper::Aggressive))
+    }
+
+    /// `caller` shouted "guards" (RFC-0027). Alive and in a guarded area, it brings a guard
+    /// onto every guard candidate within [`law::GUARD_CALL_RANGE`] tiles
+    /// ([`Self::guard_candidate`]), by serial.
+    pub(crate) async fn call_guards(&mut self, caller: Serial) {
+        let Ok(me) = self.world.mobile_snapshot(caller) else {
+            return;
+        };
+        if self.world.dead(caller).is_some()
+            || !law::guarded(&self.config.guarded, me.facet, me.pos)
+        {
+            return;
+        }
+        let candidates: Vec<Serial> = self
+            .world
+            .mobiles_in_range(me.facet, me.pos, law::GUARD_CALL_RANGE)
+            .into_iter()
+            .filter(|&mobile| self.guard_candidate(mobile))
+            .collect();
+        for target in candidates {
+            self.law.called(target);
+            self.dispatch_guard(target).await;
+            let always = self
+                .world
+                .mobile_snapshot(target)
+                .is_ok_and(|snapshot| self.always_callable(&snapshot));
+            if !always {
+                self.tell_mobile(target, "Guards can no longer be called on you.")
+                    .await;
+            }
+        }
+    }
+
+    /// Brings a guard onto `target`'s tile, dressed in plate with a halberd, shows it, and
+    /// sets it on `target` (`SpawnCreature`, `GiveWornItem`, `Attack`).
+    pub(crate) async fn dispatch_guard(&mut self, target: Serial) {
+        let Ok(prey) = self.world.mobile_snapshot(target) else {
+            return;
+        };
+        let Ok(Some(guard)) = self.apply_command(spawn_command(prey.facet, prey.pos)) else {
+            warn!(%target, "no guard could be brought");
+            return;
+        };
+        for command in dress_commands(guard) {
+            if let Err(rejection) = self.apply_command(command) {
+                warn!(%guard, ?rejection, "guard not dressed");
+            }
+        }
+        self.guards.arrived(guard);
+        self.announce_arrival(guard).await;
+        if let Err(rejection) = self.apply_command(GameCommand::Attack {
+            mobile: guard,
+            target: Some(target),
+        }) {
+            warn!(%guard, %target, ?rejection, "guard did not attack");
+        }
     }
 }
 

@@ -13,7 +13,7 @@ use uo_net::SessionId;
 use uo_protocol::{PartyRequest, ServerPacket, TargetFlags};
 use uo_types::Serial;
 
-use crate::ShardState;
+use crate::state::ShardState;
 use crate::targeting::{Picked, Purpose};
 
 /// Most members a party has, counting the players invited to it (ModernUO `Party.Capacity`).

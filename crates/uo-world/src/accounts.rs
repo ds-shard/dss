@@ -18,7 +18,7 @@ use uo_db::{DbError, WorldDb};
 use uo_net::SessionId;
 use uo_types::ClientVersion;
 
-use crate::ShardConfig;
+use crate::config::ShardConfig;
 
 /// An account the shard makes at boot when it is missing, with characters it makes for it when
 /// they are missing: the testers of a test shard (notatree-cuo RFC-0002 §4), so a headless
@@ -58,11 +58,11 @@ pub(crate) fn seed_accounts(
                 "the password of seed account {name:?} {problem}"
             )));
         }
-        if seed.characters.len() > usize::from(crate::CHARACTER_SLOTS) {
+        if seed.characters.len() > usize::from(crate::session::CHARACTER_SLOTS) {
             return Err(invalid_input(format!(
                 "seed account {name:?} lists {} characters; an account has {} slots",
                 seed.characters.len(),
-                crate::CHARACTER_SLOTS
+                crate::session::CHARACTER_SLOTS
             )));
         }
         let account = match db

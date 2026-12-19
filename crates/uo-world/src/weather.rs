@@ -11,6 +11,12 @@
 use uo_types::{Facet, Point3D};
 
 use crate::regions::{self, Area, RegionKind};
+use uo_ecsr::MobileSnapshot;
+use uo_net::SessionId;
+use uo_protocol::ServerPacket;
+use uo_types::Serial;
+
+use crate::state::ShardState;
 
 /// Ticks a front stays on one stage: thirty seconds at 20 ticks a second (ModernUO's weather
 /// timer).
@@ -234,6 +240,77 @@ const fn splitmix64(mut x: u64) -> u64 {
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     z ^ (z >> 31)
+}
+
+impl ShardState {
+    /// Every [`STAGE_TICKS`], sends each player the weather it stands under, as
+    /// ModernUO's fronts do each stage, and tells one that walked out from under its front to
+    /// stop (RFC-0024 §3).
+    pub(crate) async fn run_weather(&mut self) {
+        if self.tick < self.next_weather_check {
+            return;
+        }
+        self.next_weather_check = self.tick.saturating_add(STAGE_TICKS);
+        if !self.config.sky.weather {
+            return;
+        }
+        let players: Vec<(SessionId, Serial)> = self
+            .session_to_serial
+            .iter()
+            .map(|(&session, &serial)| (session, serial))
+            .collect();
+        for (session, serial) in players {
+            if let Ok(snapshot) = self.world.mobile_snapshot(serial) {
+                self.send_weather(session, &snapshot).await;
+            }
+        }
+    }
+
+    /// Sends `session` the `0x65` weather `snapshot` stands under, or a stop when it stands
+    /// under none and its client last got some.
+    pub(crate) async fn send_weather(&mut self, session: SessionId, snapshot: &MobileSnapshot) {
+        let now = if self.config.sky.weather {
+            at(self.tick, snapshot.facet, snapshot.pos)
+        } else {
+            None
+        };
+        let Some(state) = self.sessions.get_mut(&session) else {
+            return;
+        };
+        let before = std::mem::replace(&mut state.weather, now);
+        let packet = match (now, before) {
+            (Some(w), _) => ServerPacket::SetWeather {
+                kind: w.kind,
+                density: w.density,
+                temperature: w.temperature,
+            },
+            (None, Some(w)) if w.kind != NO_WEATHER => ServerPacket::SetWeather {
+                kind: STOP_WEATHER,
+                density: 0,
+                temperature: 0,
+            },
+            (None, _) => return,
+        };
+        self.send_packet(session, packet).await;
+    }
+
+    /// Sends `session` the `0x6D` music of the region `snapshot` stands in, when it differs
+    /// from the last music its client got (ModernUO `Region.OnRegionChange`). Walking out of a
+    /// region with music into one without lets the tune play out.
+    pub(crate) async fn send_music(&mut self, session: SessionId, snapshot: &MobileSnapshot) {
+        let music = regions::at(snapshot.facet, snapshot.pos).and_then(|region| region.music);
+        let Some(state) = self.sessions.get_mut(&session) else {
+            return;
+        };
+        if state.music == music {
+            return;
+        }
+        state.music = music;
+        if let Some(music) = music {
+            self.send_packet(session, ServerPacket::PlayMusic { music })
+                .await;
+        }
+    }
 }
 
 #[cfg(test)]

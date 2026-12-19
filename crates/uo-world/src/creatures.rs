@@ -19,6 +19,8 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
+use crate::state::ShardState;
+use crate::{npcs, pets};
 use uo_data::ClientData;
 use uo_ecsr::{Creature, CreatureStats, EcsrWorld, GameCommand, Temper};
 use uo_types::{Direction, Facet, Point3D, Serial};
@@ -675,6 +677,88 @@ pub(crate) const fn mix(value: u64) -> u64 {
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     z ^ (z >> 31)
+}
+
+impl ShardState {
+    /// Plays the creatures for one tick (RFC-0019): tops the spawn rules up every
+    /// [`SPAWN_PERIOD`] ticks (a few per tick while a rule is short), then takes the
+    /// steps the wander planner has due. Both go through [`Self::apply_command`], so they are
+    /// logged and replayed like a player's, and players in view are shown what changed.
+    pub(crate) async fn run_creatures(&mut self) {
+        let tick = self.tick;
+        let terrain = self.config.terrain.clone();
+        if !self.config.npcs.is_empty() && tick >= self.next_spawn_check {
+            for command in npcs::spawn_commands(&self.world, terrain.as_deref(), &self.config.npcs)
+            {
+                if let Ok(Some(npc)) = self.apply_command(command) {
+                    self.announce_arrival(npc).await;
+                }
+            }
+            if self.config.creatures.is_empty() {
+                self.next_spawn_check = tick + SPAWN_PERIOD;
+            }
+        }
+        if !self.config.creatures.is_empty() && tick >= self.next_spawn_check {
+            let (spawns, more) = spawn_commands(
+                &self.world,
+                terrain.as_deref(),
+                &self.config.creatures,
+                tick,
+            );
+            self.next_spawn_check = if more { tick + 1 } else { tick + SPAWN_PERIOD };
+            for command in spawns {
+                if let Ok(Some(creature)) = self.apply_command(command) {
+                    self.announce_arrival(creature).await;
+                }
+            }
+        }
+        let due = {
+            let world = &self.world;
+            let sessions = &self.serial_to_session;
+            self.wander
+                .due_steps(world, terrain.as_deref(), tick, |facet, pos| {
+                    world
+                        .mobiles_in_range(facet, pos, WAKE_RANGE)
+                        .iter()
+                        .any(|mobile| sessions.contains_key(mobile))
+                })
+        };
+        for step in due {
+            let mobile = step.mobile;
+            let in_view_before = self
+                .world
+                .mobile_snapshot(mobile)
+                .map(|before| self.others_in_view(&before))
+                .unwrap_or_default();
+            for command in step_commands(&self.world, step) {
+                if self.apply_command(command).is_err() {
+                    self.wander.refused(mobile, tick);
+                    break;
+                }
+            }
+            self.announce_move(mobile, &in_view_before).await;
+        }
+        for step in self.pets.due(&self.world, tick) {
+            let mobile = step.mobile;
+            let in_view_before = self
+                .world
+                .mobile_snapshot(mobile)
+                .map(|before| self.others_in_view(&before))
+                .unwrap_or_default();
+            for command in step_commands(&self.world, step) {
+                if self.apply_command(command).is_err() {
+                    break;
+                }
+            }
+            self.announce_move(mobile, &in_view_before).await;
+        }
+        for (pet, foe) in pets::guard_attacks(&self.world) {
+            let _ = self.apply_command(GameCommand::Attack {
+                mobile: pet,
+                target: Some(foe),
+            });
+        }
+    }
 }
 
 #[cfg(test)]

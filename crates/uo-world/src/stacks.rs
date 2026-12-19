@@ -8,7 +8,7 @@
 use uo_ecsr::{DropTarget, ItemRoot, ItemStack, MAX_STACK, MobileSnapshot};
 use uo_types::{Layer, Serial};
 
-use crate::ShardState;
+use crate::state::ShardState;
 
 /// The three gold coin graphics a client draws for one, a few and many coins.
 const GOLD_COINS: [u16; 3] = [0x0EED, 0x0EEE, 0x0EEF];

@@ -3,7 +3,7 @@
 //! Measurements are write-only for the simulation: they are taken with wall-clock time and
 //! nothing in the world, the commands or the op-log ever reads them, so a replay is unaffected
 //! (RFC-0008 §1). The shard loop publishes a [`ShardMetrics`] snapshot every
-//! [`PUBLISH_EVERY_TICKS`] ticks and at shutdown ([`crate::ShardHandle::metrics`]).
+//! [`PUBLISH_EVERY_TICKS`] ticks and at shutdown ([`crate::boot::ShardHandle::metrics`]).
 //!
 //! Every counter and histogram is cumulative since boot, so the difference of two snapshots
 //! ([`ShardMetrics::since`]) describes exactly the time between them.

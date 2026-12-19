@@ -22,6 +22,11 @@ use uo_ecsr::{EcsrWorld, GameCommand, POISON_LEVEL_MAX};
 use uo_types::Serial;
 
 use crate::creatures::mix;
+use uo_ecsr::MobileSnapshot;
+use uo_net::SessionId;
+use uo_protocol::{HEALTHBAR_POISON, ServerPacket};
+
+use crate::state::ShardState;
 
 /// Ticks from a poison taking to its first pulse: 3.5 s at 20 ticks a second.
 pub(crate) const DELAY: u64 = 70;
@@ -266,6 +271,193 @@ pub(crate) fn seen_by_others(level: u8, name: &str) -> String {
         2 => format!("* {name} stumbles around in confusion and pain. *"),
         3 => format!("* {name} is wracked with extreme pain. *"),
         _ => format!("* {name} begins to spasm uncontrollably. *"),
+    }
+}
+
+/// Hue of what a poisoned mobile feels and shows (ModernUO `OnPoisoned`).
+pub(crate) const POISON_HUE: u16 = 0x21;
+
+impl ShardState {
+    /// `0x17` with `mobile`'s poison to a session whose client reads poison from it (from
+    /// `7.0.0.0`, RFC-0029 §4), when `mobile` is poisoned. Older clients see it in the mobile
+    /// flags.
+    pub(crate) async fn send_poison_bar(&self, session: SessionId, mobile: &MobileSnapshot) {
+        if !mobile.poisoned || !self.version_of(session).stygian_abyss() {
+            return;
+        }
+        let value = self
+            .world
+            .poison_of(mobile.serial)
+            .map_or(0, |level| level.saturating_add(1));
+        self.send_packet(
+            session,
+            ServerPacket::Healthbar {
+                serial: mobile.serial,
+                color: HEALTHBAR_POISON,
+                value,
+            },
+        )
+        .await;
+    }
+
+    /// Runs the poison in every poisoned mobile (RFC-0029 §2): each pulse due goes through
+    /// `PoisonDamage` and a poison that has run its course through `CurePoison`.
+    pub(crate) async fn run_poison(&mut self) {
+        for pulse in self.poisons.due(&self.world, self.tick) {
+            match pulse {
+                Pulse::Damage {
+                    mobile,
+                    damage,
+                    source,
+                    felt,
+                } => self.poison_pulse(mobile, damage, source, felt).await,
+                Pulse::WearOff { mobile } => {
+                    if self
+                        .apply_command(GameCommand::CurePoison {
+                            actor: mobile,
+                            mobile,
+                        })
+                        .is_ok()
+                    {
+                        if let Some(&session) = self.serial_to_session.get(&mobile) {
+                            self.tell(session, "The poison seems to have worn off.")
+                                .await;
+                        }
+                        self.show_poison(mobile).await;
+                    }
+                }
+            }
+        }
+    }
+
+    /// One pulse of poison in `mobile` (RFC-0029 §2): `damage` hits through `PoisonDamage`,
+    /// shown like a blow (`0x0B` to the victim and whoever poisoned it, `0xA1` around), with
+    /// the bandage on it slipping. A pulse that kills is a death like any other, which the law
+    /// weighs against whoever poisoned it. Every second pulse the victim feels it again.
+    pub(crate) async fn poison_pulse(
+        &mut self,
+        mobile: Serial,
+        damage: u16,
+        source: Option<Serial>,
+        felt: bool,
+    ) {
+        let Ok(victim) = self.world.mobile_snapshot(mobile) else {
+            return;
+        };
+        let level = self.world.poison_of(mobile).unwrap_or_default();
+        let source = source.filter(|&source| self.world.mobile_snapshot(source).is_ok());
+        if let Some(source) = source {
+            self.harm(source, mobile).await;
+        }
+        let creature = self.world.creature(mobile);
+        let ridden = self.mount_item_of(mobile).zip(self.world.mount_of(mobile));
+        let Ok(corpse) = self.apply_command(GameCommand::PoisonDamage { mobile, damage }) else {
+            return;
+        };
+        for side in std::iter::once(mobile).chain(source) {
+            if let Some(&session) = self.serial_to_session.get(&side) {
+                self.send_packet(
+                    session,
+                    ServerPacket::Damage {
+                        serial: mobile,
+                        amount: damage,
+                    },
+                )
+                .await;
+            }
+        }
+        if let Some(corpse) = corpse {
+            self.fall(&victim, creature, corpse, ridden).await;
+            return;
+        }
+        self.announce_hits(&victim).await;
+        self.slip_bandage(mobile).await;
+        if felt {
+            self.announce_poison(&victim, level).await;
+        }
+    }
+
+    /// `actor` poisons `mobile` at `level` through `Poison` (RFC-0029 §1): unless a poison as
+    /// strong is already in it, the victim and those around are told and its bar turns green.
+    /// Poisoning someone else is an attack the law weighs. Returns whether the poison took.
+    pub(crate) async fn poison_mobile(&mut self, actor: Serial, mobile: Serial, level: u8) -> bool {
+        if actor != mobile {
+            self.harm(actor, mobile).await;
+        }
+        if self
+            .apply_command(GameCommand::Poison {
+                actor,
+                mobile,
+                level,
+            })
+            .is_err()
+        {
+            return false;
+        }
+        if let Ok(victim) = self.world.mobile_snapshot(mobile) {
+            self.announce_poison(&victim, level).await;
+        }
+        self.show_poison(mobile).await;
+        true
+    }
+
+    /// What poison `level` does to `victim`, over its head (`0xAE`, hue `0x21`): its own
+    /// player feels it, those around see it.
+    pub(crate) async fn announce_poison(&self, victim: &MobileSnapshot, level: u8) {
+        let own = self.serial_to_session.get(&victim.serial).copied();
+        for session in self.sessions_seeing(victim) {
+            let text = if Some(session) == own {
+                felt_by_victim(level).to_string()
+            } else {
+                seen_by_others(level, &victim.name)
+            };
+            self.send_packet(
+                session,
+                ServerPacket::UnicodeMessage {
+                    serial: victim.serial,
+                    graphic: victim.body,
+                    msg_type: 0x00,
+                    hue: POISON_HUE,
+                    font: 3,
+                    lang: "ENU".to_string(),
+                    name: victim.name.clone(),
+                    text,
+                },
+            )
+            .await;
+        }
+    }
+
+    /// Shows `mobile`'s poison as it stands now to everyone who sees it (RFC-0029 §4): `0x17`
+    /// to clients from `7.0.0.0`, the mobile flags to older ones (`0x20` to its own player,
+    /// `0x77` to the others).
+    pub(crate) async fn show_poison(&mut self, mobile: Serial) {
+        let Ok(snapshot) = self.world.mobile_snapshot(mobile) else {
+            return;
+        };
+        let own = self.serial_to_session.get(&mobile).copied();
+        let value = self
+            .world
+            .poison_of(mobile)
+            .map_or(0, |level| level.saturating_add(1));
+        for session in self.sessions_seeing(&snapshot) {
+            if self.version_of(session).stygian_abyss() {
+                self.send_packet(
+                    session,
+                    ServerPacket::Healthbar {
+                        serial: mobile,
+                        color: HEALTHBAR_POISON,
+                        value,
+                    },
+                )
+                .await;
+            } else if Some(session) == own {
+                self.send_draw_game_player(session, &snapshot).await;
+            } else if let Some(&viewer) = self.session_to_serial.get(&session) {
+                let moving = self.moving_packet(&snapshot, viewer);
+                self.send_packet(session, moving).await;
+            }
+        }
     }
 }
 

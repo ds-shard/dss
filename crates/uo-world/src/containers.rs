@@ -11,7 +11,7 @@ use uo_net::SessionId;
 use uo_protocol::{ContainedItem, ServerPacket};
 use uo_types::{ClientVersion, Layer, Point3D, Serial};
 
-use crate::ShardState;
+use crate::state::ShardState;
 
 /// The backpack every character wears (layer `0x15`).
 pub(crate) const BACKPACK: u16 = 0x0E75;

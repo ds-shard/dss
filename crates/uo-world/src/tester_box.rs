@@ -19,7 +19,7 @@ use uo_ecsr::{EcsrWorld, GameCommand, SnapshotComponent};
 use uo_types::{Facet, Point3D, Serial};
 
 use crate::items::ItemType;
-use crate::{ShardState, blacksmithy, containers, creatures, loot, smelting, uses};
+use crate::{blacksmithy, containers, creatures, loot, smelting, state::ShardState, uses};
 
 /// Where the box lies unless the shard says otherwise: two tiles east of the birth tile
 /// ([`crate::DEFAULT_SPAWN_POS`]), on Britain's flat paving.
@@ -220,7 +220,7 @@ fn graphic_of(world: &EcsrWorld, item_type: &str) -> Option<u16> {
 }
 
 impl ShardState {
-    /// Puts back what the tester's box at [`crate::ShardConfig::tester_box`] lacks (see the
+    /// Puts back what the tester's box at [`crate::config::ShardConfig::tester_box`] lacks (see the
     /// module docs), every `creatures::SPAWN_PERIOD` ticks; nothing when it is `None`.
     pub(crate) async fn run_tester_box(&mut self) {
         let Some((facet, at)) = self.config.tester_box else {
@@ -358,7 +358,7 @@ mod tests {
     use tokio::sync::mpsc;
 
     use super::*;
-    use crate::{Persistence, ShardConfig, build_world};
+    use crate::{boot::build_world, config::ShardConfig, state::Persistence};
 
     /// The units of each item type inside `container`.
     fn units(world: &EcsrWorld, container: Serial) -> Vec<(String, u32)> {
