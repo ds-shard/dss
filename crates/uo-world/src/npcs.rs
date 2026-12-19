@@ -1,5 +1,6 @@
 //! People the shard plays (RFC-0026): townsfolk with a name, a title, clothes and a trade, who
-//! stand around their post and cannot be harmed. A banker opens a player's bank box.
+//! stand around their post and cannot be harmed. A banker opens a player's bank box, a vendor
+//! sells its wares and a healer brings ghosts back to life.
 //!
 //! An NPC is a creature that wanders like a calm one, spawned by [`GameCommand::SpawnNpc`]
 //! with yellow notoriety. What it does for players (its [`NpcRole`]) is the shard's config, not
@@ -20,6 +21,8 @@ pub enum NpcRole {
     Banker,
     /// Sells its wares (RFC-0026 §4) when it hears "buy".
     Vendor,
+    /// Resurrects a ghost that walks within 4 tiles of it (RFC-0026 §5).
+    Healer,
 }
 
 impl NpcRole {
@@ -29,6 +32,7 @@ impl NpcRole {
         match self {
             Self::Banker => "banker",
             Self::Vendor => "vendor",
+            Self::Healer => "healer",
         }
     }
 
@@ -38,6 +42,7 @@ impl NpcRole {
         match name {
             "banker" => Some(Self::Banker),
             "vendor" => Some(Self::Vendor),
+            "healer" => Some(Self::Healer),
             _ => None,
         }
     }
@@ -48,6 +53,7 @@ impl NpcRole {
         match self {
             Self::Banker => "the banker",
             Self::Vendor => "the vendor",
+            Self::Healer => "the healer",
         }
     }
 }
@@ -78,6 +84,14 @@ pub struct NpcSpawn {
 /// How far a player may be from a banker to be heard, and to keep the bank box open (ModernUO
 /// `Banker.OnSpeech`, 12 tiles).
 pub(crate) const BANKER_RANGE: u16 = 12;
+
+/// How near a ghost walks to a healer to be resurrected (ModernUO `BaseHealer.OnMovement`, 4
+/// tiles).
+pub(crate) const HEALER_RANGE: u16 = 4;
+
+/// What a healer says as it resurrects a ghost (ModernUO `BaseHealer`).
+pub(crate) const HEALER_LINE: &str =
+    "Thou art dead, but 'tis within my power to resurrect thee. Live!";
 
 /// The graphic of a bank box (ModernUO `BankBox`, `0x09AB`): it opens the gump `0x4A`.
 pub(crate) const BANK_BOX: u16 = 0x09AB;
