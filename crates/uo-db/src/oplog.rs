@@ -245,7 +245,7 @@ impl OpKind {
 /// Codes are part of the on-disk format: never renumber one. Command codes start at
 /// [`FIRST_COMMAND_KIND`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CommandKind {
+pub(crate) enum CommandKind {
     EnterWorld = 100,
     LeaveWorld = 101,
     Move = 102,
@@ -410,7 +410,7 @@ impl CommandKind {
         self as i64
     }
 
-    const fn from_code(code: i64) -> Option<Self> {
+    pub(crate) const fn from_code(code: i64) -> Option<Self> {
         Some(match code {
             100 => Self::EnterWorld,
             101 => Self::LeaveWorld,
