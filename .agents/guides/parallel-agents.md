@@ -29,7 +29,7 @@ Rules for running many agents on one machine at once. Rationale: [RFC-0007](../.
 Two agents working on two systems should not touch the same lines, so their PRs land in any order without a merge.
 
 - **A system owns its file.** In `uo-world` that file holds the system's rules and its shard side in an `impl ShardState` block (`party.rs`, `combat.rs`, `session.rs`). The system's state lives in one field of its own type on `ShardState` (`parties: party::Parties`), never in loose fields. Its tests go in `src/tests/<system>.rs`; helpers every system uses go in `src/tests/mod.rs`.
-- **Shared lists are the only shared lines.** A new system adds one `mod` line in `lib.rs`, one field in `state.rs`, one arm in `packets_in.rs` and one `run_*` call in `tick.rs`'s `run_tick`. Across crates it also adds a `GameCommand` variant (`uo-ecsr`) and its op-log code (`uo-db`).
+- **Shared lists are the only shared lines.** A new system adds one `mod` line in `lib.rs`, one field in `state.rs`, one arm in `packets_in.rs` and one `run_*` call in `tick.rs`'s `run_tick`. Across crates it also adds a `GameCommand` variant (`uo-ecsr`) and its op-log code (`uo-db`), with its pinned cases in `uo-db`'s `src/tests/oplog/commands/<domain>.rs`.
 - **Insert, never append.** Put a new line in a shared list where it sorts (by name, or by packet id in a `match` on packets), not at the end. Two PRs that both append at the end conflict even when they share nothing else.
 - **Size guard.** `cargo xtask guards` refuses any Rust file past 2,000 lines. Files that were already bigger have a ceiling that only goes down (`SOURCE_SIZE_CEILINGS` in `xtask/src/main.rs`). Split one by system and lower its ceiling in the same PR.
 
