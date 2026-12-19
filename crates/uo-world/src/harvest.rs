@@ -27,7 +27,7 @@ use crate::creatures::mix;
 use crate::items::ItemType;
 use crate::targeting::{Picked, Purpose};
 use crate::{ShardState, weight};
-use crate::{containers, crafting};
+use crate::{containers, crafting, smelting};
 
 /// Zero-based id of Lumberjacking.
 pub(crate) const LUMBERJACKING: u8 = 44;
@@ -467,7 +467,10 @@ impl ShardState {
         if self.world.is_item_type(item_type) {
             return true;
         }
-        let Some(t) = builtin_type(item_type).or_else(|| crafting::builtin_type(item_type)) else {
+        let Some(t) = builtin_type(item_type)
+            .or_else(|| crafting::builtin_type(item_type))
+            .or_else(|| smelting::builtin_type(item_type))
+        else {
             return false;
         };
         self.apply_command(GameCommand::DefineItemType {
@@ -556,7 +559,7 @@ impl ShardState {
     /// What the player picked with a harvest tool, as a tile: a land tile is looked up in the
     /// map, so without client data only statics can be gathered from; with it, a static must
     /// stand on the tile picked.
-    fn picked_tile(&self, facet: Facet, pos: Point3D, graphic: u16) -> Option<Tile> {
+    pub(crate) fn picked_tile(&self, facet: Facet, pos: Point3D, graphic: u16) -> Option<Tile> {
         let data = self.config.terrain.as_deref();
         if graphic == 0 {
             let land = data?.land(facet, pos.x, pos.y).ok()?;
@@ -717,7 +720,7 @@ impl ShardState {
 
     /// The stack directly in `pack` that `amount` units of `item_type` join, when the type
     /// stacks (tile data, RFC-0025 §1): the first of that type, plain hue, with room.
-    fn stack_to_join(
+    pub(crate) fn stack_to_join(
         &self,
         pack: Serial,
         item_type: &str,

@@ -67,6 +67,7 @@ mod regen;
 mod regions;
 mod replay;
 mod sky;
+mod smelting;
 mod stacks;
 mod targeting;
 mod teleporters;
@@ -11781,6 +11782,170 @@ mod tests {
                     && made.item_type == "Stool" && made.into == pack
         ));
         assert!(state.world.contains(stool));
+        Ok(())
+    }
+
+    /// Basic parity front 15, RFC-0028 §4: ore double-clicked asks for a forge; a forge out of
+    /// reach only says so; at a forge in reach a sure Mining check turns each large ore into two
+    /// ingots in the backpack through a logged `Craft`.
+    #[tokio::test]
+    async fn a_miner_smelts_ore_into_ingots_at_a_forge() -> Result<(), String> {
+        let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+        let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+        let (tx, mut rx) = mpsc::channel(65_536);
+        let mut state = ShardState::new(
+            ShardConfig::default(),
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence {
+                db: Some(db),
+                world,
+                tick,
+            },
+        );
+        let session = SessionId(9);
+        state.sessions.entry(session).or_default().account = Some(7);
+        let mut request = creation("Jo");
+        request.skills = vec![(harvest::MINING, 50), (1, 50), (2, 0), (3, 0)];
+        state.handle_create_character(session, request).await;
+        let jo = *state
+            .session_to_serial
+            .get(&session)
+            .ok_or("the miner is in the world")?;
+        let mut skills = state.world.skills_of(jo).map_err(|e| e.to_string())?;
+        if let Some(mining) = skills.0.get_mut(usize::from(harvest::MINING)) {
+            mining.base = 800;
+        }
+        state
+            .world
+            .set_skills(jo, skills)
+            .map_err(|e| e.to_string())?;
+        let pack = state.worn_backpack(jo).ok_or("a backpack")?;
+        let me = state.world.mobile_snapshot(jo).map_err(|e| e.to_string())?;
+        assert!(state.ensure_builtin_type("IronOre"));
+        let ore = state
+            .apply_command(GameCommand::Gather {
+                mobile: jo,
+                item_type: "IronOre".to_string(),
+                amount: 5,
+                into: pack,
+                joins: None,
+                at: Point3D::new(60, 80, 0),
+            })
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("an ore pile")?;
+        state
+            .apply_command(GameCommand::DefineItemType {
+                item_type: "Forge".to_string(),
+                name: "forge".to_string(),
+                graphic: 0x0FB1,
+                hue: 0,
+                weight: 255,
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        let forge_at = |dx: u16| Point3D::new(me.pos.x + dx, me.pos.y, me.pos.z);
+        let forge = |state: &mut ShardState, dx: u16| {
+            state
+                .apply_command(GameCommand::SpawnItem {
+                    item_type: "Forge".to_string(),
+                    facet: me.facet,
+                    at: forge_at(dx),
+                    amount: 1,
+                    hue: None,
+                })
+                .map_err(|e| format!("{e:?}"))?
+                .ok_or_else(|| "a forge".to_string())
+        };
+        let far = forge(&mut state, 3)?;
+        let near = forge(&mut state, 2)?;
+        let sent = |rx: &mut mpsc::Receiver<NetCommand>| {
+            let mut packets = Vec::new();
+            while let Ok(command) = rx.try_recv() {
+                if let NetCommand::Send {
+                    session: to,
+                    packet,
+                } = command
+                    && to == session
+                {
+                    packets.push(packet);
+                }
+            }
+            packets
+        };
+        let said = |packets: &[ServerPacket]| -> Vec<String> {
+            packets
+                .iter()
+                .filter_map(|packet| match packet {
+                    ServerPacket::UnicodeMessage { text, .. } => Some(text.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let cursor_of = |packets: &[ServerPacket]| {
+            packets.iter().find_map(|packet| match packet {
+                ServerPacket::TargetCursor { cursor, .. } => Some(*cursor),
+                _ => None,
+            })
+        };
+        let pick = |cursor: u32, serial: Serial| ClientPacket::TargetResponse {
+            cursor_type: 0,
+            cursor,
+            flags: 0,
+            serial,
+            x: 0,
+            y: 0,
+            z: 0,
+            graphic: 0,
+        };
+        sent(&mut rx);
+
+        // A forge three tiles off is too far, and the ore stays.
+        state.handle_double_click(session, ore, false).await;
+        let cursor = cursor_of(&sent(&mut rx)).ok_or("a target cursor")?;
+        state
+            .handle_target_response(session, pick(cursor, far))
+            .await;
+        assert!(said(&sent(&mut rx)).contains(&"That is too far away.".to_string()));
+        assert_eq!(state.world.amount_of(ore), Ok(5));
+
+        // At 80.0 Mining iron never fails: five large ore make ten ingots.
+        state.handle_double_click(session, ore, false).await;
+        let cursor = cursor_of(&sent(&mut rx)).ok_or("a target cursor")?;
+        state
+            .handle_target_response(session, pick(cursor, near))
+            .await;
+        let packets = sent(&mut rx);
+        assert!(
+            said(&packets)
+                .iter()
+                .any(|text| text.starts_with("You smelt the ore"))
+        );
+        assert!(!state.world.contains(ore));
+        let ingots = state
+            .world
+            .items_in_container(pack)
+            .unwrap_or_default()
+            .into_iter()
+            .find(|&item| state.world.item_graphic(item) == Ok(smelting::INGOT_GRAPHIC))
+            .ok_or("ingots in the pack")?;
+        assert_eq!(state.world.amount_of(ingots), Ok(10));
+
+        state.run_tick(0.05).await;
+        let db = state.db.as_ref().ok_or("a database")?;
+        let crafts: Vec<GameCommand> = db
+            .commands_after(0)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|logged| logged.record.command)
+            .filter(|command| matches!(command, GameCommand::Craft { .. }))
+            .collect();
+        assert!(matches!(
+            crafts.as_slice(),
+            [GameCommand::Craft { mobile, used, made: Some(made) }]
+                if *mobile == jo && used.len() == 1 && used[0].amount == 5
+                    && made.item_type == smelting::INGOT && made.amount == 10
+        ));
         Ok(())
     }
 

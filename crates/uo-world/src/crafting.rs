@@ -776,22 +776,12 @@ impl ShardState {
                 return None;
             }
         };
-        for &(pile, _, container) in piles.iter().filter(|p| used.iter().any(|u| u.pile == p.0)) {
-            if self.world.contains(pile) {
-                self.show_in_container(container, pile).await;
-            } else {
-                let viewers: Vec<SessionId> = self
-                    .sessions
-                    .iter()
-                    .filter(|(_, s)| s.open_containers.contains(&container))
-                    .map(|(&s, _)| s)
-                    .collect();
-                for viewer in viewers {
-                    self.send_packet(viewer, ServerPacket::RemoveEntity { serial: pile })
-                        .await;
-                }
-            }
-        }
+        let touched: Vec<(Serial, Serial)> = piles
+            .iter()
+            .filter(|p| used.iter().any(|u| u.pile == p.0))
+            .map(|&(pile, _, container)| (pile, container))
+            .collect();
+        self.show_units_used(&touched).await;
         if let Some(item) = crafted {
             self.show_in_container(pack, item).await;
         }
@@ -799,6 +789,29 @@ impl ShardState {
             self.send_status(session, own, own).await;
         }
         Some(Notice::Cliloc(if success { CREATED } else { FAILED_LOST }))
+    }
+}
+
+impl ShardState {
+    /// Shows whoever has each `(pile, container)`'s container open what a craft left of the
+    /// pile: the units left, or that it is gone.
+    pub(crate) async fn show_units_used(&mut self, piles: &[(Serial, Serial)]) {
+        for &(pile, container) in piles {
+            if self.world.contains(pile) {
+                self.show_in_container(container, pile).await;
+                continue;
+            }
+            let viewers: Vec<SessionId> = self
+                .sessions
+                .iter()
+                .filter(|(_, s)| s.open_containers.contains(&container))
+                .map(|(&s, _)| s)
+                .collect();
+            for viewer in viewers {
+                self.send_packet(viewer, ServerPacket::RemoveEntity { serial: pile })
+                    .await;
+            }
+        }
     }
 }
 
