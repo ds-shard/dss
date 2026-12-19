@@ -48,8 +48,8 @@ pub(crate) enum ItemUse {
     Food(u8),
     /// A tool that gathers a resource (RFC-0028 §1).
     Harvest(harvest::Resource),
-    /// A carpentry tool: opens the craft menu (RFC-0028 §3).
-    Carpentry,
+    /// A craft tool: opens its craft's menu (RFC-0028 §3, §5).
+    Craft(crafting::Craft),
     /// Ore: asks for the forge to smelt it at (RFC-0028 §4).
     Ore,
 }
@@ -59,7 +59,9 @@ pub(crate) fn use_of(graphic: u16, name: &str) -> Option<ItemUse> {
     match graphic {
         // Clean bandages, both ways round.
         0x0E21 | 0x0EE9 => Some(ItemUse::Bandage),
-        _ if crafting::is_carpentry_tool(graphic) => Some(ItemUse::Carpentry),
+        _ if crafting::Craft::of_tool(graphic).is_some() => {
+            crafting::Craft::of_tool(graphic).map(ItemUse::Craft)
+        }
         _ if smelting::is_ore(graphic) => Some(ItemUse::Ore),
         _ => match harvest::tool_of(graphic) {
             Some(resource) => Some(ItemUse::Harvest(resource)),
@@ -176,7 +178,7 @@ impl ShardState {
             ItemUse::Harvest(resource) => {
                 self.use_harvest_tool(session, own, item, resource).await;
             }
-            ItemUse::Carpentry => self.use_carpentry_tool(session, own, item).await,
+            ItemUse::Craft(craft) => self.use_craft_tool(session, own, item, craft).await,
             ItemUse::Ore => self.use_ore(session, own, item).await,
         }
         true

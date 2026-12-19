@@ -135,7 +135,7 @@ const ARMOR: &[(u16, u16)] = &[
 ];
 
 /// The armor rating of an item with `graphic`, if it is armor.
-fn rating_of(graphic: u16) -> Option<u16> {
+pub(crate) fn rating_of(graphic: u16) -> Option<u16> {
     ARMOR
         .binary_search_by_key(&graphic, |&(g, _)| g)
         .ok()

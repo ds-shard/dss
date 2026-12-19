@@ -1,7 +1,7 @@
 # RFC-0028: Gathering and Crafting
 
 - **Status:** Proposed (2026-12-18)
-- **Owner:** `uo-world` (`harvest.rs`: tools, tiles, banks, the timed swing; `crafting.rs`: the craft menu and carpentry; `smelting.rs`: ore into ingots), `uo-ecsr` (`Gather`, `Craft`), `uo-db` (their payloads), `uo-protocol` (`0xB1`)
+- **Owner:** `uo-world` (`harvest.rs`: tools, tiles, banks, the timed swing; `crafting.rs`: the craft menu and carpentry; `smelting.rs`: ore into ingots; `blacksmithy.rs`: the smith's recipes, anvil and forge), `uo-ecsr` (`Gather`, `Craft`), `uo-db` (their payloads), `uo-protocol` (`0xB1`)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0015 §5 (skill gains), RFC-0021 (item types), RFC-0025 (stacks, weight), `docs/design/basic-uo-parity.md` front 15 and front 8 (the target cursor)
 
 ## Context
@@ -41,6 +41,10 @@ A new character with Mining finds a pickaxe in its pack, one with Lumberjacking 
 
 Double-clicking ore the player carries asks for a target ("Select the forge on which to smelt the ore, or another pile of ore with which to combine it."). Picking a forge within 2 tiles, an item or a static of a forge's graphic (the forge `0x0FB1`, the large forges' parts `0x197A..=0x19A9`, `0x2DD8`; a static must stand on the tile when the shard has the map), checks Mining from 25.0 to sure at 75.0 (ModernUO's iron difficulty of 50, give or take 25), and gains as any use. A success turns the whole pile into iron ingots in the backpack: two a large ore, one a medium, one for two small (ModernUO `Ore.cs`); a failure burns half the pile away, so a lone ore is lost (ModernUO keeps it as a smaller ore, a graphic the shard does not track). Smelting takes no time. Either is one logged `Craft`: the ore leaves its pile and the ingots, on a success, join a stack of ingots in the backpack or make a new one. An ingot weighs a tenth of a stone, rounded up per pile, as gold weighs a fiftieth.
 
+### 5. Blacksmithy
+
+A smith's hammer, tongs or sledge hammer the player carries opens the same craft menu with ModernUO's blacksmithy (`DefBlacksmithy` before Age of Shadows, iron ingots only): ringmail, chainmail, platemail, helmets, shields, and the bladed, axe, polearm and bashing weapons the weapon table knows (the war mace waits for its row). The menu opens only within 2 tiles of an anvil and a forge, items or statics ("You must be near an anvil and a forge to smith items."), and both are checked again when the craft starts and ends. The hammer sounds, the craft takes the same 1.25 s, and the chance starts at none at the item's lowest skill (ModernUO's `GetChanceAtMin` of 0.0), so the lowest skills below zero let a novice try a buckler or a dagger. A success uses the ingots and puts the item in the backpack; a failure loses half of them, through the same `Craft`. Carpentry and blacksmithy are two `CraftSystem`s of one menu; make last remembers each craft apart. A new character with Blacksmithy starts with a smith's hammer.
+
 ## Invariants
 
 1. A tool gathers only what its tile gives, within reach, from a bank that holds enough (`a_miner_digs_ore_and_a_lumberjack_chops_logs_into_the_backpack`, `ore_lies_in_mountains_and_caves_and_wood_in_trees`).
@@ -49,7 +53,8 @@ Double-clicking ore the player carries asks for a target ("Select the forge on w
 4. A craft uses up only carried piles that hold the units and makes at most one item in a carried container, all or nothing (`a_crafter_uses_up_its_logs_and_makes_one_item_all_or_nothing`).
 5. A craft's units join only a carried stack of their type and plain hue that the craft does not also use up (`smelted_ingots_join_a_carried_stack_or_start_one`).
 6. Ore becomes ingots only at a forge in reach (`a_miner_smelts_ore_into_ingots_at_a_forge`, `a_large_ore_gives_two_ingots_and_small_ore_one_for_two`).
-7. The menu answers only the session that has it open; too little skill or wood changes nothing; a craft that succeeds makes the item after its time (`a_carpenter_makes_a_stool_from_logs_through_the_craft_menu`, `the_chance_is_a_half_at_the_lowest_skill_and_sure_at_the_highest`).
+7. A smith crafts only by an anvil and a forge in reach, and what it makes is armor, a shield or a weapon the shard knows (`a_smith_makes_a_dagger_from_ingots_at_an_anvil_and_a_forge`, `what_a_smith_makes_is_armor_a_shield_or_a_weapon_the_shard_knows`).
+8. The menu answers only the session that has it open; too little skill or wood changes nothing; a craft that succeeds makes the item after its time (`a_carpenter_makes_a_stool_from_logs_through_the_craft_menu`, `the_chance_is_a_half_at_the_lowest_skill_and_sure_at_the_highest`).
 
 ## Alternatives rejected
 
@@ -63,5 +68,5 @@ Double-clicking ore the player carries asks for a target ("Select the forge on w
 - Fishing; skinning and carving corpses with a blade.
 - Items that do not fit dropped at the player's feet, as ModernUO's `PlaceAtFeetIfFull`.
 - Boards, exceptional quality and the maker's mark, colored woods, the item details page, LAST TEN, more pages, and items that need other resources (kegs, instruments, cloth).
-- Tailoring, tinkering and the other craft skills on the same menu.
+- Tailoring, tinkering and the other craft skills on the same menu; colored metals, repairs, smelting items back, the war mace.
 - Combining two piles of ore, colored ores and ingots, and ore smelted from the ground beside the player.
