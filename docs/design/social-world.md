@@ -61,14 +61,17 @@ Guilds, families, villages, markets, cults, armies, invasions and polities are a
 
 Whatever thinks in the world must be readable by the people who play in it (pillar B5). Every plan, betrayal, promotion, alliance and stage change produces a sign inside the game and a causal entry in the op-log. Black-box decisions never override what players can understand.
 
-## 6. Knowledge, rumours and names *(proposed)*
+## 6. Knowledge, rumours and names
 
-Nobody in the world knows everything. Each person knows what they saw, what they were told and whom they have met, and what they know may be wrong. Built by [RFC-0035](../rfcs/0035-knowledge-gossip-and-names.md).
+Nobody in the world knows everything. Each person knows what they saw, what they were told and whom they have met, and what they know may be wrong. Settled by the owner on 2026-12-19; built by [RFC-0035](../rfcs/0035-knowledge-gossip-and-names.md).
 
-- **Strangers are strangers.** A player you have never met reads as "an unknown elf". You see their race at once; you learn their name only when they introduce themselves ("Me chamo X"), when you hear someone call them by it, or through a shared party or guild. A false name is believed until it is found out. A mask hides who someone is, even from friends.
-- **Crimes are as public as their witnesses.** A murder in a crowded market is known at once by everyone who saw it. One in a dark alley is known by nobody until the body is found.
-- **Rumours travel and blur.** What people know passes from mouth to mouth along the ties between them, fastest in taverns and markets. With each retelling the details fade: "the elf in the blue cloak" becomes "an elf". Names travel well. Villages, guilds and garrisons remember together.
-- **Knowledge has consequences.** A townsperson who recognizes a known murderer calls the guards; a merchant refuses to serve them; friends of the victim plan revenge. Changing clothes or wearing a mask lets a criminal walk among people who know the deed but not the face.
+- **Strangers are strangers.** A player you have never met reads as "an unknown elf". You see their race at once; you learn their name when they introduce themselves, when you hear someone call them by it, or through a shared party or guild.
+- **The apelido is how you present yourself.** Introducing yourself always gives your current apelido. To lie, you change it; there is no other way to give a false name.
+- **Everyone has several profiles.** People recognize a face, not a record. Covering your face (full plate, a mask) makes you someone else, unknown even to friends, unless that is how you always look. Each profile has its own apelido. Putting on your helm in front of people reveals that the knight and you are the same.
+- **Nothing is forgotten.** Names and links stay known for good. What protects anonymity is a different profile, never time.
+- **Notoriety is what you know.** You see someone as a criminal or a murderer only if you saw the crime or heard of it. Crimes are as public as their witnesses: a murder in a crowded market is known at once; one in a dark alley is known by nobody until the body is found. Each witness judges by what it knew of the victim.
+- **Rumours travel and blur.** What people know passes from mouth to mouth along the ties between them, fastest in taverns and markets. Names travel well; descriptions fade ("the elf in the blue cloak" becomes "an elf"). Villages, guilds and garrisons remember together.
+- **Knowledge has consequences.** A townsperson who recognizes a known murderer calls the guards; a merchant refuses to serve them; friends of the victim plan revenge.
 
 ## Open design questions
 
