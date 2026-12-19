@@ -578,6 +578,19 @@ impl PetOrder {
     }
 }
 
+/// The strongest poison there is: Lethal (ModernUO `Poison.Lethal`, level 4).
+pub const POISON_LEVEL_MAX: u8 = 4;
+
+/// A poisoned mobile (basic parity front 12), at `level` from `0` (Lesser) to
+/// [`POISON_LEVEL_MAX`] (Lethal), ModernUO's `Poison.Level`. Owned by each poisoned mobile; one
+/// without it is not poisoned. How often the poison hurts and when it wears off are the shard's
+/// rules, timed by a planner that is never saved.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Poisoned {
+    /// How strong the poison is.
+    pub level: u8,
+}
+
 /// Marks a mobile the shard plays by itself: a creature (RFC-0019). It wanders within
 /// `range` tiles of `home`, where its spawn rule placed it. Saved, logged and rewound with the
 /// creature, so a creature keeps its home across restarts and replays.

@@ -19,9 +19,9 @@ use uo_ecsr::{
     Amount, AuthoritySeal, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveRole, Creature,
     Crisis, CrisisStage, DamageRange, Dead, EquipSlot, Facing, HUNGER_MAX, Hidden, Hue, Hunger,
     LiftOrigin, MATERIAL_SCALE_MAX, MAX_SEAL_QUALITY, MarkKind, MaterialProps, MaterialState, Mind,
-    MindTier, MirrorPhase, MirrorSpirit, Murders, Name, OPINION_MAX, OPINION_MIN, PetOrder,
-    PlayerCharacter, Position, RelationData, RelationKind, SkillValue, Skills, SnapshotComponent,
-    StatLocks, Stats, Temper, TerrainMark, Vitals, WarMode, Weight,
+    MindTier, MirrorPhase, MirrorSpirit, Murders, Name, OPINION_MAX, OPINION_MIN, POISON_LEVEL_MAX,
+    PetOrder, PlayerCharacter, Poisoned, Position, RelationData, RelationKind, SkillValue, Skills,
+    SnapshotComponent, StatLocks, Stats, Temper, TerrainMark, Vitals, WarMode, Weight,
 };
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, SKILL_COUNT, Serial, SkillLock};
 
@@ -436,6 +436,13 @@ struct DeadJson {
 #[serde(deny_unknown_fields)]
 struct MurdersJson {
     count: u16,
+}
+
+/// `{"level": 1}`: how strong the poison in a mobile is, `0` (Lesser) to `4` (Lethal).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PoisonedJson {
+    level: u8,
 }
 
 /// `{"hunger": 14}`: how fed a mobile is, `0` (starving) to `20` (full).
@@ -1023,6 +1030,24 @@ impl ComponentJson for MurdersJson {
     }
 }
 
+impl ComponentJson for PoisonedJson {
+    type Domain = Poisoned;
+
+    fn from_domain(value: &Poisoned) -> Self {
+        Self { level: value.level }
+    }
+
+    fn into_domain(self, context: &str) -> Result<Poisoned, DbError> {
+        if self.level > POISON_LEVEL_MAX {
+            return Err(DbError::invalid(
+                context,
+                format_args!("poison level {} is above {POISON_LEVEL_MAX}", self.level),
+            ));
+        }
+        Ok(Poisoned { level: self.level })
+    }
+}
+
 impl ComponentJson for HungerJson {
     type Domain = Hunger;
 
@@ -1412,6 +1437,7 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::StatLocks(value) => encode::<StatLocksJson>(value),
         SnapshotComponent::Hidden(value) => encode::<HiddenJson>(value),
         SnapshotComponent::PetOrder(value) => encode::<PetOrderJson>(value),
+        SnapshotComponent::Poisoned(value) => encode::<PoisonedJson>(value),
     }
 }
 
@@ -1473,6 +1499,7 @@ pub(crate) fn decode_component(
         "StatLocks" => decode::<StatLocksJson>(json, context).map(SnapshotComponent::StatLocks),
         "Hidden" => decode::<HiddenJson>(json, context).map(SnapshotComponent::Hidden),
         "PetOrder" => decode::<PetOrderJson>(json, context).map(SnapshotComponent::PetOrder),
+        "Poisoned" => decode::<PoisonedJson>(json, context).map(SnapshotComponent::Poisoned),
         other => Err(DbError::invalid(
             context,
             format_args!("unknown component type {other:?}"),
@@ -1921,6 +1948,10 @@ mod tests {
                 SnapshotComponent::PetOrder(PetOrder::Stay),
                 r#"{"order":"stay"}"#,
             ),
+            (
+                SnapshotComponent::Poisoned(Poisoned { level: 3 }),
+                r#"{"level":3}"#,
+            ),
         ]
     }
 
@@ -1962,6 +1993,7 @@ mod tests {
                 "Murders",
                 "Name",
                 "PetOrder",
+                "Poisoned",
                 "Position",
                 "Stats",
                 "TerrainMark",

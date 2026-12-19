@@ -75,11 +75,13 @@ pub enum ComponentKind {
     StatLocks,
     /// A mobile hidden from sight.
     Hidden,
+    /// A poisoned mobile (basic parity front 12).
+    Poisoned,
 }
 
 impl ComponentKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 32] = [
         Self::Name,
         Self::Position,
         Self::Facing,
@@ -111,6 +113,7 @@ impl ComponentKind {
         Self::PetOrder,
         Self::StatLocks,
         Self::Hidden,
+        Self::Poisoned,
     ];
 
     /// Stable storage key, identical to [`SnapshotComponent::type_name`] for the same type.
@@ -148,6 +151,7 @@ impl ComponentKind {
             Self::PetOrder => "PetOrder",
             Self::StatLocks => "StatLocks",
             Self::Hidden => "Hidden",
+            Self::Poisoned => "Poisoned",
         }
     }
 
@@ -265,6 +269,7 @@ impl SnapshotComponent {
             Self::PetOrder(_) => ComponentKind::PetOrder,
             Self::StatLocks(_) => ComponentKind::StatLocks,
             Self::Hidden(_) => ComponentKind::Hidden,
+            Self::Poisoned(_) => ComponentKind::Poisoned,
         }
     }
 }

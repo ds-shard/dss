@@ -74,6 +74,11 @@ pub const TARGET_GROUND: u8 = 1;
 /// `0x6C` flags byte of a cancelled target (Escape in the client).
 pub const TARGET_CANCEL_FLAGS: u8 = 3;
 
+/// `0x17` bar color: green, poisoned. Its value is the poison level plus one, `0` for none.
+pub const HEALTHBAR_POISON: u16 = 1;
+/// `0x17` bar color: yellow, invulnerable. Its value is `1` or `0`.
+pub const HEALTHBAR_YELLOW: u16 = 2;
+
 /// `0x12` command type of a skill used from the skill window or a macro: the text is the
 /// zero-based skill id, a space and `0` (`"21 0"` for Hiding).
 pub const TEXT_COMMAND_USE_SKILL: u8 = 0x24;
@@ -1250,6 +1255,17 @@ pub enum ServerPacket {
         repeat: bool,
         /// Delay between frames.
         delay: u8,
+    },
+    /// `0x17` (12 bytes, dynamic): Healthbar, one color of a mobile's health bar
+    /// ([`HEALTHBAR_POISON`] or [`HEALTHBAR_YELLOW`]). Clients from `7.0.0.0` read poison from
+    /// this, not from mobile flag `0x04`.
+    Healthbar {
+        /// Whose bar.
+        serial: Serial,
+        /// Which color.
+        color: u16,
+        /// Its value: the poison level plus one, `1` for yellow, `0` to clear it.
+        value: u8,
     },
     /// `0x0B` (7 bytes): Damage, the number shown over a mobile that lost hits.
     Damage {
@@ -2809,6 +2825,19 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
             w.write_u8(*delay);
             w.finish()
         }
+        ServerPacket::Healthbar {
+            serial,
+            color,
+            value,
+        } => {
+            // ModernUO `HealthbarPoison`: one entry, so a count of 1.
+            let mut w = PacketWriter::dynamic(0x17, 12);
+            w.write_serial(*serial);
+            w.write_u16_be(1);
+            w.write_u16_be(*color);
+            w.write_u8(*value);
+            w.finish()
+        }
         ServerPacket::Damage { serial, amount } => {
             let mut w = PacketWriter::fixed(0x0B, 7);
             w.write_serial(*serial);
@@ -3834,6 +3863,22 @@ pub fn decode_server_packet(
             serial: r.read_serial()?,
             amount: r.read_u16_be()?,
         }),
+        0x17 => {
+            let _len = r.read_u16_be()?;
+            let serial = r.read_serial()?;
+            let count = r.read_u16_be()?;
+            if count != 1 {
+                return Err(ProtocolError::FieldOutOfRange {
+                    field: "0x17 entry count",
+                    value: u32::from(count),
+                });
+            }
+            Ok(ServerPacket::Healthbar {
+                serial,
+                color: r.read_u16_be()?,
+                value: r.read_u8()?,
+            })
+        }
         0xA1 => Ok(ServerPacket::UpdateHits {
             serial: r.read_serial()?,
             hits_max: r.read_u16_be()?,
@@ -4567,6 +4612,38 @@ mod tests {
         assert!(matches!(
             decode_server_packet(&lying, v),
             Err(ProtocolError::UnexpectedEof { .. })
+        ));
+    }
+
+    #[test]
+    fn healthbar_0x17_round_trips_and_rejects_truncation_and_counts() {
+        let version = ClientVersion::DEFAULT_CLASSIC_UO;
+        let packet = ServerPacket::Healthbar {
+            serial: Serial::new(0x42),
+            color: HEALTHBAR_POISON,
+            value: 3,
+        };
+        let bytes = encode_server_packet(&packet).expect("encode");
+        assert_eq!(
+            bytes,
+            [0x17, 0, 12, 0, 0, 0, 0x42, 0, 1, 0, 1, 3],
+            "ModernUO HealthbarPoison"
+        );
+        assert_eq!(
+            decode_server_packet(&bytes, version).expect("decode"),
+            packet
+        );
+        for len in 0..bytes.len() {
+            assert!(
+                decode_server_packet(&bytes[..len], version).is_err(),
+                "a 0x17 cut at {len} must err"
+            );
+        }
+        let mut two = bytes;
+        two[8] = 2;
+        assert!(matches!(
+            decode_server_packet(&two, version),
+            Err(ProtocolError::FieldOutOfRange { .. })
         ));
     }
 

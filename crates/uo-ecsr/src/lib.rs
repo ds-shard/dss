@@ -25,9 +25,10 @@ pub use components::{
     EntangledWith, EquipSlot, EquippedBy, Facing, HUNGER_MAX, HeldBy, Hidden, HostileTo, Hue,
     Hunger, InFacet, IssuedBy, ItemTag, Knows, LiftOrigin, MATERIAL_SCALE_MAX, MURDERER_COUNT,
     MarkKind, MaterialProps, MaterialState, MemberOf, Mind, MindTier, MirrorPhase, MirrorSpirit,
-    MobileTag, Murders, Name, OPINION_MAX, OPINION_MIN, Opinion, Owes, PetOrder, PlayerCharacter,
-    Position, RiddenBy, SerialComponent, SkillValue, Skills, StatLocks, Stats, StimulusKind,
-    Targeting, Temper, TerrainMark, TradesWith, Vitals, WarMode, Weight, mount_item,
+    MobileTag, Murders, Name, OPINION_MAX, OPINION_MIN, Opinion, Owes, POISON_LEVEL_MAX, PetOrder,
+    PlayerCharacter, Poisoned, Position, RiddenBy, SerialComponent, SkillValue, Skills, StatLocks,
+    Stats, StimulusKind, Targeting, Temper, TerrainMark, TradesWith, Vitals, WarMode, Weight,
+    mount_item,
 };
 pub use fact::{ComponentKind, Fact};
 pub use snapshot::{
