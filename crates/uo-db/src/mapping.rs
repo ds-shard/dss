@@ -463,7 +463,7 @@ struct HiddenJson {
 }
 
 /// `{"order": "follow", "target": "0x00000001"}`: a tamed creature's standing order
-/// (RFC-0031); `target` is left out for the orders that take none.
+/// (RFC-0032); `target` is left out for the orders that take none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PetOrderJson {

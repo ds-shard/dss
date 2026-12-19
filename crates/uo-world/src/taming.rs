@@ -1,4 +1,4 @@
-//! Animal Taming (RFC-0031 §2, basic parity front 13).
+//! Animal Taming (RFC-0032 §2, basic parity front 13).
 //!
 //! The player uses Animal Taming from the skill window and picks a creature with the target
 //! cursor. Taming takes [`MIN_ROUNDS`] to [`MAX_ROUNDS`] rounds of three seconds, the tamer

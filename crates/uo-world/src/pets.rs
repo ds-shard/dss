@@ -1,4 +1,4 @@
-//! Tamed creatures (RFC-0031 §1, §3): a pet goes where its order sends it, and its master
+//! Tamed creatures (RFC-0032 §1, §3): a pet goes where its order sends it, and its master
 //! gives orders by speech.
 //!
 //! The wander planner leaves a pet alone; this one moves it. A pet told to follow someone
@@ -226,7 +226,7 @@ impl ShardState {
             .collect()
     }
 
-    /// `master` said `text` (RFC-0031 §3): an order its pets in earshot obey, at once or once
+    /// `master` said `text` (RFC-0032 §3): an order its pets in earshot obey, at once or once
     /// it picks a target.
     pub(crate) async fn hear_pets(&mut self, session: SessionId, master: Serial, text: &str) {
         if self.world.dead(master).is_some() {

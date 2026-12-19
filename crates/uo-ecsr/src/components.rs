@@ -60,7 +60,7 @@ pub struct HeldBy;
 pub struct Targeting;
 
 /// Exclusive ownership relationship: `(Pet, ControlledBy, Master)` marks a creature tamed by
-/// a mobile (RFC-0031 §1).
+/// a mobile (RFC-0032 §1).
 #[derive(Component, Debug, Default, Clone, Copy)]
 pub struct ControlledBy;
 
@@ -501,7 +501,7 @@ pub struct Hidden {
     pub stealth_steps: u16,
 }
 
-/// The standing order of a pet (RFC-0031 §1): what a creature with a master does when it is
+/// The standing order of a pet (RFC-0032 §1): what a creature with a master does when it is
 /// not fighting. Owned by each pet, saved and logged with it.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PetOrder {

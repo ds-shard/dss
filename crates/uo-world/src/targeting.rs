@@ -27,9 +27,11 @@ pub(crate) enum Purpose {
         /// The bandage double-clicked.
         bandage: Serial,
     },
-    /// Taming the creature picked (RFC-0031 §2).
+    /// Taming the creature picked (RFC-0032 §2).
     Tame,
-    /// Sending pets after the mobile picked (RFC-0031 §3).
+    /// Inviting the player picked to the party of the one who asked (RFC-0030 §3).
+    PartyInvite,
+    /// Sending pets after the mobile picked (RFC-0032 §3).
     PetOrder {
         /// Attack it, or else follow it.
         attack: bool,
@@ -158,6 +160,7 @@ impl ShardState {
         match pending.purpose {
             Purpose::Bandage { bandage } => self.bandage_target(session, bandage, picked).await,
             Purpose::Tame => self.tame_target(session, picked).await,
+            Purpose::PartyInvite => self.party_invite_target(session, picked).await,
             Purpose::PetOrder { attack, pet } => {
                 self.pet_order_target(session, attack, pet, picked).await;
             }

@@ -1,4 +1,4 @@
-# RFC-0031: Taming, Pets and Mounts
+# RFC-0032: Taming, Pets and Mounts
 
 - **Status:** Proposed (2026-12-18)
 - **Owner:** `uo-world` (taming, the pet planner, speech orders, mounting by double-click), `uo-ecsr` (`ControlledBy`, `RiddenBy`, `PetOrder`, `Tame`, `OrderPet`, `ReleasePet`, `Mount`, `Dismount`), `uo-db` (storage, `CommandKind` 220 to 224), `uo-server` (default horses)
