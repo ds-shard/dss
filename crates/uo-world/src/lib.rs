@@ -3277,9 +3277,10 @@ impl ShardState {
     /// to the attacker, `0x6E` to everyone who sees it, then `0x0B` damage to both sides and
     /// `0xA1` hits to everyone who sees the defender, exact to the defender and out of 25 to
     /// the rest. A blow that lands plays the attacker's attack sound (its body's, or else its
-    /// weapon's hit sound), the defender's hurt sound and its flinch (`0x54`, `0x6E`); a killing
-    /// blow plays its death sound instead. A miss by a body with no attack sound plays its
-    /// weapon's miss sound. A creature struck down is removed from view (`0x1D`).
+    /// weapon's hit sound, a person's punch for bare hands), the defender's hurt sound (a
+    /// person's grunt) and its flinch (`0x54`, `0x6E`); a killing blow plays its death sound
+    /// instead. A miss plays the attacker's body attack sound, or else its weapon's miss sound.
+    /// A creature struck down is removed from view (`0x1D`).
     async fn swing(
         &mut self,
         attacker: Serial,
@@ -3310,15 +3311,14 @@ impl ShardState {
         };
         let weapon = weapons::wielded(&self.world, attacker);
         self.use_skill(attacker, weapon.skill, difficulty).await;
-        // A body with an attack sound of its own (a creature) makes it on a hit and nothing on
-        // a miss; anyone else sounds the weapon (ModernUO `GetHitAttackSound`,
-        // `GetMissAttackSound`). Bare hands make no sound.
+        // A body with an attack sound of its own (a creature) lunges with it, hit or miss;
+        // anyone else sounds the weapon (ModernUO `GetHitAttackSound`, `GetMissAttackSound`),
+        // a person's bare hands their punches.
         let body_sound = bodies::sounds(swinger.body).attack;
+        let weapon_sounds = weapon.sounds_for(swinger.body);
         let Some(damage) = damage else {
-            if body_sound.is_none()
-                && let Some(sounds) = weapon.sounds
-            {
-                self.play_sound(&swinger, sounds.miss).await;
+            if let Some(sound) = body_sound.or(weapon_sounds.map(|sounds| sounds.miss)) {
+                self.play_sound(&swinger, sound).await;
             }
             return;
         };
@@ -3356,14 +3356,16 @@ impl ShardState {
                 .await;
             }
         }
-        if let Some(sound) = body_sound.or(weapon.sounds.map(|sounds| sounds.hit)) {
+        if let Some(sound) = body_sound.or(weapon_sounds.map(|sounds| sounds.hit)) {
             self.play_sound(&swinger, sound).await;
         }
         if let Some(corpse) = corpse {
             self.fall(&struck, creature, corpse, ridden).await;
             return;
         }
-        if let Some(sound) = bodies::sounds(struck.body).hurt {
+        // The planner's roll, as for the death cry (`announce_death`), never replayed.
+        let roll = creatures::mix(u64::from(defender.raw()) ^ self.tick);
+        if let Some(sound) = bodies::hurt_sound(struck.body, roll) {
             self.play_sound(&struck, sound).await;
         }
         self.animate(&struck, bodies::hurt(struck.body)).await;
@@ -5606,11 +5608,12 @@ mod tests {
         assert_eq!(next, now);
     }
 
-    /// RFC-0023 §5: a blow that lands plays the attacker's swing, the struck mobile's flinch and
-    /// the bodies' sounds for everyone who sees them; people swing with bare hands in silence
-    /// and only cry out when they die.
+    /// RFC-0023 §5: a swing plays the attacker's animation and a miss its miss sound; a blow
+    /// that lands plays the struck mobile's flinch and the bodies' sounds for everyone who sees
+    /// them. People fight bare-handed with punches and grunt when hurt; creatures lunge with
+    /// their attack sound, hit or miss.
     #[tokio::test]
-    async fn a_landed_blow_flinches_and_sounds_by_body() -> Result<(), String> {
+    async fn swings_miss_flinch_and_sound_by_body() -> Result<(), String> {
         let (world, tick) = build_world(None, None, None).map_err(|e| e.to_string())?;
         let (tx, mut rx) = mpsc::channel(4_096);
         let mut state = ShardState::new(
@@ -5662,6 +5665,34 @@ mod tests {
             packets
         };
         sent(&mut rx);
+        let sounds_of = |packets: &[ServerPacket]| -> Vec<u16> {
+            packets
+                .iter()
+                .filter_map(|packet| match packet {
+                    ServerPacket::PlaySound { sound, .. } => Some(*sound),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        state
+            .swing(player, rabbit, bodies::swing(0x190).action, None)
+            .await;
+        let packets = sent(&mut rx);
+        let animations: Vec<(Serial, u16, u16)> = packets
+            .iter()
+            .filter_map(|packet| match packet {
+                ServerPacket::MobileAnimation {
+                    serial,
+                    action,
+                    frame_count,
+                    ..
+                } => Some((*serial, *action, *frame_count)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(animations, [(player, 31, 7)], "a miss has no flinch");
+        assert_eq!(sounds_of(&packets), [0x238], "the fist cuts air");
 
         state
             .swing(player, rabbit, bodies::swing(0x190).action, Some(1))
@@ -5680,14 +5711,11 @@ mod tests {
             })
             .collect();
         assert_eq!(animations, [(player, 31, 7), (rabbit, 7, 5)]);
-        let sounds: Vec<u16> = packets
-            .iter()
-            .filter_map(|packet| match packet {
-                ServerPacket::PlaySound { sound, .. } => Some(*sound),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(sounds, [0xCA], "bare hands are silent, the rabbit squeals");
+        assert_eq!(
+            sounds_of(&packets),
+            [0x135, 0xCA],
+            "the punch lands, the rabbit squeals"
+        );
 
         state
             .swing(rabbit, player, bodies::swing(0xCD).action, Some(1))
@@ -5706,44 +5734,31 @@ mod tests {
             })
             .collect();
         assert_eq!(animations, [(rabbit, 5, 7), (player, 20, 5)]);
-        let sounds: Vec<u16> = packets
-            .iter()
-            .filter_map(|packet| match packet {
-                ServerPacket::PlaySound { sound, .. } => Some(*sound),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            sounds,
-            [0xC9],
-            "the rabbit bites, a person does not cry at a scratch"
+        let sounds = sounds_of(&packets);
+        assert_eq!(sounds.len(), 2, "a bite, then a grunt: {sounds:?}");
+        assert_eq!(sounds[0], 0xC9, "the rabbit bites");
+        assert!(
+            (0x154..=0x159).contains(&sounds[1]),
+            "the bitten man grunts: {sounds:?}"
         );
 
         state
             .world
             .spawn_worn(player, "katana", Layer::OneHanded, 0x13FF, 0)
             .map_err(|e| e.to_string())?;
-        let sounds_of = |packets: Vec<ServerPacket>| -> Vec<u16> {
-            packets
-                .iter()
-                .filter_map(|packet| match packet {
-                    ServerPacket::PlaySound { sound, .. } => Some(*sound),
-                    _ => None,
-                })
-                .collect()
-        };
         state.swing(player, rabbit, 9, Some(1)).await;
         assert_eq!(
-            sounds_of(sent(&mut rx)),
+            sounds_of(&sent(&mut rx)),
             [0x23B, 0xCA],
             "a katana that lands, then the rabbit"
         );
         state.swing(player, rabbit, 9, None).await;
-        assert_eq!(sounds_of(sent(&mut rx)), [0x23A], "a katana that misses");
+        assert_eq!(sounds_of(&sent(&mut rx)), [0x23A], "a katana that misses");
         state.swing(rabbit, player, 5, None).await;
-        assert!(
-            sounds_of(sent(&mut rx)).is_empty(),
-            "a creature's miss is silent"
+        assert_eq!(
+            sounds_of(&sent(&mut rx)),
+            [0xC9],
+            "the rabbit lunges and misses"
         );
         Ok(())
     }

@@ -4,13 +4,16 @@
 //! holds ModernUO's pre-AOS values (`Old*` in each weapon class) for the classic melee
 //! weapons, both facings of each. An item on the one- or two-handed layer whose graphic is in
 //! the table is the weapon its wearer fights with; anything else (a shield, a torch, nothing)
-//! leaves the bare hands, [`FISTS`].
+//! leaves the bare hands, [`FISTS`], which sound only in a person's hands
+//! ([`Weapon::sounds_for`]).
 //!
 //! The table only describes; the combat planner reads it when a mobile swings, so nothing here
 //! is world state and a replay never reads it (the damage travels in `Strike`).
 
 use uo_ecsr::EcsrWorld;
 use uo_types::{Layer, Serial};
+
+use crate::bodies::BodyKind;
 
 use animation::{BASH_1H, BASH_2H, PIERCE_1H, PIERCE_2H, SLASH_1H, SLASH_2H};
 use skill::{FENCING, MACING, SWORDS};
@@ -80,6 +83,9 @@ pub(crate) mod sound {
     pub(crate) const SPEAR: Sounds = sounds(0x23C, 0x238);
     /// The war fork.
     pub(crate) const WAR_FORK: Sounds = sounds(0x236, 0x238);
+    /// A person's bare hands: a punch landing (`hit01`) and a fist cutting air (`swish01`),
+    /// by the classic client's sound names; ModernUO's fists are silent.
+    pub(crate) const FISTS: Sounds = sounds(0x135, 0x238);
 }
 
 /// What a weapon does in a fight.
@@ -96,8 +102,20 @@ pub(crate) struct Weapon {
     /// The `0x6E` action of a swing by a human body.
     pub(crate) animation: u16,
     /// The `0x54` sounds of a blow that lands and of one that misses, when the attacker's body
-    /// has no attack sound of its own; `None` for bare hands, which make none.
+    /// has no attack sound of its own; `None` for bare hands, see [`Weapon::sounds_for`].
     pub(crate) sounds: Option<sound::Sounds>,
+}
+
+impl Weapon {
+    /// The sounds of this weapon swung by `body`: its own, or for bare hands a person's
+    /// punches ([`sound::FISTS`]); any other body's bare hands are silent.
+    pub(crate) const fn sounds_for(&self, body: u16) -> Option<sound::Sounds> {
+        match self.sounds {
+            Some(sounds) => Some(sounds),
+            None if matches!(BodyKind::of(body), BodyKind::Human) => Some(sound::FISTS),
+            None => None,
+        }
+    }
 }
 
 /// Bare hands. Speed 50 is RFC-0023's phase-1 choice (ModernUO's AOS fists).
@@ -286,6 +304,24 @@ mod tests {
             let facings = WEAPONS.iter().filter(|(_, other)| other == weapon).count();
             assert!(facings >= 2, "{graphic:#06X} lists both facings");
         }
+    }
+
+    #[test]
+    fn only_a_persons_bare_hands_sound() {
+        assert_eq!(FISTS.sounds_for(0x190), Some(sound::FISTS), "a man punches");
+        assert_eq!(
+            FISTS.sounds_for(0x191),
+            Some(sound::FISTS),
+            "a woman punches"
+        );
+        assert_eq!(FISTS.sounds_for(0xD9), None, "a dog's paws are silent");
+        let katana = weapon_of(0x13FF).expect("katana");
+        assert_eq!(katana.sounds_for(0x190), Some(sound::CURVED_BLADE));
+        assert_eq!(
+            katana.sounds_for(0x11),
+            Some(sound::CURVED_BLADE),
+            "an orc's katana"
+        );
     }
 
     #[test]
