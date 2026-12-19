@@ -65,6 +65,10 @@ A spawn rule may name the poison its creatures' blows carry (`CreatureSpawn::poi
 
 The built-in creatures get a giant spider among the skeletons and zombies of Britain's graveyard, made like ModernUO's `GiantSpider` (53 hits, 5 to 17 damage, Wrestling 57.5) with regular poison.
 
+### 7. Bandages that cure
+
+A bandage on a poisoned patient cures instead of healing, as ModernUO's `BandageContext` before Age of Shadows: the patient may be bandaged unhurt, and when the work is done the healer hears "You finish applying the bandages." and the bandage cures, through `CurePoison` with the healer as actor, only when the healer has 60 of both skills (Healing and Anatomy on people, Veterinary and Animal Lore on the rest), with a chance of `(primary - 30) / 50`, less 10 % a poison level and 2 % a slip. A cure tells the healer "You have cured the target of all poisons!" ("You have been cured of all poisons." on oneself) and the patient "You have been cured of all poisons."; a failure "You have failed to cure your target!". It heals no hits either way, and the healer's skills may rise as on any bandage.
+
 ## Invariants
 
 1. Poison changes the world only through `Poison`, `PoisonDamage` and `CurePoison`, applied by `apply_command` and replayed by the command replay; the planner and the potions only decide what those commands carry.
@@ -81,6 +85,6 @@ The built-in creatures get a giant spider among the skeletons and zombies of Bri
 ## Follow-ups
 
 - Poison from poisoned weapons, the Poisoning skill, and the Cure and Arch Cure spells (front 9).
-- Bandages that cure poison with Healing and Anatomy, and Magery's poison spell.
+- Magery's poison spell.
 - The particle effects of a cure (`0x373A`) once effects (`0x70`, `0xC0`) exist.
 - Whether a pulse reveals a hidden victim, now that Hiding is on `main` (#128).
