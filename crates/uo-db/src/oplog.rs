@@ -31,8 +31,8 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uo_ecsr::{
     CausalRecord, CharacterLook, CommandRejection, ComponentKind, CreatureStats, DamageRange,
     DocumentPlacement, DropTarget, Fact, GameCommand, ItemMade, MATERIAL_SCALE_MAX, MindAction,
-    NewStack, RelationKind, RelationTarget, SnapshotRelation, SocialRelation, Stats, StimulusKind,
-    TradeSide, UnitsTaken, WorldSnapshot, WornLook,
+    NewStack, PetOrder, RelationKind, RelationTarget, SnapshotRelation, SocialRelation, Stats,
+    StimulusKind, TradeSide, UnitsTaken, WorldSnapshot, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, SKILL_COUNT, SkillLock, Stat};
 
@@ -307,6 +307,10 @@ enum CommandKind {
     CountMurder = 200,
     DespawnCreature = 201,
     Tame = 220,
+    OrderPet = 221,
+    ReleasePet = 222,
+    Mount = 223,
+    Dismount = 224,
     SpawnNpc = 190,
     Buy = 191,
     Sell = 192,
@@ -335,6 +339,10 @@ impl CommandKind {
             GameCommand::CountMurder { .. } => Self::CountMurder,
             GameCommand::DespawnCreature { .. } => Self::DespawnCreature,
             GameCommand::Tame { .. } => Self::Tame,
+            GameCommand::OrderPet { .. } => Self::OrderPet,
+            GameCommand::ReleasePet { .. } => Self::ReleasePet,
+            GameCommand::Mount { .. } => Self::Mount,
+            GameCommand::Dismount { .. } => Self::Dismount,
             GameCommand::Poison { .. } => Self::Poison,
             GameCommand::PoisonDamage { .. } => Self::PoisonDamage,
             GameCommand::CurePoison { .. } => Self::CurePoison,
@@ -465,6 +473,10 @@ impl CommandKind {
             200 => Self::CountMurder,
             201 => Self::DespawnCreature,
             220 => Self::Tame,
+            221 => Self::OrderPet,
+            222 => Self::ReleasePet,
+            223 => Self::Mount,
+            224 => Self::Dismount,
             190 => Self::SpawnNpc,
             191 => Self::Buy,
             192 => Self::Sell,
@@ -978,6 +990,27 @@ struct TameJson {
     result: String,
 }
 
+/// `{"master": "0x00000001", "pet": "0x00000002", "order": "attack", "target": "0x00000003",
+/// "result": "ok"}`; `target` is left out for the orders that take none.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OrderPetJson {
+    master: String,
+    pet: String,
+    order: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    target: Option<String>,
+    result: String,
+}
+
+/// `{"master": "0x00000001", "pet": "0x00000002", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReleasePetJson {
+    master: String,
+    pet: String,
+    result: String,
+}
 /// `{"actor": "0x00000001", "mobile": "0x00000002", "level": 1, "result": "ok"}`; `level`
 /// is 0 (lesser) through 4 (lethal).
 #[derive(Debug, Serialize, Deserialize)]
@@ -1004,6 +1037,23 @@ struct PoisonDamageJson {
 struct CurePoisonJson {
     actor: String,
     mobile: String,
+    result: String,
+}
+
+/// `{"rider": "0x00000001", "mount": "0x00000002", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MountJson {
+    rider: String,
+    mount: String,
+    result: String,
+}
+
+/// `{"rider": "0x00000001", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DismountJson {
+    rider: String,
     result: String,
 }
 
@@ -2402,6 +2452,27 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             creature: creature.to_string(),
             result,
         }),
+        GameCommand::OrderPet { master, pet, order } => serde_json::to_vec(&OrderPetJson {
+            master: master.to_string(),
+            pet: pet.to_string(),
+            order: order.as_str().to_string(),
+            target: order.target().map(|target| target.to_string()),
+            result,
+        }),
+        GameCommand::ReleasePet { master, pet } => serde_json::to_vec(&ReleasePetJson {
+            master: master.to_string(),
+            pet: pet.to_string(),
+            result,
+        }),
+        GameCommand::Mount { rider, mount } => serde_json::to_vec(&MountJson {
+            rider: rider.to_string(),
+            mount: mount.to_string(),
+            result,
+        }),
+        GameCommand::Dismount { rider } => serde_json::to_vec(&DismountJson {
+            rider: rider.to_string(),
+            result,
+        }),
         GameCommand::Poison {
             actor,
             mobile,
@@ -3240,6 +3311,24 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                 result: result(&json.result)?,
             }
         }
+        CommandKind::OrderPet => {
+            let json: OrderPetJson = parse_payload(payload, context)?;
+            let target = json.target.as_deref().map(serial).transpose()?;
+            let order = PetOrder::from_parts(&json.order, target).ok_or_else(|| {
+                context.error(format_args!(
+                    "pet order {:?} with target {target:?}",
+                    json.order
+                ))
+            })?;
+            CommandRecord {
+                command: GameCommand::OrderPet {
+                    master: serial(&json.master)?,
+                    pet: serial(&json.pet)?,
+                    order,
+                },
+                result: result(&json.result)?,
+            }
+        }
         CommandKind::Poison => {
             let json: PoisonJson = parse_payload(payload, context)?;
             CommandRecord {
@@ -3251,12 +3340,41 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                 result: result(&json.result)?,
             }
         }
+        CommandKind::ReleasePet => {
+            let json: ReleasePetJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::ReleasePet {
+                    master: serial(&json.master)?,
+                    pet: serial(&json.pet)?,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::Mount => {
+            let json: MountJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::Mount {
+                    rider: serial(&json.rider)?,
+                    mount: serial(&json.mount)?,
+                },
+                result: result(&json.result)?,
+            }
+        }
         CommandKind::PoisonDamage => {
             let json: PoisonDamageJson = parse_payload(payload, context)?;
             CommandRecord {
                 command: GameCommand::PoisonDamage {
                     mobile: serial(&json.mobile)?,
                     damage: json.damage,
+                },
+                result: result(&json.result)?,
+            }
+        }
+        CommandKind::Dismount => {
+            let json: DismountJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::Dismount {
+                    rider: serial(&json.rider)?,
                 },
                 result: result(&json.result)?,
             }

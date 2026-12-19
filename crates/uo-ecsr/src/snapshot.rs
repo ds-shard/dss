@@ -134,11 +134,13 @@ pub enum RelationKind {
     EntangledWith,
     /// `(Pet, ControlledBy, Master)` a tamed creature's owner (RFC-0032).
     ControlledBy,
+    /// `(Mount, RiddenBy, Rider)` a mount and who rides it (RFC-0032).
+    RiddenBy,
 }
 
 impl RelationKind {
     /// Every relationship kind, in canonical order.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::InFacet,
         Self::ContainedIn,
         Self::EquippedBy,
@@ -156,6 +158,7 @@ impl RelationKind {
         Self::IssuedBy,
         Self::EntangledWith,
         Self::ControlledBy,
+        Self::RiddenBy,
     ];
 
     /// Whether this relation carries a [`RelationData`] payload.
@@ -194,6 +197,7 @@ impl RelationKind {
             Self::IssuedBy => "IssuedBy",
             Self::EntangledWith => "EntangledWith",
             Self::ControlledBy => "ControlledBy",
+            Self::RiddenBy => "RiddenBy",
         }
     }
 
