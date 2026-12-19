@@ -3,11 +3,11 @@
 
 use std::collections::BTreeSet;
 
-use tracing::{debug, warn};
+use tracing::warn;
 use uo_ecsr::MobileSnapshot;
 use uo_net::SessionId;
 use uo_protocol::{GroundItem, MobileItem, ServerPacket, WorldItemLayout};
-use uo_types::{ClientVersion, Facet, Layer, MobileFlags, Notoriety, Point3D, Serial};
+use uo_types::{Facet, Layer, MobileFlags, Notoriety, Point3D, Serial};
 
 use crate::state::ShardState;
 use crate::{DEFAULT_AOI_RANGE, doors, moongates};
@@ -63,7 +63,7 @@ impl ShardState {
                 pos: snapshot.pos,
                 direction: snapshot.direction,
                 hue: snapshot.hue,
-                flags: mobile_flags(&snapshot, self.version_of(session)),
+                flags: mobile_flags(&snapshot),
                 notoriety: self
                     .notoriety_for(self.session_to_serial.get(&session).copied(), mobile),
                 items,
@@ -121,9 +121,8 @@ impl ShardState {
             .collect()
     }
 
-    /// Sends a World Item (`0x1A`, or `0xF3` from 7.0.0.0) for an item lying on the ground,
-    /// in the layout the session's client reads (RFC-0021). A legacy client cannot be sent an
-    /// item graphic of `0x4000` or more, which its packet reads as a multi, so it is not sent.
+    /// Sends a World Item for an item lying on the ground (RFC-0021): `0xF3` in the High Seas
+    /// layout, which every client the shard serves reads (from `7.0.18.0`, RFC-0036).
     pub(crate) async fn send_world_item(&self, session: SessionId, item: Serial) {
         if let Some(door) = doors::index_of(item) {
             self.send_door(session, door).await;
@@ -140,16 +139,6 @@ impl ShardState {
                 return;
             }
         };
-        let layout = self
-            .sessions
-            .get(&session)
-            .map_or(WorldItemLayout::Legacy, |s| {
-                WorldItemLayout::for_version(s.client_version)
-            });
-        if layout == WorldItemLayout::Legacy && ground.graphic >= 0x4000 {
-            debug!(?session, %item, graphic = ground.graphic, "item graphic past a legacy client");
-            return;
-        }
         self.send_packet(
             session,
             ServerPacket::WorldItem {
@@ -163,7 +152,7 @@ impl ShardState {
                     // Every item on the ground can be lifted by a player within reach.
                     flags: GroundItem::MOVABLE,
                 },
-                layout,
+                layout: WorldItemLayout::HighSeas,
             },
         )
         .await;
@@ -326,14 +315,7 @@ impl ShardState {
             direction: mobile.direction,
             running: mobile.running,
             hue: mobile.hue,
-            flags: mobile_flags(
-                mobile,
-                self.serial_to_session
-                    .get(&viewer)
-                    .map_or(ClientVersion::DEFAULT_CLASSIC_UO, |&session| {
-                        self.version_of(session)
-                    }),
-            ),
+            flags: mobile_flags(mobile),
             notoriety: self.notoriety_for(Some(viewer), mobile.serial),
         }
     }
@@ -353,18 +335,15 @@ impl ShardState {
     }
 }
 
-/// The mobile flags of `snapshot` for a client of `version`: war mode, hidden, and poison in bit
-/// `0x04` before `7.0.0.0` (RFC-0029 §4).
-pub(crate) const fn mobile_flags(snapshot: &MobileSnapshot, version: ClientVersion) -> u8 {
+/// The mobile flags of `snapshot`: war mode and hidden. Poison is not a flag for the clients the
+/// shard serves (from `7.0.18.0`, RFC-0036): they read it from `0x17` (RFC-0029 §4).
+pub(crate) const fn mobile_flags(snapshot: &MobileSnapshot) -> u8 {
     let flags = if snapshot.war_mode {
         MobileFlags::WAR_MODE
     } else {
         MobileFlags::EMPTY
     };
-    flags
-        .with_hidden(snapshot.hidden)
-        .with_poisoned(snapshot.poisoned, version)
-        .to_wire()
+    flags.with_hidden(snapshot.hidden).to_wire()
 }
 
 /// The color of a name shown over a mobile (ModernUO `Notoriety.Hues`).
