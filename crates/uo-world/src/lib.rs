@@ -3290,8 +3290,8 @@ impl ShardState {
     /// the rest. A blow that lands plays the attacker's attack sound (its body's, or else its
     /// weapon's hit sound, a person's punch for bare hands), the defender's hurt sound (a
     /// person's grunt) and its flinch (`0x54`, `0x6E`); a killing blow plays its death sound
-    /// instead. A miss plays the attacker's body attack sound, or else its weapon's miss sound.
-    /// A creature struck down is removed from view (`0x1D`).
+    /// instead. A miss by a body with no attack sound plays its weapon's miss sound (a person's
+    /// fist cutting air). A creature struck down is removed from view (`0x1D`).
     async fn swing(
         &mut self,
         attacker: Serial,
@@ -3322,14 +3322,16 @@ impl ShardState {
         };
         let weapon = weapons::wielded(&self.world, attacker);
         self.use_skill(attacker, weapon.skill, difficulty).await;
-        // A body with an attack sound of its own (a creature) lunges with it, hit or miss;
-        // anyone else sounds the weapon (ModernUO `GetHitAttackSound`, `GetMissAttackSound`),
-        // a person's bare hands their punches.
+        // A body with an attack sound of its own (a creature) makes it on a hit and nothing on
+        // a miss; anyone else sounds the weapon (ModernUO `GetHitAttackSound`,
+        // `GetMissAttackSound`), a person's bare hands their punches.
         let body_sound = bodies::sounds(swinger.body).attack;
         let weapon_sounds = weapon.sounds_for(swinger.body);
         let Some(damage) = damage else {
-            if let Some(sound) = body_sound.or(weapon_sounds.map(|sounds| sounds.miss)) {
-                self.play_sound(&swinger, sound).await;
+            if body_sound.is_none()
+                && let Some(sounds) = weapon_sounds
+            {
+                self.play_sound(&swinger, sounds.miss).await;
             }
             return;
         };
@@ -5621,8 +5623,8 @@ mod tests {
 
     /// RFC-0023 §5: a swing plays the attacker's animation and a miss its miss sound; a blow
     /// that lands plays the struck mobile's flinch and the bodies' sounds for everyone who sees
-    /// them. People fight bare-handed with punches and grunt when hurt; creatures lunge with
-    /// their attack sound, hit or miss.
+    /// them. People fight bare-handed with punches and grunt when hurt; a creature's miss is
+    /// silent.
     #[tokio::test]
     async fn swings_miss_flinch_and_sound_by_body() -> Result<(), String> {
         let (world, tick) = build_world(None, None, None).map_err(|e| e.to_string())?;
@@ -5766,10 +5768,9 @@ mod tests {
         state.swing(player, rabbit, 9, None).await;
         assert_eq!(sounds_of(&sent(&mut rx)), [0x23A], "a katana that misses");
         state.swing(rabbit, player, 5, None).await;
-        assert_eq!(
-            sounds_of(&sent(&mut rx)),
-            [0xC9],
-            "the rabbit lunges and misses"
+        assert!(
+            sounds_of(&sent(&mut rx)).is_empty(),
+            "a creature's miss is silent"
         );
         Ok(())
     }
