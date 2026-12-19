@@ -603,8 +603,8 @@ mod tests {
             "Ann was online at the checkpoint: her war mode and her leaving are skipped"
         );
         assert_eq!(
-            report.commands, 8,
-            "Bob's five commands, the guard's two and the failed one"
+            report.commands, 9,
+            "Bob's five commands and his backpack, the guard's two and the failed one"
         );
         assert!(report.facts > 0, "the guard's turn and step caused facts");
         assert!(report.inputs > 0, "the lantern appeared with no command");
@@ -1506,9 +1506,9 @@ mod tests {
         assert_eq!(whole.checkpoint_tick, 0);
         assert_eq!(
             (whole.commands, whole.skipped),
-            (13, 0),
-            "the eight after the tick-1 checkpoint, Ann's two it skipped, her login and step \
-             before it (nobody was online at boot), and the guard's step after the last save"
+            (15, 0),
+            "the nine after the tick-1 checkpoint, Ann's two it skipped, her login, backpack and \
+             step before it (nobody was online at boot), and the guard's step after the last save"
         );
         let mid = replay_op_log_from(&config, 2).map_err(|e| e.to_string())?;
         assert_eq!((mid.checkpoint_tick, &mid.divergence), (1, &None), "{mid}");
@@ -1561,7 +1561,8 @@ mod tests {
         // The shard is still running: the replay is a sidecar reader.
         let report = replay_op_log(&config).map_err(|e| e.to_string())?;
         assert_eq!(report.divergence, None, "{report}");
-        assert_eq!((report.commands, report.skipped), (8, 2));
+        // As in `replayed_commands_cause_the_logged_facts_again`: Bob's backpack is the ninth.
+        assert_eq!((report.commands, report.skipped), (9, 2));
         assert!(
             report.to_string().contains("the op-log is reproduced"),
             "{report}"

@@ -2986,7 +2986,27 @@ impl EcsrWorld {
         if self.mount_of(mobile).is_some() {
             self.dismount(mobile)?;
         }
-        // Serial order (`equipped_items`), so a replayed deletion despawns in the same order.
+        self.despawn_with_worn(mobile)
+    }
+
+    /// A guest's mobile leaves the world for good (`GameCommand::LeaveWorld`): off its mount,
+    /// which stays behind on its tile, then despawned with everything it wears, contents
+    /// first, so nothing it carried is left in the world with nowhere to be.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `mobile` is not a mobile in this world.
+    pub fn leave_world(&mut self, mobile: Serial) -> Result<(), EcsrError> {
+        self.require_mobile(mobile)?;
+        if self.mount_of(mobile).is_some() {
+            self.dismount(mobile)?;
+        }
+        self.despawn_with_worn(mobile)
+    }
+
+    /// Despawns `mobile` and, first, everything it wears with what is inside, in serial order
+    /// (`equipped_items`), so a replay despawns in the same order.
+    fn despawn_with_worn(&mut self, mobile: Serial) -> Result<(), EcsrError> {
         let worn: Vec<Serial> = self
             .equipped_items(mobile)?
             .into_iter()
@@ -4380,15 +4400,7 @@ impl EcsrWorld {
         if self.creature(mobile).is_none() {
             return Err(EcsrError::NotACreature(mobile));
         }
-        let worn: Vec<Serial> = self
-            .equipped_items(mobile)?
-            .into_iter()
-            .map(|(item, _)| item)
-            .collect();
-        for item in worn {
-            self.despawn_with_contents(item)?;
-        }
-        self.despawn(mobile)
+        self.despawn_with_worn(mobile)
     }
 
     /// Every creature, sorted by serial.

@@ -95,7 +95,7 @@ pub(crate) fn execute(
                 .map_err(|err| failed(command, &err))
         }
         GameCommand::LeaveWorld { mobile } => world
-            .despawn(*mobile)
+            .leave_world(*mobile)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
         GameCommand::Move {
