@@ -124,7 +124,7 @@ impl ShardState {
                     pants_hue: 0x0040,
                     ..CharacterCreation::default()
                 };
-                let look = appearance::settle_look(&request, ClientVersion::DEFAULT_CLASSIC_UO);
+                let look = appearance::settle_look(&request);
                 match self.apply_command(GameCommand::CreateCharacter {
                     account: *account,
                     slot,
@@ -486,7 +486,7 @@ impl ShardState {
             session,
             ServerPacket::SupportedFeatures {
                 flags: SUPPORTED_FEATURES_FLAGS,
-                extended: version.extended_supported_features(),
+                extended: true,
             },
         )
         .await;
@@ -512,7 +512,7 @@ impl ShardState {
                 characters,
                 cities,
                 flags: CHARACTER_LIST_FLAGS,
-                new_format: version.new_character_list(),
+                new_format: true,
             },
         )
         .await;
@@ -631,7 +631,6 @@ impl ShardState {
         }
         let state = self.sessions.get(&session);
         let account = state.and_then(|s| s.account);
-        let version = state.map_or(ClientVersion::DEFAULT_CLASSIC_UO, |s| s.client_version);
         let name = appearance::tidy_name(&request.name);
 
         let Some(id) = account else {
@@ -668,7 +667,7 @@ impl ShardState {
             return;
         };
 
-        let look = appearance::settle_look(&request, version);
+        let look = appearance::settle_look(&request);
         let healer = look
             .skills
             .iter()

@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-11)
 - **Amends:** [RFC-0012](0012-accounts-and-characters.md) §4 (five slots; a character is made on the creation screen, not on the first `0x5D`)
-- **Amended by:** [RFC-0015](0015-skills.md) §2 (the starting skills chosen on the screen are kept), [RFC-0036](0036-clients-served.md) §1 (no client older than 7.0.18 reaches the creation screen)
+- **Amended by:** [RFC-0015](0015-skills.md) §2 (the starting skills chosen on the screen are kept), [RFC-0036](0036-clients-served.md) §1 (no client older than 7.0.18 reaches the creation screen; races are read as from 7.0.0)
 - **Owner:** `uo-world` (creation screen handlers, appearance rules), `uo-ecsr` (`CharacterLook`, `DeleteCharacter`), `uo-protocol` (`0x00`/`0xF8`, `0x83`, `0x85`, `0x86`, `0x53`, `0x2E`), `uo-db` (op-log code 107)
 - **Depends on:** RFC-0012 (accounts and characters), RFC-0008 (op-log)
 
@@ -27,6 +27,9 @@ RFC-0012 bound one character to each account. Its first `0x5D` made the characte
 - The name is tidied (trimmed, single spaces) and must be 2 to 16 ASCII letters in at most three words. Otherwise `0x53` popup `NameInvalid` (`0x0A`). A name another character on the shard already has, ignoring case, gets `CharacterExists` (`0x02`). After a popup the client goes back to the login screen.
 - The look is settled by `appearance::settle_look`, so a tampered client can only make what the real screen could:
   - Race and sex come from one byte: female when odd; from 7.0.0.0 on, `0..4` are human and other races follow in pairs; older clients count every race in pairs. Bodies: human `0x190`/`0x191`, elf `0x25D`/`0x25E`, gargoyle `0x29A`/`0x29B`.
+
+    > Amended by [RFC-0036](0036-clients-served.md) §1: every client the shard serves counts races as from 7.0.0, so `settle_look` takes no version.
+
   - Skin and hair hues are clipped to the race's range or list; clothes hues to the dye range `2..=1001`. The skin hue gets `0x8000`.
   - Hair, beards and horns outside the race and sex's list are dropped (bald, no beard). Women and elves get no beard.
   - Stats are kept when each is `10..=60` and they add up to 90 (four skills) or 80 (three); otherwise 10 each.

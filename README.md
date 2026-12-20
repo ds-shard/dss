@@ -1,6 +1,6 @@
 # notatree-uo
 
-A modular **Ultima Online** server emulator built in **Rust + Flecs v4 (`flecs_ecs`)** for custom RPG shards, designed around **ECSR ("Not-a-Tree" Entity-Component-System-Relationships)** instead of legacy OOP inheritance hierarchies, targeting **ClassicUO** and wire-compatible clients.
+A modular **Ultima Online** server emulator built in **Rust + Flecs v4 (`flecs_ecs`)** for custom RPG shards, designed around **ECSR ("Not-a-Tree" Entity-Component-System-Relationships)** instead of legacy OOP inheritance hierarchies, targeting **ClassicUO** and the project's Rust client **GUO**.
 
 ## Architecture
 
@@ -71,12 +71,6 @@ For automated testers (the headless clients of notatree-cuo RFC-0002), a config 
 ### Client & Agent One-Liners (after `cargo run -p uo-server ...`)
 
 ```bash
-# CrossUO (GUI on asteria, unencrypted local shard)
-crossuo -s 127.0.0.1 -p 2593 -l test -w test --autologin 1 --fastlogin 1 --nocrypt
-
-# CrossUO (headless + packet hex-dump for protocol debugging)
-crossuo --headless --packet-dump -s 127.0.0.1 -p 2593 -l test -w test --autologin 1 --nocrypt
-
 # Anima: one-shot login + 3s perception probe
 anima-login 127.0.0.1 2593 animatest animatest
 

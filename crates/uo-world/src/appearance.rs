@@ -8,7 +8,7 @@
 
 use uo_ecsr::{CharacterLook, Stats, WornLook};
 use uo_protocol::{CharacterCreation, LoginPopup};
-use uo_types::{ClientVersion, Layer, SKILL_COUNT};
+use uo_types::{Layer, SKILL_COUNT};
 
 use crate::containers::BACKPACK;
 
@@ -40,8 +40,8 @@ enum Race {
 }
 
 /// Settles a creation request into a look the shard allows.
-pub(crate) fn settle_look(request: &CharacterCreation, version: ClientVersion) -> CharacterLook {
-    let (race, female) = race_and_sex(request.gender_race, version);
+pub(crate) fn settle_look(request: &CharacterCreation) -> CharacterLook {
+    let (race, female) = race_and_sex(request.gender_race);
     let body = match (race, female) {
         (Race::Human, false) => 0x0190,
         (Race::Human, true) => 0x0191,
@@ -156,18 +156,14 @@ fn settle_skills(request: &CharacterCreation) -> Vec<(u8, u16)> {
         .collect()
 }
 
-/// Reads the race and sex the screen packs into one byte. Clients from 7.0.0.0 on count humans
-/// as `0..4` and the other races in pairs after them; older ones count every race in pairs.
-fn race_and_sex(gender_race: u8, version: ClientVersion) -> (Race, bool) {
+/// Reads the race and sex the screen packs into one byte. The clients the shard serves (from
+/// `7.0.18.0`, RFC-0036) count humans as `0..4` and the other races in pairs after them.
+fn race_and_sex(gender_race: u8) -> (Race, bool) {
     let female = gender_race % 2 == 1;
-    let index = if version.stygian_abyss() {
-        if gender_race < 4 {
-            0
-        } else {
-            gender_race / 2 - 1
-        }
+    let index = if gender_race < 4 {
+        0
     } else {
-        gender_race / 2
+        gender_race / 2 - 1
     };
     let race = match index {
         1 => Race::Elf,
@@ -334,13 +330,10 @@ mod tests {
     #[test]
     fn a_fighter_starts_with_the_weapon_of_its_best_fighting_skill() {
         let weapon = |skills: Vec<(u8, u8)>| {
-            let look = settle_look(
-                &CharacterCreation {
-                    skills,
-                    ..request()
-                },
-                ClientVersion::DEFAULT_CLASSIC_UO,
-            );
+            let look = settle_look(&CharacterCreation {
+                skills,
+                ..request()
+            });
             look.worn
                 .iter()
                 .find(|w| w.layer == Layer::OneHanded)
@@ -379,7 +372,7 @@ mod tests {
 
     #[test]
     fn a_woman_keeps_her_choices_but_never_a_beard() {
-        let look = settle_look(&request(), ClientVersion::DEFAULT_CLASSIC_UO);
+        let look = settle_look(&request());
         assert_eq!(look.body, 0x0191);
         assert_eq!(look.hue, 1010 | 0x8000);
         assert_eq!(
@@ -426,7 +419,7 @@ mod tests {
         asked.beard_hue = 0x4000 | 2000;
         asked.pants_hue = 0;
         asked.strength = 61;
-        let look = settle_look(&asked, ClientVersion::DEFAULT_CLASSIC_UO);
+        let look = settle_look(&asked);
         assert_eq!(look.body, 0x0190);
         assert_eq!(look.hue, 1002 | 0x8000);
         assert_eq!(look.stats.str_val, 10, "an unfair spread gets 10 each");
@@ -488,16 +481,12 @@ mod tests {
     }
 
     #[test]
-    fn races_follow_the_client_version() {
+    fn humans_take_0_to_3_and_the_other_races_follow_in_pairs() {
         let mut asked = request();
-        asked.gender_race = 4; // modern: male elf; old: male gargoyle
-        assert_eq!(
-            settle_look(&asked, ClientVersion::DEFAULT_CLASSIC_UO).body,
-            0x025D
-        );
-        assert_eq!(settle_look(&asked, ClientVersion::CV_6060).body, 0x029A);
-        asked.gender_race = 7; // modern: female gargoyle, with no clothes
-        let gargoyle = settle_look(&asked, ClientVersion::DEFAULT_CLASSIC_UO);
+        asked.gender_race = 4; // male elf
+        assert_eq!(settle_look(&asked).body, 0x025D);
+        asked.gender_race = 7; // female gargoyle, with no clothes
+        let gargoyle = settle_look(&asked);
         assert_eq!(gargoyle.body, 0x029B);
         assert_eq!(
             gargoyle.worn,

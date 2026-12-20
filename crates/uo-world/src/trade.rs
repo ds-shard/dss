@@ -223,7 +223,6 @@ impl ShardState {
             let Some(&to) = self.serial_to_session.get(&who.serial) else {
                 continue;
             };
-            let grid = self.version_of(to).container_grid_lines();
             let mine = Trades::container(id, side);
             let theirs = Trades::container(id, 1 - side);
             for (container, owner) in [(theirs, other.serial), (mine, who.serial)] {
@@ -237,7 +236,7 @@ impl ShardState {
                     container: owner,
                     hue: 0,
                 };
-                self.send_packet(to, ServerPacket::ContainerItem { item, grid })
+                self.send_packet(to, ServerPacket::ContainerItem { item, grid: true })
                     .await;
             }
             self.send_packet(
@@ -308,9 +307,7 @@ impl ShardState {
         if weight::carried(&self.world, mobile) != carried_before {
             self.send_status(session, mobile, mobile).await;
         }
-        if self.version_of(session).container_grid_lines() {
-            self.send_packet(session, ServerPacket::DropAck).await;
-        }
+        self.send_packet(session, ServerPacket::DropAck).await;
     }
 
     /// `0x25` of an offered item in its box, to both players.
@@ -338,9 +335,14 @@ impl ShardState {
             hue,
         };
         for to in self.trade_sessions(id) {
-            let grid = self.version_of(to).container_grid_lines();
-            self.send_packet(to, ServerPacket::ContainerItem { item: entry, grid })
-                .await;
+            self.send_packet(
+                to,
+                ServerPacket::ContainerItem {
+                    item: entry,
+                    grid: true,
+                },
+            )
+            .await;
         }
     }
 

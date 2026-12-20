@@ -20,4 +20,5 @@ An RFC here already plays the role an ADR (Architecture Decision Record) plays e
 | :--- | :--- |
 | [social-world.md](social-world.md) | Everything social as entities, tiers of protagonism, crises, collectives and chroniclers |
 | [basic-uo-parity.md](basic-uo-parity.md) | What the shard still lacks to play as a basic UO, in fronts ordered by value |
+| [ideas.md](ideas.md) | The owner's ideas not yet designed: monster paperdolls, items as interface, fog of war, a web of 150+ skills, weapon reach, keyboard shortcuts |
 | [gdd/README.md](gdd/README.md) | Documento vivo de Game Design (Typst): visão, pilares, MDA, loops, sistemas, roadmap, riscos e rastreabilidade |
