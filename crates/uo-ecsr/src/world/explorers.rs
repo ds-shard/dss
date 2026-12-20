@@ -129,11 +129,7 @@ impl EcsrWorld {
     #[must_use]
     pub fn downed_mobiles(&self) -> Vec<Serial> {
         let mut out = Vec::new();
-        self.world
-            .query::<(&SerialComponent, &Downed)>()
-            .with(MobileTag::id())
-            .build()
-            .each(|(serial, _)| out.push(serial.0));
+        self.queries.downed.each(|(serial, _)| out.push(serial.0));
         out.sort_unstable();
         out
     }

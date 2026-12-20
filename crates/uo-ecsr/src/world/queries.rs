@@ -16,7 +16,7 @@
 
 use crate::components::{
     Body, ChronicleEntry, ClaimRecord, Collective, ContainedIn, ControlledBy, Creature, Crisis,
-    EquipSlot, EquippedBy, HeldBy, ItemTag, MaterialState, Mind, MirrorSpirit, MobileTag,
+    Downed, EquipSlot, EquippedBy, HeldBy, ItemTag, MaterialState, Mind, MirrorSpirit, MobileTag,
     PlayerCharacter, Poisoned, Position, SerialComponent, Targeting, TerrainMark, Vitals,
 };
 use flecs_ecs::prelude::*;
@@ -52,6 +52,8 @@ pub(crate) struct CachedQueries {
     pub(crate) fighters: Serials,
     /// Poisoned mobiles (RFC-0029).
     pub(crate) poisoned: Each<Poisoned>,
+    /// Knocked-out mobiles (RFC-0033 §6): the wake planner.
+    pub(crate) downed: Each<Downed>,
     /// Items with their graphic, for corpse decay (RFC-0023 §6).
     pub(crate) item_bodies: Each<Body>,
     /// Mobiles with their pools, for regeneration (RFC-0023 §7).
@@ -104,6 +106,7 @@ impl CachedQueries {
                 .set_cached()
                 .build(),
             poisoned: world.query().with(MobileTag::id()).set_cached().build(),
+            downed: world.query().with(MobileTag::id()).set_cached().build(),
             item_bodies: world.query().with(ItemTag::id()).set_cached().build(),
             mobile_vitals: world.query().with(MobileTag::id()).set_cached().build(),
             characters: world.query().set_cached().build(),
@@ -151,6 +154,8 @@ mod tests {
         ("world/social.rs", "collect_subject_pair_relations"),
         // `InspectClaim`, on demand.
         ("world/documents.rs", "inspect_claim"),
+        // One explorer's kill counts, sourced from it: a lookup, not a scan (RFC-0033).
+        ("world/explorers.rs", "species_kill_counts"),
     ];
 
     /// Every `.query::<` in the crate's sources lies in this file or in a [`COLD_QUERIES`]
