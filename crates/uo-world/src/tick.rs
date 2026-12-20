@@ -183,7 +183,8 @@ impl ShardState {
     }
 
     /// Runs one simulation tick: applies every queued event in arrival order, then advances
-    /// the Flecs world by the fixed `dt_secs` (RFC-0008 §2).
+    /// the Flecs world by the fixed `dt_secs` (RFC-0008 §2) and applies what its systems
+    /// planned (RFC-0033 §4.3).
     ///
     /// Each step is timed as a named phase of [`ShardMetrics::phases_us`] (RFC-0022); a new
     /// step gets a phase of its own.
@@ -228,12 +229,23 @@ impl ShardState {
         self.metrics.lap("chemistry", &mut lap);
         self.run_minds().await;
         self.metrics.lap("minds", &mut lap);
-        self.world.progress(dt_secs);
+        // The systems plan for the tick their commands are applied at (`CommandRules::tick`).
+        self.world.progress(self.tick.saturating_add(1), dt_secs);
         self.metrics.lap("progress", &mut lap);
+        self.run_planned();
+        self.metrics.lap("planned", &mut lap);
         self.tick += 1;
         self.flush_tick();
         self.metrics.lap("oplog", &mut lap);
         self.metrics.finish_tick(start);
+    }
+
+    /// Applies what the Flecs systems planned during `progress` (RFC-0033 §4.3), in the
+    /// serial order they come in, each through [`Self::apply_command`] so it is logged.
+    pub(crate) fn run_planned(&mut self) {
+        for command in self.world.drain_pending_commands() {
+            let _ = self.apply_command(command);
+        }
     }
 
     pub(crate) async fn run_chemistry(&mut self) {
