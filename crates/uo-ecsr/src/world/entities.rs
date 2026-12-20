@@ -182,7 +182,9 @@ impl EcsrWorld {
             .remove(&serial)
             .ok_or(EcsrError::UnknownSerial(serial))?;
         self.world.entity_from_id(id).destruct();
-        self.grid.remove(serial);
+        // The observers saw every component go while the entity was still readable, so they
+        // cannot tell a despawn from a removal: drop the entry here (RFC-0033 §4.2).
+        self.grid.update(|grid| grid.remove(serial));
         Ok(())
     }
 
@@ -351,37 +353,6 @@ impl EcsrWorld {
                 .get(name)
                 .copied()
                 .ok_or_else(|| EcsrError::InvalidFact(format!("unknown prefab {name}"))),
-        }
-    }
-
-    /// The single choke-point keeping the [`SpatialGrid`] in step with the ECS: an entity is
-    /// indexed exactly when it has a `Position`, a facet, no container, wearer or holder, and
-    /// is not an offline [`PlayerCharacter`].
-    pub(crate) fn sync_grid(&mut self, serial: Serial, id: Entity) {
-        let view = self.world.entity_from_id(id);
-        let parented = view.has((ContainedIn::id(), flecs::Wildcard::id()))
-            || view.has((EquippedBy::id(), flecs::Wildcard::id()))
-            || view.has((HeldBy::id(), flecs::Wildcard::id()))
-            || view.has((RiddenBy::id(), flecs::Wildcard::id()))
-            || view
-                .try_get::<&PlayerCharacter>(|c| !c.online)
-                .unwrap_or(false);
-        let kind = if view.has(MobileTag::id()) {
-            Some(GridKind::Mobile)
-        } else if view.has(ItemTag::id()) {
-            Some(GridKind::Item)
-        } else {
-            None
-        };
-        let pos = view.try_get::<&Position>(|p| p.0);
-        let facet = self.facet_of_entity(id);
-        match (parented, kind, facet, pos) {
-            (false, Some(kind), Some(facet), Some(pos)) => {
-                self.grid.insert(serial, kind, facet, pos);
-            }
-            _ => {
-                self.grid.remove(serial);
-            }
         }
     }
 

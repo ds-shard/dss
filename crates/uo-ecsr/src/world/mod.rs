@@ -13,8 +13,10 @@ mod items;
 mod minds;
 mod mirror;
 mod mobiles;
+mod observers;
 mod persistence;
 mod prefabs;
+mod queries;
 mod skills;
 mod social;
 use entities::{
@@ -51,7 +53,8 @@ use crate::snapshot::{
     PrefabSnapshot, RelationData, RelationKind, RelationTarget, SNAPSHOT_FORMAT_VERSION,
     SerialCursors, SnapshotComponent, SnapshotEntity, SnapshotRelation, WorldSnapshot,
 };
-use crate::spatial::{GridKind, SpatialGrid};
+use crate::spatial::SharedGrid;
+use queries::CachedQueries;
 
 /// Errors produced by ECSR world operations.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -682,13 +685,17 @@ pub fn is_valid_prefab_name(name: &str) -> bool {
 
 /// Flecs v4 ECSR world encapsulating all entities, relationships, prefabs, and serial lookups.
 pub struct EcsrWorld {
+    /// Hot-path queries, built once (RFC-0033 §4.1). Declared before `world` so they drop
+    /// first: Flecs refuses to free a world that queries still reference.
+    pub(crate) queries: CachedQueries,
     pub(crate) world: World,
     pub(crate) serials: SerialAllocator,
     pub(crate) by_serial: BTreeMap<Serial, Entity>,
     pub(crate) facets: BTreeMap<Facet, Entity>,
     pub(crate) factions: BTreeMap<String, Entity>,
     pub(crate) prefabs: BTreeMap<String, Entity>,
-    pub(crate) grid: SpatialGrid,
+    /// Kept current by the observers of [`observers`] (RFC-0033 §4.2).
+    pub(crate) grid: SharedGrid,
     /// Facts emitted since the last drain; `None` while recording is off.
     pub(crate) facts: Option<Vec<Fact>>,
 }
@@ -851,14 +858,17 @@ impl EcsrWorld {
             prefabs.insert(key.to_string(), id);
         }
 
+        let grid = SharedGrid::new();
+        observers::observe_grid(&world, &grid, &facets);
         Self {
+            queries: CachedQueries::new(&world),
             world,
             serials: SerialAllocator::new(),
             by_serial: BTreeMap::new(),
             facets,
             factions: BTreeMap::new(),
             prefabs,
-            grid: SpatialGrid::new(),
+            grid,
             facts: None,
         }
     }
@@ -923,9 +933,8 @@ impl EcsrWorld {
                         "spawn of {serial} from unknown prefab {name}"
                     )));
                 }
-                let id = self.spawn_entity(serial, *mobile, prefab.as_deref());
+                self.spawn_entity(serial, *mobile, prefab.as_deref());
                 self.serials.observe(serial);
-                self.sync_grid(serial, id);
             }
             Fact::SpawnSocial { serial, prefab } => {
                 let serial = *serial;
@@ -941,20 +950,17 @@ impl EcsrWorld {
                         "social spawn of {serial} from unknown prefab {name}"
                     )));
                 }
-                let id = self.spawn_social_entity(serial, prefab.as_deref());
+                self.spawn_social_entity(serial, prefab.as_deref());
                 self.serials.observe(serial);
-                self.sync_grid(serial, id);
             }
             Fact::Despawn { serial } => self.despawn_entity(*serial)?,
             Fact::SetComponent { serial, component } => {
                 let id = self.lookup_id(*serial)?;
                 self.set_component(*serial, id, component.clone());
-                self.sync_grid(*serial, id);
             }
             Fact::RemoveComponent { serial, kind } => {
                 let id = self.lookup_id(*serial)?;
                 self.remove_component(*serial, id, *kind);
-                self.sync_grid(*serial, id);
             }
             Fact::AddRelation(relation) => {
                 validate_relation_data(relation.kind, relation.data)
@@ -962,13 +968,11 @@ impl EcsrWorld {
                 let id = self.lookup_id(relation.subject)?;
                 let target = self.resolve_target(&relation.target)?;
                 self.relate_with_data(relation.subject, id, relation.kind, target, relation.data);
-                self.sync_grid(relation.subject, id);
             }
             Fact::RemoveRelation(relation) => {
                 let id = self.lookup_id(relation.subject)?;
                 let target = self.resolve_target(&relation.target)?;
                 remove_relation(self.world.entity_from_id(id), relation.kind, target);
-                self.sync_grid(relation.subject, id);
             }
             Fact::DefineFaction { name } => {
                 self.ensure_faction(name);
@@ -998,13 +1002,7 @@ impl EcsrWorld {
             serials: self.by_serial.len(),
             in_grid: self.grid.len(),
             prefabs: self.prefabs.len(),
-            creatures: usize::try_from(
-                self.world
-                    .query::<(&SerialComponent, &Creature)>()
-                    .build()
-                    .count(),
-            )
-            .unwrap_or(0),
+            creatures: usize::try_from(self.queries.creatures.count()).unwrap_or(0),
             tables: usize::try_from(info.table_count).unwrap_or(0),
             pair_ids: usize::try_from(info.pair_id_count).unwrap_or(0),
             component_ids: usize::try_from(info.component_id_count).unwrap_or(0),

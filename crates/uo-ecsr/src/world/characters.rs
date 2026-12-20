@@ -57,7 +57,6 @@ impl EcsrWorld {
                 online: false,
             }),
         );
-        self.sync_grid(serial, id);
         Ok(serial)
     }
 
@@ -86,7 +85,6 @@ impl EcsrWorld {
                     ..character
                 }),
             );
-            self.sync_grid(mobile, id);
         }
         Ok(())
     }
@@ -104,9 +102,8 @@ impl EcsrWorld {
     #[must_use]
     pub fn characters(&self) -> Vec<(Serial, PlayerCharacter)> {
         let mut out = Vec::new();
-        self.world
-            .query::<(&SerialComponent, &PlayerCharacter)>()
-            .build()
+        self.queries
+            .characters
             .each(|(serial, character)| out.push((serial.0, *character)));
         out.sort_by_key(|(serial, _)| *serial);
         out

@@ -56,9 +56,8 @@ impl EcsrWorld {
     #[must_use]
     pub fn chronicle_entries(&self) -> Vec<(Serial, ChronicleEntry)> {
         let mut out = Vec::new();
-        self.world
-            .query::<(&SerialComponent, &ChronicleEntry)>()
-            .build()
+        self.queries
+            .chronicle_entries
             .each(|(serial, entry)| out.push((serial.0, entry.clone())));
         out.sort_by_key(|(serial, _)| *serial);
         out
