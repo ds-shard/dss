@@ -676,6 +676,10 @@ mod tests {
             .knock_out(ann, Some(grub), 0, DOWNED_TICKS)
             .expect("falls");
         assert_eq!(world.combatants(), Vec::new(), "both let go");
+        world
+            .set_combatant(grub, Some(ann))
+            .expect("grub may aim at her to execute her");
+        world.set_combatant(grub, None).expect("and let go");
         assert_eq!(
             refusal(world.set_combatant(ann, Some(grub)).expect_err("down")),
             DungeonRefusal::Downed(ann)

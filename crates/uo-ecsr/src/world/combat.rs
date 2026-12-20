@@ -25,7 +25,8 @@ impl EcsrWorld {
     /// # Errors
     ///
     /// Returns an error if `mobile` or `target` is not a mobile in this world, if `target` is
-    /// `mobile` itself, if `target` has no hits left, or if `target` is a ridden mount.
+    /// `mobile` itself, if `target` has no hits left and is not downed (an execution aims at
+    /// a downed explorer), or if `target` is a ridden mount.
     pub fn set_combatant(
         &mut self,
         mobile: Serial,
@@ -45,7 +46,9 @@ impl EcsrWorld {
                 if self.ridden_by(target).is_some() {
                     return Err(EcsrError::AlreadyMounted(target));
                 }
-                if self.vitals_of(target)?.hits == 0 {
+                // A downed explorer has no hits but can still be aimed at, to be executed
+                // (RFC-0033 §6.1).
+                if self.vitals_of(target)?.hits == 0 && self.downed(target).is_none() {
                     return Err(EcsrError::NoHitsLeft(target));
                 }
                 if self.mobile_snapshot(target)?.notoriety == Notoriety::Invulnerable {
