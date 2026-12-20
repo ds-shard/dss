@@ -12,6 +12,7 @@ mod inn_temple;
 mod items;
 mod knockout;
 mod labyrinth;
+mod miasma;
 mod movement;
 mod persistence;
 mod pets;

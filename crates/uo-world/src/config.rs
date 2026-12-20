@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use uo_data::ClientData;
+use uo_data::{ClientData, RafdoniaTerrain};
 use uo_db::Retention;
 use uo_net::NetConfig;
 use uo_types::{Facet, Point3D};
@@ -46,6 +46,10 @@ pub struct ShardConfig {
     /// Client terrain (map, statics, tiledata). `None` keeps the legacy flat world where every
     /// step is accepted at constant Z.
     pub terrain: Option<Arc<ClientData>>,
+    /// The island of Rafdonia when it is the land of facet 0 (RFC-0033 §1), as
+    /// [`crate::open_rafdonia`] mounts it in [`Self::terrain`]. Its miasma dims the view of
+    /// whoever stands in a grey cell. `None` by default.
+    pub rafdonia: Option<Arc<RafdoniaTerrain>>,
     /// SQLite world database. When set, the world is loaded from it at boot, autosaved every
     /// [`Self::autosave_interval`] and saved on shutdown.
     pub db_path: Option<PathBuf>,
@@ -101,6 +105,7 @@ impl Default for ShardConfig {
             dev_accept_any_auth: true,
             auto_create_accounts: true,
             terrain: None,
+            rafdonia: None,
             db_path: None,
             autosave_interval: Duration::from_secs(300),
             spawn: (Facet::Felucca, DEFAULT_SPAWN_POS),

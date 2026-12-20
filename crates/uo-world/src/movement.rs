@@ -130,6 +130,7 @@ impl ShardState {
                 if let Some(before) = pos_before {
                     self.warn_murderer_entering(serial, before, &snapshot).await;
                 }
+                self.send_light(session, &snapshot).await;
                 self.send_music(session, &snapshot).await;
                 self.resurrect_near_ankh(serial).await;
                 if let Some(gate) = moongates::at(snapshot.facet, snapshot.pos) {
