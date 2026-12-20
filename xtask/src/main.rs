@@ -429,8 +429,8 @@ const MAX_SOURCE_LINES: usize = 2_000;
 /// Files that were already past [`MAX_SOURCE_LINES`] when the limit came in, each with the most
 /// lines it may hold. A ceiling only goes down: split the file by system, then lower or drop it.
 const SOURCE_SIZE_CEILINGS: [(&str, usize); 5] = [
-    ("crates/uo-db/src/mapping.rs", 2_175),
-    ("crates/uo-db/src/oplog.rs", 4_277),
+    ("crates/uo-db/src/mapping.rs", 2_031),
+    ("crates/uo-db/src/oplog.rs", 4_044),
     ("crates/uo-protocol/src/packets.rs", 5_965),
     ("crates/uo-server/src/main.rs", 2_080),
     ("crates/uo-world/src/minds.rs", 2_257),
