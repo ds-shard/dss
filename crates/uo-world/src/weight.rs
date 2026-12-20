@@ -90,6 +90,27 @@ pub(crate) fn gold_piles(world: &EcsrWorld, container: Serial) -> Vec<(Serial, u
     piles
 }
 
+/// The magic stone piles inside `container`, however deep, with their units (RFC-0033 §3.1).
+pub(crate) fn stone_piles(world: &EcsrWorld, container: Serial) -> Vec<(Serial, u16)> {
+    let mut piles = Vec::new();
+    let mut stack = vec![(container, 0)];
+    while let Some((at, depth)) = stack.pop() {
+        if depth > MAX_DEPTH {
+            continue;
+        }
+        for item in world.items_in_container(at).unwrap_or_default() {
+            if world.is_magic_stone(item)
+                && let Ok(pile) = world.item_stack(item)
+            {
+                piles.push((item, pile.amount.max(1)));
+            }
+            stack.push((item, depth + 1));
+        }
+    }
+    piles.sort_unstable();
+    piles
+}
+
 pub(crate) fn contents_weight(world: &EcsrWorld, container: Serial) -> u32 {
     let mut inside = Carried::default();
     for item in world.items_in_container(container).unwrap_or_default() {

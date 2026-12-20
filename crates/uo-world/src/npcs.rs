@@ -24,6 +24,12 @@ pub enum NpcRole {
     Vendor,
     /// Resurrects a ghost that walks within 4 tiles of it (RFC-0026 §5).
     Healer,
+    /// Lets an explorer who says "rest" and stays by it get a knockout charge back for free
+    /// (RFC-0033 §6.2).
+    Innkeeper,
+    /// Gives an explorer who says "recover" a knockout charge back for the temple's fee in
+    /// magic stones (RFC-0033 §6.2).
+    Priest,
 }
 
 impl NpcRole {
@@ -34,6 +40,8 @@ impl NpcRole {
             Self::Banker => "banker",
             Self::Vendor => "vendor",
             Self::Healer => "healer",
+            Self::Innkeeper => "innkeeper",
+            Self::Priest => "priest",
         }
     }
 
@@ -44,6 +52,8 @@ impl NpcRole {
             "banker" => Some(Self::Banker),
             "vendor" => Some(Self::Vendor),
             "healer" => Some(Self::Healer),
+            "innkeeper" => Some(Self::Innkeeper),
+            "priest" => Some(Self::Priest),
             _ => None,
         }
     }
@@ -55,6 +65,8 @@ impl NpcRole {
             Self::Banker => "the banker",
             Self::Vendor => "the vendor",
             Self::Healer => "the healer",
+            Self::Innkeeper => "the innkeeper",
+            Self::Priest => "the priest",
         }
     }
 }

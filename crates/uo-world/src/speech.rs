@@ -49,6 +49,8 @@ impl ShardState {
             self.hear_buyer(session, serial, &text).await;
             self.hear_seller(session, serial, &text).await;
             self.hear_pets(session, serial, &text).await;
+            self.hear_priest(serial, &text).await;
+            self.hear_innkeeper(serial, &text).await;
         }
     }
 
