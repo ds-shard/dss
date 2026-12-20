@@ -1,0 +1,200 @@
+//! Op-log JSON of essence commands (RFC-0033 §3; codes `320..=329`).
+
+use serde::{Deserialize, Serialize};
+use uo_ecsr::{CommandRejection, GameCommand};
+use uo_types::Facet;
+
+use super::{CommandKind, CommandRecord, OpContext, RESULT_OK, parse_payload};
+use crate::error::DbError;
+use crate::mapping::{EssencePropsJson, PointJson, parse_serial};
+
+/// `{"name": "Essence_Goblin_Green", "props": {..}, "graphic": 7961, "hue": 68, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DefineEssenceJson {
+    name: String,
+    props: EssencePropsJson,
+    graphic: u16,
+    hue: u16,
+    result: String,
+}
+
+/// `{"prefab": "Essence_Goblin_Green", "facet": 1, "pos": {..}, "expires_tick": 5000,
+/// "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SpawnEssenceDropJson {
+    prefab: String,
+    facet: u8,
+    pos: PointJson,
+    expires_tick: u64,
+    result: String,
+}
+
+/// `{"explorer": "0x00000001", "essence": "0x40000002", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AbsorbEssenceJson {
+    explorer: String,
+    essence: String,
+    result: String,
+}
+
+/// `{"explorer": "0x00000001", "essence": "0x40000002", "delta": 25, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AdvanceEssenceTamingJson {
+    explorer: String,
+    essence: String,
+    delta: u16,
+    result: String,
+}
+
+/// `{"explorer": "0x00000001", "essence": "0x40000002", "temple_fee": 40, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RemoveEssenceJson {
+    explorer: String,
+    essence: String,
+    temple_fee: u32,
+    result: String,
+}
+
+/// The payload of an essence command, `result` being its stored outcome.
+pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Result<Vec<u8>> {
+    match command {
+        GameCommand::DefineEssence {
+            name,
+            props,
+            graphic,
+            hue,
+        } => serde_json::to_vec(&DefineEssenceJson {
+            name: name.clone(),
+            props: EssencePropsJson::of(props),
+            graphic: *graphic,
+            hue: *hue,
+            result,
+        }),
+        GameCommand::SpawnEssenceDrop {
+            prefab,
+            facet,
+            pos,
+            expires_tick,
+        } => serde_json::to_vec(&SpawnEssenceDropJson {
+            prefab: prefab.clone(),
+            facet: facet.id(),
+            pos: (*pos).into(),
+            expires_tick: *expires_tick,
+            result,
+        }),
+        GameCommand::AbsorbEssence { explorer, essence } => {
+            serde_json::to_vec(&AbsorbEssenceJson {
+                explorer: explorer.to_string(),
+                essence: essence.to_string(),
+                result,
+            })
+        }
+        GameCommand::AdvanceEssenceTaming {
+            explorer,
+            essence,
+            delta,
+        } => serde_json::to_vec(&AdvanceEssenceTamingJson {
+            explorer: explorer.to_string(),
+            essence: essence.to_string(),
+            delta: *delta,
+            result,
+        }),
+        GameCommand::RemoveEssence {
+            explorer,
+            essence,
+            temple_fee,
+        } => serde_json::to_vec(&RemoveEssenceJson {
+            explorer: explorer.to_string(),
+            essence: essence.to_string(),
+            temple_fee: *temple_fee,
+            result,
+        }),
+        other => Err(serde::ser::Error::custom(format_args!(
+            "{other:?} is not an essence command"
+        ))),
+    }
+}
+
+/// Rebuilds the essence command stored under `kind`.
+pub(super) fn decode(
+    kind: CommandKind,
+    payload: &[u8],
+    context: OpContext,
+) -> Result<CommandRecord, DbError> {
+    let serial =
+        |text: &str| parse_serial(text, &context.to_string()).map_err(|err| context.wrap(err));
+    let outcome = |code: &str| -> Result<Result<(), CommandRejection>, DbError> {
+        if code == RESULT_OK {
+            return Ok(Ok(()));
+        }
+        CommandRejection::parse(code)
+            .map(Err)
+            .ok_or_else(|| context.error(format_args!("unknown command result {code:?}")))
+    };
+    let (command, result) = match kind {
+        CommandKind::DefineEssence => {
+            let json: DefineEssenceJson = parse_payload(payload, context)?;
+            let props = json
+                .props
+                .props(&context.to_string())
+                .map_err(|err| context.wrap(err))?;
+            let command = GameCommand::DefineEssence {
+                name: json.name,
+                props,
+                graphic: json.graphic,
+                hue: json.hue,
+            };
+            (command, json.result)
+        }
+        CommandKind::SpawnEssenceDrop => {
+            let json: SpawnEssenceDropJson = parse_payload(payload, context)?;
+            let facet = Facet::from_id(json.facet)
+                .ok_or_else(|| context.error(format_args!("unknown facet {}", json.facet)))?;
+            let command = GameCommand::SpawnEssenceDrop {
+                prefab: json.prefab,
+                facet,
+                pos: json.pos.into(),
+                expires_tick: json.expires_tick,
+            };
+            (command, json.result)
+        }
+        CommandKind::AbsorbEssence => {
+            let json: AbsorbEssenceJson = parse_payload(payload, context)?;
+            let command = GameCommand::AbsorbEssence {
+                explorer: serial(&json.explorer)?,
+                essence: serial(&json.essence)?,
+            };
+            (command, json.result)
+        }
+        CommandKind::AdvanceEssenceTaming => {
+            let json: AdvanceEssenceTamingJson = parse_payload(payload, context)?;
+            let command = GameCommand::AdvanceEssenceTaming {
+                explorer: serial(&json.explorer)?,
+                essence: serial(&json.essence)?,
+                delta: json.delta,
+            };
+            (command, json.result)
+        }
+        CommandKind::RemoveEssence => {
+            let json: RemoveEssenceJson = parse_payload(payload, context)?;
+            let command = GameCommand::RemoveEssence {
+                explorer: serial(&json.explorer)?,
+                essence: serial(&json.essence)?,
+                temple_fee: json.temple_fee,
+            };
+            (command, json.result)
+        }
+        other => {
+            return Err(context.error(format_args!("{other:?} is not an essence command")));
+        }
+    };
+    Ok(CommandRecord {
+        command,
+        result: outcome(&result)?,
+    })
+}

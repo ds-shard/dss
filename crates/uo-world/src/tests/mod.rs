@@ -4,6 +4,7 @@
 mod combat;
 mod crafting;
 mod creatures;
+mod essences;
 mod explorers;
 mod healing;
 mod items;

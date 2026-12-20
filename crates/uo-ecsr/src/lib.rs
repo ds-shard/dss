@@ -19,19 +19,20 @@ pub use command::{
     ItemMade, MindAction, NewStack, SocialRelation, TradeSide, UnitsTaken, WornLook,
 };
 pub use components::{
-    AMBIENT_TEMPERATURE_C, AlliedWith, Amount, AuthoritySeal, BLUE_CLOSES_TICKS, BackedBy, Body,
-    ChronicleEntry, ClaimRecord, Collective, CollectiveMember, CollectiveRole, CollectiveTag,
-    ContainedIn, ControlledBy, Creature, CreatureStats, Crisis, CrisisStage, CrisisTag, CycleEntry,
-    DOWNED_TICKS, DamageRange, Dead, Downed, EXECUTE_COOLDOWN_TICKS, EntangledWith, EquipSlot,
-    EquippedBy, ExecuteCooldown, ExplorerProgress, FLOOR1_EXPULSION_TICKS, Facing, FirstKill,
-    FloorRule, HUNGER_MAX, HeldBy, Hidden, HostileTo, Hue, Hunger, InFacet, IssuedBy, ItemTag,
-    KNOCKOUT_CHARGES_DEFAULT, Knows, LabyrinthCycle, LiftOrigin, MATERIAL_SCALE_MAX,
-    MURDERER_COUNT, MarkKind, MaterialProps, MaterialState, MemberOf, Mind, MindTier, MirrorPhase,
-    MirrorSpirit, MobileTag, Murders, Name, OPINION_MAX, OPINION_MIN, Opinion, Owes,
-    POISON_LEVEL_MAX, Permadead, PetOrder, PlayerCharacter, Poisoned, PortalGate, PortalKind,
-    Position, RED_CLOSES_TICKS, RED_OPENS_TICKS, RiddenBy, SerialComponent, SkillValue, Skills,
-    SpeciesKills, StatLocks, Stats, StimulusKind, Targeting, Temper, TerrainMark, TradesWith,
-    Vitals, WarMode, Weight, mount_item,
+    AMBIENT_TEMPERATURE_C, AbsorbedEssence, AlliedWith, Amount, AuthoritySeal, BLUE_CLOSES_TICKS,
+    BackedBy, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveMember, CollectiveRole,
+    CollectiveTag, ContainedIn, ControlledBy, Creature, CreatureStats, Crisis, CrisisStage,
+    CrisisTag, CycleEntry, DOWNED_TICKS, DamageRange, Dead, Downed, ESSENCE_TAMING_MAX,
+    EXECUTE_COOLDOWN_TICKS, EntangledWith, EquipSlot, EquippedBy, EssenceColor, EssenceDrop,
+    EssenceProps, ExecuteCooldown, ExplorerProgress, FLOOR1_EXPULSION_TICKS, Facing, FirstKill,
+    FloorRule, FragmentStone, GRADE_HIGHEST, GRADE_LOWEST, HUNGER_MAX, HeldBy, Hidden, HostileTo,
+    Hue, Hunger, InFacet, IssuedBy, ItemTag, KNOCKOUT_CHARGES_DEFAULT, Knows, LabyrinthCycle,
+    LiftOrigin, MATERIAL_SCALE_MAX, MURDERER_COUNT, MagicStone, MarkKind, MaterialProps,
+    MaterialState, MemberOf, Mind, MindTier, MirrorPhase, MirrorSpirit, MobileTag, Murders, Name,
+    OPINION_MAX, OPINION_MIN, Opinion, Owes, POISON_LEVEL_MAX, Permadead, PetOrder,
+    PlayerCharacter, Poisoned, PortalGate, PortalKind, Position, RED_CLOSES_TICKS, RED_OPENS_TICKS,
+    RiddenBy, SerialComponent, SkillValue, Skills, SpeciesKills, StatLocks, Stats, StimulusKind,
+    Targeting, Temper, TerrainMark, TradesWith, Vitals, WarMode, Weight, mount_item,
 };
 pub use fact::{ComponentKind, Fact};
 pub use snapshot::{

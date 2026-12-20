@@ -2,8 +2,9 @@
 
 use super::*;
 use crate::components::{
-    CycleEntry, Downed, ExecuteCooldown, ExplorerProgress, FloorRule, LabyrinthCycle, Permadead,
-    PortalGate, SpeciesKills,
+    AbsorbedEssence, CycleEntry, Downed, EssenceDrop, EssenceProps, ExecuteCooldown,
+    ExplorerProgress, FloorRule, FragmentStone, LabyrinthCycle, MagicStone, Permadead, PortalGate,
+    SpeciesKills,
 };
 
 impl EcsrWorld {
@@ -74,6 +75,11 @@ impl EcsrWorld {
             RelationKind::SpeciesKills,
             &mut relations,
             |kills| RelationData::SpeciesKills(kills.0),
+        );
+        self.collect_pair_relations::<AbsorbedEssence, _>(
+            RelationKind::AbsorbedEssence,
+            &mut relations,
+            |held| RelationData::AbsorbedEssence(*held),
         );
         relations.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
         relations.dedup();
@@ -229,6 +235,10 @@ pub(super) fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(PortalGate);
     owned!(FloorRule);
     owned!(CycleEntry);
+    owned!(EssenceProps);
+    owned!(EssenceDrop);
+    owned!(MagicStone);
+    owned!(FragmentStone);
     if view.owns(<Skills>::id())
         && let Some(value) = view.try_get::<&Skills>(|c| *c)
     {
@@ -359,6 +369,18 @@ pub(super) fn apply_components(view: EntityView<'_>, components: &[SnapshotCompo
                 view.set(c);
             }
             SnapshotComponent::CycleEntry(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::EssenceProps(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::EssenceDrop(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::MagicStone(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::FragmentStone(c) => {
                 view.set(c);
             }
         };

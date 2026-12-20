@@ -96,6 +96,11 @@ pub(crate) enum CommandKind {
     SetPortalState = 311,
     EnterPortal = 312,
     ExpelFloor = 313,
+    DefineEssence = 320,
+    SpawnEssenceDrop = 321,
+    AbsorbEssence = 322,
+    AdvanceEssenceTaming = 323,
+    RemoveEssence = 324,
 }
 
 impl CommandKind {
@@ -132,6 +137,11 @@ impl CommandKind {
             GameCommand::SetPortalState { .. } => Self::SetPortalState,
             GameCommand::EnterPortal { .. } => Self::EnterPortal,
             GameCommand::ExpelFloor { .. } => Self::ExpelFloor,
+            GameCommand::DefineEssence { .. } => Self::DefineEssence,
+            GameCommand::SpawnEssenceDrop { .. } => Self::SpawnEssenceDrop,
+            GameCommand::AbsorbEssence { .. } => Self::AbsorbEssence,
+            GameCommand::AdvanceEssenceTaming { .. } => Self::AdvanceEssenceTaming,
+            GameCommand::RemoveEssence { .. } => Self::RemoveEssence,
             GameCommand::Tire { .. } => Self::Tire,
             GameCommand::CreateCharacter { .. } => Self::CreateCharacter,
             GameCommand::LogIn { .. } => Self::LogIn,
@@ -284,6 +294,11 @@ impl CommandKind {
             311 => Self::SetPortalState,
             312 => Self::EnterPortal,
             313 => Self::ExpelFloor,
+            320 => Self::DefineEssence,
+            321 => Self::SpawnEssenceDrop,
+            322 => Self::AbsorbEssence,
+            323 => Self::AdvanceEssenceTaming,
+            324 => Self::RemoveEssence,
             _ => return None,
         })
     }

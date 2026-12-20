@@ -10,9 +10,10 @@
 use uo_types::{Facet, Serial};
 
 use crate::components::{
-    Amount, AuthoritySeal, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveRole, Creature,
-    Crisis, CycleEntry, Dead, Downed, EquipSlot, ExecuteCooldown, ExplorerProgress, Facing,
-    FloorRule, Hidden, Hue, Hunger, LabyrinthCycle, LiftOrigin, MaterialProps, MaterialState, Mind,
+    AbsorbedEssence, Amount, AuthoritySeal, Body, ChronicleEntry, ClaimRecord, Collective,
+    CollectiveRole, Creature, Crisis, CycleEntry, Dead, Downed, EquipSlot, EssenceDrop,
+    EssenceProps, ExecuteCooldown, ExplorerProgress, Facing, FloorRule, FragmentStone, Hidden, Hue,
+    Hunger, LabyrinthCycle, LiftOrigin, MagicStone, MaterialProps, MaterialState, Mind,
     MirrorSpirit, Murders, Name, Permadead, PetOrder, PlayerCharacter, Poisoned, PortalGate,
     Position, Skills, StatLocks, Stats, TerrainMark, Vitals, WarMode, Weight,
 };
@@ -103,6 +104,14 @@ pub enum SnapshotComponent {
     FloorRule(FloorRule),
     /// How an explorer entered the Labyrinth this cycle (RFC-0033 §2).
     CycleEntry(CycleEntry),
+    /// What an essence grants (RFC-0033 §3).
+    EssenceProps(EssenceProps),
+    /// An essence lying on the ground (RFC-0033 §3).
+    EssenceDrop(EssenceDrop),
+    /// A magic stone (RFC-0033 §3).
+    MagicStone(MagicStone),
+    /// A fragment stone that reads the past (RFC-0033 §3).
+    FragmentStone(FragmentStone),
 }
 
 impl SnapshotComponent {
@@ -158,11 +167,14 @@ pub enum RelationKind {
     /// `DontFragment` relation `(Explorer, SpeciesKills, SpeciesPrefab)` with
     /// [`RelationData::SpeciesKills`] (RFC-0033).
     SpeciesKills,
+    /// `DontFragment` relation `(Explorer, AbsorbedEssence, Essence)` with
+    /// [`RelationData::AbsorbedEssence`] (RFC-0033).
+    AbsorbedEssence,
 }
 
 impl RelationKind {
     /// Every relationship kind, in canonical order.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::InFacet,
         Self::ContainedIn,
         Self::EquippedBy,
@@ -183,6 +195,7 @@ impl RelationKind {
         Self::RiddenBy,
         Self::FirstKill,
         Self::SpeciesKills,
+        Self::AbsorbedEssence,
     ];
 
     /// Whether this relation carries a [`RelationData`] payload.
@@ -190,7 +203,11 @@ impl RelationKind {
     pub const fn has_data(self) -> bool {
         matches!(
             self,
-            Self::Opinion | Self::Owes | Self::CollectiveMember | Self::SpeciesKills
+            Self::Opinion
+                | Self::Owes
+                | Self::CollectiveMember
+                | Self::SpeciesKills
+                | Self::AbsorbedEssence
         )
     }
 
@@ -206,6 +223,7 @@ impl RelationKind {
                 | Self::CollectiveMember
                 | Self::FirstKill
                 | Self::SpeciesKills
+                | Self::AbsorbedEssence
         )
     }
 
@@ -233,6 +251,7 @@ impl RelationKind {
             Self::RiddenBy => "RiddenBy",
             Self::FirstKill => "FirstKill",
             Self::SpeciesKills => "SpeciesKills",
+            Self::AbsorbedEssence => "AbsorbedEssence",
         }
     }
 
@@ -254,6 +273,8 @@ pub enum RelationData {
     CollectiveMember(CollectiveRole),
     /// How many of a species an explorer has killed, for [`RelationKind::SpeciesKills`].
     SpeciesKills(u32),
+    /// How far an absorbed essence is tamed, for [`RelationKind::AbsorbedEssence`].
+    AbsorbedEssence(AbsorbedEssence),
 }
 
 impl RelationData {
@@ -265,6 +286,7 @@ impl RelationData {
             Self::Owes(_) => RelationKind::Owes,
             Self::CollectiveMember(_) => RelationKind::CollectiveMember,
             Self::SpeciesKills(_) => RelationKind::SpeciesKills,
+            Self::AbsorbedEssence(_) => RelationKind::AbsorbedEssence,
         }
     }
 }
