@@ -183,7 +183,7 @@ pub struct FragmentStone {
 
 Clara pediu números provisórios para destravar o 1º andar. Os valores abaixo são só para jogar e testar, e ficam todos em `crates/uo-world/src/floor1.rs`, que é o único lugar a mudar:
 
-* **Curva de ressonância:** `p0 = 5%`, `K = 20` (a chance dobra a cada 20 abates da espécie) e teto de 50%. A essência some após 5 min (6.000 ticks).
+* **Curva de ressonância:** `p0 = 1%` e teto de 5% (decisão de Clara, 2026-12-20); `K = 20` (a chance dobra a cada 20 abates da espécie). A essência some após 5 min (6.000 ticks).
 * **Criaturas do 1º andar:** goblin (8, 40 PV), gnomo (6, 25 PV, calmo), ghoul (5, 60 PV), lobo-lâmina (4, 70 PV) e o Deathfiend (1, 400 PV, guardião). Ficam em volta de (64, 64) na faceta do andar 1. As essências são de grau 9, exceto a do Deathfiend, de grau 8, e custam de 2 a 12 de alma.
 * **Espécie:** enquanto as criaturas não têm prefab de espécie, o abate é contado pelo prefab da essência (`Essence_Goblin_Green` etc.).
 * **Estalagem e Templo** (`crates/uo-world/src/inn_temple.rs`): o explorador diz "rest" a até 4 tiles de um estalajadeiro (`role = "innkeeper"`) e descansa por 1 dia in-game (2 h reais, 144.000 ticks) sem se afastar. Ao fim, recupera 1 carga de graça. Ele diz "recover" a até 4 tiles de um sacerdote (`role = "priest"`) e paga a taxa do Templo com as Pedras Mágicas da mochila.
