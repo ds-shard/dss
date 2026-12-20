@@ -14,9 +14,11 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use super::labyrinth::floor_facet;
+use super::observers::Facets;
 use super::*;
 use crate::command::GameCommand;
-use crate::components::{Downed, PortalGate};
+use crate::components::{Downed, FLOOR1_EXPULSION_TICKS, PortalGate, PortalKind};
 
 /// Commands the systems queued during one `progress`, each with the serial of the entity it
 /// is about (the drain order).
@@ -47,8 +49,9 @@ pub(crate) struct Systems {
 }
 
 /// Registers every planning system (RFC-0033 §4.3); `EcsrWorld::new` calls it once.
-pub(super) fn register(world: &World) -> Systems {
+pub(super) fn register(world: &World, facets: &BTreeMap<Facet, Entity>) -> Systems {
     let systems = Systems::default();
+    let facets: Facets = facets.iter().map(|(&facet, &id)| (id, facet)).collect();
 
     // A knocked-out mobile wakes by itself once its wake tick has come (RFC-0033 §6.1).
     let (clock, pending) = (Rc::clone(&systems.clock), systems.pending.clone());
@@ -83,6 +86,38 @@ pub(super) fn register(world: &World) -> Systems {
                     GameCommand::SetPortalState {
                         portal: serial.0,
                         open: due_open,
+                    },
+                );
+            }
+        });
+
+    // The first floor closes two hours into the cycle and everyone on it goes back to the
+    // Blue portal on the plaza (RFC-0033 §2.2). The Blue portal opens with the cycle, so its
+    // opening tick is the cycle's start; expelling the floor ends the cycle and takes the
+    // portals away, so the system plans it once.
+    let (clock, pending) = (Rc::clone(&systems.clock), systems.pending.clone());
+    world
+        .system_named::<(&SerialComponent, &PortalGate, &Position)>("ExpelFirstFloor")
+        .with(ItemTag::id())
+        .kind(id::<flecs::pipeline::OnUpdate>())
+        .each_entity(move |view, (serial, gate, pos)| {
+            let due = gate.opens_tick.saturating_add(FLOOR1_EXPULSION_TICKS);
+            if gate.kind != PortalKind::Blue || clock.get() < due {
+                return;
+            }
+            let Some(target) = view.target(InFacet::id(), 0).map(|t| t.id()) else {
+                return;
+            };
+            let plaza = facets
+                .iter()
+                .find_map(|&(id, facet)| (id == target).then_some(facet));
+            if let (Some(to_facet), Some(facet)) = (plaza, floor_facet(1)) {
+                pending.push(
+                    serial.0,
+                    GameCommand::ExpelFloor {
+                        facet,
+                        to_facet,
+                        to_pos: pos.0,
                     },
                 );
             }
@@ -215,5 +250,43 @@ mod tests {
                 (72_000, Some(Red), false),
             ]
         );
+    }
+
+    #[test]
+    fn the_first_floor_is_expelled_to_the_blue_portal_two_hours_in() {
+        let mut w = EcsrWorld::new();
+        let plaza = Point3D::new(100, 100, 0);
+        w.start_labyrinth_cycle(
+            LabyrinthStart {
+                cycle_id: 1,
+                plaza: Facet::Felucca,
+                blue_at: plaza,
+                red_at: Point3D::new(plaza.x + 4, plaza.y, 0),
+            },
+            0,
+        )
+        .unwrap_or_else(|e| panic!("cycle: {e}"));
+        let expulsions = |w: &EcsrWorld| -> Vec<GameCommand> {
+            w.drain_pending_commands()
+                .into_iter()
+                .filter(|command| matches!(command, GameCommand::ExpelFloor { .. }))
+                .collect()
+        };
+        w.progress(FLOOR1_EXPULSION_TICKS - 1, 0.05);
+        assert!(expulsions(&w).is_empty(), "not yet");
+        w.progress(FLOOR1_EXPULSION_TICKS, 0.05);
+        let floor = floor_facet(1).unwrap_or_else(|| panic!("floor 1"));
+        assert_eq!(
+            expulsions(&w),
+            vec![GameCommand::ExpelFloor {
+                facet: floor,
+                to_facet: Facet::Felucca,
+                to_pos: plaza,
+            }]
+        );
+        w.expel_floor(floor, Facet::Felucca, plaza, FLOOR1_EXPULSION_TICKS)
+            .unwrap_or_else(|e| panic!("expel: {e}"));
+        w.progress(FLOOR1_EXPULSION_TICKS + 1, 0.05);
+        assert!(expulsions(&w).is_empty(), "the cycle is over: planned once");
     }
 }
