@@ -910,9 +910,12 @@ impl ShardState {
         // Nothing a player carries lights it yet; Night Sight will (RFC-0024 §2).
         self.send_packet(session, ServerPacket::PersonalLight { serial, level: 0 })
             .await;
-        // A client entering the world (again) has no light, music or weather yet.
+        // A client entering the world (again) has no light, music or weather yet; its personal
+        // light was just put to 0, so the miasma has nothing more to dim (RFC-0033 §1).
+        let grey = crate::miasma::grey_at(&self.config, snapshot.facet, snapshot.pos);
         if let Some(state) = self.sessions.get_mut(&session) {
             state.light = None;
+            state.grey = grey;
             state.music = None;
             state.moongate = None;
             state.weather = None;

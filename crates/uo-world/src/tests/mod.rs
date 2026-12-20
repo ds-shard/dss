@@ -6,6 +6,7 @@ mod crafting;
 mod creatures;
 mod healing;
 mod items;
+mod miasma;
 mod movement;
 mod persistence;
 mod pets;
