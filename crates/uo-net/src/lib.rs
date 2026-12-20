@@ -7,4 +7,4 @@ pub mod server;
 pub mod state;
 
 pub use server::{NetCommand, NetConfig, NetEvent, NetHandle, SessionId, spawn_network_server};
-pub use state::{NetError, NetStateMachine, ProtocolState};
+pub use state::{MIN_CLIENT_VERSION, NetError, NetStateMachine, ProtocolState};

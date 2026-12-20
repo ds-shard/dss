@@ -3,7 +3,7 @@
 - **Status:** Proposed
 - **Owner:** `uo-protocol` (codecs), `uo-ecsr` (UI entities), `uo-world` (UI trees, responses, authoring commands); the shard client fork (client side)
 - **Depends on:** RFC-0002 (wire safety), RFC-0004 (projection boundary), RFC-0006 (B2, B5, B6), RFC-0008 (op-log), RFC-0009 (terrain)
-- **Refined by:** RFC-0017 (what goes into the shard client, raised limits, capability bits, the Rust client track)
+- **Amended by:** [RFC-0017](0017-shard-client.md) §7 (replaces §6, the client fork roadmap) and §2 to §6 (what goes into the shard client, raised limits, capability bits, the Rust client track)
 
 ## Context
 

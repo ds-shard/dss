@@ -9,5 +9,6 @@
   - Consult `uo_types::packet_table::PacketLengthTable` (never hardcode packet lengths ad-hoc).
   - Reject raw seed `0x0000_0000`.
   - Reject dynamic packet length `< 3` immediately.
-  - After a 4-byte raw seed, accept either `0x80` (legacy login) or `0x91` (game login).
+  - Serve only clients from `MIN_CLIENT_VERSION` (`7.0.18.0`, RFC-0036): refuse an older `0xEF` or `0xBD` (`ClientTooOld`) and a raw 4-byte seed followed by `0x80` (`LegacyLogin`, a `< 6.0.5.0` login). After a raw seed only `0x91` (game login) is accepted.
+  - `NetConfig` defaults to `EncryptionPolicy::UnencryptedOnly` (ClassicUO and GUO run unencrypted, RFC-0036).
   - Activate `S -> C` Huffman compression **strictly** upon accepting `0x91`, never earlier.

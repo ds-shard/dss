@@ -3,7 +3,7 @@
 - **Status:** Proposed
 - **Owner:** the shard client (client side); `uo-protocol` and `uo-types` (shared codec and limits); `uo-world` (capability gating)
 - **Depends on:** RFC-0002 (wire safety), RFC-0006 (B6), RFC-0009 (terrain), RFC-0010 (UI tiers, capability bitset, patch fetching), RFC-0015 (skills), RFC-0016 (status)
-- **Refines:** RFC-0010 §6 (client fork roadmap)
+- **Amends:** [RFC-0010](0010-server-driven-ui-and-client-fork.md) §6 (the client fork roadmap, replaced by §7 below)
 
 ## Context
 

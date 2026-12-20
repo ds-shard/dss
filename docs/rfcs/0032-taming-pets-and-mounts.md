@@ -1,6 +1,7 @@
 # RFC-0032: Taming, Pets and Mounts
 
-- **Status:** Proposed (2026-12-18)
+- **Status:** Accepted (2026-12-19; proposed 2026-12-18)
+- **Amends:** [RFC-0019](0019-creatures-that-wander.md) §1 and §3 (a creature with a master is not counted by its rule; the default rules include horses)
 - **Owner:** `uo-world` (taming, the pet planner, speech orders, mounting by double-click), `uo-ecsr` (`ControlledBy`, `RiddenBy`, `PetOrder`, `Tame`, `OrderPet`, `ReleasePet`, `Mount`, `Dismount`), `uo-db` (storage, `CommandKind` 220 to 224), `uo-server` (default horses)
 - **Depends on:** RFC-0001 (relationships), RFC-0008 (op-log, command replay), RFC-0015 (skills and gains), RFC-0019 (creatures), RFC-0023 (combat), RFC-0027 (notoriety)
 

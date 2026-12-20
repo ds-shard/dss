@@ -215,20 +215,13 @@ impl ShardState {
             self.send_draw_game_player(session, &after).await;
         }
         let sees: BTreeSet<SessionId> = self.sessions_seeing(&after).into_iter().collect();
-        let moving = |version| ServerPacket::MobileMoving {
-            serial: mobile,
-            body: after.body,
-            pos: after.pos,
-            direction: after.direction,
-            running: after.running,
-            hue: after.hue,
-            flags: mobile_flags(&after, version),
-            notoriety: after.notoriety,
-        };
         for &other in sees.iter().filter(|&&other| Some(other) != own) {
             if saw.contains(&other) {
-                self.send_packet(other, moving(self.version_of(other)))
-                    .await;
+                // Through `moving_packet`, as every `0x77`: its color is the viewer's (RFC-0027).
+                if let Some(&viewer) = self.session_to_serial.get(&other) {
+                    let moving = self.moving_packet(&after, viewer);
+                    self.send_packet(other, moving).await;
+                }
             } else {
                 self.send_mobile_incoming(other, mobile).await;
             }

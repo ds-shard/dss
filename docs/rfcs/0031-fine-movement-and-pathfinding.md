@@ -1,6 +1,7 @@
-# RFC-0024: Fine Movement, Deterministic Steps and a Pathfinding Stack
+# RFC-0031: Fine Movement, Deterministic Steps and a Pathfinding Stack
 
 - **Status:** Suggested. Not accepted, nothing here is decided. It records a study and a possible direction for discussion; no PR may cite it as a decision until its status changes.
+- **Number:** 0031. This study landed as a second RFC-0024 (#119), beside A World to Walk, and took the number that had never been used on 2026-12-19. A citation of "RFC-0024, suggested" written before that date means this RFC.
 - **Owner (if accepted):** `uo-types` (mode-selected packet lengths), `uo-protocol` (fine packet layouts), `uo-net` (framing switch), `uo-data` (footprints, swept steps, path search), `uo-ecsr` (sub-tile placement), `uo-world` (step timing, projection to vanilla sessions, mobile conflicts)
 - **Depends on:** RFC-0002 (wire safety), RFC-0004 (projection boundary), RFC-0008 (op-log, replay), RFC-0009 (terrain cells), RFC-0010 (client fork, vanilla limits), RFC-0017 (capabilities), RFC-0018 (minds off the tick), RFC-0019 (creatures that wander), RFC-0022 (perf pipeline)
 - **Origin:** Owner's question about the `ultimate-dream` 16-direction, sub-tile movement plan, about spatial indexes such as H3, and about current pathfinding research (2026-12-17)

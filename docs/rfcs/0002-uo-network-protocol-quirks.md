@@ -1,6 +1,7 @@
 # RFC-0002: Ultima Online Wire Protocol Quirks & Network Stack Design
 
 - **Status:** Accepted
+- **Amended by:** [RFC-0036](0036-clients-served.md) (facts 2 and 9: clients older than 7.0.18 and encrypted clients are refused)
 - **Owners:** `crates/uo-types`, `crates/uo-crypto`, `crates/uo-protocol`, `crates/uo-net`
 
 ## Context
@@ -17,6 +18,9 @@ This RFC pins the exact wire quirks verified directly against **ModernUO**, **Cl
    - Modern clients (`>= 6.0.5.0`, including ClassicUO login) send the 21-byte **`0xEF`** packet: `[0xEF, seed: u32 BE, major: u32 BE, minor: u32 BE, rev: u32 BE, proto: u32 BE]`.
    - Game server reconnections (and legacy `< 6.0.5.0` login clients) send a **raw 4-byte big-endian seed** with NO packet ID header (never `0x0000_0000`).
    - Because a legacy client can send a 4-byte seed followed by `0x80` (Account Login) while a game client sends a 4-byte AuthID seed followed by `0x91` (Game Login), `NetState` after a 4-byte raw seed MUST accept either `0x80` or `0x91` (mirroring ModernUO's `NetState.cs`).
+
+   > Amended by [RFC-0036](0036-clients-served.md) §1: a raw seed followed by `0x80` is a login from a client older than 6.0.5.0 and is refused, as is a `0xEF` or `0xBD` older than 7.0.18.0. Only `0x91` follows a raw seed.
+
 3. **ClassicUO / Orion Relay Reconnection Quirk (`0x8C`):**
    - After `0xA0` (Select Server), the server sends `0x8C` (11 bytes) containing the game server IPv4, port, and 32-bit `auth_id`.
    - Standard clients (including ClassicUO) close the login socket and open a new TCP connection sending `[auth_id: 4 bytes BE]` + `0x91`.
@@ -44,6 +48,8 @@ This RFC pins the exact wire quirks verified directly against **ModernUO**, **Cl
 9. **Login & Game Encryption Auto-Detection:**
    - ClassicUO defaults to unencrypted (`Encryption = 0`), while unmodified OSI/EA clients encrypt `0x80` with version-derived Login XOR keys (`Key1`, `Key2`) and game traffic with Twofish+MD5.
    - Following ModernUO/POL, our `EncryptionPolicy` (`UnencryptedOnly`, `EncryptedOnly`, `Auto`) auto-detects unencrypted `0x80`/`0x91` vs encrypted `0x80` without breaking ClassicUO.
+
+   > Amended by [RFC-0036](0036-clients-served.md) §2: `NetConfig` defaults to `UnencryptedOnly`. The shard serves ClassicUO and GUO, which run unencrypted, and refuses the official client at its first `0x80`.
 
 10. **Shard extensions ride in `0xBF` (RFC-0017 §3):**
    - Packets beyond the classic protocol are `0xBF` General Information subcommands, not new packet IDs. `0xBF` is dynamic and every server, proxy and assistant already frames it, so an unknown subcommand is skipped instead of breaking the stream. Stock ClassicUO logs `Unhandled 0xBF` and goes on.

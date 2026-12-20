@@ -1,6 +1,7 @@
 # RFC-0005: Lessons from POL Server for a Rhizomatic ECSR Shard
 
 - **Status:** Proposed
+- **Amended by:** [RFC-0016](0016-names-paperdolls-status.md) §4 (another mobile's hits are sent out of 25, not out of 1000), [RFC-0023](0023-combat-and-death.md) §6 (a corpse's `0x89` is sent before its `0x3C`), [RFC-0035](0035-spatial-grid-cells.md) (the spatial grid's cells are 16×16 tiles, not 64×64)
 - **Owners:** `crates/uo-net`, `crates/uo-protocol`, `crates/uo-ecsr`, `crates/uo-world`
 - **Related:** [RFC-0001](0001-ecsr-not-a-tree-architecture.md), [RFC-0002](0002-uo-network-protocol-quirks.md), [RFC-0004](0004-client-gameplay-wire-couplings.md)
 - **Source Studied:** [`polserver/polserver`](https://github.com/polserver/polserver) (`pol-core/pol/`, `pol-core/plib/`)
@@ -94,6 +95,8 @@ This RFC records concrete mechanisms verified directly in `polserver/polserver`,
   - **Adopt** the 1000-basis normalized HP rule for non-self `0xA1` and short `0x11` packets.
   - **Replace** POL's virtual `ClientInterface` callback arrays with **Flecs `OnSet` observers** on `Vitals`, `Stats`, and `Skills` components (recording dirty entity/field notifications for the end-of-tick replication pass in `uo-world`).
 
+> Amended by [RFC-0016](0016-names-paperdolls-status.md) §4: the shard sends another mobile's hits out of 25, as ModernUO does, not out of 1000. It hides the real hits the same way.
+
 ---
 
 ## 3. Wire Quirks & Non-Network Gameplay Couplings Verified in POL
@@ -113,6 +116,8 @@ Every entry below was verified directly in `polserver/polserver` and captures su
 | **Container Grid Index & Corpse Ordering** | `0x08`, `0x25`, `0x3C`, `0x89` | `pol/network/packetdefs.cpp:174-224`, `pol/ufunc.cpp:531-620` | At `>= 6.0.1.7` (`CLIENTTYPE_6017`), a 1-byte `grid_index` (`slot_index`) is inserted immediately before `container_serial` in `0x25` (20 -> 21 bytes), `0x3C` (19 -> 20 bytes/item), and `0x08` (14 -> 15 bytes). **Corpse ordering:** `send_corpse` MUST send `0x3C` (equipped item descriptions) **before** `0x89` (corpse layer->serial mapping) so the client knows the items (hair/beard/armor) before binding them to corpse layers. | Emit `grid_index` conditionally on `has_grid_locs()`; guarantee `0x3C` precedes `0x89` on corpse spawn. |
 | **Status Bar Versions & Stat Locks** | `0x11`, `0xBF:0x19` | `pol/statmsg.cpp:30-248` | `0x11` `type` byte selects progressive payloads: `0` (short/other mobile, 1000-basis HP), `1` (base), `4` (AOS resists/luck/damage), `5` (ML `max_weight` + `race`, requires `CLIENTTYPE_5000`), `6` (`>= 7.0.30.0` classic extended combat caps & HCI/DCI/SSI/DI/LRC/SDI/FCR/FC/LMC). Pair with `0xBF:0x19` (`XX SS DD II` packed stat locks) for `major >= 3`. | Encode `0x11` progressively based on `ClientCapabilities` + shard expansion profile. |
 | **Gumps & Refresh Divergence** | `0xB0`, `0xDD`, `0xBF:0x04` | `pol/module/uomod2.cpp:1113-1138` | Clients `>= 5.0.0.0` / KR / SA accept zlib-compressed `0xDD` instead of uncompressed `0xB0`. **Client divergence:** resending a gump with the same `gumpid` refreshes in-place in ClassicUO, whereas the official OSI client opens a duplicate window. | Prefer `0xDD` when `has_compressed_gumps()`; always send `0xBF:0x04` (`CloseGump`) before re-opening an existing `gumpid` for cross-client consistency. |
+
+> Two rules in this table were decided otherwise. A corpse's `0x89` is sent before its `0x3C`, the order ModernUO uses ([RFC-0023](0023-combat-and-death.md) §6), and another mobile's `0x11` carries hits out of 25, not 1000 ([RFC-0016](0016-names-paperdolls-status.md) §4).
 
 ---
 
@@ -155,6 +160,8 @@ We evaluated two Flecs-native designs against POL's `64×64` (`shift = 6`) geome
 
 **Decision:** Adopt **Option A** — POL's proven `64×64` (`WGRID_SHIFT = 6`) bucket geometry and `InRange` / `InMaxVisualRange` query semantics, implemented as an **observer-driven `SpatialGrid` inside `uo-ecsr`** keyed by `(FacetEntity, cx, cy)` with `(InFacet, FacetEntity)` remaining the authoritative Flecs relationship.
 
+> Amended by [RFC-0035](0035-spatial-grid-cells.md): the `SpatialGrid` in `uo-ecsr` has 16×16 cells (`CELL_SIZE`), keyed by `(facet, cx, cy)` in a `BTreeMap`, not POL's 64×64. It is kept in sync through one choke point (`sync_grid`); [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §4.2 plans the observers this section describes.
+
 ---
 
 ## 5. Extensibility & Data-Driven Shard Rules: POL vs Rhizomatic ECSR
@@ -196,6 +203,8 @@ POL achieved extraordinary longevity because shards could customize almost every
 | **World & AOI** | `64×64` (`WGRID_SHIFT = 6`) spatial cell geometry; `InRange` / `InMaxVisualRange` query API; shadow-realm static-map sharing | Observer-maintained `SpatialGrid` inside `EcsrWorld` indexed by `(FacetEntity, cx, cy)` | 4 hardcoded OOP vectors per `Zone` (`characters`, `npcs`, `items`, `multis`); manual `Move*WorldPosition` bookkeeping |
 | **Extensibility** | Core/rules separation; subcommand-aware packet interception (`0xBF`, `0xD7`, `0xF0`) | Typed `(PacketId, Option<u16>)` interceptor pipeline in `uo-world` | `UObject` inheritance tree; `DynProps` `bitset<128>`/`std::any`; `OBJ_FLAGS` grab-bag; 20 per-class `*_method_script` dispatchers; `ClientInterface` virtual tables |
 
+> Three entries under *Adopt Directly* were decided otherwise: the `0x3C`→`0x89` order, the 1000-basis hits and the 64×64 cells. See the notes under §2.3, §3 and §4.3.
+
 ---
 
 ## 7. Actionable Follow-Ups for `notatree-uo`
@@ -207,8 +216,8 @@ POL achieved extraordinary longevity because shards could customize almost every
    - Ensure `0xA9` pads to `>= 5` character slots and supports the `>= 7.0.13.0` 32+32+24-byte city record.
    - Implement lazy multi-version broadcast builders when adding `0x1A`/`0xF3`, `0x6E`/`0xE2`, `0x25`/`0x3C`, `0x78`, `0x11`, and `0xB0`/`0xDD`.
 4. **`uo-ecsr`**:
-   - Replace linear `mobiles_in_range` with an observer-maintained `64×64` (`shift = 6`) `SpatialGrid` keyed by `(FacetEntity, cx, cy)` that works uniformly for any entity with `Position`.
+   - ~~Replace linear `mobiles_in_range` with an observer-maintained `64×64` (`shift = 6`) `SpatialGrid` keyed by `(FacetEntity, cx, cy)` that works uniformly for any entity with `Position`.~~ The grid exists (#4), with 16×16 cells ([RFC-0035](0035-spatial-grid-cells.md)).
 5. **`uo-world`**:
    - Add silent-drop-until-seq-0 after `0x21` reject and per-session `0x02` speedhack jitter pacing in `SessionState` (aligned with [RFC-0004](0004-client-gameplay-wire-couplings.md)).
    - Add a typed bidirectional packet interceptor registry keyed by `(PacketId, Option<u16>)` for shard rules/plugins.
-   - Add Flecs `OnSet` dirty-component sync (enforcing 1000-basis HP normalization for non-self viewers).
+   - Add Flecs `OnSet` dirty-component sync (enforcing normalized hits for non-self viewers: out of 25, not 1000, [RFC-0016](0016-names-paperdolls-status.md) §4).
