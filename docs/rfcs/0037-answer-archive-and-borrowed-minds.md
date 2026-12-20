@@ -1,4 +1,4 @@
-# RFC-0034: The Answer Archive — Keeping Every Model Call and Letting Lesser Minds Reuse It
+# RFC-0037: The Answer Archive — Keeping Every Model Call and Letting Lesser Minds Reuse It
 
 - **Status:** Proposed (2026-12-19)
 - **Owner:** the future `uo-mind` crate (archive writer, retrieval, the reuse ladder), `uo-db` (archive schema and migrations)
