@@ -8,7 +8,7 @@ use std::{io, thread};
 
 use tokio::sync::{oneshot, watch};
 use tracing::{info, warn};
-use uo_data::ClientData;
+use uo_data::{ClientData, RafdoniaTerrain};
 use uo_db::{DbError, Recovery, Retention, WorldDb};
 use uo_ecsr::EcsrWorld;
 use uo_net::spawn_network_server;
@@ -69,6 +69,25 @@ pub fn open_client_data(dir: &Path) -> io::Result<Arc<ClientData>> {
     ClientData::open(dir, &[Facet::Felucca])
         .map(Arc::new)
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.to_string()))
+}
+
+/// Opens the tile data of a UO install (`tiledata.mul`) and mounts the island of Rafdonia
+/// grown from `seed` as facet 0 (RFC-0033 §1), in the middle of a sea as big as Felucca so
+/// exports stay readable by clients. Returns the client data for [`ShardConfig::terrain`] and
+/// the island for [`ShardConfig::rafdonia`]; new characters belong on its
+/// [`RafdoniaTerrain::plaza`].
+///
+/// # Errors
+/// A missing or malformed `tiledata.mul`, or a seed whose layout leaves a district cut off
+/// (see [`RafdoniaTerrain::new`]), reported as [`io::ErrorKind::InvalidData`].
+pub fn open_rafdonia(dir: &Path, seed: u64) -> io::Result<(Arc<ClientData>, Arc<RafdoniaTerrain>)> {
+    let invalid = |err: uo_data::DataError| invalid_data(err.to_string());
+    let mut data = ClientData::open(dir, &[]).map_err(invalid)?;
+    let (width, height) = Facet::Felucca.dimensions();
+    let island = Arc::new(RafdoniaTerrain::new(seed, width, height).map_err(invalid)?);
+    data.mount(Facet::Felucca, island.clone())
+        .map_err(invalid)?;
+    Ok((Arc::new(data), island))
 }
 
 /// Opens the database and reads what recovery needs: the newest checkpoint and the facts

@@ -107,6 +107,8 @@ pub(crate) struct SessionState {
     pub(crate) capabilities_answered: bool,
     /// The global light level this client was last sent (`0x4F`), once in the world.
     pub(crate) light: Option<u8>,
+    /// Whether this client's player stood in the miasma's grey at its last light (RFC-0033 §1).
+    pub(crate) grey: bool,
     /// The region music this client was last sent (`0x6D`); `None` outside a region that has
     /// music.
     pub(crate) music: Option<u16>,
@@ -134,6 +136,7 @@ impl Default for SessionState {
             capabilities: Capabilities::NONE,
             capabilities_answered: false,
             light: None,
+            grey: false,
             music: None,
             weather: None,
             moongate: None,

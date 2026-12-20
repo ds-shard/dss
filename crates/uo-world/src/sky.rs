@@ -7,6 +7,7 @@
 
 use uo_types::{Facet, Point3D};
 
+use crate::miasma;
 use crate::regions::{self, RegionKind};
 use uo_ecsr::MobileSnapshot;
 use uo_net::SessionId;
@@ -144,7 +145,8 @@ pub(crate) fn global_light(sky: SkyConfig, tick: u64, facet: Facet, pos: Point3D
 
 impl ShardState {
     /// Every [`LIGHT_CHECK_TICKS`], sends each player whose light changed (the hour
-    /// turned, or it walked into or out of a dungeon) its new global light (RFC-0024 §2).
+    /// turned, or it walked into or out of a dungeon or the miasma's grey) its new global
+    /// light (RFC-0024 §2).
     pub(crate) async fn run_sky(&mut self) {
         if self.tick < self.next_light_check {
             return;
@@ -162,10 +164,14 @@ impl ShardState {
         }
     }
 
-    /// Sends `session` the global light `0x4F` of where `snapshot` stands, unless it was the
-    /// last level that client got.
+    /// Sends `session` the global light `0x4F` of where `snapshot` stands, dimmed in the
+    /// miasma's grey (RFC-0033 §1), unless it was the last level that client got.
     pub(crate) async fn send_light(&mut self, session: SessionId, snapshot: &MobileSnapshot) {
-        let level = global_light(self.config.sky, self.tick, snapshot.facet, snapshot.pos);
+        let grey = self.note_miasma(session, snapshot).await;
+        let level = miasma::dim(
+            global_light(self.config.sky, self.tick, snapshot.facet, snapshot.pos),
+            grey,
+        );
         let Some(state) = self.sessions.get_mut(&session) else {
             return;
         };
