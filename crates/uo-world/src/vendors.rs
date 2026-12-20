@@ -241,7 +241,6 @@ impl ShardState {
         let Some(container) = display_serial(index, 0) else {
             return;
         };
-        let version = self.version_of(session);
         let items = shown
             .iter()
             .zip(1u16..=u16::MAX)
@@ -265,10 +264,7 @@ impl ShardState {
             .collect();
         self.send_packet(
             session,
-            ServerPacket::ContainerContents {
-                items,
-                grid: version.container_grid_lines(),
-            },
+            ServerPacket::ContainerContents { items, grid: true },
         )
         .await;
         self.send_packet(session, ServerPacket::VendorBuyList { container, wares })
@@ -278,7 +274,7 @@ impl ShardState {
             ServerPacket::OpenContainer {
                 serial: vendor,
                 gump: BUY_GUMP,
-                high_seas: version.high_seas(),
+                high_seas: true,
             },
         )
         .await;

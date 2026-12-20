@@ -1,7 +1,7 @@
 # RFC-0036: The Shard Serves ClassicUO and GUO, from Client 7.0.18
 
 - **Status:** Accepted (2026-12-19)
-- **Amends:** [RFC-0002](0002-uo-network-protocol-quirks.md) facts 2 and 9 (a raw seed followed by `0x80` is refused; unencrypted clients only), [RFC-0013](0013-character-creation.md) §2 (no client older than 7.0.18 reaches character creation)
+- **Amends:** [RFC-0002](0002-uo-network-protocol-quirks.md) facts 2 and 9 (a raw seed followed by `0x80` is refused; unencrypted clients only), [RFC-0013](0013-character-creation.md) §2 (no client older than 7.0.18 reaches character creation; races are read as from 7.0.0), [RFC-0021](0021-items-on-the-ground.md) §5 (ground items are always a 26-byte `0xF3`), [RFC-0029](0029-poison-and-paralysis.md) §4 (poison is shown only with `0x17`), [RFC-0010](0010-server-driven-ui-and-client-fork.md) §1 and invariant 4, [RFC-0017](0017-shard-client.md) §1 and invariant 2 (CrossUO is no longer a client kept playable)
 - **Owner:** `uo-net` (`MIN_CLIENT_VERSION`, `NetConfig::encryption_policy`)
 - **Depends on:** RFC-0002 (handshake and encryption), RFC-0013 (character creation), RFC-0017 (the shard client)
 
@@ -17,12 +17,12 @@ The clients the project plays with are ClassicUO and its forks (`notatree-cuo`, 
 2. **Only unencrypted clients are served.** `NetConfig` defaults to `EncryptionPolicy::UnencryptedOnly`, so the official client is refused at its first `0x80` instead of after the relay.
 3. **A refused client is disconnected.** As with the encryption policy, the connection closes and the shard logs why. No `0x82` is sent first, because only clients the project does not use ever reach this.
 
-The shard cannot tell clients apart by name, so "ClassicUO and GUO" is enforced as "unencrypted, from 7.0.18". Any other client that meets both still connects, for example CrossUO with `--nocrypt` and a recent client version.
+4. **No other client is kept playable.** The shard cannot tell clients apart by name, so "ClassicUO and GUO" is enforced as "unencrypted, from 7.0.18". Any other client that meets both still connects, for example CrossUO with `--nocrypt` and a recent client version, but nothing is tested or kept working for it. The vanilla clients RFC-0010 and RFC-0017 keep playable are ClassicUO and its forks (TazUO, Navrey).
 
 ## Consequences
 
 - The `0x00` at 104 bytes and the 7.0.16/7.0.17 case of RFC-0013 §2 never reach the shard. `uo-protocol` still decodes them, because it is a codec for any version.
-- Some shard branches only serve clients older than 7.0.18, and nothing from the network reaches them now: poison as mobile flag `0x04` before 7.0.0 (RFC-0029) and races counted in pairs before 7.0.0 (RFC-0013 §2). They stay until a cleanup removes them.
+- The shard keeps no branches for clients older than 7.0.18 (#175). It always sends the 5-byte `0xB9`, the 7.0.13 `0xA9`, ground items as a 26-byte `0xF3` (RFC-0021 §5), container items with their grid index, and `0x29` after a drop. Poison goes only in `0x17` (RFC-0029 §4), and races are read as clients from 7.0.0 count them (RFC-0013 §2). Among served clients only `0x78`'s item hues still depend on the version (from 7.0.33.1, RFC-0014).
 - The login cipher stays in `uo-crypto`. Its encrypted path stays reachable only under `EncryptionPolicy::Auto` or `EncryptedOnly`, and no shard config selects either.
 - `uo-smoke`, `uo-bench` and the tests already speak 7.0.103.2, unencrypted.
 
