@@ -27,7 +27,7 @@ impl ShardState {
                 serial: snapshot.serial,
                 body: snapshot.body,
                 hue: snapshot.hue,
-                flags: mobile_flags(snapshot, self.version_of(session)),
+                flags: mobile_flags(snapshot),
                 pos: snapshot.pos,
                 direction: snapshot.direction,
             },

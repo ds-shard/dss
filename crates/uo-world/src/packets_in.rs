@@ -302,8 +302,7 @@ impl ShardState {
                 packet_id: 0x08,
                 raw,
             } => {
-                self.handle_drop_request(session, net_client_version, &raw)
-                    .await;
+                self.handle_drop_request(session, &raw).await;
             }
             ClientPacket::Unknown {
                 packet_id: 0x3B,
@@ -321,8 +320,7 @@ impl ShardState {
                 packet_id: 0x13,
                 raw,
             } => {
-                self.handle_equip_request(session, net_client_version, &raw)
-                    .await;
+                self.handle_equip_request(session, &raw).await;
             }
             ClientPacket::Unknown { packet_id, raw } => {
                 debug!(

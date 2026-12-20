@@ -24,7 +24,9 @@ pub struct SessionId(pub u64);
 pub struct NetConfig {
     /// TCP bind address (use `127.0.0.1:0` for ephemeral test ports, `0.0.0.0:2593` for production).
     pub bind_addr: SocketAddr,
-    /// Login/Game encryption policy (`Auto` supports both ClassicUO and encrypted OSI clients).
+    /// Login/Game encryption policy. `UnencryptedOnly` by default: the shard serves ClassicUO and
+    /// GUO, which run unencrypted, and refuses the official client at its first login packet
+    /// (RFC-0036). `Auto` would let an encrypted client log in, but its game login is refused.
     pub encryption_policy: EncryptionPolicy,
     /// Disconnect unauthenticated connections that fail to send seed/login within this timeout.
     pub handshake_idle_timeout: Duration,
@@ -38,7 +40,7 @@ impl Default for NetConfig {
     fn default() -> Self {
         Self {
             bind_addr: SocketAddr::from(([127, 0, 0, 1], 2593)),
-            encryption_policy: EncryptionPolicy::Auto,
+            encryption_policy: EncryptionPolicy::UnencryptedOnly,
             handshake_idle_timeout: Duration::from_secs(5),
             event_channel_capacity: 4096,
             outbound_queue_capacity: 512,

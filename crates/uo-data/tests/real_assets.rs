@@ -3,9 +3,13 @@
 
 use std::path::PathBuf;
 
+use std::sync::Arc;
+
+use uo_data::rafdonia::Zone;
 use uo_data::{
-    BlockPos, ClientData, DataError, FacetImages, LandBlock, StaticTile, StepOutcome,
-    TerrainSource, TileDataLayout, encode_land_block, write_map_mul, write_statics_mul,
+    BlockPos, ClientData, DataError, FacetImages, LandBlock, RafdoniaTerrain, StaticTile,
+    StepOutcome, TerrainSource, TileDataLayout, encode_land_block, write_map_mul,
+    write_statics_mul,
 };
 use uo_types::{Direction, Facet, Point3D};
 
@@ -146,5 +150,80 @@ fn britain_round_trips_byte_for_byte_through_the_writers() -> Result<(), DataErr
     // Land blocks keep their header, so the written map is the client's bytes verbatim.
     let first = felucca.land_block(window.origin)?;
     assert_eq!(map[..196], encode_land_block(&first));
+    Ok(())
+}
+
+#[test]
+fn rafdonia_is_walkable_with_the_real_tiledata() -> Result<(), DataError> {
+    let Some(dir) = data_dir() else {
+        return Ok(());
+    };
+    // The real tile flags (not the unit tests' copy of them): water stops a walker, decks
+    // carry one over it, the wall stands, and the gates open onto the wild ring.
+    let (width, height) = Facet::Felucca.dimensions();
+    let terrain = RafdoniaTerrain::new(0x5EED, width, height)?;
+    let mut data = ClientData::open(&dir, &[])?;
+    data.mount(Facet::Felucca, Arc::new(terrain.clone()))?;
+    let plaza = terrain.plaza();
+    assert_eq!(data.top_z(Facet::Felucca, plaza.x, plaza.y)?, Some(0));
+    let mut walked = 0;
+    for bridge in terrain.bridges() {
+        let from = match bridge.from {
+            Some(id) => terrain.districts()[usize::from(id - 1)].center,
+            None => continue,
+        };
+        let to = terrain.districts()[usize::from(bridge.to - 1)].center;
+        let (from, to) = (Point3D::new(from.0, from.1, 0), Point3D::new(to.0, to.1, 0));
+        let path = data.find_path(Facet::Felucca, from, to, 40_000)?;
+        assert!(path.is_some(), "{bridge:?}");
+        walked += 1;
+    }
+    assert!(walked >= 12);
+    // Every deck tile, over water and through the wall alike, has a floor.
+    for bridge in terrain.bridges() {
+        for y in bridge.north..=bridge.south {
+            for x in bridge.west..=bridge.east {
+                let top = data.top_z(Facet::Felucca, x, y)?;
+                assert!(top.is_some(), "deck ({x}, {y}) of {bridge:?}");
+            }
+        }
+    }
+    // Out through each gate (north, east, south, west): from the district it lands in to
+    // the wild two tiles past its outer end.
+    let gates: Vec<_> = terrain
+        .bridges()
+        .iter()
+        .filter(|b| b.from.is_none())
+        .collect();
+    assert_eq!(gates.len(), 4);
+    for (index, gate) in gates.into_iter().enumerate() {
+        let (mx, my) = ((gate.west + gate.east) / 2, (gate.north + gate.south) / 2);
+        let (x, y) = match index {
+            0 => (mx, gate.north - 2),
+            1 => (gate.east + 2, my),
+            2 => (mx, gate.south + 2),
+            _ => (gate.west - 2, my),
+        };
+        assert_eq!(terrain.zone(x, y), Zone::Wild, "{gate:?}");
+        let z = data.top_z(Facet::Felucca, x, y)?.unwrap_or(0);
+        let (cx, cy) = terrain.districts()[usize::from(gate.to - 1)].center;
+        let path = data.find_path(
+            Facet::Felucca,
+            Point3D::new(cx, cy, 0),
+            Point3D::new(x, y, z),
+            40_000,
+        )?;
+        assert!(path.is_some(), "out through {gate:?}");
+    }
+    // Water and wall tiles offer nothing to stand on.
+    let y = plaza.y;
+    let mut blocked = 0;
+    for x in 0..width {
+        if matches!(terrain.zone(x, y), Zone::Sea | Zone::Canal | Zone::Wall) {
+            assert_eq!(data.top_z(Facet::Felucca, x, y)?, None, "({x}, {y})");
+            blocked += 1;
+        }
+    }
+    assert!(blocked > 100);
     Ok(())
 }

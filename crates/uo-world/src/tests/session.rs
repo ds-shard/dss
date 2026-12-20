@@ -968,14 +968,35 @@ async fn a_guest_leaves_with_what_it_carries() -> Result<(), String> {
     Ok(())
 }
 
+/// RFC-0036: the shard serves clients from 7.0.18. An older one is disconnected at its seed,
+/// before any reply; 7.0.18 itself gets the server list.
 #[tokio::test]
-async fn legacy_client_version_uses_3byte_b9_and_old_a9_format() -> Result<(), String> {
+async fn a_client_older_than_7_0_18_is_disconnected_at_login() -> Result<(), String> {
     let cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
     let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
-    let legacy = ClientVersion::new(6, 0, 5, 0);
 
-    let (_reader, serial) = login_player(shard.local_addr, "LegacyHero", legacy).await?;
-    assert!(serial.is_mobile());
+    for old in [
+        ClientVersion::new(6, 0, 5, 0),
+        ClientVersion::new(7, 0, 17, 0),
+    ] {
+        let refused = account_login(shard.local_addr, "OldHero", "pw", old).await;
+        assert_eq!(
+            refused.map(|(_, reply)| reply),
+            Err("unexpected EOF on raw login stream".to_string()),
+            "{old}"
+        );
+    }
+    let (_, reply) = account_login(
+        shard.local_addr,
+        "NewHero",
+        "pw",
+        uo_net::MIN_CLIENT_VERSION,
+    )
+    .await?;
+    assert!(
+        matches!(reply, ServerPacket::ServerList { .. }),
+        "{reply:?}"
+    );
 
     shard.shutdown_and_wait().await;
     Ok(())

@@ -74,14 +74,14 @@ Each leaf uses the same fields:
 
 ### 1.1 Transport
 
-- **Now:** `uo-net` (`crates/uo-net/src/server.rs`): tokio TCP with `TCP_NODELAY`, bounded event channel to the shard, bounded outbound queue per session (backpressure), handshake idle timeout. `NetConfig` holds bind address, encryption policy and the limits.
+- **Now:** `uo-net` (`crates/uo-net/src/server.rs`): tokio TCP with `TCP_NODELAY`, bounded event channel to the shard, bounded outbound queue per session (backpressure), handshake idle timeout. `NetConfig` holds bind address, encryption policy (unencrypted clients only by default, RFC-0036) and the limits.
 - **To decide:** queue sizes and timeouts for the 100-player target; what happens to a session whose queue fills (drop, or disconnect).
 
 ### 1.2 Handshake state machine
 
-- **Now:** `crates/uo-net/src/state.rs`, pure and socket-free. Handles the 21-byte `0xEF` seed and the raw 4-byte seed; legacy (< 6.0.5.0) seed then `0x80` versus a game relay AuthID then `0x91`; ClassicUO's same-socket reset after `0x8C`; detection of login encryption; table recalibration on `0xEF` and `0xBD`.
+- **Now:** `crates/uo-net/src/state.rs`, pure and socket-free. Handles the 21-byte `0xEF` seed and the raw 4-byte seed (a game relay AuthID, then `0x91`); refuses clients older than 7.0.18 (`MIN_CLIENT_VERSION`, RFC-0036) by their `0xEF` or `0xBD`, and a raw seed then `0x80` (a < 6.0.5.0 login); ClassicUO's same-socket reset after `0x8C`; detection of login encryption; table recalibration on `0xEF` and `0xBD`.
 - **Login flow (seen by `uo-smoke`):** seed → `0x80` account login → `0xA8` server list → `0xA0` pick → `0x8C` relay with AuthID → new connection: AuthID + `0x91` → `0xB9` features + `0xA9` character list → `0x5D` pick (or `0xF8` create) → world entry (`0x1B`, `0xBF 0x08` facet, `0x20`, `0x55`, …).
-- **To decide:** whether encrypted OSI clients matter; how strict to be with unknown AuthIDs (`dev_accept_any_auth`).
+- **To decide:** how strict to be with unknown AuthIDs (`dev_accept_any_auth`).
 
 ### 1.3 Crypto & compression
 

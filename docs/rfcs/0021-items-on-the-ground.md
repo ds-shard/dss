@@ -1,6 +1,7 @@
 # RFC-0021: Items on the Ground
 
 - **Status:** Accepted (2026-12-14)
+- **Amended by:** [RFC-0036](0036-clients-served.md) §1 (the shard serves clients from 7.0.18, so ground items are always a 26-byte `0xF3`)
 - **Owner:** `uo-ecsr` (shared item types, `Amount`, `DefinePrefab`, `DefineItemType`, `SpawnItem`), `uo-world` (placements, showing items to players), `uo-protocol` (World Item `0x1A` / `0xF3`), `uo-db` (storage, `OpKind` 9, `CommandKind` 110 and 111), `uo-server` (`[[item_types]]`, `[[items]]`)
 - **Depends on:** RFC-0001 (prefabs as `IsA`), RFC-0008 (op-log, command replay), RFC-0014 (what is in view), RFC-0019 (spawn rules as commands)
 
@@ -35,6 +36,8 @@ A ground item is a prefab instance that owns `Position`, `InFacet` and, when the
 ### 5. Players see them
 
 A player entering the world is sent a World Item for each ground item in view, after the mobiles in view, and a new item is sent to every player who has its tile in view. A step that changes the player's view sends the items that came into view and a `0x1D` for those that left it. The packet follows the client's version: `0x1A` before 7.0.0.0, `0xF3` from it (24 bytes, or 26 from 7.0.9.0). A legacy `0x1A` reads graphics from `0x4000` up as multis, so a legacy client is not sent an item with such a graphic.
+
+> Amended by [RFC-0036](0036-clients-served.md) §1: the shard serves clients from 7.0.18 only, so every ground item goes as a 26-byte `0xF3` and no graphic is held back. `uo-protocol` still encodes `0x1A` and the 24-byte `0xF3`.
 
 ## Invariants
 

@@ -4,6 +4,7 @@
 - **Owner:** the shard client (client side); `uo-protocol` and `uo-types` (shared codec and limits); `uo-world` (capability gating)
 - **Depends on:** RFC-0002 (wire safety), RFC-0006 (B6), RFC-0009 (terrain), RFC-0010 (UI tiers, capability bitset, patch fetching), RFC-0015 (skills), RFC-0016 (status)
 - **Amends:** [RFC-0010](0010-server-driven-ui-and-client-fork.md) §6 (the client fork roadmap, replaced by §7 below)
+- **Amended by:** [RFC-0036](0036-clients-served.md) §4 (§1 and invariant 2: CrossUO is no longer a client kept playable)
 
 ## Context
 
@@ -39,6 +40,8 @@ The protocol and asset details of anima-client, UOTerm and UOMapWeaver were read
 | Ends | When track B reaches gameplay parity for this shard's systems | Never, it becomes the client |
 
 Both tracks speak the same wire protocol and announce the same capability bits (§3). The server never knows which track a session runs, only which bits it announced. Vanilla ClassicUO, TazUO and CrossUO stay playable at the vanilla limits (RFC-0010 invariant 4).
+
+> Amended by [RFC-0036](0036-clients-served.md) §4: vanilla ClassicUO and its forks, such as TazUO, stay playable at the vanilla limits; CrossUO is no longer kept so.
 
 ### 2. Limits the shard raises
 
@@ -132,6 +135,7 @@ Track B ports the client machinery and the classic assets: `.mul` / `.uop` reade
 
 1. Every raised limit and every non-vanilla packet sits behind a capability bit; without it the server clamps or stays silent.
 2. Vanilla ClassicUO, TazUO and CrossUO stay playable at vanilla limits.
+   > Amended by [RFC-0036](0036-clients-served.md) §4: vanilla ClassicUO and its forks; CrossUO is no longer kept playable.
 3. Track A changes live in isolated directories, so Navrey and ClassicUO upstream merges stay routine.
 4. Neither track ships EA client data. Patches carry only content the shard made.
 5. Licenses follow §8: copyleft code goes only into client code, never into server crates, and unlicensed code goes nowhere.
