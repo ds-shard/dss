@@ -667,18 +667,22 @@ const INSTANCE_ONLY: [ComponentKind; 25] = [
     ComponentKind::FragmentStone,
 ];
 
-/// What an item type may own: the look its items share (RFC-0021).
-const ITEM_TYPE_KINDS: [ComponentKind; 4] = [
+/// What an item type may own: the look its items share (RFC-0021), and the grade of a magic
+/// stone type (RFC-0033 §3.1).
+const ITEM_TYPE_KINDS: [ComponentKind; 5] = [
     ComponentKind::Body,
     ComponentKind::Hue,
     ComponentKind::Name,
     ComponentKind::Weight,
+    ComponentKind::MagicStone,
 ];
 
-/// What a spawnable ground item prefab may own (RFC-0021 look + RFC-0006 material properties).
-const ITEM_SPAWNABLE_KINDS: [ComponentKind; 5] = [
+/// What a spawnable ground item prefab may own (RFC-0021 look + RFC-0006 material properties,
+/// and a magic stone's grade, RFC-0033 §3.1).
+const ITEM_SPAWNABLE_KINDS: [ComponentKind; 6] = [
     ComponentKind::Body,
     ComponentKind::Hue,
+    ComponentKind::MagicStone,
     ComponentKind::MaterialProps,
     ComponentKind::Name,
     ComponentKind::Weight,

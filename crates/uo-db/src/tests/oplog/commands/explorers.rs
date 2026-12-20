@@ -59,12 +59,31 @@ pub(super) fn cases() -> Vec<Case> {
             record: record(
                 GameCommand::RecoverKnockoutCharge {
                     mobile,
-                    cost_stones: 20,
+                    cost_stones: 0,
+                    paid: Vec::new(),
                 },
                 Ok(()),
             ),
             kind: 303,
-            payload: r#"{"mobile":"0x00000001","cost_stones":20,"result":"ok"}"#,
+            payload: r#"{"mobile":"0x00000001","cost_stones":0,"result":"ok"}"#,
+        },
+        Case {
+            record: record(
+                GameCommand::RecoverKnockoutCharge {
+                    mobile,
+                    cost_stones: 100,
+                    paid: vec![uo_ecsr::UnitsTaken {
+                        pile: Serial::new(0x4000_0003),
+                        amount: 100,
+                    }],
+                },
+                Ok(()),
+            ),
+            kind: 303,
+            payload: concat!(
+                r#"{"mobile":"0x00000001","cost_stones":100,"#,
+                r#""paid":[{"pile":"0x40000003","amount":100}],"result":"ok"}"#
+            ),
         },
         Case {
             record: record(

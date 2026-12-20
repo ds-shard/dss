@@ -524,8 +524,12 @@ pub(crate) fn execute(
             execute_downed(world, *attacker, *victim, rules.tick)
                 .map_err(|err| failed(command, &err))
         }
-        GameCommand::RecoverKnockoutCharge { mobile, .. } => world
-            .recover_knockout_charge(*mobile)
+        GameCommand::RecoverKnockoutCharge {
+            mobile,
+            cost_stones,
+            paid,
+        } => world
+            .recover_knockout_charge(*mobile, *cost_stones, paid)
             .map(|_| None)
             .map_err(|err| failed(command, &err)),
         GameCommand::RecordFirstKill {

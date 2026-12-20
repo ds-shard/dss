@@ -533,13 +533,19 @@ pub enum GameCommand {
         victim: Serial,
     },
     /// `mobile` gets one knockout charge back (RFC-0033 §6.2): a night at an inn
-    /// (`cost_stones` 0) or a temple's fee in magic stones, which the shard takes. Refused when
-    /// it holds every charge or cannot act.
+    /// (`cost_stones` 0, nothing `paid`) or the temple's fee in magic stones, taken from the
+    /// `paid` piles it carries. Refused when it holds every charge or cannot act, or when the
+    /// fee is not [`temple_fee`] of its earlier temple recoveries or the piles do not add up
+    /// to it in magic stones.
+    ///
+    /// [`temple_fee`]: crate::components::temple_fee
     RecoverKnockoutCharge {
         /// Who recovers.
         mobile: Serial,
         /// Magic stones paid for it.
         cost_stones: u32,
+        /// The magic stone piles it pays with and the units taken from each.
+        paid: Vec<UnitsTaken>,
     },
     /// `explorer` kills its first `species_prefab` and earns `xp_awarded` (RFC-0033 §3.2).
     /// Refused when that first kill is already recorded or no prefab has that name.
@@ -1492,7 +1498,8 @@ mod tests {
             (
                 GameCommand::RecoverKnockoutCharge {
                     mobile,
-                    cost_stones: 20,
+                    cost_stones: 0,
+                    paid: Vec::new(),
                 },
                 mobile,
             ),

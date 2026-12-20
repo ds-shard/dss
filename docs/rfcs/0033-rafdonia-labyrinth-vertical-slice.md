@@ -114,10 +114,11 @@ pub struct CycleEntry {
 pub struct ExplorerProgress {
     pub level: u8,              // define limite de vagas de essência
     pub xp: u32,
-    pub soul_power: u16,
-    pub soul_power_max: u16,
+    pub soul_power: u16,        // paga o custo das essências absorvidas
+    pub soul_power_max: u16,    // 10 + 5n, n = nível (provisório, decisão de 2026-12-20)
     pub knockout_charges: u8,   // inicia em 3; 0 -> próxima queda é Permadead
     pub knockout_max: u8,       // padrão 3
+    pub temple_recoveries: u16, // cargas já devolvidas pelo Templo: dobram a próxima taxa
 }
 
 pub struct Downed {
@@ -235,6 +236,8 @@ A arquitetura divide o comportamento de móbiles em três camadas sem sobreposi�
 2. **Recuperação de Cargas:**
 
    * Não regenera no Labirinto. Em Rafdonia, recupera 1 carga descansando em Estalagem (ex.: 1 dia in-game = 2 h reais) ou imediatamente no Templo mediante taxa em Pedras (sink econômico).
+
+   * **Taxa do Templo (decisão de 2026-12-20):** `100 × 2^N` Pedras Mágicas, com `N` = recuperações já feitas no Templo por esse explorador (`temple_recoveries`): 100, 200, 400… O descanso na Estalagem é gratuito e não conta para `N`.
 
 3. **4ª Queda (`knockout_charges == 0`):**
 

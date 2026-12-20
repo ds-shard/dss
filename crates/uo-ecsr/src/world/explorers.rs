@@ -6,8 +6,10 @@
 //! does the same thing.
 
 use super::*;
+use crate::command::UnitsTaken;
 use crate::components::{
-    Downed, ExecuteCooldown, ExplorerProgress, FirstKill, Permadead, SpeciesKills,
+    Downed, ExecuteCooldown, ExplorerProgress, FirstKill, MagicStone, Permadead, SpeciesKills,
+    temple_fee,
 };
 
 /// Why the world refuses a Dungeon-and-Stone change (RFC-0033).
@@ -45,6 +47,27 @@ pub enum DungeonRefusal {
         wake_tick: u64,
         /// The current tick.
         now: u64,
+    },
+    /// The temple asks another fee.
+    #[error("{mobile} owes the temple {fee} magic stones, not {asked}")]
+    TempleFee {
+        /// The explorer.
+        mobile: Serial,
+        /// What the temple asks now.
+        fee: u32,
+        /// What was offered.
+        asked: u32,
+    },
+    /// A pile paid to the temple is not magic stones.
+    #[error("{0} is not a magic stone")]
+    NotAStone(Serial),
+    /// The stones paid do not add up to the fee.
+    #[error("{paid} magic stones paid for a fee of {fee}")]
+    StonesShort {
+        /// Stones handed over.
+        paid: u32,
+        /// The fee.
+        fee: u32,
     },
     /// The mobile is already an explorer.
     #[error("{0} is already an explorer")]
@@ -189,6 +212,17 @@ impl EcsrWorld {
         Ok(view
             .try_get::<&ExplorerProgress>(|p| *p)
             .unwrap_or(ExplorerProgress::NEW))
+    }
+
+    /// Whether `item` is a magic stone, its own or its type's.
+    #[must_use]
+    pub fn is_magic_stone(&self, item: Serial) -> bool {
+        self.by_serial.get(&item).is_some_and(|&id| {
+            self.world
+                .entity_from_id(id)
+                .try_get::<&MagicStone>(|_| ())
+                .is_some()
+        })
     }
 
     /// Whether `mobile` is an enlisted explorer: one a lethal blow knocks out instead of
@@ -451,16 +485,46 @@ impl EcsrWorld {
         })
     }
 
-    /// Gives `mobile` back one knockout charge (an inn's rest or a temple's fee, RFC-0033 §6.2).
-    /// Returns the charges it now has.
+    /// Gives `mobile` back one knockout charge (RFC-0033 §6.2): an inn's rest when `fee` is
+    /// `0` and `paid` is empty, or the temple's when `fee` is [`temple_fee`] of its earlier
+    /// temple recoveries and `paid` names magic stone piles it carries that add up to it (the
+    /// stones are taken). Returns the charges it now has.
     ///
     /// # Errors
-    /// An error if `mobile` cannot act or already holds every charge.
-    pub fn recover_knockout_charge(&mut self, mobile: Serial) -> Result<u8, EcsrError> {
+    /// An error if `mobile` cannot act or already holds every charge, the fee is not the
+    /// temple's, or the piles are not its magic stones adding up to the fee.
+    pub fn recover_knockout_charge(
+        &mut self,
+        mobile: Serial,
+        fee: u32,
+        paid: &[UnitsTaken],
+    ) -> Result<u8, EcsrError> {
         let id = self.require_standing(mobile)?;
         let mut progress = self.explorer_progress(mobile)?;
         if progress.knockout_charges >= progress.knockout_max {
             return Err(DungeonRefusal::ChargesFull(mobile).into());
+        }
+        if fee > 0 || !paid.is_empty() {
+            let asked = temple_fee(progress.temple_recoveries);
+            if fee != asked {
+                return Err(DungeonRefusal::TempleFee {
+                    mobile,
+                    fee: asked,
+                    asked: fee,
+                }
+                .into());
+            }
+            let piles: Vec<(Serial, u16)> = paid.iter().map(|t| (t.pile, t.amount)).collect();
+            self.check_units(mobile, &piles)?;
+            if let Some(taken) = paid.iter().find(|t| !self.is_magic_stone(t.pile)) {
+                return Err(DungeonRefusal::NotAStone(taken.pile).into());
+            }
+            let stones: u32 = paid.iter().map(|t| u32::from(t.amount)).sum();
+            if stones != fee {
+                return Err(DungeonRefusal::StonesShort { paid: stones, fee }.into());
+            }
+            self.take_units(&piles)?;
+            progress.temple_recoveries = progress.temple_recoveries.saturating_add(1);
         }
         progress.knockout_charges += 1;
         self.set_component(mobile, id, SnapshotComponent::ExplorerProgress(progress));
@@ -651,6 +715,106 @@ mod tests {
     }
 
     #[test]
+    fn soul_power_and_the_temple_fee_follow_the_level_and_the_recoveries() {
+        assert_eq!(crate::components::soul_power_for_level(1), 15);
+        assert_eq!(crate::components::soul_power_for_level(4), 30);
+        assert_eq!(ExplorerProgress::NEW.soul_power, 15);
+        assert_eq!(ExplorerProgress::NEW.soul_power_max, 15);
+        assert_eq!(temple_fee(0), 100);
+        assert_eq!(temple_fee(1), 200);
+        assert_eq!(temple_fee(3), 800);
+        assert_eq!(temple_fee(40), u32::MAX);
+    }
+
+    #[test]
+    fn the_temple_takes_its_doubling_fee_in_magic_stones_and_the_inn_is_free() {
+        let (mut world, m) = world_with(&["Ann"]);
+        let ann = m[0];
+        world
+            .define_item_type(
+                "MagicStone9",
+                &[
+                    SnapshotComponent::Body(Body(0x1F19)),
+                    SnapshotComponent::MagicStone(MagicStone { grade: 9 }),
+                ],
+            )
+            .expect("stone type");
+        world
+            .define_item_type("Pebble", &[SnapshotComponent::Body(Body(0x1F1A))])
+            .expect("pebble type");
+        let pack = world.spawn_item("Pack", None, Some(0x0E75)).expect("pack");
+        world
+            .equip_item(pack, ann, uo_types::Layer::Backpack)
+            .expect("equip");
+        let spot = Point3D::new(60, 80, 0);
+        let stones = world
+            .gather(ann, "MagicStone9", 300, pack, None, spot)
+            .expect("stones");
+        let pebbles = world
+            .gather(ann, "Pebble", 100, pack, None, spot)
+            .expect("pebbles");
+        let paying = |pile: Serial, amount: u16| vec![UnitsTaken { pile, amount }];
+        let fall = |world: &mut EcsrWorld, now: u64| {
+            world.knock_out(ann, None, now, now).expect("falls");
+            world.revive_downed(ann, ann, now).expect("wakes");
+        };
+
+        fall(&mut world, 0);
+        assert_eq!(
+            refusal(
+                world
+                    .recover_knockout_charge(ann, 100, &paying(pebbles, 100))
+                    .expect_err("pebbles")
+            ),
+            DungeonRefusal::NotAStone(pebbles)
+        );
+        assert_eq!(
+            refusal(
+                world
+                    .recover_knockout_charge(ann, 100, &paying(stones, 99))
+                    .expect_err("short")
+            ),
+            DungeonRefusal::StonesShort { paid: 99, fee: 100 }
+        );
+        assert_eq!(
+            world.recover_knockout_charge(ann, 100, &paying(stones, 100)),
+            Ok(3)
+        );
+        assert_eq!(world.item_stack(stones).map(|s| s.amount), Ok(200));
+
+        fall(&mut world, 10);
+        assert_eq!(
+            refusal(
+                world
+                    .recover_knockout_charge(ann, 100, &paying(stones, 100))
+                    .expect_err("the fee doubled")
+            ),
+            DungeonRefusal::TempleFee {
+                mobile: ann,
+                fee: 200,
+                asked: 100
+            }
+        );
+        assert_eq!(
+            world.recover_knockout_charge(ann, 200, &paying(stones, 200)),
+            Ok(3)
+        );
+        assert!(!world.contains(stones), "the pile paid whole is gone");
+
+        fall(&mut world, 20);
+        assert_eq!(
+            world.recover_knockout_charge(ann, 0, &[]),
+            Ok(3),
+            "an inn's rest"
+        );
+        assert_eq!(
+            world.explorer_progress(ann).map(|p| p.temple_recoveries),
+            Ok(2),
+            "the inn does not raise the fee"
+        );
+    }
+
+    #[test]
     fn an_enlisted_explorer_is_one_once() {
         let (mut world, m) = world_with(&["Ann"]);
         let ann = m[0];
@@ -771,7 +935,7 @@ mod tests {
         assert_eq!(
             refusal(
                 world
-                    .recover_knockout_charge(ann)
+                    .recover_knockout_charge(ann, 0, &[])
                     .expect_err("dead for good")
             ),
             DungeonRefusal::Permadead(ann)
@@ -877,17 +1041,25 @@ mod tests {
         let (mut world, m) = world_with(&["Ann"]);
         let ann = m[0];
         assert_eq!(
-            refusal(world.recover_knockout_charge(ann).expect_err("full")),
+            refusal(
+                world
+                    .recover_knockout_charge(ann, 0, &[])
+                    .expect_err("full")
+            ),
             DungeonRefusal::ChargesFull(ann)
         );
         world.knock_out(ann, None, 0, 10).expect("falls");
         assert_eq!(
-            refusal(world.recover_knockout_charge(ann).expect_err("down")),
+            refusal(
+                world
+                    .recover_knockout_charge(ann, 0, &[])
+                    .expect_err("down")
+            ),
             DungeonRefusal::Downed(ann)
         );
         world.revive_downed(ann, ann, 10).expect("wakes");
         assert_eq!(
-            world.recover_knockout_charge(ann),
+            world.recover_knockout_charge(ann, 0, &[]),
             Ok(KNOCKOUT_CHARGES_DEFAULT)
         );
     }

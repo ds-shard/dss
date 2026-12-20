@@ -417,6 +417,15 @@ mod tests {
         let ghoul = w
             .spawn_essence_drop("Essence_Ghoul_Black", Facet::Felucca, AT, 5_000)
             .unwrap_or_else(|e| panic!("drop: {e}"));
+        let id = w.lookup_id(ann).unwrap_or_else(|e| panic!("{e}"));
+        w.set_component(
+            ann,
+            id,
+            SnapshotComponent::ExplorerProgress(ExplorerProgress {
+                soul_power: 4,
+                ..ExplorerProgress::NEW
+            }),
+        );
         assert_eq!(
             refusal(
                 w.absorb_essence(ann, ghoul, 1)
@@ -426,10 +435,9 @@ mod tests {
             DungeonRefusal::SoulPowerShort {
                 explorer: ann,
                 needed: 5,
-                left: 0
+                left: 4
             }
         );
-        let id = w.lookup_id(ann).unwrap_or_else(|e| panic!("{e}"));
         w.set_component(
             ann,
             id,

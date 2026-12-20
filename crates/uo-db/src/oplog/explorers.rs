@@ -1,10 +1,10 @@
 //! Op-log JSON of explorer commands (RFC-0033 §3.2, §6; codes `300..=309`).
 
 use serde::{Deserialize, Serialize};
-use uo_ecsr::{CommandRejection, GameCommand};
+use uo_ecsr::{CommandRejection, GameCommand, UnitsTaken};
 use uo_types::Serial;
 
-use super::{CommandKind, CommandRecord, OpContext, RESULT_OK, parse_payload};
+use super::{CommandKind, CommandRecord, OpContext, RESULT_OK, UnitsTakenJson, parse_payload};
 use crate::error::DbError;
 use crate::mapping::parse_serial;
 
@@ -38,12 +38,15 @@ struct ExecuteDownedJson {
     result: String,
 }
 
-/// `{"mobile": "0x00000001", "cost_stones": 20, "result": "ok"}`
+/// `{"mobile": "0x00000001", "cost_stones": 100, "paid": [{"pile": "0x40000003", "amount":
+/// 100}], "result": "ok"}`; `paid` is left out for an inn's rest.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RecoverKnockoutChargeJson {
     mobile: String,
     cost_stones: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    paid: Vec<UnitsTakenJson>,
     result: String,
 }
 
@@ -114,9 +117,17 @@ pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Resul
         GameCommand::RecoverKnockoutCharge {
             mobile,
             cost_stones,
+            paid,
         } => serde_json::to_vec(&RecoverKnockoutChargeJson {
             mobile: mobile.to_string(),
             cost_stones: *cost_stones,
+            paid: paid
+                .iter()
+                .map(|taken| UnitsTakenJson {
+                    pile: taken.pile.to_string(),
+                    amount: taken.amount,
+                })
+                .collect(),
             result,
         }),
         GameCommand::RecordFirstKill {
@@ -198,9 +209,20 @@ pub(super) fn decode(
         }
         CommandKind::RecoverKnockoutCharge => {
             let json: RecoverKnockoutChargeJson = parse_payload(payload, context)?;
+            let paid = json
+                .paid
+                .iter()
+                .map(|taken| {
+                    Ok(UnitsTaken {
+                        pile: serial(&taken.pile)?,
+                        amount: taken.amount,
+                    })
+                })
+                .collect::<Result<_, DbError>>()?;
             let command = GameCommand::RecoverKnockoutCharge {
                 mobile: serial(&json.mobile)?,
                 cost_stones: json.cost_stones,
+                paid,
             };
             (command, json.result)
         }
