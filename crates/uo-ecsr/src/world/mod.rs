@@ -8,6 +8,7 @@ mod documents;
 mod drag;
 mod economy;
 mod entities;
+mod essences;
 mod explorers;
 mod items;
 mod labyrinth;
@@ -637,7 +638,7 @@ pub struct GroundItemSnapshot {
 /// Components only an instance can have, never a prefab: where it is, who plays it, how
 /// many units its stack holds, dynamic material state, ground marks, and entity-specific
 /// claim/seal records.
-const INSTANCE_ONLY: [ComponentKind; 23] = [
+const INSTANCE_ONLY: [ComponentKind; 25] = [
     ComponentKind::Position,
     ComponentKind::EquipSlot,
     ComponentKind::LiftOrigin,
@@ -661,6 +662,8 @@ const INSTANCE_ONLY: [ComponentKind; 23] = [
     ComponentKind::PortalGate,
     ComponentKind::FloorRule,
     ComponentKind::CycleEntry,
+    ComponentKind::EssenceDrop,
+    ComponentKind::FragmentStone,
 ];
 
 /// What an item type may own: the look its items share (RFC-0021).
@@ -776,6 +779,7 @@ impl EcsrWorld {
             .component::<CollectiveMember>()
             .add(flecs::DontFragment);
         explorers::register_components(&world);
+        essences::register_components(&world);
 
         // Create facet entities so `(InFacet, facet_entity)` is a real Entity-Entity pair.
         let mut facets = BTreeMap::new();

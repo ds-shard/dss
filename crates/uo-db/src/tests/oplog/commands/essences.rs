@@ -1,0 +1,87 @@
+//! Op-log cases: essences (RFC-0033, codes 320..=324).
+
+use uo_ecsr::{CommandRejection, EssenceColor, EssenceProps, GameCommand};
+use uo_types::{Facet, Point3D, Serial};
+
+use super::{Case, record};
+
+pub(super) fn cases() -> Vec<Case> {
+    let (explorer, essence) = (Serial::new(1), Serial::new(0x4000_0002));
+    vec![
+        Case {
+            record: record(
+                GameCommand::DefineEssence {
+                    name: "Essence_Goblin_Green".to_string(),
+                    props: EssenceProps {
+                        grade: 9,
+                        color: EssenceColor::Green,
+                        is_guardian: false,
+                        passive_id: 7,
+                        active_ids: [21, 0, 0, 0],
+                        soul_cost: 5,
+                    },
+                    graphic: 0x1F19,
+                    hue: 0x0044,
+                },
+                Ok(()),
+            ),
+            kind: 320,
+            payload: concat!(
+                r#"{"name":"Essence_Goblin_Green","props":{"grade":9,"color":"Green","#,
+                r#""is_guardian":false,"passive_id":7,"active_ids":[21,0,0,0],"soul_cost":5},"#,
+                r#""graphic":7961,"hue":68,"result":"ok"}"#
+            ),
+        },
+        Case {
+            record: record(
+                GameCommand::SpawnEssenceDrop {
+                    prefab: "Essence_Goblin_Green".to_string(),
+                    facet: Facet::Trammel,
+                    pos: Point3D::new(40, 50, 0),
+                    expires_tick: 5_000,
+                },
+                Ok(()),
+            ),
+            kind: 321,
+            payload: concat!(
+                r#"{"prefab":"Essence_Goblin_Green","facet":1,"pos":{"x":40,"y":50,"z":0},"#,
+                r#""expires_tick":5000,"result":"ok"}"#
+            ),
+        },
+        Case {
+            record: record(
+                GameCommand::AbsorbEssence { explorer, essence },
+                Err(CommandRejection::Failed),
+            ),
+            kind: 322,
+            payload: r#"{"explorer":"0x00000001","essence":"0x40000002","result":"failed"}"#,
+        },
+        Case {
+            record: record(
+                GameCommand::AdvanceEssenceTaming {
+                    explorer,
+                    essence,
+                    delta: 25,
+                },
+                Ok(()),
+            ),
+            kind: 323,
+            payload: r#"{"explorer":"0x00000001","essence":"0x40000002","delta":25,"result":"ok"}"#,
+        },
+        Case {
+            record: record(
+                GameCommand::RemoveEssence {
+                    explorer,
+                    essence,
+                    temple_fee: 40,
+                },
+                Ok(()),
+            ),
+            kind: 324,
+            payload: concat!(
+                r#"{"explorer":"0x00000001","essence":"0x40000002","temple_fee":40,"#,
+                r#""result":"ok"}"#
+            ),
+        },
+    ]
+}

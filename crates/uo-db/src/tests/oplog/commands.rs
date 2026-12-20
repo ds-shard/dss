@@ -7,6 +7,7 @@ mod body;
 mod chemistry;
 mod core;
 mod crafting;
+mod essences;
 mod explorers;
 mod labyrinth;
 mod minds;
@@ -55,6 +56,7 @@ pub(super) fn every_case() -> Vec<Case> {
         poison::cases(),
         explorers::cases(),
         labyrinth::cases(),
+        essences::cases(),
     ]
     .into_iter()
     .flatten()

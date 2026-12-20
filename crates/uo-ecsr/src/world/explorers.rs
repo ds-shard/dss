@@ -110,6 +110,46 @@ pub enum DungeonRefusal {
     /// Only an explorer who entered the running cycle goes down or into a rift.
     #[error("{0} has not entered the running cycle")]
     NotInCycle(Serial),
+    /// The prefab is not an essence kind.
+    #[error("{0} is not an essence kind")]
+    NotAnEssenceKind(String),
+    /// Only an essence lying on the ground is absorbed.
+    #[error("{0} is not an essence on the ground")]
+    NotAnEssenceDrop(Serial),
+    /// The explorer holds as many essences as its level allows.
+    #[error("{explorer} holds {places} essences already")]
+    EssencePlacesFull {
+        /// The explorer.
+        explorer: Serial,
+        /// Its essence places: its level.
+        places: u8,
+    },
+    /// The explorer's soul power cannot pay for the essence.
+    #[error("{explorer} needs {needed} soul power and has {left}")]
+    SoulPowerShort {
+        /// The explorer.
+        explorer: Serial,
+        /// The essence's soul cost.
+        needed: u16,
+        /// Its soul power left.
+        left: u16,
+    },
+    /// The explorer does not hold that essence.
+    #[error("{explorer} does not hold essence {essence}")]
+    NotHeld {
+        /// The explorer.
+        explorer: Serial,
+        /// The essence.
+        essence: Serial,
+    },
+    /// Taming moves by a positive step and stops at its most.
+    #[error("essence {essence} of {explorer} cannot be tamed further by that")]
+    TamingStill {
+        /// The explorer.
+        explorer: Serial,
+        /// The essence.
+        essence: Serial,
+    },
 }
 
 /// What a fall or an execution left a mobile as.
@@ -460,7 +500,7 @@ impl EcsrWorld {
     /// What the explorer queries say about `serial`, for [`Self::query_view`].
     pub(super) fn explorer_view(&self, serial: Serial) -> String {
         format!(
-            "explorer {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
+            "explorer {:?} {:?} {:?} {:?} {:?} {:?} {:?} {}",
             self.explorer_progress(serial).ok(),
             self.downed(serial),
             self.permadead(serial),
@@ -468,6 +508,7 @@ impl EcsrWorld {
             self.first_kills(serial).ok(),
             self.species_kill_counts(serial).ok(),
             self.cycle_entry(serial),
+            self.essence_view(serial),
         )
     }
 

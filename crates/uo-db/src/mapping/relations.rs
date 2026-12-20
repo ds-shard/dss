@@ -28,6 +28,14 @@ struct SpeciesKillsPayloadJson {
     count: u32,
 }
 
+/// `{"taming_progress": 400, "absorbed_tick": 10}`: an absorbed essence (RFC-0033).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AbsorbedEssencePayloadJson {
+    taming_progress: u16,
+    absorbed_tick: u64,
+}
+
 /// `{"role": "founder"}`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -61,6 +69,12 @@ pub(crate) fn encode_relation_data(
         (RelationKind::SpeciesKills, Some(RelationData::SpeciesKills(count))) => {
             Ok(Some(serde_json::to_value(SpeciesKillsPayloadJson {
                 count,
+            })?))
+        }
+        (RelationKind::AbsorbedEssence, Some(RelationData::AbsorbedEssence(held))) => {
+            Ok(Some(serde_json::to_value(AbsorbedEssencePayloadJson {
+                taming_progress: held.taming_progress,
+                absorbed_tick: held.absorbed_tick,
             })?))
         }
         (k, None) if !k.has_data() => Ok(None),
@@ -168,6 +182,32 @@ pub(crate) fn decode_relation_data(
             let parsed: SpeciesKillsPayloadJson = serde_json::from_value(val)
                 .map_err(|err| DbError::invalid(context, format_args!("malformed JSON ({err})")))?;
             Ok(Some(RelationData::SpeciesKills(parsed.count)))
+        }
+        (RelationKind::AbsorbedEssence, Some(val)) => {
+            if !val.is_object() {
+                return Err(DbError::invalid(
+                    context,
+                    "malformed JSON (expected an object)",
+                ));
+            }
+            let parsed: AbsorbedEssencePayloadJson = serde_json::from_value(val)
+                .map_err(|err| DbError::invalid(context, format_args!("malformed JSON ({err})")))?;
+            if parsed.taming_progress > uo_ecsr::ESSENCE_TAMING_MAX {
+                return Err(DbError::invalid(
+                    context,
+                    format_args!(
+                        "taming {} exceeds {}",
+                        parsed.taming_progress,
+                        uo_ecsr::ESSENCE_TAMING_MAX
+                    ),
+                ));
+            }
+            Ok(Some(RelationData::AbsorbedEssence(
+                uo_ecsr::AbsorbedEssence {
+                    taming_progress: parsed.taming_progress,
+                    absorbed_tick: parsed.absorbed_tick,
+                },
+            )))
         }
         _ => unreachable!("handled above"),
     }

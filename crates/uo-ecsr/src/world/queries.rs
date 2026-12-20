@@ -16,9 +16,9 @@
 
 use crate::components::{
     Body, ChronicleEntry, ClaimRecord, Collective, ContainedIn, ControlledBy, Creature, Crisis,
-    Downed, EquipSlot, EquippedBy, FloorRule, HeldBy, ItemTag, LabyrinthCycle, MaterialState, Mind,
-    MirrorSpirit, MobileTag, PlayerCharacter, Poisoned, PortalGate, Position, SerialComponent,
-    Targeting, TerrainMark, Vitals,
+    Downed, EquipSlot, EquippedBy, EssenceDrop, FloorRule, HeldBy, ItemTag, LabyrinthCycle,
+    MaterialState, Mind, MirrorSpirit, MobileTag, PlayerCharacter, Poisoned, PortalGate, Position,
+    SerialComponent, Targeting, TerrainMark, Vitals,
 };
 use flecs_ecs::prelude::*;
 
@@ -55,6 +55,8 @@ pub(crate) struct CachedQueries {
     pub(crate) poisoned: Each<Poisoned>,
     /// Knocked-out mobiles (RFC-0033 §6): the wake planner.
     pub(crate) downed: Each<Downed>,
+    /// Essences on the ground (RFC-0033 §3): the fading planner.
+    pub(crate) essence_drops: Each<EssenceDrop>,
     /// Labyrinth cycles (RFC-0033 §2).
     pub(crate) labyrinth_cycles: Each<LabyrinthCycle>,
     /// Portals (RFC-0033 §2): the portal clock.
@@ -114,6 +116,7 @@ impl CachedQueries {
                 .build(),
             poisoned: world.query().with(MobileTag::id()).set_cached().build(),
             downed: world.query().with(MobileTag::id()).set_cached().build(),
+            essence_drops: world.query().with(ItemTag::id()).set_cached().build(),
             labyrinth_cycles: world.query().set_cached().build(),
             portal_gates: world.query().with(ItemTag::id()).set_cached().build(),
             floor_rules: world.query().set_cached().build(),
@@ -166,6 +169,7 @@ mod tests {
         ("world/documents.rs", "inspect_claim"),
         // One explorer's kill counts, sourced from it: a lookup, not a scan (RFC-0033).
         ("world/explorers.rs", "species_kill_counts"),
+        ("world/essences.rs", "held_essences"),
     ];
 
     /// Every `.query::<` in the crate's sources lies in this file or in a [`COLD_QUERIES`]

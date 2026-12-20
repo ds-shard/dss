@@ -11,8 +11,8 @@
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock, Stat};
 
 use crate::components::{
-    CollectiveRole, CreatureStats, CrisisStage, MarkKind, MaterialProps, MindTier, PetOrder, Stats,
-    StimulusKind, Temper,
+    CollectiveRole, CreatureStats, CrisisStage, EssenceProps, MarkKind, MaterialProps, MindTier,
+    PetOrder, Stats, StimulusKind, Temper,
 };
 use crate::snapshot::RelationKind;
 
@@ -605,6 +605,58 @@ pub enum GameCommand {
         /// And the tile: the Dimensional Plaza.
         to_pos: Point3D,
     },
+    /// Defines essence kind `name`, the prefab its drops share (RFC-0033 §3.1). Refused for a
+    /// bad name or grade.
+    DefineEssence {
+        /// The kind's prefab name (`Essence_Goblin_Green`).
+        name: String,
+        /// What it grants.
+        props: EssenceProps,
+        /// The art a drop shows.
+        graphic: u16,
+        /// Its hue.
+        hue: u16,
+    },
+    /// Lays an essence of kind `prefab` at `pos` of `facet`, fading at `expires_tick`
+    /// (RFC-0033 §3.2): what a creature leaves when the drop curve says so.
+    SpawnEssenceDrop {
+        /// The essence kind.
+        prefab: String,
+        /// The facet.
+        facet: Facet,
+        /// The tile.
+        pos: Point3D,
+        /// Tick it fades.
+        expires_tick: u64,
+    },
+    /// `explorer` absorbs the essence on the ground (RFC-0033 §3.1). Refused when every
+    /// essence place is taken or its soul power is short.
+    AbsorbEssence {
+        /// The explorer.
+        explorer: Serial,
+        /// The essence.
+        essence: Serial,
+    },
+    /// `explorer` tames the essence it holds by `delta` (RFC-0033 §3.1). The shard works out
+    /// the step from the Essence Taming skill; the command carries it.
+    AdvanceEssenceTaming {
+        /// The explorer.
+        explorer: Serial,
+        /// The essence.
+        essence: Serial,
+        /// Taming gained.
+        delta: u16,
+    },
+    /// A temple takes the essence out of `explorer` for `temple_fee` magic stones, which the
+    /// shard takes (RFC-0033 §7 front 7).
+    RemoveEssence {
+        /// The explorer.
+        explorer: Serial,
+        /// The essence.
+        essence: Serial,
+        /// Magic stones paid.
+        temple_fee: u32,
+    },
     /// `patient` gets back hits, stamina and mana from something `actor` did: a bandage
     /// applied, a potion drunk (basic parity front 8). The shard rolled the amounts; the command
     /// carries them, each capped at its pool's max, so a replay never rolls. Refused for a
@@ -1174,7 +1226,12 @@ impl GameCommand {
             | Self::RecomputeCollectiveAggregates { .. }
             | Self::StartLabyrinthCycle { .. }
             | Self::SetPortalState { .. }
-            | Self::ExpelFloor { .. } => None,
+            | Self::ExpelFloor { .. }
+            | Self::DefineEssence { .. }
+            | Self::SpawnEssenceDrop { .. } => None,
+            Self::AbsorbEssence { explorer, .. }
+            | Self::AdvanceEssenceTaming { explorer, .. }
+            | Self::RemoveEssence { explorer, .. } => Some(*explorer),
             Self::EnterPortal { mobile, .. } => Some(*mobile),
             Self::SetSocialRelation { subject, .. }
             | Self::RemoveSocialRelation { subject, .. } => {
@@ -1458,6 +1515,29 @@ mod tests {
                     mobile,
                     portal: biter,
                     dest_pos: Point3D::new(1, 1, 0),
+                },
+                mobile,
+            ),
+            (
+                GameCommand::AbsorbEssence {
+                    explorer: mobile,
+                    essence: biter,
+                },
+                mobile,
+            ),
+            (
+                GameCommand::AdvanceEssenceTaming {
+                    explorer: mobile,
+                    essence: biter,
+                    delta: 5,
+                },
+                mobile,
+            ),
+            (
+                GameCommand::RemoveEssence {
+                    explorer: mobile,
+                    essence: biter,
+                    temple_fee: 40,
                 },
                 mobile,
             ),
