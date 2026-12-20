@@ -873,7 +873,7 @@ impl EcsrWorld {
 
         let grid = SharedGrid::new();
         observers::observe_grid(&world, &grid, &facets);
-        let systems = systems::register(&world);
+        let systems = systems::register(&world, &facets);
         Self {
             queries: CachedQueries::new(&world),
             world,

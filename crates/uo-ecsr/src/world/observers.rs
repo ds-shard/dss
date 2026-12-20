@@ -47,7 +47,7 @@ enum Gone {
 }
 
 /// Facet entities and the facets they stand for.
-type Facets = Rc<[(Entity, Facet)]>;
+pub(super) type Facets = Rc<[(Entity, Facet)]>;
 
 /// Registers the observers that keep `grid` in step with the world (RFC-0033 §4.2).
 pub(super) fn observe_grid(world: &World, grid: &SharedGrid, facets: &BTreeMap<Facet, Entity>) {
