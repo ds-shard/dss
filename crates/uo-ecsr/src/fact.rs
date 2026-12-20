@@ -77,11 +77,19 @@ pub enum ComponentKind {
     Hidden,
     /// A poisoned mobile (basic parity front 12).
     Poisoned,
+    /// An explorer's progression and knockout charges (RFC-0033).
+    ExplorerProgress,
+    /// A knocked-out mobile (RFC-0033).
+    Downed,
+    /// A mobile dead for good (RFC-0033).
+    Permadead,
+    /// A downed victim that cannot be executed yet (RFC-0033).
+    ExecuteCooldown,
 }
 
 impl ComponentKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 36] = [
         Self::Name,
         Self::Position,
         Self::Facing,
@@ -114,6 +122,10 @@ impl ComponentKind {
         Self::StatLocks,
         Self::Hidden,
         Self::Poisoned,
+        Self::ExplorerProgress,
+        Self::Downed,
+        Self::Permadead,
+        Self::ExecuteCooldown,
     ];
 
     /// Stable storage key, identical to [`SnapshotComponent::type_name`] for the same type.
@@ -152,6 +164,10 @@ impl ComponentKind {
             Self::StatLocks => "StatLocks",
             Self::Hidden => "Hidden",
             Self::Poisoned => "Poisoned",
+            Self::ExplorerProgress => "ExplorerProgress",
+            Self::Downed => "Downed",
+            Self::Permadead => "Permadead",
+            Self::ExecuteCooldown => "ExecuteCooldown",
         }
     }
 
@@ -270,6 +286,10 @@ impl SnapshotComponent {
             Self::StatLocks(_) => ComponentKind::StatLocks,
             Self::Hidden(_) => ComponentKind::Hidden,
             Self::Poisoned(_) => ComponentKind::Poisoned,
+            Self::ExplorerProgress(_) => ComponentKind::ExplorerProgress,
+            Self::Downed(_) => ComponentKind::Downed,
+            Self::Permadead(_) => ComponentKind::Permadead,
+            Self::ExecuteCooldown(_) => ComponentKind::ExecuteCooldown,
         }
     }
 }

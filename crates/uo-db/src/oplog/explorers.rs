@@ -1,0 +1,229 @@
+//! Op-log JSON of explorer commands (RFC-0033 §3.2, §6; codes `300..=309`).
+
+use serde::{Deserialize, Serialize};
+use uo_ecsr::{CommandRejection, GameCommand};
+use uo_types::Serial;
+
+use super::{CommandKind, CommandRecord, OpContext, RESULT_OK, parse_payload};
+use crate::error::DbError;
+use crate::mapping::parse_serial;
+
+/// `{"mobile": "0x00000001", "attacker": "0x00000002", "wake_tick": 900, "result": "ok"}`;
+/// `attacker` is left out when nobody felled it.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KnockoutMobileJson {
+    mobile: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    attacker: Option<String>,
+    wake_tick: u64,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "rescuer": "0x00000002", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReviveDownedJson {
+    mobile: String,
+    rescuer: String,
+    result: String,
+}
+
+/// `{"attacker": "0x00000002", "victim": "0x00000001", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExecuteDownedJson {
+    attacker: String,
+    victim: String,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "cost_stones": 20, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecoverKnockoutChargeJson {
+    mobile: String,
+    cost_stones: u32,
+    result: String,
+}
+
+/// `{"explorer": "0x00000001", "species_prefab": "Goblin", "xp_awarded": 50, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecordFirstKillJson {
+    explorer: String,
+    species_prefab: String,
+    xp_awarded: u32,
+    result: String,
+}
+
+/// `{"explorer": "0x00000001", "species_prefab": "Goblin", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CountSpeciesKillJson {
+    explorer: String,
+    species_prefab: String,
+    result: String,
+}
+
+/// `{"explorer": "0x00000001", "achievement_id": 3, "xp_awarded": 100, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AwardAchievementJson {
+    explorer: String,
+    achievement_id: u16,
+    xp_awarded: u32,
+    result: String,
+}
+
+/// The payload of an explorer command, `result` being its stored outcome.
+pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Result<Vec<u8>> {
+    match command {
+        GameCommand::KnockoutMobile {
+            mobile,
+            attacker,
+            wake_tick,
+        } => serde_json::to_vec(&KnockoutMobileJson {
+            mobile: mobile.to_string(),
+            attacker: attacker.map(|serial| serial.to_string()),
+            wake_tick: *wake_tick,
+            result,
+        }),
+        GameCommand::ReviveDowned { mobile, rescuer } => serde_json::to_vec(&ReviveDownedJson {
+            mobile: mobile.to_string(),
+            rescuer: rescuer.to_string(),
+            result,
+        }),
+        GameCommand::ExecuteDowned { attacker, victim } => serde_json::to_vec(&ExecuteDownedJson {
+            attacker: attacker.to_string(),
+            victim: victim.to_string(),
+            result,
+        }),
+        GameCommand::RecoverKnockoutCharge {
+            mobile,
+            cost_stones,
+        } => serde_json::to_vec(&RecoverKnockoutChargeJson {
+            mobile: mobile.to_string(),
+            cost_stones: *cost_stones,
+            result,
+        }),
+        GameCommand::RecordFirstKill {
+            explorer,
+            species_prefab,
+            xp_awarded,
+        } => serde_json::to_vec(&RecordFirstKillJson {
+            explorer: explorer.to_string(),
+            species_prefab: species_prefab.clone(),
+            xp_awarded: *xp_awarded,
+            result,
+        }),
+        GameCommand::CountSpeciesKill {
+            explorer,
+            species_prefab,
+        } => serde_json::to_vec(&CountSpeciesKillJson {
+            explorer: explorer.to_string(),
+            species_prefab: species_prefab.clone(),
+            result,
+        }),
+        GameCommand::AwardAchievement {
+            explorer,
+            achievement_id,
+            xp_awarded,
+        } => serde_json::to_vec(&AwardAchievementJson {
+            explorer: explorer.to_string(),
+            achievement_id: *achievement_id,
+            xp_awarded: *xp_awarded,
+            result,
+        }),
+        other => Err(serde::ser::Error::custom(format_args!(
+            "{other:?} is not an explorer command"
+        ))),
+    }
+}
+
+/// Rebuilds the explorer command stored under `kind`.
+pub(super) fn decode(
+    kind: CommandKind,
+    payload: &[u8],
+    context: OpContext,
+) -> Result<CommandRecord, DbError> {
+    let serial =
+        |text: &str| parse_serial(text, &context.to_string()).map_err(|err| context.wrap(err));
+    let outcome = |code: &str| -> Result<Result<(), CommandRejection>, DbError> {
+        if code == RESULT_OK {
+            return Ok(Ok(()));
+        }
+        CommandRejection::parse(code)
+            .map(Err)
+            .ok_or_else(|| context.error(format_args!("unknown command result {code:?}")))
+    };
+    let (command, result) = match kind {
+        CommandKind::KnockoutMobile => {
+            let json: KnockoutMobileJson = parse_payload(payload, context)?;
+            let attacker: Option<Serial> = json.attacker.as_deref().map(serial).transpose()?;
+            let command = GameCommand::KnockoutMobile {
+                mobile: serial(&json.mobile)?,
+                attacker,
+                wake_tick: json.wake_tick,
+            };
+            (command, json.result)
+        }
+        CommandKind::ReviveDowned => {
+            let json: ReviveDownedJson = parse_payload(payload, context)?;
+            let command = GameCommand::ReviveDowned {
+                mobile: serial(&json.mobile)?,
+                rescuer: serial(&json.rescuer)?,
+            };
+            (command, json.result)
+        }
+        CommandKind::ExecuteDowned => {
+            let json: ExecuteDownedJson = parse_payload(payload, context)?;
+            let command = GameCommand::ExecuteDowned {
+                attacker: serial(&json.attacker)?,
+                victim: serial(&json.victim)?,
+            };
+            (command, json.result)
+        }
+        CommandKind::RecoverKnockoutCharge => {
+            let json: RecoverKnockoutChargeJson = parse_payload(payload, context)?;
+            let command = GameCommand::RecoverKnockoutCharge {
+                mobile: serial(&json.mobile)?,
+                cost_stones: json.cost_stones,
+            };
+            (command, json.result)
+        }
+        CommandKind::RecordFirstKill => {
+            let json: RecordFirstKillJson = parse_payload(payload, context)?;
+            let command = GameCommand::RecordFirstKill {
+                explorer: serial(&json.explorer)?,
+                species_prefab: json.species_prefab,
+                xp_awarded: json.xp_awarded,
+            };
+            (command, json.result)
+        }
+        CommandKind::CountSpeciesKill => {
+            let json: CountSpeciesKillJson = parse_payload(payload, context)?;
+            let command = GameCommand::CountSpeciesKill {
+                explorer: serial(&json.explorer)?,
+                species_prefab: json.species_prefab,
+            };
+            (command, json.result)
+        }
+        CommandKind::AwardAchievement => {
+            let json: AwardAchievementJson = parse_payload(payload, context)?;
+            let command = GameCommand::AwardAchievement {
+                explorer: serial(&json.explorer)?,
+                achievement_id: json.achievement_id,
+                xp_awarded: json.xp_awarded,
+            };
+            (command, json.result)
+        }
+        other => {
+            return Err(context.error(format_args!("{other:?} is not an explorer command")));
+        }
+    };
+    Ok(CommandRecord {
+        command,
+        result: outcome(&result)?,
+    })
+}

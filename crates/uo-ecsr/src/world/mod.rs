@@ -8,6 +8,7 @@ mod documents;
 mod drag;
 mod economy;
 mod entities;
+mod explorers;
 mod items;
 mod minds;
 mod mirror;
@@ -22,6 +23,7 @@ use entities::{
     TAG_RELATIONS, add_relation_with_data, has_relation, relation_target, remove_owned_component,
     remove_relation, validate_relation_data,
 };
+pub use explorers::{DungeonRefusal, KnockoutOutcome};
 use persistence::{apply_components, owned_components};
 use prefabs::checked_prefab_definition;
 
@@ -261,6 +263,9 @@ pub enum EcsrError {
     /// Only a rider dismounts (RFC-0032).
     #[error("{0} rides nothing")]
     NotRiding(Serial),
+    /// A Dungeon-and-Stone change the world refuses (RFC-0033).
+    #[error(transparent)]
+    Dungeon(#[from] DungeonRefusal),
 }
 
 /// Phase transition recorded when a [`MirrorSpirit`] shifts across resonance thresholds.
@@ -630,7 +635,7 @@ pub struct GroundItemSnapshot {
 /// Components only an instance can have, never a prefab: where it is, who plays it, how
 /// many units its stack holds, dynamic material state, ground marks, and entity-specific
 /// claim/seal records.
-const INSTANCE_ONLY: [ComponentKind; 15] = [
+const INSTANCE_ONLY: [ComponentKind; 19] = [
     ComponentKind::Position,
     ComponentKind::EquipSlot,
     ComponentKind::LiftOrigin,
@@ -646,6 +651,10 @@ const INSTANCE_ONLY: [ComponentKind; 15] = [
     ComponentKind::PetOrder,
     ComponentKind::Hidden,
     ComponentKind::Poisoned,
+    ComponentKind::ExplorerProgress,
+    ComponentKind::Downed,
+    ComponentKind::Permadead,
+    ComponentKind::ExecuteCooldown,
 ];
 
 /// What an item type may own: the look its items share (RFC-0021).
@@ -760,6 +769,7 @@ impl EcsrWorld {
         world
             .component::<CollectiveMember>()
             .add(flecs::DontFragment);
+        explorers::register_components(&world);
 
         // Create facet entities so `(InFacet, facet_entity)` is a real Entity-Entity pair.
         let mut facets = BTreeMap::new();

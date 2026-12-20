@@ -489,6 +489,79 @@ pub enum GameCommand {
         /// Who is cured.
         mobile: Serial,
     },
+    /// `mobile` falls (RFC-0033 §6.1): with a knockout charge left it spends one and lies
+    /// `Downed` until `wake_tick` (the shard's rule: now + [`DOWNED_TICKS`]); with none it dies
+    /// for good, `attacker` recorded as its killer. Refused for a ghost, a mobile already down
+    /// or dead for good, or a `wake_tick` in the past.
+    ///
+    /// [`DOWNED_TICKS`]: crate::components::DOWNED_TICKS
+    KnockoutMobile {
+        /// Who falls.
+        mobile: Serial,
+        /// Who felled it, or `None` when nobody did.
+        attacker: Option<Serial>,
+        /// First tick it may wake by itself.
+        wake_tick: u64,
+    },
+    /// `rescuer` gets the downed `mobile` back on its feet, or it wakes by itself (`rescuer` is
+    /// `mobile`) once its wake tick has come (RFC-0033 §6.1). Refused when `mobile` is not
+    /// down or `rescuer` cannot act.
+    ReviveDowned {
+        /// Who gets up.
+        mobile: Serial,
+        /// Who revives it (itself when it wakes).
+        rescuer: Serial,
+    },
+    /// `attacker` executes the downed `victim` (RFC-0033 §6.1): exactly one knockout charge is
+    /// drained and nobody may execute the victim again for [`EXECUTE_COOLDOWN_TICKS`]; a victim
+    /// with no charge left dies for good. The interruptible cast before it is the shard's.
+    /// Refused while the victim's cooldown runs, or when it is not down.
+    ///
+    /// [`EXECUTE_COOLDOWN_TICKS`]: crate::components::EXECUTE_COOLDOWN_TICKS
+    ExecuteDowned {
+        /// Who executes.
+        attacker: Serial,
+        /// Who is executed.
+        victim: Serial,
+    },
+    /// `mobile` gets one knockout charge back (RFC-0033 §6.2): a night at an inn
+    /// (`cost_stones` 0) or a temple's fee in magic stones, which the shard takes. Refused when
+    /// it holds every charge or cannot act.
+    RecoverKnockoutCharge {
+        /// Who recovers.
+        mobile: Serial,
+        /// Magic stones paid for it.
+        cost_stones: u32,
+    },
+    /// `explorer` kills its first `species_prefab` and earns `xp_awarded` (RFC-0033 §3.2).
+    /// Refused when that first kill is already recorded or no prefab has that name.
+    RecordFirstKill {
+        /// The explorer.
+        explorer: Serial,
+        /// The species: the prefab its creatures share.
+        species_prefab: String,
+        /// Experience earned.
+        xp_awarded: u32,
+    },
+    /// `explorer` kills one more `species_prefab` (RFC-0033 §3.1): the count the drop
+    /// resonance curve and the bestiary read. Refused when no prefab has that name.
+    CountSpeciesKill {
+        /// The explorer.
+        explorer: Serial,
+        /// The species: the prefab its creatures share.
+        species_prefab: String,
+    },
+    /// `explorer` accomplishes the achievement `achievement_id` and earns `xp_awarded`
+    /// (RFC-0033 §3.2). Which achievements exist and whether one was already earned are the
+    /// shard's rules.
+    AwardAchievement {
+        /// The explorer.
+        explorer: Serial,
+        /// Which achievement.
+        achievement_id: u16,
+        /// Experience earned.
+        xp_awarded: u32,
+    },
     /// `patient` gets back hits, stamina and mana from something `actor` did: a bandage
     /// applied, a potion drunk (basic parity front 8). The shard rolled the amounts; the command
     /// carries them, each capped at its pool's max, so a replay never rolls. Refused for a
@@ -1101,6 +1174,8 @@ impl GameCommand {
             | Self::Hide { mobile, .. }
             | Self::Reveal { mobile }
             | Self::PoisonDamage { mobile, .. }
+            | Self::KnockoutMobile { mobile, .. }
+            | Self::RecoverKnockoutCharge { mobile, .. }
             | Self::Buy { buyer: mobile, .. }
             | Self::Gather { mobile, .. }
             | Self::Craft { mobile, .. }
@@ -1125,6 +1200,11 @@ impl GameCommand {
             | Self::Poison { actor, .. }
             | Self::CurePoison { actor, .. } => Some(*actor),
             Self::VerifyClaim { verifier, .. } => Some(*verifier),
+            Self::ReviveDowned { rescuer, .. } => Some(*rescuer),
+            Self::ExecuteDowned { attacker, .. } => Some(*attacker),
+            Self::RecordFirstKill { explorer, .. }
+            | Self::CountSpeciesKill { explorer, .. }
+            | Self::AwardAchievement { explorer, .. } => Some(*explorer),
         }
     }
 }
@@ -1273,6 +1353,62 @@ mod tests {
         );
         assert_eq!(GameCommand::GrowHungry { mobile }.actor(), Some(mobile));
         let biter = Serial::new(9);
+        for (command, actor) in [
+            (
+                GameCommand::KnockoutMobile {
+                    mobile,
+                    attacker: Some(biter),
+                    wake_tick: 900,
+                },
+                mobile,
+            ),
+            (
+                GameCommand::ReviveDowned {
+                    mobile,
+                    rescuer: biter,
+                },
+                biter,
+            ),
+            (
+                GameCommand::ExecuteDowned {
+                    attacker: biter,
+                    victim: mobile,
+                },
+                biter,
+            ),
+            (
+                GameCommand::RecoverKnockoutCharge {
+                    mobile,
+                    cost_stones: 20,
+                },
+                mobile,
+            ),
+            (
+                GameCommand::RecordFirstKill {
+                    explorer: mobile,
+                    species_prefab: "Goblin".to_string(),
+                    xp_awarded: 50,
+                },
+                mobile,
+            ),
+            (
+                GameCommand::CountSpeciesKill {
+                    explorer: mobile,
+                    species_prefab: "Goblin".to_string(),
+                },
+                mobile,
+            ),
+            (
+                GameCommand::AwardAchievement {
+                    explorer: mobile,
+                    achievement_id: 3,
+                    xp_awarded: 100,
+                },
+                mobile,
+            ),
+        ] {
+            assert_eq!(command.actor(), Some(actor), "{command:?}");
+        }
         assert_eq!(
             GameCommand::Poison {
                 actor: biter,

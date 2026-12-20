@@ -501,6 +501,54 @@ pub(crate) fn execute(
                 Err(err) => Err(failed(command, &err)),
             }
         }
+        GameCommand::KnockoutMobile {
+            mobile,
+            attacker,
+            wake_tick,
+        } => world
+            .knock_out(*mobile, *attacker, rules.tick, *wake_tick)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::ReviveDowned { mobile, rescuer } => world
+            .revive_downed(*mobile, *rescuer, rules.tick)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::ExecuteDowned { attacker, victim } => world
+            .execute_downed(
+                *attacker,
+                *victim,
+                rules.tick,
+                rules.tick.saturating_add(uo_ecsr::EXECUTE_COOLDOWN_TICKS),
+            )
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::RecoverKnockoutCharge { mobile, .. } => world
+            .recover_knockout_charge(*mobile)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::RecordFirstKill {
+            explorer,
+            species_prefab,
+            xp_awarded,
+        } => world
+            .record_first_kill(*explorer, species_prefab, *xp_awarded)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::CountSpeciesKill {
+            explorer,
+            species_prefab,
+        } => world
+            .count_species_kill(*explorer, species_prefab)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::AwardAchievement {
+            explorer,
+            xp_awarded,
+            ..
+        } => world
+            .award_xp(*explorer, *xp_awarded)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::SpawnMirrorSpirit {
             name,
             body,

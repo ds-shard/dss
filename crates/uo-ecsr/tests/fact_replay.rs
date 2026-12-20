@@ -80,7 +80,7 @@ fn step(
         1 => item,
         _ => social,
     };
-    match rng.below(61) {
+    match rng.below(62) {
         0 => {
             let prefab = rng.pick(&[None, Some("Human"), Some("NoSuchPrefab")]);
             let body = rng.pick(&[None, Some(0x0009u16)]);
@@ -539,6 +539,36 @@ fn step(
                 _ => {
                     let _ = w.pets_of(mobile2);
                     false
+                }
+            }
+        }
+        61 => {
+            // Knockout charges, Downed, Permadead, the execution cooldown and kill records
+            // (RFC-0033): components and non-fragmenting pairs to prefabs.
+            let now = u64::try_from(rng.below(4_000)).unwrap_or(0);
+            let species = rng.pick(&["Human", "IronLongsword", "NoSuchPrefab"]);
+            match rng.below(7) {
+                0 => {
+                    let cause = rng.pick(&[None, Some(mobile2)]);
+                    let wake = now + u64::try_from(rng.below(1_000)).unwrap_or(0);
+                    let wake = if rng.below(10) == 0 {
+                        now.saturating_sub(1)
+                    } else {
+                        wake
+                    };
+                    w.knock_out(mobile, cause, now, wake).is_ok()
+                }
+                1 => {
+                    let rescuer = rng.pick(&[mobile, mobile2]);
+                    w.revive_downed(mobile, rescuer, now).is_ok()
+                }
+                2 => w.execute_downed(mobile2, mobile, now, now + 2_000).is_ok(),
+                3 => w.recover_knockout_charge(mobile).is_ok(),
+                4 => w.record_first_kill(mobile, species, 10).is_ok(),
+                5 => w.count_species_kill(mobile, species).is_ok(),
+                _ => {
+                    let xp = rng.pick(&[0u32, 5]);
+                    w.award_xp(mobile, xp).is_ok() && xp > 0
                 }
             }
         }

@@ -354,6 +354,7 @@ impl EcsrWorld {
                 .filter(|&other| self.are_hostile(s, other).unwrap_or(false))
                 .collect();
             let _ = writeln!(out, "{s} member_of={factions:?} hostile_to={hostile:?}");
+            let _ = writeln!(out, "{s} {}", self.explorer_view(s));
         }
         let characters = self.characters();
         let _ = writeln!(out, "characters {characters:?}");
@@ -364,6 +365,7 @@ impl EcsrWorld {
             let _ = writeln!(out, "account {account} {:?}", self.characters_of(account));
         }
         let _ = writeln!(out, "creatures {:?}", self.creatures());
+        let _ = writeln!(out, "downed {:?}", self.downed_mobiles());
         let _ = writeln!(out, "grid {} entries", self.grid.len());
         out
     }

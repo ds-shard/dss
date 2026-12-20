@@ -50,6 +50,11 @@ use crate::mapping::{
 use crate::mapping::{decode_component, encode_component, parse_serial};
 use crate::world::{check_format_version, read_world, write_world};
 
+mod explorers;
+mod kind;
+
+pub(crate) use kind::CommandKind;
+
 /// `ops.kind` codes below this hold facts; codes from it hold commands.
 const FIRST_COMMAND_KIND: i64 = 100;
 
@@ -235,258 +240,6 @@ impl OpKind {
             8 => Self::ReserveSerial,
             9 => Self::DefinePrefab,
             10 => Self::SpawnSocial,
-            _ => return None,
-        })
-    }
-}
-
-/// The stored code of each [`GameCommand`] variant in `ops.kind`.
-///
-/// Codes are part of the on-disk format: never renumber one. Command codes start at
-/// [`FIRST_COMMAND_KIND`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CommandKind {
-    EnterWorld = 100,
-    LeaveWorld = 101,
-    Move = 102,
-    SetWarMode = 103,
-    CreateCharacter = 104,
-    LogIn = 105,
-    LogOut = 106,
-    DeleteCharacter = 107,
-    SetSkillLock = 108,
-    SpawnCreature = 109,
-    DefineItemType = 110,
-    SpawnItem = 111,
-    GiveWornItem = 112,
-    Attack = 113,
-    Strike = 114,
-    Resurrect = 115,
-    DecayCorpse = 116,
-    SpawnItemIn = 117,
-    Regenerate = 118,
-    Tire = 119,
-    SpawnCollective = 120,
-    SetSocialRelation = 121,
-    RemoveSocialRelation = 122,
-    SetCrisisStage = 123,
-    RecomputeCollectiveAggregates = 124,
-    SpawnCrisis = 125,
-    LiftItem = 130,
-    DropItem = 131,
-    EquipItem = 132,
-    IssueDocument = 133,
-    SealDocument = 134,
-    ForgeDocument = 135,
-    BreakSeal = 136,
-    DestroyDocument = 137,
-    VerifyClaim = 138,
-    ReturnHeldItem = 139,
-    ApplyStimulus = 140,
-    StepChemistryTick = 141,
-    PlaceTerrainMark = 142,
-    DefineMaterialPrefab = 143,
-    AssignMind = 150,
-    SetMindTier = 151,
-    MindAct = 152,
-    RecordChronicle = 153,
-    SpawnMirrorSpirit = 160,
-    EntangleEntities = 161,
-    SeverEntanglement = 162,
-    PerturbMirror = 163,
-    StepMirrorPhase = 164,
-    GainSkill = 170,
-    GainStat = 171,
-    SetStatLock = 172,
-    ConsumeItem = 180,
-    Restore = 181,
-    Eat = 182,
-    GrowHungry = 183,
-    Hide = 184,
-    Reveal = 185,
-    CountMurder = 200,
-    DespawnCreature = 201,
-    Tame = 220,
-    OrderPet = 221,
-    ReleasePet = 222,
-    Mount = 223,
-    Dismount = 224,
-    SpawnNpc = 190,
-    Buy = 191,
-    Sell = 192,
-    Teleport = 210,
-    Gather = 240,
-    Craft = 241,
-    Trade = 250,
-    Poison = 270,
-    PoisonDamage = 271,
-    CurePoison = 272,
-}
-
-impl CommandKind {
-    const fn of(command: &GameCommand) -> Self {
-        match command {
-            GameCommand::EnterWorld { .. } => Self::EnterWorld,
-            GameCommand::LeaveWorld { .. } => Self::LeaveWorld,
-            GameCommand::Move { .. } => Self::Move,
-            GameCommand::SetWarMode { .. } => Self::SetWarMode,
-            GameCommand::Attack { .. } => Self::Attack,
-            GameCommand::Strike { .. } => Self::Strike,
-            GameCommand::Resurrect { .. } => Self::Resurrect,
-            GameCommand::DecayCorpse { .. } => Self::DecayCorpse,
-            GameCommand::SpawnItemIn { .. } => Self::SpawnItemIn,
-            GameCommand::Regenerate { .. } => Self::Regenerate,
-            GameCommand::CountMurder { .. } => Self::CountMurder,
-            GameCommand::DespawnCreature { .. } => Self::DespawnCreature,
-            GameCommand::Tame { .. } => Self::Tame,
-            GameCommand::OrderPet { .. } => Self::OrderPet,
-            GameCommand::ReleasePet { .. } => Self::ReleasePet,
-            GameCommand::Mount { .. } => Self::Mount,
-            GameCommand::Dismount { .. } => Self::Dismount,
-            GameCommand::Poison { .. } => Self::Poison,
-            GameCommand::PoisonDamage { .. } => Self::PoisonDamage,
-            GameCommand::CurePoison { .. } => Self::CurePoison,
-            GameCommand::Tire { .. } => Self::Tire,
-            GameCommand::CreateCharacter { .. } => Self::CreateCharacter,
-            GameCommand::LogIn { .. } => Self::LogIn,
-            GameCommand::LogOut { .. } => Self::LogOut,
-            GameCommand::DeleteCharacter { .. } => Self::DeleteCharacter,
-            GameCommand::SetSkillLock { .. } => Self::SetSkillLock,
-            GameCommand::GainSkill { .. } => Self::GainSkill,
-            GameCommand::GainStat { .. } => Self::GainStat,
-            GameCommand::SetStatLock { .. } => Self::SetStatLock,
-            GameCommand::ConsumeItem { .. } => Self::ConsumeItem,
-            GameCommand::Restore { .. } => Self::Restore,
-            GameCommand::Eat { .. } => Self::Eat,
-            GameCommand::GrowHungry { .. } => Self::GrowHungry,
-            GameCommand::Hide { .. } => Self::Hide,
-            GameCommand::Reveal { .. } => Self::Reveal,
-            GameCommand::Teleport { .. } => Self::Teleport,
-            GameCommand::SpawnCreature { .. } => Self::SpawnCreature,
-            GameCommand::SpawnNpc { .. } => Self::SpawnNpc,
-            GameCommand::Buy { .. } => Self::Buy,
-            GameCommand::Gather { .. } => Self::Gather,
-            GameCommand::Sell { .. } => Self::Sell,
-            GameCommand::Craft { .. } => Self::Craft,
-            GameCommand::Trade { .. } => Self::Trade,
-            GameCommand::DefineItemType { .. } => Self::DefineItemType,
-            GameCommand::SpawnItem { .. } => Self::SpawnItem,
-            GameCommand::GiveWornItem { .. } => Self::GiveWornItem,
-            GameCommand::SpawnCollective { .. } => Self::SpawnCollective,
-            GameCommand::SetSocialRelation { .. } => Self::SetSocialRelation,
-            GameCommand::RemoveSocialRelation { .. } => Self::RemoveSocialRelation,
-            GameCommand::SetCrisisStage { .. } => Self::SetCrisisStage,
-            GameCommand::RecomputeCollectiveAggregates { .. } => {
-                Self::RecomputeCollectiveAggregates
-            }
-            GameCommand::SpawnCrisis { .. } => Self::SpawnCrisis,
-            GameCommand::LiftItem { .. } => Self::LiftItem,
-            GameCommand::ReturnHeldItem { .. } => Self::ReturnHeldItem,
-            GameCommand::DropItem { .. } => Self::DropItem,
-            GameCommand::EquipItem { .. } => Self::EquipItem,
-            GameCommand::IssueDocument { .. } => Self::IssueDocument,
-            GameCommand::SealDocument { .. } => Self::SealDocument,
-            GameCommand::ForgeDocument { .. } => Self::ForgeDocument,
-            GameCommand::BreakSeal { .. } => Self::BreakSeal,
-            GameCommand::DestroyDocument { .. } => Self::DestroyDocument,
-            GameCommand::VerifyClaim { .. } => Self::VerifyClaim,
-            GameCommand::ApplyStimulus { .. } => Self::ApplyStimulus,
-            GameCommand::StepChemistryTick { .. } => Self::StepChemistryTick,
-            GameCommand::PlaceTerrainMark { .. } => Self::PlaceTerrainMark,
-            GameCommand::DefineMaterialPrefab { .. } => Self::DefineMaterialPrefab,
-            GameCommand::AssignMind { .. } => Self::AssignMind,
-            GameCommand::SetMindTier { .. } => Self::SetMindTier,
-            GameCommand::MindAct { .. } => Self::MindAct,
-            GameCommand::RecordChronicle { .. } => Self::RecordChronicle,
-            GameCommand::SpawnMirrorSpirit { .. } => Self::SpawnMirrorSpirit,
-            GameCommand::EntangleEntities { .. } => Self::EntangleEntities,
-            GameCommand::SeverEntanglement { .. } => Self::SeverEntanglement,
-            GameCommand::PerturbMirror { .. } => Self::PerturbMirror,
-            GameCommand::StepMirrorPhase { .. } => Self::StepMirrorPhase,
-        }
-    }
-
-    const fn code(self) -> i64 {
-        self as i64
-    }
-
-    pub(crate) const fn from_code(code: i64) -> Option<Self> {
-        Some(match code {
-            100 => Self::EnterWorld,
-            101 => Self::LeaveWorld,
-            102 => Self::Move,
-            103 => Self::SetWarMode,
-            104 => Self::CreateCharacter,
-            105 => Self::LogIn,
-            106 => Self::LogOut,
-            107 => Self::DeleteCharacter,
-            108 => Self::SetSkillLock,
-            109 => Self::SpawnCreature,
-            110 => Self::DefineItemType,
-            111 => Self::SpawnItem,
-            112 => Self::GiveWornItem,
-            113 => Self::Attack,
-            114 => Self::Strike,
-            115 => Self::Resurrect,
-            116 => Self::DecayCorpse,
-            117 => Self::SpawnItemIn,
-            118 => Self::Regenerate,
-            119 => Self::Tire,
-            120 => Self::SpawnCollective,
-            121 => Self::SetSocialRelation,
-            122 => Self::RemoveSocialRelation,
-            123 => Self::SetCrisisStage,
-            124 => Self::RecomputeCollectiveAggregates,
-            125 => Self::SpawnCrisis,
-            130 => Self::LiftItem,
-            131 => Self::DropItem,
-            132 => Self::EquipItem,
-            133 => Self::IssueDocument,
-            134 => Self::SealDocument,
-            135 => Self::ForgeDocument,
-            136 => Self::BreakSeal,
-            137 => Self::DestroyDocument,
-            138 => Self::VerifyClaim,
-            139 => Self::ReturnHeldItem,
-            140 => Self::ApplyStimulus,
-            141 => Self::StepChemistryTick,
-            142 => Self::PlaceTerrainMark,
-            143 => Self::DefineMaterialPrefab,
-            150 => Self::AssignMind,
-            151 => Self::SetMindTier,
-            152 => Self::MindAct,
-            153 => Self::RecordChronicle,
-            160 => Self::SpawnMirrorSpirit,
-            161 => Self::EntangleEntities,
-            162 => Self::SeverEntanglement,
-            163 => Self::PerturbMirror,
-            164 => Self::StepMirrorPhase,
-            170 => Self::GainSkill,
-            171 => Self::GainStat,
-            172 => Self::SetStatLock,
-            180 => Self::ConsumeItem,
-            181 => Self::Restore,
-            182 => Self::Eat,
-            183 => Self::GrowHungry,
-            184 => Self::Hide,
-            185 => Self::Reveal,
-            200 => Self::CountMurder,
-            201 => Self::DespawnCreature,
-            220 => Self::Tame,
-            221 => Self::OrderPet,
-            222 => Self::ReleasePet,
-            223 => Self::Mount,
-            224 => Self::Dismount,
-            190 => Self::SpawnNpc,
-            191 => Self::Buy,
-            192 => Self::Sell,
-            210 => Self::Teleport,
-            240 => Self::Gather,
-            241 => Self::Craft,
-            250 => Self::Trade,
-            270 => Self::Poison,
-            271 => Self::PoisonDamage,
-            272 => Self::CurePoison,
             _ => return None,
         })
     }
@@ -3167,6 +2920,13 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             scrutiny_skill: *scrutiny_skill,
             result,
         }),
+        command @ (GameCommand::KnockoutMobile { .. }
+        | GameCommand::ReviveDowned { .. }
+        | GameCommand::ExecuteDowned { .. }
+        | GameCommand::RecoverKnockoutCharge { .. }
+        | GameCommand::RecordFirstKill { .. }
+        | GameCommand::CountSpeciesKill { .. }
+        | GameCommand::AwardAchievement { .. }) => explorers::encode(command, result),
     };
     json.map_err(DbError::from)
 }
@@ -4262,6 +4022,13 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                 result: result(&json.result)?,
             }
         }
+        kind @ (CommandKind::KnockoutMobile
+        | CommandKind::ReviveDowned
+        | CommandKind::ExecuteDowned
+        | CommandKind::RecoverKnockoutCharge
+        | CommandKind::RecordFirstKill
+        | CommandKind::CountSpeciesKill
+        | CommandKind::AwardAchievement) => explorers::decode(kind, payload, context)?,
     })
 }
 

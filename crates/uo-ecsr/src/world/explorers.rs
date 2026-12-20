@@ -1,0 +1,815 @@
+//! Explorers (RFC-0033 §3, §6): Dungeon-and-Stone progression, the three knockout charges,
+//! `Downed`, `Permadead`, the execution cooldown, and first kills per species.
+//!
+//! Every change here is a world fact; the shard's rules (when a fall happens, how long a body
+//! stays down, how much experience a kill is worth) arrive as arguments, so a replayed command
+//! does the same thing.
+
+use super::*;
+use crate::components::{
+    Downed, ExecuteCooldown, ExplorerProgress, FirstKill, Permadead, SpeciesKills,
+};
+
+/// Why the world refuses a Dungeon-and-Stone change (RFC-0033).
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum DungeonRefusal {
+    /// The mobile is knocked out, so it cannot act or fall again.
+    #[error("{0} is down")]
+    Downed(Serial),
+    /// Only a knocked-out mobile is revived or executed.
+    #[error("{0} is not down")]
+    NotDowned(Serial),
+    /// The mobile is dead for good.
+    #[error("{0} is dead for good")]
+    Permadead(Serial),
+    /// The victim was executed too recently.
+    #[error("{victim} cannot be executed before tick {until_tick}")]
+    ExecuteCooldown {
+        /// The downed victim.
+        victim: Serial,
+        /// First tick it can be executed again.
+        until_tick: u64,
+    },
+    /// A mobile wakes by itself only from its wake tick on.
+    #[error("{mobile} cannot wake before tick {wake_tick}")]
+    TooSoonToWake {
+        /// The downed mobile.
+        mobile: Serial,
+        /// Its wake tick.
+        wake_tick: u64,
+    },
+    /// A fall cannot end before it starts.
+    #[error("wake tick {wake_tick} is before tick {now}")]
+    WakeInThePast {
+        /// The asked wake tick.
+        wake_tick: u64,
+        /// The current tick.
+        now: u64,
+    },
+    /// The explorer already holds every knockout charge it can.
+    #[error("{0} has every knockout charge")]
+    ChargesFull(Serial),
+    /// The explorer's first kill of this species is already recorded.
+    #[error("{explorer} already killed a {species}")]
+    FirstKillRecorded {
+        /// The explorer.
+        explorer: Serial,
+        /// The species prefab.
+        species: String,
+    },
+}
+
+/// What a fall or an execution left a mobile as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KnockoutOutcome {
+    /// Down, with this many knockout charges left.
+    Downed {
+        /// Charges left after this one.
+        charges_left: u8,
+    },
+    /// Dead for good.
+    Permadead,
+}
+
+/// Gives the explorer relations their Flecs traits; `EcsrWorld::new` calls it once. Kill
+/// records are dense (every explorer against every species), so they never fragment tables.
+pub(super) fn register_components(world: &World) {
+    world.component::<FirstKill>().add(flecs::DontFragment);
+    world.component::<SpeciesKills>().add(flecs::DontFragment);
+}
+
+impl EcsrWorld {
+    /// The explorer progression of `mobile`: its own, or [`ExplorerProgress::NEW`] when it has
+    /// none yet.
+    ///
+    /// # Errors
+    /// An error if `mobile` is not a mobile.
+    pub fn explorer_progress(&self, mobile: Serial) -> Result<ExplorerProgress, EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        let view = self.world.entity_from_id(id);
+        if !view.owns(ExplorerProgress::id()) {
+            return Ok(ExplorerProgress::NEW);
+        }
+        Ok(view
+            .try_get::<&ExplorerProgress>(|p| *p)
+            .unwrap_or(ExplorerProgress::NEW))
+    }
+
+    /// Since when `mobile` is knocked out and when it may wake, or `None` when it stands.
+    #[must_use]
+    pub fn downed(&self, mobile: Serial) -> Option<Downed> {
+        let view = self.world.entity_from_id(self.require_mobile(mobile).ok()?);
+        if !view.owns(Downed::id()) {
+            return None;
+        }
+        view.try_get::<&Downed>(|d| *d)
+    }
+
+    /// When and by whom `mobile` died for good, or `None` while it lives.
+    #[must_use]
+    pub fn permadead(&self, mobile: Serial) -> Option<Permadead> {
+        let view = self.world.entity_from_id(self.require_mobile(mobile).ok()?);
+        if !view.owns(Permadead::id()) {
+            return None;
+        }
+        view.try_get::<&Permadead>(|p| *p)
+    }
+
+    /// Until when `mobile` cannot be executed, if it ever was.
+    #[must_use]
+    pub fn execute_cooldown(&self, mobile: Serial) -> Option<ExecuteCooldown> {
+        let view = self.world.entity_from_id(self.require_mobile(mobile).ok()?);
+        if !view.owns(ExecuteCooldown::id()) {
+            return None;
+        }
+        view.try_get::<&ExecuteCooldown>(|c| *c)
+    }
+
+    /// Every knocked-out mobile, by serial: what the wake planner starts from after a restart.
+    #[must_use]
+    pub fn downed_mobiles(&self) -> Vec<Serial> {
+        let mut out = Vec::new();
+        self.world
+            .query::<(&SerialComponent, &Downed)>()
+            .with(MobileTag::id())
+            .build()
+            .each(|(serial, _)| out.push(serial.0));
+        out.sort_unstable();
+        out
+    }
+
+    /// Whether `explorer` has killed one of `species` (a prefab name).
+    ///
+    /// # Errors
+    /// An error if `explorer` is not a mobile or no prefab is named `species`.
+    pub fn has_first_kill(&self, explorer: Serial, species: &str) -> Result<bool, EcsrError> {
+        let id = self.require_mobile(explorer)?;
+        let species_id = self.require_species(species)?;
+        Ok(self
+            .world
+            .entity_from_id(id)
+            .has((FirstKill::id(), species_id)))
+    }
+
+    /// How many of `species` (a prefab name) `explorer` has killed.
+    ///
+    /// # Errors
+    /// An error if `explorer` is not a mobile or no prefab is named `species`.
+    pub fn species_kills(&self, explorer: Serial, species: &str) -> Result<u32, EcsrError> {
+        let id = self.require_mobile(explorer)?;
+        let species_id = self.require_species(species)?;
+        Ok(self.species_kills_of(id, species_id))
+    }
+
+    /// The species `explorer` has killed at least once, by name: its bestiary.
+    ///
+    /// # Errors
+    /// An error if `explorer` is not a mobile.
+    pub fn first_kills(&self, explorer: Serial) -> Result<Vec<String>, EcsrError> {
+        let id = self.require_mobile(explorer)?;
+        Ok(self
+            .species_targets(id, RelationKind::FirstKill)
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect())
+    }
+
+    /// How many of each species `explorer` has killed, by species name.
+    ///
+    /// # Errors
+    /// An error if `explorer` is not a mobile.
+    pub fn species_kill_counts(&self, explorer: Serial) -> Result<Vec<(String, u32)>, EcsrError> {
+        let id = self.require_mobile(explorer)?;
+        // Flecs reports a non-fragmenting pair that carries data through queries, not
+        // `target()`: the same path `snapshot` takes.
+        let mut counts = Vec::new();
+        self.world
+            .query::<()>()
+            .with((SpeciesKills::id(), flecs::Wildcard::ID))
+            .set_src(id)
+            .build()
+            .run(|mut it| {
+                while it.next() {
+                    let species_id = it.pair(0).second_id().id();
+                    let count = it.field_at::<SpeciesKills>(0, 0usize).0;
+                    if let Some(RelationTarget::Prefab(name)) = self.relation_target_of(species_id)
+                    {
+                        counts.push((name, count));
+                    }
+                }
+            });
+        counts.sort();
+        Ok(counts)
+    }
+
+    /// Knocks `mobile` out at tick `now` (RFC-0033 §6.1): with a charge left it spends one and
+    /// lies `Downed` until `wake_tick`; with none it dies for good, `cause` recorded as its
+    /// killer.
+    ///
+    /// # Errors
+    /// An error if `mobile` is not a mobile, is a ghost, is already down or dead for good, or
+    /// `wake_tick` is before `now`.
+    pub fn knock_out(
+        &mut self,
+        mobile: Serial,
+        cause: Option<Serial>,
+        now: u64,
+        wake_tick: u64,
+    ) -> Result<KnockoutOutcome, EcsrError> {
+        let id = self.require_standing(mobile)?;
+        if wake_tick < now {
+            return Err(DungeonRefusal::WakeInThePast { wake_tick, now }.into());
+        }
+        let mut progress = self.explorer_progress(mobile)?;
+        if progress.knockout_charges == 0 {
+            self.die_for_good(mobile, id, now, cause);
+            return Ok(KnockoutOutcome::Permadead);
+        }
+        progress.knockout_charges -= 1;
+        self.set_component(mobile, id, SnapshotComponent::ExplorerProgress(progress));
+        self.set_component(
+            mobile,
+            id,
+            SnapshotComponent::Downed(Downed {
+                since_tick: now,
+                wake_tick,
+            }),
+        );
+        Ok(KnockoutOutcome::Downed {
+            charges_left: progress.knockout_charges,
+        })
+    }
+
+    /// Gets a downed `mobile` back on its feet at tick `now`: `rescuer` revives it, or it wakes
+    /// by itself (`rescuer` is `mobile`) from its wake tick on.
+    ///
+    /// # Errors
+    /// An error if `mobile` is not down, wakes by itself too soon, or `rescuer` cannot act.
+    pub fn revive_downed(
+        &mut self,
+        mobile: Serial,
+        rescuer: Serial,
+        now: u64,
+    ) -> Result<(), EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        let downed = self
+            .downed(mobile)
+            .ok_or(DungeonRefusal::NotDowned(mobile))?;
+        if rescuer == mobile {
+            if now < downed.wake_tick {
+                return Err(DungeonRefusal::TooSoonToWake {
+                    mobile,
+                    wake_tick: downed.wake_tick,
+                }
+                .into());
+            }
+        } else {
+            self.require_standing(rescuer)?;
+        }
+        self.remove_component(mobile, id, ComponentKind::Downed);
+        Ok(())
+    }
+
+    /// `attacker` executes the downed `victim` at tick `now` (RFC-0033 §6.1): it drains exactly
+    /// one knockout charge and nobody may execute the victim again before `cooldown_until`; a
+    /// victim with no charge left dies for good.
+    ///
+    /// # Errors
+    /// An error if either is not a mobile, they are the same, `attacker` cannot act, `victim`
+    /// is not down, or its cooldown has not run out.
+    pub fn execute_downed(
+        &mut self,
+        attacker: Serial,
+        victim: Serial,
+        now: u64,
+        cooldown_until: u64,
+    ) -> Result<KnockoutOutcome, EcsrError> {
+        let victim_id = self.require_mobile(victim)?;
+        if attacker == victim {
+            return Err(EcsrError::SelfTarget(attacker));
+        }
+        self.require_standing(attacker)?;
+        if self.downed(victim).is_none() {
+            return Err(DungeonRefusal::NotDowned(victim).into());
+        }
+        if let Some(cooldown) = self.execute_cooldown(victim)
+            && cooldown.until_tick > now
+        {
+            return Err(DungeonRefusal::ExecuteCooldown {
+                victim,
+                until_tick: cooldown.until_tick,
+            }
+            .into());
+        }
+        let mut progress = self.explorer_progress(victim)?;
+        if progress.knockout_charges == 0 {
+            self.die_for_good(victim, victim_id, now, Some(attacker));
+            return Ok(KnockoutOutcome::Permadead);
+        }
+        progress.knockout_charges -= 1;
+        self.set_component(
+            victim,
+            victim_id,
+            SnapshotComponent::ExplorerProgress(progress),
+        );
+        self.set_component(
+            victim,
+            victim_id,
+            SnapshotComponent::ExecuteCooldown(ExecuteCooldown {
+                until_tick: cooldown_until,
+            }),
+        );
+        Ok(KnockoutOutcome::Downed {
+            charges_left: progress.knockout_charges,
+        })
+    }
+
+    /// Gives `mobile` back one knockout charge (an inn's rest or a temple's fee, RFC-0033 §6.2).
+    /// Returns the charges it now has.
+    ///
+    /// # Errors
+    /// An error if `mobile` cannot act or already holds every charge.
+    pub fn recover_knockout_charge(&mut self, mobile: Serial) -> Result<u8, EcsrError> {
+        let id = self.require_standing(mobile)?;
+        let mut progress = self.explorer_progress(mobile)?;
+        if progress.knockout_charges >= progress.knockout_max {
+            return Err(DungeonRefusal::ChargesFull(mobile).into());
+        }
+        progress.knockout_charges += 1;
+        self.set_component(mobile, id, SnapshotComponent::ExplorerProgress(progress));
+        Ok(progress.knockout_charges)
+    }
+
+    /// Records `explorer`'s first kill of `species` (a prefab name) and gives it `xp`. Returns
+    /// its experience after.
+    ///
+    /// # Errors
+    /// An error if `explorer` is not a mobile or is dead for good, no prefab is named
+    /// `species`, or the first kill is already recorded.
+    pub fn record_first_kill(
+        &mut self,
+        explorer: Serial,
+        species: &str,
+        xp: u32,
+    ) -> Result<u32, EcsrError> {
+        let id = self.require_earning(explorer)?;
+        let species_id = self.require_species(species)?;
+        if self
+            .world
+            .entity_from_id(id)
+            .has((FirstKill::id(), species_id))
+        {
+            return Err(DungeonRefusal::FirstKillRecorded {
+                explorer,
+                species: species.to_string(),
+            }
+            .into());
+        }
+        self.relate(explorer, id, RelationKind::FirstKill, species_id);
+        self.award_xp(explorer, xp)
+    }
+
+    /// Counts one more kill of `species` (a prefab name) by `explorer`. Returns the new count.
+    ///
+    /// # Errors
+    /// An error if `explorer` is not a mobile or is dead for good, or no prefab is named
+    /// `species`.
+    pub fn count_species_kill(
+        &mut self,
+        explorer: Serial,
+        species: &str,
+    ) -> Result<u32, EcsrError> {
+        let id = self.require_earning(explorer)?;
+        let species_id = self.require_species(species)?;
+        let count = self.species_kills_of(id, species_id).saturating_add(1);
+        self.relate_with_data(
+            explorer,
+            id,
+            RelationKind::SpeciesKills,
+            species_id,
+            Some(RelationData::SpeciesKills(count)),
+        );
+        Ok(count)
+    }
+
+    /// Adds `xp` to `explorer`'s experience (saturating). Returns its experience after; giving
+    /// nothing changes nothing.
+    ///
+    /// # Errors
+    /// An error if `explorer` is not a mobile or is dead for good.
+    pub fn award_xp(&mut self, explorer: Serial, xp: u32) -> Result<u32, EcsrError> {
+        let id = self.require_earning(explorer)?;
+        let mut progress = self.explorer_progress(explorer)?;
+        if xp == 0 {
+            return Ok(progress.xp);
+        }
+        progress.xp = progress.xp.saturating_add(xp);
+        self.set_component(explorer, id, SnapshotComponent::ExplorerProgress(progress));
+        Ok(progress.xp)
+    }
+
+    /// What the explorer queries say about `serial`, for [`Self::query_view`].
+    pub(super) fn explorer_view(&self, serial: Serial) -> String {
+        format!(
+            "explorer {:?} {:?} {:?} {:?} {:?} {:?}",
+            self.explorer_progress(serial).ok(),
+            self.downed(serial),
+            self.permadead(serial),
+            self.execute_cooldown(serial),
+            self.first_kills(serial).ok(),
+            self.species_kill_counts(serial).ok(),
+        )
+    }
+
+    /// Turns `mobile` into a permanent death record: no longer down, never executable again.
+    fn die_for_good(&mut self, mobile: Serial, id: Entity, now: u64, cause: Option<Serial>) {
+        self.remove_component(mobile, id, ComponentKind::Downed);
+        self.remove_component(mobile, id, ComponentKind::ExecuteCooldown);
+        self.set_component(
+            mobile,
+            id,
+            SnapshotComponent::Permadead(Permadead {
+                died_tick: now,
+                cause_serial: cause,
+            }),
+        );
+    }
+
+    /// A mobile that can act: alive, not a ghost, not down, not dead for good.
+    fn require_standing(&self, mobile: Serial) -> Result<Entity, EcsrError> {
+        let id = self.require_earning(mobile)?;
+        if self.dead(mobile).is_some() {
+            return Err(EcsrError::Dead(mobile));
+        }
+        if self.downed(mobile).is_some() {
+            return Err(DungeonRefusal::Downed(mobile).into());
+        }
+        Ok(id)
+    }
+
+    /// A mobile that can still earn: anything but dead for good.
+    fn require_earning(&self, mobile: Serial) -> Result<Entity, EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        if self.permadead(mobile).is_some() {
+            return Err(DungeonRefusal::Permadead(mobile).into());
+        }
+        Ok(id)
+    }
+
+    fn require_species(&self, species: &str) -> Result<Entity, EcsrError> {
+        self.prefabs
+            .get(species)
+            .copied()
+            .ok_or_else(|| EcsrError::UnknownPrefab(species.to_string()))
+    }
+
+    fn species_kills_of(&self, id: Entity, species_id: Entity) -> u32 {
+        self.read_pair_data::<SpeciesKills>(id, species_id)
+            .map_or(0, |kills| kills.0)
+    }
+
+    /// The species prefabs `id` points at through `kind`, by name.
+    fn species_targets(&self, id: Entity, kind: RelationKind) -> Vec<(String, Entity)> {
+        let view = self.world.entity_from_id(id);
+        let mut out = Vec::new();
+        let mut index = 0;
+        while let Some(target) = relation_target(view, kind, index) {
+            index += 1;
+            if let Some(RelationTarget::Prefab(name)) = self.relation_target_of(target.id()) {
+                out.push((name, target.id()));
+            }
+        }
+        out.sort();
+        out
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use super::*;
+    use crate::components::{DOWNED_TICKS, EXECUTE_COOLDOWN_TICKS, KNOCKOUT_CHARGES_DEFAULT};
+
+    fn world_with(names: &[&str]) -> (EcsrWorld, Vec<Serial>) {
+        let mut world = EcsrWorld::new();
+        world
+            .define_prefab("Goblin", &[SnapshotComponent::Body(Body(0x0011))])
+            .expect("species prefab");
+        let mobiles = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                let x = 1495 + u16::try_from(i).expect("few mobiles");
+                world
+                    .spawn_mobile(
+                        *name,
+                        Some("Human"),
+                        Facet::Felucca,
+                        Point3D::new(x, 1629, 10),
+                        None,
+                    )
+                    .expect("spawn")
+            })
+            .collect();
+        (world, mobiles)
+    }
+
+    fn refusal(err: EcsrError) -> DungeonRefusal {
+        match err {
+            EcsrError::Dungeon(refusal) => refusal,
+            other => panic!("expected a dungeon refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn three_falls_are_survived_and_the_fourth_is_permanent() {
+        let (mut world, m) = world_with(&["Ann", "Grub"]);
+        let (ann, grub) = (m[0], m[1]);
+        assert_eq!(world.explorer_progress(ann), Ok(ExplorerProgress::NEW));
+        for (fall, left) in [(0u64, 2u8), (1, 1), (2, 0)] {
+            let now = fall * 10_000;
+            assert_eq!(
+                world.knock_out(ann, Some(grub), now, now + DOWNED_TICKS),
+                Ok(KnockoutOutcome::Downed { charges_left: left })
+            );
+            assert_eq!(
+                world.downed(ann),
+                Some(Downed {
+                    since_tick: now,
+                    wake_tick: now + DOWNED_TICKS
+                })
+            );
+            assert_eq!(world.downed_mobiles(), vec![ann]);
+            assert_eq!(
+                refusal(
+                    world
+                        .knock_out(ann, None, now, now)
+                        .expect_err("down already")
+                ),
+                DungeonRefusal::Downed(ann)
+            );
+            world
+                .revive_downed(ann, ann, now + DOWNED_TICKS)
+                .expect("wakes at its wake tick");
+        }
+        assert_eq!(
+            world.knock_out(ann, Some(grub), 50_000, 50_900),
+            Ok(KnockoutOutcome::Permadead)
+        );
+        assert_eq!(
+            world.permadead(ann),
+            Some(Permadead {
+                died_tick: 50_000,
+                cause_serial: Some(grub)
+            })
+        );
+        assert_eq!(world.downed(ann), None);
+        assert_eq!(
+            refusal(
+                world
+                    .knock_out(ann, None, 60_000, 60_000)
+                    .expect_err("dead for good")
+            ),
+            DungeonRefusal::Permadead(ann)
+        );
+        assert_eq!(
+            refusal(
+                world
+                    .recover_knockout_charge(ann)
+                    .expect_err("dead for good")
+            ),
+            DungeonRefusal::Permadead(ann)
+        );
+    }
+
+    #[test]
+    fn waking_waits_for_the_wake_tick_and_a_rescuer_must_stand() {
+        let (mut world, m) = world_with(&["Ann", "Bo"]);
+        let (ann, bo) = (m[0], m[1]);
+        assert_eq!(
+            refusal(world.knock_out(ann, None, 100, 99).expect_err("past")),
+            DungeonRefusal::WakeInThePast {
+                wake_tick: 99,
+                now: 100
+            }
+        );
+        assert_eq!(
+            refusal(world.revive_downed(ann, bo, 0).expect_err("standing")),
+            DungeonRefusal::NotDowned(ann)
+        );
+        world.knock_out(ann, None, 100, 1_000).expect("falls");
+        world.knock_out(bo, None, 100, 1_000).expect("falls");
+        assert_eq!(
+            refusal(world.revive_downed(ann, ann, 999).expect_err("too soon")),
+            DungeonRefusal::TooSoonToWake {
+                mobile: ann,
+                wake_tick: 1_000
+            }
+        );
+        assert_eq!(
+            refusal(world.revive_downed(ann, bo, 500).expect_err("rescuer down")),
+            DungeonRefusal::Downed(bo)
+        );
+        world.revive_downed(bo, bo, 1_000).expect("bo wakes");
+        world.revive_downed(ann, bo, 1_000).expect("bo revives ann");
+        assert!(world.downed_mobiles().is_empty());
+    }
+
+    #[test]
+    fn an_execution_drains_one_charge_and_the_cooldown_guards_the_body() {
+        let (mut world, m) = world_with(&["Ann", "Rook", "Vex"]);
+        let (ann, rook, vex) = (m[0], m[1], m[2]);
+        world
+            .knock_out(ann, Some(rook), 0, DOWNED_TICKS)
+            .expect("falls");
+        let until = 10 + EXECUTE_COOLDOWN_TICKS;
+        assert_eq!(
+            world.execute_downed(rook, ann, 10, until),
+            Ok(KnockoutOutcome::Downed { charges_left: 1 })
+        );
+        assert_eq!(
+            world.execute_cooldown(ann),
+            Some(ExecuteCooldown { until_tick: until })
+        );
+        assert_eq!(
+            refusal(
+                world
+                    .execute_downed(vex, ann, 20, 20 + EXECUTE_COOLDOWN_TICKS)
+                    .expect_err("cooldown")
+            ),
+            DungeonRefusal::ExecuteCooldown {
+                victim: ann,
+                until_tick: until
+            },
+            "no attacker can drain a second charge while the cooldown runs"
+        );
+        assert_eq!(
+            world.explorer_progress(ann).map(|p| p.knockout_charges),
+            Ok(1)
+        );
+        assert_eq!(
+            world.execute_downed(ann, ann, 20, 30),
+            Err(EcsrError::SelfTarget(ann))
+        );
+        assert_eq!(
+            refusal(
+                world
+                    .execute_downed(rook, vex, 20, 30)
+                    .expect_err("standing victim")
+            ),
+            DungeonRefusal::NotDowned(vex)
+        );
+        assert_eq!(
+            world.execute_downed(vex, ann, until, until + EXECUTE_COOLDOWN_TICKS),
+            Ok(KnockoutOutcome::Downed { charges_left: 0 })
+        );
+        let later = until + EXECUTE_COOLDOWN_TICKS;
+        assert_eq!(
+            world.execute_downed(rook, ann, later, later + 1),
+            Ok(KnockoutOutcome::Permadead),
+            "a victim with no charge left dies for good"
+        );
+        assert_eq!(
+            world.permadead(ann).map(|p| p.cause_serial),
+            Some(Some(rook))
+        );
+        assert_eq!(world.execute_cooldown(ann), None);
+    }
+
+    #[test]
+    fn a_charge_comes_back_up_to_the_most_it_can_hold() {
+        let (mut world, m) = world_with(&["Ann"]);
+        let ann = m[0];
+        assert_eq!(
+            refusal(world.recover_knockout_charge(ann).expect_err("full")),
+            DungeonRefusal::ChargesFull(ann)
+        );
+        world.knock_out(ann, None, 0, 10).expect("falls");
+        assert_eq!(
+            refusal(world.recover_knockout_charge(ann).expect_err("down")),
+            DungeonRefusal::Downed(ann)
+        );
+        world.revive_downed(ann, ann, 10).expect("wakes");
+        assert_eq!(
+            world.recover_knockout_charge(ann),
+            Ok(KNOCKOUT_CHARGES_DEFAULT)
+        );
+    }
+
+    #[test]
+    fn a_first_kill_is_recorded_once_and_kills_are_counted() {
+        let (mut world, m) = world_with(&["Ann"]);
+        let ann = m[0];
+        assert_eq!(world.has_first_kill(ann, "Goblin"), Ok(false));
+        assert_eq!(world.record_first_kill(ann, "Goblin", 50), Ok(50));
+        assert_eq!(world.has_first_kill(ann, "Goblin"), Ok(true));
+        assert_eq!(
+            refusal(
+                world
+                    .record_first_kill(ann, "Goblin", 50)
+                    .expect_err("once")
+            ),
+            DungeonRefusal::FirstKillRecorded {
+                explorer: ann,
+                species: "Goblin".to_string()
+            }
+        );
+        assert_eq!(
+            world.record_first_kill(ann, "Wyrm", 50),
+            Err(EcsrError::UnknownPrefab("Wyrm".to_string()))
+        );
+        assert_eq!(world.count_species_kill(ann, "Goblin"), Ok(1));
+        assert_eq!(world.count_species_kill(ann, "Goblin"), Ok(2));
+        assert_eq!(world.species_kills(ann, "Goblin"), Ok(2));
+        assert_eq!(world.species_kills(ann, "Human"), Ok(0));
+        assert_eq!(world.award_xp(ann, 25), Ok(75));
+        assert_eq!(world.first_kills(ann), Ok(vec!["Goblin".to_string()]));
+        assert_eq!(
+            world.species_kill_counts(ann),
+            Ok(vec![("Goblin".to_string(), 2)])
+        );
+        world
+            .define_prefab("Wolf", &[SnapshotComponent::Body(Body(0x00E1))])
+            .expect("species prefab");
+        assert_eq!(world.count_species_kill(ann, "Wolf"), Ok(1));
+        assert_eq!(world.record_first_kill(ann, "Wolf", 0), Ok(75));
+        assert_eq!(
+            world.species_kill_counts(ann),
+            Ok(vec![("Goblin".to_string(), 2), ("Wolf".to_string(), 1)])
+        );
+        assert_eq!(
+            world.first_kills(ann),
+            Ok(vec!["Goblin".to_string(), "Wolf".to_string()])
+        );
+    }
+
+    #[test]
+    fn explorer_state_survives_a_snapshot_and_a_fact_replay() {
+        let (mut world, m) = world_with(&["Ann", "Grub"]);
+        let (ann, grub) = (m[0], m[1]);
+        let before = world.snapshot();
+        world.set_fact_recording(true);
+        world
+            .record_first_kill(ann, "Goblin", 40)
+            .expect("first kill");
+        world.count_species_kill(ann, "Goblin").expect("count");
+        world.count_species_kill(ann, "Goblin").expect("count");
+        world.knock_out(ann, Some(grub), 5, 905).expect("falls");
+        world
+            .execute_downed(grub, ann, 6, 6 + EXECUTE_COOLDOWN_TICKS)
+            .expect("executes");
+        for _ in 0..2 {
+            world.knock_out(grub, None, 7, 907).expect("falls");
+            world.revive_downed(grub, grub, 907).expect("wakes");
+        }
+        world.knock_out(grub, None, 8, 908).expect("falls");
+        world.knock_out(ann, None, 9, 909).expect_err("still down");
+        let facts = world.drain_facts();
+
+        let snapshot = world.snapshot();
+        assert!(
+            snapshot
+                .relations
+                .iter()
+                .any(|r| r.kind == RelationKind::SpeciesKills
+                    && r.target == RelationTarget::Prefab("Goblin".to_string())
+                    && r.data == Some(RelationData::SpeciesKills(2)))
+        );
+        let restored = EcsrWorld::from_snapshot(&snapshot).expect("restores");
+        assert_eq!(restored.snapshot(), snapshot);
+        assert_eq!(restored.query_view(), world.query_view());
+
+        let mut replayed = EcsrWorld::from_snapshot(&before).expect("restores");
+        for fact in &facts {
+            replayed.apply_fact(fact).expect("applies");
+        }
+        assert_eq!(replayed.snapshot(), snapshot);
+        assert_eq!(replayed.query_view(), world.query_view());
+    }
+
+    #[test]
+    fn kill_records_do_not_fragment_tables() {
+        let (mut world, m) = world_with(&["Ann", "Bo"]);
+        for i in 0..20 {
+            let name = format!("Species{i}");
+            world
+                .define_prefab(&name, &[SnapshotComponent::Body(Body(0x0011))])
+                .expect("species prefab");
+        }
+        world
+            .record_first_kill(m[0], "Species0", 1)
+            .expect("first kill");
+        world.count_species_kill(m[0], "Species0").expect("count");
+        let tables = world.census().tables;
+        for i in 1..20 {
+            let name = format!("Species{i}");
+            for &explorer in &m {
+                world
+                    .record_first_kill(explorer, &name, 1)
+                    .expect("first kill");
+                world.count_species_kill(explorer, &name).expect("count");
+            }
+        }
+        assert_eq!(world.census().tables, tables);
+    }
+}
