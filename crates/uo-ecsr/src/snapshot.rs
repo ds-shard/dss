@@ -11,10 +11,10 @@ use uo_types::{Facet, Serial};
 
 use crate::components::{
     Amount, AuthoritySeal, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveRole, Creature,
-    Crisis, Dead, Downed, EquipSlot, ExecuteCooldown, ExplorerProgress, Facing, Hidden, Hue,
-    Hunger, LiftOrigin, MaterialProps, MaterialState, Mind, MirrorSpirit, Murders, Name, Permadead,
-    PetOrder, PlayerCharacter, Poisoned, Position, Skills, StatLocks, Stats, TerrainMark, Vitals,
-    WarMode, Weight,
+    Crisis, CycleEntry, Dead, Downed, EquipSlot, ExecuteCooldown, ExplorerProgress, Facing,
+    FloorRule, Hidden, Hue, Hunger, LabyrinthCycle, LiftOrigin, MaterialProps, MaterialState, Mind,
+    MirrorSpirit, Murders, Name, Permadead, PetOrder, PlayerCharacter, Poisoned, PortalGate,
+    Position, Skills, StatLocks, Stats, TerrainMark, Vitals, WarMode, Weight,
 };
 
 /// Snapshot format version carried by [`WorldSnapshot::format_version`].
@@ -95,6 +95,14 @@ pub enum SnapshotComponent {
     Permadead(Permadead),
     /// A downed victim that cannot be executed yet (RFC-0033 §6).
     ExecuteCooldown(ExecuteCooldown),
+    /// A cycle of the Labyrinth (RFC-0033 §2).
+    LabyrinthCycle(LabyrinthCycle),
+    /// A portal to the Labyrinth (RFC-0033 §2).
+    PortalGate(PortalGate),
+    /// The rule of a Labyrinth floor (RFC-0033 §2).
+    FloorRule(FloorRule),
+    /// How an explorer entered the Labyrinth this cycle (RFC-0033 §2).
+    CycleEntry(CycleEntry),
 }
 
 impl SnapshotComponent {

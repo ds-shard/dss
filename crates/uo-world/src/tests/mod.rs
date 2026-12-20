@@ -7,6 +7,7 @@ mod creatures;
 mod explorers;
 mod healing;
 mod items;
+mod labyrinth;
 mod movement;
 mod persistence;
 mod pets;

@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::components::{
-    Downed, ExecuteCooldown, ExplorerProgress, FirstKill, Permadead, SpeciesKills,
+    CycleEntry, Downed, ExecuteCooldown, ExplorerProgress, FirstKill, FloorRule, LabyrinthCycle,
+    Permadead, PortalGate, SpeciesKills,
 };
 
 pub(super) const TAG_RELATIONS: [RelationKind; 16] = [
@@ -573,6 +574,10 @@ pub(super) fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) 
         ComponentKind::Downed => remove_owned!(Downed),
         ComponentKind::Permadead => remove_owned!(Permadead),
         ComponentKind::ExecuteCooldown => remove_owned!(ExecuteCooldown),
+        ComponentKind::LabyrinthCycle => remove_owned!(LabyrinthCycle),
+        ComponentKind::PortalGate => remove_owned!(PortalGate),
+        ComponentKind::FloorRule => remove_owned!(FloorRule),
+        ComponentKind::CycleEntry => remove_owned!(CycleEntry),
     }
 }
 

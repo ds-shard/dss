@@ -1,0 +1,162 @@
+//! Op-log JSON of Labyrinth commands (RFC-0033 §2–3; codes `310..=319`).
+
+use serde::{Deserialize, Serialize};
+use uo_ecsr::{CommandRejection, GameCommand};
+use uo_types::Facet;
+
+use super::{CommandKind, CommandRecord, OpContext, RESULT_OK, parse_payload};
+use crate::error::DbError;
+use crate::mapping::{PointJson, parse_serial};
+
+/// `{"cycle_id": 1, "plaza": 0, "blue_at": {..}, "red_at": {..}, "result": "ok"}`; facets
+/// by id, as `Teleport` stores them.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StartLabyrinthCycleJson {
+    cycle_id: u64,
+    plaza: u8,
+    blue_at: PointJson,
+    red_at: PointJson,
+    result: String,
+}
+
+/// `{"portal": "0x40000001", "open": true, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetPortalStateJson {
+    portal: String,
+    open: bool,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "portal": "0x40000001", "dest_pos": {..}, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EnterPortalJson {
+    mobile: String,
+    portal: String,
+    dest_pos: PointJson,
+    result: String,
+}
+
+/// `{"facet": 1, "to_facet": 0, "to_pos": {..}, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExpelFloorJson {
+    facet: u8,
+    to_facet: u8,
+    to_pos: PointJson,
+    result: String,
+}
+
+/// The payload of a Labyrinth command, `result` being its stored outcome.
+pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Result<Vec<u8>> {
+    match command {
+        GameCommand::StartLabyrinthCycle {
+            cycle_id,
+            plaza,
+            blue_at,
+            red_at,
+        } => serde_json::to_vec(&StartLabyrinthCycleJson {
+            cycle_id: *cycle_id,
+            plaza: plaza.id(),
+            blue_at: (*blue_at).into(),
+            red_at: (*red_at).into(),
+            result,
+        }),
+        GameCommand::SetPortalState { portal, open } => serde_json::to_vec(&SetPortalStateJson {
+            portal: portal.to_string(),
+            open: *open,
+            result,
+        }),
+        GameCommand::EnterPortal {
+            mobile,
+            portal,
+            dest_pos,
+        } => serde_json::to_vec(&EnterPortalJson {
+            mobile: mobile.to_string(),
+            portal: portal.to_string(),
+            dest_pos: (*dest_pos).into(),
+            result,
+        }),
+        GameCommand::ExpelFloor {
+            facet,
+            to_facet,
+            to_pos,
+        } => serde_json::to_vec(&ExpelFloorJson {
+            facet: facet.id(),
+            to_facet: to_facet.id(),
+            to_pos: (*to_pos).into(),
+            result,
+        }),
+        other => Err(serde::ser::Error::custom(format_args!(
+            "{other:?} is not a Labyrinth command"
+        ))),
+    }
+}
+
+/// Rebuilds the Labyrinth command stored under `kind`.
+pub(super) fn decode(
+    kind: CommandKind,
+    payload: &[u8],
+    context: OpContext,
+) -> Result<CommandRecord, DbError> {
+    let serial =
+        |text: &str| parse_serial(text, &context.to_string()).map_err(|err| context.wrap(err));
+    let facet = |id: u8| {
+        Facet::from_id(id).ok_or_else(|| context.error(format_args!("unknown facet {id}")))
+    };
+    let outcome = |code: &str| -> Result<Result<(), CommandRejection>, DbError> {
+        if code == RESULT_OK {
+            return Ok(Ok(()));
+        }
+        CommandRejection::parse(code)
+            .map(Err)
+            .ok_or_else(|| context.error(format_args!("unknown command result {code:?}")))
+    };
+    let (command, result) = match kind {
+        CommandKind::StartLabyrinthCycle => {
+            let json: StartLabyrinthCycleJson = parse_payload(payload, context)?;
+            let command = GameCommand::StartLabyrinthCycle {
+                cycle_id: json.cycle_id,
+                plaza: facet(json.plaza)?,
+                blue_at: json.blue_at.into(),
+                red_at: json.red_at.into(),
+            };
+            (command, json.result)
+        }
+        CommandKind::SetPortalState => {
+            let json: SetPortalStateJson = parse_payload(payload, context)?;
+            let command = GameCommand::SetPortalState {
+                portal: serial(&json.portal)?,
+                open: json.open,
+            };
+            (command, json.result)
+        }
+        CommandKind::EnterPortal => {
+            let json: EnterPortalJson = parse_payload(payload, context)?;
+            let command = GameCommand::EnterPortal {
+                mobile: serial(&json.mobile)?,
+                portal: serial(&json.portal)?,
+                dest_pos: json.dest_pos.into(),
+            };
+            (command, json.result)
+        }
+        CommandKind::ExpelFloor => {
+            let json: ExpelFloorJson = parse_payload(payload, context)?;
+            let command = GameCommand::ExpelFloor {
+                facet: facet(json.facet)?,
+                to_facet: facet(json.to_facet)?,
+                to_pos: json.to_pos.into(),
+            };
+            (command, json.result)
+        }
+        other => {
+            return Err(context.error(format_args!("{other:?} is not a Labyrinth command")));
+        }
+    };
+    Ok(CommandRecord {
+        command,
+        result: outcome(&result)?,
+    })
+}

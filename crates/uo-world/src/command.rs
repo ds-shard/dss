@@ -78,7 +78,8 @@ impl CommandRules<'_> {
 /// [`GameCommand::SpawnCreature`]) or the item it placed ([`GameCommand::SpawnItem`],
 /// [`GameCommand::GiveWornItem`]) or the stack it filled ([`GameCommand::Gather`]), the stack it
 /// made ([`GameCommand::Craft`]), the mount item it put on ([`GameCommand::Mount`]) or the mount
-/// it put down ([`GameCommand::Dismount`]), if any.
+/// it put down ([`GameCommand::Dismount`]), or the Labyrinth cycle it opened
+/// ([`GameCommand::StartLabyrinthCycle`]), if any.
 /// A rejected command leaves the world unchanged, except that a terrain step the world refuses
 /// halfway may already have turned the mobile.
 pub(crate) fn execute(
@@ -547,6 +548,43 @@ pub(crate) fn execute(
             ..
         } => world
             .award_xp(*explorer, *xp_awarded)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::StartLabyrinthCycle {
+            cycle_id,
+            plaza,
+            blue_at,
+            red_at,
+        } => world
+            .start_labyrinth_cycle(
+                uo_ecsr::LabyrinthStart {
+                    cycle_id: *cycle_id,
+                    plaza: *plaza,
+                    blue_at: *blue_at,
+                    red_at: *red_at,
+                },
+                rules.tick,
+            )
+            .map(Some)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::SetPortalState { portal, open } => world
+            .set_portal_open(*portal, *open)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::EnterPortal {
+            mobile,
+            portal,
+            dest_pos,
+        } => world
+            .enter_portal(*mobile, *portal, *dest_pos, rules.tick)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::ExpelFloor {
+            facet,
+            to_facet,
+            to_pos,
+        } => world
+            .expel_floor(*facet, *to_facet, *to_pos, rules.tick)
             .map(|_| None)
             .map_err(|err| failed(command, &err)),
         GameCommand::SpawnMirrorSpirit {

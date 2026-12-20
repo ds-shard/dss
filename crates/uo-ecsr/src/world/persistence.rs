@@ -1,7 +1,10 @@
 //! Snapshots: the lossless `WorldSnapshot` a world saves to and loads from.
 
 use super::*;
-use crate::components::{Downed, ExecuteCooldown, ExplorerProgress, Permadead, SpeciesKills};
+use crate::components::{
+    CycleEntry, Downed, ExecuteCooldown, ExplorerProgress, FloorRule, LabyrinthCycle, Permadead,
+    PortalGate, SpeciesKills,
+};
 
 impl EcsrWorld {
     /// Exports the whole world as a deterministic, lossless [`WorldSnapshot`].
@@ -222,6 +225,10 @@ pub(super) fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(Downed);
     owned!(Permadead);
     owned!(ExecuteCooldown);
+    owned!(LabyrinthCycle);
+    owned!(PortalGate);
+    owned!(FloorRule);
+    owned!(CycleEntry);
     if view.owns(<Skills>::id())
         && let Some(value) = view.try_get::<&Skills>(|c| *c)
     {
@@ -340,6 +347,18 @@ pub(super) fn apply_components(view: EntityView<'_>, components: &[SnapshotCompo
                 view.set(c);
             }
             SnapshotComponent::ExecuteCooldown(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::LabyrinthCycle(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::PortalGate(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::FloorRule(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::CycleEntry(c) => {
                 view.set(c);
             }
         };
