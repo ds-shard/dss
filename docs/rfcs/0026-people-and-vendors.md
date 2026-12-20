@@ -1,6 +1,8 @@
 # RFC-0026: People the Shard Plays: Bankers and Vendors
 
-- **Status:** Proposed (2026-12-17)
+- **Status:** Accepted (2026-12-19; proposed 2026-12-17)
+- **Amends:** [RFC-0023](0023-combat-and-death.md) §6 (resurrection: a healer, besides an ankh)
+- **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §6 and §7 (with no ghosts, the Temple priest restores knockout charges)
 - **Owner:** `uo-ecsr` (`SpawnNpc`, `Buy`, `Sell`, `vendor_exchange`, `set_notoriety`, invulnerable mobiles), `uo-world` (`[[npcs]]` rules, roles, keywords, stock, the buy and sell gumps, healing), `uo-protocol` (`0x74`, `0x3B`, `0x9E`), `uo-types` (shop layers), `uo-db` (the `SpawnNpc`, `Buy` and `Sell` payloads), `uo-server` (the `[[npcs]]` table)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0019 (creatures, wandering), RFC-0023 (combat), RFC-0025 §3 (the bank box), `docs/design/basic-uo-parity.md` front 7
 
@@ -43,6 +45,8 @@ All of it is one logged `GameCommand::Buy { buyer, vendor, paid: [(pile, units)]
 **Stock is the shard's, not the world's.** What a vendor has left lives in the shard's memory, refills every hour and on a restart (ModernUO `RestockDelay`), and never enters a checkpoint or the op-log: a replay re-runs each `Buy` as logged, and the units it carries were already cut to the stock.
 
 ### 5. Healers
+
+> Amended by [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §6 and §7 (front 7): with no ghosts, nobody is raised; a Temple priest restores a knockout charge for a fee in Stones. Until RFC-0033's phase 1 lands, healers raise ghosts as here.
 
 `role = "healer"`: a ghost that walks within 4 tiles of a healer (ModernUO `BaseHealer.OnMovement`) hears "Thou art dead, but 'tis within my power to resurrect thee. Live!" and comes back to life through the same logged `Resurrect` an ankh uses (RFC-0023), shown the same way. ModernUO asks first with its resurrection gump; here the ghost walked up to be raised, as it walks up to an ankh. A healer neither looks for line of sight nor charges, and the ghost's own step is what raises it, not the healer's.
 

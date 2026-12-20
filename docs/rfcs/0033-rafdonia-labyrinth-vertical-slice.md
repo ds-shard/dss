@@ -1,0 +1,299 @@
+# RFC-0033: Vertical Slice — Ilha de Rafdonia, Labirinto de Dois Portais e ECRS Pleno
+
+* **Status:** Accepted (2026-12-18)
+
+* **Amends:** [RFC-0009](0009-terrain-cells-biomes.md) §3 (células de 8×8 em Rafdonia), [RFC-0023](0023-combat-and-death.md) §6 e §8 (3 cargas de desmaio e morte permanente no lugar de fantasmas ressuscitados em Ankh; Pedras e essências como saque), [RFC-0024](0024-a-world-to-walk.md) §1, §2, §5 e §6 (Rafdonia e os andares do Labirinto no lugar de Felucca e Trammel; o relógio e a luz do Labirinto; portais Azul, Vermelho e de descida), [RFC-0025](0025-gold-stacks-weight-bank.md) §3 (Pedras Mágicas como moeda; cofres físicos além do banco), [RFC-0026](0026-people-and-vendors.md) §5 (sem fantasmas, o Sacerdote do Templo recupera cargas de desmaio), [RFC-0027](0027-notoriety-and-guards.md) §3 e §5 (guardas e notoriedade automática só em Rafdonia)
+
+* **Owner:** `uo-ecsr` (componentes D&S, queries cacheadas, observers, `CommandQueue`), `uo-world` (ciclo de portais, desmaio/permadeath, planners síncronos, refatoração de módulos), `uo-db` (novos `CommandKind`s, leitura forense via Pedra-Fragmento), `uo-data` (ilha de Rafdonia + borda de miasma), `uo-protocol` (`0x3F` UltimaLive, filtro cinza/iluminação)
+
+* **Depends on:** RFC-0001 (ECSR), RFC-0004 (projeção), RFC-0006 (pilares A1–B6), RFC-0008 (op-log e replay), RFC-0009 (células/biomas/marcas), RFC-0010 (UI do servidor), RFC-0015 (skills), RFC-0018 (mentes fora do tick), RFC-0023 (combate e morte)
+
+## Context
+
+O `notatree-uo` atingiu uma fundação jogável de emulação UO e validou em experimento (Experimento 0001) cinco pilares centrais: relações sociais `DontFragment`, química material multiplicativa, provas físicas, Mundo Espelho e replay determinístico sem divergência. Contudo, a fila atual de trabalho (`docs/design/basic-uo-parity.md`) avança em direção a um sandbox genérico de Felucca, enquanto o gameplay loop alvo combina:
+
+1. **Rafdonia como ilha/atol compacto**, contendo distritos urbanos, enclaves de monstros humanoides, ecologia domável e uma **faixa cinza de Miasma da Bruxa** no perímetro;
+
+2. **Loop de *Dungeon and Stone*:** ciclo mensal acelerado no Labirinto com **dois portais compartilhando a mesma instância** (Azul primário e Vermelho tardio), XP por primeira morte de espécie + Feitos, progressão horizontal por **Essências (devir-monstro)** e economia lastreada em **Pedras Mágicas** e impostos;
+
+3. **Identidade tátil de Ultima Online:** skills contínuas por uso (feedback frequente durante o grind por essências), **montarias, taming e crafting** integrados à logística da ilha e do labirinto;
+
+4. **Permadeath com bolsa de segurança:** 3 cargas regeneráveis de desmaio; a 4ª queda é morte permanente.
+
+Além do alinhamento de game design, esta RFC corrige dois débitos técnicos identificados na auditoria do servidor: o subaproveitamento do runtime do Flecs v4 (queries reconstruídas *ad-hoc*, ausência de observers e sistemas) e o acúmulo de lógica em *god-files* (`uo-world/src/lib.rs` e `uo-ecsr/src/world.rs`).
+
+## Decision
+
+### 1. Topologia do Mundo e Faixa Cinza de Miasma
+
+O mundo abandona Felucca inteira (29 M de tiles) em favor de facetas compactas e de alta densidade:
+
+* **Faceta 0 — Ilha/Atol de Rafdonia (`2400×2400` tiles):**
+
+  * *Núcleo murado (Distritos 1–13, \~`1200×1200` tiles no centro da ilha):* traçado inspirado na silhueta do **Recife**: cidade plana cortada por rios e canais, com ilhas ligadas por pontes. A água separa os distritos e as pontes são passagens obrigatórias e pontos de disputa. Abriga as Praças Dimensionais, Guilda dos Exploradores, Casa de Câmbio, Torre dos Magos, Templos, Estalagens e ofícios.
+
+  * *Anel silvestre/humanoide:* assentamentos menores de monstros humanoides, ruínas, recursos de coleta (mineração/lenha/ervas) e fauna domável (montarias e bestas de carga).
+
+  * *Perímetro Cinza (`WitchMiasma` — Bioma Actante, RFC-0009):* anel externo (incluindo Bipron/zona de exílio). Com `2400×2400` tiles, a grade inteira de células 8×8 tem **90.000 células (\~11 MB de RAM)**, ainda folgada para o Terreno Vivo da RFC-0009 no orçamento de 50 ms.
+
+  * *Corte visual discreto:* ao entrar em uma célula cujo campo `miasma >= MIASMA_GREY_THRESHOLD`, o servidor projeta o estado visual cinza (filtro de dessaturação/morte do ClassicUO ou LUT do `notatree-cuo`) + redução de luz (`0x4E`). Itens expostos sem proteção sofrem corrosão determinística via `chemistry.rs`.
+
+* **Facetas 1..10 — Andares do Labirinto:**
+
+  * *Andares 1–5:* efêmeros por ciclo. Ao fim da janela de expulsão, todos os sobreviventes retornam à Praça Dimensional de Rafdonia e a faceta reinicia (terreno procedural/marcas/cadáveres limpos).
+
+  * *Andares 6+:* tempo contínuo; `TerrainMark`s, cicatrizes e estruturas persistem entre ciclos.
+
+* **Facetas Efêmeras — Fendas (Rifts):** instâncias criadas sob demanda por abertura natural ou oferenda no monumento central; fecham após derrotar o Guardião ou expulsão do andar.
+
+### 2. Relógio Dual e Abertura em Dois Portais (Azul e Vermelho)
+
+O relógio determinístico permanece em **20 Hz** (`1 min = 1.200 ticks`; `1 h = 72.000 ticks`).
+
+#### 2.1 Escalas de Tempo
+
+| Domínio | Razão Real → In-Game | Ticks por Dia In-Game | Ciclo Macro | 
+| ----- | ----- | ----- | ----- | 
+| **Rafdonia (Ilha)** | `2 h reais = 1 dia in-game` | `144.000` | `1 mês (30d) = 60 h` (`2,5 dias reais`) · `1 ano = 720 h` (**30 dias reais**) | 
+| **Labirinto** | `18 min reais = 1 dia in-game` | `21.600` | Aceleração de `6,67×` sobre a superfície | 
+
+O imposto anual de Rafdonia vence a cada **1 ano in-game = 30 dias reais** (12 ciclos mensais completos por mês real).
+
+#### 2.2 Cronograma de Dois Portais Compartilhando a Mesma Instância (1º Andar)
+
+Seja $x$ o tick de abertura do ciclo na Praça Dimensional (`cycle_start_tick = x`). Ambos os portais apontam para a **mesma faceta/instância do 1º andar**:
+
+| Marco | Tempo Relativo | Tick Relativo | Evento | Dinâmica Emergente | 
+| ----- | ----- | ----- | ----- | ----- | 
+| **Abertura Azul** | $x$ | `0` | Portal **Azul** (Primário) abre na Praça | Pioneiros entram com janela cheia (\~2 h), spawns intactos, corrida ao monumento central e portais do 2º andar. | 
+| **Fechamento Azul** | $x + 10\text{ min}$ | `12.000` | Portal **Azul** fecha | Janela inicial encerrada; quem ficou de fora prepara suprimentos ou espera a maré tardia. | 
+| **Abertura Vermelha** | $x + 50\text{ min}$ | `60.000` | Portal **Vermelho** (Tardio) abre para a **mesma instância** | Entrantes têm **1 h de desvantagem** no relógio, mas chegam em um andar já mapeado e ocupado por pioneiros cansados/carregados de saque. Permite reforços de party, atrasados e dinâmica predador/saqueador vs. pioneiro. | 
+| **Fechamento Vermelho** | $x + 60\text{ min}$ | `72.000` | Portal **Vermelho** fecha | Última hora de sobrevivência, disputa por portais de descida (2º andar) e abertura de fendas. | 
+| **Expulsão do 1º Andar** | $x + 120\text{ min}$ | `144.000` | 1º andar fecha e expulsa todos para Rafdonia | Quem desceu ao 2º andar continua lá (até $x + 180\text{ min}$); quem morreu deixa corpo/itens perdidos no reset do 1º andar. | 
+
+*Regra de descida:* o tempo de expulsão de todos os andares é **ancorado no início do ciclo** (`cycle_start_tick`), igual para todos, não importa quando cada personagem desceu (1º andar: `x + 2h00`, 2º andar: `x + 3h00`, 3º andar: `x + 4h30`; andares 4+ exigem zonas de acampamento seguro para logout entre sessões). A entrada de cada personagem registra `CycleEntry { cycle_id, portal: PortalKind::Blue | PortalKind::Red, entered_tick }`, permitindo que o `Chronicler` e as mentes distingam pioneiros azuis de retardatários/caçadores vermelhos.
+
+### 3. Modelo ECRS (`uo-ecsr`): Componentes, Relações e Comandos
+
+Tudo no loop de *Dungeon and Stone* entra como entidade, componente ou relação — sem flags globais nem árvores de classe.
+
+#### 3.1 Novos Componentes e Relações
+
+```
+// --- Ciclo do Labirinto e Portais ---
+pub enum PortalKind { Blue, Red, Descent, Rift }
+
+pub struct LabyrinthCycle {
+    pub cycle_id: u64,
+    pub start_tick: u64,
+    pub floor1_expulsion_tick: u64,
+    pub active: bool,
+}
+
+pub struct PortalGate {
+    pub kind: PortalKind,
+    pub opens_tick: u64,
+    pub closes_tick: u64,
+    pub target_facet: Facet,
+    pub random_arrival: bool,
+}
+
+pub struct FloorRule {
+    pub floor_number: u8,
+    pub resets_on_cycle: bool,
+    pub expulsion_tick: u64,
+}
+
+pub struct CycleEntry {
+    pub cycle_id: u64,
+    pub portal: PortalKind,
+    pub entered_tick: u64,
+}
+
+// --- Progressão D&S + Bolsa de Segurança (Permadeath) ---
+pub struct ExplorerProgress {
+    pub level: u8,              // define limite de vagas de essência
+    pub xp: u32,
+    pub soul_power: u16,
+    pub soul_power_max: u16,
+    pub knockout_charges: u8,   // inicia em 3; 0 -> próxima queda é Permadead
+    pub knockout_max: u8,       // padrão 3
+}
+
+pub struct Downed {
+    pub since_tick: u64,
+    pub wake_tick: u64,
+}
+
+pub struct Permadead {
+    pub died_tick: u64,
+    pub cause_serial: Option<Serial>,
+}
+
+// Relação DontFragment: (Explorer, FirstKill, SpeciesPrefab)
+pub struct FirstKill;
+
+// Relação DontFragment com payload: (Explorer, SpeciesKills(u32), SpeciesPrefab)
+// Alimenta a curva de ressonância de drop P(n) = p0 * (1 + n / K) e o Bestiário.
+pub struct SpeciesKills(pub u32);
+
+// --- Essências (Devir-Monstro) ---
+pub enum EssenceColor { White, Yellow, Red, Green, Black, Blue, Rainbow }
+
+pub struct EssenceProps {
+    pub grade: u8,              // 9 (mais baixo) ..= 1 (mais alto)
+    pub color: EssenceColor,
+    pub is_guardian: bool,
+    pub passive_id: u16,
+    pub active_ids: [u16; 4],   // comum usa 1; guardião arco-íris usa todas
+    pub soul_cost: u16,
+}
+
+// Relação (Explorer, AbsorbedEssence, EssenceEntity)
+// A entidade EssenceEntity herda de um prefab IsA (ex.: Essence_Goblin_Green).
+pub struct AbsorbedEssence {
+    pub taming_progress: u16,   // 0..=1000 (doma acelerada pela skill Essence Taming)
+    pub absorbed_tick: u64,
+}
+
+// --- Economia de Pedras e Forense ---
+pub struct MagicStone {
+    pub grade: u8,              // 9 = ~20 pedras, 8 = ~100, 7 = ~500
+}
+
+pub struct FragmentStone {
+    pub charges: u8,
+    pub lookback_ticks: u64,    // janela máxima de leitura no op-log
+}
+
+```
+
+#### 3.2 Novos `GameCommand`s (todos logados no Op-Log, RFC-0008)
+
+* **Ciclo e Portais:** `StartLabyrinthCycle`, `SetPortalState { portal, open }`, `EnterPortal { mobile, portal, dest_pos }`, `ExpelFloor { facet }`.
+
+* **Progressão e Essências:** `RecordFirstKill { explorer, species_prefab, xp_awarded }`, `AwardAchievement { explorer, achievement_id, xp_awarded }`, `SpawnEssenceDrop { pos, facet, prefab, expires_tick }`, `AbsorbEssence { explorer, essence }`, `AdvanceEssenceTaming { explorer, essence, delta }`, `RemoveEssence { explorer, essence, temple_fee }`.
+
+* **Desmaio e Permadeath:** `KnockoutMobile { mobile, attacker, wake_tick }`, `ReviveDowned { mobile, rescuer }`, `ExecuteDowned { attacker, victim }`, `RecoverKnockoutCharge { mobile, cost_stones }`.
+
+* **Forense e Impostos:** `InspectFragmentStone { mobile, stone, target_tick, radius }` (gera projeção somente-leitura para a sessão a partir de `uo-db`, consumindo 1 carga da pedra), `AssessAnnualTax { polity, resident, amount }`, `PayTax { resident, polity, amount }`.
+
+### 4. Uso Pleno do Flecs v4 sem Quebrar o Determinismo
+
+Para eliminar o overhead de queries ad-hoc e preparar o servidor para 100 jogadores + 1.100 móbiles + 16 mil células de terreno:
+
+1. **Queries Cacheadas em `EcsrWorld`:**
+
+   * Criar uma struct interna `CachedQueries` inicializada uma única vez em `EcsrWorld::new()`, guardando handles `Query<...>` para os caminhos quentes: `fighters` (`Targeting`), `active_chemistry` (`MaterialState`), `terrain_marks` (`TerrainMark`), `downed_mobiles` (`Downed`), `open_portals` (`PortalGate`), `collectives` (`Collective`), `minds` (`Mind`).
+
+   * Proibir novos `.query::<...>().build()` dentro de funções chamadas por tick.
+
+2. **Observers (`OnSet` / `OnRemove`) apenas para Índices Efêmeros:**
+
+   * Registrar observers em `Position` e `(InFacet, Wildcard)` para atualizar `SpatialGrid` automaticamente (consolidando a promessa da RFC-0005).
+
+   * Observers **nunca** aplicam mutações de gameplay nem escrevem fatos; apenas mantêm índices derivados ou enfileiram wake-ups no `MindScheduler`.
+
+3. **Sistemas Flecs com `CommandQueue` (Padrão Planner-in-ECS):**
+
+   * Registrar sistemas Flecs em fases explícitas (`PreUpdate`, `OnUpdate`) que leem tabelas cacheadas (regeneração de vitais, decaimento de cadáveres e essências no chão, acordar de `Downed`, abertura/fechamento de `PortalGate`, expulsão de `FloorRule`, passo de química).
+
+   * Em vez de mutar componentes diretamente, esses sistemas gravam `GameCommand`s em um recurso singleton `PendingCommands` dentro do mundo Flecs.
+
+   * Após `world.progress(dt_secs)`, o `uo-world` drena `PendingCommands` em ordem determinística (ordenada por `Serial`) e aplica cada comando via `ShardState::apply_command`. Resultado: cache-locality real do Flecs + 100% de fidelidade no replay (`--replay-from 0`).
+
+4. **Fatiamento dos Monólitos (pré-requisito da Fase 0):**
+
+   * Quebrar `uo-world/src/lib.rs` (8.183 linhas) em `tick.rs`, `session.rs`, `packets_in.rs`, `packets_out.rs`, `labyrinth.rs` e `permadeath.rs`.
+
+   * Quebrar `uo-ecsr/src/world.rs` (5.920 linhas) em `queries.rs`, `spatial_ops.rs`, `social_ops.rs`, `combat_ops.rs`, `labyrinth_ops.rs` e `persistence.rs`.
+
+### 5. Mentes Assíncronas (`uo-mind`) vs. Combate Síncrono
+
+A arquitetura divide o comportamento de móbiles em três camadas sem sobreposição:
+
+* **Camada 0 — Reflexos e Combate (Síncrono, 20 Hz, 0 ms de I/O):** permanece em `uo-world/src/combat.rs` e `creatures.rs`. Executa golpes, perseguição, recuo, uso de habilidades defensivas e reação imediata a dano seguindo a postura atual (`CombatStance`: `Aggressive`, `Defensive`, `Flee`, `Ambush`).
+
+* **Camada 1 — Deliberação Tática e Social (Assíncrona via `uo-mind` / Jev / ML):** um worker Tokio separado recebe `ObservationDigest`s por canal bounded, respeita orçamento por tier (`RFC-0018`) com degradação `LLM → Jev → Rules` e devolve `GameCommand::MindAct { based_on_tick, ... }` na `inbox` do shard. Altera intenções, alianças, posturas de combate, preços ou traições — nunca trava o tick.
+
+* **Camada 2 — Macro-Estratégia e Crônicas (Assíncrona via LLM / WAL Sidecar):** mentes `Slow` (Coroa de Rafdonia, Guilda, Torre, Bioma de Miasma) e `Chronicler` leem o op-log somente-leitura e devolvem proclamações, ajuste de impostos, estágios de crise e livros físicos.
+
+  *obs: deve haver um sistema de promoćão e demoção dessas entidades, emergência de novas instituićões/relaćões etc.*
+
+### \
+\
+6. Combate, Desmaio (3 Cargas) e Morte Permanente
+
+1. **Queda com `knockout_charges > 0`:**
+
+   * `Strike` letal decrementa `knockout_charges` (`3 → 2 → 1`) e aplica `Downed { since_tick, wake_tick: now + 900 }` (45 s).
+
+   * Criaturas comuns perdem o `Targeting` sobre alvos `Downed` (salvo variantes predadoras/chefes).
+
+   * **Risco PvP:** saqueadores podem abrir a mochila de um alvo `Downed` ou usar `ExecuteDowned` (golpe de misericórdia com cast interrompível de 5 s que drena **exatamente 1** carga de `knockout_charges`; se a vítima já está em `0`, a execução aplica `Permadead`). Cada vítima tem **cooldown individual** (`ExecuteCooldown { until_tick }`, **24 h reais** = `1.728.000` ticks): enquanto ativo, nenhum atacante pode executá-la de novo, o que impede drenar várias cargas em sequência sobre o mesmo corpo caído.
+
+2. **Recuperação de Cargas:**
+
+   * Não regenera no Labirinto. Em Rafdonia, recupera 1 carga descansando em Estalagem (ex.: 1 dia in-game = 2 h reais) ou imediatamente no Templo mediante taxa em Pedras (sink econômico).
+
+3. **4ª Queda (`knockout_charges == 0`):**
+
+   * Aplica `Permadead` em vez de virar fantasma ressuscitável em Ankh.
+
+   * Cadáver e equipamento permanecem no mundo (saqueáveis ou perdidos no reset do andar).
+
+   * O personagem vira registro histórico no `Chronicler` e o jogador cria um novo explorador na conta (mantendo o Bestiário/conhecimento da conta se desejado).
+
+### 7. Reclassificação das 15 Frentes de `docs/design/basic-uo-parity.md`
+
+Esta tabela substitui a ordem puramente OSI de `basic-uo-parity.md` pela ordem de valor do Vertical Slice D&S + UO:
+
+| \# | Frente Original | Decisão | Papel no Vertical Slice | 
+| ----- | ----- | ----- | ----- | 
+| 1 | Combat feedback | **Manter (P0)** | Base tátil de combate e telegrafia de desmaio/morte. | 
+| 2 | Regeneration & creature hits | **Manter (P0)** | Regeneração de HP/Stamina/SoulPower + HP/grau dos monstros. | 
+| 3 | Skill and stat gains | **Adaptar (P0)** | Skills sobem por uso contínuo (maestria vertical); nível/vagas vêm de 1ª morte + Feitos. Adicionar `Essence Taming` e `Harvesting`. | 
+| 4 | Weapons and armor | **Manter (P0)** | Patamares materiais (Aço → Lythinium → Irídio → Mithril) integrados a `MaterialProps`. | 
+| 5 | Creatures and loot | **Adaptar (P0)** | 4 espécies do 1º andar (goblin, gnomo, ghoul, lobo-lâmina) + Deathfiend (grau 8) + fauna da ilha; drops de `MagicStone`, partes e `EssenceDrop` (curva de ressonância). | 
+| 6 | Gold, bank and weight | **Adaptar (P0)** | Moeda passa a ser **Pedras** (`MagicStone` pesada na mochila → convertida na Casa de Câmbio) + cofres físicos (`iron_lockbox`) além do banco. | 
+| 7 | Human NPCs and vendors | **Adaptar (P1)** | Casa de Câmbio, Oficial da Guilda, Ferreiro, Alquimista, Estalajadeiro e Sacerdote do Templo (cura de desmaio e remoção de essência). | 
+| 8 | Targeting and using things | **Manter (P0)** | Necessário para ativas de essência, bandagens/reanimação de `Downed`, Pedra-Fragmento, coleta e portas/portais. | 
+| 9 | Magic | **Substituir (P1)** | Cortar os 8 círculos OSI. Usar a mesma infraestrutura de cast/interrupção/efeitos (`0x70`/`0xC0`) para **Ativas de Essência**, **Magia de Espírito (Elfos)** e **Feitiços da Torre**. | 
+| 10 | Doors, travel, light & weather | **Adaptar (P0)** | Priorizar **Portais Azul/Vermelho**, portas, luz local (`0x4E` = 10 tiles no labirinto) e corte do filtro cinza do Miasma. | 
+| 11 | Notoriety and guards | **Adaptar (P1)** | Guardas e notoriedade ativos **apenas em Rafdonia**; dentro do Labirinto não há vigilância automática (denúncias dependem de provas físicas / Pedra-Fragmento / Gravador). | 
+| 12 | States: poison & paralysis | **Manter (P1)** | Essencial para goblins (veneno), basiliscos (limiar de Corpo) e Golem de Pedra (paralisia). | 
+| 13 | Mounts and taming | **Manter (P1)** | Central na ilha de Rafdonia, transporte de carga (*pack animals*), andares abertos (2º/5º) e contratos de Homens-Fera. | 
+| 14 | Secure trade and parties | **Manter (P0)** | Crítico para divisão/leilão de essências, reanimação de `Downed` e expedições coordenadas. | 
+| 15 | Gathering and crafting | **Manter (P1)** | Forja de patamares de metal, Alquimia (Água Mágica, antídotos de miasma, comida), Escribas (selos/livros) e cofres físicos. | 
+| — | *Ressurreição em Ankh (RFC-0023 §6)* | **Cortar** | Substituída por `Downed` (3 cargas) + `Permadead` na 4ª queda. | 
+
+### 8. Plano de Execução por Fases
+
+* **Fase 0 — Higiene e Flecs Pleno (2 semanas):** fatiar `uo-world/src/lib.rs` e `uo-ecsr/src/world.rs`; introduzir `CachedQueries`, observers do `SpatialGrid` e `PendingCommands` em `world.progress()`; validar sem regressão via `cargo xtask perf`.
+
+* **Fase 1 — Vertical Slice Jogável "Rafdonia + 1º Andar" (3–4 semanas):** ilha de Rafdonia (`2400×2400`, núcleo murado de \~`1200×1200`) com borda cinza de miasma; ciclo de 2 portais (Azul `x..x+10`, Vermelho `x+50..x+60`, expulsão `x+120`); 4 espécies + Deathfiend; `FirstKill` + `EssenceDrop` + `AbsorbedEssence`; `Downed` (3 cargas) + `Permadead`; skills contínuas + Casa de Câmbio + Ferreiro/Estalagem.
+
+* **Fase 2 — Ecologia UO, Fendas e Forense (3–4 semanas):** Taming, montarias e crafting de patamares; 1ª Fenda instanciada (Cidadela Sangrenta por oferenda no monumento) com Essência de Guardião; Pedra-Fragmento de Registro lendo o op-log; imposto anual (30 dias reais) via `Owes` + `ClaimRecord`.
+
+* **Fase 3 — `uo-mind` Assíncrono e UI Rica (contínuo):** extrair `run_minds` para o worker Tokio `uo-mind`; entregar 3 telas em `ui_tree` (`RFC-0010`): Folha de Essências/Subatributos, Cronômetro dos Portais/Leilão de Party e Crônicas/Bestiário.
+
+### 9. Imposto Anual de Residência
+
+O imposto é uma pressão leve, não um foco do jogo:
+
+* **Quem e quando:** cada explorador vivo deve `AssessAnnualTax` uma vez por ano in-game (30 dias reais), pago na Casa de Câmbio ou a um coletor da Coroa (`PayTax`). O ano só conta enquanto o explorador entra em ciclos: conta parada não acumula imposto.
+* **Valor:** taxa fixa equivalente a \~2–3 expedições bem-sucedidas no 1º andar, sem alíquota sobre patrimônio. A mente `Slow` da Coroa pode ajustá-la dentro de ±30% conforme finanças e humor da cidade.
+* **Prazo de graça:** 1 mês in-game (2,5 dias reais) após o vencimento.
+* **Inadimplência gradual:** (1) a dívida vira `(Explorer, Owes, Coroa)` com contrato físico; (2) serviços da cidade (Templo, câmbio) ficam mais caros; (3) após 1 ano in-game em atraso, guardas cobram do banco via `ClaimRecord`. Nunca há perda de cargas nem de personagem.
+
+## Invariants
+
+1. **Uma instância, dois portais:** os portais Azul (`x..x+10m`) e Vermelho (`x+50m..x+60m`) jamais criam instâncias separadas do 1º andar; ambos projetam para a mesma faceta e obedecem ao mesmo `floor1_expulsion_tick` (`x+120m`).
+
+2. **Nenhuma mutação fora do Op-Log:** sistemas Flecs em `world.progress()` apenas leem estado e enfileiram `GameCommand`s em `PendingCommands`; observers nunca mutam estado de jogo.
+
+3. **Combate nunca espera IA:** a Camada 0 (combate e reflexos em 20 Hz) jamais aguarda resposta de `uo-mind`; comandos assíncronos obsoletos são rejeitados via `based_on_tick`.
+
+4. **Permadeath determinístico:** a contagem de `knockout_charges`, a entrada em `Downed` e a transição para `Permadead` são fatos logados e reproduzíveis em `--replay-from 0`.
+
+5. **Isolamento epistêmico do Labirinto:** infrações dentro de facetas de labirinto não disparam notoriedade global em Rafdonia sem prova física (`ClaimRecord`, testemunha ou transcrição de `FragmentStone`).

@@ -6,6 +6,14 @@
 RFCs record *why* a non-obvious design decision was made, what alternatives were rejected, and what invariants must hold.
 If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same commit/PR.
 
+## Status, supersession and numbers
+
+- **Status** is the owner's word, written on an RFC's first lines and in the index: **Accepted** (the owner accepted the decision; its *Rollout* and *Follow-ups* say what is built), **Proposed** (written before or with its implementation, not yet accepted) or **Suggested** (a study or a direction for discussion; no PR may cite it as a decision). A whole RFC that a newer one replaces becomes **Superseded**.
+- **A decision that replaces an older one is marked on both sides, in the same PR.** The newer RFC's header says `Supersedes:` (the whole older RFC) or `Amends:` (named sections of it; the rest stands), and the older RFC's header says `Superseded by:` or `Amended by:` with the same sections. The replaced text stays where it was, under a one-line note naming the newer RFC, so the history can be read. A follow-up that is done is struck through and names the RFC that did it.
+- **Numbers are never reused or skipped.** A new RFC takes the highest number in the index plus one. A number claimed by an open PR is held by an index row with no file, with the status `Reserved (PR #N)`, until that PR lands and replaces the row with its own.
+- **Small decisions get short RFCs too.** A choice with a real alternative (which crate, which cell size, which default) is an RFC of a page or less: Context, Decision, Consequences, Alternatives rejected. It takes the next number like any other.
+- `cargo xtask guards` checks all of this (`rfc-index-guard`): one file and one row per number, no number skipped without a reservation, rows in order with the status of their files, and supersession headers that name each other back.
+
 ## Index
 
 | RFC | Title | Status |
@@ -32,14 +40,17 @@ If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same
 | [0020](0020-reflexes.md) | Reflexes: Creatures That Notice Players | Accepted |
 | [0021](0021-items-on-the-ground.md) | Items on the Ground | Accepted |
 | [0022](0022-performance-pipeline.md) | A Performance Pipeline That Compares Two Revisions | Accepted |
-| [0023](0023-combat-and-death.md) | Combat and Death | Proposed |
-| [0024](0024-fine-movement-and-pathfinding.md) | Fine Movement, Deterministic Steps and a Pathfinding Stack | Suggested (not accepted) |
-| [0024](0024-a-world-to-walk.md) | A World to Walk: Regions, Light, Weather, Doors and Travel | Proposed |
-| [0025](0025-gold-stacks-weight-bank.md) | Gold, Stacks, Weight and the Bank | Proposed |
-| [0027](0027-notoriety-and-guards.md) | Notoriety and Guards | Proposed |
-| [0029](0029-poison-and-paralysis.md) | Poison and Paralysis | Proposed |
-| [0032](0032-taming-pets-and-mounts.md) | Taming, Pets and Mounts | Proposed |
-| [0026](0026-people-and-vendors.md) | People the Shard Plays: Bankers and Vendors | Proposed |
-| [0028](0028-gathering-and-crafting.md) | Gathering and Crafting | Proposed |
-| [0030](0030-secure-trade-and-parties.md) | Secure Trade and Parties | Proposed |
-| [0034](0034-answer-archive-and-borrowed-minds.md) | The Answer Archive: Keeping Every Model Call and Letting Lesser Minds Reuse It | Proposed |
+| [0023](0023-combat-and-death.md) | Combat and Death | Accepted |
+| [0024](0024-a-world-to-walk.md) | A World to Walk: Regions, Light, Weather, Doors and Travel | Accepted |
+| [0025](0025-gold-stacks-weight-bank.md) | Gold, Stacks, Weight and the Bank | Accepted |
+| [0026](0026-people-and-vendors.md) | People the Shard Plays: Bankers and Vendors | Accepted |
+| [0027](0027-notoriety-and-guards.md) | Notoriety and Guards | Accepted |
+| [0028](0028-gathering-and-crafting.md) | Gathering and Crafting | Accepted |
+| [0029](0029-poison-and-paralysis.md) | Poison and Paralysis | Accepted |
+| [0030](0030-secure-trade-and-parties.md) | Secure Trade and Parties | Accepted |
+| [0031](0031-fine-movement-and-pathfinding.md) | Fine Movement, Deterministic Steps and a Pathfinding Stack | Suggested |
+| [0032](0032-taming-pets-and-mounts.md) | Taming, Pets and Mounts | Accepted |
+| [0033](0033-rafdonia-labyrinth-vertical-slice.md) | Vertical Slice: Rafdonia Island, the Two-Portal Labyrinth and Full ECSR (pt-BR) | Accepted |
+| [0034](0034-flecs-rust-fork.md) | `flecs_ecs` from the Project's Fork of Flecs-Rust | Accepted |
+| [0035](0035-spatial-grid-cells.md) | The Spatial Grid's Cells Are 16×16 Tiles | Accepted |
+| [0036](0036-clients-served.md) | The Shard Serves ClassicUO and GUO, from Client 7.0.18 | Accepted |

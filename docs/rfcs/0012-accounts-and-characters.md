@@ -1,6 +1,7 @@
 # RFC-0012: Accounts with Passwords and Characters That Stay in the World
 
 - **Status:** Accepted (2026-12-11)
+- **Amended by:** [RFC-0013](0013-character-creation.md) §1 and §3 (five character slots; a character is made on the creation screen, and `0x5D` only picks one)
 - **Owner:** `uo-world` (login flow, password checks), `uo-ecsr` (`PlayerCharacter`, character commands), `uo-db` (accounts table, op-log codes)
 - **Depends on:** RFC-0002 (login relay), RFC-0008 (op-log, session mobiles)
 
@@ -56,6 +57,8 @@ Argon2id is slow by design, so password checks are rationed (`login_guard`, in m
 - An account row without a password (made by `upsert_account(name, None)`) takes the password of its first login.
 
 ### 4. One character per account, kept in the world while offline
+
+> Amended by [RFC-0013](0013-character-creation.md) §1 and §3: an account has five slots, a character is made on the creation screen, and `0x5D` only picks one. The fourth bullet's first sentence is kept for history; the rest of this section still holds.
 
 - A character is a mobile with the `PlayerCharacter { account, slot, online }` component, stored like any other component (JSON by type name, no migration).
 - Three commands join the op-log (codes never renumbered): `CreateCharacter { account, slot, name }` (104; spawns from `"Human"` at the spawn point, offline), `LogIn { mobile }` (105) and `LogOut { mobile }` (106). Logging out first rolls back an item the character was holding.

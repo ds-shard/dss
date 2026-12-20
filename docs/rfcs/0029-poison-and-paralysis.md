@@ -1,6 +1,8 @@
 # RFC-0029: Poison and Paralysis
 
-- **Status:** Proposed (2026-12-18)
+- **Status:** Accepted (2026-12-19; proposed 2026-12-18)
+- **Amends:** [RFC-0019](0019-creatures-that-wander.md) §3 (a spawn rule may name the poison its creatures carry)
+- **Amended by:** [RFC-0036](0036-clients-served.md) §1 (the shard serves clients from 7.0.18, so poison is shown only with `0x17`)
 - **Owner:** `uo-world` (the poison planner, potions, bars and flags in packets), `uo-ecsr` (`Poisoned`, `Poison`, `PoisonDamage`, `CurePoison`), `uo-db` (storage, `CommandKind` 270 to 272), `uo-protocol` (`0x17`)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0014 (mobiles in view), RFC-0023 (combat, death, regeneration), RFC-0027 (the law)
 
@@ -45,6 +47,8 @@ When a poison takes, and every second pulse after, the victim's player reads ove
 ### 4. The green bar
 
 Clients before `7.0.0.0` read poison from mobile flag `0x04` (`MobileFlags::with_poisoned`); from `7.0.0.0` that bit means flying, and they read it from `0x17` Healthbar, color `1`, value the level plus one (`0` clears it). So `mobile_flags` takes the viewer's client version, every `0x20`, `0x77` and `0x78` carries the bit for older clients, and a poisoned mobile's `0x20` and `0x78` are followed by `0x17` for newer ones. When the poison takes, wears off, is cured or dies with its mobile, `show_poison` tells everyone who sees it: `0x17` for newer clients, the flags again for older ones (`0x20` to its own player, `0x77` to the others).
+
+> Amended by [RFC-0036](0036-clients-served.md) §1: the shard serves clients from 7.0.18 only, so it never sets the poison flag. `mobile_flags` takes no version, and `show_poison` sends `0x17` to everyone who sees the mobile, itself included.
 
 ### 5. Poison and cure potions
 

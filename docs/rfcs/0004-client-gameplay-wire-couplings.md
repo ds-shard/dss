@@ -239,6 +239,11 @@ To preserve our "Not-a-Tree" architecture ([RFC-0001](0001-ecsr-not-a-tree-archi
 
 ## 3. Verification Audit of Current `notatree-uo` Architecture
 
+> A dated snapshot of the code when this RFC was written; the file and line references below no longer point where those things live, and the [systems map](../systems-map.md) holds the current state. As of 2026-12-19:
+> - Findings 1, 3 and 4 are resolved. The move sequence lives in `uo-world`'s session state (`expected_move_seq`). `mobile_flags` takes the viewer's client version, and a war-mode change reaches the mobiles in view as `0x77`. The `ClientVersion` helpers listed in finding 4 exist.
+> - Finding 2 was settled another way. Login sends `0x1B` and then `0xBF(0x08)`, ModernUO's order; `0x20` resets the move sequence as it is sent; and a player's own items reach its client as `0x2E`, with no `0x78` for itself (RFC-0013, RFC-0014).
+> - Of the packets finding 5 lists as future, all exist except `0xE2`, `0xC1` and `0xCC`. The RFCs that added them own their quirks.
+
 An audit of `crates/uo-types`, `crates/uo-protocol`, `crates/uo-ecsr`, and `crates/uo-world` confirms that the crate dependency DAG (`boundary-guard`) is **100% clean** (`uo-ecsr` depends strictly on `uo-types`), while identifying **5 concrete boundary/projection findings** to address as gameplay features expand:
 
 | # | Location | Finding | Severity | Recommended Action |

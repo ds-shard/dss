@@ -1,6 +1,7 @@
 # RFC-0009: Terrain Cells, Biomes, Marks and Tile Projection
 
 - **Status:** Proposed
+- **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1 (cells are 8×8 on Rafdonia)
 - **Owner:** `uo-ecsr` (cell, biome and mark entities), `uo-world` (cadence, projection, streaming), `uo-data` (layers, writers), `uo-protocol` (UltimaLive `0x3F`)
 - **Depends on:** RFC-0001 (ECSR), RFC-0004 (projection boundary), RFC-0006 (A1, B1, B2, B3), RFC-0008 (op-log), RFC-0010 (client fork, authoring tools)
 
@@ -49,6 +50,8 @@ Small, sharp-edged features come from **marks**, not from smaller cells. A deed 
 They are sparse, existing only where something happened, so fine detail costs nothing where nothing happened.
 
 ### 3. Cell size: 8×8 or 16×16, chosen by benchmark
+
+> Amended by [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1: Rafdonia (2400×2400) has cells of 8×8, 90,000 of them in about 11 MB, which RFC-0033 judges comfortable within the 50 ms tick. The table below was sized on Felucca.
 
 `CELL_TILES` is one constant, a multiple of 8, so cells always align to blocks.
 

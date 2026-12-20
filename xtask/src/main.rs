@@ -1,7 +1,7 @@
 //! Mechanical governance ratchets and local-CI parity runner for `notatree-uo`.
 //!
 //! Commands:
-//! - `cargo xtask guards` — fast structural ratchets (CLAUDE pointer, doc sizes, crate catalog, dependency boundaries, ordered collections in sim crates)
+//! - `cargo xtask guards` — fast structural ratchets (CLAUDE pointer, doc sizes, crate catalog, dependency boundaries, ordered collections in sim crates, the RFC index)
 //! - `cargo xtask smoke` — real TCP ClassicUO wire-protocol end-to-end smoke test
 //! - `cargo xtask check [--skip-smoke]` — full local === CI parity gate
 //! - `cargo xtask swarm route|record|calibrate` — confidence-gated worker routing (RFC-0011)
@@ -10,6 +10,7 @@
 
 mod fuzz;
 mod perf;
+mod rfcs;
 mod swarm;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -111,6 +112,7 @@ fn run_guards(root: &Path) -> Result<(), String> {
     println!("[xtask] Running structural ratchets...");
     guard_claude_pointer(root)?;
     guard_doc_sizes(root)?;
+    rfcs::guard_rfc_index(root)?;
     guard_catalog_sync(root)?;
     guard_crate_boundaries(root)?;
     guard_sim_ordered_collections(root)?;
