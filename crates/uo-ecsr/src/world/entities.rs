@@ -2,8 +2,11 @@
 //! components and `(Relationship, Target)` pairs, and the spatial grid's sync.
 
 use super::*;
+use crate::components::{
+    Downed, ExecuteCooldown, ExplorerProgress, FirstKill, Permadead, SpeciesKills,
+};
 
-pub(super) const TAG_RELATIONS: [RelationKind; 15] = [
+pub(super) const TAG_RELATIONS: [RelationKind; 16] = [
     RelationKind::InFacet,
     RelationKind::ContainedIn,
     RelationKind::EquippedBy,
@@ -19,6 +22,7 @@ pub(super) const TAG_RELATIONS: [RelationKind; 15] = [
     RelationKind::EntangledWith,
     RelationKind::ControlledBy,
     RelationKind::RiddenBy,
+    RelationKind::FirstKill,
 ];
 
 impl EcsrWorld {
@@ -342,6 +346,11 @@ impl EcsrWorld {
                 .copied()
                 .ok_or_else(|| EcsrError::InvalidFact(format!("unknown facet {facet:?}"))),
             RelationTarget::Faction(name) => Ok(self.ensure_faction(name)),
+            RelationTarget::Prefab(name) => self
+                .prefabs
+                .get(name)
+                .copied()
+                .ok_or_else(|| EcsrError::InvalidFact(format!("unknown prefab {name}"))),
         }
     }
 
@@ -397,6 +406,13 @@ impl EcsrWorld {
         {
             return Some(RelationTarget::Faction(name));
         }
+        if let Some(name) = self
+            .prefabs
+            .iter()
+            .find_map(|(name, &pid)| (pid == id).then(|| name.clone()))
+        {
+            return Some(RelationTarget::Prefab(name));
+        }
         self.serial_of(id).map(RelationTarget::Entity)
     }
 
@@ -431,7 +447,8 @@ pub(super) fn validate_relation_data(
             }
         }
         (RelationKind::Owes, Some(RelationData::Owes(_)))
-        | (RelationKind::CollectiveMember, Some(RelationData::CollectiveMember(_))) => Ok(()),
+        | (RelationKind::CollectiveMember, Some(RelationData::CollectiveMember(_)))
+        | (RelationKind::SpeciesKills, Some(RelationData::SpeciesKills(_))) => Ok(()),
         (k, Some(d)) if k.has_data() => Err(format!(
             "relation {} expected its own payload, got {:?}",
             k.as_str(),
@@ -470,6 +487,8 @@ pub(super) fn relation_target(
         RelationKind::EntangledWith => view.target(EntangledWith::id(), index),
         RelationKind::ControlledBy => view.target(ControlledBy::id(), index),
         RelationKind::RiddenBy => view.target(RiddenBy::id(), index),
+        RelationKind::FirstKill => view.target(FirstKill::id(), index),
+        RelationKind::SpeciesKills => view.target(SpeciesKills::id(), index),
     }
 }
 
@@ -493,6 +512,8 @@ pub(super) fn has_relation(view: EntityView<'_>, kind: RelationKind, target: Ent
         RelationKind::EntangledWith => view.has((EntangledWith::id(), target)),
         RelationKind::ControlledBy => view.has((ControlledBy::id(), target)),
         RelationKind::RiddenBy => view.has((RiddenBy::id(), target)),
+        RelationKind::FirstKill => view.has((FirstKill::id(), target)),
+        RelationKind::SpeciesKills => view.has((SpeciesKills::id(), target)),
     }
 }
 
@@ -516,6 +537,8 @@ pub(super) fn remove_relation(view: EntityView<'_>, kind: RelationKind, target: 
         RelationKind::EntangledWith => view.remove((EntangledWith::id(), target)),
         RelationKind::ControlledBy => view.remove((ControlledBy::id(), target)),
         RelationKind::RiddenBy => view.remove((RiddenBy::id(), target)),
+        RelationKind::FirstKill => view.remove((FirstKill::id(), target)),
+        RelationKind::SpeciesKills => view.remove((SpeciesKills::id(), target)),
     };
 }
 
@@ -575,6 +598,10 @@ pub(super) fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) 
         ComponentKind::StatLocks => remove_owned!(StatLocks),
         ComponentKind::Hidden => remove_owned!(Hidden),
         ComponentKind::Poisoned => remove_owned!(Poisoned),
+        ComponentKind::ExplorerProgress => remove_owned!(ExplorerProgress),
+        ComponentKind::Downed => remove_owned!(Downed),
+        ComponentKind::Permadead => remove_owned!(Permadead),
+        ComponentKind::ExecuteCooldown => remove_owned!(ExecuteCooldown),
     }
 }
 
@@ -647,6 +674,15 @@ pub(super) fn add_relation_with_data(
         }
         (RelationKind::RiddenBy, _) => {
             view.add((RiddenBy::id(), target));
+        }
+        (RelationKind::FirstKill, _) => {
+            view.add((FirstKill::id(), target));
+        }
+        (RelationKind::SpeciesKills, Some(RelationData::SpeciesKills(count))) => {
+            view.set_first(SpeciesKills(count), target);
+        }
+        (RelationKind::SpeciesKills, _) => {
+            view.set_first(SpeciesKills::default(), target);
         }
     }
 }

@@ -1198,6 +1198,95 @@ pub struct AuthoritySeal {
     pub forged_quality: Option<u16>,
 }
 
+// ---- Dungeon and Stone: explorers, knockouts and permadeath (RFC-0033 §3, §6) ----
+
+/// Knockout charges a new explorer starts with and can hold (RFC-0033 §6): three falls are
+/// survived, the fourth is permanent.
+pub const KNOCKOUT_CHARGES_DEFAULT: u8 = 3;
+
+/// How long a knocked-out mobile stays down before it may wake by itself: 45 s at 20 Hz
+/// (RFC-0033 §6.1).
+pub const DOWNED_TICKS: u64 = 900;
+
+/// How long a downed victim cannot be executed again after an execution: 24 real hours at
+/// 20 Hz (RFC-0033 §6.1), so one body cannot be drained of several charges in a row.
+pub const EXECUTE_COOLDOWN_TICKS: u64 = 1_728_000;
+
+/// An explorer's Dungeon-and-Stone progression and safety net (RFC-0033 §3.1). Instance-only;
+/// a mobile without it reads as [`ExplorerProgress::NEW`], and the first change stores it.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExplorerProgress {
+    /// Explorer level: sets how many essences it can hold.
+    pub level: u8,
+    /// Experience from first kills of a species and achievements.
+    pub xp: u32,
+    /// Soul power left to pay for absorbed essences.
+    pub soul_power: u16,
+    /// Most soul power it can have.
+    pub soul_power_max: u16,
+    /// Falls it can still survive; at `0` the next fall is permanent.
+    pub knockout_charges: u8,
+    /// Most knockout charges it can hold.
+    pub knockout_max: u8,
+}
+
+impl ExplorerProgress {
+    /// A new explorer: level 1, no experience or soul power, full knockout charges.
+    pub const NEW: Self = Self {
+        level: 1,
+        xp: 0,
+        soul_power: 0,
+        soul_power_max: 0,
+        knockout_charges: KNOCKOUT_CHARGES_DEFAULT,
+        knockout_max: KNOCKOUT_CHARGES_DEFAULT,
+    };
+}
+
+impl Default for ExplorerProgress {
+    fn default() -> Self {
+        Self::NEW
+    }
+}
+
+/// A knocked-out mobile, lying on the ground since `since_tick` (RFC-0033 §6.1). It may wake
+/// by itself from `wake_tick` on, or be revived earlier. Instance-only.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Downed {
+    /// Tick it fell.
+    pub since_tick: u64,
+    /// First tick it may wake by itself.
+    pub wake_tick: u64,
+}
+
+/// A mobile that fell with no knockout charge left: dead for good (RFC-0033 §6.3). It is never
+/// resurrected; it stays as a record. Instance-only.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Permadead {
+    /// Tick it died.
+    pub died_tick: u64,
+    /// Who killed it, or `None` when nobody did.
+    pub cause_serial: Option<Serial>,
+}
+
+/// A downed victim nobody may execute again before `until_tick` (RFC-0033 §6.1).
+/// Instance-only.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExecuteCooldown {
+    /// First tick it can be executed again.
+    pub until_tick: u64,
+}
+
+/// Non-fragmenting tag relation `(Explorer, FirstKill, SpeciesPrefab)`: the explorer has killed
+/// one of this species (RFC-0033 §3.1). The species is the `IsA` prefab its creatures share.
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct FirstKill;
+
+/// Non-fragmenting relation `(Explorer, SpeciesKills, SpeciesPrefab)` carrying how many of the
+/// species the explorer has killed (RFC-0033 §3.1): the drop resonance curve and the bestiary
+/// read it.
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SpeciesKills(pub u32);
+
 #[cfg(test)]
 mod tests {
     use super::*;

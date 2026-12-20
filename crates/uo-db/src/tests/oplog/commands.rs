@@ -7,6 +7,7 @@ mod body;
 mod chemistry;
 mod core;
 mod crafting;
+mod explorers;
 mod minds;
 mod mirror;
 mod pets;
@@ -51,6 +52,7 @@ pub(super) fn every_case() -> Vec<Case> {
         crafting::cases(),
         trade::cases(),
         poison::cases(),
+        explorers::cases(),
     ]
     .into_iter()
     .flatten()

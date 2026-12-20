@@ -19,13 +19,22 @@ use uo_ecsr::{
     Amount, AuthoritySeal, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveRole, Creature,
     Crisis, CrisisStage, DamageRange, Dead, EquipSlot, Facing, HUNGER_MAX, Hidden, Hue, Hunger,
     LiftOrigin, MATERIAL_SCALE_MAX, MAX_SEAL_QUALITY, MarkKind, MaterialProps, MaterialState, Mind,
-    MindTier, MirrorPhase, MirrorSpirit, Murders, Name, OPINION_MAX, OPINION_MIN, POISON_LEVEL_MAX,
-    PetOrder, PlayerCharacter, Poisoned, Position, RelationData, RelationKind, SkillValue, Skills,
-    SnapshotComponent, StatLocks, Stats, Temper, TerrainMark, Vitals, WarMode, Weight,
+    MindTier, MirrorPhase, MirrorSpirit, Murders, Name, POISON_LEVEL_MAX, PetOrder,
+    PlayerCharacter, Poisoned, Position, SkillValue, Skills, SnapshotComponent, StatLocks, Stats,
+    Temper, TerrainMark, Vitals, WarMode, Weight,
 };
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, SKILL_COUNT, Serial, SkillLock};
 
 use crate::error::DbError;
+
+mod explorers;
+mod relations;
+
+use explorers::{DownedJson, ExecuteCooldownJson, ExplorerProgressJson, PermadeadJson};
+pub(crate) use relations::{
+    decode_relation_data, decode_relation_payload_text, encode_relation_data,
+    encode_relation_payload_text,
+};
 
 /// Defines both directions of a `uo-types` enum's storage names.
 ///
@@ -394,26 +403,6 @@ struct ChronicleEntryJson {
     source_op_id: i64,
 }
 
-/// `{"score": 500}`
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct OpinionPayloadJson {
-    score: i16,
-}
-
-/// `{"amount": 250}`
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct OwesPayloadJson {
-    amount: u32,
-}
-
-/// `{"role": "founder"}`
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CollectiveMemberPayloadJson {
-    role: String,
-}
 /// `{"account": 7, "slot": 0, "online": false}`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1438,6 +1427,10 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::Hidden(value) => encode::<HiddenJson>(value),
         SnapshotComponent::PetOrder(value) => encode::<PetOrderJson>(value),
         SnapshotComponent::Poisoned(value) => encode::<PoisonedJson>(value),
+        SnapshotComponent::ExplorerProgress(v) => encode::<ExplorerProgressJson>(v),
+        SnapshotComponent::Downed(v) => encode::<DownedJson>(v),
+        SnapshotComponent::Permadead(v) => encode::<PermadeadJson>(v),
+        SnapshotComponent::ExecuteCooldown(v) => encode::<ExecuteCooldownJson>(v),
     }
 }
 
@@ -1500,162 +1493,19 @@ pub(crate) fn decode_component(
         "Hidden" => decode::<HiddenJson>(json, context).map(SnapshotComponent::Hidden),
         "PetOrder" => decode::<PetOrderJson>(json, context).map(SnapshotComponent::PetOrder),
         "Poisoned" => decode::<PoisonedJson>(json, context).map(SnapshotComponent::Poisoned),
+        "ExplorerProgress" => {
+            decode::<ExplorerProgressJson>(json, context).map(SnapshotComponent::ExplorerProgress)
+        }
+        "Downed" => decode::<DownedJson>(json, context).map(SnapshotComponent::Downed),
+        "Permadead" => decode::<PermadeadJson>(json, context).map(SnapshotComponent::Permadead),
+        "ExecuteCooldown" => {
+            decode::<ExecuteCooldownJson>(json, context).map(SnapshotComponent::ExecuteCooldown)
+        }
         other => Err(DbError::invalid(
             context,
             format_args!("unknown component type {other:?}"),
         )),
     }
-}
-
-/// Encodes a [`RelationData`] payload as an optional JSON value for `RelationJson`.
-pub(crate) fn encode_relation_data(
-    kind: RelationKind,
-    data: Option<RelationData>,
-) -> Result<Option<serde_json::Value>, DbError> {
-    match (kind, data) {
-        (RelationKind::Opinion, Some(RelationData::Opinion(score))) => {
-            if !(OPINION_MIN..=OPINION_MAX).contains(&score) {
-                return Err(DbError::invalid(
-                    "Opinion",
-                    format_args!("score {score} outside {OPINION_MIN}..={OPINION_MAX}"),
-                ));
-            }
-            Ok(Some(serde_json::to_value(OpinionPayloadJson { score })?))
-        }
-        (RelationKind::Owes, Some(RelationData::Owes(amount))) => {
-            Ok(Some(serde_json::to_value(OwesPayloadJson { amount })?))
-        }
-        (RelationKind::CollectiveMember, Some(RelationData::CollectiveMember(role))) => {
-            Ok(Some(serde_json::to_value(CollectiveMemberPayloadJson {
-                role: collective_role_name(role).to_string(),
-            })?))
-        }
-        (k, None) if !k.has_data() => Ok(None),
-        (k, None) => Err(DbError::invalid(
-            k.as_str(),
-            "missing required relation payload",
-        )),
-        (k, Some(_)) => Err(DbError::invalid(
-            k.as_str(),
-            "relation payload kind mismatch",
-        )),
-    }
-}
-
-/// Encodes a [`RelationData`] payload as optional JSON text for the `relations.payload_json` column.
-pub(crate) fn encode_relation_payload_text(
-    kind: RelationKind,
-    data: Option<RelationData>,
-) -> Result<Option<String>, DbError> {
-    encode_relation_data(kind, data)?
-        .map(|val| serde_json::to_string(&val).map_err(DbError::from))
-        .transpose()
-}
-
-/// Decodes a [`RelationData`] payload from a `serde_json::Value`, validating relation kind and
-/// value bounds. When `require_data` is `false` (e.g. `RemoveRelation`), `None` is accepted for
-/// data-bearing relations.
-pub(crate) fn decode_relation_data(
-    kind: RelationKind,
-    payload: Option<serde_json::Value>,
-    require_data: bool,
-    context: &str,
-) -> Result<Option<RelationData>, DbError> {
-    match (kind, payload) {
-        (k, Some(_)) if !k.has_data() => Err(DbError::invalid(
-            context,
-            "this build cannot read a relation payload",
-        )),
-        (k, None) if !k.has_data() => Ok(None),
-        (k, None) => {
-            if require_data {
-                Err(DbError::invalid(
-                    context,
-                    format_args!("missing required relation payload for {}", k.as_str()),
-                ))
-            } else {
-                Ok(None)
-            }
-        }
-        (RelationKind::Opinion, Some(val)) => {
-            if !val.is_object() {
-                return Err(DbError::invalid(
-                    context,
-                    "malformed JSON (expected an object)",
-                ));
-            }
-            let parsed: OpinionPayloadJson = serde_json::from_value(val)
-                .map_err(|err| DbError::invalid(context, format_args!("malformed JSON ({err})")))?;
-            if !(OPINION_MIN..=OPINION_MAX).contains(&parsed.score) {
-                return Err(DbError::invalid(
-                    context,
-                    format_args!(
-                        "opinion score {} outside {OPINION_MIN}..={OPINION_MAX}",
-                        parsed.score
-                    ),
-                ));
-            }
-            Ok(Some(RelationData::Opinion(parsed.score)))
-        }
-        (RelationKind::Owes, Some(val)) => {
-            if !val.is_object() {
-                return Err(DbError::invalid(
-                    context,
-                    "malformed JSON (expected an object)",
-                ));
-            }
-            let parsed: OwesPayloadJson = serde_json::from_value(val)
-                .map_err(|err| DbError::invalid(context, format_args!("malformed JSON ({err})")))?;
-            Ok(Some(RelationData::Owes(parsed.amount)))
-        }
-        (RelationKind::CollectiveMember, Some(val)) => {
-            if !val.is_object() {
-                return Err(DbError::invalid(
-                    context,
-                    "malformed JSON (expected an object)",
-                ));
-            }
-            let parsed: CollectiveMemberPayloadJson = serde_json::from_value(val)
-                .map_err(|err| DbError::invalid(context, format_args!("malformed JSON ({err})")))?;
-            let role = collective_role_from_name(&parsed.role).ok_or_else(|| {
-                DbError::invalid(
-                    context,
-                    format_args!("unknown collective role {:?}", parsed.role),
-                )
-            })?;
-            Ok(Some(RelationData::CollectiveMember(role)))
-        }
-        _ => unreachable!("handled above"),
-    }
-}
-
-/// Decodes a [`RelationData`] payload from the `relations.payload_json` column.
-pub(crate) fn decode_relation_payload_text(
-    kind: RelationKind,
-    payload: Option<&str>,
-    context: &str,
-) -> Result<Option<RelationData>, DbError> {
-    let val = match payload {
-        None => None,
-        Some(text) => {
-            if !kind.has_data() {
-                return Err(DbError::invalid(
-                    context,
-                    "this build cannot read a relation payload",
-                ));
-            }
-            if !text.trim_start().starts_with('{') {
-                return Err(DbError::invalid(
-                    context,
-                    "malformed JSON (expected an object)",
-                ));
-            }
-            let parsed: serde_json::Value = serde_json::from_str(text)
-                .map_err(|err| DbError::invalid(context, format_args!("malformed JSON ({err})")))?;
-            Some(parsed)
-        }
-    };
-    decode_relation_data(kind, val, true, context)
 }
 
 pub(crate) fn collective_role_storage_name(role: CollectiveRole) -> &'static str {
@@ -1755,7 +1605,7 @@ mod tests {
     ///
     /// Add a sample for every new variant or enum name.
     fn samples() -> Vec<(SnapshotComponent, &'static str)> {
-        vec![
+        let mut out = vec![
             (
                 NameComponent(Name("Aldric".to_string())),
                 r#"{"name":"Aldric"}"#,
@@ -1952,7 +1802,9 @@ mod tests {
                 SnapshotComponent::Poisoned(Poisoned { level: 3 }),
                 r#"{"level":3}"#,
             ),
-        ]
+        ];
+        out.extend(explorers::samples());
+        out
     }
 
     #[test]
@@ -1995,6 +1847,10 @@ mod tests {
                 "PetOrder",
                 "Poisoned",
                 "Position",
+                "ExplorerProgress",
+                "Downed",
+                "Permadead",
+                "ExecuteCooldown",
                 "Stats",
                 "TerrainMark",
                 "Vitals",

@@ -1,10 +1,8 @@
 # AGENTS.md — `uo-ecsr`
 
 - **Layout (one domain, one file)**: `world/mod.rs` holds the public types, `EcsrWorld::new` and fact recording; each domain keeps its `impl EcsrWorld` in `world/<domain>.rs` (`items`, `drag`, `combat`, `creatures`, `social`, `documents`, ...) on `entities.rs` plumbing. A new domain is a new file.
-- **Not-a-Tree Philosophy (RFC-0001)**:
-  - Model containment (`ContainedIn`), equipment (`EquippedBy`), facet placement (`InFacet`), faction membership (`MemberOf`), combat hostility (`HostileTo`), alliances (`AlliedWith`), and templates (`flecs::IsA`) as Flecs v4 `(Relationship, Target)` pairs.
-  - Never introduce OOP class hierarchies or mega-enums of entity kinds.
-- **Zero I/O**: `uo-ecsr` MUST NEVER depend on `tokio`, `uo-net`, or raw sockets. Every mutation and query must be deterministic and unit-testable in memory.
+- **Not-a-Tree (RFC-0001, root §3.5)**: relations are Flecs `(Relationship, Target)` pairs; never class trees or mega-enums of entity kinds.
+- **Zero I/O (root §3.1)**: every mutation and query is deterministic and unit-testable in memory.
 - **Serial index invariant**: Every networked entity with a UO `Serial` MUST stay in sync in the bi-directional `Serial <-> Entity` map; despawning MUST remove its mapping.
 - **Acyclic containment**: Reject moving a container into itself or any of its descendants before mutating `ContainedIn`.
 - **Spatial grid choke-point**: `EcsrWorld::sync_grid` is the ONLY writer of the `SpatialGrid`; every mutation of `Position`, `InFacet`, `ContainedIn`, `EquippedBy` or `HeldBy` MUST call it. Range queries use the grid, never full ECS scans.
@@ -24,3 +22,4 @@
 - **Material chemistry (RFC-0006 B1, RFC-0009)**: `MaterialProps` carries `(OnInstantiate, Inherit)` for seeded/custom prefabs (`parchment`, `oak_chest`, `iron_lockbox`, `oil_flask`, `cloth_cloak`, `stone_pillar`); `MaterialState` and `TerrainMark` are instance-only (`TerrainMark` uses `ItemTag` + `Position` + `InFacet` in `SpatialGrid` and is unliftable). Stimulus-response math is integer-only, with no item-vs-item branches.
 - **Flecs 4.2 fork** (RFC-0034, permanent): `flecs_ecs` comes from `wramalho/Flecs-Rust` (pinned `rev` in the root `Cargo.toml`; API notes in its `FORK.md`). World operations execute immediately and only stages queue; `World` is `!Send`, so an `EcsrWorld` is built on the thread that runs it.
 - **Dense social relations & social entities**: `Knows`, `Opinion(i16)` (`-1000..=1000`), `Owes(u32)`, `TradesWith`, and `CollectiveMember(CollectiveRole)` carry `flecs::DontFragment` so dense graphs do not fragment tables. `Collective`/`CollectiveTag` and `Crisis`/`CrisisTag` live in `Serial::SOCIAL_MIN..=SOCIAL_MAX` (`0x8000_0000..=0xFFFF_FFFE`) and emit `Fact::SpawnSocial`.
+- **Explorers (RFC-0033)**: `ExplorerProgress` (absent: `NEW`, 3 charges), `Downed`, `Permadead`, `ExecuteCooldown` are instance-only; `FirstKill` and `SpeciesKills(u32)` are `DontFragment` pairs to a species prefab (`RelationTarget::Prefab`; data pairs are read by query). `knock_out` spends a charge or sets `Permadead`; `execute_downed` drains one and sets the cooldown. Refusals: `EcsrError::Dungeon`.
