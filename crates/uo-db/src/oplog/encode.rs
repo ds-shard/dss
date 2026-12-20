@@ -810,7 +810,8 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         | GameCommand::RecoverKnockoutCharge { .. }
         | GameCommand::RecordFirstKill { .. }
         | GameCommand::CountSpeciesKill { .. }
-        | GameCommand::AwardAchievement { .. }) => explorers::encode(command, result),
+        | GameCommand::AwardAchievement { .. }
+        | GameCommand::EnlistExplorer { .. }) => explorers::encode(command, result),
         command @ (GameCommand::StartLabyrinthCycle { .. }
         | GameCommand::SetPortalState { .. }
         | GameCommand::EnterPortal { .. }

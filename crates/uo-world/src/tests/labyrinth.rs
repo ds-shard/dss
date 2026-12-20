@@ -101,8 +101,13 @@ async fn a_labyrinth_cycle_replays_without_divergence() -> Result<(), String> {
         Err(CommandRejection::Failed),
         "the first floor closes two hours in"
     );
-    // Log this tick's commands before the clock jumps two hours.
+    // Log this tick's commands before the clock jumps two hours. The portal clock reopens
+    // the Blue portal closed by hand inside its window (RFC-0033 §4.3).
     state.run_tick(0.05).await;
+    assert_eq!(
+        state.world.portal_gate(blue).map(|gate| gate.open),
+        Some(true)
+    );
     state.tick += uo_ecsr::FLOOR1_EXPULSION_TICKS;
     apply(&mut state, expel)?;
     state.run_tick(0.05).await;
@@ -129,7 +134,7 @@ async fn a_labyrinth_cycle_replays_without_divergence() -> Result<(), String> {
     };
     let (report, world) = replay(&source, rules)?;
     assert_eq!(report.divergence, None, "{report}");
-    assert_eq!(report.commands, 8, "{report}");
+    assert_eq!(report.commands, 9, "{report}");
     assert_eq!(world.snapshot(), state.world.snapshot());
     Ok(())
 }

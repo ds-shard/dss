@@ -620,6 +620,11 @@ impl ShardState {
         }
         if let Some(corpse) = corpse {
             self.fall(&struck, creature, corpse, ridden).await;
+            self.tell_if_dead_for_good(defender).await;
+            return;
+        }
+        if self.world.downed(defender).is_some() {
+            self.knocked_out(&struck).await;
             return;
         }
         // The planner's roll, as for the death cry (`announce_death`), never replayed.

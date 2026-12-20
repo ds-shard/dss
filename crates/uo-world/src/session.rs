@@ -845,6 +845,7 @@ impl ShardState {
         self.serial_to_session.insert(serial, session);
         // Before the snapshot below, so the worn items sent to the client include it.
         self.ensure_backpack(serial);
+        self.enlist_explorer(serial);
 
         let snapshot = match self.world.mobile_snapshot(serial) {
             Ok(snap) => snap,
