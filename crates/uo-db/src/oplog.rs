@@ -29,10 +29,10 @@ use std::fmt;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uo_ecsr::{
-    CausalRecord, CharacterLook, CommandRejection, ComponentKind, CreatureStats, DamageRange,
-    DocumentPlacement, DropTarget, Fact, GameCommand, ItemMade, MATERIAL_SCALE_MAX, MindAction,
-    NewStack, PetOrder, RelationKind, RelationTarget, SnapshotRelation, SocialRelation, Stats,
-    StimulusKind, TradeSide, UnitsTaken, WorldSnapshot, WornLook,
+    CausalRecord, CharacterLook, CommandRejection, CreatureStats, DamageRange, DocumentPlacement,
+    DropTarget, Fact, GameCommand, ItemMade, MATERIAL_SCALE_MAX, MindAction, NewStack, PetOrder,
+    RelationKind, SocialRelation, Stats, StimulusKind, TradeSide, UnitsTaken, WorldSnapshot,
+    WornLook,
 };
 use uo_types::{Direction, Facet, Layer, SKILL_COUNT, SkillLock, Stat};
 
@@ -40,15 +40,24 @@ use crate::WorldDb;
 use crate::branch::active_branch;
 use crate::error::DbError;
 use crate::history::write_checkpoint_world;
+use crate::mapping::parse_serial;
 use crate::mapping::{
     ComponentEntryJson, MaterialPropsJson, PointJson, collective_role_from_storage,
     collective_role_storage_name, crisis_stage_from_storage, crisis_stage_storage_name,
-    decode_components, decode_relation_data, encode_components, encode_relation_data,
     mark_kind_from_name, mark_kind_name, mind_tier_from_storage, mind_tier_storage_name,
     temper_from_json, temper_json,
 };
-use crate::mapping::{decode_component, encode_component, parse_serial};
 use crate::world::{check_format_version, read_world, write_world};
+
+mod explorers;
+mod facts;
+mod kind;
+mod labyrinth;
+
+pub(crate) use facts::RelationJson;
+use facts::{decode_fact, encode_fact};
+
+pub(crate) use kind::CommandKind;
 
 /// `ops.kind` codes below this hold facts; codes from it hold commands.
 const FIRST_COMMAND_KIND: i64 = 100;
@@ -235,258 +244,6 @@ impl OpKind {
             8 => Self::ReserveSerial,
             9 => Self::DefinePrefab,
             10 => Self::SpawnSocial,
-            _ => return None,
-        })
-    }
-}
-
-/// The stored code of each [`GameCommand`] variant in `ops.kind`.
-///
-/// Codes are part of the on-disk format: never renumber one. Command codes start at
-/// [`FIRST_COMMAND_KIND`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CommandKind {
-    EnterWorld = 100,
-    LeaveWorld = 101,
-    Move = 102,
-    SetWarMode = 103,
-    CreateCharacter = 104,
-    LogIn = 105,
-    LogOut = 106,
-    DeleteCharacter = 107,
-    SetSkillLock = 108,
-    SpawnCreature = 109,
-    DefineItemType = 110,
-    SpawnItem = 111,
-    GiveWornItem = 112,
-    Attack = 113,
-    Strike = 114,
-    Resurrect = 115,
-    DecayCorpse = 116,
-    SpawnItemIn = 117,
-    Regenerate = 118,
-    Tire = 119,
-    SpawnCollective = 120,
-    SetSocialRelation = 121,
-    RemoveSocialRelation = 122,
-    SetCrisisStage = 123,
-    RecomputeCollectiveAggregates = 124,
-    SpawnCrisis = 125,
-    LiftItem = 130,
-    DropItem = 131,
-    EquipItem = 132,
-    IssueDocument = 133,
-    SealDocument = 134,
-    ForgeDocument = 135,
-    BreakSeal = 136,
-    DestroyDocument = 137,
-    VerifyClaim = 138,
-    ReturnHeldItem = 139,
-    ApplyStimulus = 140,
-    StepChemistryTick = 141,
-    PlaceTerrainMark = 142,
-    DefineMaterialPrefab = 143,
-    AssignMind = 150,
-    SetMindTier = 151,
-    MindAct = 152,
-    RecordChronicle = 153,
-    SpawnMirrorSpirit = 160,
-    EntangleEntities = 161,
-    SeverEntanglement = 162,
-    PerturbMirror = 163,
-    StepMirrorPhase = 164,
-    GainSkill = 170,
-    GainStat = 171,
-    SetStatLock = 172,
-    ConsumeItem = 180,
-    Restore = 181,
-    Eat = 182,
-    GrowHungry = 183,
-    Hide = 184,
-    Reveal = 185,
-    CountMurder = 200,
-    DespawnCreature = 201,
-    Tame = 220,
-    OrderPet = 221,
-    ReleasePet = 222,
-    Mount = 223,
-    Dismount = 224,
-    SpawnNpc = 190,
-    Buy = 191,
-    Sell = 192,
-    Teleport = 210,
-    Gather = 240,
-    Craft = 241,
-    Trade = 250,
-    Poison = 270,
-    PoisonDamage = 271,
-    CurePoison = 272,
-}
-
-impl CommandKind {
-    const fn of(command: &GameCommand) -> Self {
-        match command {
-            GameCommand::EnterWorld { .. } => Self::EnterWorld,
-            GameCommand::LeaveWorld { .. } => Self::LeaveWorld,
-            GameCommand::Move { .. } => Self::Move,
-            GameCommand::SetWarMode { .. } => Self::SetWarMode,
-            GameCommand::Attack { .. } => Self::Attack,
-            GameCommand::Strike { .. } => Self::Strike,
-            GameCommand::Resurrect { .. } => Self::Resurrect,
-            GameCommand::DecayCorpse { .. } => Self::DecayCorpse,
-            GameCommand::SpawnItemIn { .. } => Self::SpawnItemIn,
-            GameCommand::Regenerate { .. } => Self::Regenerate,
-            GameCommand::CountMurder { .. } => Self::CountMurder,
-            GameCommand::DespawnCreature { .. } => Self::DespawnCreature,
-            GameCommand::Tame { .. } => Self::Tame,
-            GameCommand::OrderPet { .. } => Self::OrderPet,
-            GameCommand::ReleasePet { .. } => Self::ReleasePet,
-            GameCommand::Mount { .. } => Self::Mount,
-            GameCommand::Dismount { .. } => Self::Dismount,
-            GameCommand::Poison { .. } => Self::Poison,
-            GameCommand::PoisonDamage { .. } => Self::PoisonDamage,
-            GameCommand::CurePoison { .. } => Self::CurePoison,
-            GameCommand::Tire { .. } => Self::Tire,
-            GameCommand::CreateCharacter { .. } => Self::CreateCharacter,
-            GameCommand::LogIn { .. } => Self::LogIn,
-            GameCommand::LogOut { .. } => Self::LogOut,
-            GameCommand::DeleteCharacter { .. } => Self::DeleteCharacter,
-            GameCommand::SetSkillLock { .. } => Self::SetSkillLock,
-            GameCommand::GainSkill { .. } => Self::GainSkill,
-            GameCommand::GainStat { .. } => Self::GainStat,
-            GameCommand::SetStatLock { .. } => Self::SetStatLock,
-            GameCommand::ConsumeItem { .. } => Self::ConsumeItem,
-            GameCommand::Restore { .. } => Self::Restore,
-            GameCommand::Eat { .. } => Self::Eat,
-            GameCommand::GrowHungry { .. } => Self::GrowHungry,
-            GameCommand::Hide { .. } => Self::Hide,
-            GameCommand::Reveal { .. } => Self::Reveal,
-            GameCommand::Teleport { .. } => Self::Teleport,
-            GameCommand::SpawnCreature { .. } => Self::SpawnCreature,
-            GameCommand::SpawnNpc { .. } => Self::SpawnNpc,
-            GameCommand::Buy { .. } => Self::Buy,
-            GameCommand::Gather { .. } => Self::Gather,
-            GameCommand::Sell { .. } => Self::Sell,
-            GameCommand::Craft { .. } => Self::Craft,
-            GameCommand::Trade { .. } => Self::Trade,
-            GameCommand::DefineItemType { .. } => Self::DefineItemType,
-            GameCommand::SpawnItem { .. } => Self::SpawnItem,
-            GameCommand::GiveWornItem { .. } => Self::GiveWornItem,
-            GameCommand::SpawnCollective { .. } => Self::SpawnCollective,
-            GameCommand::SetSocialRelation { .. } => Self::SetSocialRelation,
-            GameCommand::RemoveSocialRelation { .. } => Self::RemoveSocialRelation,
-            GameCommand::SetCrisisStage { .. } => Self::SetCrisisStage,
-            GameCommand::RecomputeCollectiveAggregates { .. } => {
-                Self::RecomputeCollectiveAggregates
-            }
-            GameCommand::SpawnCrisis { .. } => Self::SpawnCrisis,
-            GameCommand::LiftItem { .. } => Self::LiftItem,
-            GameCommand::ReturnHeldItem { .. } => Self::ReturnHeldItem,
-            GameCommand::DropItem { .. } => Self::DropItem,
-            GameCommand::EquipItem { .. } => Self::EquipItem,
-            GameCommand::IssueDocument { .. } => Self::IssueDocument,
-            GameCommand::SealDocument { .. } => Self::SealDocument,
-            GameCommand::ForgeDocument { .. } => Self::ForgeDocument,
-            GameCommand::BreakSeal { .. } => Self::BreakSeal,
-            GameCommand::DestroyDocument { .. } => Self::DestroyDocument,
-            GameCommand::VerifyClaim { .. } => Self::VerifyClaim,
-            GameCommand::ApplyStimulus { .. } => Self::ApplyStimulus,
-            GameCommand::StepChemistryTick { .. } => Self::StepChemistryTick,
-            GameCommand::PlaceTerrainMark { .. } => Self::PlaceTerrainMark,
-            GameCommand::DefineMaterialPrefab { .. } => Self::DefineMaterialPrefab,
-            GameCommand::AssignMind { .. } => Self::AssignMind,
-            GameCommand::SetMindTier { .. } => Self::SetMindTier,
-            GameCommand::MindAct { .. } => Self::MindAct,
-            GameCommand::RecordChronicle { .. } => Self::RecordChronicle,
-            GameCommand::SpawnMirrorSpirit { .. } => Self::SpawnMirrorSpirit,
-            GameCommand::EntangleEntities { .. } => Self::EntangleEntities,
-            GameCommand::SeverEntanglement { .. } => Self::SeverEntanglement,
-            GameCommand::PerturbMirror { .. } => Self::PerturbMirror,
-            GameCommand::StepMirrorPhase { .. } => Self::StepMirrorPhase,
-        }
-    }
-
-    const fn code(self) -> i64 {
-        self as i64
-    }
-
-    pub(crate) const fn from_code(code: i64) -> Option<Self> {
-        Some(match code {
-            100 => Self::EnterWorld,
-            101 => Self::LeaveWorld,
-            102 => Self::Move,
-            103 => Self::SetWarMode,
-            104 => Self::CreateCharacter,
-            105 => Self::LogIn,
-            106 => Self::LogOut,
-            107 => Self::DeleteCharacter,
-            108 => Self::SetSkillLock,
-            109 => Self::SpawnCreature,
-            110 => Self::DefineItemType,
-            111 => Self::SpawnItem,
-            112 => Self::GiveWornItem,
-            113 => Self::Attack,
-            114 => Self::Strike,
-            115 => Self::Resurrect,
-            116 => Self::DecayCorpse,
-            117 => Self::SpawnItemIn,
-            118 => Self::Regenerate,
-            119 => Self::Tire,
-            120 => Self::SpawnCollective,
-            121 => Self::SetSocialRelation,
-            122 => Self::RemoveSocialRelation,
-            123 => Self::SetCrisisStage,
-            124 => Self::RecomputeCollectiveAggregates,
-            125 => Self::SpawnCrisis,
-            130 => Self::LiftItem,
-            131 => Self::DropItem,
-            132 => Self::EquipItem,
-            133 => Self::IssueDocument,
-            134 => Self::SealDocument,
-            135 => Self::ForgeDocument,
-            136 => Self::BreakSeal,
-            137 => Self::DestroyDocument,
-            138 => Self::VerifyClaim,
-            139 => Self::ReturnHeldItem,
-            140 => Self::ApplyStimulus,
-            141 => Self::StepChemistryTick,
-            142 => Self::PlaceTerrainMark,
-            143 => Self::DefineMaterialPrefab,
-            150 => Self::AssignMind,
-            151 => Self::SetMindTier,
-            152 => Self::MindAct,
-            153 => Self::RecordChronicle,
-            160 => Self::SpawnMirrorSpirit,
-            161 => Self::EntangleEntities,
-            162 => Self::SeverEntanglement,
-            163 => Self::PerturbMirror,
-            164 => Self::StepMirrorPhase,
-            170 => Self::GainSkill,
-            171 => Self::GainStat,
-            172 => Self::SetStatLock,
-            180 => Self::ConsumeItem,
-            181 => Self::Restore,
-            182 => Self::Eat,
-            183 => Self::GrowHungry,
-            184 => Self::Hide,
-            185 => Self::Reveal,
-            200 => Self::CountMurder,
-            201 => Self::DespawnCreature,
-            220 => Self::Tame,
-            221 => Self::OrderPet,
-            222 => Self::ReleasePet,
-            223 => Self::Mount,
-            224 => Self::Dismount,
-            190 => Self::SpawnNpc,
-            191 => Self::Buy,
-            192 => Self::Sell,
-            210 => Self::Teleport,
-            240 => Self::Gather,
-            241 => Self::Craft,
-            250 => Self::Trade,
-            270 => Self::Poison,
-            271 => Self::PoisonDamage,
-            272 => Self::CurePoison,
             _ => return None,
         })
     }
@@ -1423,23 +1180,6 @@ struct VerifyClaimJson {
     result: String,
 }
 
-/// `{"serial": "0x00000001", "mobile": true, "prefab": "Human"}` (`prefab` may be `null`).
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SpawnJson {
-    serial: String,
-    mobile: bool,
-    prefab: Option<String>,
-}
-
-/// `{"serial": "0x80000000", "prefab": null}`
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SpawnSocialJson {
-    serial: String,
-    prefab: Option<String>,
-}
-
 /// `{"name": "MerchantsGuild", "kind": "guild", "result": "ok"}`
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1580,99 +1320,6 @@ struct RecordChronicleJson {
     body: String,
     source_op_id: i64,
     result: String,
-}
-
-/// `{"serial": "0x40000001"}`
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SerialJson {
-    serial: String,
-}
-
-/// `{"serial": "0x00000001", "type": "Hue", "data": {"hue": 1002}}`; `data` is the
-/// component's snapshot encoding.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SetComponentJson {
-    serial: String,
-    #[serde(rename = "type")]
-    type_name: String,
-    data: serde_json::Value,
-}
-
-/// `{"serial": "0x00000001", "type": "Hue"}`
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RemoveComponentJson {
-    serial: String,
-    #[serde(rename = "type")]
-    type_name: String,
-}
-
-/// `{"subject": "0x40000002", "relation": "ContainedIn", "object": "serial:0x40000001"}`, with
-/// the same relation names and object keys as the `relations` table, and an optional `payload`
-/// for data-bearing relations (`Opinion`, `Owes`, `CollectiveMember`).
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct RelationJson {
-    subject: String,
-    relation: String,
-    object: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    payload: Option<serde_json::Value>,
-}
-
-impl RelationJson {
-    pub(crate) fn of(relation: &SnapshotRelation) -> Result<Self, DbError> {
-        Ok(Self {
-            subject: relation.subject.to_string(),
-            relation: relation.kind.as_str().to_string(),
-            object: relation.target.object_key(),
-            payload: encode_relation_data(relation.kind, relation.data)?,
-        })
-    }
-
-    pub(crate) fn of_removal(relation: &SnapshotRelation) -> Self {
-        Self {
-            subject: relation.subject.to_string(),
-            relation: relation.kind.as_str().to_string(),
-            object: relation.target.object_key(),
-            payload: None,
-        }
-    }
-
-    /// Rebuilds the relation; `context` names where it was stored in error messages.
-    pub(crate) fn into_relation(
-        self,
-        require_data: bool,
-        context: &str,
-    ) -> Result<SnapshotRelation, DbError> {
-        let kind = RelationKind::parse(&self.relation).ok_or_else(|| {
-            DbError::invalid(
-                context,
-                format_args!("unknown relation kind {:?}", self.relation),
-            )
-        })?;
-        let data = decode_relation_data(kind, self.payload, require_data, context)?;
-        Ok(SnapshotRelation {
-            subject: parse_serial(&self.subject, context)?,
-            kind,
-            target: RelationTarget::parse_object_key(&self.object).ok_or_else(|| {
-                DbError::invalid(
-                    context,
-                    format_args!("unknown relation target {:?}", self.object),
-                )
-            })?,
-            data,
-        })
-    }
-}
-
-/// `{"name": "Britain"}`
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FactionJson {
-    name: String,
 }
 
 impl WorldDb {
@@ -2233,127 +1880,6 @@ impl fmt::Display for OpContext {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "op {}", self.0)
     }
-}
-
-/// The JSON payload of `fact`, as stored in `ops.payload`.
-fn encode_fact(fact: &Fact) -> Result<Vec<u8>, DbError> {
-    let json = match fact {
-        Fact::Spawn {
-            serial,
-            mobile,
-            prefab,
-        } => serde_json::to_vec(&SpawnJson {
-            serial: serial.to_string(),
-            mobile: *mobile,
-            prefab: prefab.clone(),
-        }),
-        Fact::SpawnSocial { serial, prefab } => serde_json::to_vec(&SpawnSocialJson {
-            serial: serial.to_string(),
-            prefab: prefab.clone(),
-        }),
-        Fact::Despawn { serial } | Fact::ReserveSerial { serial } => {
-            serde_json::to_vec(&SerialJson {
-                serial: serial.to_string(),
-            })
-        }
-        Fact::SetComponent { serial, component } => serde_json::to_vec(&SetComponentJson {
-            serial: serial.to_string(),
-            type_name: component.type_name().to_string(),
-            data: serde_json::from_str(&encode_component(component)?)?,
-        }),
-        Fact::RemoveComponent { serial, kind } => serde_json::to_vec(&RemoveComponentJson {
-            serial: serial.to_string(),
-            type_name: kind.as_str().to_string(),
-        }),
-        Fact::AddRelation(relation) => serde_json::to_vec(&RelationJson::of(relation)?),
-        Fact::RemoveRelation(relation) => serde_json::to_vec(&RelationJson::of_removal(relation)),
-        Fact::DefineFaction { name } => serde_json::to_vec(&FactionJson { name: name.clone() }),
-        Fact::DefinePrefab { name, components } => serde_json::to_vec(&DefinePrefabJson {
-            name: name.clone(),
-            components: serde_json::from_str(&encode_components(components, name)?)?,
-        }),
-    };
-    json.map_err(DbError::from)
-}
-
-/// Rebuilds the fact stored with `kind` and `payload`.
-fn decode_fact(kind: i64, payload: &[u8], context: OpContext) -> Result<Fact, DbError> {
-    let kind = OpKind::from_code(kind)
-        .ok_or_else(|| context.error(format_args!("unknown op kind {kind}")))?;
-    let serial =
-        |text: &str| parse_serial(text, &context.to_string()).map_err(|err| context.wrap(err));
-    Ok(match kind {
-        OpKind::Spawn => {
-            let json: SpawnJson = parse_payload(payload, context)?;
-            Fact::Spawn {
-                serial: serial(&json.serial)?,
-                mobile: json.mobile,
-                prefab: json.prefab,
-            }
-        }
-        OpKind::SpawnSocial => {
-            let json: SpawnSocialJson = parse_payload(payload, context)?;
-            Fact::SpawnSocial {
-                serial: serial(&json.serial)?,
-                prefab: json.prefab,
-            }
-        }
-        OpKind::Despawn => {
-            let json: SerialJson = parse_payload(payload, context)?;
-            Fact::Despawn {
-                serial: serial(&json.serial)?,
-            }
-        }
-        OpKind::SetComponent => {
-            let json: SetComponentJson = parse_payload(payload, context)?;
-            let data = serde_json::to_string(&json.data)?;
-            Fact::SetComponent {
-                serial: serial(&json.serial)?,
-                component: decode_component(&json.type_name, &data, &context.to_string())
-                    .map_err(|err| context.wrap(err))?,
-            }
-        }
-        OpKind::RemoveComponent => {
-            let json: RemoveComponentJson = parse_payload(payload, context)?;
-            Fact::RemoveComponent {
-                serial: serial(&json.serial)?,
-                kind: ComponentKind::parse(&json.type_name).ok_or_else(|| {
-                    context.error(format_args!("unknown component type {:?}", json.type_name))
-                })?,
-            }
-        }
-        OpKind::AddRelation => Fact::AddRelation(decode_relation(payload, true, context)?),
-        OpKind::RemoveRelation => Fact::RemoveRelation(decode_relation(payload, false, context)?),
-        OpKind::DefineFaction => {
-            let json: FactionJson = parse_payload(payload, context)?;
-            Fact::DefineFaction { name: json.name }
-        }
-        OpKind::ReserveSerial => {
-            let json: SerialJson = parse_payload(payload, context)?;
-            Fact::ReserveSerial {
-                serial: serial(&json.serial)?,
-            }
-        }
-        OpKind::DefinePrefab => {
-            let json: DefinePrefabJson = parse_payload(payload, context)?;
-            let components = serde_json::to_string(&json.components)?;
-            Fact::DefinePrefab {
-                components: decode_components(&components, &context.to_string())
-                    .map_err(|err| context.wrap(err))?,
-                name: json.name,
-            }
-        }
-    })
-}
-
-fn decode_relation(
-    payload: &[u8],
-    require_data: bool,
-    context: OpContext,
-) -> Result<SnapshotRelation, DbError> {
-    let json: RelationJson = parse_payload(payload, context)?;
-    json.into_relation(require_data, &context.to_string())
-        .map_err(|err| context.wrap(err))
 }
 
 fn parse_payload<J: DeserializeOwned>(payload: &[u8], context: OpContext) -> Result<J, DbError> {
@@ -3167,6 +2693,17 @@ fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
             scrutiny_skill: *scrutiny_skill,
             result,
         }),
+        command @ (GameCommand::KnockoutMobile { .. }
+        | GameCommand::ReviveDowned { .. }
+        | GameCommand::ExecuteDowned { .. }
+        | GameCommand::RecoverKnockoutCharge { .. }
+        | GameCommand::RecordFirstKill { .. }
+        | GameCommand::CountSpeciesKill { .. }
+        | GameCommand::AwardAchievement { .. }) => explorers::encode(command, result),
+        command @ (GameCommand::StartLabyrinthCycle { .. }
+        | GameCommand::SetPortalState { .. }
+        | GameCommand::EnterPortal { .. }
+        | GameCommand::ExpelFloor { .. }) => labyrinth::encode(command, result),
     };
     json.map_err(DbError::from)
 }
@@ -4262,6 +3799,17 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                 result: result(&json.result)?,
             }
         }
+        kind @ (CommandKind::KnockoutMobile
+        | CommandKind::ReviveDowned
+        | CommandKind::ExecuteDowned
+        | CommandKind::RecoverKnockoutCharge
+        | CommandKind::RecordFirstKill
+        | CommandKind::CountSpeciesKill
+        | CommandKind::AwardAchievement) => explorers::decode(kind, payload, context)?,
+        kind @ (CommandKind::StartLabyrinthCycle
+        | CommandKind::SetPortalState
+        | CommandKind::EnterPortal
+        | CommandKind::ExpelFloor) => labyrinth::decode(kind, payload, context)?,
     })
 }
 

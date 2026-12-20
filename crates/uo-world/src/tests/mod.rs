@@ -4,8 +4,10 @@
 mod combat;
 mod crafting;
 mod creatures;
+mod explorers;
 mod healing;
 mod items;
+mod labyrinth;
 mod miasma;
 mod movement;
 mod persistence;

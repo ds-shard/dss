@@ -2,8 +2,12 @@
 //! components and `(Relationship, Target)` pairs, and the spatial grid's sync.
 
 use super::*;
+use crate::components::{
+    CycleEntry, Downed, ExecuteCooldown, ExplorerProgress, FirstKill, FloorRule, LabyrinthCycle,
+    Permadead, PortalGate, SpeciesKills,
+};
 
-pub(super) const TAG_RELATIONS: [RelationKind; 15] = [
+pub(super) const TAG_RELATIONS: [RelationKind; 16] = [
     RelationKind::InFacet,
     RelationKind::ContainedIn,
     RelationKind::EquippedBy,
@@ -19,6 +23,7 @@ pub(super) const TAG_RELATIONS: [RelationKind; 15] = [
     RelationKind::EntangledWith,
     RelationKind::ControlledBy,
     RelationKind::RiddenBy,
+    RelationKind::FirstKill,
 ];
 
 impl EcsrWorld {
@@ -178,7 +183,9 @@ impl EcsrWorld {
             .remove(&serial)
             .ok_or(EcsrError::UnknownSerial(serial))?;
         self.world.entity_from_id(id).destruct();
-        self.grid.remove(serial);
+        // The observers saw every component go while the entity was still readable, so they
+        // cannot tell a despawn from a removal: drop the entry here (RFC-0033 §4.2).
+        self.grid.update(|grid| grid.remove(serial));
         Ok(())
     }
 
@@ -342,37 +349,11 @@ impl EcsrWorld {
                 .copied()
                 .ok_or_else(|| EcsrError::InvalidFact(format!("unknown facet {facet:?}"))),
             RelationTarget::Faction(name) => Ok(self.ensure_faction(name)),
-        }
-    }
-
-    /// The single choke-point keeping the [`SpatialGrid`] in step with the ECS: an entity is
-    /// indexed exactly when it has a `Position`, a facet, no container, wearer or holder, and
-    /// is not an offline [`PlayerCharacter`].
-    pub(crate) fn sync_grid(&mut self, serial: Serial, id: Entity) {
-        let view = self.world.entity_from_id(id);
-        let parented = view.has((ContainedIn::id(), flecs::Wildcard::id()))
-            || view.has((EquippedBy::id(), flecs::Wildcard::id()))
-            || view.has((HeldBy::id(), flecs::Wildcard::id()))
-            || view.has((RiddenBy::id(), flecs::Wildcard::id()))
-            || view
-                .try_get::<&PlayerCharacter>(|c| !c.online)
-                .unwrap_or(false);
-        let kind = if view.has(MobileTag::id()) {
-            Some(GridKind::Mobile)
-        } else if view.has(ItemTag::id()) {
-            Some(GridKind::Item)
-        } else {
-            None
-        };
-        let pos = view.try_get::<&Position>(|p| p.0);
-        let facet = self.facet_of_entity(id);
-        match (parented, kind, facet, pos) {
-            (false, Some(kind), Some(facet), Some(pos)) => {
-                self.grid.insert(serial, kind, facet, pos);
-            }
-            _ => {
-                self.grid.remove(serial);
-            }
+            RelationTarget::Prefab(name) => self
+                .prefabs
+                .get(name)
+                .copied()
+                .ok_or_else(|| EcsrError::InvalidFact(format!("unknown prefab {name}"))),
         }
     }
 
@@ -396,6 +377,13 @@ impl EcsrWorld {
             .find_map(|(name, &fid)| (fid == id).then(|| name.clone()))
         {
             return Some(RelationTarget::Faction(name));
+        }
+        if let Some(name) = self
+            .prefabs
+            .iter()
+            .find_map(|(name, &pid)| (pid == id).then(|| name.clone()))
+        {
+            return Some(RelationTarget::Prefab(name));
         }
         self.serial_of(id).map(RelationTarget::Entity)
     }
@@ -431,7 +419,8 @@ pub(super) fn validate_relation_data(
             }
         }
         (RelationKind::Owes, Some(RelationData::Owes(_)))
-        | (RelationKind::CollectiveMember, Some(RelationData::CollectiveMember(_))) => Ok(()),
+        | (RelationKind::CollectiveMember, Some(RelationData::CollectiveMember(_)))
+        | (RelationKind::SpeciesKills, Some(RelationData::SpeciesKills(_))) => Ok(()),
         (k, Some(d)) if k.has_data() => Err(format!(
             "relation {} expected its own payload, got {:?}",
             k.as_str(),
@@ -470,6 +459,8 @@ pub(super) fn relation_target(
         RelationKind::EntangledWith => view.target(EntangledWith::id(), index),
         RelationKind::ControlledBy => view.target(ControlledBy::id(), index),
         RelationKind::RiddenBy => view.target(RiddenBy::id(), index),
+        RelationKind::FirstKill => view.target(FirstKill::id(), index),
+        RelationKind::SpeciesKills => view.target(SpeciesKills::id(), index),
     }
 }
 
@@ -493,6 +484,8 @@ pub(super) fn has_relation(view: EntityView<'_>, kind: RelationKind, target: Ent
         RelationKind::EntangledWith => view.has((EntangledWith::id(), target)),
         RelationKind::ControlledBy => view.has((ControlledBy::id(), target)),
         RelationKind::RiddenBy => view.has((RiddenBy::id(), target)),
+        RelationKind::FirstKill => view.has((FirstKill::id(), target)),
+        RelationKind::SpeciesKills => view.has((SpeciesKills::id(), target)),
     }
 }
 
@@ -516,6 +509,8 @@ pub(super) fn remove_relation(view: EntityView<'_>, kind: RelationKind, target: 
         RelationKind::EntangledWith => view.remove((EntangledWith::id(), target)),
         RelationKind::ControlledBy => view.remove((ControlledBy::id(), target)),
         RelationKind::RiddenBy => view.remove((RiddenBy::id(), target)),
+        RelationKind::FirstKill => view.remove((FirstKill::id(), target)),
+        RelationKind::SpeciesKills => view.remove((SpeciesKills::id(), target)),
     };
 }
 
@@ -575,6 +570,14 @@ pub(super) fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) 
         ComponentKind::StatLocks => remove_owned!(StatLocks),
         ComponentKind::Hidden => remove_owned!(Hidden),
         ComponentKind::Poisoned => remove_owned!(Poisoned),
+        ComponentKind::ExplorerProgress => remove_owned!(ExplorerProgress),
+        ComponentKind::Downed => remove_owned!(Downed),
+        ComponentKind::Permadead => remove_owned!(Permadead),
+        ComponentKind::ExecuteCooldown => remove_owned!(ExecuteCooldown),
+        ComponentKind::LabyrinthCycle => remove_owned!(LabyrinthCycle),
+        ComponentKind::PortalGate => remove_owned!(PortalGate),
+        ComponentKind::FloorRule => remove_owned!(FloorRule),
+        ComponentKind::CycleEntry => remove_owned!(CycleEntry),
     }
 }
 
@@ -647,6 +650,15 @@ pub(super) fn add_relation_with_data(
         }
         (RelationKind::RiddenBy, _) => {
             view.add((RiddenBy::id(), target));
+        }
+        (RelationKind::FirstKill, _) => {
+            view.add((FirstKill::id(), target));
+        }
+        (RelationKind::SpeciesKills, Some(RelationData::SpeciesKills(count))) => {
+            view.set_first(SpeciesKills(count), target);
+        }
+        (RelationKind::SpeciesKills, _) => {
+            view.set_first(SpeciesKills::default(), target);
         }
     }
 }

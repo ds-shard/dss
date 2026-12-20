@@ -9,11 +9,7 @@ impl EcsrWorld {
     pub fn held_item(&self, mobile: Serial) -> Option<Serial> {
         let mobile_id = self.by_serial.get(&mobile).copied()?;
         let mut held = None;
-        self.world
-            .query::<&SerialComponent>()
-            .with((HeldBy::id(), mobile_id))
-            .build()
-            .each(|s| held = Some(s.0));
+        self.queries.held_by.each(mobile_id, |s| held = Some(s.0));
         held
     }
 
@@ -103,7 +99,6 @@ impl EcsrWorld {
         self.remove_component(item, item_id, ComponentKind::Position);
         self.relate(item, item_id, RelationKind::HeldBy, mobile_id);
         self.set_component(item, item_id, SnapshotComponent::LiftOrigin(origin));
-        self.sync_grid(item, item_id);
         Ok((origin, remainder))
     }
 

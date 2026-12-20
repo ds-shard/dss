@@ -11,9 +11,10 @@ use uo_types::{Facet, Serial};
 
 use crate::components::{
     Amount, AuthoritySeal, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveRole, Creature,
-    Crisis, Dead, EquipSlot, Facing, Hidden, Hue, Hunger, LiftOrigin, MaterialProps, MaterialState,
-    Mind, MirrorSpirit, Murders, Name, PetOrder, PlayerCharacter, Poisoned, Position, Skills,
-    StatLocks, Stats, TerrainMark, Vitals, WarMode, Weight,
+    Crisis, CycleEntry, Dead, Downed, EquipSlot, ExecuteCooldown, ExplorerProgress, Facing,
+    FloorRule, Hidden, Hue, Hunger, LabyrinthCycle, LiftOrigin, MaterialProps, MaterialState, Mind,
+    MirrorSpirit, Murders, Name, Permadead, PetOrder, PlayerCharacter, Poisoned, PortalGate,
+    Position, Skills, StatLocks, Stats, TerrainMark, Vitals, WarMode, Weight,
 };
 
 /// Snapshot format version carried by [`WorldSnapshot::format_version`].
@@ -86,6 +87,22 @@ pub enum SnapshotComponent {
     Hidden(Hidden),
     /// A poisoned mobile (basic parity front 12).
     Poisoned(Poisoned),
+    /// An explorer's progression and knockout charges (RFC-0033 §3.1).
+    ExplorerProgress(ExplorerProgress),
+    /// A knocked-out mobile (RFC-0033 §6).
+    Downed(Downed),
+    /// A mobile dead for good (RFC-0033 §6).
+    Permadead(Permadead),
+    /// A downed victim that cannot be executed yet (RFC-0033 §6).
+    ExecuteCooldown(ExecuteCooldown),
+    /// A cycle of the Labyrinth (RFC-0033 §2).
+    LabyrinthCycle(LabyrinthCycle),
+    /// A portal to the Labyrinth (RFC-0033 §2).
+    PortalGate(PortalGate),
+    /// The rule of a Labyrinth floor (RFC-0033 §2).
+    FloorRule(FloorRule),
+    /// How an explorer entered the Labyrinth this cycle (RFC-0033 §2).
+    CycleEntry(CycleEntry),
 }
 
 impl SnapshotComponent {
@@ -136,11 +153,16 @@ pub enum RelationKind {
     ControlledBy,
     /// `(Mount, RiddenBy, Rider)` a mount and who rides it (RFC-0032).
     RiddenBy,
+    /// `DontFragment` tag relation `(Explorer, FirstKill, SpeciesPrefab)` (RFC-0033).
+    FirstKill,
+    /// `DontFragment` relation `(Explorer, SpeciesKills, SpeciesPrefab)` with
+    /// [`RelationData::SpeciesKills`] (RFC-0033).
+    SpeciesKills,
 }
 
 impl RelationKind {
     /// Every relationship kind, in canonical order.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 20] = [
         Self::InFacet,
         Self::ContainedIn,
         Self::EquippedBy,
@@ -159,12 +181,17 @@ impl RelationKind {
         Self::EntangledWith,
         Self::ControlledBy,
         Self::RiddenBy,
+        Self::FirstKill,
+        Self::SpeciesKills,
     ];
 
     /// Whether this relation carries a [`RelationData`] payload.
     #[must_use]
     pub const fn has_data(self) -> bool {
-        matches!(self, Self::Opinion | Self::Owes | Self::CollectiveMember)
+        matches!(
+            self,
+            Self::Opinion | Self::Owes | Self::CollectiveMember | Self::SpeciesKills
+        )
     }
 
     /// Whether this relation uses `DontFragment` sparse storage in Flecs.
@@ -172,7 +199,13 @@ impl RelationKind {
     pub const fn is_dont_fragment(self) -> bool {
         matches!(
             self,
-            Self::Knows | Self::Opinion | Self::Owes | Self::TradesWith | Self::CollectiveMember
+            Self::Knows
+                | Self::Opinion
+                | Self::Owes
+                | Self::TradesWith
+                | Self::CollectiveMember
+                | Self::FirstKill
+                | Self::SpeciesKills
         )
     }
 
@@ -198,6 +231,8 @@ impl RelationKind {
             Self::EntangledWith => "EntangledWith",
             Self::ControlledBy => "ControlledBy",
             Self::RiddenBy => "RiddenBy",
+            Self::FirstKill => "FirstKill",
+            Self::SpeciesKills => "SpeciesKills",
         }
     }
 
@@ -217,6 +252,8 @@ pub enum RelationData {
     Owes(u32),
     /// Role held in a collective for [`RelationKind::CollectiveMember`].
     CollectiveMember(CollectiveRole),
+    /// How many of a species an explorer has killed, for [`RelationKind::SpeciesKills`].
+    SpeciesKills(u32),
 }
 
 impl RelationData {
@@ -227,6 +264,7 @@ impl RelationData {
             Self::Opinion(_) => RelationKind::Opinion,
             Self::Owes(_) => RelationKind::Owes,
             Self::CollectiveMember(_) => RelationKind::CollectiveMember,
+            Self::SpeciesKills(_) => RelationKind::SpeciesKills,
         }
     }
 }
@@ -240,16 +278,20 @@ pub enum RelationTarget {
     Facet(Facet),
     /// A named faction or guild (target of `MemberOf`).
     Faction(String),
+    /// A named prefab, such as the species of `FirstKill` and `SpeciesKills` (RFC-0033).
+    Prefab(String),
 }
 
 impl RelationTarget {
-    /// Stable storage key: `serial:0x00000001`, `facet:Felucca`, or `faction:OrderOfSilver`.
+    /// Stable storage key: `serial:0x00000001`, `facet:Felucca`, `faction:OrderOfSilver`, or
+    /// `prefab:Goblin`.
     #[must_use]
     pub fn object_key(&self) -> String {
         match self {
             Self::Entity(serial) => format!("serial:{serial}"),
             Self::Facet(facet) => format!("facet:{facet:?}"),
             Self::Faction(name) => format!("faction:{name}"),
+            Self::Prefab(name) => format!("prefab:{name}"),
         }
     }
 
@@ -274,6 +316,9 @@ impl RelationTarget {
             .into_iter()
             .find(|facet| format!("{facet:?}") == name)
             .map(Self::Facet);
+        }
+        if let Some(name) = key.strip_prefix("prefab:") {
+            return Some(Self::Prefab(name.to_string()));
         }
         key.strip_prefix("faction:")
             .map(|name| Self::Faction(name.to_string()))

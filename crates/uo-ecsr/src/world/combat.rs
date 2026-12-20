@@ -75,10 +75,8 @@ impl EcsrWorld {
     #[must_use]
     pub fn combatants(&self) -> Vec<(Serial, Serial)> {
         let mut fighters = Vec::new();
-        self.world
-            .query::<&SerialComponent>()
-            .with((Targeting::id(), flecs::Wildcard::ID))
-            .build()
+        self.queries
+            .fighters
             .each_entity(|entity, serial| fighters.push((serial.0, entity.id())));
         let mut out: Vec<_> = fighters
             .into_iter()
@@ -317,11 +315,7 @@ impl EcsrWorld {
     #[must_use]
     pub fn poisoned(&self) -> Vec<Serial> {
         let mut out = Vec::new();
-        self.world
-            .query::<(&SerialComponent, &Poisoned)>()
-            .with(MobileTag::id())
-            .build()
-            .each(|(serial, _)| out.push(serial.0));
+        self.queries.poisoned.each(|(serial, _)| out.push(serial.0));
         out.sort_unstable();
         out
     }
@@ -363,15 +357,11 @@ impl EcsrWorld {
     #[must_use]
     pub fn corpses(&self) -> Vec<Serial> {
         let mut corpses = Vec::new();
-        self.world
-            .query::<(&SerialComponent, &Body)>()
-            .with(ItemTag::id())
-            .build()
-            .each(|(serial, body)| {
-                if body.0 == CORPSE_GRAPHIC {
-                    corpses.push(serial.0);
-                }
-            });
+        self.queries.item_bodies.each(|(serial, body)| {
+            if body.0 == CORPSE_GRAPHIC {
+                corpses.push(serial.0);
+            }
+        });
         corpses.sort_unstable();
         corpses
     }
@@ -381,18 +371,14 @@ impl EcsrWorld {
     #[must_use]
     pub fn wearied(&self) -> Vec<Serial> {
         let mut out = Vec::new();
-        self.world
-            .query::<(&SerialComponent, &Vitals)>()
-            .with(MobileTag::id())
-            .build()
-            .each(|(serial, vitals)| {
-                if vitals.hits < vitals.hits_max
-                    || vitals.stam < vitals.stam_max
-                    || vitals.mana < vitals.mana_max
-                {
-                    out.push(serial.0);
-                }
-            });
+        self.queries.mobile_vitals.each(|(serial, vitals)| {
+            if vitals.hits < vitals.hits_max
+                || vitals.stam < vitals.stam_max
+                || vitals.mana < vitals.mana_max
+            {
+                out.push(serial.0);
+            }
+        });
         out.sort_unstable();
         out
     }

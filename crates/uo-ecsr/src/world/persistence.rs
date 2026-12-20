@@ -1,6 +1,10 @@
 //! Snapshots: the lossless `WorldSnapshot` a world saves to and loads from.
 
 use super::*;
+use crate::components::{
+    CycleEntry, Downed, ExecuteCooldown, ExplorerProgress, FloorRule, LabyrinthCycle, Permadead,
+    PortalGate, SpeciesKills,
+};
 
 impl EcsrWorld {
     /// Exports the whole world as a deterministic, lossless [`WorldSnapshot`].
@@ -65,6 +69,11 @@ impl EcsrWorld {
             RelationKind::CollectiveMember,
             &mut relations,
             |cm| RelationData::CollectiveMember(cm.0),
+        );
+        self.collect_pair_relations::<SpeciesKills, _>(
+            RelationKind::SpeciesKills,
+            &mut relations,
+            |kills| RelationData::SpeciesKills(kills.0),
         );
         relations.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
         relations.dedup();
@@ -151,6 +160,10 @@ impl EcsrWorld {
                     .get(facet)
                     .ok_or_else(|| invalid(format!("unknown facet {facet:?}")))?,
                 RelationTarget::Faction(name) => world.ensure_faction(name),
+                RelationTarget::Prefab(name) => *world
+                    .prefabs
+                    .get(name)
+                    .ok_or_else(|| invalid(format!("relation to unknown prefab {name}")))?,
             };
             add_relation_with_data(
                 world.world.entity_from_id(subject),
@@ -161,11 +174,6 @@ impl EcsrWorld {
         }
 
         world.serials = SerialAllocator::from_cursors(snapshot.cursors);
-        let indexed: Vec<(Serial, Entity)> =
-            world.by_serial.iter().map(|(&s, &id)| (s, id)).collect();
-        for (serial, id) in indexed {
-            world.sync_grid(serial, id);
-        }
         Ok(world)
     }
 }
@@ -213,6 +221,14 @@ pub(super) fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(StatLocks);
     owned!(Hidden);
     owned!(Poisoned);
+    owned!(ExplorerProgress);
+    owned!(Downed);
+    owned!(Permadead);
+    owned!(ExecuteCooldown);
+    owned!(LabyrinthCycle);
+    owned!(PortalGate);
+    owned!(FloorRule);
+    owned!(CycleEntry);
     if view.owns(<Skills>::id())
         && let Some(value) = view.try_get::<&Skills>(|c| *c)
     {
@@ -319,6 +335,30 @@ pub(super) fn apply_components(view: EntityView<'_>, components: &[SnapshotCompo
                 view.set(c);
             }
             SnapshotComponent::Poisoned(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::ExplorerProgress(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Downed(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Permadead(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::ExecuteCooldown(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::LabyrinthCycle(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::PortalGate(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::FloorRule(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::CycleEntry(c) => {
                 view.set(c);
             }
         };

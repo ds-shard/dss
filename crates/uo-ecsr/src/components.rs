@@ -1198,6 +1198,177 @@ pub struct AuthoritySeal {
     pub forged_quality: Option<u16>,
 }
 
+// ---- Dungeon and Stone: explorers, knockouts and permadeath (RFC-0033 §3, §6) ----
+
+/// Knockout charges a new explorer starts with and can hold (RFC-0033 §6): three falls are
+/// survived, the fourth is permanent.
+pub const KNOCKOUT_CHARGES_DEFAULT: u8 = 3;
+
+/// How long a knocked-out mobile stays down before it may wake by itself: 45 s at 20 Hz
+/// (RFC-0033 §6.1).
+pub const DOWNED_TICKS: u64 = 900;
+
+/// How long a downed victim cannot be executed again after an execution: 24 real hours at
+/// 20 Hz (RFC-0033 §6.1), so one body cannot be drained of several charges in a row.
+pub const EXECUTE_COOLDOWN_TICKS: u64 = 1_728_000;
+
+/// An explorer's Dungeon-and-Stone progression and safety net (RFC-0033 §3.1). Instance-only;
+/// a mobile without it reads as [`ExplorerProgress::NEW`], and the first change stores it.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExplorerProgress {
+    /// Explorer level: sets how many essences it can hold.
+    pub level: u8,
+    /// Experience from first kills of a species and achievements.
+    pub xp: u32,
+    /// Soul power left to pay for absorbed essences.
+    pub soul_power: u16,
+    /// Most soul power it can have.
+    pub soul_power_max: u16,
+    /// Falls it can still survive; at `0` the next fall is permanent.
+    pub knockout_charges: u8,
+    /// Most knockout charges it can hold.
+    pub knockout_max: u8,
+}
+
+impl ExplorerProgress {
+    /// A new explorer: level 1, no experience or soul power, full knockout charges.
+    pub const NEW: Self = Self {
+        level: 1,
+        xp: 0,
+        soul_power: 0,
+        soul_power_max: 0,
+        knockout_charges: KNOCKOUT_CHARGES_DEFAULT,
+        knockout_max: KNOCKOUT_CHARGES_DEFAULT,
+    };
+}
+
+impl Default for ExplorerProgress {
+    fn default() -> Self {
+        Self::NEW
+    }
+}
+
+/// A knocked-out mobile, lying on the ground since `since_tick` (RFC-0033 §6.1). It may wake
+/// by itself from `wake_tick` on, or be revived earlier. Instance-only.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Downed {
+    /// Tick it fell.
+    pub since_tick: u64,
+    /// First tick it may wake by itself.
+    pub wake_tick: u64,
+}
+
+/// A mobile that fell with no knockout charge left: dead for good (RFC-0033 §6.3). It is never
+/// resurrected; it stays as a record. Instance-only.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Permadead {
+    /// Tick it died.
+    pub died_tick: u64,
+    /// Who killed it, or `None` when nobody did.
+    pub cause_serial: Option<Serial>,
+}
+
+/// A downed victim nobody may execute again before `until_tick` (RFC-0033 §6.1).
+/// Instance-only.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExecuteCooldown {
+    /// First tick it can be executed again.
+    pub until_tick: u64,
+}
+
+/// Non-fragmenting tag relation `(Explorer, FirstKill, SpeciesPrefab)`: the explorer has killed
+/// one of this species (RFC-0033 §3.1). The species is the `IsA` prefab its creatures share.
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct FirstKill;
+
+/// Non-fragmenting relation `(Explorer, SpeciesKills, SpeciesPrefab)` carrying how many of the
+/// species the explorer has killed (RFC-0033 §3.1): the drop resonance curve and the bestiary
+/// read it.
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SpeciesKills(pub u32);
+
+// ---- Dungeon and Stone: the Labyrinth's cycle and its portals (RFC-0033 §2–3) ----
+
+/// Ticks after a cycle's start at which the Blue portal closes: 10 minutes at 20 Hz
+/// (RFC-0033 §2.2).
+pub const BLUE_CLOSES_TICKS: u64 = 12_000;
+/// Ticks after a cycle's start at which the Red portal opens: 50 minutes.
+pub const RED_OPENS_TICKS: u64 = 60_000;
+/// Ticks after a cycle's start at which the Red portal closes: 60 minutes.
+pub const RED_CLOSES_TICKS: u64 = 72_000;
+/// Ticks after a cycle's start at which the first floor closes and expels everyone on it:
+/// 120 minutes.
+pub const FLOOR1_EXPULSION_TICKS: u64 = 144_000;
+
+/// What a portal is for (RFC-0033 §2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PortalKind {
+    /// The primary portal on the Dimensional Plaza: open for the first 10 minutes.
+    Blue,
+    /// The late portal on the plaza: open from minute 50 to 60, to the same first floor.
+    Red,
+    /// A way down to the next floor.
+    Descent,
+    /// The way into a rift, an instance opened on demand.
+    Rift,
+}
+
+/// One monthly cycle of the Labyrinth (RFC-0033 §2), on a social entity. At most one is
+/// active at a time. Instance-only.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LabyrinthCycle {
+    /// Which cycle, counted from 1.
+    pub cycle_id: u64,
+    /// Tick it opened (`x` in RFC-0033 §2.2): every portal and expulsion is timed from it.
+    pub start_tick: u64,
+    /// Tick the first floor closes and expels everyone on it.
+    pub floor1_expulsion_tick: u64,
+    /// Whether it is still running: it stops when its first floor is expelled.
+    pub active: bool,
+}
+
+/// A portal standing in the world (RFC-0033 §2), on an item entity with a place. Which
+/// cycle it belongs to is the active one. Instance-only.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PortalGate {
+    /// What the portal is for.
+    pub kind: PortalKind,
+    /// Tick it opens.
+    pub opens_tick: u64,
+    /// Tick it closes.
+    pub closes_tick: u64,
+    /// The facet it leads to: a Labyrinth floor.
+    pub target_facet: Facet,
+    /// Whether whoever enters arrives at a spot the shard draws, not one fixed spot.
+    pub random_arrival: bool,
+    /// Whether it lets anyone through now: the shard opens and closes it on its ticks.
+    pub open: bool,
+}
+
+/// The rule of one Labyrinth floor (RFC-0033 §1, §2.2), on a social entity. Floor `n` is
+/// facet `n` (`Facet::from_id`). Instance-only.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FloorRule {
+    /// Which floor, from 1.
+    pub floor_number: u8,
+    /// Whether the floor starts over every cycle (floors 1 to 5).
+    pub resets_on_cycle: bool,
+    /// Tick everyone still on the floor is sent back to Rafdonia.
+    pub expulsion_tick: u64,
+}
+
+/// How an explorer entered the Labyrinth this cycle (RFC-0033 §2.2): pioneers come through
+/// the Blue portal, latecomers through the Red. Instance-only, on a mobile.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CycleEntry {
+    /// The cycle it entered.
+    pub cycle_id: u64,
+    /// The portal it came through.
+    pub portal: PortalKind,
+    /// Tick it entered.
+    pub entered_tick: u64,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

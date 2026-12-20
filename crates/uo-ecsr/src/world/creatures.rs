@@ -48,10 +48,8 @@ impl EcsrWorld {
     #[must_use]
     pub fn pets(&self) -> Vec<(Serial, Serial)> {
         let mut pets = Vec::new();
-        self.world
-            .query::<&SerialComponent>()
-            .with((ControlledBy::id(), flecs::Wildcard::ID))
-            .build()
+        self.queries
+            .pets
             .each_entity(|entity, serial| pets.push((serial.0, entity.id())));
         let mut out: Vec<_> = pets
             .into_iter()
@@ -270,7 +268,6 @@ impl EcsrWorld {
         let item = self.spawn_worn(rider, it.name, Layer::Mount, graphic, it.hue)?;
         let rider_id = self.lookup_id(rider)?;
         self.relate(mount, id, RelationKind::RiddenBy, rider_id);
-        self.sync_grid(mount, id);
         Ok(item)
     }
 
@@ -324,9 +321,8 @@ impl EcsrWorld {
     #[must_use]
     pub fn creatures(&self) -> Vec<(Serial, Creature)> {
         let mut out = Vec::new();
-        self.world
-            .query::<(&SerialComponent, &Creature)>()
-            .build()
+        self.queries
+            .creatures
             .each(|(serial, creature)| out.push((serial.0, *creature)));
         out.sort_by_key(|(serial, _)| *serial);
         out

@@ -1,0 +1,60 @@
+//! Op-log cases: the Labyrinth's cycle and its portals (RFC-0033, codes 310..=313).
+
+use uo_ecsr::{CommandRejection, GameCommand};
+use uo_types::{Facet, Point3D, Serial};
+
+use super::{Case, record};
+
+pub(super) fn cases() -> Vec<Case> {
+    let portal = Serial::new(0x4000_0010);
+    vec![
+        Case {
+            record: record(
+                GameCommand::StartLabyrinthCycle {
+                    cycle_id: 1,
+                    plaza: Facet::Felucca,
+                    blue_at: Point3D::new(3584, 2048, 0),
+                    red_at: Point3D::new(3588, 2048, 0),
+                },
+                Ok(()),
+            ),
+            kind: 310,
+            payload: concat!(
+                r#"{"cycle_id":1,"plaza":0,"blue_at":{"x":3584,"y":2048,"z":0},"#,
+                r#""red_at":{"x":3588,"y":2048,"z":0},"result":"ok"}"#
+            ),
+        },
+        Case {
+            record: record(GameCommand::SetPortalState { portal, open: true }, Ok(())),
+            kind: 311,
+            payload: r#"{"portal":"0x40000010","open":true,"result":"ok"}"#,
+        },
+        Case {
+            record: record(
+                GameCommand::EnterPortal {
+                    mobile: Serial::new(1),
+                    portal,
+                    dest_pos: Point3D::new(100, 120, 5),
+                },
+                Err(CommandRejection::Failed),
+            ),
+            kind: 312,
+            payload: concat!(
+                r#"{"mobile":"0x00000001","portal":"0x40000010","#,
+                r#""dest_pos":{"x":100,"y":120,"z":5},"result":"failed"}"#
+            ),
+        },
+        Case {
+            record: record(
+                GameCommand::ExpelFloor {
+                    facet: Facet::Trammel,
+                    to_facet: Facet::Felucca,
+                    to_pos: Point3D::new(3584, 2048, 0),
+                },
+                Ok(()),
+            ),
+            kind: 313,
+            payload: r#"{"facet":1,"to_facet":0,"to_pos":{"x":3584,"y":2048,"z":0},"result":"ok"}"#,
+        },
+    ]
+}

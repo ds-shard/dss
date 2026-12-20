@@ -60,9 +60,8 @@ impl EcsrWorld {
     #[must_use]
     pub fn minds(&self) -> Vec<(Serial, Mind)> {
         let mut out = Vec::new();
-        self.world
-            .query::<(&SerialComponent, &Mind)>()
-            .build()
+        self.queries
+            .minds
             .each(|(serial, mind)| out.push((serial.0, *mind)));
         out.sort_by_key(|(serial, _)| *serial);
         out

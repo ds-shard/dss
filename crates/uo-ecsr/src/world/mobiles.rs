@@ -26,7 +26,6 @@ impl EcsrWorld {
         if let Some(body) = body_override {
             self.set_component(serial, id, SnapshotComponent::Body(Body(body)));
         }
-        self.sync_grid(serial, id);
         Ok(serial)
     }
 
@@ -136,7 +135,7 @@ impl EcsrWorld {
     /// Queries all mobiles in `facet` within Chebyshev `range` tiles of `center`.
     #[must_use]
     ///
-    /// Answered by the [`SpatialGrid`]: cost is proportional to the cells overlapping the
+    /// Answered by the [`SpatialGrid`](crate::spatial::SpatialGrid): cost is proportional to the cells overlapping the
     /// search square, not to the number of entities. Results are sorted by serial.
     pub fn mobiles_in_range(&self, facet: Facet, center: Point3D, range: u16) -> Vec<Serial> {
         self.grid.mobiles_in_range(facet, center, range)
@@ -150,7 +149,7 @@ impl EcsrWorld {
 
     /// The spatial index (read-only).
     #[must_use]
-    pub fn grid(&self) -> &SpatialGrid {
+    pub fn grid(&self) -> &crate::spatial::SharedGrid {
         &self.grid
     }
 
@@ -281,7 +280,6 @@ impl EcsrWorld {
             id,
             SnapshotComponent::Facing(Facing { direction, running }),
         );
-        self.sync_grid(serial, id);
 
         self.mobile_snapshot(serial)
     }
@@ -298,7 +296,6 @@ impl EcsrWorld {
         let facet_id = self.facet_entity(facet, pos)?;
         self.set_component(mobile, id, SnapshotComponent::Position(Position(pos)));
         self.relate(mobile, id, RelationKind::InFacet, facet_id);
-        self.sync_grid(mobile, id);
         Ok(())
     }
 
@@ -357,6 +354,7 @@ impl EcsrWorld {
                 .filter(|&other| self.are_hostile(s, other).unwrap_or(false))
                 .collect();
             let _ = writeln!(out, "{s} member_of={factions:?} hostile_to={hostile:?}");
+            let _ = writeln!(out, "{s} {}", self.explorer_view(s));
         }
         let characters = self.characters();
         let _ = writeln!(out, "characters {characters:?}");
@@ -367,6 +365,8 @@ impl EcsrWorld {
             let _ = writeln!(out, "account {account} {:?}", self.characters_of(account));
         }
         let _ = writeln!(out, "creatures {:?}", self.creatures());
+        let _ = writeln!(out, "downed {:?}", self.downed_mobiles());
+        let _ = writeln!(out, "{}", self.labyrinth_view());
         let _ = writeln!(out, "grid {} entries", self.grid.len());
         out
     }

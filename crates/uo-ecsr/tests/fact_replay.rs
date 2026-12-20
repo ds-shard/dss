@@ -80,7 +80,7 @@ fn step(
         1 => item,
         _ => social,
     };
-    match rng.below(61) {
+    match rng.below(63) {
         0 => {
             let prefab = rng.pick(&[None, Some("Human"), Some("NoSuchPrefab")]);
             let body = rng.pick(&[None, Some(0x0009u16)]);
@@ -540,6 +540,61 @@ fn step(
                     let _ = w.pets_of(mobile2);
                     false
                 }
+            }
+        }
+        61 => {
+            // Knockout charges, Downed, Permadead, the execution cooldown and kill records
+            // (RFC-0033): components and non-fragmenting pairs to prefabs.
+            let now = u64::try_from(rng.below(4_000)).unwrap_or(0);
+            let species = rng.pick(&["Human", "IronLongsword", "NoSuchPrefab"]);
+            match rng.below(7) {
+                0 => {
+                    let cause = rng.pick(&[None, Some(mobile2)]);
+                    let wake = now + u64::try_from(rng.below(1_000)).unwrap_or(0);
+                    let wake = if rng.below(10) == 0 {
+                        now.saturating_sub(1)
+                    } else {
+                        wake
+                    };
+                    w.knock_out(mobile, cause, now, wake).is_ok()
+                }
+                1 => {
+                    let rescuer = rng.pick(&[mobile, mobile2]);
+                    w.revive_downed(mobile, rescuer, now).is_ok()
+                }
+                2 => w.execute_downed(mobile2, mobile, now, now + 2_000).is_ok(),
+                3 => w.recover_knockout_charge(mobile).is_ok(),
+                4 => w.record_first_kill(mobile, species, 10).is_ok(),
+                5 => w.count_species_kill(mobile, species).is_ok(),
+                _ => {
+                    let xp = rng.pick(&[0u32, 5]);
+                    w.award_xp(mobile, xp).is_ok() && xp > 0
+                }
+            }
+        }
+        62 => {
+            // The Labyrinth's cycle (RFC-0033 §2): a social cycle, a floor rule, portal items
+            // and each explorer's entry; expelling the first floor ends the cycle.
+            let now = u64::try_from(rng.below(300_000)).unwrap_or(0);
+            let portal = w
+                .portal_gates()
+                .get(rng.below(3))
+                .map_or(item, |(gate, _)| *gate);
+            match rng.below(4) {
+                0 => {
+                    let start = uo_ecsr::LabyrinthStart {
+                        cycle_id: u64::try_from(rng.below(5)).unwrap_or(0),
+                        plaza: Facet::Felucca,
+                        blue_at: tile(rng),
+                        red_at: tile(rng),
+                    };
+                    w.start_labyrinth_cycle(start, now).is_ok()
+                }
+                1 => w.set_portal_open(portal, rng.below(2) == 0).is_ok(),
+                2 => w.enter_portal(mobile, portal, tile(rng), now).is_ok(),
+                _ => w
+                    .expel_floor(Facet::Trammel, Facet::Felucca, tile(rng), now)
+                    .is_ok(),
             }
         }
         50 => {
