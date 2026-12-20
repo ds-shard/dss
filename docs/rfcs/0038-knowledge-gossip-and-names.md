@@ -1,4 +1,4 @@
-# RFC-0035: Knowledge, Gossip, Witnessed Crime and Names You Learn
+# RFC-0038: Knowledge, Gossip, Witnessed Crime and Names You Learn
 
 - **Status:** Proposed (2026-12-19)
 - **Owner:** `uo-ecsr` (profiles, knowledge relations, deeds), `uo-world` (the identity label, per-viewer notoriety, the witness pass, the gossip planner, per-viewer names in packets), `uo-db` (storage and new `CommandKind`s)
@@ -161,7 +161,7 @@ At the target (100 players, 1,100 mobiles): about 100 players × about 200 known
 - **Free lying by speech ("me chamo" anything):** a slip of the keyboard would become a new identity, and lying would cost no thought. The apelido makes lying a deliberate act.
 - **One identity per character:** full plate and masks could not hide anyone, and secret identities would be impossible.
 - **Forgetting names and deeds over time:** rejected by the owner. Profiles give anonymity without amnesia.
-- **Gossip written by LLMs:** costly and slow for the common case. Rules spread deeds, and templates speak them. A mind may add colour when it has a budget, and RFC-0034's precedents can reuse its lines.
+- **Gossip written by LLMs:** costly and slow for the common case. Rules spread deeds, and templates speak them. A mind may add colour when it has a budget, and RFC-0037's precedents can reuse its lines.
 - **One awareness pair per villager:** a single public murder would add a pair to hundreds of mobiles. Collective shares make it one pair per collective.
 - **Knowledge outside the world:** it would not rewind or replay, and guards and vendors could not read it.
 - **Witnesses by radius without line of sight:** walls would leak crimes, and hiding would mean nothing.

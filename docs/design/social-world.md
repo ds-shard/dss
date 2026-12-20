@@ -63,7 +63,7 @@ Whatever thinks in the world must be readable by the people who play in it (pill
 
 ## 6. Knowledge, rumours and names
 
-Nobody in the world knows everything. Each person knows what they saw, what they were told and whom they have met, and what they know may be wrong. Settled by the owner on 2026-12-19; built by [RFC-0035](../rfcs/0035-knowledge-gossip-and-names.md).
+Nobody in the world knows everything. Each person knows what they saw, what they were told and whom they have met, and what they know may be wrong. Settled by the owner on 2026-12-19; built by [RFC-0038](../rfcs/0038-knowledge-gossip-and-names.md).
 
 - **Strangers are strangers.** A player you have never met reads as "an unknown elf". You see their race at once; you learn their name when they introduce themselves, when you hear someone call them by it, or through a shared party or guild.
 - **The apelido is how you present yourself.** Introducing yourself always gives your current apelido. To lie, you change it; there is no other way to give a false name.
