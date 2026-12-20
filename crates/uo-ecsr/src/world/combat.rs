@@ -35,6 +35,9 @@ impl EcsrWorld {
         if target.is_some() && self.dead(mobile).is_some() {
             return Err(EcsrError::Dead(mobile));
         }
+        if target.is_some() && self.downed(mobile).is_some() {
+            return Err(DungeonRefusal::Downed(mobile).into());
+        }
         let target_id = match target {
             Some(target) if target == mobile => return Err(EcsrError::SelfTarget(mobile)),
             Some(target) => {
@@ -332,10 +335,14 @@ impl EcsrWorld {
     /// robe stays on.
     ///
     /// # Errors
-    /// [`EcsrError::NotDead`] for a living mobile, or an error if `mobile` is not a mobile.
+    /// [`EcsrError::NotDead`] for a living mobile, a refusal for one dead for good (RFC-0033
+    /// §6.3), or an error if `mobile` is not a mobile.
     pub fn resurrect(&mut self, mobile: Serial, hits: u16) -> Result<(), EcsrError> {
         let id = self.require_mobile(mobile)?;
         let dead = self.dead(mobile).ok_or(EcsrError::NotDead(mobile))?;
+        if self.permadead(mobile).is_some() {
+            return Err(DungeonRefusal::Permadead(mobile).into());
+        }
         self.set_body(mobile, dead.body, dead.hue)?;
         self.remove_component(mobile, id, ComponentKind::Dead);
         self.set_hits(mobile, hits.max(1))?;

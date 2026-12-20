@@ -82,6 +82,10 @@ pub struct ShardConfig {
     /// armor, bandages, potions, food and gold, with an anvil and a forge beside it, kept full
     /// (`tester_box.rs`). `None` by default; [`crate::TESTER_BOX_POS`] puts it by the birth tile.
     pub tester_box: Option<(Facet, Point3D)>,
+    /// Whether characters entering the world are enlisted as explorers (RFC-0033 §6): a lethal
+    /// blow knocks one out, with three charges, and the fourth fall is for good. `false` by
+    /// default, so a character dies and rises at an ankh as before (RFC-0023 §6).
+    pub explorers: bool,
 }
 
 impl Default for ShardConfig {
@@ -108,6 +112,7 @@ impl Default for ShardConfig {
             seed_accounts: Vec::new(),
             sky: SkyConfig::default(),
             tester_box: None,
+            explorers: false,
         }
     }
 }

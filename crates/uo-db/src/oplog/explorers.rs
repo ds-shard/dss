@@ -76,6 +76,14 @@ struct AwardAchievementJson {
     result: String,
 }
 
+/// `{"mobile": "0x00000001", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EnlistExplorerJson {
+    mobile: String,
+    result: String,
+}
+
 /// The payload of an explorer command, `result` being its stored outcome.
 pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Result<Vec<u8>> {
     match command {
@@ -87,6 +95,10 @@ pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Resul
             mobile: mobile.to_string(),
             attacker: attacker.map(|serial| serial.to_string()),
             wake_tick: *wake_tick,
+            result,
+        }),
+        GameCommand::EnlistExplorer { mobile } => serde_json::to_vec(&EnlistExplorerJson {
+            mobile: mobile.to_string(),
             result,
         }),
         GameCommand::ReviveDowned { mobile, rescuer } => serde_json::to_vec(&ReviveDownedJson {
@@ -206,6 +218,13 @@ pub(super) fn decode(
             let command = GameCommand::CountSpeciesKill {
                 explorer: serial(&json.explorer)?,
                 species_prefab: json.species_prefab,
+            };
+            (command, json.result)
+        }
+        CommandKind::EnlistExplorer => {
+            let json: EnlistExplorerJson = parse_payload(payload, context)?;
+            let command = GameCommand::EnlistExplorer {
+                mobile: serial(&json.mobile)?,
             };
             (command, json.result)
         }

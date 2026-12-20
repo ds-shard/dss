@@ -35,6 +35,7 @@ mod healing;
 mod hiding;
 mod history;
 mod items;
+mod knockout;
 mod law;
 mod login_guard;
 mod loot;

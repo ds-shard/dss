@@ -107,5 +107,10 @@ pub(super) fn cases() -> Vec<Case> {
                 r#""result":"ok"}"#
             ),
         },
+        Case {
+            record: record(GameCommand::EnlistExplorer { mobile }, Ok(())),
+            kind: 307,
+            payload: r#"{"mobile":"0x00000001","result":"ok"}"#,
+        },
     ]
 }

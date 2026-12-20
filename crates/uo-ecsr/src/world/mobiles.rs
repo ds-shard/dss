@@ -253,6 +253,7 @@ impl EcsrWorld {
     /// If the requested direction differs from current facing, the mobile turns in place
     /// without translating XY; if facing already matches, it steps 1 tile within facet bounds.
     /// Wire movement sequence tracking lives in `uo-world`, keeping `uo-ecsr` protocol-free.
+    /// A knocked-out mobile neither turns nor steps (RFC-0033 §6.1).
     pub fn move_mobile(
         &mut self,
         serial: Serial,
@@ -260,6 +261,9 @@ impl EcsrWorld {
         running: bool,
     ) -> Result<MobileSnapshot, EcsrError> {
         let id = self.lookup_id(serial)?;
+        if self.downed(serial).is_some() {
+            return Err(DungeonRefusal::Downed(serial).into());
+        }
         let view = self.world.entity_from_id(id);
         let facet = self.facet_of_entity(id).unwrap_or(Facet::Felucca);
         let (width, height) = facet.dimensions();

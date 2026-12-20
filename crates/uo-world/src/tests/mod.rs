@@ -8,6 +8,7 @@ mod essences;
 mod explorers;
 mod healing;
 mod items;
+mod knockout;
 mod labyrinth;
 mod movement;
 mod persistence;
