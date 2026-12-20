@@ -53,3 +53,4 @@ If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same
 | [0033](0033-rafdonia-labyrinth-vertical-slice.md) | Vertical Slice: Rafdonia Island, the Two-Portal Labyrinth and Full ECSR (pt-BR) | Accepted |
 | [0034](0034-flecs-rust-fork.md) | `flecs_ecs` from the Project's Fork of Flecs-Rust | Accepted |
 | [0035](0035-spatial-grid-cells.md) | The Spatial Grid's Cells Are 16×16 Tiles | Accepted |
+| [0036](0036-clients-served.md) | The Shard Serves ClassicUO and GUO, from Client 7.0.18 | Accepted |

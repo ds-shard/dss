@@ -27,7 +27,8 @@ enum Policy {
 enum Start {
     /// Nothing sent yet: the seed parser sees the fuzzer's bytes.
     Fresh,
-    /// `0xEF` seed sent: the account-login parser sees them, with a fuzzer-chosen version.
+    /// `0xEF` seed sent: the account-login parser sees them, with a fuzzer-chosen version. A
+    /// version older than `uo_net::MIN_CLIENT_VERSION` is refused at the seed (RFC-0036).
     AfterSeed {
         major: u8,
         minor: u8,

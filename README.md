@@ -59,7 +59,7 @@ cargo run -p uo-server -- --branch 0 --rewind-to 900   # fork tick 900 of branch
 # (set history_days in uo-server.toml to keep more).
 ```
 
-Connect **ClassicUO** with `ip: 127.0.0.1`, `port: 2593`, `encryption: 0` (unencrypted). Without `--db-path` any username/password enters as a guest. With a database, the first login of a name creates that account with its password (Argon2id hash), later logins must use the same password, and the account's character stays in the world, offline, when it leaves (RFC-0012). To allow only accounts made beforehand, set `auto_create_accounts = false` and create them with the shard stopped:
+Connect **ClassicUO** (or GUO) with `ip: 127.0.0.1`, `port: 2593`, `encryption: 0` (unencrypted) and a client version of 7.0.18 or newer; the shard refuses encrypted and older clients (RFC-0036). Without `--db-path` any username/password enters as a guest. With a database, the first login of a name creates that account with its password (Argon2id hash), later logins must use the same password, and the account's character stays in the world, offline, when it leaves (RFC-0012). To allow only accounts made beforehand, set `auto_create_accounts = false` and create them with the shard stopped:
 
 ```bash
 echo 'secret' | cargo run -p uo-server -- --db-path world.db --add-account ann
