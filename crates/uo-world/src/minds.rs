@@ -1182,7 +1182,7 @@ impl ObservationDigest {
                         i32::try_from(amount).unwrap_or(i32::MAX)
                     }
                     Some(uo_ecsr::RelationData::CollectiveMember(role)) => role as i32 + 1,
-                    Some(uo_ecsr::RelationData::SpeciesKills(_)) | None => 1,
+                    _ => 1,
                 };
                 DigestRelation {
                     kind: r.kind,

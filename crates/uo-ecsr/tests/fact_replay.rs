@@ -80,7 +80,7 @@ fn step(
         1 => item,
         _ => social,
     };
-    match rng.below(63) {
+    match rng.below(64) {
         0 => {
             let prefab = rng.pick(&[None, Some("Human"), Some("NoSuchPrefab")]);
             let body = rng.pick(&[None, Some(0x0009u16)]);
@@ -569,6 +569,50 @@ fn step(
                 _ => {
                     let xp = rng.pick(&[0u32, 5]);
                     w.award_xp(mobile, xp).is_ok() && xp > 0
+                }
+            }
+        }
+        63 => {
+            // Essences (RFC-0033 §3): kinds as prefabs, drops on the ground, absorption as a
+            // non-fragmenting data pair to the essence, its taming, and fragment stones.
+            let now = u64::try_from(rng.below(10_000)).unwrap_or(0);
+            let props = uo_ecsr::EssenceProps {
+                grade: rng.pick(&[9u8, 0]),
+                color: uo_ecsr::EssenceColor::Green,
+                is_guardian: false,
+                passive_id: 1,
+                active_ids: [2, 0, 0, 0],
+                soul_cost: 0,
+            };
+            let drops = w.essence_drops();
+            let lying = drops.get(rng.below(3)).map_or(item, |(drop, _)| *drop);
+            let held = w
+                .held_essences(mobile)
+                .ok()
+                .and_then(|held| held.first().map(|(essence, _)| *essence))
+                .unwrap_or(item);
+            match rng.below(6) {
+                0 => {
+                    // Defining the same kind again changes nothing and records nothing.
+                    let before = w.prefab_definition("Essence_Goblin");
+                    w.define_essence("Essence_Goblin", props, 0x1F19, 0).is_ok()
+                        && w.prefab_definition("Essence_Goblin") != before
+                }
+                1 => w
+                    .spawn_essence_drop("Essence_Goblin", rng.pick(&FACETS), tile(rng), now)
+                    .is_ok(),
+                2 => w.absorb_essence(mobile, lying, now).is_ok(),
+                3 => {
+                    let delta = rng.pick(&[0u16, 300, 900]);
+                    w.advance_essence_taming(mobile, held, delta).is_ok()
+                }
+                4 => w.remove_essence(mobile, held).is_ok(),
+                _ => {
+                    let stone = uo_ecsr::FragmentStone {
+                        charges: rng.pick(&[0u8, 3]),
+                        lookback_ticks: 72_000,
+                    };
+                    w.set_fragment_stone(item, stone).is_ok()
                 }
             }
         }

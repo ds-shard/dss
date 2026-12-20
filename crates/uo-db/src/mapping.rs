@@ -27,11 +27,14 @@ use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, SKILL_COUNT, Serial,
 
 use crate::error::DbError;
 
+mod essences;
 mod explorers;
 mod labyrinth;
 mod mirror;
 mod relations;
 
+pub(crate) use essences::EssencePropsJson;
+use essences::{EssenceDropJson, FragmentStoneJson, MagicStoneJson};
 use explorers::{DownedJson, ExecuteCooldownJson, ExplorerProgressJson, PermadeadJson};
 use labyrinth::{CycleEntryJson, FloorRuleJson, LabyrinthCycleJson, PortalGateJson};
 use mirror::MirrorSpiritJson;
@@ -1354,6 +1357,10 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::PortalGate(v) => encode::<PortalGateJson>(v),
         SnapshotComponent::FloorRule(v) => encode::<FloorRuleJson>(v),
         SnapshotComponent::CycleEntry(v) => encode::<CycleEntryJson>(v),
+        SnapshotComponent::EssenceProps(v) => encode::<EssencePropsJson>(v),
+        SnapshotComponent::EssenceDrop(v) => encode::<EssenceDropJson>(v),
+        SnapshotComponent::MagicStone(v) => encode::<MagicStoneJson>(v),
+        SnapshotComponent::FragmentStone(v) => encode::<FragmentStoneJson>(v),
     }
 }
 
@@ -1430,6 +1437,16 @@ pub(crate) fn decode_component(
         "PortalGate" => decode::<PortalGateJson>(json, context).map(SnapshotComponent::PortalGate),
         "FloorRule" => decode::<FloorRuleJson>(json, context).map(SnapshotComponent::FloorRule),
         "CycleEntry" => decode::<CycleEntryJson>(json, context).map(SnapshotComponent::CycleEntry),
+        "EssenceProps" => {
+            decode::<EssencePropsJson>(json, context).map(SnapshotComponent::EssenceProps)
+        }
+        "EssenceDrop" => {
+            decode::<EssenceDropJson>(json, context).map(SnapshotComponent::EssenceDrop)
+        }
+        "MagicStone" => decode::<MagicStoneJson>(json, context).map(SnapshotComponent::MagicStone),
+        "FragmentStone" => {
+            decode::<FragmentStoneJson>(json, context).map(SnapshotComponent::FragmentStone)
+        }
         other => Err(DbError::invalid(
             context,
             format_args!("unknown component type {other:?}"),
@@ -1735,6 +1752,7 @@ mod tests {
         ];
         out.extend(explorers::samples());
         out.extend(labyrinth::samples());
+        out.extend(essences::samples());
         out
     }
 
@@ -1786,6 +1804,10 @@ mod tests {
                 "PortalGate",
                 "FloorRule",
                 "CycleEntry",
+                "EssenceProps",
+                "EssenceDrop",
+                "MagicStone",
+                "FragmentStone",
                 "Stats",
                 "TerrainMark",
                 "Vitals",

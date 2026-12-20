@@ -78,8 +78,9 @@ impl CommandRules<'_> {
 /// [`GameCommand::SpawnCreature`]) or the item it placed ([`GameCommand::SpawnItem`],
 /// [`GameCommand::GiveWornItem`]) or the stack it filled ([`GameCommand::Gather`]), the stack it
 /// made ([`GameCommand::Craft`]), the mount item it put on ([`GameCommand::Mount`]) or the mount
-/// it put down ([`GameCommand::Dismount`]), or the Labyrinth cycle it opened
-/// ([`GameCommand::StartLabyrinthCycle`]), if any.
+/// it put down ([`GameCommand::Dismount`]), the Labyrinth cycle it opened
+/// ([`GameCommand::StartLabyrinthCycle`]) or the essence it laid
+/// ([`GameCommand::SpawnEssenceDrop`]), if any.
 /// A rejected command leaves the world unchanged, except that a terrain step the world refuses
 /// halfway may already have turned the mobile.
 pub(crate) fn execute(
@@ -586,6 +587,42 @@ pub(crate) fn execute(
         } => world
             .expel_floor(*facet, *to_facet, *to_pos, rules.tick)
             .map(|_| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::DefineEssence {
+            name,
+            props,
+            graphic,
+            hue,
+        } => world
+            .define_essence(name, *props, *graphic, *hue)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::SpawnEssenceDrop {
+            prefab,
+            facet,
+            pos,
+            expires_tick,
+        } => world
+            .spawn_essence_drop(prefab, *facet, *pos, *expires_tick)
+            .map(Some)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::AbsorbEssence { explorer, essence } => world
+            .absorb_essence(*explorer, *essence, rules.tick)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::AdvanceEssenceTaming {
+            explorer,
+            essence,
+            delta,
+        } => world
+            .advance_essence_taming(*explorer, *essence, *delta)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::RemoveEssence {
+            explorer, essence, ..
+        } => world
+            .remove_essence(*explorer, *essence)
+            .map(|()| None)
             .map_err(|err| failed(command, &err)),
         GameCommand::SpawnMirrorSpirit {
             name,

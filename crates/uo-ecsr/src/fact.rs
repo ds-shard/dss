@@ -93,11 +93,19 @@ pub enum ComponentKind {
     FloorRule,
     /// How an explorer entered the Labyrinth this cycle (RFC-0033 §2).
     CycleEntry,
+    /// What an essence grants (RFC-0033 §3).
+    EssenceProps,
+    /// An essence lying on the ground (RFC-0033 §3).
+    EssenceDrop,
+    /// A magic stone (RFC-0033 §3).
+    MagicStone,
+    /// A fragment stone that reads the past (RFC-0033 §3).
+    FragmentStone,
 }
 
 impl ComponentKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 40] = [
+    pub const ALL: [Self; 44] = [
         Self::Name,
         Self::Position,
         Self::Facing,
@@ -138,6 +146,10 @@ impl ComponentKind {
         Self::PortalGate,
         Self::FloorRule,
         Self::CycleEntry,
+        Self::EssenceProps,
+        Self::EssenceDrop,
+        Self::MagicStone,
+        Self::FragmentStone,
     ];
 
     /// Stable storage key, identical to [`SnapshotComponent::type_name`] for the same type.
@@ -184,6 +196,10 @@ impl ComponentKind {
             Self::PortalGate => "PortalGate",
             Self::FloorRule => "FloorRule",
             Self::CycleEntry => "CycleEntry",
+            Self::EssenceProps => "EssenceProps",
+            Self::EssenceDrop => "EssenceDrop",
+            Self::MagicStone => "MagicStone",
+            Self::FragmentStone => "FragmentStone",
         }
     }
 
@@ -310,6 +326,10 @@ impl SnapshotComponent {
             Self::PortalGate(_) => ComponentKind::PortalGate,
             Self::FloorRule(_) => ComponentKind::FloorRule,
             Self::CycleEntry(_) => ComponentKind::CycleEntry,
+            Self::EssenceProps(_) => ComponentKind::EssenceProps,
+            Self::EssenceDrop(_) => ComponentKind::EssenceDrop,
+            Self::MagicStone(_) => ComponentKind::MagicStone,
+            Self::FragmentStone(_) => ComponentKind::FragmentStone,
         }
     }
 }
