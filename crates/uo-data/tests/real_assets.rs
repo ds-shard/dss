@@ -5,9 +5,10 @@ use std::path::PathBuf;
 
 use std::sync::Arc;
 
+use uo_data::rafdonia::Zone;
 use uo_data::{
     BlockPos, ClientData, DataError, FacetImages, LandBlock, RafdoniaTerrain, StaticTile,
-    StepOutcome, TerrainSource, TileDataLayout, Zone, encode_land_block, write_map_mul,
+    StepOutcome, TerrainSource, TileDataLayout, encode_land_block, write_map_mul,
     write_statics_mul,
 };
 use uo_types::{Direction, Facet, Point3D};
@@ -178,6 +179,42 @@ fn rafdonia_is_walkable_with_the_real_tiledata() -> Result<(), DataError> {
         walked += 1;
     }
     assert!(walked >= 12);
+    // Every deck tile, over water and through the wall alike, has a floor.
+    for bridge in terrain.bridges() {
+        for y in bridge.north..=bridge.south {
+            for x in bridge.west..=bridge.east {
+                let top = data.top_z(Facet::Felucca, x, y)?;
+                assert!(top.is_some(), "deck ({x}, {y}) of {bridge:?}");
+            }
+        }
+    }
+    // Out through each gate (north, east, south, west): from the district it lands in to
+    // the wild two tiles past its outer end.
+    let gates: Vec<_> = terrain
+        .bridges()
+        .iter()
+        .filter(|b| b.from.is_none())
+        .collect();
+    assert_eq!(gates.len(), 4);
+    for (index, gate) in gates.into_iter().enumerate() {
+        let (mx, my) = ((gate.west + gate.east) / 2, (gate.north + gate.south) / 2);
+        let (x, y) = match index {
+            0 => (mx, gate.north - 2),
+            1 => (gate.east + 2, my),
+            2 => (mx, gate.south + 2),
+            _ => (gate.west - 2, my),
+        };
+        assert_eq!(terrain.zone(x, y), Zone::Wild, "{gate:?}");
+        let z = data.top_z(Facet::Felucca, x, y)?.unwrap_or(0);
+        let (cx, cy) = terrain.districts()[usize::from(gate.to - 1)].center;
+        let path = data.find_path(
+            Facet::Felucca,
+            Point3D::new(cx, cy, 0),
+            Point3D::new(x, y, z),
+            40_000,
+        )?;
+        assert!(path.is_some(), "out through {gate:?}");
+    }
     // Water and wall tiles offer nothing to stand on.
     let y = plaza.y;
     let mut blocked = 0;
