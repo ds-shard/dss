@@ -54,3 +54,4 @@ If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same
 | [0034](0034-flecs-rust-fork.md) | `flecs_ecs` from the Project's Fork of Flecs-Rust | Accepted |
 | [0035](0035-spatial-grid-cells.md) | The Spatial Grid's Cells Are 16×16 Tiles | Accepted |
 | [0036](0036-clients-served.md) | The Shard Serves ClassicUO and GUO, from Client 7.0.18 | Accepted |
+| [0037](0037-answer-archive-and-borrowed-minds.md) | The Answer Archive: Keeping Every Model Call and Letting Lesser Minds Reuse It | Proposed |
