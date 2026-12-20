@@ -683,7 +683,7 @@
       block(width: 100%, stroke: (top: 1.2pt + miasma), inset: (top: 6pt))[
         #text(font: font-ui, size: 6.3pt, weight: "semibold", tracking: 0.1em, fill: miasma, upper[Legado · Vanilla])
         #v(2.5pt)
-        #text(font: font-body, size: 8.1pt, weight: "bold", fill: ink)[ClassicUO / TazUO / CrossUO]
+        #text(font: font-body, size: 8.1pt, weight: "bold", fill: ink)[ClassicUO / TazUO]
         #v(2pt)
         #text(font: font-body, size: 7.4pt, fill: ink-soft)[Gumps clássicos, 58 skills, visão 18 tiles, Latin-1. Sempre suportado.]
       ],
