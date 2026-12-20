@@ -55,3 +55,4 @@ If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same
 | [0035](0035-spatial-grid-cells.md) | The Spatial Grid's Cells Are 16×16 Tiles | Accepted |
 | [0036](0036-clients-served.md) | The Shard Serves ClassicUO and GUO, from Client 7.0.18 | Accepted |
 | [0037](0037-answer-archive-and-borrowed-minds.md) | The Answer Archive: Keeping Every Model Call and Letting Lesser Minds Reuse It | Proposed |
+| [0038](0038-knowledge-gossip-and-names.md) | Knowledge, Gossip, Witnessed Crime and Names You Learn | Proposed |
