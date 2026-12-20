@@ -562,6 +562,49 @@ pub enum GameCommand {
         /// Experience earned.
         xp_awarded: u32,
     },
+    /// Opens Labyrinth cycle `cycle_id` now (RFC-0033 §2.2): the Blue portal at `blue_at` and
+    /// the Red one at `red_at` on `plaza`, both onto the first floor, on the RFC's schedule.
+    /// Refused while a cycle runs or when `cycle_id` is not after every earlier cycle.
+    StartLabyrinthCycle {
+        /// Which cycle.
+        cycle_id: u64,
+        /// The Dimensional Plaza's facet.
+        plaza: Facet,
+        /// Where the Blue portal stands.
+        blue_at: Point3D,
+        /// Where the Red portal stands.
+        red_at: Point3D,
+    },
+    /// Opens or closes `portal`, as the shard does on its ticks (RFC-0033 §2.2). Refused
+    /// when it is not a portal or already in that state.
+    SetPortalState {
+        /// The portal.
+        portal: Serial,
+        /// Whether it opens.
+        open: bool,
+    },
+    /// `mobile` walks through the open `portal` and arrives at `dest_pos` on the floor it
+    /// leads to; through a plaza portal it enters the running cycle (RFC-0033 §2.2). The
+    /// arrival spot is the shard's draw, carried so a replay never draws.
+    EnterPortal {
+        /// Who enters.
+        mobile: Serial,
+        /// The portal.
+        portal: Serial,
+        /// Where it arrives.
+        dest_pos: Point3D,
+    },
+    /// The floor on `facet` closes now: every character on it goes to `to_pos` on
+    /// `to_facet` and leaves the cycle; the first floor's close ends the cycle (RFC-0033
+    /// §2.2). Refused before the floor's expulsion tick.
+    ExpelFloor {
+        /// The floor.
+        facet: Facet,
+        /// Where the expelled go: Rafdonia's facet.
+        to_facet: Facet,
+        /// And the tile: the Dimensional Plaza.
+        to_pos: Point3D,
+    },
     /// `patient` gets back hits, stamina and mana from something `actor` did: a bandage
     /// applied, a potion drunk (basic parity front 8). The shard rolled the amounts; the command
     /// carries them, each capped at its pool's max, so a replay never rolls. Refused for a
@@ -1128,7 +1171,11 @@ impl GameCommand {
             | Self::SpawnCollective { .. }
             | Self::SpawnCrisis { .. }
             | Self::SetCrisisStage { .. }
-            | Self::RecomputeCollectiveAggregates { .. } => None,
+            | Self::RecomputeCollectiveAggregates { .. }
+            | Self::StartLabyrinthCycle { .. }
+            | Self::SetPortalState { .. }
+            | Self::ExpelFloor { .. } => None,
+            Self::EnterPortal { mobile, .. } => Some(*mobile),
             Self::SetSocialRelation { subject, .. }
             | Self::RemoveSocialRelation { subject, .. } => {
                 if subject.is_mobile() {
@@ -1406,8 +1453,35 @@ mod tests {
                 },
                 mobile,
             ),
+            (
+                GameCommand::EnterPortal {
+                    mobile,
+                    portal: biter,
+                    dest_pos: Point3D::new(1, 1, 0),
+                },
+                mobile,
+            ),
         ] {
             assert_eq!(command.actor(), Some(actor), "{command:?}");
+        }
+        for command in [
+            GameCommand::StartLabyrinthCycle {
+                cycle_id: 1,
+                plaza: Facet::Felucca,
+                blue_at: Point3D::new(1, 1, 0),
+                red_at: Point3D::new(2, 1, 0),
+            },
+            GameCommand::SetPortalState {
+                portal: biter,
+                open: true,
+            },
+            GameCommand::ExpelFloor {
+                facet: Facet::Trammel,
+                to_facet: Facet::Felucca,
+                to_pos: Point3D::new(1, 1, 0),
+            },
+        ] {
+            assert_eq!(command.actor(), None, "the shard's clock: {command:?}");
         }
         assert_eq!(
             GameCommand::Poison {

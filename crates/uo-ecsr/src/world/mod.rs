@@ -10,6 +10,7 @@ mod economy;
 mod entities;
 mod explorers;
 mod items;
+mod labyrinth;
 mod minds;
 mod mirror;
 mod mobiles;
@@ -24,6 +25,7 @@ use entities::{
     remove_relation, validate_relation_data,
 };
 pub use explorers::{DungeonRefusal, KnockoutOutcome};
+pub use labyrinth::{BLUE_PORTAL_HUE, LabyrinthStart, PORTAL_GRAPHIC, RED_PORTAL_HUE, floor_facet};
 use persistence::{apply_components, owned_components};
 use prefabs::checked_prefab_definition;
 
@@ -635,7 +637,7 @@ pub struct GroundItemSnapshot {
 /// Components only an instance can have, never a prefab: where it is, who plays it, how
 /// many units its stack holds, dynamic material state, ground marks, and entity-specific
 /// claim/seal records.
-const INSTANCE_ONLY: [ComponentKind; 19] = [
+const INSTANCE_ONLY: [ComponentKind; 23] = [
     ComponentKind::Position,
     ComponentKind::EquipSlot,
     ComponentKind::LiftOrigin,
@@ -655,6 +657,10 @@ const INSTANCE_ONLY: [ComponentKind; 19] = [
     ComponentKind::Downed,
     ComponentKind::Permadead,
     ComponentKind::ExecuteCooldown,
+    ComponentKind::LabyrinthCycle,
+    ComponentKind::PortalGate,
+    ComponentKind::FloorRule,
+    ComponentKind::CycleEntry,
 ];
 
 /// What an item type may own: the look its items share (RFC-0021).

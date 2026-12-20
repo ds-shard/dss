@@ -19,18 +19,22 @@ use uo_ecsr::{
     Amount, AuthoritySeal, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveRole, Creature,
     Crisis, CrisisStage, DamageRange, Dead, EquipSlot, Facing, HUNGER_MAX, Hidden, Hue, Hunger,
     LiftOrigin, MATERIAL_SCALE_MAX, MAX_SEAL_QUALITY, MarkKind, MaterialProps, MaterialState, Mind,
-    MindTier, MirrorPhase, MirrorSpirit, Murders, Name, POISON_LEVEL_MAX, PetOrder,
-    PlayerCharacter, Poisoned, Position, SkillValue, Skills, SnapshotComponent, StatLocks, Stats,
-    Temper, TerrainMark, Vitals, WarMode, Weight,
+    MindTier, MirrorPhase, Murders, Name, POISON_LEVEL_MAX, PetOrder, PlayerCharacter, Poisoned,
+    Position, SkillValue, Skills, SnapshotComponent, StatLocks, Stats, Temper, TerrainMark, Vitals,
+    WarMode, Weight,
 };
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, SKILL_COUNT, Serial, SkillLock};
 
 use crate::error::DbError;
 
 mod explorers;
+mod labyrinth;
+mod mirror;
 mod relations;
 
 use explorers::{DownedJson, ExecuteCooldownJson, ExplorerProgressJson, PermadeadJson};
+use labyrinth::{CycleEntryJson, FloorRuleJson, LabyrinthCycleJson, PortalGateJson};
+use mirror::MirrorSpiritJson;
 pub(crate) use relations::{
     decode_relation_data, decode_relation_payload_text, encode_relation_data,
     encode_relation_payload_text,
@@ -483,18 +487,6 @@ struct CreatureJson {
     damage: Option<[u16; 2]>,
 }
 
-/// `{"resonance": 420, "phase": "Resonant", "material_facet": "Felucca",
-/// "mirror_facet": "Malas", "phase_hue": 1170, "anchor_strength": 800}`
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct MirrorSpiritJson {
-    resonance: u16,
-    phase: String,
-    material_facet: String,
-    mirror_facet: String,
-    phase_hue: u16,
-    anchor_strength: u16,
-}
 /// A [`Temper`] as stored in the database: `None` for calm (the default), its name otherwise.
 pub(crate) fn temper_json(temper: Temper) -> Option<String> {
     (temper != Temper::Calm).then(|| temper.as_str().to_string())
@@ -1095,79 +1087,6 @@ impl ComponentJson for StatLocksJson {
     }
 }
 
-impl ComponentJson for MirrorSpiritJson {
-    type Domain = MirrorSpirit;
-
-    fn from_domain(value: &MirrorSpirit) -> Self {
-        Self {
-            resonance: value.resonance,
-            phase: mirror_phase_name(value.phase).to_string(),
-            material_facet: facet_name(value.material_facet).to_string(),
-            mirror_facet: facet_name(value.mirror_facet).to_string(),
-            phase_hue: value.phase_hue,
-            anchor_strength: value.anchor_strength,
-        }
-    }
-
-    fn into_domain(self, context: &str) -> Result<MirrorSpirit, DbError> {
-        if self.resonance > MirrorSpirit::MAX_SCALE {
-            return Err(DbError::invalid(
-                context,
-                format_args!(
-                    "mirror resonance {} exceeds {}",
-                    self.resonance,
-                    MirrorSpirit::MAX_SCALE
-                ),
-            ));
-        }
-        if self.anchor_strength > MirrorSpirit::MAX_SCALE {
-            return Err(DbError::invalid(
-                context,
-                format_args!(
-                    "mirror anchor_strength {} exceeds {}",
-                    self.anchor_strength,
-                    MirrorSpirit::MAX_SCALE
-                ),
-            ));
-        }
-        let phase = mirror_phase_from_name(&self.phase).ok_or_else(|| {
-            DbError::invalid(
-                context,
-                format_args!("unknown mirror phase {:?}", self.phase),
-            )
-        })?;
-        if phase != MirrorPhase::from_resonance(self.resonance) {
-            return Err(DbError::invalid(
-                context,
-                format_args!(
-                    "mirror phase {:?} does not match resonance {}",
-                    self.phase, self.resonance
-                ),
-            ));
-        }
-        let material_facet = facet_from_name(&self.material_facet).ok_or_else(|| {
-            DbError::invalid(
-                context,
-                format_args!("unknown material_facet {:?}", self.material_facet),
-            )
-        })?;
-        let mirror_facet = facet_from_name(&self.mirror_facet).ok_or_else(|| {
-            DbError::invalid(
-                context,
-                format_args!("unknown mirror_facet {:?}", self.mirror_facet),
-            )
-        })?;
-        Ok(MirrorSpirit {
-            resonance: self.resonance,
-            phase,
-            material_facet,
-            mirror_facet,
-            phase_hue: self.phase_hue,
-            anchor_strength: self.anchor_strength,
-        })
-    }
-}
-
 impl ComponentJson for CollectiveJson {
     type Domain = Collective;
 
@@ -1431,6 +1350,10 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::Downed(v) => encode::<DownedJson>(v),
         SnapshotComponent::Permadead(v) => encode::<PermadeadJson>(v),
         SnapshotComponent::ExecuteCooldown(v) => encode::<ExecuteCooldownJson>(v),
+        SnapshotComponent::LabyrinthCycle(v) => encode::<LabyrinthCycleJson>(v),
+        SnapshotComponent::PortalGate(v) => encode::<PortalGateJson>(v),
+        SnapshotComponent::FloorRule(v) => encode::<FloorRuleJson>(v),
+        SnapshotComponent::CycleEntry(v) => encode::<CycleEntryJson>(v),
     }
 }
 
@@ -1501,6 +1424,12 @@ pub(crate) fn decode_component(
         "ExecuteCooldown" => {
             decode::<ExecuteCooldownJson>(json, context).map(SnapshotComponent::ExecuteCooldown)
         }
+        "LabyrinthCycle" => {
+            decode::<LabyrinthCycleJson>(json, context).map(SnapshotComponent::LabyrinthCycle)
+        }
+        "PortalGate" => decode::<PortalGateJson>(json, context).map(SnapshotComponent::PortalGate),
+        "FloorRule" => decode::<FloorRuleJson>(json, context).map(SnapshotComponent::FloorRule),
+        "CycleEntry" => decode::<CycleEntryJson>(json, context).map(SnapshotComponent::CycleEntry),
         other => Err(DbError::invalid(
             context,
             format_args!("unknown component type {other:?}"),
@@ -1599,6 +1528,7 @@ mod tests {
         Position as PositionComponent, Stats as StatsComponent, Vitals as VitalsComponent,
         WarMode as WarModeComponent, Weight as WeightComponent,
     };
+    use uo_ecsr::MirrorSpirit;
 
     /// One sample per way a component can be stored, paired with the exact JSON text it must
     /// keep producing: the stored format must never drift for an existing database.
@@ -1804,6 +1734,7 @@ mod tests {
             ),
         ];
         out.extend(explorers::samples());
+        out.extend(labyrinth::samples());
         out
     }
 
@@ -1851,6 +1782,10 @@ mod tests {
                 "Downed",
                 "Permadead",
                 "ExecuteCooldown",
+                "LabyrinthCycle",
+                "PortalGate",
+                "FloorRule",
+                "CycleEntry",
                 "Stats",
                 "TerrainMark",
                 "Vitals",

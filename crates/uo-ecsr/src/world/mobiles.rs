@@ -366,6 +366,7 @@ impl EcsrWorld {
         }
         let _ = writeln!(out, "creatures {:?}", self.creatures());
         let _ = writeln!(out, "downed {:?}", self.downed_mobiles());
+        let _ = writeln!(out, "{}", self.labyrinth_view());
         let _ = writeln!(out, "grid {} entries", self.grid.len());
         out
     }

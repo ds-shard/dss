@@ -16,8 +16,9 @@
 
 use crate::components::{
     Body, ChronicleEntry, ClaimRecord, Collective, ContainedIn, ControlledBy, Creature, Crisis,
-    Downed, EquipSlot, EquippedBy, HeldBy, ItemTag, MaterialState, Mind, MirrorSpirit, MobileTag,
-    PlayerCharacter, Poisoned, Position, SerialComponent, Targeting, TerrainMark, Vitals,
+    Downed, EquipSlot, EquippedBy, FloorRule, HeldBy, ItemTag, LabyrinthCycle, MaterialState, Mind,
+    MirrorSpirit, MobileTag, PlayerCharacter, Poisoned, PortalGate, Position, SerialComponent,
+    Targeting, TerrainMark, Vitals,
 };
 use flecs_ecs::prelude::*;
 
@@ -54,6 +55,12 @@ pub(crate) struct CachedQueries {
     pub(crate) poisoned: Each<Poisoned>,
     /// Knocked-out mobiles (RFC-0033 §6): the wake planner.
     pub(crate) downed: Each<Downed>,
+    /// Labyrinth cycles (RFC-0033 §2).
+    pub(crate) labyrinth_cycles: Each<LabyrinthCycle>,
+    /// Portals (RFC-0033 §2): the portal clock.
+    pub(crate) portal_gates: Each<PortalGate>,
+    /// Labyrinth floor rules (RFC-0033 §2): the expulsion clock.
+    pub(crate) floor_rules: Each<FloorRule>,
     /// Items with their graphic, for corpse decay (RFC-0023 §6).
     pub(crate) item_bodies: Each<Body>,
     /// Mobiles with their pools, for regeneration (RFC-0023 §7).
@@ -107,6 +114,9 @@ impl CachedQueries {
                 .build(),
             poisoned: world.query().with(MobileTag::id()).set_cached().build(),
             downed: world.query().with(MobileTag::id()).set_cached().build(),
+            labyrinth_cycles: world.query().set_cached().build(),
+            portal_gates: world.query().with(ItemTag::id()).set_cached().build(),
+            floor_rules: world.query().set_cached().build(),
             item_bodies: world.query().with(ItemTag::id()).set_cached().build(),
             mobile_vitals: world.query().with(MobileTag::id()).set_cached().build(),
             characters: world.query().set_cached().build(),

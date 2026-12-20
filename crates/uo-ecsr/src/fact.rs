@@ -85,11 +85,19 @@ pub enum ComponentKind {
     Permadead,
     /// A downed victim that cannot be executed yet (RFC-0033).
     ExecuteCooldown,
+    /// A cycle of the Labyrinth (RFC-0033 §2).
+    LabyrinthCycle,
+    /// A portal to the Labyrinth (RFC-0033 §2).
+    PortalGate,
+    /// The rule of a Labyrinth floor (RFC-0033 §2).
+    FloorRule,
+    /// How an explorer entered the Labyrinth this cycle (RFC-0033 §2).
+    CycleEntry,
 }
 
 impl ComponentKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 36] = [
+    pub const ALL: [Self; 40] = [
         Self::Name,
         Self::Position,
         Self::Facing,
@@ -126,6 +134,10 @@ impl ComponentKind {
         Self::Downed,
         Self::Permadead,
         Self::ExecuteCooldown,
+        Self::LabyrinthCycle,
+        Self::PortalGate,
+        Self::FloorRule,
+        Self::CycleEntry,
     ];
 
     /// Stable storage key, identical to [`SnapshotComponent::type_name`] for the same type.
@@ -168,6 +180,10 @@ impl ComponentKind {
             Self::Downed => "Downed",
             Self::Permadead => "Permadead",
             Self::ExecuteCooldown => "ExecuteCooldown",
+            Self::LabyrinthCycle => "LabyrinthCycle",
+            Self::PortalGate => "PortalGate",
+            Self::FloorRule => "FloorRule",
+            Self::CycleEntry => "CycleEntry",
         }
     }
 
@@ -290,6 +306,10 @@ impl SnapshotComponent {
             Self::Downed(_) => ComponentKind::Downed,
             Self::Permadead(_) => ComponentKind::Permadead,
             Self::ExecuteCooldown(_) => ComponentKind::ExecuteCooldown,
+            Self::LabyrinthCycle(_) => ComponentKind::LabyrinthCycle,
+            Self::PortalGate(_) => ComponentKind::PortalGate,
+            Self::FloorRule(_) => ComponentKind::FloorRule,
+            Self::CycleEntry(_) => ComponentKind::CycleEntry,
         }
     }
 }

@@ -92,6 +92,10 @@ pub(crate) enum CommandKind {
     RecordFirstKill = 304,
     CountSpeciesKill = 305,
     AwardAchievement = 306,
+    StartLabyrinthCycle = 310,
+    SetPortalState = 311,
+    EnterPortal = 312,
+    ExpelFloor = 313,
 }
 
 impl CommandKind {
@@ -124,6 +128,10 @@ impl CommandKind {
             GameCommand::RecordFirstKill { .. } => Self::RecordFirstKill,
             GameCommand::CountSpeciesKill { .. } => Self::CountSpeciesKill,
             GameCommand::AwardAchievement { .. } => Self::AwardAchievement,
+            GameCommand::StartLabyrinthCycle { .. } => Self::StartLabyrinthCycle,
+            GameCommand::SetPortalState { .. } => Self::SetPortalState,
+            GameCommand::EnterPortal { .. } => Self::EnterPortal,
+            GameCommand::ExpelFloor { .. } => Self::ExpelFloor,
             GameCommand::Tire { .. } => Self::Tire,
             GameCommand::CreateCharacter { .. } => Self::CreateCharacter,
             GameCommand::LogIn { .. } => Self::LogIn,
@@ -272,6 +280,10 @@ impl CommandKind {
             304 => Self::RecordFirstKill,
             305 => Self::CountSpeciesKill,
             306 => Self::AwardAchievement,
+            310 => Self::StartLabyrinthCycle,
+            311 => Self::SetPortalState,
+            312 => Self::EnterPortal,
+            313 => Self::ExpelFloor,
             _ => return None,
         })
     }

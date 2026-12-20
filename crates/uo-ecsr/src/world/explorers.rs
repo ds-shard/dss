@@ -57,6 +57,59 @@ pub enum DungeonRefusal {
         /// The species prefab.
         species: String,
     },
+    /// A Labyrinth cycle is running; the next waits for it to end.
+    #[error("Labyrinth cycle {0} is still running")]
+    CycleRunning(u64),
+    /// A new cycle must come after every cycle before it.
+    #[error("cycle {cycle_id} is not after the last cycle, {last}")]
+    CycleNotNew {
+        /// The asked cycle.
+        cycle_id: u64,
+        /// The last cycle so far.
+        last: u64,
+    },
+    /// No Labyrinth cycle is running.
+    #[error("no Labyrinth cycle is running")]
+    NoCycle,
+    /// Floor numbers count from 1, one facet each.
+    #[error("the Labyrinth has no floor {0}")]
+    NoSuchFloor(u8),
+    /// The facet is not a Labyrinth floor.
+    #[error("{0:?} is not a Labyrinth floor")]
+    NotAFloor(Facet),
+    /// A floor is expelled at its expulsion tick, not before.
+    #[error("{facet:?} closes only at tick {expulsion_tick}")]
+    TooSoonToExpel {
+        /// The floor's facet.
+        facet: Facet,
+        /// Its expulsion tick.
+        expulsion_tick: u64,
+    },
+    /// The entity is not a portal.
+    #[error("{0} is not a portal")]
+    NotAPortal(Serial),
+    /// The portal lets nobody through now.
+    #[error("portal {0} is closed")]
+    PortalClosed(Serial),
+    /// The portal is already open, or already closed.
+    #[error("portal {portal} is already {}", if *open { "open" } else { "closed" })]
+    PortalAlready {
+        /// The portal.
+        portal: Serial,
+        /// The state asked.
+        open: bool,
+    },
+    /// The explorer already came through a plaza portal this cycle.
+    #[error("{mobile} already entered cycle {cycle_id}")]
+    AlreadyEntered {
+        /// The explorer.
+        mobile: Serial,
+        /// The running cycle.
+        cycle_id: u64,
+    },
+    /// Only an explorer who entered the running cycle goes down or into a rift.
+    #[error("{0} has not entered the running cycle")]
+    NotInCycle(Serial),
 }
 
 /// What a fall or an execution left a mobile as.
@@ -407,13 +460,14 @@ impl EcsrWorld {
     /// What the explorer queries say about `serial`, for [`Self::query_view`].
     pub(super) fn explorer_view(&self, serial: Serial) -> String {
         format!(
-            "explorer {:?} {:?} {:?} {:?} {:?} {:?}",
+            "explorer {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
             self.explorer_progress(serial).ok(),
             self.downed(serial),
             self.permadead(serial),
             self.execute_cooldown(serial),
             self.first_kills(serial).ok(),
             self.species_kill_counts(serial).ok(),
+            self.cycle_entry(serial),
         )
     }
 
@@ -432,7 +486,7 @@ impl EcsrWorld {
     }
 
     /// A mobile that can act: alive, not a ghost, not down, not dead for good.
-    fn require_standing(&self, mobile: Serial) -> Result<Entity, EcsrError> {
+    pub(super) fn require_standing(&self, mobile: Serial) -> Result<Entity, EcsrError> {
         let id = self.require_earning(mobile)?;
         if self.dead(mobile).is_some() {
             return Err(EcsrError::Dead(mobile));
