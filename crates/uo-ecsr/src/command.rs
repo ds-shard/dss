@@ -489,6 +489,14 @@ pub enum GameCommand {
         /// Who is cured.
         mobile: Serial,
     },
+    /// `mobile` becomes an explorer (RFC-0033 §6): from now on a lethal blow knocks it out
+    /// instead of killing it, until its knockout charges run out. The shard enlists the
+    /// characters that enter Rafdonia. Refused for a ghost, a mobile dead for good, or one
+    /// already enlisted.
+    EnlistExplorer {
+        /// Who enlists.
+        mobile: Serial,
+    },
     /// `mobile` falls (RFC-0033 §6.1): with a knockout charge left it spends one and lies
     /// `Downed` until `wake_tick` (the shard's rule: now + [`DOWNED_TICKS`]); with none it dies
     /// for good, `attacker` recorded as its killer. Refused for a ghost, a mobile already down
@@ -1279,6 +1287,7 @@ impl GameCommand {
             | Self::Reveal { mobile }
             | Self::PoisonDamage { mobile, .. }
             | Self::KnockoutMobile { mobile, .. }
+            | Self::EnlistExplorer { mobile }
             | Self::RecoverKnockoutCharge { mobile, .. }
             | Self::Buy { buyer: mobile, .. }
             | Self::Gather { mobile, .. }
@@ -1495,6 +1504,7 @@ mod tests {
                 },
                 mobile,
             ),
+            (GameCommand::EnlistExplorer { mobile }, mobile),
             (
                 GameCommand::CountSpeciesKill {
                     explorer: mobile,

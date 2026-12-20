@@ -55,12 +55,14 @@ mod explorers;
 mod facts;
 mod kind;
 mod labyrinth;
+mod sql;
 
 use encode::encode_command;
 pub(crate) use facts::RelationJson;
 use facts::{decode_fact, encode_fact};
 
 pub(crate) use kind::CommandKind;
+pub(crate) use sql::{from_sql_int, to_sql_int};
 
 /// `ops.kind` codes below this hold facts; codes from it hold commands.
 const FIRST_COMMAND_KIND: i64 = 100;
@@ -2991,7 +2993,8 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
         | CommandKind::RecoverKnockoutCharge
         | CommandKind::RecordFirstKill
         | CommandKind::CountSpeciesKill
-        | CommandKind::AwardAchievement) => explorers::decode(kind, payload, context)?,
+        | CommandKind::AwardAchievement
+        | CommandKind::EnlistExplorer) => explorers::decode(kind, payload, context)?,
         kind @ (CommandKind::StartLabyrinthCycle
         | CommandKind::SetPortalState
         | CommandKind::EnterPortal
@@ -3002,15 +3005,4 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
         | CommandKind::AdvanceEssenceTaming
         | CommandKind::RemoveEssence) => essences::decode(kind, payload, context)?,
     })
-}
-
-/// Stores an unsigned counter in an SQLite integer column.
-pub(crate) fn to_sql_int(value: u64, what: &str) -> Result<i64, DbError> {
-    i64::try_from(value)
-        .map_err(|_| DbError::InvalidOpLog(format!("{what} {value} does not fit SQLite's range")))
-}
-
-/// Reads an SQLite integer column that holds an unsigned counter.
-pub(crate) fn from_sql_int(value: i64, column: &str) -> Result<u64, DbError> {
-    u64::try_from(value).map_err(|_| DbError::InvalidOpLog(format!("{column} {value} is negative")))
 }

@@ -46,6 +46,9 @@ pub enum DungeonRefusal {
         /// The current tick.
         now: u64,
     },
+    /// The mobile is already an explorer.
+    #[error("{0} is already an explorer")]
+    AlreadyExplorer(Serial),
     /// The explorer already holds every knockout charge it can.
     #[error("{0} has every knockout charge")]
     ChargesFull(Serial),
@@ -188,6 +191,32 @@ impl EcsrWorld {
             .unwrap_or(ExplorerProgress::NEW))
     }
 
+    /// Whether `mobile` is an enlisted explorer: one a lethal blow knocks out instead of
+    /// killing (RFC-0033 §6). `false` for anything that is not a mobile.
+    #[must_use]
+    pub fn is_explorer(&self, mobile: Serial) -> bool {
+        self.require_mobile(mobile)
+            .is_ok_and(|id| self.world.entity_from_id(id).owns(ExplorerProgress::id()))
+    }
+
+    /// Enlists `mobile` as an explorer with [`ExplorerProgress::NEW`] (RFC-0033 §6).
+    ///
+    /// # Errors
+    /// An error if `mobile` is not a mobile, is a ghost or dead for good, or already is an
+    /// explorer.
+    pub fn enlist_explorer(&mut self, mobile: Serial) -> Result<(), EcsrError> {
+        let id = self.require_standing(mobile)?;
+        if self.is_explorer(mobile) {
+            return Err(DungeonRefusal::AlreadyExplorer(mobile).into());
+        }
+        self.set_component(
+            mobile,
+            id,
+            SnapshotComponent::ExplorerProgress(ExplorerProgress::NEW),
+        );
+        Ok(())
+    }
+
     /// Since when `mobile` is knocked out and when it may wake, or `None` when it stands.
     #[must_use]
     pub fn downed(&self, mobile: Serial) -> Option<Downed> {
@@ -324,6 +353,12 @@ impl EcsrWorld {
                 wake_tick,
             }),
         );
+        // Whoever fought it lets go, and it lets go of its own fight (RFC-0033 §6.1).
+        for (attacker, defender) in self.combatants() {
+            if attacker == mobile || defender == mobile {
+                self.set_combatant(attacker, None)?;
+            }
+        }
         Ok(KnockoutOutcome::Downed {
             charges_left: progress.knockout_charges,
         })
@@ -356,6 +391,9 @@ impl EcsrWorld {
             self.require_standing(rescuer)?;
         }
         self.remove_component(mobile, id, ComponentKind::Downed);
+        if self.vitals_of(mobile)?.hits == 0 {
+            self.set_hits(mobile, 1)?;
+        }
         Ok(())
     }
 
@@ -610,6 +648,69 @@ mod tests {
             EcsrError::Dungeon(refusal) => refusal,
             other => panic!("expected a dungeon refusal, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn an_enlisted_explorer_is_one_once() {
+        let (mut world, m) = world_with(&["Ann"]);
+        let ann = m[0];
+        assert!(!world.is_explorer(ann), "a new mobile is no explorer yet");
+        world.enlist_explorer(ann).expect("enlists");
+        assert!(world.is_explorer(ann));
+        assert_eq!(world.explorer_progress(ann), Ok(ExplorerProgress::NEW));
+        assert_eq!(
+            refusal(world.enlist_explorer(ann).expect_err("enlisted")),
+            DungeonRefusal::AlreadyExplorer(ann)
+        );
+        assert!(!world.is_explorer(Serial::new(0x3FFF_0000)));
+    }
+
+    #[test]
+    fn a_fall_ends_the_fights_and_the_downed_neither_moves_nor_fights() {
+        let (mut world, m) = world_with(&["Ann", "Grub"]);
+        let (ann, grub) = (m[0], m[1]);
+        world.set_combatant(grub, Some(ann)).expect("grub fights");
+        world.set_combatant(ann, Some(grub)).expect("ann fights");
+        world.set_hits(ann, 0).expect("no hits");
+        world
+            .knock_out(ann, Some(grub), 0, DOWNED_TICKS)
+            .expect("falls");
+        assert_eq!(world.combatants(), Vec::new(), "both let go");
+        assert_eq!(
+            refusal(world.set_combatant(ann, Some(grub)).expect_err("down")),
+            DungeonRefusal::Downed(ann)
+        );
+        assert_eq!(
+            refusal(
+                world
+                    .move_mobile(ann, uo_types::Direction::North, false)
+                    .expect_err("down")
+            ),
+            DungeonRefusal::Downed(ann)
+        );
+        world
+            .revive_downed(ann, grub, 10)
+            .expect("grub gets her up");
+        assert_eq!(world.vitals_of(ann).map(|v| v.hits), Ok(1), "up with a hit");
+    }
+
+    #[test]
+    fn a_ghost_dead_for_good_never_rises() {
+        let (mut world, m) = world_with(&["Ann"]);
+        let ann = m[0];
+        let mut progress = ExplorerProgress::NEW;
+        progress.knockout_charges = 0;
+        let id = world.lookup_id(ann).expect("ann");
+        world.set_component(ann, id, SnapshotComponent::ExplorerProgress(progress));
+        assert_eq!(
+            world.knock_out(ann, None, 0, 0),
+            Ok(KnockoutOutcome::Permadead)
+        );
+        world.kill(ann).expect("her corpse falls");
+        assert_eq!(
+            refusal(world.resurrect(ann, 10).expect_err("for good")),
+            DungeonRefusal::Permadead(ann)
+        );
     }
 
     #[test]

@@ -353,7 +353,8 @@ pub(crate) fn execute(
             attacker,
             defender,
             damage,
-        } => strike(world, *attacker, *defender, *damage).map_err(|err| failed(command, &err)),
+        } => strike(world, *attacker, *defender, *damage, rules.tick)
+            .map_err(|err| failed(command, &err)),
         GameCommand::Teleport { mobile, facet, to } => {
             world
                 .set_mobile_position(*mobile, *facet, *to)
@@ -503,6 +504,10 @@ pub(crate) fn execute(
                 Err(err) => Err(failed(command, &err)),
             }
         }
+        GameCommand::EnlistExplorer { mobile } => world
+            .enlist_explorer(*mobile)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::KnockoutMobile {
             mobile,
             attacker,
@@ -515,15 +520,10 @@ pub(crate) fn execute(
             .revive_downed(*mobile, *rescuer, rules.tick)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
-        GameCommand::ExecuteDowned { attacker, victim } => world
-            .execute_downed(
-                *attacker,
-                *victim,
-                rules.tick,
-                rules.tick.saturating_add(uo_ecsr::EXECUTE_COOLDOWN_TICKS),
-            )
-            .map(|_| None)
-            .map_err(|err| failed(command, &err)),
+        GameCommand::ExecuteDowned { attacker, victim } => {
+            execute_downed(world, *attacker, *victim, rules.tick)
+                .map_err(|err| failed(command, &err))
+        }
         GameCommand::RecoverKnockoutCharge { mobile, .. } => world
             .recover_knockout_charge(*mobile)
             .map(|_| None)
@@ -1100,6 +1100,7 @@ fn strike(
     attacker: Serial,
     defender: Serial,
     damage: u16,
+    tick: u64,
 ) -> Result<Option<Serial>, uo_ecsr::EcsrError> {
     let from = world.mobile_snapshot(attacker)?;
     let to = world.mobile_snapshot(defender)?;
@@ -1121,7 +1122,41 @@ fn strike(
     if left > 0 {
         return Ok(None);
     }
+    if world.is_explorer(defender) {
+        return fall(world, defender, attacker, tick);
+    }
     world.kill(defender).map(Some)
+}
+
+/// `attacker` executes the downed `victim` (RFC-0033 §6.1): one charge drained and the
+/// cooldown set; a victim with none left dies for good and leaves its corpse, as a fourth fall.
+fn execute_downed(
+    world: &mut EcsrWorld,
+    attacker: Serial,
+    victim: Serial,
+    tick: u64,
+) -> Result<Option<Serial>, uo_ecsr::EcsrError> {
+    let cooldown_until = tick.saturating_add(uo_ecsr::EXECUTE_COOLDOWN_TICKS);
+    match world.execute_downed(attacker, victim, tick, cooldown_until)? {
+        uo_ecsr::KnockoutOutcome::Downed { .. } => Ok(None),
+        uo_ecsr::KnockoutOutcome::Permadead => world.kill(victim).map(Some),
+    }
+}
+
+/// An explorer's lethal blow (RFC-0033 §6.1, §6.3): with a knockout charge left it lies
+/// `Downed` for [`uo_ecsr::DOWNED_TICKS`] and no corpse falls; with none it dies for good, and
+/// its corpse and gear stay where it fell (`kill` makes them; the ghost never rises again).
+fn fall(
+    world: &mut EcsrWorld,
+    explorer: Serial,
+    attacker: Serial,
+    tick: u64,
+) -> Result<Option<Serial>, uo_ecsr::EcsrError> {
+    let wake_tick = tick.saturating_add(uo_ecsr::DOWNED_TICKS);
+    match world.knock_out(explorer, Some(attacker), tick, wake_tick)? {
+        uo_ecsr::KnockoutOutcome::Downed { .. } => Ok(None),
+        uo_ecsr::KnockoutOutcome::Permadead => world.kill(explorer).map(Some),
+    }
 }
 
 /// Poisons a living `mobile` at `level` (RFC-0029 §1). Refused past

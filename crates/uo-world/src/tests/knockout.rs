@@ -1,0 +1,147 @@
+//! Explorers fall instead of dying (RFC-0033 §6): a lethal `Strike` knocks an enlisted
+//! explorer out while it has charges, the last fall or an execution leaves its corpse for
+//! good, and the whole run replays with no divergence.
+
+use super::*;
+use crate::command::CommandRules;
+use crate::replay::replay;
+
+fn explorers_shard(explorers: bool) -> Result<ShardState, String> {
+    let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+    let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+    let (tx, _rx) = mpsc::channel(256);
+    Ok(ShardState::new(
+        ShardConfig {
+            explorers,
+            ..ShardConfig::default()
+        },
+        SocketAddr::from(([127, 0, 0, 1], 2593)),
+        Ipv4Addr::LOCALHOST,
+        tx,
+        Persistence {
+            db: Some(db),
+            world,
+            tick,
+        },
+    ))
+}
+
+/// A player character at the shard's spawn, and a creature beside it.
+fn ann_and_bob(state: &mut ShardState) -> Result<(Serial, Serial), String> {
+    let ann = state
+        .apply_command(GameCommand::CreateCharacter {
+            account: 7,
+            slot: 0,
+            name: "Ann".to_string(),
+            look: None,
+        })
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or("a character")?;
+    let (_, at) = state.config.spawn;
+    let bob = spawn(state, "Bob", Point3D::new(at.x + 1, at.y, at.z))?;
+    Ok((ann, bob))
+}
+
+fn spawn(state: &mut ShardState, name: &str, at: Point3D) -> Result<Serial, String> {
+    state
+        .apply_command(GameCommand::SpawnCreature {
+            name: name.to_string(),
+            body: 0x0190,
+            hue: 0,
+            facet: Facet::Felucca,
+            at,
+            home: at,
+            range: 0,
+            temper: Temper::Calm,
+            stats: None,
+        })
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or_else(|| format!("no {name}"))
+}
+
+#[tokio::test]
+async fn an_explorer_falls_three_times_and_the_execution_is_for_good() -> Result<(), String> {
+    let mut state = explorers_shard(true)?;
+    let (ann, bob) = ann_and_bob(&mut state)?;
+    state.enlist_explorer(ann);
+    assert!(state.world.is_explorer(ann), "the shard enlists her");
+    let blow = GameCommand::Strike {
+        attacker: bob,
+        defender: ann,
+        damage: 10_000,
+    };
+    for left in [2u8, 1, 0] {
+        assert_eq!(state.apply_command(blow.clone()), Ok(None), "no corpse");
+        assert!(state.world.downed(ann).is_some());
+        assert_eq!(
+            state
+                .world
+                .explorer_progress(ann)
+                .map(|p| p.knockout_charges),
+            Ok(left)
+        );
+        assert_eq!(
+            state.apply_command(blow.clone()),
+            Err(CommandRejection::Failed),
+            "no blow lands on the fallen"
+        );
+        if left > 0 {
+            state
+                .apply_command(GameCommand::ReviveDowned {
+                    mobile: ann,
+                    rescuer: bob,
+                })
+                .map_err(|e| format!("{e:?}"))?;
+            state.run_tick(0.05).await;
+        }
+    }
+    let corpse = state
+        .apply_command(GameCommand::ExecuteDowned {
+            attacker: bob,
+            victim: ann,
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    assert!(corpse.is_some(), "her corpse and gear stay where she fell");
+    assert!(state.world.permadead(ann).is_some());
+    assert!(state.world.dead(ann).is_some(), "her ghost");
+    assert_eq!(
+        state.apply_command(GameCommand::Resurrect { mobile: ann }),
+        Err(CommandRejection::Failed),
+        "dead for good"
+    );
+    state.run_tick(0.05).await;
+
+    let source = state
+        .db
+        .as_ref()
+        .ok_or("a database")?
+        .load_replay()
+        .map_err(|e| e.to_string())?
+        .ok_or("a checkpoint")?;
+    let rules = CommandRules {
+        terrain: None,
+        spawn: state.config.spawn,
+        tick: 0,
+    };
+    let (report, world) = replay(&source, rules)?;
+    assert_eq!(report.divergence, None, "{report}");
+    assert_eq!(world.snapshot(), state.world.snapshot());
+    Ok(())
+}
+
+#[tokio::test]
+async fn without_explorers_a_lethal_blow_still_kills() -> Result<(), String> {
+    let mut state = explorers_shard(false)?;
+    let (ann, bob) = ann_and_bob(&mut state)?;
+    state.enlist_explorer(ann);
+    assert!(!state.world.is_explorer(ann), "the shard enlists nobody");
+    let corpse = state
+        .apply_command(GameCommand::Strike {
+            attacker: bob,
+            defender: ann,
+            damage: 10_000,
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    assert!(corpse.is_some());
+    Ok(())
+}
