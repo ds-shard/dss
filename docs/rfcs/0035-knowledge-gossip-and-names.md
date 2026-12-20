@@ -59,7 +59,7 @@ A **descriptor** is computed from the current look alone and never stored:
 - for a covered look, **the covering**: `um elfo de armadura de placas`, `uma humana mascarada`;
 - for a face look, **one or two salient worn items** by layer order (cloak or robe, then armour, then hat), with their colour words: `um elfo de manto azul`.
 
-It is short on purpose: it must fit a name label above a head. Its words come from a string table per language. Which language each viewer gets is an open question.
+It is short on purpose: it must fit a name label above a head. Its words come from the shard's string table, in the shard's language (Portuguese), like every other text the shard writes.
 
 ### 4. One label function decides every name a viewer receives
 
@@ -176,7 +176,6 @@ At the target (100 players, 1,100 mobiles): about 100 players × about 200 known
 
 ## Open questions
 
-- **Descriptor language:** the descriptor is text the server writes (`um elfo de manto azul`). It can be one language for the whole shard, or each viewer's own language, taken from the language the client reports (`0xBF` subcommand `0x0B`). Since labels are already built per viewer, per-viewer language costs little.
 - **`KNOWN_MURDERS`:** red after one known murder, or more?
 - **How coarse looks are:** which items count as covering, and how many hue families there are.
 - **`SIGNATURE_SHARE`** and the window of the moving average.
