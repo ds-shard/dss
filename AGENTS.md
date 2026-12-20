@@ -13,9 +13,9 @@ Per-crate `crates/<crate>/AGENTS.md` files carry local hard facts and take **pre
 
 | Area | Settled Decision | Reference |
 | :--- | :--- | :--- |
-| Language & ECS | Rust (Edition 2024) + `flecs_ecs` (Flecs v4 C core) | [RFC-0001](docs/rfcs/0001-ecsr-not-a-tree-architecture.md) |
+| Language & ECS | Rust (Edition 2024) + `flecs_ecs` (Flecs v4 C core) from the project's own Flecs-Rust fork, pinned by commit | [RFC-0001](docs/rfcs/0001-ecsr-not-a-tree-architecture.md), [RFC-0034](docs/rfcs/0034-flecs-rust-fork.md) |
 | Domain Philosophy | **ECSR ("Not-a-Tree")**: Entity-Entity relationships (`ContainedIn`, `EquippedOn`, `InFacet`, `ControlledBy`, `HostileTo`, `IsA` prefabs) instead of OOP class inheritance | [RFC-0001](docs/rfcs/0001-ecsr-not-a-tree-architecture.md) |
-| Target Client | ClassicUO and wire-compatible UO clients (modern 7.0.x+ primary, legacy handshake supported) | [RFC-0002](docs/rfcs/0002-uo-network-protocol-quirks.md) |
+| Target Client | ClassicUO and its forks, and GUO; unencrypted, from client 7.0.18 | [RFC-0036](docs/rfcs/0036-clients-served.md) |
 | Network Runtime | `tokio` async TCP with `TCP_NODELAY = true`, channel-bridged to deterministic ECSR tick loop | [RFC-0002](docs/rfcs/0002-uo-network-protocol-quirks.md) |
 | Automation & Merge | Local `/check` === `cargo xtask check` === `ci.yml`; autonomous merge via `land` label + auditable waivers | [RFC-0003](docs/rfcs/0003-agent-governance-and-land.md) |
 | Design Pillars | Procedural worlds (streaming + offline), rootless ECSR, AI/ML/JEV actors behind one `GameCommand → ObservationDigest` bus, material physics (no item-vs-item branches), flat-ontology actants, op-log deep time, legible AI causality | [RFC-0006](docs/rfcs/0006-design-pillars.md) |
@@ -75,7 +75,7 @@ Every crate listed here MUST have its own `crates/<name>/AGENTS.md`.
 - Toolchain: run everything inside `nix develop` (outside it, builds fail with `linker cc not found`).
 - Full gate (mirrors CI): `cargo xtask check` — runs, in order: guards → `cargo fmt --all -- --check` → `cargo clippy --workspace --all-targets -- -D warnings` → `cargo test --workspace` → `cargo doc --workspace --no-deps` → smoke. Re-run only the failing step while iterating.
 - Gate without the TCP smoke: `cargo xtask check --skip-smoke`
-- Guards only (fast, <1s): `cargo xtask guards` — `CLAUDE.md` is exactly `@AGENTS.md`; doc budgets (root `AGENTS.md` ≤ 20 KiB, crate `AGENTS.md` ≤ 8.8 KiB); every §2 crate is a workspace member with its own `AGENTS.md`; §2 dependency boundaries; no `HashMap`/`HashSet` in `uo-ecsr`/`uo-world` (RFC-0008); no Rust source file past 2,000 lines (older ones have ceilings that only go down); the agent git-guard hook self-tests, `.gitignore` hygiene, and agent config validation (`.agents/hooks.json`, `.claude/settings.json`, `.agents/agents/`). A new crate needs its §2 row, its `AGENTS.md` and its workspace entry in the same change.
+- Guards only (fast, <1s): `cargo xtask guards` — `CLAUDE.md` is exactly `@AGENTS.md`; doc budgets (root `AGENTS.md` ≤ 20 KiB, crate `AGENTS.md` ≤ 8.8 KiB); every §2 crate is a workspace member with its own `AGENTS.md`; §2 dependency boundaries; no `HashMap`/`HashSet` in `uo-ecsr`/`uo-world` (RFC-0008); no Rust source file past 2,000 lines (older ones have ceilings that only go down); `docs/rfcs/` keeps its own rules (one file and one index row per number, none skipped, statuses as in the index, supersessions named on both sides; `docs/rfcs/README.md`); the agent git-guard hook self-tests, `.gitignore` hygiene, and agent config validation (`.agents/hooks.json`, `.claude/settings.json`, `.agents/agents/`). A new crate needs its §2 row, its `AGENTS.md` and its workspace entry in the same change.
 - One crate / one test: `cargo test -p <crate>` / `cargo test -p <crate> <test_name_substring>`
 - End-to-end wire smoke test: `cargo xtask smoke`
 - Compare two revisions under load (RFC-0022): `cargo xtask perf --base <rev> [--head <rev>] [--scenario smoke|town|items|shard] [--repeat n]` — builds both, alternates runs and writes a Markdown table to `target/perf/runs/<time>/report.md`. On a PR, the `perf` label runs it in CI.

@@ -1,0 +1,256 @@
+# =============================================================================
+# notatree-uo — Dados estruturados do Game Design Document (v0.3.0-living)
+# Edite este arquivo para atualizar metas, pilares, cronograma de portais,
+# essências, bestiário, frentes reclassificadas, riscos, perguntas abertas,
+# glossário, rastreabilidade e histórico sem alterar o layout Typst.
+# Fonte normativa primária: RFC-0033 (0033-rafdonia-labyrinth-vertical-slice.md)
+# =============================================================================
+
+[meta]
+title = "notatree-uo"
+subtitle = "Ilha de Rafdonia, Labirinto de Dois Portais & Ontologia ECRS"
+doc_kind = "Documento de Game Design"
+tagline = "Um mundo insular compacto e sistêmico — onde exploradores, guildas, contratos, pedras mágicas, essências, biomas de miasma e espíritos compartilham a mesma ontologia e toda ação deixa rastro no tempo."
+version = "0.4.2-living"
+date = "2026-12-19"
+date_display = "Dezembro de 2026"
+status = "Edição Viva (RFC-0033)"
+snapshot_ref = "RFC-0033 · main@2168c1f"
+owner = "Projeto notatree-uo"
+repo = "notatree-uo"
+
+[targets]
+players_online = "100"
+mobiles_world = "1.100"
+thinking_minds = "~200"
+prominent_heroes = "3–4"
+tick_rate_hz = "20 Hz"
+tick_budget_ms = "50 ms"
+history_retention = "≥ 7 dias"
+rafdonia_size = "2400×2400"
+rafdonia_cells = "90.000"
+
+[pillars_simulation]
+items = [
+  { id = "B1", name = "Química e Física Multiplicativas", summary = "Propriedades materiais ortogonais (inflamável, condutivo, frágil, blindagem) substituem puzzles roteirizados. Zero branches item-vs-item.", ref = "BotW · Noita · BG3" },
+  { id = "B2", name = "Polities de Ontologia Plana", summary = "Humanos, animais, documentos, instituições e espíritos são actantes equivalentes. Leis, impostos e dívidas têm lastro físico roubável e forjável.", ref = "Latour · Deleuze" },
+  { id = "B3", name = "Fluxo Contínuo + Tempo Profundo", summary = "Tempo real cinético e sem pausa tática. História em op-log (≥ 1 semana), Pedra-Fragmento forense e rewind como verbo diegético.", ref = "outl.app op-log" },
+  { id = "B4", name = "Mundo Espelho Quântico", summary = "Reino paralelo congruente com matéria invertida e espíritos entrelaçados. Zero arte extra: LUT, contorno Sobel e shader de fase.", ref = "Dishonored 2 · Outer Wilds" },
+  { id = "B5", name = "Agência em Camadas e Legibilidade", summary = "Centenas de móbiles baratos alimentam um elenco homeostático de heróis, vilões e crises. Toda decisão de IA emite signo diegético e registro causal.", ref = "Apofenia legível" },
+  { id = "B6", name = "Headless, Declarativo e MCP-Nativo", summary = "Simulação sem acoplamento a GPU/UI, descrita em dados declarativos e jogável ponta a ponta pelo mesmo barramento GameCommand → ObservationDigest.", ref = "CLI · MCP · RL" },
+]
+
+[pillars_engineering]
+items = [
+  { id = "A1", name = "Fundações Procedurais", summary = "Terreno é dado, não asset fixo. Geração por streaming e atualização offline compartilham o mesmo seam (LandStore / StaticsStore)." },
+  { id = "A2", name = "ECSR Rizomático (Sem Árvore)", summary = "Não há objeto-raiz, árvore de mundo ou classe deus. Tudo (itens, monstros, essências, distritos, documentos) é entidade ligada por relações." },
+  { id = "A3", name = "Desenvolvimento Agêntico", summary = "Um dono por crate, AGENTS.md fractal, catracas mecânicas e paridade local = CI para times humanos e de agentes." },
+  { id = "A4", name = "Automação Governada", summary = "Integração via label land, waivers auditáveis e playbooks. Tudo o que um revisor checa duas vezes vira guarda em cargo xtask guards." },
+  { id = "A5", name = "IA, ML e Jev como Atores", summary = "Deliberação tática e macro-estratégia dirigidas por LLMs, ML e Jev fora do tick, sempre agnósticas de modelo e pelo mesmo barramento." },
+]
+
+[anti_pillars]
+items = [
+  { no = "Sandbox genérico em Felucca (29 M tiles)", instead = "Atol compacto de Rafdonia (2400×2400, núcleo murado ~1200×1200) e andares densos do Labirinto (RFC-0033 §1)." },
+  { no = "Ressurreição gratuita em Ankh", instead = "Bolsa de segurança com 3 cargas de desmaio (Downed, 45 s) e morte permanente na 4ª queda (RFC-0033 §6)." },
+  { no = "Oito círculos de magia OSI", instead = "Ativas de Essência, Magia de Espírito (Elfos) e Feitiços da Torre sobre a mesma base de cast (RFC-0033 §7)." },
+  { no = "Matrizes roteirizadas item-vs-item", instead = "Forças físicas, corrosão de miasma e propriedades materiais ortogonais (B1)." },
+  { no = "Flags globais para lei, imposto ou posse", instead = "Relações ECSR lastreadas por escrituras, contratos, selos e Pedra-Fragmento (B2)." },
+  { no = "IA caixa-preta mudando o mundo em silêncio", instead = "Comandos logados com CausalRecord, digest hash e signo visível no jogo (B5)." },
+  { no = "Automação opaca no cliente (auto-loot, scripts)", instead = "Agentes visíveis, limitados e auditados pelo servidor (RFC-0017 §4)." },
+]
+
+[design_tensions]
+items = [
+  { tension = "Identidade UO clássico vs. Loop D&S", arbitration = "Preserva-se o tato clássico (skills contínuas por uso, montarias, taming, crafting, combate pré-AOS); substituem-se Ankh, ouro genérico e 8 círculos OSI por Downed/Permadead, Pedras Mágicas e Essências (RFC-0033 §7)." },
+  { tension = "Ontologia ECSR vs. Dados somente-leitura", arbitration = "Estruturas ainda estáticas da fundação main (regiões, portas, teleporters de 0024-a-world-to-walk) nascem como tabelas read-only e migram para entidades assim que trancas, impostos ou crises dependerem delas." },
+  { tension = "Determinismo / Replay vs. IA não determinística", arbitration = "Combate síncrono (Camada 0, 20 Hz) nunca espera IA; modelos assíncronos (Camadas 1–2) entram apenas como GameCommand logado com based_on_tick e CausalRecord. Replay nunca chama modelos." },
+  { tension = "Isolamento epistêmico vs. Justiça urbana", arbitration = "No Labirinto não há notoriedade nem guardas automáticos (Invariante 5). Traições exigem prova física (ClaimRecord), testemunha ou transcrição de FragmentStone para repercutir em Rafdonia." },
+  { tension = "Miasma contínuo vs. Estação legível fixa", arbitration = "O perímetro WitchMiasma opera continuamente como bioma actante (90.000 células em 2400×2400); já a estação global permanece fixa (RFC-0033 main) até que project_block preserve leitura de terreno." },
+]
+
+[mda]
+rows = [
+  { mechanic = "Dois Portais (Azul x..x+10 · Vermelho x+50..x+60)", dynamic = "Corrida de pioneiros contra maré tardia na mesma instância exaurida", aesthetic = "Tensão · Estratégia Social" },
+  { mechanic = "Downed (3 cargas) + Permadead (4ª queda)", dynamic = "Resgates de party, saque oportunista, golpe de misericórdia e retorno à Estalagem", aesthetic = "Risco Real · Desafio" },
+  { mechanic = "Essências (devir-monstro) + FirstKill + Skills", dynamic = "Exploração de espécies inéditas, doma de essências e builds horizontais", aesthetic = "Descoberta · Expressão" },
+  { mechanic = "Pedras Mágicas + Imposto Anual (30 d reais)", dynamic = "Logística de peso, câmbio, tributação cívica e dívidas lastreadas em contratos", aesthetic = "Economia Viva · Intriga" },
+  { mechanic = "Isolamento epistêmico + FragmentStone", dynamic = "Crimes impunes no escuro, perícias forenses sobre o op-log e julgamentos em Rafdonia", aesthetic = "Mistério · Drama Moral" },
+  { mechanic = "Perímetro Cinza (WitchMiasma) + Química B1", dynamic = "Corrosão real de equipamento exposto, exílio em Bipron e barreiras de contenção", aesthetic = "Atmosfera · Sobrevivência" },
+  { mechanic = "ECSR + Tiers + Promoção/Demoção + Chronicler", dynamic = "Ascensão de heróis e crises, livros históricos e novas instituições emergentes", aesthetic = "Narrativa Emergente" },
+]
+
+[portal_schedule]
+rows = [
+  { mark = "Abertura Azul", rel_time = "x", rel_tick = "0", event = "Portal Azul (primário) abre na Praça Dimensional", dynamic = "Pioneiros entram com janela cheia (~2 h), spawns intactos e corrida ao monumento central e ao 2º andar." },
+  { mark = "Fechamento Azul", rel_time = "x + 10 min", rel_tick = "12.000", event = "Portal Azul fecha", dynamic = "Janela inicial encerrada; quem ficou em Rafdonia prepara suprimentos ou aguarda a maré tardia." },
+  { mark = "Abertura Vermelha", rel_time = "x + 50 min", rel_tick = "60.000", event = "Portal Vermelho (tardio) abre para a mesma instância", dynamic = "Entrantes têm 1 h de desvantagem, mas chegam a um andar mapeado com pioneiros cansados e carregados." },
+  { mark = "Fechamento Vermelho", rel_time = "x + 60 min", rel_tick = "72.000", event = "Portal Vermelho fecha", dynamic = "Última hora de sobrevivência, disputa pelos portais de descida (2º andar) e abertura de fendas." },
+  { mark = "Expulsão do 1º Andar", rel_time = "x + 120 min", rel_tick = "144.000", event = "1º andar fecha e expulsa sobreviventes à Praça", dynamic = "Quem desceu ao 2º andar segue até x + 180 min; corpos e itens deixados no 1º andar somem no reset." },
+]
+
+[essences_colors]
+rows = [
+  { name = "Branca", swatch = "#ECE9E0", stroke = "#9D9587", role = "Cor de essência (EssenceColor::White) — espectro base de atribuição e passiva/ativa." },
+  { name = "Amarela", swatch = "#D4AF5A", stroke = "#8F6B2E", role = "Cor de essência (EssenceColor::Yellow) — composição de build conforme espécie e grau." },
+  { name = "Vermelha", swatch = "#A84A42", stroke = "#7D2B24", role = "Cor de essência (EssenceColor::Red) — distinta da cor do portal; catálogo fino a detalhar." },
+  { name = "Verde", swatch = "#4F7A61", stroke = "#2E5E47", role = "Cor de essência (EssenceColor::Green) — ex.: prefab ilustrativo Essence_Goblin_Green (RFC-0033 §3)." },
+  { name = "Preta", swatch = "#2C2926", stroke = "#1E1B18", role = "Cor de essência (EssenceColor::Black) — integra o conjunto de 7 cores previstas na RFC-0033." },
+  { name = "Azul", swatch = "#3D6280", stroke = "#234561", role = "Cor de essência (EssenceColor::Blue) — integra o conjunto de 7 cores previstas na RFC-0033." },
+  { name = "Arco-Íris", swatch = "#8F6B2E", stroke = "#234561", role = "Essência de Guardião (is_guardian): única capaz de habilitar todas as 4 ativas (active_ids)." },
+]
+
+[bestiary_f1]
+rows = [
+  { name = "Goblin", where = "1º andar (Labirinto)", traits = "Veneno (frente 12); exemplo de prefab Essence_Goblin_Green; drop de Pedras, partes e essência." },
+  { name = "Gnomo", where = "1º andar (Labirinto)", traits = "Uma das 4 espécies-base do 1º andar; alimenta FirstKill e curva de ressonância de drop." },
+  { name = "Ghoul", where = "1º andar (Labirinto)", traits = "Espécie-base do 1º andar; drop de MagicStone, partes e EssenceDrop." },
+  { name = "Lobo-lâmina", where = "1º andar (Labirinto)", traits = "Espécie-base do 1º andar; ameaça rápida para pioneiros e maré tardia." },
+  { name = "Deathfiend (Grau 8)", where = "1º andar (elite)", traits = "Encontro de grau elevado previsto no vertical slice; recompensa de grau 8 (~100 pedras)." },
+  { name = "Fauna da ilha", where = "Anel silvestre (Rafdonia)", traits = "Montarias e bestas de carga (pack animals) para logística da ilha e andares abertos (2º/5º)." },
+  { name = "Basilisco & Golem de Pedra", where = "Andares / referência §7", traits = "Justificam manter estados clássicos: limiar de Corpo e paralisia (frente 12)." },
+]
+
+[tiers]
+rows = [
+  { tier = "Inert", who = "Animais comuns, figurantes, guardas estáticos", wakes = "Nunca", models = "Apenas regras", budget = "Nenhum", narrative = "Pode ser promovido se algo extraordinário o atingir (ex.: sobreviver a um guardião)." },
+  { tier = "Common", who = "Maior parte dos moradores de Rafdonia", wakes = "Evento extraordinário", models = "1 decisão Jev", budget = "Muito raro (teto/shard)", narrative = "Rotina diária; interrompe o hábito e decide uma vez diante do incomum." },
+  { tier = "Notable", who = "Oficiais, mercadores, capitães, sacerdotes", wakes = "Eventos relevantes", models = "Jev", budget = "~1 chamada Jev/janela", narrative = "Reage ao que afeta a si e ao coletivo onde exerce papel." },
+  { tier = "Prominent", who = "3–4 heróis do shard e crises ativas", wakes = "Eventos + cadência", models = "Jev, ML, LLM (planos)", budget = "~20 Jev + replans LLM", narrative = "Elenco central das crônicas; homeostase preservada em torno de 3–4 heróis." },
+  { tier = "Slow", who = "Coroa de Rafdonia, Guilda, Torre, Bioma de Miasma, deuses", wakes = "Cadência agregada", models = "Qualquer (incl. LLM)", budget = "Rico, ~1×/mês (jogo)", narrative = "Decide a partir de agregados (coesão, riqueza, ameaça) e age por agentes; sujeito a promoção e demoção." },
+  { tier = "Chronicler", who = "Cronistas e arautos do shard", wakes = "Nova história no op-log", models = "LLM (WAL sidecar)", budget = "Por entrada de crônica", narrative = "Registra expedições Azuis/Vermelhas, Permadeads, crises e julgamentos em livros físicos." },
+]
+
+[parity_reclassified]
+rows = [
+  { n = "1", name = "Feedback de combate", decision = "Manter", prio = "P0", main_status = "Entregue (main)", role = "Base tátil de combate e telegrafia clara de desmaio e morte." },
+  { n = "2", name = "Regeneração e HP de criaturas", decision = "Manter", prio = "P0", main_status = "Entregue (main)", role = "Regen de HP, Stamina e SoulPower + vida e grau dos monstros." },
+  { n = "3", name = "Ganho de skills e atributos", decision = "Adaptar", prio = "P0", main_status = "Entregue (base)", role = "Skills contínuas por uso (maestria vertical) + nível por FirstKill/Feitos; somar Essence Taming e Harvesting." },
+  { n = "4", name = "Armas e armaduras", decision = "Manter", prio = "P0", main_status = "Entregue (base)", role = "Patamares materiais (Aço → Lythinium → Irídio → Mithril) sobre MaterialProps." },
+  { n = "5", name = "Criaturas e loot", decision = "Adaptar", prio = "P0", main_status = "Em progresso", role = "Goblin, gnomo, ghoul, lobo-lâmina, Deathfiend (grau 8) e fauna; drops de MagicStone, partes e EssenceDrop." },
+  { n = "6", name = "Ouro, banco e peso", decision = "Adaptar", prio = "P0", main_status = "Entregue (ouro)", role = "Moeda passa a MagicStone pesada (câmbio na Casa de Câmbio) + cofres físicos iron_lockbox além do banco." },
+  { n = "7", name = "NPCs humanos e mercadores", decision = "Adaptar", prio = "P1", main_status = "Parcial (+ PR #131)", role = "Casa de Câmbio, Oficial da Guilda, Ferreiro, Alquimista, Estalajadeiro e Sacerdote do Templo." },
+  { n = "8", name = "Target cursor e uso de itens", decision = "Manter", prio = "P0", main_status = "Entregue (main)", role = "Ativas de essência, bandagens/reanimação de Downed, FragmentStone, coleta e portas/portais." },
+  { n = "9", name = "Magia", decision = "Substituir", prio = "P1", main_status = "Planejado", role = "Corta 8 círculos OSI; reusa cast/interrupção/0x70/0xC0 para Ativas de Essência, Magia de Espírito e Torre." },
+  { n = "10", name = "Portas, viagem, luz e clima", decision = "Adaptar", prio = "P0", main_status = "Entregue (base)", role = "Prioriza Portais Azul/Vermelho, portas, luz 0x4E = 10 tiles no labirinto e corte cinza do Miasma." },
+  { n = "11", name = "Notoriedade e guardas", decision = "Adaptar", prio = "P1", main_status = "Entregue (base)", role = "Ativos apenas em Rafdonia; Labirinto isolado (provas físicas, testemunha ou FragmentStone)." },
+  { n = "12", name = "Estados: veneno e paralisia", decision = "Manter", prio = "P1", main_status = "Em andamento (PR)", role = "Essencial para goblins (veneno), basiliscos (limiar de Corpo) e Golem de Pedra (paralisia)." },
+  { n = "13", name = "Montarias e doma (taming)", decision = "Manter", prio = "P1", main_status = "Em andamento (PR)", role = "Central em Rafdonia, bestas de carga (pack animals), andares abertos (2º/5º) e contratos." },
+  { n = "14", name = "Troca segura e grupos (party)", decision = "Manter", prio = "P0", main_status = "Em andamento (PR)", role = "Crítico para divisão/leilão de essências, reanimação de Downed e expedições coordenadas." },
+  { n = "15", name = "Coleta e manufatura (craft)", decision = "Manter", prio = "P1", main_status = "Em andamento (PR)", role = "Forja de patamares, Alquimia (Água Mágica, antídotos, comida), Escribas (selos/livros) e cofres." },
+  { n = "—", name = "Ressurreição em Ankh (RFC-0023 §6)", decision = "Cortar", prio = "—", main_status = "Presente na main", role = "Substituída por Downed (3 cargas regeneráveis) e Permadead na 4ª queda." },
+]
+
+[capabilities]
+rows = [
+  { bit = 0, name = "ui_tree", meaning = "Renderiza UI rica declarativa do servidor (essências, portais/leilão, crônicas)." },
+  { bit = 1, name = "map_defs", meaning = "Aceita definições dinâmicas de faceta e tamanho (0x10) — Rafdonia e andares." },
+  { bit = 2, name = "patches", meaning = "Baixa patches endereçados por conteúdo de dados do cliente." },
+  { bit = 3, name = "skills_ext", meaning = "Suporta ids de skill ≥ 58 (Essence Taming, Harvesting, até 255)." },
+  { bit = 4, name = "view_ext", meaning = "Suporta alcance de visão acima de 18 tiles (alvo 24–32)." },
+  { bit = 5, name = "unicode_names", meaning = "Aceita pacotes de nomes Unicode além dos 30 bytes Latin-1." },
+  { bit = 6, name = "agent_surface", meaning = "Expõe estado e comandos para um agente local." },
+  { bit = 7, name = "slots_ext", meaning = "Aceita mais de 7 slots de personagem na tela de seleção." },
+]
+
+[risks]
+rows = [
+  { id = "R-01", risk = "Latência / custo de LLMs e Jev", level = "Alto", mitigation = "Broker fora do tick (uo-mind), filas limitadas, tetos rígidos por janela e degradação LLM → Jev → Rules." },
+  { id = "R-02", risk = "Explosão de tabelas / tick > 50 ms", level = "Alto", mitigation = "DontFragment + CachedQueries + observers efêmeros + PendingCommands + RFC-0022 contínuo." },
+  { id = "R-03", risk = "Apofenia confusa (IA parecer aleatória)", level = "Médio", mitigation = "CausalRecord obrigatório + signos diegéticos + auditoria via WAL sidecar." },
+  { id = "R-04", risk = "Griefing ou fraude quebrando instituições", level = "Médio", mitigation = "Curva de escrutínio de selos, cofres blindados, guardas em Rafdonia e Pedra-Fragmento forense." },
+  { id = "R-05", risk = "Divergência de replay ou estado não logado", level = "Alto", mitigation = "Nenhuma mutação fora de PendingCommands/apply_command; coleções ordenadas e testes de equivalência." },
+  { id = "R-06", risk = "Inflação econômica e estagnação", level = "Médio", mitigation = "Taxa no Templo, imposto anual (30 d reais), corrosão por miasma e reset dos andares 1–5." },
+  { id = "R-07", risk = "Crescimento do op-log em disco", level = "Médio", mitigation = "Compactação após janela de 7 dias; campos contínuos de terreno derivados de checkpoints." },
+  { id = "R-08", risk = "Perda de identidade pela paridade OSI", level = "Baixo", mitigation = "Corte explícito na RFC-0033 §7 (sem 8 círculos OSI, sem Ankh, sem Felucca 29 M tiles)." },
+  { id = "R-09", risk = "Atrito de permadeath / griefing em Downed", level = "Alto", mitigation = "3 cargas regeneráveis, perda de alvo por criaturas comuns, cast interrompível de 5 s em ExecuteDowned e Bestiário opcional." },
+  { id = "R-10", risk = "Camp de Portal Vermelho / assimetria", level = "Médio", mitigation = "Chegada aleatória opcional (PortalGate::random_arrival), desvantagem de 1 h no relógio e isolamento apenas até haver prova." },
+  { id = "R-11", risk = "Refatoração dos god-files (lib.rs / world.rs)", level = "Médio", mitigation = "Fase 0 dedicada a fatiar uo-world/src/lib.rs (8.183 linhas) e uo-ecsr/src/world.rs (5.920 linhas) sob cargo xtask perf." },
+]
+
+[open_questions]
+rows = [
+  { id = "OQ-1", topic = "Duração do dia e do mês no jogo", impact = "Resolvida pela RFC-0033 §2: Rafdonia = 2 h/dia e 2,5 d/mês (ano = 30 d reais); Labirinto = 18 min/dia (6,67×).", owner = "RFC-0033 §2", status = "Entregue" },
+  { id = "OQ-2", topic = "Dimensão e silhueta de Rafdonia", impact = "Decidido: ilha 2400×2400 (90.000 células 8×8, ~11 MB) e núcleo murado ~1200×1200 com silhueta do Recife (rios, ilhas e pontes).", owner = "Owner · RFC-0033 §1", status = "Decidida" },
+  { id = "OQ-3", topic = "Semântica exata de ExecuteDowned", impact = "Decidida: drena exatamente 1 carga (em 0, Permadead); cooldown individual por vítima de 24 h reais.", owner = "Owner · RFC-0033 §6", status = "Decidida" },
+  { id = "OQ-4", topic = "Bestiário de conta após Permadead", impact = "Se o conhecimento de espécies e a curva de ressonância sobrevivem à morte permanente na mesma conta.", owner = "Owner / RFC-0033 §6", status = "Aberta" },
+  { id = "OQ-5", topic = "Âncora de expulsão dos andares 2+", impact = "Decidida: ancorada no início do ciclo, igual para todos (2º andar x + 3h00, 3º andar x + 4h30).", owner = "Owner · RFC-0033 §2", status = "Decidida" },
+  { id = "OQ-6", topic = "Curva de essências (p0, K) e vagas/nível", impact = "Calibração de P(n) = p0·(1 + n/K), custo em SoulPower e limite de vagas por nível em ExplorerProgress.", owner = "Design / Balance", status = "Aberta" },
+  { id = "OQ-7", topic = "Imposto anual e penalidade de inadimplência", impact = "Decidida: taxa fixa (~2–3 expedições), só para ativos, graça de 2,5 d reais, Coroa ajusta ±30%; inadimplência gradual sem perda de personagem.", owner = "Owner · RFC-0033 §9", status = "Decidida" },
+  { id = "OQ-8", topic = "Promoção/demoção e emergência institucional", impact = "Critérios para promover/rebaixar entidades das Camadas 1–2 e fundar ou dissolver novas instituições.", owner = "Owner / RFC-0033 §5", status = "Aberta" },
+  { id = "OQ-9", topic = "Escolha dos heróis iniciais e intervenção divina", impact = "Como o elenco Prominent (3–4) é semeado e qual o limite/custo de ação direta das mentes Slow.", owner = "Owner / Narrativa", status = "Aberta" },
+  { id = "OQ-10", topic = "Jogadores no elenco Prominent", impact = "Se um jogador pode ascender aos olhos do mundo e como os móbiles ao redor reagem.", owner = "Owner / Social", status = "Aberta" },
+  { id = "OQ-11", topic = "UX diegética do rewind e fala no op-log", impact = "Como evocar/perceber bifurcação temporal (RFC-0008 f4d) e se falas 0xAD alimentam mentes e crônicas.", owner = "Design / Cliente", status = "Aberta" },
+  { id = "OQ-12", topic = "Estudo RFC-0024 (fine_move / HPA* / PIBT)", impact = "Adoção opcional de uohd 22×22 (bit 8) e pilha evolutiva de pathfinding; tamanho de célula 8×8 vs 16×16.", owner = "Engenharia", status = "Benchmark" },
+  { id = "OQ-13", topic = "Colisão tripla de numeração RFC-0033", impact = "Há três arquivos 0024 (rafdonia Accepted, a-world-to-walk Proposed, fine-movement Suggested); renumerar ao integrar.", owner = "Governança / Docs", status = "Aberta" },
+  { id = "OQ-14", topic = "Migração da base main (ouro/ankh → Pedras/Downed)", impact = "Estratégia de transição das frentes já entregues na main@2168c1f para as regras da RFC-0033.", owner = "Engenharia / Fase 1", status = "Aberta" },
+]
+
+[experiment_0001]
+rows = [
+  { branch = "Baseline (tick = 1)", claims = "1.800 gp", cohesion = "607", wealth = "800", marks = "0", spirit = "Latent (0)", books = "—" },
+  { branch = "A: Exposto + Incêndio (Thermal 500)", claims = "0 gp", cohesion = "401", wealth = "0", marks = "Ash 1 · Scorch 1", spirit = "Ruptured (950)", books = "11" },
+  { branch = "B: Iron Lockbox + Incêndio (Thermal 500)", claims = "1.800 gp", cohesion = "533", wealth = "800", marks = "0", spirit = "Latent (0)", books = "—" },
+  { branch = "C: Falsificação (sem fogo)", claims = "—", cohesion = "—", wealth = "—", marks = "0", spirit = "Resonant (350)", books = "7" },
+]
+
+[glossary]
+rows = [
+  { term = "Actante", def = "Qualquer entidade capaz de gerar efeito em uma rede: pessoa, animal, documento, imposto, bioma, crise ou espírito (B2)." },
+  { term = "Anel Cinza (WitchMiasma)", def = "Bioma actante externo de Rafdonia (incl. Bipron). Acima de MIASMA_GREY_THRESHOLD ativa filtro cinza, reduz luz e corrói itens expostos." },
+  { term = "Apofenia legível", def = "Princípio pelo qual jogadores inferem causas reais porque cada decisão de IA deixa signo diegético e registro causal." },
+  { term = "Bipron", def = "Zona de exílio situada no perímetro cinza externo de Rafdonia (RFC-0033 §1)." },
+  { term = "CausalRecord", def = "Metadado anexado a cada comando de IA (provedor, release fixada, pergunta, hash do digest e distribuição/resumo)." },
+  { term = "Coletivo", def = "Entidade social (Coroa, Guilda, Torre, clã, vila) que agrega membros por relação e mantém métricas lentas." },
+  { term = "Crise", def = "Entidade de macro-escala com ciclo de vida (semente, escalada, auge, resolução, rescaldo), território, agentes e plano lento." },
+  { term = "CycleEntry", def = "Registro que marca em qual ciclo e portal (Blue ou Red) um personagem entrou no 1º andar do Labirinto." },
+  { term = "DontFragment", def = "Marcação Flecs para relações densas N-para-N (Knows, Opinion, Owes, FirstKill, SpeciesKills) sem explodir tabelas." },
+  { term = "Downed", def = "Estado de desmaio por 45 s (900 ticks) após queda com knockout_charges > 0; vulnerável a saque e ExecuteDowned (5 s)." },
+  { term = "ECSR", def = "Entity-Component-System-Relationships ('Not-a-Tree'): relações de primeira classe no lugar de herança OOP." },
+  { term = "Essência (devir-monstro)", def = "Entidade absorvida em relação AbsorbedEssence (7 cores, graus 9–1) que concede 1 passiva e ativas pagas em SoulPower." },
+  { term = "Fenda (Rift)", def = "Faceta efêmera aberta naturalmente ou por oferenda no monumento central (ex.: Cidadela Sangrenta); fecha ao abater o Guardião." },
+  { term = "FirstKill", def = "Relação DontFragment (Explorer, FirstKill, SpeciesPrefab) que concede XP de nível na primeira morte de uma espécie." },
+  { term = "FragmentStone", def = "Pedra-Fragmento forense com cargas limitadas que consulta uma janela do op-log (InspectFragmentStone) em modo somente-leitura." },
+  { term = "GameCommand", def = "Intenção tipada e serializável aplicada ao barramento único do servidor. Fonte de causalidade do op-log." },
+  { term = "Jev", def = "Modelo 'Sistema 1' da TypeSafe que responde perguntas tipadas com probabilidades calibradas (RFC-0011, RFC-0018)." },
+  { term = "MagicStone", def = "Pedra Mágica que substitui o ouro genérico como moeda pesada (grau 9 ≈ 20, grau 8 ≈ 100, grau 7 ≈ 500)." },
+  { term = "ObservationDigest", def = "Recorte somente-leitura e limitado, endereçado por Serial, entregue a uma mente acordada sem tocar no Flecs." },
+  { term = "Op-log", def = "Razão append-only em SQLite WAL contendo comandos (causalidade) e fatos (estado) para recuperação, forense e branches." },
+  { term = "Permadead", def = "Morte permanente na 4ª queda (knockout_charges == 0): substitui o fantasma ressuscitável em Ankh e entra nas crônicas." },
+  { term = "Planner-in-ECS", def = "Sistemas Flecs (PreUpdate/OnUpdate) que apenas leem tabelas cacheadas e enfileiram GameCommands em PendingCommands." },
+  { term = "Portal Azul / Vermelho", def = "Dois portais na Praça Dimensional que abrem para a mesma instância do 1º andar em x..x+10 min e x+50..x+60 min." },
+  { term = "Projeção", def = "Tradução pura da simulação para pacotes UO, tiles, filtros visuais (miasma/espelho), ui_tree ou JSON/MCP." },
+  { term = "Rafdonia", def = "Ilha/atol compacta (Faceta 0, 2400×2400) com 13 distritos murados (~1200×1200, silhueta do Recife), anel silvestre e Perímetro Cinza." },
+  { term = "SoulPower", def = "Recurso pessoal em ExplorerProgress consumido pelas habilidades ativas de Essência." },
+]
+
+[traceability]
+rows = [
+  { doc = "RFC-0033 (rafdonia)", role = "Vertical slice Accepted (2026-12-18): Rafdonia, Dois Portais, Essências, Permadead, Flecs pleno e 15 frentes reclassificadas", gdd = "Todos (norte)" },
+  { doc = "AGENTS.md", role = "Constituição técnica, invariantes obrigatórios e fronteiras entre crates", gdd = "Referência" },
+  { doc = "docs/rfcs/0001 · 0004", role = "ECSR em Flecs v4 e fronteira entre simulação e projeção de rede", gdd = "Cap. I, VI, VIII" },
+  { doc = "RFC-0006", role = "Pilares de engenharia (A1–A5) e de simulação (B1–B6)", gdd = "Cap. I" },
+  { doc = "RFC-0008", role = "Op-log ledger, relógio de 20 Hz, replays, branches e retenção ≥ 7 d", gdd = "Cap. III, X" },
+  { doc = "RFC-0009", role = "Células de terreno, biomas actantes (WitchMiasma), marcas e projeção", gdd = "Cap. II" },
+  { doc = "RFC-0010 · RFC-0017", role = "UI orientada pelo servidor (ui_tree), capacidades e clientes Dual-Track", gdd = "Cap. VIII" },
+  { doc = "RFC-0015", role = "Skills contínuas por uso, travas e atributos", gdd = "Cap. IV, IX" },
+  { doc = "RFC-0018", role = "Mentes fora do tick, wake queue, digests, orçamentos e DontFragment", gdd = "Cap. V, VI" },
+  { doc = "RFC-0019 · 0020 · 0021", role = "Criaturas, reflexos/temperamentos, itens no chão e containers", gdd = "Cap. IV, IX" },
+  { doc = "RFC-0022", role = "Pipeline de performance em 3 pontos de vista (/proc, shard, bots)", gdd = "Cap. X" },
+  { doc = "RFC-0023", role = "Combate e morte (ressurreição em Ankh §6 cortada pela RFC-0033)", gdd = "Cap. IV, IX" },
+  { doc = "0024-a-world-to-walk*", role = "Proposed (main): regiões read-only, relógio solar, luz, clima, portas, teleporters, moongates", gdd = "Cap. II, IX" },
+  { doc = "0024-fine-movement*", role = "Suggested / não aceito (main): estudo uohd 22×22, 16 direções e pilha HPA*/PIBT", gdd = "Cap. VIII, XI" },
+  { doc = "RFC-0025 · 0026 · 0027", role = "Pilhas/peso/banco, NPCs humanos, notoriedade por observador e guardas (adaptados)", gdd = "Cap. VII, IX" },
+  { doc = "docs/systems-map.md", role = "Mapa de estudo de 19 subsistemas do shard (51 comandos, 10 fatos)", gdd = "Cap. VI, XI" },
+  { doc = "docs/experiments/0001", role = "Prova histórica pré-Rafdonia: incêndio, fraude, miasma e escala 1.137 ent.", gdd = "Cap. V, X" },
+]
+
+[changelog]
+rows = [
+  { version = "0.1.0", date = "2026-12-18", ref = "47baebb", summary = "Estrutura inicial modular em Typst (10 capítulos, data.toml e diagramas nativos)." },
+  { version = "0.2.0-living", date = "2026-12-18", ref = "main@2168c1f", summary = "Sincronização com main (RFC-0033..0027, systems-map.md), correções Typst, FTUE e barras de resiliência." },
+  { version = "0.3.0-living", date = "2026-12-18", ref = "RFC-0033", summary = "Redesign completo em monografia editorial de arquivo (TeX Gyre Pagella 9,8 pt, papel marfim, Booktabs, 12 pranchas) e alinhamento integral à RFC-0033 (Rafdonia, Labirinto de Dois Portais, Essências, Downed/Permadead, Pedras Mágicas, FragmentStone e Flecs v4 pleno)." },
+  { version = "0.4.0-living", date = "2026-12-19", ref = "RFC-0033", summary = "Capítulos VII–XI reescritos para a RFC-0033: economia de Pedras e drenos, isolamento epistêmico e FragmentStone, sinais diegéticos, critérios de saída da Fase 1, telemetria de design e remoção dos capítulos da estrutura antiga." },
+  { version = "0.4.1-living", date = "2026-12-19", ref = "RFC-0033", summary = "Decisões do owner: Rafdonia 2400×2400 com núcleo murado ~1200×1200 (OQ-2 parcial), ExecuteDowned drena 1 carga com cooldown de 24 h por vítima (OQ-3), expulsão ancorada no ciclo (OQ-5) e imposto anual leve (OQ-7)." },
+  { version = "0.4.2-living", date = "2026-12-19", ref = "RFC-0033", summary = "OQ-2 fechada: núcleo murado de Rafdonia com silhueta do Recife." },
+]

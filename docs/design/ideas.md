@@ -10,7 +10,7 @@ Each entry says what the owner asked for, what it could mean, and what it touche
 
 Double-clicking a creature opens a paperdoll of its body and of what it wears and carries: a goblin in a stolen helmet with a looted sword, a troll's club. Monsters already wear items through `EquippedOn` (pillar B1, material physics), so what they wear is real and can be looted, broken or stolen.
 
-- **Touches:** RFC-0010, RFC-0016, RFC-0017, RFC-0035 (descriptors read the same worn items).
+- **Touches:** RFC-0010, RFC-0016, RFC-0017, RFC-0038 (descriptors read the same worn items).
 
 ## Items are the interface
 
@@ -23,9 +23,9 @@ Game and interface features come from items and skills, not from the client for 
 - **North needs a compass, indoors.** Outdoors the sun and the stars may tell north by the time of day; inside a dungeon you need a compass. Other instruments fit the same idea: a clock or an hourglass for the time, a sextant for coordinates.
 - **Skills reveal state.** Skills decide how much a player reads about:
   - **the world:** weather to come, the age of tracks, the quality of an item;
-  - **social life:** opinions, who is linked to whom, and recognizing a covered profile without a signature (RFC-0035);
+  - **social life:** opinions, who is linked to whom, and recognizing a covered profile without a signature (RFC-0038);
   - **oneself:** with Anatomy your hits are a number, without it a word (`ferido`, `à beira da morte`).
-- **Touches:** RFC-0010, RFC-0015, RFC-0016, RFC-0017, RFC-0025, RFC-0035.
+- **Touches:** RFC-0010, RFC-0015, RFC-0016, RFC-0017, RFC-0025, RFC-0038.
 
 ## Fog of war
 
@@ -48,9 +48,9 @@ Many more skills than classic UO's 58, which relate to each other in a web, not 
   - `(AdvancedOf, base)`: an advanced skill that requires its base, and may replace it;
   - `(CombinesInto, result)`: two skills that merge into one past a level.
 - **Attributes can be skills.** Some are trainable and some are not; something in the world can unlock one. A player with the essence of the Demonic Eye could train Vision, which then feeds perception (fog of war, above). Essences are things in the world (items, marks, relations), not a menu choice.
-- **Cartography:** drawing a map of the land you explored, copying a map, joining maps, and maybe forging false ones. Maps are the item that turns on the minimap for their region (above). They can be traded, stolen and wrong, like knowledge in RFC-0035.
+- **Cartography:** drawing a map of the land you explored, copying a map, joining maps, and maybe forging false ones. Maps are the item that turns on the minimap for their region (above). They can be traded, stolen and wrong, like knowledge in RFC-0038.
 - **Caps need rethinking.** RFC-0015's 700.0 total cap was made for 58 skills. With 150+, the cap and the gain odds must be redesigned, likely together with the web (eased learning, merging).
-- **Touches:** RFC-0015, RFC-0017 (§ skills, capability bit 3), RFC-0010, RFC-0035.
+- **Touches:** RFC-0015, RFC-0017 (§ skills, capability bit 3), RFC-0010, RFC-0038.
 
 ## Weapon reach, shown as a subtle circle
 
@@ -65,10 +65,10 @@ Every weapon has a reach, and the client draws it around the player as a subtle 
 | Some short or exotic weapons, and fists | 1 tile |
 | Bows and crossbows | a minimum of 2.5 to 3 tiles, a maximum of 8 to 16 |
 
-- Fractional reach needs positions finer than a tile: the half steps of fine movement (RFC-0024, fine movement and pathfinding).
+- Fractional reach needs positions finer than a tile: the half steps of fine movement (RFC-0031).
 - A minimum range for bows makes closing in a real counter to archers.
 - Reach is a property of the weapon (its kind and maybe its length), not a branch per weapon type (pillar B1).
-- **Touches:** RFC-0023 (combat), RFC-0024 (fine movement), RFC-0017 (drawing the circle).
+- **Touches:** RFC-0023 (combat), RFC-0031 (fine movement), RFC-0017 (drawing the circle).
 
 ## No "chat mode" by default: the keyboard is for shortcuts
 

@@ -1,6 +1,8 @@
 # RFC-0020: Reflexes — Creatures That Notice Players
 
 - **Status:** Accepted (2026-12-12)
+- **Amends:** [RFC-0019](0019-creatures-that-wander.md) §1 and §3 (a creature's `temper`, which a rule counts by; aggressive creatures in the default rules)
+- **Amended by:** [RFC-0027](0027-notoriety-and-guards.md) §7 (a fourth temper, `Guard`)
 - **Owner:** `uo-world` (wake queue in the wander planner, fleeing), `uo-ecsr` (`Temper`), `uo-db` (storage), `uo-server` (`temper` key)
 - **Depends on:** RFC-0018 §2 (wake-ups, not polling), RFC-0019 (creatures, the wander planner)
 
@@ -13,6 +15,8 @@ RFC-0019 gave the shard creatures that wander, but they pay no mind to anyone: a
 ### 1. A temper on every creature
 
 `Creature` gains `temper: Temper`, `Calm` (the default) or `Timid`. It is world state like the rest of the component. Its JSON (`{"home", "range", "temper": "timid"}`) leaves `temper` out for a calm creature, so rows written before this RFC read as calm. `SpawnCreature` (`CommandKind` 109) carries the temper the same way. A spawn rule's temper is part of what a rule counts as its own, with home, facet, name and body.
+
+> Amended: §5 below adds `Aggressive`, and [RFC-0027](0027-notoriety-and-guards.md) §7 adds `Guard`, which spawn rules may not use.
 
 ### 2. Wakes come from moves, not polls
 
@@ -43,6 +47,7 @@ A third temper, `Aggressive` (`"aggressive"` in config, JSON and the op-log), is
 - **Serving:** at the start of the next tick's combat, each queued pair is re-checked (creature still aggressive, alive and idle; player online, alive, on its facet and within `AGGRO_RANGE`) and served by a logged `Attack` command. From there the fight is RFC-0023's: the creature chases at running pace, swings, and gives up past `CHASE_RANGE` (12 tiles).
 - **Fighting back:** an aggressive creature struck while idle fights back, as a calm one does.
 - **Defaults:** a shard with no `creatures` key also keeps three skeletons and two zombies in Britain's cemetery (1367, 1474), about 150 tiles from the birth tile, so nothing aggressive waits where characters are born.
+  > The default rules have grown since: a giant spider joins the cemetery ([RFC-0029](0029-poison-and-paralysis.md) §6) and two calm horses wait near the birth tile ([RFC-0032](0032-taming-pets-and-mounts.md) §4).
 
 Nothing new in the log: provoking adds no command kind.
 

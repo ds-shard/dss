@@ -3,7 +3,7 @@
 - **Status:** Proposed
 - **Owner:** `uo-protocol` (codecs), `uo-ecsr` (UI entities), `uo-world` (UI trees, responses, authoring commands); the shard client fork (client side)
 - **Depends on:** RFC-0002 (wire safety), RFC-0004 (projection boundary), RFC-0006 (B2, B5, B6), RFC-0008 (op-log), RFC-0009 (terrain)
-- **Refined by:** RFC-0017 (what goes into the shard client, raised limits, capability bits, the Rust client track)
+- **Amended by:** [RFC-0017](0017-shard-client.md) §7 (replaces §6, the client fork roadmap) and §2 to §6 (what goes into the shard client, raised limits, capability bits, the Rust client track), [RFC-0036](0036-clients-served.md) §4 (§1 and invariant 4: CrossUO is no longer a client kept playable)
 
 ## Context
 
@@ -33,6 +33,8 @@ The fork is kept a *soft* fork: shard features live in isolated additions (new p
 | :--- | :--- | :--- |
 | **Rich (primary)** | Shard client fork | A declarative UI tree protocol (§2) |
 | **Compatibility floor** | ClassicUO, TazUO, CrossUO | Standard gumps (`0xB0` / `0xDD`, replies `0xB1`) and OPL (`0xD6` / `0xDC`), generated from the same UI tree |
+
+> Amended by [RFC-0036](0036-clients-served.md) §4: the compatibility floor is vanilla ClassicUO and its forks, such as TazUO. CrossUO may still connect, but nothing is kept working for it.
 
 Every UI is authored once, as a UI tree. A lowering step turns the tree into a legacy gump for clients without the rich tier. Unsupported widgets degrade to text, and lost interactivity is acceptable. Gameplay must never require the rich tier.
 
@@ -79,6 +81,7 @@ Superseded by RFC-0017 §7, which keeps these items and adds raised limits and T
 2. UI events, `0xB1` replies and authoring edits are untrusted: bounds-checked, validated against server state, applied only inside a tick, and logged.
 3. Rich-tier and authoring packets are sent only after a capability announcement (rich tier) or an admin login (authoring). Every ID is registered in `packet_table.rs`.
 4. Every UI also lowers to a legacy gump. Vanilla ClassicUO, TazUO and CrossUO stay playable.
+   > Amended by [RFC-0036](0036-clients-served.md) §4: vanilla ClassicUO and its forks, such as TazUO, stay playable; CrossUO is no longer kept so.
 5. Legacy layout strings are produced only by the lowering step, never by concatenating user-controlled text (escaping happens in one place).
 
 ## Alternatives rejected

@@ -278,11 +278,9 @@ pub(crate) fn seen_by_others(level: u8, name: &str) -> String {
 pub(crate) const POISON_HUE: u16 = 0x21;
 
 impl ShardState {
-    /// `0x17` with `mobile`'s poison to a session whose client reads poison from it (from
-    /// `7.0.0.0`, RFC-0029 §4), when `mobile` is poisoned. Older clients see it in the mobile
-    /// flags.
+    /// `0x17` with `mobile`'s poison to `session`, when `mobile` is poisoned (RFC-0029 §4).
     pub(crate) async fn send_poison_bar(&self, session: SessionId, mobile: &MobileSnapshot) {
-        if !mobile.poisoned || !self.version_of(session).stygian_abyss() {
+        if !mobile.poisoned {
             return;
         }
         let value = self
@@ -428,35 +426,26 @@ impl ShardState {
         }
     }
 
-    /// Shows `mobile`'s poison as it stands now to everyone who sees it (RFC-0029 §4): `0x17`
-    /// to clients from `7.0.0.0`, the mobile flags to older ones (`0x20` to its own player,
-    /// `0x77` to the others).
-    pub(crate) async fn show_poison(&mut self, mobile: Serial) {
+    /// Shows `mobile`'s poison as it stands now to everyone who sees it, itself included, with
+    /// `0x17` (RFC-0029 §4).
+    pub(crate) async fn show_poison(&self, mobile: Serial) {
         let Ok(snapshot) = self.world.mobile_snapshot(mobile) else {
             return;
         };
-        let own = self.serial_to_session.get(&mobile).copied();
         let value = self
             .world
             .poison_of(mobile)
             .map_or(0, |level| level.saturating_add(1));
         for session in self.sessions_seeing(&snapshot) {
-            if self.version_of(session).stygian_abyss() {
-                self.send_packet(
-                    session,
-                    ServerPacket::Healthbar {
-                        serial: mobile,
-                        color: HEALTHBAR_POISON,
-                        value,
-                    },
-                )
-                .await;
-            } else if Some(session) == own {
-                self.send_draw_game_player(session, &snapshot).await;
-            } else if let Some(&viewer) = self.session_to_serial.get(&session) {
-                let moving = self.moving_packet(&snapshot, viewer);
-                self.send_packet(session, moving).await;
-            }
+            self.send_packet(
+                session,
+                ServerPacket::Healthbar {
+                    serial: mobile,
+                    color: HEALTHBAR_POISON,
+                    value,
+                },
+            )
+            .await;
         }
     }
 }

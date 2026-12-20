@@ -1,6 +1,8 @@
 # RFC-0015: Skills — Starting Skills, the Skill Window, Locks and Gains of Skills and Stats
 
 - **Status:** Accepted (2026-12-12); phase 2, skill gains from use (§5), 2026-12-16; stat gains and stat locks (§5), 2026-12-17
+- **Amends:** [RFC-0013](0013-character-creation.md) §2 (the starting skills chosen on the screen are kept)
+- **Amended by:** [RFC-0016](0016-names-paperdolls-status.md) §4 (`0x34` type `4` is answered with a status bar)
 - **Owner:** `uo-ecsr` (`Skills`), `uo-world` (starting skills, `0x34` / `0x3A`), `uo-protocol` (`0x34`, `0x3A`), `uo-db` (storage)
 - **Depends on:** RFC-0013 (character creation), RFC-0008 (op-log)
 
@@ -22,7 +24,7 @@ The creation screen sends three or four starting skills, and the shard dropped t
 
 ### 3. Wire
 
-- **C→S `0x34`** (10 bytes): `0xEDEDEDED`, type, serial. Type `5` for the player's own serial is answered with the full list. Type `4` (status bar) and other serials are ignored for now.
+- **C→S `0x34`** (10 bytes): `0xEDEDEDED`, type, serial. Type `5` for the player's own serial is answered with the full list. ~~Type `4` (status bar) and other serials are ignored for now.~~ Type `4` (status bar) is answered for the player and for mobiles it can see since [RFC-0016](0016-names-paperdolls-status.md) §4; type `5` for another serial is still ignored.
 - **S→C `0x3A` type `0x02`**: every skill, each as id **plus one**, value, base, lock, cap, ended by a `0` id.
 - **S→C `0x3A` type `0xDF`**: one skill, id **zero-based**, then the same fields.
 - **C→S `0x3A`** (6 bytes): zero-based skill id and lock. An unknown lock byte is a decode error; an id beyond `SKILL_COUNT` is ignored.
@@ -61,4 +63,4 @@ Skills rise as they are used, with ModernUO's pre-AOS `SkillCheck` odds, so the 
 - Max hits, stamina and mana that follow Str, Dex and Int.
 - Gains from the uses of later fronts (Healing, Magery, Hiding, crafting…), the anti-macro check and power scrolls (per-skill caps above 100.0).
 - Professions (creation profession other than 0) and race limits on starting skills.
-- `0x34` type `4` status bars; modifiers that make value differ from base.
+- ~~`0x34` type `4` status bars~~ ([RFC-0016](0016-names-paperdolls-status.md) §4); modifiers that make value differ from base.

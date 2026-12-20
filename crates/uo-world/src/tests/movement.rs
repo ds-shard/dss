@@ -421,8 +421,8 @@ async fn walking_out_of_view_and_back_removes_and_shows_both() -> Result<(), Str
     Ok(())
 }
 
-/// RFC-0021: items the configuration places are shown on entry in the layout each client
-/// reads, leave a player's view as it walks away and come back as it returns.
+/// RFC-0021: items the configuration places are shown on entry, leave a player's view as it
+/// walks away and come back as it returns.
 #[tokio::test]
 async fn items_on_the_ground_are_shown_on_entry_and_follow_the_view() -> Result<(), String> {
     let mut cfg = ShardConfig::for_bind(SocketAddr::from(([127, 0, 0, 1], 0)));
@@ -528,22 +528,6 @@ async fn items_on_the_ground_are_shown_on_entry_and_follow_the_view() -> Result<
         }
         other => return Err(format!("expected the pile again, got {other:?}")),
     }
-
-    // A client older than 7.0.0.0 is sent the same items as `0x1A`.
-    let (_bob_reader, bob) = login_entry(
-        shard.local_addr,
-        "Bob",
-        "pw",
-        ClientVersion::new(6, 0, 5, 0),
-    )
-    .await?;
-    assert_eq!(
-        shown(&bob),
-        vec![
-            (near, 0x0EED, 1, 0, WorldItemLayout::Legacy),
-            (far, 0x0EED, 50, 0x0035, WorldItemLayout::Legacy),
-        ]
-    );
 
     shard.shutdown_and_wait().await;
     Ok(())

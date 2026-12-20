@@ -9,7 +9,7 @@ use tracing::{debug, warn};
 use uo_ecsr::{DropTarget, GameCommand, ItemRoot};
 use uo_net::SessionId;
 use uo_protocol::{ContainedItem, ServerPacket};
-use uo_types::{ClientVersion, Layer, Point3D, Serial};
+use uo_types::{Layer, Point3D, Serial};
 
 use crate::state::ShardState;
 
@@ -149,13 +149,6 @@ impl ShardState {
         }
     }
 
-    /// The client version of `session`, for the packet layouts that depend on it.
-    pub(crate) fn version_of(&self, session: SessionId) -> ClientVersion {
-        self.sessions
-            .get(&session)
-            .map_or(ClientVersion::DEFAULT_CLASSIC_UO, |s| s.client_version)
-    }
-
     /// `item` as the client draws it inside its container.
     fn contained_entry(&self, item: Serial, gump: ContainerGump) -> Option<ContainedItem> {
         // An offered item shows in the trade window, not in its owner's backpack (RFC-0030 §1).
@@ -186,7 +179,6 @@ impl ShardState {
             debug!(?session, %container, "0x06 on an item that is no container in reach");
             return;
         };
-        let version = self.version_of(session);
         let items: Vec<ContainedItem> = self
             .world
             .items_in_container(container)
@@ -199,16 +191,13 @@ impl ShardState {
             ServerPacket::OpenContainer {
                 serial: container,
                 gump: gump.gump,
-                high_seas: version.high_seas(),
+                high_seas: true,
             },
         )
         .await;
         self.send_packet(
             session,
-            ServerPacket::ContainerContents {
-                items,
-                grid: version.container_grid_lines(),
-            },
+            ServerPacket::ContainerContents { items, grid: true },
         )
         .await;
         if let Some(state) = self.sessions.get_mut(&session) {
@@ -275,9 +264,14 @@ impl ShardState {
             let Some(entry) = self.contained_entry(item, gump) else {
                 continue;
             };
-            let grid = self.version_of(session).container_grid_lines();
-            self.send_packet(session, ServerPacket::ContainerItem { item: entry, grid })
-                .await;
+            self.send_packet(
+                session,
+                ServerPacket::ContainerItem {
+                    item: entry,
+                    grid: true,
+                },
+            )
+            .await;
         }
     }
 
@@ -314,10 +308,7 @@ impl ShardState {
         .await;
         self.send_packet(
             session,
-            ServerPacket::ContainerContents {
-                items,
-                grid: self.version_of(session).container_grid_lines(),
-            },
+            ServerPacket::ContainerContents { items, grid: true },
         )
         .await;
     }
