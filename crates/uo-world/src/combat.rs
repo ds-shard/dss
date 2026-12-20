@@ -621,6 +621,9 @@ impl ShardState {
         if let Some(corpse) = corpse {
             self.fall(&struck, creature, corpse, ridden).await;
             self.tell_if_dead_for_good(defender).await;
+            if creature.is_some() {
+                self.floor1_kill(attacker, &struck, corpse);
+            }
             return;
         }
         if self.world.downed(defender).is_some() {
