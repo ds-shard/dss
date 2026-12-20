@@ -111,7 +111,7 @@ impl HeadlessShard {
     }
 
     /// Runs one deterministic simulation tick (`run_items`, `run_creatures`, `run_chemistry`,
-    /// `run_minds`, `world.progress`, `tick += 1`, `flush_tick`).
+    /// `run_minds`, `world.progress`, `run_planned`, `tick += 1`, `flush_tick`).
     pub async fn step_tick(&mut self, dt_secs: f32) {
         while self.commands_rx.try_recv().is_ok() {}
         self.state.run_tick(dt_secs).await;

@@ -12,6 +12,7 @@ mod labyrinth;
 mod movement;
 mod persistence;
 mod pets;
+mod planned;
 mod session;
 mod sky;
 mod status;

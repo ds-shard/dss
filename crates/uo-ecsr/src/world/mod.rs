@@ -21,6 +21,7 @@ mod prefabs;
 mod queries;
 mod skills;
 mod social;
+mod systems;
 use entities::{
     TAG_RELATIONS, add_relation_with_data, has_relation, relation_target, remove_owned_component,
     remove_relation, validate_relation_data,
@@ -707,6 +708,8 @@ pub struct EcsrWorld {
     pub(crate) grid: SharedGrid,
     /// Facts emitted since the last drain; `None` while recording is off.
     pub(crate) facts: Option<Vec<Fact>>,
+    /// The planning systems' clock and queue (RFC-0033 §4.3).
+    pub(crate) systems: systems::Systems,
 }
 
 /// Sizes of an [`EcsrWorld`] at one moment ([`EcsrWorld::census`]).
@@ -870,6 +873,7 @@ impl EcsrWorld {
 
         let grid = SharedGrid::new();
         observers::observe_grid(&world, &grid, &facets);
+        let systems = systems::register(&world);
         Self {
             queries: CachedQueries::new(&world),
             world,
@@ -880,6 +884,7 @@ impl EcsrWorld {
             prefabs,
             grid,
             facts: None,
+            systems,
         }
     }
     /// Starts (`true`) or stops (`false`) recording [`Fact`]s. Stopping drops unread facts.
@@ -1018,10 +1023,7 @@ impl EcsrWorld {
             component_ids: usize::try_from(info.component_id_count).unwrap_or(0),
         }
     }
-    /// Advances the Flecs world by one deterministic simulation tick (`dt_secs`).
-    pub fn progress(&self, dt_secs: f32) -> bool {
-        self.world.progress_time(dt_secs)
-    } // ---- Dense Social & Economic Relations (`DontFragment`, RFC-0018 §6) ----
+    // ---- Dense Social & Economic Relations (`DontFragment`, RFC-0018 §6) ----
 
     /// Returns the live Flecs archetype table count (used to verify `DontFragment` prevents
     /// table explosion in RFC-0018 §6 experiments).
