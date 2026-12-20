@@ -238,7 +238,7 @@ async fn explorers_count_floor_one_kills_and_the_curve_lays_essences() -> Result
     state.enlist_explorer(ann);
     let (_, at) = state.config.spawn;
     let mut drops = 0;
-    for n in 0..200u16 {
+    for n in 0..600u16 {
         let goblin = spawn(&mut state, "a goblin", Point3D::new(at.x + 1, at.y, at.z))?;
         let fallen = state
             .world
@@ -262,7 +262,7 @@ async fn explorers_count_floor_one_kills_and_the_curve_lays_essences() -> Result
     }
     assert!(
         drops > 0,
-        "the curve laid at least one essence in 200 kills"
+        "the curve laid at least one essence in 600 kills"
     );
     let source = state
         .db

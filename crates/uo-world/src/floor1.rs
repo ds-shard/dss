@@ -2,8 +2,8 @@
 //! leaves, and the resonance drop curve `P(n) = p0 × (1 + n / K)`.
 //!
 //! **Every number here is provisional** (Clara, 2026-12-20): stats, counts, grades, soul
-//! costs, `p0`, `K` and the fade time are placeholders to play with until the RFC sets them,
-//! kept in this one file so they are easy to change. They are shard rules: the spawner and the
+//! costs, `K` and the fade time are placeholders to play with until the RFC sets them, kept
+//! in this one file so they are easy to change. `p0` = 1% and the 5% cap are hers. They are shard rules: the spawner and the
 //! kill hook turn them into logged commands, so a replay never reads them.
 
 use uo_ecsr::{
@@ -15,12 +15,12 @@ use uo_types::{Point3D, Serial};
 use crate::creatures::{CreatureSpawn, mix};
 use crate::state::ShardState;
 
-/// `p0`, the drop chance of a species' first kill, in hundredths of a percent: 5%.
-pub(crate) const DROP_P0_BASIS_POINTS: u32 = 500;
+/// `p0`, the drop chance of a species' first kill, in hundredths of a percent: 1%.
+pub(crate) const DROP_P0_BASIS_POINTS: u32 = 100;
 /// `K`, the kills of one species that double the drop chance.
 pub(crate) const DROP_K: u32 = 20;
-/// The drop chance never passes this, in hundredths of a percent: 50%.
-pub(crate) const DROP_CAP_BASIS_POINTS: u32 = 5_000;
+/// The drop chance never passes this, in hundredths of a percent: 5%.
+pub(crate) const DROP_CAP_BASIS_POINTS: u32 = 500;
 /// How long an essence lies on the floor before it fades: 5 minutes at 20 Hz.
 pub(crate) const ESSENCE_FADE_TICKS: u64 = 6_000;
 /// The floor-1 tile the creatures gather around, and how far they spread.
@@ -225,8 +225,8 @@ mod tests {
 
     #[test]
     fn the_curve_starts_at_p0_doubles_after_k_kills_and_is_capped() {
-        assert_eq!(drop_chance(0), 500);
-        assert_eq!(drop_chance(DROP_K), 1_000);
+        assert_eq!(drop_chance(0), 100);
+        assert_eq!(drop_chance(DROP_K), 200);
         assert_eq!(drop_chance(10_000), DROP_CAP_BASIS_POINTS);
     }
 
