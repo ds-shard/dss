@@ -14,7 +14,7 @@
 //!   swells inland at Bipron, the exile zone on the south coast.
 //!
 //! Like [`crate::FractalTerrain`], everything is integer math on SplitMix64 hashes
-//! ([`crate::procgen`]), so a seed yields the same tiles on every platform, in any request
+//! (`procgen.rs`), so a seed yields the same tiles on every platform, in any request
 //! order. The bridges are planned once in [`RafdoniaTerrain::new`]; every query after that
 //! is a pure function of the tile.
 
@@ -150,6 +150,11 @@ impl Bridge {
 }
 
 /// The Rafdonia generator (see the module docs).
+///
+/// Besides tiles it answers questions a shard asks about the island itself: [`Self::zone`],
+/// [`Self::miasma`] / [`Self::cell_miasma`] and [`Self::plaza`]. [`crate::ClientData::mount`]
+/// takes it as an `Arc<dyn TerrainSource>`, which hides those, so a shard keeps its own
+/// concrete `Arc<RafdoniaTerrain>` and mounts a clone of it.
 #[derive(Debug, Clone)]
 pub struct RafdoniaTerrain {
     seed: u64,
@@ -180,8 +185,9 @@ impl RafdoniaTerrain {
     ///
     /// # Errors
     /// A dimension is not a non-zero multiple of 8 or is smaller than [`ISLAND_SIDE`], or
-    /// the seed's layout leaves a district without a bridge to the plaza or a side of the
-    /// wall without a gate.
+    /// the seed's layout leaves a district without a bridge to the plaza, a side of the
+    /// wall without a gate, a district centre off its own land, or the plaza not wholly on
+    /// the land of district [`PLAZA_DISTRICT`].
     pub fn new(seed: u64, width: u16, height: u16) -> Result<Self, DataError> {
         if width < ISLAND_SIDE || height < ISLAND_SIDE {
             return Err(DataError::Malformed {
@@ -235,7 +241,37 @@ impl RafdoniaTerrain {
         };
         validate_dimensions(&terrain)?;
         terrain.bridges = bridges::plan(&terrain)?;
+        terrain.check_landing()?;
         Ok(terrain)
+    }
+
+    /// Every district centre stands on its own land and the whole plaza on the land of
+    /// [`PLAZA_DISTRICT`] (no water, wall or deck): explorers arrive there, so a seed that
+    /// breaks either is rejected rather than generated.
+    fn check_landing(&self) -> Result<(), DataError> {
+        let malformed = |what: String| DataError::Malformed {
+            what: format!("Rafdonia seed {:#x}: {what}", self.seed),
+        };
+        for district in &self.districts {
+            let (x, y) = district.center;
+            let zone = self.zone(x, y);
+            if zone != Zone::District(district.id) {
+                return Err(malformed(format!(
+                    "the centre of district {} at ({x}, {y}) is {zone:?}",
+                    district.id
+                )));
+            }
+        }
+        let (w, n, e, s) = self.plaza_bounds();
+        for y in n..=s {
+            for x in w..=e {
+                let zone = self.zone(x, y);
+                if zone != Zone::District(PLAZA_DISTRICT) {
+                    return Err(malformed(format!("the plaza at ({x}, {y}) is {zone:?}")));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The seed this generator was built from.

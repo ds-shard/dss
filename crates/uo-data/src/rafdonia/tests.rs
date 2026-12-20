@@ -55,10 +55,52 @@ fn golden_checksum_pins_cross_platform_output() -> Result<(), DataError> {
     let terrain = rafdonia(SEED)?;
     let blocks: Vec<BlockPos> = island_blocks(&terrain).step_by(97).collect();
     assert_eq!(checksum(&terrain, &blocks)?, GOLDEN);
+    // The sample above misses most decks, so the layout gets a golden of its own: the
+    // district centres, every bridge rectangle, the plaza, and every block under a deck or
+    // the plaza.
+    assert_eq!(layout_checksum(&terrain)?, GOLDEN_LAYOUT);
     Ok(())
 }
 
 const GOLDEN: u64 = 0xDEAE_950C_2424_B5B8;
+const GOLDEN_LAYOUT: u64 = 0x6346_CC73_8F78_9905;
+
+/// Blocks covering the inclusive facet rectangle `(west, north, east, south)`.
+fn blocks_under((west, north, east, south): (u16, u16, u16, u16)) -> Vec<BlockPos> {
+    (west / 8..=east / 8)
+        .flat_map(|x| (north / 8..=south / 8).map(move |y| BlockPos::new(x, y)))
+        .collect()
+}
+
+fn layout_checksum(terrain: &RafdoniaTerrain) -> Result<u64, DataError> {
+    let mut acc = 0xCBF2_9CE4_8422_2325u64;
+    for district in terrain.districts() {
+        let (x, y) = district.center;
+        acc = fnv(
+            acc,
+            u64::from(district.id) << 32 | u64::from(x) << 16 | u64::from(y),
+        );
+    }
+    let rect = |acc: u64, (w, n, e, s): (u16, u16, u16, u16)| {
+        fnv(
+            acc,
+            u64::from(w) << 48 | u64::from(n) << 32 | u64::from(e) << 16 | u64::from(s),
+        )
+    };
+    let mut under = Vec::new();
+    for bridge in terrain.bridges() {
+        let ends = u64::from(bridge.from.unwrap_or(0)) << 8 | u64::from(bridge.to);
+        acc = fnv(acc, ends);
+        let deck = (bridge.west, bridge.north, bridge.east, bridge.south);
+        acc = rect(acc, deck);
+        under.extend(blocks_under(deck));
+    }
+    acc = rect(acc, terrain.plaza_bounds());
+    under.extend(blocks_under(terrain.plaza_bounds()));
+    under.sort_unstable();
+    under.dedup();
+    Ok(fnv(acc, checksum(terrain, &under)?))
+}
 
 #[test]
 fn generation_is_deterministic_and_order_independent() -> Result<(), DataError> {
@@ -92,15 +134,74 @@ fn other_seeds_build_too() -> Result<(), DataError> {
             .filter(|b| b.from.is_some())
             .count();
         assert_eq!(joined, terrain.core.bridge_pairs().len(), "seed {seed:#x}");
-        assert_eq!(
-            terrain
-                .bridges()
-                .iter()
-                .filter(|b| b.from.is_none())
-                .count(),
-            4
+        assert_gates_cross_their_sides(&terrain);
+        // `new` rejects a seed whose plaza is not all district land; check it holds.
+        let (w, n, e, s) = terrain.plaza_bounds();
+        for y in n..=s {
+            for x in w..=e {
+                assert_eq!(
+                    terrain.zone(x, y),
+                    Zone::District(PLAZA_DISTRICT),
+                    "seed {seed:#x} ({x}, {y})"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The gates (the last four bridges, north, east, south, west) each run across their own
+/// side of the wall: from the wild outside it, through it, onto the land inside.
+fn assert_gates_cross_their_sides(terrain: &RafdoniaTerrain) {
+    let (ox, oy) = terrain.origin();
+    let (west, north) = (ox + CORE_MIN as u16, oy + CORE_MIN as u16);
+    let (east, south) = (west + CORE_SIDE - 1, north + CORE_SIDE - 1);
+    let thick = core::WALL_THICKNESS as u16;
+    let gates: Vec<&Bridge> = terrain
+        .bridges()
+        .iter()
+        .filter(|b| b.from.is_none())
+        .collect();
+    assert_eq!(gates.len(), 4, "seed {:#x}", terrain.seed);
+    assert!(
+        terrain.bridges()[terrain.bridges().len() - 4..]
+            .iter()
+            .all(|b| b.from.is_none())
+    );
+    for (index, gate) in gates.into_iter().enumerate() {
+        // A north or south gate lies between the corners of its side, and so on.
+        let within_x = west < gate.west && gate.east < east;
+        let within_y = north < gate.north && gate.south < south;
+        let crosses = match index {
+            0 => within_x && gate.north < north && gate.south >= north + thick,
+            1 => within_y && gate.east > east && gate.west + thick <= east,
+            2 => within_x && gate.south > south && gate.north + thick <= south,
+            _ => within_y && gate.west < west && gate.east >= west + thick,
+        };
+        assert!(
+            crosses,
+            "seed {:#x}: gate {index} (N, E, S, W) does not cross its side: {gate:?}",
+            terrain.seed
         );
     }
+}
+
+#[test]
+fn a_plaza_or_centre_off_its_district_land_is_rejected() -> Result<(), DataError> {
+    let terrain = rafdonia(SEED)?;
+    assert!(terrain.check_landing().is_ok());
+    // Slide the plaza district's centre onto a deck: the plaza now covers it.
+    let deck = terrain.bridges()[0];
+    let mut moved = terrain.clone();
+    moved.districts[usize::from(PLAZA_DISTRICT - 1)].center = (deck.west, deck.north);
+    assert!(moved.check_landing().is_err());
+    // A district centre in the moat.
+    let mut wet = terrain;
+    let (ox, oy) = wet.origin();
+    let moat = (ox + CORE_MIN as u16 + 5, oy + CORE_MIN as u16 + 20);
+    assert_eq!(wet.zone(moat.0, moat.1), Zone::Canal);
+    wet.districts[5].center = moat;
+    assert!(wet.check_landing().is_err());
     Ok(())
 }
 
@@ -425,7 +526,7 @@ fn every_district_is_walked_to_from_the_plaza_only_over_bridges() -> Result<(), 
             _ => Point3D::new(bridge.west - 2, my, 0),
         }
     };
-    assert_eq!(gates.len(), 4);
+    assert_gates_cross_their_sides(&terrain);
     for (index, gate) in gates.into_iter().enumerate() {
         let out = outside(gate, index);
         assert_eq!(terrain.zone(out.x, out.y), Zone::Wild, "{gate:?}");
