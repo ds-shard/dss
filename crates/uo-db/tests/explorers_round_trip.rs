@@ -13,7 +13,7 @@ use uo_types::{Facet, Point3D, Serial};
 fn explorers_survive_a_save_a_reload_and_a_recovery() {
     let dir = std::env::temp_dir().join(format!("uo-db-explorers-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
-    let mut db = WorldDb::open(&dir.join("explorers.db")).expect("open");
+    let mut db = WorldDb::open(dir.join("explorers.db")).expect("open");
 
     let mut world = EcsrWorld::new();
     world
