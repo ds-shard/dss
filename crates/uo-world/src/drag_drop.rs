@@ -6,7 +6,7 @@ use uo_data::TileFlags;
 use uo_ecsr::{ClaimControl, DropTarget, GameCommand, ItemRoot, MobileSnapshot};
 use uo_net::SessionId;
 use uo_protocol::{LiftRejectReason, PacketReader, ServerPacket};
-use uo_types::{ClientVersion, Layer, Point3D, Serial};
+use uo_types::{Layer, Point3D, Serial};
 
 use crate::state::ShardState;
 use crate::{ITEM_REACH, weight};
@@ -196,23 +196,14 @@ impl ShardState {
     /// `0x08`: drops the held item on the ground or into a container, within [`ITEM_REACH`].
     /// The ground is `0xFFFFFFFF`, as the game window sends it, or `0`, as ClassicUO's
     /// `GameActions.DropItem` callers that name no container do (RunUO reads both as ground). A refused drop sends the item back (`0x27`); an accepted one is
-    /// confirmed with `0x29` to clients from 6.0.1.7.
-    pub(crate) async fn handle_drop_request(
-        &mut self,
-        session: SessionId,
-        net_client_version: ClientVersion,
-        raw: &[u8],
-    ) {
+    /// confirmed with `0x29`.
+    pub(crate) async fn handle_drop_request(&mut self, session: SessionId, raw: &[u8]) {
         let Some(&mobile) = self.session_to_serial.get(&session) else {
             return;
         };
         let Ok(actor) = self.world.mobile_snapshot(mobile) else {
             return;
         };
-        let client_version = self
-            .sessions
-            .get(&session)
-            .map_or(net_client_version, |s| s.client_version);
         let mut r = PacketReader::new(raw);
         let Ok(0x08) = r.read_u8() else {
             return;
@@ -223,7 +214,8 @@ impl ShardState {
         let (Ok(x), Ok(y), Ok(z)) = (r.read_u16_be(), r.read_u16_be(), r.read_i8()) else {
             return;
         };
-        if client_version.container_grid_lines() && r.read_u8().is_err() {
+        // The grid index in the container gump.
+        if r.read_u8().is_err() {
             return;
         }
         let Ok(target_serial) = r.read_serial() else {
@@ -294,9 +286,7 @@ impl ShardState {
         if weight::carried(&self.world, mobile) != carried_before {
             self.send_status(session, mobile, mobile).await;
         }
-        if client_version.container_grid_lines() {
-            self.send_packet(session, ServerPacket::DropAck).await;
-        }
+        self.send_packet(session, ServerPacket::DropAck).await;
     }
 
     /// Whether dropping `item` at `target` would put more than [`weight::BACKPACK_MAX_WEIGHT`]
@@ -358,14 +348,9 @@ impl ShardState {
 
     /// `0x13`: wears the item on the player's cursor, as ClassicUO sends it when the item is
     /// dropped on the paperdoll. Only the player dresses themselves; a refusal sends `0x27` and
-    /// puts the item back. Everyone who sees the player gets `0x2E`, and clients that wait for
-    /// it get `0x29`, which also lets ClassicUO forget the item it was holding.
-    pub(crate) async fn handle_equip_request(
-        &mut self,
-        session: SessionId,
-        net_client_version: ClientVersion,
-        raw: &[u8],
-    ) {
+    /// puts the item back. Everyone who sees the player gets `0x2E`, and the player gets `0x29`,
+    /// which also lets ClassicUO forget the item it was holding.
+    pub(crate) async fn handle_equip_request(&mut self, session: SessionId, raw: &[u8]) {
         let Some(&mobile) = self.session_to_serial.get(&session) else {
             return;
         };
@@ -412,13 +397,7 @@ impl ShardState {
         self.show_worn_item(wearer, item).await;
         // What it wields and wears shows on its status bar (damage range, armor rating).
         self.send_status(session, mobile, mobile).await;
-        let client_version = self
-            .sessions
-            .get(&session)
-            .map_or(net_client_version, |s| s.client_version);
-        if client_version.container_grid_lines() {
-            self.send_packet(session, ServerPacket::DropAck).await;
-        }
+        self.send_packet(session, ServerPacket::DropAck).await;
     }
 
     /// The layer an item may be worn on. The client's choice is taken when it names a layer

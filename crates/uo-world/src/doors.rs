@@ -246,12 +246,6 @@ impl ShardState {
             return;
         };
         let open = self.doors.is_open(index);
-        let layout = self
-            .sessions
-            .get(&session)
-            .map_or(WorldItemLayout::Legacy, |s| {
-                WorldItemLayout::for_version(s.client_version)
-            });
         self.send_packet(
             session,
             ServerPacket::WorldItem {
@@ -264,7 +258,7 @@ impl ShardState {
                     hue: door.hue,
                     flags: 0,
                 },
-                layout,
+                layout: WorldItemLayout::HighSeas,
             },
         )
         .await;

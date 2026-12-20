@@ -1,0 +1,2 @@
+# Rendered documents: never diff or merge them as text.
+*.pdf binary

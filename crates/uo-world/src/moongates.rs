@@ -412,12 +412,6 @@ impl ShardState {
         let Some((_, at)) = gate.place() else {
             return;
         };
-        let layout = self
-            .sessions
-            .get(&session)
-            .map_or(WorldItemLayout::Legacy, |s| {
-                WorldItemLayout::for_version(s.client_version)
-            });
         self.send_packet(
             session,
             ServerPacket::WorldItem {
@@ -430,7 +424,7 @@ impl ShardState {
                     hue: 0,
                     flags: 0,
                 },
-                layout,
+                layout: WorldItemLayout::HighSeas,
             },
         )
         .await;

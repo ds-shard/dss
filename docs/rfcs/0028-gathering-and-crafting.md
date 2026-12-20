@@ -1,6 +1,6 @@
 # RFC-0028: Gathering and Crafting
 
-- **Status:** Proposed (2026-12-18)
+- **Status:** Accepted (2026-12-19; proposed 2026-12-18)
 - **Owner:** `uo-world` (`harvest.rs`: tools, tiles, banks, the timed swing; `crafting.rs`: the craft menu and carpentry; `smelting.rs`: ore into ingots; `blacksmithy.rs`: the smith's recipes, anvil and forge), `uo-ecsr` (`Gather`, `Craft`), `uo-db` (their payloads), `uo-protocol` (`0xB1`)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0015 §5 (skill gains), RFC-0021 (item types), RFC-0025 (stacks, weight), `docs/design/basic-uo-parity.md` front 15 and front 8 (the target cursor)
 

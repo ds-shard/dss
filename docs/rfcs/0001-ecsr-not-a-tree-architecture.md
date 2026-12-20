@@ -1,6 +1,7 @@
 # RFC-0001: ECSR ("Not-a-Tree") Architecture with Rust + Flecs v4
 
 - **Status:** Accepted
+- **Amended by:** [RFC-0034](0034-flecs-rust-fork.md) (decision 1: `flecs_ecs` comes from the project's fork of Flecs-Rust, on Flecs 4.2)
 - **Owner:** `crates/uo-ecsr`
 
 ## Context
@@ -14,6 +15,7 @@ Pure Rust ECS engines (`hecs`, `bevy_ecs`) excel at flat component iteration, bu
 
 1. **Use Rust + `flecs_ecs` (official Rust bindings over the Flecs v4 C core).**
    - `flecs_ecs` delivers 100% of Flecs v4's Entity-Component-System-Relationship (ECSR) engine while keeping our UO binary network parser and shard orchestration inside safe Rust (`#![forbid(unsafe_code)]` across workspace crates).
+   - > Amended by [RFC-0034](0034-flecs-rust-fork.md): the bindings are no longer the official crate but the project's own fork of Flecs-Rust (`wramalho/Flecs-Rust`, Flecs 4.2.0), pinned by commit and kept for good.
 2. **Model world topology as an Entity-Entity Relationship Graph ("Not-a-Tree"):**
    - Spatial placement: `(InFacet, FacetEntity)` (`Exclusive`) + `Position { x, y, z }`.
    - Containment: `(ContainedIn, ContainerEntity)` (`Exclusive`, `Acyclic`).
