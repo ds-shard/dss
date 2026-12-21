@@ -8,6 +8,7 @@ mod essences;
 mod explorers;
 mod expulsion;
 mod healing;
+mod inn_temple;
 mod items;
 mod knockout;
 mod labyrinth;

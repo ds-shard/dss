@@ -35,6 +35,7 @@ mod headless;
 mod healing;
 mod hiding;
 mod history;
+mod inn_temple;
 mod items;
 mod knockout;
 mod law;
