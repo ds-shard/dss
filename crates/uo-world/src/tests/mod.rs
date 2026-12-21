@@ -11,6 +11,7 @@ mod healing;
 mod items;
 mod knockout;
 mod labyrinth;
+mod miasma;
 mod movement;
 mod persistence;
 mod pets;
