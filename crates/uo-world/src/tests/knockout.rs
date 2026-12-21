@@ -230,3 +230,54 @@ async fn leaving_war_mode_interrupts_the_execution() -> Result<(), String> {
     assert!(state.world.execute_cooldown(ann).is_none());
     Ok(())
 }
+
+#[tokio::test]
+async fn explorers_count_floor_one_kills_and_the_curve_lays_essences() -> Result<(), String> {
+    let mut state = explorers_shard(true)?;
+    let (ann, _) = ann_and_bob(&mut state)?;
+    state.enlist_explorer(ann);
+    let (_, at) = state.config.spawn;
+    let mut drops = 0;
+    for n in 0..600u16 {
+        let goblin = spawn(&mut state, "a goblin", Point3D::new(at.x + 1, at.y, at.z))?;
+        let fallen = state
+            .world
+            .mobile_snapshot(goblin)
+            .map_err(|e| e.to_string())?;
+        let corpse = state
+            .apply_command(GameCommand::Strike {
+                attacker: ann,
+                defender: goblin,
+                damage: 10_000,
+            })
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or("a corpse")?;
+        state.floor1_kill(ann, &fallen, corpse);
+        assert_eq!(
+            state.world.species_kills(ann, "Essence_Goblin_Green"),
+            Ok(u32::from(n) + 1)
+        );
+        drops = drops.max(state.world.essence_drops().len());
+        state.run_tick(0.05).await;
+    }
+    assert!(
+        drops > 0,
+        "the curve laid at least one essence in 600 kills"
+    );
+    let source = state
+        .db
+        .as_ref()
+        .ok_or("a database")?
+        .load_replay()
+        .map_err(|e| e.to_string())?
+        .ok_or("a checkpoint")?;
+    let rules = CommandRules {
+        terrain: None,
+        spawn: state.config.spawn,
+        tick: 0,
+    };
+    let (report, world) = replay(&source, rules)?;
+    assert_eq!(report.divergence, None, "{report}");
+    assert_eq!(world.snapshot(), state.world.snapshot());
+    Ok(())
+}

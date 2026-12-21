@@ -26,6 +26,7 @@ mod doors;
 mod drag_drop;
 #[cfg(test)]
 mod equivalence;
+mod floor1;
 mod food;
 mod gains;
 mod guards;

@@ -87,8 +87,10 @@ pub struct ShardConfig {
     /// (`tester_box.rs`). `None` by default; [`crate::TESTER_BOX_POS`] puts it by the birth tile.
     pub tester_box: Option<(Facet, Point3D)>,
     /// Whether characters entering the world are enlisted as explorers (RFC-0033 §6): a lethal
-    /// blow knocks one out, with three charges, and the fourth fall is for good. `false` by
-    /// default, so a character dies and rises at an ankh as before (RFC-0023 §6).
+    /// blow knocks one out, with three charges, and the fourth fall is for good. It also keeps
+    /// the Labyrinth's first-floor creatures, whose kills may leave essences (`floor1.rs`,
+    /// provisional numbers). `false` by default, so a character dies and rises at an ankh as
+    /// before (RFC-0023 §6).
     pub explorers: bool,
 }
 

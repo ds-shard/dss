@@ -304,7 +304,7 @@ impl MindProvider for ActiveMindProvider {
 
 impl ShardState {
     pub(crate) fn new(
-        config: ShardConfig,
+        mut config: ShardConfig,
         local_addr: SocketAddr,
         advertise_ip: Ipv4Addr,
         commands_tx: mpsc::Sender<NetCommand>,
@@ -316,6 +316,10 @@ impl ShardState {
     ) -> Self {
         if !world.minds().is_empty() && !world.is_recording_facts() {
             world.set_fact_recording(true);
+        }
+        if config.explorers {
+            // The Labyrinth's first floor keeps its creatures (RFC-0033 §7, provisional).
+            config.creatures.extend(crate::floor1::creatures());
         }
         let (checks_tx, checks_rx) = mpsc::unbounded_channel();
         let metrics = ShardMetrics::new(config.tick_interval);
