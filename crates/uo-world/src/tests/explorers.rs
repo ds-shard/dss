@@ -121,7 +121,8 @@ async fn knockouts_executions_and_first_kills_replay_without_divergence() -> Res
         &mut state,
         GameCommand::RecoverKnockoutCharge {
             mobile: ann,
-            cost_stones: 20,
+            cost_stones: 0,
+            paid: Vec::new(),
         },
     )?;
     state.run_tick(0.05).await;

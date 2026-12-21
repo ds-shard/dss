@@ -33,6 +33,7 @@ pub use components::{
     PlayerCharacter, Poisoned, PortalGate, PortalKind, Position, RED_CLOSES_TICKS, RED_OPENS_TICKS,
     RiddenBy, SerialComponent, SkillValue, Skills, SpeciesKills, StatLocks, Stats, StimulusKind,
     Targeting, Temper, TerrainMark, TradesWith, Vitals, WarMode, Weight, mount_item,
+    soul_power_for_level, temple_fee,
 };
 pub use fact::{ComponentKind, Fact};
 pub use snapshot::{

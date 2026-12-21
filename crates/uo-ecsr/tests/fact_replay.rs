@@ -564,7 +564,7 @@ fn step(
                     w.revive_downed(mobile, rescuer, now).is_ok()
                 }
                 2 => w.execute_downed(mobile2, mobile, now, now + 2_000).is_ok(),
-                3 => w.recover_knockout_charge(mobile).is_ok(),
+                3 => w.recover_knockout_charge(mobile, 0, &[]).is_ok(),
                 4 => w.record_first_kill(mobile, species, 10).is_ok(),
                 5 => w.count_species_kill(mobile, species).is_ok(),
                 _ => {

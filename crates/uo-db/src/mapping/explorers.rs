@@ -7,8 +7,8 @@ use uo_ecsr::{Downed, ExecuteCooldown, ExplorerProgress, Permadead};
 use super::{ComponentJson, parse_serial};
 use crate::error::DbError;
 
-/// `{"level": 1, "xp": 0, "soul_power": 0, "soul_power_max": 0, "knockout_charges": 3,
-/// "knockout_max": 3}`
+/// `{"level": 1, "xp": 0, "soul_power": 15, "soul_power_max": 15, "knockout_charges": 3,
+/// "knockout_max": 3, "temple_recoveries": 1}`; `temple_recoveries` is left out at 0.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ExplorerProgressJson {
@@ -18,6 +18,16 @@ pub(super) struct ExplorerProgressJson {
     soul_power_max: u16,
     knockout_charges: u8,
     knockout_max: u8,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    temple_recoveries: u16,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if signature"
+)]
+const fn is_zero(n: &u16) -> bool {
+    *n == 0
 }
 
 /// `{"since_tick": 100, "wake_tick": 1000}`
@@ -55,6 +65,7 @@ impl ComponentJson for ExplorerProgressJson {
             soul_power_max: value.soul_power_max,
             knockout_charges: value.knockout_charges,
             knockout_max: value.knockout_max,
+            temple_recoveries: value.temple_recoveries,
         }
     }
 
@@ -84,6 +95,7 @@ impl ComponentJson for ExplorerProgressJson {
             soul_power_max: self.soul_power_max,
             knockout_charges: self.knockout_charges,
             knockout_max: self.knockout_max,
+            temple_recoveries: self.temple_recoveries,
         })
     }
 }
@@ -166,10 +178,26 @@ pub(super) fn samples() -> Vec<(uo_ecsr::SnapshotComponent, &'static str)> {
                 soul_power_max: 60,
                 knockout_charges: 1,
                 knockout_max: 3,
+                temple_recoveries: 0,
             }),
             concat!(
                 r#"{"level":2,"xp":150,"soul_power":40,"soul_power_max":60,"#,
                 r#""knockout_charges":1,"knockout_max":3}"#
+            ),
+        ),
+        (
+            SnapshotComponent::ExplorerProgress(ExplorerProgress {
+                level: 1,
+                xp: 0,
+                soul_power: 15,
+                soul_power_max: 15,
+                knockout_charges: 3,
+                knockout_max: 3,
+                temple_recoveries: 2,
+            }),
+            concat!(
+                r#"{"level":1,"xp":0,"soul_power":15,"soul_power_max":15,"#,
+                r#""knockout_charges":3,"knockout_max":3,"temple_recoveries":2}"#
             ),
         ),
         (

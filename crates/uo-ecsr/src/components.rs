@@ -1228,18 +1228,40 @@ pub struct ExplorerProgress {
     pub knockout_charges: u8,
     /// Most knockout charges it can hold.
     pub knockout_max: u8,
+    /// Charges the temple has given back so far: each one doubles the next fee
+    /// ([`temple_fee`]).
+    pub temple_recoveries: u16,
 }
 
 impl ExplorerProgress {
-    /// A new explorer: level 1, no experience or soul power, full knockout charges.
+    /// A new explorer: level 1, no experience, the soul power of its level
+    /// ([`soul_power_for_level`]) and full knockout charges.
     pub const NEW: Self = Self {
         level: 1,
         xp: 0,
-        soul_power: 0,
-        soul_power_max: 0,
+        soul_power: soul_power_for_level(1),
+        soul_power_max: soul_power_for_level(1),
         knockout_charges: KNOCKOUT_CHARGES_DEFAULT,
         knockout_max: KNOCKOUT_CHARGES_DEFAULT,
+        temple_recoveries: 0,
     };
+}
+
+/// The most soul power an explorer of `level` holds: `10 + 5 × level` (RFC-0033 §3.1). A
+/// provisional rule, decided on 2026-12-20; change it here.
+#[must_use]
+pub const fn soul_power_for_level(level: u8) -> u16 {
+    10 + 5 * level as u16
+}
+
+/// Magic stones the temple asks to give back one knockout charge after `recoveries` earlier
+/// ones: `100 × 2^recoveries` (RFC-0033 §6.2), capped at `u32::MAX`. Decided on 2026-12-20.
+#[must_use]
+pub const fn temple_fee(recoveries: u16) -> u32 {
+    if recoveries >= 25 {
+        return u32::MAX;
+    }
+    100 << recoveries
 }
 
 impl Default for ExplorerProgress {
