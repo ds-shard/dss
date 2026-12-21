@@ -28,7 +28,9 @@ use entities::{
     remove_relation, validate_relation_data,
 };
 pub use explorers::{DungeonRefusal, KnockoutOutcome};
-pub use labyrinth::{BLUE_PORTAL_HUE, LabyrinthStart, PORTAL_GRAPHIC, RED_PORTAL_HUE, floor_facet};
+pub use labyrinth::{
+    BLUE_PORTAL_HUE, LabyrinthStart, PORTAL_GRAPHIC, RED_PORTAL_HUE, RIFT_PORTAL_HUE, floor_facet,
+};
 use persistence::{apply_components, owned_components};
 use prefabs::checked_prefab_definition;
 

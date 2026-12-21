@@ -633,6 +633,19 @@ pub(crate) fn execute(
             .advance_essence_taming(*explorer, *essence, *delta)
             .map(|_| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::OpenRift {
+            explorer,
+            at,
+            cost_stones,
+            paid,
+        } => world
+            .open_rift(*explorer, *at, *cost_stones, paid, rules.tick)
+            .map(Some)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::CloseRift { portal } => world
+            .close_rift(*portal)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::AssessAnnualTax {
             polity,
             resident,

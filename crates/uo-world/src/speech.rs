@@ -52,6 +52,7 @@ impl ShardState {
             self.hear_priest(serial, &text).await;
             self.hear_innkeeper(serial, &text).await;
             self.hear_collector(serial, &text).await;
+            self.hear_monument(serial, &text).await;
         }
     }
 

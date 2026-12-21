@@ -623,6 +623,7 @@ impl ShardState {
             self.tell_if_dead_for_good(defender).await;
             if creature.is_some() {
                 self.floor1_kill(attacker, &struck, corpse);
+                self.rift_kill(attacker, &struck).await;
             }
             return;
         }

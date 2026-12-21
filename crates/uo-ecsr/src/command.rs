@@ -619,6 +619,24 @@ pub enum GameCommand {
         /// And the tile: the Dimensional Plaza.
         to_pos: Point3D,
     },
+    /// The explorer `explorer` offers `cost_stones` magic stones (the units `paid`) at the
+    /// floor's monument and a rift opens at `at` (RFC-0033 §1). Refused outside the running
+    /// cycle or a floor, while a rift stands open, or when `paid` is not exactly the cost.
+    OpenRift {
+        /// Who offers.
+        explorer: Serial,
+        /// Where the rift stands, on the explorer's floor.
+        at: Point3D,
+        /// Magic stones offered.
+        cost_stones: u32,
+        /// The magic stone piles it offers and the units taken from each.
+        paid: Vec<UnitsTaken>,
+    },
+    /// The rift `portal` closes: its guardian fell (RFC-0033 §1). Refused for anything else.
+    CloseRift {
+        /// The rift.
+        portal: Serial,
+    },
     /// Defines essence kind `name`, the prefab its drops share (RFC-0033 §3.1). Refused for a
     /// bad name or grade.
     DefineEssence {
@@ -1318,6 +1336,8 @@ impl GameCommand {
             Self::ChargeFragmentStone { .. } | Self::AssessAnnualTax { .. } => None,
             Self::PayTax { resident, .. } => Some(*resident),
             Self::EnterPortal { mobile, .. } => Some(*mobile),
+            Self::OpenRift { explorer, .. } => Some(*explorer),
+            Self::CloseRift { .. } => None,
             Self::SetSocialRelation { subject, .. }
             | Self::RemoveSocialRelation { subject, .. } => {
                 if subject.is_mobile() {

@@ -19,6 +19,7 @@ mod persistence;
 mod pets;
 mod planned;
 mod portals;
+mod rift;
 mod session;
 mod sky;
 mod status;

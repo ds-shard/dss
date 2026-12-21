@@ -47,6 +47,6 @@ pub use world::{
     DEATH_ROBE_GRAPHIC, DungeonRefusal, EcsrError, EcsrWorld, GHOST_BODY_FEMALE, GHOST_BODY_MALE,
     GroundItemSnapshot, ItemRoot, ItemStack, KnockoutOutcome, LabyrinthStart, MAX_SEAL_QUALITY,
     MAX_STACK, MirrorCascadeSummary, MirrorPhaseTransition, MobileSnapshot, PORTAL_GRAPHIC,
-    RED_PORTAL_HUE, SealVerdict, SerialAllocator, WorldCensus, WornItem, floor_facet, ghost_body,
-    is_valid_prefab_name,
+    RED_PORTAL_HUE, RIFT_PORTAL_HUE, SealVerdict, SerialAllocator, WorldCensus, WornItem,
+    floor_facet, ghost_body, is_valid_prefab_name,
 };

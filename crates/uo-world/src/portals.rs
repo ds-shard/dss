@@ -5,12 +5,13 @@
 
 use std::collections::BTreeSet;
 
-use uo_ecsr::{GameCommand, MobileSnapshot};
+use uo_ecsr::{GameCommand, MobileSnapshot, PortalKind};
 use uo_net::SessionId;
 use uo_types::{Facet, Point3D, Serial};
 
 use crate::creatures::mix;
 use crate::floor1::FLOOR1_HOME;
+use crate::rift::{CITADEL, CITADEL_SPREAD};
 use crate::state::ShardState;
 
 /// How far from the floor-1 home a player arrives (`random_arrival`), in tiles.
@@ -23,6 +24,13 @@ pub(crate) struct Leaving {
     from: (Facet, Point3D),
     in_view: BTreeSet<Serial>,
     items: BTreeSet<Serial>,
+}
+
+impl Leaving {
+    /// The player's mobile.
+    pub(crate) const fn serial(&self) -> Serial {
+        self.serial
+    }
 }
 
 impl ShardState {
@@ -50,6 +58,7 @@ impl ShardState {
             red_at: plaza.red_at,
         });
         if opened.is_ok() {
+            self.ensure_monument();
             let players: Vec<Serial> = self.serial_to_session.keys().copied().collect();
             for player in players {
                 self.tell_mobile(
@@ -62,7 +71,7 @@ impl ShardState {
     }
 
     /// A player's accepted step onto an open portal: it goes down to the first floor, near its
-    /// home. Returns whether it went.
+    /// home, or through a rift into the Bloody Citadel. Returns whether it went.
     pub(crate) async fn take_portal(
         &mut self,
         session: SessionId,
@@ -79,17 +88,25 @@ impl ShardState {
         else {
             return false;
         };
+        let rift = self
+            .world
+            .portal_gate(portal)
+            .is_some_and(|gate| gate.kind == PortalKind::Rift);
+        let (home, spread) = if rift {
+            (CITADEL, CITADEL_SPREAD)
+        } else {
+            (FLOOR1_HOME, ARRIVAL_SPREAD)
+        };
         let roll = mix(u64::from(serial.raw()) ^ self.tick);
-        let spread = i32::from(ARRIVAL_SPREAD);
         let offset = |bits: u64| {
-            i32::try_from(bits % u64::from(2 * ARRIVAL_SPREAD + 1)).unwrap_or(0) - spread
+            i32::try_from(bits % u64::from(2 * spread + 1)).unwrap_or(0) - i32::from(spread)
         };
         let along =
             |base: u16, delta: i32| u16::try_from((i32::from(base) + delta).max(0)).unwrap_or(base);
         let dest_pos = Point3D::new(
-            along(FLOOR1_HOME.x, offset(roll)),
-            along(FLOOR1_HOME.y, offset(roll >> 16)),
-            FLOOR1_HOME.z,
+            along(home.x, offset(roll)),
+            along(home.y, offset(roll >> 16)),
+            home.z,
         );
         let from = Some((snapshot.facet, snapshot.pos));
         if self
@@ -104,6 +121,11 @@ impl ShardState {
         }
         self.show_arrival(session, serial, from, in_view_before, items_before)
             .await;
+        if rift {
+            self.tell_mobile(serial, "You step through the rift into the Bloody Citadel.")
+                .await;
+            return true;
+        }
         self.tell_mobile(serial, "You step through the portal into the Labyrinth.")
             .await;
         self.count_residence(serial).await;
@@ -127,8 +149,26 @@ impl ShardState {
             .collect()
     }
 
+    /// The players with a session standing within `range` tiles of `pos` on `facet`, as they
+    /// stand before a move.
+    pub(crate) fn players_near(&self, facet: Facet, pos: Point3D, range: u16) -> Vec<Leaving> {
+        self.players_on(facet)
+            .into_iter()
+            .filter(|leaving| leaving.from.1.chebyshev_distance(pos) <= range)
+            .collect()
+    }
+
     /// Shows a player the floor's expulsion moved where it arrives.
     pub(crate) async fn show_expelled(&mut self, leaving: Leaving) {
+        self.show_moved(
+            leaving,
+            "The first floor closes, and the Labyrinth casts you back to the plaza.",
+        )
+        .await;
+    }
+
+    /// Shows a player something moved where it arrives, and tells it `why`.
+    pub(crate) async fn show_moved(&mut self, leaving: Leaving, why: &str) {
         let moved = self
             .world
             .mobile_snapshot(leaving.serial)
@@ -144,10 +184,6 @@ impl ShardState {
             &leaving.items,
         )
         .await;
-        self.tell_mobile(
-            leaving.serial,
-            "The first floor closes, and the Labyrinth casts you back to the plaza.",
-        )
-        .await;
+        self.tell_mobile(leaving.serial, why).await;
     }
 }

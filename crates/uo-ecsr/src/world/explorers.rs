@@ -176,6 +176,12 @@ pub enum DungeonRefusal {
         /// The essence.
         essence: Serial,
     },
+    /// A rift already stands open; the next waits for it to close.
+    #[error("rift {0} is still open")]
+    RiftOpen(Serial),
+    /// The entity is not a rift.
+    #[error("{0} is not a rift")]
+    NotARift(Serial),
     /// The entity is not a polity's collective.
     #[error("{0} is not a polity")]
     NotAPolity(Serial),

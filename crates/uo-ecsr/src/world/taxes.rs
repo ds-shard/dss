@@ -55,8 +55,26 @@ impl EcsrWorld {
             }
             .into());
         }
+        self.take_stones(resident, amount, paid)?;
+        let left = owed - amount;
+        if left == 0 {
+            self.remove_social_relation(resident, polity, RelationKind::Owes)?;
+        } else {
+            self.set_social_relation(resident, polity, SocialRelation::Owes(left))?;
+        }
+        Ok(left)
+    }
+
+    /// Takes `amount` magic stones from `owner` as the units `paid`: every pile one it carries,
+    /// of magic stones, and the units adding up to `amount`. Nothing changes on a refusal.
+    pub(super) fn take_stones(
+        &mut self,
+        owner: Serial,
+        amount: u32,
+        paid: &[UnitsTaken],
+    ) -> Result<(), EcsrError> {
         let piles: Vec<(Serial, u16)> = paid.iter().map(|t| (t.pile, t.amount)).collect();
-        self.check_units(resident, &piles)?;
+        self.check_units(owner, &piles)?;
         if let Some(taken) = paid.iter().find(|t| !self.is_magic_stone(t.pile)) {
             return Err(DungeonRefusal::NotAStone(taken.pile).into());
         }
@@ -68,14 +86,7 @@ impl EcsrWorld {
             }
             .into());
         }
-        self.take_units(&piles)?;
-        let left = owed - amount;
-        if left == 0 {
-            self.remove_social_relation(resident, polity, RelationKind::Owes)?;
-        } else {
-            self.set_social_relation(resident, polity, SocialRelation::Owes(left))?;
-        }
-        Ok(left)
+        self.take_units(&piles)
     }
 
     fn require_polity(&self, polity: Serial) -> Result<(), EcsrError> {

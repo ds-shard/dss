@@ -479,6 +479,7 @@ impl ShardState {
             .or_else(|| smelting::builtin_type(item_type))
             .or_else(|| tester_box::builtin_type(item_type))
             .or_else(|| crate::fragment::builtin_type(item_type))
+            .or_else(|| crate::rift::builtin_type(item_type))
         else {
             return false;
         };

@@ -18,6 +18,9 @@ pub const BLUE_PORTAL_HUE: u16 = 0x0063;
 /// The hue of the Red portal.
 pub const RED_PORTAL_HUE: u16 = 0x0021;
 
+/// The hue of a rift.
+pub const RIFT_PORTAL_HUE: u16 = 0x0485;
+
 /// Where a new cycle puts its two portals (RFC-0033 §2.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LabyrinthStart {
@@ -334,12 +337,85 @@ impl EcsrWorld {
                 SnapshotComponent::LabyrinthCycle(cycle),
             );
             for (gate, portal) in self.portal_gates() {
-                if matches!(portal.kind, PortalKind::Blue | PortalKind::Red) {
+                if matches!(
+                    portal.kind,
+                    PortalKind::Blue | PortalKind::Red | PortalKind::Rift
+                ) {
                     self.despawn(gate)?;
                 }
             }
         }
         Ok(expelled)
+    }
+
+    /// The explorer `explorer`, in the running cycle on a Labyrinth floor, offers `cost` magic
+    /// stones (the units `paid`) and a rift opens at `at` beside it (RFC-0033 §1): a way into
+    /// a place of the same floor that closes with the floor's expulsion, or sooner when the
+    /// shard closes it. One rift stands open at a time. Returns the rift.
+    ///
+    /// # Errors
+    /// An error if `explorer` cannot act, is not in the running cycle or on a floor, a rift
+    /// stands open, or `paid` is not exactly `cost` magic stones it carries; nothing changes.
+    pub fn open_rift(
+        &mut self,
+        explorer: Serial,
+        at: Point3D,
+        cost: u32,
+        paid: &[UnitsTaken],
+        now: u64,
+    ) -> Result<Serial, EcsrError> {
+        self.require_standing(explorer)?;
+        let (_, cycle) = self.active_cycle().ok_or(DungeonRefusal::NoCycle)?;
+        if self
+            .cycle_entry(explorer)
+            .is_none_or(|entry| entry.cycle_id != cycle.cycle_id)
+        {
+            return Err(DungeonRefusal::NotInCycle(explorer).into());
+        }
+        let facet = self.mobile_snapshot(explorer)?.facet;
+        let (_, rule) = self
+            .floor_rule(facet)
+            .ok_or(DungeonRefusal::NotAFloor(facet))?;
+        if let Some((open, _)) = self
+            .portal_gates()
+            .into_iter()
+            .find(|(_, gate)| gate.kind == PortalKind::Rift)
+        {
+            return Err(DungeonRefusal::RiftOpen(open).into());
+        }
+        self.facet_entity(facet, at)?;
+        self.take_stones(explorer, cost, paid)?;
+        let gate = self.spawn_item("a rift", None, Some(PORTAL_GRAPHIC))?;
+        let gate_id = self.lookup_id(gate)?;
+        self.set_component(gate, gate_id, SnapshotComponent::Hue(Hue(RIFT_PORTAL_HUE)));
+        self.set_component(
+            gate,
+            gate_id,
+            SnapshotComponent::PortalGate(PortalGate {
+                kind: PortalKind::Rift,
+                opens_tick: now,
+                closes_tick: rule.expulsion_tick,
+                target_facet: facet,
+                random_arrival: true,
+                open: true,
+            }),
+        );
+        self.place_item_on_ground(gate, facet, at)?;
+        Ok(gate)
+    }
+
+    /// The rift `portal` closes and is gone: its guardian fell (RFC-0033 §1).
+    ///
+    /// # Errors
+    /// An error if `portal` is not a rift.
+    pub fn close_rift(&mut self, portal: Serial) -> Result<(), EcsrError> {
+        if self
+            .portal_gate(portal)
+            .is_none_or(|gate| gate.kind != PortalKind::Rift)
+        {
+            return Err(DungeonRefusal::NotARift(portal).into());
+        }
+        self.despawn(portal)
     }
 
     /// What the Labyrinth queries say, for [`Self::query_view`].
@@ -552,5 +628,71 @@ mod tests {
         assert_eq!(restored.snapshot(), w.snapshot());
         assert_eq!(restored.labyrinth_view(), w.labyrinth_view());
         assert_eq!(restored.cycle_entry(pioneer), w.cycle_entry(pioneer));
+    }
+
+    #[test]
+    fn an_offering_opens_one_rift_that_closes_with_its_guardian_or_the_floor() {
+        let mut w = EcsrWorld::new();
+        let x = 0;
+        w.start_labyrinth_cycle(start(1), x)
+            .unwrap_or_else(|e| panic!("start: {e}"));
+        let ann = explorer(&mut w, "Ann");
+        w.enlist_explorer(ann)
+            .unwrap_or_else(|e| panic!("enlist: {e}"));
+        w.define_magic_stone("MagicStone", ("magic stone", 0x0F10, 0, 0), 9)
+            .unwrap_or_else(|e| panic!("stone: {e}"));
+        let pack = w
+            .spawn_item("a backpack", None, Some(0x0E75))
+            .unwrap_or_else(|e| panic!("pack: {e}"));
+        w.equip_item(pack, ann, Layer::Backpack)
+            .unwrap_or_else(|e| panic!("equip: {e}"));
+        let pile = w
+            .spawn_item_in("MagicStone", pack, Point3D::new(40, 40, 0), 450, None)
+            .unwrap_or_else(|e| panic!("pile: {e}"));
+        let paid = [UnitsTaken { pile, amount: 200 }];
+        let at = Point3D::new(102, 100, 0);
+        assert_eq!(
+            refusal(
+                w.open_rift(ann, at, 200, &paid, x + 20)
+                    .err()
+                    .unwrap_or_else(|| panic!())
+            ),
+            DungeonRefusal::NotInCycle(ann),
+            "only from inside the cycle"
+        );
+        let (blue, _) = gate_of(&w, PortalKind::Blue);
+        let floor = floor_facet(1).unwrap_or_else(|| panic!("floor 1"));
+        w.enter_portal(ann, blue, Point3D::new(100, 100, 0), x + 10)
+            .unwrap_or_else(|e| panic!("blue: {e}"));
+        let rift = w
+            .open_rift(ann, at, 200, &paid, x + 20)
+            .unwrap_or_else(|e| panic!("offer: {e}"));
+        let (_, gate) = gate_of(&w, PortalKind::Rift);
+        assert!(gate.open);
+        assert_eq!(gate.target_facet, floor);
+        assert_eq!(gate.closes_tick, x + FLOOR1_EXPULSION_TICKS);
+        assert_eq!(w.item_stack(pile).map(|s| s.amount).ok(), Some(250));
+        assert_eq!(
+            refusal(
+                w.open_rift(ann, at, 200, &paid, x + 30)
+                    .err()
+                    .unwrap_or_else(|| panic!())
+            ),
+            DungeonRefusal::RiftOpen(rift),
+            "one rift at a time"
+        );
+        assert_eq!(
+            refusal(w.close_rift(blue).err().unwrap_or_else(|| panic!())),
+            DungeonRefusal::NotARift(blue)
+        );
+        w.close_rift(rift).unwrap_or_else(|e| panic!("close: {e}"));
+        assert!(w.portal_gate(rift).is_none(), "gone with its guardian");
+
+        let again = w
+            .open_rift(ann, at, 200, &paid, x + 40)
+            .unwrap_or_else(|e| panic!("offer again: {e}"));
+        w.expel_floor(floor, Facet::Felucca, PLAZA, x + FLOOR1_EXPULSION_TICKS)
+            .unwrap_or_else(|e| panic!("expel: {e}"));
+        assert!(w.portal_gate(again).is_none(), "gone with the floor");
     }
 }
