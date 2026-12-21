@@ -622,6 +622,29 @@ pub(crate) fn execute(
             .advance_essence_taming(*explorer, *essence, *delta)
             .map(|_| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::ChargeFragmentStone {
+            item,
+            charges,
+            lookback_ticks,
+        } => world
+            .set_fragment_stone(
+                *item,
+                uo_ecsr::FragmentStone {
+                    charges: *charges,
+                    lookback_ticks: *lookback_ticks,
+                },
+            )
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::InspectFragmentStone {
+            mobile,
+            stone,
+            target_tick,
+            radius: _,
+        } => world
+            .inspect_fragment_stone(*mobile, *stone, *target_tick, rules.tick)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::RemoveEssence {
             explorer, essence, ..
         } => world

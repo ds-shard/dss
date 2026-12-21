@@ -47,7 +47,12 @@ impl ShardState {
         {
             return;
         }
-        let _ = self.apply_command(GameCommand::EnlistExplorer { mobile });
+        if self
+            .apply_command(GameCommand::EnlistExplorer { mobile })
+            .is_ok()
+        {
+            self.give_fragment_stone(mobile);
+        }
     }
 
     /// What everyone sees when a blow knocks the explorer `struck` out: it groans and drops,

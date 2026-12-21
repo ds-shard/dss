@@ -28,6 +28,7 @@ mod drag_drop;
 mod equivalence;
 mod floor1;
 mod food;
+mod fragment;
 mod gains;
 mod guards;
 mod harvest;

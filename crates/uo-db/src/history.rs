@@ -32,7 +32,7 @@ use crate::branch::{active_branch, branch_holding, existing_branch};
 use crate::error::DbError;
 use crate::mapping::{decode_components, encode_components, parse_serial};
 use crate::oplog::{
-    Checkpoint, LoggedFact, RelationJson, ReplaySource, from_sql_int, read_all_ops,
+    Checkpoint, LoggedFact, LoggedOp, RelationJson, ReplaySource, from_sql_int, read_all_ops,
     read_facts_through, read_head, read_latest_checkpoint, to_sql_int,
 };
 use crate::retention::read_horizon;
@@ -117,6 +117,35 @@ impl WorldDb {
             checkpoints.push(checkpoint_from(row?)?);
         }
         Ok(checkpoints)
+    }
+
+    /// Every op logged on the active branch at or after tick `tick`, in log order: what a
+    /// fragment stone reads (RFC-0033 §3.2). The walk starts from the newest op and stops at the
+    /// first older tick, so a short look back reads only the end of the log.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbError::InvalidOpLog`] naming the first row that is malformed, or an error if
+    /// SQLite fails.
+    pub fn ops_since_tick(&self, tick: u64) -> Result<Vec<LoggedOp>, DbError> {
+        let branch = active_branch(&self.conn)?;
+        let since = to_sql_int(tick, "tick")?;
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT id, tick FROM ops WHERE branch = ?1 ORDER BY id DESC")?;
+        let mut rows = stmt.query([branch])?;
+        let mut first = None;
+        while let Some(row) = rows.next()? {
+            let (id, op_tick): (i64, i64) = (row.get(0)?, row.get(1)?);
+            if op_tick < since {
+                break;
+            }
+            first = Some(id);
+        }
+        match first {
+            Some(id) => read_all_ops(&self.conn, branch, from_sql_int(id - 1, "ops.id")?),
+            None => Ok(Vec::new()),
+        }
     }
 
     /// The world the checkpoint with id `checkpoint_id` saved, or `None` if it keeps no copy.

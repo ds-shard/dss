@@ -7,6 +7,7 @@ mod creatures;
 mod essences;
 mod explorers;
 mod expulsion;
+mod fragment;
 mod healing;
 mod inn_temple;
 mod items;

@@ -671,6 +671,32 @@ pub enum GameCommand {
         /// Magic stones paid.
         temple_fee: u32,
     },
+    /// The shard makes `item` a fragment stone holding `charges` readings that each reach
+    /// `lookback_ticks` back (RFC-0033 §3.1): a new stone, or one recharged. Refused for
+    /// anything that is not an item.
+    ChargeFragmentStone {
+        /// The stone.
+        item: Serial,
+        /// Readings it holds.
+        charges: u8,
+        /// How far back a reading reaches, in ticks.
+        lookback_ticks: u64,
+    },
+    /// `mobile` reads the past with the fragment stone `stone` it carries, from `target_tick`
+    /// to the tick of the reading, within `radius` tiles of where it stands (RFC-0033 §3.2):
+    /// one charge is spent. The shard reads what the stone shows from the op-log; it changes
+    /// nothing in the world. Refused when the stone is spent or `target_tick` lies beyond its
+    /// reach back.
+    InspectFragmentStone {
+        /// The reader.
+        mobile: Serial,
+        /// The fragment stone.
+        stone: Serial,
+        /// The oldest tick read.
+        target_tick: u64,
+        /// Tiles around the reader the reading covers.
+        radius: u16,
+    },
     /// `patient` gets back hits, stamina and mana from something `actor` did: a bandage
     /// applied, a potion drunk (basic parity front 8). The shard rolled the amounts; the command
     /// carries them, each capped at its pool's max, so a replay never rolls. Refused for a
@@ -1246,6 +1272,8 @@ impl GameCommand {
             Self::AbsorbEssence { explorer, .. }
             | Self::AdvanceEssenceTaming { explorer, .. }
             | Self::RemoveEssence { explorer, .. } => Some(*explorer),
+            Self::InspectFragmentStone { mobile, .. } => Some(*mobile),
+            Self::ChargeFragmentStone { .. } => None,
             Self::EnterPortal { mobile, .. } => Some(*mobile),
             Self::SetSocialRelation { subject, .. }
             | Self::RemoveSocialRelation { subject, .. } => {
@@ -1555,6 +1583,15 @@ mod tests {
                     explorer: mobile,
                     essence: biter,
                     temple_fee: 40,
+                },
+                mobile,
+            ),
+            (
+                GameCommand::InspectFragmentStone {
+                    mobile,
+                    stone: biter,
+                    target_tick: 10,
+                    radius: 6,
                 },
                 mobile,
             ),

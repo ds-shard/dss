@@ -820,7 +820,9 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         | GameCommand::SpawnEssenceDrop { .. }
         | GameCommand::AbsorbEssence { .. }
         | GameCommand::AdvanceEssenceTaming { .. }
-        | GameCommand::RemoveEssence { .. }) => essences::encode(command, result),
+        | GameCommand::RemoveEssence { .. }
+        | GameCommand::ChargeFragmentStone { .. }
+        | GameCommand::InspectFragmentStone { .. }) => essences::encode(command, result),
     };
     json.map_err(DbError::from)
 }

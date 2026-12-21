@@ -102,6 +102,8 @@ pub(crate) enum CommandKind {
     AbsorbEssence = 322,
     AdvanceEssenceTaming = 323,
     RemoveEssence = 324,
+    InspectFragmentStone = 330,
+    ChargeFragmentStone = 331,
 }
 
 impl CommandKind {
@@ -144,6 +146,8 @@ impl CommandKind {
             GameCommand::AbsorbEssence { .. } => Self::AbsorbEssence,
             GameCommand::AdvanceEssenceTaming { .. } => Self::AdvanceEssenceTaming,
             GameCommand::RemoveEssence { .. } => Self::RemoveEssence,
+            GameCommand::InspectFragmentStone { .. } => Self::InspectFragmentStone,
+            GameCommand::ChargeFragmentStone { .. } => Self::ChargeFragmentStone,
             GameCommand::Tire { .. } => Self::Tire,
             GameCommand::CreateCharacter { .. } => Self::CreateCharacter,
             GameCommand::LogIn { .. } => Self::LogIn,
@@ -302,6 +306,8 @@ impl CommandKind {
             322 => Self::AbsorbEssence,
             323 => Self::AdvanceEssenceTaming,
             324 => Self::RemoveEssence,
+            330 => Self::InspectFragmentStone,
+            331 => Self::ChargeFragmentStone,
             _ => return None,
         })
     }
