@@ -4,6 +4,8 @@
 
 * **Amends:** [RFC-0009](0009-terrain-cells-biomes.md) §3 (células de 8×8 em Rafdonia), [RFC-0023](0023-combat-and-death.md) §6 e §8 (3 cargas de desmaio e morte permanente no lugar de fantasmas ressuscitados em Ankh; Pedras e essências como saque), [RFC-0024](0024-a-world-to-walk.md) §1, §2, §5 e §6 (Rafdonia e os andares do Labirinto no lugar de Felucca e Trammel; o relógio e a luz do Labirinto; portais Azul, Vermelho e de descida), [RFC-0025](0025-gold-stacks-weight-bank.md) §3 (Pedras Mágicas como moeda; cofres físicos além do banco), [RFC-0026](0026-people-and-vendors.md) §5 (sem fantasmas, o Sacerdote do Templo recupera cargas de desmaio), [RFC-0027](0027-notoriety-and-guards.md) §3 e §5 (guardas e notoriedade automática só em Rafdonia)
 
+* **Amended by:** [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §1 e §8 (andares 1–5 usam manifesto declarativo + síntese determinística + regeneração cíclica; Rafdonia e andares 6+ regeneram continuamente)
+
 * **Owner:** `uo-ecsr` (componentes D&S, queries cacheadas, observers, `CommandQueue`), `uo-world` (ciclo de portais, desmaio/permadeath, planners síncronos, refatoração de módulos), `uo-db` (novos `CommandKind`s, leitura forense via Pedra-Fragmento), `uo-data` (ilha de Rafdonia + borda de miasma), `uo-protocol` (`0x3F` UltimaLive, filtro cinza/iluminação)
 
 * **Depends on:** RFC-0001 (ECSR), RFC-0004 (projeção), RFC-0006 (pilares A1–B6), RFC-0008 (op-log e replay), RFC-0009 (células/biomas/marcas), RFC-0010 (UI do servidor), RFC-0015 (skills), RFC-0018 (mentes fora do tick), RFC-0023 (combate e morte)
@@ -41,6 +43,8 @@ O mundo abandona Felucca inteira (29 M de tiles) em favor de facetas compactas e
 * **Facetas 1..10 — Andares do Labirinto:**
 
   * *Andares 1–5:* efêmeros por ciclo. Ao fim da janela de expulsão, todos os sobreviventes retornam à Praça Dimensional de Rafdonia e a faceta reinicia (terreno procedural/marcas/cadáveres limpos).
+
+    > Amended by [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md): os andares 1–5 partem de um manifesto declarativo (salas-âncora, túneis alternáveis, `portal_slots`) sintetizado de forma determinística e regenerado a partir do eco do ciclo anterior no op-log; Rafdonia e andares 6+ regeneram continuamente via `Cell`/`Biome`/`TerrainMark` e `chemistry.rs`.
 
   * *Andares 6+:* tempo contínuo; `TerrainMark`s, cicatrizes e estruturas persistem entre ciclos.
 
