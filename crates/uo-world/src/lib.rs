@@ -67,6 +67,7 @@ mod state;
 mod status;
 mod taming;
 mod targeting;
+mod taxes;
 mod teleporters;
 mod tester_box;
 #[cfg(test)]

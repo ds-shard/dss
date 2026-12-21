@@ -240,7 +240,7 @@ fn rafdonia_starts_without_britain() -> Result<(), String> {
 }
 
 #[test]
-fn rafdonia_plays_explorers_with_portals_a_priest_and_an_innkeeper() {
+fn rafdonia_plays_explorers_with_portals_a_priest_an_innkeeper_and_a_collector() {
     let mut config = uo_world::ShardConfig::default();
     let plaza = Point3D::new(1200, 1200, 0);
     crate::defaults::play_rafdonia_plaza(&mut config, plaza);
@@ -254,7 +254,14 @@ fn rafdonia_plays_explorers_with_portals_a_priest_and_an_innkeeper() {
         })
     );
     let roles: Vec<_> = config.npcs.iter().map(|npc| npc.role).collect();
-    assert_eq!(roles, [Some(NpcRole::Priest), Some(NpcRole::Innkeeper)]);
+    assert_eq!(
+        roles,
+        [
+            Some(NpcRole::Priest),
+            Some(NpcRole::Innkeeper),
+            Some(NpcRole::TaxCollector)
+        ]
+    );
 }
 
 #[test]

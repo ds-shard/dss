@@ -176,6 +176,27 @@ pub enum DungeonRefusal {
         /// The essence.
         essence: Serial,
     },
+    /// The entity is not a polity's collective.
+    #[error("{0} is not a polity")]
+    NotAPolity(Serial),
+    /// Only an explorer is assessed the annual tax, and never for nothing.
+    #[error("{resident} cannot be assessed {amount}")]
+    NotTaxed {
+        /// Who was to be taxed.
+        resident: Serial,
+        /// The amount.
+        amount: u32,
+    },
+    /// A payment must be more than nothing and no more than what is owed.
+    #[error("{resident} owes {owed}, not {amount}")]
+    TaxNotOwed {
+        /// The payer.
+        resident: Serial,
+        /// What it owes.
+        owed: u32,
+        /// What it paid.
+        amount: u32,
+    },
     /// The item is not a fragment stone.
     #[error("{0} is not a fragment stone")]
     NotAFragmentStone(Serial),

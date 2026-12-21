@@ -8,7 +8,8 @@ use super::{ComponentJson, parse_serial};
 use crate::error::DbError;
 
 /// `{"level": 1, "xp": 0, "soul_power": 15, "soul_power_max": 15, "knockout_charges": 3,
-/// "knockout_max": 3, "temple_recoveries": 1}`; `temple_recoveries` is left out at 0.
+/// "knockout_max": 3, "temple_recoveries": 1, "cycles_entered": 12}`; `temple_recoveries` and
+/// `cycles_entered` are left out at 0.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ExplorerProgressJson {
@@ -20,6 +21,8 @@ pub(super) struct ExplorerProgressJson {
     knockout_max: u8,
     #[serde(default, skip_serializing_if = "is_zero")]
     temple_recoveries: u16,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    cycles_entered: u32,
 }
 
 #[expect(
@@ -27,6 +30,14 @@ pub(super) struct ExplorerProgressJson {
     reason = "serde's skip_serializing_if signature"
 )]
 const fn is_zero(n: &u16) -> bool {
+    *n == 0
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if signature"
+)]
+const fn is_zero_u32(n: &u32) -> bool {
     *n == 0
 }
 
@@ -66,6 +77,7 @@ impl ComponentJson for ExplorerProgressJson {
             knockout_charges: value.knockout_charges,
             knockout_max: value.knockout_max,
             temple_recoveries: value.temple_recoveries,
+            cycles_entered: value.cycles_entered,
         }
     }
 
@@ -96,6 +108,7 @@ impl ComponentJson for ExplorerProgressJson {
             knockout_charges: self.knockout_charges,
             knockout_max: self.knockout_max,
             temple_recoveries: self.temple_recoveries,
+            cycles_entered: self.cycles_entered,
         })
     }
 }
@@ -179,6 +192,7 @@ pub(super) fn samples() -> Vec<(uo_ecsr::SnapshotComponent, &'static str)> {
                 knockout_charges: 1,
                 knockout_max: 3,
                 temple_recoveries: 0,
+                cycles_entered: 0,
             }),
             concat!(
                 r#"{"level":2,"xp":150,"soul_power":40,"soul_power_max":60,"#,
@@ -194,10 +208,12 @@ pub(super) fn samples() -> Vec<(uo_ecsr::SnapshotComponent, &'static str)> {
                 knockout_charges: 3,
                 knockout_max: 3,
                 temple_recoveries: 2,
+                cycles_entered: 12,
             }),
             concat!(
                 r#"{"level":1,"xp":0,"soul_power":15,"soul_power_max":15,"#,
-                r#""knockout_charges":3,"knockout_max":3,"temple_recoveries":2}"#
+                r#""knockout_charges":3,"knockout_max":3,"temple_recoveries":2,"#,
+                r#""cycles_entered":12}"#
             ),
         ),
         (

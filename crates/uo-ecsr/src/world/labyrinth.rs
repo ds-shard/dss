@@ -274,6 +274,11 @@ impl EcsrWorld {
                     entered_tick: now,
                 }),
             );
+            if self.is_explorer(mobile) {
+                let mut progress = self.explorer_progress(mobile)?;
+                progress.cycles_entered = progress.cycles_entered.saturating_add(1);
+                self.set_component(mobile, id, SnapshotComponent::ExplorerProgress(progress));
+            }
         }
         self.set_mobile_position(mobile, gate.target_facet, dest)
     }
@@ -450,6 +455,8 @@ mod tests {
         w.start_labyrinth_cycle(start(1), x)
             .unwrap_or_else(|e| panic!("start: {e}"));
         let (pioneer, latecomer) = (explorer(&mut w, "Pioneer"), explorer(&mut w, "Late"));
+        w.enlist_explorer(pioneer)
+            .unwrap_or_else(|e| panic!("enlist: {e}"));
         let (blue, _) = gate_of(&w, PortalKind::Blue);
         let (red, _) = gate_of(&w, PortalKind::Red);
         let floor = floor_facet(1).unwrap_or_else(|| panic!("floor 1"));
@@ -487,6 +494,15 @@ mod tests {
         for m in [pioneer, latecomer] {
             assert_eq!(w.mobile_snapshot(m).map(|s| s.facet).ok(), Some(floor));
         }
+        assert_eq!(
+            w.explorer_progress(pioneer).map(|p| p.cycles_entered).ok(),
+            Some(1),
+            "an enlisted explorer counts one residence cycle"
+        );
+        assert!(
+            !w.is_explorer(latecomer),
+            "nothing to count for the latecomer"
+        );
 
         assert!(matches!(
             refusal(

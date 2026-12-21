@@ -51,6 +51,7 @@ impl ShardState {
             self.hear_pets(session, serial, &text).await;
             self.hear_priest(serial, &text).await;
             self.hear_innkeeper(serial, &text).await;
+            self.hear_collector(serial, &text).await;
         }
     }
 

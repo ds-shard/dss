@@ -149,6 +149,11 @@ pub(crate) fn play_rafdonia_plaza(config: &mut uo_world::ShardConfig, plaza: Poi
             uo_world::NpcRole::Innkeeper,
             at(2, -4),
         ),
+        (
+            "Odo the Crown's collector",
+            uo_world::NpcRole::TaxCollector,
+            at(0, -4),
+        ),
     ] {
         config.npcs.push(uo_world::NpcSpawn {
             name: name.to_string(),

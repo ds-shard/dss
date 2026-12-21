@@ -1,6 +1,6 @@
-//! Op-log cases: essences and the fragment stone (RFC-0033, codes 320..=325 and 330..=331).
+//! Op-log cases: essences and the fragment stone (RFC-0033, codes 320..=325 and 330..=333).
 
-use uo_ecsr::{CommandRejection, EssenceColor, EssenceProps, GameCommand};
+use uo_ecsr::{CommandRejection, EssenceColor, EssenceProps, GameCommand, UnitsTaken};
 use uo_types::{Facet, Point3D, Serial};
 
 use super::{Case, record};
@@ -128,6 +128,37 @@ pub(super) fn cases() -> Vec<Case> {
             ),
             kind: 331,
             payload: r#"{"item":"0x40000002","charges":3,"lookback_ticks":6000,"result":"ok"}"#,
+        },
+        Case {
+            record: record(
+                GameCommand::AssessAnnualTax {
+                    polity: Serial::new(0x8000_0001),
+                    resident: explorer,
+                    amount: 250,
+                },
+                Ok(()),
+            ),
+            kind: 332,
+            payload: r#"{"polity":"0x80000001","resident":"0x00000001","amount":250,"result":"ok"}"#,
+        },
+        Case {
+            record: record(
+                GameCommand::PayTax {
+                    resident: explorer,
+                    polity: Serial::new(0x8000_0001),
+                    amount: 250,
+                    paid: vec![UnitsTaken {
+                        pile: essence,
+                        amount: 250,
+                    }],
+                },
+                Ok(()),
+            ),
+            kind: 333,
+            payload: concat!(
+                r#"{"resident":"0x00000001","polity":"0x80000001","amount":250,"#,
+                r#""paid":[{"pile":"0x40000002","amount":250}],"result":"ok"}"#
+            ),
         },
     ]
 }

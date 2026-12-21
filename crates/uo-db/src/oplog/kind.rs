@@ -105,6 +105,8 @@ pub(crate) enum CommandKind {
     DefineMagicStone = 325,
     InspectFragmentStone = 330,
     ChargeFragmentStone = 331,
+    AssessAnnualTax = 332,
+    PayTax = 333,
 }
 
 impl CommandKind {
@@ -150,6 +152,8 @@ impl CommandKind {
             GameCommand::DefineMagicStone { .. } => Self::DefineMagicStone,
             GameCommand::InspectFragmentStone { .. } => Self::InspectFragmentStone,
             GameCommand::ChargeFragmentStone { .. } => Self::ChargeFragmentStone,
+            GameCommand::AssessAnnualTax { .. } => Self::AssessAnnualTax,
+            GameCommand::PayTax { .. } => Self::PayTax,
             GameCommand::Tire { .. } => Self::Tire,
             GameCommand::CreateCharacter { .. } => Self::CreateCharacter,
             GameCommand::LogIn { .. } => Self::LogIn,
@@ -311,6 +315,8 @@ impl CommandKind {
             325 => Self::DefineMagicStone,
             330 => Self::InspectFragmentStone,
             331 => Self::ChargeFragmentStone,
+            332 => Self::AssessAnnualTax,
+            333 => Self::PayTax,
             _ => return None,
         })
     }

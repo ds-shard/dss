@@ -30,6 +30,9 @@ pub enum NpcRole {
     /// Gives an explorer who says "recover" a knockout charge back for the temple's fee in
     /// magic stones (RFC-0033 §6.2).
     Priest,
+    /// Tells an explorer who says "tax" what it owes the Crown, and takes it in magic stones
+    /// on "pay tax" (RFC-0033 §9).
+    TaxCollector,
 }
 
 impl NpcRole {
@@ -42,6 +45,7 @@ impl NpcRole {
             Self::Healer => "healer",
             Self::Innkeeper => "innkeeper",
             Self::Priest => "priest",
+            Self::TaxCollector => "tax collector",
         }
     }
 
@@ -54,6 +58,7 @@ impl NpcRole {
             "healer" => Some(Self::Healer),
             "innkeeper" => Some(Self::Innkeeper),
             "priest" => Some(Self::Priest),
+            "tax collector" => Some(Self::TaxCollector),
             _ => None,
         }
     }
@@ -67,6 +72,7 @@ impl NpcRole {
             Self::Healer => "the healer",
             Self::Innkeeper => "the innkeeper",
             Self::Priest => "the priest",
+            Self::TaxCollector => "the Crown's collector",
         }
     }
 }
