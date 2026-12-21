@@ -1,0 +1,607 @@
+//! Tests of the CLI: flags, the config file and how they resolve.
+
+use super::*;
+
+fn args(list: &[&str]) -> Result<CliArgs, String> {
+    parse_args(list.iter().map(ToString::to_string))
+}
+
+#[test]
+fn defaults_without_config_or_flags() -> Result<(), String> {
+    let opts = resolve(args(&[])?, FileConfig::default());
+    assert_eq!(opts.bind_addr, SocketAddr::new(DEFAULT_IP, DEFAULT_PORT));
+    assert_eq!(opts.shard_name, DEFAULT_SHARD_NAME);
+    assert_eq!(opts.data_dir, None);
+    assert_eq!(opts.db_path, None);
+    assert!(!opts.replay);
+    assert_eq!(opts.at_tick, None);
+    Ok(())
+}
+
+#[test]
+fn file_values_resolve_relative_paths_against_its_directory() -> Result<(), String> {
+    let file = FileConfig::parse(
+        "name = \"Dev\"\nip = \"0.0.0.0\"\nport = 2600\ndata_dir = \"../UO\"\ndb_path = \"/abs/w.db\"\n",
+        Path::new("/repo"),
+    )?;
+    let opts = resolve(args(&[])?, file);
+    assert_eq!(
+        opts.bind_addr,
+        "0.0.0.0:2600"
+            .parse::<SocketAddr>()
+            .map_err(|e| e.to_string())?
+    );
+    assert_eq!(opts.shard_name, "Dev");
+    assert_eq!(opts.data_dir, Some(PathBuf::from("/repo/../UO")));
+    assert_eq!(opts.db_path, Some(PathBuf::from("/abs/w.db")));
+    assert_eq!(opts.history_retention, Retention::WEEK_THEN_DAILY);
+    assert!(opts.auto_create_accounts);
+    let file = FileConfig::parse("auto_create_accounts = false\n", Path::new("/repo"))?;
+    assert!(!resolve(args(&[])?, file).auto_create_accounts);
+    let file = FileConfig::parse(
+        "[[creatures]]\nname = \"a rabbit\"\nbody = 205\nx = 1500\ny = 1625\nz = 10\n\
+         range = 8\ncount = 4\ntemper = \"timid\"\n\
+         loot = [{ type = \"GoldCoin\", min = 2, max = 5 }, { type = \"Bone\", chance = 30 }]\n",
+        Path::new("/repo"),
+    )?;
+    assert_eq!(
+        resolve(args(&[])?, file).creatures,
+        vec![CreatureSpawn {
+            name: "a rabbit".to_string(),
+            body: 205,
+            hue: 0,
+            temper: Temper::Timid,
+            facet: Facet::Felucca,
+            home: Point3D::new(1500, 1625, 10),
+            range: 8,
+            count: 4,
+            stats: None,
+            poison: None,
+            loot: vec![
+                Loot {
+                    item_type: "GoldCoin".to_string(),
+                    chance: 100,
+                    min: 2,
+                    max: 5,
+                },
+                Loot {
+                    item_type: "Bone".to_string(),
+                    chance: 30,
+                    min: 1,
+                    max: 1,
+                },
+            ],
+        }]
+    );
+    let file = FileConfig::parse(
+        "[[creatures]]\nname = \"a cat\"\nbody = 201\nx = 1\ny = 1\nrange = 1\ncount = 1\n\
+         str = 9\ndex = 35\ndamage = [1, 2]\nskills = { wrestling = 5, \"resisting_spells\" = 7.5 }\n",
+        Path::new("/repo"),
+    )?;
+    assert_eq!(
+        resolve(args(&[])?, file).creatures[0].stats,
+        Some(CreatureStats {
+            hits: 9,
+            stats: Stats {
+                str_val: 9,
+                dex_val: 35,
+                int_val: 50,
+            },
+            damage: DamageRange { min: 1, max: 2 },
+            skills: vec![(26, 75), (43, 50)],
+        }),
+        "hits default to Strength and other attributes to 50"
+    );
+    // No `creatures` key: the built-in ones near the birth tile; `creatures = []`: none;
+    // a test shard: none unless it asks.
+    assert_eq!(
+        resolve(args(&[])?, FileConfig::default()).creatures,
+        default_creatures()
+    );
+    let file = FileConfig::parse(
+        "[[creatures]]\nname = \"a scorpion\"\nbody = 48\nx = 1\ny = 1\nrange = 1\ncount = 1\n\
+         poison = \"greater\"\n",
+        Path::new("/repo"),
+    )?;
+    assert_eq!(resolve(args(&[])?, file).creatures[0].poison, Some(2));
+    let file = FileConfig::parse("creatures = []\n", Path::new("/repo"))?;
+    assert!(resolve(args(&[])?, file).creatures.is_empty());
+    let file = FileConfig::parse("[test]\n", Path::new("/repo"))?;
+    assert!(resolve(args(&[])?, file).creatures.is_empty());
+    for bad in [
+        "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\nfacet = 9\n",
+        "[[creatures]]\nname = \"a\"\nbody = 1\nx = 9000\ny = 1\nrange = 1\ncount = 1\n",
+        "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\n",
+        "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\ntemper = \"angry\"\n",
+        "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\nhits = 0\n",
+        "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\ndamage = [3, 2]\n",
+        "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\nskills = { cooking = 101 }\n",
+        "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\nskills = { juggling = 1 }\n",
+        "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\nloot = [{ type = \"G\", chance = 0 }]\n",
+        "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\nloot = [{ type = \"G\", min = 0 }]\n",
+        "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\nloot = [{ type = \"G\", min = 3, max = 2 }]\n",
+        "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\npoison = \"deadlier\"\n",
+    ] {
+        assert!(FileConfig::parse(bad, Path::new(".")).is_err(), "{bad}");
+    }
+    let file = FileConfig::parse(
+        "[[item_types]]\ntype = \"GoldCoin\"\nname = \"gold coin\"\ngraphic = 3821\n\
+         [[items]]\ntype = \"GoldCoin\"\nx = 1497\ny = 1630\nz = 10\namount = 50\n\
+         [[items]]\ntype = \"GoldCoin\"\nfacet = 3\nx = 10\ny = 20\nhue = 53\n",
+        Path::new("/repo"),
+    )?;
+    assert_eq!(
+        resolve(args(&[])?, file).ground_items,
+        GroundItems {
+            types: vec![ItemType {
+                item_type: "GoldCoin".to_string(),
+                name: "gold coin".to_string(),
+                graphic: 3821,
+                hue: 0,
+                weight: 0,
+            }],
+            placements: vec![
+                ItemPlacement {
+                    item_type: "GoldCoin".to_string(),
+                    facet: Facet::Felucca,
+                    at: Point3D::new(1497, 1630, 10),
+                    amount: 50,
+                    hue: None,
+                },
+                ItemPlacement {
+                    item_type: "GoldCoin".to_string(),
+                    facet: Facet::Malas,
+                    at: Point3D::new(10, 20, 0),
+                    amount: 1,
+                    hue: Some(53),
+                },
+            ],
+        }
+    );
+    let coin = "[[item_types]]\ntype = \"Coin\"\nname = \"a\"\ngraphic = 1\n";
+    for bad in [
+        "[[item_types]]\ntype = \"gold coin\"\nname = \"a\"\ngraphic = 1\n".to_string(),
+        "[[item_types]]\ntype = \"\"\nname = \"a\"\ngraphic = 1\n".to_string(),
+        format!("{coin}{coin}"),
+        "[[items]]\ntype = \"Coin\"\nx = 1\ny = 1\n".to_string(),
+        format!("{coin}[[items]]\ntype = \"Coin\"\nx = 1\ny = 1\nfacet = 9\n"),
+        format!("{coin}[[items]]\ntype = \"Coin\"\nx = 9000\ny = 1\n"),
+        format!("{coin}[[items]]\ntype = \"Coin\"\nx = 1\ny = 1\namount = 0\n"),
+    ] {
+        assert!(FileConfig::parse(&bad, Path::new(".")).is_err(), "{bad}");
+    }
+    let file = FileConfig::parse("history_days = 30\n", Path::new("/repo"))?;
+    assert_eq!(
+        resolve(args(&[])?, file).history_retention.full,
+        Duration::from_secs(30 * 24 * 60 * 60)
+    );
+    Ok(())
+}
+
+#[test]
+fn guarded_areas_default_to_britain_and_are_checked() -> Result<(), String> {
+    // No `guarded` key: Britain; `guarded = []`: nowhere; a test shard: nowhere.
+    assert_eq!(
+        resolve(args(&[])?, FileConfig::default()).guarded,
+        GuardedArea::britain()
+    );
+    let file = FileConfig::parse("guarded = []\n", Path::new("/repo"))?;
+    assert!(resolve(args(&[])?, file).guarded.is_empty());
+    let file = FileConfig::parse("[test]\n", Path::new("/repo"))?;
+    assert!(resolve(args(&[])?, file).guarded.is_empty());
+    let file = FileConfig::parse(
+        "[[guarded]]\nname = \"Moonglow\"\nx1 = 4400\ny1 = 1040\nx2 = 4520\ny2 = 1200\n",
+        Path::new("/repo"),
+    )?;
+    assert_eq!(
+        resolve(args(&[])?, file).guarded,
+        vec![GuardedArea {
+            name: "Moonglow".to_string(),
+            facet: Facet::Felucca,
+            x1: 4400,
+            y1: 1040,
+            x2: 4520,
+            y2: 1200,
+        }]
+    );
+    for bad in [
+        "[[guarded]]\nname = \"a\"\nx1 = 5\ny1 = 1\nx2 = 5\ny2 = 9\n",
+        "[[guarded]]\nname = \"a\"\nx1 = 1\ny1 = 1\nx2 = 9000\ny2 = 9\n",
+        "[[guarded]]\nname = \"a\"\nfacet = 9\nx1 = 1\ny1 = 1\nx2 = 5\ny2 = 9\n",
+        "[[guarded]]\nname = \"a\"\nx1 = 1\ny1 = 1\nx2 = 5\n",
+        "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\ntemper = \"guard\"\n",
+    ] {
+        assert!(
+            FileConfig::parse(bad, Path::new("/repo")).is_err(),
+            "{bad:?} is refused"
+        );
+    }
+    Ok(())
+}
+
+/// RFC-0033 §1: Rafdonia comes from the file or the flag, and starts with no creatures and no
+/// guards of its own, since the built-in ones stand on Britain.
+#[test]
+fn rafdonia_starts_without_britain() -> Result<(), String> {
+    let file = FileConfig::parse("rafdonia_seed = 5\n", Path::new("/repo"))?;
+    let opts = resolve(args(&[])?, file);
+    assert_eq!(opts.rafdonia_seed, Some(5));
+    assert!(opts.creatures.is_empty() && opts.guarded.is_empty());
+    let file = FileConfig::parse("rafdonia_seed = 5\n", Path::new("/repo"))?;
+    assert_eq!(
+        resolve(args(&["--rafdonia", "9"])?, file).rafdonia_seed,
+        Some(9)
+    );
+    assert_eq!(
+        resolve(args(&[])?, FileConfig::default()).rafdonia_seed,
+        None
+    );
+    Ok(())
+}
+
+#[test]
+fn the_example_config_parses() -> Result<(), String> {
+    let file = FileConfig::parse(
+        include_str!("../../../uo-server.example.toml"),
+        Path::new("."),
+    )?;
+    let stats = |rules: &[CreatureSpawn]| {
+        rules
+            .iter()
+            .map(|rule| (rule.name.clone(), rule.stats.clone(), rule.poison))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        file.creature_spawns.as_deref().map(stats),
+        Some(stats(&default_creatures())),
+        "the example's creatures are made like the ones a config without creatures gets"
+    );
+    assert!(!file.ground_items.placements.is_empty());
+    assert!(
+        file.npc_spawns
+            .iter()
+            .any(|npc| npc.name == "Ada the banker" && npc.role == Some(NpcRole::Banker))
+    );
+    let types: Vec<&str> = file
+        .ground_items
+        .types
+        .iter()
+        .map(|t| t.item_type.as_str())
+        .collect();
+    let vendor = file
+        .npc_spawns
+        .iter()
+        .find(|npc| npc.role == Some(NpcRole::Vendor))
+        .ok_or("the example has no vendor")?;
+    assert!(
+        vendor
+            .sells
+            .iter()
+            .all(|ware| types.contains(&ware.item_type.as_str()))
+            && vendor
+                .buys
+                .iter()
+                .all(|purchase| types.contains(&purchase.item_type.as_str())),
+        "every ware is an item type the example defines"
+    );
+    assert!(!vendor.buys.is_empty(), "the example vendor buys too");
+    Ok(())
+}
+
+#[test]
+fn npcs_take_a_title_from_their_role_and_clothes_by_default() -> Result<(), String> {
+    let file = FileConfig::parse(
+        "[[npcs]]
+name = \"Bo\"
+role = \"banker\"
+x = 10
+y = 20
+         [[npcs]]
+name = \"Cy\"
+title = \"the tailor\"
+body = 0x0191
+x = 11
+y = 20
+         outfit = [{ layer = 0x16, graphic = 0x1F03, hue = 2 }]
+         [[npcs]]
+name = \"Di\"
+role = \"vendor\"
+x = 12
+y = 20
+         sells = [{ item_type = \"Torch\", price = 8 }]
+         buys = [{ item_type = \"Torch\", price = 4 }]
+",
+        Path::new("."),
+    )?;
+    let npcs = resolve(args(&[])?, file).npcs;
+    assert_eq!(npcs.len(), 3);
+    assert_eq!(npcs[2].name, "Di the vendor");
+    assert_eq!(
+        npcs[2].sells,
+        vec![Ware {
+            item_type: "Torch".to_string(),
+            price: 8,
+            stock: 20
+        }]
+    );
+    assert_eq!(
+        npcs[2].buys,
+        vec![Purchase {
+            item_type: "Torch".to_string(),
+            price: 4
+        }]
+    );
+    assert_eq!(npcs[0].name, "Bo the banker");
+    assert_eq!(npcs[0].outfit, default_outfit(0x0190));
+    assert_eq!((npcs[0].range, npcs[0].body), (2, 0x0190));
+    assert_eq!(
+        (npcs[1].name.as_str(), npcs[1].role),
+        ("Cy the tailor", None)
+    );
+    assert_eq!(
+        npcs[1].outfit,
+        vec![WornLook {
+            layer: Layer::OuterTorso,
+            graphic: 0x1F03,
+            hue: 2
+        }]
+    );
+    for bad in [
+        "[[npcs]]
+name = \"a\"
+x = 1
+y = 1
+role = \"thief\"
+",
+        "[[npcs]]
+name = \"a\"
+x = 1
+y = 1
+facet = 9
+",
+        "[[npcs]]
+name = \"a\"
+x = 9000
+y = 1
+",
+        "[[npcs]]
+name = \"a\"
+x = 1
+y = 1
+outfit = [{ layer = 0x99, graphic = 1 }]
+",
+        "[[npcs]]
+name = \"a\"
+x = 1
+y = 1
+outfit = [{ layer = 0x1A, graphic = 0x0E75 }]
+",
+        "[[npcs]]
+name = \"a\"
+x = 1
+y = 1
+role = \"vendor\"
+",
+        "[[npcs]]
+name = \"a\"
+x = 1
+y = 1
+sells = [{ item_type = \"Torch\", price = 8 }]
+",
+        "[[npcs]]
+name = \"a\"
+x = 1
+y = 1
+role = \"vendor\"
+sells = [{ item_type = \"Torch\", price = 8, stock = 0 }]
+",
+        "[[npcs]]
+name = \"a\"
+x = 1
+y = 1
+buys = [{ item_type = \"Torch\", price = 4 }]
+",
+        "[[npcs]]
+name = \"a\"
+x = 1
+y = 1
+role = \"vendor\"
+buys = [{ item_type = \"Torch\", price = 0 }]
+",
+    ] {
+        assert!(FileConfig::parse(bad, Path::new(".")).is_err(), "{bad}");
+    }
+    Ok(())
+}
+
+#[test]
+fn season_and_light_are_checked() -> Result<(), String> {
+    let file = FileConfig::parse("season = \"winter\"\nlight = 26\n", Path::new("."))?;
+    let sky = resolve(args(&[])?, file).sky;
+    assert_eq!((sky.season, sky.fixed_light), (Season::Winter, Some(26)));
+    let default = resolve(args(&[])?, FileConfig::parse("", Path::new("."))?).sky;
+    assert_eq!(default, SkyConfig::default());
+    assert!(FileConfig::parse("season = \"monsoon\"\n", Path::new(".")).is_err());
+    assert!(FileConfig::parse("light = 32\n", Path::new(".")).is_err());
+    assert!(default.weather);
+    let dry = FileConfig::parse("weather = false\n", Path::new("."))?;
+    assert!(!resolve(args(&[])?, dry).sky.weather);
+    Ok(())
+}
+
+#[test]
+fn the_testers_box_lies_unless_turned_off() -> Result<(), String> {
+    let config = |text: &str| -> Result<bool, String> {
+        Ok(resolve(args(&[])?, FileConfig::parse(text, Path::new("."))?).tester_box)
+    };
+    assert!(config("")?, "on by default");
+    assert!(!config("tester_box = false\n")?);
+    assert!(!config("[test]\n")?, "a test shard starts empty");
+    assert!(config("tester_box = true\n[test]\n")?);
+    Ok(())
+}
+
+#[test]
+fn flags_override_file() -> Result<(), String> {
+    let file = FileConfig::parse(
+        "port = 2600\ndata_dir = \"/uo\"\nname = \"File\"\n",
+        Path::new("."),
+    )?;
+    let opts = resolve(args(&["--port=2700", "--name", "Flag", "--flat"])?, file);
+    assert_eq!(opts.bind_addr.port(), 2700);
+    assert_eq!(opts.shard_name, "Flag");
+    assert_eq!(opts.data_dir, None);
+
+    let file = FileConfig::parse("ip = \"10.0.0.1\"\nport = 2600\n", Path::new("."))?;
+    let opts = resolve(args(&["--bind", "127.0.0.1:2593"])?, file);
+    assert_eq!(opts.bind_addr.to_string(), "127.0.0.1:2593");
+
+    let opts = resolve(
+        args(&["--replay", "--db-path", "w.db"])?,
+        FileConfig::default(),
+    );
+    assert!(opts.replay);
+    assert_eq!(opts.db_path, Some(PathBuf::from("w.db")));
+    let opts = resolve(args(&["--replay-from=0"])?, FileConfig::default());
+    assert_eq!((opts.replay, opts.replay_from), (false, Some(0)));
+
+    let opts = resolve(
+        args(&["--at-tick=40", "--db-path", "w.db"])?,
+        FileConfig::default(),
+    );
+    assert_eq!(opts.at_tick, Some(40));
+    assert!(!opts.replay);
+
+    let opts = resolve(
+        args(&["--rewind-to", "120", "--branch=2", "--db-path", "w.db"])?,
+        FileConfig::default(),
+    );
+    assert_eq!(
+        opts.timeline,
+        TimelineStart {
+            branch: Some(2),
+            rewind_to: Some(120)
+        }
+    );
+    let opts = resolve(
+        args(&["--add-account", "Ann", "--db-path", "w.db"])?,
+        FileConfig::default(),
+    );
+    assert_eq!(opts.account, Some(AccountAction::Add("Ann".to_string())));
+    let opts = resolve(args(&["--reset-password=Ann"])?, FileConfig::default());
+    assert_eq!(
+        opts.account,
+        Some(AccountAction::ResetPassword("Ann".to_string()))
+    );
+    let opts = resolve(args(&["--branches"])?, FileConfig::default());
+    assert!(opts.branches);
+    assert_eq!(opts.timeline, TimelineStart::default());
+    Ok(())
+}
+
+#[test]
+fn describes_branches() {
+    let main = Branch {
+        id: 0,
+        fork: None,
+        head_tick: 412,
+        active: false,
+    };
+    assert_eq!(
+        describe_branch(&main),
+        "branch 0: main timeline, up to tick 412"
+    );
+    let fork = Branch {
+        id: 3,
+        fork: Some(uo_world::Fork {
+            parent: 0,
+            op_id: 900,
+            tick: 300,
+        }),
+        head_tick: 350,
+        active: true,
+    };
+    assert_eq!(
+        describe_branch(&fork),
+        "branch 3: forked from branch 0 at tick 300, up to tick 350, active"
+    );
+}
+
+#[test]
+fn rejects_unknown_keys_and_flags() {
+    assert!(FileConfig::parse("bnid = \"x\"\n", Path::new(".")).is_err());
+    assert!(args(&["--nope"]).is_err());
+    assert!(args(&["--port"]).is_err());
+    assert!(args(&["--at-tick", "soon"]).is_err());
+    assert!(args(&["--replay", "--at-tick", "3"]).is_err());
+    assert!(args(&["--replay", "--replay-from", "0"]).is_err());
+    assert!(args(&["--replay-from", "0", "--rewind-to", "3"]).is_err());
+    assert!(args(&["--replay-from", "soon"]).is_err());
+    assert!(args(&["--branches", "--replay"]).is_err());
+    assert!(args(&["--branch", "main"]).is_err());
+    assert!(args(&["--rewind-to", "3", "--at-tick", "3"]).is_err());
+    assert!(args(&["--branch", "1", "--branches"]).is_err());
+    assert!(args(&["--add-account"]).is_err());
+    assert!(args(&["--add-account", "Ann", "--replay"]).is_err());
+    assert!(args(&["--reset-password", "Ann", "--rewind-to", "3"]).is_err());
+}
+
+#[test]
+fn a_test_table_makes_a_test_shard() -> Result<(), String> {
+    let file = FileConfig::parse(
+        "[test]\n[[test.accounts]]\nname = \"tester1\"\npassword = \"secret1\"\n\
+         characters = [\"Tester One\"]\n[[test.accounts]]\nname = \"tester2\"\n\
+         password = \"secret2\"\n",
+        Path::new("/repo"),
+    )?;
+    let accounts = resolve(args(&[])?, file)
+        .test_accounts
+        .ok_or("no test accounts")?;
+    assert_eq!(
+        accounts,
+        [
+            SeedAccount {
+                name: "tester1".to_string(),
+                password: "secret1".to_string(),
+                characters: vec!["Tester One".to_string()],
+            },
+            SeedAccount {
+                name: "tester2".to_string(),
+                password: "secret2".to_string(),
+                characters: Vec::new(),
+            },
+        ]
+    );
+    assert_eq!(
+        resolve(args(&[])?, FileConfig::default()).test_accounts,
+        None
+    );
+    assert!(FileConfig::parse("[test]\nseed = 1\n", Path::new(".")).is_err());
+
+    let mut config = ShardConfig::default();
+    let db_path = make_test_shard(&mut config, accounts.clone())?;
+    assert!(db_path.starts_with(env::temp_dir()) && !db_path.exists());
+    assert_eq!(config.db_path.as_deref(), Some(db_path.as_path()));
+    assert!(!config.auto_create_accounts);
+    assert_eq!(config.history_retention, None);
+    assert_eq!(config.seed_accounts, accounts);
+    if let Some(dir) = db_path.parent() {
+        fs::remove_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+
+    let mut config = ShardConfig::default();
+    config.net.bind_addr = "0.0.0.0:2593".parse().map_err(|e| format!("{e}"))?;
+    assert!(
+        make_test_shard(&mut config, Vec::new()).is_err(),
+        "not loopback"
+    );
+    let mut config = ShardConfig {
+        db_path: Some(env::current_exe().map_err(|e| e.to_string())?),
+        ..ShardConfig::default()
+    };
+    assert!(
+        make_test_shard(&mut config, Vec::new()).is_err(),
+        "not fresh"
+    );
+    Ok(())
+}

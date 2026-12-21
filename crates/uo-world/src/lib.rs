@@ -41,6 +41,7 @@ mod law;
 mod login_guard;
 mod loot;
 pub mod metrics;
+mod miasma;
 pub mod minds;
 mod moongates;
 mod mounts;
@@ -78,8 +79,8 @@ mod weight;
 
 pub use accounts::{SeedAccount, add_account, reset_password};
 pub use boot::ShardHandle;
-pub use boot::open_client_data;
 pub use boot::spawn_shard;
+pub use boot::{open_client_data, open_rafdonia};
 pub use chronicler::{CausalAudit, ChroniclerSidecar, verify_causal_record};
 pub use command::MAX_MIND_STALENESS_TICKS;
 pub use config::ShardConfig;
