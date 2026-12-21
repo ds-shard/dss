@@ -1,5 +1,6 @@
 //! The Labyrinth's first floor (RFC-0033 §2–3, §7): its creatures, the essence kind each
-//! leaves, and the resonance drop curve `P(n) = p0 × (1 + n / K)`.
+//! leaves, the magic stones in their corpses, and the resonance drop curve
+//! `P(n) = p0 × (1 + n / K)`.
 //!
 //! **Every number here is provisional** (Clara, 2026-12-20): stats, counts, grades, soul
 //! costs, `K` and the fade time are placeholders to play with until the RFC sets them, kept
@@ -13,6 +14,7 @@ use uo_ecsr::{
 use uo_types::{Point3D, Serial};
 
 use crate::creatures::{CreatureSpawn, mix};
+use crate::loot::Loot;
 use crate::state::ShardState;
 
 /// `p0`, the drop chance of a species' first kill, in hundredths of a percent: 1%.
@@ -29,6 +31,21 @@ pub(crate) const ESSENCE_FADE_TICKS: u64 = 6_000;
 pub(crate) const FLOOR1_HOME: Point3D = Point3D::new(1495, 1629, 10);
 const FLOOR1_RANGE: u8 = 40;
 
+/// Item type of the grade-9 magic stones floor-1 creatures leave in their corpses.
+pub(crate) const MAGIC_STONE: &str = "MagicStone";
+
+/// The command that defines [`MAGIC_STONE`]: a weightless grade-9 stone, counted by the unit.
+pub(crate) fn magic_stone_type() -> GameCommand {
+    GameCommand::DefineMagicStone {
+        item_type: MAGIC_STONE.to_string(),
+        name: "magic stone".to_string(),
+        graphic: 0x0F10,
+        hue: 0,
+        weight: 0,
+        grade: 9,
+    }
+}
+
 /// One floor-1 species: its creature and the essence it leaves.
 struct Species {
     name: &'static str,
@@ -43,6 +60,8 @@ struct Species {
     color: EssenceColor,
     guardian: bool,
     soul_cost: u16,
+    /// Magic stones in its corpse, fewest and most.
+    stones: [u16; 2],
 }
 
 /// The floor-1 bestiary (RFC-0033 §7 front 5). Provisional.
@@ -60,6 +79,7 @@ const SPECIES: [Species; 5] = [
         color: EssenceColor::Green,
         guardian: false,
         soul_cost: 3,
+        stones: [1, 3],
     },
     Species {
         name: "a gnome",
@@ -74,6 +94,7 @@ const SPECIES: [Species; 5] = [
         color: EssenceColor::Yellow,
         guardian: false,
         soul_cost: 2,
+        stones: [1, 2],
     },
     Species {
         name: "a ghoul",
@@ -88,6 +109,7 @@ const SPECIES: [Species; 5] = [
         color: EssenceColor::Black,
         guardian: false,
         soul_cost: 5,
+        stones: [2, 4],
     },
     Species {
         name: "a blade wolf",
@@ -102,6 +124,7 @@ const SPECIES: [Species; 5] = [
         color: EssenceColor::White,
         guardian: false,
         soul_cost: 6,
+        stones: [3, 5],
     },
     Species {
         name: "the Deathfiend",
@@ -116,6 +139,7 @@ const SPECIES: [Species; 5] = [
         color: EssenceColor::Red,
         guardian: true,
         soul_cost: 12,
+        stones: [40, 60],
     },
 ];
 
@@ -135,7 +159,12 @@ pub(crate) fn creatures() -> Vec<CreatureSpawn> {
             home: FLOOR1_HOME,
             range: FLOOR1_RANGE,
             count: species.count,
-            loot: Vec::new(),
+            loot: vec![Loot {
+                item_type: MAGIC_STONE.to_string(),
+                chance: 100,
+                min: species.stones[0],
+                max: species.stones[1],
+            }],
             stats: Some(CreatureStats {
                 hits: species.hits,
                 stats: Stats {

@@ -10,7 +10,7 @@
 use super::*;
 use crate::components::{
     AbsorbedEssence, ESSENCE_TAMING_MAX, EssenceDrop, EssenceProps, FragmentStone, GRADE_HIGHEST,
-    GRADE_LOWEST,
+    GRADE_LOWEST, MagicStone,
 };
 
 /// Gives the essence relation its Flecs traits; `EcsrWorld::new` calls it once.
@@ -47,6 +47,35 @@ impl EcsrWorld {
                 SnapshotComponent::EssenceProps(props),
                 SnapshotComponent::Hue(Hue(hue)),
                 SnapshotComponent::Name(Name("an essence".to_string())),
+            ],
+        )
+    }
+
+    /// Defines `item_type`, an item type of magic stones of `grade` (RFC-0033 §3.1).
+    ///
+    /// # Errors
+    /// [`EcsrError::InvalidPrefab`] for a grade outside `1..=9`, and the errors of
+    /// [`Self::define_item_type`].
+    pub fn define_magic_stone(
+        &mut self,
+        item_type: &str,
+        look: (&str, u16, u16, u16),
+        grade: u8,
+    ) -> Result<(), EcsrError> {
+        if !(GRADE_HIGHEST..=GRADE_LOWEST).contains(&grade) {
+            return Err(EcsrError::InvalidPrefab(format!(
+                "magic stone {item_type} has grade {grade}, outside {GRADE_LOWEST}..={GRADE_HIGHEST}"
+            )));
+        }
+        let (name, graphic, hue, weight) = look;
+        self.define_item_type(
+            item_type,
+            &[
+                SnapshotComponent::Name(Name(name.to_string())),
+                SnapshotComponent::Body(Body(graphic)),
+                SnapshotComponent::Hue(Hue(hue)),
+                SnapshotComponent::Weight(Weight(weight)),
+                SnapshotComponent::MagicStone(MagicStone { grade }),
             ],
         )
     }
@@ -557,6 +586,23 @@ mod tests {
             refusal(reach(&mut w, 9_000).err().unwrap_or_else(|| panic!())),
             DungeonRefusal::StoneSpent(_)
         ));
+    }
+
+    #[test]
+    fn a_magic_stone_type_has_a_grade_and_its_piles_count() {
+        let (mut w, _) = world();
+        assert!(
+            w.define_magic_stone("MagicStone", ("magic stone", 0x0F10, 0, 0), 10)
+                .is_err()
+        );
+        w.define_magic_stone("MagicStone", ("magic stone", 0x0F10, 0, 0), 9)
+            .unwrap_or_else(|e| panic!("define: {e}"));
+        assert!(w.is_item_type("MagicStone"));
+        assert!(w.is_spawnable_item("MagicStone"));
+        let pile = w
+            .spawn_ground_item("MagicStone", Facet::Felucca, AT, 5, None)
+            .unwrap_or_else(|e| panic!("pile: {e}"));
+        assert!(w.is_magic_stone(pile));
     }
 
     #[test]

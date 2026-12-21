@@ -281,3 +281,72 @@ async fn explorers_count_floor_one_kills_and_the_curve_lays_essences() -> Result
     assert_eq!(world.snapshot(), state.world.snapshot());
     Ok(())
 }
+
+/// A floor-1 creature's corpse holds grade-9 magic stones (RFC-0033 §3.3, provisional): the
+/// shard defines their type the first time one is looted, and the pile counts as stones the
+/// temple takes.
+#[tokio::test]
+async fn floor_one_creatures_leave_magic_stones() -> Result<(), String> {
+    let mut state = explorers_shard(true)?;
+    let (ann, _) = ann_and_bob(&mut state)?;
+    let rule = state
+        .config
+        .creatures
+        .iter()
+        .find(|rule| rule.name == "a goblin")
+        .cloned()
+        .ok_or("the goblin rule")?;
+    let goblin = state
+        .apply_command(GameCommand::SpawnCreature {
+            name: rule.name.clone(),
+            body: rule.body,
+            hue: rule.hue,
+            facet: rule.facet,
+            at: rule.home,
+            home: rule.home,
+            range: rule.range,
+            temper: rule.temper,
+            stats: rule.stats,
+        })
+        .map_err(|e| format!("spawn {e:?}"))?
+        .ok_or("a goblin")?;
+    let fallen = state
+        .world
+        .mobile_snapshot(goblin)
+        .map_err(|e| e.to_string())?;
+    let creature = state.world.creature(goblin).ok_or("a creature")?;
+    state
+        .world
+        .set_mobile_position(ann, rule.facet, rule.home)
+        .map_err(|e| e.to_string())?;
+    let corpse = state
+        .apply_command(GameCommand::Strike {
+            attacker: ann,
+            defender: goblin,
+            damage: 10_000,
+        })
+        .map_err(|e| format!("strike {e:?}"))?
+        .ok_or("a corpse")?;
+    assert!(!state.world.is_item_type(crate::floor1::MAGIC_STONE));
+    state.fill_corpse(&creature, &fallen, corpse);
+    let piles: Vec<Serial> = state
+        .world
+        .items_in_container(corpse)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|&item| state.world.is_magic_stone(item))
+        .collect();
+    let [pile] = piles[..] else {
+        return Err(format!("one pile of stones, not {piles:?}"));
+    };
+    let units = state
+        .world
+        .item_stack(pile)
+        .map_err(|e| e.to_string())?
+        .amount;
+    assert!(
+        (1..=3).contains(&units),
+        "a goblin leaves 1 to 3, not {units}"
+    );
+    Ok(())
+}

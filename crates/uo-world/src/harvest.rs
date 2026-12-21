@@ -469,6 +469,11 @@ impl ShardState {
         if self.world.is_item_type(item_type) {
             return true;
         }
+        if item_type == crate::floor1::MAGIC_STONE {
+            return self
+                .apply_command(crate::floor1::magic_stone_type())
+                .is_ok();
+        }
         let Some(t) = builtin_type(item_type)
             .or_else(|| crafting::builtin_type(item_type))
             .or_else(|| smelting::builtin_type(item_type))

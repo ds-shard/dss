@@ -283,6 +283,17 @@ pub(crate) fn execute(
             )
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::DefineMagicStone {
+            item_type,
+            name,
+            graphic,
+            hue,
+            weight,
+            grade,
+        } => world
+            .define_magic_stone(item_type, (name, *graphic, *hue, *weight), *grade)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::SpawnItem {
             item_type,
             facet,

@@ -817,6 +817,7 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         | GameCommand::EnterPortal { .. }
         | GameCommand::ExpelFloor { .. }) => labyrinth::encode(command, result),
         command @ (GameCommand::DefineEssence { .. }
+        | GameCommand::DefineMagicStone { .. }
         | GameCommand::SpawnEssenceDrop { .. }
         | GameCommand::AbsorbEssence { .. }
         | GameCommand::AdvanceEssenceTaming { .. }
