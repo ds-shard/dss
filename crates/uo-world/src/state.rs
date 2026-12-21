@@ -22,8 +22,8 @@ use crate::minds::{
     ObservationDigest, RulesProvider,
 };
 use crate::{
-    combat, crafting, doors, food, gains, guards, harvest, healing, law, moongates, party, pets,
-    poison, regen, taming, targeting, trade, vendors, weather,
+    combat, crafting, doors, food, gains, guards, harvest, healing, knockout, law, moongates,
+    party, pets, poison, regen, taming, targeting, trade, vendors, weather,
 };
 
 /// How long a relay `auth_id` handed out by `0xA0` may be used for the `0x91` game login.
@@ -245,6 +245,9 @@ pub(crate) struct ShardState {
     pub(crate) trades: trade::Trades,
     /// Parties and invitations out (RFC-0030 §3): session state, never saved.
     pub(crate) parties: party::Parties,
+    /// Executions being cast over downed explorers (RFC-0033 §6.1): planner state, never
+    /// saved.
+    pub(crate) executions: knockout::Executions,
     /// What each vendor has left, by its place in `config.npcs` (RFC-0026 §4): never saved.
     pub(crate) vendor_stock: BTreeMap<usize, vendors::Stock>,
     /// The tick at which the spawner next tops the creature rules up.
@@ -356,6 +359,7 @@ impl ShardState {
             guards: guards::Guards::default(),
             trades: trade::Trades::default(),
             parties: party::Parties::default(),
+            executions: knockout::Executions::default(),
             vendor_stock: BTreeMap::new(),
             next_spawn_check: 0,
             next_item_check: 0,

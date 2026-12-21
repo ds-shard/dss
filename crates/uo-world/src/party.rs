@@ -99,7 +99,8 @@ impl ShardState {
             .collect()
     }
 
-    fn name_of(&self, mobile: Serial) -> String {
+    /// The name `mobile` goes by, or nothing when it is unknown.
+    pub(crate) fn name_of(&self, mobile: Serial) -> String {
         self.world
             .mobile_snapshot(mobile)
             .map(|seen| seen.name)

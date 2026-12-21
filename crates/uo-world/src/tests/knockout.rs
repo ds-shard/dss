@@ -145,3 +145,88 @@ async fn without_explorers_a_lethal_blow_still_kills() -> Result<(), String> {
     assert!(corpse.is_some());
     Ok(())
 }
+
+/// Ann, an explorer knocked out by Bob, a player in war mode with a session, who then
+/// targets her.
+async fn bob_over_downed_ann(state: &mut ShardState) -> Result<(Serial, Serial), String> {
+    let mut character = |account: u64, name: &str| {
+        state
+            .apply_command(GameCommand::CreateCharacter {
+                account,
+                slot: 0,
+                name: name.to_string(),
+                look: None,
+            })
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or_else(|| format!("no {name}"))
+    };
+    let ann = character(7, "Ann")?;
+    let bob = character(8, "Bob")?;
+    state.enlist_explorer(ann);
+    state.serial_to_session.insert(bob, SessionId(9));
+    for command in [
+        GameCommand::SetWarMode {
+            mobile: bob,
+            war_mode: true,
+        },
+        GameCommand::Strike {
+            attacker: bob,
+            defender: ann,
+            damage: 10_000,
+        },
+        GameCommand::Attack {
+            mobile: bob,
+            target: Some(ann),
+        },
+    ] {
+        state
+            .apply_command(command.clone())
+            .map_err(|e| format!("{command:?}: {e:?}"))?;
+    }
+    assert!(state.world.downed(ann).is_some());
+    Ok((ann, bob))
+}
+
+fn charges(state: &ShardState, ann: Serial) -> Option<u8> {
+    state
+        .world
+        .explorer_progress(ann)
+        .ok()
+        .map(|progress| progress.knockout_charges)
+}
+
+#[tokio::test]
+async fn an_execution_lands_after_five_seconds_of_casting() -> Result<(), String> {
+    let mut state = explorers_shard(true)?;
+    let (ann, bob) = bob_over_downed_ann(&mut state).await?;
+    for _ in 0..crate::knockout::EXECUTE_CAST_TICKS {
+        state.run_tick(0.05).await;
+    }
+    assert_eq!(charges(&state, ann), Some(2), "still casting");
+    state.run_tick(0.05).await;
+    assert_eq!(charges(&state, ann), Some(1), "one charge drained");
+    assert!(state.world.execute_cooldown(ann).is_some());
+    assert_eq!(state.world.combatant(bob), None, "Bob lets go");
+    Ok(())
+}
+
+#[tokio::test]
+async fn leaving_war_mode_interrupts_the_execution() -> Result<(), String> {
+    let mut state = explorers_shard(true)?;
+    let (ann, bob) = bob_over_downed_ann(&mut state).await?;
+    for _ in 0..10 {
+        state.run_tick(0.05).await;
+    }
+    state
+        .apply_command(GameCommand::SetWarMode {
+            mobile: bob,
+            war_mode: false,
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    for _ in 0..2 * crate::knockout::EXECUTE_CAST_TICKS {
+        state.run_tick(0.05).await;
+    }
+    assert_eq!(charges(&state, ann), Some(2), "the cast was interrupted");
+    assert!(state.world.execute_cooldown(ann).is_none());
+    Ok(())
+}
