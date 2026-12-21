@@ -126,3 +126,41 @@ pub(crate) fn default_creatures() -> Vec<CreatureSpawn> {
         },
     ]
 }
+
+/// Plays the plaza of Rafdonia by RFC-0033 (§2.2, §6): characters are explorers, the
+/// Labyrinth's Blue and Red portals stand three tiles west and east of the plaza, and a priest
+/// and an innkeeper keep their posts four tiles north of it. The places are provisional.
+pub(crate) fn play_rafdonia_plaza(config: &mut uo_world::ShardConfig, plaza: Point3D) {
+    let at = |dx: i32, dy: i32| {
+        let along =
+            |base: u16, delta: i32| u16::try_from((i32::from(base) + delta).max(0)).unwrap_or(base);
+        Point3D::new(along(plaza.x, dx), along(plaza.y, dy), plaza.z)
+    };
+    config.explorers = true;
+    config.labyrinth = Some(uo_world::LabyrinthPlaza {
+        facet: Facet::Felucca,
+        blue_at: at(-3, 0),
+        red_at: at(3, 0),
+    });
+    for (name, role, home) in [
+        ("Ilda the priest", uo_world::NpcRole::Priest, at(-2, -4)),
+        (
+            "Tobias the innkeeper",
+            uo_world::NpcRole::Innkeeper,
+            at(2, -4),
+        ),
+    ] {
+        config.npcs.push(uo_world::NpcSpawn {
+            name: name.to_string(),
+            role: Some(role),
+            body: 0x0190,
+            hue: 0x83EA,
+            facet: Facet::Felucca,
+            home,
+            range: 0,
+            outfit: uo_world::default_outfit(0x0190),
+            sells: Vec::new(),
+            buys: Vec::new(),
+        });
+    }
+}

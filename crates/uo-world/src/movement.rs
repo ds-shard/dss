@@ -107,6 +107,12 @@ impl ShardState {
                 )
                 .await;
 
+                if self
+                    .take_portal(session, serial, &snapshot, &in_view_before, &items_before)
+                    .await
+                {
+                    return;
+                }
                 if let Some(teleporter) = teleporters::at(snapshot.facet, snapshot.pos) {
                     self.take_teleporter(
                         session,
@@ -171,6 +177,21 @@ impl ShardState {
             warn!(?session, %serial, ?err, "teleport refused");
             return false;
         }
+        self.show_arrival(session, serial, from, in_view_before, items_before)
+            .await
+    }
+
+    /// Shows `serial`'s player and everyone around where a command just moved it from `from`:
+    /// the map change, the player redrawn, the mobiles and items in view, light, music and
+    /// weather. `in_view_before` and `items_before` are from before the move.
+    pub(crate) async fn show_arrival(
+        &mut self,
+        session: SessionId,
+        serial: Serial,
+        from: Option<(Facet, Point3D)>,
+        in_view_before: &BTreeSet<Serial>,
+        items_before: &BTreeSet<Serial>,
+    ) -> bool {
         let snapshot = match self.world.mobile_snapshot(serial) {
             Ok(snapshot) => snapshot,
             Err(err) => {

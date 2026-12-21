@@ -23,8 +23,10 @@ pub(crate) const DROP_K: u32 = 20;
 pub(crate) const DROP_CAP_BASIS_POINTS: u32 = 500;
 /// How long an essence lies on the floor before it fades: 5 minutes at 20 Hz.
 pub(crate) const ESSENCE_FADE_TICKS: u64 = 6_000;
-/// The floor-1 tile the creatures gather around, and how far they spread.
-pub(crate) const FLOOR1_HOME: Point3D = Point3D::new(64, 64, 0);
+/// The floor-1 tile the creatures gather around and explorers arrive at, and how far the
+/// creatures spread. Until floor 1 has a map of its own it borrows a walkable spot of its
+/// facet's client map (Trammel's Britain).
+pub(crate) const FLOOR1_HOME: Point3D = Point3D::new(1495, 1629, 10);
 const FLOOR1_RANGE: u8 = 40;
 
 /// One floor-1 species: its creature and the essence it leaves.

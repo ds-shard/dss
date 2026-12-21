@@ -17,6 +17,7 @@ mod movement;
 mod persistence;
 mod pets;
 mod planned;
+mod portals;
 mod session;
 mod sky;
 mod status;
