@@ -35,7 +35,7 @@ impl ShardState {
         };
         let answer = match picked {
             _ if !self.by_a_blacksmith(mobile) => {
-                "You are too far from the blacksmith.".to_string()
+                "The blacksmith cannot take it from you there.".to_string()
             }
             Picked::Object(item) if self.carries(mobile, item) && self.in_bank(item).is_none() => {
                 if !self.usable_outside_trade(session, item).await {
@@ -52,7 +52,8 @@ impl ShardState {
     /// the blacksmith answers.
     async fn mend(&mut self, mobile: Serial, item: Serial) -> String {
         let fee = match self.world.metal_wear(item) {
-            None => return "The blacksmith only works metal.".to_string(),
+            // Not metal, or plain gear, which has no material and never wears.
+            None => return "The blacksmith finds nothing to mend there.".to_string(),
             Some(0) => return "That needs no mending.".to_string(),
             Some(lost) => uo_ecsr::repair_fee(lost),
         };

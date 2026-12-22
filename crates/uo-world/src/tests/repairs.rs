@@ -176,10 +176,25 @@ async fn a_blacksmith_makes_a_worn_sword_last_as_new() -> Result<(), String> {
         },
     };
     run(&mut state, stow)?;
-    assert_eq!(
-        asks(&mut state, &mut rx, ann, stones).await,
-        [question, "The blacksmith only works metal."]
-    );
+    // Plain iron has no material: it never wears, and has nothing to mend.
+    assert!(state.ensure_builtin_type("Broadsword"));
+    let iron = spawn(&mut state, "Broadsword", 1)?;
+    run(&mut state, lift(iron))?;
+    let stow = GameCommand::DropItem {
+        mobile: ann,
+        item: iron,
+        target: uo_ecsr::DropTarget::Container {
+            container: pack,
+            pos: None,
+        },
+    };
+    run(&mut state, stow)?;
+    for plain in [stones, iron] {
+        assert_eq!(
+            asks(&mut state, &mut rx, ann, plain).await,
+            [question, "The blacksmith finds nothing to mend there."]
+        );
+    }
     assert_eq!(
         asks(&mut state, &mut rx, ann, bob).await,
         [

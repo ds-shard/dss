@@ -372,7 +372,7 @@ Each leaf uses the same fields:
 ### 10.4 Death, corpses, loot, resurrection
 
 - **Now:** `EcsrWorld::kill`: a creature goes into its corpse whole and is despawned; anyone else becomes a ghost (body `0x192`/`0x193`, hits 0, war mode off, death robe), with what it wore (except hair and backpack) and its backpack's contents moved into the corpse. Loot rolls fill a creature's corpse via `SpawnItemIn`. Corpses decay after `CORPSE_DECAY` (6,000 ticks, 5 min). A ghost within `ANKH_RANGE` of an `ankh` item is resurrected on its next step.
-- **Since the snapshot:** an explorer falls `Downed` on a knockout charge instead of dying, and dies for good without one (RFC-0033 §6, `crates/uo-world/src/knockout.rs`); an inn or the temple gives charges back (`inn_temple.rs`). A blacksmith mends worn metal gear for magic stones (RFC-0043 §4, `repairs.rs`). It absorbs an essence with a double click and casts it by voice (`crates/uo-world/src/essences.rs`).
+- **Since the snapshot:** an explorer falls `Downed` on a knockout charge instead of dying, and dies for good without one (RFC-0033 §6, `crates/uo-world/src/knockout.rs`); an inn or the temple gives charges back (`inn_temple.rs`). It absorbs an essence with a double click and casts it by voice (`crates/uo-world/src/essences.rs`). A blacksmith mends worn metal gear for magic stones (RFC-0043 §4, `repairs.rs`).
 - **Gaps:** no resurrection spells, no insurance or bless (healers came with RFC-0026 §5, murder counts and corpse-looting crimes with RFC-0027).
 - **To decide:** skill or stat loss on a fall.
 

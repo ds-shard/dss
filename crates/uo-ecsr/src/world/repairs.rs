@@ -151,17 +151,25 @@ mod tests {
                 amount,
             }]
         };
-        for (item, fee, paid) in [
-            (sword, 0, Vec::new()),
-            (sword, 2, pay(2)),
-            (sword, 3, pay(2)),
-            (whole, 0, Vec::new()),
-            (hers, 3, pay(3)),
-            (club, 7, pay(7)),
+        let another = |asked: u32| DungeonRefusal::RepairFee {
+            item: sword,
+            fee: 3,
+            asked,
+        };
+        let short = DungeonRefusal::StonesShort { paid: 2, fee: 3 };
+        let not_carried = EcsrError::NotCarried {
+            mobile: ann,
+            item: hers,
+        };
+        for (item, fee, paid, why) in [
+            (sword, 0, Vec::new(), another(0).into()),
+            (sword, 2, pay(2), another(2).into()),
+            (sword, 3, pay(2), short.into()),
+            (whole, 0, Vec::new(), DungeonRefusal::NotWorn(whole).into()),
+            (hers, 3, pay(3), not_carried),
+            (club, 7, pay(7), DungeonRefusal::NotMetal(club).into()),
         ] {
-            world
-                .repair_gear(ann, item, fee, &paid)
-                .expect_err("refused");
+            assert_eq!(world.repair_gear(ann, item, fee, &paid), Err(why));
         }
         assert_eq!(world.snapshot(), before);
         assert_eq!(world.drain_facts(), Vec::new());
