@@ -1266,7 +1266,9 @@ name = "uo-data"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "serde",
  "thiserror",
+ "toml",
  "uo-types",
 ]
 
