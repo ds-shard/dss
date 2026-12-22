@@ -6,6 +6,10 @@
 //! whoever saw it there loses it. An item that only changed is not sent again: nothing of its
 //! state is drawn.
 //!
+//! What it leaves on the ground (ash, a scorch, a puddle, oil, salt) is shown to whoever is there
+//! when it is laid (RFC-0043 §7), and miasma residue to nobody then: it spreads tile by tile and
+//! is gone within 12 ticks. Whoever comes into view of any mark is shown it as any ground item.
+//!
 //! What a destroyed container held is not destroyed with it. It is left in the container that one
 //! lay in or, when it lay in none, on the ground below. A client that removes a container removes
 //! everything in it (`World.RemoveItem`), so what is left is shown where it now lies after all
@@ -13,7 +17,7 @@
 
 use std::collections::BTreeSet;
 
-use uo_ecsr::{CORPSE_GRAPHIC, GameCommand, ItemRoot};
+use uo_ecsr::{CORPSE_GRAPHIC, GameCommand, ItemRoot, MarkKind};
 use uo_protocol::ServerPacket;
 use uo_types::{Facet, Point3D, Serial};
 
@@ -53,6 +57,16 @@ impl ShardState {
         let step = GameCommand::StepChemistryTick { tick: self.tick };
         if self.apply_command(step).is_ok() {
             self.show_losses(before).await;
+        }
+    }
+
+    /// Shows the marks laid on the ground since the last tick, whatever laid them.
+    pub(crate) async fn run_marks(&mut self) {
+        for mark in self.world.take_new_marks() {
+            let shown = self.world.terrain_mark(mark).ok().flatten();
+            if shown.is_some_and(|mark| mark.mark_kind != MarkKind::MiasmaResidue) {
+                self.announce_item(mark).await;
+            }
         }
     }
 
