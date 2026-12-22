@@ -1,14 +1,15 @@
-//! What a chemistry step does to the screens (RFC-0006 B1).
+//! What chemistry does to the screens (RFC-0006 B1).
 //!
-//! `uo-ecsr` decides what burns, corrodes and fades (`EcsrWorld::step_chemistry`); the shard runs
-//! one step a tick while anything is active. An item the step destroys is nowhere afterwards, so
-//! where each one that could go lies is noted before the step, and whoever saw it there loses it.
-//! An item that only changed is not sent again: nothing of its state is drawn.
+//! `uo-ecsr` decides what burns, corrodes and fades (`EcsrWorld::step_chemistry`), and what the
+//! blow of a throw breaks; the shard runs one step a tick while anything is active. An item that
+//! is destroyed is nowhere afterwards, so where each one that could go lies is noted before, and
+//! whoever saw it there loses it. An item that only changed is not sent again: nothing of its
+//! state is drawn.
 //!
-//! What a destroyed container held is not destroyed with it. The step leaves it in the container
-//! that one lay in or, when it lay in none, on the ground below. A client that removes a
-//! container removes everything in it (ClassicUO `World.RemoveItem`), so what is left is shown
-//! where it now lies after all the removals.
+//! What a destroyed container held is not destroyed with it. It is left in the container that one
+//! lay in or, when it lay in none, on the ground below. A client that removes a container removes
+//! everything in it (`World.RemoveItem`), so what is left is shown where it now lies after all
+//! the removals.
 
 use std::collections::BTreeSet;
 
@@ -20,18 +21,20 @@ use crate::state::ShardState;
 
 /// Where a client shows an item.
 #[derive(Debug, Clone, Copy)]
-enum Place {
+pub(crate) enum Place {
     /// On this tile.
     Ground(Facet, Point3D),
     /// In this container's window, or drawn on it when it is a corpse.
     Inside(Serial),
     /// On this mobile.
     Worn(Serial),
+    /// On this mobile's cursor, where only its own player sees it.
+    Held(Serial),
 }
 
-/// An item the step may destroy, as it was before it.
-struct Perishable {
-    item: Serial,
+/// An item that may be destroyed, as it was before that.
+pub(crate) struct Perishable {
+    pub(crate) item: Serial,
     place: Place,
     /// The mobile that carries it, however deep.
     carrier: Option<Serial>,
@@ -48,15 +51,20 @@ impl ShardState {
         }
         let before = self.perishables();
         let step = GameCommand::StepChemistryTick { tick: self.tick };
-        if self.apply_command(step).is_err() {
-            return;
+        if self.apply_command(step).is_ok() {
+            self.show_losses(before).await;
         }
+    }
+
+    /// The screens after something that may have destroyed items; `before` it, [`Self::perishables`]
+    /// noted them.
+    pub(crate) async fn show_losses(&mut self, before: Vec<Perishable>) {
         let destroyed: Vec<Perishable> = before
             .into_iter()
             .filter(|was| !self.world.contains(was.item))
             .collect();
         for was in &destroyed {
-            self.show_destroyed(was.item, was.place).await;
+            self.take_off_screens(was.item, was.place).await;
         }
         for was in &destroyed {
             for state in self.sessions.values_mut() {
@@ -68,7 +76,7 @@ impl ShardState {
             match root.ok().and_then(|root| self.place_of(left, root)) {
                 Some(Place::Ground(..)) => self.announce_item(left).await,
                 Some(Place::Inside(container)) => self.show_in_container(container, left).await,
-                Some(Place::Worn(_)) | None => {}
+                Some(Place::Worn(_) | Place::Held(_)) | None => {}
             }
         }
         // What it carries and wears shows on its status bar (weight, damage, armor).
@@ -80,9 +88,9 @@ impl ShardState {
         }
     }
 
-    /// Every item the next step may destroy that is somewhere to be seen. None while nobody is
-    /// there to see it.
-    fn perishables(&self) -> Vec<Perishable> {
+    /// Every item that chemistry may destroy and that is somewhere to be seen. None while nobody
+    /// is there to see it.
+    pub(crate) fn perishables(&self) -> Vec<Perishable> {
         if self.serial_to_session.is_empty() {
             return Vec::new();
         }
@@ -102,9 +110,9 @@ impl ShardState {
         items.into_iter().filter_map(perishable).collect()
     }
 
-    /// Where clients show `item`, whose chain of containers ends at `root`; `None` for one on a
-    /// cursor or nowhere.
-    fn place_of(&self, item: Serial, root: ItemRoot) -> Option<Place> {
+    /// Where clients show `item`, whose chain of containers ends at `root`; `None` for one that is
+    /// nowhere.
+    pub(crate) fn place_of(&self, item: Serial, root: ItemRoot) -> Option<Place> {
         match root {
             ItemRoot::Ground {
                 item: top,
@@ -112,20 +120,33 @@ impl ShardState {
                 pos,
             } if top == item => Some(Place::Ground(facet, pos)),
             ItemRoot::Worn { item: top, mobile } if top == item => Some(Place::Worn(mobile)),
-            _ => {
-                let contained = self.world.contained_item(item).ok()?;
-                Some(Place::Inside(contained.container))
-            }
+            _ => match (self.world.contained_item(item), root) {
+                (Ok(contained), _) => Some(Place::Inside(contained.container)),
+                (Err(_), ItemRoot::Held { mobile }) => Some(Place::Held(mobile)),
+                (Err(_), _) => None,
+            },
         }
     }
 
-    /// Takes `item`, which is gone from the world, off the screens that showed it at `place`.
-    async fn show_destroyed(&self, item: Serial, place: Place) {
+    /// Takes `item`, which is gone from `place`, off the screens that showed it there.
+    pub(crate) async fn take_off_screens(&self, item: Serial, place: Place) {
         match place {
             Place::Ground(facet, pos) => self.remove_ground_item_from_view(facet, pos, item).await,
             Place::Worn(wearer) => {
                 if let Ok(wearer) = self.world.mobile_snapshot(wearer) {
                     self.remove_from_viewers_of(&wearer, item).await;
+                }
+            }
+            // The client keeps drawing it on the cursor until it is told that the drag is over.
+            // `0x27` would put it back where it was lifted.
+            Place::Held(holder) => {
+                if let Some(&session) = self.serial_to_session.get(&holder)
+                    && self
+                        .sessions
+                        .get(&session)
+                        .is_none_or(|state| state.client_version.container_grid_lines())
+                {
+                    self.send_packet(session, ServerPacket::DropAck).await;
                 }
             }
             Place::Inside(container) => {

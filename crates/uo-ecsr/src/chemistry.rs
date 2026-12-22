@@ -1427,7 +1427,10 @@ impl EcsrWorld {
         let parent_container = view
             .target(ContainedIn::id(), 0)
             .and_then(|t| self.serial_of(t.id()));
-        let tile = self.resolve_tile_of(serial);
+        // One on a cursor is where its holder stands.
+        let tile = self
+            .resolve_tile_of(serial)
+            .or_else(|| self.entity_tile(serial).ok());
 
         // Release direct contents to parent container or ground tile before despawning.
         let mut children = self.items_in_container(serial).unwrap_or_default();
