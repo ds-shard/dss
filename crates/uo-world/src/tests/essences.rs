@@ -1,5 +1,6 @@
-//! Essences (RFC-0033 §3): defining a kind, a drop, absorbing, taming and a temple's removal
-//! go through `apply_command`, are logged, and replay with no divergence.
+//! Essences (RFC-0033 §3): defining a kind, a drop, absorbing and taming go through
+//! `apply_command`, are logged, and replay with no divergence. The temple's removal is in
+//! `inn_temple.rs`.
 
 use super::*;
 use crate::command::CommandRules;
@@ -101,21 +102,6 @@ async fn essences_replay_without_divergence() -> Result<(), String> {
             .collect::<Vec<_>>(),
         [250]
     );
-    apply(
-        &mut state,
-        GameCommand::RemoveEssence {
-            explorer,
-            essence: held,
-            temple_fee: 40,
-        },
-    )?;
-    apply(
-        &mut state,
-        GameCommand::AbsorbEssence {
-            explorer,
-            essence: other,
-        },
-    )?;
     state.run_tick(0.05).await;
 
     let source = state
@@ -132,7 +118,7 @@ async fn essences_replay_without_divergence() -> Result<(), String> {
     };
     let (report, world) = replay(&source, rules)?;
     assert_eq!(report.divergence, None, "{report}");
-    assert_eq!(report.commands, 9, "{report}");
+    assert_eq!(report.commands, 7, "{report}");
     assert_eq!(world.snapshot(), state.world.snapshot());
     Ok(())
 }
