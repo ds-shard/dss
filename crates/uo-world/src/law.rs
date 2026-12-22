@@ -711,6 +711,11 @@ impl ShardState {
                 .await;
             return;
         };
+        // ModernUO `Target.Invoke` refuses any target in a trade. Here only this one has to:
+        // it breaks a seal, which neither trade window shows.
+        if !self.usable_outside_trade(session, document).await {
+            return;
+        }
         let Ok(me) = self.world.mobile_snapshot(presenter) else {
             return;
         };

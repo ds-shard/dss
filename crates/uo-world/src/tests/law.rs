@@ -7,8 +7,9 @@ use crate::knockout::EXECUTE_CAST_TICKS;
 use crate::law::{CrimeClaimKind, EVIDENCE_RANGE, GUARDS_KEYWORD};
 use crate::replay::replay;
 use crate::state::SessionState;
+use crate::targeting::Purpose;
 use uo_ecsr::{DocumentPlacement, LabyrinthStart};
-use uo_protocol::{TARGET_OBJECT, TargetFlags};
+use uo_protocol::{TARGET_OBJECT, TargetFlags, TradeAction};
 
 const PLAZA: Point3D = Point3D::new(1495, 1629, 10);
 const FLOOR1_POS: Point3D = Point3D::new(64, 64, 0);
@@ -875,4 +876,89 @@ fn guild_officer_role_round_trips_and_guard_keyword_check() {
     assert_eq!(NpcRole::GuildOfficer.as_str(), "guild_officer");
     assert_eq!(NpcRole::GuildOfficer.title(), "the guild officer");
     assert_eq!(GUARDS_KEYWORD, 0x0007);
+}
+
+/// `document` picked with the cursor that asks for evidence.
+async fn present(state: &mut ShardState, session: SessionId, document: Serial) {
+    state
+        .ask_target(
+            session,
+            Purpose::PresentEvidence,
+            TargetFlags::Neutral,
+            false,
+        )
+        .await;
+    let pick = ClientPacket::TargetResponse {
+        cursor_type: TARGET_OBJECT,
+        cursor: state.next_cursor,
+        flags: 0,
+        serial: document,
+        x: 0,
+        y: 0,
+        z: 0,
+        graphic: 0,
+    };
+    state.handle_target_response(session, pick).await;
+}
+
+/// Accepted evidence loses its seal, which no trade window shows. So a document offered in a
+/// trade, itself or inside a bag, is refused, and heard once the trade is off.
+#[tokio::test]
+async fn evidence_offered_in_a_trade_is_refused_with_its_seal_whole() -> Result<(), String> {
+    for in_bag in [false, true] {
+        let (mut state, mut rx) = law_shard(None, false)?;
+        let witness = spawn_player(&mut state, 1, "Witness", SessionId(1))?;
+        let buyer = spawn_player(&mut state, 2, "Buyer", SessionId(2))?;
+        let accused = spawn_player(&mut state, 3, "Accused", SessionId(3))?;
+        let officer = spawn_guild_officer(&mut state)?;
+        let (pack, _) = state.backpack_of(witness).ok_or("witness pack")?;
+        let bag = super::trade::put_in(&mut state, pack, "Bag", 0x0E76, 1)?;
+        let document = issue_and_optionally_seal(
+            &mut state,
+            officer,
+            accused,
+            buyer,
+            "Murder in the Labyrinth: Floor 1",
+            if in_bag { bag } else { pack },
+            true,
+        )?;
+        let offered = if in_bag { bag } else { document };
+        state
+            .apply_command(GameCommand::LiftItem {
+                mobile: witness,
+                item: offered,
+                amount: None,
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        assert!(
+            state
+                .drop_into_trade(SessionId(1), witness, offered, buyer, (9, 9))
+                .await
+        );
+        let (own_box, _) =
+            trade_boxes(&drain_packets(&mut rx, SessionId(1))).ok_or("a trade opens")?;
+
+        present(&mut state, SessionId(1), document).await;
+        let shown = drain_packets(&mut rx, SessionId(1));
+        let seal = state.world.authority_seal(document);
+        assert!(
+            seal.is_ok_and(|seal| seal.is_some_and(|seal| seal.intact)),
+            "in a bag: {in_bag}: the buyer gets it sealed"
+        );
+        assert_eq!(state.world.murders(accused), 0, "in a bag: {in_bag}");
+        assert!(
+            said(
+                &shown,
+                "You cannot use that while it is offered in a trade."
+            ),
+            "in a bag: {in_bag}: {shown:?}"
+        );
+
+        state
+            .handle_trade_action(SessionId(1), own_box, TradeAction::Cancel)
+            .await;
+        present(&mut state, SessionId(1), document).await;
+        assert_eq!(state.world.murders(accused), 1, "in a bag: {in_bag}");
+    }
+    Ok(())
 }
