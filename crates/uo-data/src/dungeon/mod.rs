@@ -1,13 +1,19 @@
-//! Declarative BIM-lite dungeon manifests and space/opening graph definitions (RFC-0040).
+//! Declarative BIM-lite dungeon manifests, deterministic synthesis, and clash detection (RFC-0040).
 //!
-//! Stage 1 of the three-stage dungeon pipeline parses and validates TOML floor manifests into
-//! strongly typed data structures and computes a canonical, serialization-order-independent
-//! [`DungeonManifest::manifest_hash`] for replay verification and auditing.
+//! Stage 1 parses and validates TOML floor manifests into strongly typed data structures and
+//! computes a canonical, serialization-order-independent [`DungeonManifest::manifest_hash`].
+//! Stage 2 ([`synthesize`]) materializes a bit-deterministic [`SynthesizedDungeon`] implementing
+//! [`crate::TerrainSource`] with automatic BFS, walk-Z, and LOS validation.
 
 pub mod manifest;
+pub mod synth;
 
 pub use manifest::{
     CorridorGrammar, DEFAULT_ACOUSTICS_PERMILLE, DEFAULT_SOUND_TRANSMISSION_PERMILLE,
     DungeonManifest, MAX_BASE_LIGHT, MAX_NARROW_WIDTH, MAX_PERMILLE, ManifestError, OpeningKind,
     OpeningSpec, PortalSlot, ResetMode, SpaceSpec, TunnelState,
+};
+pub use synth::{
+    CycleEchoSummary, ResolvedOpening, SYNTH_SCHEMA_VERSION, SynthError, SynthesizedDungeon,
+    synthesize,
 };
