@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{mpsc, watch};
+use tokio::time::{Instant, timeout};
 use tracing::{debug, info, warn};
 use uo_crypto::EncryptionPolicy;
 use uo_protocol::{ClientPacket, ServerPacket};
@@ -32,8 +34,13 @@ pub struct NetConfig {
     pub handshake_idle_timeout: Duration,
     /// Bounded capacity for inbound `NetEvent` channel to `uo-world`.
     pub event_channel_capacity: usize,
-    /// Bounded outbound queue per client session (backpressure).
+    /// Packets that may wait for one client (backpressure). It is cut when they are more.
     pub outbound_queue_capacity: usize,
+    /// How long a client may take to accept one packet, or the last ones before a disconnect,
+    /// once the buffers of its connection are full. It is cut after that. The system reports room
+    /// again only when about a third of its buffer (4 MiB at most on Linux) has gone out, so this
+    /// must leave a slow client the time for that.
+    pub write_timeout: Duration,
 }
 
 impl Default for NetConfig {
@@ -43,7 +50,10 @@ impl Default for NetConfig {
             encryption_policy: EncryptionPolicy::UnencryptedOnly,
             handshake_idle_timeout: Duration::from_secs(5),
             event_channel_capacity: 4096,
-            outbound_queue_capacity: 512,
+            // Over three times the most sent at once to somebody arriving among 100 players, 1000
+            // creatures and 600 items: 1185 packets, of which up to 573 were waiting (issue #272).
+            outbound_queue_capacity: 4096,
+            write_timeout: Duration::from_secs(10),
         }
     }
 }
@@ -86,7 +96,8 @@ pub enum NetCommand {
         /// Packet to send.
         packet: ServerPacket,
     },
-    /// Close the client TCP connection cleanly after flushing queued packets.
+    /// Close the client TCP connection cleanly after flushing queued packets, or as it is once
+    /// [`NetConfig::write_timeout`] is over or when the queue is full.
     Disconnect {
         /// Target session.
         session: SessionId,
@@ -114,6 +125,58 @@ impl NetHandle {
     }
 }
 
+/// The shard's end of one session.
+#[derive(Debug)]
+struct Outbox {
+    queue: mpsc::Sender<SessionMsg>,
+    /// Set once, by whoever ends the session before its queue does.
+    cut: watch::Sender<Option<Cut>>,
+}
+
+/// An end that does not wait for the client.
+#[derive(Debug, Clone)]
+struct Cut {
+    reason: String,
+    at: Instant,
+}
+
+impl Outbox {
+    /// Queues `packet`. A client whose queue is full is cut: with one packet left out it would
+    /// show a world that is not the shard's, and nothing would ever correct it.
+    fn send(&self, session: SessionId, packet: ServerPacket) {
+        // Nothing may follow a packet that was left out.
+        if self.cut.borrow().is_some() {
+            return;
+        }
+        if let Err(TrySendError::Full(_)) = self.queue.try_send(SessionMsg::Send(packet)) {
+            warn!(?session, "outbound session queue full; disconnecting");
+            self.cut(NOT_READING, Instant::now());
+        }
+    }
+
+    /// Ends the session once what is queued has gone out, and at the latest at `deadline`.
+    fn disconnect(&self, reason: String, deadline: Instant) {
+        let last = SessionMsg::Disconnect(reason.clone());
+        let at = match self.queue.try_send(last) {
+            Ok(()) => deadline,
+            Err(_) => Instant::now(),
+        };
+        self.cut(&reason, at);
+    }
+
+    /// Sets when the session ends whatever its client does. The first call stands.
+    fn cut(&self, reason: &str, at: Instant) {
+        self.cut.send_if_modified(|cut| {
+            let first = cut.is_none();
+            if first {
+                let reason = reason.to_string();
+                *cut = Some(Cut { reason, at });
+            }
+            first
+        });
+    }
+}
+
 /// Binds the TCP listener and spawns the async `uo-net` acceptor + command router.
 pub async fn spawn_network_server(config: NetConfig) -> std::io::Result<NetHandle> {
     let listener = TcpListener::bind(config.bind_addr).await?;
@@ -125,9 +188,8 @@ pub async fn spawn_network_server(config: NetConfig) -> std::io::Result<NetHandl
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
     // Registry mapping SessionId -> per-session outbound command sender.
-    let sessions: Arc<
-        tokio::sync::RwLock<std::collections::HashMap<SessionId, mpsc::Sender<SessionMsg>>>,
-    > = Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new()));
+    let sessions: Arc<tokio::sync::RwLock<std::collections::HashMap<SessionId, Outbox>>> =
+        Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new()));
 
     // Spawn outbound command dispatcher task.
     let sessions_router = Arc::clone(&sessions);
@@ -140,23 +202,13 @@ pub async fn spawn_network_server(config: NetConfig) -> std::io::Result<NetHandl
                     let Some(cmd) = maybe_cmd else { break };
                     match cmd {
                         NetCommand::Send { session, packet } => {
-                            let tx = {
-                                let guard = sessions_router.read().await;
-                                guard.get(&session).cloned()
-                            };
-                            if let Some(tx) = tx
-                                && tx.try_send(SessionMsg::Send(packet)).is_err()
-                            {
-                                warn!(?session, "outbound session queue full; dropping packet");
+                            if let Some(outbox) = sessions_router.read().await.get(&session) {
+                                outbox.send(session, packet);
                             }
                         }
                         NetCommand::Disconnect { session, reason } => {
-                            let tx = {
-                                let guard = sessions_router.read().await;
-                                guard.get(&session).cloned()
-                            };
-                            if let Some(tx) = tx {
-                                let _ = tx.try_send(SessionMsg::Disconnect(reason));
+                            if let Some(outbox) = sessions_router.read().await.get(&session) {
+                                outbox.disconnect(reason, Instant::now() + config.write_timeout);
                             }
                         }
                     }
@@ -182,14 +234,19 @@ pub async fn spawn_network_server(config: NetConfig) -> std::io::Result<NetHandl
                                 warn!(%peer, %err, "failed to set TCP_NODELAY");
                             }
                             let session = SessionId(next_id.fetch_add(1, Ordering::Relaxed));
-                            let (sess_tx, sess_rx) = mpsc::channel(config.outbound_queue_capacity);
-                            sessions.write().await.insert(session, sess_tx);
+                            let (queue, sess_rx) = mpsc::channel(config.outbound_queue_capacity);
+                            let (cut, cut_rx) = watch::channel(None);
+                            sessions.write().await.insert(session, Outbox { queue, cut });
 
                             let events_tx_clone = events_tx.clone();
                             let sessions_clone = Arc::clone(&sessions);
-                            let sess_shutdown = shutdown_rx.clone();
                             let policy = config.encryption_policy;
                             let idle_timeout = config.handshake_idle_timeout;
+                            let write_timeout = config.write_timeout;
+                            let ends = Ends {
+                                cut: cut_rx,
+                                shutdown: shutdown_rx.clone(),
+                            };
 
                             tokio::spawn(async move {
                                 run_session(
@@ -198,9 +255,10 @@ pub async fn spawn_network_server(config: NetConfig) -> std::io::Result<NetHandl
                                     stream,
                                     policy,
                                     idle_timeout,
+                                    write_timeout,
                                     events_tx_clone,
                                     sess_rx,
-                                    sess_shutdown,
+                                    ends,
                                 )
                                 .await;
                                 sessions_clone.write().await.remove(&session);
@@ -223,9 +281,43 @@ pub async fn spawn_network_server(config: NetConfig) -> std::io::Result<NetHandl
     })
 }
 
+#[derive(Debug)]
 enum SessionMsg {
     Send(ServerPacket),
     Disconnect(String),
+}
+
+/// Why a client that takes nothing more is cut.
+const NOT_READING: &str = "the client does not read what it is sent";
+
+/// What ends a session from the server's side, whatever its client does.
+struct Ends {
+    cut: watch::Receiver<Option<Cut>>,
+    shutdown: watch::Receiver<bool>,
+}
+
+impl Ends {
+    /// Waits until the session must end, and returns why.
+    async fn reached(&mut self) -> String {
+        let cut = async {
+            let cut = match self.cut.wait_for(Option::is_some).await {
+                Ok(cut) => cut.clone(),
+                Err(_) => None,
+            };
+            match cut {
+                Some(Cut { reason, at }) => {
+                    tokio::time::sleep_until(at).await;
+                    reason
+                }
+                // The router is gone, and with it whoever could cut the session.
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            reason = cut => reason,
+            _ = self.shutdown.changed() => "server shutdown".to_string(),
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -235,9 +327,10 @@ async fn run_session(
     mut stream: TcpStream,
     policy: EncryptionPolicy,
     handshake_idle_timeout: Duration,
+    write_timeout: Duration,
     events_tx: mpsc::Sender<NetEvent>,
     mut out_rx: mpsc::Receiver<SessionMsg>,
-    mut shutdown_rx: watch::Receiver<bool>,
+    mut ends: Ends,
 ) {
     debug!(?session, %peer, "session connected");
     if events_tx
@@ -262,9 +355,7 @@ async fn run_session(
         );
 
         tokio::select! {
-            _ = shutdown_rx.changed() => {
-                break "server shutdown".to_string();
-            }
+            reason = ends.reached() => break reason,
             () = &mut handshake_deadline, if awaiting_handshake => {
                 break "handshake idle timeout".to_string();
             }
@@ -277,8 +368,16 @@ async fn run_session(
                         let is_relay = matches!(pkt, ServerPacket::PlayServerRelay { .. });
                         match sm.encode_outbound(&pkt) {
                             Ok(wire) => {
-                                if let Err(err) = stream.write_all(&wire).await {
-                                    break format!("write error: {err}");
+                                // A client that reads nothing would hold this for good.
+                                tokio::select! {
+                                    written = timeout(write_timeout, stream.write_all(&wire)) => {
+                                        match written {
+                                            Ok(Ok(())) => {}
+                                            Ok(Err(err)) => break format!("write error: {err}"),
+                                            Err(_) => break NOT_READING.to_string(),
+                                        }
+                                    }
+                                    reason = ends.reached() => break reason,
                                 }
                                 if is_relay {
                                     sm.mark_relay_sent();
