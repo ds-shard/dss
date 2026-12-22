@@ -144,6 +144,8 @@ pub(crate) const fn recipe_for(kind: AlchemyKind) -> &'static AlchemyRecipe {
 
 /// Deterministically restores `gain` soul power onto `current`, capped at `max` (never lowering
 /// `current` if it already exceeds `max`, matching `uo-ecsr`'s `remove_essence` clamping).
+// Kept test-only until GameCommand::RestoreSoulPower lands in uo-ecsr + uo-db.
+#[cfg(test)]
 #[must_use]
 pub(crate) const fn restore_soul_power(current: u16, max: u16, gain: u16) -> u16 {
     let cap = if max > current { max } else { current };
@@ -210,7 +212,7 @@ impl ShardState {
         }
     }
 
-    async fn drink_magic_water(&mut self, session: SessionId, own: Serial, item: Serial) {
+    async fn drink_magic_water(&mut self, session: SessionId, own: Serial, _item: Serial) {
         let Ok(progress) = self.world.explorer_progress(own) else {
             return;
         };
@@ -222,29 +224,10 @@ impl ShardState {
             .await;
             return;
         }
-        let recipe = recipe_for(AlchemyKind::MagicWater);
-        if !self.consume(own, item).await {
-            return;
-        }
-        let next = restore_soul_power(
-            progress.soul_power,
-            progress.soul_power_max,
-            recipe.soul_power_gain,
-        );
-        let gained = next.saturating_sub(progress.soul_power);
-        if let Ok(me) = self.world.mobile_snapshot(own) {
-            self.eat_motion(&me, food::DRINK_SOUND).await;
-        }
-        // NOTE: Direct mutation of ExplorerProgress::soul_power in EcsrWorld requires a new
-        // GameCommand::RestoreSoulPower variant in uo-ecsr + uo-db (kept out of scope here).
-        self.tell(
-            session,
-            format!(
-                "You drink the magic water ({gained} soul power restored: {next}/{}).",
-                progress.soul_power_max
-            ),
-        )
-        .await;
+        // NOTE: Do not consume the bottle or claim restoration until
+        // GameCommand::RestoreSoulPower lands in uo-ecsr + uo-db.
+        self.tell(session, "Magic water cannot restore soul power yet.")
+            .await;
     }
 
     async fn drink_miasma_antidote(&mut self, session: SessionId, own: Serial, item: Serial) {

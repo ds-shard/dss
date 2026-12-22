@@ -351,6 +351,54 @@ async fn magic_water_caps_soul_power_and_antidote_shields_miasma_until_expiry() 
     assert!(state.world.contains(water));
     let _ = drain_texts(&mut rx);
 
+    // Below max soul power, MagicWater is NOT consumed and answers truthfully until
+    // GameCommand::RestoreSoulPower exists in uo-ecsr + uo-db.
+    state
+        .world
+        .define_essence(
+            "Essence_Test_Water",
+            uo_ecsr::EssenceProps {
+                grade: 9,
+                color: uo_ecsr::EssenceColor::Blue,
+                is_guardian: false,
+                passive_id: 0,
+                active_ids: [0; 4],
+                soul_cost: 5,
+            },
+            0x1F1C,
+            0,
+        )
+        .map_err(|e| e.to_string())?;
+    let drop = state
+        .world
+        .spawn_essence_drop("Essence_Test_Water", Facet::Felucca, grey, 10_000)
+        .map_err(|e| e.to_string())?;
+    let remaining = state
+        .world
+        .absorb_essence(ann, drop, state.tick)
+        .map_err(|e| e.to_string())?;
+    assert!(remaining < ExplorerProgress::NEW.soul_power_max);
+    assert!(state.use_item(session, water).await);
+    assert!(
+        state.world.contains(water),
+        "magic water must remain unconsumed while soul power restoration is unimplemented"
+    );
+    assert_eq!(
+        state.world.explorer_progress(ann).map(|p| p.soul_power),
+        Ok(remaining)
+    );
+    let replies = drain_texts(&mut rx);
+    assert!(
+        replies
+            .iter()
+            .any(|t| t == "Magic water cannot restore soul power yet."),
+        "expected truthful refusal, got {replies:?}"
+    );
+    assert!(
+        !replies.iter().any(|t| t.contains("restored")),
+        "must not claim soul power was restored: {replies:?}"
+    );
+
     // Without antidote, standing in the grey dims light to MIASMA_LIGHT.
     let snap = state
         .world
