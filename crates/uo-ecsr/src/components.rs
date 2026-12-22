@@ -1447,6 +1447,9 @@ pub enum PortalKind {
     Descent,
     /// The way into a rift, an instance opened on demand.
     Rift,
+    /// The way out of a rift whose guardian fell (RFC-0043 §6). It has two ends: the one in the
+    /// rift's place stands open, and the one outside never opens, for it only leads out.
+    RiftExit,
 }
 
 /// One monthly cycle of the Labyrinth (RFC-0033 §2), on a social entity. At most one is

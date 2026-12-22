@@ -83,7 +83,9 @@ impl ShardState {
     }
 
     /// A player's accepted step onto an open portal: it goes down to the first floor, near its
-    /// home, or through a rift into the Bloody Citadel. Returns whether it went.
+    /// home, through a rift into the Bloody Citadel, or out of it by the monument. Returns
+    /// whether it went. One who steps onto the outer end of the citadel's way out hears that it
+    /// leads nowhere from there (RFC-0043 §6).
     pub(crate) async fn take_portal(
         &mut self,
         session: SessionId,
@@ -92,20 +94,27 @@ impl ShardState {
         in_view_before: &BTreeSet<Serial>,
         items_before: &BTreeSet<Serial>,
     ) -> bool {
-        let Some(portal) = self
-            .world
-            .items_in_range(snapshot.facet, snapshot.pos, 0)
+        let here = self.world.items_in_range(snapshot.facet, snapshot.pos, 0);
+        let gates: Vec<_> = here
             .into_iter()
-            .find(|&item| self.world.portal_gate(item).is_some_and(|gate| gate.open))
-        else {
+            .filter_map(|item| Some((item, self.world.portal_gate(item)?)))
+            .collect();
+        let Some(&(portal, gate)) = gates.iter().find(|(_, gate)| gate.open) else {
+            if gates
+                .iter()
+                .any(|(_, gate)| gate.kind == PortalKind::RiftExit)
+            {
+                self.tell_mobile(serial, "This portal only leads out of the citadel.")
+                    .await;
+            }
             return false;
         };
-        let rift = self
-            .world
-            .portal_gate(portal)
-            .is_some_and(|gate| gate.kind == PortalKind::Rift);
+        let rift = gate.kind == PortalKind::Rift;
+        let way_out = gate.kind == PortalKind::RiftExit;
         let dest_pos = if rift {
             self.arrival(serial, CITADEL, CITADEL_SPREAD)
+        } else if way_out {
+            FLOOR1_HOME
         } else {
             self.arrival(serial, FLOOR1_HOME, ARRIVAL_SPREAD)
         };
@@ -125,6 +134,14 @@ impl ShardState {
         if rift {
             self.tell_mobile(serial, "You step through the rift into the Bloody Citadel.")
                 .await;
+            return true;
+        }
+        if way_out {
+            self.tell_mobile(
+                serial,
+                "You step out of the Bloody Citadel and stand by the monument again.",
+            )
+            .await;
             return true;
         }
         self.tell_mobile(serial, "You step through the portal into the Labyrinth.")

@@ -2794,7 +2794,8 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
         | CommandKind::EnterPortal
         | CommandKind::ExpelFloor
         | CommandKind::OpenRift
-        | CommandKind::CloseRift) => labyrinth::decode(kind, payload, context)?,
+        | CommandKind::CloseRift
+        | CommandKind::OpenRiftExit) => labyrinth::decode(kind, payload, context)?,
         kind @ (CommandKind::DefineEssence
         | CommandKind::DefineMagicStone
         | CommandKind::SpawnEssenceDrop
