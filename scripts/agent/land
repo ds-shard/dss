@@ -29,10 +29,29 @@ if [ "$mode" = add ]; then
 fi
 
 verdict() {
-  local json behind
+  local json state head behind compare_ok=1
   json=$(gh pr view "$pr" --json state,isDraft,mergeable,labels,statusCheckRollup,baseRefName,headRefOid)
-  # Commits on main the head lacks: land.yml lands only a head that holds main's tip.
-  behind=$(gh api "repos/{owner}/{repo}/compare/$(python3 -c 'import json,sys; print(json.load(sys.stdin)["headRefOid"])' <<<"$json")...main" --jq .ahead_by 2>/dev/null || echo 0)
+  read -r state head < <(python3 -c 'import json,sys; p=json.load(sys.stdin); print(p["state"], p["headRefOid"])' <<<"$json")
+  behind=0
+  if [ "$state" = "OPEN" ]; then
+    # Commits on main the head lacks: land.yml lands only a head that holds main's tip.
+    if ! behind=$(gh api "repos/{owner}/{repo}/compare/${head}...main" --jq .ahead_by 2>/dev/null) \
+      || ! [[ "$behind" =~ ^[0-9]+$ ]]; then
+      behind=0
+      compare_ok=0
+    fi
+    if [ "$compare_ok" = 0 ] || [ "$behind" -gt 0 ]; then
+      # Re-read state: land.yml may have squash-merged this PR between `pr view` and `compare`.
+      state=$(gh pr view "$pr" --json state --jq .state)
+      if [ "$state" = "MERGED" ]; then
+        echo "0 merged"
+        return
+      elif [ "$state" = "CLOSED" ]; then
+        echo "4 closed without landing"
+        return
+      fi
+    fi
+  fi
   BEHIND=$behind python3 -c '
 import json, os, sys
 p = json.load(sys.stdin)

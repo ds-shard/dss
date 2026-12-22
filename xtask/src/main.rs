@@ -359,12 +359,12 @@ if errors:
     }
 }
 
-/// Ratchet: the agent git guard blocks tree switches in the shared root and only there
-/// (`.agents/hooks/guard-git.test.sh` and `test-guard-git.sh` build throwaway repos under temp_dir).
+/// Ratchet: agent hooks and helper scripts pass their self-tests under temp_dir.
 fn guard_agent_hooks(root: &Path) -> Result<(), String> {
     for rel in [
         ".agents/hooks/guard-git.test.sh",
         ".agents/hooks/test-guard-git.sh",
+        "scripts/agent/land.test.sh",
     ] {
         let script = root.join(rel);
         let out = Command::new("bash")
