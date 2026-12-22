@@ -7,9 +7,9 @@
 
 ## Context
 
-The shard promised to stay playable on ClassicUO and its forks beside its own client. Its own client is now `dss-client` ([`ds-shard/dss-client`](https://github.com/ds-shard/dss-client), called `notatree-guo` before): Godot Ultima Online (GUO) with the shard's features. It took over from `notatree-cuo`, the ClassicUO fork of RFC-0017's track A. Nobody plays or tests this shard on anything else, and each promise to another client costs a second design (a legacy version of every window), a second set of instructions and a second round of checks.
+The shard promised to stay playable on ClassicUO and its forks beside its own client. Its own client is now `dss-client` ([`ds-shard/dss-client`](https://github.com/ds-shard/dss-client), called `notatree-guo` before): Godot Ultima Online (GUO) with the shard's features. It took over from `notatree-cuo`, the ClassicUO fork of RFC-0017's track A. The shard's features and its game testers live there, and each promise to another client costs a second design (a legacy version of every window), a second set of instructions and a second round of checks.
 
-The owner decided on 2026-12-22: ClassicUO is not a target, and the only client that matters is GUO, specifically `dss-client`.
+The owner decided on 2026-12-22: ClassicUO is not a target, and the only client that matters is GUO, specifically `dss-client`. That is §1; §2 to §5 say what follows from it.
 
 ## Decision
 
@@ -28,6 +28,6 @@ The owner decided on 2026-12-22: ClassicUO is not a target, and the only client 
 
 ## Alternatives rejected
 
-- **Keeping ClassicUO as a floor:** it costs a second design for each window and feature, for clients nobody here uses.
+- **Keeping ClassicUO as a floor:** it costs a second design for each window and feature, for clients that are no target.
 - **Refusing clients that announce no bits:** it would shut out the shard's own headless tools and gain nothing.
 - **Dropping the capability bits:** they are how a shard and a client of different ages meet safely.
