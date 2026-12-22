@@ -63,7 +63,9 @@ port = 2593
 # Creatures the shard plays by itself (RFC-0019). Each [[creatures]] table keeps `count` of
 # one kind alive within `range` tiles of its home (x, y on map `facet`, 0 = Felucca). They
 # appear at boot and come back within 10 s when one is gone, and walk around their home while
-# a player is near. `hue` (default 0) colours the body; `z` is snapped to terrain when
+# a player is near. With rafdonia_seed, facet 1 is the Labyrinth's first floor: a table there
+# adds to the creatures that rise as each cycle starts, and none of them comes back before the
+# next (RFC-0043 §5). `hue` (default 0) colours the body; `z` is snapped to terrain when
 # data_dir is set. `temper = "timid"` makes them run from a player who comes within 4 tiles
 # (RFC-0020; the default is "calm"); `temper = "aggressive"` makes them attack a living player
 # who comes within 8 tiles and chase them up to 12 (RFC-0020 §5). `loot` lists what the corpse
