@@ -40,15 +40,15 @@ use crate::WorldDb;
 use crate::branch::active_branch;
 use crate::error::DbError;
 use crate::history::write_checkpoint_world;
-use crate::mapping::parse_serial;
 use crate::mapping::{
     ComponentEntryJson, MaterialPropsJson, PointJson, collective_role_from_storage,
     collective_role_storage_name, crisis_stage_from_storage, crisis_stage_storage_name,
     mark_kind_from_name, mark_kind_name, mind_tier_from_storage, mind_tier_storage_name,
-    temper_from_json, temper_json,
+    parse_serial, temper_from_json, temper_json,
 };
 use crate::world::{check_format_version, read_world, write_world};
 
+mod body_scale;
 mod encode;
 mod essences;
 mod explorers;
@@ -1902,14 +1902,7 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
         .ok_or_else(|| context.error(format_args!("unknown op kind {kind}")))?;
     let serial =
         |text: &str| parse_serial(text, &context.to_string()).map_err(|err| context.wrap(err));
-    let result = |code: &str| -> Result<Result<(), CommandRejection>, DbError> {
-        if code == RESULT_OK {
-            return Ok(Ok(()));
-        }
-        CommandRejection::parse(code)
-            .map(Err)
-            .ok_or_else(|| context.error(format_args!("unknown command result {code:?}")))
-    };
+    let result = |code: &str| kind::parse_result(code, context);
     Ok(match kind {
         CommandKind::EnterWorld => {
             let json: EnterWorldJson = parse_payload(payload, context)?;
@@ -3004,5 +2997,6 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
         | CommandKind::AbsorbEssence
         | CommandKind::AdvanceEssenceTaming
         | CommandKind::RemoveEssence) => essences::decode(kind, payload, context)?,
+        CommandKind::SetBodyScale => body_scale::decode(payload, context)?,
     })
 }

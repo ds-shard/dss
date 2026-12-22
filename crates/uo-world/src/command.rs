@@ -14,7 +14,7 @@ use uo_ecsr::{
 };
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, SKILL_COUNT, Serial};
 
-use crate::combat::MELEE_REACH;
+use crate::body_scale::melee_reach_of;
 
 /// Maximum age (in simulation ticks) of an `ObservationDigest` before a [`GameCommand::MindAct`]
 /// is rejected as [`CommandRejection::StaleMindCommand`].
@@ -110,11 +110,19 @@ pub(crate) fn execute(
                 Some(Some(position)) => world
                     .move_mobile(*mobile, *direction, *running)
                     .and_then(|snap| world.set_mobile_position(*mobile, snap.facet, position))
-                    .map_err(|err| failed(command, &err))?,
+                    .map_err(|err| match err {
+                        uo_ecsr::EcsrError::NarrowPassageBlocked(_) => CommandRejection::Blocked,
+                        _ => failed(command, &err),
+                    })?,
                 None => {
                     world
                         .move_mobile(*mobile, *direction, *running)
-                        .map_err(|err| failed(command, &err))?;
+                        .map_err(|err| match err {
+                            uo_ecsr::EcsrError::NarrowPassageBlocked(_) => {
+                                CommandRejection::Blocked
+                            }
+                            _ => failed(command, &err),
+                        })?;
                 }
             }
             Ok(None)
@@ -344,6 +352,10 @@ pub(crate) fn execute(
         GameCommand::SetWarMode { mobile, war_mode } => world
             .set_war_mode(*mobile, *war_mode)
             .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::SetBodyScale { mobile, scale_pct } => world
+            .set_body_scale(*mobile, *scale_pct)
+            .map(|_| None)
             .map_err(|err| failed(command, &err)),
         GameCommand::Attack { mobile, target } => world
             .set_combatant(*mobile, *target)
@@ -1111,7 +1123,9 @@ fn strike(
     if world.vitals_of(attacker)?.hits == 0 {
         return Err(uo_ecsr::EcsrError::NoHitsLeft(attacker));
     }
-    if from.facet != to.facet || from.pos.chebyshev_distance(to.pos) > MELEE_REACH {
+    if from.facet != to.facet
+        || from.pos.chebyshev_distance(to.pos) > melee_reach_of(world, attacker)
+    {
         return Err(uo_ecsr::EcsrError::OutOfReach { attacker, defender });
     }
     if to.notoriety == Notoriety::Invulnerable {

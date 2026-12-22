@@ -4,6 +4,7 @@
 //! line and one `cases()` call here.
 
 mod body;
+mod body_scale;
 mod chemistry;
 mod core;
 mod crafting;
@@ -57,6 +58,7 @@ pub(super) fn every_case() -> Vec<Case> {
         explorers::cases(),
         labyrinth::cases(),
         essences::cases(),
+        body_scale::cases(),
     ]
     .into_iter()
     .flatten()

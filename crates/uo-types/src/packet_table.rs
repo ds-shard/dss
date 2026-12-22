@@ -47,6 +47,14 @@ pub const CAPABILITIES_SUBCOMMAND: u16 = 0x4E54;
 /// Payload length of the capability subcommand, in bytes (the `u32` bitset).
 pub const CAPABILITIES_PAYLOAD_LENGTH: usize = 4;
 
+/// `0xBF` General Information subcommand that carries a per-mobile body scale update from server
+/// to client (`0x4E55`, "NU"; RFC-0041 §1). `0x4E54` is already the capability handshake
+/// subcommand; `0x4E55` carries the `u32` BE serial followed by the `u16` BE scale percentage.
+pub const BODY_SCALE_SUBCOMMAND: u16 = 0x4E55;
+
+/// Payload length of the body scale subcommand, in bytes (`Serial` 4B BE + `scale_pct` 2B BE).
+pub const BODY_SCALE_PAYLOAD_LENGTH: usize = 6;
+
 /// Complete 256-entry UO packet length table calibrated for a specific client version.
 #[derive(Debug, Clone)]
 pub struct PacketLengthTable {

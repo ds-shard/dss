@@ -1,6 +1,7 @@
 //! The shard's tests, one file per system, and the helpers they share: logging in, reading
 //! packets and building a shard to drive by hand.
 
+mod body_scale;
 mod combat;
 mod crafting;
 mod creatures;

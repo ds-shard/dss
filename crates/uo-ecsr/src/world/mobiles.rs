@@ -129,6 +129,9 @@ impl EcsrWorld {
             notoriety: war.notoriety,
             hidden: view.owns(Hidden::id()),
             poisoned: view.owns(Poisoned::id()),
+            body_scale: view
+                .try_get::<&BodyScale>(|s| s.pct())
+                .unwrap_or(uo_types::BODY_SCALE_DEFAULT),
         })
     }
 
@@ -272,7 +275,11 @@ impl EcsrWorld {
         let current_pos = view.try_get::<&Position>(|p| p.0).unwrap_or_default();
 
         let next_pos = if current_facing.direction == direction {
-            current_pos.stepped(direction, width, height)
+            let candidate = current_pos.stepped(direction, width, height);
+            if self.body_scale(serial).is_giant() && self.is_narrow_passage(facet, candidate) {
+                return Err(EcsrError::NarrowPassageBlocked(serial));
+            }
+            candidate
         } else {
             // UO classic rule: turning to a new facing does not translate XY on the turn step.
             current_pos
@@ -371,6 +378,7 @@ impl EcsrWorld {
         let _ = writeln!(out, "creatures {:?}", self.creatures());
         let _ = writeln!(out, "downed {:?}", self.downed_mobiles());
         let _ = writeln!(out, "{}", self.labyrinth_view());
+        let _ = writeln!(out, "narrow_passages {:?}", self.narrow_passages());
         let _ = writeln!(out, "grid {} entries", self.grid.len());
         out
     }

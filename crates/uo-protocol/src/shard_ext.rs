@@ -1,0 +1,263 @@
+//! Shard-extension `0xBF` subcommands (RFC-0017 §3, RFC-0041 §1).
+//!
+//! All shard extensions ride inside dynamic packet `0xBF`, so stock servers, proxies and
+//! assistants frame them like any other `0xBF` and skip unknown subcommands.
+
+use uo_types::packet_table::{
+    BODY_SCALE_PAYLOAD_LENGTH, BODY_SCALE_SUBCOMMAND, CAPABILITIES_PAYLOAD_LENGTH,
+    CAPABILITIES_SUBCOMMAND,
+};
+use uo_types::{BODY_SCALE_MAX, BODY_SCALE_MIN, Capabilities, Serial};
+
+use crate::codec::{PacketReader, PacketWriter, ProtocolError};
+
+/// Reads the capability bitset that follows the `0xBF` `0x4E54` subcommand. The payload is
+/// exactly [`CAPABILITIES_PAYLOAD_LENGTH`] bytes; anything longer is malformed, not a newer
+/// layout.
+pub(crate) fn read_capabilities(r: &mut PacketReader<'_>) -> Result<Capabilities, ProtocolError> {
+    let bits = r.read_u32_be()?;
+    if r.remaining() != 0 {
+        return Err(ProtocolError::FieldOutOfRange {
+            field: "0xBF capabilities payload length",
+            value: u32::try_from(CAPABILITIES_PAYLOAD_LENGTH + r.remaining()).unwrap_or(u32::MAX),
+        });
+    }
+    Ok(Capabilities(bits))
+}
+
+/// Encodes the capability subcommand (`0xBF 0x4E54`); both directions share the layout.
+pub(crate) fn encode_capabilities(bits: Capabilities) -> Result<Vec<u8>, ProtocolError> {
+    let mut w = PacketWriter::dynamic(0xBF, 5 + CAPABILITIES_PAYLOAD_LENGTH);
+    w.write_u16_be(CAPABILITIES_SUBCOMMAND);
+    w.write_u32_be(bits.bits());
+    w.finish()
+}
+
+/// Validates a body scale percentage against [`BODY_SCALE_MIN`]..=[`BODY_SCALE_MAX`].
+fn check_body_scale(scale_pct: u16) -> Result<(), ProtocolError> {
+    if !(BODY_SCALE_MIN..=BODY_SCALE_MAX).contains(&scale_pct) {
+        return Err(ProtocolError::FieldOutOfRange {
+            field: "0xBF body scale",
+            value: u32::from(scale_pct),
+        });
+    }
+    Ok(())
+}
+
+/// Reads the body scale payload that follows the `0xBF` `0x4E55` subcommand:
+/// `[0xBF, 0x00, 0x0B, 0x4E, 0x55, serial(4B BE), scale_pct(2B BE)]` (total 11 bytes).
+pub(crate) fn read_body_scale(
+    len: u16,
+    r: &mut PacketReader<'_>,
+) -> Result<(Serial, u16), ProtocolError> {
+    let expected_len = 5 + BODY_SCALE_PAYLOAD_LENGTH;
+    if usize::from(len) != expected_len {
+        return Err(ProtocolError::FieldOutOfRange {
+            field: "0xBF body scale packet length",
+            value: u32::from(len),
+        });
+    }
+    let serial = r.read_serial()?;
+    let scale_pct = r.read_u16_be()?;
+    if r.remaining() != 0 {
+        return Err(ProtocolError::FieldOutOfRange {
+            field: "0xBF body scale payload length",
+            value: u32::try_from(BODY_SCALE_PAYLOAD_LENGTH + r.remaining()).unwrap_or(u32::MAX),
+        });
+    }
+    check_body_scale(scale_pct)?;
+    Ok((serial, scale_pct))
+}
+
+/// Encodes a server-to-client body scale update (`0xBF 0x4E55`, 11 bytes).
+pub(crate) fn encode_body_scale(serial: Serial, scale_pct: u16) -> Result<Vec<u8>, ProtocolError> {
+    check_body_scale(scale_pct)?;
+    let mut w = PacketWriter::dynamic(0xBF, 5 + BODY_SCALE_PAYLOAD_LENGTH);
+    w.write_u16_be(BODY_SCALE_SUBCOMMAND);
+    w.write_serial(serial);
+    w.write_u16_be(scale_pct);
+    w.finish()
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use uo_types::{BODY_SCALE_MAX, BODY_SCALE_MIN, Capabilities, ClientVersion, Serial};
+
+    use crate::{
+        ClientPacket, ProtocolError, ServerPacket, decode_client_packet, decode_server_packet,
+        encode_client_packet, encode_server_packet,
+    };
+
+    #[test]
+    fn capabilities_0xbf_roundtrip_both_directions() {
+        let announced = Capabilities::AGENT_SURFACE.union(Capabilities::UI_TREE);
+        let wire = encode_client_packet(&ClientPacket::Capabilities { announced })
+            .expect("encode C->S capabilities");
+        assert_eq!(
+            wire,
+            vec![0xBF, 0x00, 0x09, 0x4E, 0x54, 0x00, 0x00, 0x00, 0x41]
+        );
+        assert_eq!(
+            decode_client_packet(&wire).expect("decode C->S capabilities"),
+            ClientPacket::Capabilities { announced }
+        );
+
+        let accepted = Capabilities::AGENT_SURFACE.union(Capabilities::BODY_SCALE);
+        let wire = encode_server_packet(&ServerPacket::CapabilitiesAccepted { accepted })
+            .expect("encode S->C capabilities");
+        assert_eq!(
+            wire,
+            vec![0xBF, 0x00, 0x09, 0x4E, 0x54, 0x00, 0x00, 0x01, 0x40]
+        );
+        assert_eq!(
+            decode_server_packet(&wire, ClientVersion::DEFAULT_CLASSIC_UO)
+                .expect("decode S->C capabilities"),
+            ServerPacket::CapabilitiesAccepted { accepted }
+        );
+    }
+
+    #[test]
+    fn capabilities_0xbf_keeps_unnamed_bits() {
+        let announced = Capabilities(0x8000_0001);
+        let wire = encode_client_packet(&ClientPacket::Capabilities { announced }).expect("encode");
+        assert_eq!(
+            decode_client_packet(&wire).expect("decode"),
+            ClientPacket::Capabilities { announced }
+        );
+    }
+
+    #[test]
+    fn capabilities_0xbf_truncated_and_overlong_err() {
+        let wire = encode_client_packet(&ClientPacket::Capabilities {
+            announced: Capabilities::AGENT_SURFACE,
+        })
+        .expect("encode");
+        // Cuts inside the bitset lose bytes; cuts before it lose the subcommand.
+        for cut in 3..wire.len() {
+            let err = decode_client_packet(&wire[..cut]).expect_err("a cut payload must err");
+            assert!(
+                matches!(err, ProtocolError::UnexpectedEof { .. }),
+                "cut at {cut}: {err:?}"
+            );
+            let err = decode_server_packet(&wire[..cut], ClientVersion::DEFAULT_CLASSIC_UO)
+                .expect_err("a cut answer must err");
+            assert!(
+                matches!(err, ProtocolError::UnexpectedEof { .. }),
+                "cut at {cut}: {err:?}"
+            );
+        }
+
+        let mut long = wire.clone();
+        long.push(0);
+        long[2] = 10;
+        assert!(matches!(
+            decode_client_packet(&long),
+            Err(ProtocolError::FieldOutOfRange { value: 5, .. })
+        ));
+        assert!(matches!(
+            decode_server_packet(&long, ClientVersion::DEFAULT_CLASSIC_UO),
+            Err(ProtocolError::FieldOutOfRange { value: 5, .. })
+        ));
+    }
+
+    #[test]
+    fn body_scale_0xbf_4e55_roundtrip_and_bounds() {
+        let serial = Serial::new(0x0000_1234);
+        let wire = encode_server_packet(&ServerPacket::BodyScale {
+            serial,
+            scale_pct: 150,
+        })
+        .expect("encode body scale");
+        assert_eq!(
+            wire,
+            vec![
+                0xBF, 0x00, 0x0B, 0x4E, 0x55, 0x00, 0x00, 0x12, 0x34, 0x00, 0x96
+            ]
+        );
+        assert_eq!(
+            decode_server_packet(&wire, ClientVersion::DEFAULT_CLASSIC_UO)
+                .expect("decode body scale"),
+            ServerPacket::BodyScale {
+                serial,
+                scale_pct: 150
+            }
+        );
+
+        for pct in [BODY_SCALE_MIN, 100, BODY_SCALE_MAX] {
+            let w = encode_server_packet(&ServerPacket::BodyScale {
+                serial,
+                scale_pct: pct,
+            })
+            .expect("valid edge scale");
+            assert_eq!(
+                decode_server_packet(&w, ClientVersion::DEFAULT_CLASSIC_UO).expect("decode edge"),
+                ServerPacket::BodyScale {
+                    serial,
+                    scale_pct: pct
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn body_scale_0xbf_4e55_rejects_malformed_and_out_of_range() {
+        let serial = Serial::new(0x0000_0001);
+        for bad in [0, 49, 251, u16::MAX] {
+            assert!(matches!(
+                encode_server_packet(&ServerPacket::BodyScale {
+                    serial,
+                    scale_pct: bad
+                }),
+                Err(ProtocolError::FieldOutOfRange {
+                    field: "0xBF body scale",
+                    ..
+                })
+            ));
+            let mut raw = vec![
+                0xBF, 0x00, 0x0B, 0x4E, 0x55, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
+            ];
+            raw[9..11].copy_from_slice(&bad.to_be_bytes());
+            assert!(matches!(
+                decode_server_packet(&raw, ClientVersion::DEFAULT_CLASSIC_UO),
+                Err(ProtocolError::FieldOutOfRange {
+                    field: "0xBF body scale",
+                    ..
+                })
+            ));
+        }
+
+        let wire = encode_server_packet(&ServerPacket::BodyScale {
+            serial,
+            scale_pct: 120,
+        })
+        .expect("encode");
+        for cut in 3..wire.len() {
+            assert!(
+                decode_server_packet(&wire[..cut], ClientVersion::DEFAULT_CLASSIC_UO).is_err(),
+                "cut at {cut} must err"
+            );
+        }
+
+        // Declared header length mismatch (too short or too long).
+        let mut bad_len = wire.clone();
+        bad_len[2] = 0x0A;
+        assert!(matches!(
+            decode_server_packet(&bad_len, ClientVersion::DEFAULT_CLASSIC_UO),
+            Err(ProtocolError::FieldOutOfRange {
+                field: "0xBF body scale packet length",
+                value: 10
+            })
+        ));
+        let mut trailing = wire;
+        trailing.push(0x00);
+        trailing[2] = 0x0C;
+        assert!(matches!(
+            decode_server_packet(&trailing, ClientVersion::DEFAULT_CLASSIC_UO),
+            Err(ProtocolError::FieldOutOfRange {
+                field: "0xBF body scale packet length",
+                value: 12
+            })
+        ));
+    }
+}
