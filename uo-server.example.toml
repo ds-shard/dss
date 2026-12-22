@@ -22,6 +22,11 @@ port = 2593
 # ("Play Rafdonia with a client" in README.md).
 # rafdonia_seed = 24301
 
+# Map edits made in GUO's editor: the folder of its world project, laid over the land above at
+# boot and only read. `--map-edits <dir>` does the same. Clients need the edited maps too, from
+# `uo-server --export-maps <dir>` ("Edit the map by hand" in README.md).
+# map_edits = "rafdonia-edits"
+
 # SQLite world database: loaded at boot, autosaved, saved on shutdown. Omit for no persistence.
 # db_path = "world.db"
 

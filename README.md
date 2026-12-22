@@ -88,6 +88,22 @@ launchers/game/play.sh --files-override ~/rafdonia/maps/files_override.txt
 
 Connect as above: a new character stands on the Dimensional Plaza. Take the list out again to play on a shard with the stock maps.
 
+### Edit the map by hand
+
+GUO's editor, which comes with `dss-client`, draws on the maps `--export-maps` writes and keeps the edits in a folder of its own, a *world project*. The shard lays that folder over its land with `--map-edits` (or `map_edits` in the config). In `~/rafdonia`, with `$server` and `$UO` as above:
+
+```bash
+"$server" --export-maps base --data-dir "$UO" --rafdonia 24301   # the island without edits, for the editor
+
+# in dss-client's checkout: the World tab opens on the island, and saves each edit as you make it
+UO_WORLD_PROJECT=~/rafdonia/edits launchers/editor/open_project.sh -- --guo-editor-data-stage ~/rafdonia/base
+
+"$server" --export-maps maps --map-edits edits --data-dir "$UO" --rafdonia 24301   # the edited island, for players
+"$server" --map-edits edits --data-dir "$UO" --rafdonia 24301                      # the same land on the shard
+```
+
+The shard reads the project when it starts, so restart it and export again after an edit. The editor needs `base` to stay without edits: that is what it goes back to when one is undone. Edits belong to one seed, since another island has other land under them, and new characters are still born at the height the island has without them. Shard objects (the editor's PlaceItem and PlaceSpawner) are not read. Without `--rafdonia`, the edits go over the maps of `$UO`, and only facet 0 can have any.
+
 ### Client & Agent One-Liners (after `cargo run -p uo-server ...`)
 
 ```bash
