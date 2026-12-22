@@ -417,6 +417,46 @@ fn the_first_floor_can_be_walked_on_a_real_install() -> Result<(), String> {
     Ok(())
 }
 
+/// With a real install (`UO_DATA_DIR`), whoever steps through the Blue portal can walk from
+/// wherever it may arrive to the floor's home: no arrival under a building or in a closed yard.
+#[test]
+fn every_arrival_on_the_first_floor_can_be_left_on_a_real_install() -> Result<(), String> {
+    use crate::portals::ARRIVAL_SPREAD;
+    let Some(dir) = std::env::var_os("UO_DATA_DIR") else {
+        eprintln!("UO_DATA_DIR not set; skipping the first floor's arrivals");
+        return Ok(());
+    };
+    let (terrain, _) =
+        crate::open_rafdonia(std::path::Path::new(&dir), 42).map_err(|e| e.to_string())?;
+    let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    let home = FLOOR1_HOME;
+    let (mut arrivals, mut stuck) = (0, Vec::new());
+    for x in home.x - ARRIVAL_SPREAD..=home.x + ARRIVAL_SPREAD {
+        for y in home.y - ARRIVAL_SPREAD..=home.y + ARRIVAL_SPREAD {
+            let ground = terrain.walk_height(floor, x, y, home.z);
+            let Some(z) = ground.map_err(|e| e.to_string())? else {
+                continue;
+            };
+            arrivals += 1;
+            let at = Point3D::new(x, y, z);
+            let path = terrain.find_path(floor, at, home, 400);
+            if path.map_err(|e| e.to_string())?.is_none() {
+                stuck.push(at);
+            }
+        }
+    }
+    assert!(
+        stuck.is_empty(),
+        "{} of {arrivals} cannot be left: {stuck:?}",
+        stuck.len()
+    );
+    assert!(arrivals > 50, "only {arrivals} tiles to arrive on");
+    // Where an explorer once got stuck (#257): the floor above leaves it no headroom.
+    let under_a_building = terrain.walk_height(floor, 1499, 1621, home.z);
+    assert_eq!(under_a_building.map_err(|e| e.to_string())?, None);
+    Ok(())
+}
+
 /// With a real install (`UO_DATA_DIR`), the monument and its rift can be walked to from the
 /// floor's home, and the citadel has ground for its creatures and its visitors.
 #[test]

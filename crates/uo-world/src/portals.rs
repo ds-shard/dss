@@ -15,7 +15,7 @@ use crate::rift::{CITADEL, CITADEL_SPREAD};
 use crate::state::ShardState;
 
 /// How far from the floor-1 home a player arrives (`random_arrival`), in tiles.
-const ARRIVAL_SPREAD: u16 = 8;
+pub(crate) const ARRIVAL_SPREAD: u16 = 8;
 /// How many tiles are tried for one the player can stand on.
 const ARRIVAL_DRAWS: u64 = 32;
 
