@@ -16,12 +16,12 @@
 //! `<name> release` lets the pet go (`ReleasePet`). Ordering an attack is the master's attack
 //! for the law.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use uo_ecsr::{EcsrWorld, GameCommand, PetOrder};
 use uo_net::SessionId;
 use uo_protocol::TargetFlags;
-use uo_types::Serial;
+use uo_types::{Facet, Point3D, Serial};
 
 use crate::creatures::{self, Step};
 use crate::targeting::{Picked, Purpose};
@@ -35,6 +35,9 @@ pub(crate) const RUN_DISTANCE: u16 = 4;
 pub(crate) const FOLLOW_RANGE: u16 = 18;
 /// How far, in tiles, a pet hears its master's orders (ModernUO `RangePerception`).
 pub(crate) const ORDER_RANGE: u16 = 14;
+/// How near its master, in tiles, a pet must stand to go with it through a portal, a rift or
+/// the floor's expulsion (ModernUO `BaseCreature.TeleportPets`, range 3).
+pub(crate) const TRAVEL_RANGE: u16 = 3;
 /// How far, in tiles, a guarding pet sees who fights its master.
 pub(crate) const GUARD_RANGE: u16 = 10;
 
@@ -210,6 +213,44 @@ impl Pets {
 }
 
 impl ShardState {
+    /// `master` just went somewhere else from `from` (a Labyrinth portal, a rift, the floor's
+    /// expulsion): its living pets that follow or guard it within [`TRAVEL_RANGE`] of `from`
+    /// go with it (logged `Teleport`s), and whoever saw them is shown the change. A ridden
+    /// mount goes as the rider's mount item.
+    pub(crate) async fn bring_pets(&mut self, master: Serial, from: (Facet, Point3D)) {
+        let Ok(now) = self.world.mobile_snapshot(master) else {
+            return;
+        };
+        for pet in self.world.pets_of(master) {
+            let Ok(before) = self.world.mobile_snapshot(pet) else {
+                continue;
+            };
+            let follows = self
+                .world
+                .pet_order(pet)
+                .and_then(|order| leader(order, master))
+                == Some(master);
+            if !follows
+                || self.world.ridden_by(pet).is_some()
+                || self.world.dead(pet).is_some()
+                || before.facet != from.0
+                || before.pos.chebyshev_distance(from.1) > TRAVEL_RANGE
+            {
+                continue;
+            }
+            let saw: BTreeSet<SessionId> = self.sessions_seeing(&before).into_iter().collect();
+            if self
+                .apply_command(GameCommand::Teleport {
+                    mobile: pet,
+                    facet: now.facet,
+                    to: now.pos,
+                })
+                .is_ok()
+            {
+                self.show_change(pet, &saw).await;
+            }
+        }
+    }
     /// `master`'s pets that hear its speech: living, on its facet within [`ORDER_RANGE`], and
     /// all of them or those answering to `name`. By ascending serial.
     fn pets_hearing(&self, master: Serial, name: Option<&str>) -> Vec<Serial> {
