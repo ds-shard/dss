@@ -25,6 +25,7 @@ mod pets;
 mod physical_verbs;
 mod planned;
 mod portals;
+mod repairs;
 mod rift;
 mod session;
 mod sky;

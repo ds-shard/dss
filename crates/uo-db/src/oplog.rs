@@ -2806,7 +2806,8 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
         | CommandKind::ChargeFragmentStone
         | CommandKind::InspectFragmentStone
         | CommandKind::AssessAnnualTax
-        | CommandKind::PayTax) => essences::decode(kind, payload, context)?,
+        | CommandKind::PayTax
+        | CommandKind::RepairGear) => essences::decode(kind, payload, context)?,
         CommandKind::SetBodyScale => body_scale::decode(payload, context)?,
         CommandKind::PerformAction => physical_verbs::decode(payload, context)?,
     })

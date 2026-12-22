@@ -779,6 +779,22 @@ pub enum GameCommand {
         /// The magic stone piles it pays with and the units taken from each.
         paid: Vec<UnitsTaken>,
     },
+    /// A blacksmith mends the metal `item` that `mobile` wears or carries (RFC-0043 §4): all its
+    /// integrity comes back for `cost_stones` magic stones, taken from the `paid` piles. Refused
+    /// when `mobile` cannot act or does not carry it, it is not metal or has lost nothing, or
+    /// the price is not [`repair_fee`] of what it lost or the piles do not add up to it.
+    ///
+    /// [`repair_fee`]: crate::components::repair_fee
+    RepairGear {
+        /// Whose gear it is, who pays.
+        mobile: Serial,
+        /// The gear.
+        item: Serial,
+        /// Magic stones paid for it.
+        cost_stones: u32,
+        /// The magic stone piles it pays with and the units taken from each.
+        paid: Vec<UnitsTaken>,
+    },
     /// `explorer` casts active slot `active_slot` (`0..4`) of absorbed `essence` against
     /// optional `target` (self when `None` for utility essences) (RFC-0033 §3.1).
     CastEssenceActive {
@@ -1468,6 +1484,7 @@ impl GameCommand {
             | Self::KnockoutMobile { mobile, .. }
             | Self::EnlistExplorer { mobile }
             | Self::RecoverKnockoutCharge { mobile, .. }
+            | Self::RepairGear { mobile, .. }
             | Self::Buy { buyer: mobile, .. }
             | Self::Gather { mobile, .. }
             | Self::Craft { mobile, .. }

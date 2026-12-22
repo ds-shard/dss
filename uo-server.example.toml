@@ -244,9 +244,10 @@ amount = 50
 # `role = "healer"` brings a ghost back to life when it walks within 4 tiles.
 #
 # The roles of Rafdonia (RFC-0033) answer to a word said within a few tiles: "innkeeper" to
-# "rest", "priest" to "recover" and "tax collector" to "tax" and "pay tax", from explorers;
-# "exchange" to "exchange" (magic stones for gold), from anyone. "guild_officer" takes sealed
-# evidence of a crime, as guards do.
+# "rest", "priest" to "recover" and "remove" (an essence) and "tax collector" to "tax" and "pay
+# tax", from explorers; "exchange" to "exchange" (magic stones for gold) and "blacksmith" to
+# "repair" (worn metal gear, for magic stones), from anyone. "guild_officer" takes sealed evidence
+# of a crime, as guards do.
 [[npcs]]
 name = "Ada"
 role = "banker"

@@ -21,6 +21,7 @@ mod persistence;
 mod physical_verbs;
 mod prefabs;
 mod queries;
+mod repairs;
 mod skills;
 mod social;
 mod systems;
