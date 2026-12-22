@@ -528,6 +528,32 @@ impl EcsrWorld {
         active
     }
 
+    /// Every entity with a [`MaterialState`], sorted by serial.
+    fn material_entities(&self) -> Vec<Serial> {
+        let mut serials = Vec::new();
+        self.queries
+            .active_chemistry
+            .each(|(s, _)| serials.push(s.0));
+        serials.sort_unstable();
+        serials.dedup();
+        serials
+    }
+
+    /// Everything [`Self::step_chemistry`] can take out of the world, sorted by serial: what has
+    /// a [`MaterialState`], and the [`TerrainMark`]s that fade. What lies in a container is not
+    /// destroyed with it: it goes to the container that one lay in, or to the ground.
+    #[must_use]
+    pub fn perishables(&self) -> Vec<Serial> {
+        let mut serials = self.material_entities();
+        self.queries.terrain_marks.each(|(s, mark, _)| {
+            if mark.decay_ticks > 0 {
+                serials.push(s.0);
+            }
+        });
+        serials.sort_unstable();
+        serials
+    }
+
     /// Applies a physical [`StimulusKind`] deterministically using multiplicative material rules.
     ///
     /// # Errors
@@ -697,12 +723,7 @@ impl EcsrWorld {
         let mut report = ChemistryStepReport::default();
 
         // 1. Collect all material entities in deterministic Serial order.
-        let mut material_serials = Vec::new();
-        self.queries
-            .active_chemistry
-            .each(|(s, _)| material_serials.push(s.0));
-        material_serials.sort_unstable();
-        material_serials.dedup();
+        let material_serials = self.material_entities();
 
         let mut radiant_sources: Vec<(Serial, Facet, Point3D, u32)> = Vec::new();
         let mut destroyed: Vec<Serial> = Vec::new();

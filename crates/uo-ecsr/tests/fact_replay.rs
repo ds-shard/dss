@@ -1573,14 +1573,22 @@ fn material_chemistry_and_marks_replay_losslessly_and_inherit_props() {
     w.apply_stimulus(Facet::Felucca, here, 1, None, StimulusKind::Thermal, 500, 2)
         .expect("thermal");
     for tick in 3..=10 {
+        let listed = w.perishables();
+        let before = w.snapshot().entities;
         w.step_chemistry(tick).expect("step");
+        let gone = before.iter().filter(|was| !w.contains(was.serial));
+        for was in gone {
+            assert!(listed.contains(&was.serial), "tick {tick}: {was:?}");
+        }
     }
+    assert!(!w.contains(tablet), "the tablet burned away");
 
     let facts = w.drain_facts();
     assert!(!facts.is_empty());
 
     let replayed = replay(&start, &facts);
     assert_eq!(replayed.snapshot(), w.snapshot());
+    assert_eq!(replayed.perishables(), w.perishables());
 
     let restored = EcsrWorld::from_snapshot(&w.snapshot()).expect("restore");
     assert_eq!(restored.snapshot(), w.snapshot());
