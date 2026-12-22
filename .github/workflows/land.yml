@@ -165,4 +165,16 @@ jobs:
                   `Landed PR ${landed.join(', ')} but could not re-gate ${ref}: ${notDispatched.join(', ')}`,
                 );
               }
+              // Non-fatal: keep ds-shard Project #1 in sync after a GITHUB_TOKEN merge.
+              try {
+                await github.rest.actions.createWorkflowDispatch({
+                  owner,
+                  repo,
+                  workflow_id: 'project-sync.yml',
+                  ref,
+                });
+                core.info(`Dispatched project-sync.yml on ${ref} after landing PR ${landed.join(', ')}.`);
+              } catch (err) {
+                core.warning(`Could not dispatch project-sync.yml on ${ref} (non-fatal): ${err.message}`);
+              }
             }

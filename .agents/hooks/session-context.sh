@@ -99,6 +99,21 @@ if command -v gh >/dev/null 2>&1; then
   if [ -n "$prs" ]; then
     msg="${msg}"$'\n\n'"## Open PRs (claim nothing already in flight)"$'\n'"${prs}"
   fi
+
+  board_summary=""
+  if [ -x "$top/scripts/agent/board" ]; then
+    board_summary=$(timeout 4 "$top/scripts/agent/board" status --compact 2>/dev/null | head -n 12 || true)
+  fi
+  if [ -z "$board_summary" ]; then
+    ready_fallback=$(timeout 4 gh issue list --label agent-ready --limit 5 --json number,title \
+      --template '{{range .}}- #{{.number}} {{.title}}{{"\n"}}{{end}}' 2>/dev/null || true)
+    if [ -n "$ready_fallback" ]; then
+      board_summary="Ready (label fallback):"$'\n'"${ready_fallback}"
+    fi
+  fi
+  if [ -n "$board_summary" ]; then
+    msg="${msg}"$'\n\n'"## Project board (ds-shard #1)"$'\n'"${board_summary}"
+  fi
 fi
 
 if [ "$fmt" = "agy" ]; then
