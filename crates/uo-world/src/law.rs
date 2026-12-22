@@ -881,6 +881,23 @@ impl ShardState {
                 .await;
         }
 
+        // Down in the Labyrinth, or logged out, the accused is out of the law's reach, and a
+        // flag would fade before they are back: the document stays whole for later. One answer
+        // for both, so it does not tell where they are.
+        let away = self
+            .world
+            .player_character(accused)
+            .is_some_and(|character| !character.online);
+        if away || in_labyrinth(&self.world, accused) {
+            return self
+                .reject_evidence(
+                    authority,
+                    presenter,
+                    "The accused cannot be brought before the law now. Keep that document.",
+                )
+                .await;
+        }
+
         // Consume the seal through the op-log so the same document cannot be enforced twice.
         if self
             .apply_command(GameCommand::BreakSeal {
@@ -898,7 +915,6 @@ impl ShardState {
                 .await;
         }
 
-        let accused_in_labyrinth = in_labyrinth(&self.world, accused);
         if kind == CrimeClaimKind::Murder {
             if self
                 .apply_command(GameCommand::CountMurder {
@@ -915,13 +931,11 @@ impl ShardState {
                     )
                     .await;
             }
-            if !accused_in_labyrinth {
-                self.tell_mobile(accused, "You have been reported for murder!")
+            self.tell_mobile(accused, "You have been reported for murder!")
+                .await;
+            if self.world.murders(accused) == uo_ecsr::MURDERER_COUNT {
+                self.tell_mobile(accused, "You are now known as a murderer!")
                     .await;
-                if self.world.murders(accused) == uo_ecsr::MURDERER_COUNT {
-                    self.tell_mobile(accused, "You are now known as a murderer!")
-                        .await;
-                }
             }
         }
         let became_criminal = self.law.commit_crime(accused, self.tick);
@@ -930,9 +944,7 @@ impl ShardState {
             became_criminal,
             new_aggression: false,
         };
-        if !accused_in_labyrinth {
-            self.after_act(accused, act, Some(authority)).await;
-        }
+        self.after_act(accused, act, Some(authority)).await;
 
         let accused_name = self.name_of(accused);
         let reply = match kind {

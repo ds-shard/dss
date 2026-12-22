@@ -388,6 +388,39 @@ async fn rafdonia_attack_and_execution_still_flag_criminal_and_call_guards() -> 
 }
 
 #[tokio::test]
+async fn a_lethal_execution_in_rafdonia_is_one_murder() -> Result<(), String> {
+    let (mut state, _rx) = law_shard(None, true)?;
+    let ann = spawn_player(&mut state, 1, "Ann", SessionId(1))?;
+    let bob = spawn_player(&mut state, 2, "Bob", SessionId(2))?;
+    // Ann's last charge is gone and she lies downed: the next execution is for good.
+    for now in [10u64, 20, 30] {
+        state
+            .world
+            .knock_out(ann, None, now, 2_000)
+            .map_err(|e| e.to_string())?;
+        if now < 30 {
+            state
+                .world
+                .revive_downed(ann, bob, now + 1)
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    state
+        .apply_command(GameCommand::SetWarMode {
+            mobile: bob,
+            war_mode: true,
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    state.handle_attack_request(SessionId(2), ann).await;
+    for _ in 0..=EXECUTE_CAST_TICKS {
+        state.run_tick(0.05).await;
+    }
+    assert!(state.world.permadead(ann).is_some(), "Ann was executed");
+    assert_eq!(state.world.murders(bob), 1, "counted once");
+    Ok(())
+}
+
+#[tokio::test]
 async fn authentic_evidence_in_rafdonia_triggers_lawful_enforcement_and_replays()
 -> Result<(), String> {
     let db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
@@ -746,16 +779,16 @@ async fn evidence_presented_inside_labyrinth_is_rejected_and_silent_when_accused
         .map_err(|e| e.to_string())?;
     let _ = drain_packets(&mut rx, SessionId(2));
 
-    assert_eq!(
-        state.present_evidence(witness, officer, doc_below).await,
-        Ok(CrimeClaimKind::Murder)
-    );
-    assert_eq!(state.world.murders(accused), 1);
-    assert!(state.law.is_criminal(accused, state.tick));
+    // The law cannot reach the accused down there, and a flag would fade before they are back:
+    // the officer hands the document back whole.
     assert!(
-        !state.law.is_callable(accused, state.tick),
-        "no guard window opened while accused is inside the Labyrinth"
+        state
+            .present_evidence(witness, officer, doc_below)
+            .await
+            .is_err()
     );
+    assert_eq!(state.world.murders(accused), 0);
+    assert!(!state.law.is_criminal(accused, state.tick));
     assert!(
         drain_packets(&mut rx, SessionId(2)).is_empty(),
         "no alert leaked to accused inside the Labyrinth"
@@ -763,14 +796,75 @@ async fn evidence_presented_inside_labyrinth_is_rejected_and_silent_when_accused
     state.call_guards(witness).await;
     assert_eq!(guard_count(&state), 0);
 
-    // Once accused returns to Rafdonia, they appear criminal to witnesses.
+    // Nor while their player is away.
     state
         .world
         .set_mobile_position(accused, Facet::Felucca, PLAZA)
         .map_err(|e| e.to_string())?;
+    let failed = |e| format!("{e:?}");
+    state
+        .apply_command(GameCommand::LogOut { mobile: accused })
+        .map_err(failed)?;
+    assert!(
+        state
+            .present_evidence(witness, officer, doc_below)
+            .await
+            .is_err()
+    );
+    state
+        .apply_command(GameCommand::LogIn { mobile: accused })
+        .map_err(failed)?;
+
+    // Once they stand in Rafdonia the same document is enforced.
+    assert_eq!(
+        state.present_evidence(witness, officer, doc_below).await,
+        Ok(CrimeClaimKind::Murder)
+    );
+    assert_eq!(state.world.murders(accused), 1);
+    assert!(state.law.is_callable(accused, state.tick));
     assert_eq!(
         state.notoriety_for(Some(witness), accused),
         Notoriety::Criminal
+    );
+    Ok(())
+}
+
+/// Poisons `Bob` by `Ann` where both stand on `facet`, brings both to the plaza, and lets the
+/// poison bite there. Whether Ann is a criminal then.
+async fn criminal_after_a_bite_in_the_plaza(facet: Facet, at: Point3D) -> Result<bool, String> {
+    let (mut state, _rx) = law_shard(None, false)?;
+    let ann = spawn_player(&mut state, 1, "Ann", SessionId(1))?;
+    let bob = spawn_player(&mut state, 2, "Bob", SessionId(2))?;
+    for mobile in [ann, bob] {
+        state
+            .world
+            .set_mobile_position(mobile, facet, at)
+            .map_err(|e| e.to_string())?;
+    }
+    assert!(state.poison_mobile(ann, bob, 0).await, "poisoned");
+    // As `ExpelFloor` does, a floor's end takes both to the plaza with the poison in Bob.
+    for mobile in [ann, bob] {
+        state
+            .world
+            .set_mobile_position(mobile, Facet::Felucca, PLAZA)
+            .map_err(|e| e.to_string())?;
+    }
+    // Long enough for the crime of the poisoning itself, if it was one, to be forgotten.
+    state.tick += crate::law::AGGRESSION_TICKS;
+    let hits = |state: &ShardState| state.world.vitals_of(bob).map_or(0, |v| v.hits);
+    let before = hits(&state);
+    state.run_poison().await;
+    assert!(hits(&state) < before, "the poison bites");
+    Ok(state.law.is_criminal(ann, state.tick))
+}
+
+#[tokio::test]
+async fn poison_given_in_the_labyrinth_is_no_crime_when_it_bites_outside() -> Result<(), String> {
+    let floor1 = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    assert!(!criminal_after_a_bite_in_the_plaza(floor1, FLOOR1_POS).await?);
+    assert!(
+        criminal_after_a_bite_in_the_plaza(Facet::Felucca, PLAZA).await?,
+        "poison given in Rafdonia still is"
     );
     Ok(())
 }
