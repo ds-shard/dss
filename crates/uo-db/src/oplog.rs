@@ -55,6 +55,7 @@ mod facts;
 mod kind;
 mod labyrinth;
 mod physical_verbs;
+mod poison;
 mod read;
 mod sql;
 
@@ -770,34 +771,6 @@ struct OrderPetJson {
 struct ReleasePetJson {
     master: String,
     pet: String,
-    result: String,
-}
-/// `{"actor": "0x00000001", "mobile": "0x00000002", "level": 1, "result": "ok"}`; `level`
-/// is 0 (lesser) through 4 (lethal).
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PoisonJson {
-    actor: String,
-    mobile: String,
-    level: u8,
-    result: String,
-}
-
-/// `{"mobile": "0x00000001", "damage": 4, "result": "ok"}`
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PoisonDamageJson {
-    mobile: String,
-    damage: u16,
-    result: String,
-}
-
-/// `{"actor": "0x00000001", "mobile": "0x00000002", "result": "ok"}`
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CurePoisonJson {
-    actor: String,
-    mobile: String,
     result: String,
 }
 
@@ -1902,17 +1875,6 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                 result: result(&json.result)?,
             }
         }
-        CommandKind::Poison => {
-            let json: PoisonJson = parse_payload(payload, context)?;
-            CommandRecord {
-                command: GameCommand::Poison {
-                    actor: serial(&json.actor)?,
-                    mobile: serial(&json.mobile)?,
-                    level: json.level,
-                },
-                result: result(&json.result)?,
-            }
-        }
         CommandKind::ReleasePet => {
             let json: ReleasePetJson = parse_payload(payload, context)?;
             CommandRecord {
@@ -1933,31 +1895,11 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                 result: result(&json.result)?,
             }
         }
-        CommandKind::PoisonDamage => {
-            let json: PoisonDamageJson = parse_payload(payload, context)?;
-            CommandRecord {
-                command: GameCommand::PoisonDamage {
-                    mobile: serial(&json.mobile)?,
-                    damage: json.damage,
-                },
-                result: result(&json.result)?,
-            }
-        }
         CommandKind::Dismount => {
             let json: DismountJson = parse_payload(payload, context)?;
             CommandRecord {
                 command: GameCommand::Dismount {
                     rider: serial(&json.rider)?,
-                },
-                result: result(&json.result)?,
-            }
-        }
-        CommandKind::CurePoison => {
-            let json: CurePoisonJson = parse_payload(payload, context)?;
-            CommandRecord {
-                command: GameCommand::CurePoison {
-                    actor: serial(&json.actor)?,
-                    mobile: serial(&json.mobile)?,
                 },
                 result: result(&json.result)?,
             }
@@ -2835,6 +2777,9 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                 result: result(&json.result)?,
             }
         }
+        kind @ (CommandKind::Poison | CommandKind::PoisonDamage | CommandKind::CurePoison) => {
+            poison::decode(kind, payload, context)?
+        }
         kind @ (CommandKind::KnockoutMobile
         | CommandKind::ReviveDowned
         | CommandKind::ExecuteDowned
@@ -2853,6 +2798,7 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
         kind @ (CommandKind::DefineEssence
         | CommandKind::DefineMagicStone
         | CommandKind::SpawnEssenceDrop
+        | CommandKind::FadeEssence
         | CommandKind::AbsorbEssence
         | CommandKind::AdvanceEssenceTaming
         | CommandKind::RemoveEssence

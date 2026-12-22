@@ -1,6 +1,7 @@
-//! Essence combat loop (RFC-0033 §3, §7 front 9): absorbing a drop with a double click,
-//! speech/macro activation, brief wind-up interruptible by `Shove`/damage, cooldowns, wire
-//! visual effects (`0x70`/`0xC0`), and `0x11` status sync after `SoulPower` expenditure.
+//! Essence combat loop (RFC-0033 §3, §7 front 9): a drop fading on the ground or absorbed with
+//! a double click, speech/macro activation, brief wind-up interruptible by `Shove`/damage,
+//! cooldowns, wire visual effects (`0x70`/`0xC0`), and `0x11` status sync after `SoulPower`
+//! expenditure.
 //!
 //! Cooldowns and in-flight cast wind-ups are ephemeral planner state (never saved or logged);
 //! the cast itself always runs through `apply_command(GameCommand::CastEssenceActive { .. })`,
@@ -105,6 +106,23 @@ fn absorb_refusal(refusal: &EcsrError) -> String {
 }
 
 impl ShardState {
+    /// Fades the essences lying on the ground whose time is up (RFC-0033 §3.3) through
+    /// `FadeEssence`, and removes them from view (`0x1D`). It keeps no clock of its own: each
+    /// tick reads the world, so an overdue essence goes on the first tick after a boot, or
+    /// after it is put back on the ground.
+    pub(crate) async fn run_fading_essences(&mut self) {
+        // Due by the tick the commands are applied at (`CommandRules::tick`).
+        for essence in self.world.fading_essences(self.tick.saturating_add(1)) {
+            let ground = self.world.ground_item(essence).ok();
+            if self
+                .apply_command(GameCommand::FadeEssence { essence })
+                .is_ok()
+            {
+                self.show_gone(essence, None, ground).await;
+            }
+        }
+    }
+
     /// Double click on an essence still to be absorbed (RFC-0033 §3.1): `own` absorbs it from
     /// wherever it could lift it, or hears why not. Out of a corpse, that is looting as a lift
     /// is.
@@ -441,12 +459,15 @@ impl ShardState {
                 }
             }
             if let Some(corpse_serial) = corpse {
-                self.fall(struck, target_creature, corpse_serial, target_ridden)
-                    .await;
+                self.fall(
+                    struck,
+                    target_creature,
+                    corpse_serial,
+                    target_ridden,
+                    Some(explorer),
+                )
+                .await;
                 self.tell_if_dead_for_good(target).await;
-                if target_creature.is_some() {
-                    self.floor1_kill(explorer, struck, corpse_serial).await;
-                }
             } else if self.world.downed(target).is_some() {
                 self.knocked_out(struck).await;
             } else {
