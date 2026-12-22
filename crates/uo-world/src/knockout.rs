@@ -55,8 +55,9 @@ impl ShardState {
         }
     }
 
-    /// What everyone sees when a blow knocks the explorer `struck` out: it groans and drops,
-    /// shows no hits, and its player hears how many falls it has left.
+    /// What everyone sees when a blow or poison knocks the explorer `struck` out: it groans and
+    /// drops, shows no hits, its poison bar goes (RFC-0043 §3), and its player hears how many
+    /// falls it has left. `struck` is the mobile as it stood before.
     pub(crate) async fn knocked_out(&self, struck: &MobileSnapshot) {
         let roll = crate::creatures::mix(u64::from(struck.serial.raw()) ^ self.tick);
         if let Some(sound) = bodies::death_sound(struck.body, roll) {
@@ -64,6 +65,9 @@ impl ShardState {
         }
         self.animate(struck, bodies::hurt(struck.body)).await;
         self.announce_hits(struck).await;
+        if struck.poisoned {
+            self.show_poison(struck.serial).await;
+        }
         let charges = self
             .world
             .explorer_progress(struck.serial)
