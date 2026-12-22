@@ -5,6 +5,7 @@
 use super::*;
 use crate::command::CommandRules;
 use crate::config::LabyrinthPlaza;
+use crate::floor1::FLOOR1_HOME;
 use crate::replay::replay;
 
 #[tokio::test]
@@ -111,5 +112,306 @@ async fn a_player_walks_into_the_labyrinth_and_is_cast_back_out() -> Result<(), 
     let (report, world) = replay(&source, rules)?;
     assert_eq!(report.divergence, None, "{report}");
     assert_eq!(world.snapshot(), state.world.snapshot());
+    Ok(())
+}
+
+const ANN: SessionId = SessionId(1);
+const BOB: SessionId = SessionId(2);
+
+/// Ann and Bob, explorers with a session, on a shard that plays the plaza: its first cycle is
+/// open, with the Blue portal three tiles east of where they stand.
+async fn plaza() -> Result<(ShardState, mpsc::Receiver<NetCommand>, Serial, Serial), String> {
+    let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+    let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+    let (tx, rx) = mpsc::channel(65_536);
+    let mut config = ShardConfig::default();
+    let (facet, at) = config.spawn;
+    config.explorers = true;
+    config.labyrinth = Some(LabyrinthPlaza {
+        facet,
+        blue_at: Point3D::new(at.x + 3, at.y, at.z),
+        red_at: Point3D::new(at.x + 6, at.y, at.z),
+    });
+    let mut state = ShardState::new(
+        config,
+        SocketAddr::from(([127, 0, 0, 1], 2593)),
+        Ipv4Addr::LOCALHOST,
+        tx,
+        Persistence {
+            db: Some(db),
+            world,
+            tick,
+        },
+    );
+    let mut players = Vec::new();
+    for (session, name) in [(ANN, "Ann"), (BOB, "Bob")] {
+        let account = session.0;
+        let serial = run(
+            &mut state,
+            GameCommand::CreateCharacter {
+                account,
+                slot: 0,
+                name: name.to_string(),
+                look: None,
+            },
+        )?
+        .ok_or("a character")?;
+        run(&mut state, GameCommand::LogIn { mobile: serial })?;
+        state.enlist_explorer(serial);
+        state.sessions.entry(session).or_default().account = Some(account);
+        state.session_to_serial.insert(session, serial);
+        state.serial_to_session.insert(serial, session);
+        players.push(serial);
+    }
+    state.run_tick(0.05).await;
+    Ok((state, rx, players[0], players[1]))
+}
+
+fn run(state: &mut ShardState, command: GameCommand) -> Result<Option<Serial>, String> {
+    state.apply_command(command).map_err(|e| format!("{e:?}"))
+}
+
+fn portal(state: &ShardState, kind: uo_ecsr::PortalKind) -> Result<Serial, String> {
+    let gates = state.world.portal_gates();
+    let gate = gates.into_iter().find(|(_, gate)| gate.kind == kind);
+    gate.map(|(serial, _)| serial)
+        .ok_or_else(|| format!("no {kind:?} portal"))
+}
+
+/// Takes both through the Blue portal, side by side on the first floor.
+fn both_below(state: &mut ShardState, ann: Serial, bob: Serial) -> Result<(), String> {
+    let blue = portal(state, uo_ecsr::PortalKind::Blue)?;
+    for (mobile, dx) in [(ann, 0), (bob, 1)] {
+        run(
+            state,
+            GameCommand::EnterPortal {
+                mobile,
+                portal: blue,
+                dest_pos: Point3D::new(FLOOR1_HOME.x + dx, FLOOR1_HOME.y, FLOOR1_HOME.z),
+            },
+        )?;
+    }
+    Ok(())
+}
+
+/// Runs the tick on which the first floor expels everyone.
+async fn expel(state: &mut ShardState) -> Result<(), String> {
+    let (_, cycle) = state.world.active_cycle().ok_or("a cycle")?;
+    state.tick = cycle.start_tick + uo_ecsr::FLOOR1_EXPULSION_TICKS - 1;
+    state.run_tick(0.05).await;
+    Ok(())
+}
+
+fn sent(rx: &mut mpsc::Receiver<NetCommand>) -> Vec<(SessionId, ServerPacket)> {
+    let mut packets = Vec::new();
+    while let Ok(command) = rx.try_recv() {
+        if let NetCommand::Send { session, packet } = command {
+            packets.push((session, packet));
+        }
+    }
+    packets
+}
+
+/// Whoever is cast back lands on the Blue portal's tile, where the next cycle's portal opens:
+/// turning around there is no step into it.
+#[tokio::test]
+async fn turning_on_a_portal_does_not_take_it() -> Result<(), String> {
+    let (mut state, _rx, ann, _) = plaza().await?;
+    let (facet, at) = state.config.spawn;
+    let blue_at = Point3D::new(at.x + 3, at.y, at.z);
+    let place = |state: &ShardState| {
+        let seen = state.world.mobile_snapshot(ann);
+        seen.map(|s| (s.facet, s.pos)).map_err(|e| e.to_string())
+    };
+    run(
+        &mut state,
+        GameCommand::Teleport {
+            mobile: ann,
+            facet,
+            to: blue_at,
+        },
+    )?;
+    let facing = state.world.mobile_snapshot(ann).map(|s| s.direction);
+    let turn = if facing == Ok(Direction::West) {
+        Direction::North
+    } else {
+        Direction::West
+    };
+    state.handle_move_request(ANN, turn, false, 0).await;
+    assert_eq!(place(&state)?, (facet, blue_at), "she only turned");
+    let back = if turn == Direction::West {
+        Direction::East
+    } else {
+        Direction::South
+    };
+    for (sequence, direction) in [(1, turn), (2, back), (3, back)] {
+        state
+            .handle_move_request(ANN, direction, false, sequence)
+            .await;
+    }
+    assert_eq!(Some(place(&state)?.0), uo_ecsr::floor_facet(1), "a step in");
+    Ok(())
+}
+
+/// A fight, and whatever was being cast in it, ends with the floor: Rafdonia's law would weigh
+/// the next blow on the plaza (RFC-0033 Invariant 5).
+#[tokio::test]
+async fn the_expulsion_ends_the_fights_of_the_floor() -> Result<(), String> {
+    let (mut state, _rx, ann, bob) = plaza().await?;
+    both_below(&mut state, ann, bob)?;
+    for (mobile, target) in [(ann, bob), (bob, ann)] {
+        run(
+            &mut state,
+            GameCommand::SetWarMode {
+                mobile,
+                war_mode: true,
+            },
+        )?;
+        run(
+            &mut state,
+            GameCommand::Attack {
+                mobile,
+                target: Some(target),
+            },
+        )?;
+    }
+    assert_eq!(state.world.combatants().len(), 2);
+    expel(&mut state).await?;
+    assert_eq!(state.world.combatants(), []);
+    for _ in 0..100 {
+        state.run_tick(0.05).await;
+    }
+    for fighter in [ann, bob] {
+        assert!(!state.law.is_criminal(fighter, state.tick));
+    }
+    Ok(())
+}
+
+/// The map change wipes the client, so two who were in view of each other below must be shown
+/// to each other again above.
+#[tokio::test]
+async fn those_expelled_together_see_each_other_on_the_plaza() -> Result<(), String> {
+    let (mut state, mut rx, ann, bob) = plaza().await?;
+    both_below(&mut state, ann, bob)?;
+    state.run_tick(0.05).await;
+    sent(&mut rx);
+    expel(&mut state).await?;
+    let packets = sent(&mut rx);
+    for (session, other) in [(ANN, bob), (BOB, ann)] {
+        let mine: Vec<_> = packets.iter().filter(|(to, _)| *to == session).collect();
+        let changed = mine
+            .iter()
+            .position(|(_, p)| matches!(p, ServerPacket::MapChange { .. }))
+            .ok_or("a map change")?;
+        assert!(
+            mine[changed..].iter().any(
+                |(_, p)| matches!(p, ServerPacket::MobileIncoming { serial, .. } if *serial == other)
+            ),
+            "{session:?} is shown the other after its map changed"
+        );
+    }
+    Ok(())
+}
+
+/// Whoever is on the plaza sees the portals come with a cycle and go with it.
+#[tokio::test]
+async fn the_plaza_sees_its_portals_come_and_go() -> Result<(), String> {
+    let (mut state, mut rx, _, _) = plaza().await?;
+    let gates = |state: &ShardState| -> Result<[Serial; 2], String> {
+        Ok([
+            portal(state, uo_ecsr::PortalKind::Blue)?,
+            portal(state, uo_ecsr::PortalKind::Red)?,
+        ])
+    };
+    let shown = |packets: &[(SessionId, ServerPacket)], gate: Serial| {
+        packets
+            .iter()
+            .filter(
+                |(_, p)| matches!(p, ServerPacket::WorldItem { item, .. } if item.serial == gate),
+            )
+            .count()
+    };
+    let old = gates(&state)?;
+    let packets = sent(&mut rx);
+    for gate in old {
+        assert_eq!(shown(&packets, gate), 2, "both see {gate} open");
+    }
+    expel(&mut state).await?;
+    let packets = sent(&mut rx);
+    for gate in old {
+        let removed = packets
+            .iter()
+            .filter(|(_, p)| matches!(p, ServerPacket::RemoveEntity { serial } if *serial == gate))
+            .count();
+        assert_eq!(removed, 2, "both see {gate} go");
+    }
+    state.run_tick(0.05).await;
+    let packets = sent(&mut rx);
+    for gate in gates(&state)? {
+        assert_eq!(shown(&packets, gate), 2, "both see the next, {gate}");
+    }
+    Ok(())
+}
+
+/// Floor 1 borrows Trammel's map, not its ways out: only the floor's end leads back.
+#[tokio::test]
+async fn britannias_gates_and_teleporters_do_not_work_with_the_labyrinth() -> Result<(), String> {
+    let (mut state, _rx, ann, _) = plaza().await?;
+    let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    let gate = crate::moongates::in_range(floor, FLOOR1_HOME, u16::MAX)
+        .next()
+        .ok_or("a gate of Trammel's")?;
+    let (_, gate_at) = gate.place().ok_or("a place")?;
+    let teleporter = crate::teleporters::TELEPORTERS
+        .iter()
+        .find(|t| t.facet == floor)
+        .ok_or("a teleporter of Trammel's")?;
+    for at in [gate_at, teleporter.at] {
+        // One step west of it, facing it.
+        run(
+            &mut state,
+            GameCommand::Teleport {
+                mobile: ann,
+                facet: floor,
+                to: Point3D::new(at.x - 1, at.y, at.z),
+            },
+        )?;
+        let seen = state
+            .world
+            .mobile_snapshot(ann)
+            .map_err(|e| e.to_string())?;
+        assert!(!state.items_in_view(&seen).contains(&gate.serial()));
+        for _ in 0..2 {
+            let sequence = state.sessions[&ANN].expected_move_seq.raw();
+            let here = state.world.mobile_snapshot(ann).map(|s| s.pos);
+            if here != Ok(at) {
+                state
+                    .handle_move_request(ANN, Direction::East, false, sequence)
+                    .await;
+            }
+        }
+        let now = state
+            .world
+            .mobile_snapshot(ann)
+            .map_err(|e| e.to_string())?;
+        assert_eq!((now.facet, now.pos), (floor, at), "she stands on it");
+        assert_eq!(state.sessions[&ANN].moongate, None, "no list opened");
+    }
+    Ok(())
+}
+
+/// With a real install (`UO_DATA_DIR`), the first floor has ground to walk on.
+#[test]
+fn the_first_floor_can_be_walked_on_a_real_install() -> Result<(), String> {
+    let Some(dir) = std::env::var_os("UO_DATA_DIR") else {
+        eprintln!("UO_DATA_DIR not set; skipping the first floor's ground");
+        return Ok(());
+    };
+    let (terrain, _) =
+        crate::open_rafdonia(std::path::Path::new(&dir), 42).map_err(|e| e.to_string())?;
+    let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    let Point3D { x, y, z } = FLOOR1_HOME;
+    let ground = terrain.walk_height(floor, x, y, z);
+    assert_eq!(ground.map_err(|e| e.to_string())?, Some(z));
     Ok(())
 }

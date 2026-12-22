@@ -61,6 +61,20 @@ struct RemoveEssenceJson {
     result: String,
 }
 
+/// `{"explorer": "0x00000001", "essence": "0x40000002", "active_slot": 0, "target":
+/// "0x00000003", "taming_delta": 50, "result": "ok"}`; `target` is omitted for self casts.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CastEssenceActiveJson {
+    explorer: String,
+    essence: String,
+    active_slot: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    target: Option<String>,
+    taming_delta: u16,
+    result: String,
+}
+
 /// `{"mobile": "0x00000001", "stone": "0x40000002", "target_tick": 4000, "radius": 6,
 /// "result": "ok"}`
 #[derive(Debug, Serialize, Deserialize)]
@@ -217,6 +231,20 @@ pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Resul
             grade: *grade,
             result,
         }),
+        GameCommand::CastEssenceActive {
+            explorer,
+            essence,
+            active_slot,
+            target,
+            taming_delta,
+        } => serde_json::to_vec(&CastEssenceActiveJson {
+            explorer: explorer.to_string(),
+            essence: essence.to_string(),
+            active_slot: *active_slot,
+            target: target.map(|serial| serial.to_string()),
+            taming_delta: *taming_delta,
+            result,
+        }),
         GameCommand::ChargeFragmentStone {
             item,
             charges,
@@ -352,6 +380,18 @@ pub(super) fn decode(
                 hue: json.hue,
                 weight: json.weight,
                 grade: json.grade,
+            };
+            (command, json.result)
+        }
+        CommandKind::CastEssenceActive => {
+            let json: CastEssenceActiveJson = parse_payload(payload, context)?;
+            let target = json.target.as_deref().map(serial).transpose()?;
+            let command = GameCommand::CastEssenceActive {
+                explorer: serial(&json.explorer)?,
+                essence: serial(&json.essence)?,
+                active_slot: json.active_slot,
+                target,
+                taming_delta: json.taming_delta,
             };
             (command, json.result)
         }

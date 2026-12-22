@@ -33,7 +33,7 @@ use crate::error::DbError;
 use crate::mapping::{decode_components, encode_components, parse_serial};
 use crate::oplog::{
     Checkpoint, LoggedFact, LoggedOp, RelationJson, ReplaySource, from_sql_int, read_all_ops,
-    read_facts_through, read_head, read_latest_checkpoint, to_sql_int,
+    read_facts_through, read_head, read_latest_checkpoint, to_sql_int, visit_all_ops,
 };
 use crate::retention::read_horizon;
 use crate::world::check_format_version;
@@ -119,32 +119,30 @@ impl WorldDb {
         Ok(checkpoints)
     }
 
-    /// Every op logged on the active branch at or after tick `tick`, in log order: what a
-    /// fragment stone reads (RFC-0033 §3.2). The walk starts from the newest op and stops at the
-    /// first older tick, so a short look back reads only the end of the log.
+    /// Hands every op logged on the active branch at or after tick `tick` to `visit`, in log
+    /// order: what a fragment stone reads (RFC-0033 §3.2). The first one is found by its tick,
+    /// so a short look back reads only the end of the log, and no op is kept.
     ///
     /// # Errors
     ///
     /// Returns [`DbError::InvalidOpLog`] naming the first row that is malformed, or an error if
     /// SQLite fails.
-    pub fn ops_since_tick(&self, tick: u64) -> Result<Vec<LoggedOp>, DbError> {
+    pub fn visit_ops_since_tick(
+        &self,
+        tick: u64,
+        visit: impl FnMut(LoggedOp),
+    ) -> Result<(), DbError> {
         let branch = active_branch(&self.conn)?;
-        let since = to_sql_int(tick, "tick")?;
-        let mut stmt = self
+        let first: Option<i64> = self
             .conn
-            .prepare_cached("SELECT id, tick FROM ops WHERE branch = ?1 ORDER BY id DESC")?;
-        let mut rows = stmt.query([branch])?;
-        let mut first = None;
-        while let Some(row) = rows.next()? {
-            let (id, op_tick): (i64, i64) = (row.get(0)?, row.get(1)?);
-            if op_tick < since {
-                break;
-            }
-            first = Some(id);
-        }
+            .prepare_cached(
+                "SELECT id FROM ops WHERE branch = ?1 AND tick >= ?2 ORDER BY tick, seq LIMIT 1",
+            )?
+            .query_row(params![branch, to_sql_int(tick, "tick")?], |row| row.get(0))
+            .optional()?;
         match first {
-            Some(id) => read_all_ops(&self.conn, branch, from_sql_int(id - 1, "ops.id")?),
-            None => Ok(Vec::new()),
+            Some(id) => visit_all_ops(&self.conn, branch, from_sql_int(id - 1, "ops.id")?, visit),
+            None => Ok(()),
         }
     }
 

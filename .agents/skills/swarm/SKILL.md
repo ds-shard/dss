@@ -10,7 +10,7 @@ Rules: `.agents/guides/parallel-agents.md`. Rationale: `docs/rfcs/0007-autonomou
 ## 1. Decompose (the lead does this, without spawning anything)
 1. Restate the goal as a measurable target, for example "smoke bot walks 50 tiles and speaks", or `cargo xtask check` green with feature X.
 2. Map the target onto the crate DAG (`AGENTS.md` §2). One slice is one crate (or one tightly coupled pair) and becomes one issue. Shared contracts (`uo-types`, `packet_table.rs`, `uo-protocol` types) form **wave 0**, and their dependants form later waves.
-3. Read `gh issue list` and `gh pr list` first, and skip anything already in flight. Create the missing issues with `gh issue create` (title `<crate>: <outcome>`, with acceptance criteria and the files expected to change).
+3. Check `scripts/agent/board status` (and `gh pr list`) first, and skip anything already in flight. Create missing issues with `scripts/agent/board new --repo dss --title "<crate>: <outcome>" --priority P1 --area <area> --status Ready` (with acceptance criteria and expected files) instead of manual tracker issues.
 4. Two slices that would edit the same file belong in the same wave only if one agent owns that file.
 
 ## 2. Fan out
@@ -38,5 +38,5 @@ Keep about **5 concurrent builders** per machine. Every worktree compiles Flecs 
 ## 4. Close the loop
 - Run `doc-keeper` once per wave over the merged PRs.
 - Every failure the swarm hit (a guard false-positive, a lock collision, a misleading doc) becomes a fix to a hook, script or guide in a follow-up PR.
-- Report to the user: the target's status, the merged PRs, open PRs with their blockers, and new follow-up issues.
+- Report to the user: the target's status (link `https://github.com/orgs/ds-shard/projects/1` and summarize `scripts/agent/board status`), the merged PRs, open PRs with their blockers, and new follow-up issues.
 - For unattended runs, use `/goal` (Antigravity) or `/loop` (Claude Code) until the target is met. Pause only on a decision that belongs to the user.

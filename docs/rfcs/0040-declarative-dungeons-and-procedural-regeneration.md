@@ -1,0 +1,112 @@
+# RFC-0040: Mapas Declarativos, Síntese Determinística e Regeneração Procedural (pt-BR)
+
+* **Status:** Accepted (2026-12-21)
+
+* **Amends:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1 e §8 (andares 1–5 usam manifesto declarativo + síntese determinística + regeneração cíclica; Rafdonia e andares 6+ regeneram continuamente)
+
+* **Owner:** `uo-data` (manifesto TOML, síntese determinística, validação BFS/walk-Z/LOS), `uo-ecsr` e `uo-world` (resumo de ciclo do op-log, regeneração cíclica e orgânica)
+
+* **Depends on:** RFC-0006 (pilares), RFC-0008 (op-log e replay), RFC-0009 (células/biomas/marcas), RFC-0033 (Rafdonia e Labirinto), RFC-0041 (`BodyScale` e `NarrowPassage`)
+
+## Context
+
+Em um MMO social inspirado em *Dungeon and Stone*, geração procedural puramente aleatória destrói cartografia e memória coletiva: ninguém consegue vender mapas confiáveis na Guilda, escrever guias do Registro das Fendas, marcar pontos de emboscada ou combinar encontros na "ponte quebrada do oeste". Além disso, geradores isométricos sem âncoras fixas multiplicam bugs de colisão, `walk Z` e linha de visão (`los.rs`).
+
+Ao mesmo tempo, desenhar cada corredor à mão no editor não escala para um labirinto com andares mutáveis ("formato de formigueiro que muda a cada entrada", mas preservando o Monumento Central e as quatro direções cardeais).
+
+A solução adotada é deslocar a ênfase de **geração procedural pura** para **mapas declarativos com síntese determinística e regeneração procedural**.
+
+## Decision
+
+O pipeline de mapas e andares segue **3 estágios distintos**:
+
+### 1. Manifesto Declarativo BIM-lite (TOML em `data/floors/`)
+
+Em vez de pintar "tiles burros" por ID gráfico, o manifesto segue uma filosofia **BIM-lite** semântica (sem o peso de IFC/Revit): o designer (humano ou agente `role:design`) declara espaços, fronteiras e aberturas com propriedades materiais e relações, editável e revisável em PR:
+
+* **`Space` (salas-âncora e espaços nomeados, equiv. `IfcSpace`):** `monument_hall` no centro, 4 regiões cardeais (ex.: `east_bladewolves`, `west_gnomes`, `south_ghouls`, `north_goblins`), salas de Fenda e *stamps* opcionais. Cada `Space` carrega **luz base**, **acústica**, **miasma base** e **dono semântico** (`OwnedBy` um coletivo em runtime). Para o `uo-mind`, isso reduz o raciocínio espacial de ~50.000 tiles para um grafo compacto (~25 `Space`s).
+* **`Opening` / `Boundary` (equiv. `IfcWall`, `IfcDoor`):** túneis alternáveis, portas, grades e paredes quebráveis com `material` (mapeado para `MaterialProps` em `chemistry.rs`), `width` (`1..=2` → `NarrowPassage` para `BodyScale > 135%`), transmissão sonora (`sound_transmission_permille`) e `state_pool` (ex.: `["open", "collapsed", "flooded_miasma"]`). Se um incêndio ou `Throw` destrói uma parede de madeira, a conexão entre os dois `Space`s muda automaticamente no grafo — sem script específico.
+* **Grafo de conectividade explícito (`ConnectedVia`):** habilita pathfinding hierárquico barato, propagação realista de `NoiseImpulse` (pedra abafa som; grade deixa passar) e *clash detection* automático antes da abertura do Portal Azul.
+* **Pontos de portal (`portal_slots`):** conjuntos de coordenadas candidatas por zona para chegada Azul/Vermelha e portais de descida.
+* **Gramática de corredores:** densidade de ramificação ("formigueiro"), largura padrão (`3..=5` tiles), percentual de passagens estreitas (`NarrowPassage`), atalhos/ciclos e densidade de armadilhas.
+
+Exemplo ilustrativo:
+
+```toml
+floor_id = "crystal_cavern"
+reset_mode = "cyclic_regeneration"
+dimensions = [512, 512]
+
+[spaces.monument_hall]
+x = 224
+y = 224
+z = 0
+width = 64
+height = 64
+base_light = 10
+acoustics_permille = 700
+base_miasma = 0
+
+[[openings]]
+id = "west_shortcut"
+from = "west_gnomes"
+to = "monument_hall"
+kind = "tunnel"
+material = "stone"
+width = 2
+sound_transmission_permille = 300
+state_pool = ["open", "collapsed", "flooded_miasma"]
+
+[[portal_slots]]
+zone = "east_bladewolves"
+candidates = [[312, 180, 0], [340, 215, 0], [295, 240, 0]]
+```
+
+Cada manifesto produz um `manifest_hash` canônico (independente da ordem de serialização) para auditoria e replay.
+
+### 2. Síntese Determinística (`uo-data`)
+
+Função pura:
+
+```text
+synthesize(manifest, cycle_seed, echo_summary) -> TerrainSource
+```
+
+* Dada a mesma tupla `(manifest_hash, cycle_seed, echo_summary)`, gera blocos `8×8` **bit-idênticos** em qualquer plataforma ou ordem de consulta, evitando gravar milhões de tiles no op-log (RFC-0008).
+* Materializa os corredores em torno das salas-âncora e anota metadados `NarrowPassage` para corredores de largura `1..=2`.
+* **Validação automática (*clash detection* BIM-lite) antes de abrir o Portal Azul:**
+  * Conectividade por BFS sobre o grafo `ConnectedVia` entre ponto de spawn, `monument_hall` e todos os `portal_slots` ativos (nenhum `Space` isolado).
+  * Consistência de luz base, `walk Z` (rampas, degraus, folga vertical) e `los.rs`.
+* Em runtime, o `uo-ecsr` mantém o grafo semântico (`Space`, `Opening`/`Boundary`, `ConnectedVia`) vivo para `uo-mind`, `NoiseImpulse` e destruição física/química.
+
+#### Reprodutibilidade Funcional (modelo Nix)
+
+A linguagem declarativa de dungeons e sua síntese comportam-se como uma **função pura e hermética** (modelo Nix):
+
+* **Avaliação hermética:** `eval(manifest, pinned_stamps, SYNTH_SCHEMA_VERSION, cycle_seed, echo_summary) -> TerrainSource` — proibido depender de relógio ambiente, descoberta implícita de filesystem, locale, `HashMap`/`HashSet` ou ponto flutuante (`f32`/`f64`). Todo *stamp* externo entra pinado por conteúdo/hash.
+* **Chave de derivação endereçada por conteúdo:** `derivation_hash = hash(SYNTH_SCHEMA_VERSION, manifest_hash, stamp_hashes, cycle_seed, echo_hash)`. As mesmas entradas produzem blocos `8×8` **bit-idênticos** em qualquer máquina ou execução.
+* **Versionamento explícito do avaliador:** qualquer alteração nas regras de síntese incrementa `SYNTH_SCHEMA_VERSION` deliberadamente, para que `--replay-from 0` e auditorias detectem deriva em vez de silenciar mudanças geométricas.
+
+### 3. Regeneração Procedural
+
+* **Regeneração cíclica (Andares 1–5):** ao expirar o ciclo (`ExpelFloor`, `x+120m`), o servidor extrai do op-log um **resumo compacto** do ciclo $N$ (heatmap de mortes/força vital por quadrante e estado resolvido dos túneis) e o grava via `GameCommand`. No ciclo $N+1$, o par `(cycle_seed, echo_summary)` re-sorteia os corredores ao redor das âncoras, alterna o estado dos túneis e `portal_slots` e aplica o eco de força vital (mais mortos-vivos, flores-cadáver ou chance elevada de variantes abissais/Fendas onde houve mais mortes).
+* **Regeneração orgânica contínua (Ilha de Rafdonia e Andares 6+):** a malha de terreno base é fixa após o boot inicial. A regeneração roda continuamente via `Cell`/`Biome`/`TerrainMark` (RFC-0009) e `chemistry.rs`: clareiras queimadas voltam a virar mata, o perímetro cinza de `WitchMiasma` avança se o círculo da cidade enfraquecer e recua quando alimentado por Pedras Mágicas, e jazidas/fauna se recompõem ecologicamente (ou colapsam sob caça predatória).
+
+## Invariants
+
+1. **Macro-cartografia preservada:** a regeneração cíclica nunca move ou apaga as salas-âncora declaradas no manifesto.
+2. **Replay barato e determinístico:** apenas `(manifest_hash, cycle_seed, echo_summary)` e comandos de estado entram no op-log (RFC-0008); tiles derivados jamais inflam o SQLite.
+3. **Nenhuma abertura inválida:** um andar regenerado só abre o Portal Azul depois que a validação BFS + `walk Z` + `los.rs` passar.
+4. **Fronteira de camadas:** `uo-data` permanece puro (sem `tokio`, sem `flecs_ecs`, sem I/O de rede).
+5. **Reprodutibilidade hermética (modelo Nix):** `derivation_hash` fixa todas as entradas (`SYNTH_SCHEMA_VERSION`, `manifest_hash`, *stamps* pinados, `cycle_seed`, `echo_hash`); nenhuma leitura ambiente altera os blocos gerados.
+
+## Consequences
+
+* Jogadores e a Guilda mantêm mapas confiáveis das regiões, enquanto rotas ótimas e perigos evoluem entre ciclos.
+* O agente `role:design` consegue ajustar ritmo, gargalos e ecologia editando TOML revisável, sem reescrever código de gerador.
+* `NarrowPassage` integra diretamente a topologia do andar com `BodyScale` (RFC-0041).
+
+## Alternatives rejected
+
+* **Geração procedural pura por ruído:** destrói cartografia social, memória de ciclos e multiplica falhas de `walk Z`/LOS.
+* **Desenho manual integral no CentrED#:** não escala para andares mutáveis e torna a regeneração de corredores inviável.

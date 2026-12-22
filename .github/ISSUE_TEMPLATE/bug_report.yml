@@ -1,0 +1,35 @@
+name: Bug Report
+description: Report a bug, protocol mismatch, or test/CI regression
+title: "fix(<crate>): "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the bug and why it matters.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce / Failing test
+      description: Minimal steps, command, or failing test snippet.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: input
+    id: rfc
+    attributes:
+      label: Affected RFC / Invariant
+      placeholder: "RFC-0002 / AGENTS.md §3.3"
+  - type: textarea
+    id: siblings
+    attributes:
+      label: Context & Sibling paths
+      description: Logs, packet bytes (if wire-related), or similar code paths that might share the defect.

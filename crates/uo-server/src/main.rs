@@ -1079,7 +1079,9 @@ fn print_usage() {
     println!("                              enables terrain Z and walkability (default: flat)");
     println!("        --flat                Ignore any data_dir and run a flat world");
     println!("        --rafdonia <seed>     Grow the island of Rafdonia from <seed> as facet 0");
-    println!("                              (RFC-0033), on the tiledata of --data-dir");
+    println!(
+        "                              (RFC-0033), on the tiledata and Trammel map of --data-dir"
+    );
     println!("        --db-path <file>      SQLite world database: loaded at boot, autosaved,");
     println!("                              saved on shutdown (default: no persistence)");
     println!("        --replay              Re-run the commands logged in the database since its");

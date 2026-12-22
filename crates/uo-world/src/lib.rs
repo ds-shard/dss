@@ -8,11 +8,13 @@ pub use uo_data::ClientData;
 use uo_types::Point3D;
 
 mod accounts;
+mod alchemy;
 mod appearance;
 mod armor;
 mod bank;
 mod blacksmithy;
 mod bodies;
+mod body_scale;
 mod boot;
 pub mod chronicler;
 mod combat;
@@ -26,6 +28,8 @@ mod doors;
 mod drag_drop;
 #[cfg(test)]
 mod equivalence;
+mod essences;
+mod exchange;
 mod floor1;
 mod food;
 mod fragment;
@@ -42,6 +46,7 @@ mod knockout;
 mod law;
 mod login_guard;
 mod loot;
+mod metal_tiers;
 pub mod metrics;
 mod miasma;
 pub mod minds;
@@ -53,6 +58,7 @@ mod packets_in;
 mod packets_out;
 mod party;
 mod pets;
+mod physical_verbs;
 mod poison;
 mod portals;
 mod regen;
@@ -95,6 +101,10 @@ pub use history::{TimelineStart, WorldAtTick, branches, world_at_tick};
 pub use items::{ItemPlacement, ItemType};
 pub use law::GuardedArea;
 pub use loot::{GOLD, Loot, gold_coin};
+pub use metal_tiers::{
+    ALL_METAL_TIERS, MetalTier, MetalTierSpec, material_props_for, spec_for, tier_by_name,
+    tier_for_ingot,
+};
 pub use metrics::{Histogram, MetricsLine, ShardMetrics};
 pub use minds::{
     BudgetMetrics, CalibratedChoiceProvider, DigestItem, DigestMobile, DigestRelation,

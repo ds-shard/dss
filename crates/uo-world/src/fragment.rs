@@ -2,31 +2,40 @@
 //!
 //! Double-clicking a fragment stone the player carries spends one of its charges (a logged
 //! `InspectFragmentStone`) and reads the op-log of the ticks it reaches back to around where
-//! the player stands: who attacked, struck, felled, executed or revived whom, who hid, tamed,
-//! absorbed an essence or went through a portal, and who picked up or put down what. The
-//! reading goes to that player alone and is no part of the world, so a replay spends the
-//! charge again and shows nothing.
+//! the player stands: who attacked, struck, executed or revived whom, who fell, died or got
+//! up, who cast an essence, shoved or threw, who went into hiding, tamed, absorbed an essence
+//! or went through a portal, and who picked up or put down what out of its own pack.
 //!
-//! Where someone stood when it acted comes from the position facts in the stretch read: the
-//! last one before the act, else the first one after it (a step away), else where it stands
-//! now, since it has not moved since. The op-log leaves out the facts of players online
-//! ([`crate::state`]), so a player is placed where it stands now; one who walked off is still
-//! seen through whom it struck or what it took here.
+//! A stretch of the log holds every step of everyone, so it is never read on the shard loop:
+//! once the tick that spent the charge is logged, [`Past::read`] goes over it on tokio's
+//! blocking pool through a read-only connection, and the acts it found come back as a
+//! [`Reading`] that a later tick shows. The reading goes to that player alone and is no part
+//! of the world, so a replay spends the charge again and shows nothing.
+//!
+//! Where someone stood when it acted, facet included, comes from the position facts in the
+//! stretch read: the last one before the act, else the step that came first after it, else,
+//! when it never moved, where it stands now. If a portal, an expulsion or the like moved it
+//! first, the log does not say where it was, and only the others involved place the act. The
+//! same goes for guests, whose facts are not logged ([`crate::state::SessionMobiles`]).
 //!
 //! The numbers are provisional (RFC-0033 §3.3): an explorer gets one stone when enlisted, with
 //! [`STARTER_CHARGES`] readings of [`LOOKBACK_TICKS`] each, covering [`RADIUS`] tiles.
 
+mod past;
+
 use std::collections::BTreeMap;
 
+use tokio::sync::mpsc;
 use tracing::warn;
-use uo_db::LoggedOp;
-use uo_ecsr::{DropTarget, Fact, GameCommand, ItemRoot, SnapshotComponent};
+use uo_ecsr::{GameCommand, ItemRoot};
 use uo_net::SessionId;
 use uo_types::{Facet, Point3D, Serial};
 
 use crate::containers::{self, ContainerGump};
 use crate::items::ItemType;
 use crate::state::ShardState;
+use past::{Act, Verb};
+pub(crate) use past::{Past, Spot};
 
 /// Item type of a fragment stone.
 pub(crate) const FRAGMENT_STONE: &str = "FragmentStone";
@@ -52,48 +61,58 @@ pub(crate) fn builtin_type(item_type: &str) -> Option<ItemType> {
     })
 }
 
-/// One thing the stone saw: the line and who or what it was about.
+/// A reading a player asked for.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Request {
+    session: SessionId,
+    spot: Spot,
+    /// The tick it was asked in.
+    now: u64,
+    /// The first tick it reaches back to.
+    since: u64,
+}
+
+/// A reading of the op-log that finished off the loop.
+#[derive(Debug)]
+pub(crate) struct Reading {
+    request: Request,
+    /// What it found, or why the log could not be read.
+    past: Result<Past, String>,
+}
+
+/// The readings under way. Not world state: never saved or logged.
+#[derive(Debug)]
+pub(crate) struct Readings {
+    /// Asked for in the running tick, whose ops are not in the log yet.
+    asked: Vec<Request>,
+    done_tx: mpsc::UnboundedSender<Reading>,
+    /// Finished ones; the shard loop receives them.
+    pub(crate) done_rx: mpsc::UnboundedReceiver<Reading>,
+}
+
+#[cfg(test)]
+impl Readings {
+    /// Whether none was started: the sender the loop keeps is the only one.
+    pub(crate) fn idle(&self) -> bool {
+        self.asked.is_empty() && self.done_tx.strong_count() == 1 && self.done_rx.is_empty()
+    }
+}
+
+impl Default for Readings {
+    fn default() -> Self {
+        let (done_tx, done_rx) = mpsc::unbounded_channel();
+        Self {
+            asked: Vec::new(),
+            done_tx,
+            done_rx,
+        }
+    }
+}
+
+/// One line of a reading, before runs are joined.
 struct Seen {
     tick: u64,
     line: String,
-}
-
-/// Where each entity read about stood, from the position facts of the stretch read.
-struct Places<'a> {
-    state: &'a ShardState,
-    facet: Facet,
-    /// Op index and tile of every position fact, in log order, per entity.
-    moves: BTreeMap<Serial, Vec<(usize, Point3D)>>,
-}
-
-impl Places<'_> {
-    /// Where `serial` stood at op `index`, if it is in the reader's facet.
-    fn at(&self, serial: Serial, index: usize) -> Option<Point3D> {
-        if let Some(moves) = self.moves.get(&serial) {
-            let before = moves.iter().rev().find(|(at, _)| *at <= index);
-            return before.or_else(|| moves.first()).map(|(_, pos)| *pos);
-        }
-        let (facet, pos) = self.now(serial)?;
-        (facet == self.facet).then_some(pos)
-    }
-
-    /// Where `serial` is now.
-    fn now(&self, serial: Serial) -> Option<(Facet, Point3D)> {
-        if serial.is_mobile() {
-            let me = self.state.world.mobile_snapshot(serial).ok()?;
-            return Some((me.facet, me.pos));
-        }
-        match self.state.world.item_root(serial).ok()? {
-            ItemRoot::Ground { facet, pos, .. } => Some((facet, pos)),
-            ItemRoot::Worn { mobile, .. } | ItemRoot::Held { mobile } => self.now(mobile),
-            ItemRoot::Nowhere => None,
-        }
-    }
-}
-
-/// Whether `pos` is within `radius` tiles of `centre`.
-const fn near(centre: Point3D, pos: Point3D, radius: u16) -> bool {
-    centre.x.abs_diff(pos.x) <= radius && centre.y.abs_diff(pos.y) <= radius
 }
 
 impl ShardState {
@@ -125,7 +144,7 @@ impl ShardState {
         });
     }
 
-    /// Double-click on a fragment stone: spends a charge and shows what happened around the
+    /// Double-click on a fragment stone: spends a charge and asks for what happened around the
     /// player in the ticks the stone reaches back to.
     pub(crate) async fn read_fragment_stone(
         &mut self,
@@ -146,35 +165,67 @@ impl ShardState {
             self.tell(session, "The stone is spent.").await;
             return;
         }
-        if self.db.is_none() {
+        if self.config.db_path.is_none() {
             self.tell(session, "The stone stays dark.").await;
-            return;
-        }
-        let now = self.tick.saturating_add(1);
-        let target_tick = now.saturating_sub(fragment.lookback_ticks);
-        if self
-            .apply_command(GameCommand::InspectFragmentStone {
-                mobile: own,
-                stone,
-                target_tick,
-                radius: RADIUS,
-            })
-            .is_err()
-        {
             return;
         }
         let Ok(me) = self.world.mobile_snapshot(own) else {
             return;
         };
-        let ops = match self.db.as_ref().map(|db| db.ops_since_tick(target_tick)) {
-            Some(Ok(ops)) => ops,
-            Some(Err(err)) => {
+        let now = self.tick.saturating_add(1);
+        let since = now.saturating_sub(fragment.lookback_ticks);
+        let spent = self.apply_command(GameCommand::InspectFragmentStone {
+            mobile: own,
+            stone,
+            target_tick: since,
+            radius: RADIUS,
+        });
+        if spent.is_err() {
+            self.tell(session, "You cannot read the stone now.").await;
+            return;
+        }
+        self.readings.asked.push(Request {
+            session,
+            spot: Spot {
+                facet: me.facet,
+                centre: me.pos,
+                radius: RADIUS,
+            },
+            now,
+            since,
+        });
+    }
+
+    /// Starts the readings asked for in the tick just logged, off the loop.
+    pub(crate) fn start_readings(&mut self) {
+        for request in std::mem::take(&mut self.readings.asked) {
+            let Some(path) = self.config.db_path.clone() else {
+                continue;
+            };
+            let done = self.readings.done_tx.clone();
+            tokio::task::spawn_blocking(move || {
+                let past =
+                    Past::read(&path, request.spot, request.since).map_err(|err| err.to_string());
+                // The loop may have shut down meanwhile; the reading is then moot.
+                let _ = done.send(Reading { request, past });
+            });
+        }
+    }
+
+    /// Shows a finished reading to the player who asked for it.
+    pub(crate) async fn show_reading(&mut self, reading: Reading) {
+        let Request {
+            session, spot, now, ..
+        } = reading.request;
+        let past = match reading.past {
+            Ok(past) => past,
+            Err(err) => {
                 warn!(%err, "a fragment stone could not read the op-log");
-                Vec::new()
+                self.tell(session, "The stone stays dark.").await;
+                return;
             }
-            None => Vec::new(),
         };
-        let seen = self.seen(&ops, me.facet, me.pos, RADIUS);
+        let seen = self.seen(&past, spot);
         if seen.is_empty() {
             self.tell(session, "The stone shows nothing of note here.")
                 .await;
@@ -187,142 +238,109 @@ impl ShardState {
         }
     }
 
-    /// What the stone saw in `ops` within `radius` tiles of `centre` in `facet`, oldest first.
-    fn seen(&self, ops: &[LoggedOp], facet: Facet, centre: Point3D, radius: u16) -> Vec<Seen> {
-        let mut moves: BTreeMap<Serial, Vec<(usize, Point3D)>> = BTreeMap::new();
-        for (index, op) in ops.iter().enumerate() {
-            if let LoggedOp::Fact(logged) = op
-                && let Fact::SetComponent {
-                    serial,
-                    component: SnapshotComponent::Position(pos),
-                } = &logged.fact
-            {
-                moves.entry(*serial).or_default().push((index, pos.0));
-            }
-        }
-        let places = Places {
-            state: self,
-            facet,
-            moves,
+    /// The acts of `past` that happened in `spot`, as lines, oldest first.
+    fn seen(&self, past: &Past, spot: Spot) -> Vec<Seen> {
+        let mut stands = BTreeMap::new();
+        let mut stand = |serial: Serial| {
+            *stands
+                .entry(serial)
+                .or_insert_with(|| self.stands_at(serial))
         };
         let mut seen = Vec::new();
-        for (index, op) in ops.iter().enumerate() {
-            let LoggedOp::Command(logged) = op else {
-                continue;
-            };
-            if logged.record.result.is_err() {
-                continue;
-            }
-            let Some((line, involved, spot)) = self.describe(&logged.record.command, facet) else {
-                continue;
-            };
-            let here = spot.is_some_and(|pos| near(centre, pos, radius))
-                || involved
+        for act in &past.acts {
+            let here = act.here
+                || act.unmoved.iter().any(|&serial| {
+                    stand(serial).is_some_and(|(facet, pos)| spot.covers(facet, pos))
+                })
+                || act
+                    .facetless
                     .iter()
-                    .filter_map(|&serial| places.at(serial, index))
-                    .any(|pos| near(centre, pos, radius));
-            if here {
-                seen.push(Seen {
-                    tick: logged.tick,
-                    line,
-                });
+                    .any(|&serial| stand(serial).is_some_and(|(facet, _)| facet == spot.facet));
+            if !here
+                || act
+                    .within
+                    .is_some_and(|within| !self.in_open(within, act.who))
+            {
+                continue;
             }
+            seen.push(Seen {
+                tick: act.tick,
+                line: self.line(act, &past.names),
+            });
         }
         seen
     }
 
-    /// A line for `command`, the entities it involves, and the tile it names, if it is one the
-    /// stone shows.
-    fn describe(
-        &self,
-        command: &GameCommand,
-        facet: Facet,
-    ) -> Option<(String, Vec<Serial>, Option<Point3D>)> {
+    /// Where `serial` is now. A guest is nowhere: its moves are not in the log, so where it
+    /// stands says nothing about where it was.
+    fn stands_at(&self, serial: Serial) -> Option<(Facet, Point3D)> {
+        if serial.is_mobile() {
+            if self.session_mobiles.contains(&serial) {
+                return None;
+            }
+            let me = self.world.mobile_snapshot(serial).ok()?;
+            return Some((me.facet, me.pos));
+        }
+        match self.world.item_root(serial).ok()? {
+            ItemRoot::Ground { facet, pos, .. } => Some((facet, pos)),
+            ItemRoot::Worn { mobile, .. } | ItemRoot::Held { mobile } => self.stands_at(mobile),
+            ItemRoot::Nowhere => None,
+        }
+    }
+
+    /// Whether `container` is somewhere others see `who` reach into it: on the ground or on
+    /// someone else. What moves about in one's own backpack or bank is nobody's business.
+    fn in_open(&self, container: Serial, who: Serial) -> bool {
+        match self.world.item_root(container) {
+            Ok(ItemRoot::Ground { .. }) => true,
+            Ok(ItemRoot::Worn { mobile, .. } | ItemRoot::Held { mobile }) => mobile != who,
+            Ok(ItemRoot::Nowhere) | Err(_) => false,
+        }
+    }
+
+    /// `act` as a line; `names` has those the world no longer knows.
+    pub(crate) fn line(&self, act: &Act, names: &BTreeMap<Serial, String>) -> String {
         let name = |serial: Serial| {
-            self.world.entity_name(serial).unwrap_or_else(|| {
-                if serial.is_mobile() {
-                    "someone"
-                } else {
-                    "something"
-                }
-                .to_string()
-            })
+            names
+                .get(&serial)
+                .cloned()
+                .or_else(|| self.world.entity_name(serial))
+                .unwrap_or_else(|| {
+                    if serial.is_mobile() {
+                        "someone"
+                    } else {
+                        "something"
+                    }
+                    .to_string()
+                })
         };
-        Some(match command {
-            GameCommand::Attack {
-                mobile,
-                target: Some(target),
-            } => (
-                format!("{} attacked {}.", name(*mobile), name(*target)),
-                vec![*mobile, *target],
-                None,
-            ),
-            GameCommand::Strike {
-                attacker, defender, ..
-            } => (
-                format!("{} struck {}.", name(*attacker), name(*defender)),
-                vec![*attacker, *defender],
-                None,
-            ),
-            GameCommand::KnockoutMobile {
-                mobile, attacker, ..
-            } => (
-                match attacker {
-                    Some(by) => format!("{} fell to {}.", name(*mobile), name(*by)),
-                    None => format!("{} fell.", name(*mobile)),
-                },
-                attacker.iter().copied().chain([*mobile]).collect(),
-                None,
-            ),
-            GameCommand::ExecuteDowned { attacker, victim } => (
-                format!("{} executed {}.", name(*attacker), name(*victim)),
-                vec![*attacker, *victim],
-                None,
-            ),
-            GameCommand::ReviveDowned { mobile, rescuer } => (
-                format!("{} revived {}.", name(*rescuer), name(*mobile)),
-                vec![*rescuer, *mobile],
-                None,
-            ),
-            GameCommand::Hide { mobile, .. } => (
-                format!("{} vanished from sight.", name(*mobile)),
-                vec![*mobile],
-                None,
-            ),
-            GameCommand::Tame { tamer, creature } => (
-                format!("{} tamed {}.", name(*tamer), name(*creature)),
-                vec![*tamer, *creature],
-                None,
-            ),
-            GameCommand::AbsorbEssence { explorer, .. } => (
-                format!("{} absorbed an essence.", name(*explorer)),
-                vec![*explorer],
-                None,
-            ),
-            GameCommand::EnterPortal { mobile, .. } => (
-                format!("{} stepped through a portal.", name(*mobile)),
-                vec![*mobile],
-                None,
-            ),
-            GameCommand::LiftItem { mobile, item, .. } => (
-                format!("{} picked up {}.", name(*mobile), name(*item)),
-                vec![*mobile],
-                None,
-            ),
-            GameCommand::DropItem {
-                mobile,
-                item,
-                target,
-            } => (
-                format!("{} put down {}.", name(*mobile), name(*item)),
-                vec![*mobile],
-                match target {
-                    DropTarget::Ground { facet: at, pos } if *at == facet => Some(*pos),
-                    _ => None,
-                },
-            ),
-            _ => return None,
-        })
+        let who = name(act.who);
+        let whom = act.whom.map(name);
+        let did = |verb: &str| {
+            let whom = whom.as_deref().unwrap_or("someone");
+            format!("{who} {verb} {whom}.")
+        };
+        match act.verb {
+            Verb::Attacked => did("attacked"),
+            Verb::Struck => did("struck"),
+            Verb::Cast if whom.is_some() => did("cast an essence at"),
+            Verb::Cast => format!("{who} cast an essence."),
+            Verb::Shoved => did("shoved"),
+            Verb::Threw => did("threw"),
+            Verb::Fell if whom.is_some() => did("fell to"),
+            Verb::Fell => format!("{who} fell."),
+            Verb::Died if whom.is_some() => did("was killed by"),
+            Verb::Died => format!("{who} died."),
+            Verb::Executed => did("executed"),
+            Verb::Revived => did("revived"),
+            Verb::GotUp => format!("{who} got up."),
+            Verb::Vanished => format!("{who} vanished from sight."),
+            Verb::Tamed => did("tamed"),
+            Verb::Absorbed => format!("{who} absorbed an essence."),
+            Verb::TookPortal => format!("{who} stepped through a portal."),
+            Verb::PickedUp => did("picked up"),
+            Verb::PutDown => did("put down"),
+        }
     }
 }
 

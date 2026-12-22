@@ -12,12 +12,18 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use uo_ecsr::{EcsrWorld, MURDERER_COUNT, Temper};
+use uo_ecsr::{
+    EcsrWorld, GameCommand, MAX_SEAL_QUALITY, MURDERER_COUNT, MobileSnapshot, SealVerdict, Temper,
+};
+use uo_net::SessionId;
+use uo_protocol::TargetFlags;
 use uo_types::{Facet, Notoriety, Point3D, Serial};
 
 use crate::bodies::BodyKind;
+use crate::guards;
+use crate::npcs::{self, NpcRole};
+use crate::targeting::{Picked, Purpose};
 use tracing::warn;
-use uo_ecsr::{GameCommand, MobileSnapshot};
 
 use crate::DEFAULT_AOI_RANGE;
 use crate::state::ShardState;
@@ -36,8 +42,59 @@ pub(crate) const COMBAT_HEAT_TICKS: u64 = 600;
 pub(crate) const GUARD_CALL_TICKS: u64 = 300;
 /// How far from the caller "guards" reaches, in tiles (ModernUO `CallGuards`).
 pub(crate) const GUARD_CALL_RANGE: u16 = 14;
+/// How far a witness must stand from a Guild Officer or Guard to present evidence, in tiles.
+pub(crate) const EVIDENCE_RANGE: u16 = 4;
 /// The speech keyword the client sends for "guards" (ModernUO `0x0007`).
 pub(crate) const GUARDS_KEYWORD: u16 = 0x0007;
+
+/// What kind of offense a verified physical [`uo_ecsr::ClaimRecord`] reports to Rafdonia's law.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CrimeClaimKind {
+    /// Murder indictment: counts a murder via `CountMurder` and flags criminal/guard window.
+    Murder,
+    /// Criminal, assault, looting, or bounty offense: flags criminal and opens guard window.
+    Criminal,
+}
+
+/// Classifies a `ClaimRecord`'s `claim_label` as a crime claim, or `None` for unrelated
+/// documents (debt IOUs, land titles, trade charters, etc.).
+pub(crate) fn classify_crime_label(label: &str) -> Option<CrimeClaimKind> {
+    let lower = label.to_ascii_lowercase();
+    if lower.contains("murder") || lower.contains("homicide") || lower.contains("execution") {
+        Some(CrimeClaimKind::Murder)
+    } else if lower.contains("crime")
+        || lower.contains("criminal")
+        || lower.contains("assault")
+        || lower.contains("loot")
+        || lower.contains("bounty")
+        || lower.contains("indictment")
+        || lower.contains("warrant")
+    {
+        Some(CrimeClaimKind::Criminal)
+    } else {
+        None
+    }
+}
+
+/// Whether `facet` lies inside the Labyrinth (RFC-0033 §1, Invariant 5): facets `1..=10`, or
+/// any facet registered with a [`uo_ecsr::FloorRule`].
+pub(crate) fn is_labyrinth_facet(world: &EcsrWorld, facet: Facet) -> bool {
+    (1..=10).contains(&facet.id()) || world.floor_rule(facet).is_some()
+}
+
+/// Whether `mobile` currently stands on a Labyrinth facet.
+pub(crate) fn in_labyrinth(world: &EcsrWorld, mobile: Serial) -> bool {
+    world
+        .mobile_snapshot(mobile)
+        .is_ok_and(|snapshot| is_labyrinth_facet(world, snapshot.facet))
+}
+
+/// Whether `corpse` currently lies on a Labyrinth facet.
+fn corpse_in_labyrinth(world: &EcsrWorld, corpse: Serial) -> bool {
+    world
+        .ground_item(corpse)
+        .is_ok_and(|ground| is_labyrinth_facet(world, ground.facet))
+}
 
 /// A rectangle of a facet where guards answer a call (a town, RFC-0027). `x2` and `y2` are
 /// exclusive, as ModernUO's region rectangles.
@@ -257,7 +314,12 @@ impl Law {
         defender: Serial,
         tick: u64,
     ) -> Act {
-        if attacker == defender || !is_person(world, attacker) || !world.contains(defender) {
+        if attacker == defender
+            || !is_person(world, attacker)
+            || !world.contains(defender)
+            || in_labyrinth(world, attacker)
+            || in_labyrinth(world, defender)
+        {
             return Act::default();
         }
         let criminal = self.notoriety(world, Some(attacker), defender, tick) == Notoriety::Innocent
@@ -290,7 +352,7 @@ impl Law {
     /// gets a murder count (ModernUO's report-murder gump, reported for the victim). Only a
     /// person's death counts. By ascending serial.
     pub(crate) fn murderers_of(&self, world: &EcsrWorld, victim: Serial, tick: u64) -> Vec<Serial> {
-        if !is_person(world, victim) {
+        if !is_person(world, victim) || in_labyrinth(world, victim) {
             return Vec::new();
         }
         self.aggressions
@@ -316,7 +378,10 @@ impl Law {
         corpse: Serial,
         tick: u64,
     ) {
-        if !is_person(world, owner) {
+        if !is_person(world, owner)
+            || in_labyrinth(world, owner)
+            || corpse_in_labyrinth(world, corpse)
+        {
             return;
         }
         let innocent = !self.is_criminal(owner, tick) && !is_murderer(world, owner);
@@ -368,6 +433,9 @@ impl Law {
         tick: u64,
     ) -> Option<Act> {
         let rights = self.corpses.get(&corpse)?;
+        if in_labyrinth(world, looter) || corpse_in_labyrinth(world, corpse) {
+            return None;
+        }
         let crime = rights.innocent
             && rights.owner != looter
             && !rights.aggressors.contains(&looter)
@@ -480,7 +548,8 @@ impl ShardState {
         if act.criminal {
             let in_town = |serial: Serial| {
                 self.world.mobile_snapshot(serial).is_ok_and(|snapshot| {
-                    guarded(&self.config.guarded, snapshot.facet, snapshot.pos)
+                    !is_labyrinth_facet(&self.world, snapshot.facet)
+                        && guarded(&self.config.guarded, snapshot.facet, snapshot.pos)
                 })
             };
             if (in_town(doer) || other.is_some_and(in_town))
@@ -501,18 +570,20 @@ impl ShardState {
     /// murder (`CountMurder`), as if the victim reported it, and the fight is over for everyone
     /// in it.
     pub(crate) async fn judge_death(&mut self, victim: Serial, murderers: &[Serial]) {
-        for &murderer in murderers {
-            if self
-                .apply_command(GameCommand::CountMurder { murderer, victim })
-                .is_err()
-            {
-                continue;
-            }
-            self.tell_mobile(murderer, "You have been reported for murder!")
-                .await;
-            if self.world.murders(murderer) == uo_ecsr::MURDERER_COUNT {
-                self.tell_mobile(murderer, "You are now known as a murderer!")
+        if !in_labyrinth(&self.world, victim) {
+            for &murderer in murderers {
+                if self
+                    .apply_command(GameCommand::CountMurder { murderer, victim })
+                    .is_err()
+                {
+                    continue;
+                }
+                self.tell_mobile(murderer, "You have been reported for murder!")
                     .await;
+                if self.world.murders(murderer) == uo_ecsr::MURDERER_COUNT {
+                    self.tell_mobile(murderer, "You are now known as a murderer!")
+                        .await;
+                }
             }
         }
         let fighters = self.law.end_fights(victim);
@@ -552,11 +623,357 @@ impl ShardState {
         now: &MobileSnapshot,
     ) {
         if is_murderer(&self.world, mobile)
+            && !is_labyrinth_facet(&self.world, now.facet)
             && !guarded(&self.config.guarded, facet, pos)
             && guarded(&self.config.guarded, now.facet, now.pos)
         {
             self.tell_mobile(mobile, "Guards can now be called on you!")
                 .await;
+        }
+    }
+
+    /// Whether `issuer` is recognized by Rafdonia's law as authorized to seal a crime claim:
+    /// a town guard, a [`NpcRole::GuildOfficer`] NPC, or a social authority entity (such as a
+    /// Guild or Crown collective).
+    pub(crate) fn is_recognized_authority(&self, issuer: Serial) -> bool {
+        issuer.is_social()
+            || guards::is_guard(&self.world, issuer)
+            || npcs::rule_of(&self.world, &self.config.npcs, issuer)
+                .is_some_and(|npc| npc.role == Some(NpcRole::GuildOfficer))
+    }
+
+    /// Nearest living Guild Officer NPC or town guard within [`EVIDENCE_RANGE`] on `facet`.
+    pub(crate) fn nearest_evidence_authority(&self, facet: Facet, pos: Point3D) -> Option<Serial> {
+        if is_labyrinth_facet(&self.world, facet) {
+            return None;
+        }
+        let mut found: Vec<(u16, Serial)> = self
+            .world
+            .mobiles_in_range(facet, pos, EVIDENCE_RANGE)
+            .into_iter()
+            .filter(|&mobile| {
+                self.world.dead(mobile).is_none()
+                    && (guards::is_guard(&self.world, mobile)
+                        || npcs::rule_of(&self.world, &self.config.npcs, mobile)
+                            .is_some_and(|npc| npc.role == Some(NpcRole::GuildOfficer)))
+            })
+            .filter_map(|mobile| {
+                let at = self.world.mobile_snapshot(mobile).ok()?.pos;
+                Some((at.chebyshev_distance(pos), mobile))
+            })
+            .collect();
+        found.sort_unstable();
+        found.first().map(|&(_, serial)| serial)
+    }
+
+    /// Speech entry point for presenting physical crime evidence in Rafdonia: when a living,
+    /// standing player says `"evidence"` or `"report"` within [`EVIDENCE_RANGE`] of a Guild
+    /// Officer or Guard, opens a `0x6C` target cursor for selecting the sealed document.
+    pub(crate) async fn hear_evidence(
+        &mut self,
+        session: SessionId,
+        presenter: Serial,
+        text: &str,
+    ) {
+        if !npcs::says(text, "evidence") && !npcs::says(text, "report") {
+            return;
+        }
+        if self.world.dead(presenter).is_some() || self.world.downed(presenter).is_some() {
+            return;
+        }
+        let Ok(me) = self.world.mobile_snapshot(presenter) else {
+            return;
+        };
+        if self.nearest_evidence_authority(me.facet, me.pos).is_none() {
+            return;
+        }
+        self.ask_target(
+            session,
+            Purpose::PresentEvidence,
+            TargetFlags::Neutral,
+            false,
+        )
+        .await;
+        self.system_message(
+            session,
+            "Select the sealed document you wish to present as evidence.",
+        )
+        .await;
+    }
+
+    /// Handles the `0x6C` pick for [`Purpose::PresentEvidence`].
+    pub(crate) async fn present_evidence_target(&mut self, session: SessionId, picked: Picked) {
+        let Some(&presenter) = self.session_to_serial.get(&session) else {
+            return;
+        };
+        let Picked::Object(document) = picked else {
+            self.system_message(session, "You must present a physical document.")
+                .await;
+            return;
+        };
+        let Ok(me) = self.world.mobile_snapshot(presenter) else {
+            return;
+        };
+        let Some(authority) = self.nearest_evidence_authority(me.facet, me.pos) else {
+            self.system_message(
+                session,
+                "There is no guard or guild officer here to hear you.",
+            )
+            .await;
+            return;
+        };
+        let _ = self.present_evidence(presenter, authority, document).await;
+    }
+
+    /// Verifies a physical crime-evidence `document` presented by `presenter` to `authority`
+    /// in Rafdonia (RFC-0027, RFC-0033 Invariant 5).
+    ///
+    /// Only an intact, authentic, non-revoked [`uo_ecsr::ClaimRecord`] sealed by a recognized
+    /// authority, physically carried by `presenter`, alleging a criminal or murder offense
+    /// against a living person backed by the document is enforced. Every invalid, forged,
+    /// revoked, unsealed, broken, self-sealed, or unrelated document is rejected truthfully
+    /// without flagging anyone.
+    pub(crate) async fn present_evidence(
+        &mut self,
+        presenter: Serial,
+        authority: Serial,
+        document: Serial,
+    ) -> Result<CrimeClaimKind, &'static str> {
+        if self.world.dead(presenter).is_some() || self.world.downed(presenter).is_some() {
+            return Err("You cannot present evidence right now.");
+        }
+        let Ok(me) = self.world.mobile_snapshot(presenter) else {
+            return Err("Unknown presenter.");
+        };
+        if is_labyrinth_facet(&self.world, me.facet) {
+            return self
+                .reject_evidence(
+                    authority,
+                    presenter,
+                    "There is no law to answer for such claims inside the Labyrinth.",
+                )
+                .await;
+        }
+        let Ok(officer) = self.world.mobile_snapshot(authority) else {
+            return Err("Unknown authority.");
+        };
+        let valid_authority = self.world.dead(authority).is_none()
+            && officer.facet == me.facet
+            && officer.pos.chebyshev_distance(me.pos) <= EVIDENCE_RANGE
+            && (guards::is_guard(&self.world, authority)
+                || npcs::rule_of(&self.world, &self.config.npcs, authority)
+                    .is_some_and(|npc| npc.role == Some(NpcRole::GuildOfficer)));
+        if !valid_authority {
+            return Err("You must stand beside a guard or guild officer in Rafdonia.");
+        }
+
+        let Ok(inspection) = self.world.inspect_claim(document, MAX_SEAL_QUALITY) else {
+            return self
+                .reject_evidence(authority, presenter, "That is not a valid legal document.")
+                .await;
+        };
+        if inspection.holder.controller() != Some(presenter) {
+            return self
+                .reject_evidence(
+                    authority,
+                    presenter,
+                    "You must carry the document yourself to present it as evidence.",
+                )
+                .await;
+        }
+        let Some(claim) = inspection.claim.as_ref() else {
+            return self
+                .reject_evidence(
+                    authority,
+                    presenter,
+                    "That document bears no written claim.",
+                )
+                .await;
+        };
+        if claim.revoked {
+            return self
+                .reject_evidence(
+                    authority,
+                    presenter,
+                    "That claim has been revoked and cannot be enforced.",
+                )
+                .await;
+        }
+        let Some(seal) = inspection.seal else {
+            return self
+                .reject_evidence(
+                    authority,
+                    presenter,
+                    "That document bears no authority seal.",
+                )
+                .await;
+        };
+        match inspection.verdict {
+            SealVerdict::AuthenticIntact => {}
+            SealVerdict::Unsealed => {
+                return self
+                    .reject_evidence(
+                        authority,
+                        presenter,
+                        "That document bears no authority seal.",
+                    )
+                    .await;
+            }
+            SealVerdict::AuthenticBroken => {
+                return self
+                    .reject_evidence(
+                        authority,
+                        presenter,
+                        "That document's seal is broken and cannot be verified.",
+                    )
+                    .await;
+            }
+            SealVerdict::DetectedForgery { .. } | SealVerdict::ConvincingForgery { .. } => {
+                return self
+                    .reject_evidence(
+                        authority,
+                        presenter,
+                        "That seal is counterfeit! This claim is rejected.",
+                    )
+                    .await;
+            }
+        }
+        if !inspection.objectively_authentic || inspection.issued_by != Some(seal.issuer) {
+            return self
+                .reject_evidence(
+                    authority,
+                    presenter,
+                    "That document's seal cannot be verified.",
+                )
+                .await;
+        }
+        if !self.is_recognized_authority(seal.issuer) {
+            return self
+                .reject_evidence(
+                    authority,
+                    presenter,
+                    "That seal does not bear a recognized authority of Rafdonia.",
+                )
+                .await;
+        }
+        let Some(kind) = classify_crime_label(&claim.claim_label) else {
+            return self
+                .reject_evidence(
+                    authority,
+                    presenter,
+                    "That document does not allege a criminal offense.",
+                )
+                .await;
+        };
+        let accused = claim.subject;
+        if !is_person(&self.world, accused)
+            || !inspection.backed_entities.contains(&accused)
+            || accused == authority
+            || guards::is_guard(&self.world, accused)
+            || npcs::rule_of(&self.world, &self.config.npcs, accused).is_some()
+        {
+            return self
+                .reject_evidence(
+                    authority,
+                    presenter,
+                    "That claim does not name a lawful subject.",
+                )
+                .await;
+        }
+
+        // Down in the Labyrinth, or logged out, the accused is out of the law's reach, and a
+        // flag would fade before they are back: the document stays whole for later. One answer
+        // for both, so it does not tell where they are.
+        let away = self
+            .world
+            .player_character(accused)
+            .is_some_and(|character| !character.online);
+        if away || in_labyrinth(&self.world, accused) {
+            return self
+                .reject_evidence(
+                    authority,
+                    presenter,
+                    "The accused cannot be brought before the law now. Keep that document.",
+                )
+                .await;
+        }
+
+        // Consume the seal through the op-log so the same document cannot be enforced twice.
+        if self
+            .apply_command(GameCommand::BreakSeal {
+                actor: authority,
+                document,
+            })
+            .is_err()
+        {
+            return self
+                .reject_evidence(
+                    authority,
+                    presenter,
+                    "That document's seal could not be processed.",
+                )
+                .await;
+        }
+
+        if kind == CrimeClaimKind::Murder {
+            if self
+                .apply_command(GameCommand::CountMurder {
+                    murderer: accused,
+                    victim: claim.beneficiary,
+                })
+                .is_err()
+            {
+                return self
+                    .reject_evidence(
+                        authority,
+                        presenter,
+                        "The accusation could not be recorded.",
+                    )
+                    .await;
+            }
+            self.tell_mobile(accused, "You have been reported for murder!")
+                .await;
+            if self.world.murders(accused) == uo_ecsr::MURDERER_COUNT {
+                self.tell_mobile(accused, "You are now known as a murderer!")
+                    .await;
+            }
+        }
+        let became_criminal = self.law.commit_crime(accused, self.tick);
+        let act = Act {
+            criminal: true,
+            became_criminal,
+            new_aggression: false,
+        };
+        self.after_act(accused, act, Some(authority)).await;
+
+        let accused_name = self.name_of(accused);
+        let reply = match kind {
+            CrimeClaimKind::Murder => format!(
+                "The seal holds true. {accused_name} is charged with murder and marked by Rafdonia's law."
+            ),
+            CrimeClaimKind::Criminal => format!(
+                "The seal holds true. {accused_name} is declared a criminal under Rafdonia's law."
+            ),
+        };
+        self.say_to_or_as(authority, presenter, &reply).await;
+        Ok(kind)
+    }
+
+    async fn reject_evidence(
+        &self,
+        authority: Serial,
+        presenter: Serial,
+        text: &'static str,
+    ) -> Result<CrimeClaimKind, &'static str> {
+        self.say_to_or_as(authority, presenter, text).await;
+        Err(text)
+    }
+
+    async fn say_to_or_as(&self, authority: Serial, presenter: Serial, text: &str) {
+        if self.world.contains(authority) {
+            self.npc_say(authority, text).await;
+        } else {
+            self.tell_mobile(presenter, text).await;
         }
     }
 }

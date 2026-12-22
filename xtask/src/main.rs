@@ -359,12 +359,12 @@ if errors:
     }
 }
 
-/// Ratchet: the agent git guard blocks tree switches in the shared root and only there
-/// (`.agents/hooks/guard-git.test.sh` and `test-guard-git.sh` build throwaway repos under temp_dir).
+/// Ratchet: agent hooks and helper scripts pass their self-tests under temp_dir.
 fn guard_agent_hooks(root: &Path) -> Result<(), String> {
     for rel in [
         ".agents/hooks/guard-git.test.sh",
         ".agents/hooks/test-guard-git.sh",
+        "scripts/agent/land.test.sh",
     ] {
         let script = root.join(rel);
         let out = Command::new("bash")
@@ -429,8 +429,8 @@ const MAX_SOURCE_LINES: usize = 2_000;
 /// Files that were already past [`MAX_SOURCE_LINES`] when the limit came in, each with the most
 /// lines it may hold. A ceiling only goes down: split the file by system, then lower or drop it.
 const SOURCE_SIZE_CEILINGS: [(&str, usize); 3] = [
-    ("crates/uo-db/src/oplog.rs", 3_008),
-    ("crates/uo-protocol/src/packets.rs", 5_965),
+    ("crates/uo-db/src/oplog.rs", 2_867),
+    ("crates/uo-protocol/src/packets.rs", 5_889),
     ("crates/uo-world/src/minds.rs", 2_257),
 ];
 

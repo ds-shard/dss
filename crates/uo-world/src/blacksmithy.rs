@@ -12,7 +12,8 @@
 
 use uo_types::{Facet, Serial};
 
-use crate::crafting::{Category, CraftSystem, recipe};
+use crate::crafting::{Category, CraftSystem, Recipe, recipe};
+use crate::metal_tiers::{self, MetalTier};
 use crate::smelting::{self, INGOT};
 use crate::state::ShardState;
 
@@ -52,6 +53,67 @@ pub(crate) const fn is_tool(graphic: u16) -> bool {
 /// Whether `graphic` is an anvil (ModernUO `CheckAnvilAndForge`).
 pub(crate) const fn is_anvil(graphic: u16) -> bool {
     matches!(graphic, 0x0FAF | 0x0FB0 | 0x2DD5 | 0x2DD6)
+}
+
+/// Cycles the smith's selected metal resource: Iron -> Steel -> Lythinium -> Iridium -> Mithril
+/// -> Iron.
+pub(crate) const fn next_material(current: Option<MetalTier>) -> Option<MetalTier> {
+    match current {
+        None => Some(MetalTier::Steel),
+        Some(MetalTier::Steel) => Some(MetalTier::Lythinium),
+        Some(MetalTier::Lythinium) => Some(MetalTier::Iridium),
+        Some(MetalTier::Iridium) => Some(MetalTier::Mithril),
+        Some(MetalTier::Mithril) => None,
+    }
+}
+
+/// Display label for the selected metal in the blacksmithy craft gump.
+pub(crate) const fn material_label(tier: Option<MetalTier>) -> &'static str {
+    match tier {
+        None => "IRON",
+        Some(MetalTier::Steel) => "STEEL",
+        Some(MetalTier::Lythinium) => "LYTHINIUM",
+        Some(MetalTier::Iridium) => "IRIDIUM",
+        Some(MetalTier::Mithril) => "MITHRIL",
+    }
+}
+
+/// The ingot item type consumed for `tier` (`"IronIngot"` for `None`).
+pub(crate) fn resource_for(tier: Option<MetalTier>) -> &'static str {
+    match tier {
+        None => INGOT,
+        Some(tier) => metal_tiers::spec_for(tier).ingot_type,
+    }
+}
+
+/// The crafted item type name for `recipe_item_type` forged from `tier`.
+pub(crate) fn crafted_type_for(tier: Option<MetalTier>, recipe_item_type: &str) -> String {
+    match tier {
+        None => recipe_item_type.to_string(),
+        Some(tier) => metal_tiers::crafted_item_type(tier, recipe_item_type),
+    }
+}
+
+/// Effective `(min, max)` Blacksmithy skill range (in tenths) for `recipe` forged from `tier`.
+pub(crate) fn skill_range_for(tier: Option<MetalTier>, recipe: &Recipe) -> (i16, i16) {
+    let Some(tier) = tier else {
+        return (recipe.min, recipe.max);
+    };
+    let spec = metal_tiers::spec_for(tier);
+    let min = recipe
+        .min
+        .max(i16::try_from(spec.min_skill_tenths).unwrap_or(i16::MAX));
+    let max = recipe
+        .max
+        .max(i16::try_from(spec.max_skill_tenths).unwrap_or(i16::MAX));
+    (min, max.max(min + 1))
+}
+
+/// Looks up a base blacksmithy recipe by its `item_type` (e.g. `"Broadsword"`).
+pub(crate) fn recipe_by_type(item_type: &str) -> Option<&'static Recipe> {
+    MENU.iter()
+        .flat_map(|category| category.recipes)
+        .find(|r| r.item_type == item_type)
 }
 
 /// The blacksmithy menu (ModernUO `DefBlacksmithy.InitCraftList` before Age of Shadows, iron

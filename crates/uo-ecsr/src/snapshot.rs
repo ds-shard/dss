@@ -10,12 +10,12 @@
 use uo_types::{Facet, Serial};
 
 use crate::components::{
-    AbsorbedEssence, Amount, AuthoritySeal, Body, ChronicleEntry, ClaimRecord, Collective,
-    CollectiveRole, Creature, Crisis, CycleEntry, Dead, Downed, EquipSlot, EssenceDrop,
+    AbsorbedEssence, Amount, AuthoritySeal, Body, BodyScale, ChronicleEntry, ClaimRecord,
+    Collective, CollectiveRole, Creature, Crisis, CycleEntry, Dead, Downed, EquipSlot, EssenceDrop,
     EssenceProps, ExecuteCooldown, ExplorerProgress, Facing, FloorRule, FragmentStone, Hidden, Hue,
     Hunger, LabyrinthCycle, LiftOrigin, MagicStone, MaterialProps, MaterialState, Mind,
-    MirrorSpirit, Murders, Name, Permadead, PetOrder, PlayerCharacter, Poisoned, PortalGate,
-    Position, Skills, StatLocks, Stats, TerrainMark, Vitals, WarMode, Weight,
+    MirrorSpirit, Murders, Name, NarrowPassage, Permadead, PetOrder, PlayerCharacter, Poisoned,
+    PortalGate, Position, Skills, StatLocks, Stats, TerrainMark, Vitals, WarMode, Weight,
 };
 
 /// Snapshot format version carried by [`WorldSnapshot::format_version`].
@@ -112,6 +112,10 @@ pub enum SnapshotComponent {
     MagicStone(MagicStone),
     /// A fragment stone that reads the past (RFC-0033 §3).
     FragmentStone(FragmentStone),
+    /// Per-mobile scale percentage (`50..=250`, RFC-0041 §1).
+    BodyScale(BodyScale),
+    /// Narrow-passage region blocking giant mobiles (RFC-0040, RFC-0041 §1).
+    NarrowPassage(NarrowPassage),
 }
 
 impl SnapshotComponent {

@@ -19,6 +19,7 @@ use uo_types::{Facet, Point3D, Serial};
 
 use crate::armor::WornArmor;
 use crate::bodies::{self, BodyKind};
+use crate::body_scale::melee_reach_of;
 use crate::creatures::{AGGRO_RANGE, RUN_PERIOD, Step, direction_of, mix};
 use crate::gains::{ODDS, TACTICS};
 use crate::weapons::{self, Weapon};
@@ -165,7 +166,7 @@ impl Combat {
                 }
                 continue;
             };
-            if distance > MELEE_REACH {
+            if distance > melee_reach_of(world, attacker) {
                 if !me.creature {
                     continue;
                 }
@@ -348,8 +349,12 @@ pub(crate) fn status_damage(world: &EcsrWorld, mobile: Serial) -> (u16, u16) {
     let weapon = weapons::wielded(world, mobile);
     let tactics = skill_of(world, mobile, TACTICS);
     let strength = strength_of(world, mobile);
+    let bonus = world.essence_passive_bonus(mobile);
     let scale = |base: u16| clamp(scaled(u64::from(base), tactics, strength).max(1));
-    (scale(weapon.min_damage), scale(weapon.max_damage))
+    (
+        scale(weapon.min_damage).saturating_add(bonus.damage_min),
+        scale(weapon.max_damage).saturating_add(bonus.damage_max),
+    )
 }
 
 /// `attacker`'s chance to hit `defender`, out of [`ODDS`]: `(attack + 50) / (2 × (defend + 50))`
@@ -368,8 +373,16 @@ pub(crate) fn hit_chance(world: &EcsrWorld, attacker: Serial, defender: Serial) 
 fn hit_chance_with(world: &EcsrWorld, attacker: Serial, defender: Serial, attack_skill: u8) -> u64 {
     let attack = skill_of(world, attacker, attack_skill);
     let defend = skill_of(world, defender, weapons::wielded(world, defender).skill);
+    let bonus = world.essence_passive_bonus(attacker);
     // Skills are in tenths, so `+ 50` points is `+ 500` tenths.
-    (ODDS * (attack + 500) / (2 * (defend + 500))).max(MIN_HIT_CHANCE)
+    (ODDS * (attack + 500) / (2 * (defend + 500)))
+        .saturating_add(bonus.hit_bonus)
+        .max(MIN_HIT_CHANCE)
+}
+
+/// The seed of every roll of `attacker`'s swing at `tick`.
+fn swing_seed(attacker: Serial, tick: u64) -> u64 {
+    mix(u64::from(attacker.raw()) ^ mix(tick ^ COMBAT_SALT))
 }
 
 /// The damage of `attacker`'s swing with `weapon` at `defender` at `tick`, or `None` for a
@@ -387,7 +400,7 @@ fn roll(
     tick: u64,
 ) -> Option<u16> {
     let chance = hit_chance_with(world, attacker, defender, weapon.skill);
-    let seed = mix(u64::from(attacker.raw()) ^ mix(tick ^ COMBAT_SALT));
+    let seed = swing_seed(attacker, tick);
     if seed % ODDS >= chance {
         return None;
     }
@@ -402,8 +415,16 @@ fn roll(
     if creature(attacker) || !creature(defender) {
         damage /= 2;
     }
-    let damage = clamp(damage.max(1));
-    Some(WornArmor::of(world, defender).absorb(damage, mix(seed ^ 1), mix(seed ^ 2)))
+    let attacker_bonus = world.essence_passive_bonus(attacker);
+    let defender_bonus = world.essence_passive_bonus(defender);
+    let damage = clamp(damage.max(1)).saturating_add(
+        attacker_bonus
+            .damage_min
+            .saturating_add(attacker_bonus.damage_max)
+            / 2,
+    );
+    let absorbed = WornArmor::of(world, defender).absorb(damage, mix(seed ^ 1), mix(seed ^ 2));
+    Some(absorbed.saturating_sub(defender_bonus.armor).max(1))
 }
 
 /// `base` damage scaled by Tactics (`tactics` in tenths of a point) and Strength: times
@@ -566,7 +587,7 @@ impl ShardState {
             chance,
             success: damage.is_some(),
         };
-        let weapon = weapons::wielded(&self.world, attacker);
+        let (weapon_item, weapon) = weapons::wielded_item(&self.world, attacker);
         self.use_skill(attacker, weapon.skill, difficulty).await;
         // A body with an attack sound of its own (a creature) makes it on a hit and nothing on
         // a miss; anyone else sounds the weapon (ModernUO `GetHitAttackSound`,
@@ -596,6 +617,8 @@ impl ShardState {
         let ridden = self
             .mount_item_of(defender)
             .zip(self.world.mount_of(defender));
+        let hit_armor = WornArmor::of(&self.world, defender)
+            .item_at_place(mix(swing_seed(attacker, self.tick) ^ 1));
         let Ok(corpse) = self.apply_command(GameCommand::Strike {
             attacker,
             defender,
@@ -603,6 +626,8 @@ impl ShardState {
         }) else {
             return;
         };
+        self.wear_gear(&swinger, &struck, weapon_item, hit_armor)
+            .await;
         for side in [attacker, defender] {
             if let Some(&session) = self.serial_to_session.get(&side) {
                 self.send_packet(
@@ -640,6 +665,7 @@ impl ShardState {
         self.announce_hits(&struck).await;
         if damage > 0 {
             self.slip_bandage(defender).await;
+            let _ = self.interrupt_execution(defender).await;
         }
         if let Some(level) = self.venom_of(&swinger)
             && poison::venom_lands(attacker, self.tick)
@@ -648,6 +674,57 @@ impl ShardState {
         }
         if let Some(command) = retaliation(&self.world, attacker, defender) {
             let _ = self.apply_command(command);
+        }
+    }
+
+    /// Applies deterministic kinetic wear (`StimulusKind::Kinetic`) to a forged weapon and/or
+    /// the hit armor piece when they carry [`uo_ecsr::MaterialProps`] (RFC-0006 Pillar B1).
+    /// Plain gear without `MaterialProps` is untouched so existing fights log no extra commands.
+    /// Gear worn to nothing is gone from the world: whoever sees its wearer loses it (`0x1D`),
+    /// and its wearer is told and shown what that leaves it with (`0x11`).
+    async fn wear_gear(
+        &mut self,
+        swinger: &MobileSnapshot,
+        struck: &MobileSnapshot,
+        weapon_item: Option<Serial>,
+        hit_armor: Option<Serial>,
+    ) {
+        let tick = self.tick;
+        for (item, wearer, intensity) in [
+            (
+                weapon_item,
+                swinger,
+                crate::metal_tiers::WEAPON_WEAR_INTENSITY,
+            ),
+            (hit_armor, struck, crate::metal_tiers::ARMOR_WEAR_INTENSITY),
+        ] {
+            if let Some(serial) = item
+                && self.world.material_props(serial).ok().flatten().is_some()
+            {
+                let name = self
+                    .world
+                    .entity_name(serial)
+                    .unwrap_or_else(|| "gear".to_string());
+                let _ = self.apply_command(GameCommand::ApplyStimulus {
+                    facet: wearer.facet,
+                    at: wearer.pos,
+                    radius: 0,
+                    target: Some(serial),
+                    kind: uo_ecsr::StimulusKind::Kinetic,
+                    intensity,
+                    tick,
+                });
+                if self.world.contains(serial) {
+                    continue;
+                }
+                self.remove_from_viewers_of(wearer, serial).await;
+                self.tell_mobile(wearer.serial, &format!("Your {name} breaks apart!"))
+                    .await;
+                if let Some(&session) = self.serial_to_session.get(&wearer.serial) {
+                    self.send_status(session, wearer.serial, wearer.serial)
+                        .await;
+                }
+            }
         }
     }
 
