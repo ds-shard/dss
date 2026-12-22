@@ -26,9 +26,10 @@ use crate::{DEFAULT_SPAWN_POS, accounts, appearance, healing};
 pub(crate) const SUPPORTED_FEATURES_FLAGS: u32 = 0x0003_801F;
 
 /// Capability bits this shard uses (RFC-0017 §3). A session gets the bits it announced and
-/// this set holds; each capability-gated feature adds its bit here when it lands. Until then the
-/// answer is empty and every session keeps the vanilla limits.
-pub(crate) const SHARD_CAPABILITIES: Capabilities = Capabilities::BODY_SCALE;
+/// this set holds; each capability-gated feature adds its bit here when it lands, and until then
+/// its bit goes unanswered and the client keeps the vanilla behaviour.
+pub(crate) const SHARD_CAPABILITIES: Capabilities =
+    Capabilities::BODY_SCALE.union(Capabilities::MIASMA_GREY);
 
 /// Standard character list flags sent in `0xA9`.
 pub(crate) const CHARACTER_LIST_FLAGS: u32 = 0x0000_0010;
@@ -558,9 +559,15 @@ impl ShardState {
         let accepted = announced.intersection(SHARD_CAPABILITIES);
         state.capabilities = accepted;
         state.capabilities_answered = true;
+        let in_grey = state.grey;
         info!(?session, account = %state.username, %announced, %accepted, "capabilities");
         self.send_packet(session, ServerPacket::CapabilitiesAccepted { accepted })
             .await;
+        // The client ignores the grey until it has this answer, so one that announced its bits
+        // only once in the world hears where it already stands now.
+        if in_grey {
+            self.tell_miasma(session).await;
+        }
     }
 
     pub(crate) async fn handle_login_character(
@@ -911,12 +918,10 @@ impl ShardState {
         // Nothing a player carries lights it yet; Night Sight will (RFC-0024 §2).
         self.send_packet(session, ServerPacket::PersonalLight { serial, level: 0 })
             .await;
-        // A client entering the world (again) has no light, music or weather yet; its personal
-        // light was just put to 0, so the miasma has nothing more to dim (RFC-0033 §1).
-        let grey = crate::miasma::grey_at(&self.config, snapshot.facet, snapshot.pos);
+        // A client entering the world (again) has no light, music or weather yet. `grey` stays:
+        // it is what the client was last told of the miasma (RFC-0033 §1).
         if let Some(state) = self.sessions.get_mut(&session) {
             state.light = None;
-            state.grey = grey;
             state.music = None;
             state.moongate = None;
             state.weather = None;

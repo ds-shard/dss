@@ -644,11 +644,9 @@ impl ShardState {
             self.play_sound(&swinger, sound).await;
         }
         if let Some(corpse) = corpse {
-            self.fall(&struck, creature, corpse, ridden).await;
+            self.fall(&struck, creature, corpse, ridden, Some(attacker))
+                .await;
             self.tell_if_dead_for_good(defender).await;
-            if creature.is_some() {
-                self.floor1_kill(attacker, &struck, corpse).await;
-            }
             return;
         }
         if self.world.downed(defender).is_some() {

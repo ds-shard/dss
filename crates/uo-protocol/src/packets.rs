@@ -11,8 +11,8 @@ use flate2::write::ZlibEncoder;
 use uo_types::packet_table::{
     ADD_ITEM_TO_CONTAINER_GRID_LENGTH, ADD_ITEM_TO_CONTAINER_LENGTH, BODY_SCALE_SUBCOMMAND,
     CAPABILITIES_SUBCOMMAND, CREATE_CHARACTER_EXTENDED_LENGTH, CREATE_CHARACTER_LENGTH,
-    OPEN_CONTAINER_HIGH_SEAS_LENGTH, OPEN_CONTAINER_LENGTH, WORLD_ITEM_HIGH_SEAS_LENGTH,
-    WORLD_ITEM_STYGIAN_ABYSS_LENGTH,
+    MIASMA_GREY_SUBCOMMAND, OPEN_CONTAINER_HIGH_SEAS_LENGTH, OPEN_CONTAINER_LENGTH,
+    WORLD_ITEM_HIGH_SEAS_LENGTH, WORLD_ITEM_STYGIAN_ABYSS_LENGTH,
 };
 use uo_types::{
     Capabilities, ClientVersion, Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock,
@@ -24,7 +24,8 @@ use crate::effects::{
     encode_hued_effect,
 };
 use crate::shard_ext::{
-    encode_body_scale, encode_capabilities, read_body_scale, read_capabilities,
+    encode_body_scale, encode_capabilities, encode_miasma_grey, read_body_scale, read_capabilities,
+    read_miasma_grey,
 };
 
 /// `0xBF` subcommand a client sends when a stat's lock arrow changes (`0x1A`): a stat byte
@@ -1003,6 +1004,13 @@ pub enum ServerPacket {
         serial: Serial,
         /// Scale percentage clamped to `50..=250` (`100` is vanilla size).
         scale_pct: u16,
+    },
+    /// `0xBF` sub [`MIASMA_GREY_SUBCOMMAND`] (6 bytes): whether the player stands in the
+    /// miasma's grey, where the client draws the world without colour (RFC-0033 §1). Sent only
+    /// to sessions that negotiated [`Capabilities::MIASMA_GREY`].
+    MiasmaGrey {
+        /// `1` on the wire in the grey, `0` out of it.
+        grey: bool,
     },
     /// `0x70` (28 bytes): unhued visual effect (bolt, lightning, fixed glow).
     GraphicalEffect(VisualEffect),
@@ -2451,6 +2459,7 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
         }
         ServerPacket::CapabilitiesAccepted { accepted } => encode_capabilities(*accepted),
         ServerPacket::BodyScale { serial, scale_pct } => encode_body_scale(*serial, *scale_pct),
+        ServerPacket::MiasmaGrey { grey } => encode_miasma_grey(*grey),
         ServerPacket::GraphicalEffect(effect) => encode_graphical_effect(effect),
         ServerPacket::HuedEffect {
             effect,
@@ -3563,6 +3572,10 @@ pub fn decode_server_packet(
             } else if sub == BODY_SCALE_SUBCOMMAND {
                 let (serial, scale_pct) = read_body_scale(len, &mut r)?;
                 Ok(ServerPacket::BodyScale { serial, scale_pct })
+            } else if sub == MIASMA_GREY_SUBCOMMAND {
+                Ok(ServerPacket::MiasmaGrey {
+                    grey: read_miasma_grey(len, &mut r)?,
+                })
             } else if sub == PARTY_SUBCOMMAND {
                 decode_party_news(&mut r)
             } else if sub == EXTENDED_STATS_SUBCOMMAND && r.read_u8()? == STAT_LOCKS_TYPE {

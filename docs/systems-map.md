@@ -96,8 +96,8 @@ Each leaf uses the same fields:
 
 ### 1.5 Capabilities
 
-- **Now:** `crates/uo-types/src/capabilities.rs`: a `u32` bitset exchanged once after `0x91` as `0xBF 0x4E54` (RFC-0017 §3). Bits 0–7 are named (`ui_tree`, `map_defs`, `patches`, `skills_ext`, `view_ext`, `unicode_names`, `agent_surface`, `slots_ext`). The shard's `SHARD_CAPABILITIES` is empty, so every session keeps vanilla limits and a vanilla client gets no answer.
-- **To decide:** which capability lands first; how the shard client and the ultimate-dream client announce themselves.
+- **Now:** `crates/uo-types/src/capabilities.rs`: a `u32` bitset exchanged once after `0x91` as `0xBF 0x4E54` (RFC-0017 §3, which names the bits). The shard uses `body_scale` and `miasma_grey` (`SHARD_CAPABILITIES`). A vanilla client gets no answer and keeps the vanilla limits.
+- **To decide:** how the ultimate-dream client announces fine movement (RFC-0031, open question 1).
 
 ### 1.6 Session state
 

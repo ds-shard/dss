@@ -711,6 +711,13 @@ pub enum GameCommand {
         /// Tick it fades.
         expires_tick: u64,
     },
+    /// The essence `essence` fades: it lies on the ground and its time is up (RFC-0033 §3.3).
+    /// Refused before its tick, and for one that is not on the ground: held, carried, in a
+    /// corpse or absorbed, it does not fade.
+    FadeEssence {
+        /// The essence.
+        essence: Serial,
+    },
     /// `explorer` absorbs the essence on the ground (RFC-0033 §3.1). Refused when every
     /// essence place is taken or its soul power is short.
     AbsorbEssence {
@@ -1391,7 +1398,8 @@ impl GameCommand {
             | Self::ExpelFloor { .. }
             | Self::DefineEssence { .. }
             | Self::DefineMagicStone { .. }
-            | Self::SpawnEssenceDrop { .. } => None,
+            | Self::SpawnEssenceDrop { .. }
+            | Self::FadeEssence { .. } => None,
             Self::AbsorbEssence { explorer, .. }
             | Self::AdvanceEssenceTaming { explorer, .. }
             | Self::RemoveEssence { explorer, .. }
@@ -1780,6 +1788,7 @@ mod tests {
                 weight: 0,
                 grade: 9,
             },
+            GameCommand::FadeEssence { essence: biter },
         ] {
             assert_eq!(command.actor(), None, "the shard's clock: {command:?}");
         }

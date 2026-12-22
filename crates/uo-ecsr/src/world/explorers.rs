@@ -148,6 +148,14 @@ pub enum DungeonRefusal {
     /// Only an essence lying on the ground is absorbed.
     #[error("{0} is not an essence on the ground")]
     NotAnEssenceDrop(Serial),
+    /// An essence fades at its fade tick, not before.
+    #[error("essence {essence} fades only at tick {expires_tick}")]
+    TooSoonToFade {
+        /// The essence.
+        essence: Serial,
+        /// Its fade tick.
+        expires_tick: u64,
+    },
     /// The explorer holds as many essences as its level allows.
     #[error("{explorer} holds {places} essences already")]
     EssencePlacesFull {

@@ -826,6 +826,17 @@ fn essence(
     soul_cost: u16,
     dx: u16,
 ) -> Result<Serial, String> {
+    essence_until(state, color, soul_cost, dx, 1_000_000)
+}
+
+/// [`essence`], to fade at `expires_tick`.
+fn essence_until(
+    state: &mut ShardState,
+    color: uo_ecsr::EssenceColor,
+    soul_cost: u16,
+    dx: u16,
+    expires_tick: u64,
+) -> Result<Serial, String> {
     let name = format!("Essence_Test_{color:?}_{soul_cost}");
     let define = GameCommand::DefineEssence {
         name: name.clone(),
@@ -846,7 +857,7 @@ fn essence(
         prefab: name,
         facet: uo_ecsr::floor_facet(1).ok_or("floor 1")?,
         pos: Point3D::new(home.x + dx, home.y, home.z),
-        expires_tick: 1_000_000,
+        expires_tick,
     };
     portals::run(state, spawn)?.ok_or_else(|| "an essence".to_string())
 }
@@ -880,6 +891,7 @@ async fn a_player_kills_absorbs_and_casts_from_its_client() -> Result<(), String
     )
     .await;
     let mut drop = None;
+    let mut kills = 0;
     'kills: for _ in 0..400 {
         let prey = goblin(&mut state, 1)?;
         from(
@@ -891,6 +903,7 @@ async fn a_player_kills_absorbs_and_casts_from_its_client() -> Result<(), String
         for _ in 0..2_000 {
             state.run_tick(0.05).await;
             if !state.world.contains(prey) {
+                kills += 1;
                 drop = state.world.essence_drops().first().map(|(e, _)| *e);
                 if drop.is_some() {
                     break 'kills;
@@ -901,6 +914,11 @@ async fn a_player_kills_absorbs_and_casts_from_its_client() -> Result<(), String
         portals::sent(&mut rx);
     }
     let drop = drop.ok_or("no essence in 400 kills")?;
+    assert_eq!(
+        state.world.species_kills(ann, "Essence_Goblin_Green"),
+        Ok(kills),
+        "each blow that kills counts once"
+    );
     portals::sent(&mut rx);
 
     double_click(&mut state, portals::ANN, drop).await;
@@ -1078,5 +1096,299 @@ async fn absorbing_out_of_an_innocents_corpse_is_looting() -> Result<(), String>
     double_click(&mut state, portals::ANN, drop).await;
     assert_eq!(state.world.held_essences(ann).map(|held| held.len()), Ok(1));
     assert!(state.law.is_criminal(ann, state.tick));
+    Ok(())
+}
+
+/// Re-runs what `state` logged since its last checkpoint: the same world, no divergence.
+fn replays(state: &ShardState) -> Result<(), String> {
+    let db = state.db.as_ref().ok_or("a database")?;
+    let source = db.load_replay().map_err(|e| e.to_string())?;
+    let rules = CommandRules {
+        terrain: None,
+        spawn: state.config.spawn,
+        tick: 0,
+    };
+    let (report, world) = replay(&source.ok_or("a checkpoint")?, rules)?;
+    assert_eq!(report.divergence, None, "{report}");
+    assert_eq!(world.snapshot(), state.world.snapshot());
+    Ok(())
+}
+
+fn lift(state: &mut ShardState, mobile: Serial, item: Serial) -> Result<(), String> {
+    let lift = GameCommand::LiftItem {
+        mobile,
+        item,
+        amount: None,
+    };
+    portals::run(state, lift).map(|_| ())
+}
+
+fn put_down(
+    state: &mut ShardState,
+    mobile: Serial,
+    item: Serial,
+    target: uo_ecsr::DropTarget,
+) -> Result<(), String> {
+    let drop = GameCommand::DropItem {
+        mobile,
+        item,
+        target,
+    };
+    portals::run(state, drop).map(|_| ())
+}
+
+/// An essence nobody takes leaves the world on its tick, not before, and every screen it was
+/// on; one with time left stays.
+#[tokio::test]
+async fn an_essence_on_the_ground_fades_on_its_tick() -> Result<(), String> {
+    let (mut state, mut rx, _, _) = below().await?;
+    let due = state.tick + 3;
+    let fading = essence_until(&mut state, uo_ecsr::EssenceColor::Green, 2, 1, due)?;
+    let later = essence_until(&mut state, uo_ecsr::EssenceColor::Red, 2, 1, due + 100)?;
+    let gone = ServerPacket::RemoveEntity { serial: fading };
+    for _ in 0..2 {
+        state.run_tick(0.05).await;
+        assert!(state.world.contains(fading), "at tick {}", state.tick);
+    }
+    assert!(!portals::sent(&mut rx).iter().any(|(_, p)| *p == gone));
+
+    state.run_tick(0.05).await;
+    assert_eq!(state.tick, due);
+    assert!(!state.world.contains(fading), "its time is up");
+    let shown = portals::sent(&mut rx);
+    for session in [portals::ANN, portals::BOB] {
+        let times = shown.iter().filter(|(to, p)| *to == session && *p == gone);
+        assert_eq!(times.count(), 1, "{session:?} loses sight of it once");
+    }
+    assert!(state.world.contains(later));
+    replays(&state)
+}
+
+/// What is not on the ground does not fade: an essence on a cursor, in a pack or in a corpse
+/// keeps, and so does one absorbed. The clock still runs, so one put back on the ground past
+/// its time goes at once.
+#[tokio::test]
+async fn an_essence_fades_only_on_the_ground() -> Result<(), String> {
+    use uo_ecsr::EssenceColor::{Black, Blue, Green, Red};
+    let (mut state, mut rx, ann, bob) = below().await?;
+    let due = state.tick + 2;
+    let on_cursor = essence_until(&mut state, Red, 2, 1, due)?;
+    let in_pack = essence_until(&mut state, Blue, 2, 1, due)?;
+    let in_corpse = essence_until(&mut state, Black, 2, 1, due)?;
+    let absorbed = essence_until(&mut state, Green, 2, 1, due)?;
+    let prey = goblin(&mut state, 1)?;
+    let strike = GameCommand::Strike {
+        attacker: ann,
+        defender: prey,
+        damage: 10,
+    };
+    let corpse = portals::run(&mut state, strike)?.ok_or("a corpse")?;
+    let (pack, _) = state.backpack_of(ann).ok_or("a pack")?;
+    for (item, container) in [(in_pack, pack), (in_corpse, corpse)] {
+        lift(&mut state, ann, item)?;
+        let into = uo_ecsr::DropTarget::Container {
+            container,
+            pos: None,
+        };
+        put_down(&mut state, ann, item, into)?;
+    }
+    portals::run(
+        &mut state,
+        GameCommand::AbsorbEssence {
+            explorer: bob,
+            essence: absorbed,
+        },
+    )?;
+    lift(&mut state, ann, on_cursor)?;
+    for _ in 0..10 {
+        state.run_tick(0.05).await;
+    }
+    for essence in [on_cursor, in_pack, in_corpse, absorbed] {
+        assert!(state.world.contains(essence), "{essence} is not lying");
+    }
+
+    portals::sent(&mut rx);
+    let at = state
+        .world
+        .mobile_snapshot(ann)
+        .map_err(|e| e.to_string())?;
+    let ground = uo_ecsr::DropTarget::Ground {
+        facet: at.facet,
+        pos: at.pos,
+    };
+    put_down(&mut state, ann, on_cursor, ground)?;
+    state.run_tick(0.05).await;
+    assert!(!state.world.contains(on_cursor), "back on the ground, late");
+    let gone = ServerPacket::RemoveEntity { serial: on_cursor };
+    assert!(portals::sent(&mut rx).contains(&(portals::BOB, gone)));
+    for essence in [in_pack, in_corpse, absorbed] {
+        assert!(state.world.contains(essence));
+    }
+    replays(&state)
+}
+
+/// A world saved with an essence long past its time (every one saved before they faded) loses
+/// it on the first tick after a boot.
+#[tokio::test]
+async fn an_overdue_essence_fades_on_the_first_tick_after_a_boot() -> Result<(), String> {
+    let (mut state, _rx, _, _) = below().await?;
+    let due = state.tick + 50;
+    let essence = essence_until(&mut state, uo_ecsr::EssenceColor::Green, 2, 1, due)?;
+    state.run_tick(0.05).await;
+    state.tick = due + 10_000;
+    assert!(state.save_world());
+    let mut db = state.db.take().ok_or("a database")?;
+    drop(state);
+
+    let recovery = db.load_recovery().map_err(|e| e.to_string())?;
+    let recovery = recovery.ok_or("a checkpoint")?;
+    let (world, tick) =
+        build_world(Some(&mut db), Some(&recovery), None).map_err(|e| e.to_string())?;
+    assert!(world.essence_drop(essence).is_some(), "saved with it");
+    let (tx, _rx) = mpsc::channel(65_536);
+    let mut state = ShardState::new(
+        ShardConfig::default(),
+        SocketAddr::from(([127, 0, 0, 1], 2593)),
+        Ipv4Addr::LOCALHOST,
+        tx,
+        Persistence {
+            db: Some(db),
+            world,
+            tick,
+        },
+    );
+    state.log_out_characters();
+    state.run_tick(0.05).await;
+    assert!(!state.world.contains(essence));
+    replays(&state)
+}
+
+/// Poison kills for whoever gave it, as a blow does: the kill counts for the species, and the
+/// curve may lay its essence.
+#[tokio::test]
+async fn a_kill_by_poison_counts_and_may_leave_an_essence() -> Result<(), String> {
+    let kind = "Essence_Goblin_Green";
+    let (mut state, mut rx, ann, _) = below().await?;
+    let prey = goblin(&mut state, 5)?;
+    assert!(state.poison_mobile(ann, prey, 4).await);
+    for _ in 0..=crate::poison::DELAY {
+        state.run_tick(0.05).await;
+    }
+    assert!(!state.world.contains(prey), "the poison killed it");
+    assert_eq!(state.world.species_kills(ann, kind), Ok(1));
+
+    for kills in 2..=600 {
+        let prey = goblin(&mut state, 5)?;
+        assert!(state.poison_mobile(ann, prey, 4).await);
+        portals::sent(&mut rx);
+        state.poison_pulse(prey, 10, Some(ann), false).await;
+        assert_eq!(state.world.species_kills(ann, kind), Ok(kills));
+        if let Some(&(essence, _)) = state.world.essence_drops().first() {
+            assert!(portals::sent(&mut rx).iter().any(|(to, packet)| *to
+                == portals::ANN
+                && matches!(packet, ServerPacket::WorldItem { item, .. } if item.serial == essence)));
+            state.run_tick(0.05).await;
+            return replays(&state);
+        }
+    }
+    Err("no essence in 600 kills".to_string())
+}
+
+/// Ann below with a goblin of `hits` as her foe, holding a tamed essence of `color`: it never
+/// drifts, so its power lands whole.
+async fn ann_casting_at_a_goblin(
+    color: uo_ecsr::EssenceColor,
+    hits: u16,
+) -> Result<(ShardState, Serial, Serial), String> {
+    let (mut state, _rx, ann, _) = below().await?;
+    let power = essence(&mut state, color, 2, 1)?;
+    double_click(&mut state, portals::ANN, power).await;
+    portals::run(
+        &mut state,
+        GameCommand::AdvanceEssenceTaming {
+            explorer: ann,
+            essence: power,
+            delta: uo_ecsr::ESSENCE_TAMING_MAX,
+        },
+    )?;
+    state.run_tick(0.05).await;
+    let prey = goblin(&mut state, hits)?;
+    let attack = ClientPacket::AttackRequest { serial: prey };
+    from(&mut state, portals::ANN, attack).await;
+    Ok((state, ann, prey))
+}
+
+/// A kill by an essence's power counts once too.
+#[tokio::test]
+async fn a_kill_by_a_cast_counts_once() -> Result<(), String> {
+    let (mut state, ann, prey) = ann_casting_at_a_goblin(uo_ecsr::EssenceColor::Red, 1).await?;
+    cast_essence(&mut state, ann).await;
+    assert!(!state.world.contains(prey), "the bolt killed it");
+    let kills = state.world.species_kills(ann, "Essence_Goblin_Green");
+    assert_eq!(kills, Ok(1));
+    state.run_tick(0.05).await;
+    replays(&state)
+}
+
+/// The way a player poisons: a Green essence's power wounds a goblin and leaves poison in it,
+/// and the poison's own pulse, with Ann no longer fighting, is the kill that counts, once.
+#[tokio::test]
+async fn a_kill_by_the_poison_of_a_cast_counts_once() -> Result<(), String> {
+    let (mut state, ann, prey) = ann_casting_at_a_goblin(uo_ecsr::EssenceColor::Green, 10).await?;
+    cast_essence(&mut state, ann).await;
+    assert_eq!(state.world.poison_of(prey), Some(0), "poisoned");
+    assert!(hits(&state, prey) > 0, "and alive");
+    portals::run(
+        &mut state,
+        GameCommand::Attack {
+            mobile: ann,
+            target: None,
+        },
+    )?;
+    for _ in 0..crate::poison::DELAY {
+        state.run_tick(0.05).await;
+        assert!(state.world.contains(prey), "nothing else hurts it");
+    }
+    state.run_tick(0.05).await;
+    assert!(!state.world.contains(prey), "the first pulse killed it");
+    let kills = state.world.species_kills(ann, "Essence_Goblin_Green");
+    assert_eq!(kills, Ok(1));
+    replays(&state)
+}
+
+/// Poison outlives whoever gave it: an explorer dead for good by the time it kills earns
+/// neither the kill nor an essence.
+#[tokio::test]
+async fn the_dead_for_good_earn_nothing_from_their_poison() -> Result<(), String> {
+    let (mut state, _rx, ann, bob) = below().await?;
+    while state.world.permadead(ann).is_none() {
+        for command in [
+            GameCommand::Strike {
+                attacker: bob,
+                defender: ann,
+                damage: 10_000,
+            },
+            GameCommand::ReviveDowned {
+                mobile: ann,
+                rescuer: bob,
+            },
+        ] {
+            let _ = state.apply_command(command);
+        }
+    }
+    for _ in 0..600 {
+        let prey = goblin(&mut state, 5)?;
+        portals::run(
+            &mut state,
+            GameCommand::Poison {
+                actor: ann,
+                mobile: prey,
+                level: 4,
+            },
+        )?;
+        state.poison_pulse(prey, 10, Some(ann), false).await;
+        assert!(!state.world.contains(prey));
+    }
+    assert_eq!(state.world.essence_drops(), []);
     Ok(())
 }
