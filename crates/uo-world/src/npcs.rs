@@ -56,20 +56,22 @@ impl NpcRole {
         }
     }
 
+    /// Every role, in the order a config error lists them.
+    pub const ALL: [Self; 8] = [
+        Self::Banker,
+        Self::Vendor,
+        Self::Healer,
+        Self::Innkeeper,
+        Self::Priest,
+        Self::TaxCollector,
+        Self::ExchangeBroker,
+        Self::GuildOfficer,
+    ];
+
     /// The role named `name` in the config.
     #[must_use]
     pub fn parse(name: &str) -> Option<Self> {
-        match name {
-            "banker" => Some(Self::Banker),
-            "vendor" => Some(Self::Vendor),
-            "healer" => Some(Self::Healer),
-            "innkeeper" => Some(Self::Innkeeper),
-            "priest" => Some(Self::Priest),
-            "tax collector" => Some(Self::TaxCollector),
-            "exchange" => Some(Self::ExchangeBroker),
-            "guild_officer" => Some(Self::GuildOfficer),
-            _ => None,
-        }
+        Self::ALL.into_iter().find(|role| role.as_str() == name)
     }
 
     /// The title shown after an NPC's name when the config gives none (`"the banker"`).
