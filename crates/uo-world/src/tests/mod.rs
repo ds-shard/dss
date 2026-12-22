@@ -19,6 +19,7 @@ mod law;
 mod metal_tiers;
 mod miasma;
 mod movement;
+mod packs;
 mod persistence;
 mod pets;
 mod physical_verbs;

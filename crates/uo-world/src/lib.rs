@@ -57,6 +57,7 @@ mod movement;
 mod npcs;
 mod packets_in;
 mod packets_out;
+mod packs;
 mod party;
 mod pets;
 mod physical_verbs;

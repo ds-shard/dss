@@ -148,6 +148,12 @@ impl ShardState {
                     _ => Ok(at),
                 }
             }
+            Ok(
+                at @ ClaimControl::PossessedBy {
+                    mobile: wearer,
+                    via_container: Some(_),
+                },
+            ) if self.carries_for(actor.serial, wearer) => Ok(at),
             Ok(ClaimControl::PossessedBy { .. }) => Err(LiftRejectReason::NotYours),
             Ok(ClaimControl::HeldOnCursor { .. } | ClaimControl::Unplaced) | Err(_) => {
                 Err(LiftRejectReason::CannotLift)
@@ -239,6 +245,9 @@ impl ShardState {
         }
         let target = if target_serial == Serial::MINUS_ONE || target_serial.raw() == 0 {
             self.ground_drop(&actor, x, y, z)
+        } else if target_serial.is_mobile() && target_serial != mobile {
+            self.pack_drop_target(mobile, target_serial)
+                .ok_or(LiftRejectReason::OutOfRange)
         } else {
             self.container_drop_target(mobile, target_serial, Point3D::new(x, y, 0))
                 .ok_or(LiftRejectReason::OutOfRange)
@@ -296,7 +305,9 @@ impl ShardState {
     }
 
     /// Whether dropping `item` at `target` would put more than [`weight::BACKPACK_MAX_WEIGHT`]
-    /// stones in `mobile`'s own backpack (RFC-0025 §2). Other containers hold any weight.
+    /// stones in `mobile`'s own backpack (RFC-0025 §2), or more than
+    /// [`crate::packs::PACK_MAX_WEIGHT`] in its pack animal's pack. Other containers hold any
+    /// weight.
     pub(crate) fn overfills_backpack(
         &self,
         mobile: Serial,
@@ -320,10 +331,11 @@ impl ShardState {
             .equipped_items(mobile)
             .unwrap_or_default()
             .contains(&(pack, Layer::Backpack));
-        wearer == mobile
-            && is_backpack
-            && weight::contents_weight(&self.world, pack) + weight::load(&self.world, item)
-                > weight::BACKPACK_MAX_WEIGHT
+        let held = weight::contents_weight(&self.world, pack) + weight::load(&self.world, item);
+        if wearer != mobile && self.carries_for(mobile, wearer) {
+            return held > crate::packs::PACK_MAX_WEIGHT;
+        }
+        wearer == mobile && is_backpack && held > weight::BACKPACK_MAX_WEIGHT
     }
 
     /// The ground tile a drop at `(x, y, z)` lands on: within [`ITEM_REACH`] of `actor`, and with

@@ -60,7 +60,7 @@ Horses, llamas and ostards are mountable (`uo_ecsr::mount_item`, ModernUO's body
 
 ## Follow-ups
 
-- Bonding, pet friends, transfer, stables, renaming (`0x75`), pack animals' packs, and a confirmation before release.
+- Bonding, pet friends, transfer, stables, renaming (`0x75`), and a confirmation before release. Pack animals' packs came with RFC-0033 (`packs.rs`).
 - Pets that get angry while being tamed, loyalty and hunger, and pets that go wild when neglected.
 - Each blow of a pet counting against its master (today only the order to attack does).
 - Animal Lore gains during taming, and creatures that take several tamers to tame.

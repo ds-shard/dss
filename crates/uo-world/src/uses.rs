@@ -806,7 +806,8 @@ impl ShardState {
             }
             if serial != own
                 && self.visible_to(session, serial).is_some()
-                && self.try_mount(session, own, serial).await
+                && (self.try_mount(session, own, serial).await
+                    || self.try_open_pack(session, own, serial).await)
             {
                 return;
             }
