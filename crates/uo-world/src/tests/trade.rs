@@ -475,6 +475,33 @@ async fn what_lies_in_an_offered_bag_is_not_used() -> Result<(), String> {
     Ok(())
 }
 
+/// An offer that is thrown away lies on the ground for both, once the trade has let go of it.
+#[tokio::test]
+async fn an_offer_thrown_on_the_ground_stays_on_both_screens() -> Result<(), String> {
+    let mut trade = BagOffer::new().await?;
+    let (_, at) = trade.state.config.spawn;
+    let throw = uo_ecsr::PhysicalAction::Throw {
+        target: trade.bag,
+        dest: Point3D::new(at.x + 1, at.y, at.z),
+    };
+    let thrown = trade.state.perform_action(trade.ann, throw).await;
+    thrown.map_err(|e| format!("{e:?}"))?;
+    trade.state.run_trades().await;
+    assert_eq!(trade.state.trades.offered_by(trade.bag), None);
+    let sent = portals::sent(&mut trade.rx);
+    for player in [portals::ANN, portals::BOB] {
+        let shown = |(to, packet): &(SessionId, ServerPacket)| match packet {
+            _ if *to != player => None,
+            ServerPacket::RemoveEntity { serial } if *serial == trade.bag => Some(false),
+            ServerPacket::WorldItem { item, .. } if item.serial == trade.bag => Some(true),
+            _ => None,
+        };
+        let last = sent.iter().rev().find_map(shown);
+        assert_eq!(last, Some(true), "{player:?}: {sent:?}");
+    }
+    Ok(())
+}
+
 /// Whatever goes into an offered bag or comes out of it, or changes there, clears both accept
 /// boxes, once.
 #[tokio::test]

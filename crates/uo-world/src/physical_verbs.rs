@@ -8,13 +8,12 @@ use std::collections::BTreeSet;
 
 use tracing::warn;
 use uo_data::{ClientData, StepOutcome};
-use uo_ecsr::{
-    CommandRejection, EcsrError, EcsrWorld, GameCommand, ItemRoot, MobileSnapshot, PhysicalAction,
-};
+use uo_ecsr::{CommandRejection, EcsrError, EcsrWorld, GameCommand, ItemRoot, PhysicalAction};
 use uo_net::SessionId;
-use uo_protocol::{ServerPacket, TargetFlags};
-use uo_types::{Direction, Facet, Point3D, Serial};
+use uo_protocol::TargetFlags;
+use uo_types::{Direction, Point3D, Serial};
 
+use crate::chemistry::Place;
 use crate::command::CommandRules;
 use crate::packets_out::can_see;
 use crate::state::ShardState;
@@ -72,29 +71,6 @@ pub(crate) fn parse_speech(text: &str) -> Option<SpokenVerb> {
         (Some("scrutinize"), None, None) => Some(SpokenVerb::Scrutinize),
         _ => None,
     }
-}
-
-/// Where a thrown target lived immediately before [`GameCommand::PerformAction`] ran.
-enum PriorThrowState {
-    Mobile {
-        in_view_before: BTreeSet<Serial>,
-        items_before: BTreeSet<Serial>,
-    },
-    GroundItem {
-        facet: Facet,
-        pos: Point3D,
-    },
-    ContainedItem {
-        container: Serial,
-        corpse_clothing: bool,
-        corpse_loc: Option<(Facet, Point3D)>,
-    },
-    WornItem {
-        wearer: MobileSnapshot,
-    },
-    HeldItem {
-        holder: SessionId,
-    },
 }
 
 /// Pure command execution entry point for [`GameCommand::PerformAction`].
@@ -484,93 +460,20 @@ impl ShardState {
         }
     }
 
-    fn capture_prior_throw(&self, target: Serial) -> Option<PriorThrowState> {
-        if target.is_mobile() {
-            return self
-                .world
-                .mobile_snapshot(target)
-                .ok()
-                .map(|snap| PriorThrowState::Mobile {
-                    in_view_before: self.others_in_view(&snap),
-                    items_before: self.items_in_view(&snap),
-                });
+    /// Shows `item`, thrown from where it was seen, on the ground where it landed. A client closes
+    /// a container that it loses.
+    async fn show_thrown_item(&mut self, item: Serial, from: Option<Place>) {
+        // The holder's cursor lets go of it once it lies there.
+        let held = matches!(from, Some(Place::Held(_)));
+        if let Some(place) = from.filter(|_| !held) {
+            self.take_off_screens(item, place).await;
         }
-        if let Ok(contained) = self.world.contained_item(target) {
-            let corpse_clothing = self
-                .world
-                .corpse_clothing(contained.container)
-                .is_ok_and(|clothing| clothing.iter().any(|&(worn, _)| worn == target));
-            let corpse_loc = corpse_clothing
-                .then(|| self.world.ground_item(contained.container).ok())
-                .flatten()
-                .map(|g| (g.facet, g.pos));
-            return Some(PriorThrowState::ContainedItem {
-                container: contained.container,
-                corpse_clothing,
-                corpse_loc,
-            });
+        for state in self.sessions.values_mut() {
+            state.open_containers.remove(&item);
         }
-        match self.world.item_root(target) {
-            Ok(ItemRoot::Ground { item, facet, pos }) if item == target => {
-                Some(PriorThrowState::GroundItem { facet, pos })
-            }
-            Ok(ItemRoot::Worn { item, mobile }) if item == target => self
-                .world
-                .mobile_snapshot(mobile)
-                .ok()
-                .map(|wearer| PriorThrowState::WornItem { wearer }),
-            Ok(ItemRoot::Held { mobile }) => self
-                .serial_to_session
-                .get(&mobile)
-                .copied()
-                .map(|holder| PriorThrowState::HeldItem { holder }),
-            _ => None,
-        }
-    }
-
-    async fn remove_prior_item_from_view(&self, target: Serial, prior: &PriorThrowState) {
-        match prior {
-            PriorThrowState::GroundItem { facet, pos } => {
-                self.remove_ground_item_from_view(*facet, *pos, target)
-                    .await;
-            }
-            PriorThrowState::ContainedItem {
-                container,
-                corpse_clothing,
-                corpse_loc,
-            } => {
-                for (&session, state) in &self.sessions {
-                    if state.open_containers.contains(container) {
-                        self.send_packet(session, ServerPacket::RemoveEntity { serial: target })
-                            .await;
-                    }
-                }
-                if *corpse_clothing && let Some((facet, pos)) = *corpse_loc {
-                    for seer in self
-                        .world
-                        .mobiles_in_range(facet, pos, crate::DEFAULT_AOI_RANGE)
-                    {
-                        let Some(&session) = self.serial_to_session.get(&seer) else {
-                            continue;
-                        };
-                        let has_it_open = self
-                            .sessions
-                            .get(&session)
-                            .is_some_and(|state| state.open_containers.contains(container));
-                        if !has_it_open {
-                            self.send_packet(
-                                session,
-                                ServerPacket::RemoveEntity { serial: target },
-                            )
-                            .await;
-                        }
-                    }
-                }
-            }
-            PriorThrowState::WornItem { wearer } => {
-                self.remove_from_viewers_of(wearer, target).await;
-            }
-            PriorThrowState::HeldItem { .. } | PriorThrowState::Mobile { .. } => {}
+        self.announce_item(item).await;
+        if let Some(place) = from.filter(|_| held) {
+            self.take_off_screens(item, place).await;
         }
     }
 
@@ -605,17 +508,27 @@ impl ShardState {
         actor: Serial,
         action: PhysicalAction,
     ) -> Result<(), CommandRejection> {
-        let prior_throw = match action {
-            PhysicalAction::Throw { target, .. } => self.capture_prior_throw(target),
+        // What a mobile that is moved had in view, and where a thrown item was seen.
+        let moved = match action {
+            PhysicalAction::Throw { target, .. } | PhysicalAction::Shove { target, .. }
+                if target.is_mobile() =>
+            {
+                let snapshot = self.world.mobile_snapshot(target).ok();
+                snapshot.map(|snap| (self.others_in_view(&snap), self.items_in_view(&snap)))
+            }
             _ => None,
         };
-        let prior_shove = match action {
-            PhysicalAction::Shove { target, .. } if target.is_mobile() => self
-                .world
-                .mobile_snapshot(target)
-                .ok()
-                .map(|snap| (self.others_in_view(&snap), self.items_in_view(&snap))),
+        let thrown_from = match action {
+            PhysicalAction::Throw { target, .. } if !target.is_mobile() => {
+                let root = self.world.item_root(target).ok();
+                root.and_then(|root| self.place_of(target, root))
+            }
             _ => None,
+        };
+        // The blow may break it, and whatever is where it lands.
+        let mut breakable = match action {
+            PhysicalAction::Throw { .. } => self.perishables(),
+            _ => Vec::new(),
         };
         let actor_session = self.serial_to_session.get(&actor).copied();
         let carried_before = matches!(action, PhysicalAction::Throw { .. })
@@ -626,46 +539,36 @@ impl ShardState {
 
         match action {
             PhysicalAction::Throw { target, .. } => {
-                if let Some(PriorThrowState::Mobile {
-                    in_view_before,
-                    items_before,
-                }) = prior_throw
-                {
+                if let Some((in_view_before, mut items_before)) = moved {
+                    // `show_losses` takes these off its screen, and shows what they held.
+                    let broken = breakable
+                        .iter()
+                        .filter(|was| !self.world.contains(was.item));
+                    for was in broken {
+                        items_before.remove(&was.item);
+                        items_before.extend(&was.held);
+                    }
                     let _ = self.interrupt_execution(target).await;
                     self.sync_forced_mobile_move(target, &in_view_before, &items_before)
                         .await;
-                } else {
-                    if let Some(prior) = &prior_throw {
-                        self.remove_prior_item_from_view(target, prior).await;
-                    }
-                    if matches!(prior_throw, Some(PriorThrowState::WornItem { .. })) {
-                        for state in self.sessions.values_mut() {
-                            state.open_containers.remove(&target);
-                        }
-                    }
-                    if self.world.contains(target) {
-                        self.announce_item(target).await;
-                    }
-                    if let Some(PriorThrowState::HeldItem { holder }) = prior_throw
-                        && self
-                            .sessions
-                            .get(&holder)
-                            .is_none_or(|s| s.client_version.container_grid_lines())
-                    {
-                        self.send_packet(holder, ServerPacket::DropAck).await;
+                } else if self.world.contains(target) {
+                    self.show_thrown_item(target, thrown_from).await;
+                    // It may break the very container that it was thrown out of.
+                    for was in &mut breakable {
+                        was.held.retain(|&item| item != target);
                     }
                     if let (Some(session), Some(before)) = (actor_session, carried_before) {
-                        let was_worn =
-                            matches!(prior_throw, Some(PriorThrowState::WornItem { .. }));
+                        let was_worn = matches!(thrown_from, Some(Place::Worn(_)));
                         if was_worn || crate::weight::carried(&self.world, actor) != before {
                             self.send_status(session, actor, actor).await;
                         }
                     }
                 }
+                self.show_losses(breakable).await;
             }
             PhysicalAction::Shove { target, .. } => {
                 let _ = self.interrupt_execution(target).await;
-                if let Some((in_view_before, items_before)) = prior_shove {
+                if let Some((in_view_before, items_before)) = moved {
                     self.sync_forced_mobile_move(target, &in_view_before, &items_before)
                         .await;
                 }
