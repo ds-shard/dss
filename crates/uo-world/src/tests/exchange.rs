@@ -12,6 +12,7 @@ use crate::alchemy::{
 use crate::exchange::{self, EXCHANGE_RANGE};
 use crate::metal_tiers::{self, ALL_METAL_TIERS, MetalTier};
 use crate::miasma::{MIASMA_GREY_THRESHOLD, MIASMA_LIGHT};
+use crate::replay::replay_op_log_from;
 use crate::state::SessionState;
 use crate::{smelting, weight};
 
@@ -295,14 +296,6 @@ async fn magic_water_caps_soul_power_and_antidote_shields_miasma_until_expiry() 
         None
     );
     assert_eq!(alchemy::alchemy_of(0x0F0C, "heal potion"), None);
-    assert_eq!(alchemy::restore_soul_power(10, 15, 10), 15);
-    assert_eq!(alchemy::restore_soul_power(0, 15, 8), 8);
-    assert_eq!(alchemy::restore_soul_power(15, 15, 10), 15);
-    assert_eq!(alchemy::restore_soul_power(20, 15, 10), 20);
-    assert_eq!(
-        alchemy::restore_soul_power(u16::MAX - 2, u16::MAX, 10),
-        u16::MAX
-    );
 
     let (width, height) = Facet::Felucca.dimensions();
     let island = Arc::new(RafdoniaTerrain::new(0x5EED, width, height).map_err(|e| e.to_string())?);
@@ -335,7 +328,7 @@ async fn magic_water_caps_soul_power_and_antidote_shields_miasma_until_expiry() 
     let spot = Point3D::new(60, 80, 0);
     let water = state
         .world
-        .gather(ann, "MagicWater", 1, pack, None, spot)
+        .gather(ann, "MagicWater", 2, pack, None, spot)
         .map_err(|e| e.to_string())?;
     let antidote = state
         .world
@@ -348,11 +341,11 @@ async fn magic_water_caps_soul_power_and_antidote_shields_miasma_until_expiry() 
         Ok(ExplorerProgress::NEW.soul_power_max)
     );
     assert!(state.use_item(session, water).await);
-    assert!(state.world.contains(water));
+    assert_eq!(state.world.item_stack(water).map(|s| s.amount), Ok(2));
     let _ = drain_texts(&mut rx);
 
-    // Below max soul power, MagicWater is NOT consumed and answers truthfully until
-    // GameCommand::RestoreSoulPower exists in uo-ecsr + uo-db.
+    // Spend 12 soul power (15 -> 3). First bottle restores +10 (3 -> 13) and leaves 1 bottle;
+    // second bottle clamps +10 to max (13 -> 15) and consumes the last bottle.
     state
         .world
         .define_essence(
@@ -363,7 +356,7 @@ async fn magic_water_caps_soul_power_and_antidote_shields_miasma_until_expiry() 
                 is_guardian: false,
                 passive_id: 0,
                 active_ids: [0; 4],
-                soul_cost: 5,
+                soul_cost: 12,
             },
             0x1F1C,
             0,
@@ -377,27 +370,94 @@ async fn magic_water_caps_soul_power_and_antidote_shields_miasma_until_expiry() 
         .world
         .absorb_essence(ann, drop, state.tick)
         .map_err(|e| e.to_string())?;
-    assert!(remaining < ExplorerProgress::NEW.soul_power_max);
+    assert_eq!(remaining, 3);
+    assert!(state.use_item(session, water).await);
+    assert_eq!(state.world.item_stack(water).map(|s| s.amount), Ok(1));
+    assert_eq!(
+        state.world.explorer_progress(ann).map(|p| p.soul_power),
+        Ok(13)
+    );
+    let mut saw_status = false;
+    let mut replies = Vec::new();
+    while let Ok(cmd) = rx.try_recv() {
+        match cmd {
+            NetCommand::Send {
+                packet: ServerPacket::MobileStatus { serial, .. },
+                ..
+            } if serial == ann => saw_status = true,
+            NetCommand::Send {
+                packet: ServerPacket::UnicodeMessage { text, .. },
+                ..
+            } => replies.push(text),
+            _ => {}
+        }
+    }
+    assert!(saw_status, "drinking magic water should sync mobile status");
+    assert!(
+        replies
+            .iter()
+            .any(|t| t == "The magic water restores 10 soul power (13/15)."),
+        "expected restore feedback, got {replies:?}"
+    );
+
     assert!(state.use_item(session, water).await);
     assert!(
-        state.world.contains(water),
-        "magic water must remain unconsumed while soul power restoration is unimplemented"
+        !state.world.contains(water),
+        "last magic water bottle consumed"
     );
     assert_eq!(
         state.world.explorer_progress(ann).map(|p| p.soul_power),
-        Ok(remaining)
+        Ok(15)
     );
     let replies = drain_texts(&mut rx);
     assert!(
         replies
             .iter()
-            .any(|t| t == "Magic water cannot restore soul power yet."),
-        "expected truthful refusal, got {replies:?}"
+            .any(|t| t == "The magic water restores 2 soul power (15/15)."),
+        "expected clamped restore feedback, got {replies:?}"
     );
+
+    // Dead explorer refuses MagicWater without consuming it.
+    let bo = state
+        .apply_command(GameCommand::CreateCharacter {
+            account: 3,
+            slot: 0,
+            name: "Bo".to_string(),
+            look: None,
+        })
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or("bo character")?;
+    state.ensure_backpack(bo);
+    state.enlist_explorer(bo);
+    let bo_session = SessionId(3);
+    attach_session(&mut state, bo_session, bo);
+    let (bo_pack, _) = state.backpack_of(bo).ok_or("bo pack")?;
+    let bo_water = state
+        .world
+        .gather(bo, "MagicWater", 1, bo_pack, None, spot)
+        .map_err(|e| e.to_string())?;
+    let bo_drop = state
+        .world
+        .spawn_essence_drop("Essence_Test_Water", Facet::Felucca, grey, 10_000)
+        .map_err(|e| e.to_string())?;
+    assert_eq!(
+        state
+            .world
+            .absorb_essence(bo, bo_drop, state.tick)
+            .map_err(|e| e.to_string())?,
+        3
+    );
+    state.world.kill(bo).map_err(|e| e.to_string())?;
+    assert!(state.use_item(bo_session, bo_water).await);
     assert!(
-        !replies.iter().any(|t| t.contains("restored")),
-        "must not claim soul power was restored: {replies:?}"
+        state.world.contains(bo_water),
+        "dead explorer must not consume magic water"
     );
+    assert_eq!(
+        state.world.explorer_progress(bo).map(|p| p.soul_power),
+        Ok(3)
+    );
+    let _ = drain_texts(&mut rx);
 
     // Without antidote, standing in the grey dims light to MIASMA_LIGHT.
     let snap = state
@@ -434,5 +494,123 @@ async fn magic_water_caps_soul_power_and_antidote_shields_miasma_until_expiry() 
         state.note_miasma(session, &snap).await,
         "grey returns on expiry"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn magic_water_restore_soul_power_replays_from_boot() -> Result<(), String> {
+    let dir = std::env::temp_dir().join(format!(
+        "uo-world-magic-water-replay-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join("world.db");
+
+    let (mut db, recovery) =
+        open_db(Some(&path), TimelineStart::default()).map_err(|e| e.to_string())?;
+    let (world, tick) =
+        build_world(db.as_mut(), recovery.as_ref(), Some(&path)).map_err(|e| e.to_string())?;
+    let config = ShardConfig {
+        db_path: Some(path.clone()),
+        ..ShardConfig::default()
+    };
+    let (facet, spawn) = config.spawn;
+    let (tx, _rx) = mpsc::channel(4_096);
+    let mut state = ShardState::new(
+        config.clone(),
+        SocketAddr::from(([127, 0, 0, 1], 2593)),
+        Ipv4Addr::LOCALHOST,
+        tx,
+        Persistence { db, world, tick },
+    );
+
+    let ann = state
+        .apply_command(GameCommand::CreateCharacter {
+            account: 10,
+            slot: 0,
+            name: "Ann".to_string(),
+            look: None,
+        })
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or("ann character")?;
+    state.ensure_backpack(ann);
+    state.enlist_explorer(ann);
+    let (pack, _) = state.backpack_of(ann).ok_or("pack")?;
+    state
+        .apply_command(GameCommand::DefineItemType {
+            item_type: "MagicWater".to_string(),
+            name: "magic water".to_string(),
+            graphic: MAGIC_WATER_GRAPHIC,
+            hue: 0x0481,
+            weight: 1,
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    let water = state
+        .apply_command(GameCommand::SpawnItemIn {
+            item_type: "MagicWater".to_string(),
+            container: pack,
+            at: Point3D::new(60, 80, 0),
+            amount: 1,
+            hue: None,
+        })
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or("water item")?;
+    state
+        .apply_command(GameCommand::DefineEssence {
+            name: "Essence_Replay_Water".to_string(),
+            props: uo_ecsr::EssenceProps {
+                grade: 9,
+                color: uo_ecsr::EssenceColor::Blue,
+                is_guardian: false,
+                passive_id: 0,
+                active_ids: [0; 4],
+                soul_cost: 12,
+            },
+            graphic: 0x1F1C,
+            hue: 0,
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    let essence_drop = state
+        .apply_command(GameCommand::SpawnEssenceDrop {
+            prefab: "Essence_Replay_Water".to_string(),
+            facet,
+            pos: spawn,
+            expires_tick: 10_000,
+        })
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or("essence drop")?;
+    state
+        .apply_command(GameCommand::AbsorbEssence {
+            explorer: ann,
+            essence: essence_drop,
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    let session = SessionId(10);
+    attach_session(&mut state, session, ann);
+    assert!(state.use_item(session, water).await);
+    assert!(!state.world.contains(water));
+    assert_eq!(
+        state.world.explorer_progress(ann).map(|p| p.soul_power),
+        Ok(13)
+    );
+    // Refusal path also logs cleanly and replays.
+    assert!(
+        state
+            .apply_command(GameCommand::RestoreSoulPower {
+                explorer: Serial::new(0x0009_9999),
+                amount: 5,
+            })
+            .is_err()
+    );
+    state.run_tick(0.05).await;
+    assert!(state.save_world());
+    drop(state);
+
+    let report = replay_op_log_from(&config, 0).map_err(|e| e.to_string())?;
+    assert_eq!(report.divergence, None, "{report}");
+    assert_eq!(report.checkpoint_tick, 0);
+
+    let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }

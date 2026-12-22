@@ -72,6 +72,12 @@ pub enum DungeonRefusal {
     /// The mobile is already an explorer.
     #[error("{0} is already an explorer")]
     AlreadyExplorer(Serial),
+    /// The mobile is not an explorer.
+    #[error("{0} is not an explorer")]
+    NotAnExplorer(Serial),
+    /// The explorer already holds full soul power.
+    #[error("{0} has full soul power")]
+    SoulPowerFull(Serial),
     /// The explorer already holds every knockout charge it can.
     #[error("{0} has every knockout charge")]
     ChargesFull(Serial),
@@ -597,6 +603,32 @@ impl EcsrWorld {
         progress.xp = progress.xp.saturating_add(xp);
         self.set_component(explorer, id, SnapshotComponent::ExplorerProgress(progress));
         Ok(progress.xp)
+    }
+
+    /// Restores up to `amount` soul power to `explorer`, clamped to its `soul_power_max`
+    /// (RFC-0033 §3.1, §7 front 15). Returns its soul power after.
+    ///
+    /// # Errors
+    /// An error if `explorer` is not a mobile, cannot act (ghost, downed or dead for good),
+    /// does not own [`ExplorerProgress`], or already holds full soul power.
+    pub fn restore_soul_power(&mut self, explorer: Serial, amount: u16) -> Result<u16, EcsrError> {
+        let id = self.require_standing(explorer)?;
+        if !self.is_explorer(explorer) {
+            return Err(DungeonRefusal::NotAnExplorer(explorer).into());
+        }
+        let mut progress = self.explorer_progress(explorer)?;
+        if progress.soul_power >= progress.soul_power_max {
+            return Err(DungeonRefusal::SoulPowerFull(explorer).into());
+        }
+        let next = progress
+            .soul_power
+            .saturating_add(amount)
+            .min(progress.soul_power_max);
+        if next != progress.soul_power {
+            progress.soul_power = next;
+            self.set_component(explorer, id, SnapshotComponent::ExplorerProgress(progress));
+        }
+        Ok(progress.soul_power)
     }
 
     /// What the explorer queries say about `serial`, for [`Self::query_view`].
@@ -1179,5 +1211,97 @@ mod tests {
             }
         }
         assert_eq!(world.census().tables, tables);
+    }
+
+    #[test]
+    fn restore_soul_power_clamps_and_refuses_invalid_states() {
+        let (mut world, m) = world_with(&["Ann", "Bo", "Cy", "Di"]);
+        let (ann, bo, cy, di) = (m[0], m[1], m[2], m[3]);
+
+        // Missing or non-mobile serial is refused.
+        let missing = Serial::new(0x0009_9999);
+        assert!(world.restore_soul_power(missing, 5).is_err());
+
+        // Without ExplorerProgress, refused with NotAnExplorer.
+        assert_eq!(
+            refusal(world.restore_soul_power(ann, 5).expect_err("not enlisted")),
+            DungeonRefusal::NotAnExplorer(ann)
+        );
+
+        // Full soul power is refused with SoulPowerFull.
+        world.enlist_explorer(ann).expect("enlist ann");
+        assert_eq!(
+            refusal(
+                world
+                    .restore_soul_power(ann, 5)
+                    .expect_err("full soul power")
+            ),
+            DungeonRefusal::SoulPowerFull(ann)
+        );
+
+        // Spend soul power by absorbing an essence, then restore partially and clamped to max.
+        world
+            .define_essence(
+                "Essence_Soul_Test",
+                crate::components::EssenceProps {
+                    grade: 9,
+                    color: crate::components::EssenceColor::Blue,
+                    is_guardian: false,
+                    passive_id: 0,
+                    active_ids: [0; 4],
+                    soul_cost: 12,
+                },
+                0x1F1C,
+                0,
+            )
+            .expect("define essence");
+        let drop = world
+            .spawn_essence_drop(
+                "Essence_Soul_Test",
+                Facet::Felucca,
+                Point3D::new(1495, 1629, 10),
+                1_000,
+            )
+            .expect("spawn essence drop");
+        assert_eq!(world.absorb_essence(ann, drop, 10), Ok(3));
+        assert_eq!(world.restore_soul_power(ann, 0), Ok(3));
+        assert_eq!(world.restore_soul_power(ann, 5), Ok(8));
+        assert_eq!(world.restore_soul_power(ann, 10), Ok(15));
+        assert_eq!(
+            refusal(world.restore_soul_power(ann, 1).expect_err("full again")),
+            DungeonRefusal::SoulPowerFull(ann)
+        );
+
+        // Ghost (Dead) is refused.
+        world.enlist_explorer(bo).expect("enlist bo");
+        world.kill(bo).expect("kill bo");
+        assert!(matches!(
+            world.restore_soul_power(bo, 5),
+            Err(EcsrError::Dead(s)) if s == bo
+        ));
+
+        // Downed is refused.
+        world.enlist_explorer(cy).expect("enlist cy");
+        world.knock_out(cy, None, 10, 100).expect("knock out cy");
+        assert_eq!(
+            refusal(world.restore_soul_power(cy, 5).expect_err("downed cy")),
+            DungeonRefusal::Downed(cy)
+        );
+
+        // Permadead is refused.
+        world.enlist_explorer(di).expect("enlist di");
+        for i in 0..KNOCKOUT_CHARGES_DEFAULT {
+            let now = u64::from(i) * 10;
+            world.knock_out(di, None, now, now).expect("fall");
+            world.revive_downed(di, di, now).expect("wake");
+        }
+        assert_eq!(
+            world.knock_out(di, None, 99, 99).expect("permadead"),
+            KnockoutOutcome::Permadead
+        );
+        assert_eq!(
+            refusal(world.restore_soul_power(di, 5).expect_err("permadead di")),
+            DungeonRefusal::Permadead(di)
+        );
     }
 }

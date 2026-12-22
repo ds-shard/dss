@@ -58,7 +58,7 @@ mod labyrinth;
 mod physical_verbs;
 mod sql;
 
-use encode::encode_command;
+use encode::Row;
 pub(crate) use facts::RelationJson;
 use facts::{decode_fact, encode_fact};
 
@@ -1838,32 +1838,6 @@ fn read_position(row: &rusqlite::Row<'_>, context: OpContext) -> Result<(u64, u3
     ))
 }
 
-/// One `ops` row ready to insert.
-struct Row {
-    kind: i64,
-    payload: Vec<u8>,
-    /// Whether the row is a fact caused by the command written just before it.
-    caused: bool,
-}
-
-impl Row {
-    fn fact(fact: &Fact, caused: bool) -> Result<Self, DbError> {
-        Ok(Self {
-            kind: OpKind::of(fact).code(),
-            payload: encode_fact(fact)?,
-            caused,
-        })
-    }
-
-    fn command(record: &CommandRecord) -> Result<Self, DbError> {
-        Ok(Self {
-            kind: CommandKind::of(&record.command).code(),
-            payload: encode_command(record)?,
-            caused: false,
-        })
-    }
-}
-
 /// Names one `ops` row in error messages.
 #[derive(Debug, Clone, Copy)]
 struct OpContext(i64);
@@ -2988,7 +2962,8 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
         | CommandKind::RecordFirstKill
         | CommandKind::CountSpeciesKill
         | CommandKind::AwardAchievement
-        | CommandKind::EnlistExplorer) => explorers::decode(kind, payload, context)?,
+        | CommandKind::EnlistExplorer
+        | CommandKind::RestoreSoulPower) => explorers::decode(kind, payload, context)?,
         kind @ (CommandKind::StartLabyrinthCycle
         | CommandKind::SetPortalState
         | CommandKind::EnterPortal

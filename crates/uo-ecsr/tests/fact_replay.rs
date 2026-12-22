@@ -8,8 +8,8 @@
 
 use uo_ecsr::{
     Body, ClaimRecord, CollectiveRole, Creature, CrisisStage, DocumentPlacement, EcsrWorld, Fact,
-    Hue, MindTier, Name, PetOrder, RelationKind, SkillValue, Skills, SnapshotComponent,
-    SocialRelation, Stats, Temper, Weight,
+    Hue, MindTier, Name, NarrowPassage, PetOrder, RelationKind, SkillValue, Skills,
+    SnapshotComponent, SocialRelation, Stats, Temper, Weight,
 };
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock, Stat};
 
@@ -80,7 +80,7 @@ fn step(
         1 => item,
         _ => social,
     };
-    match rng.below(64) {
+    match rng.below(67) {
         0 => {
             let prefab = rng.pick(&[None, Some("Human"), Some("NoSuchPrefab")]);
             let body = rng.pick(&[None, Some(0x0009u16)]);
@@ -547,8 +547,15 @@ fn step(
             // (RFC-0033): components and non-fragmenting pairs to prefabs.
             let now = u64::try_from(rng.below(4_000)).unwrap_or(0);
             let species = rng.pick(&["Human", "IronLongsword", "NoSuchPrefab"]);
-            match rng.below(8) {
+            match rng.below(9) {
                 7 => w.enlist_explorer(mobile).is_ok(),
+                8 => {
+                    let amount = rng.pick(&[0u16, 5, 20]);
+                    let before = w.explorer_progress(mobile).map(|p| p.soul_power).ok();
+                    w.restore_soul_power(mobile, amount)
+                        .ok()
+                        .is_some_and(|after| Some(after) != before)
+                }
                 0 => {
                     let cause = rng.pick(&[None, Some(mobile2)]);
                     let wake = now + u64::try_from(rng.below(1_000)).unwrap_or(0);
@@ -648,6 +655,81 @@ fn step(
                 items.retain(|s| w.contains(*s));
             }
             ok
+        }
+        64 => {
+            // BodyScale clamps to 50..=250; out-of-range inputs still emit the clamped component.
+            let scale = rng.pick(&[0u16, 40, 70, 100, 135, 136, 180, 300]);
+            w.set_body_scale(mobile, scale).is_ok()
+        }
+        65 => {
+            // NarrowPassage lives on non-wire social entities carrying (InFacet, _).
+            if rng.below(3) != 0 {
+                let facet = rng.pick(&FACETS);
+                let origin = tile(rng);
+                let w_span = u16::try_from(rng.below(4)).unwrap_or(0);
+                let h_span = u16::try_from(rng.below(4)).unwrap_or(0);
+                let passage = NarrowPassage::rect(
+                    origin.x,
+                    origin.y,
+                    origin.x.saturating_add(w_span),
+                    origin.y.saturating_add(h_span),
+                );
+                match w.mark_narrow_passage(facet, passage) {
+                    Ok(serial) => {
+                        socials.push(serial);
+                        true
+                    }
+                    Err(_) => false,
+                }
+            } else {
+                let passages = w.narrow_passages();
+                let target = if passages.is_empty() || rng.below(5) == 0 {
+                    Serial::new(0xFFFF_0000)
+                } else {
+                    passages[rng.below(passages.len())].0
+                };
+                let ok = w.remove_narrow_passage(target).is_ok();
+                if ok {
+                    socials.retain(|&s| s != target);
+                }
+                ok
+            }
+        }
+        66 => {
+            // Physical verbs Phase A: Throw (item & mobile), Shove, Scrutinize (RFC-0041 §3).
+            match rng.below(3) {
+                0 => {
+                    let target = if rng.below(2) == 0 { item } else { mobile2 };
+                    let dest = match w.mobile_snapshot(mobile) {
+                        Ok(snap) => {
+                            let dx = rng.pick(&[0u16, 1, 2, 3]);
+                            let dy = rng.pick(&[0u16, 1, 2]);
+                            Point3D::new(
+                                snap.pos.x.saturating_add(dx),
+                                snap.pos.y.saturating_add(dy),
+                                snap.pos.z,
+                            )
+                        }
+                        Err(_) => tile(rng),
+                    };
+                    let tick = u64::try_from(rng.below(10_000)).unwrap_or(0);
+                    let ok = w.throw_target(mobile, target, dest, tick).is_ok();
+                    if ok {
+                        items.retain(|s| w.contains(*s));
+                        mobiles.retain(|s| w.contains(*s));
+                    }
+                    ok
+                }
+                1 => {
+                    let dir = rng.pick(&DIRECTIONS);
+                    w.shove_target(mobile, mobile2, dir).is_ok()
+                }
+                _ => {
+                    let target = if rng.below(2) == 0 { item } else { mobile2 };
+                    let _ = w.scrutinize_target(mobile, target);
+                    false
+                }
+            }
         }
         _ => {
             let name = rng.pick(&["Gold", "Gem", "IronLongsword", "Human", "Nothing"]);
@@ -1700,4 +1782,150 @@ fn a_guest_leaves_with_all_it_wears_and_its_mount_stays_behind() {
 
     let replayed = replay(&start, &w.drain_facts());
     assert_eq!(replayed.snapshot(), w.snapshot());
+}
+
+#[test]
+fn body_scale_narrow_passage_and_physical_verbs_replay_identically() {
+    use uo_ecsr::EcsrError;
+    use uo_types::{BODY_SCALE_DEFAULT, BODY_SCALE_MAX, BODY_SCALE_MIN};
+
+    let mut w = EcsrWorld::new();
+    w.set_fact_recording(true);
+    let start = w.snapshot();
+    let origin = Point3D::new(100, 100, 0);
+
+    let giant = w
+        .spawn_mobile("Giant", Some("Human"), Facet::Felucca, origin, None)
+        .expect("giant");
+    let goblin = w
+        .spawn_mobile("Goblin", Some("Human"), Facet::Felucca, origin, None)
+        .expect("goblin");
+    let flask = w
+        .spawn_ground_item("oil_flask", Facet::Felucca, origin, 1, None)
+        .expect("oil flask");
+    let chest = w
+        .spawn_ground_item("oak_chest", Facet::Felucca, origin, 1, None)
+        .expect("oak chest");
+
+    // BodyScale defaults and clamping (50..=250).
+    assert_eq!(w.body_scale(giant).pct(), BODY_SCALE_DEFAULT);
+    assert_eq!(
+        w.set_body_scale(giant, 300).expect("clamp high").pct(),
+        BODY_SCALE_MAX
+    );
+    assert_eq!(
+        w.set_body_scale(goblin, 20).expect("clamp low").pct(),
+        BODY_SCALE_MIN
+    );
+    assert_eq!(w.set_body_scale(giant, 180).expect("giant").pct(), 180);
+    assert_eq!(w.set_body_scale(goblin, 70).expect("goblin").pct(), 70);
+    w.set_stats(
+        giant,
+        Stats {
+            str_val: 100,
+            dex_val: 50,
+            int_val: 25,
+        },
+    )
+    .expect("giant stats");
+
+    // NarrowPassage is a non-wire entity that blocks only giants (>135).
+    let passage_rect = NarrowPassage::rect(102, 100, 103, 100);
+    let passage = w
+        .mark_narrow_passage(Facet::Felucca, passage_rect)
+        .expect("mark narrow passage");
+    assert!(w.is_narrow_passage(Facet::Felucca, Point3D::new(102, 100, 0)));
+    assert!(
+        !w.items_in_range(Facet::Felucca, origin, 5)
+            .contains(&passage)
+    );
+    w.set_mobile_position(giant, Facet::Felucca, Point3D::new(101, 100, 0))
+        .expect("stage giant");
+    w.move_mobile(giant, Direction::East, false)
+        .expect("face east");
+    assert!(matches!(
+        w.move_mobile(giant, Direction::East, false),
+        Err(EcsrError::NarrowPassageBlocked(s)) if s == giant
+    ));
+    w.set_mobile_position(giant, Facet::Felucca, origin)
+        .expect("return giant");
+
+    // Throw brittle oil_flask (shatters via Kinetic stimulus) and sturdy oak_chest.
+    let flask_dest = Point3D::new(101, 102, 0);
+    let item_throw = w
+        .throw_target(giant, flask, flask_dest, 10)
+        .expect("throw item");
+    assert!(!item_throw.is_mobile);
+    assert_eq!(item_throw.to, flask_dest);
+    assert!(item_throw.stimulus.entities_affected >= 1);
+    assert!(!w.contains(flask), "brittle oil_flask shatters on impact");
+    let chest_dest = Point3D::new(100, 102, 0);
+    w.throw_target(giant, chest, chest_dest, 10)
+        .expect("throw chest");
+    assert!(w.contains(chest), "oak_chest survives impact");
+
+    let goblin_dest = Point3D::new(101, 100, 0);
+    let mob_throw = w
+        .throw_target(giant, goblin, goblin_dest, 11)
+        .expect("throw mobile");
+    assert!(mob_throw.is_mobile);
+    assert_eq!(mob_throw.to, goblin_dest);
+
+    // Shove mobile one tile south, and with an explicit resolved Z dest; reject giant into passage.
+    let shove_south = w
+        .shove_target(giant, goblin, Direction::South)
+        .expect("shove south");
+    assert_eq!(shove_south.to, Point3D::new(101, 101, 0));
+    let shove_z = w
+        .shove_target_to(
+            giant,
+            goblin,
+            Direction::North,
+            Some(Point3D::new(101, 100, 5)),
+        )
+        .expect("shove with resolved Z");
+    assert_eq!(shove_z.to, Point3D::new(101, 100, 5));
+
+    // Scrutinize is read-only (emits no facts) and reports identical traits after replay.
+    let facts_before_scrutinize = w.drain_facts();
+    assert!(!facts_before_scrutinize.is_empty());
+    let mob_report = w
+        .scrutinize_target(giant, goblin)
+        .expect("scrutinize goblin");
+    let item_report = w.scrutinize_target(giant, chest).expect("scrutinize chest");
+    assert!(w.drain_facts().is_empty(), "scrutinize must not emit facts");
+    assert_eq!(mob_report.body_scale, Some(70));
+    assert!(item_report.material_summary.is_some());
+
+    // Replay checkpoint WITH narrow passage active matches live snapshot and every query.
+    let mid_replay = replay(&start, &facts_before_scrutinize);
+    assert_same_world(&w, &mid_replay, "scale/passage/verbs before removal");
+    assert_same_world(
+        &w,
+        &EcsrWorld::from_snapshot(&w.snapshot()).expect("restore"),
+        "restored scale/passage/verbs",
+    );
+    assert_eq!(mid_replay.body_scale(giant).pct(), 180);
+    assert_eq!(mid_replay.body_scale(goblin).pct(), 70);
+    assert_eq!(mid_replay.narrow_passages(), w.narrow_passages());
+    assert_eq!(
+        mid_replay
+            .scrutinize_target(giant, goblin)
+            .expect("replayed scrutinize goblin"),
+        mob_report
+    );
+    assert_eq!(
+        mid_replay
+            .scrutinize_target(giant, chest)
+            .expect("replayed scrutinize chest"),
+        item_report
+    );
+
+    // Removing the NarrowPassage replays identically and unblocks movement into that tile.
+    let before_remove = w.snapshot();
+    w.remove_narrow_passage(passage).expect("remove passage");
+    assert!(!w.is_narrow_passage(Facet::Felucca, Point3D::new(102, 100, 0)));
+    let after_remove = replay(&before_remove, &w.drain_facts());
+    assert_same_world(&w, &after_remove, "after narrow passage removal");
+    assert!(after_remove.narrow_passages().is_empty());
 }

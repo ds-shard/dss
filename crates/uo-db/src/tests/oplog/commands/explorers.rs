@@ -131,5 +131,27 @@ pub(super) fn cases() -> Vec<Case> {
             kind: 307,
             payload: r#"{"mobile":"0x00000001","result":"ok"}"#,
         },
+        Case {
+            record: record(
+                GameCommand::RestoreSoulPower {
+                    explorer: mobile,
+                    amount: 10,
+                },
+                Ok(()),
+            ),
+            kind: 308,
+            payload: r#"{"explorer":"0x00000001","amount":10,"result":"ok"}"#,
+        },
+        Case {
+            record: record(
+                GameCommand::RestoreSoulPower {
+                    explorer: mobile,
+                    amount: 10,
+                },
+                Err(CommandRejection::Failed),
+            ),
+            kind: 308,
+            payload: r#"{"explorer":"0x00000001","amount":10,"result":"failed"}"#,
+        },
     ]
 }
