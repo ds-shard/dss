@@ -107,13 +107,17 @@ impl ShardState {
                 )
                 .await;
 
-                if self
-                    .take_portal(session, serial, &snapshot, &in_view_before, &items_before)
-                    .await
+                // A turn is a move too, and whom a floor expels stands where a portal opens.
+                if pos_before.map(|(_, pos)| pos) != Some(snapshot.pos)
+                    && self
+                        .take_portal(session, serial, &snapshot, &in_view_before, &items_before)
+                        .await
                 {
                     return;
                 }
-                if let Some(teleporter) = teleporters::at(snapshot.facet, snapshot.pos) {
+                if self.britannia_travels()
+                    && let Some(teleporter) = teleporters::at(snapshot.facet, snapshot.pos)
+                {
                     self.take_teleporter(
                         session,
                         serial,
@@ -183,7 +187,8 @@ impl ShardState {
 
     /// Shows `serial`'s player and everyone around where a command just moved it from `from`:
     /// the map change, the player redrawn, the mobiles and items in view, light, music and
-    /// weather. `in_view_before` and `items_before` are from before the move.
+    /// weather. `in_view_before` and `items_before` are from before the move. A client forgets
+    /// every mobile when its map changes, so whoever came along from the same view is new to it.
     pub(crate) async fn show_arrival(
         &mut self,
         session: SessionId,
@@ -209,7 +214,13 @@ impl ShardState {
             .await;
         }
         self.send_draw_game_player(session, &snapshot).await;
-        self.announce_move(serial, in_view_before).await;
+        if from.map(|(facet, _)| facet) == Some(snapshot.facet) {
+            self.announce_move(serial, in_view_before).await;
+        } else {
+            let here = self.others_in_view(&snapshot);
+            let left_behind = in_view_before.difference(&here).copied().collect();
+            self.announce_move(serial, &left_behind).await;
+        }
         self.close_bank_if_far(session, serial).await;
         self.refresh_items_in_view(session, items_before, &snapshot)
             .await;

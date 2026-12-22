@@ -15,6 +15,8 @@ use crate::state::ShardState;
 
 /// How far from the floor-1 home a player arrives (`random_arrival`), in tiles.
 const ARRIVAL_SPREAD: u16 = 8;
+/// How many tiles are tried for one the player can stand on.
+const ARRIVAL_DRAWS: u64 = 32;
 
 /// A player about to be moved, as it stood: its session, its place and what it saw.
 pub(crate) struct Leaving {
@@ -26,8 +28,15 @@ pub(crate) struct Leaving {
 }
 
 impl ShardState {
-    /// Opens the next cycle when the shard has a plaza and no cycle runs, and tells the players
-    /// in the world that the Blue portal stands open.
+    /// Whether Britannia's public moongates and teleporters stand in this world. A shard that
+    /// plays the Labyrinth borrows a map of Britannia for its first floor, not the ways out of
+    /// it (RFC-0033 §2.2: nobody leaves but by the floor's end).
+    pub(crate) fn britannia_travels(&self) -> bool {
+        self.config.labyrinth.is_none()
+    }
+
+    /// Opens the next cycle when the shard has a plaza and no cycle runs, shows its portals to
+    /// whoever is near, and tells the players in the world that the Blue portal stands open.
     pub(crate) async fn run_labyrinth(&mut self) {
         let Some(plaza) = self.config.labyrinth else {
             return;
@@ -50,6 +59,9 @@ impl ShardState {
             red_at: plaza.red_at,
         });
         if opened.is_ok() {
+            for (gate, _) in self.world.portal_gates() {
+                self.announce_item(gate).await;
+            }
             let players: Vec<Serial> = self.serial_to_session.keys().copied().collect();
             for player in players {
                 self.tell_mobile(
@@ -79,18 +91,7 @@ impl ShardState {
         else {
             return false;
         };
-        let roll = mix(u64::from(serial.raw()) ^ self.tick);
-        let spread = i32::from(ARRIVAL_SPREAD);
-        let offset = |bits: u64| {
-            i32::try_from(bits % u64::from(2 * ARRIVAL_SPREAD + 1)).unwrap_or(0) - spread
-        };
-        let along =
-            |base: u16, delta: i32| u16::try_from((i32::from(base) + delta).max(0)).unwrap_or(base);
-        let dest_pos = Point3D::new(
-            along(FLOOR1_HOME.x, offset(roll)),
-            along(FLOOR1_HOME.y, offset(roll >> 16)),
-            FLOOR1_HOME.z,
-        );
+        let dest_pos = self.arrival(serial);
         let from = Some((snapshot.facet, snapshot.pos));
         if self
             .apply_command(GameCommand::EnterPortal {
@@ -110,6 +111,51 @@ impl ShardState {
         true
     }
 
+    /// Where `mobile` arrives on the first floor: a tile it can stand on near [`FLOOR1_HOME`],
+    /// drawn from this tick, or its home when [`ARRIVAL_DRAWS`] draws find none.
+    fn arrival(&self, mobile: Serial) -> Point3D {
+        let spread = i32::from(ARRIVAL_SPREAD);
+        let near = |base: u16, bits: u64| {
+            let delta = i32::try_from(bits % u64::from(2 * ARRIVAL_SPREAD + 1)).unwrap_or(0);
+            u16::try_from((i32::from(base) + delta - spread).max(0)).unwrap_or(base)
+        };
+        let Some(floor) = uo_ecsr::floor_facet(1) else {
+            return FLOOR1_HOME;
+        };
+        (0..ARRIVAL_DRAWS)
+            .find_map(|draw| {
+                let roll = mix(u64::from(mobile.raw()) ^ mix(self.tick ^ draw));
+                let (x, y) = (near(FLOOR1_HOME.x, roll), near(FLOOR1_HOME.y, roll >> 16));
+                let z = match self.config.terrain.as_deref() {
+                    Some(terrain) => terrain.walk_height(floor, x, y, FLOOR1_HOME.z).ok()?,
+                    None => Some(FLOOR1_HOME.z),
+                };
+                z.map(|z| Point3D::new(x, y, z))
+            })
+            .unwrap_or(FLOOR1_HOME)
+    }
+
+    /// The portals that stand now, with where they stand.
+    pub(crate) fn portals_standing(&self) -> Vec<(Serial, Facet, Point3D)> {
+        self.world
+            .portal_gates()
+            .into_iter()
+            .filter_map(|(gate, _)| {
+                let ground = self.world.ground_item(gate).ok()?;
+                Some((gate, ground.facet, ground.pos))
+            })
+            .collect()
+    }
+
+    /// Takes the portals of `stood` that are gone from the world off the screens around them.
+    pub(crate) async fn hide_fallen_portals(&self, stood: Vec<(Serial, Facet, Point3D)>) {
+        for (gate, facet, pos) in stood {
+            if !self.world.contains(gate) {
+                self.remove_ground_item_from_view(facet, pos, gate).await;
+            }
+        }
+    }
+
     /// The players with a session standing on `facet`, as they stand before a move.
     pub(crate) fn players_on(&self, facet: Facet) -> Vec<Leaving> {
         self.serial_to_session
@@ -127,7 +173,8 @@ impl ShardState {
             .collect()
     }
 
-    /// Shows a player the floor's expulsion moved where it arrives.
+    /// Shows a player the floor's expulsion moved where it arrives. What it was casting ends
+    /// with the floor, as its fights do (`EcsrWorld::expel_floor`).
     pub(crate) async fn show_expelled(&mut self, leaving: Leaving) {
         let moved = self
             .world
@@ -136,6 +183,7 @@ impl ShardState {
         if !moved {
             return;
         }
+        self.interrupt_execution(leaving.serial).await;
         self.show_arrival(
             leaving.session,
             leaving.serial,

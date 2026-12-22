@@ -1,0 +1,68 @@
+# RFC-0041: Escala Corporal, Sentidos Autoritativos e Verbos Físicos Universais (pt-BR)
+
+* **Status:** Accepted (2026-12-21)
+
+* **Owner:** `uo-types`, `uo-protocol`, `uo-ecsr`, `uo-world`, `dss-client`
+
+* **Depends on:** RFC-0001 (ECSR), RFC-0004 (projeção cliente/servidor), RFC-0008 (op-log e replay), RFC-0017 (cliente do shard e capacidades), RFC-0018 (mentes e `ObservationDigest`), RFC-0033 (Rafdonia e Labirinto), RFC-0040 (`NarrowPassage` declarativo)
+
+## Context
+
+Em *Dungeon and Stone* e no núcleo tátil de Ultima Online, tamanho físico, percepção imperfeita e interações corporais criam identidade de classe e tensão tática sem recorrer a árvores de habilidades rígidas ou à duplicação massiva de sprites MUL/UOP.
+
+Este documento fixa três contratos transversais entre servidor (`ds-shard/dss`) e cliente (`ds-shard/dss-client`): escala corporal, sentidos filtrados no servidor e verbos físicos universais.
+
+## Decision
+
+### 1. Escala Corporal (`BodyScale`) sem Duplicar Sprites
+
+* **Componente:** `BodyScale(u16)` no intervalo `50..=250` (percentual; padrão `100`), persistido em `WorldSnapshot` e no op-log (`uo-db`).
+* **Projeção de rede (capability-gated):** a negociação de capacidade permanece em `0xBF 0x4E54` (bit **8**, `BODY_SCALE`, RFC-0017); as atualizações por móbile trafegam em **`0xBF 0x4E55`** (`BODY_SCALE_SUBCOMMAND`, 11 bytes BE: `serial: 4B`, `scale_pct: 2B`). Clientes clássicos sem o bit continuam funcionando sem alteração.
+* **Cliente (`dss-client`):** escala o corpo do móbile e todos os layers vestíveis a partir do **pivô nos pés**, usando shader *sharp bilinear* em escalas fracionárias.
+* **Regras autoritativas no servidor:**
+  * `BodyScale > 135`: alcance corpo a corpo `2`, bloqueado por `NarrowPassage` (1–2 tiles, RFC-0040) e maior ruído de movimento.
+  * `BodyScale < 75`: atravessa `NarrowPassage`, peso efetivo e ruído reduzidos.
+
+### 2. Sentidos Autoritativos (`Senses`, `NoiseImpulse`, `SensoryCondition`)
+
+O servidor é a única fonte de verdade do que cada ator (jogador ou mente IA) percebe:
+
+* **Visão dividida:** `Senses` separa Alcance ($R_{\max}$) de Nitidez ($R_{\text{sharp}}$). Entre $R_{\text{sharp}}$ e $R_{\max}$, o servidor projeta **silhuetas mascaradas** — nunca enviando detalhes reais para clientes modificados esconderem ou filtrarem depois.
+* **Audição (`NoiseImpulse`):** acopla marcha (`Sneak`/`Walk`/`Run`), peso carregado e `BodyScale` à propagação acústica.
+* **Condições sensoriais anti-tédio (`SensoryCondition`):**
+  * `Blinded`: bloqueia projeção visual, mas ativa *pings* acústicos diegéticos.
+  * `Deafened`: suprime pacotes de som (`0x54`) e fala acima de `3` tiles, preservando gestos/fala próxima em `≤ 3` tiles.
+  * `Dazzled`, `Disoriented` e `Concussed`: degradam temporariamente nitidez, orientação ou estabilidade tática.
+* **Paridade com IA:** o mesmo filtro sensorial alimenta o `ObservationDigest` entregue às mentes em `uo-mind` (RFC-0018), garantindo simetria epistêmica entre jogadores e NPCs.
+
+### 3. Sete Verbos Físicos Universais (`GameCommand::PerformAction`)
+
+Todas as manobras físicas passam por um único comando logado no op-log (RFC-0008):
+
+* **Fase A (prioridade inicial):**
+  * `Throw`: arremessa itens ou móbiles leves (como goblins) conforme `Strength`, `Body`, `BodyScale` e skill `Throwing` (`uo_types::skill_id("Throwing")`) contra `Weight` do alvo; dispara o existente `StimulusKind::Kinetic` em `chemistry.rs` (não há `StimulusKind::Impact`).
+  * `Shove`: empurrão direcional com deslocamento e interrupção de cast.
+  * `Scrutinize`: inspeção perceptiva focada dentro de alcance e LOS.
+* **Fase B:**
+  * `Grapple`: imobilização/agarrão condicionado por `BodyScale` e vigor.
+  * `Leap`: salto sobre obstáculos ou brechas validado contra `walk Z` e folga vertical.
+  * `Taunt`: redirecionamento de ameaça/postura nos reflexos de combate.
+  * `Camp`: montagem de acampamento seguro para logout obrigatório em andares profundos (`4+`).
+
+## Invariants
+
+1. **Anti-cheat epistêmico:** informação suprimida por `Senses` ou `SensoryCondition` jamais sai no fio TCP nem entra no `ObservationDigest`.
+2. **Retrocompatibilidade por capacidade:** recursos de renderização (`BodyScale`, efeitos visuais de sentidos) ficam desligados até o bit de capacidade ser negociado em `0xBF 0x4E54`.
+3. **Determinismo total:** física de `Throw`, bloqueio de `NarrowPassage`, atenuação de `NoiseImpulse` e durações de `SensoryCondition` são determinísticos e reproduzíveis via `--replay-from 0`.
+
+## Consequences
+
+* Raças e transformações de essência ganham diferença corporal real em combate, furtividade e travessia de túneis sem custo de arte adicional.
+* Debuffs sensoriais criam leitura tática distinta em vez de travar o jogador em tela preta/silêncio absoluto.
+* `Throw` conecta combate físico diretamente ao motor químico (`chemistry.rs`), evitando ramos especiais item-vs-item.
+
+## Alternatives rejected
+
+* **Filtragem apenas no cliente:** permite trapaça trivial e diverge do `ObservationDigest` das mentes IA.
+* **Duplicação de sprites por tamanho:** inviável para a escala `50..=250%` sobre assets MUL/UOP clássicos.
+* **Um comando e sistema isolado por habilidade:** fragmenta o op-log e impede reuso físico via `chemistry.rs`.

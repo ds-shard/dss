@@ -33,6 +33,11 @@ pub enum NpcRole {
     /// Tells an explorer who says "tax" what it owes the Crown, and takes it in magic stones
     /// on "pay tax" (RFC-0033 §9).
     TaxCollector,
+    /// Converts `MagicStone` stacks into gold coins when it hears "exchange" (RFC-0033 §3.1,
+    /// §7 front 6).
+    ExchangeBroker,
+    /// Receives verified physical crime evidence in Rafdonia (RFC-0027, RFC-0033 Invariant 5).
+    GuildOfficer,
 }
 
 impl NpcRole {
@@ -46,6 +51,8 @@ impl NpcRole {
             Self::Innkeeper => "innkeeper",
             Self::Priest => "priest",
             Self::TaxCollector => "tax collector",
+            Self::ExchangeBroker => "exchange",
+            Self::GuildOfficer => "guild_officer",
         }
     }
 
@@ -59,6 +66,8 @@ impl NpcRole {
             "innkeeper" => Some(Self::Innkeeper),
             "priest" => Some(Self::Priest),
             "tax collector" => Some(Self::TaxCollector),
+            "exchange" => Some(Self::ExchangeBroker),
+            "guild_officer" => Some(Self::GuildOfficer),
             _ => None,
         }
     }
@@ -73,6 +82,8 @@ impl NpcRole {
             Self::Innkeeper => "the innkeeper",
             Self::Priest => "the priest",
             Self::TaxCollector => "the Crown's collector",
+            Self::ExchangeBroker => "the exchange broker",
+            Self::GuildOfficer => "the guild officer",
         }
     }
 }

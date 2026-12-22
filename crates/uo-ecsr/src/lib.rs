@@ -16,24 +16,25 @@ pub use chemistry::{
 };
 pub use command::{
     CausalRecord, CharacterLook, CommandRejection, DocumentPlacement, DropTarget, GameCommand,
-    ItemMade, MindAction, NewStack, SocialRelation, TradeSide, UnitsTaken, WornLook,
+    ItemMade, MindAction, NewStack, PhysicalAction, SocialRelation, TradeSide, UnitsTaken,
+    WornLook,
 };
 pub use components::{
     AMBIENT_TEMPERATURE_C, AbsorbedEssence, AlliedWith, Amount, AuthoritySeal, BLUE_CLOSES_TICKS,
-    BackedBy, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveMember, CollectiveRole,
-    CollectiveTag, ContainedIn, ControlledBy, Creature, CreatureStats, Crisis, CrisisStage,
-    CrisisTag, CycleEntry, DOWNED_TICKS, DamageRange, Dead, Downed, ESSENCE_TAMING_MAX,
-    EXECUTE_COOLDOWN_TICKS, EntangledWith, EquipSlot, EquippedBy, EssenceColor, EssenceDrop,
-    EssenceProps, ExecuteCooldown, ExplorerProgress, FLOOR1_EXPULSION_TICKS, Facing, FirstKill,
-    FloorRule, FragmentStone, GRADE_HIGHEST, GRADE_LOWEST, HUNGER_MAX, HeldBy, Hidden, HostileTo,
-    Hue, Hunger, InFacet, IssuedBy, ItemTag, KNOCKOUT_CHARGES_DEFAULT, Knows, LabyrinthCycle,
-    LiftOrigin, MATERIAL_SCALE_MAX, MURDERER_COUNT, MagicStone, MarkKind, MaterialProps,
-    MaterialState, MemberOf, Mind, MindTier, MirrorPhase, MirrorSpirit, MobileTag, Murders, Name,
-    OPINION_MAX, OPINION_MIN, Opinion, Owes, POISON_LEVEL_MAX, Permadead, PetOrder,
-    PlayerCharacter, Poisoned, PortalGate, PortalKind, Position, RED_CLOSES_TICKS, RED_OPENS_TICKS,
-    RiddenBy, SerialComponent, SkillValue, Skills, SpeciesKills, StatLocks, Stats, StimulusKind,
-    Targeting, Temper, TerrainMark, TradesWith, Vitals, WarMode, Weight, mount_item,
-    soul_power_for_level, temple_fee,
+    BackedBy, Body, BodyScale, ChronicleEntry, ClaimRecord, Collective, CollectiveMember,
+    CollectiveRole, CollectiveTag, ContainedIn, ControlledBy, Creature, CreatureStats, Crisis,
+    CrisisStage, CrisisTag, CycleEntry, DOWNED_TICKS, DamageRange, Dead, Downed,
+    ESSENCE_TAMING_MAX, EXECUTE_COOLDOWN_TICKS, EntangledWith, EquipSlot, EquippedBy, EssenceColor,
+    EssenceDrop, EssenceProps, ExecuteCooldown, ExplorerProgress, FLOOR1_EXPULSION_TICKS, Facing,
+    FirstKill, FloorRule, FragmentStone, GRADE_HIGHEST, GRADE_LOWEST, HUNGER_MAX, HeldBy, Hidden,
+    HostileTo, Hue, Hunger, InFacet, IssuedBy, ItemTag, KNOCKOUT_CHARGES_DEFAULT, Knows,
+    LabyrinthCycle, LiftOrigin, MATERIAL_SCALE_MAX, MURDERER_COUNT, MagicStone, MarkKind,
+    MaterialProps, MaterialState, MemberOf, Mind, MindTier, MirrorPhase, MirrorSpirit, MobileTag,
+    Murders, Name, NarrowPassage, OPINION_MAX, OPINION_MIN, Opinion, Owes, POISON_LEVEL_MAX,
+    Permadead, PetOrder, PlayerCharacter, Poisoned, PortalGate, PortalKind, Position,
+    RED_CLOSES_TICKS, RED_OPENS_TICKS, RiddenBy, SerialComponent, SkillValue, Skills, SpeciesKills,
+    StatLocks, Stats, StimulusKind, Targeting, Temper, TerrainMark, TradesWith, Vitals, WarMode,
+    Weight, mount_item, soul_power_for_level, temple_fee,
 };
 pub use fact::{ComponentKind, Fact};
 pub use snapshot::{
@@ -43,10 +44,14 @@ pub use snapshot::{
 pub use spatial::{CELL_SIZE, GridCell, GridEntry, GridKind, SpatialGrid};
 pub use visibility::{ViewDiff, VisibilityTracker};
 pub use world::{
-    BLUE_PORTAL_HUE, CORPSE_GRAPHIC, ClaimControl, ClaimInspection, ContainedItemSnapshot,
-    DEATH_ROBE_GRAPHIC, DungeonRefusal, EcsrError, EcsrWorld, GHOST_BODY_FEMALE, GHOST_BODY_MALE,
+    BASE_MOBILE_WEIGHT, BLUE_PORTAL_HUE, CORPSE_GRAPHIC, CORPSE_NAME_PREFIX, ClaimControl,
+    ClaimInspection, ContainedItemSnapshot, DEATH_ROBE_GRAPHIC, DungeonRefusal,
+    ESSENCE_CAST_COOLDOWN_TICKS, ESSENCE_CAST_RANGE, ESSENCE_CAST_TAMING_GAIN, EcsrError,
+    EcsrWorld, EssenceCastOutcome, EssencePassiveBonus, GHOST_BODY_FEMALE, GHOST_BODY_MALE,
     GroundItemSnapshot, ItemRoot, ItemStack, KnockoutOutcome, LabyrinthStart, MAX_SEAL_QUALITY,
     MAX_STACK, MirrorCascadeSummary, MirrorPhaseTransition, MobileSnapshot, PORTAL_GRAPHIC,
-    RED_PORTAL_HUE, SealVerdict, SerialAllocator, WorldCensus, WornItem, floor_facet, ghost_body,
-    is_valid_prefab_name,
+    RED_PORTAL_HUE, SCRUTINIZE_MAX_RANGE, ScrutinyReport, SealVerdict, SerialAllocator,
+    ShoveOutcome, THROW_BASE_RANGE, THROW_MAX_RANGE, ThrowOutcome, WorldCensus, WornItem,
+    essence_active_is_utility, essence_cast_soul_cost, essence_drift_chance, essence_will_drift,
+    floor_facet, ghost_body, hp_band, is_valid_prefab_name, throw_impact_intensity,
 };

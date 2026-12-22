@@ -82,17 +82,40 @@ pub(crate) const fn burned(amount: u16) -> u16 {
     amount - amount / 2
 }
 
-/// The built-in item type of smelting, the iron ingot, defined when the shard first makes one
-/// and the configuration does not define it.
+/// The ingot item type, hue, and Mining difficulty for smelting a pile of `ore_type`.
+/// Iron ore (and untyped ore) keeps its classic defaults; metal-tier ores smelt into their
+/// canonical tier ingot type, hue, and skill range (RFC-0033 §7).
+pub(crate) fn smelt_output(ore_type: Option<&str>) -> (&'static str, u16, Difficulty) {
+    if let Some(tier) = ore_type.and_then(crate::metal_tiers::tier_for_ore) {
+        let spec = crate::metal_tiers::spec_for(tier);
+        return (
+            spec.ingot_type,
+            spec.hue,
+            Difficulty::Range {
+                min: spec.min_skill_tenths,
+                max: spec
+                    .max_skill_tenths
+                    .max(spec.min_skill_tenths.saturating_add(1)),
+            },
+        );
+    }
+    (INGOT, 0, SMELT_DIFFICULTY)
+}
+
+/// The built-in item types of smelting: iron ingots and the RFC-0033 metal-tier ingots, defined
+/// when the shard first makes one and the configuration does not define it.
 pub(crate) fn builtin_type(item_type: &str) -> Option<ItemType> {
-    (item_type == INGOT).then(|| ItemType {
-        item_type: INGOT.to_string(),
-        name: "iron ingot".to_string(),
-        graphic: INGOT_GRAPHIC,
-        hue: 0,
-        // Weighed as a tenth of a stone each by `weight::pile_weight`.
-        weight: 1,
-    })
+    if item_type == INGOT {
+        return Some(ItemType {
+            item_type: INGOT.to_string(),
+            name: "iron ingot".to_string(),
+            graphic: INGOT_GRAPHIC,
+            hue: 0,
+            // Weighed as a tenth of a stone each by `weight::pile_weight`.
+            weight: 1,
+        });
+    }
+    crate::metal_tiers::builtin_type(item_type)
 }
 
 impl ShardState {
@@ -169,18 +192,19 @@ impl ShardState {
         let Some(pack) = self.worn_backpack(own) else {
             return;
         };
-        let success = self.use_skill(own, MINING, SMELT_DIFFICULTY).await;
+        let (ingot_type, ingot_hue, difficulty) = smelt_output(pile.item_type.as_deref());
+        let success = self.use_skill(own, MINING, difficulty).await;
         let made = if success {
-            if !self.ensure_builtin_type(INGOT) {
-                warn!("the ingot type could not be defined");
+            if !self.ensure_builtin_type(ingot_type) {
+                warn!(ingot_type, "the ingot type could not be defined");
                 return;
             }
-            let joins = self.stack_to_join(pack, INGOT, INGOT_GRAPHIC, ingots);
+            let joins = self.stack_to_join_hue(pack, ingot_type, INGOT_GRAPHIC, ingot_hue, ingots);
             let spot = Serial::new(own.raw() ^ (self.tick as u32));
             let at = containers::gump_of(containers::BACKPACK)
                 .map_or(Point3D::new(44, 65, 0), |gump| gump.default_spot(spot));
             Some(ItemMade {
-                item_type: INGOT.to_string(),
+                item_type: ingot_type.to_string(),
                 amount: ingots,
                 into: pack,
                 joins,

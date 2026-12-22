@@ -2,7 +2,7 @@
 //! mobile or a spot.
 
 use tracing::warn;
-use uo_ecsr::MobileSnapshot;
+use uo_ecsr::{EcsrWorld, MobileSnapshot};
 use uo_net::{NetCommand, NetEvent, SessionId};
 use uo_protocol::ServerPacket;
 use uo_types::{MoveSequence, Serial};
@@ -34,6 +34,7 @@ impl ShardState {
         )
         .await;
         self.send_poison_bar(session, snapshot).await;
+        self.send_body_scale(session, snapshot).await;
     }
 
     pub(crate) async fn send_packet(&self, session: SessionId, packet: ServerPacket) {
@@ -140,10 +141,15 @@ impl ShardState {
     /// `Mobile.CanSee`.
     /// A hidden mobile is seen by no one else, ghosts included.
     pub(crate) fn sees(&self, viewer: Serial, target: &MobileSnapshot) -> bool {
-        viewer == target.serial
-            || (!target.hidden
-                && (target.war_mode
-                    || self.world.dead(target.serial).is_none()
-                    || self.world.dead(viewer).is_some()))
+        can_see(&self.world, viewer, target)
     }
+}
+
+/// Pure visibility check backing [`ShardState::sees`], usable inside `command::execute`.
+pub(crate) fn can_see(world: &EcsrWorld, viewer: Serial, target: &MobileSnapshot) -> bool {
+    viewer == target.serial
+        || (!target.hidden
+            && (target.war_mode
+                || world.dead(target.serial).is_none()
+                || world.dead(viewer).is_some()))
 }

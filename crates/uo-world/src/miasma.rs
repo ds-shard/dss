@@ -44,12 +44,15 @@ pub(crate) fn dim(level: u8, grey: bool) -> u8 {
 impl ShardState {
     /// Notes whether `snapshot` stands in the grey for `session` and, when it has just walked
     /// in, puts its personal light back to 0. Returns whether it is in the grey.
+    /// Players protected by a Miasma Antidote (RFC-0033 §7 front 15) are shielded from dimming
+    /// while `self.tick < until_tick`.
     pub(crate) async fn note_miasma(
         &mut self,
         session: SessionId,
         snapshot: &MobileSnapshot,
     ) -> bool {
-        let grey = grey_at(&self.config, snapshot.facet, snapshot.pos);
+        let protected = self.has_miasma_protection(snapshot.serial, self.tick);
+        let grey = !protected && grey_at(&self.config, snapshot.facet, snapshot.pos);
         let Some(state) = self.sessions.get_mut(&session) else {
             return grey;
         };

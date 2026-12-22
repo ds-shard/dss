@@ -284,8 +284,9 @@ impl EcsrWorld {
     }
 
     /// Closes the floor on `facet` at tick `now`: every character on it is sent to `to` on
-    /// `to_facet` and leaves the cycle (RFC-0033 §1, §2.2). Expelling the first floor ends the
-    /// running cycle and takes its portals away. Creatures stay: the floor is theirs. Returns
+    /// `to_facet`, leaves the cycle (RFC-0033 §1, §2.2) and is out of every fight: Rafdonia's law
+    /// would weigh the next blow (Invariant 5). Expelling the first floor ends the running
+    /// cycle and takes its portals away. Creatures stay: the floor is theirs. Returns
     /// the characters sent back, by serial.
     ///
     /// # Errors
@@ -322,6 +323,11 @@ impl EcsrWorld {
             let id = self.lookup_id(character)?;
             self.remove_component(character, id, ComponentKind::CycleEntry);
             self.set_mobile_position(character, to_facet, to)?;
+        }
+        for (fighter, target) in self.combatants() {
+            if expelled.contains(&fighter) || expelled.contains(&target) {
+                self.set_combatant(fighter, None)?;
+            }
         }
         if rule.floor_number == 1
             && let Some((cycle_serial, mut cycle)) = self.active_cycle()
@@ -390,6 +396,20 @@ mod tests {
             .into_iter()
             .find(|(_, gate)| gate.kind == kind)
             .unwrap_or_else(|| panic!("no {kind:?} portal"))
+    }
+
+    /// The floor is expelled to where the Blue portal stands, so no one may carry one off.
+    #[test]
+    fn a_portal_cannot_be_picked_up_or_thrown() {
+        let mut w = EcsrWorld::new();
+        w.start_labyrinth_cycle(start(1), 0)
+            .unwrap_or_else(|e| panic!("start: {e}"));
+        let ann = explorer(&mut w, "Ann");
+        let (blue, _) = gate_of(&w, PortalKind::Blue);
+        assert_eq!(w.lift_item(ann, blue), Err(EcsrError::NotLiftable(blue)));
+        let to = Point3D::new(PLAZA.x + 2, PLAZA.y, 0);
+        assert!(w.throw_target(ann, blue, to, 0).is_err());
+        assert_eq!(w.ground_item(blue).map(|item| item.pos), Ok(PLAZA));
     }
 
     /// RFC-0033 §2.2: Blue 0..12 000, Red 60 000..72 000, both onto floor 1, which expels at

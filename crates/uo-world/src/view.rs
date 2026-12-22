@@ -72,6 +72,7 @@ impl ShardState {
         )
         .await;
         self.send_poison_bar(session, &snapshot).await;
+        self.send_body_scale(session, &snapshot).await;
     }
 
     /// Shows an item that just appeared on the ground to the players who have it in view.
@@ -116,6 +117,7 @@ impl ShardState {
             )
             .chain(
                 moongates::in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE)
+                    .filter(|_| self.britannia_travels())
                     .map(moongates::Gate::serial),
             )
             .collect()

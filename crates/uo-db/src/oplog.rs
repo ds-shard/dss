@@ -47,18 +47,23 @@ use crate::mapping::{
 };
 use crate::world::{check_format_version, read_world, write_world};
 
+mod body_scale;
 mod encode;
 mod essences;
 mod explorers;
 mod facts;
 mod kind;
 mod labyrinth;
+mod physical_verbs;
+mod read;
 mod sql;
 
-use encode::encode_command;
+use encode::Row;
 pub(crate) use facts::RelationJson;
-use facts::{decode_fact, encode_fact};
+use facts::encode_fact;
 pub(crate) use kind::CommandKind;
+use read::{OpFilter, read_facts_after, read_ops};
+pub(crate) use read::{read_all_ops, read_facts_through, visit_all_ops};
 pub(crate) use sql::{from_sql_int, to_sql_int};
 
 /// `ops.kind` codes below this hold facts; codes from it hold commands.
@@ -1714,149 +1719,6 @@ pub(crate) fn read_latest_checkpoint(
     .transpose()
 }
 
-fn read_facts_after(
-    conn: &Connection,
-    branch: i64,
-    op_id: u64,
-) -> Result<Vec<LoggedFact>, DbError> {
-    read_facts_through(conn, branch, op_id, None)
-}
-
-/// Every fact of `branch` after the op with id `op_id`, in log order, up to and including the
-/// facts of tick `through_tick` when one is given.
-pub(crate) fn read_facts_through(
-    conn: &Connection,
-    branch: i64,
-    op_id: u64,
-    through_tick: Option<u64>,
-) -> Result<Vec<LoggedFact>, DbError> {
-    Ok(
-        read_ops(conn, branch, op_id, OpFilter::Facts, through_tick)?
-            .into_iter()
-            .filter_map(|op| match op {
-                LoggedOp::Fact(fact) => Some(fact),
-                LoggedOp::Command(_) => None,
-            })
-            .collect(),
-    )
-}
-
-/// Every command and fact of `branch` after the op with id `op_id`, in log order.
-pub(crate) fn read_all_ops(
-    conn: &Connection,
-    branch: i64,
-    op_id: u64,
-) -> Result<Vec<LoggedOp>, DbError> {
-    read_ops(conn, branch, op_id, OpFilter::All, None)
-}
-
-/// Which `ops` rows [`read_ops`] returns.
-#[derive(Debug, Clone, Copy)]
-enum OpFilter {
-    Facts,
-    Commands,
-    All,
-}
-
-impl OpFilter {
-    /// The inclusive range of `ops.kind` codes the filter keeps.
-    const fn kinds(self) -> (i64, i64) {
-        match self {
-            Self::Facts => (i64::MIN, FIRST_COMMAND_KIND - 1),
-            Self::Commands => (FIRST_COMMAND_KIND, i64::MAX),
-            Self::All => (i64::MIN, i64::MAX),
-        }
-    }
-}
-
-/// Every row of `branch` after the op with id `op_id` that `filter` keeps, decoded, in log
-/// order. With `through_tick`, rows of later ticks are left out.
-fn read_ops(
-    conn: &Connection,
-    branch: i64,
-    op_id: u64,
-    filter: OpFilter,
-    through_tick: Option<u64>,
-) -> Result<Vec<LoggedOp>, DbError> {
-    let (min_kind, max_kind) = filter.kinds();
-    let max_tick = through_tick.map_or(Ok(i64::MAX), |tick| to_sql_int(tick, "tick"))?;
-    let mut stmt = conn.prepare(
-        "SELECT id, tick, seq, kind, payload, cause FROM ops \
-         WHERE branch = ?1 AND id > ?2 AND kind BETWEEN ?3 AND ?4 AND tick <= ?5 ORDER BY id",
-    )?;
-    let mut rows = stmt.query(params![
-        branch,
-        to_sql_int(op_id, "op id")?,
-        min_kind,
-        max_kind,
-        max_tick
-    ])?;
-    let mut ops = Vec::new();
-    while let Some(row) = rows.next()? {
-        let raw_id: i64 = row.get(0)?;
-        let context = OpContext(raw_id);
-        let id = from_sql_int(raw_id, "ops.id")?;
-        let (tick, seq) = read_position(row, context)?;
-        let kind: i64 = row.get(3)?;
-        let payload: Vec<u8> = row.get(4)?;
-        ops.push(if kind >= FIRST_COMMAND_KIND {
-            LoggedOp::Command(LoggedCommand {
-                id,
-                tick,
-                seq,
-                record: decode_command(kind, &payload, context)?,
-            })
-        } else {
-            let cause: Option<i64> = row.get(5)?;
-            LoggedOp::Fact(LoggedFact {
-                id,
-                tick,
-                seq,
-                cause: cause.map(|c| from_sql_int(c, "ops.cause")).transpose()?,
-                fact: decode_fact(kind, &payload, context)?,
-            })
-        });
-    }
-    Ok(ops)
-}
-
-/// Reads the `tick` (column 1) and `seq` (column 2) of an `ops` row.
-fn read_position(row: &rusqlite::Row<'_>, context: OpContext) -> Result<(u64, u32), DbError> {
-    let tick: i64 = row.get(1)?;
-    let seq: i64 = row.get(2)?;
-    Ok((
-        from_sql_int(tick, "ops.tick")?,
-        u32::try_from(seq)
-            .map_err(|_| context.error(format_args!("seq {seq} is outside the u32 range")))?,
-    ))
-}
-
-/// One `ops` row ready to insert.
-struct Row {
-    kind: i64,
-    payload: Vec<u8>,
-    /// Whether the row is a fact caused by the command written just before it.
-    caused: bool,
-}
-
-impl Row {
-    fn fact(fact: &Fact, caused: bool) -> Result<Self, DbError> {
-        Ok(Self {
-            kind: OpKind::of(fact).code(),
-            payload: encode_fact(fact)?,
-            caused,
-        })
-    }
-
-    fn command(record: &CommandRecord) -> Result<Self, DbError> {
-        Ok(Self {
-            kind: CommandKind::of(&record.command).code(),
-            payload: encode_command(record)?,
-            caused: false,
-        })
-    }
-}
-
 /// Names one `ops` row in error messages.
 #[derive(Debug, Clone, Copy)]
 struct OpContext(i64);
@@ -1896,14 +1758,7 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
         .ok_or_else(|| context.error(format_args!("unknown op kind {kind}")))?;
     let serial =
         |text: &str| parse_serial(text, &context.to_string()).map_err(|err| context.wrap(err));
-    let result = |code: &str| -> Result<Result<(), CommandRejection>, DbError> {
-        if code == RESULT_OK {
-            return Ok(Ok(()));
-        }
-        CommandRejection::parse(code)
-            .map(Err)
-            .ok_or_else(|| context.error(format_args!("unknown command result {code:?}")))
-    };
+    let result = |code: &str| kind::parse_result(code, context);
     Ok(match kind {
         CommandKind::EnterWorld => {
             let json: EnterWorldJson = parse_payload(payload, context)?;
@@ -2988,7 +2843,8 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
         | CommandKind::RecordFirstKill
         | CommandKind::CountSpeciesKill
         | CommandKind::AwardAchievement
-        | CommandKind::EnlistExplorer) => explorers::decode(kind, payload, context)?,
+        | CommandKind::EnlistExplorer
+        | CommandKind::RestoreSoulPower) => explorers::decode(kind, payload, context)?,
         kind @ (CommandKind::StartLabyrinthCycle
         | CommandKind::SetPortalState
         | CommandKind::EnterPortal
@@ -2999,9 +2855,12 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
         | CommandKind::AbsorbEssence
         | CommandKind::AdvanceEssenceTaming
         | CommandKind::RemoveEssence
+        | CommandKind::CastEssenceActive
         | CommandKind::ChargeFragmentStone
         | CommandKind::InspectFragmentStone
         | CommandKind::AssessAnnualTax
         | CommandKind::PayTax) => essences::decode(kind, payload, context)?,
+        CommandKind::SetBodyScale => body_scale::decode(payload, context)?,
+        CommandKind::PerformAction => physical_verbs::decode(payload, context)?,
     })
 }

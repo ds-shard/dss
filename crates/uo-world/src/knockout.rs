@@ -143,6 +143,10 @@ impl ShardState {
                         mobile: caster,
                         target: None,
                     });
+                    if landed.is_ok() {
+                        // RFC-0033 inv. 5: weighed by Rafdonia's law, suppressed in the Labyrinth.
+                        self.harm(caster, victim).await;
+                    }
                     if let Ok(Some(corpse)) = landed
                         && let Ok(fallen) = before
                     {
@@ -161,6 +165,21 @@ impl ShardState {
                 }
             }
         }
+    }
+
+    /// Cancels an active execution or essence cast being performed by `caster` (for example,
+    /// when shoved or damaged). Returns `true` if a cast was interrupted.
+    pub(crate) async fn interrupt_execution(&mut self, caster: Serial) -> bool {
+        let mut interrupted = false;
+        if self.executions.0.remove(&caster).is_some() {
+            self.tell_mobile(caster, "Your execution is interrupted.")
+                .await;
+            interrupted = true;
+        }
+        if self.interrupt_essence_cast(caster).await {
+            interrupted = true;
+        }
+        interrupted
     }
 
     /// Whether `caster` may cast an execution over `victim` now.

@@ -145,6 +145,30 @@ pub struct ItemMade {
     pub at: Point3D,
 }
 
+/// Physical verb action executed via [`GameCommand::PerformAction`] (RFC-0041 §3 Phase A).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhysicalAction {
+    /// Throws an item or light mobile toward `dest`, emitting `StimulusKind::Kinetic` on landing.
+    Throw {
+        /// Item or mobile serial being thrown.
+        target: Serial,
+        /// Requested landing tile.
+        dest: Point3D,
+    },
+    /// Shoves `target` one tile in `direction`, interrupting any active cast.
+    Shove {
+        /// Mobile serial being shoved.
+        target: Serial,
+        /// Push direction.
+        direction: Direction,
+    },
+    /// Focused perceptual inspection of `target` within range and line of sight.
+    Scrutinize {
+        /// Item or mobile serial being inspected.
+        target: Serial,
+    },
+}
+
 /// A world-changing intent, applied at a tick boundary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GameCommand {
@@ -497,6 +521,15 @@ pub enum GameCommand {
         /// Who enlists.
         mobile: Serial,
     },
+    /// `explorer` restores up to `amount` soul power, clamped to its `soul_power_max` (RFC-0033
+    /// §3.1, §7 front 15). Refused when the mobile is not an explorer, cannot act (ghost, downed
+    /// or dead for good), or its soul power is already full.
+    RestoreSoulPower {
+        /// The explorer.
+        explorer: Serial,
+        /// Soul power points requested (capped at `soul_power_max`).
+        amount: u16,
+    },
     /// `mobile` falls (RFC-0033 §6.1): with a knockout charge left it spends one and lies
     /// `Downed` until `wake_tick` (the shard's rule: now + [`DOWNED_TICKS`]); with none it dies
     /// for good, `attacker` recorded as its killer. Refused for a ghost, a mobile already down
@@ -711,6 +744,20 @@ pub enum GameCommand {
         amount: u32,
         /// The magic stone piles it pays with and the units taken from each.
         paid: Vec<UnitsTaken>,
+    },
+    /// `explorer` casts active slot `active_slot` (`0..4`) of absorbed `essence` against
+    /// optional `target` (self when `None` for utility essences) (RFC-0033 §3.1).
+    CastEssenceActive {
+        /// The explorer casting the essence active.
+        explorer: Serial,
+        /// The absorbed essence serial.
+        essence: Serial,
+        /// Active slot index (`0..4`) into `EssenceProps::active_ids`.
+        active_slot: u8,
+        /// Target mobile serial (`None` targets self for utility essences).
+        target: Option<Serial>,
+        /// Taming progress gained on cast.
+        taming_delta: u16,
     },
     /// The shard makes `item` a fragment stone holding `charges` readings that each reach
     /// `lookback_ticks` back (RFC-0033 §3.1): a new stone, or one recharged. Refused for
@@ -1067,6 +1114,22 @@ pub enum GameCommand {
         /// Source op-log row id (`ops.id`).
         source_op_id: i64,
     },
+    /// Sets a mobile's [`BodyScale`](crate::BodyScale) percentage, clamped to `50..=250`
+    /// (`CommandKind = 350`, RFC-0041 §1).
+    SetBodyScale {
+        /// Mobile whose scale changes.
+        mobile: Serial,
+        /// Requested scale percentage (clamped to `50..=250`).
+        scale_pct: u16,
+    },
+    /// Performs a universal physical verb (`Throw`, `Shove`, `Scrutinize`)
+    /// (`CommandKind = 351`, RFC-0041 §3).
+    PerformAction {
+        /// Acting mobile serial.
+        actor: Serial,
+        /// Physical maneuver requested.
+        action: PhysicalAction,
+    },
     /// A mobile lifts an item onto its cursor (`0x07`).
     LiftItem {
         /// Mobile doing the lift.
@@ -1313,7 +1376,8 @@ impl GameCommand {
             | Self::SpawnEssenceDrop { .. } => None,
             Self::AbsorbEssence { explorer, .. }
             | Self::AdvanceEssenceTaming { explorer, .. }
-            | Self::RemoveEssence { explorer, .. } => Some(*explorer),
+            | Self::RemoveEssence { explorer, .. }
+            | Self::CastEssenceActive { explorer, .. } => Some(*explorer),
             Self::InspectFragmentStone { mobile, .. } => Some(*mobile),
             Self::ChargeFragmentStone { .. } | Self::AssessAnnualTax { .. } => None,
             Self::PayTax { resident, .. } => Some(*resident),
@@ -1352,6 +1416,7 @@ impl GameCommand {
             | Self::GainStat { mobile, .. }
             | Self::SetStatLock { mobile, .. }
             | Self::SetWarMode { mobile, .. }
+            | Self::SetBodyScale { mobile, .. }
             | Self::Attack { mobile, .. }
             | Self::Resurrect { mobile }
             | Self::Teleport { mobile, .. }
@@ -1380,7 +1445,9 @@ impl GameCommand {
             | Self::EquipItem { mobile, .. } => Some(*mobile),
             Self::IssueDocument { issuer, .. } | Self::SealDocument { issuer, .. } => Some(*issuer),
             Self::ForgeDocument { forger, .. } => Some(*forger),
-            Self::BreakSeal { actor, .. } | Self::DestroyDocument { actor, .. } => Some(*actor),
+            Self::BreakSeal { actor, .. }
+            | Self::DestroyDocument { actor, .. }
+            | Self::PerformAction { actor, .. } => Some(*actor),
             Self::Strike { attacker, .. } => Some(*attacker),
             Self::CountMurder { murderer, .. } => Some(*murderer),
             Self::Tame { tamer, .. } => Some(*tamer),
@@ -1394,7 +1461,8 @@ impl GameCommand {
             Self::ExecuteDowned { attacker, .. } => Some(*attacker),
             Self::RecordFirstKill { explorer, .. }
             | Self::CountSpeciesKill { explorer, .. }
-            | Self::AwardAchievement { explorer, .. } => Some(*explorer),
+            | Self::AwardAchievement { explorer, .. }
+            | Self::RestoreSoulPower { explorer, .. } => Some(*explorer),
         }
     }
 }
@@ -1471,6 +1539,16 @@ mod tests {
                 mobile,
                 direction: Direction::East,
                 running: true
+            }
+            .actor(),
+            Some(mobile)
+        );
+        assert_eq!(
+            GameCommand::PerformAction {
+                actor: mobile,
+                action: PhysicalAction::Scrutinize {
+                    target: Serial::new(9),
+                },
             }
             .actor(),
             Some(mobile)
@@ -1584,6 +1662,13 @@ mod tests {
             ),
             (GameCommand::EnlistExplorer { mobile }, mobile),
             (
+                GameCommand::RestoreSoulPower {
+                    explorer: mobile,
+                    amount: 10,
+                },
+                mobile,
+            ),
+            (
                 GameCommand::CountSpeciesKill {
                     explorer: mobile,
                     species_prefab: "Goblin".to_string(),
@@ -1626,6 +1711,16 @@ mod tests {
                     explorer: mobile,
                     essence: biter,
                     temple_fee: 40,
+                },
+                mobile,
+            ),
+            (
+                GameCommand::CastEssenceActive {
+                    explorer: mobile,
+                    essence: biter,
+                    active_slot: 0,
+                    target: Some(biter),
+                    taming_delta: 50,
                 },
                 mobile,
             ),

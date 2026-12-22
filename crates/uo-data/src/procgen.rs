@@ -101,7 +101,7 @@ const SALT_SCATTER: u64 = 0x3C6E_F372_FE94_F82B;
 const SALT_PICK: u64 = 0xA54F_F53A_5F1D_36F1;
 
 /// SplitMix64 finaliser: a bijective 64-bit mixer.
-const fn mix64(mut z: u64) -> u64 {
+pub(crate) const fn mix64(mut z: u64) -> u64 {
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     z ^ (z >> 31)

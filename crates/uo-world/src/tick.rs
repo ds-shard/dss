@@ -196,6 +196,7 @@ impl ShardState {
             match event {
                 ShardEvent::Net(event) => self.handle_event(event).await,
                 ShardEvent::Password(check) => self.handle_password_check(check).await,
+                ShardEvent::Reading(reading) => self.show_reading(*reading).await,
             }
         }
         self.metrics.lap("events", &mut lap);
@@ -210,6 +211,7 @@ impl ShardState {
         self.metrics.lap("law", &mut lap);
         self.run_combat().await;
         self.run_executions().await;
+        self.run_essence_casts().await;
         self.run_rests().await;
         self.run_labyrinth().await;
         self.metrics.lap("combat", &mut lap);
@@ -239,20 +241,25 @@ impl ShardState {
         self.metrics.lap("planned", &mut lap);
         self.tick += 1;
         self.flush_tick();
+        self.start_readings();
         self.metrics.lap("oplog", &mut lap);
         self.metrics.finish_tick(start);
     }
 
     /// Applies what the Flecs systems planned during `progress` (RFC-0033 §4.3), in the
     /// serial order they come in, each through [`Self::apply_command`] so it is logged. The
-    /// players a floor's expulsion moved are shown where they arrive.
+    /// players a floor's expulsion moved are shown where they arrive, and the portals it took
+    /// away leave the plaza's screens.
     pub(crate) async fn run_planned(&mut self) {
         for command in self.world.drain_pending_commands() {
-            let expelled = match &command {
-                GameCommand::ExpelFloor { facet, .. } => self.players_on(*facet),
-                _ => Vec::new(),
+            let (expelled, portals) = match &command {
+                GameCommand::ExpelFloor { facet, .. } => {
+                    (self.players_on(*facet), self.portals_standing())
+                }
+                _ => (Vec::new(), Vec::new()),
             };
             if self.apply_command(command).is_ok() {
+                self.hide_fallen_portals(portals).await;
                 for leaving in expelled {
                     self.show_expelled(leaving).await;
                 }
@@ -327,6 +334,9 @@ pub(crate) async fn run_shard_loop(
                 }
             }
             Some(check) = state.checks_rx.recv() => state.enqueue_check(check),
+            Some(reading) = state.readings.done_rx.recv() => {
+                state.push_event(ShardEvent::Reading(Box::new(reading)));
+            }
             _ = autosave.tick(), if state.db.is_some() => {
                 let started = std::time::Instant::now();
                 if state.save_world() {
