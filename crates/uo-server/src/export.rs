@@ -108,7 +108,9 @@ fn target(dir: &Path, data_dir: &Path) -> Result<PathBuf, String> {
         ));
     }
     // Another install than the one the shard reads: these files would replace its own.
-    if target.join("tiledata.mul").exists() {
+    if holds_client_data(&target)
+        .map_err(|err| format!("cannot list {} to check it: {err}", target.display()))?
+    {
         return Err(format!(
             "{} holds a client install (it has a tiledata.mul), which is never written into; \
              choose a folder of its own",
@@ -123,6 +125,21 @@ fn target(dir: &Path, data_dir: &Path) -> Result<PathBuf, String> {
             target.display()
         )),
     }
+}
+
+/// Whether `dir` holds a `tiledata.mul`, in any ASCII case as `ClientData::open` finds it. A
+/// folder that does not exist yet holds nothing.
+fn holds_client_data(dir: &Path) -> io::Result<bool> {
+    let entries = match fs::read_dir(dir) {
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(false),
+        entries => entries?,
+    };
+    for entry in entries {
+        if entry?.file_name().eq_ignore_ascii_case("tiledata.mul") {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// `path` made absolute with every link and `..` followed, though its last folders may not
@@ -353,11 +370,18 @@ mod tests {
             refused(&dir, Some(&install), Some(SEED), inside)?;
             refused(&dir, Some(&link), Some(SEED), inside)?;
         }
-        // An install that is not the shard's.
-        let other = scratch.0.join("other");
-        fs::create_dir(&other).map_err(text)?;
-        fs::write(other.join("tiledata.mul"), []).map_err(text)?;
-        refused(&other, Some(&install), Some(SEED), "holds a client install")?;
+        // Installs that are not the shard's, in either spelling the loader takes.
+        let others = [("lower", "tiledata.mul"), ("mixed", "TileData.mul")];
+        for (dir, tiledata) in others {
+            let other = scratch.0.join(dir);
+            fs::create_dir(&other).map_err(text)?;
+            fs::write(other.join(tiledata), []).map_err(text)?;
+            refused(&other, Some(&install), Some(SEED), "holds a client install")?;
+        }
+        // What cannot be listed may be an install.
+        let unlisted = scratch.0.join("file");
+        fs::write(&unlisted, []).map_err(text)?;
+        refused(&unlisted, Some(&install), Some(SEED), "cannot list")?;
 
         for odd in ["seed=24301", "two\nlines"] {
             let dir = scratch.0.join(odd).join("maps");
@@ -369,9 +393,11 @@ mod tests {
             .map(|entry| entry.map(|entry| entry.file_name()).map_err(text))
             .collect::<Result<_, _>>()?;
         left.sort();
-        assert_eq!(left, ["install", "link", "other"]);
+        assert_eq!(left, ["file", "install", "link", "lower", "mixed"]);
         assert_eq!(fs::read_dir(&install).map_err(text)?.count(), 4);
-        assert_eq!(fs::read_dir(&other).map_err(text)?.count(), 1);
+        for (dir, _) in others {
+            assert_eq!(fs::read_dir(scratch.0.join(dir)).map_err(text)?.count(), 1);
+        }
         Ok(())
     }
 }

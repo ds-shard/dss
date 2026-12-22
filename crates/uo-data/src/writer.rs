@@ -58,15 +58,15 @@ pub struct ExportedFacet {
     pub static_tiles: u64,
 }
 
-fn io_error(path: &Path) -> impl Fn(std::io::Error) -> DataError + '_ {
-    move |source| DataError::Io {
+fn write_error(path: &Path) -> impl Fn(std::io::Error) -> DataError + '_ {
+    move |source| DataError::Write {
         path: path.to_path_buf(),
         source,
     }
 }
 
 fn stream_error(source: std::io::Error) -> DataError {
-    DataError::Io {
+    DataError::Write {
         path: PathBuf::from(STREAM_LABEL),
         source,
     }
@@ -316,21 +316,22 @@ pub(crate) fn write_uop_with(
 /// to a client's own file, or open in a running client.
 fn create(path: &Path) -> Result<BufWriter<File>, DataError> {
     match std::fs::remove_file(path) {
-        Err(err) if err.kind() != ErrorKind::NotFound => return Err(io_error(path)(err)),
+        Err(err) if err.kind() != ErrorKind::NotFound => return Err(write_error(path)(err)),
         _ => {}
     }
-    let file = File::create_new(path).map_err(io_error(path))?;
+    let file = File::create_new(path).map_err(write_error(path))?;
     Ok(BufWriter::new(file))
 }
 
 fn finish(mut writer: BufWriter<File>, path: &Path) -> Result<(), DataError> {
-    writer.flush().map_err(io_error(path))
+    writer.flush().map_err(write_error(path))
 }
 
-/// Relabels stream errors with the file they were writing.
+/// Relabels stream errors with the file they were writing; what the source could not read
+/// keeps its own name.
 fn at(path: &Path) -> impl Fn(DataError) -> DataError + '_ {
     move |err| match err {
-        DataError::Io { source, .. } => DataError::Io {
+        DataError::Write { source, .. } => DataError::Write {
             path: path.to_path_buf(),
             source,
         },
@@ -403,6 +404,7 @@ mod tests {
     use uo_types::Facet;
 
     use super::*;
+    use crate::blob::Blob;
     use crate::client::{ClientData, FacetImages};
     use crate::map::LandCell;
     use crate::overlay::TerrainOverlay;
@@ -533,7 +535,7 @@ mod tests {
         let mul_dir = Scratch::new("export-mul");
         let uop_dir = Scratch::new("export-uop");
         for dir in [&mul_dir.0, &uop_dir.0] {
-            std::fs::write(dir.join("tiledata.mul"), tiledata()).map_err(io_error(dir))?;
+            std::fs::write(dir.join("tiledata.mul"), tiledata()).map_err(write_error(dir))?;
         }
 
         let map_id = Facet::Tokuno.id();
@@ -564,7 +566,7 @@ mod tests {
         let dir = Scratch::new("export-both");
         // A folder of links to a client's files, as people make to patch one of them.
         let stock = dir.0.join("stock.mul");
-        std::fs::write(&stock, b"stock").map_err(io_error(&stock))?;
+        std::fs::write(&stock, b"stock").map_err(write_error(&stock))?;
         let names = [
             "map0.mul",
             "map0LegacyMUL.uop",
@@ -573,22 +575,45 @@ mod tests {
         ];
         for name in names {
             let link = dir.0.join(name);
-            std::fs::hard_link(&stock, &link).map_err(io_error(&link))?;
+            std::fs::hard_link(&stock, &link).map_err(write_error(&link))?;
         }
 
         let exported = export_facet(&generated, &dir.0, 0, MapFormat::Both)?;
-        assert_eq!(std::fs::read(&stock).map_err(io_error(&stock))?, b"stock");
+        let read = |path: &Path| Blob::open(path)?.read_all();
+        assert_eq!(read(&stock)?[..], *b"stock");
         let mut written = exported.maps.clone();
         written.extend([exported.staidx, exported.statics]);
         assert_eq!(written, names.map(|name| dir.0.join(name)));
 
         // The two land files are what each writer makes of the source itself.
-        let read = |path: &Path| std::fs::read(path).map_err(io_error(path));
         let (mut mul, mut uop) = (Vec::new(), Vec::new());
         write_map_mul(&generated, &mut mul)?;
         write_map_uop(&generated, 0, &mut uop)?;
-        assert!(read(&exported.maps[0])? == mul, "map0.mul");
-        assert!(read(&exported.maps[1])? == uop, "map0LegacyMUL.uop");
+        assert!(read(&exported.maps[0])?[..] == mul[..], "map0.mul");
+        assert!(read(&exported.maps[1])?[..] == uop[..], "map0LegacyMUL.uop");
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_write_says_so_and_names_the_file() -> Result<(), DataError> {
+        let generated = FractalTerrain::new(7, 64, 48)?;
+        let gone = std::env::temp_dir().join("uo-data-no-such-folder");
+        let err = export_facet(&generated, &gone, 0, MapFormat::Both).expect_err("no folder");
+        let file = gone.join("map0.mul");
+        let start = format!("cannot write `{}`: ", file.display());
+        assert!(err.to_string().starts_with(&start), "{err}");
+
+        // A disk that fills up in the middle of the file.
+        let full = write_map_mul(&generated, &mut &mut [0u8; 300][..]).expect_err("no room");
+        let err = at(&file)(full);
+        assert!(err.to_string().starts_with(&start), "{err}");
+        // A source that cannot be read is not the output's fault.
+        let unread = DataError::Io {
+            path: "map1.mul".into(),
+            source: ErrorKind::PermissionDenied.into(),
+        };
+        let err = at(&file)(unread).to_string();
+        assert!(err.starts_with("cannot read `map1.mul`: "), "{err}");
         Ok(())
     }
 

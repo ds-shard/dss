@@ -19,6 +19,14 @@ pub enum DataError {
         /// Underlying operating-system error.
         source: std::io::Error,
     },
+    /// An exported file could not be created or written.
+    #[error("cannot write `{}`: {source}", path.display())]
+    Write {
+        /// File that caused the failure.
+        path: PathBuf,
+        /// Underlying operating-system error.
+        source: std::io::Error,
+    },
     /// The facet has no map or statics in this client data set.
     #[error("facet {facet:?} is not supported by this client data set")]
     UnsupportedFacet {
