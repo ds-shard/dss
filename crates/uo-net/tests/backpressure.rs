@@ -6,7 +6,7 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncReadExt;
 use tokio::net::{TcpSocket, TcpStream};
 use tokio::time::timeout;
 use uo_net::{NetCommand, NetConfig, NetEvent, NetHandle, SessionId, spawn_network_server};
@@ -16,7 +16,7 @@ use uo_types::Serial;
 /// Longer than anything here takes when it works.
 const PATIENCE: Duration = Duration::from_secs(5);
 
-/// Bytes of one [`numbered`] packet, more than a socket takes a few hundred of.
+/// Letters of one [`numbered`] packet, two bytes each: more than a socket takes a few hundred of.
 const TEXT: usize = 15_000;
 
 async fn server(config: NetConfig) -> NetHandle {
@@ -35,9 +35,13 @@ async fn client(net: &mut NetHandle) -> (TcpStream, SessionId) {
     let socket = TcpSocket::new_v4().expect("a socket");
     socket.set_recv_buffer_size(4096).expect("a small buffer");
     let stream = socket.connect(net.local_addr).await.expect("connects");
-    let connected = timeout(PATIENCE, net.events_rx.recv()).await;
-    match connected {
-        Ok(Some(NetEvent::Connected { session, .. })) => (stream, session),
+    (stream, connected(net).await)
+}
+
+/// The session the server gave the client that just connected.
+async fn connected(net: &mut NetHandle) -> SessionId {
+    match timeout(PATIENCE, net.events_rx.recv()).await {
+        Ok(Some(NetEvent::Connected { session, .. })) => session,
         other => panic!("no session: {other:?}"),
     }
 }
@@ -134,21 +138,37 @@ async fn a_client_whose_queue_is_full_is_cut_and_misses_nothing_before_that() {
     );
 }
 
+/// Slow, but never so slow that one write takes too long: only the disconnect can end it early.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_disconnect_takes_effect_on_a_client_that_stopped_reading() {
+async fn a_disconnect_does_not_wait_for_a_client_that_reads_slowly() {
+    const SENT: u16 = 2000;
     let mut net = server(NetConfig {
-        write_timeout: Duration::from_millis(300),
-        outbound_queue_capacity: 4096,
+        write_timeout: Duration::from_millis(500),
         ..NetConfig::default()
     })
     .await;
-    let (_stream, session) = client(&mut net).await;
-    for number in 1..=1000 {
+    let stream = TcpStream::connect(net.local_addr).await.expect("connects");
+    let session = connected(&mut net).await;
+    // At most 20 MB a second, of 60 MB.
+    let reader = tokio::spawn(async move {
+        let (mut stream, mut some, mut read) = (stream, vec![0; 60_000], 0);
+        while stream.read_exact(&mut some).await.is_ok() {
+            read += some.len();
+            tokio::time::sleep(Duration::from_millis(3)).await;
+        }
+        read
+    });
+    for number in 1..=SENT {
         send(&net, session, numbered(number)).await;
     }
     disconnect(&net, session).await;
     let reason = ended(&mut net, session).await;
-    assert!(reason.is_some(), "the session is still there");
+    assert_eq!(reason.as_deref(), Some("the shard said so"));
+    let read = reader.await.expect("the reader ends");
+    assert!(
+        read < usize::from(SENT) * TEXT * 2,
+        "it waited for all of it"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -205,12 +225,12 @@ async fn a_shutdown_ends_a_session_that_is_stuck_writing() {
         ..NetConfig::default()
     })
     .await;
-    let (mut stream, session) = client(&mut net).await;
+    let (_stream, session) = client(&mut net).await;
     for number in 1..=1000 {
         send(&net, session, numbered(number)).await;
     }
-    // Still open: it takes a byte.
-    stream.write_all(&[0]).await.expect("the session is there");
+    // By then the buffers are full, and the session waits to write.
+    tokio::time::sleep(Duration::from_millis(300)).await;
     net.shutdown();
     let reason = ended(&mut net, session).await;
     assert_eq!(reason.as_deref(), Some("server shutdown"));

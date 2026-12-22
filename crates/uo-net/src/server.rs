@@ -37,7 +37,9 @@ pub struct NetConfig {
     /// Packets that may wait for one client (backpressure). It is cut when they are more.
     pub outbound_queue_capacity: usize,
     /// How long a client may take to accept one packet, or the last ones before a disconnect,
-    /// once the buffers of its connection are full. It is cut after that.
+    /// once the buffers of its connection are full. It is cut after that. The system reports room
+    /// again only when about a third of its buffer (4 MiB at most on Linux) has gone out, so this
+    /// must leave a slow client the time for that.
     pub write_timeout: Duration,
 }
 
