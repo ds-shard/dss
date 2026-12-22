@@ -23,7 +23,7 @@ use crate::healing::{self, Outcome};
 use crate::items::ItemType;
 use crate::status::has_paperdoll;
 use crate::targeting::{Picked, Purpose};
-use crate::{crafting, gains, harvest, smelting, state::ShardState, weapons};
+use crate::{alchemy, crafting, gains, harvest, smelting, state::ShardState, weapons};
 use crate::{doors, moongates};
 
 /// How far, in tiles, an item on the ground may be from the player who uses it (ModernUO
@@ -46,6 +46,8 @@ pub(crate) enum ItemUse {
     Bandage,
     /// A potion to drink.
     Potion(Potion),
+    /// An alchemy draught (RFC-0033 §7 front 15).
+    Alchemy(alchemy::AlchemyKind),
     /// Food that fills this much.
     Food(u8),
     /// A tool that gathers a resource (RFC-0028 §1).
@@ -72,8 +74,11 @@ pub(crate) fn use_of(graphic: u16, name: &str) -> Option<ItemUse> {
     }
 }
 
-/// What a potion or food of `graphic` named `name` does.
+/// What an alchemy draught, potion or food of `graphic` named `name` does.
 fn other_use_of(graphic: u16, name: &str) -> Option<ItemUse> {
+    if let Some(kind) = alchemy::alchemy_of(graphic, name) {
+        return Some(ItemUse::Alchemy(kind));
+    }
     match food::potion_of(graphic, name) {
         Some(potion) => Some(ItemUse::Potion(potion)),
         None => food::food_fill(graphic).map(ItemUse::Food),
@@ -176,6 +181,7 @@ impl ShardState {
                 .await;
             }
             ItemUse::Potion(potion) => self.drink(session, own, item, potion).await,
+            ItemUse::Alchemy(kind) => self.drink_alchemy(session, own, item, kind).await,
             ItemUse::Food(fill) => self.eat(session, own, item, fill).await,
             ItemUse::Harvest(resource) => {
                 self.use_harvest_tool(session, own, item, resource).await;
@@ -188,7 +194,7 @@ impl ShardState {
 
     /// Whether `mobile` has a hand free to drink with (ModernUO `BasePotion.HasFreeHand`): not
     /// when it holds something in each hand, or a two-handed weapon.
-    fn has_free_hand(&self, mobile: Serial) -> bool {
+    pub(crate) fn has_free_hand(&self, mobile: Serial) -> bool {
         let worn = self.world.worn_items(mobile).unwrap_or_default();
         let held = |layer: Layer| worn.iter().find(|item| item.layer == layer);
         match held(Layer::TwoHanded) {
@@ -217,7 +223,7 @@ impl ShardState {
     }
 
     /// The eat-and-drink motion of a human body, for everyone who sees it.
-    async fn eat_motion(&self, me: &MobileSnapshot, sound: u16) {
+    pub(crate) async fn eat_motion(&self, me: &MobileSnapshot, sound: u16) {
         self.play_sound(me, sound).await;
         if BodyKind::of(me.body) == BodyKind::Human {
             let motion = bodies::Animation {
