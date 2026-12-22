@@ -462,16 +462,30 @@ fn near(me: &MobileSnapshot, facet: Facet, pos: Point3D, range: u16) -> bool {
 }
 
 impl ShardState {
-    /// Defines `item_type` from [`builtin_type`], or from crafting's, smelting's or the tester's
-    /// box's built-in types, unless the world already has it. Returns whether the type exists
-    /// now.
+    /// Defines `item_type` from [`metal_tiers::material_builtin_type`] (as a material prefab
+    /// carrying orthogonal [`uo_ecsr::MaterialProps`]), or from [`builtin_type`], crafting's,
+    /// smelting's, alchemy's or the tester's box's built-in types, unless the world already has
+    /// it. Returns whether the type exists now.
     pub(crate) fn ensure_builtin_type(&mut self, item_type: &str) -> bool {
-        if self.world.is_item_type(item_type) {
+        if self.world.is_spawnable_item(item_type) {
             return true;
+        }
+        if let Some((t, props)) = crate::metal_tiers::material_builtin_type(item_type) {
+            return self
+                .apply_command(GameCommand::DefineMaterialPrefab {
+                    name: t.item_type,
+                    display_name: t.name,
+                    graphic: t.graphic,
+                    hue: t.hue,
+                    weight: t.weight,
+                    props,
+                })
+                .is_ok();
         }
         let Some(t) = builtin_type(item_type)
             .or_else(|| crafting::builtin_type(item_type))
             .or_else(|| smelting::builtin_type(item_type))
+            .or_else(|| crate::alchemy::builtin_type(item_type))
             .or_else(|| tester_box::builtin_type(item_type))
         else {
             return false;
@@ -730,6 +744,19 @@ impl ShardState {
         graphic: u16,
         amount: u16,
     ) -> Option<Serial> {
+        self.stack_to_join_hue(pack, item_type, graphic, 0, amount)
+    }
+
+    /// The stack directly in `pack` that `amount` units of `item_type` with `hue` join, when
+    /// the type stacks (tile data, RFC-0025 §1).
+    pub(crate) fn stack_to_join_hue(
+        &self,
+        pack: Serial,
+        item_type: &str,
+        graphic: u16,
+        hue: u16,
+        amount: u16,
+    ) -> Option<Serial> {
         if !self.stackable(graphic) {
             return None;
         }
@@ -740,7 +767,7 @@ impl ShardState {
             .find(|&item| {
                 self.world.item_stack(item).is_ok_and(|stack| {
                     stack.item_type.as_deref() == Some(item_type)
-                        && stack.hue == 0
+                        && stack.hue == hue
                         && u32::from(stack.amount) + u32::from(amount)
                             <= u32::from(uo_ecsr::MAX_STACK)
                 })

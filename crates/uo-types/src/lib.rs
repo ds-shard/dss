@@ -779,6 +779,17 @@ pub const SKILL_COUNT: usize = 58;
 /// Highest base value a skill reaches without a power scroll, in tenths (`100.0`).
 pub const SKILL_CAP: u16 = 1000;
 
+/// Minimum allowed mobile body scale percentage (RFC-0041 §1).
+pub const BODY_SCALE_MIN: u16 = 50;
+/// Default (vanilla) mobile body scale percentage (RFC-0041 §1).
+pub const BODY_SCALE_DEFAULT: u16 = 100;
+/// Maximum allowed mobile body scale percentage (RFC-0041 §1).
+pub const BODY_SCALE_MAX: u16 = 250;
+/// Mobiles strictly above this scale percentage are giants (reach 2, blocked by narrow passages).
+pub const BODY_SCALE_GIANT_THRESHOLD: u16 = 135;
+/// Mobiles strictly below this scale percentage are tiny (reduced effective weight and noise).
+pub const BODY_SCALE_TINY_THRESHOLD: u16 = 75;
+
 /// The skills' names by zero-based id, as the client's skill window shows them.
 pub const SKILL_NAMES: [&str; SKILL_COUNT] = [
     "Alchemy",

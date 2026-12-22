@@ -1,0 +1,616 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Unified GitHub Projects v2 CLI for ds-shard (dss + dss-client).
+
+Usage:
+  board status [--repo dss|dss-client|all] [--json] [--compact]
+  board ready  [--repo dss|dss-client|all] [--area <area>] [--limit N] [--json]
+  board claim  <ref> [--force]
+  board move   <ref> <status>
+  board set    <ref> [--priority P0|P1|P2|P3] [--area <area>] [--kind <kind>]
+                     [--rfc RFC-XXXX] [--cycle current|next]
+  board new    --repo dss|dss-client --title "..." [--body "..."]
+               [--priority P0|P1|P2|P3] [--area <area>] [--kind <kind>]
+               [--rfc RFC-XXXX] [--status Triage|Backlog|Ready]
+  board sync   [--repo dss|dss-client|all]
+
+Environment overrides:
+  DS_PROJECT_OWNER   (default: ds-shard)
+  DS_PROJECT_NUMBER  (default: 1)
+
+<ref> accepts: 123, dss#123, dss-client#16, ds-shard/dss#123, or a full GitHub URL.
+If `gh` lacks the `project` OAuth scope (common in cloud agent sandboxes), read/claim
+commands print a clear label-based fallback instead of crashing mysteriously.
+"""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from collections import Counter
+
+OWNER = os.environ.get("DS_PROJECT_OWNER", "ds-shard")
+PROJECT_NUMBER = int(os.environ.get("DS_PROJECT_NUMBER", "1"))
+REPOS = ("dss", "dss-client")
+
+STATUS_ORDER = [
+    "Triage",
+    "Backlog",
+    "Ready",
+    "In Progress",
+    "In Review",
+    "Blocked",
+    "Done",
+]
+PRIO_MAP = {
+    "P0": "P0 Urgent",
+    "P1": "P1 High",
+    "P2": "P2 Medium",
+    "P3": "P3 Low",
+    "P0 URGENT": "P0 Urgent",
+    "P1 HIGH": "P1 High",
+    "P2 MEDIUM": "P2 Medium",
+    "P3 LOW": "P3 Low",
+}
+PRIO_LABEL = {
+    "P0 Urgent": "P0",
+    "P1 High": "P1",
+    "P2 Medium": "P2",
+    "P3 Low": "P3",
+}
+PRIO_RANK = {
+    "P0 Urgent": 0,
+    "P1 High": 1,
+    "P2 Medium": 2,
+    "P3 Low": 3,
+}
+AREAS = ("server-core", "ecsr-sim", "client-guo", "agents-ci", "docs-rfc")
+KINDS = ("Feature", "Bug", "Perf", "Test", "Chore", "RFC", "Slice")
+
+
+class ScopeError(RuntimeError):
+    pass
+
+
+def run_gh(args, input_text=None):
+    proc = subprocess.run(
+        ["gh", *args],
+        input=input_text,
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout).strip()
+        if "read:project" in err or "missing required scopes" in err or "INSUFFICIENT_SCOPES" in err:
+            raise ScopeError(err)
+        raise RuntimeError(f"gh {' '.join(args)} failed: {err}")
+    return proc.stdout
+
+
+def gql(query, variables=None):
+    payload = json.dumps({"query": query, "variables": variables or {}})
+    out = run_gh(["api", "graphql", "--input", "-"], input_text=payload)
+    data = json.loads(out)
+    if "errors" in data:
+        msg = json.dumps(data["errors"])
+        if "INSUFFICIENT_SCOPES" in msg or "read:project" in msg or "project" in msg.lower() and "scope" in msg.lower():
+            raise ScopeError(msg)
+        raise RuntimeError(f"GraphQL error: {msg}")
+    return data["data"]
+
+
+def detect_current_repo():
+    try:
+        out = subprocess.check_output(
+            ["git", "remote", "get-url", "origin"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ).strip()
+        m = re.search(r"[:/]([^/]+)/([^/.]+?)(?:\.git)?$", out)
+        if m and m.group(2) in REPOS:
+            return m.group(2)
+    except Exception:
+        pass
+    return "dss"
+
+
+def parse_ref(ref):
+    m = re.match(r"^https://github\.com/([^/]+)/([^/]+)/(issues|pull)/(\d+)$", ref)
+    if m:
+        return f"{m.group(1)}/{m.group(2)}", int(m.group(4)), ("pr" if m.group(3) == "pull" else "issue")
+    m = re.match(r"^([^/#]+)/([^/#]+)#(\d+)$", ref)
+    if m:
+        return f"{m.group(1)}/{m.group(2)}", int(m.group(3)), None
+    m = re.match(r"^(dss-client|dss)#(\d+)$", ref)
+    if m:
+        return f"{OWNER}/{m.group(1)}", int(m.group(2)), None
+    if re.match(r"^#?\d+$", ref):
+        num = int(ref.lstrip("#"))
+        return f"{OWNER}/{detect_current_repo()}", num, None
+    raise ValueError(f"Cannot parse issue/PR ref '{ref}'. Use 123, dss#123, dss-client#16, or URL.")
+
+
+def normalize_status(raw):
+    low = raw.strip().lower().replace("_", " ").replace("-", " ")
+    for s in STATUS_ORDER:
+        if s.lower() == low:
+            return s
+    aliases = {
+        "todo": "Ready",
+        "doing": "In Progress",
+        "wip": "In Progress",
+        "review": "In Review",
+        "done": "Done",
+    }
+    if low in aliases:
+        return aliases[low]
+    raise ValueError(f"Unknown status '{raw}'. Expected one of: {', '.join(STATUS_ORDER)}")
+
+
+def load_project_meta():
+    d = gql(
+        """query($org:String!,$number:Int!){
+          organization(login:$org){
+            projectV2(number:$number){
+              id title url
+              fields(first:40){
+                nodes{
+                  ... on ProjectV2Field { id name dataType }
+                  ... on ProjectV2SingleSelectField { id name dataType options{ id name } }
+                  ... on ProjectV2IterationField {
+                    id name dataType
+                    configuration{ iterations{ id title startDate duration } }
+                  }
+                }
+              }
+            }
+          }
+        }""",
+        {"org": OWNER, "number": PROJECT_NUMBER},
+    )
+    proj = d["organization"]["projectV2"]
+    if not proj:
+        raise RuntimeError(f"Project {OWNER}#{PROJECT_NUMBER} not found.")
+    fields = {}
+    for f in proj["fields"]["nodes"]:
+        if not f or "name" not in f:
+            continue
+        entry = {"id": f["id"], "dataType": f.get("dataType"), "options": {}, "iterations": []}
+        if "options" in f:
+            entry["options"] = {o["name"]: o["id"] for o in f["options"]}
+        if "configuration" in f and f["configuration"]:
+            entry["iterations"] = f["configuration"].get("iterations", [])
+        fields[f["name"]] = entry
+    return {"id": proj["id"], "title": proj["title"], "url": proj["url"], "fields": fields}
+
+
+def fetch_items(repo_filter="all"):
+    items = []
+    cursor = None
+    while True:
+        d = gql(
+            """query($org:String!,$number:Int!,$cursor:String){
+              organization(login:$org){
+                projectV2(number:$number){
+                  items(first:100, after:$cursor){
+                    pageInfo{ hasNextPage endCursor }
+                    nodes{
+                      id
+                      type
+                      fieldValues(first:30){
+                        nodes{
+                          ... on ProjectV2ItemFieldSingleSelectValue{
+                            name
+                            field{ ... on ProjectV2FieldCommon{ name } }
+                          }
+                          ... on ProjectV2ItemFieldTextValue{
+                            text
+                            field{ ... on ProjectV2FieldCommon{ name } }
+                          }
+                          ... on ProjectV2ItemFieldIterationValue{
+                            title
+                            field{ ... on ProjectV2FieldCommon{ name } }
+                          }
+                        }
+                      }
+                      content{
+                        ... on Issue{
+                          number title state url
+                          repository{ name nameWithOwner }
+                          assignees(first:5){ nodes{ login } }
+                          labels(first:20){ nodes{ name } }
+                        }
+                        ... on PullRequest{
+                          number title state isDraft url
+                          repository{ name nameWithOwner }
+                          assignees(first:5){ nodes{ login } }
+                          labels(first:20){ nodes{ name } }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }""",
+            {"org": OWNER, "number": PROJECT_NUMBER, "cursor": cursor},
+        )
+        conn = d["organization"]["projectV2"]["items"]
+        for node in conn["nodes"]:
+            c = node.get("content") or {}
+            repo_info = c.get("repository") or {}
+            repo_name = repo_info.get("name", "")
+            if repo_filter != "all" and repo_name != repo_filter:
+                continue
+            vals = {}
+            for fv in node["fieldValues"]["nodes"]:
+                fname = (fv.get("field") or {}).get("name")
+                if not fname:
+                    continue
+                vals[fname] = fv.get("name") or fv.get("text") or fv.get("title")
+            items.append({
+                "item_id": node["id"],
+                "type": node["type"],
+                "repo": repo_name,
+                "repo_full": repo_info.get("nameWithOwner", ""),
+                "number": c.get("number"),
+                "title": c.get("title", ""),
+                "state": c.get("state", ""),
+                "is_draft": c.get("isDraft", False),
+                "url": c.get("url", ""),
+                "assignees": [a["login"] for a in (c.get("assignees") or {}).get("nodes", [])],
+                "labels": [l["name"] for l in (c.get("labels") or {}).get("nodes", [])],
+                "status": vals.get("Status") or "Triage",
+                "priority": vals.get("Priority") or "",
+                "area": vals.get("Area") or "",
+                "kind": vals.get("Kind") or "",
+                "rfc": vals.get("RFC") or "",
+                "cycle": vals.get("Cycle") or "",
+            })
+        if not conn["pageInfo"]["hasNextPage"]:
+            break
+        cursor = conn["pageInfo"]["endCursor"]
+    return items
+
+
+def fetch_content_node(repo_full, number, hint_kind=None):
+    owner, name = repo_full.split("/")
+    kinds = [hint_kind] if hint_kind else ["issue", "pr"]
+    for k in kinds:
+        field = "issue" if k == "issue" else "pullRequest"
+        try:
+            d = gql(
+                f"""query($owner:String!,$name:String!,$num:Int!){{
+                  repository(owner:$owner,name:$name){{
+                    {field}(number:$num){{
+                      id number title state url
+                      assignees(first:5){{ nodes{{ login }} }}
+                      labels(first:20){{ nodes{{ name }} }}
+                    }}
+                  }}
+                }}""",
+                {"owner": owner, "name": name, "num": number},
+            )
+            node = d["repository"][field]
+            if node:
+                return k, node
+        except RuntimeError:
+            continue
+    raise RuntimeError(f"Could not find {repo_full}#{number}")
+
+
+def ensure_project_item(project_id, content_id):
+    d = gql(
+        """mutation($projectId:ID!,$contentId:ID!){
+          addProjectV2ItemById(input:{projectId:$projectId,contentId:$contentId}){ item{ id } }
+        }""",
+        {"projectId": project_id, "contentId": content_id},
+    )
+    return d["addProjectV2ItemById"]["item"]["id"]
+
+
+def set_single_select(meta, item_id, field_name, option_name):
+    f = meta["fields"][field_name]
+    oid = f["options"].get(option_name)
+    if not oid:
+        raise ValueError(f"Unknown option '{option_name}' for {field_name}. Options: {', '.join(f['options'])}")
+    gql(
+        """mutation($projectId:ID!,$itemId:ID!,$fieldId:ID!,$optionId:String!){
+          updateProjectV2ItemFieldValue(input:{
+            projectId:$projectId, itemId:$itemId, fieldId:$fieldId,
+            value:{ singleSelectOptionId:$optionId }
+          }){ projectV2Item{ id } }
+        }""",
+        {"projectId": meta["id"], "itemId": item_id, "fieldId": f["id"], "optionId": oid},
+    )
+
+
+def set_text(meta, item_id, field_name, text):
+    f = meta["fields"][field_name]
+    gql(
+        """mutation($projectId:ID!,$itemId:ID!,$fieldId:ID!,$text:String!){
+          updateProjectV2ItemFieldValue(input:{
+            projectId:$projectId, itemId:$itemId, fieldId:$fieldId,
+            value:{ text:$text }
+          }){ projectV2Item{ id } }
+        }""",
+        {"projectId": meta["id"], "itemId": item_id, "fieldId": f["id"], "text": text},
+    )
+
+
+def set_iteration(meta, item_id, field_name, which):
+    f = meta["fields"][field_name]
+    iters = f.get("iterations") or []
+    if not iters:
+        raise RuntimeError(f"No iterations configured for {field_name}.")
+    idx = 0 if which == "current" else min(1, len(iters) - 1)
+    iid = iters[idx]["id"]
+    gql(
+        """mutation($projectId:ID!,$itemId:ID!,$fieldId:ID!,$iid:String!){
+          updateProjectV2ItemFieldValue(input:{
+            projectId:$projectId, itemId:$itemId, fieldId:$fieldId,
+            value:{ iterationId:$iid }
+          }){ projectV2Item{ id } }
+        }""",
+        {"projectId": meta["id"], "itemId": item_id, "fieldId": f["id"], "iid": iid},
+    )
+
+
+def edit_labels(repo_full, kind, number, add=None, remove=None):
+    cmd = ["issue" if kind == "issue" else "pr", "edit", str(number), "-R", repo_full]
+    changed = False
+    for l in add or []:
+        cmd.extend(["--add-label", l])
+        changed = True
+    for l in remove or []:
+        cmd.extend(["--remove-label", l])
+        changed = True
+    if changed:
+        run_gh(cmd)
+
+
+def item_sort_key(item):
+    return (PRIO_RANK.get(item["priority"], 9), item["repo"], item["number"] or 0)
+
+
+def format_item(item):
+    prio = PRIO_LABEL.get(item["priority"], "--")
+    area = item["area"] or "-"
+    rfc = f" [{item['rfc']}]" if item["rfc"] else ""
+    kind = "PR " if item["type"] == "PULL_REQUEST" else ""
+    return f"  - {item['repo']}#{item['number']} {kind}[{prio}|{area}]{rfc} {item['title']}"
+
+
+def fallback_hint():
+    print(
+        "Token lacks GitHub `project` scope. Fallback via labels:\n"
+        f"  Ready queue: gh issue list -R {OWNER}/dss --label agent-ready\n"
+        f"               gh issue list -R {OWNER}/dss-client --label agent-ready\n"
+        "  Claim issue: gh issue edit <N> --add-assignee @me   (project-sync.yml updates the board)",
+        file=sys.stderr,
+    )
+
+
+def cmd_status(args):
+    items = fetch_items(args.repo)
+    if args.json:
+        print(json.dumps(items, indent=2))
+        return
+    counts = Counter(i["status"] for i in items)
+    summary = " | ".join(f"{s}: {counts[s]}" for s in STATUS_ORDER if counts[s] > 0)
+    if args.compact:
+        print(f"Status: {summary or 'empty'}")
+        ready = sorted([i for i in items if i["status"] == "Ready"], key=item_sort_key)[:5]
+        if ready:
+            print("Ready:")
+            for i in ready:
+                print(format_item(i))
+        blocked = sorted([i for i in items if i["status"] == "Blocked"], key=item_sort_key)[:5]
+        if blocked:
+            print("Blocked:")
+            for i in blocked:
+                print(format_item(i))
+        return
+    print(f"Project {OWNER}#{PROJECT_NUMBER} ({len(items)} items)")
+    print(f"  {summary or 'empty'}")
+    for section in ("In Progress", "In Review", "Blocked", "Ready"):
+        group = sorted([i for i in items if i["status"] == section], key=item_sort_key)
+        if not group:
+            continue
+        print(f"\n{section} ({len(group)}):")
+        for i in group:
+            print(format_item(i))
+
+
+def cmd_ready(args):
+    items = fetch_items(args.repo)
+    ready = [i for i in items if i["status"] == "Ready" and i["type"] == "ISSUE"]
+    if args.area:
+        ready = [i for i in ready if i["area"] == args.area]
+    ready.sort(key=item_sort_key)
+    if args.limit:
+        ready = ready[: args.limit]
+    if args.json:
+        print(json.dumps(ready, indent=2))
+        return
+    if not ready:
+        print("No Ready issues matching filter.")
+        return
+    for i in ready:
+        print(f"{format_item(i)}\n      {i['url']}")
+
+
+def cmd_claim(args):
+    repo_full, num, hint = parse_ref(args.ref)
+    kind, node = fetch_content_node(repo_full, num, hint)
+    existing_assignees = [a["login"] for a in node["assignees"]["nodes"]]
+    me = json.loads(run_gh(["api", "user"]))["login"]
+    if existing_assignees and me not in existing_assignees and not args.force:
+        raise RuntimeError(
+            f"{repo_full}#{num} is already assigned to {', '.join(existing_assignees)}. Pass --force to override."
+        )
+    run_gh(["issue" if kind == "issue" else "pr", "edit", str(num), "-R", repo_full, "--add-assignee", "@me"])
+    meta = load_project_meta()
+    item_id = ensure_project_item(meta["id"], node["id"])
+    set_single_select(meta, item_id, "Status", "In Progress")
+    existing_labels = {l["name"] for l in node["labels"]["nodes"]}
+    rm = [l for l in ("blocked",) if l in existing_labels]
+    if rm:
+        edit_labels(repo_full, kind, num, remove=rm)
+    print(f"Claimed {repo_full}#{num} -> In Progress (assigned @{me})")
+
+
+def cmd_move(args):
+    repo_full, num, hint = parse_ref(args.ref)
+    target = normalize_status(args.status)
+    kind, node = fetch_content_node(repo_full, num, hint)
+    meta = load_project_meta()
+    item_id = ensure_project_item(meta["id"], node["id"])
+    set_single_select(meta, item_id, "Status", target)
+    existing_labels = {l["name"] for l in node["labels"]["nodes"]}
+    add, rm = [], []
+    if target == "Ready" and "agent-ready" not in existing_labels:
+        add.append("agent-ready")
+    if target == "Blocked":
+        if "blocked" not in existing_labels:
+            add.append("blocked")
+    elif "blocked" in existing_labels:
+        rm.append("blocked")
+    edit_labels(repo_full, kind, num, add=add, remove=rm)
+    print(f"Moved {repo_full}#{num} -> {target}")
+
+
+def cmd_set(args):
+    repo_full, num, hint = parse_ref(args.ref)
+    kind, node = fetch_content_node(repo_full, num, hint)
+    meta = load_project_meta()
+    item_id = ensure_project_item(meta["id"], node["id"])
+    existing_labels = {l["name"] for l in node["labels"]["nodes"]}
+    add, rm = [], []
+    if args.priority:
+        pname = PRIO_MAP[args.priority.upper()]
+        set_single_select(meta, item_id, "Priority", pname)
+        pl = PRIO_LABEL[pname]
+        add.append(pl)
+        rm.extend([l for l in ("P0", "P1", "P2", "P3") if l != pl and l in existing_labels])
+    if args.area:
+        set_single_select(meta, item_id, "Area", args.area)
+        al = f"area:{args.area}"
+        add.append(al)
+        rm.extend([l for l in existing_labels if l.startswith("area:") and l != al])
+    if args.kind:
+        set_single_select(meta, item_id, "Kind", args.kind)
+    if args.rfc:
+        set_text(meta, item_id, "RFC", args.rfc.upper())
+    if args.cycle:
+        set_iteration(meta, item_id, "Cycle", args.cycle)
+    edit_labels(repo_full, kind, num, add=add, remove=rm)
+    print(f"Updated {repo_full}#{num}")
+
+
+def cmd_new(args):
+    repo_full = f"{OWNER}/{args.repo}"
+    labels = []
+    if args.priority:
+        labels.append(args.priority.upper())
+    if args.area:
+        labels.append(f"area:{args.area}")
+    if args.status == "Ready":
+        labels.append("agent-ready")
+    cmd = ["issue", "create", "-R", repo_full, "--title", args.title, "--body", args.body or ""]
+    if labels:
+        cmd.extend(["--label", ",".join(labels)])
+    url = run_gh(cmd).strip()
+    num = int(url.rstrip("/").split("/")[-1])
+    _, node = fetch_content_node(repo_full, num, "issue")
+    meta = load_project_meta()
+    item_id = ensure_project_item(meta["id"], node["id"])
+    if args.status:
+        set_single_select(meta, item_id, "Status", normalize_status(args.status))
+    if args.priority:
+        set_single_select(meta, item_id, "Priority", PRIO_MAP[args.priority.upper()])
+    if args.area:
+        set_single_select(meta, item_id, "Area", args.area)
+    if args.kind:
+        set_single_select(meta, item_id, "Kind", args.kind)
+    if args.rfc:
+        set_text(meta, item_id, "RFC", args.rfc.upper())
+    if args.cycle:
+        set_iteration(meta, item_id, "Cycle", args.cycle)
+    print(url)
+
+
+def cmd_sync(args):
+    targets = list(REPOS) if args.repo == "all" else [args.repo]
+    for r in targets:
+        run_gh(["workflow", "run", "project-sync.yml", "-R", f"{OWNER}/{r}"])
+        print(f"Dispatched project-sync.yml on {OWNER}/{r}")
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="board", description="ds-shard GitHub Projects v2 CLI")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_status = sub.add_parser("status", help="Show cross-repo board summary")
+    p_status.add_argument("--repo", choices=("dss", "dss-client", "all"), default="all")
+    p_status.add_argument("--json", action="store_true")
+    p_status.add_argument("--compact", action="store_true")
+    p_status.set_defaults(func=cmd_status)
+
+    p_ready = sub.add_parser("ready", help="List Ready issues sorted by priority")
+    p_ready.add_argument("--repo", choices=("dss", "dss-client", "all"), default="all")
+    p_ready.add_argument("--area", choices=AREAS)
+    p_ready.add_argument("--limit", type=int, default=20)
+    p_ready.add_argument("--json", action="store_true")
+    p_ready.set_defaults(func=cmd_ready)
+
+    p_claim = sub.add_parser("claim", help="Assign @me and move item to In Progress")
+    p_claim.add_argument("ref")
+    p_claim.add_argument("--force", action="store_true")
+    p_claim.set_defaults(func=cmd_claim)
+
+    p_move = sub.add_parser("move", help="Move item to a new Status and sync bridge labels")
+    p_move.add_argument("ref")
+    p_move.add_argument("status")
+    p_move.set_defaults(func=cmd_move)
+
+    p_set = sub.add_parser("set", help="Set Priority, Area, Kind, RFC, or Cycle")
+    p_set.add_argument("ref")
+    p_set.add_argument("--priority", choices=("P0", "P1", "P2", "P3"))
+    p_set.add_argument("--area", choices=AREAS)
+    p_set.add_argument("--kind", choices=KINDS)
+    p_set.add_argument("--rfc")
+    p_set.add_argument("--cycle", choices=("current", "next"))
+    p_set.set_defaults(func=cmd_set)
+
+    p_new = sub.add_parser("new", help="Create an issue and populate it on Project #1")
+    p_new.add_argument("--repo", choices=REPOS, default=detect_current_repo())
+    p_new.add_argument("--title", required=True)
+    p_new.add_argument("--body", default="")
+    p_new.add_argument("--priority", choices=("P0", "P1", "P2", "P3"))
+    p_new.add_argument("--area", choices=AREAS)
+    p_new.add_argument("--kind", choices=KINDS)
+    p_new.add_argument("--rfc")
+    p_new.add_argument("--cycle", choices=("current", "next"))
+    p_new.add_argument("--status", choices=("Triage", "Backlog", "Ready"), default="Triage")
+    p_new.set_defaults(func=cmd_new)
+
+    p_sync = sub.add_parser("sync", help="Trigger project-sync.yml reconciliation")
+    p_sync.add_argument("--repo", choices=("dss", "dss-client", "all"), default="all")
+    p_sync.set_defaults(func=cmd_sync)
+
+    args = parser.parse_args()
+    try:
+        args.func(args)
+    except ScopeError:
+        fallback_hint()
+        return 2
+    except Exception as e:
+        print(f"board: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -42,6 +42,8 @@ struct Species {
     grade: u8,
     color: EssenceColor,
     guardian: bool,
+    passive_id: u16,
+    active_id: u16,
     soul_cost: u16,
 }
 
@@ -59,6 +61,8 @@ const SPECIES: [Species; 5] = [
         grade: 9,
         color: EssenceColor::Green,
         guardian: false,
+        passive_id: 1,
+        active_id: 1,
         soul_cost: 3,
     },
     Species {
@@ -73,6 +77,8 @@ const SPECIES: [Species; 5] = [
         grade: 9,
         color: EssenceColor::Yellow,
         guardian: false,
+        passive_id: 2,
+        active_id: 2,
         soul_cost: 2,
     },
     Species {
@@ -87,6 +93,8 @@ const SPECIES: [Species; 5] = [
         grade: 9,
         color: EssenceColor::Black,
         guardian: false,
+        passive_id: 3,
+        active_id: 3,
         soul_cost: 5,
     },
     Species {
@@ -101,6 +109,8 @@ const SPECIES: [Species; 5] = [
         grade: 9,
         color: EssenceColor::White,
         guardian: false,
+        passive_id: 4,
+        active_id: 4,
         soul_cost: 6,
     },
     Species {
@@ -115,6 +125,8 @@ const SPECIES: [Species; 5] = [
         grade: 8,
         color: EssenceColor::Red,
         guardian: true,
+        passive_id: 5,
+        active_id: 5,
         soul_cost: 12,
     },
 ];
@@ -170,8 +182,8 @@ fn essence_props(species: &Species) -> EssenceProps {
         grade: species.grade,
         color: species.color,
         is_guardian: species.guardian,
-        passive_id: 0,
-        active_ids: [0; 4],
+        passive_id: species.passive_id,
+        active_ids: [species.active_id, 0, 0, 0],
         soul_cost: species.soul_cost,
     }
 }

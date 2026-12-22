@@ -210,6 +210,7 @@ impl ShardState {
         self.metrics.lap("law", &mut lap);
         self.run_combat().await;
         self.run_executions().await;
+        self.run_essence_casts().await;
         self.run_rests().await;
         self.run_labyrinth().await;
         self.metrics.lap("combat", &mut lap);

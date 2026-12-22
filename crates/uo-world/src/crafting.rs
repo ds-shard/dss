@@ -29,6 +29,7 @@ use uo_types::{Point3D, Serial};
 use crate::creatures::mix;
 use crate::gains::{self, ODDS};
 use crate::items::ItemType;
+use crate::metal_tiers::MetalTier;
 use crate::{blacksmithy, containers, state::ShardState, weight};
 
 /// Zero-based id of Carpentry.
@@ -59,7 +60,11 @@ const TOOL_NOT_ON_YOU: &str = "The tool must be on your person to use.";
 /// What the player hears when it is already crafting.
 const BUSY: &str = "You must wait to perform another action.";
 /// What the notice says when the item would not fit the backpack's weight.
+#[cfg(test)]
 const PACK_TOO_HEAVY: &str = "Your backpack is too full to hold that.";
+/// What the player sees when crafted gear overflows the backpack and is placed at their feet.
+pub(crate) const PLACED_AT_FEET: &str =
+    "Your backpack is full, so the item has been placed at your feet.";
 
 /// A craft skill with a menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -406,6 +411,10 @@ const fn button(kind: u32, index: u32) -> u32 {
     1 + kind + index * 7
 }
 
+/// Button id of the blacksmithy material-tier selector.
+#[cfg(test)]
+pub(crate) const MATERIAL_BUTTON: u32 = button(6, 0);
+
 /// What a button of the menu asks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Pressed {
@@ -415,6 +424,8 @@ enum Pressed {
     Category(usize),
     /// Make this item of the category shown.
     Make(usize),
+    /// Cycle the crafting material (blacksmithy metal tier).
+    CycleMaterial,
     /// Make the last item again.
     MakeLast,
     /// Anything else.
@@ -430,6 +441,7 @@ fn pressed(id: u32) -> Pressed {
     match (kind, index) {
         (0, i) => Pressed::Category(i),
         (1, i) => Pressed::Make(i),
+        (6, 0) => Pressed::CycleMaterial,
         (6, 2) => Pressed::MakeLast,
         _ => Pressed::Other,
     }
@@ -453,6 +465,8 @@ struct Menu {
     tool: Serial,
     /// Its craft.
     craft: Craft,
+    /// Selected metal tier for blacksmithy (`None` = Iron).
+    material: Option<MetalTier>,
     /// The category shown.
     category: usize,
     /// What the notice area says.
@@ -465,6 +479,7 @@ struct Job {
     session: SessionId,
     tool: Serial,
     craft: Craft,
+    material: Option<MetalTier>,
     category: usize,
     index: usize,
     done_at: u64,
@@ -478,6 +493,8 @@ pub(crate) struct Crafting {
     /// The last item each crafter made or tried with each craft, as category and index, for
     /// make last.
     last: BTreeMap<(Serial, Craft), (usize, usize)>,
+    /// The metal tier each smith selected (`None` = Iron).
+    selected_material: BTreeMap<Serial, Option<MetalTier>>,
 }
 
 impl Crafting {
@@ -541,6 +558,14 @@ fn menu_layout(menu: &Menu) -> (String, Vec<String>) {
     put(label(10, 302, 150, 25, 1_044_012)); // NOTICES
     put(reply(15, 402, 4017, 4019, 0));
     put(label(50, 405, 150, 18, 1_011_441)); // EXIT
+    if menu.craft == Craft::Blacksmithy {
+        put(reply(15, 362, 4005, 4007, button(6, 0)));
+        put(format!("htmlgump 50 365 200 18 {} 0 0", texts.len()));
+        texts.push(format!(
+            "<BASEFONT COLOR=#FFFFFF>METAL: {}</BASEFONT>",
+            blacksmithy::material_label(menu.material)
+        ));
+    }
     put(reply(270, 402, 4005, 4007, button(6, 2)));
     put(label(305, 405, 150, 18, 1_044_013)); // MAKE LAST
     match menu.notice {
@@ -605,12 +630,18 @@ impl ShardState {
             .last
             .get(&(own, craft))
             .map_or(0, |&(category, _)| category);
+        let material = if craft == Craft::Blacksmithy {
+            self.crafting.selected_material.get(&own).copied().flatten()
+        } else {
+            None
+        };
         self.crafting.menus.insert(
             session,
             Menu {
                 own,
                 tool,
                 craft,
+                material,
                 category,
                 notice: None,
             },
@@ -667,6 +698,16 @@ impl ShardState {
                 self.send_craft_menu(session).await;
             }
             Pressed::Category(_) => {}
+            Pressed::CycleMaterial if menu.craft == Craft::Blacksmithy => {
+                let next = blacksmithy::next_material(menu.material);
+                self.crafting.selected_material.insert(menu.own, next);
+                if let Some(menu) = self.crafting.menus.get_mut(&session) {
+                    menu.material = next;
+                    menu.notice = None;
+                }
+                self.send_craft_menu(session).await;
+            }
+            Pressed::CycleMaterial => {}
             Pressed::Make(index) => self.start_craft(session, menu.category, index).await,
             Pressed::MakeLast => match self.crafting.last.get(&(menu.own, menu.craft)).copied() {
                 Some((category, index)) => self.start_craft(session, category, index).await,
@@ -691,14 +732,31 @@ impl ShardState {
             .map_or(0, |value| value.base)
     }
 
-    /// Why `own` cannot try the recipe of `craft` now, as a notice, or `None` when it can.
-    fn cannot_craft(&self, own: Serial, craft: Craft, recipe: &Recipe) -> Option<Notice> {
+    /// Why `own` cannot try the recipe of `craft` with `material` now, as a notice, or `None`
+    /// when it can.
+    fn cannot_craft(
+        &self,
+        own: Serial,
+        craft: Craft,
+        material: Option<MetalTier>,
+        recipe: &Recipe,
+    ) -> Option<Notice> {
         let system = craft.system();
-        if i32::from(self.skill_base(own, system.skill)) < i32::from(recipe.min) {
+        let (min, _) = if craft == Craft::Blacksmithy {
+            blacksmithy::skill_range_for(material, recipe)
+        } else {
+            (recipe.min, recipe.max)
+        };
+        if i32::from(self.skill_base(own, system.skill)) < i32::from(min) {
             return Some(Notice::Cliloc(NO_SKILL));
         }
+        let resource = if craft == Craft::Blacksmithy {
+            blacksmithy::resource_for(material)
+        } else {
+            system.resource
+        };
         let units: u32 = self
-            .resource_piles(own, system.resource)
+            .resource_piles(own, resource)
             .iter()
             .map(|p| u32::from(p.1))
             .sum();
@@ -732,7 +790,7 @@ impl ShardState {
             self.tell(session, TOOL_NOT_ON_YOU).await;
             return;
         }
-        if let Some(notice) = self.cannot_craft(menu.own, craft, recipe) {
+        if let Some(notice) = self.cannot_craft(menu.own, craft, menu.material, recipe) {
             self.renotice(session, notice).await;
             return;
         }
@@ -745,6 +803,7 @@ impl ShardState {
                 session,
                 tool: menu.tool,
                 craft,
+                material: menu.material,
                 category,
                 index,
                 done_at: self.tick + CRAFT_DELAY_TICKS,
@@ -800,29 +859,44 @@ impl ShardState {
         if self.world.dead(own).is_some() || !self.carries_tool(own, job.tool, job.craft) {
             return None;
         }
-        if let Some(notice) = self.cannot_craft(own, job.craft, recipe) {
+        if let Some(notice) = self.cannot_craft(own, job.craft, job.material, recipe) {
             return Some(notice);
         }
         let pack = self.worn_backpack(own)?;
+        let (min, max) = if job.craft == Craft::Blacksmithy {
+            blacksmithy::skill_range_for(job.material, recipe)
+        } else {
+            (recipe.min, recipe.max)
+        };
+        let resource = if job.craft == Craft::Blacksmithy {
+            blacksmithy::resource_for(job.material)
+        } else {
+            system.resource
+        };
+        let made_type = if job.craft == Craft::Blacksmithy {
+            blacksmithy::crafted_type_for(job.material, recipe.item_type)
+        } else {
+            recipe.item_type.to_string()
+        };
         let base = self.skill_base(own, system.skill);
-        let chance = craft_chance(base, recipe, system.half_at_min);
+        let chance = craft_chance_range(base, min, max, system.half_at_min);
         let seed = mix(u64::from(own.raw()) ^ mix(self.tick ^ CRAFT_SALT));
         let success = mix(seed) % ODDS < chance;
-        if success {
+        let overflow = if success {
             let after = weight::contents_weight(&self.world, pack)
                 .saturating_sub(u32::from(recipe.units) * system.unit_weight)
                 + u32::from(recipe.weight);
-            if after > weight::BACKPACK_MAX_WEIGHT {
-                return Some(Notice::Text(PACK_TOO_HEAVY));
-            }
-            if !self.ensure_builtin_type(recipe.item_type) {
+            if !self.ensure_builtin_type(&made_type) {
                 warn!(
-                    item_type = recipe.item_type,
+                    item_type = %made_type,
                     "a craft's item type could not be defined"
                 );
                 return None;
             }
-        }
+            after > weight::BACKPACK_MAX_WEIGHT
+        } else {
+            false
+        };
         self.use_skill(
             own,
             system.skill,
@@ -834,7 +908,7 @@ impl ShardState {
         } else {
             (recipe.units / 2).max(1)
         };
-        let piles = self.resource_piles(own, system.resource);
+        let piles = self.resource_piles(own, resource);
         let mut used = Vec::new();
         let mut left = lose;
         for &(pile, amount, _) in &piles {
@@ -845,11 +919,50 @@ impl ShardState {
             used.push(UnitsTaken { pile, amount: take });
             left -= take;
         }
+        let touched: Vec<(Serial, Serial)> = piles
+            .iter()
+            .filter(|p| used.iter().any(|u| u.pile == p.0))
+            .map(|&(pile, _, container)| (pile, container))
+            .collect();
+        if success && overflow {
+            let Ok(me) = self.world.mobile_snapshot(own) else {
+                return None;
+            };
+            if let Err(err) = self.apply_command(GameCommand::Craft {
+                mobile: own,
+                used,
+                made: None,
+            }) {
+                warn!(%own, ?err, "an overflowing craft failed to consume materials");
+                return None;
+            }
+            let ground_item = match self.apply_command(GameCommand::SpawnItem {
+                item_type: made_type,
+                facet: me.facet,
+                at: me.pos,
+                amount: 1,
+                hue: None,
+            }) {
+                Ok(Some(item)) => item,
+                Ok(None) => return None,
+                Err(err) => {
+                    warn!(%own, ?err, "an overflowing craft failed to drop at feet");
+                    return None;
+                }
+            };
+            self.show_units_used(&touched).await;
+            self.announce_item(ground_item).await;
+            if let Some(&session) = self.serial_to_session.get(&own) {
+                self.send_status(session, own, own).await;
+                self.tell(session, PLACED_AT_FEET).await;
+            }
+            return Some(Notice::Text(PLACED_AT_FEET));
+        }
         let spot = Serial::new(own.raw() ^ (self.tick as u32));
         let at = containers::gump_of(containers::BACKPACK)
             .map_or(Point3D::new(44, 65, 0), |gump| gump.default_spot(spot));
-        let made = success.then(|| ItemMade {
-            item_type: recipe.item_type.to_string(),
+        let made = success.then_some(ItemMade {
+            item_type: made_type,
             amount: 1,
             into: pack,
             joins: None,
@@ -857,7 +970,7 @@ impl ShardState {
         });
         let crafted = match self.apply_command(GameCommand::Craft {
             mobile: own,
-            used: used.clone(),
+            used,
             made,
         }) {
             Ok(crafted) => crafted,
@@ -866,11 +979,6 @@ impl ShardState {
                 return None;
             }
         };
-        let touched: Vec<(Serial, Serial)> = piles
-            .iter()
-            .filter(|p| used.iter().any(|u| u.pile == p.0))
-            .map(|&(pile, _, container)| (pile, container))
-            .collect();
         self.show_units_used(&touched).await;
         if let Some(item) = crafted {
             self.show_in_container(pack, item).await;
@@ -908,12 +1016,13 @@ impl ShardState {
 /// The chance, out of [`ODDS`], that skill `base` makes `recipe`: a half at its lowest skill
 /// when `half_at_min`, else none, growing to sure at its highest, and none below
 /// (ModernUO `CraftItem.GetSuccessChance`).
+#[cfg(test)]
 fn craft_chance(base: u16, recipe: &Recipe, half_at_min: bool) -> u64 {
-    let (base, min, max) = (
-        i64::from(base),
-        i64::from(recipe.min),
-        i64::from(recipe.max),
-    );
+    craft_chance_range(base, recipe.min, recipe.max, half_at_min)
+}
+
+fn craft_chance_range(base: u16, min: i16, max: i16, half_at_min: bool) -> u64 {
+    let (base, min, max) = (i64::from(base), i64::from(min), i64::from(max));
     if base < min {
         return 0;
     }
@@ -980,6 +1089,7 @@ mod tests {
             own: Serial::new(1),
             tool: Serial::new(0x4000_0001),
             craft: Craft::Carpentry,
+            material: None,
             category: 1,
             notice: Some(Notice::Text(PACK_TOO_HEAVY)),
         };

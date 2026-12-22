@@ -4,8 +4,8 @@
 use super::*;
 use crate::components::{
     AbsorbedEssence, CycleEntry, Downed, EssenceDrop, EssenceProps, ExecuteCooldown,
-    ExplorerProgress, FirstKill, FloorRule, FragmentStone, LabyrinthCycle, MagicStone, Permadead,
-    PortalGate, SpeciesKills,
+    ExplorerProgress, FirstKill, FloorRule, FragmentStone, LabyrinthCycle, MagicStone,
+    NarrowPassage, Permadead, PortalGate, SpeciesKills,
 };
 
 pub(super) const TAG_RELATIONS: [RelationKind; 16] = [
@@ -587,6 +587,8 @@ pub(super) fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) 
         ComponentKind::EssenceDrop => remove_owned!(EssenceDrop),
         ComponentKind::MagicStone => remove_owned!(MagicStone),
         ComponentKind::FragmentStone => remove_owned!(FragmentStone),
+        ComponentKind::BodyScale => remove_owned!(BodyScale),
+        ComponentKind::NarrowPassage => remove_owned!(NarrowPassage),
     }
 }
 
