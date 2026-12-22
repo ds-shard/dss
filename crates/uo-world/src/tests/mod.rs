@@ -10,6 +10,7 @@ mod essences;
 mod exchange;
 mod explorers;
 mod expulsion;
+mod floor1;
 mod fragment;
 mod healing;
 mod inn_temple;
