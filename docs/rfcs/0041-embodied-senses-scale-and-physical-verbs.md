@@ -17,7 +17,7 @@ Este documento fixa três contratos transversais entre servidor (`ds-shard/dss`)
 ### 1. Escala Corporal (`BodyScale`) sem Duplicar Sprites
 
 * **Componente:** `BodyScale(u16)` no intervalo `50..=250` (percentual; padrão `100`), persistido em `WorldSnapshot` e no op-log (`uo-db`).
-* **Projeção de rede (capability-gated):** sincronizado via subpacote `0xBF 0x4E54` apenas quando o cliente negocia o bit de capacidade correspondente (RFC-0017). Clientes clássicos sem o bit continuam funcionando sem alteração.
+* **Projeção de rede (capability-gated):** a negociação de capacidade permanece em `0xBF 0x4E54` (bit **8**, `BODY_SCALE`, RFC-0017); as atualizações por móbile trafegam em **`0xBF 0x4E55`** (`BODY_SCALE_SUBCOMMAND`, 11 bytes BE: `serial: 4B`, `scale_pct: 2B`). Clientes clássicos sem o bit continuam funcionando sem alteração.
 * **Cliente (`dss-client`):** escala o corpo do móbile e todos os layers vestíveis a partir do **pivô nos pés**, usando shader *sharp bilinear* em escalas fracionárias.
 * **Regras autoritativas no servidor:**
   * `BodyScale > 135`: alcance corpo a corpo `2`, bloqueado por `NarrowPassage` (1–2 tiles, RFC-0040) e maior ruído de movimento.
@@ -40,7 +40,7 @@ O servidor é a única fonte de verdade do que cada ator (jogador ou mente IA) p
 Todas as manobras físicas passam por um único comando logado no op-log (RFC-0008):
 
 * **Fase A (prioridade inicial):**
-  * `Throw`: arremessa itens ou móbiles leves (como goblins) conforme `Strength`, `Body`, `BodyScale` e skill `Throwing` contra `Weight` do alvo; dispara `StimulusKind::Impact` em `chemistry.rs`.
+  * `Throw`: arremessa itens ou móbiles leves (como goblins) conforme `Strength`, `Body`, `BodyScale` e skill `Throwing` (`uo_types::skill_id("Throwing")`) contra `Weight` do alvo; dispara o existente `StimulusKind::Kinetic` em `chemistry.rs` (não há `StimulusKind::Impact`).
   * `Shove`: empurrão direcional com deslocamento e interrupção de cast.
   * `Scrutinize`: inspeção perceptiva focada dentro de alcance e LOS.
 * **Fase B:**
