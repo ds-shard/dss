@@ -822,6 +822,12 @@ async fn wire_throw_worn_and_contained_items_send_remove_entity_and_land_item() 
             "session {sess:?} must receive 0xF3 for landed worn item: {pkts:?}"
         );
     }
+    assert!(
+        packets_for(&worn_pkts, thrower_sess)
+            .iter()
+            .any(|p| matches!(p, ServerPacket::MobileStatus { .. })),
+        "actor must receive 0x11 MobileStatus after throwing worn item: {worn_pkts:?}"
+    );
 
     // Contained item inside actor's open backpack.
     let pack = shard
@@ -1074,7 +1080,7 @@ async fn wire_shove_player_interrupts_execution_resyncs_0x20_and_resets_move_seq
         "viewer must receive 0x77 MobileMoving for shoved player: {pkts:?}"
     );
 
-    // Explicit direction command: shove caster back west? No, caster is at (102, 100), move seq 0 check first.
+    // Verify move sequence 0 is accepted after the 0x20 resync.
     shard
         .handle_packet(
             caster_sess,
@@ -1326,5 +1332,275 @@ async fn wire_shove_and_throw_reject_hidden_mobile_target() {
             .iter()
             .any(|p| matches!(p, ServerPacket::TargetCursor { .. })),
         "throw must not advance to destination cursor for hidden mobile: {throw_pkts:?}"
+    );
+}
+
+#[tokio::test]
+async fn wire_throw_dest_rejects_hidden_ghost_hidden_worn_and_cross_facet_objects() {
+    let (mut shard, mut rx) = test_state(None);
+    let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+    let origin = Point3D::new(100, 100, 0);
+
+    let actor_sess = SessionId(1);
+    let rogue_sess = SessionId(2);
+    let actor = bind_player(&mut shard, actor_sess, "Thrower", origin);
+    let rogue = bind_player(&mut shard, rogue_sess, "Rogue", Point3D::new(102, 100, 0));
+    let chest = shard
+        .world
+        .spawn_ground_item("oak_chest", Facet::Felucca, origin, 1, None)
+        .expect("chest");
+    let ghost = shard
+        .world
+        .spawn_mobile(
+            "Ghost",
+            Some("Human"),
+            Facet::Felucca,
+            Point3D::new(103, 100, 0),
+            None,
+        )
+        .expect("ghost");
+    let trammel_target = shard
+        .world
+        .spawn_mobile(
+            "FarFacet",
+            Some("Human"),
+            Facet::Trammel,
+            Point3D::new(102, 100, 0),
+            None,
+        )
+        .expect("trammel target");
+    let rogue_cloak = shard
+        .world
+        .spawn_worn(rogue, "ShadowCloak", Layer::Cloak, 0x1515, 0)
+        .expect("cloak");
+    shard.world.hide(rogue, 5).expect("hide rogue");
+    let _ = shard.world.kill(ghost).expect("kill ghost");
+
+    for bad_dest in [rogue, ghost, rogue_cloak, trammel_target] {
+        shard
+            .handle_packet(actor_sess, ver, speech_packet("throw"))
+            .await;
+        let c1 = last_cursor(&drain_sent(&mut rx), actor_sess);
+        shard
+            .handle_packet(actor_sess, ver, target_object_packet(c1, chest))
+            .await;
+        let c2 = last_cursor(&drain_sent(&mut rx), actor_sess);
+        shard
+            .handle_packet(actor_sess, ver, target_object_packet(c2, bad_dest))
+            .await;
+        let pkts = drain_sent(&mut rx);
+        let actor_pkts = packets_for(&pkts, actor_sess);
+        assert!(
+            actor_pkts.iter().any(|p| matches!(
+                p,
+                ServerPacket::UnicodeMessage { text, .. } if text == "You cannot throw that there."
+            )),
+            "dest {bad_dest} must return CANNOT_THROW: {actor_pkts:?}"
+        );
+        assert!(
+            !actor_pkts
+                .iter()
+                .any(|p| matches!(p, ServerPacket::WorldItem { .. })),
+            "dest {bad_dest} must not emit 0xF3 WorldItem: {actor_pkts:?}"
+        );
+        assert_eq!(
+            shard.world.ground_item(chest).expect("chest unmoved").pos,
+            origin,
+            "chest must remain unmoved for rejected dest {bad_dest}"
+        );
+    }
+    let _ = actor;
+}
+
+#[tokio::test]
+async fn wire_throw_select_missing_vs_hidden_parity_and_toctou_hide() {
+    let (mut shard, mut rx) = test_state(None);
+    let ver = ClientVersion::DEFAULT_CLASSIC_UO;
+    let origin = Point3D::new(100, 100, 0);
+    let dest = Point3D::new(104, 100, 0);
+
+    let giant_sess = SessionId(1);
+    let rogue_sess = SessionId(2);
+    let giant = bind_player(&mut shard, giant_sess, "Giant", origin);
+    let rogue = bind_player(&mut shard, rogue_sess, "Rogue", origin);
+    shard
+        .apply_command(GameCommand::SetBodyScale {
+            mobile: giant,
+            scale_pct: 180,
+        })
+        .expect("giant");
+    shard
+        .apply_command(GameCommand::SetBodyScale {
+            mobile: rogue,
+            scale_pct: 70,
+        })
+        .expect("small");
+    let rogue_cloak = shard
+        .world
+        .spawn_worn(rogue, "ShadowCloak", Layer::Cloak, 0x1515, 0)
+        .expect("cloak");
+    shard.world.hide(rogue, 5).expect("hide rogue");
+
+    let missing_mobile = Serial::new(0x0000_9999);
+    let msg_of = |pkts: &[(SessionId, ServerPacket)], sess| {
+        packets_for(pkts, sess)
+            .into_iter()
+            .filter_map(|p| match p {
+                ServerPacket::UnicodeMessage { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+
+    for probe in [missing_mobile, rogue, rogue_cloak] {
+        shard
+            .handle_packet(giant_sess, ver, speech_packet("throw"))
+            .await;
+        let c1 = last_cursor(&drain_sent(&mut rx), giant_sess);
+        shard
+            .handle_packet(giant_sess, ver, target_object_packet(c1, probe))
+            .await;
+        let pkts = drain_sent(&mut rx);
+        assert!(
+            !packets_for(&pkts, giant_sess)
+                .iter()
+                .any(|p| matches!(p, ServerPacket::TargetCursor { .. })),
+            "step 1 must not advance for {probe}: {pkts:?}"
+        );
+        assert_eq!(
+            msg_of(&pkts, giant_sess),
+            vec!["You cannot throw that there.".to_string()],
+            "step 1 refusal must match identically for {probe}"
+        );
+    }
+
+    // TOCTOU: rogue is visible when step 1 selects it, then hides before step 2 lands.
+    shard.world.reveal(rogue).expect("reveal rogue");
+    shard
+        .handle_packet(giant_sess, ver, speech_packet("throw"))
+        .await;
+    let c1 = last_cursor(&drain_sent(&mut rx), giant_sess);
+    shard
+        .handle_packet(giant_sess, ver, target_object_packet(c1, rogue))
+        .await;
+    let c2 = last_cursor(&drain_sent(&mut rx), giant_sess);
+
+    shard.world.hide(rogue, 5).expect("hide between steps");
+    shard
+        .handle_packet(giant_sess, ver, target_ground_packet(c2, dest))
+        .await;
+    let toctou_pkts = drain_sent(&mut rx);
+    assert_eq!(
+        msg_of(&toctou_pkts, giant_sess),
+        vec!["You cannot throw that there.".to_string()],
+        "TOCTOU hide must reject step 2: {toctou_pkts:?}"
+    );
+    assert_eq!(
+        shard.world.mobile_snapshot(rogue).expect("unmoved").pos,
+        origin
+    );
+    assert!(
+        packets_for(&toctou_pkts, rogue_sess).is_empty(),
+        "hidden target must not receive 0x20 from rejected throw"
+    );
+}
+
+#[tokio::test]
+async fn wire_throw_held_item_sends_drop_ack_after_world_item_and_clears_worn_container() {
+    let (mut shard, mut rx) = test_state(None);
+    let modern_ver = ClientVersion::DEFAULT_CLASSIC_UO;
+    let legacy_ver = ClientVersion::new(6, 0, 1, 6);
+    let origin = Point3D::new(100, 100, 0);
+    let dest = Point3D::new(102, 100, 0);
+
+    let thrower_sess = SessionId(1);
+    let thrower = bind_player(&mut shard, thrower_sess, "Thrower", origin);
+    shard
+        .sessions
+        .entry(thrower_sess)
+        .or_default()
+        .client_version = modern_ver;
+
+    // Held item on modern client: 0xF3 WorldItem must precede 0x29 DropAck.
+    let chest = shard
+        .world
+        .spawn_ground_item("oak_chest", Facet::Felucca, origin, 1, None)
+        .expect("chest");
+    shard.world.lift_item(thrower, chest).expect("lift");
+    shard
+        .perform_action(
+            thrower,
+            PhysicalAction::Throw {
+                target: chest,
+                dest,
+            },
+        )
+        .await
+        .expect("throw held chest");
+    let pkts = drain_sent(&mut rx);
+    let for_actor = packets_for(&pkts, thrower_sess);
+    let f3_idx = for_actor
+        .iter()
+        .position(|p| matches!(p, ServerPacket::WorldItem { item, .. } if item.serial == chest))
+        .expect("expected 0xF3 WorldItem");
+    let ack_idx = for_actor
+        .iter()
+        .position(|p| matches!(p, ServerPacket::DropAck))
+        .expect("expected 0x29 DropAck for 6.0.1.7+ client");
+    assert!(
+        f3_idx < ack_idx,
+        "0xF3 WorldItem must be sent before 0x29 DropAck: {for_actor:?}"
+    );
+
+    // Held item on pre-6.0.1.7 client: 0x29 DropAck must be omitted.
+    shard
+        .sessions
+        .entry(thrower_sess)
+        .or_default()
+        .client_version = legacy_ver;
+    let chest2 = shard
+        .world
+        .spawn_ground_item("oak_chest", Facet::Felucca, origin, 1, None)
+        .expect("chest2");
+    shard.world.lift_item(thrower, chest2).expect("lift2");
+    shard
+        .perform_action(
+            thrower,
+            PhysicalAction::Throw {
+                target: chest2,
+                dest,
+            },
+        )
+        .await
+        .expect("throw held chest2");
+    let legacy_pkts = drain_sent(&mut rx);
+    assert!(
+        !packets_for(&legacy_pkts, thrower_sess)
+            .iter()
+            .any(|p| matches!(p, ServerPacket::DropAck)),
+        "pre-6.0.1.7 client must not receive 0x29 DropAck: {legacy_pkts:?}"
+    );
+
+    // Throwing a worn container clears it from open_containers.
+    let pack = shard
+        .world
+        .spawn_worn(thrower, "Backpack", Layer::Backpack, 0x0E75, 0)
+        .expect("pack");
+    shard
+        .sessions
+        .entry(thrower_sess)
+        .or_default()
+        .open_containers
+        .insert(pack);
+    shard
+        .perform_action(thrower, PhysicalAction::Throw { target: pack, dest })
+        .await
+        .expect("throw worn pack");
+    let _ = drain_sent(&mut rx);
+    assert!(
+        !shard.sessions[&thrower_sess]
+            .open_containers
+            .contains(&pack),
+        "thrown worn container must be removed from open_containers"
     );
 }

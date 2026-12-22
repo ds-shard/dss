@@ -106,6 +106,9 @@ pub(crate) fn execute_perform_action(
 ) -> Result<(), CommandRejection> {
     match action {
         PhysicalAction::Throw { target, dest } => {
+            if !entity_visible_to(world, actor, target) {
+                return Err(CommandRejection::Failed);
+            }
             let land_pos = clamp_throw_dest(world, rules.terrain, actor, target, dest)?;
             world
                 .throw_target(actor, target, land_pos, rules.tick)
@@ -125,7 +128,7 @@ pub(crate) fn execute_perform_action(
                 .map_err(|err| map_err(actor, action, &err))
         }
         PhysicalAction::Scrutinize { target } => {
-            if !target_visible_for_scrutiny(world, actor, target) {
+            if !entity_visible_to(world, actor, target) {
                 return Err(CommandRejection::Failed);
             }
             let _report = world
@@ -153,9 +156,9 @@ pub(crate) fn execute_perform_action(
     }
 }
 
-/// Enforces visibility parity with [`can_see`] so `Scrutinize` never leaks hidden mobiles,
-/// unmanifested ghosts, or items carried/worn by them.
-fn target_visible_for_scrutiny(world: &EcsrWorld, actor: Serial, target: Serial) -> bool {
+/// Enforces visibility parity with [`can_see`] so physical verbs never leak hidden mobiles,
+/// unmanifested ghosts, or items worn/held/contained by them.
+fn entity_visible_to(world: &EcsrWorld, actor: Serial, target: Serial) -> bool {
     if target == actor {
         return true;
     }
@@ -166,9 +169,10 @@ fn target_visible_for_scrutiny(world: &EcsrWorld, actor: Serial, target: Serial)
     }
     if let Ok(ItemRoot::Worn { mobile, .. } | ItemRoot::Held { mobile }) = world.item_root(target)
         && mobile != actor
-        && let Ok(snap) = world.mobile_snapshot(mobile)
     {
-        return can_see(world, actor, &snap);
+        return world
+            .mobile_snapshot(mobile)
+            .is_ok_and(|snap| can_see(world, actor, &snap));
     }
     true
 }
@@ -426,10 +430,9 @@ impl ShardState {
         let Picked::Object(target) = picked else {
             return;
         };
-        if target.is_mobile()
-            && let Ok(snap) = self.world.mobile_snapshot(target)
-            && !self.sees(actor, &snap)
-        {
+        // Treat missing, hidden, unmanifested-ghost, and hidden-carried targets identically so
+        // step 1 never acts as an existence oracle or advances for unseen targets.
+        if !self.world.contains(target) || !entity_visible_to(&self.world, actor, target) {
             self.system_message(session, CANNOT_THROW).await;
             return;
         }
@@ -453,15 +456,24 @@ impl ShardState {
         let Some(&actor) = self.session_to_serial.get(&session) else {
             return;
         };
+        let Ok(actor_snap) = self.world.mobile_snapshot(actor) else {
+            return;
+        };
         let dest = match picked {
             Picked::Ground { pos, .. } => pos,
-            Picked::Object(entity) => match self.world.entity_tile(entity) {
-                Ok((_, pos)) => pos,
-                Err(_) => {
+            Picked::Object(entity) => {
+                if !self.world.contains(entity) || !entity_visible_to(&self.world, actor, entity) {
                     self.system_message(session, CANNOT_THROW).await;
                     return;
                 }
-            },
+                match self.world.entity_tile(entity) {
+                    Ok((facet, pos)) if facet == actor_snap.facet => pos,
+                    _ => {
+                        self.system_message(session, CANNOT_THROW).await;
+                        return;
+                    }
+                }
+            }
         };
         if self
             .perform_action(actor, PhysicalAction::Throw { target, dest })
@@ -558,10 +570,7 @@ impl ShardState {
             PriorThrowState::WornItem { wearer } => {
                 self.remove_from_viewers_of(wearer, target).await;
             }
-            PriorThrowState::HeldItem { holder } => {
-                self.send_packet(*holder, ServerPacket::DropAck).await;
-            }
-            PriorThrowState::Mobile { .. } => {}
+            PriorThrowState::HeldItem { .. } | PriorThrowState::Mobile { .. } => {}
         }
     }
 
@@ -628,8 +637,21 @@ impl ShardState {
                     if let Some(prior) = &prior_throw {
                         self.remove_prior_item_from_view(target, prior).await;
                     }
+                    if matches!(prior_throw, Some(PriorThrowState::WornItem { .. })) {
+                        for state in self.sessions.values_mut() {
+                            state.open_containers.remove(&target);
+                        }
+                    }
                     if self.world.contains(target) {
                         self.announce_item(target).await;
+                    }
+                    if let Some(PriorThrowState::HeldItem { holder }) = prior_throw
+                        && self
+                            .sessions
+                            .get(&holder)
+                            .is_none_or(|s| s.client_version.container_grid_lines())
+                    {
+                        self.send_packet(holder, ServerPacket::DropAck).await;
                     }
                     if let (Some(session), Some(before)) = (actor_session, carried_before) {
                         let was_worn =
@@ -648,7 +670,7 @@ impl ShardState {
                 }
             }
             PhysicalAction::Scrutinize { target } => {
-                if target_visible_for_scrutiny(&self.world, actor, target)
+                if entity_visible_to(&self.world, actor, target)
                     && let Ok(report) = self.world.scrutinize_target(actor, target)
                 {
                     self.tell_mobile(actor, &report.format_message()).await;
