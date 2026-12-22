@@ -9,19 +9,19 @@
 //! trade boxes reach the clients as containers with serials from [`FIRST_SERIAL`] up, a range
 //! the world's own item serials only reach after hundreds of millions of items.
 //!
-//! What lies in an offered container, however deep, is offered with it. None of it can be
-//! double-clicked (ModernUO `Mobile.Use`, which asks `Item.InSecureTrade`) or presented as
-//! evidence (`Target.Invoke`). Whatever goes in, comes out, or changes its look, place or amount
+//! What lies in an offered container, however deep, is offered with it. None of it can be used
+//! by a double click (ModernUO `Mobile.Use`, which asks `Item.InSecureTrade`) or presented as
+//! evidence (`Target.Invoke`). A double click on a container there only opens it, for both
+//! players (`Container.OnDoubleClickSecureTrade`, RFC-0043 §2): the partner looks, and takes
+//! and puts nothing. Whatever goes in, comes out, or changes its look, place or amount
 //! there clears both accept boxes, as ModernUO's `SecureTradeContainer.OnSubItemAdded` and
 //! `OnSubItemRemoved` do with `ClearChecks`. That is read off the world ([`offered`]) each tick
 //! and before an exchange, so a way to use an item up need not know of trades: one already under
 //! way, such as a bandage cursor or crafting, may still do it, and clears the boxes.
 //!
-//! Two departures from ModernUO:
-//! - There both players can open an offered container (`Container.OnDoubleClickSecureTrade`).
-//!   Here neither can yet (issue #276).
-//! - There nobody lifts anything out of a trade (`SecureTradeContainer.CheckLift`). Here its
-//!   owner may lift an offer, or something inside it (RFC-0030 §1).
+//! One departure from ModernUO: there nobody lifts anything out of a trade
+//! (`SecureTradeContainer.CheckLift`). Here its owner may lift an offer, or something inside it
+//! (RFC-0030 §1).
 
 use std::collections::BTreeMap;
 
@@ -31,7 +31,12 @@ use uo_net::SessionId;
 use uo_protocol::{ContainedItem, LiftRejectReason, ServerPacket, TradeAction};
 use uo_types::Serial;
 
-use crate::{drag_drop::CONTAINER_TOO_HEAVY, state::ShardState, weight};
+use crate::{
+    containers::{self, ContainerGump},
+    drag_drop::CONTAINER_TOO_HEAVY,
+    state::ShardState,
+    weight,
+};
 
 /// The serial of trade `0`'s first box; trade `i` has `FIRST_SERIAL + 2i` and the next one.
 pub(crate) const FIRST_SERIAL: u32 = 0x7E00_0000;
@@ -169,7 +174,8 @@ impl ShardState {
     }
 
     /// A `0x08` drop that belongs to a trade: on a player (opening a trade with it, or offering
-    /// in the one open with it), in a trade box, or on an item lying in one. Returns whether the
+    /// in the one open with it), in a trade box, or on an item lying in one. A drop of its owner
+    /// in an offered container is none: the item goes into the container. Returns whether the
     /// drop was a trade's, handled here whether it was taken or refused.
     pub(crate) async fn drop_into_trade(
         &mut self,
@@ -182,6 +188,9 @@ impl ShardState {
         let (id, side) = if let Some(at) = self.trades.by_container(target) {
             at
         } else if let Some(owner) = self.trades.offered_by(target) {
+            if owner == mobile && self.reachable_container(mobile, target).is_some() {
+                return false;
+            }
             match self.trades.of(owner) {
                 Some(at) => at,
                 None => return false,
@@ -432,26 +441,75 @@ impl ShardState {
         if let Some(&to) = self.serial_to_session.get(&partner) {
             self.send_packet(to, ServerPacket::RemoveEntity { serial: item })
                 .await;
+            self.shut_offer(to, item);
         }
         self.clear_accepts(id).await;
     }
 
-    /// Whether `item` is offered in a trade, itself or inside a container that is (ModernUO
+    /// The trade `item` is offered in, itself or inside a container that is (ModernUO
     /// `Item.InSecureTrade`).
-    fn in_trade(&self, item: Serial) -> bool {
+    fn in_trade(&self, item: Serial) -> Option<u32> {
         let container_of = |&item: &Serial| {
             let held = self.world.contained_item(item);
             held.ok().map(|held| held.container)
         };
-        std::iter::successors(Some(item), container_of)
-            .any(|item| self.trades.offered_by(item).is_some())
+        let owner = std::iter::successors(Some(item), container_of)
+            .find_map(|item| self.trades.offered_by(item))?;
+        self.trades.of(owner).map(|(id, _)| id)
     }
 
-    /// Whether `item` may be used (double-clicked, or presented as evidence) by `session`'s
-    /// player: not while it is offered in a trade, or lies in a container that is. A refused use
-    /// is told why.
+    /// The gump of `container` if `mobile` may look inside: one in its reach, or one either
+    /// player offers in the trade `mobile` is in (RFC-0043 §2).
+    pub(crate) fn viewable_container(
+        &self,
+        mobile: Serial,
+        container: Serial,
+    ) -> Option<ContainerGump> {
+        self.reachable_container(mobile, container).or_else(|| {
+            let (trade, _) = self.trades.of(mobile)?;
+            if self.in_trade(container) != Some(trade) {
+                return None;
+            }
+            containers::gump_of(self.world.contained_item(container).ok()?.graphic)
+        })
+    }
+
+    /// `0x06` on something offered in a trade: a container opens for both players of the trade
+    /// (ModernUO `Container.OnDoubleClickSecureTrade`), and nothing else there is used. Returns
+    /// whether it is offered, handled here either way.
+    pub(crate) async fn open_offered(&mut self, session: SessionId, item: Serial) -> bool {
+        let Some(id) = self.in_trade(item) else {
+            return false;
+        };
+        let players = self.trade_sessions(id);
+        let own = self.session_to_serial.get(&session);
+        let opens = players.contains(&session)
+            && own.is_some_and(|&own| self.viewable_container(own, item).is_some());
+        if !opens {
+            self.system_message(session, TRADING_ITEM).await;
+            return true;
+        }
+        for player in players {
+            self.open_container(player, item).await;
+        }
+        true
+    }
+
+    /// `item` left the trade window of `session`'s player, whose client shut it and everything
+    /// in it: none of it is open there any more.
+    fn shut_offer(&mut self, session: SessionId, item: Serial) {
+        let gone: Vec<Serial> = std::iter::once(item)
+            .chain(offered(&self.world, item).iter().map(|held| held.serial))
+            .collect();
+        if let Some(state) = self.sessions.get_mut(&session) {
+            state.open_containers.retain(|open| !gone.contains(open));
+        }
+    }
+
+    /// Whether `item` may be used (presented as evidence) by `session`'s player: not while it is
+    /// offered in a trade, or lies in a container that is. A refused use is told why.
     pub(crate) async fn usable_outside_trade(&mut self, session: SessionId, item: Serial) -> bool {
-        if !self.in_trade(item) {
+        if self.in_trade(item).is_none() {
             return true;
         }
         self.system_message(session, TRADING_ITEM).await;
@@ -593,7 +651,7 @@ impl ShardState {
     }
 
     /// Forgets trade `id` and closes both windows: `0x6F` close and `0x1D` of both boxes, which
-    /// takes what lay in them off the clients.
+    /// takes what lay in them off the clients and shuts the containers opened there.
     async fn close_trade(&mut self, id: u32) -> Option<Trade> {
         let sessions = self.trade_sessions(id);
         let trade = self.trades.open.remove(&id)?;
@@ -618,6 +676,9 @@ impl ShardState {
                     },
                 )
                 .await;
+            }
+            for &item in trade.sides.iter().flat_map(|side| side.offers.keys()) {
+                self.shut_offer(to, item);
             }
         }
         Some(trade)
@@ -654,6 +715,8 @@ impl ShardState {
             return;
         }
         let mut changed = false;
+        // What lay in an offer at the last look.
+        let mut before: Vec<Serial> = Vec::new();
         for (side, owner) in trade.sides.iter().enumerate() {
             let pack = self.backpack_of(owner.mobile).map(|(pack, _)| pack);
             for (&item, offer) in &owner.offers {
@@ -662,6 +725,7 @@ impl ShardState {
                     .contained_item(item)
                     .is_ok_and(|held| Some(held.container) == pack);
                 if !in_pack {
+                    before.extend(offer.seen.iter().map(|held| held.serial));
                     if let Some(trade) = self.trades.open.get_mut(&id) {
                         trade.sides[side].offers.remove(&item);
                     }
@@ -669,6 +733,7 @@ impl ShardState {
                     if let Some(&to) = self.serial_to_session.get(&partner) {
                         self.send_packet(to, ServerPacket::RemoveEntity { serial: item })
                             .await;
+                        self.shut_offer(to, item);
                         // Dropped or thrown since the last tick, it was shown on the ground
                         // before this took it away again.
                         if self.items_in_view(&players[1 - side]).contains(&item) {
@@ -680,6 +745,7 @@ impl ShardState {
                 }
                 let seen = offered(&self.world, item);
                 if seen != offer.seen {
+                    before.extend(offer.seen.iter().map(|held| held.serial));
                     let itself = seen.first() != offer.seen.first();
                     if let Some(trade) = self.trades.open.get_mut(&id)
                         && let Some(kept) = trade.sides[side].offers.get_mut(&item)
@@ -694,7 +760,32 @@ impl ShardState {
             }
         }
         if changed {
+            self.shut_unseen(id, &before);
             self.clear_accepts(id).await;
+        }
+    }
+
+    /// Something left an offer of trade `id`: of the containers that lay in one, `before`, those
+    /// a player may no longer look into are open to it no more. Any other container it has
+    /// open is none of the trade's business.
+    fn shut_unseen(&mut self, id: u32, before: &[Serial]) {
+        for to in self.trade_sessions(id) {
+            let (Some(&own), Some(state)) =
+                (self.session_to_serial.get(&to), self.sessions.get(&to))
+            else {
+                continue;
+            };
+            let kept = state
+                .open_containers
+                .iter()
+                .copied()
+                .filter(|open| {
+                    !before.contains(open) || self.viewable_container(own, *open).is_some()
+                })
+                .collect();
+            if let Some(state) = self.sessions.get_mut(&to) {
+                state.open_containers = kept;
+            }
         }
     }
 }
