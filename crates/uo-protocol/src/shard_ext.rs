@@ -260,4 +260,70 @@ mod tests {
             })
         ));
     }
+
+    #[test]
+    fn a_stat_lock_arrow_is_0xbf_0x1a_and_the_answer_0xbf_0x19_type_2() {
+        let request = ClientPacket::StatLockRequest {
+            stat: uo_types::Stat::Dex,
+            lock: uo_types::SkillLock::Down,
+        };
+        let wire = encode_client_packet(&request).expect("encode");
+        assert_eq!(wire, vec![0xBF, 0x00, 0x07, 0x00, 0x1A, 0x01, 0x01]);
+        assert_eq!(decode_client_packet(&wire).expect("decode"), request);
+        assert!(
+            decode_client_packet(&[0xBF, 0x00, 0x07, 0x00, 0x1A, 0x03, 0x00]).is_err(),
+            "no fourth stat"
+        );
+        assert!(
+            decode_client_packet(&[0xBF, 0x00, 0x07, 0x00, 0x1A, 0x00, 0x03]).is_err(),
+            "no fourth lock"
+        );
+
+        let locks = ServerPacket::StatLocks {
+            serial: Serial::new(0x0000_0002),
+            locks: [
+                uo_types::SkillLock::Up,
+                uo_types::SkillLock::Down,
+                uo_types::SkillLock::Locked,
+            ],
+        };
+        let wire = encode_server_packet(&locks).expect("encode");
+        assert_eq!(
+            wire,
+            vec![
+                0xBF,
+                0x00,
+                0x0C,
+                0x00,
+                0x19,
+                0x02,
+                0x00,
+                0x00,
+                0x00,
+                0x02,
+                0x00,
+                0b0000_0110
+            ]
+        );
+        assert_eq!(
+            decode_server_packet(&wire, ClientVersion::DEFAULT_CLASSIC_UO).expect("decode"),
+            locks
+        );
+    }
+
+    #[test]
+    fn other_0xbf_subcommands_stay_general_info() {
+        let wire = encode_client_packet(&ClientPacket::GeneralInfo {
+            subcommand: 0x0B,
+            payload: b"ENU\0".to_vec(),
+        })
+        .expect("encode");
+        assert!(matches!(
+            decode_client_packet(&wire).expect("decode"),
+            ClientPacket::GeneralInfo {
+                subcommand: 0x0B,
+                ..
+            }
+        ));
+    }
 }

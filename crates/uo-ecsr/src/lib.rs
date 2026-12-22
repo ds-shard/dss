@@ -45,11 +45,13 @@ pub use spatial::{CELL_SIZE, GridCell, GridEntry, GridKind, SpatialGrid};
 pub use visibility::{ViewDiff, VisibilityTracker};
 pub use world::{
     BASE_MOBILE_WEIGHT, BLUE_PORTAL_HUE, CORPSE_GRAPHIC, ClaimControl, ClaimInspection,
-    ContainedItemSnapshot, DEATH_ROBE_GRAPHIC, DungeonRefusal, EcsrError, EcsrWorld,
-    GHOST_BODY_FEMALE, GHOST_BODY_MALE, GroundItemSnapshot, ItemRoot, ItemStack, KnockoutOutcome,
-    LabyrinthStart, MAX_SEAL_QUALITY, MAX_STACK, MirrorCascadeSummary, MirrorPhaseTransition,
-    MobileSnapshot, PORTAL_GRAPHIC, RED_PORTAL_HUE, SCRUTINIZE_MAX_RANGE, ScrutinyReport,
-    SealVerdict, SerialAllocator, ShoveOutcome, THROW_BASE_RANGE, THROW_MAX_RANGE, ThrowOutcome,
-    WorldCensus, WornItem, floor_facet, ghost_body, hp_band, is_valid_prefab_name,
-    throw_impact_intensity,
+    ContainedItemSnapshot, DEATH_ROBE_GRAPHIC, DungeonRefusal, ESSENCE_CAST_COOLDOWN_TICKS,
+    ESSENCE_CAST_RANGE, ESSENCE_CAST_TAMING_GAIN, EcsrError, EcsrWorld, EssenceCastOutcome,
+    EssencePassiveBonus, GHOST_BODY_FEMALE, GHOST_BODY_MALE, GroundItemSnapshot, ItemRoot,
+    ItemStack, KnockoutOutcome, LabyrinthStart, MAX_SEAL_QUALITY, MAX_STACK, MirrorCascadeSummary,
+    MirrorPhaseTransition, MobileSnapshot, PORTAL_GRAPHIC, RED_PORTAL_HUE, SCRUTINIZE_MAX_RANGE,
+    ScrutinyReport, SealVerdict, SerialAllocator, ShoveOutcome, THROW_BASE_RANGE, THROW_MAX_RANGE,
+    ThrowOutcome, WorldCensus, WornItem, essence_active_is_utility, essence_cast_soul_cost,
+    essence_drift_chance, essence_will_drift, floor_facet, ghost_body, hp_band,
+    is_valid_prefab_name, throw_impact_intensity,
 };

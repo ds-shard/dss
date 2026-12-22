@@ -182,6 +182,32 @@ pub enum DungeonRefusal {
         /// The essence.
         essence: Serial,
     },
+    /// The essence active slot is out of range, empty, or locked for non-guardian essences.
+    #[error("essence {essence} of {explorer} has no active in slot {slot}")]
+    InvalidEssenceSlot {
+        /// The explorer.
+        explorer: Serial,
+        /// The essence.
+        essence: Serial,
+        /// Requested active slot index.
+        slot: u8,
+    },
+    /// An offensive essence active needs a mobile target.
+    #[error("essence {essence} of {explorer} needs a target")]
+    EssenceCastTargetRequired {
+        /// The explorer.
+        explorer: Serial,
+        /// The essence.
+        essence: Serial,
+    },
+    /// The target cannot be hit by an essence active (dead, permadead, or has no hits left).
+    #[error("{target} cannot be targeted by {explorer}'s essence")]
+    EssenceCastInvalidTarget {
+        /// The explorer.
+        explorer: Serial,
+        /// The invalid target.
+        target: Serial,
+    },
 }
 
 /// What a fall or an execution left a mobile as.

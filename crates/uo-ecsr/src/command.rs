@@ -704,6 +704,20 @@ pub enum GameCommand {
         /// Magic stones paid.
         temple_fee: u32,
     },
+    /// `explorer` casts active slot `active_slot` (`0..4`) of absorbed `essence` against
+    /// optional `target` (self when `None` for utility essences) (RFC-0033 §3.1).
+    CastEssenceActive {
+        /// The explorer casting the essence active.
+        explorer: Serial,
+        /// The absorbed essence serial.
+        essence: Serial,
+        /// Active slot index (`0..4`) into `EssenceProps::active_ids`.
+        active_slot: u8,
+        /// Target mobile serial (`None` targets self for utility essences).
+        target: Option<Serial>,
+        /// Taming progress gained on cast.
+        taming_delta: u16,
+    },
     /// `patient` gets back hits, stamina and mana from something `actor` did: a bandage
     /// applied, a potion drunk (basic parity front 8). The shard rolled the amounts; the command
     /// carries them, each capped at its pool's max, so a replay never rolls. Refused for a
@@ -1294,7 +1308,8 @@ impl GameCommand {
             | Self::SpawnEssenceDrop { .. } => None,
             Self::AbsorbEssence { explorer, .. }
             | Self::AdvanceEssenceTaming { explorer, .. }
-            | Self::RemoveEssence { explorer, .. } => Some(*explorer),
+            | Self::RemoveEssence { explorer, .. }
+            | Self::CastEssenceActive { explorer, .. } => Some(*explorer),
             Self::EnterPortal { mobile, .. } => Some(*mobile),
             Self::SetSocialRelation { subject, .. }
             | Self::RemoveSocialRelation { subject, .. } => {
@@ -1625,6 +1640,16 @@ mod tests {
                     explorer: mobile,
                     essence: biter,
                     temple_fee: 40,
+                },
+                mobile,
+            ),
+            (
+                GameCommand::CastEssenceActive {
+                    explorer: mobile,
+                    essence: biter,
+                    active_slot: 0,
+                    target: Some(biter),
+                    taming_delta: 50,
                 },
                 mobile,
             ),
