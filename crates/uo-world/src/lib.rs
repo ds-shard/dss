@@ -16,6 +16,7 @@ mod blacksmithy;
 mod bodies;
 mod body_scale;
 mod boot;
+mod chemistry;
 pub mod chronicler;
 mod combat;
 mod command;

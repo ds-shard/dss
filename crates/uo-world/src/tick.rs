@@ -269,12 +269,6 @@ impl ShardState {
             }
         }
     }
-
-    pub(crate) async fn run_chemistry(&mut self) {
-        if self.world.has_active_chemistry() {
-            let _ = self.apply_command(GameCommand::StepChemistryTick { tick: self.tick });
-        }
-    }
 }
 
 pub(crate) async fn run_shard_loop(

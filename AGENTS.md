@@ -84,7 +84,7 @@ Every crate listed here MUST have its own `crates/<name>/AGENTS.md`.
 - Run shard server locally: `cargo run -p uo-server -- --bind 127.0.0.1:2593`
 - Playbooks for agents live in `.agents/skills/` (`.claude/skills` symlinks here); shared hooks live in `.agents/hooks/` (`.claude/hooks` symlinks here; wired via `.agents/hooks.json` for Antigravity and `.claude/settings.json` for Claude Code); engineering guides live in `.agents/guides/`.
 - Toolchain wrapper (uses `nix develop` when cargo is off PATH): `scripts/agent/run <cmd>`
-- Cross-repo project board (RFC-0039): `scripts/agent/board status|ready|claim|move|set|new|sync` (`ds-shard` Project #1; falls back to labels when `project` scope is absent)
+- Cross-repo project board (RFC-0039): `scripts/agent/board status|ready|claim|move|set|new|sync|ui` (`ds-shard` Project #1; `ui` serves the local web board; falls back to labels when `project` scope is absent)
 
 ## 5. Parallel Agents (Swarm)
 

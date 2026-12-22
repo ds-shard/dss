@@ -432,7 +432,7 @@ Each leaf uses the same fields:
 
 ## 13. Materials & chemistry
 
-- **Now:** `chemistry.rs`, integer-only, no item-versus-item branches (RFC-0006 B1). `MaterialProps` (flammability, conductivity, brittleness, buoyancy, porosity, thermal resistance, max integrity, …) and `MaterialState` (temperature, wetness, integrity, ignited, contamination). Stimuli: thermal, moisture, electric, kinetic, miasma, oil, … `StepChemistryTick` runs only while chemistry is active. Containers shield their contents. `TerrainMark`s record scorch, ash, miasma residue and similar on the ground.
+- **Now:** `chemistry.rs`, integer-only, no item-versus-item branches (RFC-0006 B1). `MaterialProps` (flammability, conductivity, brittleness, buoyancy, porosity, thermal resistance, max integrity, …) and `MaterialState` (temperature, wetness, integrity, ignited, contamination). Stimuli: thermal, moisture, electric, kinetic, miasma, oil, … `StepChemistryTick` runs only while chemistry is active. Containers shield their contents. `TerrainMark`s record scorch, ash, miasma residue and similar on the ground. What a step destroys leaves the screens of whoever saw it, and what it held shows where it now lies (`uo-world` `chemistry.rs`).
 - **Mirror spirits:** `MirrorSpirit` (resonance, phase, material and mirror facets, anchor strength) with `EntangledWith` across facets (RFC-0006 B4).
 - **To decide:** which player actions create stimuli (fire, water, weapons); how marks fade; how much of this the client can show.
 
