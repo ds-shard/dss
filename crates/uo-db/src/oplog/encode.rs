@@ -136,26 +136,9 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
             rider: rider.to_string(),
             result,
         }),
-        GameCommand::Poison {
-            actor,
-            mobile,
-            level,
-        } => serde_json::to_vec(&PoisonJson {
-            actor: actor.to_string(),
-            mobile: mobile.to_string(),
-            level: *level,
-            result,
-        }),
-        GameCommand::PoisonDamage { mobile, damage } => serde_json::to_vec(&PoisonDamageJson {
-            mobile: mobile.to_string(),
-            damage: *damage,
-            result,
-        }),
-        GameCommand::CurePoison { actor, mobile } => serde_json::to_vec(&CurePoisonJson {
-            actor: actor.to_string(),
-            mobile: mobile.to_string(),
-            result,
-        }),
+        command @ (GameCommand::Poison { .. }
+        | GameCommand::PoisonDamage { .. }
+        | GameCommand::CurePoison { .. }) => poison::encode(command, result),
         GameCommand::Regenerate {
             mobile,
             hits,
@@ -848,6 +831,7 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         command @ (GameCommand::DefineEssence { .. }
         | GameCommand::DefineMagicStone { .. }
         | GameCommand::SpawnEssenceDrop { .. }
+        | GameCommand::FadeEssence { .. }
         | GameCommand::AbsorbEssence { .. }
         | GameCommand::AdvanceEssenceTaming { .. }
         | GameCommand::RemoveEssence { .. }

@@ -295,7 +295,8 @@ impl ShardState {
     }
 
     /// Whether an essence that has not faded still waits in the citadel: on its ground, or in
-    /// the hand of one of the `visitors`, whose pack may refuse it.
+    /// the hand of one of the `visitors`, whose pack may refuse it. One on a cursor does not
+    /// fade (`FadeEssence`), so past its time it is not waited for.
     fn essence_waits_in_citadel(&self, floor: Facet, visitors: &[Leaving]) -> bool {
         let held = |essence| {
             let holds = |v: &Leaving| self.world.held_item(v.serial()) == Some(essence);

@@ -32,6 +32,14 @@ struct SpawnEssenceDropJson {
     result: String,
 }
 
+/// `{"essence": "0x40000002", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FadeEssenceJson {
+    essence: String,
+    result: String,
+}
+
 /// `{"explorer": "0x00000001", "essence": "0x40000002", "result": "ok"}`
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -158,6 +166,10 @@ pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Resul
             facet: facet.id(),
             pos: (*pos).into(),
             expires_tick: *expires_tick,
+            result,
+        }),
+        GameCommand::FadeEssence { essence } => serde_json::to_vec(&FadeEssenceJson {
+            essence: essence.to_string(),
             result,
         }),
         GameCommand::AbsorbEssence { explorer, essence } => {
@@ -313,6 +325,13 @@ pub(super) fn decode(
                 facet,
                 pos: json.pos.into(),
                 expires_tick: json.expires_tick,
+            };
+            (command, json.result)
+        }
+        CommandKind::FadeEssence => {
+            let json: FadeEssenceJson = parse_payload(payload, context)?;
+            let command = GameCommand::FadeEssence {
+                essence: serial(&json.essence)?,
             };
             (command, json.result)
         }

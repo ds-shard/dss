@@ -15,13 +15,16 @@ impl ShardState {
     /// guard's decays at once, RFC-0027), the law weighs the death, everyone around sees it,
     /// and a poison bar it carried is cleared. `fallen` is the mobile as it stood before the
     /// blow; `creature` is what it was, if a creature; `ridden` is the mount item it wore and
-    /// the mount it rode, if it rode one: the rider fell off before it died (RFC-0032 §4).
+    /// the mount it rode, if it rode one: the rider fell off before it died (RFC-0032 §4);
+    /// `killer` is whoever struck, cast or poisoned, if known (a poison's giver is forgotten
+    /// at a restart), and an explorer's kill counts for the floor's resonance curve.
     pub(crate) async fn fall(
         &mut self,
         fallen: &MobileSnapshot,
         creature: Option<Creature>,
         corpse: Serial,
         ridden: Option<(Serial, Serial)>,
+        killer: Option<Serial>,
     ) {
         let mobile = fallen.serial;
         if let Some((item, mount)) = ridden {
@@ -44,6 +47,9 @@ impl ShardState {
         }
         if let Some(creature) = creature {
             self.guardian_fell(&creature, fallen).await;
+            if let Some(killer) = killer {
+                self.floor1_kill(killer, fallen, corpse).await;
+            }
         }
     }
 
