@@ -3,10 +3,12 @@
 //! All wire layouts are verified against ClassicUO and ModernUO (see `docs/rfcs/0002-uo-network-protocol-quirks.md`).
 
 pub mod codec;
+mod effects;
 pub mod packets;
 mod shard_ext;
 
 pub use codec::{PacketReader, PacketWriter, ProtocolError};
+pub use effects::{EffectKind, VisualEffect};
 pub use packets::{
     CharacterCreation, CharacterSlot, CityEntry, ClientPacket, ContainedItem,
     DeleteCharacterRefusal, GroundItem, HEALTHBAR_POISON, HEALTHBAR_YELLOW, LiftRejectReason,

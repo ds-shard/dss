@@ -349,8 +349,12 @@ pub(crate) fn status_damage(world: &EcsrWorld, mobile: Serial) -> (u16, u16) {
     let weapon = weapons::wielded(world, mobile);
     let tactics = skill_of(world, mobile, TACTICS);
     let strength = strength_of(world, mobile);
+    let bonus = world.essence_passive_bonus(mobile);
     let scale = |base: u16| clamp(scaled(u64::from(base), tactics, strength).max(1));
-    (scale(weapon.min_damage), scale(weapon.max_damage))
+    (
+        scale(weapon.min_damage).saturating_add(bonus.damage_min),
+        scale(weapon.max_damage).saturating_add(bonus.damage_max),
+    )
 }
 
 /// `attacker`'s chance to hit `defender`, out of [`ODDS`]: `(attack + 50) / (2 × (defend + 50))`
@@ -369,8 +373,11 @@ pub(crate) fn hit_chance(world: &EcsrWorld, attacker: Serial, defender: Serial) 
 fn hit_chance_with(world: &EcsrWorld, attacker: Serial, defender: Serial, attack_skill: u8) -> u64 {
     let attack = skill_of(world, attacker, attack_skill);
     let defend = skill_of(world, defender, weapons::wielded(world, defender).skill);
+    let bonus = world.essence_passive_bonus(attacker);
     // Skills are in tenths, so `+ 50` points is `+ 500` tenths.
-    (ODDS * (attack + 500) / (2 * (defend + 500))).max(MIN_HIT_CHANCE)
+    (ODDS * (attack + 500) / (2 * (defend + 500)))
+        .saturating_add(bonus.hit_bonus)
+        .max(MIN_HIT_CHANCE)
 }
 
 /// The damage of `attacker`'s swing with `weapon` at `defender` at `tick`, or `None` for a
@@ -403,8 +410,16 @@ fn roll(
     if creature(attacker) || !creature(defender) {
         damage /= 2;
     }
-    let damage = clamp(damage.max(1));
-    Some(WornArmor::of(world, defender).absorb(damage, mix(seed ^ 1), mix(seed ^ 2)))
+    let attacker_bonus = world.essence_passive_bonus(attacker);
+    let defender_bonus = world.essence_passive_bonus(defender);
+    let damage = clamp(damage.max(1)).saturating_add(
+        attacker_bonus
+            .damage_min
+            .saturating_add(attacker_bonus.damage_max)
+            / 2,
+    );
+    let absorbed = WornArmor::of(world, defender).absorb(damage, mix(seed ^ 1), mix(seed ^ 2));
+    Some(absorbed.saturating_sub(defender_bonus.armor).max(1))
 }
 
 /// `base` damage scaled by Tactics (`tactics` in tenths of a point) and Strength: times
@@ -640,6 +655,7 @@ impl ShardState {
         self.announce_hits(&struck).await;
         if damage > 0 {
             self.slip_bandage(defender).await;
+            let _ = self.interrupt_execution(defender).await;
         }
         if let Some(level) = self.venom_of(&swinger)
             && poison::venom_lands(attacker, self.tick)

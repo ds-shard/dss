@@ -648,6 +648,23 @@ pub(crate) fn execute(
             .remove_essence(*explorer, *essence)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::CastEssenceActive {
+            explorer,
+            essence,
+            active_slot,
+            target,
+            taming_delta,
+        } => world
+            .cast_essence_active(
+                *explorer,
+                *essence,
+                *active_slot,
+                *target,
+                *taming_delta,
+                rules.tick,
+            )
+            .map(|outcome| outcome.corpse)
+            .map_err(|err| failed(command, &err)),
         GameCommand::SpawnMirrorSpirit {
             name,
             body,

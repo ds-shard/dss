@@ -28,6 +28,11 @@ use entities::{
     TAG_RELATIONS, add_relation_with_data, has_relation, relation_target, remove_owned_component,
     remove_relation, validate_relation_data,
 };
+pub use essences::{
+    ESSENCE_CAST_COOLDOWN_TICKS, ESSENCE_CAST_RANGE, ESSENCE_CAST_TAMING_GAIN, EssenceCastOutcome,
+    EssencePassiveBonus, essence_active_is_utility, essence_cast_soul_cost, essence_drift_chance,
+    essence_will_drift,
+};
 pub use explorers::{DungeonRefusal, KnockoutOutcome};
 pub use labyrinth::{BLUE_PORTAL_HUE, LabyrinthStart, PORTAL_GRAPHIC, RED_PORTAL_HUE, floor_facet};
 use persistence::{apply_components, owned_components};

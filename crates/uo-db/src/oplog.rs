@@ -2972,7 +2972,8 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
         | CommandKind::SpawnEssenceDrop
         | CommandKind::AbsorbEssence
         | CommandKind::AdvanceEssenceTaming
-        | CommandKind::RemoveEssence) => essences::decode(kind, payload, context)?,
+        | CommandKind::RemoveEssence
+        | CommandKind::CastEssenceActive) => essences::decode(kind, payload, context)?,
         CommandKind::SetBodyScale => body_scale::decode(payload, context)?,
         CommandKind::PerformAction => physical_verbs::decode(payload, context)?,
     })

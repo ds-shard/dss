@@ -164,9 +164,7 @@ impl Poisons {
                 level,
             } => {
                 let source = (actor != mobile).then_some(*actor);
-                let weighed = !law::in_labyrinth(world, *mobile);
-                self.clocks
-                    .insert(*mobile, Clock::new(*level, tick, source, weighed));
+                self.begin(world, *mobile, *level, tick, source);
             }
             GameCommand::LogIn { mobile } => {
                 if let Some(level) = world.poison_of(*mobile) {
@@ -177,6 +175,22 @@ impl Poisons {
             }
             _ => {}
         }
+    }
+
+    /// Starts the clock of the poison that `source` put into `mobile` at `tick`. A command that
+    /// does more than poison (an essence cast) needs its caller to say so: [`Self::note`]
+    /// cannot tell it from one that left the mobile clean.
+    pub(crate) fn begin(
+        &mut self,
+        world: &EcsrWorld,
+        mobile: Serial,
+        level: u8,
+        tick: u64,
+        source: Option<Serial>,
+    ) {
+        let weighed = !law::in_labyrinth(world, mobile);
+        self.clocks
+            .insert(mobile, Clock::new(level, tick, source, weighed));
     }
 
     /// How many mobiles the planner is watching.
