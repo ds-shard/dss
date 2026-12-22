@@ -1572,6 +1572,11 @@
         return [...set];
       }
 
+      function getActiveCycleOptions() {
+        const iters = state.meta?.fields?.Cycle?.iterations || [];
+        return iters.map((it) => it && it.title).filter(Boolean);
+      }
+
       function populateDynamicFilters() {
         const areaSel = document.getElementById("filterArea");
         const kindSel = document.getElementById("filterKind");
@@ -1589,6 +1594,7 @@
 
         const rfcs = [...new Set(state.items.map((i) => i.rfc).filter(Boolean))].sort();
         const cycles = getCycleOptions();
+        const activeCycles = getActiveCycleOptions();
         fill(areaSel, "Area", AREAS, state.filters.area);
         fill(kindSel, "Kind", KINDS, state.filters.kind);
         fill(rfcSel, "RFC", rfcs, state.filters.rfc);
@@ -1602,11 +1608,11 @@
             `<option value="current">Current</option>`,
             `<option value="next">Next</option>`,
           ];
-          for (const c of cycles) {
+          for (const c of activeCycles) {
             opts.push(`<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`);
           }
           newCycleSel.innerHTML = opts.join("");
-          newCycleSel.value = prev;
+          newCycleSel.value = (prev === "" || prev === "current" || prev === "next" || activeCycles.includes(prev)) ? prev : "";
         }
       }
 
@@ -2405,7 +2411,14 @@
               body: document.getElementById("newBody").value,
             };
             const created = await apiPost("/api/new", payload);
-            state.items.push(created);
+            const existingIdx = state.items.findIndex(
+              (it) => it.repo_full === created.repo_full && it.number === created.number
+            );
+            if (existingIdx >= 0) {
+              state.items[existingIdx] = created;
+            } else {
+              state.items.push(created);
+            }
             populateDynamicFilters();
             renderMain();
             document.getElementById("newIssueForm").reset();

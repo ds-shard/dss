@@ -1019,6 +1019,27 @@ def do_new(
         labels.append(f"area:{area}")
     if target_status == "Ready":
         labels.append("agent-ready")
+    if kind_field and kind_field not in KINDS:
+        raise ValueError(f"Unknown kind '{kind_field}'. Expected one of: {', '.join(KINDS)}")
+    cycle_title = ""
+    if cycle:
+        f = meta["fields"].get("Cycle") or {}
+        iters = f.get("iterations") or []
+        if not iters:
+            raise RuntimeError("No iterations configured for Cycle.")
+        if cycle == "current":
+            cycle_title = iters[0].get("title", cycle)
+        elif cycle == "next":
+            cycle_title = iters[min(1, len(iters) - 1)].get("title", cycle)
+        else:
+            matched = next(
+                (it for it in iters if it.get("title") == cycle or it.get("id") == cycle),
+                None,
+            )
+            if not matched:
+                raise ValueError(f"Unknown iteration '{cycle}' for Cycle.")
+            cycle_title = matched.get("title", cycle)
+    rfc_clean = (rfc or "").strip().upper()
     cmd = ["issue", "create", "-R", repo_full, "--title", title, "--body", body or ""]
     if labels:
         cmd.extend(["--label", ",".join(labels)])
@@ -1032,22 +1053,11 @@ def do_new(
     if area:
         set_single_select(meta, item_id, "Area", area)
     if kind_field:
-        if kind_field not in KINDS:
-            raise ValueError(f"Unknown kind '{kind_field}'.")
         set_single_select(meta, item_id, "Kind", kind_field)
-    rfc_clean = (rfc or "").strip().upper()
     if rfc_clean:
         set_text(meta, item_id, "RFC", rfc_clean)
-    cycle_title = ""
     if cycle:
         set_iteration(meta, item_id, "Cycle", cycle)
-        iters = (meta["fields"].get("Cycle") or {}).get("iterations") or []
-        if cycle == "current" and iters:
-            cycle_title = iters[0].get("title", cycle)
-        elif cycle == "next" and iters:
-            cycle_title = iters[min(1, len(iters) - 1)].get("title", cycle)
-        else:
-            cycle_title = cycle
     return {
         "item_id": item_id,
         "type": "ISSUE",
@@ -1186,6 +1196,22 @@ def make_ui_server(store, host="127.0.0.1", port=8787, csrf_token=None):
                 raise ValueError("Expected JSON object.")
             return data
 
+        def _check_host(self):
+            raw = (self.headers.get("Host") or "").strip().lower()
+            if not raw:
+                return False
+            if raw.startswith("["):
+                end = raw.find("]")
+                if end < 0:
+                    return False
+                hostname = raw[1:end]
+            else:
+                hostname, sep, port = raw.rpartition(":")
+                if not sep or not port.isdigit():
+                    hostname = raw
+            allowed = {"127.0.0.1", "localhost", "::1", host.strip().lower().strip("[]")}
+            return hostname in allowed
+
         def _check_csrf(self):
             provided = self.headers.get("X-Board-Token") or ""
             return bool(provided) and hmac.compare_digest(provided, token)
@@ -1207,6 +1233,9 @@ def make_ui_server(store, host="127.0.0.1", port=8787, csrf_token=None):
                 self._send_json(500, {"error": str(err)})
 
         def do_GET(self):
+            if not self._check_host():
+                self._send_json(403, {"error": "Invalid Host header."})
+                return
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
             try:
@@ -1236,6 +1265,9 @@ def make_ui_server(store, host="127.0.0.1", port=8787, csrf_token=None):
                 self._handle_error(err)
 
         def do_POST(self):
+            if not self._check_host():
+                self._send_json(403, {"error": "Invalid Host header."})
+                return
             if not self._check_csrf():
                 self._send_json(403, {"error": "Invalid or missing X-Board-Token."})
                 return

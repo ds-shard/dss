@@ -384,6 +384,56 @@ class TestHttpServer(unittest.TestCase):
             self.assertTrue(data["ok"])
             m_comment.assert_called_once_with("ds-shard/dss", 204, "issue", "LGTM")
 
+    def test_new_validates_before_creating_issue(self):
+        with mock.patch.object(board, "run_gh") as m_gh:
+            code, err = self._post(
+                "/api/new",
+                {"repo": "dss", "title": "Bad kind", "kind_field": "NotAKind"},
+                token=self.token,
+            )
+            self.assertEqual(code, 400)
+            self.assertIn("Unknown kind", err["error"])
+            m_gh.assert_not_called()
+
+            code, err = self._post(
+                "/api/new",
+                {"repo": "dss", "title": "Stale cycle", "cycle": "Old Archived Cycle"},
+                token=self.token,
+            )
+            self.assertEqual(code, 400)
+            self.assertIn("Unknown iteration", err["error"])
+            m_gh.assert_not_called()
+
+    def test_rejects_invalid_host_header(self):
+        req = urllib.request.Request(self.base + "/", headers={"Host": "evil.example:80"})
+        try:
+            urllib.request.urlopen(req, timeout=5)
+            self.fail("Expected HTTP 403 for invalid Host header")
+        except urllib.error.HTTPError as e:
+            try:
+                self.assertEqual(e.code, 403)
+            finally:
+                e.close()
+
+        req_post = urllib.request.Request(
+            self.base + "/api/move",
+            data=json.dumps({"repo": "ds-shard/dss", "number": 204, "status": "Ready"}).encode("utf-8"),
+            headers={
+                "Host": "evil.example:80",
+                "Content-Type": "application/json",
+                "X-Board-Token": self.token,
+            },
+            method="POST",
+        )
+        try:
+            urllib.request.urlopen(req_post, timeout=5)
+            self.fail("Expected HTTP 403 for invalid Host header on POST")
+        except urllib.error.HTTPError as e:
+            try:
+                self.assertEqual(e.code, 403)
+            finally:
+                e.close()
+
     def test_refresh_endpoint(self):
         fresh = [make_item(number=500, title="Fresh item")]
         with mock.patch.object(board, "load_project_meta", return_value=make_meta()), \
