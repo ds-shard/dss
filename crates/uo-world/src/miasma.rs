@@ -9,16 +9,19 @@
 //! The dimming rides on the global light `0x4F`: in the grey a player sees at least
 //! [`MIASMA_LIGHT`], whatever the hour. ClassicUO draws `max(personal, 32 - global)`, so a
 //! personal light `0x4E` can only brighten; on entering the grey the shard puts the player's
-//! personal light back to 0, so nothing it carries lifts the gloom. The grey colour filter
-//! itself needs a client-side filter and a packet of its own (a follow-up with
-//! `notatree-cuo`); stock clients see only the dimming.
+//! personal light back to 0, so nothing it carries lifts the gloom.
+//!
+//! The grey itself is drawn by the client: a session that negotiated
+//! [`Capabilities::MIASMA_GREY`] is told of every change with [`ServerPacket::MiasmaGrey`]
+//! (RFC-0017 §3). It starts out of the grey, so a player who logs in outside it is told nothing.
+//! Every other client sees only the dimming.
 
 use uo_data::BlockPos;
 pub(crate) use uo_data::rafdonia::MIASMA_GREY_THRESHOLD;
 use uo_ecsr::MobileSnapshot;
 use uo_net::SessionId;
 use uo_protocol::ServerPacket;
-use uo_types::{Facet, Point3D};
+use uo_types::{Capabilities, Facet, Point3D};
 
 use crate::config::ShardConfig;
 use crate::state::ShardState;
@@ -42,8 +45,9 @@ pub(crate) fn dim(level: u8, grey: bool) -> u8 {
 }
 
 impl ShardState {
-    /// Notes whether `snapshot` stands in the grey for `session` and, when it has just walked
-    /// in, puts its personal light back to 0. Returns whether it is in the grey.
+    /// Notes whether `snapshot` stands in the grey for `session`, tells the client when that
+    /// changed and, when it has just walked in, puts its personal light back to 0. Returns
+    /// whether it is in the grey.
     /// Players protected by a Miasma Antidote (RFC-0033 §7 front 15) are shielded from dimming
     /// while `self.tick < until_tick`.
     pub(crate) async fn note_miasma(
@@ -56,9 +60,11 @@ impl ShardState {
         let Some(state) = self.sessions.get_mut(&session) else {
             return grey;
         };
-        let entered = grey && !state.grey;
+        let changed = grey != state.grey;
         state.grey = grey;
-        if entered {
+        // A client with no global light yet is just entering the world, which put its personal
+        // light to 0 already.
+        if changed && grey && state.light.is_some() {
             self.send_packet(
                 session,
                 ServerPacket::PersonalLight {
@@ -68,7 +74,22 @@ impl ShardState {
             )
             .await;
         }
+        if changed {
+            self.tell_miasma(session).await;
+        }
         grey
+    }
+
+    /// Tells `session` whether its player stands in the grey, if it negotiated
+    /// [`Capabilities::MIASMA_GREY`].
+    pub(crate) async fn tell_miasma(&self, session: SessionId) {
+        if let Some(state) = self.sessions.get(&session)
+            && state.capabilities.contains(Capabilities::MIASMA_GREY)
+        {
+            let grey = state.grey;
+            self.send_packet(session, ServerPacket::MiasmaGrey { grey })
+                .await;
+        }
     }
 }
 

@@ -74,8 +74,12 @@ RFC-0010 §2 introduced a capability bitset sent after `0x91`. This RFC names th
 | 5 | `unicode_names` | Accepts the Unicode name packets |
 | 6 | `agent_surface` | Exposes state and commands to a local agent (§5) |
 | 7 | `slots_ext` | Accepts more than 7 character slots |
+| 8 | `body_scale` | Draws mobiles at the scale the shard sends in `0xBF` `0x4E55` (RFC-0041 §1) |
+| 9 | `miasma_grey` | Draws the world without colour while the shard says so in `0xBF` `0x4E56` (below) |
 
 The server records the announced bits on the session, clamps every limit for missing bits, and logs the set once per login. It answers with the announced bits it uses, so a shard that has not built a feature yet leaves that bit off and the client keeps the vanilla behaviour for it.
+
+**The miasma's grey (bit 9).** `0xBF` subcommand `0x4E56` ("NV"), server to client, is 6 bytes: `[0xBF, 0x00, 0x06, 0x4E, 0x56, grey]`. `grey` is `1` while the player stands in the grey of RFC-0033 §1 and `0` out of it; any other value or length is malformed. A session starts out of the grey and is told of each change: a step, a teleport, a change of facet, an antidote that starts or runs out. So a player who logs in inside the grey gets a `1`, always after the capability answer, and one who logs in outside gets nothing. The dimming (`0x4F`, `0x4E`) is the same for every client, with or without the bit.
 
 ### 4. What the shard client leaves out
 
