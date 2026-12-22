@@ -480,7 +480,14 @@ impl EcsrWorld {
             }),
         );
         self.relate(serial, id, RelationKind::InFacet, facet_id);
+        self.new_marks.push(serial);
         Ok(serial)
+    }
+
+    /// The ground marks laid since this was last asked, oldest first, for whoever shows them; a
+    /// mark that only grew stronger is not among them. Some may be gone again.
+    pub fn take_new_marks(&mut self) -> Vec<Serial> {
+        std::mem::take(&mut self.new_marks)
     }
 
     /// Removes matching [`TerrainMark`] entities on `(facet, pos)`, returning how many were scrubbed.
