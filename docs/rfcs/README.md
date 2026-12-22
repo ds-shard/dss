@@ -60,3 +60,4 @@ If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same
 | [0040](0040-declarative-dungeons-and-procedural-regeneration.md) | Declarative Maps, Deterministic Dungeon Synthesis and Procedural Regeneration (pt-BR) | Accepted |
 | [0041](0041-embodied-senses-scale-and-physical-verbs.md) | Embodied Scale, Authoritative Senses and Universal Physical Verbs (pt-BR) | Accepted |
 | [0042](0042-the-only-client-is-dss-client.md) | The Only Client Is dss-client | Accepted |
+| [0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) | The Smith, the Temple, Trades, Falls and the Citadel's Way Out (pt-BR) | Accepted |

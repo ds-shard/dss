@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-19; proposed 2026-12-18)
 - **Amends:** [RFC-0019](0019-creatures-that-wander.md) §3 (a spawn rule may name the poison its creatures carry)
-- **Amended by:** [RFC-0036](0036-clients-served.md) §1 (the shard serves clients from 7.0.18, so poison is shown only with `0x17`)
+- **Amended by:** [RFC-0036](0036-clients-served.md) §1 (the shard serves clients from 7.0.18, so poison is shown only with `0x17`), [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §3 (§2: poison knocks an explorer out, as a blow does)
 - **Owner:** `uo-world` (the poison planner, potions, bars and flags in packets), `uo-ecsr` (`Poisoned`, `Poison`, `PoisonDamage`, `CurePoison`), `uo-db` (storage, `CommandKind` 270 to 272), `uo-protocol` (`0x17`)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0014 (mobiles in view), RFC-0023 (combat, death, regeneration), RFC-0027 (the law)
 
@@ -39,6 +39,8 @@ Death cures: `kill` removes `Poisoned` from a ghost, and a creature's whole enti
 The first pulse comes 3.5 s after the poison takes; there are ten pulses, then the poison wears off (`CurePoison`, "The poison seems to have worn off."). A pulse takes 1 plus the share of the hits left, held to the range; half the time it repeats the last pulse's damage instead, as ModernUO does before AOS. The roll hashes the serial and the tick with a salt of its own.
 
 A pulse is shown like a blow: `0x0B` to the victim's player and to whoever poisoned it, `0xA1` to everyone who sees the victim, and a bandage on the victim slips. A pulse that kills is a death like any other (the same `fall` as a blow: loot, the law, `0xAF`). Whoever poisoned someone else attacks them in the law's eyes (RFC-0027 `harm`) when the poison takes and on every pulse, so poisoning an innocent is a crime and a poisoning that kills can be a murder.
+
+> Amended by [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §3: a pulse that leaves an explorer with no hits knocks it out, and the poison ends there. It dies only with no knockout charge left.
 
 ### 3. What the victim feels
 
