@@ -79,6 +79,14 @@ synthesize(manifest, cycle_seed, echo_summary) -> TerrainSource
   * Consistência de luz base, `walk Z` (rampas, degraus, folga vertical) e `los.rs`.
 * Em runtime, o `uo-ecsr` mantém o grafo semântico (`Space`, `Opening`/`Boundary`, `ConnectedVia`) vivo para `uo-mind`, `NoiseImpulse` e destruição física/química.
 
+#### Reprodutibilidade Funcional (modelo Nix)
+
+A linguagem declarativa de dungeons e sua síntese comportam-se como uma **função pura e hermética** (modelo Nix):
+
+* **Avaliação hermética:** `eval(manifest, pinned_stamps, SYNTH_SCHEMA_VERSION, cycle_seed, echo_summary) -> TerrainSource` — proibido depender de relógio ambiente, descoberta implícita de filesystem, locale, `HashMap`/`HashSet` ou ponto flutuante (`f32`/`f64`). Todo *stamp* externo entra pinado por conteúdo/hash.
+* **Chave de derivação endereçada por conteúdo:** `derivation_hash = hash(SYNTH_SCHEMA_VERSION, manifest_hash, stamp_hashes, cycle_seed, echo_hash)`. As mesmas entradas produzem blocos `8×8` **bit-idênticos** em qualquer máquina ou execução.
+* **Versionamento explícito do avaliador:** qualquer alteração nas regras de síntese incrementa `SYNTH_SCHEMA_VERSION` deliberadamente, para que `--replay-from 0` e auditorias detectem deriva em vez de silenciar mudanças geométricas.
+
 ### 3. Regeneração Procedural
 
 * **Regeneração cíclica (Andares 1–5):** ao expirar o ciclo (`ExpelFloor`, `x+120m`), o servidor extrai do op-log um **resumo compacto** do ciclo $N$ (heatmap de mortes/força vital por quadrante e estado resolvido dos túneis) e o grava via `GameCommand`. No ciclo $N+1$, o par `(cycle_seed, echo_summary)` re-sorteia os corredores ao redor das âncoras, alterna o estado dos túneis e `portal_slots` e aplica o eco de força vital (mais mortos-vivos, flores-cadáver ou chance elevada de variantes abissais/Fendas onde houve mais mortes).
@@ -90,6 +98,7 @@ synthesize(manifest, cycle_seed, echo_summary) -> TerrainSource
 2. **Replay barato e determinístico:** apenas `(manifest_hash, cycle_seed, echo_summary)` e comandos de estado entram no op-log (RFC-0008); tiles derivados jamais inflam o SQLite.
 3. **Nenhuma abertura inválida:** um andar regenerado só abre o Portal Azul depois que a validação BFS + `walk Z` + `los.rs` passar.
 4. **Fronteira de camadas:** `uo-data` permanece puro (sem `tokio`, sem `flecs_ecs`, sem I/O de rede).
+5. **Reprodutibilidade hermética (modelo Nix):** `derivation_hash` fixa todas as entradas (`SYNTH_SCHEMA_VERSION`, `manifest_hash`, *stamps* pinados, `cycle_seed`, `echo_hash`); nenhuma leitura ambiente altera os blocos gerados.
 
 ## Consequences
 
