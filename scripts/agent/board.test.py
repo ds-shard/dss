@@ -226,7 +226,10 @@ class TestHttpServer(unittest.TestCase):
             with urllib.request.urlopen(req, timeout=5) as resp:
                 return resp.status, json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
-            return e.code, json.loads(e.read().decode("utf-8"))
+            try:
+                return e.code, json.loads(e.read().decode("utf-8"))
+            finally:
+                e.close()
 
     def test_index_injects_csrf_token(self):
         code, html, headers = self._get("/")
