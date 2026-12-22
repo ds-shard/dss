@@ -50,7 +50,7 @@ impl ShardState {
         if recover {
             self.recover_at_temple(explorer).await;
         } else {
-            self.remove_at_temple(explorer, number_said(text)).await;
+            self.remove_at_temple(explorer, slot_said(text)).await;
         }
     }
 
@@ -69,19 +69,26 @@ impl ShardState {
                 .await;
             return;
         }
-        let color = |essence| {
-            self.world
-                .essence_props(essence)
-                .map_or("strange", |props| color_name(props.color))
+        // Two of one color are told apart by grade.
+        let look = |essence| {
+            let props = self.world.essence_props(essence);
+            props.map_or_else(
+                || "strange essence".to_string(),
+                |props| {
+                    format!(
+                        "{} essence of grade {}",
+                        color_name(props.color),
+                        props.grade
+                    )
+                },
+            )
         };
         let fee = uo_ecsr::temple_fee(progress.essences_removed);
         let Some(slot) = slot else {
             let choices: Vec<String> = held
                 .iter()
                 .enumerate()
-                .map(|(slot, &(essence, _))| {
-                    format!("\"remove {slot}\" for the {} one", color(essence))
-                })
+                .map(|(slot, &(essence, _))| format!("\"remove {slot}\" for the {}", look(essence)))
                 .collect();
             let text = format!(
                 "The temple asks {fee} magic stones to take an essence out of you, and it is \
@@ -96,7 +103,7 @@ impl ShardState {
                 .await;
             return;
         };
-        let color = color(essence);
+        let look = look(essence);
         let stones = self.stones_for(explorer, fee);
         if stones.amount < fee {
             self.tell_mobile(
@@ -118,9 +125,7 @@ impl ShardState {
             self.show_stones_paid(explorer, &stones).await;
             self.tell_mobile(
                 explorer,
-                &format!(
-                    "You pay {fee} magic stones. The {color} essence leaves you and is destroyed."
-                ),
+                &format!("You pay {fee} magic stones. The {look} leaves you and is destroyed."),
             )
             .await;
         }
@@ -240,8 +245,33 @@ impl ShardState {
     }
 }
 
-/// The first number said in `text`.
-fn number_said(text: &str) -> Option<usize> {
-    text.split(|c: char| !c.is_alphanumeric())
-        .find_map(|word| word.parse().ok())
+/// The number said right after "remove", as in "please remove 0": any other number in the line
+/// names no essence.
+fn slot_said(text: &str) -> Option<usize> {
+    let mut words = text
+        .split_whitespace()
+        .map(|word| word.trim_end_matches(|c: char| !c.is_alphanumeric()));
+    words.find(|word| word.eq_ignore_ascii_case("remove"))?;
+    words.next()?.parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_number_right_after_remove_names_an_essence() {
+        assert_eq!(slot_said("remove 0"), Some(0));
+        assert_eq!(slot_said("Please REMOVE 12, father!"), Some(12));
+        for said in [
+            "remove",
+            "in 1 hour I will remove my armor",
+            "remove my 2 rings",
+            "remove the 2nd",
+            "remove -1",
+            "0 remove",
+        ] {
+            assert_eq!(slot_said(said), None, "{said}");
+        }
+    }
 }

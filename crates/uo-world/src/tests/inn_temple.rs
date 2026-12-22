@@ -274,7 +274,7 @@ async fn the_priest_takes_an_essence_out_and_destroys_it() -> Result<(), String>
         lines(&mut rx),
         [
             "The temple asks 100 magic stones to take an essence out of you, and it is destroyed. \
-             Say \"remove 0\" for the black one."
+             Say \"remove 0\" for the black essence of grade 9."
         ]
     );
     state.hear_priest(ann, "remove 1").await;
@@ -292,7 +292,7 @@ async fn the_priest_takes_an_essence_out_and_destroys_it() -> Result<(), String>
     state.hear_priest(ann, "remove 0").await;
     assert_eq!(
         lines(&mut rx),
-        ["You pay 100 magic stones. The black essence leaves you and is destroyed."]
+        ["You pay 100 magic stones. The black essence of grade 9 leaves you and is destroyed."]
     );
     assert!(!state.world.contains(first), "destroyed, not handed back");
     assert_eq!(carried(&state), 50);
@@ -315,6 +315,10 @@ async fn the_priest_takes_an_essence_out_and_destroys_it() -> Result<(), String>
         ["The temple asks 200 magic stones to take an essence out of you."]
     );
     assert!(state.world.contains(second));
+    give(&mut state, 50)?;
+    state.hear_priest(ann, "remove 0").await;
+    assert_eq!(progress(&state)?.essences_removed, 2);
+    assert!(!state.world.contains(second));
     state.run_tick(0.05).await;
 
     let source = state

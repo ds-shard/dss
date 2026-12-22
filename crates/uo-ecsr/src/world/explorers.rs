@@ -1017,6 +1017,89 @@ mod tests {
         assert_eq!(world.vitals_of(ann).map(|v| v.hits), Ok(1), "up with a hit");
     }
 
+    /// RFC-0043 §1. Whatever is refused leaves the stones and the essence, and the facts of what
+    /// is done rebuild the same world.
+    #[test]
+    fn the_temple_takes_its_fee_and_an_essence_together_or_neither() {
+        let (mut world, m) = world_with(&["Ann"]);
+        let ann = m[0];
+        for (kind, body) in [("MagicStone9", 0x1F19), ("Pebble", 0x1F1A)] {
+            let mut parts = vec![SnapshotComponent::Body(Body(body))];
+            if kind == "MagicStone9" {
+                parts.push(SnapshotComponent::MagicStone(MagicStone { grade: 9 }));
+            }
+            world.define_item_type(kind, &parts).expect("type");
+        }
+        let props = crate::components::EssenceProps {
+            grade: 9,
+            color: crate::components::EssenceColor::Green,
+            is_guardian: false,
+            passive_id: 7,
+            active_ids: [21, 0, 0, 0],
+            soul_cost: 5,
+        };
+        world
+            .define_essence("Essence_Green", props, 0x1F19, 0x0044)
+            .expect("essence");
+        let (facet, at) = (Facet::Felucca, Point3D::new(100, 100, 0));
+        let essence = world
+            .spawn_essence_drop("Essence_Green", facet, at, 5_000)
+            .expect("drop");
+        world.absorb_essence(ann, essence, 1).expect("absorb");
+        let pack = world.spawn_item("Pack", None, Some(0x0E75)).expect("pack");
+        world
+            .equip_item(pack, ann, uo_types::Layer::Backpack)
+            .expect("equip");
+        let chest = world
+            .spawn_item("Chest", None, Some(0x0E42))
+            .expect("chest");
+        world
+            .place_item_on_ground(chest, facet, at)
+            .expect("on the ground");
+        let spot = Point3D::new(60, 80, 0);
+        let stones = world
+            .gather(ann, "MagicStone9", 100, pack, None, spot)
+            .expect("stones");
+        let pebbles = world
+            .gather(ann, "Pebble", 100, pack, None, spot)
+            .expect("pebbles");
+        let far = world
+            .spawn_item_in("MagicStone9", chest, spot, 100, None)
+            .expect("stones elsewhere");
+
+        world.set_fact_recording(true);
+        let before = world.snapshot();
+        let pay = |pile: Serial, amount: u16| vec![UnitsTaken { pile, amount }];
+        for (fee, paid) in [
+            (0, Vec::new()),
+            (200, pay(stones, 100)),
+            (100, pay(stones, 99)),
+            (100, pay(pebbles, 100)),
+            (100, pay(far, 100)),
+        ] {
+            world
+                .pay_to_remove_essence(ann, essence, fee, &paid)
+                .expect_err("refused");
+        }
+        world
+            .pay_to_remove_essence(ann, pebbles, 100, &pay(stones, 100))
+            .expect_err("no essence");
+        assert_eq!(world.snapshot(), before);
+        assert_eq!(world.drain_facts(), Vec::new());
+
+        world
+            .pay_to_remove_essence(ann, essence, 100, &pay(stones, 100))
+            .expect("paid in full");
+        assert!(!world.contains(stones) && !world.contains(essence));
+        let progress = world.explorer_progress(ann).expect("progress");
+        assert_eq!((progress.essences_removed, progress.soul_power), (1, 15));
+        let mut replayed = EcsrWorld::from_snapshot(&before).expect("restore");
+        for fact in world.drain_facts() {
+            replayed.apply_fact(&fact).expect("fact");
+        }
+        assert_eq!(replayed.snapshot(), world.snapshot());
+    }
+
     #[test]
     fn a_ghost_dead_for_good_never_rises() {
         let (mut world, m) = world_with(&["Ann"]);
