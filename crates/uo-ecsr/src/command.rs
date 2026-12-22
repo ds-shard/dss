@@ -736,15 +736,21 @@ pub enum GameCommand {
         /// Taming gained.
         delta: u16,
     },
-    /// A temple takes the essence out of `explorer` for `temple_fee` magic stones, which the
-    /// shard takes (RFC-0033 §7 front 7).
+    /// A temple takes the essence out of `explorer` and destroys it (RFC-0043 §1), for a fee in
+    /// magic stones taken from the `paid` piles it carries. Refused when it cannot act or does
+    /// not hold the essence, or when the fee is not [`temple_fee`] of the essences the temple
+    /// took from it before or the piles do not add up to it in magic stones.
+    ///
+    /// [`temple_fee`]: crate::components::temple_fee
     RemoveEssence {
         /// The explorer.
         explorer: Serial,
         /// The essence.
         essence: Serial,
-        /// Magic stones paid.
+        /// Magic stones paid for it.
         temple_fee: u32,
+        /// The magic stone piles it pays with and the units taken from each.
+        paid: Vec<UnitsTaken>,
     },
     /// The polity `polity` assesses the explorer `resident` its annual tax of `amount` magic
     /// stones, added to what it owes (RFC-0033 §9). The shard counts the residence years.
@@ -1739,6 +1745,7 @@ mod tests {
                     explorer: mobile,
                     essence: biter,
                     temple_fee: 40,
+                    paid: Vec::new(),
                 },
                 mobile,
             ),

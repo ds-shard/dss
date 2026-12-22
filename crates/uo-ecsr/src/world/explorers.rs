@@ -597,30 +597,67 @@ impl EcsrWorld {
             return Err(DungeonRefusal::ChargesFull(mobile).into());
         }
         if fee > 0 || !paid.is_empty() {
-            let asked = temple_fee(progress.temple_recoveries);
-            if fee != asked {
-                return Err(DungeonRefusal::TempleFee {
-                    mobile,
-                    fee: asked,
-                    asked: fee,
-                }
-                .into());
-            }
-            let piles: Vec<(Serial, u16)> = paid.iter().map(|t| (t.pile, t.amount)).collect();
-            self.check_units(mobile, &piles)?;
-            if let Some(taken) = paid.iter().find(|t| !self.is_magic_stone(t.pile)) {
-                return Err(DungeonRefusal::NotAStone(taken.pile).into());
-            }
-            let stones: u32 = paid.iter().map(|t| u32::from(t.amount)).sum();
-            if stones != fee {
-                return Err(DungeonRefusal::StonesShort { paid: stones, fee }.into());
-            }
+            let piles = self.check_temple_payment(mobile, progress.temple_recoveries, fee, paid)?;
             self.take_units(&piles)?;
             progress.temple_recoveries = progress.temple_recoveries.saturating_add(1);
         }
         progress.knockout_charges += 1;
         self.set_component(mobile, id, SnapshotComponent::ExplorerProgress(progress));
         Ok(progress.knockout_charges)
+    }
+
+    /// The temple takes `essence` out of `explorer` and destroys it (RFC-0043 §1): `fee` is
+    /// [`temple_fee`] of the essences it took from this explorer before, and `paid` names magic
+    /// stone piles it carries that add up to it (the stones are taken).
+    ///
+    /// # Errors
+    /// An error if `explorer` cannot act or does not hold `essence`, the fee is not the
+    /// temple's, or the piles are not its magic stones adding up to the fee.
+    pub fn pay_to_remove_essence(
+        &mut self,
+        explorer: Serial,
+        essence: Serial,
+        fee: u32,
+        paid: &[UnitsTaken],
+    ) -> Result<(), EcsrError> {
+        let id = self.require_standing(explorer)?;
+        self.require_held(explorer, essence)?;
+        let mut progress = self.explorer_progress(explorer)?;
+        let piles = self.check_temple_payment(explorer, progress.essences_removed, fee, paid)?;
+        self.take_units(&piles)?;
+        progress.essences_removed = progress.essences_removed.saturating_add(1);
+        self.set_component(explorer, id, SnapshotComponent::ExplorerProgress(progress));
+        self.remove_essence(explorer, essence)
+    }
+
+    /// Whether `paid` settles the temple's `fee` for a service `mobile` had `earlier` times:
+    /// the piles to take, or why not.
+    fn check_temple_payment(
+        &self,
+        mobile: Serial,
+        earlier: u16,
+        fee: u32,
+        paid: &[UnitsTaken],
+    ) -> Result<Vec<(Serial, u16)>, EcsrError> {
+        let asked = temple_fee(earlier);
+        if fee != asked {
+            return Err(DungeonRefusal::TempleFee {
+                mobile,
+                fee: asked,
+                asked: fee,
+            }
+            .into());
+        }
+        let piles: Vec<(Serial, u16)> = paid.iter().map(|t| (t.pile, t.amount)).collect();
+        self.check_units(mobile, &piles)?;
+        if let Some(taken) = paid.iter().find(|t| !self.is_magic_stone(t.pile)) {
+            return Err(DungeonRefusal::NotAStone(taken.pile).into());
+        }
+        let stones: u32 = paid.iter().map(|t| u32::from(t.amount)).sum();
+        if stones != fee {
+            return Err(DungeonRefusal::StonesShort { paid: stones, fee }.into());
+        }
+        Ok(piles)
     }
 
     /// Records `explorer`'s first kill of `species` (a prefab name) and gives it `xp`. Returns

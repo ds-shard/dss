@@ -711,9 +711,12 @@ pub(crate) fn execute(
             .map(|_| None)
             .map_err(|err| failed(command, &err)),
         GameCommand::RemoveEssence {
-            explorer, essence, ..
+            explorer,
+            essence,
+            temple_fee,
+            paid,
         } => world
-            .remove_essence(*explorer, *essence)
+            .pay_to_remove_essence(*explorer, *essence, *temple_fee, paid)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
         GameCommand::CastEssenceActive {

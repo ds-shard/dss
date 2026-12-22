@@ -1,15 +1,17 @@
 //! Getting knockout charges back in Rafdonia (RFC-0033 §6.2): a free rest at an inn, or the
 //! temple's fee in magic stones. Both end in a logged `RecoverKnockoutCharge`; a rest being
-//! taken is planner state, never saved.
+//! taken is planner state, never saved. The temple also takes an absorbed essence out, and
+//! destroys it, for a fee of its own (RFC-0043 §1, a logged `RemoveEssence`).
 //!
-//! The rest's length and the ranges are provisional (Clara, 2026-12-20); the fee is hers
-//! (`uo_ecsr::temple_fee`).
+//! The rest's length, the ranges and the priest's words are provisional (Clara, 2026-12-20,
+//! and RFC-0043); the fee is hers (`uo_ecsr::temple_fee`).
 
 use std::collections::BTreeMap;
 
 use uo_ecsr::GameCommand;
 use uo_types::Serial;
 
+use crate::essences::color_name;
 use crate::npcs::{self, NpcRole};
 use crate::state::ShardState;
 
@@ -24,11 +26,10 @@ pub(crate) const INN_TEMPLE_RANGE: u16 = 4;
 pub(crate) struct Rests(BTreeMap<Serial, (Serial, u64)>);
 
 impl ShardState {
-    /// "recover" said by an explorer near a priest: with every charge, it hears so; short of
-    /// the fee in magic stones, it hears the fee; otherwise the stones are taken and a charge
-    /// comes back.
+    /// "recover" or "remove" said by an explorer near a priest.
     pub(crate) async fn hear_priest(&mut self, explorer: Serial, text: &str) {
-        if !npcs::says(text, "recover") || !self.world.is_explorer(explorer) {
+        let recover = npcs::says(text, "recover");
+        if !(recover || npcs::says(text, "remove")) || !self.world.is_explorer(explorer) {
             return;
         }
         let Ok(me) = self.world.mobile_snapshot(explorer) else {
@@ -46,6 +47,88 @@ impl ShardState {
         {
             return;
         }
+        if recover {
+            self.recover_at_temple(explorer).await;
+        } else {
+            self.remove_at_temple(explorer, number_said(text)).await;
+        }
+    }
+
+    /// The priest takes out the essence `explorer` holds in `slot`, the number it casts it by,
+    /// and destroys it (RFC-0043 §1). With no number it only says the fee and what can be
+    /// taken, so nobody loses an essence by a chance word; short of the fee, it says the fee.
+    async fn remove_at_temple(&mut self, explorer: Serial, slot: Option<usize>) {
+        let (Ok(progress), Ok(held)) = (
+            self.world.explorer_progress(explorer),
+            self.world.held_essences(explorer),
+        ) else {
+            return;
+        };
+        if held.is_empty() {
+            self.tell_mobile(explorer, "The priest finds no essence in you.")
+                .await;
+            return;
+        }
+        let color = |essence| {
+            self.world
+                .essence_props(essence)
+                .map_or("strange", |props| color_name(props.color))
+        };
+        let fee = uo_ecsr::temple_fee(progress.essences_removed);
+        let Some(slot) = slot else {
+            let choices: Vec<String> = held
+                .iter()
+                .enumerate()
+                .map(|(slot, &(essence, _))| {
+                    format!("\"remove {slot}\" for the {} one", color(essence))
+                })
+                .collect();
+            let text = format!(
+                "The temple asks {fee} magic stones to take an essence out of you, and it is \
+                 destroyed. Say {}.",
+                choices.join(", ")
+            );
+            self.tell_mobile(explorer, &text).await;
+            return;
+        };
+        let Some(&(essence, _)) = held.get(slot) else {
+            self.tell_mobile(explorer, "You hold no essence in that slot.")
+                .await;
+            return;
+        };
+        let color = color(essence);
+        let stones = self.stones_for(explorer, fee);
+        if stones.amount < fee {
+            self.tell_mobile(
+                explorer,
+                &format!("The temple asks {fee} magic stones to take an essence out of you."),
+            )
+            .await;
+            return;
+        }
+        if self
+            .apply_command(GameCommand::RemoveEssence {
+                explorer,
+                essence,
+                temple_fee: fee,
+                paid: stones.paid.clone(),
+            })
+            .is_ok()
+        {
+            self.show_stones_paid(explorer, &stones).await;
+            self.tell_mobile(
+                explorer,
+                &format!(
+                    "You pay {fee} magic stones. The {color} essence leaves you and is destroyed."
+                ),
+            )
+            .await;
+        }
+    }
+
+    /// The priest gives a charge back: with every charge, `explorer` hears so; short of the fee
+    /// in magic stones, it hears the fee; otherwise the stones are taken.
+    async fn recover_at_temple(&mut self, explorer: Serial) {
         let Ok(progress) = self.world.explorer_progress(explorer) else {
             return;
         };
@@ -155,4 +238,10 @@ impl ShardState {
             }
         }
     }
+}
+
+/// The first number said in `text`.
+fn number_said(text: &str) -> Option<usize> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .find_map(|word| word.parse().ok())
 }
