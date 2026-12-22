@@ -676,6 +676,24 @@ async fn a_yellow_essence_bolt_falls_on_its_target() -> Result<(), String> {
     Ok(())
 }
 
+/// The living do not see a ghost, yet they see the bolt that made it one.
+#[tokio::test]
+async fn the_caster_sees_the_bolt_that_kills_its_target() -> Result<(), String> {
+    let (mut state, mut rx, ann, bob) = duel(uo_ecsr::EssenceColor::Yellow).await?;
+    state.world.set_hits(bob, 1).map_err(|e| e.to_string())?;
+    cast_essence(&mut state, ann).await;
+    assert!(state.world.dead(bob).is_some(), "the bolt killed Bob");
+    let bolts = sent(&mut rx)
+        .iter()
+        .filter(|packet| {
+            matches!(packet, ServerPacket::HuedEffect { effect, .. }
+                if effect.kind == uo_protocol::EffectKind::Lightning)
+        })
+        .count();
+    assert_eq!(bolts, 2, "Ann sees it as Bob does");
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_blue_essence_cure_clears_the_poisoned_bar() -> Result<(), String> {
     let (mut state, mut rx, ann, bob) = duel(uo_ecsr::EssenceColor::Blue).await?;

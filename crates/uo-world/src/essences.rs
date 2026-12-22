@@ -230,6 +230,14 @@ impl ShardState {
         let target_ridden = cast
             .target
             .and_then(|t| self.mount_item_of(t).zip(self.world.mount_of(t)));
+        let color = props.map_or(EssenceColor::Red, |p| p.color);
+        // A bolt falls on the one struck, any other effect leaves the caster. Who sees it is
+        // taken before it lands: the living do not see the ghost it may leave.
+        let origin = match (color, target_before.as_ref()) {
+            (EssenceColor::Yellow, Some(struck)) => struck,
+            _ => &caster_before,
+        };
+        let watching = self.sessions_seeing(origin);
 
         // Weighed before it lands, as a swing is: a creature struck dead is gone, and its
         // master's loss with it.
@@ -258,54 +266,53 @@ impl ShardState {
             self.regen.watch(side);
         }
 
-        let color = props.map_or(EssenceColor::Red, |p| p.color);
         let (hue, item_id) = effect_look(color, cast.active_slot);
         let dest_serial = cast.target.unwrap_or(explorer);
         let dest_pos: Point3D = target_before
             .as_ref()
             .map_or(caster_before.pos, |snap| snap.pos);
 
-        // A bolt has no path: it falls on its source, the one struck, for those who see it.
-        let (origin, effect) = if color == EssenceColor::Yellow {
-            let struck = target_before.as_ref().unwrap_or(&caster_before);
-            (
-                struck,
-                VisualEffect {
-                    kind: EffectKind::Lightning,
-                    source: dest_serial,
-                    target: Serial::ZERO,
-                    item_id: 0,
-                    from: dest_pos,
-                    to: dest_pos,
-                    speed: 0,
-                    duration: 0,
-                    fixed_direction: false,
-                    explode: false,
-                },
-            )
+        // A bolt has no path: the client drops it on its source.
+        let effect = if color == EssenceColor::Yellow {
+            VisualEffect {
+                kind: EffectKind::Lightning,
+                source: dest_serial,
+                target: Serial::ZERO,
+                item_id: 0,
+                from: dest_pos,
+                to: dest_pos,
+                speed: 0,
+                duration: 0,
+                fixed_direction: false,
+                explode: false,
+            }
         } else {
             let kind = if essence_active_is_utility(color, cast.active_slot) {
                 EffectKind::FixedTarget
             } else {
                 EffectKind::Moving
             };
-            (
-                &caster_before,
-                VisualEffect {
-                    kind,
-                    source: explorer,
-                    target: dest_serial,
-                    item_id,
-                    from: caster_before.pos,
-                    to: dest_pos,
-                    speed: 7,
-                    duration: 10,
-                    fixed_direction: true,
-                    explode: kind == EffectKind::Moving,
-                },
-            )
+            VisualEffect {
+                kind,
+                source: explorer,
+                target: dest_serial,
+                item_id,
+                from: caster_before.pos,
+                to: dest_pos,
+                speed: 7,
+                duration: 10,
+                fixed_direction: true,
+                explode: kind == EffectKind::Moving,
+            }
         };
-        self.emit_hued_effect(origin, effect, hue, 0).await;
+        let packet = ServerPacket::HuedEffect {
+            effect,
+            hue,
+            render_mode: 0,
+        };
+        for session in watching {
+            self.send_packet(session, packet.clone()).await;
+        }
 
         // `0x11`: the hits and stamina a heal or a recoil changed.
         if let Some(&session) = self.serial_to_session.get(&explorer) {
@@ -415,23 +422,6 @@ impl ShardState {
 
     async fn emit_graphical_effect(&self, origin: &MobileSnapshot, effect: VisualEffect) {
         let packet = ServerPacket::GraphicalEffect(effect);
-        for session in self.sessions_seeing(origin) {
-            self.send_packet(session, packet.clone()).await;
-        }
-    }
-
-    async fn emit_hued_effect(
-        &self,
-        origin: &MobileSnapshot,
-        effect: VisualEffect,
-        hue: u32,
-        render_mode: u32,
-    ) {
-        let packet = ServerPacket::HuedEffect {
-            effect,
-            hue,
-            render_mode,
-        };
         for session in self.sessions_seeing(origin) {
             self.send_packet(session, packet.clone()).await;
         }
