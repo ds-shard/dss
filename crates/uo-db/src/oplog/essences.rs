@@ -1,5 +1,5 @@
 //! Op-log JSON of essence, stone and tax commands (RFC-0033 §3, §9; essences and magic
-//! stones `320..=329` and `334`, the fragment stone `330..=331`, the annual tax `332..=333`).
+//! stones `320..=329`, the fragment stone `330..=331`, the annual tax `332..=333`).
 
 use serde::{Deserialize, Serialize};
 use uo_ecsr::{CommandRejection, GameCommand, UnitsTaken};

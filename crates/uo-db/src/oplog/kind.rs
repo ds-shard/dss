@@ -6,8 +6,8 @@ use uo_ecsr::GameCommand;
 ///
 /// Codes are part of the on-disk format: never renumber one. Command codes start at
 /// [`FIRST_COMMAND_KIND`](super::FIRST_COMMAND_KIND). RFC-0033 (Dungeon and Stone) owns
-/// `300..=349`: explorers `300..=309`, the labyrinth `310..=319`, essences `320..=329` and
-/// `334`, forensics and taxes the rest of `330..=349`.
+/// `300..=349`: explorers `300..=309`, the labyrinth `310..=319`, essences `320..=329`,
+/// forensics and taxes `330..=349`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CommandKind {
     EnterWorld = 100,
@@ -107,11 +107,11 @@ pub(crate) enum CommandKind {
     RemoveEssence = 324,
     DefineMagicStone = 325,
     CastEssenceActive = 326,
+    FadeEssence = 327,
     InspectFragmentStone = 330,
     ChargeFragmentStone = 331,
     AssessAnnualTax = 332,
     PayTax = 333,
-    FadeEssence = 334,
     SetBodyScale = 350,
     PerformAction = 351,
 }
@@ -161,11 +161,11 @@ impl CommandKind {
             GameCommand::RemoveEssence { .. } => Self::RemoveEssence,
             GameCommand::DefineMagicStone { .. } => Self::DefineMagicStone,
             GameCommand::CastEssenceActive { .. } => Self::CastEssenceActive,
+            GameCommand::FadeEssence { .. } => Self::FadeEssence,
             GameCommand::InspectFragmentStone { .. } => Self::InspectFragmentStone,
             GameCommand::ChargeFragmentStone { .. } => Self::ChargeFragmentStone,
             GameCommand::AssessAnnualTax { .. } => Self::AssessAnnualTax,
             GameCommand::PayTax { .. } => Self::PayTax,
-            GameCommand::FadeEssence { .. } => Self::FadeEssence,
             GameCommand::Tire { .. } => Self::Tire,
             GameCommand::CreateCharacter { .. } => Self::CreateCharacter,
             GameCommand::LogIn { .. } => Self::LogIn,
@@ -331,11 +331,11 @@ impl CommandKind {
             324 => Self::RemoveEssence,
             325 => Self::DefineMagicStone,
             326 => Self::CastEssenceActive,
+            327 => Self::FadeEssence,
             330 => Self::InspectFragmentStone,
             331 => Self::ChargeFragmentStone,
             332 => Self::AssessAnnualTax,
             333 => Self::PayTax,
-            334 => Self::FadeEssence,
             350 => Self::SetBodyScale,
             351 => Self::PerformAction,
             _ => return None,

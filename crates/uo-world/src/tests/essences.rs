@@ -1294,29 +1294,66 @@ async fn a_kill_by_poison_counts_and_may_leave_an_essence() -> Result<(), String
     Err("no essence in 600 kills".to_string())
 }
 
+/// Ann below with a goblin of `hits` as her foe, holding a tamed essence of `color`: it never
+/// drifts, so its power lands whole.
+async fn ann_casting_at_a_goblin(
+    color: uo_ecsr::EssenceColor,
+    hits: u16,
+) -> Result<(ShardState, Serial, Serial), String> {
+    let (mut state, _rx, ann, _) = below().await?;
+    let power = essence(&mut state, color, 2, 1)?;
+    double_click(&mut state, portals::ANN, power).await;
+    portals::run(
+        &mut state,
+        GameCommand::AdvanceEssenceTaming {
+            explorer: ann,
+            essence: power,
+            delta: uo_ecsr::ESSENCE_TAMING_MAX,
+        },
+    )?;
+    state.run_tick(0.05).await;
+    let prey = goblin(&mut state, hits)?;
+    let attack = ClientPacket::AttackRequest { serial: prey };
+    from(&mut state, portals::ANN, attack).await;
+    Ok((state, ann, prey))
+}
+
 /// A kill by an essence's power counts once too.
 #[tokio::test]
 async fn a_kill_by_a_cast_counts_once() -> Result<(), String> {
-    let (mut state, _rx, ann, _) = below().await?;
-    let power = essence(&mut state, uo_ecsr::EssenceColor::Red, 2, 1)?;
-    let prey = goblin(&mut state, 1)?;
-    for command in [
-        GameCommand::AbsorbEssence {
-            explorer: ann,
-            essence: power,
-        },
-        GameCommand::Attack {
-            mobile: ann,
-            target: Some(prey),
-        },
-    ] {
-        portals::run(&mut state, command)?;
-    }
+    let (mut state, ann, prey) = ann_casting_at_a_goblin(uo_ecsr::EssenceColor::Red, 1).await?;
     cast_essence(&mut state, ann).await;
     assert!(!state.world.contains(prey), "the bolt killed it");
     let kills = state.world.species_kills(ann, "Essence_Goblin_Green");
     assert_eq!(kills, Ok(1));
-    Ok(())
+    state.run_tick(0.05).await;
+    replays(&state)
+}
+
+/// The way a player poisons: a Green essence's power wounds a goblin and leaves poison in it,
+/// and the poison's own pulse, with Ann no longer fighting, is the kill that counts, once.
+#[tokio::test]
+async fn a_kill_by_the_poison_of_a_cast_counts_once() -> Result<(), String> {
+    let (mut state, ann, prey) = ann_casting_at_a_goblin(uo_ecsr::EssenceColor::Green, 10).await?;
+    cast_essence(&mut state, ann).await;
+    assert_eq!(state.world.poison_of(prey), Some(0), "poisoned");
+    assert!(hits(&state, prey) > 0, "and alive");
+    portals::run(
+        &mut state,
+        GameCommand::Attack {
+            mobile: ann,
+            target: None,
+        },
+    )?;
+    for _ in 0..crate::poison::DELAY {
+        state.run_tick(0.05).await;
+        assert!(state.world.contains(prey), "nothing else hurts it");
+    }
+    state.run_tick(0.05).await;
+    assert!(!state.world.contains(prey), "the first pulse killed it");
+    let kills = state.world.species_kills(ann, "Essence_Goblin_Green");
+    assert_eq!(kills, Ok(1));
+    replays(&state)
 }
 
 /// Poison outlives whoever gave it: an explorer dead for good by the time it kills earns
