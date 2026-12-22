@@ -41,7 +41,9 @@ The ideas behind them carry over in square form: an integer cell key whose paren
 
 ### 1. Speak uohd as a capability, never by default
 
-The shard sends no packet whose capability bit was not announced (RFC-0042 §3). uohd's offer needs no reply, and a uohd server uses the longer layouts on every connection; a client or tool that does not know them would misframe `0x22` and `0x77`. So:
+RFC-0010 keeps vanilla ClassicUO, TazUO and CrossUO playable. uohd's offer needs no reply, and a uohd server uses the longer layouts on every connection; a vanilla client would misframe `0x22` and `0x77`. So:
+
+> [RFC-0042](0042-the-only-client-is-dss-client.md) amended RFC-0010: only `dss-client` is kept playable. The argument stands for every session that does not announce the fine layouts, such as an older `dss-client` or a headless tool.
 
 - A session uses the fine layouts only after the client announces them. Suggested: an RFC-0017 §3 capability bit, `fine_move`, the next free one when it lands. For the ultimate-dream ClassicUO fork, either it sends `0x4E54` with that bit, or uohd adds a reply to `0x0085`. Which one is an open question (§9).
 - The server then sends `0xBF 0x0085` (version 1) and `0xBF 0x0086` so that the fork's existing code path is reused unchanged.
@@ -109,7 +111,7 @@ A `u64` key per square cell: facet bits, then the tile coordinates with x and y 
 - **Adopt H3 (or S2, A5, IGEO7, HEALPix) for the map.** Rejected for flat facets, see Context. IGEO7 (equal-area hexagons, 64-bit Z7 keys) or HEALPix (equal-area quadtree, cells on rings of constant latitude) only become relevant if procedural generation ever produces a spherical facet.
 - **Hexagonal movement.** Rejected: the client and every UO rule assume square tiles and 8 directions.
 - **Float positions and free movement.** Rejected: not reproducible across machines, and the client draws whole pixels anyway; uohd's 22-unit grid already maps one unit to one pixel.
-- **uohd layouts on every connection, as uohd servers do.** Rejected: misframes every session that did not announce them (RFC-0042 §3).
+- **uohd layouts on every connection, as uohd servers do.** Rejected: breaks vanilla clients (RFC-0010).
 - **Fine pathfinding for creatures** (A* on the 22× grid with 16 neighbours). Rejected: about 484× more nodes per tile area and twice the branching, for paths that §5 stage 3 smooths almost as well.
 - **Navigation meshes.** Rejected: UO walkability is tile-exact and layered by Z; a mesh adds a build step without making routes better.
 

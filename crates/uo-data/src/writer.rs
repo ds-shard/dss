@@ -1,5 +1,5 @@
 //! Offline writers: serialise any [`TerrainSource`] (files, a generator, an overlay on top of
-//! either) back into client files ClassicUO and [`crate::ClientData::open`] read.
+//! either) back into the files the client and [`crate::ClientData::open`] read.
 //!
 //! Output is deterministic: the same source always yields byte-identical files. Blocks are
 //! written in column-major order; statics keep their source order.

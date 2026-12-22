@@ -4,7 +4,7 @@
 - **Owner:** the shard client (client side); `uo-protocol` and `uo-types` (shared codec and limits); `uo-world` (capability gating)
 - **Depends on:** RFC-0002 (wire safety), RFC-0006 (B6), RFC-0009 (terrain), RFC-0010 (UI tiers, capability bitset, patch fetching), RFC-0015 (skills), RFC-0016 (status)
 - **Amends:** [RFC-0010](0010-server-driven-ui-and-client-fork.md) §6 (the client fork roadmap, replaced by §7 below)
-- **Amended by:** [RFC-0036](0036-clients-served.md) §4 (§1 and invariant 2: CrossUO is no longer a client kept playable), [RFC-0042](0042-the-only-client-is-dss-client.md) (§1 and invariant 2: the only client is `dss-client`)
+- **Amended by:** [RFC-0036](0036-clients-served.md) §4 (§1 and invariant 2: CrossUO is no longer a client kept playable), [RFC-0042](0042-the-only-client-is-dss-client.md) (§1, §5 and invariant 2: the only client is `dss-client`)
 
 ## Context
 
@@ -43,7 +43,7 @@ Both tracks speak the same wire protocol and announce the same capability bits (
 
 > Amended by [RFC-0036](0036-clients-served.md) §4: vanilla ClassicUO and its forks, such as TazUO, stay playable at the vanilla limits; CrossUO is no longer kept so.
 
-> Amended by [RFC-0042](0042-the-only-client-is-dss-client.md): neither track is the shard's client. It is `dss-client`, which is GUO with the shard's features; `notatree-cuo` is retired, track B stays an idea, and no vanilla client is kept playable.
+> Amended by [RFC-0042](0042-the-only-client-is-dss-client.md): neither track is the shard's client. It is `dss-client`, which is GUO with the shard's features and takes over from `notatree-cuo`; track B stays an idea, and no vanilla client is kept playable.
 
 ### 2. Limits the shard raises
 
@@ -94,6 +94,9 @@ The long-term goal of about 200 AI-driven mobiles is met server-side: they are m
 The headless client exists for three other uses:
 
 - **Smoke and load tests.** `uo-smoke` moves onto track B's headless core, and a "populate" mode (the idea from UOTerm) logs in hundreds of scripted sessions to measure the server at the 100-player target.
+
+  > Amended by [RFC-0042](0042-the-only-client-is-dss-client.md): `uo-smoke` and `uo-bench` keep their own `WireClient`; nothing waits for track B.
+
 - **External agents.** A versioned Observation/Action contract (anima-client's idea), over NDJSON and as MCP tools (UOTerm's idea), lets an outside model play a character the way a player does.
 - **The agent surface in track A.** Navrey's state and command files, extended with open UIs (RFC-0010 §6 item 3), until track B replaces them.
 

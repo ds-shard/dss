@@ -1,7 +1,7 @@
 # RFC-0042: The Only Client Is dss-client
 
 - **Status:** Accepted (2026-12-22)
-- **Amends:** [RFC-0036](0036-clients-served.md) §4 (ClassicUO and its forks are no longer kept playable), [RFC-0017](0017-shard-client.md) §1 and invariant 2 (one client in place of two tracks and the vanilla clients), [RFC-0010](0010-server-driven-ui-and-client-fork.md) §1 and invariant 4 (no compatibility floor for other clients)
+- **Amends:** [RFC-0036](0036-clients-served.md) §4 (ClassicUO and its forks are no longer kept playable), [RFC-0017](0017-shard-client.md) §1, §5 and invariant 2 (one client in place of two tracks and the vanilla clients), [RFC-0010](0010-server-driven-ui-and-client-fork.md) §1 and invariant 4 (no compatibility floor for other clients), [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1 (how the miasma's grey is sent)
 - **Owner:** the root `AGENTS.md` (Target Client)
 - **Depends on:** RFC-0017 §3 (capability bits), RFC-0036 §1 to §3 (oldest version, encryption, refusal)
 
@@ -23,6 +23,7 @@ The owner decided on 2026-12-22: ClassicUO is not a target, and the only client 
 
 - The instructions for ClassicUO and Navrey leave the README, and the agent guides check packets against `dss-client` first.
 - `--export-maps` no longer writes `map0LegacyMUL.uop` beside `map0.mul`: only a stock ClassicUO needed it. GUO reads an overridden `map0.mul` before its install's UOP (`MapLoader.cs`).
+- The miasma's grey (RFC-0033 §1) is the shard's own packet, `0xBF 0x4E56`, behind the bit `miasma_grey`, and its darkness is the classic `0x4F`. A client without the bit gets the darkness only.
 - RFC-0017's track B, a client in Rust, stays an idea: nothing is designed or kept working for it.
 - Code that is there for another client stays until someone touches it. Removing it is no goal of its own, because most of it is also what GUO, a port of ClassicUO, expects.
 
