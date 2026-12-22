@@ -18,12 +18,15 @@ struct PoisonJson {
     result: String,
 }
 
-/// `{"mobile": "0x00000001", "damage": 4, "result": "ok"}`
+/// `{"mobile": "0x00000001", "damage": 4, "source": "0x00000024", "result": "ok"}`; no `source`
+/// when nobody known poisoned it, and in every log from before RFC-0043.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PoisonDamageJson {
     mobile: String,
     damage: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source: Option<String>,
     result: String,
 }
 
@@ -49,9 +52,14 @@ pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Resul
             level: *level,
             result,
         }),
-        GameCommand::PoisonDamage { mobile, damage } => serde_json::to_vec(&PoisonDamageJson {
+        GameCommand::PoisonDamage {
+            mobile,
+            damage,
+            source,
+        } => serde_json::to_vec(&PoisonDamageJson {
             mobile: mobile.to_string(),
             damage: *damage,
+            source: source.map(|source| source.to_string()),
             result,
         }),
         GameCommand::CurePoison { actor, mobile } => serde_json::to_vec(&CurePoisonJson {
@@ -91,6 +99,7 @@ pub(super) fn decode(
                 command: GameCommand::PoisonDamage {
                     mobile: serial(&json.mobile)?,
                     damage: json.damage,
+                    source: json.source.as_deref().map(serial).transpose()?,
                 },
                 result: parse_result(&json.result, context)?,
             }

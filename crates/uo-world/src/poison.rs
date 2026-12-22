@@ -359,7 +359,9 @@ impl ShardState {
     /// One pulse of poison in `mobile` (RFC-0029 §2): `damage` hits through `PoisonDamage`,
     /// shown like a blow (`0x0B` to the victim and whoever poisoned it, `0xA1` around), with
     /// the bandage on it slipping. A pulse that kills is a death like any other, which the law
-    /// weighs against whoever harmed it: [`Self::run_poison`] counts the bite as harm. Every second pulse the victim feels it again.
+    /// weighs against whoever harmed it: [`Self::run_poison`] counts the bite as harm. One that
+    /// leaves an explorer with no hits knocks it out, and the poison ends (RFC-0043 §3). Every
+    /// second pulse the victim feels it again.
     pub(crate) async fn poison_pulse(
         &mut self,
         mobile: Serial,
@@ -374,7 +376,11 @@ impl ShardState {
         let source = source.filter(|&source| self.world.mobile_snapshot(source).is_ok());
         let creature = self.world.creature(mobile);
         let ridden = self.mount_item_of(mobile).zip(self.world.mount_of(mobile));
-        let Ok(corpse) = self.apply_command(GameCommand::PoisonDamage { mobile, damage }) else {
+        let Ok(corpse) = self.apply_command(GameCommand::PoisonDamage {
+            mobile,
+            damage,
+            source,
+        }) else {
             return;
         };
         for side in std::iter::once(mobile).chain(source) {
@@ -391,6 +397,11 @@ impl ShardState {
         }
         if let Some(corpse) = corpse {
             self.fall(&victim, creature, corpse, ridden, source).await;
+            self.tell_if_dead_for_good(mobile).await;
+            return;
+        }
+        if self.world.downed(mobile).is_some() {
+            self.knocked_out(&victim).await;
             return;
         }
         self.announce_hits(&victim).await;

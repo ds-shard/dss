@@ -350,3 +350,116 @@ async fn floor_one_creatures_leave_magic_stones() -> Result<(), String> {
     );
     Ok(())
 }
+
+/// RFC-0043 §3: poison that takes the last hits of an explorer knocks it out as a blow does,
+/// and ends there, bar and all. With no charge left it is the end, the poisoner its cause.
+#[tokio::test]
+async fn poison_knocks_an_explorer_out_and_ends_there() -> Result<(), String> {
+    let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+    let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+    let (tx, mut rx) = mpsc::channel(65_536);
+    let mut state = ShardState::new(
+        ShardConfig {
+            explorers: true,
+            ..ShardConfig::default()
+        },
+        SocketAddr::from(([127, 0, 0, 1], 2593)),
+        Ipv4Addr::LOCALHOST,
+        tx,
+        Persistence {
+            db: Some(db),
+            world,
+            tick,
+        },
+    );
+    let session = SessionId(9);
+    state.sessions.entry(session).or_default().account = Some(7);
+    state
+        .handle_create_character(session, creation("Ann"))
+        .await;
+    let ann = *state.session_to_serial.get(&session).ok_or("Ann")?;
+    state.enlist_explorer(ann);
+    let (_, at) = state.config.spawn;
+    let bob = spawn(&mut state, "Bob", Point3D::new(at.x + 1, at.y, at.z))?;
+    let mut told = || {
+        let mut packets = Vec::new();
+        while let Ok(command) = rx.try_recv() {
+            if let NetCommand::Send { packet, .. } = command {
+                packets.push(packet);
+            }
+        }
+        packets
+    };
+
+    for left in [Some(2u8), Some(1), Some(0), None] {
+        let hits = state.world.vitals_of(ann).map_err(|e| e.to_string())?.hits;
+        // Down to one hit, so that the first pulse takes the last.
+        if hits > 1 {
+            state
+                .apply_command(GameCommand::Strike {
+                    attacker: bob,
+                    defender: ann,
+                    damage: hits - 1,
+                })
+                .map_err(|e| format!("{e:?}"))?;
+        }
+        assert!(
+            state
+                .poison_mobile(bob, ann, uo_ecsr::POISON_LEVEL_MAX)
+                .await
+        );
+        told();
+        for _ in 0..=crate::poison::DELAY {
+            state.run_tick(0.05).await;
+        }
+        let packets = told();
+        let bar = packets.iter().rev().find_map(|packet| match packet {
+            ServerPacket::Healthbar { serial, value, .. } if *serial == ann => Some(*value),
+            _ => None,
+        });
+        assert_eq!(bar, Some(0), "the bar is green no more");
+        assert_eq!(state.world.poison_of(ann), None);
+        let Some(left) = left else {
+            break;
+        };
+        assert!(state.world.downed(ann).is_some(), "out, not dead");
+        assert!(state.world.dead(ann).is_none());
+        assert_eq!(charges(&state, ann), Some(left));
+        let told_of_fall = packets.iter().any(|packet| {
+            matches!(packet, ServerPacket::UnicodeMessage { text, .. }
+                if text.starts_with("You are knocked out."))
+        });
+        assert!(told_of_fall, "she is told");
+        assert!(
+            !state.poison_mobile(bob, ann, 0).await,
+            "no poison takes in the fallen"
+        );
+        state
+            .apply_command(GameCommand::ReviveDowned {
+                mobile: ann,
+                rescuer: bob,
+            })
+            .map_err(|e| format!("{e:?}"))?;
+    }
+    let end = state.world.permadead(ann).ok_or("the last fall")?;
+    assert_eq!(end.cause_serial, Some(bob), "whoever poisoned her");
+    assert!(state.world.dead(ann).is_some(), "her ghost");
+    state.run_tick(0.05).await;
+
+    let source = state
+        .db
+        .as_ref()
+        .ok_or("a database")?
+        .load_replay()
+        .map_err(|e| e.to_string())?
+        .ok_or("a checkpoint")?;
+    let rules = CommandRules {
+        terrain: None,
+        spawn: state.config.spawn,
+        tick: 0,
+    };
+    let (report, world) = replay(&source, rules)?;
+    assert_eq!(report.divergence, None, "{report}");
+    assert_eq!(world.snapshot(), state.world.snapshot());
+    Ok(())
+}
