@@ -16,6 +16,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 mod defaults;
+mod export;
 use defaults::default_creatures;
 use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
@@ -764,6 +765,7 @@ struct CliArgs {
     branch: Option<u64>,
     rewind_to: Option<u64>,
     account: Option<AccountAction>,
+    export_maps: Option<PathBuf>,
     show_help: bool,
 }
 
@@ -802,6 +804,9 @@ struct CliOptions {
     auto_create_accounts: bool,
     /// Change an account in `db_path` and exit instead of serving.
     account: Option<AccountAction>,
+    /// Write the client map files of the facets the shard grows into this folder and exit
+    /// instead of serving.
+    export_maps: Option<PathBuf>,
     /// Creature spawn rules (RFC-0019).
     creatures: Vec<CreatureSpawn>,
     /// Item types and ground item placements (RFC-0021).
@@ -871,6 +876,7 @@ where
             "--replay-from" => cli.replay_from = Some(number(&flag, &value("tick")?)?),
             "--branch" => cli.branch = Some(number(&flag, &value("id")?)?),
             "--rewind-to" => cli.rewind_to = Some(number(&flag, &value("tick")?)?),
+            "--export-maps" => cli.export_maps = Some(PathBuf::from(value("dir")?)),
             "--add-account" => {
                 cli.account = Some(AccountAction::Add(value("name")?));
             }
@@ -896,6 +902,7 @@ where
             cli.branches.then_some("--branches"),
             cli.branch.map(|_| "--branch"),
             cli.rewind_to.map(|_| "--rewind-to"),
+            cli.export_maps.as_ref().map(|_| "--export-maps"),
         ]
         .into_iter()
         .flatten()
@@ -904,26 +911,28 @@ where
             return Err(format!("{flag} cannot be used with {other}"));
         }
     }
-    let readers: Vec<&str> = [
+    // The modes that do one thing and exit instead of booting the shard.
+    let one_shots: Vec<&str> = [
         cli.replay.then_some("--replay"),
         cli.replay_from.map(|_| "--replay-from"),
         cli.at_tick.map(|_| "--at-tick"),
         cli.branches.then_some("--branches"),
+        cli.export_maps.as_ref().map(|_| "--export-maps"),
     ]
     .into_iter()
     .flatten()
     .collect();
-    if let [first, second, ..] = readers[..] {
+    if let [first, second, ..] = one_shots[..] {
         return Err(format!("{first} and {second} cannot be used together"));
     }
     let boot_flag = cli
         .branch
         .map(|_| "--branch")
         .or(cli.rewind_to.map(|_| "--rewind-to"));
-    if let (Some(reader), Some(boot_flag)) = (readers.first(), boot_flag) {
+    if let (Some(one_shot), Some(boot_flag)) = (one_shots.first(), boot_flag) {
         return Err(format!(
-            "{boot_flag} chooses where the shard boots and cannot be used with {reader}, which \
-             only reads the database"
+            "{boot_flag} chooses where the shard boots and cannot be used with {one_shot}, \
+             which exits without booting it"
         ));
     }
     Ok(cli)
@@ -970,6 +979,7 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
         },
         auto_create_accounts: file.auto_create_accounts.unwrap_or(true),
         account: cli.account,
+        export_maps: cli.export_maps,
         // A test shard starts empty unless it asks for creatures, so testers see only theirs;
         // so does Rafdonia, where the built-in creatures' Britain is open sea.
         creatures: file.creature_spawns.unwrap_or_else(|| {
@@ -1109,6 +1119,13 @@ fn print_usage() {
     println!("        --reset-password <name>");
     println!("                              Replace an account's password, read from stdin, and");
     println!("                              exit. The shard must be stopped");
+    println!("        --export-maps <dir>   Write the map files a client needs to play on the");
+    println!("                              land the shard grows (Rafdonia) into <dir>, with the");
+    println!(
+        "                              {} that names them, and",
+        export::OVERRIDE_FILE
+    );
+    println!("                              exit. Never writes into the client data dir");
     println!("    -h, --help                Print help information");
     println!();
     println!("ENVIRONMENT:");
@@ -1139,6 +1156,11 @@ async fn main() -> ExitCode {
         }
     };
     let opts = resolve(cli, file);
+
+    // Reads only the client data, so it needs neither the database nor a port.
+    if let Some(dir) = &opts.export_maps {
+        return export::run(dir, opts.data_dir.as_deref(), opts.rafdonia_seed);
+    }
 
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     tracing_subscriber::fmt().with_env_filter(filter).init();

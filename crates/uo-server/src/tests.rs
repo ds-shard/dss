@@ -572,6 +572,39 @@ fn rejects_unknown_keys_and_flags() {
 }
 
 #[test]
+fn export_maps_takes_a_folder_and_excludes_every_other_mode() -> Result<(), String> {
+    let file = FileConfig::parse("data_dir = \"UO\"\nrafdonia_seed = 5\n", Path::new("/repo"))?;
+    let opts = resolve(args(&["--export-maps", "maps"])?, file);
+    assert_eq!(opts.export_maps, Some(PathBuf::from("maps")));
+    assert_eq!(opts.data_dir, Some(PathBuf::from("/repo/UO")));
+    assert_eq!(opts.rafdonia_seed, Some(5));
+    let opts = resolve(args(&[])?, FileConfig::default());
+    assert_eq!(opts.export_maps, None);
+
+    assert!(args(&["--export-maps"]).is_err());
+    for other in [
+        &["--replay"][..],
+        &["--replay-from", "0"],
+        &["--at-tick", "3"],
+        &["--branches"],
+        &["--branch", "1"],
+        &["--rewind-to", "3"],
+        &["--add-account", "Ann"],
+        &["--reset-password", "Ann"],
+    ] {
+        let both = [&["--export-maps", "maps"], other].concat();
+        match args(&both) {
+            Ok(_) => return Err(format!("{both:?} is accepted")),
+            Err(err) => assert!(
+                err.contains("--export-maps") && err.contains(other[0]),
+                "{both:?}: {err}"
+            ),
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn a_test_table_makes_a_test_shard() -> Result<(), String> {
     let file = FileConfig::parse(
         "[test]\n[[test.accounts]]\nname = \"tester1\"\npassword = \"secret1\"\n\
