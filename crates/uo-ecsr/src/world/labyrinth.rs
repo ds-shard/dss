@@ -289,8 +289,8 @@ impl EcsrWorld {
     /// Closes the floor on `facet` at tick `now`: every character on it is sent to `to` on
     /// `to_facet`, leaves the cycle (RFC-0033 §1, §2.2) and is out of every fight: Rafdonia's law
     /// would weigh the next blow (Invariant 5). Expelling the first floor ends the running
-    /// cycle and takes its portals away. Creatures stay: the floor is theirs. Returns
-    /// the characters sent back, by serial.
+    /// cycle and takes its portals away. Creatures stay until the shard clears the floor for the
+    /// next cycle (RFC-0043 §5). Returns the characters sent back, by serial.
     ///
     /// # Errors
     /// An error if `facet` is not a Labyrinth floor, its expulsion tick has not come, or `to`

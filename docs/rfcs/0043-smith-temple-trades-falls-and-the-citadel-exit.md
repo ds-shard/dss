@@ -1,7 +1,7 @@
 # RFC-0043: Ferreiro, Templo, Trocas, Quedas e a Saída da Cidadela
 
 - **Status:** Accepted (2026-12-22)
-- **Amends:** [RFC-0029](0029-poison-and-paralysis.md) §2 (o veneno que zera os pontos de vida de um explorador o desmaia), [RFC-0030](0030-secure-trade-and-parties.md) §1 (um recipiente oferecido pode ser aberto), [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §3.3 e §6 (criaturas do andar só no início do ciclo; a cidadela termina com um portal de saída; toda queda é desmaio)
+- **Amends:** [RFC-0019](0019-creatures-that-wander.md) §3 (num andar do Labirinto, o spawner não repõe ninguém), [RFC-0029](0029-poison-and-paralysis.md) §2 (o veneno que zera os pontos de vida de um explorador o desmaia), [RFC-0030](0030-secure-trade-and-parties.md) §1 (um recipiente oferecido pode ser aberto), [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §3.3 e §6 (criaturas do andar só no início do ciclo; a cidadela termina com um portal de saída; toda queda é desmaio)
 - **Owner:** `uo-world` (`inn_temple.rs`, `trade.rs`, `poison.rs`, `rift.rs`, `portals.rs`, `creatures.rs`, `chemistry.rs` e o ofício do ferreiro), `uo-ecsr` (comandos e componentes), `uo-db` (códigos novos)
 - **Depends on:** RFC-0008 (op-log), RFC-0026 (moradores), RFC-0033 (o Labirinto, as cargas e as Pedras Mágicas)
 

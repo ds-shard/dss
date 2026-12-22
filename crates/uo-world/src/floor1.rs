@@ -10,8 +10,9 @@
 //!
 //! **Every number here is provisional** (Clara, 2026-12-20): stats, counts, grades, soul
 //! costs, `K` and the fade time are placeholders to play with until the RFC sets them, kept
-//! in this one file so they are easy to change. `p0` = 1% and the 5% cap are hers. They are shard rules: the spawner and the
-//! kill hook turn them into logged commands, so a replay never reads them.
+//! in this one file so they are easy to change. `p0` = 1% and the 5% cap are hers. They are
+//! shard rules: the start of a cycle and the kill hook turn them into logged commands, so a
+//! replay never reads them.
 
 use uo_data::ClientData;
 use uo_ecsr::{
