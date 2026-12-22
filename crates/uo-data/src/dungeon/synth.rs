@@ -61,7 +61,8 @@ pub(crate) mod palette {
     pub(crate) const MIASMA_FLOOR: [u16; 4] = [0x03E9, 0x03EA, 0x03EB, 0x03EC];
     /// Solid stone wall statics ringing carved rooms and corridors (`IMPASSABLE | WALL`, h=22).
     pub(crate) const WALL_STATIC: [u16; 3] = [0x0080, 0x0081, 0x0082];
-    /// Boulder/rubble statics blocking `Collapsed` openings (`IMPASSABLE`, blocks walk & LOS).
+    /// Boulder/rubble statics blocking `Collapsed` openings (`IMPASSABLE`, h=2..=3; matches
+    /// `BOULDERS` in `rafdonia/palette.rs` and 7.0.x `tiledata.mul`).
     pub(crate) const RUBBLE_STATIC: [u16; 4] = [0x1363, 0x1364, 0x1365, 0x1366];
 }
 
@@ -241,7 +242,7 @@ enum RectKind {
     CorridorFloor,
     /// Flooded miasma corridor floor (walkable, marked with miasma floor tile).
     MiasmaFloor,
-    /// Collapsed opening rubble (blocks walkability and sight outside anchor spaces & open paths).
+    /// Collapsed opening rubble (blocks walkability outside anchor spaces and open paths).
     CollapsedRubble,
 }
 
@@ -756,6 +757,25 @@ fn pick_endpoints(
     }
 }
 
+/// Clamps `[start, end]` into `[min_bound, max_bound]` **before** expanding by
+/// `half_before`/`half_after`, guaranteeing `lo <= hi` and staying within bounds even when a
+/// space touches the map border.
+fn clamp_span(
+    start: u16,
+    end: u16,
+    min_bound: u16,
+    max_bound: u16,
+    half_before: u16,
+    half_after: u16,
+) -> (u16, u16) {
+    let s = start.min(end).clamp(min_bound, max_bound);
+    let e = start.max(end).clamp(min_bound, max_bound);
+    (
+        s.saturating_sub(half_before).max(min_bound),
+        e.saturating_add(half_after).min(max_bound),
+    )
+}
+
 /// Builds 1 to 3 axis-aligned [`CarvedRect`] segments forming a Z-shaped corridor from
 /// `(ax, ay, z_a)` to `(bx, by, z_b)` with clear width `width`.
 ///
@@ -783,52 +803,76 @@ fn build_z_corridor(
     let max_y_bound = floor_h.saturating_sub(2);
     let min_bound = u16::from(floor_w > 2 && floor_h > 2);
 
-    let make_h = |x_start: u16, x_end: u16, y_mid: u16, zs: i8, ze: i8| CarvedRect {
-        x0: x_start
-            .min(x_end)
-            .saturating_sub(half_before)
-            .max(min_bound),
-        x1: x_start
-            .max(x_end)
-            .saturating_add(half_after)
-            .min(max_x_bound),
-        y0: y_mid.saturating_sub(half_before).max(min_bound),
-        y1: y_mid.saturating_add(half_after).min(max_y_bound),
-        kind,
-        axis: if x_start == x_end || zs == ze {
-            RampAxis::Flat
-        } else {
-            RampAxis::Horizontal
-        },
-        ramp_start: x_start,
-        ramp_end: x_end,
-        z0: zs,
-        z1: ze,
-        is_narrow,
+    let make_h = |x_start: u16, x_end: u16, y_mid: u16, zs: i8, ze: i8| {
+        let (x0, x1) = clamp_span(
+            x_start,
+            x_end,
+            min_bound,
+            max_x_bound,
+            half_before,
+            half_after,
+        );
+        let (y0, y1) = clamp_span(
+            y_mid,
+            y_mid,
+            min_bound,
+            max_y_bound,
+            half_before,
+            half_after,
+        );
+        CarvedRect {
+            x0,
+            x1,
+            y0,
+            y1,
+            kind,
+            axis: if x_start == x_end || zs == ze {
+                RampAxis::Flat
+            } else {
+                RampAxis::Horizontal
+            },
+            ramp_start: x_start,
+            ramp_end: x_end,
+            z0: zs,
+            z1: ze,
+            is_narrow,
+        }
     };
 
-    let make_v = |y_start: u16, y_end: u16, x_mid: u16, zs: i8, ze: i8| CarvedRect {
-        x0: x_mid.saturating_sub(half_before).max(min_bound),
-        x1: x_mid.saturating_add(half_after).min(max_x_bound),
-        y0: y_start
-            .min(y_end)
-            .saturating_sub(half_before)
-            .max(min_bound),
-        y1: y_start
-            .max(y_end)
-            .saturating_add(half_after)
-            .min(max_y_bound),
-        kind,
-        axis: if y_start == y_end || zs == ze {
-            RampAxis::Flat
-        } else {
-            RampAxis::Vertical
-        },
-        ramp_start: y_start,
-        ramp_end: y_end,
-        z0: zs,
-        z1: ze,
-        is_narrow,
+    let make_v = |y_start: u16, y_end: u16, x_mid: u16, zs: i8, ze: i8| {
+        let (x0, x1) = clamp_span(
+            x_mid,
+            x_mid,
+            min_bound,
+            max_x_bound,
+            half_before,
+            half_after,
+        );
+        let (y0, y1) = clamp_span(
+            y_start,
+            y_end,
+            min_bound,
+            max_y_bound,
+            half_before,
+            half_after,
+        );
+        CarvedRect {
+            x0,
+            x1,
+            y0,
+            y1,
+            kind,
+            axis: if y_start == y_end || zs == ze {
+                RampAxis::Flat
+            } else {
+                RampAxis::Vertical
+            },
+            ramp_start: y_start,
+            ramp_end: y_end,
+            z0: zs,
+            z1: ze,
+            is_narrow,
+        }
     };
 
     let dx = i32::from(ax.abs_diff(bx));
@@ -914,25 +958,131 @@ fn overlaps_other_space(
     false
 }
 
-/// Returns true if any segment crosses an existing carved rect with a Z jump above `MAX_STEP_HEIGHT`.
+/// Returns true if any segment overlaps **or is 4-adjacent to** an existing walkable carved rect
+/// with a Z jump above `MAX_STEP_HEIGHT` across any shared or exiting tile boundary.
+///
+/// Checking every boundary tile pair (both non-overlapping 4-adjacent seams and the tiles stepping
+/// out of an overlap rectangle from one rect into the other) matches `bfs_walkable` exactly,
+/// including integer-division truncation on linear ramps.
 fn clashes_existing_elevation(segments: &[CarvedRect], existing: &[CarvedRect]) -> bool {
+    let step_too_steep = |a: i8, b: i8| (i32::from(a) - i32::from(b)).abs() > MAX_STEP_HEIGHT;
+
     for seg in segments {
         for other in existing {
             if !other.kind.is_walkable() {
                 continue;
             }
-            if !seg.overlaps(other.x0, other.y0, other.x1, other.y1) {
+
+            // 1. Overlapping tiles: check interior differences AND steps exiting the overlap
+            //    from `other` into `seg` (or `seg` into `other`).
+            if seg.overlaps(other.x0, other.y0, other.x1, other.y1) {
+                let ix0 = seg.x0.max(other.x0);
+                let iy0 = seg.y0.max(other.y0);
+                let ix1 = seg.x1.min(other.x1);
+                let iy1 = seg.y1.min(other.y1);
+
+                for cy in iy0..=iy1 {
+                    for cx in ix0..=ix1 {
+                        if step_too_steep(seg.z_at(cx, cy), other.z_at(cx, cy)) {
+                            return true;
+                        }
+                    }
+                    // West exit seam (ix0 - 1 <-> ix0)
+                    if let Some(wx) = ix0.checked_sub(1) {
+                        if seg.contains(wx, cy)
+                            && step_too_steep(seg.z_at(wx, cy), other.z_at(ix0, cy))
+                        {
+                            return true;
+                        }
+                        if other.contains(wx, cy)
+                            && step_too_steep(other.z_at(wx, cy), seg.z_at(ix0, cy))
+                        {
+                            return true;
+                        }
+                    }
+                    // East exit seam (ix1 <-> ix1 + 1)
+                    if let Some(ex) = ix1.checked_add(1) {
+                        if seg.contains(ex, cy)
+                            && step_too_steep(seg.z_at(ex, cy), other.z_at(ix1, cy))
+                        {
+                            return true;
+                        }
+                        if other.contains(ex, cy)
+                            && step_too_steep(other.z_at(ex, cy), seg.z_at(ix1, cy))
+                        {
+                            return true;
+                        }
+                    }
+                }
+                for cx in ix0..=ix1 {
+                    // North exit seam (iy0 - 1 <-> iy0)
+                    if let Some(ny) = iy0.checked_sub(1) {
+                        if seg.contains(cx, ny)
+                            && step_too_steep(seg.z_at(cx, ny), other.z_at(cx, iy0))
+                        {
+                            return true;
+                        }
+                        if other.contains(cx, ny)
+                            && step_too_steep(other.z_at(cx, ny), seg.z_at(cx, iy0))
+                        {
+                            return true;
+                        }
+                    }
+                    // South exit seam (iy1 <-> iy1 + 1)
+                    if let Some(sy) = iy1.checked_add(1) {
+                        if seg.contains(cx, sy)
+                            && step_too_steep(seg.z_at(cx, sy), other.z_at(cx, iy1))
+                        {
+                            return true;
+                        }
+                        if other.contains(cx, sy)
+                            && step_too_steep(other.z_at(cx, sy), seg.z_at(cx, iy1))
+                        {
+                            return true;
+                        }
+                    }
+                }
                 continue;
             }
-            // Check intersection corners (conservative bounding check on linear ramps).
-            let ix0 = seg.x0.max(other.x0);
-            let iy0 = seg.y0.max(other.y0);
-            let ix1 = seg.x1.min(other.x1);
-            let iy1 = seg.y1.min(other.y1);
-            for (cx, cy) in [(ix0, iy0), (ix1, iy0), (ix0, iy1), (ix1, iy1)] {
-                let dz = (i32::from(seg.z_at(cx, cy)) - i32::from(other.z_at(cx, cy))).abs();
-                if dz > MAX_STEP_HEIGHT {
-                    return true;
+
+            // 2. Non-overlapping 4-adjacent horizontal seam (seg north or south of other).
+            if seg.x0 <= other.x1 && seg.x1 >= other.x0 {
+                let ix0 = seg.x0.max(other.x0);
+                let ix1 = seg.x1.min(other.x1);
+                let seam_y = if seg.y1.saturating_add(1) == other.y0 {
+                    Some((seg.y1, other.y0))
+                } else if other.y1.saturating_add(1) == seg.y0 {
+                    Some((seg.y0, other.y1))
+                } else {
+                    None
+                };
+                if let Some((sy, oy)) = seam_y {
+                    for cx in ix0..=ix1 {
+                        if step_too_steep(seg.z_at(cx, sy), other.z_at(cx, oy)) {
+                            return true;
+                        }
+                    }
+                    continue;
+                }
+            }
+
+            // 3. Non-overlapping 4-adjacent vertical seam (seg west or east of other).
+            if seg.y0 <= other.y1 && seg.y1 >= other.y0 {
+                let iy0 = seg.y0.max(other.y0);
+                let iy1 = seg.y1.min(other.y1);
+                let seam_x = if seg.x1.saturating_add(1) == other.x0 {
+                    Some((seg.x1, other.x0))
+                } else if other.x1.saturating_add(1) == seg.x0 {
+                    Some((seg.x0, other.x1))
+                } else {
+                    None
+                };
+                if let Some((sx, ox)) = seam_x {
+                    for cy in iy0..=iy1 {
+                        if step_too_steep(seg.z_at(sx, cy), other.z_at(ox, cy)) {
+                            return true;
+                        }
+                    }
                 }
             }
         }
@@ -976,7 +1126,7 @@ fn build_anthill_branch(
     let rect = match side % 4 {
         0 => {
             // North branch
-            if space.y <= min_b + 1 {
+            if space.y <= min_b + 1 || space.y > max_y {
                 return None;
             }
             let cx = space.x + (offset_roll % u64::from(space.width)) as u16;
@@ -986,9 +1136,10 @@ fn build_anthill_branch(
             if y0 >= y1 {
                 return None;
             }
+            let (x0, x1) = clamp_span(cx, cx, min_b, max_x, half_before, half_after);
             CarvedRect {
-                x0: cx.saturating_sub(half_before).max(min_b),
-                x1: cx.saturating_add(half_after).min(max_x),
+                x0,
+                x1,
                 y0,
                 y1,
                 kind: RectKind::CorridorFloor,
@@ -1007,16 +1158,17 @@ fn build_anthill_branch(
             }
             let cy = space.y + (offset_roll % u64::from(space.height)) as u16;
             let cy = clamp_with_margin(cy, space.y, s_y1, width);
-            let x0 = s_x1;
+            let x0 = s_x1.max(min_b);
             let x1 = x0.saturating_add(len).min(max_x);
             if x1 <= x0 {
                 return None;
             }
+            let (y0, y1) = clamp_span(cy, cy, min_b, max_y, half_before, half_after);
             CarvedRect {
                 x0,
                 x1,
-                y0: cy.saturating_sub(half_before).max(min_b),
-                y1: cy.saturating_add(half_after).min(max_y),
+                y0,
+                y1,
                 kind: RectKind::CorridorFloor,
                 axis: RampAxis::Flat,
                 ramp_start: x0,
@@ -1033,14 +1185,15 @@ fn build_anthill_branch(
             }
             let cx = space.x + (offset_roll % u64::from(space.width)) as u16;
             let cx = clamp_with_margin(cx, space.x, s_x1, width);
-            let y0 = s_y1;
+            let y0 = s_y1.max(min_b);
             let y1 = y0.saturating_add(len).min(max_y);
             if y1 <= y0 {
                 return None;
             }
+            let (x0, x1) = clamp_span(cx, cx, min_b, max_x, half_before, half_after);
             CarvedRect {
-                x0: cx.saturating_sub(half_before).max(min_b),
-                x1: cx.saturating_add(half_after).min(max_x),
+                x0,
+                x1,
                 y0,
                 y1,
                 kind: RectKind::CorridorFloor,
@@ -1054,7 +1207,7 @@ fn build_anthill_branch(
         }
         _ => {
             // West branch
-            if space.x <= min_b + 1 {
+            if space.x <= min_b + 1 || space.x > max_x {
                 return None;
             }
             let cy = space.y + (offset_roll % u64::from(space.height)) as u16;
@@ -1064,11 +1217,12 @@ fn build_anthill_branch(
             if x0 >= x1 {
                 return None;
             }
+            let (y0, y1) = clamp_span(cy, cy, min_b, max_y, half_before, half_after);
             CarvedRect {
                 x0,
                 x1,
-                y0: cy.saturating_sub(half_before).max(min_b),
-                y1: cy.saturating_add(half_after).min(max_y),
+                y0,
+                y1,
                 kind: RectKind::CorridorFloor,
                 axis: RampAxis::Flat,
                 ramp_start: x0,

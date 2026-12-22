@@ -240,12 +240,14 @@ fn block_checksum(dungeon: &SynthesizedDungeon, blocks: &[BlockPos]) -> Result<u
 
 fn dungeon_tiledata() -> Vec<u8> {
     let mut statics = Vec::new();
-    let wall_flags = (TileFlags::IMPASSABLE | TileFlags::WALL | TileFlags::NO_SHOOT).bits();
+    let wall_flags = (TileFlags::IMPASSABLE | TileFlags::WALL).bits();
     for &id in &palette::WALL_STATIC {
         statics.push(StaticDef::simple(id, wall_flags, 22));
     }
+    // Real 7.0.x tiledata.mul flags for 0x1363..=0x1366 (matches `BOULDERS` in rafdonia/palette.rs).
+    let boulder_flags = TileFlags::IMPASSABLE.bits();
     for &id in &palette::RUBBLE_STATIC {
-        statics.push(StaticDef::simple(id, wall_flags, 16));
+        statics.push(StaticDef::simple(id, boulder_flags, 3));
     }
     let static_count = 0x1400; // Multiple of 32 covering 0x1366.
     tiledata_image(
@@ -772,4 +774,246 @@ fn derivation_hash_tracks_manifest_seed_and_echo_deterministically()
         compute_derivation_hash(d1.manifest_hash(), 777, echo_base.echo_hash())
     );
     Ok(())
+}
+
+#[test]
+fn border_touching_spaces_never_invert_corridor_rects() -> Result<(), Box<dyn std::error::Error>> {
+    // Spaces placed flush against every edge (x=0, y=0, x=63, y=63) with width 1..=2 openings.
+    let manifest = DungeonManifest::from_toml(
+        r#"
+floor_id = "border_edge_test"
+reset_mode = "cyclic_regeneration"
+dimensions = [64, 64]
+
+[spaces.monument_hall]
+x = 24
+y = 24
+z = 0
+width = 16
+height = 16
+
+[spaces.nw_corner]
+x = 0
+y = 0
+z = 0
+width = 4
+height = 4
+
+[spaces.ne_corner]
+x = 60
+y = 0
+z = 0
+width = 4
+height = 4
+
+[spaces.sw_corner]
+x = 0
+y = 60
+z = 0
+width = 4
+height = 4
+
+[spaces.se_corner]
+x = 60
+y = 60
+z = 0
+width = 4
+height = 4
+
+[[openings]]
+id = "to_nw"
+from = "monument_hall"
+to = "nw_corner"
+kind = "tunnel"
+material = "stone"
+width = 1
+state_pool = ["open"]
+
+[[openings]]
+id = "to_ne"
+from = "monument_hall"
+to = "ne_corner"
+kind = "tunnel"
+material = "stone"
+width = 2
+state_pool = ["open"]
+
+[[openings]]
+id = "to_sw"
+from = "monument_hall"
+to = "sw_corner"
+kind = "tunnel"
+material = "stone"
+width = 2
+state_pool = ["open"]
+
+[[openings]]
+id = "to_se"
+from = "monument_hall"
+to = "se_corner"
+kind = "tunnel"
+material = "stone"
+width = 1
+state_pool = ["open"]
+
+[corridors]
+branching_density_permille = 1000
+min_width = 1
+max_width = 2
+narrow_width = 1
+narrow_passage_ratio_permille = 500
+shortcut_count = 4
+trap_density_permille = 0
+"#,
+    )?;
+
+    // Directly exercise make_h / make_v clamping on extreme edge coordinates.
+    for w in 1u8..=4 {
+        for (ax, ay, bx, by) in [
+            (0, 0, 0, 10),
+            (63, 0, 63, 10),
+            (0, 63, 10, 63),
+            (63, 63, 50, 63),
+        ] {
+            let segs = build_z_corridor(
+                ax,
+                ay,
+                0,
+                bx,
+                by,
+                0,
+                w,
+                RectKind::CorridorFloor,
+                CorridorAxis::Horizontal,
+                0,
+                64,
+                64,
+            );
+            for seg in segs {
+                assert!(seg.x0 <= seg.x1, "inverted x: {seg:?}");
+                assert!(seg.y0 <= seg.y1, "inverted y: {seg:?}");
+            }
+        }
+    }
+
+    // Full synthesis succeeds without panic/underflow and produces strictly ordered rects.
+    let dungeon = synthesize(&manifest, 11, &CycleEchoSummary::default())?;
+    for rect in dungeon.narrow_passage_rects() {
+        assert!(
+            rect.0 <= rect.2 && rect.1 <= rect.3,
+            "inverted rect {rect:?}"
+        );
+    }
+    for opening in dungeon.resolved_openings() {
+        if let Some((x0, y0, x1, y1)) = opening.corridor_rect {
+            assert!(
+                x0 <= x1 && y0 <= y1,
+                "inverted opening rect {:?}",
+                opening.corridor_rect
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn clashes_existing_elevation_detects_four_adjacent_cliff() {
+    let raised_space = CarvedRect {
+        x0: 20,
+        y0: 20,
+        x1: 30,
+        y1: 30,
+        kind: RectKind::AnchorFloor,
+        axis: RampAxis::Flat,
+        ramp_start: 20,
+        ramp_end: 30,
+        z0: 6,
+        z1: 6,
+        is_narrow: false,
+    };
+    // 4-adjacent on the east side (x0 = 31 == raised_space.x1 + 1), non-overlapping, z = 0.
+    let adjacent_flat = CarvedRect {
+        x0: 31,
+        y0: 22,
+        x1: 40,
+        y1: 24,
+        kind: RectKind::CorridorFloor,
+        axis: RampAxis::Flat,
+        ramp_start: 31,
+        ramp_end: 40,
+        z0: 0,
+        z1: 0,
+        is_narrow: false,
+    };
+    assert!(
+        clashes_existing_elevation(&[adjacent_flat], &[raised_space]),
+        "non-overlapping 4-adjacent seam with dz=6 must clash"
+    );
+
+    // 4-adjacent on the south side (y0 = 31 == raised_space.y1 + 1), z = 5 (dz = 1 <= MAX_STEP_HEIGHT).
+    let adjacent_gentle = CarvedRect {
+        x0: 22,
+        y0: 31,
+        x1: 24,
+        y1: 40,
+        kind: RectKind::CorridorFloor,
+        axis: RampAxis::Flat,
+        ramp_start: 31,
+        ramp_end: 40,
+        z0: 5,
+        z1: 5,
+        is_narrow: false,
+    };
+    assert!(
+        !clashes_existing_elevation(&[adjacent_gentle], &[raised_space]),
+        "4-adjacent seam with dz=1 must not clash"
+    );
+
+    // Two anchor spaces at z=0 and z=6 plus a 4-adjacent shortcut running past the raised space.
+    let manifest = DungeonManifest::from_toml(
+        r#"
+floor_id = "adjacent_clash_test"
+reset_mode = "cyclic_regeneration"
+dimensions = [128, 128]
+
+[spaces.monument_hall]
+x = 16
+y = 16
+z = 0
+width = 24
+height = 24
+
+[spaces.high_platform]
+x = 56
+y = 16
+z = 6
+width = 24
+height = 24
+
+[[openings]]
+id = "gentle_ramp"
+from = "monument_hall"
+to = "high_platform"
+kind = "tunnel"
+material = "stone"
+width = 3
+state_pool = ["open"]
+
+[corridors]
+branching_density_permille = 800
+min_width = 2
+max_width = 4
+narrow_width = 2
+narrow_passage_ratio_permille = 300
+shortcut_count = 6
+trap_density_permille = 0
+"#,
+    )
+    .expect("valid manifest");
+    // Every seed must synthesize cleanly without failing bfs_walkable due to an adjacent branch/shortcut.
+    for seed in 0..8 {
+        if let Err(err) = synthesize(&manifest, seed, &CycleEchoSummary::default()) {
+            panic!("seed {seed} should skip clashing adjacent shortcuts/branches, got: {err}");
+        }
+    }
 }
