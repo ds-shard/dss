@@ -469,7 +469,7 @@ fn keeper(state: &ShardState, name: &str, role: NpcRole, dy: u16) -> NpcSpawn {
 
 /// `mobile`, `cycles` cycles into its residence and with `charges` left, as a logged fact
 /// would set it.
-fn progress(
+pub(super) fn progress(
     state: &mut ShardState,
     mobile: Serial,
     set: impl FnOnce(&mut uo_ecsr::ExplorerProgress),
