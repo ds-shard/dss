@@ -1,5 +1,4 @@
-//! The op-log (RFC-0008): tick-stamped commands and facts, and the checkpoints facts are
-//! replayed from.
+//! The op-log (RFC-0008): tick-stamped commands and facts, and the checkpoints behind them.
 //!
 //! Each tick is appended to the `ops` table in one transaction ([`WorldDb::append_tick`]): every
 //! [`GameCommand`] the shard applied, with its outcome, followed by the [`Fact`]s it caused, and
@@ -388,8 +387,7 @@ struct GrowHungryJson {
     result: String,
 }
 
-/// `{"mobile": "0x00000001", "stat": 2, "lock": 1, "result": "ok"}`; `stat` and `lock` are
-/// the wire codes.
+/// `{"mobile": "0x00000001", "stat": 2, "lock": 1, "result": "ok"}`; both are wire codes.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SetStatLockJson {
@@ -1434,8 +1432,7 @@ impl WorldDb {
     /// [`WorldDb::load_at_tick`] reports them as [`DbError::OutOfHistory`] instead of
     /// rebuilding them from an older checkpoint without their facts.
     ///
-    /// When `first_lost_tick` is `tick` itself, no tick before the checkpoint was lost and
-    /// nothing is marked.
+    /// When `first_lost_tick` is `tick` itself, no tick before it was lost: nothing is marked.
     ///
     /// # Errors
     ///
@@ -2860,7 +2857,9 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
         | CommandKind::RemoveEssence
         | CommandKind::CastEssenceActive
         | CommandKind::ChargeFragmentStone
-        | CommandKind::InspectFragmentStone) => essences::decode(kind, payload, context)?,
+        | CommandKind::InspectFragmentStone
+        | CommandKind::AssessAnnualTax
+        | CommandKind::PayTax) => essences::decode(kind, payload, context)?,
         CommandKind::SetBodyScale => body_scale::decode(payload, context)?,
         CommandKind::PerformAction => physical_verbs::decode(payload, context)?,
     })

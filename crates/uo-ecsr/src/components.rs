@@ -1338,6 +1338,9 @@ pub struct ExplorerProgress {
     /// Charges the temple has given back so far: each one doubles the next fee
     /// ([`temple_fee`]).
     pub temple_recoveries: u16,
+    /// Labyrinth cycles it went into through a plaza portal: its residence years, for the
+    /// annual tax (RFC-0033 §9).
+    pub cycles_entered: u32,
 }
 
 impl ExplorerProgress {
@@ -1351,6 +1354,7 @@ impl ExplorerProgress {
         knockout_charges: KNOCKOUT_CHARGES_DEFAULT,
         knockout_max: KNOCKOUT_CHARGES_DEFAULT,
         temple_recoveries: 0,
+        cycles_entered: 0,
     };
 }
 

@@ -653,6 +653,23 @@ pub(crate) fn execute(
             .advance_essence_taming(*explorer, *essence, *delta)
             .map(|_| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::AssessAnnualTax {
+            polity,
+            resident,
+            amount,
+        } => world
+            .assess_annual_tax(*polity, *resident, *amount)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::PayTax {
+            resident,
+            polity,
+            amount,
+            paid,
+        } => world
+            .pay_tax(*resident, *polity, *amount, paid)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::ChargeFragmentStone {
             item,
             charges,

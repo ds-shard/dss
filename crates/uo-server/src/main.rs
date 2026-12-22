@@ -577,10 +577,8 @@ impl NpcFile {
             .as_deref()
             .map(|name| {
                 NpcRole::parse(name).ok_or_else(|| {
-                    format!(
-                        "npcs {:?}: unknown role {name:?} (banker, vendor, healer)",
-                        self.name
-                    )
+                    let known = NpcRole::ALL.map(NpcRole::as_str).join(", ");
+                    format!("npcs {:?}: unknown role {name:?} ({known})", self.name)
                 })
             })
             .transpose()?;

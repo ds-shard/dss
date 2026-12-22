@@ -415,3 +415,165 @@ fn the_first_floor_can_be_walked_on_a_real_install() -> Result<(), String> {
     assert_eq!(ground.map_err(|e| e.to_string())?, Some(z));
     Ok(())
 }
+
+/// A post four tiles or less from where `plaza` puts the players.
+fn keeper(state: &ShardState, name: &str, role: NpcRole, dy: u16) -> NpcSpawn {
+    let (facet, at) = state.config.spawn;
+    NpcSpawn {
+        name: name.to_string(),
+        role: Some(role),
+        body: 0x0190,
+        hue: 0x83EA,
+        facet,
+        home: Point3D::new(at.x, at.y + dy, at.z),
+        range: 0,
+        outfit: default_outfit(0x0190),
+        sells: Vec::new(),
+        buys: Vec::new(),
+    }
+}
+
+/// `mobile`, `cycles` cycles into its residence and with `charges` left, as a logged fact
+/// would set it.
+fn progress(
+    state: &mut ShardState,
+    mobile: Serial,
+    set: impl FnOnce(&mut uo_ecsr::ExplorerProgress),
+) -> Result<(), String> {
+    let mut progress = state
+        .world
+        .explorer_progress(mobile)
+        .map_err(|e| e.to_string())?;
+    set(&mut progress);
+    state
+        .world
+        .apply_fact(&Fact::SetComponent {
+            serial: mobile,
+            component: SnapshotComponent::ExplorerProgress(progress),
+        })
+        .map_err(|e| e.to_string())
+}
+
+/// Going through the plaza's portal is what counts a residence cycle: the one that ends the
+/// year brings the Crown's assessment.
+#[tokio::test]
+async fn the_portal_that_ends_a_year_brings_the_tax() -> Result<(), String> {
+    let (mut state, mut rx, ann, bob) = plaza().await?;
+    let (facet, at) = state.config.spawn;
+    for (mobile, cycles) in [
+        (ann, crate::taxes::YEAR_CYCLES - 1),
+        (bob, crate::taxes::YEAR_CYCLES - 2),
+    ] {
+        progress(&mut state, mobile, |p| p.cycles_entered = cycles)?;
+    }
+    for (session, mobile) in [(ANN, ann), (BOB, bob)] {
+        run(
+            &mut state,
+            GameCommand::Teleport {
+                mobile,
+                facet,
+                to: Point3D::new(at.x + 2, at.y, at.z),
+            },
+        )?;
+        for sequence in 0..2 {
+            state
+                .handle_move_request(session, Direction::East, false, sequence)
+                .await;
+        }
+        let now = state.world.mobile_snapshot(mobile);
+        assert_eq!(now.ok().map(|s| s.facet), uo_ecsr::floor_facet(1));
+    }
+    let crown = state.crown().ok_or("the Crown")?;
+    let owes = |mobile| state.world.owes(mobile, crown).ok().flatten();
+    assert_eq!(owes(ann), Some(crate::taxes::ANNUAL_TAX));
+    assert_eq!(owes(bob), None, "one cycle short of a year");
+    let told: Vec<SessionId> = sent(&mut rx)
+        .into_iter()
+        .filter(|(_, packet)| {
+            matches!(packet, ServerPacket::UnicodeMessage { text, .. }
+                if text.starts_with("A year in Rafdonia has passed."))
+        })
+        .map(|(session, _)| session)
+        .collect();
+    assert_eq!(told, [ANN]);
+    Ok(())
+}
+
+/// Magic stones paid to the temple or the Crown leave the open backpack of who paid: a pile
+/// taken whole goes, and one taken in part shows what is left.
+#[tokio::test]
+async fn stones_paid_leave_the_payers_screen() -> Result<(), String> {
+    let (mut state, mut rx, ann, _) = plaza().await?;
+    state.config.npcs = vec![
+        keeper(&state, "Pia", NpcRole::Priest, 2),
+        keeper(&state, "Odo", NpcRole::TaxCollector, 3),
+    ];
+    for _ in 0..=crate::creatures::SPAWN_PERIOD {
+        state.run_tick(0.05).await;
+    }
+    state.ensure_backpack(ann);
+    let (pack, _) = state.backpack_of(ann).ok_or("a backpack")?;
+    state
+        .sessions
+        .entry(ANN)
+        .or_default()
+        .open_containers
+        .insert(pack);
+    assert!(state.ensure_builtin_type(crate::floor1::MAGIC_STONE));
+    let crown = state.crown().ok_or("the Crown")?;
+    run(
+        &mut state,
+        GameCommand::AssessAnnualTax {
+            polity: crown,
+            resident: ann,
+            amount: 100,
+        },
+    )?;
+    progress(&mut state, ann, |p| p.knockout_charges = 0)?;
+    for word in ["recover", "pay tax"] {
+        let mut piles = Vec::new();
+        for (units, x) in [(60, 50), (50, 90)] {
+            let pile = run(
+                &mut state,
+                GameCommand::SpawnItemIn {
+                    item_type: crate::floor1::MAGIC_STONE.to_string(),
+                    container: pack,
+                    at: Point3D::new(x, 80, 0),
+                    amount: units,
+                    hue: None,
+                },
+            )?;
+            piles.push(pile.ok_or("a pile")?);
+        }
+        sent(&mut rx);
+        match word {
+            "recover" => state.hear_priest(ann, word).await,
+            _ => state.hear_collector(ann, word).await,
+        }
+        assert!(!state.world.contains(piles[0]), "{word}: 100 of 110 paid");
+        let shown = sent(&mut rx);
+        assert!(
+            shown.contains(&(ANN, ServerPacket::RemoveEntity { serial: piles[0] })),
+            "{word}: the pile taken whole is still shown"
+        );
+        let left = shown.iter().find_map(|(session, packet)| match packet {
+            ServerPacket::ContainerItem { item, .. }
+                if *session == ANN && item.serial == piles[1] =>
+            {
+                Some(item.amount)
+            }
+            _ => None,
+        });
+        assert_eq!(left, Some(10), "{word}: the units left of the other pile");
+        for _ in 0..10 {
+            run(
+                &mut state,
+                GameCommand::ConsumeItem {
+                    mobile: ann,
+                    item: piles[1],
+                },
+            )?;
+        }
+    }
+    Ok(())
+}

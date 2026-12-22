@@ -24,6 +24,7 @@ mod queries;
 mod skills;
 mod social;
 mod systems;
+mod taxes;
 use entities::{
     TAG_RELATIONS, add_relation_with_data, has_relation, relation_target, remove_owned_component,
     remove_relation, validate_relation_data,

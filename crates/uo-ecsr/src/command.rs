@@ -721,6 +721,30 @@ pub enum GameCommand {
         /// Magic stones paid.
         temple_fee: u32,
     },
+    /// The polity `polity` assesses the explorer `resident` its annual tax of `amount` magic
+    /// stones, added to what it owes (RFC-0033 §9). The shard counts the residence years.
+    /// Refused when `polity` is no polity, `resident` no explorer, or `amount` is 0.
+    AssessAnnualTax {
+        /// The collective that taxes.
+        polity: Serial,
+        /// The explorer taxed.
+        resident: Serial,
+        /// Magic stones added to the debt.
+        amount: u32,
+    },
+    /// `resident` pays `amount` of its tax to `polity` with the magic stone units `paid`
+    /// (RFC-0033 §9). Refused when it owes less, or `paid` is not exactly `amount` stones it
+    /// carries.
+    PayTax {
+        /// The payer.
+        resident: Serial,
+        /// The collective paid.
+        polity: Serial,
+        /// Magic stones paid.
+        amount: u32,
+        /// The magic stone piles it pays with and the units taken from each.
+        paid: Vec<UnitsTaken>,
+    },
     /// `explorer` casts active slot `active_slot` (`0..4`) of absorbed `essence` against
     /// optional `target` (self when `None` for utility essences) (RFC-0033 §3.1).
     CastEssenceActive {
@@ -1355,7 +1379,8 @@ impl GameCommand {
             | Self::RemoveEssence { explorer, .. }
             | Self::CastEssenceActive { explorer, .. } => Some(*explorer),
             Self::InspectFragmentStone { mobile, .. } => Some(*mobile),
-            Self::ChargeFragmentStone { .. } => None,
+            Self::ChargeFragmentStone { .. } | Self::AssessAnnualTax { .. } => None,
+            Self::PayTax { resident, .. } => Some(*resident),
             Self::EnterPortal { mobile, .. } => Some(*mobile),
             Self::SetSocialRelation { subject, .. }
             | Self::RemoveSocialRelation { subject, .. } => {

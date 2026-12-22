@@ -107,6 +107,7 @@ impl ShardState {
             .await;
         self.tell_mobile(serial, "You step through the portal into the Labyrinth.")
             .await;
+        self.count_residence(serial).await;
         true
     }
 

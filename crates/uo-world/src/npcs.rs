@@ -30,6 +30,9 @@ pub enum NpcRole {
     /// Gives an explorer who says "recover" a knockout charge back for the temple's fee in
     /// magic stones (RFC-0033 §6.2).
     Priest,
+    /// Tells an explorer who says "tax" what it owes the Crown, and takes it in magic stones
+    /// on "pay tax" (RFC-0033 §9).
+    TaxCollector,
     /// Converts `MagicStone` stacks into gold coins when it hears "exchange" (RFC-0033 §3.1,
     /// §7 front 6).
     ExchangeBroker,
@@ -47,24 +50,28 @@ impl NpcRole {
             Self::Healer => "healer",
             Self::Innkeeper => "innkeeper",
             Self::Priest => "priest",
+            Self::TaxCollector => "tax collector",
             Self::ExchangeBroker => "exchange",
             Self::GuildOfficer => "guild_officer",
         }
     }
 
+    /// Every role, in the order a config error lists them.
+    pub const ALL: [Self; 8] = [
+        Self::Banker,
+        Self::Vendor,
+        Self::Healer,
+        Self::Innkeeper,
+        Self::Priest,
+        Self::TaxCollector,
+        Self::ExchangeBroker,
+        Self::GuildOfficer,
+    ];
+
     /// The role named `name` in the config.
     #[must_use]
     pub fn parse(name: &str) -> Option<Self> {
-        match name {
-            "banker" => Some(Self::Banker),
-            "vendor" => Some(Self::Vendor),
-            "healer" => Some(Self::Healer),
-            "innkeeper" => Some(Self::Innkeeper),
-            "priest" => Some(Self::Priest),
-            "exchange" => Some(Self::ExchangeBroker),
-            "guild_officer" => Some(Self::GuildOfficer),
-            _ => None,
-        }
+        Self::ALL.into_iter().find(|role| role.as_str() == name)
     }
 
     /// The title shown after an NPC's name when the config gives none (`"the banker"`).
@@ -76,6 +83,7 @@ impl NpcRole {
             Self::Healer => "the healer",
             Self::Innkeeper => "the innkeeper",
             Self::Priest => "the priest",
+            Self::TaxCollector => "the Crown's collector",
             Self::ExchangeBroker => "the exchange broker",
             Self::GuildOfficer => "the guild officer",
         }

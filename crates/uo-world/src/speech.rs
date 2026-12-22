@@ -55,6 +55,7 @@ impl ShardState {
             self.hear_physical_verbs(session, serial, &text).await;
             self.hear_priest(serial, &text).await;
             self.hear_innkeeper(serial, &text).await;
+            self.hear_collector(serial, &text).await;
         }
     }
 
