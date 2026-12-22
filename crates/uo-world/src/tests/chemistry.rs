@@ -1,7 +1,7 @@
-//! What a chemistry step destroys leaves the screens of whoever saw it, and what lay in it
-//! shows where it now lies (#262).
+//! What a chemistry step (#262, #278) or the blow of a throw (#279) destroys leaves the screens of
+//! whoever saw it, and what lay in it shows where it now lies.
 
-use uo_ecsr::{MarkKind, MaterialState};
+use uo_ecsr::{MarkKind, MaterialState, PhysicalAction};
 
 use super::portals::{ANN, BOB, plaza, run, sent};
 use super::*;
@@ -44,6 +44,50 @@ fn define_gem(state: &mut ShardState) -> Result<(), String> {
         weight: 1,
     };
     run(state, define).map(|_| ())
+}
+
+/// Leaves `item` one point of integrity, so that any blow breaks it.
+fn crack(state: &mut ShardState, item: Serial) -> Result<(), String> {
+    let cracked = MaterialState {
+        integrity: 1,
+        ..MaterialState::default()
+    };
+    let set = state.world.set_material_state(item, cracked);
+    set.map_err(|e| e.to_string())
+}
+
+/// `mobile` picks `item` up.
+fn lift(state: &mut ShardState, mobile: Serial, item: Serial) -> Result<(), String> {
+    let lift = GameCommand::LiftItem {
+        mobile,
+        item,
+        amount: None,
+    };
+    run(state, lift).map(|_| ())
+}
+
+/// `actor` throws `target` two tiles east of where Ann and Bob stand.
+async fn throw(state: &mut ShardState, actor: Serial, target: Serial) -> Result<(), String> {
+    let (_, at) = state.config.spawn;
+    let dest = Point3D::new(at.x + 2, at.y, at.z);
+    let thrown = state.perform_action(actor, PhysicalAction::Throw { target, dest });
+    thrown.await.map_err(|e| format!("{e:?}"))
+}
+
+/// How often the cursor of `to` was told to let go.
+fn let_go(sent: &Sent, to: SessionId) -> usize {
+    let gone = (to, ServerPacket::DropAck);
+    sent.iter().filter(|&packet| *packet == gone).count()
+}
+
+/// Where in `sent` `to` is shown `item` on the ground, which must be once.
+fn landed(sent: &Sent, to: SessionId, item: Serial) -> Option<usize> {
+    let shown = |(session, packet): &(SessionId, ServerPacket)| {
+        *session == to
+            && matches!(packet, ServerPacket::WorldItem { item: shown, .. } if shown.serial == item)
+    };
+    let times = sent.iter().filter(|packet| shown(packet)).count();
+    sent.iter().position(shown).filter(|_| times == 1)
 }
 
 /// Sets `item` on fire with one point of integrity left: the next step destroys it.
@@ -322,5 +366,140 @@ async fn a_mark_that_fades_leaves_the_screens() -> Result<(), String> {
         !shown.iter().any(|(_, packet)| is_about(packet, ash)),
         "the ash stays: {shown:?}"
     );
+    Ok(())
+}
+
+/// The cursor lets go of a chest that burns away on it, and what the chest held lies at its
+/// holder's feet.
+#[tokio::test]
+async fn what_burns_away_on_a_cursor_leaves_it() -> Result<(), String> {
+    let (mut state, mut rx, ann, _) = plaza().await?;
+    define_gem(&mut state)?;
+    let chest = lay(&mut state, "oak_chest", 0)?;
+    let gem = stow(&mut state, "Gem", chest)?;
+    lift(&mut state, ann, chest)?;
+    burn(&mut state, chest)?;
+    sent(&mut rx);
+
+    state.run_chemistry().await;
+    assert!(!state.world.contains(chest), "it burned away");
+    let on_ground = state.world.ground_item(gem).map_err(|e| e.to_string())?;
+    assert_eq!((on_ground.facet, on_ground.pos), state.config.spawn);
+    let shown = sent(&mut rx);
+    assert_eq!((let_go(&shown, ANN), let_go(&shown, BOB)), (1, 0));
+    for player in [ANN, BOB] {
+        assert!(landed(&shown, player, gem).is_some(), "{shown:?}");
+    }
+    let status = |packet: &ServerPacket| matches!(packet, ServerPacket::MobileStatus { serial, .. } if *serial == ann);
+    assert!(at(&shown, ANN, status).is_some(), "she carries less");
+    Ok(())
+}
+
+/// What stands where a throw lands may break under it, with what it held left there. The thrown
+/// item itself moves on the screens once.
+#[tokio::test]
+async fn what_a_throw_breaks_where_it_lands_leaves_the_screens() -> Result<(), String> {
+    let (mut state, mut rx, ann, _) = plaza().await?;
+    define_gem(&mut state)?;
+    let flask = lay(&mut state, "oil_flask", 2)?;
+    let chest = lay(&mut state, "oak_chest", 2)?;
+    let gem = stow(&mut state, "Gem", chest)?;
+    let thrown = lay(&mut state, "iron_lockbox", 0)?;
+    crack(&mut state, flask)?;
+    crack(&mut state, chest)?;
+    sent(&mut rx);
+
+    throw(&mut state, ann, thrown).await?;
+    assert!(!state.world.contains(flask) && !state.world.contains(chest));
+    let shown = sent(&mut rx);
+    for player in [ANN, BOB] {
+        for gone in [flask, chest, thrown] {
+            assert_eq!(lost(&shown, player, gone), 1, "{gone}: {shown:?}");
+        }
+        assert!(landed(&shown, player, thrown).is_some(), "{shown:?}");
+        let chest_gone = at(&shown, player, |packet| is_about(packet, chest));
+        assert!(chest_gone < landed(&shown, player, gem), "{shown:?}");
+    }
+    Ok(())
+}
+
+/// A thrown container that breaks leaves what it held where it landed, thrown off the ground or
+/// off a cursor.
+#[tokio::test]
+async fn what_a_thrown_chest_held_shows_where_it_breaks() -> Result<(), String> {
+    for on_cursor in [false, true] {
+        let (mut state, mut rx, ann, _) = plaza().await?;
+        define_gem(&mut state)?;
+        let chest = lay(&mut state, "oak_chest", 0)?;
+        let gem = stow(&mut state, "Gem", chest)?;
+        if on_cursor {
+            lift(&mut state, ann, chest)?;
+        }
+        crack(&mut state, chest)?;
+        sent(&mut rx);
+
+        throw(&mut state, ann, chest).await?;
+        assert!(!state.world.contains(chest), "it broke");
+        let shown = sent(&mut rx);
+        for player in [ANN, BOB] {
+            let removed = usize::from(!on_cursor);
+            assert_eq!(lost(&shown, player, chest), removed, "{shown:?}");
+            assert_eq!(landed(&shown, player, chest), None, "it is not there");
+            assert!(landed(&shown, player, gem).is_some(), "{shown:?}");
+        }
+        let let_go = (let_go(&shown, ANN), let_go(&shown, BOB));
+        assert_eq!(let_go, (usize::from(on_cursor), 0), "{shown:?}");
+    }
+    Ok(())
+}
+
+/// Someone thrown on something breaks it too.
+#[tokio::test]
+async fn what_a_thrown_player_breaks_leaves_the_screens() -> Result<(), String> {
+    let (mut state, mut rx, ann, bob) = plaza().await?;
+    define_gem(&mut state)?;
+    let flask = lay(&mut state, "oil_flask", 2)?;
+    let chest = lay(&mut state, "oak_chest", 2)?;
+    let gem = stow(&mut state, "Gem", chest)?;
+    crack(&mut state, flask)?;
+    crack(&mut state, chest)?;
+    for (mobile, scale_pct) in [(ann, 180), (bob, 70)] {
+        run(&mut state, GameCommand::SetBodyScale { mobile, scale_pct })?;
+    }
+    sent(&mut rx);
+
+    throw(&mut state, ann, bob).await?;
+    assert!(!state.world.contains(flask) && !state.world.contains(chest));
+    let shown = sent(&mut rx);
+    for player in [ANN, BOB] {
+        for gone in [flask, chest] {
+            assert_eq!(lost(&shown, player, gone), 1, "{gone}: {shown:?}");
+        }
+        assert!(landed(&shown, player, gem).is_some(), "{shown:?}");
+    }
+    Ok(())
+}
+
+/// A lockbox breaks the very chest that it was thrown out of. It is shown once.
+#[tokio::test]
+async fn what_is_thrown_at_the_chest_it_lay_in_shows_once() -> Result<(), String> {
+    let (mut state, mut rx, ann, _) = plaza().await?;
+    let chest = lay(&mut state, "oak_chest", 2)?;
+    let lockbox = stow(&mut state, "iron_lockbox", chest)?;
+    crack(&mut state, chest)?;
+    // The chest is two tiles away, and a giant reaches it.
+    let grow = GameCommand::SetBodyScale {
+        mobile: ann,
+        scale_pct: 180,
+    };
+    run(&mut state, grow)?;
+    sent(&mut rx);
+
+    throw(&mut state, ann, lockbox).await?;
+    assert!(!state.world.contains(chest), "it broke");
+    let shown = sent(&mut rx);
+    for player in [ANN, BOB] {
+        assert!(landed(&shown, player, lockbox).is_some(), "{shown:?}");
+    }
     Ok(())
 }

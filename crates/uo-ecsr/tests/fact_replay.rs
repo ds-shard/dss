@@ -1595,6 +1595,38 @@ fn material_chemistry_and_marks_replay_losslessly_and_inherit_props() {
     assert_eq!(restored.snapshot(), w.snapshot());
 }
 
+/// A chest that burns away on a cursor has no container around it and lies on no tile (#278).
+#[test]
+fn what_a_chest_held_lies_at_its_holders_feet_when_it_burns_on_a_cursor() {
+    let mut w = EcsrWorld::new();
+    let at = Point3D::new(50, 50, 7);
+    let ann = w
+        .spawn_mobile("Ann", None, Facet::Malas, at, None)
+        .expect("Ann");
+    let chest = w
+        .spawn_ground_item("oak_chest", Facet::Malas, at, 1, None)
+        .expect("chest");
+    let gem = w.spawn_item("gem", None, None).expect("gem");
+    w.put_in_container(gem, chest).expect("in the chest");
+    w.lift_item(ann, chest).expect("Ann lifts it");
+    let burning = uo_ecsr::MaterialState {
+        temperature: 400,
+        integrity: 1,
+        ignited: true,
+        ..Default::default()
+    };
+    w.set_material_state(chest, burning).expect("on fire");
+    let start = w.snapshot();
+    w.set_fact_recording(true);
+
+    w.step_chemistry(1).expect("step");
+    assert!(!w.contains(chest), "it burned away");
+    let lies = w.ground_item(gem).expect("the gem is on the ground");
+    assert_eq!((lies.facet, lies.pos), (Facet::Malas, at));
+    let replayed = replay(&start, &w.drain_facts());
+    assert_same_world(&w, &replayed, "replayed");
+}
+
 #[test]
 fn a_tamed_creature_follows_its_master_and_replays() {
     let mut w = EcsrWorld::new();
