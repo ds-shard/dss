@@ -9,13 +9,19 @@
 //! trade boxes reach the clients as containers with serials from [`FIRST_SERIAL`] up, a range
 //! the world's own item serials only reach after hundreds of millions of items.
 //!
-//! What lies in an offered container, however deep, is offered with it. None of it can be used
-//! (ModernUO `Mobile.Use`, which asks `Item.InSecureTrade`, and `Item.OnDoubleClickSecureTrade`),
-//! and whatever goes in, comes out or changes there clears both accept boxes, as ModernUO's
-//! `SecureTradeContainer.OnSubItemAdded` and `OnSubItemRemoved` do with `ClearChecks`. That is
-//! read off the world ([`offered`]) each tick and before an exchange, so no way to change an
-//! item has to know of trades. Its owner may lift something out of it, as it may lift the offer
-//! itself (RFC-0030 §1), where ModernUO refuses both (`SecureTradeContainer.CheckLift`).
+//! What lies in an offered container, however deep, is offered with it. None of it can be
+//! double-clicked (ModernUO `Mobile.Use`, which asks `Item.InSecureTrade`) or presented as
+//! evidence (`Target.Invoke`). Whatever goes in, comes out, or changes its look, place or amount
+//! there clears both accept boxes, as ModernUO's `SecureTradeContainer.OnSubItemAdded` and
+//! `OnSubItemRemoved` do with `ClearChecks`. That is read off the world ([`offered`]) each tick
+//! and before an exchange, so a way to use an item up need not know of trades: one already under
+//! way, such as a bandage cursor or crafting, may still do it, and clears the boxes.
+//!
+//! Two departures from ModernUO:
+//! - There both players can open an offered container (`Container.OnDoubleClickSecureTrade`).
+//!   Here neither can yet (issue #276).
+//! - There nobody lifts anything out of a trade (`SecureTradeContainer.CheckLift`). Here its
+//!   owner may lift an offer, or something inside it (RFC-0030 §1).
 
 use std::collections::BTreeMap;
 
@@ -441,8 +447,9 @@ impl ShardState {
             .any(|item| self.trades.offered_by(item).is_some())
     }
 
-    /// Whether `item` may be used (double-clicked) by `session`'s player: not while it is
-    /// offered in a trade, or lies in a container that is. A refused use is told why.
+    /// Whether `item` may be used (double-clicked, or presented as evidence) by `session`'s
+    /// player: not while it is offered in a trade, or lies in a container that is. A refused use
+    /// is told why.
     pub(crate) async fn usable_outside_trade(&mut self, session: SessionId, item: Serial) -> bool {
         if !self.in_trade(item) {
             return true;

@@ -218,7 +218,7 @@ struct BagOffer {
 }
 
 /// An item of a type of its own called `name`, in `container`.
-fn put_in(
+pub(super) fn put_in(
     state: &mut ShardState,
     container: Serial,
     name: &str,
