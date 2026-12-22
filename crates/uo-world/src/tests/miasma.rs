@@ -2,6 +2,7 @@
 //! clients that can draw its grey (RFC-0017 §3).
 
 use uo_data::{BlockPos, RafdoniaTerrain};
+use uo_ecsr::PhysicalAction;
 
 use super::*;
 use crate::alchemy::MIASMA_ANTIDOTE_DURATION_TICKS;
@@ -284,6 +285,50 @@ async fn a_teleport_tells_the_client_only_when_the_grey_changes() -> Result<(), 
             };
             assert_eq!(told(&mut rx), expected, "trip {step} with {bits}");
         }
+    }
+    Ok(())
+}
+
+/// A player shoved across the edge of the grey is told at once, both ways, and sees the light
+/// change with it: nothing waits for the next light check.
+#[tokio::test]
+async fn a_shove_across_the_edge_of_the_grey_tells_the_pushed_player() -> Result<(), String> {
+    let (cfg, grey, clear) = on_the_island()?;
+    let (mut state, mut rx, ann) = shard_with_ann(cfg, clear).await?;
+    played_by(&mut state, ann, Capabilities::MIASMA_GREY);
+    state.enter_world(ANN, Ok(Some(ann)), 0).await;
+    assert_eq!(told(&mut rx), Vec::<bool>::new(), "it starts in clear air");
+
+    let west = Point3D::new(clear.x - 1, clear.y, 0);
+    let east = Point3D::new(grey.x + 1, grey.y, 0);
+    for (from, direction, lands, in_grey, light) in [
+        (west, Direction::East, grey, true, MIASMA_LIGHT),
+        (east, Direction::West, clear, false, DAY_LIGHT),
+    ] {
+        let shover = state
+            .world
+            .spawn_mobile("Shover", Some("Human"), Facet::Felucca, from, None)
+            .map_err(|e| e.to_string())?;
+        let shove = PhysicalAction::Shove {
+            target: ann,
+            direction,
+        };
+        state
+            .perform_action(shover, shove)
+            .await
+            .map_err(|e| format!("{e:?}"))?;
+        let at = state
+            .world
+            .mobile_snapshot(ann)
+            .map_err(|e| e.to_string())?
+            .pos;
+        assert_eq!(at, lands);
+        assert_eq!(told(&mut rx), [in_grey], "shoved {direction:?}");
+        assert_eq!(
+            state.sessions.get(&ANN).and_then(|s| s.light),
+            Some(light),
+            "shoved {direction:?}"
+        );
     }
     Ok(())
 }
