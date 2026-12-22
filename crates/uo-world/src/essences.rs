@@ -74,7 +74,7 @@ const fn effect_look(color: EssenceColor, active_slot: u8) -> (u32, u16) {
 }
 
 /// What a player is told of an essence's colour.
-const fn color_name(color: EssenceColor) -> &'static str {
+pub(crate) const fn color_name(color: EssenceColor) -> &'static str {
     match color {
         EssenceColor::White => "white",
         EssenceColor::Yellow => "yellow",

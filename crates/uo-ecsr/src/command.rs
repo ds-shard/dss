@@ -497,12 +497,15 @@ pub enum GameCommand {
     },
     /// The poison in `mobile` hurts it for `damage` hits (basic parity front 12). The poison
     /// planner times and rolls the damage; the command carries it, so a replay never rolls. A
-    /// dose that leaves no hits kills. Refused when `mobile` is not poisoned.
+    /// dose that leaves no hits kills, or knocks an explorer out as a blow would (RFC-0043 §3).
+    /// Refused when `mobile` is not poisoned.
     PoisonDamage {
         /// Who is hurt.
         mobile: Serial,
         /// Hits taken.
         damage: u16,
+        /// Who poisoned it, if known: the cause of an explorer's last fall.
+        source: Option<Serial>,
     },
     /// `actor` takes the poison out of `mobile`: a cure potion, a bandage, the poison wearing
     /// off by itself (`actor` is `mobile`). The shard rolled whether the cure works. Refused
@@ -748,15 +751,21 @@ pub enum GameCommand {
         /// Taming gained.
         delta: u16,
     },
-    /// A temple takes the essence out of `explorer` for `temple_fee` magic stones, which the
-    /// shard takes (RFC-0033 §7 front 7).
+    /// A temple takes the essence out of `explorer` and destroys it (RFC-0043 §1), for a fee in
+    /// magic stones taken from the `paid` piles it carries. Refused when it cannot act or does
+    /// not hold the essence, or when the fee is not [`temple_fee`] of the essences the temple
+    /// took from it before or the piles do not add up to it in magic stones.
+    ///
+    /// [`temple_fee`]: crate::components::temple_fee
     RemoveEssence {
         /// The explorer.
         explorer: Serial,
         /// The essence.
         essence: Serial,
-        /// Magic stones paid.
+        /// Magic stones paid for it.
         temple_fee: u32,
+        /// The magic stone piles it pays with and the units taken from each.
+        paid: Vec<UnitsTaken>,
     },
     /// The polity `polity` assesses the explorer `resident` its annual tax of `amount` magic
     /// stones, added to what it owes (RFC-0033 §9). The shard counts the residence years.
@@ -1751,6 +1760,7 @@ mod tests {
                     explorer: mobile,
                     essence: biter,
                     temple_fee: 40,
+                    paid: Vec::new(),
                 },
                 mobile,
             ),
@@ -1814,7 +1824,12 @@ mod tests {
             Some(biter)
         );
         assert_eq!(
-            GameCommand::PoisonDamage { mobile, damage: 4 }.actor(),
+            GameCommand::PoisonDamage {
+                mobile,
+                damage: 4,
+                source: Some(biter)
+            }
+            .actor(),
             Some(mobile)
         );
         assert_eq!(

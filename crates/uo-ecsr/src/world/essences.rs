@@ -423,8 +423,8 @@ impl EcsrWorld {
         Ok(absorbed.taming_progress)
     }
 
-    /// Takes the essence `explorer` holds out of it, as a temple does for a fee the shard
-    /// takes (RFC-0033 §7 front 7): its soul cost comes back and the essence is gone.
+    /// Takes the essence `explorer` holds out of it: its soul cost comes back and the essence
+    /// is gone. The temple does it for a fee ([`Self::pay_to_remove_essence`]).
     ///
     /// # Errors
     /// An error if `explorer` cannot act or does not hold `essence`.
@@ -670,7 +670,12 @@ impl EcsrWorld {
                 } else {
                     corpse = Some(self.kill(recipient)?);
                 }
-            } else if applies_poison && !drifted && self.poison_of(recipient).is_none() {
+            } else if applies_poison
+                && !drifted
+                && self.poison_of(recipient).is_none()
+                // No poison takes in someone knocked out (RFC-0043 §3).
+                && self.downed(recipient).is_none()
+            {
                 self.poison(recipient, 0)?;
                 poisoned = true;
             }
@@ -805,7 +810,7 @@ impl EcsrWorld {
     }
 
     /// `explorer`'s entity, `essence`'s, and the absorption `explorer` holds it by.
-    fn require_held(
+    pub(super) fn require_held(
         &self,
         explorer: Serial,
         essence: Serial,
@@ -1247,5 +1252,34 @@ mod tests {
                 ..
             }
         ));
+    }
+    /// RFC-0043 §3: someone knocked out may have hits again before it wakes, and a cast may hit
+    /// it then, but no poison takes in it.
+    #[test]
+    fn a_cast_does_not_poison_someone_knocked_out() {
+        let (mut w, ann) = world();
+        let at = Point3D::new(102, 100, 0);
+        let bob = w
+            .spawn_mobile("Bob", Some("Human"), Facet::Felucca, at, None)
+            .unwrap_or_else(|e| panic!("spawn: {e}"));
+        w.enlist_explorer(bob)
+            .unwrap_or_else(|e| panic!("enlist: {e}"));
+        let drop = w
+            .spawn_essence_drop("Essence_Goblin_Green", Facet::Felucca, AT, 5_000)
+            .unwrap_or_else(|e| panic!("drop: {e}"));
+        w.absorb_essence(ann, drop, 10)
+            .unwrap_or_else(|e| panic!("absorb: {e}"));
+        w.knock_out(bob, Some(ann), 10, 10 + DOWNED_TICKS)
+            .unwrap_or_else(|e| panic!("fall: {e}"));
+        w.set_hits(bob, 30).unwrap_or_else(|e| panic!("hits: {e}"));
+
+        let tick = (11..200)
+            .find(|&t| !essence_will_drift(ann, drop, 0, t))
+            .unwrap_or_else(|| panic!("expected controlled tick"));
+        let outcome = w
+            .cast_essence_active(ann, drop, 0, Some(bob), 50, tick)
+            .unwrap_or_else(|e| panic!("cast: {e}"));
+        assert_eq!((outcome.damage, outcome.poisoned), (6, false));
+        assert_eq!(w.poison_of(bob), None);
     }
 }
