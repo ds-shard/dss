@@ -48,7 +48,9 @@ impl Default for NetConfig {
             encryption_policy: EncryptionPolicy::UnencryptedOnly,
             handshake_idle_timeout: Duration::from_secs(5),
             event_channel_capacity: 4096,
-            outbound_queue_capacity: 512,
+            // Over three times the most sent at once to somebody arriving among 100 players, 1000
+            // creatures and 600 items: 1185 packets, of which up to 573 were waiting (issue #272).
+            outbound_queue_capacity: 4096,
             write_timeout: Duration::from_secs(10),
         }
     }

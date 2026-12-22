@@ -113,16 +113,23 @@ async fn a_client_whose_queue_is_full_is_cut_and_misses_nothing_before_that() {
         ..NetConfig::default()
     })
     .await;
-    let (stream, session) = client(&mut net).await;
-    for number in 1..=1000 {
+    let (mut stream, session) = client(&mut net).await;
+    // It reads at first, so the session is surely writing when the rest comes.
+    send(&net, session, numbered(1)).await;
+    let mut head = [0; 3];
+    stream.read_exact(&mut head).await.expect("a packet");
+    let length = usize::from(u16::from_be_bytes([head[1], head[2]]));
+    let mut body = vec![0; length - head.len()];
+    stream.read_exact(&mut body).await.expect("all of it");
+    for number in 2..=1000 {
         send(&net, session, numbered(number)).await;
     }
     let reason = ended(&mut net, session).await.expect("the client is cut");
     assert!(reason.contains("does not read"), "{reason}");
     let got = numbers(stream).await;
-    assert!(!got.is_empty() && got.len() < 1000, "{} packets", got.len());
+    assert!(got.len() < 999, "nothing was left out");
     assert!(
-        got.iter().copied().eq(1..=got.len() as u16),
+        got.iter().copied().eq(2..got.len() as u16 + 2),
         "a packet is missing: {got:?}"
     );
 }
@@ -173,6 +180,22 @@ async fn a_client_that_reads_gets_everything_sent_before_its_disconnect() {
     assert_eq!(reason.as_deref(), Some("the shard said so"));
     let got = reader.await.expect("the reader ends");
     assert!(got.iter().copied().eq(1..=200), "{got:?}");
+}
+
+/// Somebody arriving in a crowded place is sent well over a thousand packets at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_that_is_slow_to_start_reading_is_not_cut() {
+    let mut net = server(NetConfig::default()).await;
+    let (stream, session) = client(&mut net).await;
+    for number in 1..=1500 {
+        send(&net, session, numbered(number)).await;
+    }
+    disconnect(&net, session).await;
+    let reader = tokio::spawn(numbers(stream));
+    let reason = ended(&mut net, session).await;
+    assert_eq!(reason.as_deref(), Some("the shard said so"));
+    let got = reader.await.expect("the reader ends");
+    assert!(got.iter().copied().eq(1..=1500), "{} packets", got.len());
 }
 
 #[tokio::test(flavor = "multi_thread")]
