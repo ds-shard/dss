@@ -953,7 +953,7 @@ async fn a_player_kills_absorbs_and_casts_from_its_client() -> Result<(), String
 async fn a_refused_essence_says_why() -> Result<(), String> {
     use uo_ecsr::EssenceColor::{Blue, Green, Red};
     let (mut state, mut rx, ann, bob) = below().await?;
-    let far = essence(&mut state, Green, 2, 3)?;
+    let far = essence(&mut state, Red, 17, 3)?;
     let dear = essence(&mut state, Red, 16, 1)?;
     let near = essence(&mut state, Green, 2, 2)?;
     let next = essence(&mut state, Blue, 2, 1)?;
@@ -982,9 +982,9 @@ async fn a_refused_essence_says_why() -> Result<(), String> {
         told(&shown, portals::ANN, "no room for another"),
         "{shown:?}"
     );
-    // Nobody absorbs what another already holds.
-    double_click(&mut state, portals::ANN, near).await;
-    assert_eq!(state.world.held_essences(ann).map(|held| held.len()), Ok(1));
+    // Bob, who has a place free, cannot absorb what Ann holds.
+    double_click(&mut state, portals::BOB, near).await;
+    assert_eq!(state.world.held_essences(bob), Ok(Vec::new()));
 
     // Bob is knocked out beside an essence.
     portals::run(
@@ -1034,6 +1034,7 @@ async fn an_essence_in_the_pack_is_absorbed() -> Result<(), String> {
     // It is Ann's: Bob cannot take it out of her pack.
     double_click(&mut state, portals::BOB, drop).await;
     assert!(state.world.essence_drop(drop).is_some());
+    assert!(told(&portals::sent(&mut rx), portals::BOB, "not yours"));
 
     double_click(&mut state, portals::ANN, drop).await;
     assert_eq!(state.world.held_essences(ann).map(|held| held.len()), Ok(1));

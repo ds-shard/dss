@@ -13,7 +13,7 @@ use uo_ecsr::{
     EssenceColor, GameCommand, MobileSnapshot, essence_active_is_utility, essence_cast_soul_cost,
 };
 use uo_net::SessionId;
-use uo_protocol::{EffectKind, ServerPacket, VisualEffect};
+use uo_protocol::{EffectKind, LiftRejectReason, ServerPacket, VisualEffect};
 use uo_types::{Point3D, Serial};
 
 use crate::combat::retaliation;
@@ -109,6 +109,20 @@ impl ShardState {
     /// wherever it could lift it, or hears why not. Out of a corpse, that is looting as a lift
     /// is.
     pub(crate) async fn absorb(&mut self, session: SessionId, own: Serial, essence: Serial) {
+        let Ok(me) = self.world.mobile_snapshot(own) else {
+            return;
+        };
+        let from = match self.reach(&me, essence) {
+            Ok(from) => from,
+            Err(LiftRejectReason::NotYours) => {
+                self.tell(session, "That is not yours to absorb.").await;
+                return;
+            }
+            Err(_) => {
+                self.tell(session, "You are too far away to do that.").await;
+                return;
+            }
+        };
         if let Err(refusal) = self.world.progress_after_absorbing(own, essence) {
             self.tell(session, absorb_refusal(&refusal)).await;
             return;
@@ -118,13 +132,6 @@ impl ShardState {
                 .await;
             return;
         }
-        let Ok(me) = self.world.mobile_snapshot(own) else {
-            return;
-        };
-        let Ok(from) = self.reach(&me, essence) else {
-            self.tell(session, "You are too far away to do that.").await;
-            return;
-        };
         self.reveal(own).await;
         let container = self.world.contained_item(essence).ok().map(|c| c.container);
         let ground = self.world.ground_item(essence).ok();
