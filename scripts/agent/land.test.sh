@@ -120,7 +120,9 @@ STUB_PR_VIEW_1=$(pr_json OPEN) STUB_COMPARE_OUT=0 STUB_COMPARE_RC=0 STUB_PR_VIEW
 
 # 11. GitHub does not answer, or answers nothing: --watch waits on, here to its deadline
 for rc in 0 1; do
-  STUB_PR_VIEW_1="" STUB_PR_VIEW_1_RC=$rc STUB_COMPARE_OUT=0 STUB_PR_VIEW_2_STATE=OPEN \
+  answer=""
+  [ "$rc" -ne 0 ] && answer="not json"
+  STUB_PR_VIEW_1=$answer STUB_PR_VIEW_1_RC=$rc STUB_COMPARE_OUT=0 STUB_PR_VIEW_2_STATE=OPEN \
     run_case "watch no answer rc=$rc" --watch 124 "waiting on: GitHub" 0 1
 done
 
