@@ -28,6 +28,7 @@ mod doors;
 mod drag_drop;
 #[cfg(test)]
 mod equivalence;
+mod essences;
 mod exchange;
 mod floor1;
 mod food;

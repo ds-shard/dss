@@ -60,6 +60,20 @@ struct RemoveEssenceJson {
     result: String,
 }
 
+/// `{"explorer": "0x00000001", "essence": "0x40000002", "active_slot": 0, "target":
+/// "0x00000003", "taming_delta": 50, "result": "ok"}`; `target` is omitted for self casts.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CastEssenceActiveJson {
+    explorer: String,
+    essence: String,
+    active_slot: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    target: Option<String>,
+    taming_delta: u16,
+    result: String,
+}
+
 /// The payload of an essence command, `result` being its stored outcome.
 pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Result<Vec<u8>> {
     match command {
@@ -112,6 +126,20 @@ pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Resul
             explorer: explorer.to_string(),
             essence: essence.to_string(),
             temple_fee: *temple_fee,
+            result,
+        }),
+        GameCommand::CastEssenceActive {
+            explorer,
+            essence,
+            active_slot,
+            target,
+            taming_delta,
+        } => serde_json::to_vec(&CastEssenceActiveJson {
+            explorer: explorer.to_string(),
+            essence: essence.to_string(),
+            active_slot: *active_slot,
+            target: target.map(|serial| serial.to_string()),
+            taming_delta: *taming_delta,
             result,
         }),
         other => Err(serde::ser::Error::custom(format_args!(
@@ -186,6 +214,18 @@ pub(super) fn decode(
                 explorer: serial(&json.explorer)?,
                 essence: serial(&json.essence)?,
                 temple_fee: json.temple_fee,
+            };
+            (command, json.result)
+        }
+        CommandKind::CastEssenceActive => {
+            let json: CastEssenceActiveJson = parse_payload(payload, context)?;
+            let target = json.target.as_deref().map(serial).transpose()?;
+            let command = GameCommand::CastEssenceActive {
+                explorer: serial(&json.explorer)?,
+                essence: serial(&json.essence)?,
+                active_slot: json.active_slot,
+                target,
+                taming_delta: json.taming_delta,
             };
             (command, json.result)
         }

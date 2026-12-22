@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use tokio::sync::mpsc;
 use tokio::time::Instant;
+use tracing::warn;
 use uo_db::{LogEntry, WorldDb};
 use uo_ecsr::{CommandRejection, EcsrWorld, Fact, GameCommand, RelationTarget, WorldSnapshot};
 use uo_net::{NetCommand, NetEvent, SessionId};
@@ -22,8 +23,9 @@ use crate::minds::{
     ObservationDigest, RulesProvider,
 };
 use crate::{
-    alchemy, combat, crafting, doors, food, gains, guards, harvest, healing, inn_temple, knockout,
-    law, moongates, party, pets, poison, regen, taming, targeting, trade, vendors, weather,
+    alchemy, combat, crafting, doors, essences, food, gains, guards, harvest, healing, inn_temple,
+    knockout, law, moongates, party, pets, poison, regen, taming, targeting, trade, vendors,
+    weather,
 };
 
 /// How long a relay `auth_id` handed out by `0xA0` may be used for the `0x91` game login.
@@ -250,6 +252,8 @@ pub(crate) struct ShardState {
     /// Executions being cast over downed explorers (RFC-0033 §6.1): planner state, never
     /// saved.
     pub(crate) executions: knockout::Executions,
+    /// Essence active cast wind-ups and cooldowns (RFC-0033 §3.1): planner state, never saved.
+    pub(crate) essence_casts: essences::EssenceCasts,
     /// Rests being taken at inns (RFC-0033 §6.2): planner state, never saved.
     pub(crate) rests: inn_temple::Rests,
     /// What each vendor has left, by its place in `config.npcs` (RFC-0026 §4): never saved.
@@ -325,6 +329,15 @@ impl ShardState {
             // The Labyrinth's first floor keeps its creatures (RFC-0033 §7, provisional).
             config.creatures.extend(crate::floor1::creatures());
         }
+        for area in &config.guarded {
+            if law::is_labyrinth_facet(&world, area.facet) {
+                warn!(
+                    area = %area.name,
+                    facet = ?area.facet,
+                    "a guarded area on a Labyrinth floor: no guard answers there (RFC-0033)"
+                );
+            }
+        }
         let (checks_tx, checks_rx) = mpsc::unbounded_channel();
         let metrics = ShardMetrics::new(config.tick_interval);
         Self {
@@ -369,6 +382,7 @@ impl ShardState {
             trades: trade::Trades::default(),
             parties: party::Parties::default(),
             executions: knockout::Executions::default(),
+            essence_casts: essences::EssenceCasts::default(),
             rests: inn_temple::Rests::default(),
             vendor_stock: BTreeMap::new(),
             next_spawn_check: 0,

@@ -1,0 +1,878 @@
+//! Labyrinth epistemic isolation and physical crime-evidence bridge (RFC-0027, RFC-0033 inv. 5).
+
+use super::*;
+use crate::command::CommandRules;
+use crate::guards;
+use crate::knockout::EXECUTE_CAST_TICKS;
+use crate::law::{CrimeClaimKind, EVIDENCE_RANGE, GUARDS_KEYWORD};
+use crate::replay::replay;
+use crate::state::SessionState;
+use uo_ecsr::{DocumentPlacement, LabyrinthStart};
+use uo_protocol::{TARGET_OBJECT, TargetFlags};
+
+const PLAZA: Point3D = Point3D::new(1495, 1629, 10);
+const FLOOR1_POS: Point3D = Point3D::new(64, 64, 0);
+
+fn law_shard(
+    mut db: Option<WorldDb>,
+    explorers: bool,
+) -> Result<(ShardState, mpsc::Receiver<NetCommand>), String> {
+    let (world, tick) = build_world(db.as_mut(), None, None).map_err(|e| e.to_string())?;
+    let (tx, rx) = mpsc::channel(4_096);
+    let mut guarded = GuardedArea::britain();
+    // Intentionally mirror the guarded rectangle onto Floor 1 to prove Labyrinth isolation
+    // never depends on config omitting the floor facet.
+    if let Some(floor1) = uo_ecsr::floor_facet(1) {
+        guarded.push(GuardedArea {
+            name: "Misconfigured Floor 1".to_string(),
+            facet: floor1,
+            x1: 0,
+            y1: 0,
+            x2: 200,
+            y2: 200,
+        });
+    }
+    let config = ShardConfig {
+        guarded,
+        explorers,
+        spawn: (Facet::Felucca, PLAZA),
+        npcs: vec![NpcSpawn {
+            name: "Gwen the guild officer".to_string(),
+            role: Some(NpcRole::GuildOfficer),
+            body: 0x0191,
+            hue: 0x83EA,
+            facet: Facet::Felucca,
+            home: Point3D::new(PLAZA.x, PLAZA.y + 2, PLAZA.z),
+            range: 0,
+            outfit: default_outfit(0x0191),
+            sells: Vec::new(),
+            buys: Vec::new(),
+        }],
+        ..ShardConfig::default()
+    };
+    let state = ShardState::new(
+        config,
+        SocketAddr::from(([127, 0, 0, 1], 2593)),
+        Ipv4Addr::LOCALHOST,
+        tx,
+        Persistence { db, world, tick },
+    );
+    Ok((state, rx))
+}
+
+fn spawn_player(
+    state: &mut ShardState,
+    account: u64,
+    name: &str,
+    session: SessionId,
+) -> Result<Serial, String> {
+    let serial = state
+        .apply_command(GameCommand::CreateCharacter {
+            account,
+            slot: 0,
+            name: name.to_string(),
+            look: None,
+        })
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or_else(|| format!("no character {name}"))?;
+    state
+        .apply_command(GameCommand::LogIn { mobile: serial })
+        .map_err(|e| format!("{e:?}"))?;
+    state
+        .world
+        .set_vitals(
+            serial,
+            uo_ecsr::Vitals {
+                hits: 100,
+                hits_max: 100,
+                stam: 50,
+                stam_max: 50,
+                mana: 50,
+                mana_max: 50,
+            },
+        )
+        .map_err(|e| e.to_string())?;
+    state.ensure_backpack(serial);
+    state.enlist_explorer(serial);
+    state.sessions.insert(session, SessionState::default());
+    state.session_to_serial.insert(session, serial);
+    state.serial_to_session.insert(serial, session);
+    Ok(serial)
+}
+
+fn spawn_guild_officer(state: &mut ShardState) -> Result<Serial, String> {
+    let officer = state.config.npcs[0].clone();
+    state
+        .apply_command(GameCommand::SpawnNpc {
+            name: officer.name,
+            body: officer.body,
+            hue: officer.hue,
+            facet: officer.facet,
+            at: officer.home,
+            home: officer.home,
+            range: officer.range,
+            outfit: officer.outfit,
+        })
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or_else(|| "no guild officer".to_string())
+}
+
+fn spawn_guard(state: &mut ShardState, at: Point3D) -> Result<Serial, String> {
+    state
+        .apply_command(guards::spawn_command(Facet::Felucca, at))
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or_else(|| "no guard".to_string())
+}
+
+fn issue_and_optionally_seal(
+    state: &mut ShardState,
+    issuer: Serial,
+    subject: Serial,
+    beneficiary: Serial,
+    label: &str,
+    container: Serial,
+    seal: bool,
+) -> Result<Serial, String> {
+    let doc = state
+        .apply_command(GameCommand::IssueDocument {
+            issuer,
+            prefab: Some("deed".to_string()),
+            name: "Legal Writ".to_string(),
+            subject,
+            beneficiary,
+            obligation_amount: 500,
+            claim_label: label.to_string(),
+            placement: DocumentPlacement::Container { container },
+        })
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or_else(|| "no document".to_string())?;
+    if seal {
+        state
+            .apply_command(GameCommand::SealDocument {
+                issuer,
+                document: doc,
+            })
+            .map_err(|e| format!("{e:?}"))?;
+    }
+    Ok(doc)
+}
+
+fn guard_count(state: &ShardState) -> usize {
+    state
+        .world
+        .creatures()
+        .into_iter()
+        .filter(|(_, c)| c.temper == Temper::Guard)
+        .count()
+}
+
+fn drain_packets(
+    rx: &mut mpsc::Receiver<NetCommand>,
+    target_session: SessionId,
+) -> Vec<ServerPacket> {
+    let mut out = Vec::new();
+    while let Ok(cmd) = rx.try_recv() {
+        if let NetCommand::Send { session, packet } = cmd
+            && session == target_session
+        {
+            out.push(packet);
+        }
+    }
+    out
+}
+
+#[tokio::test]
+async fn floor1_pvp_murder_and_looting_leave_perpetrator_and_looter_blue_in_rafdonia()
+-> Result<(), String> {
+    let (mut state, mut rx) = law_shard(None, true)?;
+    let ann = spawn_player(&mut state, 1, "Ann", SessionId(1))?;
+    let bob = spawn_player(&mut state, 2, "Bob", SessionId(2))?;
+    let carl = spawn_player(&mut state, 3, "Carl", SessionId(3))?;
+    let floor1 = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+
+    // Start a real Labyrinth cycle and move all three explorers onto Floor 1.
+    state
+        .world
+        .start_labyrinth_cycle(
+            LabyrinthStart {
+                cycle_id: 1,
+                plaza: Facet::Felucca,
+                blue_at: Point3D::new(PLAZA.x + 1, PLAZA.y, PLAZA.z),
+                red_at: Point3D::new(PLAZA.x + 3, PLAZA.y, PLAZA.z),
+            },
+            state.tick,
+        )
+        .map_err(|e| e.to_string())?;
+    for mobile in [ann, bob, carl] {
+        state
+            .world
+            .set_mobile_position(mobile, floor1, FLOOR1_POS)
+            .map_err(|e| e.to_string())?;
+    }
+
+    // Give Ann a lootable item in her backpack so it transfers to her corpse on permadeath.
+    state
+        .world
+        .define_item_type(
+            "FloorTrinket",
+            &[SnapshotComponent::Body(uo_ecsr::Body(0x1F19))],
+        )
+        .map_err(|e| e.to_string())?;
+    let (ann_pack, _) = state.backpack_of(ann).ok_or("ann pack")?;
+    let trinket = state
+        .world
+        .spawn_item("trinket", Some("FloorTrinket"), Some(0x1F19))
+        .map_err(|e| e.to_string())?;
+    state
+        .world
+        .put_in_container(trinket, ann_pack)
+        .map_err(|e| e.to_string())?;
+
+    // Bob attacks Ann, knocks her down, drains her charges, and executes her to permadeath.
+    state
+        .apply_command(GameCommand::SetWarMode {
+            mobile: bob,
+            war_mode: true,
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    state.handle_attack_request(SessionId(2), ann).await;
+    assert_eq!(state.notoriety_for(Some(carl), bob), Notoriety::Innocent);
+    assert!(!state.law.is_criminal(bob, state.tick));
+    assert!(!state.law.is_callable(bob, state.tick));
+
+    // Drain Ann to 0 charges so the next execution is lethal and leaves a corpse.
+    for now in [10u64, 20, 30] {
+        state
+            .world
+            .knock_out(ann, Some(bob), now, now + 100)
+            .map_err(|e| e.to_string())?;
+        if now < 30 {
+            state
+                .world
+                .revive_downed(ann, bob, now + 1)
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    state
+        .apply_command(GameCommand::Attack {
+            mobile: bob,
+            target: Some(ann),
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    for _ in 0..=EXECUTE_CAST_TICKS {
+        state.run_tick(0.05).await;
+    }
+    assert!(state.world.permadead(ann).is_some(), "Ann was executed");
+    assert_eq!(
+        state.world.murders(bob),
+        0,
+        "no automatic murder in Labyrinth"
+    );
+    assert!(!state.law.is_criminal(bob, state.tick));
+    assert!(!state.law.is_callable(bob, state.tick));
+    assert_eq!(state.notoriety_for(Some(carl), bob), Notoriety::Innocent);
+
+    // Find Ann's corpse on Floor 1 and let Carl lift the trinket out of it via 0x07.
+    let corpse = state
+        .world
+        .items_in_range(floor1, FLOOR1_POS, 2)
+        .into_iter()
+        .find(|&item| {
+            state
+                .world
+                .ground_item(item)
+                .is_ok_and(|g| g.graphic == uo_ecsr::CORPSE_GRAPHIC)
+        })
+        .ok_or("Ann's corpse on floor 1")?;
+    assert!(
+        state
+            .world
+            .items_in_container(corpse)
+            .unwrap_or_default()
+            .contains(&trinket),
+        "Ann's trinket is in her corpse"
+    );
+    let mut lift = vec![0x07u8];
+    lift.extend_from_slice(&trinket.raw().to_be_bytes());
+    lift.extend_from_slice(&1u16.to_be_bytes());
+    state.handle_lift_request(SessionId(3), &lift).await;
+    assert!(
+        !state.law.is_criminal(carl, state.tick),
+        "looting on Floor 1 is no automatic crime"
+    );
+    assert_eq!(state.notoriety_for(Some(bob), carl), Notoriety::Innocent);
+
+    // Shouting "guards" on Floor 1 summons zero guards even with the misconfigured guarded rect.
+    state.call_guards(carl).await;
+    assert_eq!(guard_count(&state), 0, "guards never answer in Labyrinth");
+
+    // Return Bob and Carl to Rafdonia (Britain plaza): both remain blue, unflagged, uncallable.
+    for mobile in [bob, carl] {
+        state
+            .world
+            .set_mobile_position(mobile, Facet::Felucca, PLAZA)
+            .map_err(|e| e.to_string())?;
+    }
+    assert_eq!(state.world.murders(bob), 0);
+    assert!(!state.law.is_criminal(bob, state.tick));
+    assert!(!state.law.is_criminal(carl, state.tick));
+    assert_eq!(state.notoriety_for(Some(carl), bob), Notoriety::Innocent);
+    assert_eq!(state.notoriety_for(Some(bob), carl), Notoriety::Innocent);
+    state.call_guards(carl).await;
+    assert_eq!(
+        guard_count(&state),
+        0,
+        "zero guard calls after returning to Rafdonia"
+    );
+
+    // Neither Bob nor Carl ever received a criminal or guard-call system message.
+    for session in [SessionId(2), SessionId(3)] {
+        let msgs: Vec<String> = drain_packets(&mut rx, session)
+            .into_iter()
+            .filter_map(|p| match p {
+                ServerPacket::UnicodeMessage { serial, text, .. }
+                    if serial == Serial::MINUS_ONE =>
+                {
+                    Some(text)
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(
+            msgs.iter()
+                .all(|m| !m.contains("criminal") && !m.contains("Guards") && !m.contains("murder")),
+            "unexpected law messages for {session:?}: {msgs:?}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn rafdonia_attack_and_execution_still_flag_criminal_and_call_guards() -> Result<(), String> {
+    let (mut state, _rx) = law_shard(None, true)?;
+    let ann = spawn_player(&mut state, 1, "Ann", SessionId(1))?;
+    let bob = spawn_player(&mut state, 2, "Bob", SessionId(2))?;
+
+    // Knock Ann down outside combat first, then execute her directly in Rafdonia.
+    state
+        .world
+        .knock_out(ann, None, 1, 2_000)
+        .map_err(|e| e.to_string())?;
+    state
+        .apply_command(GameCommand::SetWarMode {
+            mobile: bob,
+            war_mode: true,
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    state
+        .apply_command(GameCommand::Attack {
+            mobile: bob,
+            target: Some(ann),
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    for _ in 0..=EXECUTE_CAST_TICKS {
+        state.run_tick(0.05).await;
+    }
+    assert!(
+        state.law.is_criminal(bob, state.tick),
+        "executing a downed innocent in Rafdonia is a crime"
+    );
+    assert!(
+        state.law.is_callable(bob, state.tick),
+        "guards can be called in Rafdonia"
+    );
+    assert_eq!(state.notoriety_for(Some(ann), bob), Notoriety::Criminal);
+    state.call_guards(ann).await;
+    assert_eq!(guard_count(&state), 1, "a guard responds in Rafdonia");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lethal_execution_in_rafdonia_is_one_murder() -> Result<(), String> {
+    let (mut state, _rx) = law_shard(None, true)?;
+    let ann = spawn_player(&mut state, 1, "Ann", SessionId(1))?;
+    let bob = spawn_player(&mut state, 2, "Bob", SessionId(2))?;
+    // Ann's last charge is gone and she lies downed: the next execution is for good.
+    for now in [10u64, 20, 30] {
+        state
+            .world
+            .knock_out(ann, None, now, 2_000)
+            .map_err(|e| e.to_string())?;
+        if now < 30 {
+            state
+                .world
+                .revive_downed(ann, bob, now + 1)
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    state
+        .apply_command(GameCommand::SetWarMode {
+            mobile: bob,
+            war_mode: true,
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    state.handle_attack_request(SessionId(2), ann).await;
+    for _ in 0..=EXECUTE_CAST_TICKS {
+        state.run_tick(0.05).await;
+    }
+    assert!(state.world.permadead(ann).is_some(), "Ann was executed");
+    assert_eq!(state.world.murders(bob), 1, "counted once");
+    Ok(())
+}
+
+#[tokio::test]
+async fn authentic_evidence_in_rafdonia_triggers_lawful_enforcement_and_replays()
+-> Result<(), String> {
+    let db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+    let (mut state, mut rx) = law_shard(Some(db), false)?;
+    let witness = spawn_player(&mut state, 1, "Witness", SessionId(1))?;
+    let accused = spawn_player(&mut state, 2, "Accused", SessionId(2))?;
+    let victim = spawn_player(&mut state, 3, "Victim", SessionId(3))?;
+    let officer = spawn_guild_officer(&mut state)?;
+    let guard = spawn_guard(&mut state, Point3D::new(PLAZA.x, PLAZA.y + 1, PLAZA.z))?;
+    let guild = state
+        .world
+        .spawn_collective("Explorers Guild", "guild")
+        .map_err(|e| e.to_string())?;
+    let (pack, _) = state.backpack_of(witness).ok_or("witness pack")?;
+
+    // Flush setup commands into the op-log before presenting evidence.
+    state.run_tick(0.05).await;
+
+    // 1. Authentic murder claim sealed by the Guild Officer, presented via speech + 0x6C cursor.
+    let murder_doc = issue_and_optionally_seal(
+        &mut state,
+        officer,
+        accused,
+        victim,
+        "Murder in the Labyrinth: Floor 1",
+        pack,
+        true,
+    )?;
+    state.run_tick(0.05).await;
+    let _ = drain_packets(&mut rx, SessionId(1));
+
+    state
+        .handle_unicode_speech(
+            SessionId(1),
+            0,
+            0x03B2,
+            3,
+            "ENU".to_string(),
+            "I have evidence".to_string(),
+        )
+        .await;
+    let cursor = drain_packets(&mut rx, SessionId(1))
+        .into_iter()
+        .find_map(|p| match p {
+            ServerPacket::TargetCursor {
+                cursor,
+                flags: TargetFlags::Neutral,
+                ground: false,
+            } => Some(cursor),
+            _ => None,
+        })
+        .ok_or("expected 0x6C target cursor for evidence")?;
+    state
+        .handle_target_response(
+            SessionId(1),
+            ClientPacket::TargetResponse {
+                cursor_type: TARGET_OBJECT,
+                cursor,
+                flags: 0,
+                serial: murder_doc,
+                x: 0,
+                y: 0,
+                z: 0,
+                graphic: 0,
+            },
+        )
+        .await;
+
+    assert_eq!(state.world.murders(accused), 1, "murder count raised");
+    assert!(state.law.is_criminal(accused, state.tick));
+    assert!(state.law.is_callable(accused, state.tick));
+    assert_eq!(
+        state.notoriety_for(Some(witness), accused),
+        Notoriety::Criminal
+    );
+    assert!(
+        state
+            .world
+            .authority_seal(murder_doc)
+            .map_err(|e| e.to_string())?
+            .is_some_and(|seal| !seal.intact),
+        "accepted evidence seal is broken so it cannot be reused"
+    );
+
+    // Presenting the same document a second time is rejected without a second murder count.
+    assert!(
+        state
+            .present_evidence(witness, officer, murder_doc)
+            .await
+            .is_err()
+    );
+    assert_eq!(state.world.murders(accused), 1, "no double counting");
+
+    // 2. Authentic criminal/bounty claim sealed by a social Collective, presented to a Guard.
+    let bounty_doc = issue_and_optionally_seal(
+        &mut state,
+        guild,
+        accused,
+        victim,
+        "Bounty Warrant: Floor 1 Looting",
+        pack,
+        true,
+    )?;
+    assert_eq!(
+        state.present_evidence(witness, guard, bounty_doc).await,
+        Ok(CrimeClaimKind::Criminal)
+    );
+    assert_eq!(
+        state.world.murders(accused),
+        1,
+        "non-murder claim does not increment murders"
+    );
+
+    // 3. Shouting "guards" in Rafdonia now dispatches a guard onto the accused.
+    let before_guards = guard_count(&state);
+    state.call_guards(witness).await;
+    assert_eq!(guard_count(&state), before_guards + 1);
+
+    // 4. Persist and verify deterministic replay with zero divergence.
+    state.run_tick(0.05).await;
+    let source = state
+        .db
+        .as_ref()
+        .ok_or("db")?
+        .load_replay()
+        .map_err(|e| e.to_string())?
+        .ok_or("checkpoint")?;
+    let rules = CommandRules {
+        terrain: None,
+        spawn: state.config.spawn,
+        tick: 0,
+    };
+    let (report, world) = replay(&source, rules)?;
+    assert_eq!(report.divergence, None, "{report}");
+    assert_eq!(world.snapshot(), state.world.snapshot());
+    Ok(())
+}
+
+#[tokio::test]
+async fn forged_revoked_unsealed_self_sealed_unrelated_or_unheld_evidence_is_rejected()
+-> Result<(), String> {
+    let (mut state, _rx) = law_shard(None, false)?;
+    let witness = spawn_player(&mut state, 1, "Witness", SessionId(1))?;
+    let innocent = spawn_player(&mut state, 2, "Innocent", SessionId(2))?;
+    let officer = spawn_guild_officer(&mut state)?;
+    let guard = spawn_guard(&mut state, Point3D::new(PLAZA.x, PLAZA.y + 1, PLAZA.z))?;
+    let (witness_pack, _) = state.backpack_of(witness).ok_or("witness pack")?;
+    let (innocent_pack, _) = state.backpack_of(innocent).ok_or("innocent pack")?;
+
+    // 1. High-quality forged murder warrant purporting to come from the Guild Officer.
+    let forged = state
+        .world
+        .forge_document(
+            witness,
+            officer,
+            Some("deed"),
+            "Forged Warrant",
+            uo_ecsr::ClaimRecord {
+                subject: innocent,
+                beneficiary: witness,
+                obligation_amount: 0,
+                claim_label: "Murder in the Labyrinth".to_string(),
+                revoked: false,
+            },
+            999,
+            DocumentPlacement::Container {
+                container: witness_pack,
+            },
+        )
+        .map_err(|e| e.to_string())?;
+
+    // 2. Authentic sealed warrant that was revoked.
+    let revoked = issue_and_optionally_seal(
+        &mut state,
+        officer,
+        innocent,
+        witness,
+        "Murder Warrant",
+        witness_pack,
+        true,
+    )?;
+    state
+        .world
+        .revoke_claim(officer, revoked)
+        .map_err(|e| e.to_string())?;
+
+    // 3. Unsealed murder claim.
+    let unsealed = issue_and_optionally_seal(
+        &mut state,
+        officer,
+        innocent,
+        witness,
+        "Murder Report",
+        witness_pack,
+        false,
+    )?;
+
+    // 4. Broken-seal murder claim.
+    let broken = issue_and_optionally_seal(
+        &mut state,
+        officer,
+        innocent,
+        witness,
+        "Murder Indictment",
+        witness_pack,
+        true,
+    )?;
+    state
+        .world
+        .break_seal(officer, broken)
+        .map_err(|e| e.to_string())?;
+
+    // 5. Self-sealed claim by an ordinary player (not a recognized authority).
+    let self_sealed = issue_and_optionally_seal(
+        &mut state,
+        witness,
+        innocent,
+        witness,
+        "Murder in the Labyrinth",
+        witness_pack,
+        true,
+    )?;
+
+    // 6. Authentic sealed but unrelated civil claims.
+    let iou = issue_and_optionally_seal(
+        &mut state,
+        officer,
+        innocent,
+        witness,
+        "Debt IOU: 500gp",
+        witness_pack,
+        true,
+    )?;
+    let deed = issue_and_optionally_seal(
+        &mut state,
+        officer,
+        innocent,
+        witness,
+        "Market Stall #3 Deed",
+        witness_pack,
+        true,
+    )?;
+
+    // 7. Authentic sealed murder claim NOT in witness's custody (carried by someone else).
+    let not_held = issue_and_optionally_seal(
+        &mut state,
+        officer,
+        innocent,
+        witness,
+        "Murder Warrant",
+        innocent_pack,
+        true,
+    )?;
+
+    // 8. Authentic sealed claim naming the Guild Officer or Guard as the accused.
+    let against_officer = issue_and_optionally_seal(
+        &mut state,
+        guard,
+        officer,
+        witness,
+        "Murder Warrant",
+        witness_pack,
+        true,
+    )?;
+
+    for doc in [
+        forged,
+        revoked,
+        unsealed,
+        broken,
+        self_sealed,
+        iou,
+        deed,
+        not_held,
+        against_officer,
+    ] {
+        assert!(
+            state.present_evidence(witness, officer, doc).await.is_err(),
+            "document {doc} must be rejected"
+        );
+    }
+
+    assert_eq!(state.world.murders(innocent), 0);
+    assert!(!state.law.is_criminal(innocent, state.tick));
+    assert!(!state.law.is_callable(innocent, state.tick));
+    assert_eq!(
+        state.notoriety_for(Some(witness), innocent),
+        Notoriety::Innocent
+    );
+    let guards_before = guard_count(&state);
+    state.call_guards(witness).await;
+    assert_eq!(
+        guard_count(&state),
+        guards_before,
+        "no guard calls on innocent"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn evidence_presented_inside_labyrinth_is_rejected_and_silent_when_accused_is_below()
+-> Result<(), String> {
+    let (mut state, mut rx) = law_shard(None, false)?;
+    let witness = spawn_player(&mut state, 1, "Witness", SessionId(1))?;
+    let accused = spawn_player(&mut state, 2, "Accused", SessionId(2))?;
+    let officer = spawn_guild_officer(&mut state)?;
+    let floor1 = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    let (pack, _) = state.backpack_of(witness).ok_or("witness pack")?;
+
+    let doc_below = issue_and_optionally_seal(
+        &mut state,
+        officer,
+        accused,
+        witness,
+        "Murder in the Labyrinth",
+        pack,
+        true,
+    )?;
+    // Move witness + officer onto Floor 1: law refuses to hear evidence inside.
+    state
+        .world
+        .set_mobile_position(witness, floor1, FLOOR1_POS)
+        .map_err(|e| e.to_string())?;
+    state
+        .world
+        .set_mobile_position(
+            officer,
+            floor1,
+            Point3D::new(FLOOR1_POS.x + 1, FLOOR1_POS.y, 0),
+        )
+        .map_err(|e| e.to_string())?;
+    assert!(
+        state
+            .present_evidence(witness, officer, doc_below)
+            .await
+            .is_err()
+    );
+    assert_eq!(state.world.murders(accused), 0);
+
+    // Move witness + officer back to Rafdonia while accused stays inside Floor 1.
+    state
+        .world
+        .set_mobile_position(witness, Facet::Felucca, PLAZA)
+        .map_err(|e| e.to_string())?;
+    state
+        .world
+        .set_mobile_position(
+            officer,
+            Facet::Felucca,
+            Point3D::new(PLAZA.x, PLAZA.y + EVIDENCE_RANGE - 1, PLAZA.z),
+        )
+        .map_err(|e| e.to_string())?;
+    state
+        .world
+        .set_mobile_position(accused, floor1, FLOOR1_POS)
+        .map_err(|e| e.to_string())?;
+    let _ = drain_packets(&mut rx, SessionId(2));
+
+    // The law cannot reach the accused down there, and a flag would fade before they are back:
+    // the officer hands the document back whole.
+    assert!(
+        state
+            .present_evidence(witness, officer, doc_below)
+            .await
+            .is_err()
+    );
+    assert_eq!(state.world.murders(accused), 0);
+    assert!(!state.law.is_criminal(accused, state.tick));
+    assert!(
+        drain_packets(&mut rx, SessionId(2)).is_empty(),
+        "no alert leaked to accused inside the Labyrinth"
+    );
+    state.call_guards(witness).await;
+    assert_eq!(guard_count(&state), 0);
+
+    // Nor while their player is away.
+    state
+        .world
+        .set_mobile_position(accused, Facet::Felucca, PLAZA)
+        .map_err(|e| e.to_string())?;
+    let failed = |e| format!("{e:?}");
+    state
+        .apply_command(GameCommand::LogOut { mobile: accused })
+        .map_err(failed)?;
+    assert!(
+        state
+            .present_evidence(witness, officer, doc_below)
+            .await
+            .is_err()
+    );
+    state
+        .apply_command(GameCommand::LogIn { mobile: accused })
+        .map_err(failed)?;
+
+    // Once they stand in Rafdonia the same document is enforced.
+    assert_eq!(
+        state.present_evidence(witness, officer, doc_below).await,
+        Ok(CrimeClaimKind::Murder)
+    );
+    assert_eq!(state.world.murders(accused), 1);
+    assert!(state.law.is_callable(accused, state.tick));
+    assert_eq!(
+        state.notoriety_for(Some(witness), accused),
+        Notoriety::Criminal
+    );
+    Ok(())
+}
+
+/// Poisons `Bob` by `Ann` where both stand on `facet`, brings both to the plaza, and lets the
+/// poison bite there. Whether Ann is a criminal then.
+async fn criminal_after_a_bite_in_the_plaza(facet: Facet, at: Point3D) -> Result<bool, String> {
+    let (mut state, _rx) = law_shard(None, false)?;
+    let ann = spawn_player(&mut state, 1, "Ann", SessionId(1))?;
+    let bob = spawn_player(&mut state, 2, "Bob", SessionId(2))?;
+    for mobile in [ann, bob] {
+        state
+            .world
+            .set_mobile_position(mobile, facet, at)
+            .map_err(|e| e.to_string())?;
+    }
+    assert!(state.poison_mobile(ann, bob, 0).await, "poisoned");
+    // As `ExpelFloor` does, a floor's end takes both to the plaza with the poison in Bob.
+    for mobile in [ann, bob] {
+        state
+            .world
+            .set_mobile_position(mobile, Facet::Felucca, PLAZA)
+            .map_err(|e| e.to_string())?;
+    }
+    // Long enough for the crime of the poisoning itself, if it was one, to be forgotten.
+    state.tick += crate::law::AGGRESSION_TICKS;
+    let hits = |state: &ShardState| state.world.vitals_of(bob).map_or(0, |v| v.hits);
+    let before = hits(&state);
+    state.run_poison().await;
+    assert!(hits(&state) < before, "the poison bites");
+    Ok(state.law.is_criminal(ann, state.tick))
+}
+
+#[tokio::test]
+async fn poison_given_in_the_labyrinth_is_no_crime_when_it_bites_outside() -> Result<(), String> {
+    let floor1 = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    assert!(!criminal_after_a_bite_in_the_plaza(floor1, FLOOR1_POS).await?);
+    assert!(
+        criminal_after_a_bite_in_the_plaza(Facet::Felucca, PLAZA).await?,
+        "poison given in Rafdonia still is"
+    );
+    Ok(())
+}
+
+#[test]
+fn guild_officer_role_round_trips_and_guard_keyword_check() {
+    assert_eq!(NpcRole::parse("guild_officer"), Some(NpcRole::GuildOfficer));
+    assert_eq!(NpcRole::GuildOfficer.as_str(), "guild_officer");
+    assert_eq!(NpcRole::GuildOfficer.title(), "the guild officer");
+    assert_eq!(GUARDS_KEYWORD, 0x0007);
+}

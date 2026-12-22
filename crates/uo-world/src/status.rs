@@ -118,6 +118,7 @@ impl ShardState {
                 .ok()
                 .flatten()
                 .unwrap_or_default();
+            let essence_bonus = self.world.essence_passive_bonus(target);
             ServerPacket::MobileStatus {
                 serial: target,
                 name: seen.name,
@@ -129,7 +130,9 @@ impl ShardState {
                     stats,
                     &vitals,
                     combat::status_damage(&self.world, target),
-                    armor::WornArmor::of(&self.world, target).total(),
+                    armor::WornArmor::of(&self.world, target)
+                        .total()
+                        .saturating_add(essence_bonus.armor),
                     weight::carried(&self.world, target),
                 )),
             }
