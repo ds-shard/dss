@@ -13,7 +13,7 @@ O dono respondeu em 2026-12-22 às perguntas de jogo que travavam #269, #273 e #
 
 1. **O Templo tira uma essência e a destrói.** O preço é o da recuperação de carga: `100 × 2^N` Pedras Mágicas. O poder de alma que ela custava volta; a essência não.
    - Provisório: `N` conta as essências que o Templo já tirou daquele explorador, à parte das cargas recuperadas (`temple_recoveries`). Um serviço não encarece o outro.
-   - Provisório: o explorador diz "remove" a até 4 tiles de um sacerdote. Com mais de uma essência, diz também o número que usa para conjurá-la ("remove 1").
+   - Provisório: o explorador diz "remove" a até 4 tiles de um sacerdote e ouve o preço e o que pode ser tirado. A essência só sai quando ele diz também o número que usa para conjurá-la ("remove 0"), para ninguém a perder por uma palavra solta.
 2. **Um recipiente oferecido numa troca pode ser aberto pelos dois.** O duplo clique de qualquer um dos dois mostra a ambos o que há nele, e em um recipiente dentro dele. Continua valendo que só o dono tira algo de lá, que nada ali pode ser usado, e que uma mudança lá dentro limpa as duas caixas de aceite.
 3. **Qualquer ponto de vida zerado é desmaio.** Um explorador que chega a 0 cai como na RFC-0033 §6, seja a causa um golpe, veneno ou outra: gasta uma carga e fica `Downed`, ou, sem carga, morre de vez. Quem desmaia deixa de estar envenenado. Quem o envenenou, se for conhecido, é a causa da queda.
 4. **O ferreiro conserta.** Um morador com o papel `blacksmith` devolve toda a integridade a uma peça de metal gasta que o jogador veste ou carrega. O que já quebrou não volta.

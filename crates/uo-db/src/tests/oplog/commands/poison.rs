@@ -21,9 +21,28 @@ pub(super) fn cases() -> Vec<Case> {
             payload: r#"{"actor":"0x00000024","mobile":"0x00000001","level":2,"result":"ok"}"#,
         },
         Case {
-            record: record(GameCommand::PoisonDamage { mobile, damage: 6 }, Ok(())),
+            record: record(
+                GameCommand::PoisonDamage {
+                    mobile,
+                    damage: 6,
+                    source: None,
+                },
+                Ok(()),
+            ),
             kind: 271,
             payload: r#"{"mobile":"0x00000001","damage":6,"result":"ok"}"#,
+        },
+        Case {
+            record: record(
+                GameCommand::PoisonDamage {
+                    mobile,
+                    damage: 6,
+                    source: Some(Serial::new(0x24)),
+                },
+                Ok(()),
+            ),
+            kind: 271,
+            payload: r#"{"mobile":"0x00000001","damage":6,"source":"0x00000024","result":"ok"}"#,
         },
         Case {
             record: record(
