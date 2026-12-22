@@ -8,11 +8,19 @@
 //! offered item is hidden from its owner's backpack gump while the window shows it, and the two
 //! trade boxes reach the clients as containers with serials from [`FIRST_SERIAL`] up, a range
 //! the world's own item serials only reach after hundreds of millions of items.
+//!
+//! What lies in an offered container, however deep, is offered with it. None of it can be used
+//! (ModernUO `Mobile.Use`, which asks `Item.InSecureTrade`, and `Item.OnDoubleClickSecureTrade`),
+//! and whatever goes in, comes out or changes there clears both accept boxes, as ModernUO's
+//! `SecureTradeContainer.OnSubItemAdded` and `OnSubItemRemoved` do with `ClearChecks`. That is
+//! read off the world ([`offered`]) each tick and before an exchange, so no way to change an
+//! item has to know of trades. Its owner may lift something out of it, as it may lift the offer
+//! itself (RFC-0030 §1), where ModernUO refuses both (`SecureTradeContainer.CheckLift`).
 
 use std::collections::BTreeMap;
 
 use tracing::debug;
-use uo_ecsr::{DropTarget, GameCommand, TradeSide};
+use uo_ecsr::{ContainedItemSnapshot, DropTarget, EcsrWorld, GameCommand, TradeSide};
 use uo_net::SessionId;
 use uo_protocol::{ContainedItem, LiftRejectReason, ServerPacket, TradeAction};
 use uo_types::Serial;
@@ -39,13 +47,24 @@ const TRADING_ITEM: &str = "You cannot use that while it is offered in a trade."
 const PARTNER_TOO_HEAVY: &str = "Their backpack cannot hold more weight.";
 
 /// One item a player offers, and where it lies in its box.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Offer {
     /// Spot in the box, in window pixels.
     at: (u16, u16),
-    /// Units of the stack when it was offered; another amount withdraws nothing but clears the
-    /// accept boxes.
-    amount: u16,
+    /// The item and what lies in it when the trade was last looked at ([`offered`]); anything
+    /// else there now withdraws nothing but clears the accept boxes.
+    seen: Vec<ContainedItemSnapshot>,
+}
+
+/// What is offered with `item`: the item itself first, then everything inside it at any depth.
+fn offered(world: &EcsrWorld, item: Serial) -> Vec<ContainedItemSnapshot> {
+    let mut found = Vec::new();
+    let mut next = vec![item];
+    while let Some(item) = next.pop() {
+        found.extend(world.contained_item(item));
+        next.extend(world.items_in_container(item).unwrap_or_default());
+    }
+    found
 }
 
 /// One player of a trade.
@@ -105,7 +124,8 @@ impl Trades {
         })
     }
 
-    /// The player offering `item`, if it lies in a trade window.
+    /// The player offering `item`, if it lies in a trade window itself (not in a container that
+    /// does, see [`ShardState::in_trade`]).
     pub(crate) fn offered_by(&self, item: Serial) -> Option<Serial> {
         self.open
             .values()
@@ -292,13 +312,13 @@ impl ShardState {
                 .await;
             return;
         }
-        let amount = self.world.item_stack(item).map_or(1, |stack| stack.amount);
+        let seen = offered(&self.world, item);
         if let Some(trade) = self.trades.open.get_mut(&id) {
             trade.sides[side].offers.insert(
                 item,
                 Offer {
                     at: (x.min(BOX_WIDTH), y.min(BOX_HEIGHT)),
-                    amount,
+                    seen,
                 },
             );
         }
@@ -312,11 +332,12 @@ impl ShardState {
 
     /// `0x25` of an offered item in its box, to both players.
     async fn show_offer(&self, id: u32, side: usize, item: Serial) {
-        let Some(offer) = self
+        let Some(at) = self
             .trades
             .open
             .get(&id)
-            .and_then(|trade| trade.sides[side].offers.get(&item).copied())
+            .and_then(|trade| trade.sides[side].offers.get(&item))
+            .map(|offer| offer.at)
         else {
             return;
         };
@@ -328,8 +349,8 @@ impl ShardState {
             serial: item,
             graphic: stack.graphic,
             amount: stack.amount.max(1),
-            x: offer.at.0,
-            y: offer.at.1,
+            x: at.0,
+            y: at.1,
             grid_index: 0,
             container: Trades::container(id, side),
             hue,
@@ -409,10 +430,21 @@ impl ShardState {
         self.clear_accepts(id).await;
     }
 
+    /// Whether `item` is offered in a trade, itself or inside a container that is (ModernUO
+    /// `Item.InSecureTrade`).
+    fn in_trade(&self, item: Serial) -> bool {
+        let container_of = |&item: &Serial| {
+            let held = self.world.contained_item(item);
+            held.ok().map(|held| held.container)
+        };
+        std::iter::successors(Some(item), container_of)
+            .any(|item| self.trades.offered_by(item).is_some())
+    }
+
     /// Whether `item` may be used (double-clicked) by `session`'s player: not while it is
-    /// offered in a trade. A refused use is told why.
+    /// offered in a trade, or lies in a container that is. A refused use is told why.
     pub(crate) async fn usable_outside_trade(&mut self, session: SessionId, item: Serial) -> bool {
-        if self.trades.offered_by(item).is_none() {
+        if !self.in_trade(item) {
             return true;
         }
         self.system_message(session, TRADING_ITEM).await;
@@ -586,8 +618,8 @@ impl ShardState {
 
     /// Every open trade still holds (ModernUO `ValidateAllTrades`): both players online,
     /// alive, on one facet within [`RANGE`] tiles, or the trade is cancelled. An offer that left
-    /// its owner's backpack is withdrawn, and one whose stack changed is shown again; either
-    /// clears the accept boxes.
+    /// its owner's backpack is withdrawn, and one that changed is shown again; either clears the
+    /// accept boxes, as a change of what lies in an offer does.
     pub(crate) async fn run_trades(&mut self) {
         let ids: Vec<u32> = self.trades.open.keys().copied().collect();
         for id in ids {
@@ -634,14 +666,17 @@ impl ShardState {
                     changed = true;
                     continue;
                 }
-                let amount = self.world.item_stack(item).map_or(1, |stack| stack.amount);
-                if amount != offer.amount {
+                let seen = offered(&self.world, item);
+                if seen != offer.seen {
+                    let itself = seen.first() != offer.seen.first();
                     if let Some(trade) = self.trades.open.get_mut(&id)
                         && let Some(kept) = trade.sides[side].offers.get_mut(&item)
                     {
-                        kept.amount = amount;
+                        kept.seen = seen;
                     }
-                    self.show_offer(id, side, item).await;
+                    if itself {
+                        self.show_offer(id, side, item).await;
+                    }
                     changed = true;
                 }
             }
