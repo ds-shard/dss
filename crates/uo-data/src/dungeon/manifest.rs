@@ -69,7 +69,7 @@ pub enum TunnelState {
 }
 
 impl TunnelState {
-    const fn tag(self) -> u8 {
+    pub(crate) const fn tag(self) -> u8 {
         match self {
             Self::Open => 0,
             Self::Collapsed => 1,
@@ -721,10 +721,10 @@ impl DungeonManifest {
 }
 
 /// Pure integer 64-bit FNV-1a hasher with little-endian fixed-width framing.
-struct Fnv1a64(u64);
+pub(crate) struct Fnv1a64(u64);
 
 impl Fnv1a64 {
-    const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self(FNV_OFFSET_BASIS)
     }
 
@@ -735,32 +735,32 @@ impl Fnv1a64 {
         }
     }
 
-    fn write_u8(&mut self, value: u8) {
+    pub(crate) fn write_u8(&mut self, value: u8) {
         self.write_bytes(&[value]);
     }
 
-    fn write_u16(&mut self, value: u16) {
+    pub(crate) fn write_u16(&mut self, value: u16) {
         self.write_bytes(&value.to_le_bytes());
     }
 
-    fn write_u32(&mut self, value: u32) {
+    pub(crate) fn write_u32(&mut self, value: u32) {
         self.write_bytes(&value.to_le_bytes());
     }
 
-    fn write_i32(&mut self, value: i32) {
+    pub(crate) fn write_i32(&mut self, value: i32) {
         self.write_bytes(&value.to_le_bytes());
     }
 
-    fn write_u64(&mut self, value: u64) {
+    pub(crate) fn write_u64(&mut self, value: u64) {
         self.write_bytes(&value.to_le_bytes());
     }
 
-    fn write_str(&mut self, value: &str) {
+    pub(crate) fn write_str(&mut self, value: &str) {
         self.write_u64(value.len() as u64);
         self.write_bytes(value.as_bytes());
     }
 
-    fn write_opt_str(&mut self, value: Option<&str>) {
+    pub(crate) fn write_opt_str(&mut self, value: Option<&str>) {
         match value {
             None => self.write_u8(0),
             Some(s) => {
@@ -770,7 +770,7 @@ impl Fnv1a64 {
         }
     }
 
-    const fn finish(self) -> u64 {
+    pub(crate) const fn finish(self) -> u64 {
         self.0
     }
 }
