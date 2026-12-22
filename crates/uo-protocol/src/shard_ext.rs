@@ -1,11 +1,11 @@
-//! Shard-extension `0xBF` subcommands (RFC-0017 §3, RFC-0041 §1).
+//! Shard-extension `0xBF` subcommands (RFC-0017 §3, RFC-0033 §1, RFC-0041 §1).
 //!
 //! All shard extensions ride inside dynamic packet `0xBF`, so stock servers, proxies and
 //! assistants frame them like any other `0xBF` and skip unknown subcommands.
 
 use uo_types::packet_table::{
     BODY_SCALE_PAYLOAD_LENGTH, BODY_SCALE_SUBCOMMAND, CAPABILITIES_PAYLOAD_LENGTH,
-    CAPABILITIES_SUBCOMMAND,
+    CAPABILITIES_SUBCOMMAND, MIASMA_GREY_PAYLOAD_LENGTH, MIASMA_GREY_SUBCOMMAND,
 };
 use uo_types::{BODY_SCALE_MAX, BODY_SCALE_MIN, Capabilities, Serial};
 
@@ -76,6 +76,40 @@ pub(crate) fn encode_body_scale(serial: Serial, scale_pct: u16) -> Result<Vec<u8
     w.write_u16_be(BODY_SCALE_SUBCOMMAND);
     w.write_serial(serial);
     w.write_u16_be(scale_pct);
+    w.finish()
+}
+
+/// Reads the miasma payload that follows the `0xBF` `0x4E56` subcommand:
+/// `[0xBF, 0x00, 0x06, 0x4E, 0x56, grey]` (total 6 bytes), `grey` `1` or `0`.
+pub(crate) fn read_miasma_grey(len: u16, r: &mut PacketReader<'_>) -> Result<bool, ProtocolError> {
+    if usize::from(len) != 5 + MIASMA_GREY_PAYLOAD_LENGTH {
+        return Err(ProtocolError::FieldOutOfRange {
+            field: "0xBF miasma packet length",
+            value: u32::from(len),
+        });
+    }
+    let grey = r.read_u8()?;
+    if r.remaining() != 0 {
+        return Err(ProtocolError::FieldOutOfRange {
+            field: "0xBF miasma payload length",
+            value: u32::try_from(MIASMA_GREY_PAYLOAD_LENGTH + r.remaining()).unwrap_or(u32::MAX),
+        });
+    }
+    match grey {
+        0 => Ok(false),
+        1 => Ok(true),
+        other => Err(ProtocolError::FieldOutOfRange {
+            field: "0xBF miasma grey",
+            value: u32::from(other),
+        }),
+    }
+}
+
+/// Encodes a server-to-client miasma update (`0xBF 0x4E56`, 6 bytes).
+pub(crate) fn encode_miasma_grey(grey: bool) -> Result<Vec<u8>, ProtocolError> {
+    let mut w = PacketWriter::dynamic(0xBF, 5 + MIASMA_GREY_PAYLOAD_LENGTH);
+    w.write_u16_be(MIASMA_GREY_SUBCOMMAND);
+    w.write_u8(u8::from(grey));
     w.finish()
 }
 
@@ -259,6 +293,67 @@ mod tests {
                 value: 12
             })
         ));
+    }
+
+    #[test]
+    fn miasma_grey_0xbf_4e56_roundtrip() {
+        for (grey, byte) in [(true, 1), (false, 0)] {
+            let packet = ServerPacket::MiasmaGrey { grey };
+            let wire = encode_server_packet(&packet).expect("encode miasma");
+            assert_eq!(wire, vec![0xBF, 0x00, 0x06, 0x4E, 0x56, byte]);
+            assert_eq!(
+                decode_server_packet(&wire, ClientVersion::DEFAULT_CLASSIC_UO)
+                    .expect("decode miasma"),
+                packet
+            );
+        }
+    }
+
+    #[test]
+    fn miasma_grey_0xbf_4e56_rejects_malformed_and_out_of_range() {
+        let decode = |raw: &[u8]| decode_server_packet(raw, ClientVersion::DEFAULT_CLASSIC_UO);
+        for bad in [2, u8::MAX] {
+            assert_eq!(
+                decode(&[0xBF, 0x00, 0x06, 0x4E, 0x56, bad]),
+                Err(ProtocolError::FieldOutOfRange {
+                    field: "0xBF miasma grey",
+                    value: u32::from(bad),
+                })
+            );
+        }
+
+        let wire = [0xBF, 0x00, 0x06, 0x4E, 0x56, 0x01];
+        for cut in 1..wire.len() {
+            assert!(
+                matches!(
+                    decode(&wire[..cut]),
+                    Err(ProtocolError::UnexpectedEof { .. })
+                ),
+                "cut at {cut} must err"
+            );
+        }
+
+        // A header that says another length, with and without the bytes to back it.
+        for raw in [
+            &[0xBF, 0x00, 0x05, 0x4E, 0x56][..],
+            &[0xBF, 0x00, 0x05, 0x4E, 0x56, 0x01],
+            &[0xBF, 0x00, 0x07, 0x4E, 0x56, 0x01, 0x00],
+        ] {
+            assert_eq!(
+                decode(raw),
+                Err(ProtocolError::FieldOutOfRange {
+                    field: "0xBF miasma packet length",
+                    value: u32::from(raw[2]),
+                })
+            );
+        }
+        assert_eq!(
+            decode(&[0xBF, 0x00, 0x06, 0x4E, 0x56, 0x01, 0x00]),
+            Err(ProtocolError::FieldOutOfRange {
+                field: "0xBF miasma payload length",
+                value: 2,
+            })
+        );
     }
 
     #[test]
