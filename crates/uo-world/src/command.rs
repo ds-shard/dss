@@ -520,9 +520,12 @@ pub(crate) fn execute(
             poison(world, *mobile, *level).map_err(|err| failed(command, &err))?;
             Ok(None)
         }
-        GameCommand::PoisonDamage { mobile, damage } => {
-            poison_damage(world, *mobile, *damage).map_err(|err| failed(command, &err))
-        }
+        GameCommand::PoisonDamage {
+            mobile,
+            damage,
+            source,
+        } => poison_damage(world, *mobile, *damage, *source, rules.tick)
+            .map_err(|err| failed(command, &err)),
         GameCommand::CurePoison { actor, mobile } => {
             living(world, *actor).map_err(|err| failed(command, &err))?;
             match world.cure(*mobile) {
@@ -711,9 +714,12 @@ pub(crate) fn execute(
             .map(|_| None)
             .map_err(|err| failed(command, &err)),
         GameCommand::RemoveEssence {
-            explorer, essence, ..
+            explorer,
+            essence,
+            temple_fee,
+            paid,
         } => world
-            .remove_essence(*explorer, *essence)
+            .pay_to_remove_essence(*explorer, *essence, *temple_fee, paid)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
         GameCommand::CastEssenceActive {
@@ -1234,7 +1240,7 @@ fn strike(
         return Ok(None);
     }
     if world.is_explorer(defender) {
-        return fall(world, defender, attacker, tick);
+        return fall(world, defender, Some(attacker), tick);
     }
     world.kill(defender).map(Some)
 }
@@ -1254,26 +1260,31 @@ fn execute_downed(
     }
 }
 
-/// An explorer's lethal blow (RFC-0033 §6.1, §6.3): with a knockout charge left it lies
-/// `Downed` for [`uo_ecsr::DOWNED_TICKS`] and no corpse falls; with none it dies for good, and
-/// its corpse and gear stay where it fell (`kill` makes them; the ghost never rises again).
+/// An explorer left with no hits, by a blow or by poison (RFC-0033 §6.1, §6.3, RFC-0043 §3):
+/// with a knockout charge left it lies `Downed` for [`uo_ecsr::DOWNED_TICKS`] and no corpse
+/// falls; with none it dies for good, `cause` being who did it, if known, and its corpse and
+/// gear stay where it fell (`kill` makes them; the ghost never rises again).
 fn fall(
     world: &mut EcsrWorld,
     explorer: Serial,
-    attacker: Serial,
+    cause: Option<Serial>,
     tick: u64,
 ) -> Result<Option<Serial>, uo_ecsr::EcsrError> {
     let wake_tick = tick.saturating_add(uo_ecsr::DOWNED_TICKS);
-    match world.knock_out(explorer, Some(attacker), tick, wake_tick)? {
+    match world.knock_out(explorer, cause, tick, wake_tick)? {
         uo_ecsr::KnockoutOutcome::Downed { .. } => Ok(None),
         uo_ecsr::KnockoutOutcome::Permadead => world.kill(explorer).map(Some),
     }
 }
 
 /// Poisons a living `mobile` at `level` (RFC-0029 §1). Refused past
-/// [`uo_ecsr::POISON_LEVEL_MAX`], or when a poison as strong or stronger is already in it.
+/// [`uo_ecsr::POISON_LEVEL_MAX`], when a poison as strong or stronger is already in it, or when
+/// it lies knocked out (RFC-0043 §3).
 fn poison(world: &mut EcsrWorld, mobile: Serial, level: u8) -> Result<(), String> {
     living(world, mobile).map_err(|err| err.to_string())?;
+    if world.downed(mobile).is_some() {
+        return Err("it lies knocked out".to_string());
+    }
     if level > uo_ecsr::POISON_LEVEL_MAX {
         return Err(format!("poison level {level} is out of range"));
     }
@@ -1288,11 +1299,14 @@ fn poison(world: &mut EcsrWorld, mobile: Serial, level: u8) -> Result<(), String
 }
 
 /// One pulse of poison (RFC-0029 §2): a poisoned, living `mobile` loses `damage` hits. A pulse
-/// that leaves no hits kills it and returns its corpse.
+/// that leaves no hits kills it and returns its corpse; an explorer falls as it would to a blow
+/// of `source`, who poisoned it (RFC-0043 §3).
 fn poison_damage(
     world: &mut EcsrWorld,
     mobile: Serial,
     damage: u16,
+    source: Option<Serial>,
+    tick: u64,
 ) -> Result<Option<Serial>, String> {
     living(world, mobile).map_err(|err| err.to_string())?;
     if world.poison_of(mobile).is_none() {
@@ -1308,6 +1322,9 @@ fn poison_damage(
         .map_err(|err| err.to_string())?;
     if left > 0 {
         return Ok(None);
+    }
+    if world.is_explorer(mobile) {
+        return fall(world, mobile, source, tick).map_err(|err| err.to_string());
     }
     world.kill(mobile).map(Some).map_err(|err| err.to_string())
 }
