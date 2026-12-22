@@ -117,6 +117,7 @@ impl ShardState {
             )
             .chain(
                 moongates::in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE)
+                    .filter(|_| self.britannia_travels())
                     .map(moongates::Gate::serial),
             )
             .collect()

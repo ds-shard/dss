@@ -8,10 +8,11 @@ use uo_types::{Direction, Facet, Point3D, Serial, skill_id};
 
 use crate::chemistry::StimulusReport;
 use crate::components::{
-    Amount, Body, EquipSlot, ItemTag, MATERIAL_SCALE_MAX, MaterialProps, MaterialState, MobileTag,
-    Name, StimulusKind, TerrainMark, Weight,
+    Amount, EquipSlot, ItemTag, MATERIAL_SCALE_MAX, MaterialProps, MaterialState, MobileTag, Name,
+    StimulusKind, Weight,
 };
-use crate::world::{CORPSE_GRAPHIC, EcsrError, EcsrWorld, ItemRoot};
+use crate::world::drag::is_fixed;
+use crate::world::{EcsrError, EcsrWorld, ItemRoot};
 
 /// Default mobile weight (in stones) at `BodyScale = 100%`.
 /// Scales quadratically with `BodyScale`: a `70%` goblin weighs `68`, a `100%` human `140`,
@@ -267,10 +268,7 @@ impl EcsrWorld {
                 return Err(EcsrError::InvalidFact(format!("{target} is being ridden")));
             }
         } else {
-            // Never throw terrain marks or corpses (matching `drag.rs`).
-            if view.has(TerrainMark::id())
-                || (view.owns(Body::id()) && view.try_get::<&Body>(|b| b.0) == Some(CORPSE_GRAPHIC))
-            {
+            if is_fixed(view) {
                 return Err(EcsrError::NotLiftable(target));
             }
             // Reject items held/worn by another mobile or inside another mobile's containers,

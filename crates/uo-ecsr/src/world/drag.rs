@@ -2,6 +2,15 @@
 //! in a container, on a stack or on the body.
 
 use super::*;
+use crate::components::PortalGate;
+
+/// Whether an item stays where it lies, for hands and throws alike: a terrain mark, a corpse, or
+/// a portal, whose tile is where the Labyrinth sends back whom it expels (RFC-0033 §2.2).
+pub(super) fn is_fixed(item: EntityView<'_>) -> bool {
+    item.has(TerrainMark::id())
+        || item.has(PortalGate::id())
+        || (item.owns(Body::id()) && item.try_get::<&Body>(|b| b.0) == Some(CORPSE_GRAPHIC))
+}
 
 impl EcsrWorld {
     /// The item on `mobile`'s cursor, if any.
@@ -49,9 +58,7 @@ impl EcsrWorld {
             return Err(EcsrError::AlreadyHolding { mobile, held });
         }
         let view = self.world.entity_from_id(item_id);
-        if view.has(TerrainMark::id())
-            || (view.owns(Body::id()) && view.try_get::<&Body>(|b| b.0) == Some(CORPSE_GRAPHIC))
-        {
+        if is_fixed(view) {
             return Err(EcsrError::NotLiftable(item));
         }
         if view.has((HeldBy::id(), flecs::Wildcard::id())) {
