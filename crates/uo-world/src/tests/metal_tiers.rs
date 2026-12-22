@@ -655,3 +655,139 @@ async fn lythinium_smelt_forge_equip_combat_wear_and_overflow_e2e() -> Result<()
     )));
     Ok(())
 }
+
+/// A tier weapon worn to nothing leaves the world, so it leaves every screen too: the client
+/// would go on showing, and swinging, a sword that is no more. The run replays.
+#[tokio::test]
+async fn a_weapon_worn_to_nothing_leaves_every_screen_and_replays() -> Result<(), String> {
+    let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+    let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+    let (tx, mut rx) = mpsc::channel(4_096);
+    let mut state = ShardState::new(
+        ShardConfig::default(),
+        SocketAddr::from(([127, 0, 0, 1], 2593)),
+        Ipv4Addr::LOCALHOST,
+        tx,
+        Persistence {
+            db: Some(db),
+            world,
+            tick,
+        },
+    );
+    let run = |state: &mut ShardState, command: GameCommand| {
+        state.apply_command(command).map_err(|e| format!("{e:?}"))
+    };
+    let (facet, at) = state.config.spawn;
+    let mut players = Vec::new();
+    for (account, name) in [(1, "Ann"), (2, "Bob")] {
+        let serial = run(
+            &mut state,
+            GameCommand::CreateCharacter {
+                account,
+                slot: 0,
+                name: name.to_string(),
+                look: None,
+            },
+        )?
+        .ok_or("a character")?;
+        run(&mut state, GameCommand::LogIn { mobile: serial })?;
+        let session = SessionId(account);
+        state.sessions.insert(session, Default::default());
+        state.session_to_serial.insert(session, serial);
+        state.serial_to_session.insert(serial, session);
+        players.push(serial);
+    }
+    let (ann, bob) = (players[0], players[1]);
+
+    assert!(state.ensure_builtin_type("SteelBroadsword"));
+    let sword = run(
+        &mut state,
+        GameCommand::SpawnItem {
+            item_type: "SteelBroadsword".to_string(),
+            facet,
+            at,
+            amount: 1,
+            hue: None,
+        },
+    )?
+    .ok_or("a sword")?;
+    run(
+        &mut state,
+        GameCommand::LiftItem {
+            mobile: ann,
+            item: sword,
+            amount: None,
+        },
+    )?;
+    run(
+        &mut state,
+        GameCommand::EquipItem {
+            mobile: ann,
+            item: sword,
+            wearer: ann,
+            layer: Layer::OneHanded,
+        },
+    )?;
+    // Years of fights at once: steel loses a fifth of the intensity, and has 350 to lose.
+    run(
+        &mut state,
+        GameCommand::ApplyStimulus {
+            facet,
+            at,
+            radius: 0,
+            target: Some(sword),
+            kind: StimulusKind::Kinetic,
+            intensity: 1_745,
+            tick: 1,
+        },
+    )?;
+    let left = state
+        .world
+        .material_state(sword)
+        .map_err(|e| e.to_string())?
+        .ok_or("the sword's state")?
+        .integrity;
+    assert_eq!(left, 1, "one blow from breaking");
+    while rx.try_recv().is_ok() {}
+
+    let animation = weapons::wielded(&state.world, ann).animation;
+    state.swing(ann, bob, animation, Some(1)).await;
+    assert!(!state.world.contains(sword), "the sword is no more");
+    let mut lost = Vec::new();
+    let mut told = false;
+    while let Ok(command) = rx.try_recv() {
+        if let NetCommand::Send { session, packet } = command {
+            match packet {
+                ServerPacket::RemoveEntity { serial } if serial == sword => lost.push(session),
+                ServerPacket::UnicodeMessage { text, .. }
+                    if text == "Your steel broadsword breaks apart!" =>
+                {
+                    assert_eq!(session, SessionId(1), "only its wearer is told");
+                    told = true;
+                }
+                _ => {}
+            }
+        }
+    }
+    lost.sort_unstable();
+    assert_eq!(lost, [SessionId(1), SessionId(2)], "off both screens");
+    assert!(told, "Ann is told");
+
+    state.run_tick(0.05).await;
+    let source = state
+        .db
+        .as_ref()
+        .ok_or("a database")?
+        .load_replay()
+        .map_err(|e| e.to_string())?
+        .ok_or("a checkpoint")?;
+    let rules = crate::command::CommandRules {
+        terrain: None,
+        spawn: state.config.spawn,
+        tick: 0,
+    };
+    let (report, world) = crate::replay::replay(&source, rules)?;
+    assert_eq!(report.divergence, None, "{report}");
+    assert_eq!(world.snapshot(), state.world.snapshot());
+    Ok(())
+}

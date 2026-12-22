@@ -373,6 +373,11 @@ fn hit_chance_with(world: &EcsrWorld, attacker: Serial, defender: Serial, attack
     (ODDS * (attack + 500) / (2 * (defend + 500))).max(MIN_HIT_CHANCE)
 }
 
+/// The seed of every roll of `attacker`'s swing at `tick`.
+fn swing_seed(attacker: Serial, tick: u64) -> u64 {
+    mix(u64::from(attacker.raw()) ^ mix(tick ^ COMBAT_SALT))
+}
+
 /// The damage of `attacker`'s swing with `weapon` at `defender` at `tick`, or `None` for a
 /// miss.
 ///
@@ -380,11 +385,6 @@ fn hit_chance_with(world: &EcsrWorld, attacker: Serial, defender: Serial, attack
 /// `(tactics + 50) / 100`, plus `strength / 25`; halved unless a person strikes a creature
 /// (ModernUO's pre-AOS `ComputeDamage`); then the defender's armor where the blow lands takes
 /// half to all of its rating ([`WornArmor::absorb`]), leaving at least 1.
-/// Deterministic combat roll seed for `attacker`'s swing at `tick`.
-fn swing_seed(attacker: Serial, tick: u64) -> u64 {
-    mix(u64::from(attacker.raw()) ^ mix(tick ^ COMBAT_SALT))
-}
-
 fn roll(
     world: &EcsrWorld,
     attacker: Serial,
@@ -611,7 +611,8 @@ impl ShardState {
         }) else {
             return;
         };
-        self.wear_gear(&swinger, &struck, weapon_item, hit_armor);
+        self.wear_gear(&swinger, &struck, weapon_item, hit_armor)
+            .await;
         for side in [attacker, defender] {
             if let Some(&session) = self.serial_to_session.get(&side) {
                 self.send_packet(
@@ -662,7 +663,9 @@ impl ShardState {
     /// Applies deterministic kinetic wear (`StimulusKind::Kinetic`) to a forged weapon and/or
     /// the hit armor piece when they carry [`uo_ecsr::MaterialProps`] (RFC-0006 Pillar B1).
     /// Plain gear without `MaterialProps` is untouched so existing fights log no extra commands.
-    fn wear_gear(
+    /// Gear worn to nothing is gone from the world: whoever sees its wearer loses it (`0x1D`),
+    /// and its wearer is told and shown what that leaves it with (`0x11`).
+    async fn wear_gear(
         &mut self,
         swinger: &MobileSnapshot,
         struck: &MobileSnapshot,
@@ -670,7 +673,7 @@ impl ShardState {
         hit_armor: Option<Serial>,
     ) {
         let tick = self.tick;
-        for (item, at_mobile, intensity) in [
+        for (item, wearer, intensity) in [
             (
                 weapon_item,
                 swinger,
@@ -681,15 +684,29 @@ impl ShardState {
             if let Some(serial) = item
                 && self.world.material_props(serial).ok().flatten().is_some()
             {
+                let name = self
+                    .world
+                    .entity_name(serial)
+                    .unwrap_or_else(|| "gear".to_string());
                 let _ = self.apply_command(GameCommand::ApplyStimulus {
-                    facet: at_mobile.facet,
-                    at: at_mobile.pos,
+                    facet: wearer.facet,
+                    at: wearer.pos,
                     radius: 0,
                     target: Some(serial),
                     kind: uo_ecsr::StimulusKind::Kinetic,
                     intensity,
                     tick,
                 });
+                if self.world.contains(serial) {
+                    continue;
+                }
+                self.remove_from_viewers_of(wearer, serial).await;
+                self.tell_mobile(wearer.serial, &format!("Your {name} breaks apart!"))
+                    .await;
+                if let Some(&session) = self.serial_to_session.get(&wearer.serial) {
+                    self.send_status(session, wearer.serial, wearer.serial)
+                        .await;
+                }
             }
         }
     }
