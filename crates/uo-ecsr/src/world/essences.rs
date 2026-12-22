@@ -10,7 +10,7 @@
 use super::*;
 use crate::components::{
     AbsorbedEssence, DOWNED_TICKS, ESSENCE_TAMING_MAX, EssenceColor, EssenceDrop, EssenceProps,
-    FragmentStone, GRADE_HIGHEST, GRADE_LOWEST, MagicStone,
+    ExplorerProgress, FragmentStone, GRADE_HIGHEST, GRADE_LOWEST, MagicStone,
 };
 
 /// How long an explorer must wait between essence active casts: 2 seconds at 20 Hz.
@@ -282,21 +282,21 @@ impl EcsrWorld {
         Ok(held)
     }
 
-    /// `explorer` absorbs the essence lying as `essence` at tick `now` (RFC-0033 §3.1): it
-    /// takes one of its essence places (as many as its level) and pays the essence's soul cost
-    /// from its soul power. The essence leaves the ground. Returns the soul power left.
+    /// The progression `explorer` would be left with by absorbing the essence lying as
+    /// `essence` (RFC-0033 §3.1): the rule of [`Self::absorb_essence`], for a caller that has
+    /// to say why it is refused. It takes one of the explorer's essence places (as many as its
+    /// level) and pays the essence's soul cost from its soul power.
     ///
     /// # Errors
-    /// An error if `explorer` cannot act, `essence` is not an essence on the ground, every
-    /// place is taken, or its soul power is short; nothing changes then.
-    pub fn absorb_essence(
-        &mut self,
+    /// An error if `explorer` cannot act, `essence` is no essence still to be absorbed, every
+    /// place is taken, or its soul power is short.
+    pub fn progress_after_absorbing(
+        &self,
         explorer: Serial,
         essence: Serial,
-        now: u64,
-    ) -> Result<u16, EcsrError> {
-        let id = self.require_standing(explorer)?;
-        let essence_id = self.lookup_id(essence)?;
+    ) -> Result<ExplorerProgress, EcsrError> {
+        self.require_standing(explorer)?;
+        self.lookup_id(essence)?;
         let props = self
             .essence_props(essence)
             .filter(|_| self.essence_drop(essence).is_some())
@@ -319,6 +319,24 @@ impl EcsrWorld {
             .into());
         }
         progress.soul_power -= props.soul_cost;
+        Ok(progress)
+    }
+
+    /// `explorer` absorbs the essence lying as `essence` at tick `now` (RFC-0033 §3.1), as
+    /// [`Self::progress_after_absorbing`] allows. The essence leaves the ground, or whatever
+    /// held it. Returns the soul power left.
+    ///
+    /// # Errors
+    /// The errors of [`Self::progress_after_absorbing`]; nothing changes then.
+    pub fn absorb_essence(
+        &mut self,
+        explorer: Serial,
+        essence: Serial,
+        now: u64,
+    ) -> Result<u16, EcsrError> {
+        let progress = self.progress_after_absorbing(explorer, essence)?;
+        let id = self.require_mobile(explorer)?;
+        let essence_id = self.lookup_id(essence)?;
         self.set_component(explorer, id, SnapshotComponent::ExplorerProgress(progress));
         self.detach(essence, essence_id);
         self.remove_component(essence, essence_id, ComponentKind::EssenceDrop);
@@ -865,6 +883,24 @@ mod tests {
         assert!(!w.contains(drop), "a taken-out essence is gone");
         w.absorb_essence(ann, second, 12)
             .unwrap_or_else(|e| panic!("absorb the second: {e}"));
+    }
+
+    /// What an explorer absorbed is on no tile and in no container: it goes with the explorer.
+    #[test]
+    fn a_deleted_character_takes_its_essences_with_it() {
+        let (mut w, _) = world();
+        let bob = w
+            .spawn_character(1, 0, "Bob", Facet::Felucca, AT)
+            .unwrap_or_else(|e| panic!("spawn: {e}"));
+        let drop = w
+            .spawn_essence_drop("Essence_Goblin_Green", Facet::Felucca, AT, 5_000)
+            .unwrap_or_else(|e| panic!("drop: {e}"));
+        w.absorb_essence(bob, drop, 1)
+            .unwrap_or_else(|e| panic!("absorb: {e}"));
+        w.delete_character(bob)
+            .unwrap_or_else(|e| panic!("delete: {e}"));
+        assert!(!w.contains(bob));
+        assert!(!w.contains(drop), "left in the world with nowhere to be");
     }
 
     #[test]

@@ -777,3 +777,305 @@ async fn an_essence_cast_ends_with_its_caster_gone() -> Result<(), String> {
     );
     Ok(())
 }
+
+/// What a player's client sends.
+async fn from(state: &mut ShardState, session: SessionId, packet: ClientPacket) {
+    let version = ClientVersion::default();
+    state.handle_packet(session, version, packet).await;
+}
+
+async fn double_click(state: &mut ShardState, session: SessionId, serial: Serial) {
+    let click = ClientPacket::DoubleClick {
+        serial,
+        paperdoll: false,
+    };
+    from(state, session, click).await;
+}
+
+/// A goblin with one hit left, or `hits`, one tile east of where the first floor begins.
+fn goblin(state: &mut ShardState, hits: u16) -> Result<Serial, String> {
+    let home = crate::floor1::FLOOR1_HOME;
+    let at = Point3D::new(home.x + 1, home.y, home.z);
+    let spawn = GameCommand::SpawnCreature {
+        name: "a goblin".to_string(),
+        body: 0x0011,
+        hue: 0,
+        facet: uo_ecsr::floor_facet(1).ok_or("floor 1")?,
+        at,
+        home: at,
+        range: 0,
+        temper: Temper::Calm,
+        stats: Some(uo_ecsr::CreatureStats {
+            hits,
+            stats: uo_ecsr::Stats {
+                str_val: 10,
+                dex_val: 10,
+                int_val: 10,
+            },
+            damage: uo_ecsr::DamageRange { min: 1, max: 1 },
+            skills: Vec::new(),
+        }),
+    };
+    portals::run(state, spawn)?.ok_or_else(|| "a goblin".to_string())
+}
+
+/// An essence of `color` and `soul_cost`, `dx` tiles east of where the first floor begins.
+fn essence(
+    state: &mut ShardState,
+    color: uo_ecsr::EssenceColor,
+    soul_cost: u16,
+    dx: u16,
+) -> Result<Serial, String> {
+    let name = format!("Essence_Test_{color:?}_{soul_cost}");
+    let define = GameCommand::DefineEssence {
+        name: name.clone(),
+        props: uo_ecsr::EssenceProps {
+            grade: 9,
+            color,
+            is_guardian: false,
+            passive_id: 1,
+            active_ids: [1, 0, 0, 0],
+            soul_cost,
+        },
+        graphic: 0x1F1C,
+        hue: 0,
+    };
+    portals::run(state, define)?;
+    let home = crate::floor1::FLOOR1_HOME;
+    let spawn = GameCommand::SpawnEssenceDrop {
+        prefab: name,
+        facet: uo_ecsr::floor_facet(1).ok_or("floor 1")?,
+        pos: Point3D::new(home.x + dx, home.y, home.z),
+        expires_tick: 1_000_000,
+    };
+    portals::run(state, spawn)?.ok_or_else(|| "an essence".to_string())
+}
+
+/// Ann and Bob side by side on a first floor with no creatures of its own.
+async fn below() -> Result<(ShardState, mpsc::Receiver<NetCommand>, Serial, Serial), String> {
+    let (mut state, mut rx, ann, bob) = portals::plaza().await?;
+    state.config.creatures.clear();
+    portals::both_below(&mut state, ann, bob)?;
+    state.ensure_backpack(ann);
+    portals::sent(&mut rx);
+    Ok((state, rx, ann, bob))
+}
+
+fn told(packets: &[(SessionId, ServerPacket)], to: SessionId, words: &str) -> bool {
+    packets.iter().any(|(session, packet)| {
+        *session == to
+            && matches!(packet, ServerPacket::UnicodeMessage { text, .. } if text.contains(words))
+    })
+}
+
+/// From the kill to the cast with nothing but what a client sends: Ann attacks goblins until
+/// one leaves its essence, double-clicks it and speaks its power at the next goblin.
+#[tokio::test]
+async fn a_player_kills_absorbs_and_casts_from_its_client() -> Result<(), String> {
+    let (mut state, mut rx, ann, _) = below().await?;
+    from(
+        &mut state,
+        portals::ANN,
+        ClientPacket::WarModeRequest { war_mode: true },
+    )
+    .await;
+    let mut drop = None;
+    'kills: for _ in 0..400 {
+        let prey = goblin(&mut state, 1)?;
+        from(
+            &mut state,
+            portals::ANN,
+            ClientPacket::AttackRequest { serial: prey },
+        )
+        .await;
+        for _ in 0..2_000 {
+            state.run_tick(0.05).await;
+            if !state.world.contains(prey) {
+                drop = state.world.essence_drops().first().map(|(e, _)| *e);
+                if drop.is_some() {
+                    break 'kills;
+                }
+                break;
+            }
+        }
+        portals::sent(&mut rx);
+    }
+    let drop = drop.ok_or("no essence in 400 kills")?;
+    portals::sent(&mut rx);
+
+    double_click(&mut state, portals::ANN, drop).await;
+    let held = state.world.held_essences(ann).map_err(|e| e.to_string())?;
+    assert_eq!(held.iter().map(|(e, _)| *e).collect::<Vec<_>>(), [drop]);
+    let shown = portals::sent(&mut rx);
+    assert!(told(&shown, portals::ANN, "say \"essence 0\""), "{shown:?}");
+    for session in [portals::ANN, portals::BOB] {
+        assert!(
+            shown.contains(&(session, ServerPacket::RemoveEntity { serial: drop })),
+            "the essence is off the ground on every screen"
+        );
+    }
+
+    let foe = goblin(&mut state, 200)?;
+    from(
+        &mut state,
+        portals::ANN,
+        ClientPacket::AttackRequest { serial: foe },
+    )
+    .await;
+    let speech = ClientPacket::UnicodeSpeechRequest {
+        speech_type: 0,
+        hue: 0x0035,
+        font: 3,
+        lang: "ENU".to_string(),
+        keywords: Vec::new(),
+        text: "essence 0".to_string(),
+    };
+    from(&mut state, portals::ANN, speech).await;
+    for _ in 0..=crate::essences::ESSENCE_CAST_WINDUP_TICKS {
+        state.run_tick(0.05).await;
+    }
+    assert!(
+        portals::sent(&mut rx)
+            .iter()
+            .any(|(_, packet)| matches!(packet, ServerPacket::HuedEffect { .. })),
+        "the power goes off"
+    );
+    let taming = state.world.held_essences(ann).map_err(|e| e.to_string())?;
+    assert_eq!(
+        taming.first().map(|(_, held)| held.taming_progress),
+        Some(uo_ecsr::ESSENCE_CAST_TAMING_GAIN)
+    );
+    Ok(())
+}
+
+/// A refused essence stays where it lies, and the player hears what stands in the way.
+#[tokio::test]
+async fn a_refused_essence_says_why() -> Result<(), String> {
+    use uo_ecsr::EssenceColor::{Blue, Green, Red};
+    let (mut state, mut rx, ann, bob) = below().await?;
+    let far = essence(&mut state, Green, 2, 3)?;
+    let dear = essence(&mut state, Red, 16, 1)?;
+    let near = essence(&mut state, Green, 2, 2)?;
+    let next = essence(&mut state, Blue, 2, 1)?;
+
+    for (drop, words) in [
+        (far, "too far away"),
+        (dear, "needs 16 soul power, and you have 15"),
+    ] {
+        double_click(&mut state, portals::ANN, drop).await;
+        assert!(
+            told(&portals::sent(&mut rx), portals::ANN, words),
+            "{words}"
+        );
+        assert!(state.world.essence_drop(drop).is_some(), "{words}");
+    }
+
+    double_click(&mut state, portals::ANN, near).await;
+    assert!(
+        state.world.essence_drop(near).is_none(),
+        "two tiles is near"
+    );
+    portals::sent(&mut rx);
+    double_click(&mut state, portals::ANN, next).await;
+    let shown = portals::sent(&mut rx);
+    assert!(
+        told(&shown, portals::ANN, "no room for another"),
+        "{shown:?}"
+    );
+    // Nobody absorbs what another already holds.
+    double_click(&mut state, portals::ANN, near).await;
+    assert_eq!(state.world.held_essences(ann).map(|held| held.len()), Ok(1));
+
+    // Bob is knocked out beside an essence.
+    portals::run(
+        &mut state,
+        GameCommand::Strike {
+            attacker: ann,
+            defender: bob,
+            damage: 10_000,
+        },
+    )?;
+    assert!(state.world.downed(bob).is_some());
+    portals::sent(&mut rx);
+    double_click(&mut state, portals::BOB, next).await;
+    let shown = portals::sent(&mut rx);
+    assert!(told(&shown, portals::BOB, "knocked out"), "{shown:?}");
+    assert!(state.world.essence_drop(next).is_some());
+    Ok(())
+}
+
+/// An essence picked up first is absorbed out of the pack, and leaves the open pack's window.
+#[tokio::test]
+async fn an_essence_in_the_pack_is_absorbed() -> Result<(), String> {
+    let (mut state, mut rx, ann, _) = below().await?;
+    let drop = essence(&mut state, uo_ecsr::EssenceColor::Yellow, 2, 1)?;
+    let (pack, _) = state.backpack_of(ann).ok_or("a pack")?;
+    let session = state.sessions.entry(portals::ANN).or_default();
+    session.open_containers.insert(pack);
+    for command in [
+        GameCommand::LiftItem {
+            mobile: ann,
+            item: drop,
+            amount: None,
+        },
+        GameCommand::DropItem {
+            mobile: ann,
+            item: drop,
+            target: uo_ecsr::DropTarget::Container {
+                container: pack,
+                pos: None,
+            },
+        },
+    ] {
+        portals::run(&mut state, command)?;
+    }
+    portals::sent(&mut rx);
+
+    // It is Ann's: Bob cannot take it out of her pack.
+    double_click(&mut state, portals::BOB, drop).await;
+    assert!(state.world.essence_drop(drop).is_some());
+
+    double_click(&mut state, portals::ANN, drop).await;
+    assert_eq!(state.world.held_essences(ann).map(|held| held.len()), Ok(1));
+    let shown = portals::sent(&mut rx);
+    assert!(shown.contains(&(portals::ANN, ServerPacket::RemoveEntity { serial: drop })));
+    assert!(
+        shown.iter().any(|(to, packet)| *to == portals::ANN
+            && matches!(packet, ServerPacket::MobileStatus { serial, .. } if *serial == ann)),
+        "what it gives shows on the status bar"
+    );
+    Ok(())
+}
+
+/// Absorbing out of an innocent's corpse is looting, as lifting out of it is.
+#[tokio::test]
+async fn absorbing_out_of_an_innocents_corpse_is_looting() -> Result<(), String> {
+    let (mut state, _rx, ann, bob) = portals::plaza().await?;
+    let drop = essence(&mut state, uo_ecsr::EssenceColor::Green, 2, 0)?;
+    let (facet, at) = state.config.spawn;
+    let prey = goblin(&mut state, 1)?;
+    for mobile in [prey, ann] {
+        let to = GameCommand::Teleport {
+            mobile,
+            facet,
+            to: at,
+        };
+        portals::run(&mut state, to)?;
+    }
+    let strike = GameCommand::Strike {
+        attacker: ann,
+        defender: prey,
+        damage: 10,
+    };
+    let corpse = portals::run(&mut state, strike)?.ok_or("a corpse")?;
+    // As if it were Bob's, who fell innocent.
+    state.law.corpse_fell(&state.world, bob, corpse, state.tick);
+    let stowed = state.world.put_in_container(drop, corpse);
+    stowed.map_err(|e| e.to_string())?;
+
+    assert!(!state.law.is_criminal(ann, state.tick));
+    double_click(&mut state, portals::ANN, drop).await;
+    assert_eq!(state.world.held_essences(ann).map(|held| held.len()), Ok(1));
+    assert!(state.law.is_criminal(ann, state.tick));
+    Ok(())
+}

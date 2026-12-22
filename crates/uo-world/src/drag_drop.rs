@@ -91,10 +91,7 @@ impl ShardState {
             ..
         } = from
         {
-            let corpse = self.outermost_container(container);
-            if let Some(act) = self.law.loot(&self.world, mobile, corpse, self.tick) {
-                self.after_act(mobile, act, None).await;
-            }
+            self.took_from(mobile, container).await;
         }
         match from {
             ClaimControl::OnGround {
@@ -115,6 +112,15 @@ impl ShardState {
         }
         if weight::carried(&self.world, mobile) != carried_before {
             self.send_status(session, mobile, mobile).await;
+        }
+    }
+
+    /// The law weighs that `taker` took something out of `container`, which lies on the ground:
+    /// it may be a corpse.
+    pub(crate) async fn took_from(&mut self, taker: Serial, container: Serial) {
+        let corpse = self.outermost_container(container);
+        if let Some(act) = self.law.loot(&self.world, taker, corpse, self.tick) {
+            self.after_act(taker, act, None).await;
         }
     }
 

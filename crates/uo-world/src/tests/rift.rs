@@ -368,6 +368,34 @@ async fn the_citadel_waits_for_its_essence_to_be_taken() -> Result<(), String> {
     Ok(())
 }
 
+/// Absorbing the Guardian Essence where it lies takes it too: the citadel sends Ann back.
+#[tokio::test]
+async fn the_citadel_ends_once_its_essence_is_absorbed() -> Result<(), String> {
+    let (mut state, _rx, ann, _, _) = offered().await?;
+    enter(&mut state, ann).await?;
+    let to = slay(&mut state, ann).await?;
+    let essence = essence_at(&state, to).ok_or("the Guardian Essence")?;
+    let facet = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    let beside = GameCommand::Teleport {
+        mobile: ann,
+        facet,
+        to,
+    };
+    run(&mut state, beside)?;
+    super::portals::progress(&mut state, ann, |p| p.soul_power = 100)?;
+    let click = ClientPacket::DoubleClick {
+        serial: essence,
+        paperdoll: false,
+    };
+    state
+        .handle_packet(ANN, ClientVersion::default(), click)
+        .await;
+    assert!(state.world.essence_drop(essence).is_none(), "absorbed");
+    state.run_tick(0.05).await;
+    assert_eq!(stands(&state, ann), Some(FLOOR1_HOME));
+    Ok(())
+}
+
 /// An essence nobody takes holds the citadel only until it fades, and whoever logs in there
 /// later is not left behind.
 #[tokio::test]
