@@ -96,8 +96,8 @@ Each leaf uses the same fields:
 
 ### 1.5 Capabilities
 
-- **Now:** `crates/uo-types/src/capabilities.rs`: a `u32` bitset exchanged once after `0x91` as `0xBF 0x4E54` (RFC-0017 §3, which names the bits). The shard uses `body_scale` and `miasma_grey` (`SHARD_CAPABILITIES`). A vanilla client gets no answer and keeps the vanilla limits.
-- **To decide:** how the ultimate-dream client announces fine movement (RFC-0031, open question 1).
+- **Now:** `crates/uo-types/src/capabilities.rs`: a `u32` bitset exchanged once after `0x91` as `0xBF 0x4E54` (RFC-0017 §3, which names the bits). The shard uses `body_scale` and `miasma_grey` (`SHARD_CAPABILITIES`). A client that announces nothing (the shard's headless tools) gets no answer and keeps the classic limits.
+- **To decide:** which bit is next; fine movement would need one (RFC-0031).
 
 ### 1.6 Session state
 

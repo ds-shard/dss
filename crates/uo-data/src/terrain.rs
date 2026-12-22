@@ -6,9 +6,7 @@
 //! writers ([`crate::write_map_mul`] and friends) serialise any source back to client files.
 
 use std::fmt;
-use std::path::Path;
 
-use crate::blob::Blob;
 use crate::error::DataError;
 use crate::map::{LAND_BLOCK_BYTES, LAND_BLOCK_SIDE, LandBlock, LandStore};
 use crate::statics::{StaticTile, StaticsStore};
@@ -148,20 +146,6 @@ impl FileTerrain {
             land,
             statics,
         }
-    }
-
-    /// Opens the `map{N}.mul`, `staidx{N}.mul` and `statics{N}.mul` of a facet of
-    /// `(width, height)` tiles.
-    pub(crate) fn open_mul(
-        (width, height): (u16, u16),
-        map: &Path,
-        staidx: &Path,
-        statics: &Path,
-    ) -> Result<Self, DataError> {
-        let blocks = u32::from(width) / LAND_BLOCK_SIDE * (u32::from(height) / LAND_BLOCK_SIDE);
-        let land = LandStore::mul(Blob::open(map)?, blocks)?;
-        let statics = StaticsStore::open(Blob::open(staidx)?, Blob::open(statics)?, blocks)?;
-        Ok(Self::new(width, height, land, statics))
     }
 
     fn index(&self, pos: BlockPos) -> Result<u32, DataError> {

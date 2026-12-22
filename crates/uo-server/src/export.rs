@@ -1,11 +1,11 @@
 //! `--export-maps <dir>`: writes the map files a client needs to walk the land the shard grows
 //! (Rafdonia, RFC-0033 §1), which its own files show as open sea.
 //!
-//! The land goes out as `map0LegacyMUL.uop` and `map0.mul`: ClassicUO and GUO read the first
-//! on a UOP install (one with a `MainMisc.uop`) and the second on an older one. The variants of
-//! facet 0 a stock install also holds (`map0xLegacyMUL.uop`, `staidx0x.mul`, `statics0x.mul`)
-//! need no line of their own: both clients show them only to a shard that sets bit `0x8000` of
-//! the character list flags (`0xA9`), and this one does not.
+//! The land goes out as `map0.mul`: `dss-client` reads an overridden one before the
+//! `map0LegacyMUL.uop` of its install (`MapLoader.cs`). The variants of facet 0 a stock install
+//! also holds (`map0xLegacyMUL.uop`, `staidx0x.mul`, `statics0x.mul`) need no line of their own:
+//! the client shows them only to a shard that sets bit `0x8000` of the character list flags
+//! (`0xA9`), and this one does not.
 
 use std::fs;
 use std::io::{self, ErrorKind};
@@ -78,8 +78,7 @@ fn export_maps(
     let facet = land
         .export_client_files(Facet::Felucca, &dir)
         .map_err(|err| err.to_string())?;
-    let mut files = facet.maps;
-    files.extend([facet.staidx, facet.statics]);
+    let files = vec![facet.map, facet.staidx, facet.statics];
 
     let mut list = format!("# Rafdonia grown from seed {seed}, by uo-server --export-maps\n");
     for file in &files {
@@ -240,7 +239,7 @@ mod tests {
         out
     }
 
-    /// Reads the list as both clients do (`UOFilesOverrideMap.cs`): `#` and `;` start a
+    /// Reads the list as the client does (`UOFilesOverrideMap.cs`): `#` and `;` start a
     /// comment, and a line counts when '=' splits it in exactly two.
     fn read_overrides(path: &Path) -> Result<Vec<(String, PathBuf)>, String> {
         let list = fs::read_to_string(path).map_err(text)?;
@@ -255,7 +254,7 @@ mod tests {
     }
 
     #[test]
-    fn a_client_walks_the_land_the_shard_grows_in_both_formats() -> Result<(), String> {
+    fn a_client_walks_the_land_the_shard_grows() -> Result<(), String> {
         let scratch = Scratch::new("export-maps")?;
         let install = scratch.install();
         let exported = export_maps(&scratch.0.join("new/maps"), Some(&install), Some(SEED))?;
@@ -264,69 +263,59 @@ mod tests {
         assert_eq!(exported.overrides, overrides);
         let listed = read_overrides(&overrides)?;
         let names: Vec<&str> = listed.iter().map(|(name, _)| name.as_str()).collect();
-        assert_eq!(
-            names,
-            [
-                "map0.mul",
-                "map0legacymul.uop",
-                "staidx0.mul",
-                "statics0.mul"
-            ]
-        );
+        assert_eq!(names, ["map0.mul", "staidx0.mul", "statics0.mul"]);
         assert!(listed.iter().map(|(_, path)| path).eq(&exported.files));
 
         let (shard, island) = open_rafdonia(&install, SEED).map_err(text)?;
         assert_eq!(exported.plaza, island.plaza());
-        for other_format in ["map0legacymul.uop", "map0.mul"] {
-            // What a client of one format sees: its own files, and the listed ones but the
-            // land of the other format.
-            let client = scratch.0.join(format!("without-{other_format}"));
-            fs::create_dir(&client).map_err(text)?;
-            let tiledata = install.join("tiledata.mul");
-            fs::hard_link(tiledata, client.join("tiledata.mul")).map_err(text)?;
-            for (name, path) in listed.iter().filter(|(name, _)| name != other_format) {
-                fs::hard_link(path, client.join(name)).map_err(text)?;
-            }
-            let client = open_client_data(&client).map_err(text)?;
+        // What the client sees: its own files, and the listed ones over them.
+        let client = scratch.0.join("client");
+        fs::create_dir(&client).map_err(text)?;
+        let tiledata = install.join("tiledata.mul");
+        fs::hard_link(tiledata, client.join("tiledata.mul")).map_err(text)?;
+        for (name, path) in &listed {
+            fs::hard_link(path, client.join(name)).map_err(text)?;
+        }
+        let client = open_client_data(&client).map_err(text)?;
 
-            let (west, north, east, south) = island.plaza_bounds();
-            let plaza = (north..=south).flat_map(|y| (west..=east).map(move |x| (x, y)));
-            let sample = (0..4096)
-                .step_by(37)
-                .flat_map(|y| (0..7168).step_by(41).map(move |x| (x, y)));
-            let (mut sea, mut dry, mut with_statics) = (0, 0, 0);
-            for (x, y) in plaza.chain(sample) {
-                let land = client.land(Facet::Felucca, x, y).map_err(text)?;
-                let statics = client.statics(Facet::Felucca, x, y).map_err(text)?;
-                assert_eq!(
-                    (land, &statics),
-                    (
-                        shard.land(Facet::Felucca, x, y).map_err(text)?,
-                        &shard.statics(Facet::Felucca, x, y).map_err(text)?
-                    ),
-                    "({x}, {y}) without {other_format}"
-                );
-                if (0xA8..=0xAB).contains(&land.id) {
-                    sea += 1;
-                } else {
-                    dry += 1;
-                }
-                with_statics += usize::from(!statics.is_empty());
-            }
-            assert!(
-                sea > 1000 && dry > 1000 && with_statics > 10,
-                "sampled {sea} sea tiles, {dry} dry ones, {with_statics} with statics"
+        let (west, north, east, south) = island.plaza_bounds();
+        let plaza = (north..=south).flat_map(|y| (west..=east).map(move |x| (x, y)));
+        let sample = (0..4096)
+            .step_by(37)
+            .flat_map(|y| (0..7168).step_by(41).map(move |x| (x, y)));
+        let (mut sea, mut dry, mut with_statics) = (0, 0, 0);
+        for (x, y) in plaza.chain(sample) {
+            let land = client.land(Facet::Felucca, x, y).map_err(text)?;
+            let statics = client.statics(Facet::Felucca, x, y).map_err(text)?;
+            assert_eq!(
+                (land, &statics),
+                (
+                    shard.land(Facet::Felucca, x, y).map_err(text)?,
+                    &shard.statics(Facet::Felucca, x, y).map_err(text)?
+                ),
+                "({x}, {y})"
             );
+            if (0xA8..=0xAB).contains(&land.id) {
+                sea += 1;
+            } else {
+                dry += 1;
+            }
+            with_statics += usize::from(!statics.is_empty());
+        }
+        assert!(
+            sea > 1000 && dry > 1000 && with_statics > 10,
+            "sampled {sea} sea tiles, {dry} dry ones, {with_statics} with statics"
+        );
 
-            // Eight steps in each direction from where characters are born.
-            for direction in (0..8).map(|wire| Direction::from_wire(wire).0) {
-                let mut at = island.plaza();
-                for _ in 0..8 {
-                    let step = client.resolve_step(Facet::Felucca, at, direction);
-                    at = step.map_err(text)?.position().ok_or_else(|| {
-                        format!("no step {direction:?} from {at:?} without {other_format}")
-                    })?;
-                }
+        // Eight steps in each direction from where characters are born.
+        for direction in (0..8).map(|wire| Direction::from_wire(wire).0) {
+            let mut at = island.plaza();
+            for _ in 0..8 {
+                let step = client.resolve_step(Facet::Felucca, at, direction);
+                at = step
+                    .map_err(text)?
+                    .position()
+                    .ok_or_else(|| format!("no step {direction:?} from {at:?}"))?;
             }
         }
         Ok(())
