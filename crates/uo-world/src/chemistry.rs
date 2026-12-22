@@ -134,9 +134,11 @@ impl ShardState {
                     self.undress_corpse(None, container, item).await;
                 }
                 // `run_trades` withdraws a lost offer from the partner's window alone, as after a
-                // lift. The owner's window shows it too, whether or not its pack is open.
+                // lift. The owner's window shows it too, even while its pack is closed.
                 if let Some(owner) = self.trades.offered_by(item)
                     && let Some(&session) = self.serial_to_session.get(&owner)
+                    && let Some(state) = self.sessions.get(&session)
+                    && !state.open_containers.contains(&container)
                 {
                     self.send_packet(session, ServerPacket::RemoveEntity { serial: item })
                         .await;

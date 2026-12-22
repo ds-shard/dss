@@ -260,26 +260,37 @@ async fn what_a_chest_burned_in_the_pack_held_shows_in_the_pack() -> Result<(), 
     Ok(())
 }
 
-/// An offer picked up off the ground shows in the trade window alone: Ann never opened her pack.
+/// An offer shows in the trade window whether or not its owner's pack is open, as when it was
+/// picked up off the ground. Either way each player loses it once.
 #[tokio::test]
 async fn what_burns_away_in_a_trade_leaves_its_owners_window() -> Result<(), String> {
-    let (mut state, mut rx, ann, bob) = plaza().await?;
-    state.ensure_backpack(ann);
-    let deed = lay(&mut state, "parchment", 0)?;
-    let lift = GameCommand::LiftItem {
-        mobile: ann,
-        item: deed,
-        amount: None,
-    };
-    run(&mut state, lift)?;
-    assert!(state.drop_into_trade(ANN, ann, deed, bob, (9, 9)).await);
-    burn(&mut state, deed)?;
-    sent(&mut rx);
+    for pack_open in [false, true] {
+        let (mut state, mut rx, ann, bob) = plaza().await?;
+        state.ensure_backpack(ann);
+        let (pack, _) = state.backpack_of(ann).ok_or("a pack")?;
+        if pack_open {
+            ann_opened(&mut state, pack);
+        }
+        let deed = lay(&mut state, "parchment", 0)?;
+        let lift = GameCommand::LiftItem {
+            mobile: ann,
+            item: deed,
+            amount: None,
+        };
+        run(&mut state, lift)?;
+        assert!(state.drop_into_trade(ANN, ann, deed, bob, (9, 9)).await);
+        burn(&mut state, deed)?;
+        sent(&mut rx);
 
-    state.run_chemistry().await;
-    state.run_trades().await;
-    let shown = sent(&mut rx);
-    assert_eq!((lost(&shown, ANN, deed), lost(&shown, BOB, deed)), (1, 1));
+        state.run_chemistry().await;
+        state.run_trades().await;
+        let shown = sent(&mut rx);
+        assert_eq!(
+            (lost(&shown, ANN, deed), lost(&shown, BOB, deed)),
+            (1, 1),
+            "pack open: {pack_open}"
+        );
+    }
     Ok(())
 }
 
