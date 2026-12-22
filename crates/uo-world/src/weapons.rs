@@ -263,16 +263,31 @@ pub(crate) fn weapon_of(graphic: u16) -> Option<Weapon> {
         .map(|index| WEAPONS[index].1)
 }
 
-/// The weapon `mobile` fights with: the first item on its one- or two-handed layer that is a
-/// weapon, or its bare hands ([`bare_hands`]).
-pub(crate) fn wielded(world: &EcsrWorld, mobile: Serial) -> Weapon {
-    world
+/// The weapon item `mobile` wields (if any) and its stats, including any bonus derived from its
+/// orthogonal [`uo_ecsr::MaterialProps`] and [`uo_ecsr::MaterialState`] (RFC-0006 Pillar B1).
+pub(crate) fn wielded_item(world: &EcsrWorld, mobile: Serial) -> (Option<Serial>, Weapon) {
+    let found = world
         .worn_items(mobile)
         .unwrap_or_default()
         .into_iter()
         .filter(|worn| matches!(worn.layer, Layer::OneHanded | Layer::TwoHanded))
-        .find_map(|worn| weapon_of(worn.graphic))
-        .unwrap_or_else(|| bare_hands(world, mobile))
+        .find_map(|worn| weapon_of(worn.graphic).map(|weapon| (worn.serial, weapon)));
+    let Some((serial, mut weapon)) = found else {
+        return (None, bare_hands(world, mobile));
+    };
+    if let Ok(Some(props)) = world.material_props(serial) {
+        let state = world.material_state(serial).ok().flatten();
+        let bonus = crate::metal_tiers::material_damage_bonus(&props, state.as_ref());
+        weapon.min_damage = weapon.min_damage.saturating_add(bonus);
+        weapon.max_damage = weapon.max_damage.saturating_add(bonus);
+    }
+    (Some(serial), weapon)
+}
+
+/// The weapon `mobile` fights with: the first item on its one- or two-handed layer that is a
+/// weapon, or its bare hands ([`bare_hands`]).
+pub(crate) fn wielded(world: &EcsrWorld, mobile: Serial) -> Weapon {
+    wielded_item(world, mobile).1
 }
 
 /// [`FISTS`], with the damage range of a creature whose spawn rule gives one (RFC-0023 §11).
