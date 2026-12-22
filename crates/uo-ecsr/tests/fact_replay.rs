@@ -547,8 +547,15 @@ fn step(
             // (RFC-0033): components and non-fragmenting pairs to prefabs.
             let now = u64::try_from(rng.below(4_000)).unwrap_or(0);
             let species = rng.pick(&["Human", "IronLongsword", "NoSuchPrefab"]);
-            match rng.below(8) {
+            match rng.below(9) {
                 7 => w.enlist_explorer(mobile).is_ok(),
+                8 => {
+                    let amount = rng.pick(&[0u16, 5, 20]);
+                    let before = w.explorer_progress(mobile).map(|p| p.soul_power).ok();
+                    w.restore_soul_power(mobile, amount)
+                        .ok()
+                        .is_some_and(|after| Some(after) != before)
+                }
                 0 => {
                     let cause = rng.pick(&[None, Some(mobile2)]);
                     let wake = now + u64::try_from(rng.below(1_000)).unwrap_or(0);
