@@ -19,6 +19,7 @@ use crate::terrain::{
 };
 use crate::tiledata::TileData;
 use crate::uop::{UopArchive, UopFile};
+use crate::writer::{ExportedFacet, MapFormat, export_facet};
 
 /// Decoded land blocks kept per facet (a block is 8×8 tiles; 4096 blocks ≈ 0.8 MiB).
 pub const DEFAULT_BLOCK_CACHE_SIZE: usize = 4096;
@@ -310,6 +311,19 @@ impl ClientData {
         Ok(FacetTerrain {
             data: self.facet(facet)?,
         })
+    }
+
+    /// Writes `facet` as the shard sees it, edits included, into `dir` as the files of a
+    /// client: [`crate::export_facet`] in [`MapFormat::Both`].
+    ///
+    /// # Errors
+    /// The facet is not loaded, or a file cannot be created or written.
+    pub fn export_client_files(
+        &self,
+        facet: Facet,
+        dir: &Path,
+    ) -> Result<ExportedFacet, DataError> {
+        export_facet(&self.terrain(facet)?, dir, facet.id(), MapFormat::Both)
     }
 
     /// Sets the land cell of tile `(x, y)` in the facet's overlay (the base is never mutated).

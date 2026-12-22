@@ -17,7 +17,9 @@ port = 2593
 # on the tiledata and Trammel map of data_dir. New characters are born on its Dimensional Plaza; the grey
 # miasma round its coast dims the light of whoever walks in. Without a [[creatures]] or
 # [[guarded]] key the island starts with no creatures and no guards (the built-in ones belong
-# to Britain). `--rafdonia <seed>` on the command line does the same.
+# to Britain). `--rafdonia <seed>` on the command line does the same. A client shows open sea
+# there until it has the island's map files, which `uo-server --export-maps <dir>` writes
+# ("Play Rafdonia with a client" in README.md).
 # rafdonia_seed = 24301
 
 # SQLite world database: loaded at boot, autosaved, saved on shutdown. Omit for no persistence.
