@@ -234,7 +234,7 @@ impl ShardState {
         // Weighed before it lands, as a swing is: a creature struck dead is gone, and its
         // master's loss with it.
         if let Some(target) = cast.target
-            && target_hits_before > 0
+            && self.world.essence_can_reach(target)
         {
             self.harm(explorer, target).await;
         }
@@ -265,30 +265,31 @@ impl ShardState {
             .as_ref()
             .map_or(caster_before.pos, |snap| snap.pos);
 
-        if color == EssenceColor::Yellow {
-            self.emit_graphical_effect(
-                &caster_before,
+        // A bolt has no path: it falls on its source, the one struck, for those who see it.
+        let (origin, effect) = if color == EssenceColor::Yellow {
+            let struck = target_before.as_ref().unwrap_or(&caster_before);
+            (
+                struck,
                 VisualEffect {
                     kind: EffectKind::Lightning,
-                    source: explorer,
-                    target: dest_serial,
+                    source: dest_serial,
+                    target: Serial::ZERO,
                     item_id: 0,
-                    from: caster_before.pos,
+                    from: dest_pos,
                     to: dest_pos,
                     speed: 0,
-                    duration: 10,
-                    fixed_direction: true,
+                    duration: 0,
+                    fixed_direction: false,
                     explode: false,
                 },
             )
-            .await;
         } else {
             let kind = if essence_active_is_utility(color, cast.active_slot) {
                 EffectKind::FixedTarget
             } else {
                 EffectKind::Moving
             };
-            self.emit_hued_effect(
+            (
                 &caster_before,
                 VisualEffect {
                     kind,
@@ -302,13 +303,11 @@ impl ShardState {
                     fixed_direction: true,
                     explode: kind == EffectKind::Moving,
                 },
-                hue,
-                0,
             )
-            .await;
-        }
+        };
+        self.emit_hued_effect(origin, effect, hue, 0).await;
 
-        // Sync `0x11` status after spending SoulPower (and any heal or recoil).
+        // `0x11`: the hits and stamina a heal or a recoil changed.
         if let Some(&session) = self.serial_to_session.get(&explorer) {
             self.send_status(session, explorer, explorer).await;
         }
@@ -358,6 +357,9 @@ impl ShardState {
             }
         }
 
+        if caster_before.poisoned && self.world.poison_of(explorer).is_none() {
+            self.show_poison(explorer).await;
+        }
         let caster_hits_after = self.world.vitals_of(explorer).map(|v| v.hits).unwrap_or(0);
         if caster_hits_after != caster_hits_before
             && let Ok(caster_after) = self.world.mobile_snapshot(explorer)

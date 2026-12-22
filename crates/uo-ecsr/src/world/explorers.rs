@@ -200,7 +200,8 @@ pub enum DungeonRefusal {
         /// The essence.
         essence: Serial,
     },
-    /// The target cannot be hit by an essence active (dead, permadead, or has no hits left).
+    /// The target cannot be hit by an essence active (dead, permadead, with no hits left,
+    /// or logged out).
     #[error("{target} cannot be targeted by {explorer}'s essence")]
     EssenceCastInvalidTarget {
         /// The explorer.

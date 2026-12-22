@@ -1,7 +1,7 @@
 //! Visual effect wire packets: `0x70` (28 bytes) and `0xC0` (36 bytes, hued/render mode).
 //!
-//! Verified against ModernUO `GraphicalEffect.cs` and `HuedEffect.cs` and ClassicUO
-//! `PacketHandlers.cs` (both fixed-length big-endian in `crates/uo-types/src/packet_table.rs`).
+//! Verified against ModernUO `OutgoingEffectPackets.cs` and ClassicUO `PacketHandlers.cs`
+//! (both fixed-length big-endian in `crates/uo-types/src/packet_table.rs`).
 
 use uo_types::{Point3D, Serial};
 
@@ -12,7 +12,8 @@ use crate::codec::{PacketReader, PacketWriter, ProtocolError};
 pub enum EffectKind {
     /// Moving projectile traveling from `source`/`from` to `target`/`to` (`0x00`).
     Moving,
-    /// Lightning strike at `target` (`0x01`).
+    /// Lightning striking `source`, at `from` (`0x01`): the client reads neither `target` nor
+    /// `to`, so the mobile struck is the source (ModernUO `CreateBoltEffect`).
     Lightning,
     /// Fixed visual effect at world coordinates `from` (`0x02`).
     FixedPos,
@@ -193,6 +194,32 @@ mod tests {
         assert_eq!(
             decode_server_packet(&wire, ClientVersion::DEFAULT_CLASSIC_UO).expect("decode 0x70"),
             pkt
+        );
+    }
+
+    /// Bytes written by hand from ClassicUO `PacketHandlers.GraphicEffect`, so two fields
+    /// swapped in both our reader and our writer do not pass.
+    #[test]
+    fn graphical_effect_0x70_bytes_are_the_clients() {
+        let packet = ServerPacket::GraphicalEffect(VisualEffect {
+            kind: EffectKind::FixedTarget,
+            source: Serial::new(0x0102_0304),
+            target: Serial::new(0x0506_0708),
+            item_id: 0x36D4,
+            from: Point3D::new(0x1112, 0x1314, -3),
+            to: Point3D::new(0x2122, 0x2324, 4),
+            speed: 7,
+            duration: 10,
+            fixed_direction: true,
+            explode: false,
+        });
+        let expected = [
+            0x70, 0x03, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x36, 0xD4, 0x11, 0x12,
+            0x13, 0x14, 0xFD, 0x21, 0x22, 0x23, 0x24, 0x04, 0x07, 0x0A, 0x00, 0x00, 0x01, 0x00,
+        ];
+        assert_eq!(
+            encode_server_packet(&packet).expect("encode 0x70").as_ref(),
+            expected
         );
     }
 

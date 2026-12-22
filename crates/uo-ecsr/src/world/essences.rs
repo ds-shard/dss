@@ -426,6 +426,18 @@ impl EcsrWorld {
         bonus
     }
 
+    /// Whether `who` can be the target of an essence active: alive, with hits left, and not a
+    /// character whose player is logged out (it stays in the world, out of every fight).
+    #[must_use]
+    pub fn essence_can_reach(&self, who: Serial) -> bool {
+        self.dead(who).is_none()
+            && self.permadead(who).is_none()
+            && self.vitals_of(who).is_ok_and(|vitals| vitals.hits > 0)
+            && self
+                .player_character(who)
+                .is_none_or(|character| character.online)
+    }
+
     /// `explorer` casts active slot `active_slot` (`0..4`) of held `essence` at tick `now`
     /// (RFC-0033 §3.1). Validates all preconditions before mutating world state.
     ///
@@ -478,10 +490,7 @@ impl EcsrWorld {
             let who = target.unwrap_or(explorer);
             if who != explorer {
                 let target_snap = self.mobile_snapshot(who)?;
-                if self.dead(who).is_some()
-                    || self.permadead(who).is_some()
-                    || self.vitals_of(who)?.hits == 0
-                {
+                if !self.essence_can_reach(who) {
                     return Err(DungeonRefusal::EssenceCastInvalidTarget {
                         explorer,
                         target: who,
@@ -508,10 +517,7 @@ impl EcsrWorld {
             if target_snap.notoriety == Notoriety::Invulnerable {
                 return Err(EcsrError::Invulnerable(who));
             }
-            if self.dead(who).is_some()
-                || self.permadead(who).is_some()
-                || self.vitals_of(who)?.hits == 0
-            {
+            if !self.essence_can_reach(who) {
                 return Err(DungeonRefusal::EssenceCastInvalidTarget {
                     explorer,
                     target: who,

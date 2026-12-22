@@ -374,12 +374,20 @@ async fn floor1_essence_combat_loop_casts_effects_interrupts_and_replays() -> Re
     Ok(())
 }
 
-/// Two players two tiles apart in Felucca, under its law: Ann, an explorer who holds a fully
-/// tamed (so never drifting) green essence and fights Bob, and Bob, no explorer.
+/// [`duel`] with a green essence, for the tests that read no packet.
 async fn ann_casting_at_bob() -> Result<(ShardState, Serial, Serial), String> {
+    let (state, _, ann, bob) = duel(uo_ecsr::EssenceColor::Green).await?;
+    Ok((state, ann, bob))
+}
+
+/// Two players two tiles apart in Felucca, under its law: Ann, an explorer who holds a fully
+/// tamed (so never drifting) essence of `color` and fights Bob, and Bob, no explorer.
+async fn duel(
+    color: uo_ecsr::EssenceColor,
+) -> Result<(ShardState, mpsc::Receiver<NetCommand>, Serial, Serial), String> {
     let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
     let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
-    let (tx, _rx) = mpsc::channel(4_096);
+    let (tx, rx) = mpsc::channel(4_096);
     let mut state = ShardState::new(
         ShardConfig {
             explorers: true,
@@ -436,10 +444,10 @@ async fn ann_casting_at_bob() -> Result<(ShardState, Serial, Serial), String> {
     run(
         &mut state,
         GameCommand::DefineEssence {
-            name: "Essence_Goblin_Green".to_string(),
+            name: "Essence_Of_Ann".to_string(),
             props: uo_ecsr::EssenceProps {
                 grade: 9,
-                color: uo_ecsr::EssenceColor::Green,
+                color,
                 is_guardian: false,
                 passive_id: 1,
                 active_ids: [1, 0, 0, 0],
@@ -452,7 +460,7 @@ async fn ann_casting_at_bob() -> Result<(ShardState, Serial, Serial), String> {
     let essence = run(
         &mut state,
         GameCommand::SpawnEssenceDrop {
-            prefab: "Essence_Goblin_Green".to_string(),
+            prefab: "Essence_Of_Ann".to_string(),
             facet,
             pos: at,
             expires_tick: 10_000,
@@ -481,7 +489,7 @@ async fn ann_casting_at_bob() -> Result<(ShardState, Serial, Serial), String> {
             target: Some(bob),
         },
     )?;
-    Ok((state, ann, bob))
+    Ok((state, rx, ann, bob))
 }
 
 /// Ann says "essence 0" and the wind-up runs out. Only the casts run, so nothing else that a
@@ -630,6 +638,76 @@ async fn an_essence_cast_slips_bandages_and_ends_hiding() -> Result<(), String> 
         Some(1),
         "Bob's fingers slip"
     );
+    Ok(())
+}
+
+/// Every packet sent so far.
+fn sent(rx: &mut mpsc::Receiver<NetCommand>) -> Vec<ServerPacket> {
+    let mut packets = Vec::new();
+    while let Ok(command) = rx.try_recv() {
+        if let NetCommand::Send { packet, .. } = command {
+            packets.push(packet);
+        }
+    }
+    packets
+}
+
+#[tokio::test]
+async fn a_yellow_essence_bolt_falls_on_its_target() -> Result<(), String> {
+    let (mut state, mut rx, ann, bob) = duel(uo_ecsr::EssenceColor::Yellow).await?;
+    cast_essence(&mut state, ann).await;
+    let at = state.world.mobile_snapshot(bob).map(|b| b.pos);
+    let bolts: Vec<_> = sent(&mut rx)
+        .into_iter()
+        .filter_map(|packet| match packet {
+            ServerPacket::HuedEffect { effect, .. }
+                if effect.kind == uo_protocol::EffectKind::Lightning =>
+            {
+                Some(effect)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(bolts.len(), 2, "each of the two sees it");
+    for bolt in bolts {
+        assert_eq!(bolt.source, bob, "the client strikes the source");
+        assert_eq!(Ok(bolt.from), at);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_blue_essence_cure_clears_the_poisoned_bar() -> Result<(), String> {
+    let (mut state, mut rx, ann, bob) = duel(uo_ecsr::EssenceColor::Blue).await?;
+    assert!(state.poison_mobile(bob, ann, 0).await, "Ann is poisoned");
+    sent(&mut rx);
+    cast_essence(&mut state, ann).await;
+    assert_eq!(state.world.poison_of(ann), None, "cured");
+    assert!(
+        sent(&mut rx).iter().any(|packet| matches!(
+            packet,
+            ServerPacket::Healthbar { serial, value: 0, .. } if *serial == ann
+        )),
+        "and shown so"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn no_essence_strikes_a_character_whose_player_logged_out() -> Result<(), String> {
+    let (mut state, ann, bob) = ann_casting_at_bob().await?;
+    let full = hits(&state, bob);
+    let soul = state.world.explorer_progress(ann).map(|p| p.soul_power);
+    state.handle_disconnect(SessionId(43)).await;
+    assert_eq!(state.world.combatant(ann), Some(bob), "still her foe");
+    cast_essence(&mut state, ann).await;
+    assert!(full > 0 && hits(&state, bob) == full, "nothing lands");
+    assert_eq!(
+        state.world.explorer_progress(ann).map(|p| p.soul_power),
+        soul,
+        "and nothing is spent"
+    );
+    assert!(!state.law.is_criminal(ann, state.tick), "nor is it a crime");
     Ok(())
 }
 
