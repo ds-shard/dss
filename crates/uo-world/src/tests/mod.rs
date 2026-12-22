@@ -22,6 +22,7 @@ mod persistence;
 mod pets;
 mod physical_verbs;
 mod planned;
+mod portals;
 mod session;
 mod sky;
 mod status;

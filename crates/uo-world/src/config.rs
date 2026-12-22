@@ -92,6 +92,21 @@ pub struct ShardConfig {
     /// provisional numbers). `false` by default, so a character dies and rises at an ankh as
     /// before (RFC-0023 §6).
     pub explorers: bool,
+    /// Where the Labyrinth's portals stand (RFC-0033 §2.2): with it, the shard opens a new
+    /// cycle whenever none is running, and a player who steps onto an open portal goes down
+    /// to the first floor. `None` by default: no cycles.
+    pub labyrinth: Option<LabyrinthPlaza>,
+}
+
+/// The plaza tiles where each cycle's portals stand (RFC-0033 §2.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LabyrinthPlaza {
+    /// The plaza's facet.
+    pub facet: Facet,
+    /// Where the Blue portal stands, and where the expelled come back.
+    pub blue_at: Point3D,
+    /// Where the Red portal stands.
+    pub red_at: Point3D,
 }
 
 impl Default for ShardConfig {
@@ -120,6 +135,7 @@ impl Default for ShardConfig {
             sky: SkyConfig::default(),
             tester_box: None,
             explorers: false,
+            labyrinth: None,
         }
     }
 }

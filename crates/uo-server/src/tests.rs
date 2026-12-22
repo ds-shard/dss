@@ -240,6 +240,24 @@ fn rafdonia_starts_without_britain() -> Result<(), String> {
 }
 
 #[test]
+fn rafdonia_plays_explorers_with_portals_a_priest_and_an_innkeeper() {
+    let mut config = uo_world::ShardConfig::default();
+    let plaza = Point3D::new(1200, 1200, 0);
+    crate::defaults::play_rafdonia_plaza(&mut config, plaza);
+    assert!(config.explorers);
+    assert_eq!(
+        config.labyrinth,
+        Some(uo_world::LabyrinthPlaza {
+            facet: Facet::Felucca,
+            blue_at: Point3D::new(1197, 1200, 0),
+            red_at: Point3D::new(1203, 1200, 0),
+        })
+    );
+    let roles: Vec<_> = config.npcs.iter().map(|npc| npc.role).collect();
+    assert_eq!(roles, [Some(NpcRole::Priest), Some(NpcRole::Innkeeper)]);
+}
+
+#[test]
 fn the_example_config_parses() -> Result<(), String> {
     let file = FileConfig::parse(
         include_str!("../../../uo-server.example.toml"),

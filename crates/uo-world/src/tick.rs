@@ -212,6 +212,7 @@ impl ShardState {
         self.run_executions().await;
         self.run_essence_casts().await;
         self.run_rests().await;
+        self.run_labyrinth().await;
         self.metrics.lap("combat", &mut lap);
         self.run_regen().await;
         self.metrics.lap("regen", &mut lap);
@@ -235,7 +236,7 @@ impl ShardState {
         // The systems plan for the tick their commands are applied at (`CommandRules::tick`).
         self.world.progress(self.tick.saturating_add(1), dt_secs);
         self.metrics.lap("progress", &mut lap);
-        self.run_planned();
+        self.run_planned().await;
         self.metrics.lap("planned", &mut lap);
         self.tick += 1;
         self.flush_tick();
@@ -244,10 +245,23 @@ impl ShardState {
     }
 
     /// Applies what the Flecs systems planned during `progress` (RFC-0033 §4.3), in the
-    /// serial order they come in, each through [`Self::apply_command`] so it is logged.
-    pub(crate) fn run_planned(&mut self) {
+    /// serial order they come in, each through [`Self::apply_command`] so it is logged. The
+    /// players a floor's expulsion moved are shown where they arrive, and the portals it took
+    /// away leave the plaza's screens.
+    pub(crate) async fn run_planned(&mut self) {
         for command in self.world.drain_pending_commands() {
-            let _ = self.apply_command(command);
+            let (expelled, portals) = match &command {
+                GameCommand::ExpelFloor { facet, .. } => {
+                    (self.players_on(*facet), self.portals_standing())
+                }
+                _ => (Vec::new(), Vec::new()),
+            };
+            if self.apply_command(command).is_ok() {
+                self.hide_fallen_portals(portals).await;
+                for leaving in expelled {
+                    self.show_expelled(leaving).await;
+                }
+            }
         }
     }
 

@@ -107,7 +107,17 @@ impl ShardState {
                 )
                 .await;
 
-                if let Some(teleporter) = teleporters::at(snapshot.facet, snapshot.pos) {
+                // A turn is a move too, and whom a floor expels stands where a portal opens.
+                if pos_before.map(|(_, pos)| pos) != Some(snapshot.pos)
+                    && self
+                        .take_portal(session, serial, &snapshot, &in_view_before, &items_before)
+                        .await
+                {
+                    return;
+                }
+                if self.britannia_travels()
+                    && let Some(teleporter) = teleporters::at(snapshot.facet, snapshot.pos)
+                {
                     self.take_teleporter(
                         session,
                         serial,
@@ -171,6 +181,22 @@ impl ShardState {
             warn!(?session, %serial, ?err, "teleport refused");
             return false;
         }
+        self.show_arrival(session, serial, from, in_view_before, items_before)
+            .await
+    }
+
+    /// Shows `serial`'s player and everyone around where a command just moved it from `from`:
+    /// the map change, the player redrawn, the mobiles and items in view, light, music and
+    /// weather. `in_view_before` and `items_before` are from before the move. A client forgets
+    /// every mobile when its map changes, so whoever came along from the same view is new to it.
+    pub(crate) async fn show_arrival(
+        &mut self,
+        session: SessionId,
+        serial: Serial,
+        from: Option<(Facet, Point3D)>,
+        in_view_before: &BTreeSet<Serial>,
+        items_before: &BTreeSet<Serial>,
+    ) -> bool {
         let snapshot = match self.world.mobile_snapshot(serial) {
             Ok(snapshot) => snapshot,
             Err(err) => {
@@ -188,7 +214,13 @@ impl ShardState {
             .await;
         }
         self.send_draw_game_player(session, &snapshot).await;
-        self.announce_move(serial, in_view_before).await;
+        if from.map(|(facet, _)| facet) == Some(snapshot.facet) {
+            self.announce_move(serial, in_view_before).await;
+        } else {
+            let here = self.others_in_view(&snapshot);
+            let left_behind = in_view_before.difference(&here).copied().collect();
+            self.announce_move(serial, &left_behind).await;
+        }
         self.close_bank_if_far(session, serial).await;
         self.refresh_items_in_view(session, items_before, &snapshot)
             .await;
