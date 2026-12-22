@@ -139,7 +139,11 @@ pub(crate) fn pile_weight(stack: &ItemStack) -> u32 {
     let amount = u32::from(stack.amount.max(1));
     if is_gold(stack) {
         (amount * 2).div_ceil(100)
-    } else if stack.item_type.as_deref() == Some(smelting::INGOT) {
+    } else if stack
+        .item_type
+        .as_deref()
+        .is_some_and(|t| t == smelting::INGOT || crate::metal_tiers::tier_for_ingot(t).is_some())
+    {
         amount.div_ceil(10)
     } else {
         u32::from(stack.weight) * amount

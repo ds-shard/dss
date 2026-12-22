@@ -93,6 +93,7 @@ pub(crate) enum CommandKind {
     CountSpeciesKill = 305,
     AwardAchievement = 306,
     EnlistExplorer = 307,
+    RestoreSoulPower = 308,
     StartLabyrinthCycle = 310,
     SetPortalState = 311,
     EnterPortal = 312,
@@ -103,8 +104,11 @@ pub(crate) enum CommandKind {
     AdvanceEssenceTaming = 323,
     RemoveEssence = 324,
     DefineMagicStone = 325,
+    CastEssenceActive = 326,
     InspectFragmentStone = 330,
     ChargeFragmentStone = 331,
+    SetBodyScale = 350,
+    PerformAction = 351,
 }
 
 impl CommandKind {
@@ -138,6 +142,7 @@ impl CommandKind {
             GameCommand::CountSpeciesKill { .. } => Self::CountSpeciesKill,
             GameCommand::AwardAchievement { .. } => Self::AwardAchievement,
             GameCommand::EnlistExplorer { .. } => Self::EnlistExplorer,
+            GameCommand::RestoreSoulPower { .. } => Self::RestoreSoulPower,
             GameCommand::StartLabyrinthCycle { .. } => Self::StartLabyrinthCycle,
             GameCommand::SetPortalState { .. } => Self::SetPortalState,
             GameCommand::EnterPortal { .. } => Self::EnterPortal,
@@ -148,6 +153,7 @@ impl CommandKind {
             GameCommand::AdvanceEssenceTaming { .. } => Self::AdvanceEssenceTaming,
             GameCommand::RemoveEssence { .. } => Self::RemoveEssence,
             GameCommand::DefineMagicStone { .. } => Self::DefineMagicStone,
+            GameCommand::CastEssenceActive { .. } => Self::CastEssenceActive,
             GameCommand::InspectFragmentStone { .. } => Self::InspectFragmentStone,
             GameCommand::ChargeFragmentStone { .. } => Self::ChargeFragmentStone,
             GameCommand::Tire { .. } => Self::Tire,
@@ -207,6 +213,8 @@ impl CommandKind {
             GameCommand::SeverEntanglement { .. } => Self::SeverEntanglement,
             GameCommand::PerturbMirror { .. } => Self::PerturbMirror,
             GameCommand::StepMirrorPhase { .. } => Self::StepMirrorPhase,
+            GameCommand::SetBodyScale { .. } => Self::SetBodyScale,
+            GameCommand::PerformAction { .. } => Self::PerformAction,
         }
     }
 
@@ -299,6 +307,7 @@ impl CommandKind {
             305 => Self::CountSpeciesKill,
             306 => Self::AwardAchievement,
             307 => Self::EnlistExplorer,
+            308 => Self::RestoreSoulPower,
             310 => Self::StartLabyrinthCycle,
             311 => Self::SetPortalState,
             312 => Self::EnterPortal,
@@ -309,9 +318,25 @@ impl CommandKind {
             323 => Self::AdvanceEssenceTaming,
             324 => Self::RemoveEssence,
             325 => Self::DefineMagicStone,
+            326 => Self::CastEssenceActive,
             330 => Self::InspectFragmentStone,
             331 => Self::ChargeFragmentStone,
+            350 => Self::SetBodyScale,
+            351 => Self::PerformAction,
             _ => return None,
         })
     }
+}
+
+/// Parses a stored command outcome string (`"ok"` or a [`uo_ecsr::CommandRejection`] code).
+pub(super) fn parse_result(
+    code: &str,
+    context: super::OpContext,
+) -> Result<Result<(), uo_ecsr::CommandRejection>, crate::error::DbError> {
+    if code == super::RESULT_OK {
+        return Ok(Ok(()));
+    }
+    uo_ecsr::CommandRejection::parse(code)
+        .map(Err)
+        .ok_or_else(|| context.error(format_args!("unknown command result {code:?}")))
 }

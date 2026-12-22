@@ -4,6 +4,8 @@
 
 * **Amends:** [RFC-0009](0009-terrain-cells-biomes.md) §3 (células de 8×8 em Rafdonia), [RFC-0023](0023-combat-and-death.md) §6 e §8 (3 cargas de desmaio e morte permanente no lugar de fantasmas ressuscitados em Ankh; Pedras e essências como saque), [RFC-0024](0024-a-world-to-walk.md) §1, §2, §5 e §6 (Rafdonia e os andares do Labirinto no lugar de Felucca e Trammel; o relógio e a luz do Labirinto; portais Azul, Vermelho e de descida), [RFC-0025](0025-gold-stacks-weight-bank.md) §3 (Pedras Mágicas como moeda; cofres físicos além do banco), [RFC-0026](0026-people-and-vendors.md) §5 (sem fantasmas, o Sacerdote do Templo recupera cargas de desmaio), [RFC-0027](0027-notoriety-and-guards.md) §3 e §5 (guardas e notoriedade automática só em Rafdonia)
 
+* **Amended by:** [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §1 e §8 (andares 1–5 usam manifesto declarativo + síntese determinística + regeneração cíclica; Rafdonia e andares 6+ regeneram continuamente)
+
 * **Owner:** `uo-ecsr` (componentes D&S, queries cacheadas, observers, `CommandQueue`), `uo-world` (ciclo de portais, desmaio/permadeath, planners síncronos, refatoração de módulos), `uo-db` (novos `CommandKind`s, leitura forense via Pedra-Fragmento), `uo-data` (ilha de Rafdonia + borda de miasma), `uo-protocol` (`0x3F` UltimaLive, filtro cinza/iluminação)
 
 * **Depends on:** RFC-0001 (ECSR), RFC-0004 (projeção), RFC-0006 (pilares A1–B6), RFC-0008 (op-log e replay), RFC-0009 (células/biomas/marcas), RFC-0010 (UI do servidor), RFC-0015 (skills), RFC-0018 (mentes fora do tick), RFC-0023 (combate e morte)
@@ -41,6 +43,8 @@ O mundo abandona Felucca inteira (29 M de tiles) em favor de facetas compactas e
 * **Facetas 1..10 — Andares do Labirinto:**
 
   * *Andares 1–5:* efêmeros por ciclo. Ao fim da janela de expulsão, todos os sobreviventes retornam à Praça Dimensional de Rafdonia e a faceta reinicia (terreno procedural/marcas/cadáveres limpos).
+
+    > Amended by [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md): os andares 1–5 partem de um manifesto declarativo (salas-âncora, túneis alternáveis, `portal_slots`) sintetizado de forma determinística e regenerado a partir do eco do ciclo anterior no op-log; Rafdonia e andares 6+ regeneram continuamente via `Cell`/`Biome`/`TerrainMark` e `chemistry.rs`.
 
   * *Andares 6+:* tempo contínuo; `TerrainMark`s, cicatrizes e estruturas persistem entre ciclos.
 
@@ -188,7 +192,7 @@ Clara pediu números provisórios para destravar o 1º andar. Os valores abaixo 
 * **Espécie:** enquanto as criaturas não têm prefab de espécie, o abate é contado pelo prefab da essência (`Essence_Goblin_Green` etc.).
 * **Pedras Mágicas no saque** (2026-12-21): todo corpo do 1º andar traz uma pilha de Pedras Mágicas de grau 9 (item `MagicStone`, sem peso por enquanto, definido por `DefineMagicStone`, código 325): goblin 1–3, gnomo 1–2, ghoul 2–4, lobo-lâmina 3–5 e Deathfiend 40–60. Limpar o andar inteiro rende cerca de 100 pedras, o preço da primeira recuperação no Templo. As pedras contam por unidade, qualquer que seja o grau.
 * **Estalagem e Templo** (`crates/uo-world/src/inn_temple.rs`): o explorador diz "rest" a até 4 tiles de um estalajadeiro (`role = "innkeeper"`) e descansa por 1 dia in-game (2 h reais, 144.000 ticks) sem se afastar. Ao fim, recupera 1 carga de graça. Ele diz "recover" a até 4 tiles de um sacerdote (`role = "priest"`) e paga a taxa do Templo com as Pedras Mágicas da mochila.
-* **Pedra-Fragmento** (`crates/uo-world/src/fragment.rs`, 2026-12-21): cada explorador recebe uma ao se alistar, com 3 leituras. O jogador dá dois cliques nela na mochila e gasta 1 carga (`InspectFragmentStone`, código 330; `ChargeFragmentStone`, 331, cria ou recarrega). A leitura volta 5 min (6.000 ticks) e cobre 6 tiles em volta do leitor. Ela lê o op-log (`WorldDb::ops_since_tick`) e mostra só a quem leu, em até 8 linhas: ataques, golpes, quedas, execuções, reanimações, quem se escondeu, domou, absorveu essência, passou por portal, pegou ou largou item. A leitura não entra no mundo, então o replay só refaz a carga gasta. Limite conhecido: o op-log deixa de fora os fatos dos jogadores online, então um jogador é situado onde está agora; quem foi embora ainda aparece por quem golpeou ou pelo que pegou ali. Situar jogadores no passado pede registrar suas posições e fica para depois.
+* **Pedra-Fragmento** (`crates/uo-world/src/fragment.rs`, 2026-12-21): cada explorador recebe uma ao se alistar, com 3 leituras. O jogador dá dois cliques nela na mochila e gasta 1 carga (`InspectFragmentStone`, código 330; `ChargeFragmentStone`, 331, cria ou recarrega). A leitura volta 5 min (6.000 ticks) e cobre 6 tiles em volta do leitor. Ela lê o op-log (`WorldDb::ops_since_tick`) e mostra só a quem leu, em até 8 linhas: ataques, golpes, essências conjuradas, empurrões, arremessos, quedas, execuções, reanimações, quem se escondeu, domou, absorveu essência, passou por portal, pegou ou largou item. A leitura não entra no mundo, então o replay só refaz a carga gasta. Limite conhecido: o op-log deixa de fora os fatos dos jogadores online, então um jogador é situado onde está agora; quem foi embora ainda aparece por quem golpeou ou pelo que pegou ali. Situar jogadores no passado pede registrar suas posições e fica para depois.
 
 ### 4. Uso Pleno do Flecs v4 sem Quebrar o Determinismo
 

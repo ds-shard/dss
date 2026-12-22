@@ -22,6 +22,7 @@ use uo_ecsr::{EcsrWorld, GameCommand, POISON_LEVEL_MAX};
 use uo_types::Serial;
 
 use crate::creatures::mix;
+use crate::law;
 use uo_ecsr::MobileSnapshot;
 use uo_net::SessionId;
 use uo_protocol::{HEALTHBAR_POISON, ServerPacket};
@@ -107,6 +108,9 @@ pub(crate) enum Pulse {
         damage: u16,
         /// Who poisoned it, if someone else and known since the last restart.
         source: Option<Serial>,
+        /// Whether the law weighs the bite as `source`'s harm: not that of a poison given
+        /// inside the Labyrinth, wherever it bites (RFC-0033 Invariant 5).
+        weighed: bool,
         /// Whether the victim feels it again this pulse.
         felt: bool,
     },
@@ -125,16 +129,18 @@ struct Clock {
     pulses: u8,
     last_damage: u16,
     source: Option<Serial>,
+    weighed: bool,
 }
 
 impl Clock {
-    const fn new(level: u8, tick: u64, source: Option<Serial>) -> Self {
+    const fn new(level: u8, tick: u64, source: Option<Serial>, weighed: bool) -> Self {
         Self {
             level,
             next: tick + DELAY,
             pulses: 0,
             last_damage: 0,
             source,
+            weighed,
         }
     }
 }
@@ -158,18 +164,33 @@ impl Poisons {
                 level,
             } => {
                 let source = (actor != mobile).then_some(*actor);
-                self.clocks
-                    .insert(*mobile, Clock::new(*level, tick, source));
+                self.begin(world, *mobile, *level, tick, source);
             }
             GameCommand::LogIn { mobile } => {
                 if let Some(level) = world.poison_of(*mobile) {
                     self.clocks
                         .entry(*mobile)
-                        .or_insert_with(|| Clock::new(level, tick, None));
+                        .or_insert_with(|| Clock::new(level, tick, None, true));
                 }
             }
             _ => {}
         }
+    }
+
+    /// Starts the clock of the poison that `source` put into `mobile` at `tick`. A command that
+    /// does more than poison (an essence cast) needs its caller to say so: [`Self::note`]
+    /// cannot tell it from one that left the mobile clean.
+    pub(crate) fn begin(
+        &mut self,
+        world: &EcsrWorld,
+        mobile: Serial,
+        level: u8,
+        tick: u64,
+        source: Option<Serial>,
+    ) {
+        let weighed = !law::in_labyrinth(world, mobile);
+        self.clocks
+            .insert(mobile, Clock::new(level, tick, source, weighed));
     }
 
     /// How many mobiles the planner is watching.
@@ -189,7 +210,7 @@ impl Poisons {
                 if let Some(level) = world.poison_of(mobile) {
                     self.clocks
                         .entry(mobile)
-                        .or_insert_with(|| Clock::new(level, tick, None));
+                        .or_insert_with(|| Clock::new(level, tick, None, true));
                 }
             }
         }
@@ -205,7 +226,7 @@ impl Poisons {
                 return false;
             }
             if clock.level != level {
-                *clock = Clock::new(level, tick, clock.source);
+                *clock = Clock::new(level, tick, clock.source, clock.weighed);
             }
             if tick < clock.next {
                 return true;
@@ -229,6 +250,7 @@ impl Poisons {
                 mobile,
                 damage,
                 source: clock.source,
+                weighed: clock.weighed,
                 felt: clock.pulses % MESSAGE_INTERVAL == 0,
             });
             true
@@ -307,8 +329,14 @@ impl ShardState {
                     mobile,
                     damage,
                     source,
+                    weighed,
                     felt,
-                } => self.poison_pulse(mobile, damage, source, felt).await,
+                } => {
+                    if weighed && let Some(source) = source {
+                        self.harm(source, mobile).await;
+                    }
+                    self.poison_pulse(mobile, damage, source, felt).await;
+                }
                 Pulse::WearOff { mobile } => {
                     if self
                         .apply_command(GameCommand::CurePoison {
@@ -331,7 +359,7 @@ impl ShardState {
     /// One pulse of poison in `mobile` (RFC-0029 §2): `damage` hits through `PoisonDamage`,
     /// shown like a blow (`0x0B` to the victim and whoever poisoned it, `0xA1` around), with
     /// the bandage on it slipping. A pulse that kills is a death like any other, which the law
-    /// weighs against whoever poisoned it. Every second pulse the victim feels it again.
+    /// weighs against whoever harmed it: [`Self::run_poison`] counts the bite as harm. Every second pulse the victim feels it again.
     pub(crate) async fn poison_pulse(
         &mut self,
         mobile: Serial,
@@ -344,9 +372,6 @@ impl ShardState {
         };
         let level = self.world.poison_of(mobile).unwrap_or_default();
         let source = source.filter(|&source| self.world.mobile_snapshot(source).is_ok());
-        if let Some(source) = source {
-            self.harm(source, mobile).await;
-        }
         let creature = self.world.creature(mobile);
         let ridden = self.mount_item_of(mobile).zip(self.world.mount_of(mobile));
         let Ok(corpse) = self.apply_command(GameCommand::PoisonDamage { mobile, damage }) else {
@@ -519,6 +544,7 @@ mod tests {
                     mobile: hurt,
                     damage,
                     source,
+                    weighed: true,
                     felt: now,
                 },
             ] = due[..]

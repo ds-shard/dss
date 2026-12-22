@@ -101,11 +101,15 @@ pub enum ComponentKind {
     MagicStone,
     /// A fragment stone that reads the past (RFC-0033 §3).
     FragmentStone,
+    /// Per-mobile visual and physical scale percentage (`50..=250`, RFC-0041 §1).
+    BodyScale,
+    /// Narrow-passage region blocking giant mobiles (RFC-0040, RFC-0041 §1).
+    NarrowPassage,
 }
 
 impl ComponentKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 44] = [
+    pub const ALL: [Self; 46] = [
         Self::Name,
         Self::Position,
         Self::Facing,
@@ -150,6 +154,8 @@ impl ComponentKind {
         Self::EssenceDrop,
         Self::MagicStone,
         Self::FragmentStone,
+        Self::BodyScale,
+        Self::NarrowPassage,
     ];
 
     /// Stable storage key, identical to [`SnapshotComponent::type_name`] for the same type.
@@ -200,6 +206,8 @@ impl ComponentKind {
             Self::EssenceDrop => "EssenceDrop",
             Self::MagicStone => "MagicStone",
             Self::FragmentStone => "FragmentStone",
+            Self::BodyScale => "BodyScale",
+            Self::NarrowPassage => "NarrowPassage",
         }
     }
 
@@ -330,6 +338,8 @@ impl SnapshotComponent {
             Self::EssenceDrop(_) => ComponentKind::EssenceDrop,
             Self::MagicStone(_) => ComponentKind::MagicStone,
             Self::FragmentStone(_) => ComponentKind::FragmentStone,
+            Self::BodyScale(_) => ComponentKind::BodyScale,
+            Self::NarrowPassage(_) => ComponentKind::NarrowPassage,
         }
     }
 }

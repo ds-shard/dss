@@ -132,7 +132,10 @@ impl ShardState {
                 .world
                 .vitals_of(mobile)
                 .is_ok_and(|vitals| vitals.hits > 0);
-        if !alive || is_guard(&self.world, mobile) {
+        if !alive
+            || is_guard(&self.world, mobile)
+            || law::is_labyrinth_facet(&self.world, snapshot.facet)
+        {
             return false;
         }
         if self.law.is_callable(mobile, self.tick) && self.law.is_criminal(mobile, self.tick) {
@@ -142,9 +145,10 @@ impl ShardState {
     }
 
     /// Whether `mobile` can have guards called on it for as long as it stays in a guarded area:
-    /// a murderer or an aggressive creature there.
+    /// a murderer or an aggressive creature there. Never inside the Labyrinth (RFC-0033 inv. 5).
     pub(crate) fn always_callable(&self, mobile: &MobileSnapshot) -> bool {
-        law::guarded(&self.config.guarded, mobile.facet, mobile.pos)
+        !law::is_labyrinth_facet(&self.world, mobile.facet)
+            && law::guarded(&self.config.guarded, mobile.facet, mobile.pos)
             && (law::is_murderer(&self.world, mobile.serial)
                 || self
                     .world
@@ -152,14 +156,15 @@ impl ShardState {
                     .is_some_and(|creature| creature.temper == Temper::Aggressive))
     }
 
-    /// `caller` shouted "guards" (RFC-0027). Alive and in a guarded area, it brings a guard
-    /// onto every guard candidate within [`law::GUARD_CALL_RANGE`] tiles
+    /// `caller` shouted "guards" (RFC-0027). Alive and in a guarded area outside the Labyrinth,
+    /// it brings a guard onto every guard candidate within [`law::GUARD_CALL_RANGE`] tiles
     /// ([`Self::guard_candidate`]), by serial.
     pub(crate) async fn call_guards(&mut self, caller: Serial) {
         let Ok(me) = self.world.mobile_snapshot(caller) else {
             return;
         };
         if self.world.dead(caller).is_some()
+            || law::is_labyrinth_facet(&self.world, me.facet)
             || !law::guarded(&self.config.guarded, me.facet, me.pos)
         {
             return;

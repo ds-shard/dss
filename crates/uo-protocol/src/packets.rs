@@ -9,7 +9,7 @@ use flate2::Compression;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 use uo_types::packet_table::{
-    ADD_ITEM_TO_CONTAINER_GRID_LENGTH, ADD_ITEM_TO_CONTAINER_LENGTH, CAPABILITIES_PAYLOAD_LENGTH,
+    ADD_ITEM_TO_CONTAINER_GRID_LENGTH, ADD_ITEM_TO_CONTAINER_LENGTH, BODY_SCALE_SUBCOMMAND,
     CAPABILITIES_SUBCOMMAND, CREATE_CHARACTER_EXTENDED_LENGTH, CREATE_CHARACTER_LENGTH,
     OPEN_CONTAINER_HIGH_SEAS_LENGTH, OPEN_CONTAINER_LENGTH, WORLD_ITEM_HIGH_SEAS_LENGTH,
     WORLD_ITEM_STYGIAN_ABYSS_LENGTH,
@@ -17,6 +17,14 @@ use uo_types::packet_table::{
 use uo_types::{
     Capabilities, ClientVersion, Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock,
     Stat,
+};
+
+use crate::effects::{
+    VisualEffect, decode_graphical_effect, decode_hued_effect, encode_graphical_effect,
+    encode_hued_effect,
+};
+use crate::shard_ext::{
+    encode_body_scale, encode_capabilities, read_body_scale, read_capabilities,
 };
 
 /// `0xBF` subcommand a client sends when a stat's lock arrow changes (`0x1A`): a stat byte
@@ -987,6 +995,26 @@ pub enum ServerPacket {
         /// Announced bits the server accepted.
         accepted: Capabilities,
     },
+    /// `0xBF` sub [`BODY_SCALE_SUBCOMMAND`] (11 bytes): per-mobile body scale percentage
+    /// (`50..=250`, RFC-0041 §1). Sent only to sessions that negotiated
+    /// [`Capabilities::BODY_SCALE`].
+    BodyScale {
+        /// Mobile whose body scale is updated.
+        serial: Serial,
+        /// Scale percentage clamped to `50..=250` (`100` is vanilla size).
+        scale_pct: u16,
+    },
+    /// `0x70` (28 bytes): unhued visual effect (bolt, lightning, fixed glow).
+    GraphicalEffect(VisualEffect),
+    /// `0xC0` (36 bytes): hued visual effect with render mode.
+    HuedEffect {
+        /// Effect geometry and travel parameters.
+        effect: VisualEffect,
+        /// UO hue (`u32` BE).
+        hue: u32,
+        /// Render mode (`0` normal, `2` glowing, etc.).
+        render_mode: u32,
+    },
     /// `0xBF` sub [`EXTENDED_STATS_SUBCOMMAND`] type `2` (12 bytes): the player's own stat locks,
     /// as the arrows of the status gump show them (RFC-0015 §5).
     StatLocks {
@@ -1808,27 +1836,6 @@ fn decode_gump_response(r: &mut PacketReader<'_>) -> Result<ClientPacket, Protoc
     })
 }
 
-/// Reads the capability bitset that follows the `0xBF` subcommand. The payload is exactly
-/// [`CAPABILITIES_PAYLOAD_LENGTH`] bytes; anything longer is malformed, not a newer layout.
-fn read_capabilities(r: &mut PacketReader<'_>) -> Result<Capabilities, ProtocolError> {
-    let bits = r.read_u32_be()?;
-    if r.remaining() != 0 {
-        return Err(ProtocolError::FieldOutOfRange {
-            field: "0xBF capabilities payload length",
-            value: u32::try_from(CAPABILITIES_PAYLOAD_LENGTH + r.remaining()).unwrap_or(u32::MAX),
-        });
-    }
-    Ok(Capabilities(bits))
-}
-
-/// Encodes the capability subcommand; both directions share the layout.
-fn encode_capabilities(bits: Capabilities) -> Result<Vec<u8>, ProtocolError> {
-    let mut w = PacketWriter::dynamic(0xBF, 5 + CAPABILITIES_PAYLOAD_LENGTH);
-    w.write_u16_be(CAPABILITIES_SUBCOMMAND);
-    w.write_u32_be(bits.bits());
-    w.finish()
-}
-
 /// Decodes `0x00` / `0xF8` Create Character. `0xF8` always carries four skills, so a cut-off
 /// `0xF8` fails as truncated instead of being read with three. `0x00` carries three skills in
 /// its 104-byte form and four in the 106-byte form that the length table frames from
@@ -2443,6 +2450,13 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
             w.finish()
         }
         ServerPacket::CapabilitiesAccepted { accepted } => encode_capabilities(*accepted),
+        ServerPacket::BodyScale { serial, scale_pct } => encode_body_scale(*serial, *scale_pct),
+        ServerPacket::GraphicalEffect(effect) => encode_graphical_effect(effect),
+        ServerPacket::HuedEffect {
+            effect,
+            hue,
+            render_mode,
+        } => encode_hued_effect(effect, *hue, *render_mode),
         ServerPacket::StatLocks { serial, locks } => {
             let mut w = PacketWriter::dynamic(0xBF, 12);
             w.write_u16_be(EXTENDED_STATS_SUBCOMMAND);
@@ -3537,7 +3551,7 @@ pub fn decode_server_packet(
             })
         }
         0xBF => {
-            let _len = r.read_u16_be()?;
+            let len = r.read_u16_be()?;
             let sub = r.read_u16_be()?;
             if sub == 0x0008 {
                 let facet = Facet::from_id(r.read_u8()?).unwrap_or(Facet::Felucca);
@@ -3546,6 +3560,9 @@ pub fn decode_server_packet(
                 Ok(ServerPacket::CapabilitiesAccepted {
                     accepted: read_capabilities(&mut r)?,
                 })
+            } else if sub == BODY_SCALE_SUBCOMMAND {
+                let (serial, scale_pct) = read_body_scale(len, &mut r)?;
+                Ok(ServerPacket::BodyScale { serial, scale_pct })
             } else if sub == PARTY_SUBCOMMAND {
                 decode_party_news(&mut r)
             } else if sub == EXTENDED_STATS_SUBCOMMAND && r.read_u8()? == STAT_LOCKS_TYPE {
@@ -3571,6 +3588,15 @@ pub fn decode_server_packet(
             }
         }
         0x55 => Ok(ServerPacket::LoginComplete),
+        0x70 => decode_graphical_effect(&mut r).map(ServerPacket::GraphicalEffect),
+        0xC0 => {
+            let (effect, hue, render_mode) = decode_hued_effect(&mut r)?;
+            Ok(ServerPacket::HuedEffect {
+                effect,
+                hue,
+                render_mode,
+            })
+        }
         0x73 => Ok(ServerPacket::PingAck {
             sequence: r.read_u8()?,
         }),
@@ -5799,78 +5825,6 @@ mod tests {
     }
 
     #[test]
-    fn capabilities_0xbf_roundtrip_both_directions() {
-        let announced = Capabilities::AGENT_SURFACE.union(Capabilities::UI_TREE);
-        let wire = encode_client_packet(&ClientPacket::Capabilities { announced })
-            .expect("encode C->S capabilities");
-        assert_eq!(
-            wire,
-            vec![0xBF, 0x00, 0x09, 0x4E, 0x54, 0x00, 0x00, 0x00, 0x41]
-        );
-        assert_eq!(
-            decode_client_packet(&wire).expect("decode C->S capabilities"),
-            ClientPacket::Capabilities { announced }
-        );
-
-        let accepted = Capabilities::AGENT_SURFACE;
-        let wire = encode_server_packet(&ServerPacket::CapabilitiesAccepted { accepted })
-            .expect("encode S->C capabilities");
-        assert_eq!(
-            wire,
-            vec![0xBF, 0x00, 0x09, 0x4E, 0x54, 0x00, 0x00, 0x00, 0x40]
-        );
-        assert_eq!(
-            decode_server_packet(&wire, ClientVersion::DEFAULT_CLASSIC_UO)
-                .expect("decode S->C capabilities"),
-            ServerPacket::CapabilitiesAccepted { accepted }
-        );
-    }
-
-    #[test]
-    fn capabilities_0xbf_keeps_unnamed_bits() {
-        let announced = Capabilities(0x8000_0001);
-        let wire = encode_client_packet(&ClientPacket::Capabilities { announced }).expect("encode");
-        assert_eq!(
-            decode_client_packet(&wire).expect("decode"),
-            ClientPacket::Capabilities { announced }
-        );
-    }
-
-    #[test]
-    fn capabilities_0xbf_truncated_and_overlong_err() {
-        let wire = encode_client_packet(&ClientPacket::Capabilities {
-            announced: Capabilities::AGENT_SURFACE,
-        })
-        .expect("encode");
-        // Cuts inside the bitset lose bytes; cuts before it lose the subcommand.
-        for cut in 3..wire.len() {
-            let err = decode_client_packet(&wire[..cut]).expect_err("a cut payload must err");
-            assert!(
-                matches!(err, ProtocolError::UnexpectedEof { .. }),
-                "cut at {cut}: {err:?}"
-            );
-            let err = decode_server_packet(&wire[..cut], ClientVersion::DEFAULT_CLASSIC_UO)
-                .expect_err("a cut answer must err");
-            assert!(
-                matches!(err, ProtocolError::UnexpectedEof { .. }),
-                "cut at {cut}: {err:?}"
-            );
-        }
-
-        let mut long = wire.clone();
-        long.push(0);
-        long[2] = 10;
-        assert!(matches!(
-            decode_client_packet(&long),
-            Err(ProtocolError::FieldOutOfRange { value: 5, .. })
-        ));
-        assert!(matches!(
-            decode_server_packet(&long, ClientVersion::DEFAULT_CLASSIC_UO),
-            Err(ProtocolError::FieldOutOfRange { value: 5, .. })
-        ));
-    }
-
-    #[test]
     fn a_gump_answer_0xb1_round_trips_and_refuses_forged_counts() {
         let answer = ClientPacket::GumpResponse {
             serial: Serial::new(0x7FFE_0001),
@@ -5899,67 +5853,5 @@ mod tests {
             0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00,
         ];
         assert!(decode_client_packet(&forged).is_err());
-    }
-
-    #[test]
-    fn a_stat_lock_arrow_is_0xbf_0x1a_and_the_answer_0xbf_0x19_type_2() {
-        let request = ClientPacket::StatLockRequest {
-            stat: Stat::Dex,
-            lock: SkillLock::Down,
-        };
-        let wire = encode_client_packet(&request).expect("encode");
-        assert_eq!(wire, vec![0xBF, 0x00, 0x07, 0x00, 0x1A, 0x01, 0x01]);
-        assert_eq!(decode_client_packet(&wire).expect("decode"), request);
-        assert!(
-            decode_client_packet(&[0xBF, 0x00, 0x07, 0x00, 0x1A, 0x03, 0x00]).is_err(),
-            "no fourth stat"
-        );
-        assert!(
-            decode_client_packet(&[0xBF, 0x00, 0x07, 0x00, 0x1A, 0x00, 0x03]).is_err(),
-            "no fourth lock"
-        );
-
-        let locks = ServerPacket::StatLocks {
-            serial: Serial::new(0x0000_0002),
-            locks: [SkillLock::Up, SkillLock::Down, SkillLock::Locked],
-        };
-        let wire = encode_server_packet(&locks).expect("encode");
-        assert_eq!(
-            wire,
-            vec![
-                0xBF,
-                0x00,
-                0x0C,
-                0x00,
-                0x19,
-                0x02,
-                0x00,
-                0x00,
-                0x00,
-                0x02,
-                0x00,
-                0b0000_0110
-            ]
-        );
-        assert_eq!(
-            decode_server_packet(&wire, ClientVersion::DEFAULT_CLASSIC_UO).expect("decode"),
-            locks
-        );
-    }
-
-    #[test]
-    fn other_0xbf_subcommands_stay_general_info() {
-        let wire = encode_client_packet(&ClientPacket::GeneralInfo {
-            subcommand: 0x0B,
-            payload: b"ENU\0".to_vec(),
-        })
-        .expect("encode");
-        assert!(matches!(
-            decode_client_packet(&wire).expect("decode"),
-            ClientPacket::GeneralInfo {
-                subcommand: 0x0B,
-                ..
-            }
-        ));
     }
 }

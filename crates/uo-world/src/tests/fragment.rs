@@ -130,3 +130,68 @@ async fn a_fragment_stone_shows_what_happened_nearby() -> Result<(), String> {
     assert_eq!(said(&mut rx), ["The stone is spent."]);
     Ok(())
 }
+
+/// An essence that kills, a shove and a throw are as much what happened here as a blow is.
+#[tokio::test]
+async fn a_fragment_stone_tells_of_casts_shoves_and_throws() -> Result<(), String> {
+    let db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+    let (world, tick) = build_world(None, None, None).map_err(|e| e.to_string())?;
+    let (tx, _rx) = mpsc::channel(64);
+    let mut state = ShardState::new(
+        ShardConfig::default(),
+        SocketAddr::from(([127, 0, 0, 1], 2593)),
+        Ipv4Addr::LOCALHOST,
+        tx,
+        Persistence {
+            db: Some(db),
+            world,
+            tick,
+        },
+    );
+    let mut people = Vec::new();
+    for name in ["Ann", "Bob"] {
+        let person = state.apply_command(GameCommand::EnterWorld {
+            name: name.to_string(),
+        });
+        people.push(person.map_err(|e| format!("{e:?}"))?.ok_or("a person")?);
+    }
+    let (ann, bob) = (people[0], people[1]);
+    let cast = |target| GameCommand::CastEssenceActive {
+        explorer: ann,
+        essence: Serial::new(0x4000_0099),
+        active_slot: 0,
+        target,
+        taming_delta: 0,
+    };
+    let act = |action| GameCommand::PerformAction { actor: ann, action };
+    let (facet, at) = state.config.spawn;
+    for (command, line) in [
+        (cast(Some(bob)), Some("Ann cast an essence at Bob.")),
+        (cast(None), Some("Ann cast an essence.")),
+        (
+            act(uo_ecsr::PhysicalAction::Shove {
+                target: bob,
+                direction: Direction::East,
+            }),
+            Some("Ann shoved Bob."),
+        ),
+        (
+            act(uo_ecsr::PhysicalAction::Throw {
+                target: bob,
+                dest: at,
+            }),
+            Some("Ann threw Bob."),
+        ),
+        (
+            act(uo_ecsr::PhysicalAction::Scrutinize { target: bob }),
+            None,
+        ),
+    ] {
+        let told = state.describe(&command, facet);
+        assert_eq!(told.as_ref().map(|(line, ..)| line.as_str()), line);
+        if let Some((_, involved, _)) = told {
+            assert!(involved.contains(&ann), "{command:?}");
+        }
+    }
+    Ok(())
+}
