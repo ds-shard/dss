@@ -26,8 +26,8 @@ use uo_world::{
     Branch, CreatureSpawn, CreatureStats, DamageRange, GuardedArea, ItemPlacement, ItemType, Loot,
     MAX_WARES, MetricsLine, NpcRole, NpcSpawn, Purchase, Retention, Season, SeedAccount,
     ShardConfig, ShardMetrics, SkyConfig, Stats, Temper, TimelineStart, Ware, WornLook,
-    add_account, branches, default_outfit, is_valid_prefab_name, open_client_data, open_rafdonia,
-    replay_op_log, replay_op_log_from, reset_password, spawn_shard, world_at_tick,
+    add_account, branches, default_outfit, is_valid_prefab_name, lay_map_edits, open_client_data,
+    open_rafdonia, replay_op_log, replay_op_log_from, reset_password, spawn_shard, world_at_tick,
 };
 
 const DEFAULT_IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -51,6 +51,8 @@ struct FileConfig {
     /// Grow the island of Rafdonia from this seed as facet 0 (RFC-0033 §1), on the tile data
     /// of `data_dir`.
     rafdonia_seed: Option<u64>,
+    /// World project of GUO's editor whose map edits are laid over the land.
+    map_edits: Option<PathBuf>,
     /// Days of whole op-log history to keep; older history keeps one world per day.
     history_days: Option<u16>,
     /// Whether a login with an unknown account name creates the account (default `true`).
@@ -690,6 +692,7 @@ impl FileConfig {
     fn parse(text: &str, base_dir: &Path) -> Result<Self, String> {
         let mut cfg: Self = toml::from_str(text).map_err(|e| e.to_string())?;
         cfg.data_dir = cfg.data_dir.map(|p| base_dir.join(p));
+        cfg.map_edits = cfg.map_edits.map(|p| base_dir.join(p));
         cfg.db_path = cfg.db_path.map(|p| base_dir.join(p));
         cfg.creature_spawns = cfg
             .creatures
@@ -757,6 +760,7 @@ struct CliArgs {
     data_dir: Option<PathBuf>,
     db_path: Option<PathBuf>,
     rafdonia_seed: Option<u64>,
+    map_edits: Option<PathBuf>,
     flat: bool,
     replay: bool,
     replay_from: Option<u64>,
@@ -787,6 +791,8 @@ struct CliOptions {
     db_path: Option<PathBuf>,
     /// The seed of Rafdonia, when it is facet 0 (RFC-0033 §1).
     rafdonia_seed: Option<u64>,
+    /// World project of GUO's editor whose map edits are laid over the land.
+    map_edits: Option<PathBuf>,
     /// Replay the op-log of `db_path` and exit instead of serving.
     replay: bool,
     /// Like `replay`, from the checkpoint at or before this tick, and check the world it ends
@@ -872,6 +878,7 @@ where
             "--data-dir" => cli.data_dir = Some(PathBuf::from(value("path")?)),
             "--db-path" => cli.db_path = Some(PathBuf::from(value("file")?)),
             "--rafdonia" => cli.rafdonia_seed = Some(number(&flag, &value("seed")?)?),
+            "--map-edits" => cli.map_edits = Some(PathBuf::from(value("dir")?)),
             "--at-tick" => cli.at_tick = Some(number(&flag, &value("tick")?)?),
             "--replay-from" => cli.replay_from = Some(number(&flag, &value("tick")?)?),
             "--branch" => cli.branch = Some(number(&flag, &value("id")?)?),
@@ -962,6 +969,7 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
         data_dir,
         db_path: cli.db_path.or(file.db_path),
         rafdonia_seed: cli.rafdonia_seed.or(file.rafdonia_seed),
+        map_edits: cli.map_edits.or(file.map_edits),
         replay: cli.replay,
         replay_from: cli.replay_from,
         at_tick: cli.at_tick,
@@ -1090,6 +1098,8 @@ fn print_usage() {
     println!(
         "                              (RFC-0033), on the tiledata and Trammel map of --data-dir"
     );
+    println!("        --map-edits <dir>     Lay the map edits of GUO's editor (a world project)");
+    println!("                              over that land; clients need its --export-maps");
     println!("        --db-path <file>      SQLite world database: loaded at boot, autosaved,");
     println!("                              saved on shutdown (default: no persistence)");
     println!("        --replay              Re-run the commands logged in the database since its");
@@ -1120,7 +1130,8 @@ fn print_usage() {
     println!("                              Replace an account's password, read from stdin, and");
     println!("                              exit. The shard must be stopped");
     println!("        --export-maps <dir>   Write the map files a client needs to play on the");
-    println!("                              land the shard grows (Rafdonia) into <dir>, with the");
+    println!("                              land the shard grows (Rafdonia) or --map-edits");
+    println!("                              changes into <dir>, with the");
     println!(
         "                              {} that names them, and",
         export::OVERRIDE_FILE
@@ -1159,7 +1170,12 @@ async fn main() -> ExitCode {
 
     // Reads only the client data, so it needs neither the database nor a port.
     if let Some(dir) = &opts.export_maps {
-        return export::run(dir, opts.data_dir.as_deref(), opts.rafdonia_seed);
+        let land = export::Land {
+            data_dir: opts.data_dir.as_deref(),
+            rafdonia_seed: opts.rafdonia_seed,
+            map_edits: opts.map_edits.as_deref(),
+        };
+        return export::run(dir, &land);
     }
 
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
@@ -1232,6 +1248,23 @@ async fn main() -> ExitCode {
             }
         },
         (None, None) => {}
+    }
+    if let Some(dir) = &opts.map_edits {
+        let Some(terrain) = &mut config.terrain else {
+            eprintln!("error: --map-edits needs --data-dir for the land it changes");
+            return ExitCode::FAILURE;
+        };
+        match lay_map_edits(terrain, dir) {
+            Ok(edited) => {
+                for (facet, blocks) in edited {
+                    info!(dir = %dir.display(), ?facet, blocks, "map edits laid");
+                }
+            }
+            Err(err) => {
+                error!(%err, "failed to lay the map edits");
+                return ExitCode::FAILURE;
+            }
+        }
     }
     if opts.replay {
         return run_replay(&config, None);

@@ -1,5 +1,6 @@
 //! `--export-maps <dir>`: writes the map files a client needs to walk the land the shard grows
-//! (Rafdonia, RFC-0033 §1), which its own files show as open sea.
+//! (Rafdonia, RFC-0033 §1), which its own files show as open sea, and the land that map edits
+//! change (`--map-edits`).
 //!
 //! The land goes out as `map0.mul`: `dss-client` reads an overridden one before the
 //! `map0LegacyMUL.uop` of its install (`MapLoader.cs`). The variants of facet 0 a stock install
@@ -7,16 +8,28 @@
 //! the client shows them only to a shard that sets bit `0x8000` of the character list flags
 //! (`0xA9`), and this one does not.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
 use uo_types::{Facet, Point3D};
-use uo_world::open_rafdonia;
+use uo_world::{lay_map_edits, open_client_data, open_rafdonia};
 
 /// The list of replaced files, `name=path` a line, that both clients take as `files_override`.
 pub(crate) const OVERRIDE_FILE: &str = "files_override.txt";
+
+/// The land the shard is set to run on.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct Land<'a> {
+    /// The client install the shard reads.
+    pub(crate) data_dir: Option<&'a Path>,
+    /// The seed of Rafdonia, when it is facet 0.
+    pub(crate) rafdonia_seed: Option<u64>,
+    /// The world project laid over the land.
+    pub(crate) map_edits: Option<&'a Path>,
+}
 
 /// What [`export_maps`] wrote.
 #[derive(Debug)]
@@ -25,13 +38,13 @@ struct Exported {
     files: Vec<PathBuf>,
     /// The [`OVERRIDE_FILE`] that names them.
     overrides: PathBuf,
-    /// Where new characters are born on this land.
-    plaza: Point3D,
+    /// Where new characters are born, when that is on Rafdonia.
+    plaza: Option<Point3D>,
 }
 
 /// Runs the mode and prints what it wrote, or why it wrote nothing.
-pub(crate) fn run(dir: &Path, data_dir: Option<&Path>, rafdonia_seed: Option<u64>) -> ExitCode {
-    let exported = match export_maps(dir, data_dir, rafdonia_seed) {
+pub(crate) fn run(dir: &Path, land: &Land<'_>) -> ExitCode {
+    let exported = match export_maps(dir, land) {
         Ok(exported) => exported,
         Err(err) => {
             eprintln!("error: --export-maps: {err}");
@@ -43,30 +56,55 @@ pub(crate) fn run(dir: &Path, data_dir: Option<&Path>, rafdonia_seed: Option<u64
         println!("wrote {} ({bytes} bytes)", file.display());
     }
     println!("wrote {}", exported.overrides.display());
-    let plaza = exported.plaza;
-    println!(
-        "Give the last one to the client as its files_override; characters are born at ({}, {}).",
-        plaza.x, plaza.y
-    );
+    println!("Give the last one to the client as its files_override.");
+    if let Some(plaza) = exported.plaza {
+        println!("Characters are born at ({}, {}).", plaza.x, plaza.y);
+    }
     ExitCode::SUCCESS
 }
 
-/// Writes the files of every facet the shard grows (facet 0, when it is Rafdonia) into `dir`,
-/// made when missing, and the [`OVERRIDE_FILE`] that names them. The client install the shard
-/// reads is never written into.
-fn export_maps(
-    dir: &Path,
-    data_dir: Option<&Path>,
-    rafdonia_seed: Option<u64>,
-) -> Result<Exported, String> {
-    let seed = rafdonia_seed.ok_or(
-        "nothing to write: the shard grows no land without rafdonia_seed (or --rafdonia \
-         <seed>), and clients have every other map",
-    )?;
-    let data_dir = data_dir.ok_or("Rafdonia needs data_dir (or --data-dir <path>)")?;
+/// Writes the files of every facet whose land is not the client's own into `dir`, made when
+/// missing, and the [`OVERRIDE_FILE`] that names them: facet 0 when it is Rafdonia, and the ones
+/// the map edits change. The client install the shard reads is never written into.
+fn export_maps(dir: &Path, land: &Land<'_>) -> Result<Exported, String> {
+    if land.rafdonia_seed.is_none() && land.map_edits.is_none() {
+        return Err(
+            "nothing to write: the shard grows no land without rafdonia_seed (or --rafdonia \
+             <seed>) and changes none without map_edits (or --map-edits <dir>), and clients \
+             have every other map"
+                .to_string(),
+        );
+    }
+    let data_dir = land
+        .data_dir
+        .ok_or("the land needs data_dir (or --data-dir <path>)")?;
     let dir = target(dir, data_dir)?;
 
-    let (land, island) = open_rafdonia(data_dir, seed).map_err(|err| err.to_string())?;
+    let text = |err: io::Error| err.to_string();
+    let mut origin = Vec::new();
+    let (mut terrain, plaza) = match land.rafdonia_seed {
+        Some(seed) => {
+            origin.push(format!("Rafdonia grown from seed {seed}"));
+            let (terrain, island) = open_rafdonia(data_dir, seed).map_err(text)?;
+            (terrain, Some(island.plaza()))
+        }
+        None => (open_client_data(data_dir).map_err(text)?, None),
+    };
+    let mut facets = BTreeSet::new();
+    facets.extend(plaza.map(|_| Facet::Felucca.id()));
+    if let Some(project) = land.map_edits {
+        let edited = lay_map_edits(&mut terrain, project).map_err(text)?;
+        let blocks: usize = edited.iter().map(|(_, blocks)| blocks).sum();
+        origin.push(format!("{blocks} blocks edited by hand"));
+        facets.extend(edited.iter().map(|(facet, _)| facet.id()));
+        if facets.is_empty() {
+            return Err(format!(
+                "nothing to write: {} edits no block",
+                project.display()
+            ));
+        }
+    }
+
     let failed = |what: &Path, err: io::Error| format!("cannot write {}: {err}", what.display());
     fs::create_dir_all(&dir).map_err(|err| failed(&dir, err))?;
     // The list goes last, and an old one first, so no client is pointed at half-written maps.
@@ -75,12 +113,15 @@ fn export_maps(
         Err(err) if err.kind() != ErrorKind::NotFound => return Err(failed(&overrides, err)),
         _ => {}
     }
-    let facet = land
-        .export_client_files(Facet::Felucca, &dir)
-        .map_err(|err| err.to_string())?;
-    let files = vec![facet.map, facet.staidx, facet.statics];
+    let mut files = Vec::new();
+    for facet in facets.into_iter().filter_map(Facet::from_id) {
+        let written = terrain
+            .export_client_files(facet, &dir)
+            .map_err(|err| err.to_string())?;
+        files.extend([written.map, written.staidx, written.statics]);
+    }
 
-    let mut list = format!("# Rafdonia grown from seed {seed}, by uo-server --export-maps\n");
+    let mut list = format!("# {}, by uo-server --export-maps\n", origin.join(", "));
     for file in &files {
         let name = file.file_name().unwrap_or_default();
         list += &format!("{}={}\n", name.display(), file.display());
@@ -89,7 +130,7 @@ fn export_maps(
     Ok(Exported {
         files,
         overrides,
-        plaza: island.plaza(),
+        plaza,
     })
 }
 
@@ -163,9 +204,10 @@ fn real_path(path: &Path) -> io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::symlink;
+    use std::sync::Arc;
 
     use uo_types::Direction;
-    use uo_world::open_client_data;
+    use uo_world::ClientData;
 
     use super::*;
 
@@ -199,6 +241,56 @@ mod tests {
 
         fn install(&self) -> PathBuf {
             self.0.join("install")
+        }
+
+        /// A world project with one block edited: level grass with the static `id` on every
+        /// tile, or on none.
+        fn project(
+            &self,
+            facet: Facet,
+            block: (u16, u16),
+            z: i8,
+            id: Option<u16>,
+        ) -> Result<PathBuf, String> {
+            let project = self.0.join("project");
+            let (facet, (bx, by)) = (facet.id(), block);
+            let land = vec![vec![format!("0003:{z}"); 8].join(" "); 8];
+            let statics: Vec<_> = (0..64)
+                .filter_map(|cell| {
+                    let (id, x, y) = (format!("{:#06X}", id?), cell % 8, cell / 8);
+                    Some(serde_json::json!({"id": id, "x": x, "y": y, "z": z, "hue": "0x0000"}))
+                })
+                .collect();
+            let block = serde_json::json!({
+                "format": 1, "facet": facet, "block": [bx, by], "land": land,
+                "statics": statics,
+            });
+            let blocks = project.join(format!("blocks/{facet}"));
+            fs::create_dir_all(&blocks).map_err(text)?;
+            fs::write(project.join("project.json"), r#"{"format": 1}"#).map_err(text)?;
+            fs::write(blocks.join(format!("{bx}_{by}.json")), block.to_string()).map_err(text)?;
+            Ok(project)
+        }
+
+        /// What a client sees that was given `list`: its own files, and the listed ones over
+        /// them.
+        fn client(&self, list: &Path) -> Result<Arc<ClientData>, String> {
+            let client = self.0.join("client");
+            fs::create_dir(&client).map_err(text)?;
+            let tiledata = self.install().join("tiledata.mul");
+            fs::hard_link(tiledata, client.join("tiledata.mul")).map_err(text)?;
+            for (name, path) in read_overrides(list)? {
+                fs::hard_link(path, client.join(name)).map_err(text)?;
+            }
+            open_client_data(&client).map_err(text)
+        }
+    }
+
+    fn rafdonia(install: &Path) -> Land<'_> {
+        Land {
+            data_dir: Some(install),
+            rafdonia_seed: Some(SEED),
+            map_edits: None,
         }
     }
 
@@ -257,7 +349,7 @@ mod tests {
     fn a_client_walks_the_land_the_shard_grows() -> Result<(), String> {
         let scratch = Scratch::new("export-maps")?;
         let install = scratch.install();
-        let exported = export_maps(&scratch.0.join("new/maps"), Some(&install), Some(SEED))?;
+        let exported = export_maps(&scratch.0.join("new/maps"), &rafdonia(&install))?;
 
         let overrides = scratch.0.join("new/maps/files_override.txt");
         assert_eq!(exported.overrides, overrides);
@@ -267,16 +359,8 @@ mod tests {
         assert!(listed.iter().map(|(_, path)| path).eq(&exported.files));
 
         let (shard, island) = open_rafdonia(&install, SEED).map_err(text)?;
-        assert_eq!(exported.plaza, island.plaza());
-        // What the client sees: its own files, and the listed ones over them.
-        let client = scratch.0.join("client");
-        fs::create_dir(&client).map_err(text)?;
-        let tiledata = install.join("tiledata.mul");
-        fs::hard_link(tiledata, client.join("tiledata.mul")).map_err(text)?;
-        for (name, path) in &listed {
-            fs::hard_link(path, client.join(name)).map_err(text)?;
-        }
-        let client = open_client_data(&client).map_err(text)?;
+        assert_eq!(exported.plaza, Some(island.plaza()));
+        let client = scratch.client(&overrides)?;
 
         let (west, north, east, south) = island.plaza_bounds();
         let plaza = (north..=south).flat_map(|y| (west..=east).map(move |x| (x, y)));
@@ -322,18 +406,86 @@ mod tests {
     }
 
     #[test]
+    fn edited_land_stops_the_shard_and_the_client_alike() -> Result<(), String> {
+        const WALL: u16 = 0x0080;
+        let scratch = Scratch::new("export-edits")?;
+        let install = scratch.install();
+        let (mut shard, island) = open_rafdonia(&install, SEED).map_err(text)?;
+        // The block east of the one where characters are born.
+        let plaza = island.plaza();
+        let (bx, by) = (plaza.x / 8 + 1, plaza.y / 8);
+        let edge = Point3D::new(bx * 8 - 1, plaza.y, plaza.z);
+        let east = |land: &ClientData| {
+            let step = land.resolve_step(Facet::Felucca, edge, Direction::East);
+            Ok::<_, String>(step.map_err(text)?.position())
+        };
+        assert_eq!(east(&shard)?.map(|at| at.x), Some(bx * 8));
+
+        let project = scratch.project(Facet::Felucca, (bx, by), plaza.z, Some(WALL))?;
+        let edited = lay_map_edits(&mut shard, &project).map_err(text)?;
+        assert_eq!(edited, [(Facet::Felucca, 1)]);
+        assert_eq!(east(&shard)?, None);
+
+        let land = Land {
+            map_edits: Some(&project),
+            ..rafdonia(&install)
+        };
+        let exported = export_maps(&scratch.0.join("maps"), &land)?;
+        assert_eq!(exported.files.len(), 3);
+        let client = scratch.client(&exported.overrides)?;
+        assert_eq!(east(&client)?, None);
+        for (x, y) in (0..24).flat_map(|x| (0..24).map(move |y| (x, y))) {
+            let (x, y) = (bx * 8 - 8 + x, by * 8 - 8 + y);
+            assert_eq!(
+                client.land(Facet::Felucca, x, y).map_err(text)?,
+                shard.land(Facet::Felucca, x, y).map_err(text)?
+            );
+            assert_eq!(
+                client.statics(Facet::Felucca, x, y).map_err(text)?,
+                shard.statics(Facet::Felucca, x, y).map_err(text)?
+            );
+        }
+        // Land in use is never changed under whoever walks on it.
+        let _walker = Arc::clone(&shard);
+        assert!(lay_map_edits(&mut shard, &project).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn edits_of_another_facet_go_out_with_the_island() -> Result<(), String> {
+        let scratch = Scratch::new("export-edits-trammel")?;
+        let install = scratch.install();
+        let project = scratch.project(Facet::Trammel, (187, 203), 0, None)?;
+        let land = Land {
+            map_edits: Some(&project),
+            ..rafdonia(&install)
+        };
+        let exported = export_maps(&scratch.0.join("maps"), &land)?;
+        let listed = read_overrides(&exported.overrides)?;
+        let names: Vec<&str> = listed.iter().map(|(name, _)| name.as_str()).collect();
+        let felucca = ["map0.mul", "staidx0.mul", "statics0.mul"];
+        let trammel = ["map1.mul", "staidx1.mul", "statics1.mul"];
+        assert_eq!(names, [felucca, trammel].concat());
+        Ok(())
+    }
+
+    #[test]
     fn nothing_is_written_without_land_to_grow_or_into_a_client_install() -> Result<(), String> {
         let scratch = Scratch::new("export-refused")?;
         let install = scratch.install();
         let maps = scratch.0.join("maps");
-        let refused =
-            |dir: &Path, data_dir: Option<&Path>, seed: Option<u64>, why: &str| match export_maps(
-                dir, data_dir, seed,
-            ) {
+        let refused = |dir: &Path, data_dir: Option<&Path>, seed: Option<u64>, why: &str| {
+            let land = Land {
+                data_dir,
+                rafdonia_seed: seed,
+                map_edits: None,
+            };
+            match export_maps(dir, &land) {
                 Ok(exported) => Err(format!("{} was written: {exported:?}", dir.display())),
                 Err(err) if err.contains(why) => Ok(()),
                 Err(err) => Err(format!("expected '{why}' for {}: {err}", dir.display())),
-            };
+            }
+        };
         refused(&maps, Some(&install), None, "nothing to write")?;
         refused(&maps, None, Some(SEED), "needs data_dir")?;
         // No client data there: refused before the folder is made.

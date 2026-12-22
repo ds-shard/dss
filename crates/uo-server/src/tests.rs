@@ -572,6 +572,18 @@ fn rejects_unknown_keys_and_flags() {
 }
 
 #[test]
+fn map_edits_come_from_the_file_or_the_command_line() -> Result<(), String> {
+    let parse = || FileConfig::parse("map_edits = \"world\"\n", Path::new("/repo"));
+    let edits = |list: &[&str], file| Ok::<_, String>(resolve(args(list)?, file).map_edits);
+    assert_eq!(edits(&[], parse()?)?, Some(PathBuf::from("/repo/world")));
+    let flag = ["--map-edits", "mine"];
+    assert_eq!(edits(&flag, parse()?)?, Some(PathBuf::from("mine")));
+    assert_eq!(edits(&[], FileConfig::default())?, None);
+    assert!(args(&["--map-edits"]).is_err());
+    Ok(())
+}
+
+#[test]
 fn export_maps_takes_a_folder_and_excludes_every_other_mode() -> Result<(), String> {
     let file = FileConfig::parse("data_dir = \"UO\"\nrafdonia_seed = 5\n", Path::new("/repo"))?;
     let opts = resolve(args(&["--export-maps", "maps"])?, file);

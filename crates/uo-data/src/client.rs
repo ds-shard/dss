@@ -9,6 +9,7 @@ use uo_types::{Direction, Facet, Point3D};
 
 use crate::blob::Blob;
 use crate::cache::{CacheStats, LruCache};
+use crate::edits::MapEdits;
 use crate::error::DataError;
 use crate::map::{LAND_BLOCK_SIDE, LandBlock, LandCell, LandStore};
 use crate::overlay::{TerrainOverlay, retain_on_tile};
@@ -299,6 +300,26 @@ impl ClientData {
     /// The source reports dimensions that are zero or not multiples of 8.
     pub fn mount(&mut self, facet: Facet, source: Arc<dyn TerrainSource>) -> Result<(), DataError> {
         self.facets[usize::from(facet.id())] = Some(FacetData::new(facet, source)?);
+        Ok(())
+    }
+
+    /// Lays a world project over the facets it edits: from here on its blocks are the base that
+    /// runtime edits patch and [`Self::revert_block`] goes back to. Call it before the first
+    /// runtime edit: those of an edited facet are dropped.
+    ///
+    /// # Errors
+    /// It edits a facet that is not loaded, or a block outside its facet. Nothing changes then.
+    pub fn mount_edits(&mut self, edits: &MapEdits) -> Result<(), DataError> {
+        let edited: Vec<_> = edits
+            .facets()
+            .map(|(facet, _)| {
+                let base = Arc::clone(&self.facet(facet)?.base);
+                Ok((facet, edits.over(facet, base)?))
+            })
+            .collect::<Result<_, DataError>>()?;
+        for (facet, terrain) in edited {
+            self.mount(facet, Arc::new(terrain))?;
+        }
         Ok(())
     }
 

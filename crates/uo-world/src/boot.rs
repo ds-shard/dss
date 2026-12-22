@@ -8,7 +8,7 @@ use std::{io, thread};
 
 use tokio::sync::{oneshot, watch};
 use tracing::{info, warn};
-use uo_data::{ClientData, RafdoniaTerrain};
+use uo_data::{ClientData, MapEdits, RafdoniaTerrain};
 use uo_db::{DbError, Recovery, Retention, WorldDb};
 use uo_ecsr::EcsrWorld;
 use uo_net::spawn_network_server;
@@ -89,6 +89,23 @@ pub fn open_rafdonia(dir: &Path, seed: u64) -> io::Result<(Arc<ClientData>, Arc<
     data.mount(Facet::Felucca, island.clone())
         .map_err(invalid)?;
     Ok((Arc::new(data), island))
+}
+
+/// Lays the map edits of GUO's world editor, kept in the world project in `dir`, over land just
+/// opened with [`open_client_data`] or [`open_rafdonia`]. Clients need the same land as map
+/// files. Returns the facets edited and how many 8x8 blocks of each.
+///
+/// # Errors
+/// `dir` is no world project, one of its files is malformed, or it edits a facet or a block
+/// that `terrain` does not have, reported as [`io::ErrorKind::InvalidData`]; `terrain` is
+/// already shared.
+pub fn lay_map_edits(terrain: &mut Arc<ClientData>, dir: &Path) -> io::Result<Vec<(Facet, usize)>> {
+    let edits = MapEdits::read(dir).map_err(|err| invalid_data(err.to_string()))?;
+    Arc::get_mut(terrain)
+        .ok_or_else(|| io::Error::other("map edits are laid before the land is in use"))?
+        .mount_edits(&edits)
+        .map_err(|err| invalid_data(format!("map edits in {}: {err}", dir.display())))?;
+    Ok(edits.facets().collect())
 }
 
 /// Opens the database and reads what recovery needs: the newest checkpoint and the facts

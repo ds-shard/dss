@@ -49,6 +49,14 @@ pub enum DataError {
         /// Human-readable description of the structural problem.
         what: String,
     },
+    /// A world project's file does not hold the edit it should.
+    #[error("map edits: `{}`: {what}", path.display())]
+    MapEdits {
+        /// File that caused the failure.
+        path: PathBuf,
+        /// What is wrong with it.
+        what: String,
+    },
     /// A read ran past the end of a file.
     #[error("`{}` ends at byte {offset}; {needed} more bytes were needed", path.display())]
     UnexpectedEof {
