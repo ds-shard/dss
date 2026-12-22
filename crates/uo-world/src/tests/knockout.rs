@@ -420,6 +420,10 @@ async fn poison_knocks_an_explorer_out_and_ends_there() -> Result<(), String> {
         assert_eq!(bar, Some(0), "the bar is green no more");
         assert_eq!(state.world.poison_of(ann), None);
         let Some(left) = left else {
+            assert!(said(
+                &packets,
+                "You have fallen for the last time. This explorer is gone for good."
+            ));
             break;
         };
         assert!(state.world.downed(ann).is_some(), "out, not dead");
