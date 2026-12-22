@@ -313,8 +313,8 @@ impl ClientData {
         })
     }
 
-    /// Writes `facet` as the shard sees it, edits included, into `dir` as the files of a
-    /// client: [`crate::export_facet`] in [`MapFormat::Both`].
+    /// Writes `facet` as the shard sees it, edits included, into `dir` as the files the client
+    /// takes in place of its own: [`crate::export_facet`] in [`MapFormat::Mul`].
     ///
     /// # Errors
     /// The facet is not loaded, or a file cannot be created or written.
@@ -323,7 +323,7 @@ impl ClientData {
         facet: Facet,
         dir: &Path,
     ) -> Result<ExportedFacet, DataError> {
-        export_facet(&self.terrain(facet)?, dir, facet.id(), MapFormat::Both)
+        export_facet(&self.terrain(facet)?, dir, facet.id(), MapFormat::Mul)
     }
 
     /// Sets the land cell of tile `(x, y)` in the facet's overlay (the base is never mutated).

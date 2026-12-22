@@ -1,12 +1,12 @@
 # notatree-uo
 
-A modular **Ultima Online** server emulator built in **Rust + Flecs v4 (`flecs_ecs`)** for custom RPG shards, designed around **ECSR ("Not-a-Tree" Entity-Component-System-Relationships)** instead of legacy OOP inheritance hierarchies, targeting **ClassicUO** and the project's Rust client **GUO**.
+A modular **Ultima Online** server emulator built in **Rust + Flecs v4 (`flecs_ecs`)** for custom RPG shards, designed around **ECSR ("Not-a-Tree" Entity-Component-System-Relationships)** instead of legacy OOP inheritance hierarchies, played with the project's own client, [`dss-client`](https://github.com/ds-shard/dss-client) (Godot Ultima Online with this shard's features).
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    Client["ClassicUO / UO Client"] <-->|"TCP 2593 (Seed, Framing, Huffman S->C)"| Net["uo-net (tokio)"]
+    Client["dss-client (GUO)"] <-->|"TCP 2593 (Seed, Framing, Huffman S->C)"| Net["uo-net (tokio)"]
     Net -->|"NetEvent channel"| World["uo-world (Deterministic Tick)"]
     World -->|"NetCommand channel"| Net
     World <-->|"Flecs v4 E-E Relations & Queries"| ECSR["uo-ecsr (flecs_ecs)"]
@@ -19,12 +19,12 @@ flowchart LR
 
 - **`uo-types`** — Primitives (`Serial`, `Point3D`, `Direction`, `ClientVersion`, single-owner packet length table).
 - **`uo-crypto`** — Exact UO static Huffman (`S -> C` compression + test decompression) and Login XOR encryption auto-detection.
-- **`uo-protocol`** — Safe zero-`unsafe` big-endian/mixed-endian codec for UO login and game packets (verified against ClassicUO & ModernUO).
+- **`uo-protocol`** — Safe zero-`unsafe` big-endian/mixed-endian codec for UO login and game packets (verified against `dss-client` & ModernUO).
 - **`uo-net`** — Decoupled `tokio` TCP stack (`TCP_NODELAY`), strict `NetState` handshake state machine (`0xEF` vs 4-byte seed, login/game relay, CUO reconnect handling, bounded queues).
 - **`uo-ecsr`** — Flecs v4 world using Entity-Entity relationships (`ContainedIn`, `EquippedOn`, `InFacet`, `ControlledBy`, `HostileTo`, `AlliedWith`, `MemberOf`, `IsA` prefabs).
 - **`uo-world`** — Deterministic game loop bridging network events to ECSR world mutations and broadcasts.
 - **`uo-server`** — Thin binary entrypoint.
-- **`uo-smoke`** — Headless ClassicUO-compatible TCP client that executes a real end-to-end handshake, Huffman-compressed game login, ping, and movement sequence verification.
+- **`uo-smoke`** — Headless TCP client that executes a real end-to-end handshake, Huffman-compressed game login, ping, and movement sequence verification.
 
 ## Quickstart
 
@@ -59,14 +59,14 @@ cargo run -p uo-server -- --branch 0 --rewind-to 900   # fork tick 900 of branch
 # (set history_days in uo-server.toml to keep more).
 ```
 
-Connect **ClassicUO** (or GUO) with `ip: 127.0.0.1`, `port: 2593`, `encryption: 0` (unencrypted) and a client version of 7.0.18 or newer; the shard refuses encrypted and older clients (RFC-0036). Without `--db-path` any username/password enters as a guest. With a database, the first login of a name creates that account with its password (Argon2id hash), later logins must use the same password, and the account's character stays in the world, offline, when it leaves (RFC-0012). To allow only accounts made beforehand, set `auto_create_accounts = false` and create them with the shard stopped:
+Connect with [`dss-client`](https://github.com/ds-shard/dss-client), the only client the shard is made for (RFC-0042): `launchers/game/play.sh` in its checkout goes to `127.0.0.1:2593` by default. The shard refuses encrypted clients and those older than 7.0.18 (RFC-0036). Without `--db-path` any username/password enters as a guest. With a database, the first login of a name creates that account with its password (Argon2id hash), later logins must use the same password, and the account's character stays in the world, offline, when it leaves (RFC-0012). To allow only accounts made beforehand, set `auto_create_accounts = false` and create them with the shard stopped:
 
 ```bash
 echo 'secret' | cargo run -p uo-server -- --db-path world.db --add-account ann
 echo 'new-secret' | cargo run -p uo-server -- --db-path world.db --reset-password ann
 ```
 
-For automated testers (the headless clients of notatree-cuo RFC-0002), a config with a `[test]` table makes a **test shard**: loopback only, a fresh database (a temporary one unless `db_path` names a file that does not exist yet), only the accounts listed under `[[test.accounts]]`, each made at boot with its characters, and the whole op-log kept. See the end of `uo-server.example.toml`.
+For automated testers (the headless clients in `dss-client`'s `testers/`), a config with a `[test]` table makes a **test shard**: loopback only, a fresh database (a temporary one unless `db_path` names a file that does not exist yet), only the accounts listed under `[[test.accounts]]`, each made at boot with its characters, and the whole op-log kept. See the end of `uo-server.example.toml`.
 
 ### Play Rafdonia with a client
 
@@ -76,11 +76,17 @@ With `--rafdonia <seed>` the shard grows the island of Rafdonia as facet 0, whic
 cargo build --release -p uo-server && server="$PWD/target/release/uo-server"
 UO="/path/to/Ultima Online Classic"   # your client install: only read, never written
 mkdir ~/rafdonia && cd ~/rafdonia     # an empty folder, outside the install
-"$server" --export-maps maps --data-dir "$UO" --rafdonia 24301   # 180 MB, once per seed
+"$server" --export-maps maps --data-dir "$UO" --rafdonia 24301   # 100 MB, once per seed
 "$server" --data-dir "$UO" --rafdonia 24301                      # the same seed
 ```
 
-Then start the client with that list. GUO takes `--files-override ~/rafdonia/maps/files_override.txt`. ClassicUO takes `-filesoverride ~/rafdonia/maps/files_override.txt`, or `"files_override": "/home/you/rafdonia/maps/files_override.txt"` in its `settings.json`. Connect as above: a new character stands on the Dimensional Plaza. Take the list out again to play on a shard with the stock maps.
+Then start `dss-client` with that list, from its checkout:
+
+```bash
+launchers/game/play.sh --files-override ~/rafdonia/maps/files_override.txt
+```
+
+Connect as above: a new character stands on the Dimensional Plaza. Take the list out again to play on a shard with the stock maps.
 
 ### Client & Agent One-Liners (after `cargo run -p uo-server ...`)
 
@@ -94,10 +100,9 @@ printf '{"cmd":"observe"}\n{"cmd":"quit"}\n' | anima-bridge 127.0.0.1 2593 anima
 # Anima: headless NDJSON bridge + read-only web spectator (http://127.0.0.1:8080/)
 ANIMA_MONITOR_PORT=8080 anima-agent 127.0.0.1 2593 animatest animatest
 
-# Navrey (ClassicUO agent fork; nixos-config `navrey` pkg manages ~/.local/share/navrey,
-# whose settings.json/.env point at this shard: 127.0.0.1:2593, client 7.0.116.0, user navrey)
-navrey --headless
-navrey help        # one-shot command against the running client
+# dss-client: a prompt that drives the running client, from its checkout
+# (accounts and client data: docs/notatree/client.md there)
+cli/notatree --headless
 ```
 
 ## Agent-First Engineering Governance

@@ -4,7 +4,7 @@
 
 * **Amends:** [RFC-0009](0009-terrain-cells-biomes.md) §3 (células de 8×8 em Rafdonia), [RFC-0023](0023-combat-and-death.md) §6 e §8 (3 cargas de desmaio e morte permanente no lugar de fantasmas ressuscitados em Ankh; Pedras e essências como saque), [RFC-0024](0024-a-world-to-walk.md) §1, §2, §5 e §6 (Rafdonia e os andares do Labirinto no lugar de Felucca e Trammel; o relógio e a luz do Labirinto; portais Azul, Vermelho e de descida), [RFC-0025](0025-gold-stacks-weight-bank.md) §3 (Pedras Mágicas como moeda; cofres físicos além do banco), [RFC-0026](0026-people-and-vendors.md) §5 (sem fantasmas, o Sacerdote do Templo recupera cargas de desmaio), [RFC-0027](0027-notoriety-and-guards.md) §3 e §5 (guardas e notoriedade automática só em Rafdonia)
 
-* **Amended by:** [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §1 e §8 (andares 1–5 usam manifesto declarativo + síntese determinística + regeneração cíclica; Rafdonia e andares 6+ regeneram continuamente)
+* **Amended by:** [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §1 e §8 (andares 1–5 usam manifesto declarativo + síntese determinística + regeneração cíclica; Rafdonia e andares 6+ regeneram continuamente), [RFC-0042](0042-the-only-client-is-dss-client.md) (§1: como o corte visual cinza é enviado)
 
 * **Owner:** `uo-ecsr` (componentes D&S, queries cacheadas, observers, `CommandQueue`), `uo-world` (ciclo de portais, desmaio/permadeath, planners síncronos, refatoração de módulos), `uo-db` (novos `CommandKind`s, leitura forense via Pedra-Fragmento), `uo-data` (ilha de Rafdonia + borda de miasma), `uo-protocol` (`0x3F` UltimaLive, filtro cinza/iluminação)
 
@@ -39,6 +39,8 @@ O mundo abandona Felucca inteira (29 M de tiles) em favor de facetas compactas e
   * *Perímetro Cinza (`WitchMiasma` — Bioma Actante, RFC-0009):* anel externo (incluindo Bipron/zona de exílio). Com `2400×2400` tiles, a grade inteira de células 8×8 tem **90.000 células (\~11 MB de RAM)**, ainda folgada para o Terreno Vivo da RFC-0009 no orçamento de 50 ms.
 
   * *Corte visual discreto:* ao entrar em uma célula cujo campo `miasma >= MIASMA_GREY_THRESHOLD`, o servidor projeta o estado visual cinza (filtro de dessaturação/morte do ClassicUO ou LUT do `notatree-cuo`) + redução de luz (`0x4E`). Itens expostos sem proteção sofrem corrosão determinística via `chemistry.rs`.
+
+    > Alterado pela [RFC-0042](0042-the-only-client-is-dss-client.md): o servidor envia o cinza em `0xBF 0x4E56` a quem anuncia `miasma_grey`, para o `dss-client` desenhar, e a redução de luz em `0x4F`.
 
 * **Facetas 1..10 — Andares do Labirinto:**
 
