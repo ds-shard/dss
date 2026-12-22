@@ -341,7 +341,7 @@ impl ShardState {
                     .await;
                 self.tell_if_dead_for_good(target).await;
                 if target_creature.is_some() {
-                    self.floor1_kill(explorer, struck, corpse_serial);
+                    self.floor1_kill(explorer, struck, corpse_serial).await;
                 }
             } else if self.world.downed(target).is_some() {
                 self.knocked_out(struck).await;

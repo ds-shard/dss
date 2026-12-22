@@ -1,21 +1,26 @@
 //! The first rift, the Bloody Citadel (RFC-0033 §1, Phase 2): an explorer in the running cycle
 //! says "offer" by the monument at the heart of the first floor and gives it [`OFFERING`] magic
 //! stones. A rift opens beside the monument (`OpenRift`), and the citadel's six blood knights
-//! and its guardian, the Bloody Castellan, rise in a corner of the same floor. Whoever kills the
-//! Castellan finds its Guardian Essence on the corpse, the rift closes (`CloseRift`), and
-//! everyone in the citadel is sent back to the monument. The floor's expulsion closes it too.
+//! and its guardian, the Bloody Castellan, rise in a corner of the same floor. When the
+//! Castellan dies its Guardian Essence lies where it fell and the rift closes (`CloseRift`);
+//! once the essence is taken, or fades, everyone in the citadel is sent back to the monument.
+//! The floor's expulsion closes it too.
+//!
+//! The planner keeps nothing: that a citadel is over is read from the world (no rift stands
+//! open, and no essence lies there), so a restart or a late login changes nothing.
 //!
 //! The numbers are Clara's (2026-12-21): the offering, the knights' 80 hits and the guardian's
 //! 600. The citadel borrows a corner of the first floor's map (Skara Brae, on Trammel's map)
-//! until it has a map of its own; the creatures' looks and the essence's grade 7 are
-//! placeholders.
+//! until it has a map of its own; the creatures' looks, the essence's grade 7 and its active
+//! are placeholders.
 
 use uo_ecsr::{
-    CreatureStats, DamageRange, EssenceColor, EssenceProps, GameCommand, MobileSnapshot,
-    PortalKind, Stats, Temper,
+    Creature, CreatureStats, DamageRange, EssenceColor, EssenceProps, FIXED_WEIGHT, GameCommand,
+    MobileSnapshot, PortalKind, Stats, Temper,
 };
 use uo_types::{Facet, Point3D, Serial};
 
+use crate::creatures::{self, CreatureSpawn, MAX_SPAWNS_PER_TICK};
 use crate::floor1::{ESSENCE_FADE_TICKS, FLOOR1_HOME};
 use crate::items::ItemType;
 use crate::npcs;
@@ -28,13 +33,13 @@ pub(crate) const OFFERING: u32 = 200;
 pub(crate) const CITADEL: Point3D = Point3D::new(594, 2227, 0);
 pub(crate) const CITADEL_SPREAD: u16 = 3;
 const CITADEL_RANGE: u8 = 6;
-/// How far from the citadel its visitors are sent back from when the Castellan falls.
+/// How far from the citadel its visitors are sent back from when it is over.
 const CITADEL_REACH: u16 = 24;
-/// The monument stands three tiles north of the first floor's home; the rift opens two tiles
-/// east of it.
+/// The monument stands a tile north of the first floor's home, on open ground (a building
+/// begins two tiles further); the rift opens two tiles east of it.
 pub(crate) const MONUMENT_AT: Point3D =
-    Point3D::new(FLOOR1_HOME.x, FLOOR1_HOME.y - 3, FLOOR1_HOME.z);
-const RIFT_AT: Point3D = Point3D::new(MONUMENT_AT.x + 2, MONUMENT_AT.y, MONUMENT_AT.z);
+    Point3D::new(FLOOR1_HOME.x, FLOOR1_HOME.y - 1, FLOOR1_HOME.z);
+pub(crate) const RIFT_AT: Point3D = Point3D::new(MONUMENT_AT.x + 2, MONUMENT_AT.y, MONUMENT_AT.z);
 /// How near the monument an explorer must stand to offer.
 const MONUMENT_RANGE: u16 = 3;
 /// Item type and art of the monument.
@@ -43,10 +48,14 @@ const MONUMENT_GRAPHIC: u16 = 0x1184;
 /// The citadel's creatures.
 pub(crate) const KNIGHT: &str = "a blood knight";
 pub(crate) const GUARDIAN: &str = "the Bloody Castellan";
-const KNIGHTS: usize = 6;
+const KNIGHTS: u16 = 6;
+// Every creature of the citadel rises on the tick its rift opens.
+const _: () = assert!((KNIGHTS as usize) < MAX_SPAWNS_PER_TICK);
 const BLOOD_HUE: u16 = 0x0021;
 /// The guardian's essence.
 pub(crate) const GUARDIAN_ESSENCE: &str = "Essence_Castellan_Red";
+/// The active its essence casts, after the five of the first floor's species.
+const GUARDIAN_ACTIVE: u16 = 6;
 
 /// The built-in type of the monument.
 pub(crate) fn builtin_type(item_type: &str) -> Option<ItemType> {
@@ -55,40 +64,46 @@ pub(crate) fn builtin_type(item_type: &str) -> Option<ItemType> {
         name: "the central monument".to_string(),
         graphic: MONUMENT_GRAPHIC,
         hue: 0,
-        weight: 0,
+        weight: FIXED_WEIGHT,
     })
 }
 
-/// The spawn command of a citadel creature: a knight, or the guardian.
-fn creature(guardian: bool, facet: Facet) -> GameCommand {
-    let (name, body, hits, stats, damage) = if guardian {
-        (GUARDIAN, 0x0018, 600, [200, 90, 90], [18, 30])
-    } else {
-        (KNIGHT, 0x0039, 80, [60, 50, 20], [6, 12])
-    };
-    GameCommand::SpawnCreature {
-        name: name.to_string(),
-        body,
-        hue: BLOOD_HUE,
-        facet,
-        at: CITADEL,
-        home: CITADEL,
-        range: CITADEL_RANGE,
-        temper: Temper::Aggressive,
-        stats: Some(CreatureStats {
-            hits,
-            stats: Stats {
-                str_val: stats[0],
-                dex_val: stats[1],
-                int_val: stats[2],
-            },
-            damage: DamageRange {
-                min: damage[0],
-                max: damage[1],
-            },
-            skills: Vec::new(),
-        }),
-    }
+/// The citadel's creatures on `facet`: the knights and the guardian.
+fn rules(facet: Facet) -> [CreatureSpawn; 2] {
+    let rule =
+        |name: &str, body, count, hits, [str_val, dex_val, int_val]: [u16; 3], (min, max)| {
+            CreatureSpawn {
+                name: name.to_string(),
+                body,
+                hue: BLOOD_HUE,
+                temper: Temper::Aggressive,
+                facet,
+                home: CITADEL,
+                range: CITADEL_RANGE,
+                count,
+                loot: Vec::new(),
+                stats: Some(CreatureStats {
+                    hits,
+                    stats: Stats {
+                        str_val,
+                        dex_val,
+                        int_val,
+                    },
+                    damage: DamageRange { min, max },
+                    skills: Vec::new(),
+                }),
+                poison: None,
+            }
+        };
+    [
+        rule(KNIGHT, 0x0039, KNIGHTS, 80, [60, 50, 20], (6, 12)),
+        rule(GUARDIAN, 0x0018, 1, 600, [200, 90, 90], (18, 30)),
+    ]
+}
+
+/// Whether `creature` is one the citadel raised: its home is there, whatever its name.
+fn of_the_citadel(creature: &Creature) -> bool {
+    (creature.home.x, creature.home.y) == (CITADEL.x, CITADEL.y)
 }
 
 impl ShardState {
@@ -147,22 +162,22 @@ impl ShardState {
             .await;
             return;
         }
-        if self
-            .apply_command(GameCommand::OpenRift {
-                explorer,
-                at: RIFT_AT,
-                cost_stones: OFFERING,
-                paid: stones.paid.clone(),
-            })
-            .is_err()
-        {
+        let Ok(Some(rift)) = self.apply_command(GameCommand::OpenRift {
+            explorer,
+            at: RIFT_AT,
+            cost_stones: OFFERING,
+            paid: stones.paid.clone(),
+        }) else {
+            self.tell_mobile(explorer, "The monument does not heed you.")
+                .await;
             return;
-        }
+        };
         self.show_stones_paid(explorer, &stones).await;
+        self.announce_item(rift).await;
         self.raise_citadel(me.facet);
-        for player in self.players_on_floor(me.facet) {
+        for player in self.players_on(me.facet) {
             self.tell_mobile(
-                player,
+                player.serial(),
                 "The monument drinks the stones. A rift to the Bloody Citadel opens beside it.",
             )
             .await;
@@ -170,46 +185,36 @@ impl ShardState {
     }
 
     /// The citadel's creatures: those a rift before left alive go, and the knights and the
-    /// guardian rise.
+    /// guardian rise, each on a tile it can stand on. Nobody is there to see it:
+    /// [`Self::run_citadel`] empties the citadel while no rift stands open.
     fn raise_citadel(&mut self, facet: Facet) {
-        let left: Vec<Serial> = self
-            .world
-            .mobiles_in_range(facet, CITADEL, CITADEL_REACH)
-            .into_iter()
-            .filter(|&mobile| {
-                self.world.creature(mobile).is_some()
-                    && self
-                        .world
-                        .mobile_snapshot(mobile)
-                        .is_ok_and(|m| m.name == KNIGHT || m.name == GUARDIAN)
-            })
-            .collect();
-        for mobile in left {
-            let _ = self.apply_command(GameCommand::DespawnCreature { mobile });
+        for (mobile, creature) in self.world.creatures() {
+            if of_the_citadel(&creature) && self.world.controlled_by(mobile).is_none() {
+                let _ = self.apply_command(GameCommand::DespawnCreature { mobile });
+            }
         }
-        for _ in 0..KNIGHTS {
-            let _ = self.apply_command(creature(false, facet));
+        let terrain = self.config.terrain.clone();
+        let (risen, _) =
+            creatures::spawn_commands(&self.world, terrain.as_deref(), &rules(facet), self.tick);
+        for command in risen {
+            let _ = self.apply_command(command);
         }
-        let _ = self.apply_command(creature(true, facet));
     }
 
-    /// The players on `facet`.
-    fn players_on_floor(&self, facet: Facet) -> Vec<Serial> {
-        self.serial_to_session
-            .keys()
-            .copied()
-            .filter(|&serial| {
-                self.world
-                    .mobile_snapshot(serial)
-                    .is_ok_and(|m| m.facet == facet)
-            })
+    /// The rifts that stand open.
+    fn rifts(&self) -> Vec<Serial> {
+        self.world
+            .portal_gates()
+            .into_iter()
+            .filter(|(_, gate)| gate.kind == PortalKind::Rift)
+            .map(|(portal, _)| portal)
             .collect()
     }
 
-    /// After `explorer` kills `fallen`: the Castellan leaves its
-    /// Guardian Essence, the rift closes, and the citadel's visitors go back to the monument.
-    pub(crate) async fn rift_kill(&mut self, explorer: Serial, fallen: &MobileSnapshot) {
-        if !self.config.explorers || fallen.name != GUARDIAN || !self.world.is_explorer(explorer) {
+    /// `creature` died as `fallen` stood, whatever killed it: if it was the Castellan, its
+    /// Guardian Essence lies where it fell, and the rift closes. A namesake is none.
+    pub(crate) async fn guardian_fell(&mut self, creature: &Creature, fallen: &MobileSnapshot) {
+        if !of_the_citadel(creature) || fallen.name != GUARDIAN {
             return;
         }
         if self.world.prefab_definition(GUARDIAN_ESSENCE).is_none() {
@@ -220,46 +225,76 @@ impl ShardState {
                     color: EssenceColor::Red,
                     is_guardian: true,
                     passive_id: 0,
-                    active_ids: [0; 4],
+                    active_ids: [GUARDIAN_ACTIVE, 0, 0, 0],
                     soul_cost: 20,
                 },
                 graphic: 0x1F1C,
                 hue: BLOOD_HUE,
             });
         }
-        let _ = self.apply_command(GameCommand::SpawnEssenceDrop {
+        if let Ok(Some(essence)) = self.apply_command(GameCommand::SpawnEssenceDrop {
             prefab: GUARDIAN_ESSENCE.to_string(),
             facet: fallen.facet,
             pos: fallen.pos,
             expires_tick: self.tick.saturating_add(ESSENCE_FADE_TICKS),
-        });
-        let rifts: Vec<Serial> = self
-            .world
-            .portal_gates()
-            .into_iter()
-            .filter(|(_, gate)| gate.kind == PortalKind::Rift)
-            .map(|(portal, _)| portal)
-            .collect();
-        for portal in rifts {
+        }) {
+            self.announce_item(essence).await;
+        }
+        let stood = self.portals_standing();
+        for portal in self.rifts() {
             let _ = self.apply_command(GameCommand::CloseRift { portal });
         }
-        let visitors = self.players_near(fallen.facet, CITADEL, CITADEL_REACH);
+        self.hide_fallen_portals(stood).await;
+        for visitor in self.players_near(fallen.facet, CITADEL, CITADEL_REACH) {
+            self.tell_mobile(
+                visitor.serial(),
+                "The Castellan falls, and the rift closes. Take its essence, and the citadel \
+                 lets you go.",
+            )
+            .await;
+        }
+    }
+
+    /// Sends whoever is in the citadel back to the monument once it is over: no rift stands
+    /// open and no essence lies there, for it was taken or it faded.
+    pub(crate) async fn run_citadel(&mut self) {
+        let Some(floor) = uo_ecsr::floor_facet(1) else {
+            return;
+        };
+        if self.config.labyrinth.is_none() || !self.rifts().is_empty() {
+            return;
+        }
+        let visitors = self.players_near(floor, CITADEL, CITADEL_REACH);
+        if visitors.is_empty() || self.essence_lies_in_citadel(floor) {
+            return;
+        }
         for leaving in visitors {
-            let mobile = leaving.serial();
-            if self
-                .apply_command(GameCommand::Teleport {
-                    mobile,
-                    facet: fallen.facet,
-                    to: FLOOR1_HOME,
-                })
-                .is_ok()
-            {
+            let back = GameCommand::Teleport {
+                mobile: leaving.serial(),
+                facet: floor,
+                to: FLOOR1_HOME,
+            };
+            if self.apply_command(back).is_ok() {
                 self.show_moved(
                     leaving,
-                    "The Castellan falls, the citadel fades, and you stand by the monument again.",
+                    "The citadel fades, and you stand by the monument again.",
                 )
                 .await;
             }
         }
+    }
+
+    /// Whether an essence that has not faded lies on the ground of the citadel.
+    fn essence_lies_in_citadel(&self, floor: Facet) -> bool {
+        self.world
+            .essence_drops()
+            .into_iter()
+            .any(|(essence, drop)| {
+                drop.expires_tick > self.tick
+                    && self.world.ground_item(essence).is_ok_and(|ground| {
+                        ground.facet == floor
+                            && ground.pos.chebyshev_distance(CITADEL) <= CITADEL_REACH
+                    })
+            })
     }
 }

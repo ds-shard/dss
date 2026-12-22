@@ -177,29 +177,35 @@ impl ShardState {
         }
     }
 
+    /// The player of `serial` as it stands before a move, if it has a session.
+    fn leaving(&self, serial: Serial) -> Option<Leaving> {
+        let &session = self.serial_to_session.get(&serial)?;
+        let before = self.world.mobile_snapshot(serial).ok()?;
+        Some(Leaving {
+            session,
+            serial,
+            from: (before.facet, before.pos),
+            in_view: self.others_in_view(&before),
+            items: self.items_in_view(&before),
+        })
+    }
+
     /// The players with a session standing on `facet`, as they stand before a move.
     pub(crate) fn players_on(&self, facet: Facet) -> Vec<Leaving> {
-        self.serial_to_session
-            .iter()
-            .filter_map(|(&serial, &session)| {
-                let before = self.world.mobile_snapshot(serial).ok()?;
-                (before.facet == facet).then(|| Leaving {
-                    session,
-                    serial,
-                    from: (before.facet, before.pos),
-                    in_view: self.others_in_view(&before),
-                    items: self.items_in_view(&before),
-                })
-            })
-            .collect()
+        let there = |serial: &&Serial| {
+            let before = self.world.mobile_snapshot(**serial);
+            before.is_ok_and(|m| m.facet == facet)
+        };
+        let players = self.serial_to_session.keys().filter(there);
+        players.filter_map(|&serial| self.leaving(serial)).collect()
     }
 
     /// The players with a session standing within `range` tiles of `pos` on `facet`, as they
     /// stand before a move.
     pub(crate) fn players_near(&self, facet: Facet, pos: Point3D, range: u16) -> Vec<Leaving> {
-        self.players_on(facet)
-            .into_iter()
-            .filter(|leaving| leaving.from.1.chebyshev_distance(pos) <= range)
+        let near = self.world.mobiles_in_range(facet, pos, range);
+        near.into_iter()
+            .filter_map(|mobile| self.leaving(mobile))
             .collect()
     }
 

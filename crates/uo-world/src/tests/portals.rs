@@ -115,12 +115,13 @@ async fn a_player_walks_into_the_labyrinth_and_is_cast_back_out() -> Result<(), 
     Ok(())
 }
 
-const ANN: SessionId = SessionId(1);
-const BOB: SessionId = SessionId(2);
+pub(super) const ANN: SessionId = SessionId(1);
+pub(super) const BOB: SessionId = SessionId(2);
 
 /// Ann and Bob, explorers with a session, on a shard that plays the plaza: its first cycle is
 /// open, with the Blue portal three tiles east of where they stand.
-async fn plaza() -> Result<(ShardState, mpsc::Receiver<NetCommand>, Serial, Serial), String> {
+pub(super) async fn plaza()
+-> Result<(ShardState, mpsc::Receiver<NetCommand>, Serial, Serial), String> {
     let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
     let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
     let (tx, rx) = mpsc::channel(65_536);
@@ -167,7 +168,7 @@ async fn plaza() -> Result<(ShardState, mpsc::Receiver<NetCommand>, Serial, Seri
     Ok((state, rx, players[0], players[1]))
 }
 
-fn run(state: &mut ShardState, command: GameCommand) -> Result<Option<Serial>, String> {
+pub(super) fn run(state: &mut ShardState, command: GameCommand) -> Result<Option<Serial>, String> {
     state.apply_command(command).map_err(|e| format!("{e:?}"))
 }
 
@@ -179,7 +180,7 @@ fn portal(state: &ShardState, kind: uo_ecsr::PortalKind) -> Result<Serial, Strin
 }
 
 /// Takes both through the Blue portal, side by side on the first floor.
-fn both_below(state: &mut ShardState, ann: Serial, bob: Serial) -> Result<(), String> {
+pub(super) fn both_below(state: &mut ShardState, ann: Serial, bob: Serial) -> Result<(), String> {
     let blue = portal(state, uo_ecsr::PortalKind::Blue)?;
     for (mobile, dx) in [(ann, 0), (bob, 1)] {
         run(
@@ -202,7 +203,7 @@ async fn expel(state: &mut ShardState) -> Result<(), String> {
     Ok(())
 }
 
-fn sent(rx: &mut mpsc::Receiver<NetCommand>) -> Vec<(SessionId, ServerPacket)> {
+pub(super) fn sent(rx: &mut mpsc::Receiver<NetCommand>) -> Vec<(SessionId, ServerPacket)> {
     let mut packets = Vec::new();
     while let Ok(command) = rx.try_recv() {
         if let NetCommand::Send { session, packet } = command {
@@ -416,6 +417,39 @@ fn the_first_floor_can_be_walked_on_a_real_install() -> Result<(), String> {
     Ok(())
 }
 
+/// With a real install (`UO_DATA_DIR`), the monument and its rift can be walked to from the
+/// floor's home, and the citadel has ground for its creatures and its visitors.
+#[test]
+fn the_citadel_can_be_walked_on_a_real_install() -> Result<(), String> {
+    use crate::rift::{CITADEL, CITADEL_SPREAD, MONUMENT_AT, RIFT_AT};
+    let Some(dir) = std::env::var_os("UO_DATA_DIR") else {
+        eprintln!("UO_DATA_DIR not set; skipping the citadel's ground");
+        return Ok(());
+    };
+    let (terrain, _) =
+        crate::open_rafdonia(std::path::Path::new(&dir), 42).map_err(|e| e.to_string())?;
+    let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    for to in [MONUMENT_AT, RIFT_AT] {
+        let path = terrain.find_path(floor, FLOOR1_HOME, to, 400);
+        assert!(
+            path.map_err(|e| e.to_string())?.is_some(),
+            "a way to {to:?}"
+        );
+    }
+    let home = terrain.walk_height(floor, CITADEL.x, CITADEL.y, CITADEL.z);
+    assert_eq!(home.map_err(|e| e.to_string())?, Some(CITADEL.z));
+    let mut standable = 0;
+    for x in CITADEL.x - CITADEL_SPREAD..=CITADEL.x + CITADEL_SPREAD {
+        for y in CITADEL.y - CITADEL_SPREAD..=CITADEL.y + CITADEL_SPREAD {
+            let ground = terrain.walk_height(floor, x, y, CITADEL.z);
+            standable += u16::from(ground.map_err(|e| e.to_string())?.is_some());
+        }
+    }
+    let tiles = (2 * CITADEL_SPREAD + 1).pow(2);
+    assert!(standable * 2 > tiles, "{standable} of {tiles} tiles");
+    Ok(())
+}
+
 /// A post four tiles or less from where `plaza` puts the players.
 fn keeper(state: &ShardState, name: &str, role: NpcRole, dy: u16) -> NpcSpawn {
     let (facet, at) = state.config.spawn;
@@ -576,4 +610,46 @@ async fn stones_paid_leave_the_payers_screen() -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The curve lays an essence beside whoever killed for it, who sees it lie there.
+#[tokio::test]
+async fn an_essence_a_kill_leaves_is_shown() -> Result<(), String> {
+    let (mut state, mut rx, ann, bob) = plaza().await?;
+    both_below(&mut state, ann, bob)?;
+    let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    for _ in 0..600 {
+        let goblin = run(
+            &mut state,
+            GameCommand::SpawnCreature {
+                name: "a goblin".to_string(),
+                body: 0x0004,
+                hue: 0,
+                facet: floor,
+                at: FLOOR1_HOME,
+                home: FLOOR1_HOME,
+                range: 0,
+                temper: uo_ecsr::Temper::Calm,
+                stats: None,
+            },
+        )?
+        .ok_or("a goblin")?;
+        let fallen = state.world.mobile_snapshot(goblin);
+        let fallen = fallen.map_err(|e| e.to_string())?;
+        let strike = GameCommand::Strike {
+            attacker: ann,
+            defender: goblin,
+            damage: 10_000,
+        };
+        let corpse = run(&mut state, strike)?.ok_or("a corpse")?;
+        sent(&mut rx);
+        state.floor1_kill(ann, &fallen, corpse).await;
+        let Some(&(essence, _)) = state.world.essence_drops().first() else {
+            continue;
+        };
+        assert!(sent(&mut rx).iter().any(|(to, packet)| *to == ANN
+            && matches!(packet, ServerPacket::WorldItem { item, .. } if item.serial == essence)));
+        return Ok(());
+    }
+    Err("no essence in 600 kills".to_string())
 }

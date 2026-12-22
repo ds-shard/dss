@@ -42,6 +42,9 @@ impl ShardState {
         if fallen.poisoned {
             self.show_poison(mobile).await;
         }
+        if let Some(creature) = creature {
+            self.guardian_fell(&creature, fallen).await;
+        }
     }
 
     /// Fills the corpse of the creature `fallen` with its rule's loot (RFC-0023 §8), before

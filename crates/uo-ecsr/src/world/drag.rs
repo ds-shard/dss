@@ -2,13 +2,15 @@
 //! in a container, on a stack or on the body.
 
 use super::*;
-use crate::components::PortalGate;
+use crate::components::{FIXED_WEIGHT, PortalGate};
 
-/// Whether an item stays where it lies, for hands and throws alike: a terrain mark, a corpse, or
-/// a portal, whose tile is where the Labyrinth sends back whom it expels (RFC-0033 §2.2).
+/// Whether an item stays where it lies, for hands and throws alike: a terrain mark, a corpse, a
+/// portal, whose tile is where the Labyrinth sends back whom it expels (RFC-0033 §2.2), or
+/// anything of [`FIXED_WEIGHT`].
 pub(super) fn is_fixed(item: EntityView<'_>) -> bool {
     item.has(TerrainMark::id())
         || item.has(PortalGate::id())
+        || item.try_get::<&Weight>(|w| w.0) == Some(FIXED_WEIGHT)
         || (item.owns(Body::id()) && item.try_get::<&Body>(|b| b.0) == Some(CORPSE_GRAPHIC))
 }
 

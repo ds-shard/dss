@@ -375,6 +375,9 @@ pub enum LiftOrigin {
 #[flecs(traits((OnInstantiate, Inherit)))]
 pub struct Weight(pub u16);
 
+/// The [`Weight`] of an item that nobody can move, as the client's tiledata marks its own.
+pub const FIXED_WEIGHT: u16 = 255;
+
 /// How many units a stack of an item holds. Owned by each instance and absent when it is 1,
 /// so a single item carries nothing its type does not (RFC-0021).
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
