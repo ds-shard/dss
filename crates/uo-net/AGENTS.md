@@ -5,6 +5,8 @@
   - Always set `TCP_NODELAY = true` on accepted sockets (smooth movement).
   - Enforce an unseeded idle timeout (default 5s) matching ModernUO's `ConnectingSocketIdleLimit`.
   - Cap per-connection receive buffer (`MAX_RECV_BUFFER`) and outbound channel capacity (backpressure).
+  - Never leave a packet out of a client's stream: the shard counts it as told and does not repeat it. A client whose queue is full, or that accepts nothing for `write_timeout`, is disconnected. `outbound_queue_capacity` must hold the burst of an arrival in a crowded place; measure it again before lowering it.
+  - A `NetCommand::Disconnect` and a shutdown always end the session, also while it waits to write.
 - **Framing & Handshake invariants (RFC-0002)**:
   - Consult `uo_types::packet_table::PacketLengthTable` (never hardcode packet lengths ad-hoc).
   - Reject raw seed `0x0000_0000`.
