@@ -1,4 +1,5 @@
-//! Op-log JSON of essence commands (RFC-0033 §3; codes `320..=329`).
+//! Op-log JSON of essence and stone commands (RFC-0033 §3; essences `320..=329`, the fragment
+//! stone `330..=331`).
 
 use serde::{Deserialize, Serialize};
 use uo_ecsr::{CommandRejection, GameCommand};
@@ -74,6 +75,28 @@ struct CastEssenceActiveJson {
     result: String,
 }
 
+/// `{"mobile": "0x00000001", "stone": "0x40000002", "target_tick": 4000, "radius": 6,
+/// "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InspectFragmentStoneJson {
+    mobile: String,
+    stone: String,
+    target_tick: u64,
+    radius: u16,
+    result: String,
+}
+
+/// `{"item": "0x40000002", "charges": 3, "lookback_ticks": 6000, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChargeFragmentStoneJson {
+    item: String,
+    charges: u8,
+    lookback_ticks: u64,
+    result: String,
+}
+
 /// The payload of an essence command, `result` being its stored outcome.
 pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Result<Vec<u8>> {
     match command {
@@ -140,6 +163,28 @@ pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Resul
             active_slot: *active_slot,
             target: target.map(|serial| serial.to_string()),
             taming_delta: *taming_delta,
+            result,
+        }),
+        GameCommand::ChargeFragmentStone {
+            item,
+            charges,
+            lookback_ticks,
+        } => serde_json::to_vec(&ChargeFragmentStoneJson {
+            item: item.to_string(),
+            charges: *charges,
+            lookback_ticks: *lookback_ticks,
+            result,
+        }),
+        GameCommand::InspectFragmentStone {
+            mobile,
+            stone,
+            target_tick,
+            radius,
+        } => serde_json::to_vec(&InspectFragmentStoneJson {
+            mobile: mobile.to_string(),
+            stone: stone.to_string(),
+            target_tick: *target_tick,
+            radius: *radius,
             result,
         }),
         other => Err(serde::ser::Error::custom(format_args!(
@@ -226,6 +271,25 @@ pub(super) fn decode(
                 active_slot: json.active_slot,
                 target,
                 taming_delta: json.taming_delta,
+            };
+            (command, json.result)
+        }
+        CommandKind::ChargeFragmentStone => {
+            let json: ChargeFragmentStoneJson = parse_payload(payload, context)?;
+            let command = GameCommand::ChargeFragmentStone {
+                item: serial(&json.item)?,
+                charges: json.charges,
+                lookback_ticks: json.lookback_ticks,
+            };
+            (command, json.result)
+        }
+        CommandKind::InspectFragmentStone => {
+            let json: InspectFragmentStoneJson = parse_payload(payload, context)?;
+            let command = GameCommand::InspectFragmentStone {
+                mobile: serial(&json.mobile)?,
+                stone: serial(&json.stone)?,
+                target_tick: json.target_tick,
+                radius: json.radius,
             };
             (command, json.result)
         }

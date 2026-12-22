@@ -1,4 +1,4 @@
-//! Op-log cases: essences (RFC-0033, codes 320..=324).
+//! Op-log cases: essences and the fragment stone (RFC-0033, codes 320..=324 and 330..=331).
 
 use uo_ecsr::{CommandRejection, EssenceColor, EssenceProps, GameCommand};
 use uo_types::{Facet, Point3D, Serial};
@@ -99,6 +99,34 @@ pub(super) fn cases() -> Vec<Case> {
                 r#"{"explorer":"0x00000001","essence":"0x40000002","active_slot":0,"#,
                 r#""target":"0x00000003","taming_delta":50,"result":"ok"}"#
             ),
+        },
+        Case {
+            record: record(
+                GameCommand::InspectFragmentStone {
+                    mobile: explorer,
+                    stone: essence,
+                    target_tick: 4_000,
+                    radius: 6,
+                },
+                Ok(()),
+            ),
+            kind: 330,
+            payload: concat!(
+                r#"{"mobile":"0x00000001","stone":"0x40000002","target_tick":4000,"#,
+                r#""radius":6,"result":"ok"}"#
+            ),
+        },
+        Case {
+            record: record(
+                GameCommand::ChargeFragmentStone {
+                    item: essence,
+                    charges: 3,
+                    lookback_ticks: 6_000,
+                },
+                Ok(()),
+            ),
+            kind: 331,
+            payload: r#"{"item":"0x40000002","charges":3,"lookback_ticks":6000,"result":"ok"}"#,
         },
     ]
 }

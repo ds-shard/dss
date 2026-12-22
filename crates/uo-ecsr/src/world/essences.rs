@@ -661,6 +661,50 @@ impl EcsrWorld {
         Ok(())
     }
 
+    /// `mobile` reads the past with the fragment stone `stone` it carries, from `target_tick`
+    /// up to `now` (RFC-0033 §3.2): one charge is spent. What the stone shows is read from the
+    /// op-log by the shard and is no part of the world.
+    ///
+    /// # Errors
+    /// An error if `mobile` cannot act, `stone` is no fragment stone it carries, the stone is
+    /// spent, or `target_tick` is not between the stone's reach back and `now`.
+    pub fn inspect_fragment_stone(
+        &mut self,
+        mobile: Serial,
+        stone: Serial,
+        target_tick: u64,
+        now: u64,
+    ) -> Result<FragmentStone, EcsrError> {
+        self.require_standing(mobile)?;
+        let item = self.require_item(stone)?;
+        let mut fragment = self
+            .fragment_stone(stone)
+            .ok_or(DungeonRefusal::NotAFragmentStone(stone))?;
+        if !matches!(self.item_root(stone)?, ItemRoot::Worn { mobile: holder, .. } if holder == mobile)
+        {
+            return Err(DungeonRefusal::NotCarried {
+                mobile,
+                item: stone,
+            }
+            .into());
+        }
+        if fragment.charges == 0 {
+            return Err(DungeonRefusal::StoneSpent(stone).into());
+        }
+        let earliest = now.saturating_sub(fragment.lookback_ticks);
+        if target_tick < earliest || target_tick > now {
+            return Err(DungeonRefusal::BeyondLookback {
+                target_tick,
+                earliest,
+                now,
+            }
+            .into());
+        }
+        fragment.charges -= 1;
+        self.set_component(stone, item, SnapshotComponent::FragmentStone(fragment));
+        Ok(fragment)
+    }
+
     /// What the essence queries say about `serial`, for [`Self::query_view`].
     pub(super) fn essence_view(&self, serial: Serial) -> String {
         format!(
@@ -845,6 +889,56 @@ mod tests {
                     .unwrap_or_else(|| panic!())
             ),
             DungeonRefusal::NotAnEssenceKind(_)
+        ));
+    }
+
+    #[test]
+    fn a_reading_spends_a_charge_of_a_carried_stone() {
+        let (mut w, ann) = world();
+        let stone = w
+            .spawn_item("a fragment stone", None, Some(0x1F1C))
+            .unwrap_or_else(|e| panic!("stone: {e}"));
+        let reach = |w: &mut EcsrWorld, target_tick| {
+            w.inspect_fragment_stone(ann, stone, target_tick, 10_000)
+        };
+        assert!(matches!(
+            refusal(reach(&mut w, 9_000).err().unwrap_or_else(|| panic!())),
+            DungeonRefusal::NotAFragmentStone(_)
+        ));
+        w.set_fragment_stone(
+            stone,
+            FragmentStone {
+                charges: 1,
+                lookback_ticks: 6_000,
+            },
+        )
+        .unwrap_or_else(|e| panic!("fragment: {e}"));
+        assert!(matches!(
+            refusal(reach(&mut w, 9_000).err().unwrap_or_else(|| panic!())),
+            DungeonRefusal::NotCarried { .. }
+        ));
+        let pack = w
+            .spawn_item("a backpack", None, Some(0x0E75))
+            .unwrap_or_else(|e| panic!("pack: {e}"));
+        w.equip_item(pack, ann, Layer::Backpack)
+            .unwrap_or_else(|e| panic!("equip: {e}"));
+        w.put_in_container(stone, pack)
+            .unwrap_or_else(|e| panic!("put: {e}"));
+        for too_far in [3_999, 10_001] {
+            assert!(matches!(
+                refusal(reach(&mut w, too_far).err().unwrap_or_else(|| panic!())),
+                DungeonRefusal::BeyondLookback {
+                    earliest: 4_000,
+                    ..
+                }
+            ));
+        }
+        let left = reach(&mut w, 4_000).unwrap_or_else(|e| panic!("read: {e}"));
+        assert_eq!(left.charges, 0);
+        assert_eq!(w.fragment_stone(stone).map(|s| s.charges), Some(0));
+        assert!(matches!(
+            refusal(reach(&mut w, 9_000).err().unwrap_or_else(|| panic!())),
+            DungeonRefusal::StoneSpent(_)
         ));
     }
 

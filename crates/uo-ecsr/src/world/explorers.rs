@@ -209,6 +209,30 @@ pub enum DungeonRefusal {
         /// The invalid target.
         target: Serial,
     },
+    /// The item is not a fragment stone.
+    #[error("{0} is not a fragment stone")]
+    NotAFragmentStone(Serial),
+    /// The fragment stone has no reading left.
+    #[error("fragment stone {0} is spent")]
+    StoneSpent(Serial),
+    /// The reader does not carry the stone.
+    #[error("{mobile} does not carry {item}")]
+    NotCarried {
+        /// The reader.
+        mobile: Serial,
+        /// The stone.
+        item: Serial,
+    },
+    /// A reading starts after the stone's reach back and not after now.
+    #[error("tick {target_tick} is outside ticks {earliest}..={now}")]
+    BeyondLookback {
+        /// The tick asked.
+        target_tick: u64,
+        /// The oldest tick the stone reaches.
+        earliest: u64,
+        /// The tick of the reading.
+        now: u64,
+    },
 }
 
 /// What a fall or an execution left a mobile as.

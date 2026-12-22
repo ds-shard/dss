@@ -273,3 +273,43 @@ fn a_replay_from_a_tick_reads_every_op_after_its_checkpoint() -> Result<(), DbEr
     assert_eq!(db.load_replay_from(6)?.source.ops, []);
     Ok(())
 }
+
+/// A fragment stone reads the ops of the ticks it reaches back to, commands and facts, in log
+/// order; a tick before the oldest op reads the whole log and a tick after the newest reads
+/// nothing.
+#[test]
+fn ops_since_a_tick_are_the_end_of_the_log() -> Result<(), DbError> {
+    let mut db = WorldDb::open_in_memory()?;
+    db.append_facts(1, &[hue(1, 1)])?;
+    db.append_tick(
+        3,
+        &[LogEntry {
+            command: Some(CommandRecord {
+                command: GameCommand::Move {
+                    mobile: Serial::new(1),
+                    direction: Direction::East,
+                    running: false,
+                },
+                result: Ok(()),
+            }),
+            facts: vec![hue(1, 2)],
+        }],
+    )?;
+    db.append_facts(5, &[hue(1, 3)])?;
+    let since = |tick| {
+        let mut ops = Vec::new();
+        db.visit_ops_since_tick(tick, |op| ops.push(op))?;
+        Ok::<_, DbError>(ops)
+    };
+    let ticks =
+        |tick| since(tick).map(|ops| ops.iter().map(crate::LoggedOp::tick).collect::<Vec<_>>());
+    assert_eq!(ticks(0)?, [1, 3, 3, 5]);
+    assert_eq!(ticks(2)?, [3, 3, 5]);
+    assert_eq!(ticks(5)?, [5]);
+    assert!(ticks(6)?.is_empty());
+    assert!(matches!(
+        since(3)?.first(),
+        Some(crate::LoggedOp::Command(_))
+    ));
+    Ok(())
+}

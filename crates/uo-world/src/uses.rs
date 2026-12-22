@@ -149,6 +149,15 @@ impl ShardState {
         let Some(&own) = self.session_to_serial.get(&session) else {
             return false;
         };
+        if self.world.fragment_stone(item).is_some() {
+            if self.world.dead(own).is_some() {
+                self.tell(session, "You cannot do that while you are dead.")
+                    .await;
+            } else {
+                self.read_fragment_stone(session, own, item).await;
+            }
+            return true;
+        }
         let name = self.world.entity_name(item).unwrap_or_default();
         let graphic = self
             .world

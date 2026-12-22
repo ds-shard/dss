@@ -32,6 +32,7 @@ mod essences;
 mod exchange;
 mod floor1;
 mod food;
+mod fragment;
 mod gains;
 mod guards;
 mod harvest;

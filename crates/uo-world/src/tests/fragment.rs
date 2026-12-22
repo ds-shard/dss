@@ -1,0 +1,495 @@
+//! The fragment stone that reads the past (RFC-0033 §3.2).
+
+use uo_db::{LoggedCommand, LoggedOp};
+use uo_ecsr::DropTarget;
+
+use super::*;
+use crate::fragment::{Past, Spot};
+use crate::state::ShardEvent;
+
+/// A shard on a database of its own, where the explorer Ann carries a fragment stone. The
+/// directory goes away with it.
+struct Reader {
+    state: ShardState,
+    rx: mpsc::Receiver<NetCommand>,
+    session: SessionId,
+    ann: Serial,
+    stone: Serial,
+    dir: std::path::PathBuf,
+}
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+impl Reader {
+    async fn new(name: &str) -> Result<Self, String> {
+        let (dir, path) = temp_db(&format!("fragment-{name}"))?;
+        let mut db = WorldDb::open(&path).map_err(|e| e.to_string())?;
+        let (world, tick) =
+            build_world(Some(&mut db), None, Some(&path)).map_err(|e| e.to_string())?;
+        let (tx, rx) = mpsc::channel(65_536);
+        let mut state = ShardState::new(
+            ShardConfig {
+                explorers: true,
+                db_path: Some(path),
+                ..ShardConfig::default()
+            },
+            SocketAddr::from(([127, 0, 0, 1], 2593)),
+            Ipv4Addr::LOCALHOST,
+            tx,
+            Persistence {
+                db: Some(db),
+                world,
+                tick,
+            },
+        );
+        let session = SessionId(9);
+        state.sessions.entry(session).or_default().account = Some(7);
+        state
+            .handle_create_character(session, creation("Ann"))
+            .await;
+        let ann = *state
+            .session_to_serial
+            .get(&session)
+            .ok_or("Ann is in the world")?;
+        let pack = state.worn_backpack(ann).ok_or("a backpack")?;
+        let stone = state
+            .world
+            .items_in_container(pack)
+            .unwrap_or_default()
+            .into_iter()
+            .find(|&item| state.world.fragment_stone(item).is_some())
+            .ok_or("a new explorer carries a fragment stone")?;
+        Ok(Self {
+            state,
+            rx,
+            session,
+            ann,
+            stone,
+            dir,
+        })
+    }
+
+    fn apply(&mut self, command: GameCommand) -> Result<Option<Serial>, String> {
+        let shown = format!("{command:?}");
+        self.state
+            .apply_command(command)
+            .map_err(|e| format!("{shown}: {e:?}"))
+    }
+
+    /// Another player's character, standing at `pos` in `facet`.
+    fn person(&mut self, name: &str, facet: Facet, pos: Point3D) -> Result<Serial, String> {
+        let account = 100 + self.state.world.snapshot().entities.len() as u64;
+        let person = self
+            .apply(GameCommand::CreateCharacter {
+                account,
+                slot: 0,
+                name: name.to_string(),
+                look: None,
+            })?
+            .ok_or("a character")?;
+        self.put(person, facet, pos)?;
+        Ok(person)
+    }
+
+    fn put(&mut self, mobile: Serial, facet: Facet, pos: Point3D) -> Result<(), String> {
+        self.state
+            .world
+            .set_mobile_position(mobile, facet, pos)
+            .map_err(|e| e.to_string())
+    }
+
+    fn here(&self) -> Result<(Facet, Point3D), String> {
+        let me = self
+            .state
+            .world
+            .mobile_snapshot(self.ann)
+            .map_err(|e| e.to_string())?;
+        Ok((me.facet, me.pos))
+    }
+
+    fn hide(&mut self, mobile: Serial, stealth_steps: u16) -> Result<(), String> {
+        self.apply(GameCommand::Hide {
+            mobile,
+            stealth_steps,
+        })
+        .map(|_| ())
+    }
+
+    /// Makes the stone reach back over the next ticks only: what came before is out of it.
+    async fn forget(&mut self, ticks: u64) -> Result<(), String> {
+        self.apply(GameCommand::ChargeFragmentStone {
+            item: self.stone,
+            charges: 3,
+            lookback_ticks: ticks,
+        })?;
+        // One more, for the running tick, which has not been logged yet.
+        for _ in 0..=ticks {
+            self.state.run_tick(0.05).await;
+        }
+        Ok(())
+    }
+
+    fn said(&mut self) -> Vec<String> {
+        let mut lines = Vec::new();
+        while let Ok(command) = self.rx.try_recv() {
+            if let NetCommand::Send {
+                session: to,
+                packet: ServerPacket::UnicodeMessage { text, .. },
+            } = command
+                && to == self.session
+            {
+                lines.push(text);
+            }
+        }
+        lines
+    }
+
+    /// Reads the stone and returns what Ann is told, without when.
+    async fn read(&mut self) -> Result<Vec<String>, String> {
+        let _ = self.said();
+        assert!(self.state.use_item(self.session, self.stone).await);
+        self.state.run_tick(0.05).await;
+        if !self.state.readings.idle() {
+            let reading = self.state.readings.done_rx.recv().await;
+            self.state
+                .push_event(ShardEvent::Reading(Box::new(reading.ok_or("a reading")?)));
+            self.state.run_tick(0.05).await;
+        }
+        Ok(self
+            .said()
+            .into_iter()
+            .map(|line| line.rsplit("] ").next().unwrap_or_default().to_string())
+            .collect())
+    }
+}
+
+const SHOWN: &str = "The stone shows what happened here:";
+const NOTHING: &str = "The stone shows nothing of note here.";
+
+/// A new explorer finds a fragment stone in its pack. Reading it spends a charge through a
+/// logged `InspectFragmentStone` and shows what the op-log holds about the tiles around the
+/// reader: someone who hid next to it is seen, someone who hid after walking far off is not.
+/// A spent stone shows nothing.
+#[tokio::test]
+async fn a_fragment_stone_shows_what_happened_nearby() -> Result<(), String> {
+    let mut r = Reader::new("nearby").await?;
+    let stone = r.stone;
+    let charges = |r: &Reader| r.state.world.fragment_stone(stone).map(|s| s.charges);
+    assert_eq!(charges(&r), Some(crate::fragment::STARTER_CHARGES));
+    let (facet, here) = r.here()?;
+    let bob = r.person("Bob", facet, here)?;
+    let cid = r.person("Cid", facet, Point3D::new(here.x + 40, here.y, here.z))?;
+    r.hide(bob, 0)?;
+    r.hide(cid, 0)?;
+    assert_eq!(
+        r.read().await?,
+        [SHOWN, "Bob vanished from sight."],
+        "Cid hid out of the stone's reach"
+    );
+    assert_eq!(charges(&r), Some(crate::fragment::STARTER_CHARGES - 1));
+    let logged = r
+        .state
+        .db
+        .as_ref()
+        .ok_or("a database")?
+        .commands_after(0)
+        .map_err(|e| e.to_string())?;
+    assert!(logged.iter().any(|c| matches!(
+        c.record.command,
+        GameCommand::InspectFragmentStone { mobile, stone: read, .. } if mobile == r.ann && read == stone
+    )));
+
+    r.apply(GameCommand::ChargeFragmentStone {
+        item: stone,
+        charges: 0,
+        lookback_ticks: crate::fragment::LOOKBACK_TICKS,
+    })?;
+    assert_eq!(r.read().await?, ["The stone is spent."]);
+    Ok(())
+}
+
+/// The floors of the Labyrinth and Rafdonia share tile numbers: what happens on one is never
+/// told on the other, whether the actor moved there or was carried off by a portal or an
+/// expulsion after the act.
+#[tokio::test]
+async fn a_fragment_stone_never_mixes_facets() -> Result<(), String> {
+    let mut r = Reader::new("facets").await?;
+    let (facet, here) = r.here()?;
+    let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    assert_ne!(floor, facet);
+    let bob = r.person("Bob", floor, here)?;
+    r.hide(bob, 0)?;
+    assert_eq!(r.read().await?, [NOTHING], "Bob hid on floor 1");
+
+    // Cid stood still on floor 1 since before the stretch read, acted, and was thrown out.
+    let cid = r.person("Cid", floor, here)?;
+    r.forget(4).await?;
+    r.hide(cid, 0)?;
+    r.put(cid, facet, here)?;
+    assert_eq!(
+        r.read().await?,
+        [NOTHING],
+        "Cid hid before it was thrown out"
+    );
+    Ok(())
+}
+
+/// Someone who stood still over the whole stretch is placed where it stands, and someone
+/// who walked off after the act, where its first step took it.
+#[tokio::test]
+async fn a_fragment_stone_places_who_stood_still() -> Result<(), String> {
+    let mut r = Reader::new("still").await?;
+    let (facet, here) = r.here()?;
+    let bob = r.person("Bob", facet, here)?;
+    let cid = r.person("Cid", facet, Point3D::new(here.x + 1, here.y, here.z))?;
+    let far = Point3D::new(here.x + 40, here.y, here.z);
+    let dan = r.person("Dan", facet, far)?;
+    r.forget(4).await?;
+    for mobile in [bob, cid, dan] {
+        r.hide(mobile, 0)?;
+    }
+    let direction = r
+        .state
+        .world
+        .mobile_snapshot(cid)
+        .map_err(|e| e.to_string())?
+        .direction;
+    for _ in 0..12 {
+        r.apply(GameCommand::Move {
+            mobile: cid,
+            direction,
+            running: false,
+        })?;
+    }
+    assert_eq!(
+        r.read().await?,
+        [
+            SHOWN,
+            "Bob vanished from sight.",
+            "Cid vanished from sight."
+        ]
+    );
+    Ok(())
+}
+
+/// Who fell and who died is told whatever brought them down, with the name of a creature that
+/// is gone, and waking up is not being revived by oneself.
+#[tokio::test]
+async fn a_fragment_stone_tells_of_falls_deaths_and_waking() -> Result<(), String> {
+    let mut r = Reader::new("falls").await?;
+    let (facet, here) = r.here()?;
+    let ann = r.ann;
+    let bob = r.person("Bob", facet, here)?;
+    r.apply(GameCommand::EnlistExplorer { mobile: bob })?;
+    let eve = r.person("Eve", facet, here)?;
+    let rat = r
+        .apply(GameCommand::SpawnCreature {
+            name: "a rat".to_string(),
+            body: 0x00EE,
+            hue: 0,
+            facet,
+            at: here,
+            home: here,
+            range: 0,
+            temper: Temper::Calm,
+            stats: None,
+        })?
+        .ok_or("a rat")?;
+    let strike = |defender| GameCommand::Strike {
+        attacker: ann,
+        defender,
+        damage: 500,
+    };
+    r.apply(strike(rat))?;
+    assert!(
+        r.state.world.mobile_snapshot(rat).is_err(),
+        "the rat is gone"
+    );
+    r.apply(strike(bob))?;
+    let downed = r.state.world.downed(bob).ok_or("Bob is down")?;
+    while r.state.tick < downed.wake_tick {
+        r.state.tick += 100;
+    }
+    r.apply(GameCommand::ReviveDowned {
+        mobile: bob,
+        rescuer: bob,
+    })?;
+    r.state.world.set_hits(eve, 1).map_err(|e| e.to_string())?;
+    r.apply(GameCommand::Poison {
+        actor: ann,
+        mobile: eve,
+        level: 0,
+    })?;
+    r.apply(GameCommand::PoisonDamage {
+        mobile: eve,
+        damage: 5,
+    })?;
+    assert_eq!(
+        r.read().await?,
+        [
+            SHOWN,
+            "Ann struck a rat.",
+            "a rat was killed by Ann.",
+            "Ann struck Bob.",
+            "Bob fell to Ann.",
+            "Bob got up.",
+            "Eve died.",
+        ]
+    );
+    Ok(())
+}
+
+/// Going into hiding is told once; the steps taken while hidden, which are logged as `Hide`
+/// too, are not.
+#[tokio::test]
+async fn a_fragment_stone_does_not_count_stealth_steps() -> Result<(), String> {
+    let mut r = Reader::new("stealth").await?;
+    let (facet, here) = r.here()?;
+    let bob = r.person("Bob", facet, here)?;
+    for steps in [0, 3, 2, 1, 0] {
+        r.hide(bob, steps)?;
+    }
+    let cid = r.person("Cid", facet, here)?;
+    r.hide(cid, 4)?;
+    r.forget(4).await?;
+    r.hide(bob, 2)?;
+    r.hide(cid, 3)?;
+    assert_eq!(r.read().await?, [NOTHING], "both were hidden before");
+    r.apply(GameCommand::Reveal { mobile: bob })?;
+    r.hide(bob, 0)?;
+    r.hide(bob, 1)?;
+    assert_eq!(r.read().await?, [SHOWN, "Bob vanished from sight."]);
+    Ok(())
+}
+
+/// What someone takes from or leaves on the ground is told; what it moves about in its own
+/// backpack is its own business.
+#[tokio::test]
+async fn a_fragment_stone_does_not_tell_of_ones_own_pack() -> Result<(), String> {
+    let mut r = Reader::new("pack").await?;
+    let (facet, here) = r.here()?;
+    let ann = r.ann;
+    let pack = r.state.worn_backpack(ann).ok_or("a backpack")?;
+    let item = r
+        .state
+        .world
+        .spawn_item("a trinket", None, Some(0x0F10))
+        .map_err(|e| e.to_string())?;
+    r.state
+        .world
+        .put_in_container(item, pack)
+        .map_err(|e| e.to_string())?;
+    let lift = GameCommand::LiftItem {
+        mobile: ann,
+        item,
+        amount: None,
+    };
+    let drop = |target| GameCommand::DropItem {
+        mobile: ann,
+        item,
+        target,
+    };
+    let into_pack = DropTarget::Container {
+        container: pack,
+        pos: None,
+    };
+    r.apply(lift.clone())?;
+    r.apply(drop(into_pack))?;
+    assert_eq!(r.read().await?, [NOTHING]);
+    r.apply(lift.clone())?;
+    r.apply(drop(DropTarget::Ground { facet, pos: here }))?;
+    r.apply(lift)?;
+    r.apply(drop(into_pack))?;
+    assert_eq!(
+        r.read().await?,
+        [SHOWN, "Ann put down a trinket.", "Ann picked up a trinket."]
+    );
+    Ok(())
+}
+
+/// An essence that kills, a shove and a throw are as much what happened here as a blow is.
+#[tokio::test]
+async fn a_fragment_stone_tells_of_casts_shoves_and_throws() -> Result<(), String> {
+    let db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+    let (world, tick) = build_world(None, None, None).map_err(|e| e.to_string())?;
+    let (tx, _rx) = mpsc::channel(64);
+    let mut state = ShardState::new(
+        ShardConfig::default(),
+        SocketAddr::from(([127, 0, 0, 1], 2593)),
+        Ipv4Addr::LOCALHOST,
+        tx,
+        Persistence {
+            db: Some(db),
+            world,
+            tick,
+        },
+    );
+    let mut people = Vec::new();
+    for name in ["Ann", "Bob"] {
+        let person = state.apply_command(GameCommand::EnterWorld {
+            name: name.to_string(),
+        });
+        people.push(person.map_err(|e| format!("{e:?}"))?.ok_or("a person")?);
+    }
+    let (ann, bob) = (people[0], people[1]);
+    let cast = |target| GameCommand::CastEssenceActive {
+        explorer: ann,
+        essence: Serial::new(0x4000_0099),
+        active_slot: 0,
+        target,
+        taming_delta: 0,
+    };
+    let act = |action| GameCommand::PerformAction { actor: ann, action };
+    let (facet, at) = state.config.spawn;
+    let spot = Spot {
+        facet,
+        centre: at,
+        radius: 6,
+    };
+    for (command, line) in [
+        (cast(Some(bob)), Some("Ann cast an essence at Bob.")),
+        (cast(None), Some("Ann cast an essence.")),
+        (
+            act(uo_ecsr::PhysicalAction::Shove {
+                target: bob,
+                direction: Direction::East,
+            }),
+            Some("Ann shoved Bob."),
+        ),
+        (
+            act(uo_ecsr::PhysicalAction::Throw {
+                target: bob,
+                dest: at,
+            }),
+            Some("Ann threw Bob."),
+        ),
+        (
+            act(uo_ecsr::PhysicalAction::Scrutinize { target: bob }),
+            None,
+        ),
+    ] {
+        let shown = format!("{command:?}");
+        let mut past = Past::new(spot);
+        past.op(LoggedOp::Command(LoggedCommand {
+            id: 1,
+            tick: 1,
+            seq: 0,
+            record: CommandRecord {
+                command,
+                result: Ok(()),
+            },
+        }));
+        let told: Vec<_> = past
+            .acts
+            .iter()
+            .map(|act| state.line(act, &past.names))
+            .collect();
+        assert_eq!(told.first().map(String::as_str), line, "{shown}");
+        assert!(past.acts.iter().all(|act| act.who == ann), "{shown}");
+    }
+    Ok(())
+}

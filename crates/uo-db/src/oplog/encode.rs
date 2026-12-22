@@ -848,7 +848,9 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         | GameCommand::AbsorbEssence { .. }
         | GameCommand::AdvanceEssenceTaming { .. }
         | GameCommand::RemoveEssence { .. }
-        | GameCommand::CastEssenceActive { .. }) => essences::encode(command, result),
+        | GameCommand::CastEssenceActive { .. }
+        | GameCommand::ChargeFragmentStone { .. }
+        | GameCommand::InspectFragmentStone { .. }) => essences::encode(command, result),
         command @ GameCommand::SetBodyScale { .. } => super::body_scale::encode(command, result),
         command @ GameCommand::PerformAction { .. } => {
             super::physical_verbs::encode(command, result)

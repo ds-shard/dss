@@ -9,6 +9,7 @@ mod essences;
 mod exchange;
 mod explorers;
 mod expulsion;
+mod fragment;
 mod healing;
 mod inn_temple;
 mod items;
