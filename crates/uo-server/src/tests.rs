@@ -580,6 +580,15 @@ fn map_edits_come_from_the_file_or_the_command_line() -> Result<(), String> {
     assert_eq!(edits(&flag, parse()?)?, Some(PathBuf::from("mine")));
     assert_eq!(edits(&[], FileConfig::default())?, None);
     assert!(args(&["--map-edits"]).is_err());
+
+    // A flat world has no land to grow or edit, whatever the file sets.
+    let text = "data_dir = \"UO\"\nrafdonia_seed = 5\nmap_edits = \"world\"\n";
+    let flat = resolve(
+        args(&["--flat"])?,
+        FileConfig::parse(text, Path::new("/repo"))?,
+    );
+    let land = (flat.data_dir, flat.rafdonia_seed, flat.map_edits);
+    assert_eq!(land, (None, None, None));
     Ok(())
 }
 

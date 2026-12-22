@@ -959,7 +959,14 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
     } else {
         cli.data_dir.or(file.data_dir)
     };
-    let rafdonia = cli.rafdonia_seed.or(file.rafdonia_seed).is_some();
+    // Without the client data there is no land for these to go with.
+    let (file_seed, file_edits) = if cli.flat {
+        (None, None)
+    } else {
+        (file.rafdonia_seed, file.map_edits)
+    };
+    let rafdonia_seed = cli.rafdonia_seed.or(file_seed);
+    let rafdonia = rafdonia_seed.is_some();
     CliOptions {
         bind_addr: cli.bind.unwrap_or(SocketAddr::new(ip, port)),
         shard_name: cli
@@ -968,8 +975,8 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
             .unwrap_or_else(|| DEFAULT_SHARD_NAME.to_string()),
         data_dir,
         db_path: cli.db_path.or(file.db_path),
-        rafdonia_seed: cli.rafdonia_seed.or(file.rafdonia_seed),
-        map_edits: cli.map_edits.or(file.map_edits),
+        rafdonia_seed,
+        map_edits: cli.map_edits.or(file_edits),
         replay: cli.replay,
         replay_from: cli.replay_from,
         at_tick: cli.at_tick,
@@ -1093,7 +1100,8 @@ fn print_usage() {
     println!("        --name <shard-name>   Shard display name (default: {DEFAULT_SHARD_NAME})");
     println!("        --data-dir <path>     UO client data dir (map0, statics0, tiledata);");
     println!("                              enables terrain Z and walkability (default: flat)");
-    println!("        --flat                Ignore any data_dir and run a flat world");
+    println!("        --flat                Run a flat world: ignore the data_dir of the config,");
+    println!("                              and the land it sets on it");
     println!("        --rafdonia <seed>     Grow the island of Rafdonia from <seed> as facet 0");
     println!(
         "                              (RFC-0033), on the tiledata and Trammel map of --data-dir"

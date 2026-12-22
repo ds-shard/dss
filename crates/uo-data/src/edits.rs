@@ -28,6 +28,10 @@ const FORMAT: u32 = 1;
 /// some are replaced and some are not.
 const JOURNAL: &str = ".block-transaction.json";
 
+/// The most statics of a block the client reads (`MapLoader.cs`); the ones after them would stop
+/// people on the shard and show nowhere.
+const MAX_STATICS: usize = 1024;
+
 #[derive(Deserialize)]
 struct ProjectFile {
     format: u32,
@@ -180,6 +184,11 @@ fn read_block(path: &Path, facet: Facet) -> Result<(BlockPos, BlockEdit), DataEr
                 return Err(bad(path, &what));
             }
         }
+    }
+    if file.statics.len() > MAX_STATICS {
+        let count = file.statics.len();
+        let what = format!("has {count} statics; the client reads {MAX_STATICS} of a block");
+        return Err(bad(path, &what));
     }
     let statics = file
         .statics
@@ -394,6 +403,23 @@ mod tests {
         Ok(())
     }
 
+    /// The block with `count` statics in it.
+    fn crowded(count: usize) -> String {
+        let tile = r#"{"id": "0x0080", "x": 5, "y": 1, "z": 20, "hue": "0x0AbC"}"#;
+        let (land, _) = BLOCK.split_once("\"statics\"").expect("statics come last");
+        format!("{land}\"statics\": [{}]}}", vec![tile; count].join(","))
+    }
+
+    #[test]
+    fn a_block_as_full_as_the_client_reads_is_taken() -> Result<(), DataError> {
+        let project = Project::new("edits-full");
+        project.write("blocks/3/2_3.json", &crowded(MAX_STATICS));
+        let mut data = malas();
+        data.mount_edits(&MapEdits::read(&project.0)?)?;
+        assert_eq!(data.statics(Facet::Malas, 21, 25)?.len(), MAX_STATICS);
+        Ok(())
+    }
+
     #[test]
     fn a_project_that_cannot_be_read_whole_is_refused_by_file() {
         let good = "blocks/3/2_3.json";
@@ -436,7 +462,7 @@ mod tests {
                 "rows",
                 good,
                 BLOCK.replacen("0003:0\",", "0003:0\", \"\",", 1),
-                "8",
+                "trailing characters",
             ),
             (
                 "off-block",
@@ -453,13 +479,21 @@ mod tests {
                 "format 7",
             ),
             ("half", JOURNAL, "[]".to_owned(), "halfway"),
+            (
+                "crowded",
+                good,
+                crowded(MAX_STATICS + 1),
+                "has 1025 statics",
+            ),
         ] {
             let project = Project::new(&format!("edits-{test}"));
             project.write(good, BLOCK);
             project.write(file, &text);
             let err = MapEdits::read(&project.0).expect_err(test).to_string();
-            let named = file.trim_end_matches("/2_3.json");
-            assert!(err.contains(named) && err.contains(why), "{test}: {err}");
+            // Apart, since the path also holds the name of the test and a process id.
+            let (path, what) = err.split_once("`: ").expect("a path and what is wrong");
+            let named = if test == "no-facet" { "blocks/6" } else { file };
+            assert!(path.ends_with(named) && what.contains(why), "{test}: {err}");
         }
 
         let none = std::env::temp_dir().join("uo-data-no-such-project");
@@ -469,7 +503,7 @@ mod tests {
 
     #[test]
     fn edits_of_land_that_is_not_there_change_nothing() -> Result<(), DataError> {
-        for (test, block, facet) in [("edits-off", [8, 0], 3), ("edits-unopened", [2, 3], 0)] {
+        for (test, block, facet) in [("edits-off", [8, 0], 3), ("edits-unopened", [2, 3], 4)] {
             let project = Project::new(test);
             project.write("blocks/3/2_3.json", BLOCK);
             let [x, y] = block;

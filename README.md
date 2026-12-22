@@ -102,7 +102,7 @@ UO_WORLD_PROJECT=~/rafdonia/edits launchers/editor/open_project.sh -- --guo-edit
 "$server" --map-edits edits --data-dir "$UO" --rafdonia 24301                      # the same land on the shard
 ```
 
-The shard reads the project when it starts, so restart it and export again after an edit. The editor needs `base` to stay without edits: that is what it goes back to when one is undone. Edits belong to one seed, since another island has other land under them, and new characters are still born at the height the island has without them. Shard objects (the editor's PlaceItem and PlaceSpawner) are not read. Without `--rafdonia`, the edits go over the maps of `$UO`, and only facet 0 can have any.
+The shard reads the project when it starts, so restart it and export again after an edit. The editor needs `base` to stay without edits: that is what it goes back to when one is undone. With `map_edits` in the config, take it out while you write `base`. Edits belong to one seed, since another island has other land under them, and new characters are still born at the height the island has without them. Shard objects (the editor's PlaceItem and PlaceSpawner) are not read. Without `--rafdonia`, the edits go over the maps of `$UO`, and only facet 0 can have any.
 
 ### Client & Agent One-Liners (after `cargo run -p uo-server ...`)
 
