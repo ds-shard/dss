@@ -380,6 +380,11 @@ fn hit_chance_with(world: &EcsrWorld, attacker: Serial, defender: Serial, attack
 /// `(tactics + 50) / 100`, plus `strength / 25`; halved unless a person strikes a creature
 /// (ModernUO's pre-AOS `ComputeDamage`); then the defender's armor where the blow lands takes
 /// half to all of its rating ([`WornArmor::absorb`]), leaving at least 1.
+/// Deterministic combat roll seed for `attacker`'s swing at `tick`.
+fn swing_seed(attacker: Serial, tick: u64) -> u64 {
+    mix(u64::from(attacker.raw()) ^ mix(tick ^ COMBAT_SALT))
+}
+
 fn roll(
     world: &EcsrWorld,
     attacker: Serial,
@@ -388,7 +393,7 @@ fn roll(
     tick: u64,
 ) -> Option<u16> {
     let chance = hit_chance_with(world, attacker, defender, weapon.skill);
-    let seed = mix(u64::from(attacker.raw()) ^ mix(tick ^ COMBAT_SALT));
+    let seed = swing_seed(attacker, tick);
     if seed % ODDS >= chance {
         return None;
     }
@@ -567,7 +572,7 @@ impl ShardState {
             chance,
             success: damage.is_some(),
         };
-        let weapon = weapons::wielded(&self.world, attacker);
+        let (weapon_item, weapon) = weapons::wielded_item(&self.world, attacker);
         self.use_skill(attacker, weapon.skill, difficulty).await;
         // A body with an attack sound of its own (a creature) makes it on a hit and nothing on
         // a miss; anyone else sounds the weapon (ModernUO `GetHitAttackSound`,
@@ -597,6 +602,8 @@ impl ShardState {
         let ridden = self
             .mount_item_of(defender)
             .zip(self.world.mount_of(defender));
+        let hit_armor = WornArmor::of(&self.world, defender)
+            .item_at_place(mix(swing_seed(attacker, self.tick) ^ 1));
         let Ok(corpse) = self.apply_command(GameCommand::Strike {
             attacker,
             defender,
@@ -604,6 +611,7 @@ impl ShardState {
         }) else {
             return;
         };
+        self.wear_gear(&swinger, &struck, weapon_item, hit_armor);
         for side in [attacker, defender] {
             if let Some(&session) = self.serial_to_session.get(&side) {
                 self.send_packet(
@@ -648,6 +656,41 @@ impl ShardState {
         }
         if let Some(command) = retaliation(&self.world, attacker, defender) {
             let _ = self.apply_command(command);
+        }
+    }
+
+    /// Applies deterministic kinetic wear (`StimulusKind::Kinetic`) to a forged weapon and/or
+    /// the hit armor piece when they carry [`uo_ecsr::MaterialProps`] (RFC-0006 Pillar B1).
+    /// Plain gear without `MaterialProps` is untouched so existing fights log no extra commands.
+    fn wear_gear(
+        &mut self,
+        swinger: &MobileSnapshot,
+        struck: &MobileSnapshot,
+        weapon_item: Option<Serial>,
+        hit_armor: Option<Serial>,
+    ) {
+        let tick = self.tick;
+        for (item, at_mobile, intensity) in [
+            (
+                weapon_item,
+                swinger,
+                crate::metal_tiers::WEAPON_WEAR_INTENSITY,
+            ),
+            (hit_armor, struck, crate::metal_tiers::ARMOR_WEAR_INTENSITY),
+        ] {
+            if let Some(serial) = item
+                && self.world.material_props(serial).ok().flatten().is_some()
+            {
+                let _ = self.apply_command(GameCommand::ApplyStimulus {
+                    facet: at_mobile.facet,
+                    at: at_mobile.pos,
+                    radius: 0,
+                    target: Some(serial),
+                    kind: uo_ecsr::StimulusKind::Kinetic,
+                    intensity,
+                    tick,
+                });
+            }
         }
     }
 

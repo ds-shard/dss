@@ -143,30 +143,64 @@ pub(crate) fn rating_of(graphic: u16) -> Option<u16> {
 }
 
 /// The armor rating `mobile` wears on each [`Slot`], in [`SLOTS`] order: `0` where the item
-/// covering the slot is not armor or nothing covers it.
+/// covering the slot is not armor or nothing covers it, plus the worn item serial when present.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct WornArmor([u16; 6]);
+pub(crate) struct WornArmor {
+    ratings: [u16; 6],
+    items: [Option<Serial>; 6],
+}
+
+fn slot_at(place: u64) -> Slot {
+    let place = place % ODDS;
+    HIT_PLACES
+        .iter()
+        .find(|(bound, _)| place < *bound)
+        .map_or(Slot::Chest, |&(_, slot)| slot)
+}
 
 impl WornArmor {
     /// What `mobile` wears. An unknown mobile wears nothing.
     pub(crate) fn of(world: &EcsrWorld, mobile: Serial) -> Self {
         let worn = world.worn_items(mobile).unwrap_or_default();
         let mut ratings = [0; 6];
-        for (rating, (_, layers, _)) in ratings.iter_mut().zip(SLOTS) {
-            *rating = layers
+        let mut items = [None; 6];
+        for ((rating, slot_item), (_, layers, _)) in
+            ratings.iter_mut().zip(items.iter_mut()).zip(SLOTS)
+        {
+            if let Some((item, base)) = layers
                 .iter()
                 .find_map(|&layer| worn.iter().find(|item| item.layer == layer))
-                .and_then(|item| rating_of(item.graphic))
-                .unwrap_or(0);
+                .and_then(|item| rating_of(item.graphic).map(|base| (item.serial, base)))
+            {
+                let bonus = world
+                    .material_props(item)
+                    .ok()
+                    .flatten()
+                    .map_or(0, |props| {
+                        let state = world.material_state(item).ok().flatten();
+                        crate::metal_tiers::material_armor_bonus(&props, state.as_ref())
+                    });
+                *rating = base.saturating_add(bonus);
+                *slot_item = Some(item);
+            }
         }
-        Self(ratings)
+        Self { ratings, items }
+    }
+
+    /// The armor item covering the hit slot selected by `place` (out of [`ODDS`]), if any.
+    pub(crate) fn item_at_place(&self, place: u64) -> Option<Serial> {
+        let slot = slot_at(place);
+        SLOTS
+            .iter()
+            .position(|(s, _, _)| *s == slot)
+            .and_then(|index| self.items[index])
     }
 
     /// The armor rating the status bar shows: each slot's rating times its share, rounded
     /// (ModernUO `PlayerMobile.ArmorRating`).
     pub(crate) fn total(&self) -> u16 {
         let thousandths: u32 = self
-            .0
+            .ratings
             .iter()
             .zip(SLOTS)
             .map(|(&rating, (_, _, share))| u32::from(rating) * share)
@@ -179,15 +213,11 @@ impl WornArmor {
     /// (both out of [`ODDS`]). At least 1 is left, as a blow that lands always hurts before AOS
     /// (ModernUO `BaseArmor.OnHit` and `BaseWeapon.OnHit`).
     pub(crate) fn absorb(&self, damage: u16, place: u64, amount: u64) -> u16 {
-        let place = place % ODDS;
-        let slot = HIT_PLACES
-            .iter()
-            .find(|(bound, _)| place < *bound)
-            .map_or(Slot::Chest, |&(_, slot)| slot);
+        let slot = slot_at(place);
         let rating = SLOTS
             .iter()
             .position(|(s, _, _)| *s == slot)
-            .map_or(0, |index| u64::from(self.0[index]));
+            .map_or(0, |index| u64::from(self.ratings[index]));
         // Half the rating plus up to the other half.
         let absorbed = rating * (ODDS + amount % ODDS) / (2 * ODDS);
         let left = u64::from(damage).saturating_sub(absorbed).max(1);

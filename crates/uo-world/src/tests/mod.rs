@@ -14,6 +14,7 @@ mod inn_temple;
 mod items;
 mod knockout;
 mod labyrinth;
+mod metal_tiers;
 mod miasma;
 mod movement;
 mod persistence;

@@ -2,10 +2,16 @@
 //! Steel -> Lythinium -> Iridium -> Mithril directly onto orthogonal [`MaterialProps`] with
 //! zero item-vs-item branches (RFC-0006 Pillar B1).
 
-use uo_ecsr::MaterialProps;
+use uo_ecsr::{MaterialProps, MaterialState};
 
+use crate::harvest::MINING_DEFINITION;
 use crate::items::ItemType;
 use crate::smelting::INGOT_GRAPHIC;
+
+/// Kinetic stimulus intensity applied to a forged weapon with [`MaterialProps`] on each hit.
+pub(crate) const WEAPON_WEAR_INTENSITY: u16 = 20;
+/// Kinetic stimulus intensity applied to the hit armor piece with [`MaterialProps`] on each hit.
+pub(crate) const ARMOR_WEAR_INTENSITY: u16 = 25;
 
 /// The four forged metal tiers of Rafdonia in strictly ascending order of hardness and skill.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -145,6 +151,139 @@ pub fn tier_by_name(name: &str) -> Option<MetalTier> {
         .iter()
         .find(|spec| spec.name.eq_ignore_ascii_case(name))
         .map(|spec| spec.tier)
+}
+
+/// Prefab / item type name for raw ore of `tier`.
+#[must_use]
+pub(crate) const fn ore_type_for(tier: MetalTier) -> &'static str {
+    match tier {
+        MetalTier::Steel => "SteelOre",
+        MetalTier::Lythinium => "LythiniumOre",
+        MetalTier::Iridium => "IridiumOre",
+        MetalTier::Mithril => "MithrilOre",
+    }
+}
+
+/// PascalCase prefab prefix for items forged from `tier` (e.g. `"Lythinium"`).
+#[must_use]
+pub(crate) const fn prefix_for(tier: MetalTier) -> &'static str {
+    match tier {
+        MetalTier::Steel => "Steel",
+        MetalTier::Lythinium => "Lythinium",
+        MetalTier::Iridium => "Iridium",
+        MetalTier::Mithril => "Mithril",
+    }
+}
+
+/// Looks up the [`MetalTier`] whose raw ore item type matches `ore_type`.
+#[must_use]
+pub(crate) fn tier_for_ore(ore_type: &str) -> Option<MetalTier> {
+    ALL_METAL_TIERS
+        .iter()
+        .find(|spec| ore_type_for(spec.tier) == ore_type)
+        .map(|spec| spec.tier)
+}
+
+/// Prefab / item type name for a blacksmithy recipe forged from `tier`.
+#[must_use]
+pub(crate) fn crafted_item_type(tier: MetalTier, base_item_type: &str) -> String {
+    format!("{}{base_item_type}", prefix_for(tier))
+}
+
+/// Weapon damage bonus derived purely from orthogonal [`MaterialProps`] and optional
+/// [`MaterialState`] (RFC-0006 Pillar B1: zero item-vs-item branches).
+///
+/// Scales monotonically with `max_integrity * (1000 - brittleness)`. Broken items
+/// (`state.integrity == 0`), flammable materials, or non-conductive/soft materials return `0`.
+#[must_use]
+pub(crate) const fn material_damage_bonus(
+    props: &MaterialProps,
+    state: Option<&MaterialState>,
+) -> u16 {
+    material_combat_bonus(props, state)
+}
+
+/// Armor rating bonus derived purely from orthogonal [`MaterialProps`] and optional
+/// [`MaterialState`] (RFC-0006 Pillar B1: zero item-vs-item branches).
+#[must_use]
+pub(crate) const fn material_armor_bonus(
+    props: &MaterialProps,
+    state: Option<&MaterialState>,
+) -> u16 {
+    material_combat_bonus(props, state)
+}
+
+const fn material_combat_bonus(props: &MaterialProps, state: Option<&MaterialState>) -> u16 {
+    if props.flammability > 0 || props.max_integrity <= 200 || props.conductivity < 500 {
+        return 0;
+    }
+    if let Some(st) = state
+        && st.integrity == 0
+    {
+        return 0;
+    }
+    let brittleness = if props.brittleness > 1000 {
+        1000
+    } else {
+        props.brittleness
+    };
+    let hardness = 1000_u32 - brittleness as u32;
+    let bonus = (props.max_integrity as u32 * hardness) / 100_000;
+    if bonus > u16::MAX as u32 {
+        u16::MAX
+    } else {
+        bonus as u16
+    }
+}
+
+/// Built-in [`ItemType`] and [`MaterialProps`] for a metal-tier ore, ingot, or forged
+/// blacksmithy item. Ingots are weighed as a tenth of a stone each by [`crate::weight::pile_weight`].
+#[must_use]
+pub(crate) fn material_builtin_type(item_type: &str) -> Option<(ItemType, MaterialProps)> {
+    if let Some(tier) = tier_for_ingot(item_type) {
+        let spec = spec_for(tier);
+        return Some((
+            ItemType {
+                item_type: spec.ingot_type.to_string(),
+                name: format!("{} ingot", spec.name),
+                graphic: INGOT_GRAPHIC,
+                hue: spec.hue,
+                weight: 1,
+            },
+            spec.props,
+        ));
+    }
+    if let Some(tier) = tier_for_ore(item_type) {
+        let spec = spec_for(tier);
+        return Some((
+            ItemType {
+                item_type: ore_type_for(tier).to_string(),
+                name: format!("{} ore", spec.name),
+                graphic: MINING_DEFINITION.graphic,
+                hue: spec.hue,
+                weight: MINING_DEFINITION.weight,
+            },
+            spec.props,
+        ));
+    }
+    for spec in ALL_METAL_TIERS {
+        let prefix = prefix_for(spec.tier);
+        if let Some(base) = item_type.strip_prefix(prefix)
+            && let Some(recipe) = crate::blacksmithy::recipe_by_type(base)
+        {
+            return Some((
+                ItemType {
+                    item_type: item_type.to_string(),
+                    name: format!("{} {}", spec.name, recipe.name),
+                    graphic: recipe.graphic,
+                    hue: spec.hue,
+                    weight: recipe.weight,
+                },
+                spec.props,
+            ));
+        }
+    }
+    None
 }
 
 /// Built-in [`ItemType`] for a metal-tier ingot, weighed as a tenth of a stone each by
