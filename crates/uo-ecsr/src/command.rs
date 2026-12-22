@@ -664,6 +664,23 @@ pub enum GameCommand {
         /// Its hue.
         hue: u16,
     },
+    /// Defines `item_type`, an item type of magic stones of `grade` (RFC-0033 §3.1): the
+    /// stones creatures leave and the temple and the Crown take, counted by the unit. Refused
+    /// for a bad name or grade.
+    DefineMagicStone {
+        /// Type name.
+        item_type: String,
+        /// Name shown when a pile is clicked.
+        name: String,
+        /// Item graphic.
+        graphic: u16,
+        /// Hue.
+        hue: u16,
+        /// Weight of one unit, in stones.
+        weight: u16,
+        /// Grade, 9 (the lowest) to 1.
+        grade: u8,
+    },
     /// Lays an essence of kind `prefab` at `pos` of `facet`, fading at `expires_tick`
     /// (RFC-0033 §3.2): what a creature leaves when the drop curve says so.
     SpawnEssenceDrop {
@@ -1331,6 +1348,7 @@ impl GameCommand {
             | Self::SetPortalState { .. }
             | Self::ExpelFloor { .. }
             | Self::DefineEssence { .. }
+            | Self::DefineMagicStone { .. }
             | Self::SpawnEssenceDrop { .. } => None,
             Self::AbsorbEssence { explorer, .. }
             | Self::AdvanceEssenceTaming { explorer, .. }
@@ -1708,6 +1726,14 @@ mod tests {
                 facet: Facet::Trammel,
                 to_facet: Facet::Felucca,
                 to_pos: Point3D::new(1, 1, 0),
+            },
+            GameCommand::DefineMagicStone {
+                item_type: "MagicStone".to_string(),
+                name: "magic stone".to_string(),
+                graphic: 0x0F10,
+                hue: 0,
+                weight: 0,
+                grade: 9,
             },
         ] {
             assert_eq!(command.actor(), None, "the shard's clock: {command:?}");

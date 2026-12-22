@@ -55,6 +55,11 @@ impl ShardState {
         let Some(rule) = loot::rule_of(&self.config.creatures, creature, fallen) else {
             return;
         };
+        let rule = rule.clone();
+        for line in &rule.loot {
+            self.ensure_builtin_type(&line.item_type);
+        }
+        let rule = &rule;
         for command in loot::loot_commands(&self.world, rule, corpse, self.tick) {
             if let Err(rejection) = self.apply_command(command.clone()) {
                 warn!(?command, ?rejection, "loot not put in the corpse");

@@ -1,5 +1,5 @@
-//! Op-log JSON of essence and stone commands (RFC-0033 §3; essences `320..=329`, the fragment
-//! stone `330..=331`).
+//! Op-log JSON of essence and stone commands (RFC-0033 §3; essences and magic stones
+//! `320..=329`, the fragment stone `330..=331`).
 
 use serde::{Deserialize, Serialize};
 use uo_ecsr::{CommandRejection, GameCommand};
@@ -87,6 +87,20 @@ struct InspectFragmentStoneJson {
     result: String,
 }
 
+/// `{"item_type": "MagicStone", "name": "magic stone", "graphic": 3856, "hue": 0, "weight": 0,
+/// "grade": 9, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DefineMagicStoneJson {
+    item_type: String,
+    name: String,
+    graphic: u16,
+    hue: u16,
+    weight: u16,
+    grade: u8,
+    result: String,
+}
+
 /// `{"item": "0x40000002", "charges": 3, "lookback_ticks": 6000, "result": "ok"}`
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -149,6 +163,22 @@ pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Resul
             explorer: explorer.to_string(),
             essence: essence.to_string(),
             temple_fee: *temple_fee,
+            result,
+        }),
+        GameCommand::DefineMagicStone {
+            item_type,
+            name,
+            graphic,
+            hue,
+            weight,
+            grade,
+        } => serde_json::to_vec(&DefineMagicStoneJson {
+            item_type: item_type.clone(),
+            name: name.clone(),
+            graphic: *graphic,
+            hue: *hue,
+            weight: *weight,
+            grade: *grade,
             result,
         }),
         GameCommand::CastEssenceActive {
@@ -259,6 +289,18 @@ pub(super) fn decode(
                 explorer: serial(&json.explorer)?,
                 essence: serial(&json.essence)?,
                 temple_fee: json.temple_fee,
+            };
+            (command, json.result)
+        }
+        CommandKind::DefineMagicStone => {
+            let json: DefineMagicStoneJson = parse_payload(payload, context)?;
+            let command = GameCommand::DefineMagicStone {
+                item_type: json.item_type,
+                name: json.name,
+                graphic: json.graphic,
+                hue: json.hue,
+                weight: json.weight,
+                grade: json.grade,
             };
             (command, json.result)
         }

@@ -1,4 +1,4 @@
-//! Op-log cases: essences and the fragment stone (RFC-0033, codes 320..=324 and 330..=331).
+//! Op-log cases: essences and the fragment stone (RFC-0033, codes 320..=325 and 330..=331).
 
 use uo_ecsr::{CommandRejection, EssenceColor, EssenceProps, GameCommand};
 use uo_types::{Facet, Point3D, Serial};
@@ -81,6 +81,24 @@ pub(super) fn cases() -> Vec<Case> {
             payload: concat!(
                 r#"{"explorer":"0x00000001","essence":"0x40000002","temple_fee":40,"#,
                 r#""result":"ok"}"#
+            ),
+        },
+        Case {
+            record: record(
+                GameCommand::DefineMagicStone {
+                    item_type: "MagicStone".to_string(),
+                    name: "magic stone".to_string(),
+                    graphic: 0x0F10,
+                    hue: 0,
+                    weight: 0,
+                    grade: 9,
+                },
+                Ok(()),
+            ),
+            kind: 325,
+            payload: concat!(
+                r#"{"item_type":"MagicStone","name":"magic stone","graphic":3856,"hue":0,"#,
+                r#""weight":0,"grade":9,"result":"ok"}"#
             ),
         },
         Case {

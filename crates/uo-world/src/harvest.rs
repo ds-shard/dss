@@ -470,6 +470,11 @@ impl ShardState {
         if self.world.is_spawnable_item(item_type) {
             return true;
         }
+        if item_type == crate::floor1::MAGIC_STONE {
+            return self
+                .apply_command(crate::floor1::magic_stone_type())
+                .is_ok();
+        }
         if let Some((t, props)) = crate::metal_tiers::material_builtin_type(item_type) {
             return self
                 .apply_command(GameCommand::DefineMaterialPrefab {

@@ -521,8 +521,7 @@ struct DefineItemTypeJson {
 }
 
 /// `{"item_type": "GoldCoin", "facet": 0, "at": {...}, "amount": 50, "hue": 53,
-/// "result": "ok"}`; `facet` is the map id, and `hue` is left out when the item has its
-/// type's.
+/// "result": "ok"}`; `facet` is the map id, and `hue` is left out for the type's own.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SpawnItemJson {
@@ -2854,6 +2853,7 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
         | CommandKind::EnterPortal
         | CommandKind::ExpelFloor) => labyrinth::decode(kind, payload, context)?,
         kind @ (CommandKind::DefineEssence
+        | CommandKind::DefineMagicStone
         | CommandKind::SpawnEssenceDrop
         | CommandKind::AbsorbEssence
         | CommandKind::AdvanceEssenceTaming
