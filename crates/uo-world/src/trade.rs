@@ -669,6 +669,11 @@ impl ShardState {
                     if let Some(&to) = self.serial_to_session.get(&partner) {
                         self.send_packet(to, ServerPacket::RemoveEntity { serial: item })
                             .await;
+                        // Dropped or thrown since the last tick, it was shown on the ground
+                        // before this took it away again.
+                        if self.items_in_view(&players[1 - side]).contains(&item) {
+                            self.send_world_item(to, item).await;
+                        }
                     }
                     changed = true;
                     continue;

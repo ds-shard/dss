@@ -526,7 +526,7 @@ impl ShardState {
             _ => None,
         };
         // The blow may break it, and whatever is where it lands.
-        let breakable = match action {
+        let mut breakable = match action {
             PhysicalAction::Throw { .. } => self.perishables(),
             _ => Vec::new(),
         };
@@ -540,18 +540,23 @@ impl ShardState {
         match action {
             PhysicalAction::Throw { target, .. } => {
                 if let Some((in_view_before, mut items_before)) = moved {
-                    // `show_losses` takes these off its screen.
+                    // `show_losses` takes these off its screen, and shows what they held.
                     let broken = breakable
                         .iter()
                         .filter(|was| !self.world.contains(was.item));
                     for was in broken {
                         items_before.remove(&was.item);
+                        items_before.extend(&was.held);
                     }
                     let _ = self.interrupt_execution(target).await;
                     self.sync_forced_mobile_move(target, &in_view_before, &items_before)
                         .await;
                 } else if self.world.contains(target) {
                     self.show_thrown_item(target, thrown_from).await;
+                    // It may break the very container that it was thrown out of.
+                    for was in &mut breakable {
+                        was.held.retain(|&item| item != target);
+                    }
                     if let (Some(session), Some(before)) = (actor_session, carried_before) {
                         let was_worn = matches!(thrown_from, Some(Place::Worn(_)));
                         if was_worn || crate::weight::carried(&self.world, actor) != before {

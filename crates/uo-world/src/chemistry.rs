@@ -39,7 +39,7 @@ pub(crate) struct Perishable {
     /// The mobile that carries it, however deep.
     carrier: Option<Serial>,
     /// What lies directly in it.
-    held: Vec<Serial>,
+    pub(crate) held: Vec<Serial>,
 }
 
 impl ShardState {

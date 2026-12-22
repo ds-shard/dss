@@ -457,16 +457,49 @@ async fn what_a_thrown_chest_held_shows_where_it_breaks() -> Result<(), String> 
 #[tokio::test]
 async fn what_a_thrown_player_breaks_leaves_the_screens() -> Result<(), String> {
     let (mut state, mut rx, ann, bob) = plaza().await?;
+    define_gem(&mut state)?;
     let flask = lay(&mut state, "oil_flask", 2)?;
+    let chest = lay(&mut state, "oak_chest", 2)?;
+    let gem = stow(&mut state, "Gem", chest)?;
     crack(&mut state, flask)?;
+    crack(&mut state, chest)?;
     for (mobile, scale_pct) in [(ann, 180), (bob, 70)] {
         run(&mut state, GameCommand::SetBodyScale { mobile, scale_pct })?;
     }
     sent(&mut rx);
 
     throw(&mut state, ann, bob).await?;
-    assert!(!state.world.contains(flask), "it broke");
+    assert!(!state.world.contains(flask) && !state.world.contains(chest));
     let shown = sent(&mut rx);
-    assert_eq!((lost(&shown, ANN, flask), lost(&shown, BOB, flask)), (1, 1));
+    for player in [ANN, BOB] {
+        for gone in [flask, chest] {
+            assert_eq!(lost(&shown, player, gone), 1, "{gone}: {shown:?}");
+        }
+        assert!(landed(&shown, player, gem).is_some(), "{shown:?}");
+    }
+    Ok(())
+}
+
+/// A lockbox breaks the very chest that it was thrown out of. It is shown once.
+#[tokio::test]
+async fn what_is_thrown_at_the_chest_it_lay_in_shows_once() -> Result<(), String> {
+    let (mut state, mut rx, ann, _) = plaza().await?;
+    let chest = lay(&mut state, "oak_chest", 2)?;
+    let lockbox = stow(&mut state, "iron_lockbox", chest)?;
+    crack(&mut state, chest)?;
+    // The chest is two tiles away, and a giant reaches it.
+    let grow = GameCommand::SetBodyScale {
+        mobile: ann,
+        scale_pct: 180,
+    };
+    run(&mut state, grow)?;
+    sent(&mut rx);
+
+    throw(&mut state, ann, lockbox).await?;
+    assert!(!state.world.contains(chest), "it broke");
+    let shown = sent(&mut rx);
+    for player in [ANN, BOB] {
+        assert!(landed(&shown, player, lockbox).is_some(), "{shown:?}");
+    }
     Ok(())
 }
