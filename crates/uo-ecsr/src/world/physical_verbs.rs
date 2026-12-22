@@ -8,10 +8,10 @@ use uo_types::{Direction, Facet, Point3D, Serial, skill_id};
 
 use crate::chemistry::StimulusReport;
 use crate::components::{
-    Amount, ItemTag, MATERIAL_SCALE_MAX, MaterialProps, MaterialState, MobileTag, Name,
-    StimulusKind, Weight,
+    Amount, Body, EquipSlot, ItemTag, MATERIAL_SCALE_MAX, MaterialProps, MaterialState, MobileTag,
+    Name, StimulusKind, TerrainMark, Weight,
 };
-use crate::world::{EcsrError, EcsrWorld, ItemRoot};
+use crate::world::{CORPSE_GRAPHIC, EcsrError, EcsrWorld, ItemRoot};
 
 /// Default mobile weight (in stones) at `BodyScale = 100%`.
 /// Scales quadratically with `BodyScale`: a `70%` goblin weighs `68`, a `100%` human `140`,
@@ -256,6 +256,56 @@ impl EcsrWorld {
             return Err(EcsrError::NotAnItem(target));
         }
 
+        if is_mobile {
+            if self.dead(target).is_some() {
+                return Err(EcsrError::Dead(target));
+            }
+            if self.permadead(target).is_some() {
+                return Err(EcsrError::InvalidFact(format!("{target} is permadead")));
+            }
+            if self.ridden_by(target).is_some() {
+                return Err(EcsrError::InvalidFact(format!("{target} is being ridden")));
+            }
+        } else {
+            // Never throw terrain marks or corpses (matching `drag.rs`).
+            if view.has(TerrainMark::id())
+                || (view.owns(Body::id()) && view.try_get::<&Body>(|b| b.0) == Some(CORPSE_GRAPHIC))
+            {
+                return Err(EcsrError::NotLiftable(target));
+            }
+            // Reject items held/worn by another mobile or inside another mobile's containers,
+            // and never detach `Layer::Mount` without dismounting.
+            match self.item_root(target)? {
+                ItemRoot::Held { mobile } if mobile != actor => {
+                    return Err(EcsrError::ItemAlreadyHeld(target));
+                }
+                ItemRoot::Worn {
+                    item: outermost,
+                    mobile,
+                } => {
+                    if mobile != actor {
+                        return Err(EcsrError::NotCarried {
+                            mobile: actor,
+                            item: target,
+                        });
+                    }
+                    let target_is_mount =
+                        view.try_get::<&EquipSlot>(|s| s.0) == Some(uo_types::Layer::Mount);
+                    let outer_is_mount = self.lookup_id(outermost).is_ok_and(|oid| {
+                        self.world
+                            .entity_from_id(oid)
+                            .try_get::<&EquipSlot>(|s| s.0)
+                            == Some(uo_types::Layer::Mount)
+                    });
+                    if target_is_mount || outer_is_mount {
+                        return Err(EcsrError::NotLiftable(target));
+                    }
+                }
+                ItemRoot::Nowhere => return Err(EcsrError::NotOnGround(target)),
+                ItemRoot::Ground { .. } | ItemRoot::Held { .. } => {}
+            }
+        }
+
         let (target_facet, from) = self.entity_tile(target)?;
         if target_facet != actor_snap.facet {
             return Err(EcsrError::OutOfReach {
@@ -330,19 +380,19 @@ impl EcsrWorld {
         })
     }
 
-    /// Shoves `target` one tile in `direction` when within reach, eligible by `BodyScale` and
-    /// strength, and the destination tile is valid and open.
+    /// Validates that `actor` may shove `target` one tile in `direction`, returning
+    /// `(facet, from, default_dest)` without mutating the world.
     ///
     /// # Errors
-    /// Rejects if `actor` cannot act, `target` is not a different living mobile on the same facet,
-    /// out of melee reach, too heavy/scaled to shove, at the facet edge, or blocked by a
-    /// [`crate::NarrowPassage`].
-    pub fn shove_target(
-        &mut self,
+    /// Rejects if `actor` cannot act, `target` is not a different living unmounted mobile on the
+    /// same facet, out of melee reach, too heavy/scaled to shove, at the facet edge, or blocked
+    /// by a [`crate::NarrowPassage`].
+    pub fn validate_shove(
+        &self,
         actor: Serial,
         target: Serial,
         direction: Direction,
-    ) -> Result<ShoveOutcome, EcsrError> {
+    ) -> Result<(Facet, Point3D, Point3D), EcsrError> {
         self.require_acting_mobile(actor)?;
         if actor == target {
             return Err(EcsrError::SelfTarget(actor));
@@ -353,6 +403,9 @@ impl EcsrWorld {
         }
         if self.permadead(target).is_some() {
             return Err(EcsrError::InvalidFact(format!("{target} is permadead")));
+        }
+        if self.ridden_by(target).is_some() {
+            return Err(EcsrError::InvalidFact(format!("{target} is being ridden")));
         }
 
         let actor_snap = self.mobile_snapshot(actor)?;
@@ -400,14 +453,47 @@ impl EcsrWorld {
             return Err(EcsrError::NarrowPassageBlocked(target));
         }
 
-        self.set_mobile_position(target, target_snap.facet, dest)?;
+        Ok((target_snap.facet, target_snap.pos, dest))
+    }
+
+    /// Shoves `target` one tile in `direction`, using `resolved_dest` when the caller resolved
+    /// terrain Z in advance so only a single `Position` fact is emitted.
+    ///
+    /// # Errors
+    /// Same validation errors as [`Self::validate_shove`].
+    pub fn shove_target_to(
+        &mut self,
+        actor: Serial,
+        target: Serial,
+        direction: Direction,
+        resolved_dest: Option<Point3D>,
+    ) -> Result<ShoveOutcome, EcsrError> {
+        let (facet, from, default_dest) = self.validate_shove(actor, target, direction)?;
+        let dest = resolved_dest.unwrap_or(default_dest);
+        self.set_mobile_position(target, facet, dest)?;
         Ok(ShoveOutcome {
             target,
-            facet: target_snap.facet,
-            from: target_snap.pos,
+            facet,
+            from,
             to: dest,
             direction,
         })
+    }
+
+    /// Shoves `target` one tile in `direction` when within reach, eligible by `BodyScale` and
+    /// strength, and the destination tile is valid and open.
+    ///
+    /// # Errors
+    /// Rejects if `actor` cannot act, `target` is not a different living unmounted mobile on the
+    /// same facet, out of melee reach, too heavy/scaled to shove, at the facet edge, or blocked
+    /// by a [`crate::NarrowPassage`].
+    pub fn shove_target(
+        &mut self,
+        actor: Serial,
+        target: Serial,
+        direction: Direction,
+    ) -> Result<ShoveOutcome, EcsrError> {
+        self.shove_target_to(actor, target, direction, None)
     }
 
     /// Inspects `target` within [`SCRUTINIZE_MAX_RANGE`] and returns a deterministic
@@ -440,10 +526,17 @@ impl EcsrWorld {
 
         let id = self.lookup_id(target)?;
         let view = self.world.entity_from_id(id);
+        let is_mobile = view.has(MobileTag::id());
+        // RFC-0041 invariant 1: never leak traits of hidden targets to other actors.
+        if is_mobile && target != actor && self.hidden(target).is_some() {
+            return Err(EcsrError::OutOfReach {
+                attacker: actor,
+                defender: target,
+            });
+        }
         let name = view
             .try_get::<&Name>(|n| n.0.clone())
             .unwrap_or_else(|| "unknown".to_string());
-        let is_mobile = view.has(MobileTag::id());
 
         let (body_scale, status, hp_band_val) = if is_mobile {
             let scale = self.body_scale(target).pct();
@@ -673,5 +766,198 @@ mod tests {
             world.scrutinize_target(actor, far),
             Err(EcsrError::OutOfReach { .. })
         ));
+    }
+
+    #[test]
+    fn throw_rejects_corpse_terrain_mark_other_gear_and_mount() {
+        let mut world = EcsrWorld::new();
+        let origin = Point3D::new(100, 100, 0);
+        let dest = Point3D::new(102, 100, 0);
+        let actor = world
+            .spawn_mobile("Actor", Some("Human"), Facet::Felucca, origin, None)
+            .expect("actor");
+        let other = world
+            .spawn_mobile("Other", Some("Human"), Facet::Felucca, origin, None)
+            .expect("other");
+        let victim = world
+            .spawn_mobile("Victim", Some("Human"), Facet::Felucca, origin, None)
+            .expect("victim");
+
+        // TerrainMark cannot be thrown.
+        let mark = world
+            .place_terrain_mark(
+                Facet::Felucca,
+                origin,
+                crate::components::MarkKind::Scorch,
+                500,
+                1,
+                0,
+            )
+            .expect("mark");
+        assert!(matches!(
+            world.throw_target(actor, mark, dest, 2),
+            Err(EcsrError::NotLiftable(s)) if s == mark
+        ));
+
+        // Corpse cannot be thrown.
+        let corpse = world.kill(victim).expect("kill creates corpse");
+        assert!(matches!(
+            world.throw_target(actor, corpse, dest, 2),
+            Err(EcsrError::NotLiftable(s)) if s == corpse
+        ));
+
+        // Another mobile's worn item and backpack contents cannot be thrown.
+        let other_pack = world
+            .spawn_worn(other, "Backpack", uo_types::Layer::Backpack, 0x0E75, 0)
+            .expect("pack");
+        let other_loot = world
+            .spawn_item("Gold", None, Some(0x0EED))
+            .expect("other loot");
+        world
+            .put_in_container(other_loot, other_pack)
+            .expect("put in pack");
+        assert!(matches!(
+            world.throw_target(actor, other_pack, dest, 2),
+            Err(EcsrError::NotCarried { .. })
+        ));
+        assert!(matches!(
+            world.throw_target(actor, other_loot, dest, 2),
+            Err(EcsrError::NotCarried { .. })
+        ));
+
+        // Item held on another mobile's cursor cannot be thrown.
+        let ground_item = world
+            .spawn_ground_item("oil_flask", Facet::Felucca, origin, 1, None)
+            .expect("flask");
+        world.lift_item(other, ground_item).expect("lift");
+        assert!(matches!(
+            world.throw_target(actor, ground_item, dest, 2),
+            Err(EcsrError::ItemAlreadyHeld(s)) if s == ground_item
+        ));
+        world.rollback_held_item(other).expect("drop");
+
+        // Actor's own Layer::Mount item cannot be thrown without dismounting.
+        let horse = world
+            .spawn_mobile("Horse", Some("Human"), Facet::Felucca, origin, Some(0x00C8))
+            .expect("horse");
+        world
+            .set_creature(
+                horse,
+                crate::components::Creature {
+                    home: origin,
+                    range: 0,
+                    temper: crate::components::Temper::Calm,
+                    damage: None,
+                },
+            )
+            .expect("creature");
+        world.tame(horse, actor).expect("tame");
+        let mount_item = world.mount(actor, horse).expect("mount");
+        assert!(matches!(
+            world.throw_target(actor, mount_item, dest, 2),
+            Err(EcsrError::NotLiftable(s)) if s == mount_item
+        ));
+    }
+
+    #[test]
+    fn throw_and_shove_reject_dead_permadead_and_ridden_mobiles() {
+        let mut world = EcsrWorld::new();
+        let origin = Point3D::new(100, 100, 0);
+        let dest = Point3D::new(102, 100, 0);
+        let giant = world
+            .spawn_mobile("Giant", Some("Human"), Facet::Felucca, origin, None)
+            .expect("giant");
+        world.set_body_scale(giant, 180).expect("giant scale");
+
+        // Dead mobile.
+        let dead = world
+            .spawn_mobile("Ghost", Some("Human"), Facet::Felucca, origin, None)
+            .expect("ghost");
+        world.set_body_scale(dead, 70).expect("small");
+        let _ = world.kill(dead).expect("kill");
+        assert!(matches!(
+            world.throw_target(giant, dead, dest, 2),
+            Err(EcsrError::Dead(s)) if s == dead
+        ));
+        assert!(matches!(
+            world.shove_target(giant, dead, Direction::East),
+            Err(EcsrError::Dead(s)) if s == dead
+        ));
+
+        // Permadead mobile.
+        let permadead = world
+            .spawn_mobile("Fallen", Some("Human"), Facet::Felucca, origin, None)
+            .expect("fallen");
+        world.set_body_scale(permadead, 70).expect("small");
+        world.enlist_explorer(permadead).expect("enlist");
+        for i in 0..=crate::components::KNOCKOUT_CHARGES_DEFAULT {
+            let outcome = world
+                .knock_out(permadead, Some(giant), i as u64, (i as u64) + 10)
+                .expect("ko");
+            if matches!(outcome, crate::world::KnockoutOutcome::Downed { .. }) {
+                world
+                    .revive_downed(permadead, giant, (i as u64) + 1)
+                    .expect("revive");
+            }
+        }
+        assert!(world.permadead(permadead).is_some());
+        assert!(world.throw_target(giant, permadead, dest, 2).is_err());
+        assert!(
+            world
+                .shove_target(giant, permadead, Direction::East)
+                .is_err()
+        );
+
+        // Ridden mount.
+        let rider = world
+            .spawn_mobile("Rider", Some("Human"), Facet::Felucca, origin, None)
+            .expect("rider");
+        let horse = world
+            .spawn_mobile("Horse", Some("Human"), Facet::Felucca, origin, Some(0x00C8))
+            .expect("horse");
+        world.set_body_scale(horse, 70).expect("pony");
+        world
+            .set_creature(
+                horse,
+                crate::components::Creature {
+                    home: origin,
+                    range: 0,
+                    temper: crate::components::Temper::Calm,
+                    damage: None,
+                },
+            )
+            .expect("creature");
+        world.tame(horse, rider).expect("tame");
+        let _ = world.mount(rider, horse).expect("mount");
+        assert!(world.throw_target(giant, horse, dest, 2).is_err());
+        assert!(world.shove_target(giant, horse, Direction::East).is_err());
+    }
+
+    #[test]
+    fn scrutinize_rejects_hidden_target_for_other_actors() {
+        let mut world = EcsrWorld::new();
+        let origin = Point3D::new(100, 100, 0);
+        let scout = world
+            .spawn_mobile("Scout", Some("Human"), Facet::Felucca, origin, None)
+            .expect("scout");
+        let rogue = world
+            .spawn_mobile(
+                "Rogue",
+                Some("Human"),
+                Facet::Felucca,
+                Point3D::new(102, 100, 0),
+                None,
+            )
+            .expect("rogue");
+        world.hide(rogue, 5).expect("hide rogue");
+
+        // Another actor cannot scrutinize a hidden target.
+        assert!(matches!(
+            world.scrutinize_target(scout, rogue),
+            Err(EcsrError::OutOfReach { .. })
+        ));
+        // Self-scrutiny remains allowed.
+        let self_report = world.scrutinize_target(rogue, rogue).expect("self");
+        assert_eq!(self_report.status, "hidden");
     }
 }

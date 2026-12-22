@@ -28,16 +28,16 @@ pub(crate) fn execute_perform_action(
                 .map_err(|err| map_err(actor, action, &err))
         }
         PhysicalAction::Shove { target, direction } => {
-            let resolved_pos = resolve_shove_terrain(world, rules.terrain, target, direction)?;
-            let outcome = world
-                .shove_target(actor, target, direction)
+            // Validate shove eligibility BEFORE consulting destination terrain so weak,
+            // out-of-range, or dead actors fail with `Failed` instead of leaking wall blocks.
+            let (facet, from, _default_dest) = world
+                .validate_shove(actor, target, direction)
                 .map_err(|err| map_err(actor, action, &err))?;
-            if let Some(pos) = resolved_pos {
-                world
-                    .set_mobile_position(outcome.target, outcome.facet, pos)
-                    .map_err(|err| map_err(actor, action, &err))?;
-            }
-            Ok(())
+            let resolved_pos = resolve_shove_terrain(rules.terrain, facet, from, direction)?;
+            world
+                .shove_target_to(actor, target, direction, resolved_pos)
+                .map(|_| ())
+                .map_err(|err| map_err(actor, action, &err))
         }
         PhysicalAction::Scrutinize { target } => {
             let _report = world
@@ -55,7 +55,7 @@ pub(crate) fn execute_perform_action(
                 }
                 let sees = terrain
                     .mobiles_see(actor_snap.facet, actor_snap.pos, target_pos)
-                    .unwrap_or(false);
+                    .map_err(|_| CommandRejection::Failed)?;
                 if !sees {
                     return Err(CommandRejection::Blocked);
                 }
@@ -80,26 +80,61 @@ fn clamp_throw_dest(
     let Ok(actor_snap) = world.mobile_snapshot(actor) else {
         return Ok(dest);
     };
+    let facet = actor_snap.facet;
+    let (width, height) = terrain
+        .dimensions(facet)
+        .unwrap_or_else(|| facet.dimensions());
+    if dest.x >= width || dest.y >= height {
+        return Err(CommandRejection::Failed);
+    }
     let max_range = world.max_throw_range(actor);
     if actor_snap.pos.chebyshev_distance(dest) > max_range {
         return Err(CommandRejection::Failed);
     }
     let _ = target;
-    let facet = actor_snap.facet;
     let mut last_clear = actor_snap.pos;
     for (x, y) in bresenham_2d(actor_snap.pos.x, actor_snap.pos.y, dest.x, dest.y) {
         if (x, y) == (actor_snap.pos.x, actor_snap.pos.y) {
             continue;
         }
-        let z = terrain
+        // Impassable land or solid unroofed wall has no standable surface.
+        let Some(z) = terrain
             .top_z(facet, x, y)
-            .ok()
-            .flatten()
-            .unwrap_or(last_clear.z);
+            .map_err(|_| CommandRejection::Failed)?
+        else {
+            break;
+        };
+        // Reject roofed walls/cliffs that jump above stepping height.
+        if i32::from(z) > i32::from(last_clear.z) + 2 {
+            break;
+        }
         let candidate = Point3D::new(x, y, z);
+        // `mobiles_see` skips endpoints, so also check sight-blocking statics directly at `(x, y)`.
+        let eye_z = i32::from(z) + uo_data::EYE_HEIGHT;
+        let static_blocks = terrain
+            .statics(facet, x, y)
+            .map_err(|_| CommandRejection::Failed)?
+            .into_iter()
+            .any(|tile| {
+                let Some(info) = terrain.tiledata().static_tile(tile.id) else {
+                    return false;
+                };
+                if !info.flags.blocks_sight() {
+                    return false;
+                }
+                let (mut base, mut height) = (i32::from(tile.z), i32::from(info.height));
+                if height == 0 {
+                    base -= 1;
+                    height = 1;
+                }
+                (base..base + height).contains(&eye_z)
+            });
+        if static_blocks {
+            break;
+        }
         let sees = terrain
             .mobiles_see(facet, actor_snap.pos, candidate)
-            .unwrap_or(false);
+            .map_err(|_| CommandRejection::Failed)?;
         if !sees {
             break;
         }
@@ -110,20 +145,17 @@ fn clamp_throw_dest(
 
 /// With terrain loaded, validates a 1-tile shove step and returns the Z-resolved landing tile.
 fn resolve_shove_terrain(
-    world: &EcsrWorld,
     terrain: Option<&ClientData>,
-    target: Serial,
+    facet: uo_types::Facet,
+    from: Point3D,
     direction: Direction,
 ) -> Result<Option<Point3D>, CommandRejection> {
     let Some(terrain) = terrain else {
         return Ok(None);
     };
-    let Ok(snap) = world.mobile_snapshot(target) else {
-        return Ok(None);
-    };
     let outcome = terrain
-        .resolve_step(snap.facet, snap.pos, direction)
-        .unwrap_or(StepOutcome::Blocked);
+        .resolve_step(facet, from, direction)
+        .map_err(|_| CommandRejection::Failed)?;
     match outcome {
         StepOutcome::Stepped {
             position,

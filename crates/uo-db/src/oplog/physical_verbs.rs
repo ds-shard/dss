@@ -64,10 +64,15 @@ pub(super) fn decode(payload: &[u8], context: OpContext) -> Result<CommandRecord
             target: serial(&target)?,
             dest: dest.into(),
         },
-        PhysicalActionJson::Shove { target, direction } => PhysicalAction::Shove {
-            target: serial(&target)?,
-            direction: Direction::from_wire(direction).0,
-        },
+        PhysicalActionJson::Shove { target, direction } => {
+            if direction > 7 {
+                return Err(context.error(format_args!("invalid shove direction {direction}")));
+            }
+            PhysicalAction::Shove {
+                target: serial(&target)?,
+                direction: Direction::from_wire(direction).0,
+            }
+        }
         PhysicalActionJson::Scrutinize { target } => PhysicalAction::Scrutinize {
             target: serial(&target)?,
         },
@@ -76,4 +81,16 @@ pub(super) fn decode(payload: &[u8], context: OpContext) -> Result<CommandRecord
         command: GameCommand::PerformAction { actor, action },
         result: parse_result(&json.result, context)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shove_decode_rejects_invalid_direction_byte() {
+        let payload = br#"{"actor":"0x00000001","action":{"verb":"shove","target":"0x00000002","direction":8},"result":"ok"}"#;
+        let ctx = OpContext(1);
+        assert!(decode(payload, ctx).is_err());
+    }
 }

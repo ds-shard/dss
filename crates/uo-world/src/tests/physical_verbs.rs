@@ -418,3 +418,176 @@ async fn perform_action_replays_deterministically_through_oplog() -> Result<(), 
     );
     Ok(())
 }
+
+fn terrain_test_state() -> (ShardState, mpsc::Receiver<NetCommand>) {
+    let terrain = tiny_terrain().expect("tiny terrain");
+    let (world, tick) = build_world(None, None, None).expect("build world");
+    let (tx, rx) = mpsc::channel(256);
+    let config = ShardConfig {
+        terrain: Some(terrain),
+        ..ShardConfig::default()
+    };
+    let state = ShardState::new(
+        config,
+        SocketAddr::from(([127, 0, 0, 1], 2593)),
+        Ipv4Addr::LOCALHOST,
+        tx,
+        Persistence {
+            db: None,
+            world,
+            tick,
+        },
+    );
+    (state, rx)
+}
+
+#[tokio::test]
+async fn throw_clamps_before_wall_and_rejects_out_of_facet_with_terrain() {
+    let (mut shard, _rx) = terrain_test_state();
+    // `tiny_terrain()` has an impassable wall tile at (11, 10) in a 64x64 facet.
+    let origin = Point3D::new(9, 10, 0);
+    let actor = shard
+        .world
+        .spawn_mobile("Thrower", Some("Human"), Facet::Felucca, origin, None)
+        .expect("actor");
+    let chest = shard
+        .world
+        .spawn_ground_item("oak_chest", Facet::Felucca, origin, 1, None)
+        .expect("chest");
+
+    // Throwing straight across the wall at (11, 10) stops at (10, 10).
+    shard
+        .perform_action(
+            actor,
+            PhysicalAction::Throw {
+                target: chest,
+                dest: Point3D::new(12, 10, 0),
+            },
+        )
+        .await
+        .expect("throw clamps before wall");
+    assert_eq!(
+        shard.world.ground_item(chest).expect("ground").pos,
+        Point3D::new(10, 10, 0)
+    );
+
+    // Out-of-bounds destination on the 64x64 terrain is rejected, not clamped.
+    let chest2 = shard
+        .world
+        .spawn_ground_item("oak_chest", Facet::Felucca, origin, 1, None)
+        .expect("chest2");
+    assert_eq!(
+        shard
+            .perform_action(
+                actor,
+                PhysicalAction::Throw {
+                    target: chest2,
+                    dest: Point3D::new(100, 10, 0),
+                },
+            )
+            .await,
+        Err(CommandRejection::Failed)
+    );
+}
+
+#[tokio::test]
+async fn shove_validates_eligibility_before_terrain_and_emits_single_position_fact() {
+    let (mut shard, _rx) = terrain_test_state();
+    shard.world.set_fact_recording(true);
+    // Target stands at (10, 10), directly west of the impassable wall at (11, 10).
+    let target = shard
+        .world
+        .spawn_mobile(
+            "WallTarget",
+            Some("Human"),
+            Facet::Felucca,
+            Point3D::new(10, 10, 0),
+            None,
+        )
+        .expect("target");
+    let far_actor = shard
+        .world
+        .spawn_mobile(
+            "FarActor",
+            Some("Human"),
+            Facet::Felucca,
+            Point3D::new(20, 10, 0),
+            None,
+        )
+        .expect("far actor");
+    let close_actor = shard
+        .world
+        .spawn_mobile(
+            "CloseActor",
+            Some("Human"),
+            Facet::Felucca,
+            Point3D::new(9, 10, 0),
+            None,
+        )
+        .expect("close actor");
+    let _ = shard.world.drain_facts();
+
+    // Out-of-range actor must fail with `Failed`, not leak the wall as `Blocked`.
+    assert_eq!(
+        shard
+            .perform_action(
+                far_actor,
+                PhysicalAction::Shove {
+                    target,
+                    direction: Direction::East,
+                },
+            )
+            .await,
+        Err(CommandRejection::Failed)
+    );
+
+    // Valid adjacent shove into the wall fails with `Blocked`.
+    assert_eq!(
+        shard
+            .perform_action(
+                close_actor,
+                PhysicalAction::Shove {
+                    target,
+                    direction: Direction::East,
+                },
+            )
+            .await,
+        Err(CommandRejection::Blocked)
+    );
+
+    // Valid shove into open tile (10, 11) emits EXACTLY ONE Position fact.
+    // Call `command::execute` directly because `ShardState::apply_command` drains facts into
+    // `pending` (and drops them when no DB is attached).
+    let _ = shard.world.drain_facts();
+    let rules = CommandRules {
+        terrain: shard.config.terrain.as_deref(),
+        spawn: shard.config.spawn,
+        tick: 1,
+    };
+    crate::command::execute(
+        &mut shard.world,
+        rules,
+        &GameCommand::PerformAction {
+            actor: close_actor,
+            action: PhysicalAction::Shove {
+                target,
+                direction: Direction::South,
+            },
+        },
+    )
+    .expect("shove south");
+    let facts = shard.world.drain_facts();
+    let pos_facts = facts
+        .iter()
+        .filter(|f| {
+            matches!(
+                f,
+                Fact::SetComponent {
+                    serial,
+                    component: uo_ecsr::SnapshotComponent::Position(_),
+                } if *serial == target
+            )
+        })
+        .count();
+    assert_eq!(pos_facts, 1, "expected exactly 1 Position fact: {facts:?}");
+}
