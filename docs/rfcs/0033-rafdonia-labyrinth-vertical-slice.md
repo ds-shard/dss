@@ -187,7 +187,7 @@ pub struct FragmentStone {
 
 Clara pediu números provisórios para destravar o 1º andar. Os valores abaixo são só para jogar e testar, e ficam todos em `crates/uo-world/src/floor1.rs`, que é o único lugar a mudar:
 
-* **Curva de ressonância:** `p0 = 1%` e teto de 5% (decisão de Clara, 2026-12-20); `K = 20` (a chance dobra a cada 20 abates da espécie). A essência some após 5 min (6.000 ticks).
+* **Curva de ressonância:** `p0 = 1%` e teto de 5% (decisão de Clara, 2026-12-20); `K = 20` (a chance dobra a cada 20 abates da espécie). A essência some após 5 min (6.000 ticks) contados do abate, mas só no chão: guardada ela fica, e a que volta ao chão atrasada some em seguida (`FadeEssence`, código 334; provisório, 2026-12-22).
 * **Criaturas do 1º andar:** goblin (8, 40 PV), gnomo (6, 25 PV, calmo), ghoul (5, 60 PV), lobo-lâmina (4, 70 PV) e o Deathfiend (1, 400 PV, guardião). Ficam em volta de (1495, 1629) na faceta do andar 1, que por enquanto usa o mapa de Trammel. As essências são de grau 9, exceto a do Deathfiend, de grau 8, e custam de 2 a 12 de alma.
 * **Absorver** (`ShardState::absorb`, 2026-12-22): o explorador dá dois cliques na essência, de onde poderia pegá-la (a até 2 tiles, também de dentro de um corpo ou recipiente, ou na mochila), e a absorve na hora (`AbsorbEssence`), sem pedir confirmação. Ele ouve a cor da essência e a palavra que a conjura ("essence 0"), ou por que não pode: longe demais, sem vaga (uma por nível), alma insuficiente, nocauteado ou morto. Tirar uma essência do corpo de um inocente é saque, como pegar qualquer item. Quem apaga o personagem perde as essências dele.
 * **Espécie:** enquanto as criaturas não têm prefab de espécie, o abate é contado pelo prefab da essência (`Essence_Goblin_Green` etc.).

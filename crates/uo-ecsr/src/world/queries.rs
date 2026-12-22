@@ -55,7 +55,7 @@ pub(crate) struct CachedQueries {
     pub(crate) poisoned: Each<Poisoned>,
     /// Knocked-out mobiles (RFC-0033 §6): the wake planner.
     pub(crate) downed: Each<Downed>,
-    /// Essences on the ground (RFC-0033 §3): the fading planner.
+    /// Essences still to be absorbed (RFC-0033 §3): the fading planner.
     pub(crate) essence_drops: Each<EssenceDrop>,
     /// Labyrinth cycles (RFC-0033 §2).
     pub(crate) labyrinth_cycles: Each<LabyrinthCycle>,

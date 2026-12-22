@@ -1557,7 +1557,7 @@ pub struct EssenceProps {
 /// Instance-only.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EssenceDrop {
-    /// Tick it fades if nobody absorbs it.
+    /// Tick from which it fades, if it lies on the ground then.
     pub expires_tick: u64,
 }
 

@@ -201,7 +201,8 @@ impl EcsrWorld {
             .try_get::<&EssenceProps>(|props| *props)
     }
 
-    /// The essence lying on the ground as `serial`, if it is one: when it fades.
+    /// The essence still to be absorbed that `serial` is, if it is one: when it fades. It may
+    /// lie on the ground or be held, carried or in a corpse.
     #[must_use]
     pub fn essence_drop(&self, serial: Serial) -> Option<EssenceDrop> {
         let id = self.by_serial.get(&serial)?;
@@ -210,7 +211,8 @@ impl EcsrWorld {
             .try_get::<&EssenceDrop>(|drop| *drop)
     }
 
-    /// Every essence lying on the ground, by serial: what the fading planner reads.
+    /// Every essence still to be absorbed, wherever it is, by serial. What the fading planner
+    /// reads is [`Self::fading_essences`].
     #[must_use]
     pub fn essence_drops(&self) -> Vec<(Serial, EssenceDrop)> {
         let mut out = Vec::new();
@@ -251,6 +253,45 @@ impl EcsrWorld {
         );
         self.place_item_on_ground(serial, facet, pos)?;
         Ok(serial)
+    }
+
+    /// The essences to fade at tick `now`, by serial: those lying on the ground whose time is
+    /// up, each of which [`Self::fade_essence`] takes. One that is held, carried or in a
+    /// corpse is not among them, however late, until it is back on the ground.
+    #[must_use]
+    pub fn fading_essences(&self, now: u64) -> Vec<Serial> {
+        let mut due = Vec::new();
+        self.queries.essence_drops.each(|(serial, drop)| {
+            if drop.expires_tick <= now {
+                due.push(serial.0);
+            }
+        });
+        due.retain(|&essence| self.grid.contains(essence));
+        due.sort_unstable();
+        due
+    }
+
+    /// The essence lying on the ground as `essence` fades at tick `now` (RFC-0033 §3.3): it is
+    /// gone.
+    ///
+    /// # Errors
+    /// An error if `essence` is no essence still to be absorbed, it is not on the ground, or
+    /// its time is not up; nothing changes then.
+    pub fn fade_essence(&mut self, essence: Serial, now: u64) -> Result<(), EcsrError> {
+        let drop = self
+            .essence_drop(essence)
+            .ok_or(DungeonRefusal::NotAnEssenceDrop(essence))?;
+        if !self.grid.contains(essence) {
+            return Err(EcsrError::NotOnGround(essence));
+        }
+        if now < drop.expires_tick {
+            return Err(DungeonRefusal::TooSoonToFade {
+                essence,
+                expires_tick: drop.expires_tick,
+            }
+            .into());
+        }
+        self.despawn(essence)
     }
 
     /// The essences `explorer` holds, by serial, with their taming.
@@ -883,6 +924,59 @@ mod tests {
         assert!(!w.contains(drop), "a taken-out essence is gone");
         w.absorb_essence(ann, second, 12)
             .unwrap_or_else(|e| panic!("absorb the second: {e}"));
+    }
+
+    /// RFC-0033 §3.3: only an essence on the ground fades, from its tick on. The clock runs
+    /// wherever it is, so one put back on the ground late is due at once.
+    #[test]
+    fn only_an_essence_on_the_ground_fades_and_never_early() {
+        let (mut w, ann) = world();
+        let mut lay = || {
+            w.spawn_essence_drop("Essence_Goblin_Green", Facet::Felucca, AT, 100)
+                .unwrap_or_else(|e| panic!("drop: {e}"))
+        };
+        let (lying, held, carried, absorbed) = (lay(), lay(), lay(), lay());
+        let pack = w
+            .spawn_item("a backpack", None, Some(0x0E75))
+            .unwrap_or_else(|e| panic!("pack: {e}"));
+        w.equip_item(pack, ann, Layer::Backpack)
+            .unwrap_or_else(|e| panic!("equip: {e}"));
+        w.put_in_container(carried, pack)
+            .unwrap_or_else(|e| panic!("put: {e}"));
+        w.absorb_essence(ann, absorbed, 1)
+            .unwrap_or_else(|e| panic!("absorb: {e}"));
+        w.lift_item(ann, held)
+            .unwrap_or_else(|e| panic!("lift: {e}"));
+
+        assert_eq!(w.fading_essences(99), []);
+        assert_eq!(
+            w.fade_essence(lying, 99),
+            Err(DungeonRefusal::TooSoonToFade {
+                essence: lying,
+                expires_tick: 100
+            }
+            .into())
+        );
+        assert_eq!(w.fading_essences(100), [lying]);
+        for elsewhere in [held, carried] {
+            assert_eq!(
+                w.fade_essence(elsewhere, 1_000),
+                Err(EcsrError::NotOnGround(elsewhere))
+            );
+        }
+        for no_drop in [absorbed, pack, ann] {
+            assert_eq!(
+                w.fade_essence(no_drop, 1_000),
+                Err(DungeonRefusal::NotAnEssenceDrop(no_drop).into())
+            );
+        }
+        assert_eq!(w.fade_essence(lying, 100), Ok(()));
+        assert!(!w.contains(lying));
+
+        w.rollback_held_item(ann)
+            .unwrap_or_else(|e| panic!("put back: {e}"));
+        assert_eq!(w.fading_essences(1_000), [held], "back where it lay");
+        assert!(w.contains(carried) && w.contains(absorbed));
     }
 
     /// What an explorer absorbed is on no tile and in no container: it goes with the explorer.

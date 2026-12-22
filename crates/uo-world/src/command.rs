@@ -641,6 +641,10 @@ pub(crate) fn execute(
             .spawn_essence_drop(prefab, *facet, *pos, *expires_tick)
             .map(Some)
             .map_err(|err| failed(command, &err)),
+        GameCommand::FadeEssence { essence } => world
+            .fade_essence(*essence, rules.tick)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::AbsorbEssence { explorer, essence } => world
             .absorb_essence(*explorer, *essence, rules.tick)
             .map(|_| None)

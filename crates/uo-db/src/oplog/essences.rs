@@ -1,5 +1,5 @@
 //! Op-log JSON of essence, stone and tax commands (RFC-0033 §3, §9; essences and magic
-//! stones `320..=329`, the fragment stone `330..=331`, the annual tax `332..=333`).
+//! stones `320..=329` and `334`, the fragment stone `330..=331`, the annual tax `332..=333`).
 
 use serde::{Deserialize, Serialize};
 use uo_ecsr::{CommandRejection, GameCommand, UnitsTaken};
@@ -29,6 +29,14 @@ struct SpawnEssenceDropJson {
     facet: u8,
     pos: PointJson,
     expires_tick: u64,
+    result: String,
+}
+
+/// `{"essence": "0x40000002", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FadeEssenceJson {
+    essence: String,
     result: String,
 }
 
@@ -158,6 +166,10 @@ pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Resul
             facet: facet.id(),
             pos: (*pos).into(),
             expires_tick: *expires_tick,
+            result,
+        }),
+        GameCommand::FadeEssence { essence } => serde_json::to_vec(&FadeEssenceJson {
+            essence: essence.to_string(),
             result,
         }),
         GameCommand::AbsorbEssence { explorer, essence } => {
@@ -313,6 +325,13 @@ pub(super) fn decode(
                 facet,
                 pos: json.pos.into(),
                 expires_tick: json.expires_tick,
+            };
+            (command, json.result)
+        }
+        CommandKind::FadeEssence => {
+            let json: FadeEssenceJson = parse_payload(payload, context)?;
+            let command = GameCommand::FadeEssence {
+                essence: serial(&json.essence)?,
             };
             (command, json.result)
         }
