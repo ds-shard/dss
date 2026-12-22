@@ -43,7 +43,7 @@ The ideas behind them carry over in square form: an integer cell key whose paren
 
 RFC-0010 keeps vanilla ClassicUO, TazUO and CrossUO playable. uohd's offer needs no reply, and a uohd server uses the longer layouts on every connection; a vanilla client would misframe `0x22` and `0x77`. So:
 
-- A session uses the fine layouts only after the client announces them. Suggested: RFC-0017 capability bit 8, `fine_move`. For the ultimate-dream ClassicUO fork, either it sends `0x4E54` with bit 8, or uohd adds a reply to `0x0085`. Which one is an open question (§9).
+- A session uses the fine layouts only after the client announces them. Suggested: an RFC-0017 §3 capability bit, `fine_move`, the next free one when it lands. For the ultimate-dream ClassicUO fork, either it sends `0x4E54` with that bit, or uohd adds a reply to `0x0085`. Which one is an open question (§9).
 - The server then sends `0xBF 0x0085` (version 1) and `0xBF 0x0086` so that the fork's existing code path is reused unchanged.
 - Sessions without the bit receive standard packets through the RFC-0004 projection: the tile, the legacy direction, no sub-position. A fine mobile seen by a vanilla client moves tile to tile.
 
@@ -124,7 +124,7 @@ A `u64` key per square cell: facet bits, then the tile coordinates with x and y 
 
 ## Open questions
 
-1. How does the ultimate-dream client announce support: bit 8 in `0x4E54`, or a reply added to `0x0085`?
+1. How does the ultimate-dream client announce support: the `fine_move` bit in `0x4E54`, or a reply added to `0x0085`?
 2. Keep uohd's speed rule (time depends only on `s`, so diagonals cover √2× more ground and odd facings about 1.12× more) for UO parity, or charge steps by integer Euclidean length so speed is the same in every direction?
 3. Odd facings point at atan(½) ≈ 26.6° from the axis, not 22.5°, while the art assumes 22.5°. Accept, or adjust the odd step vectors?
 4. An odd `s` on an odd facing truncates the minor axis (`s = 1` moves straight along an axis). Reject odd `s` on the wire?

@@ -390,7 +390,7 @@ impl ShardState {
             }
         }
         if let Some(corpse) = corpse {
-            self.fall(&victim, creature, corpse, ridden).await;
+            self.fall(&victim, creature, corpse, ridden, source).await;
             return;
         }
         self.announce_hits(&victim).await;

@@ -10,7 +10,7 @@
 use super::*;
 use crate::components::{
     AbsorbedEssence, DOWNED_TICKS, ESSENCE_TAMING_MAX, EssenceColor, EssenceDrop, EssenceProps,
-    FragmentStone, GRADE_HIGHEST, GRADE_LOWEST, MagicStone,
+    ExplorerProgress, FragmentStone, GRADE_HIGHEST, GRADE_LOWEST, MagicStone,
 };
 
 /// How long an explorer must wait between essence active casts: 2 seconds at 20 Hz.
@@ -201,7 +201,8 @@ impl EcsrWorld {
             .try_get::<&EssenceProps>(|props| *props)
     }
 
-    /// The essence lying on the ground as `serial`, if it is one: when it fades.
+    /// The essence still to be absorbed that `serial` is, if it is one: when it fades. It may
+    /// lie on the ground or be held, carried or in a corpse.
     #[must_use]
     pub fn essence_drop(&self, serial: Serial) -> Option<EssenceDrop> {
         let id = self.by_serial.get(&serial)?;
@@ -210,7 +211,8 @@ impl EcsrWorld {
             .try_get::<&EssenceDrop>(|drop| *drop)
     }
 
-    /// Every essence lying on the ground, by serial: what the fading planner reads.
+    /// Every essence still to be absorbed, wherever it is, by serial. What the fading planner
+    /// reads is [`Self::fading_essences`].
     #[must_use]
     pub fn essence_drops(&self) -> Vec<(Serial, EssenceDrop)> {
         let mut out = Vec::new();
@@ -253,6 +255,45 @@ impl EcsrWorld {
         Ok(serial)
     }
 
+    /// The essences to fade at tick `now`, by serial: those lying on the ground whose time is
+    /// up, each of which [`Self::fade_essence`] takes. One that is held, carried or in a
+    /// corpse is not among them, however late, until it is back on the ground.
+    #[must_use]
+    pub fn fading_essences(&self, now: u64) -> Vec<Serial> {
+        let mut due = Vec::new();
+        self.queries.essence_drops.each(|(serial, drop)| {
+            if drop.expires_tick <= now {
+                due.push(serial.0);
+            }
+        });
+        due.retain(|&essence| self.grid.contains(essence));
+        due.sort_unstable();
+        due
+    }
+
+    /// The essence lying on the ground as `essence` fades at tick `now` (RFC-0033 §3.3): it is
+    /// gone.
+    ///
+    /// # Errors
+    /// An error if `essence` is no essence still to be absorbed, it is not on the ground, or
+    /// its time is not up; nothing changes then.
+    pub fn fade_essence(&mut self, essence: Serial, now: u64) -> Result<(), EcsrError> {
+        let drop = self
+            .essence_drop(essence)
+            .ok_or(DungeonRefusal::NotAnEssenceDrop(essence))?;
+        if !self.grid.contains(essence) {
+            return Err(EcsrError::NotOnGround(essence));
+        }
+        if now < drop.expires_tick {
+            return Err(DungeonRefusal::TooSoonToFade {
+                essence,
+                expires_tick: drop.expires_tick,
+            }
+            .into());
+        }
+        self.despawn(essence)
+    }
+
     /// The essences `explorer` holds, by serial, with their taming.
     ///
     /// # Errors
@@ -282,21 +323,21 @@ impl EcsrWorld {
         Ok(held)
     }
 
-    /// `explorer` absorbs the essence lying as `essence` at tick `now` (RFC-0033 §3.1): it
-    /// takes one of its essence places (as many as its level) and pays the essence's soul cost
-    /// from its soul power. The essence leaves the ground. Returns the soul power left.
+    /// The progression `explorer` would be left with by absorbing the essence lying as
+    /// `essence` (RFC-0033 §3.1): the rule of [`Self::absorb_essence`], for a caller that has
+    /// to say why it is refused. It takes one of the explorer's essence places (as many as its
+    /// level) and pays the essence's soul cost from its soul power.
     ///
     /// # Errors
-    /// An error if `explorer` cannot act, `essence` is not an essence on the ground, every
-    /// place is taken, or its soul power is short; nothing changes then.
-    pub fn absorb_essence(
-        &mut self,
+    /// An error if `explorer` cannot act, `essence` is no essence still to be absorbed, every
+    /// place is taken, or its soul power is short.
+    pub fn progress_after_absorbing(
+        &self,
         explorer: Serial,
         essence: Serial,
-        now: u64,
-    ) -> Result<u16, EcsrError> {
-        let id = self.require_standing(explorer)?;
-        let essence_id = self.lookup_id(essence)?;
+    ) -> Result<ExplorerProgress, EcsrError> {
+        self.require_standing(explorer)?;
+        self.lookup_id(essence)?;
         let props = self
             .essence_props(essence)
             .filter(|_| self.essence_drop(essence).is_some())
@@ -319,6 +360,24 @@ impl EcsrWorld {
             .into());
         }
         progress.soul_power -= props.soul_cost;
+        Ok(progress)
+    }
+
+    /// `explorer` absorbs the essence lying as `essence` at tick `now` (RFC-0033 §3.1), as
+    /// [`Self::progress_after_absorbing`] allows. The essence leaves the ground, or whatever
+    /// held it. Returns the soul power left.
+    ///
+    /// # Errors
+    /// The errors of [`Self::progress_after_absorbing`]; nothing changes then.
+    pub fn absorb_essence(
+        &mut self,
+        explorer: Serial,
+        essence: Serial,
+        now: u64,
+    ) -> Result<u16, EcsrError> {
+        let progress = self.progress_after_absorbing(explorer, essence)?;
+        let id = self.require_mobile(explorer)?;
+        let essence_id = self.lookup_id(essence)?;
         self.set_component(explorer, id, SnapshotComponent::ExplorerProgress(progress));
         self.detach(essence, essence_id);
         self.remove_component(essence, essence_id, ComponentKind::EssenceDrop);
@@ -865,6 +924,77 @@ mod tests {
         assert!(!w.contains(drop), "a taken-out essence is gone");
         w.absorb_essence(ann, second, 12)
             .unwrap_or_else(|e| panic!("absorb the second: {e}"));
+    }
+
+    /// RFC-0033 §3.3: only an essence on the ground fades, from its tick on. The clock runs
+    /// wherever it is, so one put back on the ground late is due at once.
+    #[test]
+    fn only_an_essence_on_the_ground_fades_and_never_early() {
+        let (mut w, ann) = world();
+        let mut lay = || {
+            w.spawn_essence_drop("Essence_Goblin_Green", Facet::Felucca, AT, 100)
+                .unwrap_or_else(|e| panic!("drop: {e}"))
+        };
+        let (lying, held, carried, absorbed) = (lay(), lay(), lay(), lay());
+        let pack = w
+            .spawn_item("a backpack", None, Some(0x0E75))
+            .unwrap_or_else(|e| panic!("pack: {e}"));
+        w.equip_item(pack, ann, Layer::Backpack)
+            .unwrap_or_else(|e| panic!("equip: {e}"));
+        w.put_in_container(carried, pack)
+            .unwrap_or_else(|e| panic!("put: {e}"));
+        w.absorb_essence(ann, absorbed, 1)
+            .unwrap_or_else(|e| panic!("absorb: {e}"));
+        w.lift_item(ann, held)
+            .unwrap_or_else(|e| panic!("lift: {e}"));
+
+        assert_eq!(w.fading_essences(99), []);
+        assert_eq!(
+            w.fade_essence(lying, 99),
+            Err(DungeonRefusal::TooSoonToFade {
+                essence: lying,
+                expires_tick: 100
+            }
+            .into())
+        );
+        assert_eq!(w.fading_essences(100), [lying]);
+        for elsewhere in [held, carried] {
+            assert_eq!(
+                w.fade_essence(elsewhere, 1_000),
+                Err(EcsrError::NotOnGround(elsewhere))
+            );
+        }
+        for no_drop in [absorbed, pack, ann] {
+            assert_eq!(
+                w.fade_essence(no_drop, 1_000),
+                Err(DungeonRefusal::NotAnEssenceDrop(no_drop).into())
+            );
+        }
+        assert_eq!(w.fade_essence(lying, 100), Ok(()));
+        assert!(!w.contains(lying));
+
+        w.rollback_held_item(ann)
+            .unwrap_or_else(|e| panic!("put back: {e}"));
+        assert_eq!(w.fading_essences(1_000), [held], "back where it lay");
+        assert!(w.contains(carried) && w.contains(absorbed));
+    }
+
+    /// What an explorer absorbed is on no tile and in no container: it goes with the explorer.
+    #[test]
+    fn a_deleted_character_takes_its_essences_with_it() {
+        let (mut w, _) = world();
+        let bob = w
+            .spawn_character(1, 0, "Bob", Facet::Felucca, AT)
+            .unwrap_or_else(|e| panic!("spawn: {e}"));
+        let drop = w
+            .spawn_essence_drop("Essence_Goblin_Green", Facet::Felucca, AT, 5_000)
+            .unwrap_or_else(|e| panic!("drop: {e}"));
+        w.absorb_essence(bob, drop, 1)
+            .unwrap_or_else(|e| panic!("absorb: {e}"));
+        w.delete_character(bob)
+            .unwrap_or_else(|e| panic!("delete: {e}"));
+        assert!(!w.contains(bob));
+        assert!(!w.contains(drop), "left in the world with nowhere to be");
     }
 
     #[test]

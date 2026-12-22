@@ -150,7 +150,7 @@ impl ShardState {
                     if let Ok(Some(corpse)) = landed
                         && let Ok(fallen) = before
                     {
-                        self.fall(&fallen, None, corpse, None).await;
+                        self.fall(&fallen, None, corpse, None, Some(caster)).await;
                         self.tell_if_dead_for_good(victim).await;
                     } else if landed.is_ok() {
                         self.tell_mobile(victim, "You have been executed and lose a fall.")

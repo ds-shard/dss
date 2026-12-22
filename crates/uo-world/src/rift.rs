@@ -3,8 +3,9 @@
 //! stones. A rift opens beside the monument (`OpenRift`), and the citadel's six blood knights
 //! and its guardian, the Bloody Castellan, rise in a corner of the same floor. When the
 //! Castellan dies its Guardian Essence lies where it fell and the rift closes (`CloseRift`);
-//! once the essence is in someone's pack, or fades, everyone in the citadel is sent back to the
-//! monument, and only then does it take another offering. The floor's expulsion closes it too.
+//! once the essence is in someone's pack, is absorbed or fades, everyone in the citadel is sent
+//! back to the monument, and only then does it take another offering. The floor's expulsion
+//! closes it too.
 //!
 //! The planner keeps nothing: that a citadel is over is read from the world (no rift stands
 //! open, and no essence waits there), so a restart or a late login changes nothing.
@@ -294,7 +295,8 @@ impl ShardState {
     }
 
     /// Whether an essence that has not faded still waits in the citadel: on its ground, or in
-    /// the hand of one of the `visitors`, whose pack may refuse it.
+    /// the hand of one of the `visitors`, whose pack may refuse it. One on a cursor does not
+    /// fade (`FadeEssence`), so past its time it is not waited for.
     fn essence_waits_in_citadel(&self, floor: Facet, visitors: &[Leaving]) -> bool {
         let held = |essence| {
             let holds = |v: &Leaving| self.world.held_item(v.serial()) == Some(essence);

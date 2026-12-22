@@ -139,7 +139,7 @@ async fn an_offering_opens_the_citadel_and_its_guardian_closes_it() -> Result<()
         })
         .map_err(|e| format!("{e:?}"))?
         .ok_or("a corpse")?;
-    state.fall(&fallen, creature, corpse, None).await;
+    state.fall(&fallen, creature, corpse, None, Some(ann)).await;
     assert_eq!(rift(&state), None, "the rift closed with its guardian");
     assert!(
         state.world.essence_drops().iter().any(|(drop, _)| state
@@ -368,6 +368,34 @@ async fn the_citadel_waits_for_its_essence_to_be_taken() -> Result<(), String> {
     Ok(())
 }
 
+/// Absorbing the Guardian Essence where it lies takes it too: the citadel sends Ann back.
+#[tokio::test]
+async fn the_citadel_ends_once_its_essence_is_absorbed() -> Result<(), String> {
+    let (mut state, _rx, ann, _, _) = offered().await?;
+    enter(&mut state, ann).await?;
+    let to = slay(&mut state, ann).await?;
+    let essence = essence_at(&state, to).ok_or("the Guardian Essence")?;
+    let facet = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    let beside = GameCommand::Teleport {
+        mobile: ann,
+        facet,
+        to,
+    };
+    run(&mut state, beside)?;
+    super::portals::progress(&mut state, ann, |p| p.soul_power = 100)?;
+    let click = ClientPacket::DoubleClick {
+        serial: essence,
+        paperdoll: false,
+    };
+    state
+        .handle_packet(ANN, ClientVersion::default(), click)
+        .await;
+    assert!(state.world.essence_drop(essence).is_none(), "absorbed");
+    state.run_tick(0.05).await;
+    assert_eq!(stands(&state, ann), Some(FLOOR1_HOME));
+    Ok(())
+}
+
 /// An essence nobody takes holds the citadel only until it fades, and whoever logs in there
 /// later is not left behind.
 #[tokio::test]
@@ -390,6 +418,65 @@ async fn nobody_is_left_in_a_citadel_that_faded() -> Result<(), String> {
     run(&mut state, back)?;
     state.run_tick(0.05).await;
     assert_eq!(stands(&state, ann), Some(FLOOR1_HOME), "she had logged out");
+    Ok(())
+}
+
+/// The Guardian Essence fades where it lies, and the citadel lets Ann go by the tick after.
+#[tokio::test]
+async fn the_citadel_ends_once_its_essence_fades() -> Result<(), String> {
+    let (mut state, mut rx, ann, _, _) = offered().await?;
+    enter(&mut state, ann).await?;
+    let fell_at = slay(&mut state, ann).await?;
+    let essence = essence_at(&state, fell_at).ok_or("the Guardian Essence")?;
+    let drop = state.world.essence_drop(essence).ok_or("its clock")?;
+    state.tick = drop.expires_tick - 2;
+    state.run_tick(0.05).await;
+    assert!(state.world.contains(essence), "a tick left");
+    assert_eq!(stands(&state, ann), Some(CITADEL));
+    sent(&mut rx);
+    state.run_tick(0.05).await;
+    assert!(!state.world.contains(essence), "faded");
+    let gone = ServerPacket::RemoveEntity { serial: essence };
+    assert!(sent(&mut rx).contains(&(ANN, gone)));
+    state.run_tick(0.05).await;
+    assert_eq!(stands(&state, ann), Some(FLOOR1_HOME));
+    Ok(())
+}
+
+/// An essence on a cursor does not fade, but past its time it no longer holds the citadel: it
+/// goes back to the monument with whoever holds it, and fades once put down.
+#[tokio::test]
+async fn an_essence_held_past_its_time_does_not_hold_the_citadel() -> Result<(), String> {
+    let (mut state, _rx, ann, _, _) = offered().await?;
+    enter(&mut state, ann).await?;
+    let fell_at = slay(&mut state, ann).await?;
+    let essence = essence_at(&state, fell_at).ok_or("the Guardian Essence")?;
+    let drop = state.world.essence_drop(essence).ok_or("its clock")?;
+    let lift = GameCommand::LiftItem {
+        mobile: ann,
+        item: essence,
+        amount: None,
+    };
+    run(&mut state, lift)?;
+    state.tick = drop.expires_tick - 2;
+    state.run_tick(0.05).await;
+    assert_eq!(stands(&state, ann), Some(CITADEL), "a tick left");
+    for _ in 0..2 {
+        state.run_tick(0.05).await;
+    }
+    assert_eq!(stands(&state, ann), Some(FLOOR1_HOME));
+    assert_eq!(state.world.held_item(ann), Some(essence));
+    let put_down = GameCommand::DropItem {
+        mobile: ann,
+        item: essence,
+        target: uo_ecsr::DropTarget::Ground {
+            facet: uo_ecsr::floor_facet(1).ok_or("floor 1")?,
+            pos: FLOOR1_HOME,
+        },
+    };
+    run(&mut state, put_down)?;
+    state.run_tick(0.05).await;
+    assert!(!state.world.contains(essence));
     Ok(())
 }
 

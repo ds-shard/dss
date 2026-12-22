@@ -1,6 +1,7 @@
-//! Essence combat loop (RFC-0033 §3, §7 front 9): speech/macro activation, brief wind-up
-//! interruptible by `Shove`/damage, cooldowns, wire visual effects (`0x70`/`0xC0`), and `0x11`
-//! status sync after `SoulPower` expenditure.
+//! Essence combat loop (RFC-0033 §3, §7 front 9): a drop fading on the ground or absorbed with
+//! a double click, speech/macro activation, brief wind-up interruptible by `Shove`/damage,
+//! cooldowns, wire visual effects (`0x70`/`0xC0`), and `0x11` status sync after `SoulPower`
+//! expenditure.
 //!
 //! Cooldowns and in-flight cast wind-ups are ephemeral planner state (never saved or logged);
 //! the cast itself always runs through `apply_command(GameCommand::CastEssenceActive { .. })`,
@@ -9,11 +10,11 @@
 use std::collections::BTreeMap;
 
 use uo_ecsr::{
-    ESSENCE_CAST_COOLDOWN_TICKS, ESSENCE_CAST_TAMING_GAIN, EssenceColor, GameCommand,
-    MobileSnapshot, essence_active_is_utility, essence_cast_soul_cost,
+    ClaimControl, DungeonRefusal, ESSENCE_CAST_COOLDOWN_TICKS, ESSENCE_CAST_TAMING_GAIN, EcsrError,
+    EssenceColor, GameCommand, MobileSnapshot, essence_active_is_utility, essence_cast_soul_cost,
 };
 use uo_net::SessionId;
-use uo_protocol::{EffectKind, ServerPacket, VisualEffect};
+use uo_protocol::{EffectKind, LiftRejectReason, ServerPacket, VisualEffect};
 use uo_types::{Point3D, Serial};
 
 use crate::combat::retaliation;
@@ -72,7 +73,143 @@ const fn effect_look(color: EssenceColor, active_slot: u8) -> (u32, u16) {
     }
 }
 
+/// What a player is told of an essence's colour.
+const fn color_name(color: EssenceColor) -> &'static str {
+    match color {
+        EssenceColor::White => "white",
+        EssenceColor::Yellow => "yellow",
+        EssenceColor::Red => "red",
+        EssenceColor::Green => "green",
+        EssenceColor::Black => "black",
+        EssenceColor::Blue => "blue",
+        EssenceColor::Rainbow => "rainbow",
+    }
+}
+
+/// Why an essence is not absorbed, as its player is told.
+fn absorb_refusal(refusal: &EcsrError) -> String {
+    match refusal {
+        EcsrError::Dead(_) | EcsrError::Dungeon(DungeonRefusal::Permadead(_)) => {
+            "You cannot do that while you are dead.".to_string()
+        }
+        EcsrError::Dungeon(DungeonRefusal::Downed(_)) => {
+            "You cannot do that while you are knocked out.".to_string()
+        }
+        EcsrError::Dungeon(DungeonRefusal::EssencePlacesFull { places, .. }) => {
+            format!("You have no room for another essence: your level holds {places}.")
+        }
+        EcsrError::Dungeon(DungeonRefusal::SoulPowerShort { needed, left, .. }) => {
+            format!("That essence needs {needed} soul power, and you have {left}.")
+        }
+        _ => "You cannot absorb that.".to_string(),
+    }
+}
+
 impl ShardState {
+    /// Fades the essences lying on the ground whose time is up (RFC-0033 §3.3) through
+    /// `FadeEssence`, and removes them from view (`0x1D`). It keeps no clock of its own: each
+    /// tick reads the world, so an overdue essence goes on the first tick after a boot, or
+    /// after it is put back on the ground.
+    pub(crate) async fn run_fading_essences(&mut self) {
+        // Due by the tick the commands are applied at (`CommandRules::tick`).
+        for essence in self.world.fading_essences(self.tick.saturating_add(1)) {
+            let ground = self.world.ground_item(essence).ok();
+            if self
+                .apply_command(GameCommand::FadeEssence { essence })
+                .is_ok()
+            {
+                self.show_gone(essence, None, ground).await;
+            }
+        }
+    }
+
+    /// Double click on an essence still to be absorbed (RFC-0033 §3.1): `own` absorbs it from
+    /// wherever it could lift it, or hears why not. Out of a corpse, that is looting as a lift
+    /// is.
+    pub(crate) async fn absorb(&mut self, session: SessionId, own: Serial, essence: Serial) {
+        let Ok(me) = self.world.mobile_snapshot(own) else {
+            return;
+        };
+        let from = match self.reach(&me, essence) {
+            Ok(from) => from,
+            Err(LiftRejectReason::NotYours) => {
+                self.tell(session, "That is not yours to absorb.").await;
+                return;
+            }
+            Err(_) => {
+                self.tell(session, "You are too far away to do that.").await;
+                return;
+            }
+        };
+        if let Err(refusal) = self.world.progress_after_absorbing(own, essence) {
+            self.tell(session, absorb_refusal(&refusal)).await;
+            return;
+        }
+        if !self.world.is_explorer(own) {
+            self.tell(session, "Only an explorer can absorb an essence.")
+                .await;
+            return;
+        }
+        self.reveal(own).await;
+        let container = self.world.contained_item(essence).ok().map(|c| c.container);
+        let ground = self.world.ground_item(essence).ok();
+        let absorb = GameCommand::AbsorbEssence {
+            explorer: own,
+            essence,
+        };
+        if self.apply_command(absorb).is_err() {
+            self.tell(session, "You cannot absorb that.").await;
+            return;
+        }
+        self.show_gone(essence, container, ground).await;
+        if let ClaimControl::OnGround {
+            via_container: Some(container),
+            ..
+        } = from
+        {
+            self.took_from(own, container).await;
+        }
+        self.show_essence_glow(&me).await;
+        // What the essence gives changes the damage and armor on the status bar.
+        self.send_status(session, own, own).await;
+        let absorbed = self.absorbed_message(own, essence);
+        self.tell(session, absorbed).await;
+    }
+
+    /// What `own` hears of the `essence` it absorbed: its colour and how to call on it.
+    fn absorbed_message(&self, own: Serial, essence: Serial) -> String {
+        let props = self.world.essence_props(essence);
+        let color = props.map_or("strange", |props| color_name(props.color));
+        let held = self.world.held_essences(own).unwrap_or_default();
+        let slot = held.iter().position(|&(held, _)| held == essence);
+        match slot.filter(|_| props.is_some_and(|props| props.active_ids[0] != 0)) {
+            Some(slot) => format!(
+                "You absorb the {color} essence. Fight a foe and say \"essence {slot}\" to use its power."
+            ),
+            None => format!("You absorb the {color} essence."),
+        }
+    }
+
+    /// The glow around someone who draws on an essence, to whoever sees it.
+    async fn show_essence_glow(&self, around: &MobileSnapshot) {
+        self.emit_graphical_effect(
+            around,
+            VisualEffect {
+                kind: EffectKind::FixedTarget,
+                source: around.serial,
+                target: around.serial,
+                item_id: 0x373A,
+                from: around.pos,
+                to: around.pos,
+                speed: 5,
+                duration: 10,
+                fixed_direction: true,
+                explode: false,
+            },
+        )
+        .await;
+    }
+
     /// Speech entry point for essence active casting (`[essence <idx> [slot]` or
     /// `essence <idx> [slot]`).
     pub(crate) async fn hear_essence(&mut self, session: SessionId, explorer: Serial, text: &str) {
@@ -141,23 +278,8 @@ impl ShardState {
             }
         };
         self.reveal(explorer).await;
-        if let Ok(caster_snap) = self.world.mobile_snapshot(explorer) {
-            self.emit_graphical_effect(
-                &caster_snap,
-                VisualEffect {
-                    kind: EffectKind::FixedTarget,
-                    source: explorer,
-                    target: explorer,
-                    item_id: 0x373A,
-                    from: caster_snap.pos,
-                    to: caster_snap.pos,
-                    speed: 5,
-                    duration: 10,
-                    fixed_direction: true,
-                    explode: false,
-                },
-            )
-            .await;
+        if let Ok(caster) = self.world.mobile_snapshot(explorer) {
+            self.show_essence_glow(&caster).await;
         }
         self.essence_casts.pending.insert(
             explorer,
@@ -337,12 +459,15 @@ impl ShardState {
                 }
             }
             if let Some(corpse_serial) = corpse {
-                self.fall(struck, target_creature, corpse_serial, target_ridden)
-                    .await;
+                self.fall(
+                    struck,
+                    target_creature,
+                    corpse_serial,
+                    target_ridden,
+                    Some(explorer),
+                )
+                .await;
                 self.tell_if_dead_for_good(target).await;
-                if target_creature.is_some() {
-                    self.floor1_kill(explorer, struck, corpse_serial).await;
-                }
             } else if self.world.downed(target).is_some() {
                 self.knocked_out(struck).await;
             } else {

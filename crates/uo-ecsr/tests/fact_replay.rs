@@ -599,7 +599,7 @@ fn step(
                 .ok()
                 .and_then(|held| held.first().map(|(essence, _)| *essence))
                 .unwrap_or(item);
-            match rng.below(7) {
+            match rng.below(8) {
                 0 => {
                     // Defining the same kind again changes nothing and records nothing.
                     let before = w.prefab_definition("Essence_Goblin");
@@ -618,6 +618,7 @@ fn step(
                 5 => w
                     .cast_essence_active(mobile, held, 0, Some(mobile2), 50, now)
                     .is_ok(),
+                6 => w.fade_essence(lying, now).is_ok(),
                 _ => {
                     let stone = uo_ecsr::FragmentStone {
                         charges: rng.pick(&[0u8, 3]),

@@ -96,8 +96,8 @@ Each leaf uses the same fields:
 
 ### 1.5 Capabilities
 
-- **Now:** `crates/uo-types/src/capabilities.rs`: a `u32` bitset exchanged once after `0x91` as `0xBF 0x4E54` (RFC-0017 §3). Bits 0–7 are named (`ui_tree`, `map_defs`, `patches`, `skills_ext`, `view_ext`, `unicode_names`, `agent_surface`, `slots_ext`). The shard's `SHARD_CAPABILITIES` is empty, so every session keeps vanilla limits and a vanilla client gets no answer.
-- **To decide:** which capability lands first; how the shard client and the ultimate-dream client announce themselves.
+- **Now:** `crates/uo-types/src/capabilities.rs`: a `u32` bitset exchanged once after `0x91` as `0xBF 0x4E54` (RFC-0017 §3, which names the bits). The shard uses `body_scale` and `miasma_grey` (`SHARD_CAPABILITIES`). A vanilla client gets no answer and keeps the vanilla limits.
+- **To decide:** how the ultimate-dream client announces fine movement (RFC-0031, open question 1).
 
 ### 1.6 Session state
 
@@ -372,7 +372,7 @@ Each leaf uses the same fields:
 ### 10.4 Death, corpses, loot, resurrection
 
 - **Now:** `EcsrWorld::kill`: a creature goes into its corpse whole and is despawned; anyone else becomes a ghost (body `0x192`/`0x193`, hits 0, war mode off, death robe), with what it wore (except hair and backpack) and its backpack's contents moved into the corpse. Loot rolls fill a creature's corpse via `SpawnItemIn`. Corpses decay after `CORPSE_DECAY` (6,000 ticks, 5 min). A ghost within `ANKH_RANGE` of an `ankh` item is resurrected on its next step.
-- **Since the snapshot:** an explorer falls `Downed` on a knockout charge instead of dying, and dies for good without one (RFC-0033 §6, `crates/uo-world/src/knockout.rs`); an inn or the temple gives charges back (`inn_temple.rs`).
+- **Since the snapshot:** an explorer falls `Downed` on a knockout charge instead of dying, and dies for good without one (RFC-0033 §6, `crates/uo-world/src/knockout.rs`); an inn or the temple gives charges back (`inn_temple.rs`). It absorbs an essence with a double click and casts it by voice (`crates/uo-world/src/essences.rs`).
 - **Gaps:** no resurrection spells, no insurance or bless (healers came with RFC-0026 §5, murder counts and corpse-looting crimes with RFC-0027).
 - **To decide:** skill or stat loss on a fall.
 

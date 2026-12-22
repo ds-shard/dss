@@ -74,7 +74,8 @@ impl EcsrWorld {
     }
 
     /// Despawns `mobile` and, first, everything it wears with what is inside, in serial order
-    /// (`equipped_items`), so a replay despawns in the same order.
+    /// (`equipped_items`), so a replay despawns in the same order. The essences it absorbed
+    /// follow it: they are nowhere else.
     pub(super) fn despawn_with_worn(&mut self, mobile: Serial) -> Result<(), EcsrError> {
         let worn: Vec<Serial> = self
             .equipped_items(mobile)?
@@ -84,7 +85,16 @@ impl EcsrWorld {
         for item in worn {
             self.despawn_with_contents(item)?;
         }
-        self.despawn(mobile)
+        let absorbed = if self.is_explorer(mobile) {
+            self.held_essences(mobile)?
+        } else {
+            Vec::new()
+        };
+        self.despawn(mobile)?;
+        for (essence, _) in absorbed {
+            self.despawn(essence)?;
+        }
+        Ok(())
     }
 
     /// Reads inherited-or-overridden [`Stats`] for `entity` (demonstrating Flecs `IsA` traversal).

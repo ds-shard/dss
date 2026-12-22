@@ -5,6 +5,9 @@
 //! types share a graphic, never a class). An item is used only from the player's own pack or
 //! from the ground within [`USE_REACH`] tiles, and only by the living.
 //!
+//! Fragment stones ([`crate::fragment`]) and essences ([`crate::essences`]) go by what they are,
+//! never by their graphic.
+//!
 //! Bandages ask for a target (`0x6C`, beneficial), use one bandage up when the work begins and
 //! heal when it ends ([`crate::healing`]): Healing and Anatomy on people, Veterinary and Animal
 //! Lore on animals and monsters, each checked for a gain when the bandage is done. Potions are
@@ -156,6 +159,10 @@ impl ShardState {
             } else {
                 self.read_fragment_stone(session, own, item).await;
             }
+            return true;
+        }
+        if self.world.essence_drop(item).is_some() {
+            self.absorb(session, own, item).await;
             return true;
         }
         let name = self.world.entity_name(item).unwrap_or_default();
@@ -531,22 +538,30 @@ impl ShardState {
         ground: Option<uo_ecsr::GroundItemSnapshot>,
     ) {
         let left = self.world.contains(item);
-        match (container, ground) {
+        match (container, &ground) {
             (Some(container), _) if left => self.show_in_container(container, item).await,
-            (Some(container), _) => {
-                for (&session, state) in &self.sessions {
-                    if state.open_containers.contains(&container) {
-                        self.send_packet(session, ServerPacket::RemoveEntity { serial: item })
-                            .await;
-                    }
+            (None, Some(_)) if left => self.announce_item(item).await,
+            _ => self.show_gone(item, container, ground).await,
+        }
+    }
+
+    /// Shows the players who saw `item` (in `container` or on the `ground`) that it is gone.
+    pub(crate) async fn show_gone(
+        &self,
+        item: Serial,
+        container: Option<Serial>,
+        ground: Option<uo_ecsr::GroundItemSnapshot>,
+    ) {
+        if let Some(container) = container {
+            for (&session, state) in &self.sessions {
+                if state.open_containers.contains(&container) {
+                    self.send_packet(session, ServerPacket::RemoveEntity { serial: item })
+                        .await;
                 }
             }
-            (None, Some(_)) if left => self.announce_item(item).await,
-            (None, Some(ground)) => {
-                self.remove_ground_item_from_view(ground.facet, ground.pos, item)
-                    .await;
-            }
-            (None, None) => {}
+        } else if let Some(ground) = ground {
+            self.remove_ground_item_from_view(ground.facet, ground.pos, item)
+                .await;
         }
     }
 
