@@ -4,6 +4,7 @@
 
 pub mod codec;
 pub mod packets;
+mod shard_ext;
 
 pub use codec::{PacketReader, PacketWriter, ProtocolError};
 pub use packets::{

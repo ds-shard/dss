@@ -34,6 +34,7 @@ impl ShardState {
         )
         .await;
         self.send_poison_bar(session, snapshot).await;
+        self.send_body_scale(session, snapshot).await;
     }
 
     pub(crate) async fn send_packet(&self, session: SessionId, packet: ServerPacket) {

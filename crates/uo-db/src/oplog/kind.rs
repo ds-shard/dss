@@ -102,6 +102,7 @@ pub(crate) enum CommandKind {
     AbsorbEssence = 322,
     AdvanceEssenceTaming = 323,
     RemoveEssence = 324,
+    SetBodyScale = 350,
 }
 
 impl CommandKind {
@@ -201,6 +202,7 @@ impl CommandKind {
             GameCommand::SeverEntanglement { .. } => Self::SeverEntanglement,
             GameCommand::PerturbMirror { .. } => Self::PerturbMirror,
             GameCommand::StepMirrorPhase { .. } => Self::StepMirrorPhase,
+            GameCommand::SetBodyScale { .. } => Self::SetBodyScale,
         }
     }
 
@@ -302,7 +304,21 @@ impl CommandKind {
             322 => Self::AbsorbEssence,
             323 => Self::AdvanceEssenceTaming,
             324 => Self::RemoveEssence,
+            350 => Self::SetBodyScale,
             _ => return None,
         })
     }
+}
+
+/// Parses a stored command outcome string (`"ok"` or a [`uo_ecsr::CommandRejection`] code).
+pub(super) fn parse_result(
+    code: &str,
+    context: super::OpContext,
+) -> Result<Result<(), uo_ecsr::CommandRejection>, crate::error::DbError> {
+    if code == super::RESULT_OK {
+        return Ok(Ok(()));
+    }
+    uo_ecsr::CommandRejection::parse(code)
+        .map(Err)
+        .ok_or_else(|| context.error(format_args!("unknown command result {code:?}")))
 }

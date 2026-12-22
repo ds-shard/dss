@@ -27,12 +27,14 @@ use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, SKILL_COUNT, Serial,
 
 use crate::error::DbError;
 
+mod body_scale;
 mod essences;
 mod explorers;
 mod labyrinth;
 mod mirror;
 mod relations;
 
+use body_scale::{BodyScaleJson, NarrowPassageJson};
 pub(crate) use essences::EssencePropsJson;
 use essences::{EssenceDropJson, FragmentStoneJson, MagicStoneJson};
 use explorers::{DownedJson, ExecuteCooldownJson, ExplorerProgressJson, PermadeadJson};
@@ -1361,6 +1363,8 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::EssenceDrop(v) => encode::<EssenceDropJson>(v),
         SnapshotComponent::MagicStone(v) => encode::<MagicStoneJson>(v),
         SnapshotComponent::FragmentStone(v) => encode::<FragmentStoneJson>(v),
+        SnapshotComponent::BodyScale(v) => encode::<BodyScaleJson>(v),
+        SnapshotComponent::NarrowPassage(v) => encode::<NarrowPassageJson>(v),
     }
 }
 
@@ -1446,6 +1450,10 @@ pub(crate) fn decode_component(
         "MagicStone" => decode::<MagicStoneJson>(json, context).map(SnapshotComponent::MagicStone),
         "FragmentStone" => {
             decode::<FragmentStoneJson>(json, context).map(SnapshotComponent::FragmentStone)
+        }
+        "BodyScale" => decode::<BodyScaleJson>(json, context).map(SnapshotComponent::BodyScale),
+        "NarrowPassage" => {
+            decode::<NarrowPassageJson>(json, context).map(SnapshotComponent::NarrowPassage)
         }
         other => Err(DbError::invalid(
             context,
@@ -1753,6 +1761,7 @@ mod tests {
         out.extend(explorers::samples());
         out.extend(labyrinth::samples());
         out.extend(essences::samples());
+        out.extend(body_scale::samples());
         out
     }
 
@@ -1777,6 +1786,7 @@ mod tests {
             [
                 "AuthoritySeal",
                 "Body",
+                "BodyScale",
                 "ChronicleEntry",
                 "Collective",
                 "Crisis",
@@ -1793,6 +1803,7 @@ mod tests {
                 "MirrorSpirit",
                 "Murders",
                 "Name",
+                "NarrowPassage",
                 "PetOrder",
                 "Poisoned",
                 "Position",

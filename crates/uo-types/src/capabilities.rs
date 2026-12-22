@@ -32,9 +32,11 @@ impl Capabilities {
     pub const AGENT_SURFACE: Self = Self(1 << 6);
     /// Bit 7: accepts more than 7 character slots.
     pub const SLOTS_EXT: Self = Self(1 << 7);
+    /// Bit 8: scales mobile bodies and worn layers from the feet pivot (RFC-0041 §1).
+    pub const BODY_SCALE: Self = Self(1 << 8);
 
-    /// Every named bit with its RFC-0017 §3 name, in bit order.
-    pub const NAMED: [(Self, &'static str); 8] = [
+    /// Every named bit with its RFC-0017 §3 / RFC-0041 §1 name, in bit order.
+    pub const NAMED: [(Self, &'static str); 9] = [
         (Self::UI_TREE, "ui_tree"),
         (Self::MAP_DEFS, "map_defs"),
         (Self::PATCHES, "patches"),
@@ -43,6 +45,7 @@ impl Capabilities {
         (Self::UNICODE_NAMES, "unicode_names"),
         (Self::AGENT_SURFACE, "agent_surface"),
         (Self::SLOTS_EXT, "slots_ext"),
+        (Self::BODY_SCALE, "body_scale"),
     ];
 
     /// Raw bits.

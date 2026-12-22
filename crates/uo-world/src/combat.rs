@@ -19,6 +19,7 @@ use uo_types::{Facet, Point3D, Serial};
 
 use crate::armor::WornArmor;
 use crate::bodies::{self, BodyKind};
+use crate::body_scale::melee_reach_of;
 use crate::creatures::{AGGRO_RANGE, RUN_PERIOD, Step, direction_of, mix};
 use crate::gains::{ODDS, TACTICS};
 use crate::weapons::{self, Weapon};
@@ -165,7 +166,7 @@ impl Combat {
                 }
                 continue;
             };
-            if distance > MELEE_REACH {
+            if distance > melee_reach_of(world, attacker) {
                 if !me.creature {
                     continue;
                 }

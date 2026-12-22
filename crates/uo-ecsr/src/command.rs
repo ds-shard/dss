@@ -1000,6 +1000,14 @@ pub enum GameCommand {
         /// Source op-log row id (`ops.id`).
         source_op_id: i64,
     },
+    /// Sets a mobile's [`BodyScale`](crate::BodyScale) percentage, clamped to `50..=250`
+    /// (`CommandKind = 350`, RFC-0041 §1).
+    SetBodyScale {
+        /// Mobile whose scale changes.
+        mobile: Serial,
+        /// Requested scale percentage (clamped to `50..=250`).
+        scale_pct: u16,
+    },
     /// A mobile lifts an item onto its cursor (`0x07`).
     LiftItem {
         /// Mobile doing the lift.
@@ -1281,6 +1289,7 @@ impl GameCommand {
             | Self::GainStat { mobile, .. }
             | Self::SetStatLock { mobile, .. }
             | Self::SetWarMode { mobile, .. }
+            | Self::SetBodyScale { mobile, .. }
             | Self::Attack { mobile, .. }
             | Self::Resurrect { mobile }
             | Self::Teleport { mobile, .. }

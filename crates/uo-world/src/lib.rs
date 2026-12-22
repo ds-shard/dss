@@ -13,6 +13,7 @@ mod armor;
 mod bank;
 mod blacksmithy;
 mod bodies;
+mod body_scale;
 mod boot;
 pub mod chronicler;
 mod combat;
