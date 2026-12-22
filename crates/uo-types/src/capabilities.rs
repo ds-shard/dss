@@ -34,9 +34,11 @@ impl Capabilities {
     pub const SLOTS_EXT: Self = Self(1 << 7);
     /// Bit 8: scales mobile bodies and worn layers from the feet pivot (RFC-0041 §1).
     pub const BODY_SCALE: Self = Self(1 << 8);
+    /// Bit 9: draws the world without colour in the miasma's grey (RFC-0033 §1).
+    pub const MIASMA_GREY: Self = Self(1 << 9);
 
-    /// Every named bit with its RFC-0017 §3 / RFC-0041 §1 name, in bit order.
-    pub const NAMED: [(Self, &'static str); 9] = [
+    /// Every named bit with its RFC-0017 §3 name, in bit order.
+    pub const NAMED: [(Self, &'static str); 10] = [
         (Self::UI_TREE, "ui_tree"),
         (Self::MAP_DEFS, "map_defs"),
         (Self::PATCHES, "patches"),
@@ -46,6 +48,7 @@ impl Capabilities {
         (Self::AGENT_SURFACE, "agent_surface"),
         (Self::SLOTS_EXT, "slots_ext"),
         (Self::BODY_SCALE, "body_scale"),
+        (Self::MIASMA_GREY, "miasma_grey"),
     ];
 
     /// Raw bits.
@@ -130,8 +133,8 @@ mod tests {
     fn display_names_known_and_unknown_bits() {
         assert_eq!(Capabilities::NONE.to_string(), "none");
         assert_eq!(
-            Capabilities(0b0100_0001 | 1 << 9).to_string(),
-            "ui_tree,agent_surface,bit9"
+            Capabilities(0b0100_0001 | 1 << 9 | 1 << 31).to_string(),
+            "ui_tree,agent_surface,miasma_grey,bit31"
         );
     }
 }

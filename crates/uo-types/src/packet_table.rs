@@ -55,6 +55,13 @@ pub const BODY_SCALE_SUBCOMMAND: u16 = 0x4E55;
 /// Payload length of the body scale subcommand, in bytes (`Serial` 4B BE + `scale_pct` 2B BE).
 pub const BODY_SCALE_PAYLOAD_LENGTH: usize = 6;
 
+/// `0xBF` General Information subcommand that tells a client whether its player stands in the
+/// miasma's grey, server to client (`0x4E56`, "NV"; RFC-0017 §3, RFC-0033 §1).
+pub const MIASMA_GREY_SUBCOMMAND: u16 = 0x4E56;
+
+/// Payload length of the miasma subcommand, in bytes (`1` in the grey, `0` out of it).
+pub const MIASMA_GREY_PAYLOAD_LENGTH: usize = 1;
+
 /// Complete 256-entry UO packet length table calibrated for a specific client version.
 #[derive(Debug, Clone)]
 pub struct PacketLengthTable {
