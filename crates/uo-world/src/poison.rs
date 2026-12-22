@@ -172,6 +172,14 @@ impl Poisons {
         }
     }
 
+    /// Starts the clock of the poison that `source` put into `mobile` at `tick` through a
+    /// command that does more than poison (an essence cast), which [`Self::note`] cannot tell
+    /// from one that left the mobile clean.
+    pub(crate) fn begin(&mut self, mobile: Serial, level: u8, tick: u64, source: Serial) {
+        self.clocks
+            .insert(mobile, Clock::new(level, tick, Some(source)));
+    }
+
     /// How many mobiles the planner is watching.
     #[cfg(test)]
     pub(crate) fn watching(&self) -> usize {

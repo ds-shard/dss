@@ -373,3 +373,280 @@ async fn floor1_essence_combat_loop_casts_effects_interrupts_and_replays() -> Re
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }
+
+/// Two players two tiles apart in Felucca, under its law: Ann, an explorer who holds a fully
+/// tamed (so never drifting) green essence and fights Bob, and Bob, no explorer.
+async fn ann_casting_at_bob() -> Result<(ShardState, Serial, Serial), String> {
+    let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
+    let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
+    let (tx, _rx) = mpsc::channel(4_096);
+    let mut state = ShardState::new(
+        ShardConfig {
+            explorers: true,
+            ..ShardConfig::default()
+        },
+        SocketAddr::from(([127, 0, 0, 1], 2593)),
+        Ipv4Addr::LOCALHOST,
+        tx,
+        Persistence {
+            db: Some(db),
+            world,
+            tick,
+        },
+    );
+    let run = |state: &mut ShardState, command: GameCommand| {
+        state.apply_command(command).map_err(|e| format!("{e:?}"))
+    };
+    let mut players = Vec::new();
+    for (account, name) in [(42, "Ann"), (43, "Bob")] {
+        let serial = run(
+            &mut state,
+            GameCommand::CreateCharacter {
+                account,
+                slot: 0,
+                name: name.to_string(),
+                look: None,
+            },
+        )?
+        .ok_or("a character")?;
+        run(&mut state, GameCommand::LogIn { mobile: serial })?;
+        let session = SessionId(account);
+        state.sessions.insert(
+            session,
+            crate::state::SessionState {
+                account: Some(account),
+                ..Default::default()
+            },
+        );
+        state.session_to_serial.insert(session, serial);
+        state.serial_to_session.insert(serial, session);
+        players.push(serial);
+    }
+    let (ann, bob) = (players[0], players[1]);
+    let (facet, at) = state.config.spawn;
+    run(
+        &mut state,
+        GameCommand::Teleport {
+            mobile: bob,
+            facet,
+            to: Point3D::new(at.x + 2, at.y, at.z),
+        },
+    )?;
+    state.enlist_explorer(ann);
+    run(
+        &mut state,
+        GameCommand::DefineEssence {
+            name: "Essence_Goblin_Green".to_string(),
+            props: uo_ecsr::EssenceProps {
+                grade: 9,
+                color: uo_ecsr::EssenceColor::Green,
+                is_guardian: false,
+                passive_id: 1,
+                active_ids: [1, 0, 0, 0],
+                soul_cost: 3,
+            },
+            graphic: 0x1F1C,
+            hue: 0x0044,
+        },
+    )?;
+    let essence = run(
+        &mut state,
+        GameCommand::SpawnEssenceDrop {
+            prefab: "Essence_Goblin_Green".to_string(),
+            facet,
+            pos: at,
+            expires_tick: 10_000,
+        },
+    )?
+    .ok_or("a drop")?;
+    run(
+        &mut state,
+        GameCommand::AbsorbEssence {
+            explorer: ann,
+            essence,
+        },
+    )?;
+    run(
+        &mut state,
+        GameCommand::AdvanceEssenceTaming {
+            explorer: ann,
+            essence,
+            delta: uo_ecsr::ESSENCE_TAMING_MAX,
+        },
+    )?;
+    run(
+        &mut state,
+        GameCommand::Attack {
+            mobile: ann,
+            target: Some(bob),
+        },
+    )?;
+    Ok((state, ann, bob))
+}
+
+/// Ann says "essence 0" and the wind-up runs out. Only the casts run, so nothing else that a
+/// whole tick does touches the two.
+async fn cast_essence(state: &mut ShardState, ann: Serial) {
+    state.hear_essence(SessionId(42), ann, "essence 0").await;
+    state.tick += crate::essences::ESSENCE_CAST_WINDUP_TICKS;
+    state.run_essence_casts().await;
+}
+
+fn hits(state: &ShardState, mobile: Serial) -> u16 {
+    state.world.vitals_of(mobile).map_or(0, |v| v.hits)
+}
+
+#[tokio::test]
+async fn an_essence_cast_is_an_attack_the_law_weighs() -> Result<(), String> {
+    let (mut state, ann, bob) = ann_casting_at_bob().await?;
+    // Ann's `Attack` was applied without the request that weighs it, as when the aggression of
+    // the fight's first blow has already expired: only the cast can make it a crime.
+    assert!(!state.law.is_criminal(ann, state.tick));
+    let full = hits(&state, bob);
+    cast_essence(&mut state, ann).await;
+    assert!(hits(&state, bob) < full, "the cast landed");
+    assert!(state.law.is_criminal(ann, state.tick), "a criminal act");
+
+    state.world.set_hits(bob, 1).map_err(|e| format!("{e:?}"))?;
+    state.tick += uo_ecsr::ESSENCE_CAST_COOLDOWN_TICKS;
+    cast_essence(&mut state, ann).await;
+    assert!(state.world.dead(bob).is_some(), "Bob dies of it");
+    assert_eq!(state.world.murders(ann), 1, "and it is a murder");
+    Ok(())
+}
+
+#[tokio::test]
+async fn killing_a_players_pet_with_one_cast_is_a_crime() -> Result<(), String> {
+    let (mut state, ann, bob) = ann_casting_at_bob().await?;
+    let (facet, at) = state.config.spawn;
+    let run = |state: &mut ShardState, command: GameCommand| {
+        state.apply_command(command).map_err(|e| format!("{e:?}"))
+    };
+    let pet = run(
+        &mut state,
+        GameCommand::SpawnCreature {
+            name: "a dog".to_string(),
+            body: 0x00D9,
+            hue: 0,
+            facet,
+            at: Point3D::new(at.x, at.y + 1, at.z),
+            home: at,
+            range: 0,
+            temper: Temper::Calm,
+            stats: None,
+        },
+    )?
+    .ok_or("a dog")?;
+    run(
+        &mut state,
+        GameCommand::Tame {
+            tamer: bob,
+            creature: pet,
+        },
+    )?;
+    state.world.set_hits(pet, 1).map_err(|e| format!("{e:?}"))?;
+    run(
+        &mut state,
+        GameCommand::Attack {
+            mobile: ann,
+            target: Some(pet),
+        },
+    )?;
+    cast_essence(&mut state, ann).await;
+    assert_eq!(hits(&state, pet), 0, "the dog dies");
+    assert!(state.law.is_criminal(ann, state.tick), "and it was Bob's");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_green_essence_poison_bites_and_names_its_caster() -> Result<(), String> {
+    let (mut state, ann, bob) = ann_casting_at_bob().await?;
+    // The planner looks for the poisoned of a save on its first tick, not again.
+    state.run_poison().await;
+    cast_essence(&mut state, ann).await;
+    assert_eq!(state.world.poison_of(bob), Some(0), "poisoned");
+    let struck = hits(&state, bob);
+    state.tick += crate::law::AGGRESSION_TICKS;
+    state.run_poison().await;
+    assert!(hits(&state, bob) < struck, "the poison bites");
+    assert!(
+        state.law.is_criminal(ann, state.tick),
+        "the bite is its caster's harm"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn whoever_an_essence_strikes_recovers_and_a_creature_fights_back() -> Result<(), String> {
+    let (mut state, ann, bob) = ann_casting_at_bob().await?;
+    let (facet, at) = state.config.spawn;
+    let gob = state
+        .apply_command(GameCommand::SpawnCreature {
+            name: "a goblin".to_string(),
+            body: 0x0011,
+            hue: 0,
+            facet,
+            at: Point3D::new(at.x, at.y + 2, at.z),
+            home: at,
+            range: 0,
+            temper: Temper::Calm,
+            stats: None,
+        })
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or("a goblin")?;
+    // As above: whoever is below its max is looked for on the first tick only.
+    state.run_regen().await;
+    let watched = state.regen.watching();
+    cast_essence(&mut state, ann).await;
+    assert!(state.regen.watching() > watched, "Bob regenerates: {bob}");
+
+    state
+        .apply_command(GameCommand::Attack {
+            mobile: ann,
+            target: Some(gob),
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    state.tick += uo_ecsr::ESSENCE_CAST_COOLDOWN_TICKS;
+    cast_essence(&mut state, ann).await;
+    assert!(state.world.dead(gob).is_none(), "the goblin survives");
+    assert_eq!(state.world.combatant(gob), Some(ann), "and fights back");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_essence_cast_slips_bandages_and_ends_hiding() -> Result<(), String> {
+    let (mut state, ann, bob) = ann_casting_at_bob().await?;
+    state.bandaging.begin(bob, bob, 50, state.tick);
+    state
+        .apply_command(GameCommand::Hide {
+            mobile: ann,
+            stealth_steps: 0,
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    cast_essence(&mut state, ann).await;
+    assert!(state.world.hidden(ann).is_none(), "casting gives her away");
+    assert_eq!(
+        state.bandaging.work_of(bob).map(|work| work.slips),
+        Some(1),
+        "Bob's fingers slip"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_essence_cast_ends_with_its_caster_gone() -> Result<(), String> {
+    let (mut state, ann, bob) = ann_casting_at_bob().await?;
+    let full = hits(&state, bob);
+    let soul = state.world.explorer_progress(ann).map(|p| p.soul_power);
+    state.hear_essence(SessionId(42), ann, "essence 0").await;
+    state.handle_disconnect(SessionId(42)).await;
+    state.tick += crate::essences::ESSENCE_CAST_WINDUP_TICKS;
+    state.run_essence_casts().await;
+    assert_eq!(hits(&state, bob), full, "nothing lands");
+    assert_eq!(
+        state.world.explorer_progress(ann).map(|p| p.soul_power),
+        soul,
+        "and nothing is spent"
+    );
+    Ok(())
+}

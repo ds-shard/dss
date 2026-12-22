@@ -103,7 +103,7 @@ pub(crate) enum CommandKind {
     AbsorbEssence = 322,
     AdvanceEssenceTaming = 323,
     RemoveEssence = 324,
-    CastEssenceActive = 325,
+    CastEssenceActive = 326,
     SetBodyScale = 350,
     PerformAction = 351,
 }
@@ -311,7 +311,7 @@ impl CommandKind {
             322 => Self::AbsorbEssence,
             323 => Self::AdvanceEssenceTaming,
             324 => Self::RemoveEssence,
-            325 => Self::CastEssenceActive,
+            326 => Self::CastEssenceActive,
             350 => Self::SetBodyScale,
             351 => Self::PerformAction,
             _ => return None,

@@ -16,6 +16,7 @@ use uo_net::SessionId;
 use uo_protocol::{EffectKind, ServerPacket, VisualEffect};
 use uo_types::{Point3D, Serial};
 
+use crate::combat::retaliation;
 use crate::state::ShardState;
 
 /// Brief wind-up ticks before an essence active lands: 0.2 s at 20 Hz, interruptible by
@@ -139,6 +140,7 @@ impl ShardState {
                 }
             }
         };
+        self.reveal(explorer).await;
         if let Ok(caster_snap) = self.world.mobile_snapshot(explorer) {
             self.emit_graphical_effect(
                 &caster_snap,
@@ -202,7 +204,17 @@ impl ShardState {
         }
     }
 
+    /// Lands `cast`, or drops it when its caster fell or its player is gone. A strike does to its target
+    /// all that a blow does besides its damage (`Self::swing`): the law weighs it, it slips
+    /// bandages, breaks casts, provokes a creature and starts the clocks of what it left
+    /// (regeneration, poison).
     async fn finish_essence_cast(&mut self, explorer: Serial, cast: PendingCast) {
+        if !self.serial_to_session.contains_key(&explorer)
+            || self.world.dead(explorer).is_some()
+            || self.world.downed(explorer).is_some()
+        {
+            return;
+        }
         let Ok(caster_before) = self.world.mobile_snapshot(explorer) else {
             return;
         };
@@ -219,6 +231,13 @@ impl ShardState {
             .target
             .and_then(|t| self.mount_item_of(t).zip(self.world.mount_of(t)));
 
+        // Weighed before it lands, as a swing is: a creature struck dead is gone, and its
+        // master's loss with it.
+        if let Some(target) = cast.target
+            && target_hits_before > 0
+        {
+            self.harm(explorer, target).await;
+        }
         let result = self.apply_command(GameCommand::CastEssenceActive {
             explorer,
             essence: cast.essence,
@@ -235,6 +254,9 @@ impl ShardState {
             explorer,
             self.tick.saturating_add(ESSENCE_CAST_COOLDOWN_TICKS),
         );
+        for side in cast.target.into_iter().chain([explorer]) {
+            self.regen.watch(side);
+        }
 
         let color = props.map_or(EssenceColor::Red, |p| p.color);
         let (hue, item_id) = effect_look(color, cast.active_slot);
@@ -320,10 +342,18 @@ impl ShardState {
             } else {
                 if damage > 0 {
                     self.announce_hits(struck).await;
+                    self.slip_bandage(target).await;
                     let _ = self.interrupt_execution(target).await;
                 }
-                if target_poison_before.is_none() && self.world.poison_of(target).is_some() {
+                if target_poison_before.is_none()
+                    && let Some(level) = self.world.poison_of(target)
+                {
+                    self.poisons.begin(target, level, self.tick, explorer);
+                    self.announce_poison(struck, level).await;
                     self.show_poison(target).await;
+                }
+                if let Some(command) = retaliation(&self.world, explorer, target) {
+                    let _ = self.apply_command(command);
                 }
             }
         }
