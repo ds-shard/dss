@@ -20,26 +20,44 @@ A solução adotada é deslocar a ênfase de **geração procedural pura** para 
 
 O pipeline de mapas e andares segue **3 estágios distintos**:
 
-### 1. Manifesto Declarativo (TOML em `data/floors/`)
+### 1. Manifesto Declarativo BIM-lite (TOML em `data/floors/`)
 
-O designer (humano ou agente `role:design`) declara o esqueleto macro, editável e revisável em PR:
+Em vez de pintar "tiles burros" por ID gráfico, o manifesto segue uma filosofia **BIM-lite** semântica (sem o peso de IFC/Revit): o designer (humano ou agente `role:design`) declara espaços, fronteiras e aberturas com propriedades materiais e relações, editável e revisável em PR:
 
-* **Salas-âncora (nós fixos):** `monument_hall` no centro, 4 regiões cardeais (ex.: `east_bladewolves`, `west_gnomes`, `south_ghouls`, `north_goblins`), salas de Fenda e *stamps* opcionais autorados à mão.
-* **Túneis alternáveis (`tunnels`):** ligações declaradas com `state_pool` (ex.: `["open", "collapsed", "flooded_miasma"]`). Desabamentos e miasma podem ser abertos em jogo via química/ferramentas.
+* **`Space` (salas-âncora e espaços nomeados, equiv. `IfcSpace`):** `monument_hall` no centro, 4 regiões cardeais (ex.: `east_bladewolves`, `west_gnomes`, `south_ghouls`, `north_goblins`), salas de Fenda e *stamps* opcionais. Cada `Space` carrega **luz base**, **acústica**, **miasma base** e **dono semântico** (`OwnedBy` um coletivo em runtime). Para o `uo-mind`, isso reduz o raciocínio espacial de ~50.000 tiles para um grafo compacto (~25 `Space`s).
+* **`Opening` / `Boundary` (equiv. `IfcWall`, `IfcDoor`):** túneis alternáveis, portas, grades e paredes quebráveis com `material` (mapeado para `MaterialProps` em `chemistry.rs`), `width` (`1..=2` → `NarrowPassage` para `BodyScale > 135%`), transmissão sonora (`sound_transmission_permille`) e `state_pool` (ex.: `["open", "collapsed", "flooded_miasma"]`). Se um incêndio ou `Throw` destrói uma parede de madeira, a conexão entre os dois `Space`s muda automaticamente no grafo — sem script específico.
+* **Grafo de conectividade explícito (`ConnectedVia`):** habilita pathfinding hierárquico barato, propagação realista de `NoiseImpulse` (pedra abafa som; grade deixa passar) e *clash detection* automático antes da abertura do Portal Azul.
 * **Pontos de portal (`portal_slots`):** conjuntos de coordenadas candidatas por zona para chegada Azul/Vermelha e portais de descida.
-* **Gramática de corredores:** densidade de ramificação ("formigueiro"), largura padrão (`3..=5` tiles), percentual de passagens estreitas (`NarrowPassage`, largura `1..=2`, bloqueando `BodyScale > 135%`), atalhos/ciclos e densidade de armadilhas.
+* **Gramática de corredores:** densidade de ramificação ("formigueiro"), largura padrão (`3..=5` tiles), percentual de passagens estreitas (`NarrowPassage`), atalhos/ciclos e densidade de armadilhas.
 
 Exemplo ilustrativo:
 
 ```toml
-[floor.crystal_cavern]
+floor_id = "crystal_cavern"
 reset_mode = "cyclic_regeneration"
+dimensions = [512, 512]
 
-[[floor.crystal_cavern.tunnels]]
+[spaces.monument_hall]
+x = 224
+y = 224
+z = 0
+width = 64
+height = 64
+base_light = 10
+acoustics_permille = 700
+base_miasma = 0
+
+[[openings]]
 id = "west_shortcut"
+from = "west_gnomes"
+to = "monument_hall"
+kind = "tunnel"
+material = "stone"
+width = 2
+sound_transmission_permille = 300
 state_pool = ["open", "collapsed", "flooded_miasma"]
 
-[[floor.crystal_cavern.portal_slots]]
+[[portal_slots]]
 zone = "east_bladewolves"
 candidates = [[312, 180, 0], [340, 215, 0], [295, 240, 0]]
 ```
@@ -56,9 +74,10 @@ synthesize(manifest, cycle_seed, echo_summary) -> TerrainSource
 
 * Dada a mesma tupla `(manifest_hash, cycle_seed, echo_summary)`, gera blocos `8×8` **bit-idênticos** em qualquer plataforma ou ordem de consulta, evitando gravar milhões de tiles no op-log (RFC-0008).
 * Materializa os corredores em torno das salas-âncora e anota metadados `NarrowPassage` para corredores de largura `1..=2`.
-* **Validação automática antes de abrir o Portal Azul:**
-  * Conectividade por BFS entre ponto de spawn, `monument_hall` e todos os `portal_slots` ativos.
-  * Consistência de `walk Z` (rampas, degraus, folga vertical) e `los.rs`.
+* **Validação automática (*clash detection* BIM-lite) antes de abrir o Portal Azul:**
+  * Conectividade por BFS sobre o grafo `ConnectedVia` entre ponto de spawn, `monument_hall` e todos os `portal_slots` ativos (nenhum `Space` isolado).
+  * Consistência de luz base, `walk Z` (rampas, degraus, folga vertical) e `los.rs`.
+* Em runtime, o `uo-ecsr` mantém o grafo semântico (`Space`, `Opening`/`Boundary`, `ConnectedVia`) vivo para `uo-mind`, `NoiseImpulse` e destruição física/química.
 
 ### 3. Regeneração Procedural
 
