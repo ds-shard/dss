@@ -64,6 +64,7 @@ mod portals;
 mod regen;
 mod regions;
 mod replay;
+mod rift;
 mod session;
 mod sky;
 mod smelting;

@@ -184,8 +184,8 @@ skills = { wrestling = 57.5, tactics = 42.5, resisting_spells = 32.5 }
 # y2 = 1777
 
 # Items lying on the ground (RFC-0021). An [[item_types]] table defines what every item of a
-# type shares (`name`, `graphic`, `hue`, `weight`); its items keep that until they set their
-# own. Each [[items]] table keeps one item of a type on a tile (x, y on map `facet`): it appears
+# type shares (`name`, `graphic`, `hue`, `weight`; a weight of 255 cannot be moved); its items
+# keep that until they set their own. Each [[items]] table keeps one item of a type on a tile (x, y on map `facet`): it appears
 # at boot and comes back within 10 s when that tile has none. `amount` (default 1) makes a
 # stack; `hue` gives this item its own colour. `z` is snapped to terrain when data_dir is set.
 # Delete these tables for an empty floor.

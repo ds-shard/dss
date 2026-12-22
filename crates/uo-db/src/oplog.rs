@@ -193,8 +193,7 @@ struct FromCheckpoint<T> {
     tick: u64,
 }
 
-/// How far the log has got: the newest fact id and the newest tick that any fact or
-/// checkpoint was recorded at.
+/// How far the log has got: the newest fact id and the newest tick of a fact or checkpoint.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct LogHead {
     pub(crate) last_op_id: u64,
@@ -2848,7 +2847,9 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
         kind @ (CommandKind::StartLabyrinthCycle
         | CommandKind::SetPortalState
         | CommandKind::EnterPortal
-        | CommandKind::ExpelFloor) => labyrinth::decode(kind, payload, context)?,
+        | CommandKind::ExpelFloor
+        | CommandKind::OpenRift
+        | CommandKind::CloseRift) => labyrinth::decode(kind, payload, context)?,
         kind @ (CommandKind::DefineEssence
         | CommandKind::DefineMagicStone
         | CommandKind::SpawnEssenceDrop

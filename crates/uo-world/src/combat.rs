@@ -647,7 +647,7 @@ impl ShardState {
             self.fall(&struck, creature, corpse, ridden).await;
             self.tell_if_dead_for_good(defender).await;
             if creature.is_some() {
-                self.floor1_kill(attacker, &struck, corpse);
+                self.floor1_kill(attacker, &struck, corpse).await;
             }
             return;
         }

@@ -221,7 +221,7 @@ impl ShardState {
     /// After `explorer` kills the floor-1 creature `fallen`, whose corpse is `corpse`: the kill
     /// is counted for its species, and the curve may lay its essence on the corpse's tile.
     /// The species is keyed by its essence kind, which is defined on first need.
-    pub(crate) fn floor1_kill(
+    pub(crate) async fn floor1_kill(
         &mut self,
         explorer: Serial,
         fallen: &MobileSnapshot,
@@ -251,13 +251,15 @@ impl ShardState {
         });
         // The planner's roll, as for loot: hashed from the corpse and the tick, never replayed.
         let roll = mix(u64::from(corpse.raw()) ^ self.tick.rotate_left(17)) % 10_000;
-        if roll < u64::from(drop_chance(kills)) {
-            let _ = self.apply_command(GameCommand::SpawnEssenceDrop {
+        if roll < u64::from(drop_chance(kills))
+            && let Ok(Some(essence)) = self.apply_command(GameCommand::SpawnEssenceDrop {
                 prefab: species.essence.to_string(),
                 facet: fallen.facet,
                 pos: fallen.pos,
                 expires_tick: self.tick.saturating_add(ESSENCE_FADE_TICKS),
-            });
+            })
+        {
+            self.announce_item(essence).await;
         }
     }
 }

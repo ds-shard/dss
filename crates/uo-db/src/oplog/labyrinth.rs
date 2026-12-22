@@ -1,10 +1,10 @@
-//! Op-log JSON of Labyrinth commands (RFC-0033 §2–3; codes `310..=319`).
+//! Op-log JSON of Labyrinth and rift commands (RFC-0033 §1–3; codes `310..=319`).
 
 use serde::{Deserialize, Serialize};
-use uo_ecsr::{CommandRejection, GameCommand};
+use uo_ecsr::{CommandRejection, GameCommand, UnitsTaken};
 use uo_types::Facet;
 
-use super::{CommandKind, CommandRecord, OpContext, RESULT_OK, parse_payload};
+use super::{CommandKind, CommandRecord, OpContext, RESULT_OK, UnitsTakenJson, parse_payload};
 use crate::error::DbError;
 use crate::mapping::{PointJson, parse_serial};
 
@@ -50,6 +50,26 @@ struct ExpelFloorJson {
 }
 
 /// The payload of a Labyrinth command, `result` being its stored outcome.
+/// `{"explorer": "0x00000001", "at": {..}, "cost_stones": 200, "paid": [{"pile":
+/// "0x40000003", "amount": 200}], "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OpenRiftJson {
+    explorer: String,
+    at: PointJson,
+    cost_stones: u32,
+    paid: Vec<UnitsTakenJson>,
+    result: String,
+}
+
+/// `{"portal": "0x40000009", "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CloseRiftJson {
+    portal: String,
+    result: String,
+}
+
 pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Result<Vec<u8>> {
     match command {
         GameCommand::StartLabyrinthCycle {
@@ -87,6 +107,28 @@ pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Resul
             facet: facet.id(),
             to_facet: to_facet.id(),
             to_pos: (*to_pos).into(),
+            result,
+        }),
+        GameCommand::OpenRift {
+            explorer,
+            at,
+            cost_stones,
+            paid,
+        } => serde_json::to_vec(&OpenRiftJson {
+            explorer: explorer.to_string(),
+            at: (*at).into(),
+            cost_stones: *cost_stones,
+            paid: paid
+                .iter()
+                .map(|taken| UnitsTakenJson {
+                    pile: taken.pile.to_string(),
+                    amount: taken.amount,
+                })
+                .collect(),
+            result,
+        }),
+        GameCommand::CloseRift { portal } => serde_json::to_vec(&CloseRiftJson {
+            portal: portal.to_string(),
             result,
         }),
         other => Err(serde::ser::Error::custom(format_args!(
@@ -148,6 +190,33 @@ pub(super) fn decode(
                 facet: facet(json.facet)?,
                 to_facet: facet(json.to_facet)?,
                 to_pos: json.to_pos.into(),
+            };
+            (command, json.result)
+        }
+        CommandKind::OpenRift => {
+            let json: OpenRiftJson = parse_payload(payload, context)?;
+            let paid = json
+                .paid
+                .iter()
+                .map(|taken| {
+                    Ok(UnitsTaken {
+                        pile: serial(&taken.pile)?,
+                        amount: taken.amount,
+                    })
+                })
+                .collect::<Result<_, DbError>>()?;
+            let command = GameCommand::OpenRift {
+                explorer: serial(&json.explorer)?,
+                at: json.at.into(),
+                cost_stones: json.cost_stones,
+                paid,
+            };
+            (command, json.result)
+        }
+        CommandKind::CloseRift => {
+            let json: CloseRiftJson = parse_payload(payload, context)?;
+            let command = GameCommand::CloseRift {
+                portal: serial(&json.portal)?,
             };
             (command, json.result)
         }

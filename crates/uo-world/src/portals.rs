@@ -5,12 +5,13 @@
 
 use std::collections::BTreeSet;
 
-use uo_ecsr::{GameCommand, MobileSnapshot};
+use uo_ecsr::{GameCommand, MobileSnapshot, PortalKind};
 use uo_net::SessionId;
 use uo_types::{Facet, Point3D, Serial};
 
 use crate::creatures::mix;
 use crate::floor1::FLOOR1_HOME;
+use crate::rift::{CITADEL, CITADEL_SPREAD};
 use crate::state::ShardState;
 
 /// How far from the floor-1 home a player arrives (`random_arrival`), in tiles.
@@ -25,6 +26,13 @@ pub(crate) struct Leaving {
     from: (Facet, Point3D),
     in_view: BTreeSet<Serial>,
     items: BTreeSet<Serial>,
+}
+
+impl Leaving {
+    /// The player's mobile.
+    pub(crate) const fn serial(&self) -> Serial {
+        self.serial
+    }
 }
 
 impl ShardState {
@@ -59,6 +67,7 @@ impl ShardState {
             red_at: plaza.red_at,
         });
         if opened.is_ok() {
+            self.ensure_monument();
             for (gate, _) in self.world.portal_gates() {
                 self.announce_item(gate).await;
             }
@@ -74,7 +83,7 @@ impl ShardState {
     }
 
     /// A player's accepted step onto an open portal: it goes down to the first floor, near its
-    /// home. Returns whether it went.
+    /// home, or through a rift into the Bloody Citadel. Returns whether it went.
     pub(crate) async fn take_portal(
         &mut self,
         session: SessionId,
@@ -91,7 +100,15 @@ impl ShardState {
         else {
             return false;
         };
-        let dest_pos = self.arrival(serial);
+        let rift = self
+            .world
+            .portal_gate(portal)
+            .is_some_and(|gate| gate.kind == PortalKind::Rift);
+        let dest_pos = if rift {
+            self.arrival(serial, CITADEL, CITADEL_SPREAD)
+        } else {
+            self.arrival(serial, FLOOR1_HOME, ARRIVAL_SPREAD)
+        };
         let from = Some((snapshot.facet, snapshot.pos));
         if self
             .apply_command(GameCommand::EnterPortal {
@@ -105,34 +122,38 @@ impl ShardState {
         }
         self.show_arrival(session, serial, from, in_view_before, items_before)
             .await;
+        if rift {
+            self.tell_mobile(serial, "You step through the rift into the Bloody Citadel.")
+                .await;
+            return true;
+        }
         self.tell_mobile(serial, "You step through the portal into the Labyrinth.")
             .await;
         self.count_residence(serial).await;
         true
     }
 
-    /// Where `mobile` arrives on the first floor: a tile it can stand on near [`FLOOR1_HOME`],
-    /// drawn from this tick, or its home when [`ARRIVAL_DRAWS`] draws find none.
-    fn arrival(&self, mobile: Serial) -> Point3D {
-        let spread = i32::from(ARRIVAL_SPREAD);
+    /// Where `mobile` arrives on the first floor: a tile it can stand on within `spread` tiles
+    /// of `home`, drawn from this tick, or `home` when [`ARRIVAL_DRAWS`] draws find none.
+    fn arrival(&self, mobile: Serial, home: Point3D, spread: u16) -> Point3D {
         let near = |base: u16, bits: u64| {
-            let delta = i32::try_from(bits % u64::from(2 * ARRIVAL_SPREAD + 1)).unwrap_or(0);
-            u16::try_from((i32::from(base) + delta - spread).max(0)).unwrap_or(base)
+            let delta = i32::try_from(bits % u64::from(2 * spread + 1)).unwrap_or(0);
+            u16::try_from((i32::from(base) + delta - i32::from(spread)).max(0)).unwrap_or(base)
         };
         let Some(floor) = uo_ecsr::floor_facet(1) else {
-            return FLOOR1_HOME;
+            return home;
         };
         (0..ARRIVAL_DRAWS)
             .find_map(|draw| {
                 let roll = mix(u64::from(mobile.raw()) ^ mix(self.tick ^ draw));
-                let (x, y) = (near(FLOOR1_HOME.x, roll), near(FLOOR1_HOME.y, roll >> 16));
+                let (x, y) = (near(home.x, roll), near(home.y, roll >> 16));
                 let z = match self.config.terrain.as_deref() {
-                    Some(terrain) => terrain.walk_height(floor, x, y, FLOOR1_HOME.z).ok()?,
-                    None => Some(FLOOR1_HOME.z),
+                    Some(terrain) => terrain.walk_height(floor, x, y, home.z).ok()?,
+                    None => Some(home.z),
                 };
                 z.map(|z| Point3D::new(x, y, z))
             })
-            .unwrap_or(FLOOR1_HOME)
+            .unwrap_or(home)
     }
 
     /// The portals that stand now, with where they stand.
@@ -156,26 +177,50 @@ impl ShardState {
         }
     }
 
+    /// The player of `serial` as it stands before a move, if it has a session.
+    fn leaving(&self, serial: Serial) -> Option<Leaving> {
+        let &session = self.serial_to_session.get(&serial)?;
+        let before = self.world.mobile_snapshot(serial).ok()?;
+        Some(Leaving {
+            session,
+            serial,
+            from: (before.facet, before.pos),
+            in_view: self.others_in_view(&before),
+            items: self.items_in_view(&before),
+        })
+    }
+
     /// The players with a session standing on `facet`, as they stand before a move.
     pub(crate) fn players_on(&self, facet: Facet) -> Vec<Leaving> {
-        self.serial_to_session
-            .iter()
-            .filter_map(|(&serial, &session)| {
-                let before = self.world.mobile_snapshot(serial).ok()?;
-                (before.facet == facet).then(|| Leaving {
-                    session,
-                    serial,
-                    from: (before.facet, before.pos),
-                    in_view: self.others_in_view(&before),
-                    items: self.items_in_view(&before),
-                })
-            })
+        let there = |serial: &&Serial| {
+            let before = self.world.mobile_snapshot(**serial);
+            before.is_ok_and(|m| m.facet == facet)
+        };
+        let players = self.serial_to_session.keys().filter(there);
+        players.filter_map(|&serial| self.leaving(serial)).collect()
+    }
+
+    /// The players with a session standing within `range` tiles of `pos` on `facet`, as they
+    /// stand before a move.
+    pub(crate) fn players_near(&self, facet: Facet, pos: Point3D, range: u16) -> Vec<Leaving> {
+        let near = self.world.mobiles_in_range(facet, pos, range);
+        near.into_iter()
+            .filter_map(|mobile| self.leaving(mobile))
             .collect()
     }
 
     /// Shows a player the floor's expulsion moved where it arrives. What it was casting ends
     /// with the floor, as its fights do (`EcsrWorld::expel_floor`).
     pub(crate) async fn show_expelled(&mut self, leaving: Leaving) {
+        self.show_moved(
+            leaving,
+            "The first floor closes, and the Labyrinth casts you back to the plaza.",
+        )
+        .await;
+    }
+
+    /// Shows a player something moved where it arrives, and tells it `why`.
+    pub(crate) async fn show_moved(&mut self, leaving: Leaving, why: &str) {
         let moved = self
             .world
             .mobile_snapshot(leaving.serial)
@@ -192,10 +237,6 @@ impl ShardState {
             &leaving.items,
         )
         .await;
-        self.tell_mobile(
-            leaving.serial,
-            "The first floor closes, and the Labyrinth casts you back to the plaza.",
-        )
-        .await;
+        self.tell_mobile(leaving.serial, why).await;
     }
 }

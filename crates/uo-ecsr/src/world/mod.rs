@@ -35,7 +35,9 @@ pub use essences::{
     essence_will_drift,
 };
 pub use explorers::{DungeonRefusal, KnockoutOutcome};
-pub use labyrinth::{BLUE_PORTAL_HUE, LabyrinthStart, PORTAL_GRAPHIC, RED_PORTAL_HUE, floor_facet};
+pub use labyrinth::{
+    BLUE_PORTAL_HUE, LabyrinthStart, PORTAL_GRAPHIC, RED_PORTAL_HUE, RIFT_PORTAL_HUE, floor_facet,
+};
 use persistence::{apply_components, owned_components};
 pub use physical_verbs::{
     BASE_MOBILE_WEIGHT, SCRUTINIZE_MAX_RANGE, ScrutinyReport, ShoveOutcome, THROW_BASE_RANGE,
