@@ -792,7 +792,7 @@ impl ShardState {
             return;
         }
         if !paperdoll && serial.is_item() {
-            if !self.usable_outside_trade(session, serial).await {
+            if self.open_offered(session, serial).await {
                 return;
             }
             if !self.use_item(session, serial).await {
