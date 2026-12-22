@@ -55,6 +55,7 @@ mod explorers;
 mod facts;
 mod kind;
 mod labyrinth;
+mod physical_verbs;
 mod sql;
 
 use encode::encode_command;
@@ -2998,5 +2999,6 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
         | CommandKind::AdvanceEssenceTaming
         | CommandKind::RemoveEssence) => essences::decode(kind, payload, context)?,
         CommandKind::SetBodyScale => body_scale::decode(payload, context)?,
+        CommandKind::PerformAction => physical_verbs::decode(payload, context)?,
     })
 }

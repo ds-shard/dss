@@ -14,6 +14,7 @@ mod labyrinth;
 mod minds;
 mod mirror;
 mod pets;
+mod physical_verbs;
 mod poison;
 mod skills;
 mod social;
@@ -59,6 +60,7 @@ pub(super) fn every_case() -> Vec<Case> {
         labyrinth::cases(),
         essences::cases(),
         body_scale::cases(),
+        physical_verbs::cases(),
     ]
     .into_iter()
     .flatten()
