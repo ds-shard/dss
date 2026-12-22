@@ -609,8 +609,14 @@ async fn an_offered_bag_is_shut_when_it_leaves_the_trade() -> Result<(), String>
         match ending {
             "lifted" => lift(&mut offer.state, offer.bag, 1).await,
             "pouch lifted" => {
+                // Out of reach by a step, Ann's chest stays open on their screen.
+                let chest = Serial::new(0x4000_FFFF);
+                let ann = offer.state.sessions.get_mut(&portals::ANN).ok_or("Ann")?;
+                ann.open_containers.insert(chest);
                 lift(&mut offer.state, offer.pouch, 1).await;
                 offer.state.run_trades().await;
+                let ann = &offer.state.sessions[&portals::ANN];
+                assert!(ann.open_containers.contains(&chest), "not the trade's");
                 left.push(offer.bag);
             }
             "cancelled" => offer.state.cancel_trade_of(offer.ann).await,

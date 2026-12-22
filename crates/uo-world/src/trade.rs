@@ -715,6 +715,8 @@ impl ShardState {
             return;
         }
         let mut changed = false;
+        // What lay in an offer at the last look.
+        let mut before: Vec<Serial> = Vec::new();
         for (side, owner) in trade.sides.iter().enumerate() {
             let pack = self.backpack_of(owner.mobile).map(|(pack, _)| pack);
             for (&item, offer) in &owner.offers {
@@ -723,6 +725,7 @@ impl ShardState {
                     .contained_item(item)
                     .is_ok_and(|held| Some(held.container) == pack);
                 if !in_pack {
+                    before.extend(offer.seen.iter().map(|held| held.serial));
                     if let Some(trade) = self.trades.open.get_mut(&id) {
                         trade.sides[side].offers.remove(&item);
                     }
@@ -742,6 +745,7 @@ impl ShardState {
                 }
                 let seen = offered(&self.world, item);
                 if seen != offer.seen {
+                    before.extend(offer.seen.iter().map(|held| held.serial));
                     let itself = seen.first() != offer.seen.first();
                     if let Some(trade) = self.trades.open.get_mut(&id)
                         && let Some(kept) = trade.sides[side].offers.get_mut(&item)
@@ -756,14 +760,15 @@ impl ShardState {
             }
         }
         if changed {
-            self.shut_unseen(id);
+            self.shut_unseen(id, &before);
             self.clear_accepts(id).await;
         }
     }
 
-    /// Something left an offer of trade `id`: a container either player had open there and may
-    /// no longer look into is open no more.
-    fn shut_unseen(&mut self, id: u32) {
+    /// Something left an offer of trade `id`: of the containers that lay in one, `before`, those
+    /// a player may no longer look into are open to it no more. Any other container it has
+    /// open is none of the trade's business.
+    fn shut_unseen(&mut self, id: u32, before: &[Serial]) {
         for to in self.trade_sessions(id) {
             let (Some(&own), Some(state)) =
                 (self.session_to_serial.get(&to), self.sessions.get(&to))
@@ -774,7 +779,9 @@ impl ShardState {
                 .open_containers
                 .iter()
                 .copied()
-                .filter(|&open| self.viewable_container(own, open).is_some())
+                .filter(|open| {
+                    !before.contains(open) || self.viewable_container(own, *open).is_some()
+                })
                 .collect();
             if let Some(state) = self.sessions.get_mut(&to) {
                 state.open_containers = kept;
