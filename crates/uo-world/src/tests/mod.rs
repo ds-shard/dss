@@ -2,6 +2,7 @@
 //! packets and building a shard to drive by hand.
 
 mod body_scale;
+mod chemistry;
 mod combat;
 mod crafting;
 mod creatures;
