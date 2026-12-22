@@ -54,6 +54,7 @@ mod explorers;
 mod facts;
 mod kind;
 mod labyrinth;
+mod mirror;
 mod physical_verbs;
 mod poison;
 mod read;
@@ -540,48 +541,6 @@ struct GiveWornItemJson {
     layer: u8,
     graphic: u16,
     hue: u16,
-    result: String,
-}
-
-/// `{"name": "Wisp", "body": 58, "material_facet": 0, "mirror_facet": 3, "at": {...},
-/// "phase_hue": 1152, "anchor_strength": 1000, "result": "ok"}`
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SpawnMirrorSpiritJson {
-    name: String,
-    body: u16,
-    material_facet: u8,
-    mirror_facet: u8,
-    at: PointJson,
-    phase_hue: u16,
-    anchor_strength: u16,
-    result: String,
-}
-
-/// `{"a": "0x40000001", "b": "0x00000002", "result": "ok"}`
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct EntanglePairJson {
-    a: String,
-    b: String,
-    result: String,
-}
-
-/// `{"anchor": "0x40000001", "intensity": 400, "reason": "trauma", "result": "ok"}`
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PerturbMirrorJson {
-    anchor: String,
-    intensity: u16,
-    reason: String,
-    result: String,
-}
-
-/// `{"decay": 100, "result": "ok"}`
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StepMirrorPhaseJson {
-    decay: u16,
     result: String,
 }
 
@@ -2209,54 +2168,6 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                 result: result(&json.result)?,
             }
         }
-        CommandKind::SpawnMirrorSpirit => {
-            let json: SpawnMirrorSpiritJson = parse_payload(payload, context)?;
-            let material_facet = Facet::from_id(json.material_facet).ok_or_else(|| {
-                context.error(format_args!(
-                    "unknown material_facet {}",
-                    json.material_facet
-                ))
-            })?;
-            let mirror_facet = Facet::from_id(json.mirror_facet).ok_or_else(|| {
-                context.error(format_args!("unknown mirror_facet {}", json.mirror_facet))
-            })?;
-            CommandRecord {
-                command: GameCommand::SpawnMirrorSpirit {
-                    name: json.name,
-                    body: json.body,
-                    material_facet,
-                    mirror_facet,
-                    at: json.at.into(),
-                    phase_hue: json.phase_hue,
-                    anchor_strength: json.anchor_strength,
-                },
-                result: result(&json.result)?,
-            }
-        }
-        CommandKind::EntangleEntities | CommandKind::SeverEntanglement => {
-            let json: EntanglePairJson = parse_payload(payload, context)?;
-            let a = serial(&json.a)?;
-            let b = serial(&json.b)?;
-            CommandRecord {
-                command: if matches!(kind, CommandKind::EntangleEntities) {
-                    GameCommand::EntangleEntities { a, b }
-                } else {
-                    GameCommand::SeverEntanglement { a, b }
-                },
-                result: result(&json.result)?,
-            }
-        }
-        CommandKind::PerturbMirror => {
-            let json: PerturbMirrorJson = parse_payload(payload, context)?;
-            CommandRecord {
-                command: GameCommand::PerturbMirror {
-                    anchor: serial(&json.anchor)?,
-                    intensity: json.intensity,
-                    reason: json.reason,
-                },
-                result: result(&json.result)?,
-            }
-        }
         CommandKind::GainSkill => {
             let json: GainSkillJson = parse_payload(payload, context)?;
             CommandRecord {
@@ -2351,13 +2262,6 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                     mobile: serial(&json.mobile)?,
                     stealth_steps: json.stealth_steps,
                 },
-                result: result(&json.result)?,
-            }
-        }
-        CommandKind::StepMirrorPhase => {
-            let json: StepMirrorPhaseJson = parse_payload(payload, context)?;
-            CommandRecord {
-                command: GameCommand::StepMirrorPhase { decay: json.decay },
                 result: result(&json.result)?,
             }
         }
@@ -2808,6 +2712,11 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
         | CommandKind::InspectFragmentStone
         | CommandKind::AssessAnnualTax
         | CommandKind::PayTax) => essences::decode(kind, payload, context)?,
+        kind @ (CommandKind::SpawnMirrorSpirit
+        | CommandKind::EntangleEntities
+        | CommandKind::SeverEntanglement
+        | CommandKind::PerturbMirror
+        | CommandKind::StepMirrorPhase) => mirror::decode(kind, payload, context)?,
         CommandKind::SetBodyScale => body_scale::decode(payload, context)?,
         CommandKind::PerformAction => physical_verbs::decode(payload, context)?,
     })
