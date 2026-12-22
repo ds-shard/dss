@@ -447,8 +447,8 @@ impl EcsrWorld {
     }
 
     /// Knocks `mobile` out at tick `now` (RFC-0033 §6.1): with a charge left it spends one and
-    /// lies `Downed` until `wake_tick`; with none it dies for good, `cause` recorded as its
-    /// killer.
+    /// lies `Downed` until `wake_tick`, free of any poison (RFC-0043 §3); with none it dies for
+    /// good, `cause` recorded as its killer.
     ///
     /// # Errors
     /// An error if `mobile` is not a mobile, is a ghost, is already down or dead for good, or
@@ -479,6 +479,7 @@ impl EcsrWorld {
                 wake_tick,
             }),
         );
+        self.cure(mobile)?;
         // Whoever fought it lets go, and it lets go of its own fight (RFC-0033 §6.1).
         for (attacker, defender) in self.combatants() {
             if attacker == mobile || defender == mobile {
@@ -990,11 +991,13 @@ mod tests {
         let (ann, grub) = (m[0], m[1]);
         world.set_combatant(grub, Some(ann)).expect("grub fights");
         world.set_combatant(ann, Some(grub)).expect("ann fights");
+        world.poison(ann, 2).expect("poisoned");
         world.set_hits(ann, 0).expect("no hits");
         world
             .knock_out(ann, Some(grub), 0, DOWNED_TICKS)
             .expect("falls");
         assert_eq!(world.combatants(), Vec::new(), "both let go");
+        assert_eq!(world.poison_of(ann), None, "the poison ends there");
         world
             .set_combatant(grub, Some(ann))
             .expect("grub may aim at her to execute her");

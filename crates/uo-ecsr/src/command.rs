@@ -497,12 +497,15 @@ pub enum GameCommand {
     },
     /// The poison in `mobile` hurts it for `damage` hits (basic parity front 12). The poison
     /// planner times and rolls the damage; the command carries it, so a replay never rolls. A
-    /// dose that leaves no hits kills. Refused when `mobile` is not poisoned.
+    /// dose that leaves no hits kills, or knocks an explorer out as a blow would (RFC-0043 §3).
+    /// Refused when `mobile` is not poisoned.
     PoisonDamage {
         /// Who is hurt.
         mobile: Serial,
         /// Hits taken.
         damage: u16,
+        /// Who poisoned it, if known: the cause of an explorer's last fall.
+        source: Option<Serial>,
     },
     /// `actor` takes the poison out of `mobile`: a cure potion, a bandage, the poison wearing
     /// off by itself (`actor` is `mobile`). The shard rolled whether the cure works. Refused
@@ -1809,7 +1812,12 @@ mod tests {
             Some(biter)
         );
         assert_eq!(
-            GameCommand::PoisonDamage { mobile, damage: 4 }.actor(),
+            GameCommand::PoisonDamage {
+                mobile,
+                damage: 4,
+                source: Some(biter)
+            }
+            .actor(),
             Some(mobile)
         );
         assert_eq!(

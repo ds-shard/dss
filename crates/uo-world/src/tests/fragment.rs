@@ -327,6 +327,7 @@ async fn a_fragment_stone_tells_of_falls_deaths_and_waking() -> Result<(), Strin
     r.apply(GameCommand::PoisonDamage {
         mobile: eve,
         damage: 5,
+        source: Some(ann),
     })?;
     assert_eq!(
         r.read().await?,
@@ -337,7 +338,7 @@ async fn a_fragment_stone_tells_of_falls_deaths_and_waking() -> Result<(), Strin
             "Ann struck Bob.",
             "Bob fell to Ann.",
             "Bob got up.",
-            "Eve died.",
+            "Eve was killed by Ann.",
         ]
     );
     Ok(())
