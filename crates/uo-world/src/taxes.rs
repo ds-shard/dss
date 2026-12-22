@@ -5,12 +5,11 @@
 //! real day for 30 days. A player who stays away owes nothing more. The tax is Clara's (250
 //! stones, 2026-12-21); the grace month and what happens to a debt left unpaid come later.
 
-use uo_ecsr::{GameCommand, UnitsTaken};
+use uo_ecsr::GameCommand;
 use uo_types::Serial;
 
 use crate::npcs::{self, NpcRole};
 use crate::state::ShardState;
-use crate::weight;
 
 /// Magic stones the Crown asks each residence year.
 pub(crate) const ANNUAL_TAX: u32 = 250;
@@ -104,21 +103,8 @@ impl ShardState {
                 .await;
             return;
         }
-        let piles = self
-            .backpack_of(explorer)
-            .map(|(pack, _)| weight::stone_piles(&self.world, pack))
-            .unwrap_or_default();
-        let mut paid = Vec::new();
-        let mut left = owed;
-        for (pile, units) in piles {
-            if left == 0 {
-                break;
-            }
-            let take = u16::try_from(left.min(u32::from(units))).unwrap_or(units);
-            paid.push(UnitsTaken { pile, amount: take });
-            left -= u32::from(take);
-        }
-        let amount = owed - left;
+        let stones = self.stones_for(explorer, owed);
+        let amount = stones.amount;
         if amount == 0 {
             self.tell_mobile(
                 explorer,
@@ -132,16 +118,21 @@ impl ShardState {
                 resident: explorer,
                 polity: crown,
                 amount,
-                paid,
+                paid: stones.paid.clone(),
             })
             .is_ok()
         {
+            self.show_stones_paid(explorer, &stones).await;
+            let left = owed - amount;
             let text = if left == 0 {
                 format!("You pay the Crown {amount} magic stones. Your tax is paid.")
             } else {
                 format!("You pay the Crown {amount} magic stones and still owe {left}.")
             };
             self.tell_mobile(explorer, &text).await;
+        } else {
+            self.tell_mobile(explorer, "You cannot pay the Crown now.")
+                .await;
         }
     }
 }

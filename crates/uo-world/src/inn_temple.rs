@@ -7,12 +7,11 @@
 
 use std::collections::BTreeMap;
 
-use uo_ecsr::{GameCommand, UnitsTaken};
+use uo_ecsr::GameCommand;
 use uo_types::Serial;
 
 use crate::npcs::{self, NpcRole};
 use crate::state::ShardState;
-use crate::weight;
 
 /// How long an explorer rests by the innkeeper for one charge: one in-game day, 2 real hours
 /// at 20 Hz (RFC-0033 §6.2's example). Provisional.
@@ -56,21 +55,8 @@ impl ShardState {
             return;
         }
         let fee = uo_ecsr::temple_fee(progress.temple_recoveries);
-        let piles = self
-            .backpack_of(explorer)
-            .map(|(pack, _)| weight::stone_piles(&self.world, pack))
-            .unwrap_or_default();
-        let mut paid = Vec::new();
-        let mut owed = fee;
-        for (pile, units) in piles {
-            if owed == 0 {
-                break;
-            }
-            let take = u16::try_from(owed.min(u32::from(units))).unwrap_or(units);
-            paid.push(UnitsTaken { pile, amount: take });
-            owed -= u32::from(take);
-        }
-        if owed > 0 {
+        let stones = self.stones_for(explorer, fee);
+        if stones.amount < fee {
             self.tell_mobile(
                 explorer,
                 &format!("The temple asks {fee} magic stones to mend your soul."),
@@ -82,10 +68,11 @@ impl ShardState {
             .apply_command(GameCommand::RecoverKnockoutCharge {
                 mobile: explorer,
                 cost_stones: fee,
-                paid,
+                paid: stones.paid.clone(),
             })
             .is_ok()
         {
+            self.show_stones_paid(explorer, &stones).await;
             self.tell_mobile(
                 explorer,
                 &format!("You pay {fee} magic stones and can survive one more fall."),

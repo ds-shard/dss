@@ -12,14 +12,14 @@
 
 use uo_ecsr::{
     CreatureStats, DamageRange, EssenceColor, EssenceProps, GameCommand, MobileSnapshot,
-    PortalKind, Stats, Temper, UnitsTaken,
+    PortalKind, Stats, Temper,
 };
 use uo_types::{Facet, Point3D, Serial};
 
 use crate::floor1::{ESSENCE_FADE_TICKS, FLOOR1_HOME};
 use crate::items::ItemType;
+use crate::npcs;
 use crate::state::ShardState;
-use crate::{npcs, weight};
 
 /// Magic stones the monument takes to open a rift.
 pub(crate) const OFFERING: u32 = 200;
@@ -138,25 +138,27 @@ impl ShardState {
                 .await;
             return;
         }
-        let Some(paid) = self.stones_for(explorer, OFFERING) else {
+        let stones = self.stones_for(explorer, OFFERING);
+        if stones.amount < OFFERING {
             self.tell_mobile(
                 explorer,
                 &format!("The monument asks {OFFERING} magic stones."),
             )
             .await;
             return;
-        };
+        }
         if self
             .apply_command(GameCommand::OpenRift {
                 explorer,
                 at: RIFT_AT,
                 cost_stones: OFFERING,
-                paid,
+                paid: stones.paid.clone(),
             })
             .is_err()
         {
             return;
         }
+        self.show_stones_paid(explorer, &stones).await;
         self.raise_citadel(me.facet);
         for player in self.players_on_floor(me.facet) {
             self.tell_mobile(
@@ -165,26 +167,6 @@ impl ShardState {
             )
             .await;
         }
-    }
-
-    /// The units of magic stones `explorer` carries that make `amount`, or `None` when it
-    /// carries fewer.
-    fn stones_for(&self, explorer: Serial, amount: u32) -> Option<Vec<UnitsTaken>> {
-        let piles = self
-            .backpack_of(explorer)
-            .map(|(pack, _)| weight::stone_piles(&self.world, pack))
-            .unwrap_or_default();
-        let mut paid = Vec::new();
-        let mut left = amount;
-        for (pile, units) in piles {
-            if left == 0 {
-                break;
-            }
-            let take = u16::try_from(left.min(u32::from(units))).unwrap_or(units);
-            paid.push(UnitsTaken { pile, amount: take });
-            left -= u32::from(take);
-        }
-        (left == 0).then_some(paid)
     }
 
     /// The citadel's creatures: those a rift before left alive go, and the knights and the
