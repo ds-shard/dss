@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use tokio::sync::mpsc;
 use tokio::time::Instant;
+use tracing::warn;
 use uo_db::{LogEntry, WorldDb};
 use uo_ecsr::{CommandRejection, EcsrWorld, Fact, GameCommand, RelationTarget, WorldSnapshot};
 use uo_net::{NetCommand, NetEvent, SessionId};
@@ -327,6 +328,15 @@ impl ShardState {
         if config.explorers {
             // The Labyrinth's first floor keeps its creatures (RFC-0033 §7, provisional).
             config.creatures.extend(crate::floor1::creatures());
+        }
+        for area in &config.guarded {
+            if law::is_labyrinth_facet(&world, area.facet) {
+                warn!(
+                    area = %area.name,
+                    facet = ?area.facet,
+                    "a guarded area on a Labyrinth floor: no guard answers there (RFC-0033)"
+                );
+            }
         }
         let (checks_tx, checks_rx) = mpsc::unbounded_channel();
         let metrics = ShardMetrics::new(config.tick_interval);

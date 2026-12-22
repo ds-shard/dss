@@ -584,6 +584,37 @@ async fn a_green_essence_poison_bites_and_names_its_caster() -> Result<(), Strin
     Ok(())
 }
 
+/// Poison cast on a floor is no crime, there or where it bites later (RFC-0033 Invariant 5).
+#[tokio::test]
+async fn an_essence_poison_cast_on_a_floor_is_no_crime_in_the_plaza() -> Result<(), String> {
+    let (mut state, ann, bob) = ann_casting_at_bob().await?;
+    state.run_poison().await;
+    let (plaza, at) = state.config.spawn;
+    let floor1 = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    let both_to = |state: &mut ShardState, facet| {
+        [ann, bob].into_iter().try_for_each(|mobile| {
+            state
+                .apply_command(GameCommand::Teleport {
+                    mobile,
+                    facet,
+                    to: at,
+                })
+                .map(|_| ())
+                .map_err(|e| format!("{e:?}"))
+        })
+    };
+    both_to(&mut state, floor1)?;
+    cast_essence(&mut state, ann).await;
+    assert_eq!(state.world.poison_of(bob), Some(0), "poisoned");
+    both_to(&mut state, plaza)?;
+    let struck = hits(&state, bob);
+    state.tick += crate::law::AGGRESSION_TICKS;
+    state.run_poison().await;
+    assert!(hits(&state, bob) < struck, "the poison bites");
+    assert!(!state.law.is_criminal(ann, state.tick));
+    Ok(())
+}
+
 #[tokio::test]
 async fn whoever_an_essence_strikes_recovers_and_a_creature_fights_back() -> Result<(), String> {
     let (mut state, ann, bob) = ann_casting_at_bob().await?;

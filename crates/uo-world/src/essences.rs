@@ -354,7 +354,8 @@ impl ShardState {
                 if target_poison_before.is_none()
                     && let Some(level) = self.world.poison_of(target)
                 {
-                    self.poisons.begin(target, level, self.tick, explorer);
+                    self.poisons
+                        .begin(&self.world, target, level, self.tick, Some(explorer));
                     self.announce_poison(struck, level).await;
                     self.show_poison(target).await;
                 }

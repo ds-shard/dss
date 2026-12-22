@@ -138,6 +138,10 @@ impl ShardState {
                         mobile: caster,
                         target: None,
                     });
+                    if landed.is_ok() {
+                        // RFC-0033 inv. 5: weighed by Rafdonia's law, suppressed in the Labyrinth.
+                        self.harm(caster, victim).await;
+                    }
                     if let Ok(Some(corpse)) = landed
                         && let Ok(fallen) = before
                     {
