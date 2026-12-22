@@ -13,6 +13,7 @@ mod blob;
 mod bytes;
 mod cache;
 mod client;
+pub mod dungeon;
 mod error;
 mod los;
 mod map;
