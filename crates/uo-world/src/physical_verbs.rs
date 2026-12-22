@@ -2,15 +2,100 @@
 //!
 //! `execute_perform_action` runs inside `command::execute` (pure, deterministic, replay-safe),
 //! while `ShardState::perform_action` handles wire notifications and cancels active execution
-//! casts when a target is shoved.
+//! casts when a target is shoved or thrown.
+
+use std::collections::BTreeSet;
 
 use tracing::warn;
 use uo_data::{ClientData, StepOutcome};
-use uo_ecsr::{CommandRejection, EcsrError, EcsrWorld, GameCommand, ItemRoot, PhysicalAction};
-use uo_types::{Direction, Point3D, Serial};
+use uo_ecsr::{
+    CommandRejection, EcsrError, EcsrWorld, GameCommand, ItemRoot, MobileSnapshot, PhysicalAction,
+};
+use uo_net::SessionId;
+use uo_protocol::{ServerPacket, TargetFlags};
+use uo_types::{Direction, Facet, Point3D, Serial};
 
 use crate::command::CommandRules;
+use crate::packets_out::can_see;
 use crate::state::ShardState;
+use crate::targeting::{Picked, Purpose};
+
+const ASK_THROW_TARGET: &str = "What do you wish to throw?";
+const ASK_THROW_DEST: &str = "Where do you wish to throw it?";
+const ASK_SHOVE_TARGET: &str = "Who do you wish to shove?";
+const ASK_SCRUTINIZE_TARGET: &str = "What do you wish to scrutinize?";
+const CANNOT_SEE_TARGET: &str = "You cannot see that.";
+const CANNOT_SHOVE: &str = "You cannot shove that.";
+const CANNOT_THROW: &str = "You cannot throw that there.";
+const PATH_BLOCKED: &str = "That path is blocked.";
+
+/// Parsed player speech invocation for Phase A physical verbs (RFC-0041 §3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SpokenVerb {
+    /// `throw`
+    Throw,
+    /// `shove` or `shove <direction>`
+    Shove {
+        /// Optional explicit push direction.
+        direction: Option<Direction>,
+    },
+    /// `scrutinize`
+    Scrutinize,
+}
+
+/// Parses a direction word or compass abbreviation (`n`/`north`, `ne`/`northeast`, etc.).
+pub(crate) fn parse_direction(raw: &str) -> Option<Direction> {
+    match raw {
+        "n" | "north" => Some(Direction::North),
+        "ne" | "northeast" | "right" => Some(Direction::Right),
+        "e" | "east" => Some(Direction::East),
+        "se" | "southeast" | "down" => Some(Direction::Down),
+        "s" | "south" => Some(Direction::South),
+        "sw" | "southwest" | "left" => Some(Direction::Left),
+        "w" | "west" => Some(Direction::West),
+        "nw" | "northwest" | "up" => Some(Direction::Up),
+        _ => None,
+    }
+}
+
+/// Parses exact player speech commands for Phase A physical verbs: `throw`, `shove [dir]`,
+/// and `scrutinize`.
+pub(crate) fn parse_speech(text: &str) -> Option<SpokenVerb> {
+    let lower = text.trim().to_ascii_lowercase();
+    let mut parts = lower.split_whitespace();
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some("throw"), None, None) => Some(SpokenVerb::Throw),
+        (Some("shove"), None, None) => Some(SpokenVerb::Shove { direction: None }),
+        (Some("shove"), Some(dir), None) => Some(SpokenVerb::Shove {
+            direction: Some(parse_direction(dir)?),
+        }),
+        (Some("scrutinize"), None, None) => Some(SpokenVerb::Scrutinize),
+        _ => None,
+    }
+}
+
+/// Where a thrown target lived immediately before [`GameCommand::PerformAction`] ran.
+enum PriorThrowState {
+    Mobile {
+        in_view_before: BTreeSet<Serial>,
+        items_before: BTreeSet<Serial>,
+    },
+    GroundItem {
+        facet: Facet,
+        pos: Point3D,
+    },
+    ContainedItem {
+        container: Serial,
+        corpse_clothing: bool,
+        corpse_loc: Option<(Facet, Point3D)>,
+    },
+    WornItem {
+        wearer: MobileSnapshot,
+    },
+    HeldItem {
+        holder: SessionId,
+    },
+}
 
 /// Pure command execution entry point for [`GameCommand::PerformAction`].
 pub(crate) fn execute_perform_action(
@@ -40,6 +125,9 @@ pub(crate) fn execute_perform_action(
                 .map_err(|err| map_err(actor, action, &err))
         }
         PhysicalAction::Scrutinize { target } => {
+            if !target_visible_for_scrutiny(world, actor, target) {
+                return Err(CommandRejection::Failed);
+            }
             let _report = world
                 .scrutinize_target(actor, target)
                 .map_err(|err| map_err(actor, action, &err))?;
@@ -63,6 +151,26 @@ pub(crate) fn execute_perform_action(
             Ok(())
         }
     }
+}
+
+/// Enforces visibility parity with [`can_see`] so `Scrutinize` never leaks hidden mobiles,
+/// unmanifested ghosts, or items carried/worn by them.
+fn target_visible_for_scrutiny(world: &EcsrWorld, actor: Serial, target: Serial) -> bool {
+    if target == actor {
+        return true;
+    }
+    if target.is_mobile() {
+        return world
+            .mobile_snapshot(target)
+            .is_ok_and(|snap| can_see(world, actor, &snap));
+    }
+    if let Ok(ItemRoot::Worn { mobile, .. } | ItemRoot::Held { mobile }) = world.item_root(target)
+        && mobile != actor
+        && let Ok(snap) = world.mobile_snapshot(mobile)
+    {
+        return can_see(world, actor, &snap);
+    }
+    true
 }
 
 /// Clamps a requested throw landing tile against loaded terrain/LOS along the line from `actor`
@@ -204,53 +312,345 @@ fn map_err(actor: Serial, action: PhysicalAction, err: &EcsrError) -> CommandRej
 }
 
 impl ShardState {
+    /// Speech entry point for physical verbs (`throw`, `shove [dir]`, `scrutinize`).
+    pub(crate) async fn hear_physical_verbs(
+        &mut self,
+        session: SessionId,
+        actor: Serial,
+        text: &str,
+    ) {
+        if self.world.dead(actor).is_some()
+            || self.world.downed(actor).is_some()
+            || self.world.permadead(actor).is_some()
+        {
+            return;
+        }
+        let Some(verb) = parse_speech(text) else {
+            return;
+        };
+        match verb {
+            SpokenVerb::Throw => {
+                self.ask_target(session, Purpose::ThrowSelect, TargetFlags::Neutral, false)
+                    .await;
+                self.system_message(session, ASK_THROW_TARGET).await;
+            }
+            SpokenVerb::Shove { direction } => {
+                self.ask_target(
+                    session,
+                    Purpose::Shove { direction },
+                    TargetFlags::Harmful,
+                    false,
+                )
+                .await;
+                self.system_message(session, ASK_SHOVE_TARGET).await;
+            }
+            SpokenVerb::Scrutinize => {
+                self.ask_target(session, Purpose::Scrutinize, TargetFlags::Neutral, false)
+                    .await;
+                self.system_message(session, ASK_SCRUTINIZE_TARGET).await;
+            }
+        }
+    }
+
+    /// Handles the `0x6C` pick for `Scrutinize`.
+    pub(crate) async fn scrutinize_target_pick(&mut self, session: SessionId, picked: Picked) {
+        let Some(&actor) = self.session_to_serial.get(&session) else {
+            return;
+        };
+        let Picked::Object(target) = picked else {
+            return;
+        };
+        if self
+            .perform_action(actor, PhysicalAction::Scrutinize { target })
+            .await
+            .is_err()
+        {
+            // Keep the refusal identical for hidden, out-of-range, missing, and LOS-blocked targets.
+            self.system_message(session, CANNOT_SEE_TARGET).await;
+        }
+    }
+
+    /// Handles the `0x6C` pick for `Shove`.
+    pub(crate) async fn shove_target_pick(
+        &mut self,
+        session: SessionId,
+        explicit_dir: Option<Direction>,
+        picked: Picked,
+    ) {
+        let Some(&actor) = self.session_to_serial.get(&session) else {
+            return;
+        };
+        let Picked::Object(target) = picked else {
+            return;
+        };
+        if !target.is_mobile() {
+            self.system_message(session, CANNOT_SHOVE).await;
+            return;
+        }
+        let (Ok(actor_snap), Ok(target_snap)) = (
+            self.world.mobile_snapshot(actor),
+            self.world.mobile_snapshot(target),
+        ) else {
+            self.system_message(session, CANNOT_SHOVE).await;
+            return;
+        };
+        if !self.sees(actor, &target_snap) {
+            self.system_message(session, CANNOT_SHOVE).await;
+            return;
+        }
+        let direction = match explicit_dir {
+            Some(dir) => dir,
+            None if actor_snap.pos == target_snap.pos => actor_snap.direction,
+            None => crate::combat::toward(actor_snap.pos, target_snap.pos)
+                .unwrap_or(actor_snap.direction),
+        };
+        match self
+            .perform_action(actor, PhysicalAction::Shove { target, direction })
+            .await
+        {
+            Ok(()) => {}
+            Err(CommandRejection::Blocked) => {
+                self.system_message(session, PATH_BLOCKED).await;
+            }
+            Err(_) => {
+                self.system_message(session, CANNOT_SHOVE).await;
+            }
+        }
+    }
+
+    /// Handles step 1 of `Throw`: selecting the item or light mobile to throw.
+    pub(crate) async fn throw_select_pick(&mut self, session: SessionId, picked: Picked) {
+        let Some(&actor) = self.session_to_serial.get(&session) else {
+            return;
+        };
+        let Picked::Object(target) = picked else {
+            return;
+        };
+        if target.is_mobile()
+            && let Ok(snap) = self.world.mobile_snapshot(target)
+            && !self.sees(actor, &snap)
+        {
+            self.system_message(session, CANNOT_THROW).await;
+            return;
+        }
+        self.ask_target(
+            session,
+            Purpose::ThrowDest { target },
+            TargetFlags::Harmful,
+            true,
+        )
+        .await;
+        self.system_message(session, ASK_THROW_DEST).await;
+    }
+
+    /// Handles step 2 of `Throw`: picking the landing tile or target entity.
+    pub(crate) async fn throw_dest_pick(
+        &mut self,
+        session: SessionId,
+        target: Serial,
+        picked: Picked,
+    ) {
+        let Some(&actor) = self.session_to_serial.get(&session) else {
+            return;
+        };
+        let dest = match picked {
+            Picked::Ground { pos, .. } => pos,
+            Picked::Object(entity) => match self.world.entity_tile(entity) {
+                Ok((_, pos)) => pos,
+                Err(_) => {
+                    self.system_message(session, CANNOT_THROW).await;
+                    return;
+                }
+            },
+        };
+        if self
+            .perform_action(actor, PhysicalAction::Throw { target, dest })
+            .await
+            .is_err()
+        {
+            self.system_message(session, CANNOT_THROW).await;
+        }
+    }
+
+    fn capture_prior_throw(&self, target: Serial) -> Option<PriorThrowState> {
+        if target.is_mobile() {
+            return self
+                .world
+                .mobile_snapshot(target)
+                .ok()
+                .map(|snap| PriorThrowState::Mobile {
+                    in_view_before: self.others_in_view(&snap),
+                    items_before: self.items_in_view(&snap),
+                });
+        }
+        if let Ok(contained) = self.world.contained_item(target) {
+            let corpse_clothing = self
+                .world
+                .corpse_clothing(contained.container)
+                .is_ok_and(|clothing| clothing.iter().any(|&(worn, _)| worn == target));
+            let corpse_loc = corpse_clothing
+                .then(|| self.world.ground_item(contained.container).ok())
+                .flatten()
+                .map(|g| (g.facet, g.pos));
+            return Some(PriorThrowState::ContainedItem {
+                container: contained.container,
+                corpse_clothing,
+                corpse_loc,
+            });
+        }
+        match self.world.item_root(target) {
+            Ok(ItemRoot::Ground { item, facet, pos }) if item == target => {
+                Some(PriorThrowState::GroundItem { facet, pos })
+            }
+            Ok(ItemRoot::Worn { item, mobile }) if item == target => self
+                .world
+                .mobile_snapshot(mobile)
+                .ok()
+                .map(|wearer| PriorThrowState::WornItem { wearer }),
+            Ok(ItemRoot::Held { mobile }) => self
+                .serial_to_session
+                .get(&mobile)
+                .copied()
+                .map(|holder| PriorThrowState::HeldItem { holder }),
+            _ => None,
+        }
+    }
+
+    async fn remove_prior_item_from_view(&self, target: Serial, prior: &PriorThrowState) {
+        match prior {
+            PriorThrowState::GroundItem { facet, pos } => {
+                self.remove_ground_item_from_view(*facet, *pos, target)
+                    .await;
+            }
+            PriorThrowState::ContainedItem {
+                container,
+                corpse_clothing,
+                corpse_loc,
+            } => {
+                for (&session, state) in &self.sessions {
+                    if state.open_containers.contains(container) {
+                        self.send_packet(session, ServerPacket::RemoveEntity { serial: target })
+                            .await;
+                    }
+                }
+                if *corpse_clothing && let Some((facet, pos)) = *corpse_loc {
+                    for seer in self
+                        .world
+                        .mobiles_in_range(facet, pos, crate::DEFAULT_AOI_RANGE)
+                    {
+                        let Some(&session) = self.serial_to_session.get(&seer) else {
+                            continue;
+                        };
+                        let has_it_open = self
+                            .sessions
+                            .get(&session)
+                            .is_some_and(|state| state.open_containers.contains(container));
+                        if !has_it_open {
+                            self.send_packet(
+                                session,
+                                ServerPacket::RemoveEntity { serial: target },
+                            )
+                            .await;
+                        }
+                    }
+                }
+            }
+            PriorThrowState::WornItem { wearer } => {
+                self.remove_from_viewers_of(wearer, target).await;
+            }
+            PriorThrowState::HeldItem { holder } => {
+                self.send_packet(*holder, ServerPacket::DropAck).await;
+            }
+            PriorThrowState::Mobile { .. } => {}
+        }
+    }
+
+    async fn sync_forced_mobile_move(
+        &mut self,
+        target: Serial,
+        in_view_before: &BTreeSet<Serial>,
+        items_before: &BTreeSet<Serial>,
+    ) {
+        if let (Some(&target_session), Ok(snapshot)) = (
+            self.serial_to_session.get(&target),
+            self.world.mobile_snapshot(target),
+        ) {
+            // `send_draw_game_player` sends `0x20` and resets `expected_move_seq` to `0`.
+            self.send_draw_game_player(target_session, &snapshot).await;
+            self.announce_move(target, in_view_before).await;
+            self.close_bank_if_far(target_session, target).await;
+            self.refresh_items_in_view(target_session, items_before, &snapshot)
+                .await;
+        } else {
+            self.announce_move(target, in_view_before).await;
+        }
+    }
+
     /// Applies [`GameCommand::PerformAction`] through the op-log and performs wire notifications
-    /// and execution-cast interruption for shoves.
-    #[allow(dead_code)]
+    /// (including `0x20` resync for forcibly moved players, `0x1D` removal for worn/contained/ground
+    /// items, `0xF3` for landed projectile items, and `0xAE` scrutiny reports) plus execution-cast
+    /// interruption.
     pub(crate) async fn perform_action(
         &mut self,
         actor: Serial,
         action: PhysicalAction,
     ) -> Result<(), CommandRejection> {
-        let before_mobile_view = match action {
-            PhysicalAction::Throw { target, .. } | PhysicalAction::Shove { target, .. } => self
+        let prior_throw = match action {
+            PhysicalAction::Throw { target, .. } => self.capture_prior_throw(target),
+            _ => None,
+        };
+        let prior_shove = match action {
+            PhysicalAction::Shove { target, .. } if target.is_mobile() => self
                 .world
                 .mobile_snapshot(target)
                 .ok()
-                .map(|snap| self.others_in_view(&snap)),
-            PhysicalAction::Scrutinize { .. } => None,
-        };
-        let before_item_ground = match action {
-            PhysicalAction::Throw { target, .. } => match self.world.item_root(target) {
-                Ok(ItemRoot::Ground { facet, pos, .. }) => Some((facet, pos)),
-                _ => None,
-            },
+                .map(|snap| (self.others_in_view(&snap), self.items_in_view(&snap))),
             _ => None,
         };
+        let actor_session = self.serial_to_session.get(&actor).copied();
+        let carried_before = matches!(action, PhysicalAction::Throw { .. })
+            .then(|| actor_session.map(|_| crate::weight::carried(&self.world, actor)))
+            .flatten();
 
         self.apply_command(GameCommand::PerformAction { actor, action })?;
 
         match action {
             PhysicalAction::Throw { target, .. } => {
-                if let Some(in_view_before) = before_mobile_view {
-                    self.announce_move(target, &in_view_before).await;
+                if let Some(PriorThrowState::Mobile {
+                    in_view_before,
+                    items_before,
+                }) = prior_throw
+                {
+                    let _ = self.interrupt_execution(target).await;
+                    self.sync_forced_mobile_move(target, &in_view_before, &items_before)
+                        .await;
                 } else {
-                    if let Some((facet, pos)) = before_item_ground {
-                        self.remove_ground_item_from_view(facet, pos, target).await;
+                    if let Some(prior) = &prior_throw {
+                        self.remove_prior_item_from_view(target, prior).await;
                     }
                     if self.world.contains(target) {
                         self.announce_item(target).await;
+                    }
+                    if let (Some(session), Some(before)) = (actor_session, carried_before) {
+                        let was_worn =
+                            matches!(prior_throw, Some(PriorThrowState::WornItem { .. }));
+                        if was_worn || crate::weight::carried(&self.world, actor) != before {
+                            self.send_status(session, actor, actor).await;
+                        }
                     }
                 }
             }
             PhysicalAction::Shove { target, .. } => {
                 let _ = self.interrupt_execution(target).await;
-                if let Some(in_view_before) = before_mobile_view {
-                    self.announce_move(target, &in_view_before).await;
+                if let Some((in_view_before, items_before)) = prior_shove {
+                    self.sync_forced_mobile_move(target, &in_view_before, &items_before)
+                        .await;
                 }
             }
             PhysicalAction::Scrutinize { target } => {
-                if let Ok(report) = self.world.scrutinize_target(actor, target) {
+                if target_visible_for_scrutiny(&self.world, actor, target)
+                    && let Ok(report) = self.world.scrutinize_target(actor, target)
+                {
                     self.tell_mobile(actor, &report.format_message()).await;
                 }
             }

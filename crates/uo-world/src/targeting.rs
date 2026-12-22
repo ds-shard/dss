@@ -11,7 +11,7 @@
 use tracing::debug;
 use uo_net::SessionId;
 use uo_protocol::{ClientPacket, ServerPacket, TARGET_GROUND, TargetFlags};
-use uo_types::{Point3D, Serial};
+use uo_types::{Direction, Point3D, Serial};
 
 use crate::state::ShardState;
 
@@ -45,11 +45,25 @@ pub(crate) enum Purpose {
         /// The pet spoken to by name, or `None` for all of them.
         pet: Option<Serial>,
     },
+    /// Inspecting the entity picked with `Scrutinize` (RFC-0041 §3).
+    Scrutinize,
+    /// Shoving the mobile picked in `direction`, or away from the actor when `None` (RFC-0041 §3).
+    Shove {
+        /// Optional direction named in speech.
+        direction: Option<Direction>,
+    },
     /// Smelting the ore `ore` at the forge picked (RFC-0028 §4).
     Smelt {
         /// The ore double-clicked.
         ore: Serial,
     },
+    /// Picking the destination tile for throwing `target` (RFC-0041 §3).
+    ThrowDest {
+        /// The item or mobile to throw.
+        target: Serial,
+    },
+    /// Picking the item or mobile to throw (RFC-0041 §3).
+    ThrowSelect,
 }
 
 /// A target cursor a session has out.
@@ -179,7 +193,13 @@ impl ShardState {
             Purpose::PetOrder { attack, pet } => {
                 self.pet_order_target(session, attack, pet, picked).await;
             }
+            Purpose::Scrutinize => self.scrutinize_target_pick(session, picked).await,
+            Purpose::Shove { direction } => {
+                self.shove_target_pick(session, direction, picked).await;
+            }
             Purpose::Smelt { ore } => self.smelt_target(session, ore, picked).await,
+            Purpose::ThrowDest { target } => self.throw_dest_pick(session, target, picked).await,
+            Purpose::ThrowSelect => self.throw_select_pick(session, picked).await,
         }
     }
 
