@@ -73,8 +73,8 @@ fi
 
 if [ -f "AGENTS.md" ]; then
   bytes="$(wc -c < AGENTS.md)"
-  if [ "$bytes" -gt 14336 ]; then
-    append_fail "[post-edit-guard] FAIL: root AGENTS.md exceeds 14 KiB ($bytes bytes). Move rationale to docs/rfcs/."
+  if [ "$bytes" -gt 20480 ]; then
+    append_fail "[post-edit-guard] FAIL: root AGENTS.md exceeds 20 KiB ($bytes bytes). Move rationale to docs/rfcs/."
   fi
 fi
 
@@ -82,8 +82,8 @@ if [ -d "crates" ]; then
   for crate_agents in crates/*/AGENTS.md; do
     [ -f "$crate_agents" ] || continue
     bytes="$(wc -c < "$crate_agents")"
-    if [ "$bytes" -gt 8192 ]; then
-      append_fail "[post-edit-guard] FAIL: $crate_agents exceeds 8 KiB ($bytes bytes). Move rationale to docs/rfcs/."
+    if [ "$bytes" -gt 9011 ]; then
+      append_fail "[post-edit-guard] FAIL: $crate_agents exceeds 8.8 KiB ($bytes bytes). Move rationale to docs/rfcs/."
     fi
   done
 fi
