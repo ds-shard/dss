@@ -2,6 +2,32 @@
 
 use super::*;
 
+/// One `ops` row ready to insert.
+pub(super) struct Row {
+    pub(super) kind: i64,
+    pub(super) payload: Vec<u8>,
+    /// Whether the row is a fact caused by the command written just before it.
+    pub(super) caused: bool,
+}
+
+impl Row {
+    pub(super) fn fact(fact: &Fact, caused: bool) -> Result<Self, DbError> {
+        Ok(Self {
+            kind: OpKind::of(fact).code(),
+            payload: encode_fact(fact)?,
+            caused,
+        })
+    }
+
+    pub(super) fn command(record: &CommandRecord) -> Result<Self, DbError> {
+        Ok(Self {
+            kind: CommandKind::of(&record.command).code(),
+            payload: encode_command(record)?,
+            caused: false,
+        })
+    }
+}
+
 /// The JSON payload of a command record, as stored in `ops.payload`.
 pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError> {
     let result = match record.result {
@@ -811,7 +837,8 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         | GameCommand::RecordFirstKill { .. }
         | GameCommand::CountSpeciesKill { .. }
         | GameCommand::AwardAchievement { .. }
-        | GameCommand::EnlistExplorer { .. }) => explorers::encode(command, result),
+        | GameCommand::EnlistExplorer { .. }
+        | GameCommand::RestoreSoulPower { .. }) => explorers::encode(command, result),
         command @ (GameCommand::StartLabyrinthCycle { .. }
         | GameCommand::SetPortalState { .. }
         | GameCommand::EnterPortal { .. }

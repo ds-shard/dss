@@ -9,6 +9,7 @@
 
 use std::collections::BTreeMap;
 
+use uo_ecsr::GameCommand;
 use uo_net::SessionId;
 use uo_types::Serial;
 
@@ -142,17 +143,6 @@ pub(crate) const fn recipe_for(kind: AlchemyKind) -> &'static AlchemyRecipe {
     }
 }
 
-/// Deterministically restores `gain` soul power onto `current`, capped at `max` (never lowering
-/// `current` if it already exceeds `max`, matching `uo-ecsr`'s `remove_essence` clamping).
-// Kept test-only until GameCommand::RestoreSoulPower lands in uo-ecsr + uo-db.
-#[cfg(test)]
-#[must_use]
-pub(crate) const fn restore_soul_power(current: u16, max: u16, gain: u16) -> u16 {
-    let cap = if max > current { max } else { current };
-    let next = current.saturating_add(gain);
-    if next < cap { next } else { cap }
-}
-
 /// Identifies an alchemy draught from its graphic and name, avoiding collisions with unrelated
 /// blue/black bottles.
 #[must_use]
@@ -193,7 +183,7 @@ impl ShardState {
     }
 
     /// Consumes a Magic Water or Miasma Antidote bottle through the op-logged
-    /// [`crate::GameCommand::ConsumeItem`] path.
+    /// [`GameCommand::ConsumeItem`] and [`GameCommand::RestoreSoulPower`] paths.
     pub(crate) async fn drink_alchemy(
         &mut self,
         session: SessionId,
@@ -212,11 +202,16 @@ impl ShardState {
         }
     }
 
-    async fn drink_magic_water(&mut self, session: SessionId, own: Serial, _item: Serial) {
-        let Ok(progress) = self.world.explorer_progress(own) else {
+    async fn drink_magic_water(&mut self, session: SessionId, own: Serial, item: Serial) {
+        if !self.world.is_explorer(own) {
+            self.tell(session, "Only an explorer can benefit from magic water.")
+                .await;
+            return;
+        }
+        let Ok(before) = self.world.explorer_progress(own) else {
             return;
         };
-        if progress.soul_power >= progress.soul_power_max {
+        if before.soul_power >= before.soul_power_max {
             self.tell(
                 session,
                 "You decide against drinking this magic water, as your soul power is full.",
@@ -224,10 +219,38 @@ impl ShardState {
             .await;
             return;
         }
-        // NOTE: Do not consume the bottle or claim restoration until
-        // GameCommand::RestoreSoulPower lands in uo-ecsr + uo-db.
-        self.tell(session, "Magic water cannot restore soul power yet.")
-            .await;
+        if !self.world.contains(item) || self.world.item_stack(item).is_err() {
+            return;
+        }
+        let recipe = recipe_for(AlchemyKind::MagicWater);
+        if self
+            .apply_command(GameCommand::RestoreSoulPower {
+                explorer: own,
+                amount: recipe.soul_power_gain,
+            })
+            .is_err()
+        {
+            self.tell(session, "You cannot drink this magic water right now.")
+                .await;
+            return;
+        }
+        if !self.consume(own, item).await {
+            return;
+        }
+        if let Ok(me) = self.world.mobile_snapshot(own) {
+            self.eat_motion(&me, food::DRINK_SOUND).await;
+        }
+        let after = self.world.explorer_progress(own).unwrap_or(before);
+        let gained = after.soul_power.saturating_sub(before.soul_power);
+        self.send_status(session, own, own).await;
+        self.tell(
+            session,
+            format!(
+                "The magic water restores {gained} soul power ({}/{}).",
+                after.soul_power, after.soul_power_max
+            ),
+        )
+        .await;
     }
 
     async fn drink_miasma_antidote(&mut self, session: SessionId, own: Serial, item: Serial) {

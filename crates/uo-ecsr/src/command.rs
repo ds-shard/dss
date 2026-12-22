@@ -521,6 +521,15 @@ pub enum GameCommand {
         /// Who enlists.
         mobile: Serial,
     },
+    /// `explorer` restores up to `amount` soul power, clamped to its `soul_power_max` (RFC-0033
+    /// §3.1, §7 front 15). Refused when the mobile is not an explorer, cannot act (ghost, downed
+    /// or dead for good), or its soul power is already full.
+    RestoreSoulPower {
+        /// The explorer.
+        explorer: Serial,
+        /// Soul power points requested (capped at `soul_power_max`).
+        amount: u16,
+    },
     /// `mobile` falls (RFC-0033 §6.1): with a knockout charge left it spends one and lies
     /// `Downed` until `wake_tick` (the shard's rule: now + [`DOWNED_TICKS`]); with none it dies
     /// for good, `attacker` recorded as its killer. Refused for a ghost, a mobile already down
@@ -1366,7 +1375,8 @@ impl GameCommand {
             Self::ExecuteDowned { attacker, .. } => Some(*attacker),
             Self::RecordFirstKill { explorer, .. }
             | Self::CountSpeciesKill { explorer, .. }
-            | Self::AwardAchievement { explorer, .. } => Some(*explorer),
+            | Self::AwardAchievement { explorer, .. }
+            | Self::RestoreSoulPower { explorer, .. } => Some(*explorer),
         }
     }
 }
@@ -1565,6 +1575,13 @@ mod tests {
                 mobile,
             ),
             (GameCommand::EnlistExplorer { mobile }, mobile),
+            (
+                GameCommand::RestoreSoulPower {
+                    explorer: mobile,
+                    amount: 10,
+                },
+                mobile,
+            ),
             (
                 GameCommand::CountSpeciesKill {
                     explorer: mobile,

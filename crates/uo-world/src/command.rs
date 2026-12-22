@@ -524,6 +524,10 @@ pub(crate) fn execute(
             .enlist_explorer(*mobile)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::RestoreSoulPower { explorer, amount } => world
+            .restore_soul_power(*explorer, *amount)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::KnockoutMobile {
             mobile,
             attacker,
