@@ -82,17 +82,20 @@ pub(crate) const fn burned(amount: u16) -> u16 {
     amount - amount / 2
 }
 
-/// The built-in item type of smelting, the iron ingot, defined when the shard first makes one
-/// and the configuration does not define it.
+/// The built-in item types of smelting: iron ingots and the RFC-0033 metal-tier ingots, defined
+/// when the shard first makes one and the configuration does not define it.
 pub(crate) fn builtin_type(item_type: &str) -> Option<ItemType> {
-    (item_type == INGOT).then(|| ItemType {
-        item_type: INGOT.to_string(),
-        name: "iron ingot".to_string(),
-        graphic: INGOT_GRAPHIC,
-        hue: 0,
-        // Weighed as a tenth of a stone each by `weight::pile_weight`.
-        weight: 1,
-    })
+    if item_type == INGOT {
+        return Some(ItemType {
+            item_type: INGOT.to_string(),
+            name: "iron ingot".to_string(),
+            graphic: INGOT_GRAPHIC,
+            hue: 0,
+            // Weighed as a tenth of a stone each by `weight::pile_weight`.
+            weight: 1,
+        });
+    }
+    crate::metal_tiers::builtin_type(item_type)
 }
 
 impl ShardState {
