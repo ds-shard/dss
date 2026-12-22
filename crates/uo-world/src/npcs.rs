@@ -30,6 +30,9 @@ pub enum NpcRole {
     /// Gives an explorer who says "recover" a knockout charge back for the temple's fee in
     /// magic stones (RFC-0033 §6.2).
     Priest,
+    /// Converts `MagicStone` stacks into gold coins when it hears "exchange" (RFC-0033 §3.1,
+    /// §7 front 6).
+    ExchangeBroker,
 }
 
 impl NpcRole {
@@ -42,6 +45,7 @@ impl NpcRole {
             Self::Healer => "healer",
             Self::Innkeeper => "innkeeper",
             Self::Priest => "priest",
+            Self::ExchangeBroker => "exchange",
         }
     }
 
@@ -54,6 +58,7 @@ impl NpcRole {
             "healer" => Some(Self::Healer),
             "innkeeper" => Some(Self::Innkeeper),
             "priest" => Some(Self::Priest),
+            "exchange" => Some(Self::ExchangeBroker),
             _ => None,
         }
     }
@@ -67,6 +72,7 @@ impl NpcRole {
             Self::Healer => "the healer",
             Self::Innkeeper => "the innkeeper",
             Self::Priest => "the priest",
+            Self::ExchangeBroker => "the exchange broker",
         }
     }
 }

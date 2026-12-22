@@ -6,6 +6,7 @@ mod combat;
 mod crafting;
 mod creatures;
 mod essences;
+mod exchange;
 mod explorers;
 mod expulsion;
 mod healing;
