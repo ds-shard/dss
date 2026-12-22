@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: ds-shard Project Board
+    url: https://github.com/orgs/ds-shard/projects/1
+    about: Unified Linear-style board for ds-shard/dss and ds-shard/dss-client

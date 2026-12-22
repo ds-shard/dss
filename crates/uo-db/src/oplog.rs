@@ -48,15 +48,17 @@ use crate::mapping::{
 };
 use crate::world::{check_format_version, read_world, write_world};
 
+mod body_scale;
 mod encode;
 mod essences;
 mod explorers;
 mod facts;
 mod kind;
 mod labyrinth;
+mod physical_verbs;
 mod sql;
 
-use encode::encode_command;
+use encode::Row;
 pub(crate) use facts::RelationJson;
 use facts::{decode_fact, encode_fact};
 pub(crate) use kind::CommandKind;
@@ -1835,32 +1837,6 @@ fn read_position(row: &rusqlite::Row<'_>, context: OpContext) -> Result<(u64, u3
     ))
 }
 
-/// One `ops` row ready to insert.
-struct Row {
-    kind: i64,
-    payload: Vec<u8>,
-    /// Whether the row is a fact caused by the command written just before it.
-    caused: bool,
-}
-
-impl Row {
-    fn fact(fact: &Fact, caused: bool) -> Result<Self, DbError> {
-        Ok(Self {
-            kind: OpKind::of(fact).code(),
-            payload: encode_fact(fact)?,
-            caused,
-        })
-    }
-
-    fn command(record: &CommandRecord) -> Result<Self, DbError> {
-        Ok(Self {
-            kind: CommandKind::of(&record.command).code(),
-            payload: encode_command(record)?,
-            caused: false,
-        })
-    }
-}
-
 /// Names one `ops` row in error messages.
 #[derive(Debug, Clone, Copy)]
 struct OpContext(i64);
@@ -1900,14 +1876,7 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
         .ok_or_else(|| context.error(format_args!("unknown op kind {kind}")))?;
     let serial =
         |text: &str| parse_serial(text, &context.to_string()).map_err(|err| context.wrap(err));
-    let result = |code: &str| -> Result<Result<(), CommandRejection>, DbError> {
-        if code == RESULT_OK {
-            return Ok(Ok(()));
-        }
-        CommandRejection::parse(code)
-            .map(Err)
-            .ok_or_else(|| context.error(format_args!("unknown command result {code:?}")))
-    };
+    let result = |code: &str| kind::parse_result(code, context);
     Ok(match kind {
         CommandKind::EnterWorld => {
             let json: EnterWorldJson = parse_payload(payload, context)?;
@@ -2992,7 +2961,8 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
         | CommandKind::RecordFirstKill
         | CommandKind::CountSpeciesKill
         | CommandKind::AwardAchievement
-        | CommandKind::EnlistExplorer) => explorers::decode(kind, payload, context)?,
+        | CommandKind::EnlistExplorer
+        | CommandKind::RestoreSoulPower) => explorers::decode(kind, payload, context)?,
         kind @ (CommandKind::StartLabyrinthCycle
         | CommandKind::SetPortalState
         | CommandKind::EnterPortal
@@ -3002,7 +2972,10 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
         | CommandKind::AbsorbEssence
         | CommandKind::AdvanceEssenceTaming
         | CommandKind::RemoveEssence
+        | CommandKind::CastEssenceActive
         | CommandKind::ChargeFragmentStone
         | CommandKind::InspectFragmentStone) => essences::decode(kind, payload, context)?,
+        CommandKind::SetBodyScale => body_scale::decode(payload, context)?,
+        CommandKind::PerformAction => physical_verbs::decode(payload, context)?,
     })
 }

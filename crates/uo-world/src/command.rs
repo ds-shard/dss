@@ -14,7 +14,7 @@ use uo_ecsr::{
 };
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, SKILL_COUNT, Serial};
 
-use crate::combat::MELEE_REACH;
+use crate::body_scale::melee_reach_of;
 
 /// Maximum age (in simulation ticks) of an `ObservationDigest` before a [`GameCommand::MindAct`]
 /// is rejected as [`CommandRejection::StaleMindCommand`].
@@ -110,11 +110,19 @@ pub(crate) fn execute(
                 Some(Some(position)) => world
                     .move_mobile(*mobile, *direction, *running)
                     .and_then(|snap| world.set_mobile_position(*mobile, snap.facet, position))
-                    .map_err(|err| failed(command, &err))?,
+                    .map_err(|err| match err {
+                        uo_ecsr::EcsrError::NarrowPassageBlocked(_) => CommandRejection::Blocked,
+                        _ => failed(command, &err),
+                    })?,
                 None => {
                     world
                         .move_mobile(*mobile, *direction, *running)
-                        .map_err(|err| failed(command, &err))?;
+                        .map_err(|err| match err {
+                            uo_ecsr::EcsrError::NarrowPassageBlocked(_) => {
+                                CommandRejection::Blocked
+                            }
+                            _ => failed(command, &err),
+                        })?;
                 }
             }
             Ok(None)
@@ -345,6 +353,14 @@ pub(crate) fn execute(
             .set_war_mode(*mobile, *war_mode)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::SetBodyScale { mobile, scale_pct } => world
+            .set_body_scale(*mobile, *scale_pct)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::PerformAction { actor, action } => {
+            crate::physical_verbs::execute_perform_action(world, rules, *actor, *action)
+                .map(|()| None)
+        }
         GameCommand::Attack { mobile, target } => world
             .set_combatant(*mobile, *target)
             .map(|()| None)
@@ -508,6 +524,10 @@ pub(crate) fn execute(
             .enlist_explorer(*mobile)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::RestoreSoulPower { explorer, amount } => world
+            .restore_soul_power(*explorer, *amount)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::KnockoutMobile {
             mobile,
             attacker,
@@ -650,6 +670,23 @@ pub(crate) fn execute(
         } => world
             .remove_essence(*explorer, *essence)
             .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::CastEssenceActive {
+            explorer,
+            essence,
+            active_slot,
+            target,
+            taming_delta,
+        } => world
+            .cast_essence_active(
+                *explorer,
+                *essence,
+                *active_slot,
+                *target,
+                *taming_delta,
+                rules.tick,
+            )
+            .map(|outcome| outcome.corpse)
             .map_err(|err| failed(command, &err)),
         GameCommand::SpawnMirrorSpirit {
             name,
@@ -1134,7 +1171,9 @@ fn strike(
     if world.vitals_of(attacker)?.hits == 0 {
         return Err(uo_ecsr::EcsrError::NoHitsLeft(attacker));
     }
-    if from.facet != to.facet || from.pos.chebyshev_distance(to.pos) > MELEE_REACH {
+    if from.facet != to.facet
+        || from.pos.chebyshev_distance(to.pos) > melee_reach_of(world, attacker)
+    {
         return Err(uo_ecsr::EcsrError::OutOfReach { attacker, defender });
     }
     if to.notoriety == Notoriety::Invulnerable {

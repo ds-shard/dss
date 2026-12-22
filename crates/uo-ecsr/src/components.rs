@@ -2,9 +2,116 @@
 
 use flecs_ecs::prelude::*;
 use uo_types::{
-    Direction, Facet, Layer, Notoriety, Point3D, SKILL_CAP, SKILL_COUNT, SKILL_TOTAL_CAP, STAT_CAP,
-    STAT_FLOOR, STAT_MAX, Serial, SkillLock, Stat,
+    BODY_SCALE_DEFAULT, BODY_SCALE_GIANT_THRESHOLD, BODY_SCALE_MAX, BODY_SCALE_MIN,
+    BODY_SCALE_TINY_THRESHOLD, Direction, Facet, Layer, Notoriety, Point3D, SKILL_CAP, SKILL_COUNT,
+    SKILL_TOTAL_CAP, STAT_CAP, STAT_FLOOR, STAT_MAX, Serial, SkillLock, Stat,
 };
+
+/// Per-mobile visual and physical scale percentage (`50..=250`, default `100`; RFC-0041 §1).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct BodyScale(pub u16);
+
+impl BodyScale {
+    /// Vanilla size (`100%`).
+    pub const DEFAULT: Self = Self(BODY_SCALE_DEFAULT);
+
+    /// Creates a [`BodyScale`] clamped to [`BODY_SCALE_MIN`]..=[`BODY_SCALE_MAX`] (`50..=250`).
+    #[must_use]
+    pub const fn new(pct: u16) -> Self {
+        let clamped = if pct < BODY_SCALE_MIN {
+            BODY_SCALE_MIN
+        } else if pct > BODY_SCALE_MAX {
+            BODY_SCALE_MAX
+        } else {
+            pct
+        };
+        Self(clamped)
+    }
+
+    /// Returns the scale percentage (`50..=250`).
+    #[must_use]
+    pub const fn pct(self) -> u16 {
+        self.0
+    }
+
+    /// Whether this mobile counts as a giant (`> 135%`).
+    #[must_use]
+    pub const fn is_giant(self) -> bool {
+        self.0 > BODY_SCALE_GIANT_THRESHOLD
+    }
+
+    /// Whether this mobile counts as tiny (`< 75%`).
+    #[must_use]
+    pub const fn is_tiny(self) -> bool {
+        self.0 < BODY_SCALE_TINY_THRESHOLD
+    }
+
+    /// Authoritative melee reach in Chebyshev tiles (`2` for giants, `1` otherwise).
+    #[must_use]
+    pub const fn melee_reach(self) -> i32 {
+        if self.is_giant() { 2 } else { 1 }
+    }
+
+    /// Deterministic movement noise multiplier in basis points (`10_000` = `1.00x`).
+    /// Scales linearly with body size (`5_000..=25_000` bps for `50..=250%`).
+    #[must_use]
+    pub const fn noise_multiplier_bps(self) -> u16 {
+        self.0.saturating_mul(100)
+    }
+}
+
+impl Default for BodyScale {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// Declarative narrow-passage region (width 1–2 tiles) that blocks mobiles with
+/// `BodyScale > 135` (RFC-0040, RFC-0041 §1). Stored on a non-wire entity (`SpawnSocial`) with an
+/// `(InFacet, _)` pair so it never appears in `items_in_range`.
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct NarrowPassage {
+    /// Westernmost X coordinate (inclusive).
+    pub min_x: u16,
+    /// Northernmost Y coordinate (inclusive).
+    pub min_y: u16,
+    /// Easternmost X coordinate (inclusive).
+    pub max_x: u16,
+    /// Southernmost Y coordinate (inclusive).
+    pub max_y: u16,
+}
+
+impl NarrowPassage {
+    /// Single-tile narrow passage at `(x, y)`.
+    #[must_use]
+    pub const fn tile(x: u16, y: u16) -> Self {
+        Self {
+            min_x: x,
+            min_y: y,
+            max_x: x,
+            max_y: y,
+        }
+    }
+
+    /// Rectangular narrow passage spanning both corners (normalized so `min <= max`).
+    #[must_use]
+    pub const fn rect(x1: u16, y1: u16, x2: u16, y2: u16) -> Self {
+        let (min_x, max_x) = if x1 <= x2 { (x1, x2) } else { (x2, x1) };
+        let (min_y, max_y) = if y1 <= y2 { (y1, y2) } else { (y2, y1) };
+        Self {
+            min_x,
+            min_y,
+            max_x,
+            max_y,
+        }
+    }
+
+    /// Whether tile `(x, y)` lies inside this narrow passage.
+    #[must_use]
+    pub const fn contains(self, x: u16, y: u16) -> bool {
+        x >= self.min_x && x <= self.max_x && y >= self.min_y && y <= self.max_y
+    }
+}
 
 /// Marker tag identifying a Mobile entity.
 #[derive(Component, Debug, Default, Clone, Copy)]

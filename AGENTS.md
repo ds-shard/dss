@@ -21,6 +21,7 @@ Per-crate `crates/<crate>/AGENTS.md` files carry local hard facts and take **pre
 | Design Pillars | Procedural worlds (streaming + offline), rootless ECSR, AI/ML/JEV actors behind one `GameCommand → ObservationDigest` bus, material physics (no item-vs-item branches), flat-ontology actants, op-log deep time, legible AI causality | [RFC-0006](docs/rfcs/0006-design-pillars.md) |
 | Parallel Agents | One issue → branch → worktree → PR; guarded shared root; specialist subagents; agent teams for cross-crate work; `land` + watch | [RFC-0007](docs/rfcs/0007-autonomous-agent-swarm.md) |
 | Performance | Changes are compared under synthetic load (bots + creatures) from three sides: `/proc`, write-only shard metrics, and client round trips; CI reports, never gates | [RFC-0022](docs/rfcs/0022-performance-pipeline.md) |
+| Work Tracking | Unified org-level GitHub Project `ds-shard` (#1) covering `ds-shard/dss` and `ds-shard/dss-client`; Linear-style statuses bridged by labels, `project-sync.yml`, and `scripts/agent/board` | [RFC-0039](docs/rfcs/0039-github-projects-issue-workflow.md) |
 
 ---
 
@@ -83,6 +84,7 @@ Every crate listed here MUST have its own `crates/<name>/AGENTS.md`.
 - Run shard server locally: `cargo run -p uo-server -- --bind 127.0.0.1:2593`
 - Playbooks for agents live in `.agents/skills/` (`.claude/skills` symlinks here); shared hooks live in `.agents/hooks/` (`.claude/hooks` symlinks here; wired via `.agents/hooks.json` for Antigravity and `.claude/settings.json` for Claude Code); engineering guides live in `.agents/guides/`.
 - Toolchain wrapper (uses `nix develop` when cargo is off PATH): `scripts/agent/run <cmd>`
+- Cross-repo project board (RFC-0039): `scripts/agent/board status|ready|claim|move|set|new|sync` (`ds-shard` Project #1; falls back to labels when `project` scope is absent)
 
 ## 5. Parallel Agents (Swarm)
 

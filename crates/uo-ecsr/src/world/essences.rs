@@ -9,9 +9,121 @@
 
 use super::*;
 use crate::components::{
-    AbsorbedEssence, ESSENCE_TAMING_MAX, EssenceDrop, EssenceProps, FragmentStone, GRADE_HIGHEST,
-    GRADE_LOWEST,
+    AbsorbedEssence, DOWNED_TICKS, ESSENCE_TAMING_MAX, EssenceColor, EssenceDrop, EssenceProps,
+    FragmentStone, GRADE_HIGHEST, GRADE_LOWEST,
 };
+
+/// How long an explorer must wait between essence active casts: 2 seconds at 20 Hz.
+pub const ESSENCE_CAST_COOLDOWN_TICKS: u64 = 40;
+/// Maximum range (Chebyshev tiles) of a targeted essence active.
+pub const ESSENCE_CAST_RANGE: u16 = 8;
+/// Default taming progress gained when casting an essence active.
+pub const ESSENCE_CAST_TAMING_GAIN: u16 = 50;
+
+/// Deterministic passive combat/stat bonuses derived from all absorbed essences
+/// (RFC-0033 §3.1). Integer-only, zero floats.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct EssencePassiveBonus {
+    /// Flat bonus added to minimum melee damage.
+    pub damage_min: u16,
+    /// Flat bonus added to maximum melee damage.
+    pub damage_max: u16,
+    /// Flat bonus added to total armor rating.
+    pub armor: u16,
+    /// Flat bonus added to melee hit chance (out of `10_000`).
+    pub hit_bonus: u64,
+}
+
+/// Result of casting an absorbed essence active (RFC-0033 §3.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EssenceCastOutcome {
+    /// Essence color that drove the effect.
+    pub color: EssenceColor,
+    /// Active ID from `EssenceProps::active_ids[active_slot]`.
+    pub active_id: u16,
+    /// Soul power spent by this cast.
+    pub soul_spent: u16,
+    /// Soul power remaining after the cast.
+    pub soul_left: u16,
+    /// New `taming_progress` after the cast.
+    pub taming_progress: u16,
+    /// Whether the untamed essence suffered deterministic behavioral drift.
+    pub drifted: bool,
+    /// Damage applied to `target` (`0` for self-utility casts).
+    pub damage: u16,
+    /// Hits restored to the recipient (`Black` siphon or `Blue` mend).
+    pub healed: u16,
+    /// Recoil hits taken by the caster due to behavioral drift (`0` when controlled).
+    pub recoil: u16,
+    /// Whether poison was applied to `target`.
+    pub poisoned: bool,
+    /// Whether poison was cured on the recipient.
+    pub cured: bool,
+    /// Corpse serial if the cast killed a non-explorer target (or permadead explorer).
+    pub corpse: Option<Serial>,
+}
+
+/// Soul power cost to invoke one active power of an essence with `props`.
+/// Grade 9 costs `2`, grade 8 costs `3`, ..., grade 1 costs `10`.
+#[must_use]
+pub const fn essence_cast_soul_cost(props: EssenceProps) -> u16 {
+    2 + GRADE_LOWEST.saturating_sub(props.grade) as u16
+}
+
+/// Drift odds out of [`ESSENCE_TAMING_MAX`] for an essence at `taming_progress`.
+/// Starts at 500/1000 (50%) when untamed and falls linearly to `0` at full taming.
+#[must_use]
+pub const fn essence_drift_chance(taming_progress: u16) -> u16 {
+    if taming_progress >= ESSENCE_TAMING_MAX {
+        return 0;
+    }
+    (ESSENCE_TAMING_MAX - taming_progress) / 2
+}
+
+/// Deterministic splitmix-style mixer for integer-only drift checks.
+const fn mix_u64(mut x: u64) -> u64 {
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
+}
+
+/// Whether casting `essence` held by `explorer` at `taming_progress` and tick `now` suffers
+/// untamed behavioral drift. Fully deterministic and replay-safe (zero RNG, zero floats).
+#[must_use]
+pub const fn essence_will_drift(
+    explorer: Serial,
+    essence: Serial,
+    taming_progress: u16,
+    now: u64,
+) -> bool {
+    let chance = essence_drift_chance(taming_progress);
+    if chance == 0 {
+        return false;
+    }
+    let seed =
+        (explorer.raw() as u64) ^ (essence.raw() as u64).rotate_left(19) ^ now.rotate_left(37);
+    (mix_u64(seed) % ESSENCE_TAMING_MAX as u64) < chance as u64
+}
+
+/// Whether `(color, active_slot)` is a self/ally utility active rather than an offensive strike.
+#[must_use]
+pub const fn essence_active_is_utility(color: EssenceColor, active_slot: u8) -> bool {
+    matches!(
+        (color, active_slot),
+        (EssenceColor::Blue, _) | (EssenceColor::Rainbow, 3)
+    )
+}
+
+/// Effective color behavior for `(color, active_slot)` (expanding `Rainbow` slots `0..4`).
+const fn effective_color(color: EssenceColor, active_slot: u8) -> EssenceColor {
+    match (color, active_slot) {
+        (EssenceColor::Rainbow, 1) => EssenceColor::Green,
+        (EssenceColor::Rainbow, 2) => EssenceColor::Black,
+        (EssenceColor::Rainbow, 3) => EssenceColor::Blue,
+        (EssenceColor::Rainbow, _) => EssenceColor::Red,
+        (other, _) => other,
+    }
+}
 
 /// Gives the essence relation its Flecs traits; `EcsrWorld::new` calls it once.
 pub(super) fn register_components(world: &World) {
@@ -252,6 +364,277 @@ impl EcsrWorld {
             data: None,
         }));
         self.despawn(essence)
+    }
+
+    /// Aggregated passive combat/stat bonuses from all essences held by `mobile`
+    /// (RFC-0033 §3.1). Returns zeros in O(1) for non-explorers.
+    #[must_use]
+    pub fn essence_passive_bonus(&self, mobile: Serial) -> EssencePassiveBonus {
+        if !self.is_explorer(mobile) {
+            return EssencePassiveBonus::default();
+        }
+        let Ok(held) = self.held_essences(mobile) else {
+            return EssencePassiveBonus::default();
+        };
+        let mut bonus = EssencePassiveBonus::default();
+        for (essence, absorbed) in held {
+            let Some(props) = self.essence_props(essence) else {
+                continue;
+            };
+            let tier = u16::from(GRADE_LOWEST.saturating_sub(props.grade)).saturating_add(1);
+            match props.color {
+                EssenceColor::Green => {
+                    bonus.damage_min = bonus.damage_min.saturating_add(tier);
+                    bonus.damage_max = bonus.damage_max.saturating_add(tier);
+                    bonus.hit_bonus = bonus.hit_bonus.saturating_add(u64::from(tier) * 200);
+                }
+                EssenceColor::Yellow => {
+                    bonus.damage_max = bonus.damage_max.saturating_add(tier);
+                    bonus.armor = bonus.armor.saturating_add(tier);
+                    bonus.hit_bonus = bonus.hit_bonus.saturating_add(u64::from(tier) * 150);
+                }
+                EssenceColor::Black => {
+                    bonus.damage_min = bonus.damage_min.saturating_add(tier);
+                    bonus.damage_max = bonus.damage_max.saturating_add(tier.saturating_mul(2));
+                }
+                EssenceColor::White => {
+                    bonus.damage_min = bonus.damage_min.saturating_add(tier.saturating_mul(2));
+                    bonus.damage_max = bonus.damage_max.saturating_add(tier.saturating_mul(2));
+                }
+                EssenceColor::Red => {
+                    bonus.damage_min = bonus.damage_min.saturating_add(tier.saturating_mul(2));
+                    bonus.damage_max = bonus.damage_max.saturating_add(tier.saturating_mul(2));
+                    bonus.armor = bonus.armor.saturating_add(tier);
+                }
+                EssenceColor::Blue => {
+                    bonus.armor = bonus.armor.saturating_add(tier.saturating_mul(2));
+                    bonus.hit_bonus = bonus.hit_bonus.saturating_add(u64::from(tier) * 100);
+                }
+                EssenceColor::Rainbow => {
+                    bonus.damage_min = bonus.damage_min.saturating_add(tier.saturating_mul(2));
+                    bonus.damage_max = bonus.damage_max.saturating_add(tier.saturating_mul(2));
+                    bonus.armor = bonus.armor.saturating_add(tier.saturating_mul(2));
+                    bonus.hit_bonus = bonus.hit_bonus.saturating_add(u64::from(tier) * 200);
+                }
+            }
+            // Fully tamed essences grant a small mastery bonus.
+            if absorbed.taming_progress >= ESSENCE_TAMING_MAX {
+                bonus.damage_max = bonus.damage_max.saturating_add(1);
+                bonus.armor = bonus.armor.saturating_add(1);
+            }
+        }
+        bonus
+    }
+
+    /// Whether `who` can be the target of an essence active: alive, with hits left, and not a
+    /// character whose player is logged out (it stays in the world, out of every fight).
+    #[must_use]
+    pub fn essence_can_reach(&self, who: Serial) -> bool {
+        self.dead(who).is_none()
+            && self.permadead(who).is_none()
+            && self.vitals_of(who).is_ok_and(|vitals| vitals.hits > 0)
+            && self
+                .player_character(who)
+                .is_none_or(|character| character.online)
+    }
+
+    /// `explorer` casts active slot `active_slot` (`0..4`) of held `essence` at tick `now`
+    /// (RFC-0033 §3.1). Validates all preconditions before mutating world state.
+    ///
+    /// # Errors
+    /// Refuses if `explorer` cannot act, does not hold `essence`, the slot is invalid/empty
+    /// (or non-zero on a non-guardian non-rainbow essence), soul power is short, or `target`
+    /// is missing/invalid/out of range/invulnerable/dead.
+    pub fn cast_essence_active(
+        &mut self,
+        explorer: Serial,
+        essence: Serial,
+        active_slot: u8,
+        target: Option<Serial>,
+        taming_delta: u16,
+        now: u64,
+    ) -> Result<EssenceCastOutcome, EcsrError> {
+        let id = self.require_standing(explorer)?;
+        let (_, _, absorbed) = self.require_held(explorer, essence)?;
+        let props = self
+            .essence_props(essence)
+            .ok_or(DungeonRefusal::NotHeld { explorer, essence })?;
+        let slot_ok = active_slot < 4
+            && (active_slot == 0 || props.is_guardian || props.color == EssenceColor::Rainbow);
+        let active_id = if slot_ok {
+            props.active_ids[usize::from(active_slot)]
+        } else {
+            0
+        };
+        if active_id == 0 {
+            return Err(DungeonRefusal::InvalidEssenceSlot {
+                explorer,
+                essence,
+                slot: active_slot,
+            }
+            .into());
+        }
+        let soul_cost = essence_cast_soul_cost(props);
+        let mut progress = self.explorer_progress(explorer)?;
+        if progress.soul_power < soul_cost {
+            return Err(DungeonRefusal::SoulPowerShort {
+                explorer,
+                needed: soul_cost,
+                left: progress.soul_power,
+            }
+            .into());
+        }
+        let is_utility = essence_active_is_utility(props.color, active_slot);
+        let caster_snap = self.mobile_snapshot(explorer)?;
+        let recipient = if is_utility {
+            let who = target.unwrap_or(explorer);
+            if who != explorer {
+                let target_snap = self.mobile_snapshot(who)?;
+                if !self.essence_can_reach(who) {
+                    return Err(DungeonRefusal::EssenceCastInvalidTarget {
+                        explorer,
+                        target: who,
+                    }
+                    .into());
+                }
+                if target_snap.facet != caster_snap.facet
+                    || target_snap.pos.chebyshev_distance(caster_snap.pos) > ESSENCE_CAST_RANGE
+                {
+                    return Err(EcsrError::OutOfReach {
+                        attacker: explorer,
+                        defender: who,
+                    });
+                }
+            }
+            who
+        } else {
+            let who =
+                target.ok_or(DungeonRefusal::EssenceCastTargetRequired { explorer, essence })?;
+            if who == explorer {
+                return Err(EcsrError::SelfTarget(explorer));
+            }
+            let target_snap = self.mobile_snapshot(who)?;
+            if target_snap.notoriety == Notoriety::Invulnerable {
+                return Err(EcsrError::Invulnerable(who));
+            }
+            if !self.essence_can_reach(who) {
+                return Err(DungeonRefusal::EssenceCastInvalidTarget {
+                    explorer,
+                    target: who,
+                }
+                .into());
+            }
+            if target_snap.facet != caster_snap.facet
+                || target_snap.pos.chebyshev_distance(caster_snap.pos) > ESSENCE_CAST_RANGE
+            {
+                return Err(EcsrError::OutOfReach {
+                    attacker: explorer,
+                    defender: who,
+                });
+            }
+            who
+        };
+
+        // All preconditions verified — now mutate via fact-emitting primitives.
+        progress.soul_power -= soul_cost;
+        self.set_component(explorer, id, SnapshotComponent::ExplorerProgress(progress));
+
+        let tier = u16::from(GRADE_LOWEST.saturating_sub(props.grade)).saturating_add(1);
+        let drifted = essence_will_drift(explorer, essence, absorbed.taming_progress, now);
+        let eff = effective_color(props.color, active_slot);
+
+        let (base_damage, base_heal, base_stam, base_recoil, applies_poison, cures_poison) =
+            match eff {
+                EssenceColor::Green => (4 + tier * 2, 0, 0, 2, true, false),
+                EssenceColor::Yellow => (5 + tier * 2, 0, 0, 2, false, false),
+                EssenceColor::Black => (4 + tier * 2, 2 + tier, 0, 2, false, false),
+                EssenceColor::White => (6 + tier * 3, 0, 0, 3, false, false),
+                EssenceColor::Red => (7 + tier * 3, 0, 0, 3, false, false),
+                EssenceColor::Blue => (0, 6 + tier * 3, 4 + tier * 2, 1, false, true),
+                EssenceColor::Rainbow => (7 + tier * 3, 0, 0, 3, false, false),
+            };
+
+        let mut damage = 0;
+        let mut healed = 0;
+        let mut poisoned = false;
+        let mut cured = false;
+        let mut corpse = None;
+
+        if base_damage > 0 {
+            damage = if drifted {
+                (base_damage / 2).max(1)
+            } else {
+                base_damage
+            };
+            let target_hits = self.vitals_of(recipient)?.hits;
+            let left = target_hits.saturating_sub(damage);
+            self.set_hits(recipient, left)?;
+            if left == 0 {
+                if self.is_explorer(recipient) {
+                    if let KnockoutOutcome::Permadead = self.knock_out(
+                        recipient,
+                        Some(explorer),
+                        now,
+                        now.saturating_add(DOWNED_TICKS),
+                    )? {
+                        corpse = Some(self.kill(recipient)?);
+                    }
+                } else {
+                    corpse = Some(self.kill(recipient)?);
+                }
+            } else if applies_poison && !drifted && self.poison_of(recipient).is_none() {
+                self.poison(recipient, 0)?;
+                poisoned = true;
+            }
+        }
+
+        if base_heal > 0 {
+            let heal = if drifted {
+                (base_heal / 2).max(1)
+            } else {
+                base_heal
+            };
+            let stam = if drifted { base_stam / 2 } else { base_stam };
+            let heal_target = if is_utility { recipient } else { explorer };
+            let before = self.vitals_of(heal_target)?.hits;
+            self.regenerate(heal_target, heal, stam, 0)?;
+            healed = self.vitals_of(heal_target)?.hits.saturating_sub(before);
+        }
+
+        if cures_poison && !drifted && self.poison_of(recipient).is_some() {
+            cured = self.cure(recipient)?;
+        }
+
+        let mut recoil = 0;
+        if drifted && base_recoil > 0 {
+            let caster_hits = self.vitals_of(explorer)?.hits;
+            if caster_hits > 1 {
+                let next_hits = caster_hits.saturating_sub(base_recoil).max(1);
+                recoil = caster_hits - next_hits;
+                self.set_hits(explorer, next_hits)?;
+            }
+        }
+
+        let taming_progress = if taming_delta > 0 && absorbed.taming_progress < ESSENCE_TAMING_MAX {
+            self.advance_essence_taming(explorer, essence, taming_delta)?
+        } else {
+            absorbed.taming_progress
+        };
+
+        Ok(EssenceCastOutcome {
+            color: props.color,
+            active_id,
+            soul_spent: soul_cost,
+            soul_left: progress.soul_power,
+            taming_progress,
+            drifted,
+            damage,
+            healed,
+            recoil,
+            poisoned,
+            cured,
+            corpse,
+        })
     }
 
     /// The fragment stone `item` is, if it is one.
@@ -589,5 +972,104 @@ mod tests {
         assert_eq!(restored.query_view(), w.query_view());
         assert_eq!(restored.held_essences(ann), w.held_essences(ann));
         assert_eq!(restored.essence_drop(lying), w.essence_drop(lying));
+    }
+
+    #[test]
+    fn cast_essence_active_spends_soul_applies_effect_and_tames() {
+        let (mut w, ann) = world();
+        let target = w
+            .spawn_mobile(
+                "gob".to_string(),
+                None,
+                Facet::Felucca,
+                Point3D::new(102, 100, 0),
+                None,
+            )
+            .unwrap_or_else(|e| panic!("spawn target: {e}"));
+        let drop = w
+            .spawn_essence_drop("Essence_Goblin_Green", Facet::Felucca, AT, 5_000)
+            .unwrap_or_else(|e| panic!("drop: {e}"));
+        // Non-explorer returns zero passive bonus.
+        assert_eq!(w.essence_passive_bonus(ann), EssencePassiveBonus::default());
+        w.absorb_essence(ann, drop, 10)
+            .unwrap_or_else(|e| panic!("absorb: {e}"));
+        let bonus = w.essence_passive_bonus(ann);
+        assert!(bonus.damage_min > 0 && bonus.hit_bonus > 0, "{bonus:?}");
+
+        // Find a tick with no drift and one with drift (taming == 0 => 50% drift).
+        let controlled_tick = (11..200)
+            .find(|&t| !essence_will_drift(ann, drop, 0, t))
+            .unwrap_or_else(|| panic!("expected controlled tick"));
+        let outcome = w
+            .cast_essence_active(ann, drop, 0, Some(target), 50, controlled_tick)
+            .unwrap_or_else(|e| panic!("cast: {e}"));
+        assert!(!outcome.drifted);
+        assert_eq!(outcome.soul_spent, 2);
+        assert_eq!(outcome.soul_left, 13);
+        assert_eq!(outcome.damage, 6);
+        assert!(outcome.poisoned);
+        assert_eq!(outcome.taming_progress, 50);
+        assert_eq!(w.poison_of(target), Some(0));
+
+        // Slot 1 on a non-guardian essence is rejected without spending soul power.
+        assert!(matches!(
+            refusal(
+                w.cast_essence_active(ann, drop, 1, Some(target), 50, controlled_tick + 1)
+                    .err()
+                    .unwrap_or_else(|| panic!("slot 1 should fail"))
+            ),
+            DungeonRefusal::InvalidEssenceSlot { slot: 1, .. }
+        ));
+        assert_eq!(
+            w.explorer_progress(ann).map(|p| p.soul_power),
+            Ok(13),
+            "rejected cast spends nothing"
+        );
+
+        // Drift halves damage and applies minor recoil while still advancing taming.
+        let drift_tick = (11..200)
+            .find(|&t| essence_will_drift(ann, drop, 50, t))
+            .unwrap_or_else(|| panic!("expected drift tick"));
+        let hits_before = w.vitals_of(ann).map(|v| v.hits).unwrap_or(0);
+        let drifted = w
+            .cast_essence_active(ann, drop, 0, Some(target), 50, drift_tick)
+            .unwrap_or_else(|e| panic!("drift cast: {e}"));
+        assert!(drifted.drifted);
+        assert_eq!(drifted.damage, 3);
+        assert_eq!(drifted.recoil, 2);
+        assert_eq!(drifted.taming_progress, 100);
+        assert_eq!(w.vitals_of(ann).map(|v| v.hits), Ok(hits_before - 2));
+
+        // Fully tamed essence never drifts.
+        assert_eq!(essence_drift_chance(ESSENCE_TAMING_MAX), 0);
+        assert!(!essence_will_drift(
+            ann,
+            drop,
+            ESSENCE_TAMING_MAX,
+            drift_tick
+        ));
+
+        // Refused when explorer lacks enough soul power.
+        let id = w.lookup_id(ann).unwrap_or_else(|e| panic!("{e}"));
+        w.set_component(
+            ann,
+            id,
+            SnapshotComponent::ExplorerProgress(ExplorerProgress {
+                soul_power: 1,
+                ..ExplorerProgress::NEW
+            }),
+        );
+        assert!(matches!(
+            refusal(
+                w.cast_essence_active(ann, drop, 0, Some(target), 50, controlled_tick + 2)
+                    .err()
+                    .unwrap_or_else(|| panic!("short soul power should fail"))
+            ),
+            DungeonRefusal::SoulPowerShort {
+                needed: 2,
+                left: 1,
+                ..
+            }
+        ));
     }
 }

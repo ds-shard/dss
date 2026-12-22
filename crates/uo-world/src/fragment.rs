@@ -2,9 +2,9 @@
 //!
 //! Double-clicking a fragment stone the player carries spends one of its charges (a logged
 //! `InspectFragmentStone`) and reads the op-log of the ticks it reaches back to around where
-//! the player stands: who attacked, struck, felled, executed or revived whom, who hid, tamed,
-//! absorbed an essence or went through a portal, and who picked up or put down what. The
-//! reading goes to that player alone and is no part of the world, so a replay spends the
+//! the player stands: who attacked, struck, felled, executed or revived whom, who cast an
+//! essence, shoved or threw, who hid, tamed, absorbed an essence or went through a portal, and
+//! who picked up or put down what. The reading goes to that player alone and is no part of the world, so a replay spends the
 //! charge again and shows nothing.
 //!
 //! Where someone stood when it acted comes from the position facts in the stretch read: the
@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 
 use tracing::warn;
 use uo_db::LoggedOp;
-use uo_ecsr::{DropTarget, Fact, GameCommand, ItemRoot, SnapshotComponent};
+use uo_ecsr::{DropTarget, Fact, GameCommand, ItemRoot, PhysicalAction, SnapshotComponent};
 use uo_net::SessionId;
 use uo_types::{Facet, Point3D, Serial};
 
@@ -233,7 +233,7 @@ impl ShardState {
 
     /// A line for `command`, the entities it involves, and the tile it names, if it is one the
     /// stone shows.
-    fn describe(
+    pub(crate) fn describe(
         &self,
         command: &GameCommand,
         facet: Facet,
@@ -262,6 +262,34 @@ impl ShardState {
             } => (
                 format!("{} struck {}.", name(*attacker), name(*defender)),
                 vec![*attacker, *defender],
+                None,
+            ),
+            GameCommand::CastEssenceActive {
+                explorer, target, ..
+            } => (
+                match target {
+                    Some(target) => {
+                        format!("{} cast an essence at {}.", name(*explorer), name(*target))
+                    }
+                    None => format!("{} cast an essence.", name(*explorer)),
+                },
+                target.iter().copied().chain([*explorer]).collect(),
+                None,
+            ),
+            GameCommand::PerformAction {
+                actor,
+                action: PhysicalAction::Shove { target, .. },
+            } => (
+                format!("{} shoved {}.", name(*actor), name(*target)),
+                vec![*actor, *target],
+                None,
+            ),
+            GameCommand::PerformAction {
+                actor,
+                action: PhysicalAction::Throw { target, .. },
+            } => (
+                format!("{} threw {}.", name(*actor), name(*target)),
+                vec![*actor, *target],
                 None,
             ),
             GameCommand::KnockoutMobile {

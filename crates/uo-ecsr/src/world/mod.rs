@@ -1,5 +1,6 @@
 //! Flecs v4 world wrapper implementing Not-a-Tree relational RPG operations and Serial indexing.
 
+mod body_scale;
 mod characters;
 mod chronicle;
 mod combat;
@@ -17,6 +18,7 @@ mod mirror;
 mod mobiles;
 mod observers;
 mod persistence;
+mod physical_verbs;
 mod prefabs;
 mod queries;
 mod skills;
@@ -26,9 +28,18 @@ use entities::{
     TAG_RELATIONS, add_relation_with_data, has_relation, relation_target, remove_owned_component,
     remove_relation, validate_relation_data,
 };
+pub use essences::{
+    ESSENCE_CAST_COOLDOWN_TICKS, ESSENCE_CAST_RANGE, ESSENCE_CAST_TAMING_GAIN, EssenceCastOutcome,
+    EssencePassiveBonus, essence_active_is_utility, essence_cast_soul_cost, essence_drift_chance,
+    essence_will_drift,
+};
 pub use explorers::{DungeonRefusal, KnockoutOutcome};
 pub use labyrinth::{BLUE_PORTAL_HUE, LabyrinthStart, PORTAL_GRAPHIC, RED_PORTAL_HUE, floor_facet};
 use persistence::{apply_components, owned_components};
+pub use physical_verbs::{
+    BASE_MOBILE_WEIGHT, SCRUTINIZE_MAX_RANGE, ScrutinyReport, ShoveOutcome, THROW_BASE_RANGE,
+    THROW_MAX_RANGE, ThrowOutcome, hp_band, throw_impact_intensity,
+};
 use prefabs::checked_prefab_definition;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -43,14 +54,14 @@ use crate::command::{
     DocumentPlacement, ItemMade, NewStack, SocialRelation, TradeSide, UnitsTaken,
 };
 use crate::components::{
-    AlliedWith, Amount, AuthoritySeal, BackedBy, Body, ChronicleEntry, ClaimRecord, Collective,
-    CollectiveMember, CollectiveRole, CollectiveTag, ContainedIn, ControlledBy, Creature, Crisis,
-    CrisisStage, CrisisTag, Dead, EntangledWith, EquipSlot, EquippedBy, Facing, HUNGER_MAX, HeldBy,
-    Hidden, HostileTo, Hue, Hunger, InFacet, IssuedBy, ItemTag, Knows, LiftOrigin, MaterialProps,
-    MaterialState, MemberOf, Mind, MindTier, MirrorPhase, MirrorSpirit, MobileTag, Murders, Name,
-    OPINION_MAX, OPINION_MIN, Opinion, Owes, POISON_LEVEL_MAX, PetOrder, PlayerCharacter, Poisoned,
-    Position, RiddenBy, SerialComponent, Skills, StatLocks, Stats, Targeting, TerrainMark,
-    TradesWith, Vitals, WarMode, Weight, mount_item,
+    AlliedWith, Amount, AuthoritySeal, BackedBy, Body, BodyScale, ChronicleEntry, ClaimRecord,
+    Collective, CollectiveMember, CollectiveRole, CollectiveTag, ContainedIn, ControlledBy,
+    Creature, Crisis, CrisisStage, CrisisTag, Dead, EntangledWith, EquipSlot, EquippedBy, Facing,
+    HUNGER_MAX, HeldBy, Hidden, HostileTo, Hue, Hunger, InFacet, IssuedBy, ItemTag, Knows,
+    LiftOrigin, MaterialProps, MaterialState, MemberOf, Mind, MindTier, MirrorPhase, MirrorSpirit,
+    MobileTag, Murders, Name, OPINION_MAX, OPINION_MIN, Opinion, Owes, POISON_LEVEL_MAX, PetOrder,
+    PlayerCharacter, Poisoned, Position, RiddenBy, SerialComponent, Skills, StatLocks, Stats,
+    Targeting, TerrainMark, TradesWith, Vitals, WarMode, Weight, mount_item,
 };
 use crate::fact::{ComponentKind, Fact};
 use crate::snapshot::{
@@ -267,6 +278,9 @@ pub enum EcsrError {
     /// Only a rider dismounts (RFC-0032).
     #[error("{0} rides nothing")]
     NotRiding(Serial),
+    /// A mobile with `BodyScale > 135` cannot enter a narrow passage (RFC-0040, RFC-0041 §1).
+    #[error("{0} is too large to enter a narrow passage")]
+    NarrowPassageBlocked(Serial),
     /// A Dungeon-and-Stone change the world refuses (RFC-0033).
     #[error(transparent)]
     Dungeon(#[from] DungeonRefusal),
@@ -533,6 +547,8 @@ pub struct MobileSnapshot {
     pub hidden: bool,
     /// Poisoned (see [`EcsrWorld::poison_of`]).
     pub poisoned: bool,
+    /// Visual and physical body scale percentage (`50..=250`, default `100`; RFC-0041 §1).
+    pub body_scale: u16,
 }
 
 /// An item a mobile wears, for the wire (`0x2E`).
@@ -639,7 +655,7 @@ pub struct GroundItemSnapshot {
 /// Components only an instance can have, never a prefab: where it is, who plays it, how
 /// many units its stack holds, dynamic material state, ground marks, and entity-specific
 /// claim/seal records.
-const INSTANCE_ONLY: [ComponentKind; 25] = [
+const INSTANCE_ONLY: [ComponentKind; 26] = [
     ComponentKind::Position,
     ComponentKind::EquipSlot,
     ComponentKind::LiftOrigin,
@@ -665,6 +681,7 @@ const INSTANCE_ONLY: [ComponentKind; 25] = [
     ComponentKind::CycleEntry,
     ComponentKind::EssenceDrop,
     ComponentKind::FragmentStone,
+    ComponentKind::NarrowPassage,
 ];
 
 /// What an item type may own: the look its items share (RFC-0021), and the grade of a magic

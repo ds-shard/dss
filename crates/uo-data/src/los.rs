@@ -64,7 +64,7 @@ impl ClientData {
 }
 
 /// Every point of the 3D Bresenham line from `start` to `end`, both included.
-fn bresenham_3d(start: (i32, i32, i32), end: (i32, i32, i32)) -> Vec<(i32, i32, i32)> {
+pub(crate) fn bresenham_3d(start: (i32, i32, i32), end: (i32, i32, i32)) -> Vec<(i32, i32, i32)> {
     let (mut x, mut y, mut z) = start;
     let (dx, dy, dz) = (end.0 - x, end.1 - y, end.2 - z);
     let (ax, ay, az) = (dx.abs() * 2, dy.abs() * 2, dz.abs() * 2);

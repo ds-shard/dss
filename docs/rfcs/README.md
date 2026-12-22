@@ -56,3 +56,6 @@ If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same
 | [0036](0036-clients-served.md) | The Shard Serves ClassicUO and GUO, from Client 7.0.18 | Accepted |
 | [0037](0037-answer-archive-and-borrowed-minds.md) | The Answer Archive: Keeping Every Model Call and Letting Lesser Minds Reuse It | Proposed |
 | [0038](0038-knowledge-gossip-and-names.md) | Knowledge, Gossip, Witnessed Crime and Names You Learn | Proposed |
+| [0039](0039-github-projects-issue-workflow.md) | Unified GitHub Projects v2 Workflow Across Server and Client | Accepted |
+| [0040](0040-declarative-dungeons-and-procedural-regeneration.md) | Declarative Maps, Deterministic Dungeon Synthesis and Procedural Regeneration (pt-BR) | Accepted |
+| [0041](0041-embodied-senses-scale-and-physical-verbs.md) | Embodied Scale, Authoritative Senses and Universal Physical Verbs (pt-BR) | Accepted |

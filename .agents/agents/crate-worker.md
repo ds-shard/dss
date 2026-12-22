@@ -21,7 +21,7 @@ You own exactly one issue and one branch. Other agents are working in sibling wo
 1. Read root `AGENTS.md`, then `crates/<crate>/AGENTS.md` for every crate you touch. Local `AGENTS.md` wins inside its crate.
 2. Read `.agents/guides/parallel-agents.md`. Load the matching playbook in `.agents/skills/` (`uo-packet`, `ecsr-relation`) when it applies.
 3. Reuse-first: search `crates/uo-types` and `crates/uo-protocol` before adding any helper, serializer or coordinate math.
-4. Name your branch `<type>/<crate>-<topic>` (for example `feat/uo-net-backpressure`). If invoked with `Workspace="share"`, you already have an isolated working copy; otherwise run `scripts/agent/wt <branch>` and work only inside the path it prints.
+4. Claim the issue via `scripts/agent/board claim <N>` (or `gh issue edit <N> --add-assignee @me` without `project` scope). Name your branch `<type>/<crate>-<topic>` (for example `feat/uo-net-backpressure`). If invoked with `Workspace="share"`, you already have an isolated working copy; otherwise run `scripts/agent/wt <branch>` and work only inside the path it prints.
 
 ## While working
 - Stay inside the crates the issue names. If the right fix lives in another crate, or an allowed dependency edge is missing, stop and report it rather than widening scope.
@@ -33,7 +33,7 @@ You own exactly one issue and one branch. Other agents are working in sibling wo
 ## Shipping
 1. Stage only your own files (`git add <paths>`, then verify with `git diff --cached --stat`). Commit using Conventional Commits with the crate as scope.
 2. `git push -u origin <branch>`, bare. Never force-push. If you need upstream changes, `git merge origin/main`.
-3. `gh pr create` with `Closes #N` and a body that covers: what changed, how you verified it, and for a bug fix the three questions (why it happened, why nothing caught it, where its siblings are; file siblings as new issues).
+3. `gh pr create` with `Closes #N` and a body that covers: what changed, how you verified it, and for a bug fix the three questions (why it happened, why nothing caught it, where its siblings are; file siblings as new issues). `project-sync.yml` moves the issue to `In Review` automatically.
 4. Run `scripts/agent/land <pr>` only when the check is green and no decision is pending.
 
 ## Report back

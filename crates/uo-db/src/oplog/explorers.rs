@@ -87,6 +87,15 @@ struct EnlistExplorerJson {
     result: String,
 }
 
+/// `{"explorer": "0x00000001", "amount": 10, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RestoreSoulPowerJson {
+    explorer: String,
+    amount: u16,
+    result: String,
+}
+
 /// The payload of an explorer command, `result` being its stored outcome.
 pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Result<Vec<u8>> {
     match command {
@@ -104,6 +113,13 @@ pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Resul
             mobile: mobile.to_string(),
             result,
         }),
+        GameCommand::RestoreSoulPower { explorer, amount } => {
+            serde_json::to_vec(&RestoreSoulPowerJson {
+                explorer: explorer.to_string(),
+                amount: *amount,
+                result,
+            })
+        }
         GameCommand::ReviveDowned { mobile, rescuer } => serde_json::to_vec(&ReviveDownedJson {
             mobile: mobile.to_string(),
             rescuer: rescuer.to_string(),
@@ -247,6 +263,14 @@ pub(super) fn decode(
             let json: EnlistExplorerJson = parse_payload(payload, context)?;
             let command = GameCommand::EnlistExplorer {
                 mobile: serial(&json.mobile)?,
+            };
+            (command, json.result)
+        }
+        CommandKind::RestoreSoulPower => {
+            let json: RestoreSoulPowerJson = parse_payload(payload, context)?;
+            let command = GameCommand::RestoreSoulPower {
+                explorer: serial(&json.explorer)?,
+                amount: json.amount,
             };
             (command, json.result)
         }

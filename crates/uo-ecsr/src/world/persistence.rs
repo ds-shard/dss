@@ -3,8 +3,8 @@
 use super::*;
 use crate::components::{
     AbsorbedEssence, CycleEntry, Downed, EssenceDrop, EssenceProps, ExecuteCooldown,
-    ExplorerProgress, FloorRule, FragmentStone, LabyrinthCycle, MagicStone, Permadead, PortalGate,
-    SpeciesKills,
+    ExplorerProgress, FloorRule, FragmentStone, LabyrinthCycle, MagicStone, NarrowPassage,
+    Permadead, PortalGate, SpeciesKills,
 };
 
 impl EcsrWorld {
@@ -239,6 +239,8 @@ pub(super) fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(EssenceDrop);
     owned!(MagicStone);
     owned!(FragmentStone);
+    owned!(BodyScale);
+    owned!(NarrowPassage);
     if view.owns(<Skills>::id())
         && let Some(value) = view.try_get::<&Skills>(|c| *c)
     {
@@ -381,6 +383,12 @@ pub(super) fn apply_components(view: EntityView<'_>, components: &[SnapshotCompo
                 view.set(c);
             }
             SnapshotComponent::FragmentStone(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::BodyScale(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::NarrowPassage(c) => {
                 view.set(c);
             }
         };

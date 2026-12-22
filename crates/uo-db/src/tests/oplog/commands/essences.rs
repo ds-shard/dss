@@ -85,6 +85,23 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
+                GameCommand::CastEssenceActive {
+                    explorer,
+                    essence,
+                    active_slot: 0,
+                    target: Some(Serial::new(3)),
+                    taming_delta: 50,
+                },
+                Ok(()),
+            ),
+            kind: 326,
+            payload: concat!(
+                r#"{"explorer":"0x00000001","essence":"0x40000002","active_slot":0,"#,
+                r#""target":"0x00000003","taming_delta":50,"result":"ok"}"#
+            ),
+        },
+        Case {
+            record: record(
                 GameCommand::InspectFragmentStone {
                     mobile: explorer,
                     stone: essence,
