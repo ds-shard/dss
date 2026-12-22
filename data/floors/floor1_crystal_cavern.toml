@@ -1,0 +1,208 @@
+# Labyrinth Floor 1 — Crystal Cavern (RFC-0040, RFC-0033 §1 & §3.3)
+#
+# Declarative BIM-lite floor manifest. Macro-cartography (anchor spaces) stays fixed
+# across cycles while corridors, toggleable openings, and portal slots regenerate
+# deterministically from `(SYNTH_SCHEMA_VERSION, manifest_hash, cycle_seed, echo_hash)`.
+#
+# Note on anchor `stamp` fields: the current parser hashes each `stamp` identifier string
+# verbatim into `manifest_hash` (external stamp files are not yet loaded by `uo-data`).
+#
+# Note on opening `material` names: stored as semantic tags for simulation crates to map
+# to `MaterialProps` (`chemistry.rs`).
+
+floor_id = "crystal_cavern"
+reset_mode = "cyclic_regeneration"
+dimensions = [512, 512]
+
+# ---------------------------------------------------------------------------
+# Fixed Anchor Spaces (IfcSpace equivalent)
+# Elevations stay within [-2, 0] (total span == MAX_STEP_HEIGHT = 2) so crossing spoke and
+# ring corridors can never create an unwalkable Z cliff under any cycle seed.
+# ---------------------------------------------------------------------------
+
+[spaces.monument_hall]
+x = 224
+y = 224
+z = 0
+width = 64
+height = 64
+stamp = "monument_v1"
+base_light = 8
+acoustics_permille = 800
+base_miasma = 0
+owner_tag = "crown_wardens"
+
+[spaces.north_goblins]
+x = 224
+y = 48
+z = 0
+width = 64
+height = 64
+stamp = "goblin_warren_v1"
+base_light = 16
+acoustics_permille = 600
+base_miasma = 15
+owner_tag = "goblin_pack"
+
+[spaces.east_bladewolves]
+x = 400
+y = 216
+z = 0
+width = 64
+height = 80
+stamp = "bladewolf_den_v1"
+base_light = 18
+acoustics_permille = 750
+base_miasma = 20
+owner_tag = "bladewolf_pack"
+
+[spaces.south_ghouls]
+x = 224
+y = 400
+z = -2
+width = 64
+height = 64
+stamp = "ghoul_crypt_v1"
+base_light = 22
+acoustics_permille = 450
+base_miasma = 60
+owner_tag = "ghoul_brood"
+
+[spaces.west_gnomes]
+x = 48
+y = 224
+z = -2
+width = 64
+height = 64
+stamp = "gnome_hollow_v1"
+base_light = 14
+acoustics_permille = 350
+base_miasma = 35
+owner_tag = "gnome_conclave"
+
+# ---------------------------------------------------------------------------
+# Semantic Openings / Boundaries (IfcWall / IfcDoor equivalent)
+# Width <= 2 marks a NarrowPassage restricting BodyScale > 135% (RFC-0041).
+# ---------------------------------------------------------------------------
+
+# Cardinal spokes from monument_hall
+[[openings]]
+id = "west_shortcut"
+from = "monument_hall"
+to = "west_gnomes"
+kind = "tunnel"
+material = "stone"
+width = 2
+sound_transmission_permille = 250
+state_pool = ["open", "collapsed", "flooded_miasma"]
+
+[[openings]]
+id = "north_gallery"
+from = "monument_hall"
+to = "north_goblins"
+kind = "tunnel"
+material = "stone"
+width = 3
+sound_transmission_permille = 500
+state_pool = ["open", "flooded_miasma"]
+
+[[openings]]
+id = "east_grate_run"
+from = "monument_hall"
+to = "east_bladewolves"
+kind = "grate"
+material = "iron"
+width = 4
+sound_transmission_permille = 900
+state_pool = ["open", "collapsed"]
+
+[[openings]]
+id = "south_crypt_door"
+from = "monument_hall"
+to = "south_ghouls"
+kind = "door"
+material = "wood"
+width = 3
+sound_transmission_permille = 400
+state_pool = ["open", "collapsed", "flooded_miasma"]
+
+# Outer ring tunnels for anthill loops and collapse resilience
+[[openings]]
+id = "nw_fissure"
+from = "west_gnomes"
+to = "north_goblins"
+kind = "breakable_wall"
+material = "stone"
+width = 2
+sound_transmission_permille = 200
+state_pool = ["open", "collapsed"]
+
+[[openings]]
+id = "ne_watch_tunnel"
+from = "north_goblins"
+to = "east_bladewolves"
+kind = "tunnel"
+material = "stone"
+width = 4
+sound_transmission_permille = 550
+state_pool = ["open", "collapsed", "flooded_miasma"]
+
+[[openings]]
+id = "se_bone_crawl"
+from = "east_bladewolves"
+to = "south_ghouls"
+kind = "tunnel"
+material = "stone"
+width = 2
+sound_transmission_permille = 350
+state_pool = ["open", "flooded_miasma"]
+
+[[openings]]
+id = "sw_miasma_drain"
+from = "south_ghouls"
+to = "west_gnomes"
+kind = "grate"
+material = "iron"
+width = 1
+sound_transmission_permille = 850
+state_pool = ["open", "flooded_miasma", "collapsed"]
+
+# ---------------------------------------------------------------------------
+# Portal Slots (one candidate group per declared space)
+# Coordinates sit inside each anchor space at its exact floor Z.
+# ---------------------------------------------------------------------------
+
+# Monument hall: descent / rift portal candidates
+[[portal_slots]]
+zone = "monument_hall"
+candidates = [[240, 240, 0], [272, 240, 0], [240, 272, 0], [272, 272, 0]]
+
+# Cardinal enclaves: Blue/Red arrival & secondary descent candidates
+[[portal_slots]]
+zone = "north_goblins"
+candidates = [[240, 64, 0], [256, 80, 0], [272, 96, 0]]
+
+[[portal_slots]]
+zone = "east_bladewolves"
+candidates = [[416, 232, 0], [432, 256, 0], [448, 280, 0]]
+
+[[portal_slots]]
+zone = "south_ghouls"
+candidates = [[240, 416, -2], [256, 432, -2], [272, 448, -2]]
+
+[[portal_slots]]
+zone = "west_gnomes"
+candidates = [[64, 240, -2], [80, 256, -2], [96, 272, -2]]
+
+# ---------------------------------------------------------------------------
+# Corridor Grammar (anthill branching around fixed anchors)
+# ---------------------------------------------------------------------------
+
+[corridors]
+branching_density_permille = 650
+min_width = 3
+max_width = 5
+narrow_width = 2
+narrow_passage_ratio_permille = 250
+shortcut_count = 3
+trap_density_permille = 150
