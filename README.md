@@ -68,6 +68,20 @@ echo 'new-secret' | cargo run -p uo-server -- --db-path world.db --reset-passwor
 
 For automated testers (the headless clients of notatree-cuo RFC-0002), a config with a `[test]` table makes a **test shard**: loopback only, a fresh database (a temporary one unless `db_path` names a file that does not exist yet), only the accounts listed under `[[test.accounts]]`, each made at boot with its characters, and the whole op-log kept. See the end of `uo-server.example.toml`.
 
+### Play Rafdonia with a client
+
+With `--rafdonia <seed>` the shard grows the island of Rafdonia as facet 0, which a client's own map files show as open sea. `--export-maps` writes the island's map files, and `files_override.txt` with their paths, into a folder of their own:
+
+```bash
+cargo build --release -p uo-server && server="$PWD/target/release/uo-server"
+UO="/path/to/Ultima Online Classic"   # your client install: only read, never written
+mkdir ~/rafdonia && cd ~/rafdonia     # an empty folder, outside the install
+"$server" --export-maps maps --data-dir "$UO" --rafdonia 24301   # 180 MB, once per seed
+"$server" --data-dir "$UO" --rafdonia 24301                      # the same seed
+```
+
+Then start the client with that list. GUO takes `--files-override ~/rafdonia/maps/files_override.txt`. ClassicUO takes `-filesoverride ~/rafdonia/maps/files_override.txt`, or `"files_override": "/home/you/rafdonia/maps/files_override.txt"` in its `settings.json`. Connect as above: a new character stands on the Dimensional Plaza. Take the list out again to play on a shard with the stock maps.
+
 ### Client & Agent One-Liners (after `cargo run -p uo-server ...`)
 
 ```bash

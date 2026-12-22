@@ -455,7 +455,7 @@ impl RafdoniaTerrain {
     fn tile(&self, x: u16, y: u16) -> (LandCell, Option<StaticTile>) {
         let (lx, ly) = self.local(x, y);
         let (fx, fy) = (u64::from(x), u64::from(y));
-        let variant = (hash(self.seed, SALT_VARIANT, fx, fy) & 3) as usize;
+        let variant = self.variant(x, y);
         let roll = hash(self.seed, SALT_SCATTER, fx, fy) % 1000;
         let pick = (hash(self.seed, SALT_PICK, fx, fy) & 3) as usize;
         let base = self.base_zone(lx, ly);
@@ -510,6 +510,20 @@ impl RafdoniaTerrain {
         (land, placed.map(|id| item(id, z)))
     }
 
+    /// Which of a palette's four ids facet tile `(x, y)` shows.
+    fn variant(&self, x: u16, y: u16) -> usize {
+        (hash(self.seed, SALT_VARIANT, u64::from(x), u64::from(y)) & 3) as usize
+    }
+
+    /// Whether the block at facet tile `(ox, oy)` lies off the island's square, where every
+    /// tile is open sea with nothing on it. Four fifths of a facet of Felucca's size are, and
+    /// blocks there skip the island's noise. The square starts and ends on block borders, so
+    /// no block is half in it.
+    fn is_open_sea(&self, ox: u16, oy: u16) -> bool {
+        let (lx, ly) = self.local(ox, oy);
+        !in_island(lx, ly)
+    }
+
     fn check(&self, pos: BlockPos) -> Result<(u16, u16), DataError> {
         if !self.contains_block(pos) {
             return Err(block_out_of_range(self, pos));
@@ -537,16 +551,27 @@ impl TerrainSource for RafdoniaTerrain {
 
     fn land_block(&self, pos: BlockPos) -> Result<LandBlock, DataError> {
         let (ox, oy) = self.check(pos)?;
+        let open_sea = self.is_open_sea(ox, oy);
         let mut cells = [LandCell::ZERO; LAND_CELLS];
         for (index, cell) in cells.iter_mut().enumerate() {
-            let (lx, ly) = (index as u16 % 8, index as u16 / 8);
-            *cell = self.tile(ox + lx, oy + ly).0;
+            let (x, y) = (ox + index as u16 % 8, oy + index as u16 / 8);
+            *cell = if open_sea {
+                LandCell {
+                    id: palette::WATER[self.variant(x, y)],
+                    z: WATER_Z,
+                }
+            } else {
+                self.tile(x, y).0
+            };
         }
         Ok(LandBlock { header: 0, cells })
     }
 
     fn static_block(&self, pos: BlockPos) -> Result<Vec<StaticTile>, DataError> {
         let (ox, oy) = self.check(pos)?;
+        if self.is_open_sea(ox, oy) {
+            return Ok(Vec::new());
+        }
         Ok((0..LAND_CELLS as u16)
             .filter_map(|index| self.tile(ox + index % 8, oy + index / 8).1)
             .collect())
