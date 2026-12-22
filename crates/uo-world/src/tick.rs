@@ -196,6 +196,7 @@ impl ShardState {
             match event {
                 ShardEvent::Net(event) => self.handle_event(event).await,
                 ShardEvent::Password(check) => self.handle_password_check(check).await,
+                ShardEvent::Reading(reading) => self.show_reading(*reading).await,
             }
         }
         self.metrics.lap("events", &mut lap);
@@ -240,6 +241,7 @@ impl ShardState {
         self.metrics.lap("planned", &mut lap);
         self.tick += 1;
         self.flush_tick();
+        self.start_readings();
         self.metrics.lap("oplog", &mut lap);
         self.metrics.finish_tick(start);
     }
@@ -332,6 +334,9 @@ pub(crate) async fn run_shard_loop(
                 }
             }
             Some(check) = state.checks_rx.recv() => state.enqueue_check(check),
+            Some(reading) = state.readings.done_rx.recv() => {
+                state.push_event(ShardEvent::Reading(Box::new(reading)));
+            }
             _ = autosave.tick(), if state.db.is_some() => {
                 let started = std::time::Instant::now();
                 if state.save_world() {

@@ -1784,6 +1784,31 @@ fn read_ops(
     filter: OpFilter,
     through_tick: Option<u64>,
 ) -> Result<Vec<LoggedOp>, DbError> {
+    let mut ops = Vec::new();
+    visit_ops(conn, branch, op_id, filter, through_tick, |op| ops.push(op))?;
+    Ok(ops)
+}
+
+/// Hands every row of `branch` after the op with id `op_id` to `visit`, decoded, in log order,
+/// without keeping them.
+pub(crate) fn visit_all_ops(
+    conn: &Connection,
+    branch: i64,
+    op_id: u64,
+    visit: impl FnMut(LoggedOp),
+) -> Result<(), DbError> {
+    visit_ops(conn, branch, op_id, OpFilter::All, None, visit)
+}
+
+/// [`read_ops`], one op at a time.
+fn visit_ops(
+    conn: &Connection,
+    branch: i64,
+    op_id: u64,
+    filter: OpFilter,
+    through_tick: Option<u64>,
+    mut visit: impl FnMut(LoggedOp),
+) -> Result<(), DbError> {
     let (min_kind, max_kind) = filter.kinds();
     let max_tick = through_tick.map_or(Ok(i64::MAX), |tick| to_sql_int(tick, "tick"))?;
     let mut stmt = conn.prepare(
@@ -1797,7 +1822,6 @@ fn read_ops(
         max_kind,
         max_tick
     ])?;
-    let mut ops = Vec::new();
     while let Some(row) = rows.next()? {
         let raw_id: i64 = row.get(0)?;
         let context = OpContext(raw_id);
@@ -1805,7 +1829,7 @@ fn read_ops(
         let (tick, seq) = read_position(row, context)?;
         let kind: i64 = row.get(3)?;
         let payload: Vec<u8> = row.get(4)?;
-        ops.push(if kind >= FIRST_COMMAND_KIND {
+        visit(if kind >= FIRST_COMMAND_KIND {
             LoggedOp::Command(LoggedCommand {
                 id,
                 tick,
@@ -1823,7 +1847,7 @@ fn read_ops(
             })
         });
     }
-    Ok(ops)
+    Ok(())
 }
 
 /// Reads the `tick` (column 1) and `seq` (column 2) of an `ops` row.

@@ -16,6 +16,7 @@ use uo_types::{Capabilities, ClientVersion, MoveSequence, Serial};
 use crate::accounts::{PasswordCheck, PasswordDigest};
 use crate::config::ShardConfig;
 use crate::creatures::Wander;
+use crate::fragment::{Reading, Readings};
 use crate::login_guard::LoginGuard;
 use crate::metrics::ShardMetrics;
 use crate::minds::{
@@ -42,7 +43,6 @@ impl SessionMobiles {
         self.0.insert(serial);
     }
 
-    #[cfg(test)]
     pub(crate) fn contains(&self, serial: &Serial) -> bool {
         self.0.contains(serial)
     }
@@ -165,6 +165,8 @@ pub(crate) enum ShardEvent {
     Net(NetEvent),
     /// A password check that finished off the loop.
     Password(PasswordCheck),
+    /// A fragment stone's reading of the op-log that finished off the loop.
+    Reading(Box<Reading>),
 }
 
 /// What the shard loop starts from: the database (if any), the world built on the shard
@@ -207,6 +209,8 @@ pub(crate) struct ShardState {
     /// Where finished password checks are sent; the loop owns the receiver.
     pub(crate) checks_tx: mpsc::UnboundedSender<PasswordCheck>,
     pub(crate) checks_rx: mpsc::UnboundedReceiver<PasswordCheck>,
+    /// The fragment stones being read (RFC-0033 §3.2).
+    pub(crate) readings: Readings,
     /// Limits on password checks and account creation (RFC-0012).
     pub(crate) login_guard: LoginGuard,
     /// Where each creature is walking to (RFC-0019). Not world state: never saved or logged.
@@ -360,6 +364,7 @@ impl ShardState {
             online_accounts: BTreeMap::new(),
             checks_tx,
             checks_rx,
+            readings: Readings::default(),
             login_guard: LoginGuard::default(),
             wander: Wander::default(),
             combat: combat::Combat::default(),

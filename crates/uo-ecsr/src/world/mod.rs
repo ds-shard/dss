@@ -323,6 +323,8 @@ pub const MAX_SEAL_QUALITY: u16 = 1000;
 
 /// The graphic of a corpse (RFC-0023); its amount is the body of the mobile that fell.
 pub const CORPSE_GRAPHIC: u16 = 0x2006;
+/// What the name of a corpse starts with; the name of the fallen follows it.
+pub const CORPSE_NAME_PREFIX: &str = "corpse of ";
 /// The graphic of the robe a ghost wears (RFC-0023).
 pub const DEATH_ROBE_GRAPHIC: u16 = 0x204E;
 /// The ghost body of a male character.

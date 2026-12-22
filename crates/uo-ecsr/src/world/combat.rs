@@ -209,7 +209,7 @@ impl EcsrWorld {
             }
         }
         let corpse = self.spawn_item(
-            format!("corpse of {}", fallen.name),
+            format!("{CORPSE_NAME_PREFIX}{}", fallen.name),
             None,
             Some(CORPSE_GRAPHIC),
         )?;
