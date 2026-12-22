@@ -8,7 +8,7 @@
 //!
 //! What it leaves on the ground (ash, a scorch, a puddle, oil, salt) is shown to whoever is there
 //! when it is laid (RFC-0043 §7), and miasma residue to nobody then: it spreads tile by tile and
-//! is gone within 12 ticks. Whoever comes into view of any mark is shown it as any ground item.
+//! is soon gone. Whoever comes into view of any mark is shown it as any ground item.
 //!
 //! What a destroyed container held is not destroyed with it. It is left in the container that one
 //! lay in or, when it lay in none, on the ground below. A client that removes a container removes
