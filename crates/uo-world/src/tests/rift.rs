@@ -161,6 +161,7 @@ async fn an_offering_opens_the_citadel_and_its_guardian_closes_it() -> Result<()
             amount: None,
         })
         .map_err(|e| format!("{e:?}"))?;
+    stow(&mut state, ann, taken)?;
     state.run_tick(0.05).await;
     let back = state
         .world
@@ -271,6 +272,20 @@ async fn slay(state: &mut ShardState, ann: Serial) -> Result<Point3D, String> {
     fallen.map(|m| m.pos).map_err(|e| e.to_string())
 }
 
+/// Ann puts what she holds in her backpack.
+fn stow(state: &mut ShardState, ann: Serial, item: Serial) -> Result<(), String> {
+    let (pack, _) = state.backpack_of(ann).ok_or("a backpack")?;
+    let stow = GameCommand::DropItem {
+        mobile: ann,
+        item,
+        target: uo_ecsr::DropTarget::Container {
+            container: pack,
+            pos: None,
+        },
+    };
+    run(state, stow).map(|_| ())
+}
+
 /// The essence lying on the ground at `pos`.
 fn essence_at(state: &ShardState, pos: Point3D) -> Option<Serial> {
     let floor = uo_ecsr::floor_facet(1)?;
@@ -341,8 +356,14 @@ async fn the_citadel_waits_for_its_essence_to_be_taken() -> Result<(), String> {
         },
     )?;
     state.run_tick(0.05).await;
+    assert_eq!(
+        stands(&state, ann),
+        Some(CITADEL),
+        "her pack may refuse it, and it would fall back here"
+    );
+    stow(&mut state, ann, essence)?;
+    state.run_tick(0.05).await;
     assert_eq!(stands(&state, ann), Some(FLOOR1_HOME), "back, with it");
-    assert_eq!(state.world.held_item(ann), Some(essence));
     assert_eq!(stands(&state, bob), waiting, "nobody else moved");
     Ok(())
 }
@@ -386,16 +407,9 @@ async fn each_rift_raises_the_citadel_anew() -> Result<(), String> {
     };
     run(&mut state, lift)?;
     state.run_tick(0.05).await;
+    stow(&mut state, ann, essence)?;
+    state.run_tick(0.05).await;
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
-    let drop = GameCommand::DropItem {
-        mobile: ann,
-        item: essence,
-        target: uo_ecsr::DropTarget::Ground {
-            facet: floor,
-            pos: FLOOR1_HOME,
-        },
-    };
-    run(&mut state, drop)?;
     let (pack, _) = state.backpack_of(ann).ok_or("a backpack")?;
     let more = GameCommand::SpawnItemIn {
         item_type: MAGIC_STONE.to_string(),
@@ -459,5 +473,35 @@ async fn the_monument_stays_where_it_stands() -> Result<(), String> {
     let at = Point3D::new(MONUMENT_AT.x, MONUMENT_AT.y + 1, MONUMENT_AT.z);
     let throw = state.world.throw_target(ann, monument, at, state.tick);
     assert!(throw.is_err(), "nor throws it");
+    Ok(())
+}
+
+/// While whoever slew the Castellan is still in the citadel, the monument takes no offering: a
+/// new rift would raise the next guardian over them and shut them in with it.
+#[tokio::test]
+async fn no_rift_opens_over_the_visitors_of_the_last() -> Result<(), String> {
+    let (mut state, mut rx, ann, bob, _) = offered().await?;
+    enter(&mut state, ann).await?;
+    slay(&mut state, ann).await?;
+    state.ensure_backpack(bob);
+    let (pack, _) = state.backpack_of(bob).ok_or("a backpack")?;
+    let stones = GameCommand::SpawnItemIn {
+        item_type: MAGIC_STONE.to_string(),
+        container: pack,
+        at: Point3D::new(60, 80, 0),
+        amount: 200,
+        hue: None,
+    };
+    let stones = run(&mut state, stones)?.ok_or("stones")?;
+    sent(&mut rx);
+    state.hear_monument(bob, "offer").await;
+    assert_eq!(open_rift(&state), None);
+    assert_eq!(guardian(&state), None);
+    let kept = state.world.item_stack(stones).map(|s| s.amount);
+    assert_eq!(kept, Ok(200), "nothing taken");
+    assert!(
+        sent(&mut rx).iter().any(|(to, _)| *to == BOB),
+        "and he hears why"
+    );
     Ok(())
 }

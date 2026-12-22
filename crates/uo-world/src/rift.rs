@@ -3,11 +3,11 @@
 //! stones. A rift opens beside the monument (`OpenRift`), and the citadel's six blood knights
 //! and its guardian, the Bloody Castellan, rise in a corner of the same floor. When the
 //! Castellan dies its Guardian Essence lies where it fell and the rift closes (`CloseRift`);
-//! once the essence is taken, or fades, everyone in the citadel is sent back to the monument.
-//! The floor's expulsion closes it too.
+//! once the essence is in someone's pack, or fades, everyone in the citadel is sent back to the
+//! monument, and only then does it take another offering. The floor's expulsion closes it too.
 //!
 //! The planner keeps nothing: that a citadel is over is read from the world (no rift stands
-//! open, and no essence lies there), so a restart or a late login changes nothing.
+//! open, and no essence waits there), so a restart or a late login changes nothing.
 //!
 //! The numbers are Clara's (2026-12-21): the offering, the knights' 80 hits and the guardian's
 //! 600. The citadel borrows a corner of the first floor's map (Skara Brae, on Trammel's map)
@@ -24,6 +24,7 @@ use crate::creatures::{self, CreatureSpawn, MAX_SPAWNS_PER_TICK};
 use crate::floor1::{ESSENCE_FADE_TICKS, FLOOR1_HOME};
 use crate::items::ItemType;
 use crate::npcs;
+use crate::portals::Leaving;
 use crate::state::ShardState;
 
 /// Magic stones the monument takes to open a rift.
@@ -130,7 +131,8 @@ impl ShardState {
     }
 
     /// "offer" said by an explorer by the monument: with the offering in its pack, the stones
-    /// go and the rift opens; short of it, or with a rift already open, it hears why.
+    /// go and the rift opens; short of it, with a rift already open or with someone still in the
+    /// citadel of the last, it hears why.
     pub(crate) async fn hear_monument(&mut self, explorer: Serial, text: &str) {
         if !npcs::says(text, "offer") || !self.world.is_explorer(explorer) {
             return;
@@ -150,6 +152,13 @@ impl ShardState {
             .any(|(_, gate)| gate.kind == PortalKind::Rift)
         {
             self.tell_mobile(explorer, "A rift already stands open.")
+                .await;
+            return;
+        }
+        // A rift now would raise the next guardian over whoever still stands there.
+        let last = self.players_near(me.facet, CITADEL, CITADEL_REACH);
+        if !last.is_empty() {
+            self.tell_mobile(explorer, "The citadel of the last rift has not faded yet.")
                 .await;
             return;
         }
@@ -186,7 +195,7 @@ impl ShardState {
 
     /// The citadel's creatures: those a rift before left alive go, and the knights and the
     /// guardian rise, each on a tile it can stand on. Nobody is there to see it:
-    /// [`Self::run_citadel`] empties the citadel while no rift stands open.
+    /// [`Self::hear_monument`] takes no offering while someone is.
     fn raise_citadel(&mut self, facet: Facet) {
         for (mobile, creature) in self.world.creatures() {
             if of_the_citadel(&creature) && self.world.controlled_by(mobile).is_none() {
@@ -256,7 +265,7 @@ impl ShardState {
     }
 
     /// Sends whoever is in the citadel back to the monument once it is over: no rift stands
-    /// open and no essence lies there, for it was taken or it faded.
+    /// open and no essence waits there, for it was taken or it faded.
     pub(crate) async fn run_citadel(&mut self) {
         let Some(floor) = uo_ecsr::floor_facet(1) else {
             return;
@@ -265,7 +274,7 @@ impl ShardState {
             return;
         }
         let visitors = self.players_near(floor, CITADEL, CITADEL_REACH);
-        if visitors.is_empty() || self.essence_lies_in_citadel(floor) {
+        if visitors.is_empty() || self.essence_waits_in_citadel(floor, &visitors) {
             return;
         }
         for leaving in visitors {
@@ -284,14 +293,20 @@ impl ShardState {
         }
     }
 
-    /// Whether an essence that has not faded lies on the ground of the citadel.
-    fn essence_lies_in_citadel(&self, floor: Facet) -> bool {
+    /// Whether an essence that has not faded still waits in the citadel: on its ground, or in
+    /// the hand of one of the `visitors`, whose pack may refuse it.
+    fn essence_waits_in_citadel(&self, floor: Facet, visitors: &[Leaving]) -> bool {
+        let held = |essence| {
+            let holds = |v: &Leaving| self.world.held_item(v.serial()) == Some(essence);
+            visitors.iter().any(holds)
+        };
         self.world
             .essence_drops()
             .into_iter()
-            .any(|(essence, drop)| {
-                drop.expires_tick > self.tick
-                    && self.world.ground_item(essence).is_ok_and(|ground| {
+            .filter(|(_, drop)| drop.expires_tick > self.tick)
+            .any(|(essence, _)| {
+                held(essence)
+                    || self.world.ground_item(essence).is_ok_and(|ground| {
                         ground.facet == floor
                             && ground.pos.chebyshev_distance(CITADEL) <= CITADEL_REACH
                     })
