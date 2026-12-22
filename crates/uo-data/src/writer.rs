@@ -5,13 +5,15 @@
 //! written in column-major order; statics keep their source order.
 
 use std::fs::File;
-use std::io::{BufWriter, Write};
+use std::io::{BufWriter, ErrorKind, Write};
+use std::panic::resume_unwind;
 use std::path::{Path, PathBuf};
+use std::thread;
 
 use crate::error::DataError;
 use crate::map::{LAND_BLOCK_BYTES, LandBlock};
 use crate::statics::{STATIC_BLOCK_EMPTY, STATIC_TILE_BYTES};
-use crate::terrain::{BlockPos, TerrainSource, validate_dimensions};
+use crate::terrain::{BlockPos, FileTerrain, TerrainSource, validate_dimensions};
 use crate::uop::UopArchive;
 
 /// Land blocks per `map{N}LegacyMUL.uop` chunk (`0xC4000` bytes), as in the client's files.
@@ -36,13 +38,16 @@ pub enum MapFormat {
     Mul,
     /// `map{N}LegacyMUL.uop` (what 7.0.x clients ship).
     Uop,
+    /// Both files, so a client finds the facet whichever it looks for. The source makes its
+    /// land once: the UOP is written from the finished `map{N}.mul`.
+    Both,
 }
 
 /// Paths written by [`export_facet`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExportedFacet {
-    /// `map{N}.mul` or `map{N}LegacyMUL.uop`.
-    pub map: PathBuf,
+    /// `map{N}.mul`, `map{N}LegacyMUL.uop`, or the two in that order.
+    pub maps: Vec<PathBuf>,
     /// `staidx{N}.mul`.
     pub staidx: PathBuf,
     /// `statics{N}.mul`.
@@ -53,15 +58,15 @@ pub struct ExportedFacet {
     pub static_tiles: u64,
 }
 
-fn io_error(path: &Path) -> impl Fn(std::io::Error) -> DataError + '_ {
-    move |source| DataError::Io {
+fn write_error(path: &Path) -> impl Fn(std::io::Error) -> DataError + '_ {
+    move |source| DataError::Write {
         path: path.to_path_buf(),
         source,
     }
 }
 
 fn stream_error(source: std::io::Error) -> DataError {
-    DataError::Io {
+    DataError::Write {
         path: PathBuf::from(STREAM_LABEL),
         source,
     }
@@ -76,6 +81,37 @@ fn blocks(source: &dyn TerrainSource) -> impl Iterator<Item = BlockPos> {
 fn block_count(source: &dyn TerrainSource) -> u32 {
     let (columns, rows) = source.block_dimensions();
     u32::from(columns) * u32::from(rows)
+}
+
+/// Makes every block of `source` with `make`, one column per core at a time, and hands them to
+/// `write` in file order. Sources are pure, so the number of cores never changes the output.
+fn each_block<T: Send>(
+    source: &dyn TerrainSource,
+    make: impl Fn(BlockPos) -> Result<T, DataError> + Sync,
+    mut write: impl FnMut(T) -> Result<(), DataError>,
+) -> Result<(), DataError> {
+    let (columns, rows) = source.block_dimensions();
+    let columns: Vec<u16> = (0..columns).collect();
+    let cores = thread::available_parallelism().map_or(1, usize::from);
+    let column = |x: u16| -> Result<Vec<T>, DataError> {
+        (0..rows).map(|y| make(BlockPos::new(x, y))).collect()
+    };
+    for batch in columns.chunks(cores) {
+        let made: Vec<_> = thread::scope(|scope| {
+            let workers: Vec<_> = batch
+                .iter()
+                .map(|&x| scope.spawn(move || column(x)))
+                .collect();
+            workers
+                .into_iter()
+                .map(|worker| worker.join().unwrap_or_else(|panic| resume_unwind(panic)))
+                .collect()
+        });
+        for blocks in made {
+            blocks?.into_iter().try_for_each(&mut write)?;
+        }
+    }
+    Ok(())
 }
 
 /// The 196 file bytes of a land block (header included, so file blocks round-trip exactly).
@@ -96,11 +132,11 @@ pub fn encode_land_block(block: &LandBlock) -> [u8; LAND_BLOCK_BYTES] {
 /// The source fails or reports a bad size, or the output cannot be written.
 pub fn write_map_mul(source: &dyn TerrainSource, out: &mut dyn Write) -> Result<(), DataError> {
     validate_dimensions(source)?;
-    for pos in blocks(source) {
-        out.write_all(&encode_land_block(&source.land_block(pos)?))
-            .map_err(stream_error)?;
-    }
-    Ok(())
+    each_block(
+        source,
+        |pos| Ok(encode_land_block(&source.land_block(pos)?)),
+        |block| out.write_all(&block).map_err(stream_error),
+    )
 }
 
 /// Writes `staidx{N}.mul` to `index` and `statics{N}.mul` to `data`; returns the number of
@@ -117,8 +153,8 @@ pub fn write_statics_mul(
     validate_dimensions(source)?;
     let mut offset: u64 = 0;
     let mut records: u64 = 0;
-    for pos in blocks(source) {
-        let tiles = source.static_block(pos)?;
+    let make = |pos| Ok((pos, source.static_block(pos)?));
+    each_block(source, make, |(pos, tiles)| {
         let (lookup, length) = if tiles.is_empty() {
             (STATIC_BLOCK_EMPTY, 0)
         } else {
@@ -157,7 +193,8 @@ pub fn write_statics_mul(
         index.write_all(&entry).map_err(stream_error)?;
         offset += u64::from(length);
         records += tiles.len() as u64;
-    }
+        Ok(())
+    })?;
     Ok(records)
 }
 
@@ -275,18 +312,26 @@ pub(crate) fn write_uop_with(
     Ok(())
 }
 
+/// Starts `path` afresh. An old file there is unlinked, never written into: it may be a link
+/// to a client's own file, or open in a running client.
 fn create(path: &Path) -> Result<BufWriter<File>, DataError> {
-    Ok(BufWriter::new(File::create(path).map_err(io_error(path))?))
+    match std::fs::remove_file(path) {
+        Err(err) if err.kind() != ErrorKind::NotFound => return Err(write_error(path)(err)),
+        _ => {}
+    }
+    let file = File::create_new(path).map_err(write_error(path))?;
+    Ok(BufWriter::new(file))
 }
 
 fn finish(mut writer: BufWriter<File>, path: &Path) -> Result<(), DataError> {
-    writer.flush().map_err(io_error(path))
+    writer.flush().map_err(write_error(path))
 }
 
-/// Relabels stream errors with the file they were writing.
+/// Relabels stream errors with the file they were writing; what the source could not read
+/// keeps its own name.
 fn at(path: &Path) -> impl Fn(DataError) -> DataError + '_ {
     move |err| match err {
-        DataError::Io { source, .. } => DataError::Io {
+        DataError::Write { source, .. } => DataError::Write {
             path: path.to_path_buf(),
             source,
         },
@@ -294,8 +339,9 @@ fn at(path: &Path) -> impl Fn(DataError) -> DataError + '_ {
     }
 }
 
-/// Writes facet `map_id` of `source` into `dir` as `map{N}.mul` (or `map{N}LegacyMUL.uop`),
-/// `staidx{N}.mul` and `statics{N}.mul`. Existing files are overwritten; `dir` must exist.
+/// Writes facet `map_id` of `source` into `dir` as `map{N}.mul`, `map{N}LegacyMUL.uop` or
+/// both, with `staidx{N}.mul` and `statics{N}.mul`. Files of those names are replaced, and one
+/// that is a link is unlinked, its target left alone; `dir` must exist.
 ///
 /// [`crate::ClientData::open`] (and ClassicUO) size a facet from its id, so `source` must have
 /// the dimensions of [`uo_types::Facet::dimensions`] for it to be read back.
@@ -309,27 +355,40 @@ pub fn export_facet(
     format: MapFormat,
 ) -> Result<ExportedFacet, DataError> {
     validate_dimensions(source)?;
-    let map = match format {
-        MapFormat::Mul => dir.join(format!("map{map_id}.mul")),
-        MapFormat::Uop => dir.join(format!("map{map_id}LegacyMUL.uop")),
-    };
+    let mul = dir.join(format!("map{map_id}.mul"));
+    let uop = dir.join(format!("map{map_id}LegacyMUL.uop"));
     let staidx = dir.join(format!("staidx{map_id}.mul"));
     let statics = dir.join(format!("statics{map_id}.mul"));
 
-    let mut out = create(&map)?;
-    match format {
-        MapFormat::Mul => write_map_mul(source, &mut out),
-        MapFormat::Uop => write_map_uop(source, map_id, &mut out),
+    let write_uop = |source: &dyn TerrainSource| {
+        let mut out = create(&uop)?;
+        write_map_uop(source, map_id, &mut out).map_err(at(&uop))?;
+        finish(out, &uop)
+    };
+    if format == MapFormat::Uop {
+        write_uop(source)?;
+    } else {
+        let mut out = create(&mul)?;
+        write_map_mul(source, &mut out).map_err(at(&mul))?;
+        finish(out, &mul)?;
     }
-    .map_err(at(&map))?;
-    finish(out, &map)?;
 
     let (mut index, mut data) = (create(&staidx)?, create(&statics)?);
     let static_tiles = write_statics_mul(source, &mut index, &mut data).map_err(at(&statics))?;
     finish(index, &staidx)?;
     finish(data, &statics)?;
+
+    let maps = match format {
+        MapFormat::Mul => vec![mul],
+        MapFormat::Uop => vec![uop],
+        MapFormat::Both => {
+            let written = FileTerrain::open_mul(source.dimensions(), &mul, &staidx, &statics)?;
+            write_uop(&written)?;
+            vec![mul, uop]
+        }
+    };
     Ok(ExportedFacet {
-        map,
+        maps,
         staidx,
         statics,
         blocks: block_count(source),
@@ -345,6 +404,7 @@ mod tests {
     use uo_types::Facet;
 
     use super::*;
+    use crate::blob::Blob;
     use crate::client::{ClientData, FacetImages};
     use crate::map::LandCell;
     use crate::overlay::TerrainOverlay;
@@ -475,13 +535,13 @@ mod tests {
         let mul_dir = Scratch::new("export-mul");
         let uop_dir = Scratch::new("export-uop");
         for dir in [&mul_dir.0, &uop_dir.0] {
-            std::fs::write(dir.join("tiledata.mul"), tiledata()).map_err(io_error(dir))?;
+            std::fs::write(dir.join("tiledata.mul"), tiledata()).map_err(write_error(dir))?;
         }
 
         let map_id = Facet::Tokuno.id();
         let exported = export_facet(&generated, &mul_dir.0, map_id, MapFormat::Mul)?;
         assert_eq!(exported.blocks, 181 * 181);
-        assert_eq!(exported.map, mul_dir.0.join("map4.mul"));
+        assert_eq!(exported.maps, [mul_dir.0.join("map4.mul")]);
         let from_mul = ClientData::open(&mul_dir.0, &[Facet::Tokuno])?;
         assert_same(&generated, &from_mul.terrain(Facet::Tokuno)?, 97);
 
@@ -489,13 +549,71 @@ mod tests {
         from_mul.set_land(Facet::Tokuno, 700, 700, LandCell { id: 0x16, z: 3 })?;
         let patched = from_mul.terrain(Facet::Tokuno)?;
         let exported = export_facet(&patched, &uop_dir.0, map_id, MapFormat::Uop)?;
-        assert!(exported.map.ends_with("map4LegacyMUL.uop"));
+        assert_eq!(exported.maps, [uop_dir.0.join("map4LegacyMUL.uop")]);
         let from_uop = ClientData::open(&uop_dir.0, &[Facet::Tokuno])?;
         assert_same(&patched, &from_uop.terrain(Facet::Tokuno)?, 1);
         assert_eq!(
             from_uop.land(Facet::Tokuno, 700, 700)?,
             LandCell { id: 0x16, z: 3 }
         );
+        Ok(())
+    }
+
+    #[test]
+    fn both_formats_hold_the_same_land_and_a_linked_file_is_not_written_through()
+    -> Result<(), DataError> {
+        let generated = FractalTerrain::new(7, 1024, 264)?; // 2 UOP chunks
+        let dir = Scratch::new("export-both");
+        // A folder of links to a client's files, as people make to patch one of them.
+        let stock = dir.0.join("stock.mul");
+        std::fs::write(&stock, b"stock").map_err(write_error(&stock))?;
+        let names = [
+            "map0.mul",
+            "map0LegacyMUL.uop",
+            "staidx0.mul",
+            "statics0.mul",
+        ];
+        for name in names {
+            let link = dir.0.join(name);
+            std::fs::hard_link(&stock, &link).map_err(write_error(&link))?;
+        }
+
+        let exported = export_facet(&generated, &dir.0, 0, MapFormat::Both)?;
+        let read = |path: &Path| Blob::open(path)?.read_all();
+        assert_eq!(read(&stock)?[..], *b"stock");
+        let mut written = exported.maps.clone();
+        written.extend([exported.staidx, exported.statics]);
+        assert_eq!(written, names.map(|name| dir.0.join(name)));
+
+        // The two land files are what each writer makes of the source itself.
+        let (mut mul, mut uop) = (Vec::new(), Vec::new());
+        write_map_mul(&generated, &mut mul)?;
+        write_map_uop(&generated, 0, &mut uop)?;
+        assert!(read(&exported.maps[0])?[..] == mul[..], "map0.mul");
+        assert!(read(&exported.maps[1])?[..] == uop[..], "map0LegacyMUL.uop");
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_write_says_so_and_names_the_file() -> Result<(), DataError> {
+        let generated = FractalTerrain::new(7, 64, 48)?;
+        let gone = std::env::temp_dir().join("uo-data-no-such-folder");
+        let err = export_facet(&generated, &gone, 0, MapFormat::Both).expect_err("no folder");
+        let file = gone.join("map0.mul");
+        let start = format!("cannot write `{}`: ", file.display());
+        assert!(err.to_string().starts_with(&start), "{err}");
+
+        // A disk that fills up in the middle of the file.
+        let full = write_map_mul(&generated, &mut &mut [0u8; 300][..]).expect_err("no room");
+        let err = at(&file)(full);
+        assert!(err.to_string().starts_with(&start), "{err}");
+        // A source that cannot be read is not the output's fault.
+        let unread = DataError::Io {
+            path: "map1.mul".into(),
+            source: ErrorKind::PermissionDenied.into(),
+        };
+        let err = at(&file)(unread).to_string();
+        assert!(err.starts_with("cannot read `map1.mul`: "), "{err}");
         Ok(())
     }
 
