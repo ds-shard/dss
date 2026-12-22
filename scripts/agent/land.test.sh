@@ -22,6 +22,7 @@ case "${1:-} ${2:-}" in
     echo "$n" >"$state_dir/pr_view_n"
     if [ "$n" -eq 1 ]; then
       printf '%s\n' "$STUB_PR_VIEW_1"
+      exit "${STUB_PR_VIEW_1_RC:-0}"
     else
       if [[ " $* " == *" --jq .state "* ]]; then
         printf '%s\n' "$STUB_PR_VIEW_2_STATE"
@@ -116,6 +117,14 @@ STUB_PR_VIEW_1=$(pr_json MERGED) STUB_COMPARE_OUT=1 STUB_COMPARE_RC=0 STUB_PR_VI
 # 10. OPEN and up to date (ahead_by=0): no second view
 STUB_PR_VIEW_1=$(pr_json OPEN) STUB_COMPARE_OUT=0 STUB_COMPARE_RC=0 STUB_PR_VIEW_2_STATE=MERGED \
   run_case "status open up to date" --status 0 "1 waiting on: land.yml merge" 1 1
+
+# 11. GitHub does not answer, or answers nothing: --watch waits on, here to its deadline
+for rc in 0 1; do
+  answer=""
+  [ "$rc" -ne 0 ] && answer="not json"
+  STUB_PR_VIEW_1=$answer STUB_PR_VIEW_1_RC=$rc STUB_COMPARE_OUT=0 STUB_PR_VIEW_2_STATE=OPEN \
+    run_case "watch no answer rc=$rc" --watch 124 "waiting on: GitHub" 0 1
+done
 
 [ "$fail" -eq 0 ] && echo "land: all cases pass"
 exit "$fail"
