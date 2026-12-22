@@ -18,6 +18,7 @@ mod mirror;
 mod mobiles;
 mod observers;
 mod persistence;
+mod physical_verbs;
 mod prefabs;
 mod queries;
 mod skills;
@@ -30,6 +31,10 @@ use entities::{
 pub use explorers::{DungeonRefusal, KnockoutOutcome};
 pub use labyrinth::{BLUE_PORTAL_HUE, LabyrinthStart, PORTAL_GRAPHIC, RED_PORTAL_HUE, floor_facet};
 use persistence::{apply_components, owned_components};
+pub use physical_verbs::{
+    BASE_MOBILE_WEIGHT, SCRUTINIZE_MAX_RANGE, ScrutinyReport, ShoveOutcome, THROW_BASE_RANGE,
+    THROW_MAX_RANGE, ThrowOutcome, hp_band, throw_impact_intensity,
+};
 use prefabs::checked_prefab_definition;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};

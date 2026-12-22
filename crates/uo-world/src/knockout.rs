@@ -158,6 +158,18 @@ impl ShardState {
         }
     }
 
+    /// Cancels an active execution cast being performed by `caster` (for example, when shoved).
+    /// Returns `true` if a cast was interrupted.
+    pub(crate) async fn interrupt_execution(&mut self, caster: Serial) -> bool {
+        if self.executions.0.remove(&caster).is_some() {
+            self.tell_mobile(caster, "Your execution is interrupted.")
+                .await;
+            true
+        } else {
+            false
+        }
+    }
+
     /// Whether `caster` may cast an execution over `victim` now.
     fn can_execute(&self, caster: Serial, victim: Serial) -> bool {
         let (Ok(me), Ok(them)) = (

@@ -357,6 +357,10 @@ pub(crate) fn execute(
             .set_body_scale(*mobile, *scale_pct)
             .map(|_| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::PerformAction { actor, action } => {
+            crate::physical_verbs::execute_perform_action(world, rules, *actor, *action)
+                .map(|()| None)
+        }
         GameCommand::Attack { mobile, target } => world
             .set_combatant(*mobile, *target)
             .map(|()| None)

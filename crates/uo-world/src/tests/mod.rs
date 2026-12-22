@@ -17,6 +17,7 @@ mod miasma;
 mod movement;
 mod persistence;
 mod pets;
+mod physical_verbs;
 mod planned;
 mod session;
 mod sky;

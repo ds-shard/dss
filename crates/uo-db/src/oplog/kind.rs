@@ -103,6 +103,7 @@ pub(crate) enum CommandKind {
     AdvanceEssenceTaming = 323,
     RemoveEssence = 324,
     SetBodyScale = 350,
+    PerformAction = 351,
 }
 
 impl CommandKind {
@@ -203,6 +204,7 @@ impl CommandKind {
             GameCommand::PerturbMirror { .. } => Self::PerturbMirror,
             GameCommand::StepMirrorPhase { .. } => Self::StepMirrorPhase,
             GameCommand::SetBodyScale { .. } => Self::SetBodyScale,
+            GameCommand::PerformAction { .. } => Self::PerformAction,
         }
     }
 
@@ -305,6 +307,7 @@ impl CommandKind {
             323 => Self::AdvanceEssenceTaming,
             324 => Self::RemoveEssence,
             350 => Self::SetBodyScale,
+            351 => Self::PerformAction,
             _ => return None,
         })
     }

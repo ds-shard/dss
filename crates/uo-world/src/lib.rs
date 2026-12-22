@@ -53,6 +53,7 @@ mod packets_in;
 mod packets_out;
 mod party;
 mod pets;
+mod physical_verbs;
 mod poison;
 mod regen;
 mod regions;

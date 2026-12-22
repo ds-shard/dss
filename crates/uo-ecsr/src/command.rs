@@ -145,6 +145,30 @@ pub struct ItemMade {
     pub at: Point3D,
 }
 
+/// Physical verb action executed via [`GameCommand::PerformAction`] (RFC-0041 §3 Phase A).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhysicalAction {
+    /// Throws an item or light mobile toward `dest`, emitting `StimulusKind::Kinetic` on landing.
+    Throw {
+        /// Item or mobile serial being thrown.
+        target: Serial,
+        /// Requested landing tile.
+        dest: Point3D,
+    },
+    /// Shoves `target` one tile in `direction`, interrupting any active cast.
+    Shove {
+        /// Mobile serial being shoved.
+        target: Serial,
+        /// Push direction.
+        direction: Direction,
+    },
+    /// Focused perceptual inspection of `target` within range and line of sight.
+    Scrutinize {
+        /// Item or mobile serial being inspected.
+        target: Serial,
+    },
+}
+
 /// A world-changing intent, applied at a tick boundary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GameCommand {
@@ -1008,6 +1032,14 @@ pub enum GameCommand {
         /// Requested scale percentage (clamped to `50..=250`).
         scale_pct: u16,
     },
+    /// Performs a universal physical verb (`Throw`, `Shove`, `Scrutinize`)
+    /// (`CommandKind = 351`, RFC-0041 §3).
+    PerformAction {
+        /// Acting mobile serial.
+        actor: Serial,
+        /// Physical maneuver requested.
+        action: PhysicalAction,
+    },
     /// A mobile lifts an item onto its cursor (`0x07`).
     LiftItem {
         /// Mobile doing the lift.
@@ -1318,7 +1350,9 @@ impl GameCommand {
             | Self::EquipItem { mobile, .. } => Some(*mobile),
             Self::IssueDocument { issuer, .. } | Self::SealDocument { issuer, .. } => Some(*issuer),
             Self::ForgeDocument { forger, .. } => Some(*forger),
-            Self::BreakSeal { actor, .. } | Self::DestroyDocument { actor, .. } => Some(*actor),
+            Self::BreakSeal { actor, .. }
+            | Self::DestroyDocument { actor, .. }
+            | Self::PerformAction { actor, .. } => Some(*actor),
             Self::Strike { attacker, .. } => Some(*attacker),
             Self::CountMurder { murderer, .. } => Some(*murderer),
             Self::Tame { tamer, .. } => Some(*tamer),
@@ -1409,6 +1443,16 @@ mod tests {
                 mobile,
                 direction: Direction::East,
                 running: true
+            }
+            .actor(),
+            Some(mobile)
+        );
+        assert_eq!(
+            GameCommand::PerformAction {
+                actor: mobile,
+                action: PhysicalAction::Scrutinize {
+                    target: Serial::new(9),
+                },
             }
             .actor(),
             Some(mobile)
