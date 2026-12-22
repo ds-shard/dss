@@ -59,13 +59,15 @@ struct AdvanceEssenceTamingJson {
     result: String,
 }
 
-/// `{"explorer": "0x00000001", "essence": "0x40000002", "temple_fee": 40, "result": "ok"}`
+/// `{"explorer": "0x00000001", "essence": "0x40000002", "temple_fee": 100, "paid": [{"pile":
+/// "0x40000005", "amount": 100}], "result": "ok"}`
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RemoveEssenceJson {
     explorer: String,
     essence: String,
     temple_fee: u32,
+    paid: Vec<UnitsTakenJson>,
     result: String,
 }
 
@@ -193,10 +195,18 @@ pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Resul
             explorer,
             essence,
             temple_fee,
+            paid,
         } => serde_json::to_vec(&RemoveEssenceJson {
             explorer: explorer.to_string(),
             essence: essence.to_string(),
             temple_fee: *temple_fee,
+            paid: paid
+                .iter()
+                .map(|taken| UnitsTakenJson {
+                    pile: taken.pile.to_string(),
+                    amount: taken.amount,
+                })
+                .collect(),
             result,
         }),
         GameCommand::AssessAnnualTax {
@@ -354,10 +364,21 @@ pub(super) fn decode(
         }
         CommandKind::RemoveEssence => {
             let json: RemoveEssenceJson = parse_payload(payload, context)?;
+            let paid = json
+                .paid
+                .iter()
+                .map(|taken| {
+                    Ok(UnitsTaken {
+                        pile: serial(&taken.pile)?,
+                        amount: taken.amount,
+                    })
+                })
+                .collect::<Result<_, DbError>>()?;
             let command = GameCommand::RemoveEssence {
                 explorer: serial(&json.explorer)?,
                 essence: serial(&json.essence)?,
                 temple_fee: json.temple_fee,
+                paid,
             };
             (command, json.result)
         }

@@ -423,8 +423,8 @@ impl EcsrWorld {
         Ok(absorbed.taming_progress)
     }
 
-    /// Takes the essence `explorer` holds out of it, as a temple does for a fee the shard
-    /// takes (RFC-0033 §7 front 7): its soul cost comes back and the essence is gone.
+    /// Takes the essence `explorer` holds out of it: its soul cost comes back and the essence
+    /// is gone. The temple does it for a fee ([`Self::pay_to_remove_essence`]).
     ///
     /// # Errors
     /// An error if `explorer` cannot act or does not hold `essence`.
@@ -810,7 +810,7 @@ impl EcsrWorld {
     }
 
     /// `explorer`'s entity, `essence`'s, and the absorption `explorer` holds it by.
-    fn require_held(
+    pub(super) fn require_held(
         &self,
         explorer: Serial,
         essence: Serial,
