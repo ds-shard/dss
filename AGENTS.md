@@ -14,7 +14,7 @@ Per-crate `crates/<crate>/AGENTS.md` files carry local hard facts and take **pre
 | Area | Settled Decision | Reference |
 | :--- | :--- | :--- |
 | Language & ECS | Rust (Edition 2024) + `flecs_ecs` (Flecs v4 C core) from the project's own Flecs-Rust fork, pinned by commit | [RFC-0001](docs/rfcs/0001-ecsr-not-a-tree-architecture.md), [RFC-0034](docs/rfcs/0034-flecs-rust-fork.md) |
-| Domain Philosophy | **ECSR ("Not-a-Tree")**: Entity-Entity relationships (`ContainedIn`, `EquippedOn`, `InFacet`, `ControlledBy`, `HostileTo`, `IsA` prefabs) instead of OOP class inheritance | [RFC-0001](docs/rfcs/0001-ecsr-not-a-tree-architecture.md) |
+| Domain Philosophy | **ECSR ("Not-a-Tree")**: Entity-Entity relationships (`ContainedIn`, `EquippedBy`, `InFacet`, `ControlledBy`, `HostileTo`, `IsA` prefabs) instead of OOP class inheritance | [RFC-0001](docs/rfcs/0001-ecsr-not-a-tree-architecture.md) |
 | Target Client | ClassicUO and its forks, and GUO; unencrypted, from client 7.0.18 | [RFC-0036](docs/rfcs/0036-clients-served.md) |
 | Network Runtime | `tokio` async TCP with `TCP_NODELAY = true`, channel-bridged to deterministic ECSR tick loop | [RFC-0002](docs/rfcs/0002-uo-network-protocol-quirks.md) |
 | Automation & Merge | Local `/check` === `cargo xtask check` === `ci.yml`; autonomous merge via `land` label + auditable waivers | [RFC-0003](docs/rfcs/0003-agent-governance-and-land.md) |
@@ -32,7 +32,7 @@ Every crate listed here MUST have its own `crates/<name>/AGENTS.md`.
 
 | Crate | Responsibility | Allowed Internal Deps |
 | :--- | :--- | :--- |
-| `uo-types` | Zero-dep UO primitives (`Serial`, `Point3D`, `Direction`, `ClientVersion`, `PacketId`, single packet length table) | *(none)* |
+| `uo-types` | Zero-dep UO primitives (`Serial`, `Point3D`, `Direction`, `ClientVersion`, single packet length table) | *(none)* |
 | `uo-crypto` | UO wire Huffman (`S -> C` compress & test decompress), Login XOR encryption, Twofish+MD5 game stream cipher | `uo-types` |
 | `uo-data` | Read-only client data (UOP/MUL maps, statics, tiledata) with walk Z (slopes, stairs, headroom, diagonal corners) and 3D LOS | `uo-types` |
 | `uo-db` | Relational-graph SQLite (WAL) persistence: versioned migrations, accounts, lossless `WorldSnapshot` save/reload | `uo-types`, `uo-ecsr` |

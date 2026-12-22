@@ -166,7 +166,8 @@ Each leaf uses the same fields:
 ### 4.1 Facets and coordinates
 
 - **Now:** `Facet` (Felucca 7168×4096, Trammel 7168×4096, Ilshenar 2304×1600, Malas 2560×2048, Tokuno 1448×1448, TerMur 1280×4096) and `Point3D { x: u16, y: u16, z: i8 }` in `uo-types`. Distances are Chebyshev (`chebyshev_distance`).
-- **Gaps:** RFC-0033 §1's facets (Rafdonia at 2400×2400, labyrinth floors as facets 1 to 10, rifts made on demand) are not built yet.
+- **Since the snapshot:** with `--rafdonia` the island is facet 0 (`open_rafdonia`, `crates/uo-world/src/boot.rs`). RFC-0033's first floor is facet 1 and borrows Trammel's map, and its first rift (`crates/uo-world/src/rift.rs`) borrows a corner of it.
+- **Gaps:** floors 2 to 10, and a map of their own for the first floor and the rifts.
 - **To decide:** the floors' and rifts' sizes, whether any are spherical (RFC-0031 §alternatives).
 
 ### 4.2 Client data
@@ -371,7 +372,8 @@ Each leaf uses the same fields:
 ### 10.4 Death, corpses, loot, resurrection
 
 - **Now:** `EcsrWorld::kill`: a creature goes into its corpse whole and is despawned; anyone else becomes a ghost (body `0x192`/`0x193`, hits 0, war mode off, death robe), with what it wore (except hair and backpack) and its backpack's contents moved into the corpse. Loot rolls fill a creature's corpse via `SpawnItemIn`. Corpses decay after `CORPSE_DECAY` (6,000 ticks, 5 min). A ghost within `ANKH_RANGE` of an `ankh` item is resurrected on its next step.
-- **Gaps:** no resurrection spells, no insurance or bless (healers came with RFC-0026 §5, murder counts and corpse-looting crimes with RFC-0027). RFC-0033 §6 replaces ghosts with three knockout charges (`Downed`) and permanent death at the fourth fall; not built yet.
+- **Since the snapshot:** an explorer falls `Downed` on a knockout charge instead of dying, and dies for good without one (RFC-0033 §6, `crates/uo-world/src/knockout.rs`); an inn or the temple gives charges back (`inn_temple.rs`).
+- **Gaps:** no resurrection spells, no insurance or bless (healers came with RFC-0026 §5, murder counts and corpse-looting crimes with RFC-0027).
 - **To decide:** skill or stat loss on a fall.
 
 ---
