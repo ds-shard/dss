@@ -235,7 +235,7 @@ impl ShardState {
             .filter_map(|mobile| self.serial_to_session.get(&mobile).copied())
             .collect();
         for session in near {
-            self.send_door(session, index).await;
+            self.send_world_item(session, serial_of(index)).await;
             self.send_packet(session, sound.clone()).await;
         }
     }

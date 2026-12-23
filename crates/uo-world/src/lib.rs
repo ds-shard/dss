@@ -31,6 +31,7 @@ mod drag_drop;
 mod equivalence;
 mod essences;
 mod exchange;
+mod filling;
 mod floor1;
 mod food;
 mod fragment;

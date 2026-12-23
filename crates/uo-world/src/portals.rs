@@ -193,7 +193,7 @@ impl ShardState {
     }
 
     /// Takes the portals of `stood` that are gone from the world off the screens around them.
-    pub(crate) async fn hide_fallen_portals(&self, stood: Vec<(Serial, Facet, Point3D)>) {
+    pub(crate) async fn hide_fallen_portals(&mut self, stood: Vec<(Serial, Facet, Point3D)>) {
         for (gate, facet, pos) in stood {
             if !self.world.contains(gate) {
                 self.remove_ground_item_from_view(facet, pos, gate).await;
