@@ -686,7 +686,18 @@ impl ShardState {
                 Finished::Taken => def.taken,
                 Finished::Failed => def.fail,
                 Finished::PackFull => def.pack_full,
-                Finished::Gathered => def.success,
+                Finished::Gathered(None) => def.success,
+                Finished::Gathered(Some(metal)) => {
+                    if let Some(&session) = self.serial_to_session.get(&own) {
+                        let name = crate::metal_tiers::spec_for(metal).name;
+                        self.tell(
+                            session,
+                            format!("You dig some {name} ore and put it in your backpack."),
+                        )
+                        .await;
+                    }
+                    continue;
+                }
             };
             if let Some(&session) = self.serial_to_session.get(&own) {
                 self.tell(session, text).await;
@@ -713,6 +724,21 @@ impl ShardState {
         {
             return Finished::Taken;
         }
+        let metal = match work.resource {
+            Resource::Ore => {
+                let (_, _, bx, by) = key(work.resource, work.facet, work.pos);
+                let vein = crate::veins::vein_metal(&self.config, work.facet, (bx, by));
+                crate::veins::dug_metal(vein, self.skill_base(own, def.skill))
+            }
+            Resource::Wood => None,
+        };
+        let (item_type, hue) = match metal {
+            Some(tier) => (
+                crate::metal_tiers::ore_type_for(tier),
+                crate::metal_tiers::spec_for(tier).hue,
+            ),
+            None => (def.item_type, 0),
+        };
         if !self.use_skill(own, def.skill, HARVEST_DIFFICULTY).await {
             return Finished::Failed;
         }
@@ -723,16 +749,16 @@ impl ShardState {
         if weight::contents_weight(&self.world, pack) + added > weight::BACKPACK_MAX_WEIGHT {
             return Finished::PackFull;
         }
-        if !self.ensure_builtin_type(def.item_type) {
+        if !self.ensure_builtin_type(item_type) {
             return Finished::Gone;
         }
-        let joins = self.stack_to_join(pack, def.item_type, def.graphic, def.per_harvest);
+        let joins = self.stack_to_join_hue(pack, item_type, def.graphic, hue, def.per_harvest);
         let gump = containers::gump_of(containers::BACKPACK);
         let spot = Serial::new(own.raw() ^ (tick as u32));
         let at = gump.map_or(Point3D::new(44, 65, 0), |gump| gump.default_spot(spot));
         let gathered = self.apply_command(GameCommand::Gather {
             mobile: own,
-            item_type: def.item_type.to_string(),
+            item_type: item_type.to_string(),
             amount: def.per_harvest,
             into: pack,
             joins,
@@ -747,19 +773,7 @@ impl ShardState {
         if let Some(&session) = self.serial_to_session.get(&own) {
             self.send_status(session, own, own).await;
         }
-        Finished::Gathered
-    }
-
-    /// The stack directly in `pack` that `amount` units of `item_type` join, when the type
-    /// stacks (tile data, RFC-0025 §1): the first of that type, plain hue, with room.
-    pub(crate) fn stack_to_join(
-        &self,
-        pack: Serial,
-        item_type: &str,
-        graphic: u16,
-        amount: u16,
-    ) -> Option<Serial> {
-        self.stack_to_join_hue(pack, item_type, graphic, 0, amount)
+        Finished::Gathered(metal)
     }
 
     /// The stack directly in `pack` that `amount` units of `item_type` with `hue` join, when
@@ -803,8 +817,8 @@ enum Finished {
     Failed,
     /// The backpack could not hold the units; they are lost.
     PackFull,
-    /// The units are in the backpack.
-    Gathered,
+    /// The units are in the backpack: of this metal's ore, or iron ore and logs for `None`.
+    Gathered(Option<crate::metal_tiers::MetalTier>),
 }
 
 #[cfg(test)]

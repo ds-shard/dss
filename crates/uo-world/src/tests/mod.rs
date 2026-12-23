@@ -35,6 +35,7 @@ mod sky;
 mod status;
 mod taxes;
 mod trade;
+mod veins;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
