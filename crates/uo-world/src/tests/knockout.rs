@@ -930,7 +930,6 @@ async fn the_fallen_do_nothing_of_their_own_will() -> Result<(), String> {
             rider: ann,
             mount: horse,
         },
-        GameCommand::Dismount { rider: ann },
         GameCommand::ReleasePet {
             master: ann,
             pet: horse,
@@ -953,6 +952,10 @@ async fn the_fallen_do_nothing_of_their_own_will() -> Result<(), String> {
         state
             .apply_command(deed.clone())
             .map_err(|e| format!("{deed:?} on her feet: {e:?}"))?;
+        if matches!(deed, GameCommand::Mount { .. }) {
+            // The shard takes a rider off too, so this one is refused where the player asks.
+            portals::run(&mut state, GameCommand::Dismount { rider: ann })?;
+        }
     }
     state.run_tick(0.05).await;
     replays(&state)
@@ -1212,9 +1215,8 @@ async fn a_pet_sent_after_the_fallen_is_no_attack() -> Result<(), String> {
     replays(&state)
 }
 
-/// Someone knocked out neither loads nor unloads its pack animal (RFC-0033 §1), though it may
-/// look into the pack. Thrown out with the floor, it is still down, and the animal that follows
-/// it comes along.
+/// Someone knocked out neither loads, unloads nor opens its pack animal (RFC-0033 §1). Thrown
+/// out with the floor, it is still down, and the animal that follows it comes along.
 #[tokio::test]
 async fn the_fallen_do_not_load_their_pack_animal() -> Result<(), String> {
     use crate::knockout::KNOCKED_OUT;
@@ -1240,12 +1242,17 @@ async fn the_fallen_do_not_load_their_pack_animal() -> Result<(), String> {
         temper: Temper::Calm,
         stats: None,
     };
-    let horse = portals::run(&mut state, horse)?.ok_or("a pack horse")?;
-    let tame = GameCommand::Tame {
-        tamer: ann,
-        creature: horse,
-    };
-    portals::run(&mut state, tame)?;
+    let mut tamed = Vec::new();
+    for _ in 0..2 {
+        let horse = portals::run(&mut state, horse.clone())?.ok_or("a pack horse")?;
+        let tame = GameCommand::Tame {
+            tamer: ann,
+            creature: horse,
+        };
+        portals::run(&mut state, tame)?;
+        tamed.push(horse);
+    }
+    let (horse, without_pack) = (tamed[0], tamed[1]);
     let pack = state.pack_of(horse).ok_or("its pack")?;
     let bread = trade::put_in(&mut state, pack, "Bread", 0x103B, 9)?;
     let raw = |packet_id: u8, item: Serial, rest: &[u8]| {
@@ -1274,14 +1281,21 @@ async fn the_fallen_do_not_load_their_pack_animal() -> Result<(), String> {
         assert_eq!(state.world.held_item(ann), None, "{what}");
         assert_eq!(state.world.items_in_container(pack), Ok(vec![bread]));
     }
-    let look = ClientPacket::DoubleClick {
-        serial: horse,
-        paperdoll: false,
-    };
-    state.handle_packet(portals::ANN, version, look).await;
-    assert!(sent(&mut rx).iter().any(
-        |packet| matches!(packet, ServerPacket::OpenContainer { serial, .. } if *serial == pack)
-    ));
+    // Opening the pack of the other would also make it one. The pack itself is on her screen
+    // when she opened it before she fell.
+    for clicked in [horse, without_pack, pack] {
+        let look = ClientPacket::DoubleClick {
+            serial: clicked,
+            paperdoll: false,
+        };
+        let before = state.world.snapshot();
+        state.handle_packet(portals::ANN, version, look).await;
+        let packets = sent(&mut rx);
+        assert!(clicked == pack || said(&packets, KNOCKED_OUT));
+        let opened = |packet: &ServerPacket| matches!(packet, ServerPacket::OpenContainer { .. });
+        assert!(!packets.iter().any(opened));
+        assert_eq!(state.world.snapshot(), before);
+    }
 
     state.run_tick(0.05).await;
     portals::expel(&mut state).await?;
@@ -1295,4 +1309,123 @@ async fn the_fallen_do_not_load_their_pack_animal() -> Result<(), String> {
         "the way out heals nobody"
     );
     replays(&state)
+}
+
+/// A guest who leaves while knocked out on its mount is taken off it as any other: whoever is
+/// near sees the horse at once (RFC-0032 §4). It could not get off by itself.
+#[tokio::test]
+async fn a_fallen_guest_leaves_its_mount_in_view() -> Result<(), String> {
+    let (mut state, mut rx, ann, _) = portals::plaza().await?;
+    state.sessions.entry(portals::ANN).or_default().account = None;
+    let (_, at) = state.config.spawn;
+    let horse = spawn(&mut state, "a horse", at)?;
+    state
+        .world
+        .set_body(horse, 0x00C8, 0)
+        .map_err(|e| e.to_string())?;
+    let tame = GameCommand::Tame {
+        tamer: ann,
+        creature: horse,
+    };
+    portals::run(&mut state, tame)?;
+    let mount = GameCommand::Mount {
+        rider: ann,
+        mount: horse,
+    };
+    portals::run(&mut state, mount)?;
+    floor(&mut state, ann)?;
+    let off = ClientPacket::DoubleClick {
+        serial: ann,
+        paperdoll: false,
+    };
+    let version = ClientVersion::default();
+    state.handle_packet(portals::ANN, version, off).await;
+    assert!(said(&sent(&mut rx), crate::knockout::KNOCKED_OUT));
+    assert_eq!(state.world.mount_of(ann), Some(horse), "not by herself");
+
+    state.handle_disconnect(portals::ANN).await;
+    assert!(!state.world.contains(ann), "a guest goes with its session");
+    let shown = portals::sent(&mut rx).into_iter().any(|(to, packet)| {
+        to == portals::BOB
+            && matches!(packet, ServerPacket::MobileIncoming { serial, .. } if serial == horse)
+    });
+    assert!(shown, "Bob sees the horse");
+    Ok(())
+}
+
+/// What someone holds on its cursor as it falls is never lost nor doubled, however the fall
+/// ends: a rescue and an execution that takes a charge leave it in hand, logging out puts it
+/// back where it was, and an execution for good leaves it in the corpse with the rest.
+#[tokio::test]
+async fn what_the_fallen_holds_is_neither_lost_nor_doubled() -> Result<(), String> {
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum End {
+        Rescued,
+        LosesACharge,
+        LogsOut,
+        ForGood,
+    }
+    for end in [End::Rescued, End::LosesACharge, End::LogsOut, End::ForGood] {
+        let (mut state, _rx, ann, bob) = portals::plaza().await?;
+        state.ensure_backpack(ann);
+        let (pack, _) = state.backpack_of(ann).ok_or("Ann's pack")?;
+        let bread = trade::put_in(&mut state, pack, "Bread", 0x103B, 9)?;
+        let lift = GameCommand::LiftItem {
+            mobile: ann,
+            item: bread,
+            amount: Some(4),
+        };
+        portals::run(&mut state, lift)?;
+        if end == End::ForGood {
+            let charges = state.world.explorer_progress(ann);
+            for _ in 1..charges.map_err(|e| e.to_string())?.knockout_charges {
+                floor(&mut state, ann)?;
+                let revive = GameCommand::ReviveDowned {
+                    mobile: ann,
+                    rescuer: bob,
+                };
+                portals::run(&mut state, revive)?;
+            }
+        }
+        floor(&mut state, ann)?;
+        assert_eq!(state.world.held_item(ann), Some(bread), "{end:?}: in hand");
+        let execute = GameCommand::ExecuteDowned {
+            attacker: bob,
+            victim: ann,
+        };
+        let holder = match end {
+            End::Rescued => {
+                raise(&mut state, ann, bob)?;
+                None
+            }
+            End::LosesACharge => portals::run(&mut state, execute)?,
+            End::LogsOut => {
+                state.handle_disconnect(portals::ANN).await;
+                Some(pack)
+            }
+            End::ForGood => {
+                let corpse = portals::run(&mut state, execute)?;
+                assert!(state.world.permadead(ann).is_some());
+                corpse
+            }
+        };
+        match holder {
+            None => assert_eq!(state.world.held_item(ann), Some(bread), "{end:?}"),
+            Some(holder) => {
+                assert_eq!(state.world.held_item(ann), None, "{end:?}");
+                let lies = state.world.contained_item(bread).map(|item| item.container);
+                assert_eq!(lies, Ok(holder), "{end:?}");
+            }
+        }
+        // Four in hand and five left behind, before and after.
+        let piles = state.world.snapshot().entities.into_iter();
+        let units: u32 = piles
+            .filter(|entity| state.world.item_graphic(entity.serial) == Ok(0x103B))
+            .map(|entity| u32::from(state.world.amount_of(entity.serial).unwrap_or(0)))
+            .sum();
+        assert_eq!(units, 9, "{end:?}");
+        state.run_tick(0.05).await;
+        replays(&state).map_err(|e| format!("{end:?}: {e}"))?;
+    }
+    Ok(())
 }

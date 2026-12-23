@@ -1408,6 +1408,44 @@ async fn a_cast_at_someone_knocked_out_changes_nothing() -> Result<(), String> {
     replays(&state)
 }
 
+/// An essence still winding up is lost as its caster falls, by poison as by a blow, and not
+/// only refused once it is due: someone may have got the caster up by then.
+#[tokio::test]
+async fn a_cast_under_way_ends_with_the_fall_of_its_caster() -> Result<(), String> {
+    let (mut state, mut rx, ann, bob) = duel(uo_ecsr::EssenceColor::Red).await?;
+    state.enlist_explorer(ann);
+    let full = hits(&state, bob);
+    state.hear_essence(SessionId(42), ann, "essence 0").await;
+    assert!(state.has_pending_essence_cast(ann));
+    let poison = GameCommand::Poison {
+        actor: bob,
+        mobile: ann,
+        level: 0,
+    };
+    state.apply_command(poison).map_err(|e| format!("{e:?}"))?;
+    let left = hits(&state, ann);
+    state.poison_pulse(ann, left, Some(bob), false).await;
+    assert!(state.world.downed(ann).is_some());
+    let mut heard = false;
+    while let Ok(command) = rx.try_recv() {
+        heard |= matches!(command, NetCommand::Send {
+            session: SessionId(42),
+            packet: ServerPacket::UnicodeMessage { text, .. },
+        } if text == "Your essence cast is interrupted.");
+    }
+    assert!(heard, "she is told");
+    let revive = GameCommand::ReviveDowned {
+        mobile: ann,
+        rescuer: bob,
+    };
+    state.apply_command(revive).map_err(|e| format!("{e:?}"))?;
+    for _ in 0..=crate::essences::ESSENCE_CAST_WINDUP_TICKS {
+        state.run_tick(0.05).await;
+    }
+    assert_eq!(hits(&state, bob), full, "nothing lands");
+    replays(&state)
+}
+
 /// #303: the priest takes the essence out while its caster still winds up: the cast does
 /// nothing, so it is no attack.
 #[tokio::test]

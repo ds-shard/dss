@@ -132,6 +132,7 @@ impl ShardState {
         self.taming.stop(struck.serial);
         self.harvesting.stop(struck.serial);
         self.crafting.stop(struck.serial);
+        self.interrupt_execution(struck.serial).await;
         if self.bandaging.stop(struck.serial) {
             self.tell_mobile(
                 struck.serial,
