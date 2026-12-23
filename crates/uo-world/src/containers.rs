@@ -150,11 +150,7 @@ impl ShardState {
     }
 
     /// `item` as the client draws it inside its container.
-    pub(crate) fn contained_entry(
-        &self,
-        item: Serial,
-        gump: ContainerGump,
-    ) -> Option<ContainedItem> {
+    fn contained_entry(&self, item: Serial, gump: ContainerGump) -> Option<ContainedItem> {
         // An offered item shows in the trade window, not in its owner's backpack (RFC-0030 §1).
         if self.trades.offered_by(item).is_some() {
             return None;
@@ -248,11 +244,23 @@ impl ShardState {
     /// After `item` went into `container`: shows it (`0x25`) to every player who has the
     /// container open and may still look inside. For any other it is closed.
     pub(crate) async fn show_in_container(&mut self, container: Serial, item: Serial) {
+        self.show_in_container_except(container, item, None).await;
+    }
+
+    /// [`Self::show_in_container`], but for `except`, which knows of it already: its window
+    /// stays open on its screen even out of reach.
+    pub(crate) async fn show_in_container_except(
+        &mut self,
+        container: Serial,
+        item: Serial,
+        except: Option<SessionId>,
+    ) {
         let viewers: Vec<SessionId> = self
             .sessions
             .iter()
             .filter(|(_, state)| state.open_containers.contains(&container))
             .map(|(&session, _)| session)
+            .filter(|&session| Some(session) != except)
             .collect();
         for session in viewers {
             let gump = self

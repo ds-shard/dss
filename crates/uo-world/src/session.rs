@@ -1002,7 +1002,7 @@ impl ShardState {
             // What it put back on is as unseen as itself.
             && !matches!(self.where_is(item), Some(Place::Worn(_)))
         {
-            self.show_put_back(item).await;
+            self.show_put_back(item, None).await;
         }
     }
 }

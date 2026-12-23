@@ -103,31 +103,20 @@ impl ShardState {
                     .await;
             }
             ClientPacket::Unknown {
-                packet_id: 0x07,
+                packet_id: packet_id @ (0x07 | 0x08 | 0x13),
                 raw,
             } => {
-                let mut reader = PacketReader::new(raw);
-                let _ = reader.read_u8();
-                if let Ok(item) = reader.read_serial() {
-                    self.refuse_lift(session, item, LiftRejectReason::CannotLift)
-                        .await;
+                let mut r = PacketReader::new(raw);
+                let (Ok(_), Ok(item), Some(own)) = (r.read_u8(), r.read_serial(), own) else {
+                    return true;
+                };
+                let why = LiftRejectReason::CannotLift;
+                if *packet_id == 0x07 {
+                    self.refuse_lift(session, item, why).await;
+                } else if self.world.held_item(own) == Some(item) {
+                    self.return_held_item(session, own, why).await;
                 } else {
-                    self.send_packet(
-                        session,
-                        ServerPacket::LiftReject {
-                            reason: LiftRejectReason::CannotLift,
-                        },
-                    )
-                    .await;
-                }
-            }
-            ClientPacket::Unknown {
-                packet_id: 0x08 | 0x13,
-                ..
-            } => {
-                if let Some(own) = own {
-                    self.return_held_item(session, own, LiftRejectReason::CannotLift)
-                        .await;
+                    self.show_where_it_is(session, item).await;
                 }
             }
             _ => {}
