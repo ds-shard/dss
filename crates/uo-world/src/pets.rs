@@ -14,7 +14,7 @@
 //! `<name> <order>` the pets of that name. `follow me`, `come`, `guard`, `guard me`, `stay` and
 //! `stop` are given at once (`OrderPet`); `kill`, `attack` and `follow` ask for a target first;
 //! `<name> release` lets the pet go (`ReleasePet`). Ordering an attack is the master's attack
-//! for the law.
+//! for the law. No pet attacks someone knocked out (RFC-0043 §3).
 
 use std::collections::BTreeMap;
 
@@ -212,7 +212,7 @@ impl Pets {
 impl ShardState {
     /// `master`'s pets that hear its speech: living, on its facet within [`ORDER_RANGE`], and
     /// all of them or those answering to `name`. By ascending serial.
-    fn pets_hearing(&self, master: Serial, name: Option<&str>) -> Vec<Serial> {
+    pub(crate) fn pets_hearing(&self, master: Serial, name: Option<&str>) -> Vec<Serial> {
         let Ok(me) = self.world.mobile_snapshot(master) else {
             return Vec::new();
         };
@@ -309,6 +309,11 @@ impl ShardState {
         } else {
             PetOrder::Follow(target)
         };
+        if attack && self.world.downed(target).is_some() {
+            self.tell(session, "Your pets leave alone whoever is knocked out.")
+                .await;
+            return;
+        }
         let mut obeyed = false;
         for pet in pets {
             if pet == target {

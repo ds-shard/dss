@@ -4,8 +4,15 @@ use uo_net::SessionId;
 use uo_protocol::ServerPacket;
 use uo_types::Serial;
 
-use crate::DEFAULT_SPEECH_RANGE;
 use crate::state::ShardState;
+use crate::{DEFAULT_SPEECH_RANGE, essences, npcs, pets, physical_verbs, rift};
+
+/// The words the people and the places of the shard answer to, for someone knocked out to be
+/// told why they do not. One left out is refused all the same, in silence.
+const REQUESTS: [&str; 13] = [
+    "balance", "bank", "buy", "evidence", "exchange", "offer", "recover", "remove", "repair",
+    "report", "rest", "sell", "tax",
+];
 
 impl ShardState {
     pub(crate) async fn handle_unicode_speech(
@@ -45,6 +52,13 @@ impl ShardState {
             }
         }
         if let ServerPacket::UnicodeMessage { text, .. } = message {
+            // Someone knocked out talks, and nobody does its bidding (RFC-0043 §3).
+            if self.world.downed(serial).is_some() {
+                if self.asks_for_something(serial, &text) {
+                    self.refuse_the_fallen(session).await;
+                }
+                return;
+            }
             self.hear(session, serial, &text).await;
             self.hear_buyer(session, serial, &text).await;
             self.hear_essence(session, serial, &text).await;
@@ -59,6 +73,32 @@ impl ShardState {
             self.hear_collector(serial, &text).await;
             self.hear_monument(serial, &text).await;
         }
+    }
+
+    /// Whether `text`, said by `mobile`, is an order to its body, its essences or a pet in
+    /// earshot, or a request to someone the shard plays or to the monument, when near one.
+    fn asks_for_something(&self, mobile: Serial, text: &str) -> bool {
+        if physical_verbs::parse_speech(text).is_some()
+            || essences::parse_essence_speech(text).is_some()
+        {
+            return true;
+        }
+        if let Some((name, _)) = pets::parse_order(text)
+            && !self.pets_hearing(mobile, name.as_deref()).is_empty()
+        {
+            return true;
+        }
+        REQUESTS.iter().any(|word| npcs::says(text, word))
+            && self.world.mobile_snapshot(mobile).is_ok_and(|me| {
+                let npcs = &self.config.npcs;
+                let near = |pos| me.pos.chebyshev_distance(pos) <= npcs::BANKER_RANGE;
+                (Some(me.facet) == uo_ecsr::floor_facet(1) && near(rift::MONUMENT_AT))
+                    || self
+                        .world
+                        .mobiles_in_range(me.facet, me.pos, npcs::BANKER_RANGE)
+                        .into_iter()
+                        .any(|other| npcs::rule_of(&self.world, npcs, other).is_some())
+            })
     }
 
     /// A system message to `mobile`'s player, if it has one.

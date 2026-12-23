@@ -2,6 +2,7 @@
 
 - **Status:** Accepted (2026-12-19; proposed 2026-12-18)
 - **Amends:** [RFC-0019](0019-creatures-that-wander.md) §1 and §3 (a creature with a master is not counted by its rule; the default rules include horses)
+- **Amended by:** [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §3 (§3: someone knocked out gives no orders, and no pet attacks one)
 - **Owner:** `uo-world` (taming, the pet planner, speech orders, mounting by double-click), `uo-ecsr` (`ControlledBy`, `RiddenBy`, `PetOrder`, `Tame`, `OrderPet`, `ReleasePet`, `Mount`, `Dismount`), `uo-db` (storage, `CommandKind` 220 to 224), `uo-server` (default horses)
 - **Depends on:** RFC-0001 (relationships), RFC-0008 (op-log, command replay), RFC-0015 (skills and gains), RFC-0019 (creatures), RFC-0023 (combat), RFC-0027 (notoriety)
 
@@ -39,6 +40,8 @@ Taming takes 4 to 7 rounds of 3 seconds (rolled by hashing tamer and tick). Each
 ### 3. Orders by speech
 
 A living master's speech orders its pets within 14 tiles (ModernUO `RangePerception`): `all ...` orders every pet, a speech starting with a pet's name orders that one. `follow me`, `come` follow the master; `guard`/`guard me` guard; `stay`, `stop` as above; `kill`/`attack` and `follow` without `me` ask for a target (`0x6C`). `release` turns the pet wild (`GameCommand::ReleasePet`, `CommandKind` 222). Each order is `GameCommand::OrderPet { master, pet, order }` (`CommandKind` 221), refused when the pet is not the master's or either is dead; `Attack` also sets the combatant (never the master) and `Stop` drops it. Ordering an attack counts for the law as the master's own attack on the target. A pet answers to its name with or without a leading `a`/`an`. There is no confirmation before release yet.
+
+> Amended by [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §3: `OrderPet` and `ReleasePet` are also refused while the master lies knocked out, and so is `Attack` on someone knocked out.
 
 The pet planner (`pets::Pets`) walks only controlled creatures, like the combat planner walks only fighters: a pet with a `Follow` order walks after its target, and one that guards, or whose attack is over, after its master, when more than one tile away (one step every walking or running period); a guarding pet with no fight gets `Attack` on the first mobile within 10 tiles that fights its master. Steps are `Move` commands, fights are `Attack` and `Strike`, so the replay re-runs them.
 
