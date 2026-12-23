@@ -34,8 +34,8 @@ use crate::{doors, moongates};
 pub(crate) const USE_REACH: u16 = 1;
 /// Sound of a bandage that heals (ModernUO `0x57`).
 const BANDAGE_SOUND: u16 = 0x57;
-/// What a healer hears of a patient that lies knocked out: only a rescuer or time wakes it
-/// (RFC-0033 §6.1).
+/// What a healer hears of a patient that lies knocked out. Provisional (RFC-0043 §3): the
+/// rescue of a fallen companion is still to come (#235).
 pub(crate) const NO_BANDAGE_FOR_THE_FALLEN: &str = "Bandages do nothing for someone knocked out.";
 /// Hue of the shard's own messages to a player (the client's default system gray).
 const MESSAGE_HUE: u16 = 0x03B2;

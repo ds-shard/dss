@@ -134,7 +134,7 @@ impl EcsrWorld {
     /// # Errors
     ///
     /// Returns an error if `mobile` is not a mobile in this world, is a ghost, or lies knocked
-    /// out: nothing comes back to it until it wakes (RFC-0033 §6.1).
+    /// out: nothing comes back to it until it wakes (RFC-0043 §3).
     pub fn regenerate(
         &mut self,
         mobile: Serial,

@@ -110,8 +110,8 @@ impl ShardState {
         } else {
             Vec::new()
         };
-        // Every test that drives a shard checks what `execute` promises. A step may turn its
-        // mobile before the world refuses it.
+        // Every test of a shard that records facts checks what `execute` promises. A step may
+        // turn its mobile before the world refuses it.
         #[cfg(test)]
         assert!(
             result.is_ok()

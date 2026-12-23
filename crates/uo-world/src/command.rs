@@ -1360,7 +1360,7 @@ fn living(world: &EcsrWorld, mobile: Serial) -> Result<(), uo_ecsr::EcsrError> {
 }
 
 /// Refuses whoever [`living`] does and an explorer that lies knocked out: until it wakes it
-/// neither uses, heals nor strikes, and nothing but an execution hurts it (RFC-0033 §6.1).
+/// neither heals, eats, drinks nor strikes, and nothing but an execution hurts it (RFC-0043 §3).
 fn standing(world: &EcsrWorld, mobile: Serial) -> Result<(), uo_ecsr::EcsrError> {
     living(world, mobile)?;
     if world.downed(mobile).is_some() {
