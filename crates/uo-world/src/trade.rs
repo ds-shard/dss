@@ -53,6 +53,7 @@ const BOX_HEIGHT: u16 = 80;
 const RANGE: u16 = 2;
 
 const ALREADY_TRADING: &str = "You are already trading with someone else.";
+const PARTNER_DOWN: &str = "That person is knocked out.";
 const PARTNER_TRADING: &str = "That person is already involved in a trade.";
 const TRADING_ITEM: &str = "You cannot use that while it is offered in a trade.";
 const PARTNER_TOO_HEAVY: &str = "Their backpack cannot hold more weight.";
@@ -228,7 +229,7 @@ impl ShardState {
         true
     }
 
-    /// Opens a trade between `mobile` and `partner` if both may trade: alive, on one facet
+    /// Opens a trade between `mobile` and `partner` if both may trade: on their feet, on one facet
     /// within [`RANGE`] tiles, and neither trading already. Sends both their windows.
     async fn start_trade(
         &mut self,
@@ -242,6 +243,10 @@ impl ShardState {
         ) else {
             return None;
         };
+        if self.world.downed(partner).is_some() {
+            self.system_message(session, PARTNER_DOWN).await;
+            return None;
+        }
         if self.world.dead(mobile).is_some()
             || self.world.dead(partner).is_some()
             || me.facet != them.facet
@@ -685,7 +690,7 @@ impl ShardState {
     }
 
     /// Every open trade still holds (ModernUO `ValidateAllTrades`): both players online,
-    /// alive, on one facet within [`RANGE`] tiles, or the trade is cancelled. An offer that left
+    /// on their feet, on one facet within [`RANGE`] tiles, or it is cancelled. An offer that left
     /// its owner's backpack is withdrawn, and one that changed is shown again; either clears the
     /// accept boxes, as a change of what lies in an offer does.
     pub(crate) async fn run_trades(&mut self) {
@@ -704,6 +709,7 @@ impl ShardState {
             .iter()
             .filter(|side| self.serial_to_session.contains_key(&side.mobile))
             .filter(|side| self.world.dead(side.mobile).is_none())
+            .filter(|side| self.world.downed(side.mobile).is_none())
             .filter_map(|side| self.world.mobile_snapshot(side.mobile).ok())
             .collect();
         let together = matches!(

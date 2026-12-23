@@ -159,7 +159,7 @@ impl ShardState {
             if self.world.dead(own).is_some() {
                 self.tell(session, "You cannot do that while you are dead.")
                     .await;
-            } else {
+            } else if !self.refuse_the_fallen(session).await {
                 self.read_fragment_stone(session, own, item).await;
             }
             return true;
@@ -182,9 +182,7 @@ impl ShardState {
                 .await;
             return true;
         }
-        if self.world.downed(own).is_some() {
-            self.tell(session, "You cannot do that while you are knocked out.")
-                .await;
+        if self.refuse_the_fallen(session).await {
             return true;
         }
         if self.usable_graphic(own, item).is_none() {
@@ -469,11 +467,6 @@ impl ShardState {
             return;
         };
         if self.world.dead(healer).is_some() {
-            return;
-        }
-        if self.world.downed(healer).is_some() {
-            self.tell(session, "You cannot do that while you are knocked out.")
-                .await;
             return;
         }
         if self
@@ -817,6 +810,13 @@ impl ShardState {
         serial: Serial,
         paperdoll: bool,
     ) {
+        let own = self.session_to_serial.get(&session).copied();
+        let deed = doors::index_of(serial).is_some()
+            || moongates::gate_of(serial).is_some()
+            || own.is_some_and(|own| self.rides_or_gets_off(own, serial));
+        if !paperdoll && deed && self.refuse_the_fallen(session).await {
+            return;
+        }
         if !paperdoll && let Some(door) = doors::index_of(serial) {
             self.use_door(session, door).await;
             return;
@@ -840,7 +840,8 @@ impl ShardState {
             }
             if serial != own
                 && self.visible_to(session, serial).is_some()
-                && self.try_mount(session, own, serial).await
+                && (self.try_mount(session, own, serial).await
+                    || self.try_open_pack(session, own, serial).await)
             {
                 return;
             }

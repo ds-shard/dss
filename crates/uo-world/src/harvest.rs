@@ -392,6 +392,11 @@ impl Harvesting {
         done_at
     }
 
+    /// `mobile` stops gathering.
+    pub(crate) fn stop(&mut self, mobile: Serial) {
+        self.work.remove(&mobile);
+    }
+
     /// The harvests done at `tick`, by ascending mobile, removed from the planner.
     pub(crate) fn due(&mut self, tick: u64) -> Vec<(Serial, Work)> {
         let done: Vec<Serial> = self
