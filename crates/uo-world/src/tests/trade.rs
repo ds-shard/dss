@@ -475,6 +475,176 @@ async fn what_lies_in_an_offered_bag_is_not_used() -> Result<(), String> {
     Ok(())
 }
 
+/// What each player's client was sent about the container `open`: its gump, and how many items
+/// came with it.
+fn opened(sent: &[(SessionId, ServerPacket)], open: Serial) -> Vec<(SessionId, usize)> {
+    let gumps = sent.windows(2).filter_map(|pair| match pair {
+        [
+            (to, ServerPacket::OpenContainer { serial, .. }),
+            (_, ServerPacket::ContainerContents { items, .. }),
+        ] if *serial == open => Some((*to, items.len())),
+        _ => None,
+    });
+    gumps.collect()
+}
+
+/// RFC-0043 §2: a double click by either player opens an offered bag, and a pouch in it, for
+/// both. Each sees what changes there. The partner can neither use, take nor put anything.
+#[tokio::test]
+async fn both_players_look_into_an_offered_bag() -> Result<(), String> {
+    let mut offer = BagOffer::new().await?;
+    let torch = put_in(&mut offer.state, offer.pack, "Torch", 0x0F6B, 1)?;
+    for (who, container, holds) in [
+        (portals::BOB, offer.bag, 5),
+        (portals::BOB, offer.pouch, 1),
+        (portals::ANN, offer.bag, 5),
+    ] {
+        offer.state.handle_double_click(who, container, false).await;
+        assert_eq!(
+            opened(&portals::sent(&mut offer.rx), container),
+            [(portals::ANN, holds), (portals::BOB, holds)],
+            "{who:?} opened {container}"
+        );
+    }
+
+    // Bob looks, and that is all.
+    offer
+        .state
+        .handle_double_click(portals::BOB, offer.potion, false)
+        .await;
+    let answer = portals::sent(&mut offer.rx);
+    assert!(
+        matches!(answer.as_slice(), [(portals::BOB, ServerPacket::UnicodeMessage { text, .. })]
+            if text == "You cannot use that while it is offered in a trade."),
+        "{answer:?}"
+    );
+    let mut raw = vec![0x07u8];
+    raw.extend_from_slice(&offer.potion.raw().to_be_bytes());
+    raw.extend_from_slice(&1u16.to_be_bytes());
+    offer.state.handle_lift_request(portals::BOB, &raw).await;
+    let answer = portals::sent(&mut offer.rx);
+    assert!(
+        matches!(
+            answer.as_slice(),
+            [(portals::BOB, ServerPacket::LiftReject { .. })]
+        ),
+        "{answer:?}"
+    );
+    let bob = offer.state.session_to_serial[&portals::BOB];
+    let ring = put_in(&mut offer.state, offer.bob_pack, "Ring", 0x108A, 1)?;
+    portals::run(
+        &mut offer.state,
+        GameCommand::LiftItem {
+            mobile: bob,
+            item: ring,
+            amount: None,
+        },
+    )?;
+    let mut raw = vec![0x08u8];
+    raw.extend_from_slice(&ring.raw().to_be_bytes());
+    raw.extend_from_slice(&[0, 40, 0, 40, 0, 0]);
+    raw.extend_from_slice(&offer.bag.raw().to_be_bytes());
+    offer.state.handle_drop_request(portals::BOB, &raw).await;
+    let ring_in = offer.state.world.contained_item(ring);
+    assert_eq!(ring_in.map(|held| held.container), Ok(offer.bob_pack));
+    portals::sent(&mut offer.rx);
+
+    // What Ann takes out and puts in shows on Bob's screen, and he is asked again.
+    offer.accept(portals::BOB).await;
+    lift(&mut offer.state, offer.apple, 1).await;
+    let sent = portals::sent(&mut offer.rx);
+    assert!(
+        sent.contains(&(
+            portals::BOB,
+            ServerPacket::RemoveEntity {
+                serial: offer.apple
+            }
+        )),
+        "{sent:?}"
+    );
+    assert!(offer.cleared().await);
+    drop_on(&mut offer.state, offer.apple, offer.pack).await;
+    lift(&mut offer.state, torch, 1).await;
+    portals::sent(&mut offer.rx);
+    drop_on(&mut offer.state, torch, offer.bag).await;
+    let torch_in = offer.state.world.contained_item(torch);
+    assert_eq!(torch_in.map(|held| held.container), Ok(offer.bag));
+    let shown: Vec<SessionId> = portals::sent(&mut offer.rx)
+        .into_iter()
+        .filter_map(|(to, packet)| match packet {
+            ServerPacket::ContainerItem { item, .. }
+                if item.serial == torch && item.container == offer.bag =>
+            {
+                Some(to)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shown, [portals::ANN, portals::BOB], "in the bag, for both");
+    assert!(offer.cleared().await);
+    Ok(())
+}
+
+/// Whatever takes an offer out of the window ends the looking: the client shuts what lay in it,
+/// and the partner hears no more of it.
+#[tokio::test]
+async fn an_offered_bag_is_shut_when_it_leaves_the_trade() -> Result<(), String> {
+    let open = |offer: &BagOffer, who: SessionId| -> Vec<Serial> {
+        let open = &offer.state.sessions[&who].open_containers;
+        [offer.bag, offer.pouch]
+            .into_iter()
+            .filter(|container| open.contains(container))
+            .collect()
+    };
+    for ending in ["lifted", "pouch lifted", "cancelled", "exchanged"] {
+        let mut offer = BagOffer::new().await?;
+        for container in [offer.bag, offer.pouch] {
+            offer
+                .state
+                .handle_double_click(portals::BOB, container, false)
+                .await;
+        }
+        assert_eq!(open(&offer, portals::BOB), [offer.bag, offer.pouch]);
+        let mut left = Vec::new();
+        match ending {
+            "lifted" => lift(&mut offer.state, offer.bag, 1).await,
+            "pouch lifted" => {
+                // Out of reach by a step, Ann's chest stays open on their screen.
+                let chest = Serial::new(0x4000_FFFF);
+                let ann = offer.state.sessions.get_mut(&portals::ANN).ok_or("Ann")?;
+                ann.open_containers.insert(chest);
+                lift(&mut offer.state, offer.pouch, 1).await;
+                offer.state.run_trades().await;
+                let ann = &offer.state.sessions[&portals::ANN];
+                assert!(ann.open_containers.contains(&chest), "not the trade's");
+                left.push(offer.bag);
+            }
+            "cancelled" => offer.state.cancel_trade_of(offer.ann).await,
+            _ => {
+                offer.accept(portals::ANN).await;
+                offer.accept(portals::BOB).await;
+                assert_eq!(offer.bag_in(), Some(offer.bob_pack));
+            }
+        }
+        assert_eq!(open(&offer, portals::BOB), left, "{ending}");
+        portals::sent(&mut offer.rx);
+        if ending == "cancelled" {
+            for player in [portals::ANN, portals::BOB] {
+                offer
+                    .state
+                    .handle_double_click(player, offer.bag, false)
+                    .await;
+            }
+            assert_eq!(
+                opened(&portals::sent(&mut offer.rx), offer.bag),
+                [(portals::ANN, 5)],
+                "it is Ann's alone again"
+            );
+        }
+    }
+    Ok(())
+}
+
 /// An offer that is thrown away lies on the ground for both, once the trade has let go of it.
 #[tokio::test]
 async fn an_offer_thrown_on_the_ground_stays_on_both_screens() -> Result<(), String> {

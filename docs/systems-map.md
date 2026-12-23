@@ -304,7 +304,7 @@ Each leaf uses the same fields:
 
 ### 8.1 Spawning
 
-- **Now:** `CreatureSpawn` rules from config (name, body, hue, facet, home, range, count, temper, loot). Every `SPAWN_PERIOD` (200 ticks, 10 s) the spawner tops each rule up to its count, at most `MAX_SPAWNS_PER_TICK` (8) per tick. A rule counts creatures whose home, temper, facet, name and body match, so editing a rule leaves the old creatures alone. The new tile must be reachable from home (128-node check) or the creature appears at home. A home with no standable surface spawns nothing and warns. Without config, `uo-server` places default creatures near the birth tile.
+- **Now:** `CreatureSpawn` rules from config (name, body, hue, facet, home, range, count, temper, loot). Every `SPAWN_PERIOD` (200 ticks, 10 s) the spawner tops each rule up to its count, at most `MAX_SPAWNS_PER_TICK` (8) per tick. A rule counts creatures whose home, temper, facet, name and body match, so editing a rule leaves the old creatures alone. The new tile must be reachable from home (128-node check) or the creature appears at home. A home with no standable surface spawns nothing and warns. Without config, `uo-server` places default creatures near the birth tile. The Labyrinth's first floor is not topped up (RFC-0043 §5, `floor1.rs`): as a cycle starts, what the last one left loose goes and every rule of that floor rises at its full count, 8 a tick, and nobody comes back before the next cycle.
 - **Kept:** `SpawnCreature` commands are logged; `Creature { home, range, temper }` is saved.
 - **To decide:** spawn regions instead of points; respawn delays; ecology (populations that grow, migrate, starve).
 
@@ -372,7 +372,7 @@ Each leaf uses the same fields:
 ### 10.4 Death, corpses, loot, resurrection
 
 - **Now:** `EcsrWorld::kill`: a creature goes into its corpse whole and is despawned; anyone else becomes a ghost (body `0x192`/`0x193`, hits 0, war mode off, death robe), with what it wore (except hair and backpack) and its backpack's contents moved into the corpse. Loot rolls fill a creature's corpse via `SpawnItemIn`. Corpses decay after `CORPSE_DECAY` (6,000 ticks, 5 min). A ghost within `ANKH_RANGE` of an `ankh` item is resurrected on its next step.
-- **Since the snapshot:** an explorer falls `Downed` on a knockout charge instead of dying, and dies for good without one (RFC-0033 §6, `crates/uo-world/src/knockout.rs`); an inn or the temple gives charges back (`inn_temple.rs`). It absorbs an essence with a double click and casts it by voice (`crates/uo-world/src/essences.rs`).
+- **Since the snapshot:** an explorer falls `Downed` on a knockout charge instead of dying, and dies for good without one (RFC-0033 §6, `crates/uo-world/src/knockout.rs`); an inn or the temple gives charges back (`inn_temple.rs`). It absorbs an essence with a double click and casts it by voice (`crates/uo-world/src/essences.rs`). A blacksmith mends worn metal gear for magic stones (RFC-0043 §4, `repairs.rs`).
 - **Gaps:** no resurrection spells, no insurance or bless (healers came with RFC-0026 §5, murder counts and corpse-looting crimes with RFC-0027).
 - **To decide:** skill or stat loss on a fall.
 

@@ -936,6 +936,21 @@ impl MaterialProps {
             && self.porosity <= MATERIAL_SCALE_MAX
             && self.thermal_resistance <= MATERIAL_SCALE_MAX
     }
+
+    /// Whether a smith can work it: it does not burn and conducts well, as metals do.
+    #[must_use]
+    pub const fn is_metal(&self) -> bool {
+        self.flammability == 0 && self.conductivity >= 500
+    }
+}
+
+/// Integrity a blacksmith gives back for one magic stone (RFC-0043 §4). Provisional.
+pub const REPAIR_PER_STONE: u16 = 50;
+
+/// Magic stones a blacksmith asks to give back `lost` points of integrity (RFC-0043 §4).
+#[must_use]
+pub const fn repair_fee(lost: u16) -> u32 {
+    lost.div_ceil(REPAIR_PER_STONE) as u32
 }
 
 /// Per-instance dynamic material state (RFC-0006 Pillar B1).

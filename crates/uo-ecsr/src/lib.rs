@@ -32,9 +32,10 @@ pub use components::{
     MURDERER_COUNT, MagicStone, MarkKind, MaterialProps, MaterialState, MemberOf, Mind, MindTier,
     MirrorPhase, MirrorSpirit, MobileTag, Murders, Name, NarrowPassage, OPINION_MAX, OPINION_MIN,
     Opinion, Owes, POISON_LEVEL_MAX, Permadead, PetOrder, PlayerCharacter, Poisoned, PortalGate,
-    PortalKind, Position, RED_CLOSES_TICKS, RED_OPENS_TICKS, RiddenBy, SerialComponent, SkillValue,
-    Skills, SpeciesKills, StatLocks, Stats, StimulusKind, Targeting, Temper, TerrainMark,
-    TradesWith, Vitals, WarMode, Weight, mount_item, soul_power_for_level, temple_fee,
+    PortalKind, Position, RED_CLOSES_TICKS, RED_OPENS_TICKS, REPAIR_PER_STONE, RiddenBy,
+    SerialComponent, SkillValue, Skills, SpeciesKills, StatLocks, Stats, StimulusKind, Targeting,
+    Temper, TerrainMark, TradesWith, Vitals, WarMode, Weight, mount_item, repair_fee,
+    soul_power_for_level, temple_fee,
 };
 pub use fact::{ComponentKind, Fact};
 pub use snapshot::{

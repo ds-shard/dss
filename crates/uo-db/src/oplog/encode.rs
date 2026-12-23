@@ -707,73 +707,12 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
             layer: layer.to_wire(),
             result,
         }),
-        GameCommand::IssueDocument {
-            issuer,
-            prefab,
-            name,
-            subject,
-            beneficiary,
-            obligation_amount,
-            claim_label,
-            placement,
-        } => serde_json::to_vec(&IssueDocumentJson {
-            issuer: issuer.to_string(),
-            prefab: prefab.clone(),
-            name: name.clone(),
-            subject: subject.to_string(),
-            beneficiary: beneficiary.to_string(),
-            obligation_amount: *obligation_amount,
-            claim_label: claim_label.clone(),
-            placement: DocumentPlacementJson::from_domain(*placement),
-            result,
-        }),
-        GameCommand::SealDocument { issuer, document } => serde_json::to_vec(&DocumentActorJson {
-            actor: issuer.to_string(),
-            document: document.to_string(),
-            result,
-        }),
-        GameCommand::ForgeDocument {
-            forger,
-            purported_issuer,
-            prefab,
-            name,
-            subject,
-            beneficiary,
-            obligation_amount,
-            claim_label,
-            forged_quality,
-            placement,
-        } => serde_json::to_vec(&ForgeDocumentJson {
-            forger: forger.to_string(),
-            purported_issuer: purported_issuer.to_string(),
-            prefab: prefab.clone(),
-            name: name.clone(),
-            subject: subject.to_string(),
-            beneficiary: beneficiary.to_string(),
-            obligation_amount: *obligation_amount,
-            claim_label: claim_label.clone(),
-            forged_quality: *forged_quality,
-            placement: DocumentPlacementJson::from_domain(*placement),
-            result,
-        }),
-        GameCommand::BreakSeal { actor, document }
-        | GameCommand::DestroyDocument { actor, document } => {
-            serde_json::to_vec(&DocumentActorJson {
-                actor: actor.to_string(),
-                document: document.to_string(),
-                result,
-            })
-        }
-        GameCommand::VerifyClaim {
-            verifier,
-            document,
-            scrutiny_skill,
-        } => serde_json::to_vec(&VerifyClaimJson {
-            verifier: verifier.to_string(),
-            document: document.to_string(),
-            scrutiny_skill: *scrutiny_skill,
-            result,
-        }),
+        command @ (GameCommand::IssueDocument { .. }
+        | GameCommand::SealDocument { .. }
+        | GameCommand::BreakSeal { .. }
+        | GameCommand::DestroyDocument { .. }
+        | GameCommand::ForgeDocument { .. }
+        | GameCommand::VerifyClaim { .. }) => documents::encode(command, result),
         command @ (GameCommand::KnockoutMobile { .. }
         | GameCommand::ReviveDowned { .. }
         | GameCommand::ExecuteDowned { .. }
@@ -806,7 +745,8 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         | GameCommand::ChargeFragmentStone { .. }
         | GameCommand::InspectFragmentStone { .. }
         | GameCommand::AssessAnnualTax { .. }
-        | GameCommand::PayTax { .. }) => essences::encode(command, result),
+        | GameCommand::PayTax { .. }
+        | GameCommand::RepairGear { .. }) => essences::encode(command, result),
         command @ GameCommand::SetBodyScale { .. } => super::body_scale::encode(command, result),
         command @ GameCommand::PerformAction { .. } => {
             super::physical_verbs::encode(command, result)

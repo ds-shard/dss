@@ -233,6 +233,7 @@ impl ShardState {
         self.run_doors().await;
         self.metrics.lap("sky", &mut lap);
         self.run_chemistry().await;
+        self.run_marks().await;
         self.metrics.lap("chemistry", &mut lap);
         self.run_minds().await;
         self.metrics.lap("minds", &mut lap);

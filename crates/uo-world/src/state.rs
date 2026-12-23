@@ -330,7 +330,8 @@ impl ShardState {
             world.set_fact_recording(true);
         }
         if config.explorers {
-            // The Labyrinth's first floor keeps its creatures (RFC-0033 §7, provisional).
+            // The Labyrinth's first floor has its creatures (RFC-0033 §7, provisional), which
+            // rise with each cycle (RFC-0043 §5).
             config.creatures.extend(crate::floor1::creatures());
         }
         for area in &config.guarded {
