@@ -7,7 +7,8 @@
 //! - 4-connected BFS over walkable carved tiles from the hub (`"monument_hall"` if present, else
 //!   the first space in sorted key order) to verify every declared `Space` center and every active
 //!   portal slot is reachable.
-//! - Walk-Z validation (`physics::MAX_STEP_HEIGHT`) across every carved step visited by BFS.
+//! - Walk-Z validation (`physics::MAX_STEP_HEIGHT`) across every carved step visited by BFS,
+//!   once tunnels that cross at different heights are ramped into each other (`heights.rs`).
 //! - Interior line-of-sight sanity checks (`los::bresenham_3d`) inside every anchor `Space`.
 //!
 //! All arithmetic is pure integer math (no `f32`/`f64`, no `HashMap`/`HashSet`, no
@@ -15,11 +16,13 @@
 //! seeded from `(manifest.manifest_hash(), cycle_seed, echo.echo_hash())`.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uo_types::Point3D;
 
+use crate::dungeon::heights::{Tile, TooSteep, level_tunnels};
 use crate::dungeon::manifest::{
     DungeonManifest, Fnv1a64, MAX_NARROW_WIDTH, ManifestError, OpeningKind, OpeningSpec, SpaceSpec,
     TunnelState,
@@ -36,7 +39,7 @@ use crate::terrain::{BlockPos, TerrainSource, block_out_of_range};
 ///
 /// Bump this whenever synthesizer output changes for an identical
 /// `(manifest_hash, cycle_seed, echo_hash)` tuple (RFC-0040 functional reproducibility).
-pub const SYNTH_SCHEMA_VERSION: u32 = 1;
+pub const SYNTH_SCHEMA_VERSION: u32 = 2;
 /// Canonical hash schema version tag for [`CycleEchoSummary::echo_hash`].
 const ECHO_HASH_SCHEMA_VERSION: u32 = 1;
 /// Hub space preferred as the BFS connectivity root when declared.
@@ -121,6 +124,8 @@ pub struct ResolvedOpening {
     /// Inclusive tile bounds `(min_x, min_y, max_x, max_y)` of the opening's primary straight
     /// corridor segment, when materialized outside overlapping spaces.
     pub corridor_rect: Option<(u16, u16, u16, u16)>,
+    /// Which of the floor's carved rects are this opening's corridor.
+    rects: Range<usize>,
 }
 
 /// Error returned when synthesis or BIM-lite clash detection fails.
@@ -171,6 +176,26 @@ pub enum SynthError {
         to_z: i8,
         /// Short explanation of why the step failed.
         reason: &'static str,
+    },
+    /// Openings bring two spaces of different heights too close together to ramp between them.
+    #[error(
+        "openings `{}` join space `{high}` (z={high_z}) to `{low}` (z={low_z}) in {steps} steps, \
+         but a step climbs at most {MAX_STEP_HEIGHT}",
+        .openings.join("`, `")
+    )]
+    TooSteepToJoin {
+        /// The openings along the carved walk between the two spaces.
+        openings: Vec<String>,
+        /// Key of the higher space.
+        high: String,
+        /// Its floor height.
+        high_z: i8,
+        /// Key of the lower space.
+        low: String,
+        /// Its floor height.
+        low_z: i8,
+        /// Steps that walk takes.
+        steps: usize,
     },
     /// Interior line-of-sight sanity check failed inside an anchor space.
     #[error(
@@ -235,7 +260,7 @@ impl SplitMix64 {
 
 /// Semantic kind of a carved axis-aligned rectangle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RectKind {
+pub(super) enum RectKind {
     /// Fixed anchor `SpaceSpec` interior (highest priority; always walkable).
     AnchorFloor,
     /// Open carved corridor floor (walkable).
@@ -271,19 +296,19 @@ enum RampAxis {
 
 /// Compact axis-aligned carved primitive covering inclusive tile bounds `[x0..=x1, y0..=y1]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct CarvedRect {
-    x0: u16,
-    y0: u16,
-    x1: u16,
-    y1: u16,
+pub(super) struct CarvedRect {
+    pub(super) x0: u16,
+    pub(super) y0: u16,
+    pub(super) x1: u16,
+    pub(super) y1: u16,
     kind: RectKind,
     axis: RampAxis,
     /// Start coordinate along `axis` for Z interpolation.
     ramp_start: u16,
     /// End coordinate along `axis` for Z interpolation.
     ramp_end: u16,
-    z0: i8,
-    z1: i8,
+    pub(super) z0: i8,
+    pub(super) z1: i8,
     /// True if this segment belongs to a narrow passage (`width <= MAX_NARROW_WIDTH`).
     is_narrow: bool,
 }
@@ -327,9 +352,9 @@ fn ramp_z(pos: u16, start: u16, end: u16, z0: i8, z1: i8) -> i8 {
 
 /// Resolved cell content stored in the 10×10 block scratchpad.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct CellSample {
-    kind: RectKind,
-    z: i8,
+pub(super) struct CellSample {
+    pub(super) kind: RectKind,
+    pub(super) z: i8,
 }
 
 /// Computes the canonical derivation hash for a `(manifest_hash, cycle_seed, echo_hash)` tuple.
@@ -360,6 +385,8 @@ pub struct SynthesizedDungeon {
     active_portals: BTreeMap<String, Point3D>,
     space_mortality: BTreeMap<String, u32>,
     rects: Vec<CarvedRect>,
+    /// Tunnel tiles that lie at another height than their rect draws them at.
+    levelled: BTreeMap<Tile, i8>,
 }
 
 impl SynthesizedDungeon {
@@ -416,7 +443,7 @@ impl SynthesizedDungeon {
     /// Samples a single tile `(x, y)` directly from the carved geometry.
     #[cfg(test)]
     fn sample_tile(&self, x: u16, y: u16) -> Option<CellSample> {
-        sample_from_rects(&self.rects, x, y)
+        sample_floor(&self.rects, &self.levelled, x, y)
     }
 
     /// Builds the 10×10 neighborhood scratchpad covering `[ox-1..=ox+8, oy-1..=oy+8]`.
@@ -450,7 +477,9 @@ impl SynthesizedDungeon {
                 if tx < 0 || tx >= i32::from(self.width) {
                     continue;
                 }
-                *slot = sample_from_refs(&touching, tx as u16, ty as u16);
+                let (tx, ty) = (tx as u16, ty as u16);
+                *slot = sample_from_refs(&touching, tx, ty)
+                    .map(|cell| at_levelled_height(cell, &self.levelled, (tx, ty)));
             }
         }
         Some(pad)
@@ -465,7 +494,7 @@ impl SynthesizedDungeon {
 }
 
 /// Evaluates the winning [`CellSample`] at `(x, y)` across `rects`.
-fn sample_from_rects(rects: &[CarvedRect], x: u16, y: u16) -> Option<CellSample> {
+pub(super) fn sample_from_rects(rects: &[CarvedRect], x: u16, y: u16) -> Option<CellSample> {
     let mut best: Option<CellSample> = None;
     for rect in rects {
         if !rect.contains(x, y) {
@@ -483,6 +512,22 @@ fn sample_from_rects(rects: &[CarvedRect], x: u16, y: u16) -> Option<CellSample>
         }
     }
     best
+}
+
+/// `cell` at the height its tile was levelled to, if it was.
+fn at_levelled_height(cell: CellSample, levelled: &BTreeMap<Tile, i8>, tile: Tile) -> CellSample {
+    let z = levelled.get(&tile).copied().unwrap_or(cell.z);
+    CellSample { z, ..cell }
+}
+
+/// The floor at `(x, y)`: the winning rect there, at its levelled height.
+fn sample_floor(
+    rects: &[CarvedRect],
+    levelled: &BTreeMap<Tile, i8>,
+    x: u16,
+    y: u16,
+) -> Option<CellSample> {
+    sample_from_rects(rects, x, y).map(|cell| at_levelled_height(cell, levelled, (x, y)))
 }
 
 /// Evaluates the winning [`CellSample`] at `(x, y)` across a filtered slice of rect refs.
@@ -687,6 +732,22 @@ enum CorridorAxis {
     Vertical,
 }
 
+/// The first and last tile a corridor of `width` may be centred on in a room side `lo..=hi`.
+pub(super) fn doorway_range(lo: u16, hi: u16, width: u8) -> (u16, u16) {
+    let half_before = u16::from(width / 2);
+    let half_after = u16::from(width - 1 - width / 2);
+    let span = hi.saturating_sub(lo).saturating_add(1);
+    if span <= u16::from(width) {
+        let middle = lo + span / 2;
+        return (middle, middle);
+    }
+    let m_lo = lo + half_before;
+    let m_hi = hi - half_after;
+    // Stay within the middle half when wide enough for clean looking doorways.
+    let pad = (m_hi - m_lo + 1) / 4;
+    (m_lo + pad, m_hi - pad)
+}
+
 /// Picks facing doorway coordinates `(ax, ay)` on `a` and `(bx, by)` on `b`, slightly jittered
 /// by `offset_a`/`offset_b` so re-seeded cycles reshape corridors while preserving anchor rooms.
 fn pick_endpoints(
@@ -702,21 +763,8 @@ fn pick_endpoints(
     let b_y1 = b.y + b.height - 1;
 
     let jitter = |lo: u16, hi: u16, roll: u64| -> u16 {
-        let half_before = u16::from(width / 2);
-        let half_after = u16::from(width - 1 - width / 2);
-        let span = hi.saturating_sub(lo).saturating_add(1);
-        if span <= u16::from(width) {
-            return lo + span / 2;
-        }
-        let m_lo = lo + half_before;
-        let m_hi = hi - half_after;
-        let usable = m_hi - m_lo + 1;
-        // Stay within the middle half when wide enough for clean looking doorways.
-        let pad = usable / 4;
-        let sub_lo = m_lo + pad;
-        let sub_hi = m_hi - pad;
-        let sub_span = sub_hi - sub_lo + 1;
-        sub_lo + (roll % u64::from(sub_span)) as u16
+        let (first, last) = doorway_range(lo, hi, width);
+        first + (roll % u64::from(last - first + 1)) as u16
     };
 
     if a.x > b_x1 {
@@ -1316,6 +1364,7 @@ fn build_geometry(
                 narrow_rects.insert(seg.bounds());
             }
         }
+        let first_rect = rects.len();
         rects.extend(segments);
 
         resolved.push(ResolvedOpening {
@@ -1329,6 +1378,7 @@ fn build_geometry(
             sound_transmission_permille: spec.sound_transmission_permille,
             state: plan.state,
             corridor_rect,
+            rects: first_rect..rects.len(),
         });
     }
 
@@ -1420,12 +1470,13 @@ impl BitGrid {
 /// Returns `(visited, first_unwalkable_step)` so callers can detect steep cliff ramps.
 fn bfs_walkable(
     rects: &[CarvedRect],
+    levelled: &BTreeMap<Tile, i8>,
     width: u16,
     height: u16,
     start: (u16, u16),
 ) -> (BitGrid, Option<SynthError>) {
     let mut visited = BitGrid::new(usize::from(width), usize::from(height));
-    let Some(start_cell) = sample_from_rects(rects, start.0, start.1) else {
+    let Some(start_cell) = sample_floor(rects, levelled, start.0, start.1) else {
         return (visited, None);
     };
     if !start_cell.kind.is_walkable() {
@@ -1449,7 +1500,7 @@ fn bfs_walkable(
             if visited.contains(nx, ny) {
                 continue;
             }
-            let Some(next) = sample_from_rects(rects, nx, ny) else {
+            let Some(next) = sample_floor(rects, levelled, nx, ny) else {
                 continue;
             };
             if !next.kind.is_walkable() {
@@ -1474,6 +1525,39 @@ fn bfs_walkable(
         }
     }
     (visited, step_err)
+}
+
+/// Says which spaces and openings a walk that is too steep belongs to.
+fn too_steep_to_join(
+    steep: &TooSteep,
+    spaces: &BTreeMap<String, SpaceSpec>,
+    rects: &[CarvedRect],
+    openings: &[ResolvedOpening],
+) -> SynthError {
+    let along = |rect: &CarvedRect| steep.walk.iter().any(|&(x, y)| rect.contains(x, y));
+    let space_at = |tile: Option<&Tile>| {
+        spaces
+            .iter()
+            .zip(rects)
+            .find(|(_, room)| tile.is_some_and(|&(x, y)| room.contains(x, y)))
+            .map_or_else(Default::default, |((name, space), _)| {
+                (name.clone(), space.z)
+            })
+    };
+    let (high, high_z) = space_at(steep.walk.first());
+    let (low, low_z) = space_at(steep.walk.last());
+    SynthError::TooSteepToJoin {
+        openings: openings
+            .iter()
+            .filter(|opening| rects[opening.rects.clone()].iter().any(along))
+            .map(|opening| opening.id.clone())
+            .collect(),
+        high,
+        high_z,
+        low,
+        low_z,
+        steps: steep.walk.len().saturating_sub(1),
+    }
 }
 
 /// Validates interior line-of-sight inside every anchor space using `los::bresenham_3d`.
@@ -1555,7 +1639,8 @@ fn pick_grammar_width(manifest: &DungeonManifest, rng: &mut SplitMix64) -> u8 {
 /// # Errors
 /// Returns [`SynthError`] if the manifest is invalid, any required space or active portal is
 /// unreachable from the hub (`"monument_hall"` if present, else the first space in sorted key
-/// order), a carved corridor step violates `MAX_STEP_HEIGHT`, or an anchor space fails LOS sanity.
+/// order), openings bring two spaces too close together for the height between them, a carved step
+/// violates `MAX_STEP_HEIGHT`, or an anchor space fails LOS sanity.
 pub fn synthesize(
     manifest: &DungeonManifest,
     cycle_seed: u64,
@@ -1674,13 +1759,23 @@ pub fn synthesize(
 
     // Build geometry & run BIM-lite clash detection. If an unforced random Collapse isolates a
     // declared space AND that opening offers Open/FloodedMiasma in its pool, promote it and recheck.
-    let (rects, resolved_openings, narrow_passage_rects, visited) = loop {
+    let (rects, levelled, resolved_openings, narrow_passage_rects, visited) = loop {
+        let mut built = build_geometry(manifest, &plans, &shortcuts, &branches);
+        let mut levelled = level_tunnels(&built.rects);
+        if levelled.is_err() {
+            // The grammar's extras may bring two rooms too close; the floor does without them.
+            built = build_geometry(manifest, &plans, &[], &[]);
+            levelled = level_tunnels(&built.rects);
+        }
         let BuiltGeometry {
             rects,
             resolved_openings,
             narrow_passage_rects,
-        } = build_geometry(manifest, &plans, &shortcuts, &branches);
-        let (visited, step_err) = bfs_walkable(&rects, floor_w, floor_h, hub_center);
+        } = built;
+        let levelled = levelled.map_err(|steep| {
+            too_steep_to_join(&steep, &manifest.spaces, &rects, &resolved_openings)
+        })?;
+        let (visited, step_err) = bfs_walkable(&rects, &levelled, floor_w, floor_h, hub_center);
 
         if let Some(err) = step_err {
             return Err(err);
@@ -1717,7 +1812,13 @@ pub fn synthesize(
             });
         }
 
-        break (rects, resolved_openings, narrow_passage_rects, visited);
+        break (
+            rects,
+            levelled,
+            resolved_openings,
+            narrow_passage_rects,
+            visited,
+        );
     };
 
     // Verify every selected portal coordinate is reachable by BFS and rests at a walkable Z.
@@ -1731,7 +1832,7 @@ pub fn synthesize(
                 z: portal.z,
             });
         }
-        if let Some(cell) = sample_from_rects(&rects, portal.x, portal.y)
+        if let Some(cell) = sample_floor(&rects, &levelled, portal.x, portal.y)
             && (i32::from(portal.z) - i32::from(cell.z)).abs() > MAX_STEP_HEIGHT
         {
             return Err(SynthError::UnwalkableStep {
@@ -1764,9 +1865,14 @@ pub fn synthesize(
         active_portals,
         space_mortality: echo.space_mortality.clone(),
         rects,
+        levelled,
     })
 }
 
 #[cfg(test)]
 #[path = "synth_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "crossing_tests.rs"]
+mod crossing_tests;

@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uo_types::Point3D;
 
+use crate::dungeon::heights::fewest_steps;
 use crate::map::LAND_BLOCK_SIDE;
+use crate::physics::MAX_STEP_HEIGHT;
 
 /// Maximum legal value for any permille density/ratio/transmission field (`1000` = 100%).
 pub const MAX_PERMILLE: u16 = 1000;
@@ -361,6 +363,26 @@ pub enum ManifestError {
         /// Missing space key.
         space: String,
     },
+    /// An opening joins two spaces too far apart in height for the shortest corridor a cycle may
+    /// carve between them.
+    #[error(
+        "opening `{id}` joins space `{from}` (z={from_z}) to `{to}` (z={to_z}) in as few as {steps} \
+         steps, but a step climbs at most {MAX_STEP_HEIGHT}"
+    )]
+    OpeningTooSteep {
+        /// Opening ID.
+        id: String,
+        /// Space key at the first endpoint.
+        from: String,
+        /// Its floor height.
+        from_z: i8,
+        /// Space key at the second endpoint.
+        to: String,
+        /// Its floor height.
+        to_z: i8,
+        /// Steps in that shortest corridor.
+        steps: u16,
+    },
     /// A portal slot references an unknown space zone.
     #[error("portal slot references unknown zone `{zone}`")]
     UnknownPortalZone {
@@ -547,6 +569,18 @@ impl DungeonManifest {
             if opening.state_pool.is_empty() {
                 return Err(ManifestError::EmptyOpeningStatePool {
                     id: opening.id.clone(),
+                });
+            }
+            let (from, to) = (&self.spaces[&opening.from], &self.spaces[&opening.to]);
+            let steps = fewest_steps(from, to, opening.width);
+            if i32::from(from.z.abs_diff(to.z)) > i32::from(steps) * MAX_STEP_HEIGHT {
+                return Err(ManifestError::OpeningTooSteep {
+                    id: opening.id.clone(),
+                    from: opening.from.clone(),
+                    from_z: from.z,
+                    to: opening.to.clone(),
+                    to_z: to.z,
+                    steps,
                 });
             }
         }
