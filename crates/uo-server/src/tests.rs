@@ -240,7 +240,7 @@ fn rafdonia_starts_without_britain() -> Result<(), String> {
 }
 
 #[test]
-fn rafdonia_plays_explorers_with_portals_a_priest_an_innkeeper_and_a_collector() {
+fn rafdonia_plays_explorers_with_portals_and_its_townsfolk() {
     let mut config = uo_world::ShardConfig::default();
     let plaza = Point3D::new(1200, 1200, 0);
     crate::defaults::play_rafdonia_plaza(&mut config, plaza);
@@ -259,7 +259,8 @@ fn rafdonia_plays_explorers_with_portals_a_priest_an_innkeeper_and_a_collector()
         [
             Some(NpcRole::Priest),
             Some(NpcRole::Innkeeper),
-            Some(NpcRole::TaxCollector)
+            Some(NpcRole::TaxCollector),
+            Some(NpcRole::Blacksmith)
         ]
     );
 }

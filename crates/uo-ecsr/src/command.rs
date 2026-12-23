@@ -644,7 +644,7 @@ pub enum GameCommand {
         /// Where it arrives.
         dest_pos: Point3D,
     },
-    /// The floor on `facet` closes now: every character on it goes to `to_pos` on
+    /// The floor on `facet` closes now: every player on it goes to `to_pos` on
     /// `to_facet` and leaves the cycle; the first floor's close ends the cycle (RFC-0033
     /// §2.2). Refused before the floor's expulsion tick.
     ExpelFloor {
@@ -657,7 +657,8 @@ pub enum GameCommand {
     },
     /// The explorer `explorer` offers `cost_stones` magic stones (the units `paid`) at the
     /// floor's monument and a rift opens at `at` (RFC-0033 §1). Refused outside the running
-    /// cycle or a floor, while a rift stands open, or when `paid` is not exactly the cost.
+    /// cycle or a floor, while a rift stands open, or when `paid` is not exactly the cost. The
+    /// way out of the last rift goes (RFC-0043 §6).
     OpenRift {
         /// Who offers.
         explorer: Serial,
@@ -672,6 +673,17 @@ pub enum GameCommand {
     CloseRift {
         /// The rift.
         portal: Serial,
+    },
+    /// The way out of the rift whose guardian fell opens on the floor on `facet` (RFC-0043 §6):
+    /// a portal at `at`, and at `far_end` its other end, which lets nobody in. Refused outside
+    /// a running cycle or a floor, and while a rift stands open.
+    OpenRiftExit {
+        /// The floor.
+        facet: Facet,
+        /// Where the way out stands, inside the rift's place.
+        at: Point3D,
+        /// Where its other end stands.
+        far_end: Point3D,
     },
     /// Defines essence kind `name`, the prefab its drops share (RFC-0033 §3.1). Refused for a
     /// bad name or grade.
@@ -776,6 +788,22 @@ pub enum GameCommand {
         polity: Serial,
         /// Magic stones paid.
         amount: u32,
+        /// The magic stone piles it pays with and the units taken from each.
+        paid: Vec<UnitsTaken>,
+    },
+    /// A blacksmith mends the metal `item` that `mobile` wears or carries (RFC-0043 §4): all its
+    /// integrity comes back for `cost_stones` magic stones, taken from the `paid` piles. Refused
+    /// when `mobile` cannot act or does not carry it, it is not metal or has lost nothing, or
+    /// the price is not [`repair_fee`] of what it lost or the piles do not add up to it.
+    ///
+    /// [`repair_fee`]: crate::components::repair_fee
+    RepairGear {
+        /// Whose gear it is, who pays.
+        mobile: Serial,
+        /// The gear.
+        item: Serial,
+        /// Magic stones paid for it.
+        cost_stones: u32,
         /// The magic stone piles it pays with and the units taken from each.
         paid: Vec<UnitsTaken>,
     },
@@ -1418,7 +1446,7 @@ impl GameCommand {
             Self::PayTax { resident, .. } => Some(*resident),
             Self::EnterPortal { mobile, .. } => Some(*mobile),
             Self::OpenRift { explorer, .. } => Some(*explorer),
-            Self::CloseRift { .. } => None,
+            Self::CloseRift { .. } | Self::OpenRiftExit { .. } => None,
             Self::SetSocialRelation { subject, .. }
             | Self::RemoveSocialRelation { subject, .. } => {
                 if subject.is_mobile() {
@@ -1468,6 +1496,7 @@ impl GameCommand {
             | Self::KnockoutMobile { mobile, .. }
             | Self::EnlistExplorer { mobile }
             | Self::RecoverKnockoutCharge { mobile, .. }
+            | Self::RepairGear { mobile, .. }
             | Self::Buy { buyer: mobile, .. }
             | Self::Gather { mobile, .. }
             | Self::Craft { mobile, .. }

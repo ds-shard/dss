@@ -20,6 +20,8 @@ pub const RED_PORTAL_HUE: u16 = 0x0021;
 
 /// The hue of a rift.
 pub const RIFT_PORTAL_HUE: u16 = 0x0485;
+/// The hue of both ends of the way out of a rift.
+pub const RIFT_EXIT_HUE: u16 = 0x0481;
 
 /// Where a new cycle puts its two portals (RFC-0033 §2.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -190,24 +192,43 @@ impl EcsrWorld {
                 PortalKind::Blue => "a blue portal",
                 _ => "a red portal",
             };
-            let gate = self.spawn_item(name, None, Some(PORTAL_GRAPHIC))?;
-            let gate_id = self.lookup_id(gate)?;
-            self.set_component(gate, gate_id, SnapshotComponent::Hue(Hue(hue)));
-            self.set_component(
-                gate,
-                gate_id,
-                SnapshotComponent::PortalGate(PortalGate {
-                    kind,
-                    opens_tick: opens,
-                    closes_tick: closes,
-                    target_facet: floor,
-                    random_arrival: true,
-                    open: opens <= now,
-                }),
-            );
-            self.place_item_on_ground(gate, start.plaza, at)?;
+            let gate = PortalGate {
+                kind,
+                opens_tick: opens,
+                closes_tick: closes,
+                target_facet: floor,
+                random_arrival: true,
+                open: opens <= now,
+            };
+            self.stand_portal((name, hue), gate, start.plaza, at)?;
         }
         Ok(serial)
+    }
+
+    /// Puts the portal `gate`, with its name and hue, at `at` on `facet`. Returns its item.
+    fn stand_portal(
+        &mut self,
+        (name, hue): (&str, u16),
+        gate: PortalGate,
+        facet: Facet,
+        at: Point3D,
+    ) -> Result<Serial, EcsrError> {
+        let portal = self.spawn_item(name, None, Some(PORTAL_GRAPHIC))?;
+        let id = self.lookup_id(portal)?;
+        self.set_component(portal, id, SnapshotComponent::Hue(Hue(hue)));
+        self.set_component(portal, id, SnapshotComponent::PortalGate(gate));
+        self.place_item_on_ground(portal, facet, at)?;
+        Ok(portal)
+    }
+
+    /// Every portal of `kind` standing in the world, by serial.
+    #[must_use]
+    pub fn portals_of(&self, kind: PortalKind) -> Vec<Serial> {
+        let gates = self.portal_gates().into_iter();
+        gates
+            .filter(|(_, gate)| gate.kind == kind)
+            .map(|(portal, _)| portal)
+            .collect()
     }
 
     /// Opens or closes `portal` (the shard does it on the portal's ticks).
@@ -230,12 +251,13 @@ impl EcsrWorld {
     /// `mobile` walks through the open `portal` at tick `now` and arrives at `dest` on the
     /// floor it leads to (RFC-0033 §2.2). Through a plaza portal (Blue or Red) it enters the
     /// running cycle, which records how ([`CycleEntry`]); a way down or into a rift keeps that
-    /// record and needs it.
+    /// record and needs it. The way out of a rift (RFC-0043 §6) asks for nothing but to be
+    /// awake: the dead walk out of it too.
     ///
     /// # Errors
     /// An error if `mobile` cannot act, `portal` is not an open portal, no cycle is running,
-    /// `mobile` entered this cycle already (plaza portal) or never did (any other), or `dest`
-    /// lies off the floor; nothing changes then.
+    /// `mobile` entered this cycle already (plaza portal) or never did (a way in or down), or
+    /// `dest` lies off the floor; nothing changes then.
     pub fn enter_portal(
         &mut self,
         mobile: Serial,
@@ -243,7 +265,14 @@ impl EcsrWorld {
         dest: Point3D,
         now: u64,
     ) -> Result<(), EcsrError> {
-        let id = self.require_standing(mobile)?;
+        let way_out = self
+            .portal_gate(portal)
+            .is_some_and(|gate| gate.kind == PortalKind::RiftExit);
+        let id = if way_out {
+            self.require_awake(mobile)?
+        } else {
+            self.require_standing(mobile)?
+        };
         let gate = self
             .portal_gate(portal)
             .ok_or(DungeonRefusal::NotAPortal(portal))?;
@@ -263,7 +292,7 @@ impl EcsrWorld {
                 }
                 .into());
             }
-            (false, None) => return Err(DungeonRefusal::NotInCycle(mobile).into()),
+            (false, None) if !way_out => return Err(DungeonRefusal::NotInCycle(mobile).into()),
             _ => {}
         }
         self.facet_entity(gate.target_facet, dest)?;
@@ -286,11 +315,12 @@ impl EcsrWorld {
         self.set_mobile_position(mobile, gate.target_facet, dest)
     }
 
-    /// Closes the floor on `facet` at tick `now`: every character on it is sent to `to` on
-    /// `to_facet`, leaves the cycle (RFC-0033 §1, §2.2) and is out of every fight: Rafdonia's law
-    /// would weigh the next blow (Invariant 5). Expelling the first floor ends the running
-    /// cycle and takes its portals away. Creatures stay until the shard clears the floor for the
-    /// next cycle (RFC-0043 §5). Returns the characters sent back, by serial.
+    /// Closes the floor on `facet` at tick `now`: every player on it (a character, or a guest who
+    /// came in through a portal) is sent to `to` on `to_facet`, leaves the cycle (RFC-0033 §1,
+    /// §2.2) and is out of every fight: Rafdonia's law would weigh the next blow (Invariant 5).
+    /// Expelling the first floor ends the running cycle and takes its portals away. Creatures
+    /// stay until the shard clears the floor for the next cycle (RFC-0043 §5). Returns the
+    /// players sent back, by serial.
     ///
     /// # Errors
     /// An error if `facet` is not a Labyrinth floor, its expulsion tick has not come, or `to`
@@ -313,15 +343,20 @@ impl EcsrWorld {
             .into());
         }
         self.facet_entity(to_facet, to)?;
-        let mut expelled = Vec::new();
-        for (character, _) in self.characters() {
-            let on_floor = self
-                .mobile_snapshot(character)
-                .is_ok_and(|snapshot| snapshot.facet == facet);
-            if on_floor {
-                expelled.push(character);
-            }
-        }
+        let expelled: Vec<Serial> = self
+            .by_serial
+            .iter()
+            .filter(|&(_, id)| {
+                let mobile = self.world.entity_from_id(*id);
+                mobile.has(PlayerCharacter::id())
+                    || (mobile.has(CycleEntry::id()) && !mobile.has(Creature::id()))
+            })
+            .map(|(&player, _)| player)
+            .filter(|&player| {
+                self.mobile_snapshot(player)
+                    .is_ok_and(|snapshot| snapshot.facet == facet)
+            })
+            .collect();
         for &character in &expelled {
             let id = self.lookup_id(character)?;
             self.remove_component(character, id, ComponentKind::CycleEntry);
@@ -345,7 +380,7 @@ impl EcsrWorld {
             for (gate, portal) in self.portal_gates() {
                 if matches!(
                     portal.kind,
-                    PortalKind::Blue | PortalKind::Red | PortalKind::Rift
+                    PortalKind::Blue | PortalKind::Red | PortalKind::Rift | PortalKind::RiftExit
                 ) {
                     self.despawn(gate)?;
                 }
@@ -357,7 +392,8 @@ impl EcsrWorld {
     /// The explorer `explorer`, in the running cycle on a Labyrinth floor, offers `cost` magic
     /// stones (the units `paid`) and a rift opens at `at` beside it (RFC-0033 §1): a way into
     /// a place of the same floor that closes with the floor's expulsion, or sooner when the
-    /// shard closes it. One rift stands open at a time. Returns the rift.
+    /// shard closes it. One rift stands open at a time, and the way out of the last one
+    /// ([`Self::open_rift_exit`]) goes. Returns the rift.
     ///
     /// # Errors
     /// An error if `explorer` cannot act, is not in the running cycle or on a floor, a rift
@@ -382,32 +418,23 @@ impl EcsrWorld {
         let (_, rule) = self
             .floor_rule(facet)
             .ok_or(DungeonRefusal::NotAFloor(facet))?;
-        if let Some((open, _)) = self
-            .portal_gates()
-            .into_iter()
-            .find(|(_, gate)| gate.kind == PortalKind::Rift)
-        {
+        if let Some(&open) = self.portals_of(PortalKind::Rift).first() {
             return Err(DungeonRefusal::RiftOpen(open).into());
         }
         self.facet_entity(facet, at)?;
         self.take_stones(explorer, cost, paid)?;
-        let gate = self.spawn_item("a rift", None, Some(PORTAL_GRAPHIC))?;
-        let gate_id = self.lookup_id(gate)?;
-        self.set_component(gate, gate_id, SnapshotComponent::Hue(Hue(RIFT_PORTAL_HUE)));
-        self.set_component(
-            gate,
-            gate_id,
-            SnapshotComponent::PortalGate(PortalGate {
-                kind: PortalKind::Rift,
-                opens_tick: now,
-                closes_tick: rule.expulsion_tick,
-                target_facet: facet,
-                random_arrival: true,
-                open: true,
-            }),
-        );
-        self.place_item_on_ground(gate, facet, at)?;
-        Ok(gate)
+        for end in self.portals_of(PortalKind::RiftExit) {
+            self.despawn(end)?;
+        }
+        let gate = PortalGate {
+            kind: PortalKind::Rift,
+            opens_tick: now,
+            closes_tick: rule.expulsion_tick,
+            target_facet: facet,
+            random_arrival: true,
+            open: true,
+        };
+        self.stand_portal(("a rift", RIFT_PORTAL_HUE), gate, facet, at)
     }
 
     /// The rift `portal` closes and is gone: its guardian fell (RFC-0033 §1).
@@ -422,6 +449,54 @@ impl EcsrWorld {
             return Err(DungeonRefusal::NotARift(portal).into());
         }
         self.despawn(portal)
+    }
+
+    /// The way out of the rift whose guardian fell opens on the floor on `facet` at tick `now`
+    /// (RFC-0043 §6): an open portal at `at`, inside the rift's place, and its other end at
+    /// `far_end`, which never opens. Both stand until the floor's expulsion or the next
+    /// [`Self::open_rift`]; ones that stood already go. Returns the end at `at`.
+    ///
+    /// # Errors
+    /// An error if no cycle is running, `facet` is not a Labyrinth floor, a rift stands open, or
+    /// either end lies off the floor; nothing changes then.
+    pub fn open_rift_exit(
+        &mut self,
+        facet: Facet,
+        at: Point3D,
+        far_end: Point3D,
+        now: u64,
+    ) -> Result<Serial, EcsrError> {
+        self.active_cycle().ok_or(DungeonRefusal::NoCycle)?;
+        let (_, rule) = self
+            .floor_rule(facet)
+            .ok_or(DungeonRefusal::NotAFloor(facet))?;
+        if let Some(&open) = self.portals_of(PortalKind::Rift).first() {
+            return Err(DungeonRefusal::RiftOpen(open).into());
+        }
+        self.facet_entity(facet, at)?;
+        self.facet_entity(facet, far_end)?;
+        for end in self.portals_of(PortalKind::RiftExit) {
+            self.despawn(end)?;
+        }
+        let closes_tick = rule.expulsion_tick.max(now);
+        let gate = PortalGate {
+            kind: PortalKind::RiftExit,
+            opens_tick: now,
+            closes_tick,
+            target_facet: facet,
+            random_arrival: false,
+            open: true,
+        };
+        // It opens as it closes, so its clock never opens it (`world/systems.rs`).
+        let shut = PortalGate {
+            opens_tick: closes_tick,
+            open: false,
+            ..gate
+        };
+        let look = ("a way out of the rift", RIFT_EXIT_HUE);
+        let exit = self.stand_portal(look, gate, facet, at)?;
+        self.stand_portal(look, shut, facet, far_end)?;
+        Ok(exit)
     }
 
     /// What the Labyrinth queries say, for [`Self::query_view`].
@@ -714,5 +789,145 @@ mod tests {
         w.expel_floor(floor, Facet::Felucca, PLAZA, x + FLOOR1_EXPULSION_TICKS)
             .unwrap_or_else(|e| panic!("expel: {e}"));
         assert!(w.portal_gate(again).is_none(), "gone with the floor");
+    }
+
+    const INSIDE: Point3D = Point3D::new(300, 300, 0);
+    const OUTSIDE: Point3D = Point3D::new(102, 100, 0);
+
+    /// Ann, an explorer in the running cycle with 200 magic stones: the units to offer.
+    fn explorer_with_stones(w: &mut EcsrWorld) -> (Serial, [UnitsTaken; 1]) {
+        w.start_labyrinth_cycle(start(1), 0)
+            .unwrap_or_else(|e| panic!("start: {e}"));
+        let ann = explorer(w, "Ann");
+        w.enlist_explorer(ann)
+            .unwrap_or_else(|e| panic!("enlist: {e}"));
+        w.define_magic_stone("MagicStone", ("magic stone", 0x0F10, 0, 0), 9)
+            .unwrap_or_else(|e| panic!("stone: {e}"));
+        let pack = w
+            .spawn_item("a backpack", None, Some(0x0E75))
+            .unwrap_or_else(|e| panic!("pack: {e}"));
+        w.equip_item(pack, ann, Layer::Backpack)
+            .unwrap_or_else(|e| panic!("equip: {e}"));
+        let pile = w
+            .spawn_item_in("MagicStone", pack, Point3D::new(40, 40, 0), 200, None)
+            .unwrap_or_else(|e| panic!("pile: {e}"));
+        let (blue, _) = gate_of(w, PortalKind::Blue);
+        w.enter_portal(ann, blue, Point3D::new(100, 100, 0), 10)
+            .unwrap_or_else(|e| panic!("blue: {e}"));
+        (ann, [UnitsTaken { pile, amount: 200 }])
+    }
+
+    /// RFC-0043 §6: the way out lets anyone awake out, the dead and whoever has no entry too,
+    /// its other end lets nobody in, and its clock never opens that one.
+    #[test]
+    fn the_way_out_of_a_rift_only_leads_out() {
+        let mut w = EcsrWorld::new();
+        let (ann, _) = explorer_with_stones(&mut w);
+        let floor = floor_facet(1).unwrap_or_else(|| panic!("floor 1"));
+        let exit = w
+            .open_rift_exit(floor, INSIDE, OUTSIDE, 20)
+            .unwrap_or_else(|e| panic!("way out: {e}"));
+        let ends = w.portals_of(PortalKind::RiftExit);
+        assert_eq!(ends.len(), 2);
+        let far = ends
+            .into_iter()
+            .find(|&end| end != exit)
+            .unwrap_or_else(|| panic!("a far end"));
+        let place = |w: &EcsrWorld, end| w.ground_item(end).map(|item| (item.facet, item.pos));
+        assert_eq!(place(&w, exit), Ok((floor, INSIDE)));
+        assert_eq!(place(&w, far), Ok((floor, OUTSIDE)));
+
+        for tick in [20, 21, 60_000, FLOOR1_EXPULSION_TICKS - 1] {
+            w.progress(tick, 0.05);
+            for command in w.drain_pending_commands() {
+                if let crate::GameCommand::SetPortalState { portal, .. } = command {
+                    assert!(portal != exit && portal != far, "at {tick}: {command:?}");
+                }
+            }
+        }
+        let refused = |w: &mut EcsrWorld, mobile, portal| {
+            let gone = w.enter_portal(mobile, portal, OUTSIDE, 30);
+            refusal(gone.err().unwrap_or_else(|| panic!("it went")))
+        };
+        assert_eq!(refused(&mut w, ann, far), DungeonRefusal::PortalClosed(far));
+        w.enter_portal(ann, exit, OUTSIDE, 30)
+            .unwrap_or_else(|e| panic!("out: {e}"));
+        assert_eq!(w.mobile_snapshot(ann).map(|m| m.pos), Ok(OUTSIDE));
+
+        let stray = explorer(&mut w, "Stray");
+        w.knock_out(stray, None, 30, 50)
+            .unwrap_or_else(|e| panic!("knock out: {e}"));
+        assert_eq!(refused(&mut w, stray, exit), DungeonRefusal::Downed(stray));
+        w.revive_downed(stray, stray, 50)
+            .unwrap_or_else(|e| panic!("wake: {e}"));
+        w.kill(stray).unwrap_or_else(|e| panic!("kill: {e}"));
+        assert_eq!(w.cycle_entry(stray), None);
+        w.enter_portal(stray, exit, OUTSIDE, 60)
+            .unwrap_or_else(|e| panic!("a ghost with no entry walks out: {e}"));
+    }
+
+    /// Both ends go with the next offering and with the floor, and a rift and a way out never
+    /// stand together.
+    #[test]
+    fn the_way_out_stands_until_the_next_rift_or_the_expulsion() {
+        let mut w = EcsrWorld::new();
+        let floor = floor_facet(1).unwrap_or_else(|| panic!("floor 1"));
+        let early = w.open_rift_exit(floor, INSIDE, OUTSIDE, 0);
+        assert_eq!(early, Err(DungeonRefusal::NoCycle.into()));
+        let (ann, paid) = explorer_with_stones(&mut w);
+        let open = |w: &mut EcsrWorld, now| {
+            w.open_rift_exit(floor, INSIDE, OUTSIDE, now)
+                .unwrap_or_else(|e| panic!("way out: {e}"))
+        };
+        open(&mut w, 20);
+        let restored =
+            EcsrWorld::from_snapshot(&w.snapshot()).unwrap_or_else(|e| panic!("restore: {e}"));
+        assert_eq!(restored.labyrinth_view(), w.labyrinth_view());
+
+        let rift = w
+            .open_rift(ann, OUTSIDE, 200, &paid, 30)
+            .unwrap_or_else(|e| panic!("offer: {e}"));
+        assert_eq!(w.portals_of(PortalKind::RiftExit), [], "gone, both ends");
+        let beside = w.open_rift_exit(floor, INSIDE, OUTSIDE, 40);
+        assert_eq!(beside, Err(DungeonRefusal::RiftOpen(rift).into()));
+        w.close_rift(rift).unwrap_or_else(|e| panic!("close: {e}"));
+        open(&mut w, 50);
+        open(&mut w, 60);
+        assert_eq!(w.portals_of(PortalKind::RiftExit).len(), 2, "one way out");
+        w.expel_floor(floor, Facet::Felucca, PLAZA, FLOOR1_EXPULSION_TICKS)
+            .unwrap_or_else(|e| panic!("expel: {e}"));
+        assert_eq!(w.portal_gates(), []);
+    }
+
+    /// A shard without a database plays guests, who are no characters: the floor's expulsion
+    /// takes them like anyone else who came in through a portal, and leaves its creatures.
+    #[test]
+    fn a_guest_is_expelled_like_anyone_else() {
+        let mut w = EcsrWorld::new();
+        w.start_labyrinth_cycle(start(1), 0)
+            .unwrap_or_else(|e| panic!("start: {e}"));
+        let floor = floor_facet(1).unwrap_or_else(|| panic!("floor 1"));
+        let spawn = |w: &mut EcsrWorld, name| {
+            w.spawn_mobile(name, Some("Human"), Facet::Felucca, PLAZA, None)
+                .unwrap_or_else(|e| panic!("spawn {name}: {e}"))
+        };
+        let (guest, goblin) = (spawn(&mut w, "Guest"), spawn(&mut w, "a goblin"));
+        let creature = Creature {
+            home: OUTSIDE,
+            range: 0,
+            temper: crate::Temper::Calm,
+            damage: None,
+        };
+        w.set_creature(goblin, creature)
+            .unwrap_or_else(|e| panic!("creature: {e}"));
+        let (blue, _) = gate_of(&w, PortalKind::Blue);
+        for mobile in [guest, goblin] {
+            w.enter_portal(mobile, blue, OUTSIDE, 10)
+                .unwrap_or_else(|e| panic!("blue: {e}"));
+        }
+        let expelled = w.expel_floor(floor, Facet::Felucca, PLAZA, FLOOR1_EXPULSION_TICKS);
+        assert_eq!(expelled, Ok(vec![guest]));
+        assert_eq!(w.cycle_entry(guest), None);
+        assert_eq!(w.mobile_snapshot(goblin).map(|m| m.facet), Ok(floor));
     }
 }

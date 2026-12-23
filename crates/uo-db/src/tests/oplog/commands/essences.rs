@@ -186,5 +186,24 @@ pub(super) fn cases() -> Vec<Case> {
                 r#""paid":[{"pile":"0x40000002","amount":250}],"result":"ok"}"#
             ),
         },
+        Case {
+            record: record(
+                GameCommand::RepairGear {
+                    mobile: explorer,
+                    item: Serial::new(0x4000_0009),
+                    cost_stones: 7,
+                    paid: vec![UnitsTaken {
+                        pile: essence,
+                        amount: 7,
+                    }],
+                },
+                Ok(()),
+            ),
+            kind: 334,
+            payload: concat!(
+                r#"{"mobile":"0x00000001","item":"0x40000009","cost_stones":7,"#,
+                r#""paid":[{"pile":"0x40000002","amount":7}],"result":"ok"}"#
+            ),
+        },
     ]
 }

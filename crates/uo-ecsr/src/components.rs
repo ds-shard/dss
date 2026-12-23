@@ -936,6 +936,21 @@ impl MaterialProps {
             && self.porosity <= MATERIAL_SCALE_MAX
             && self.thermal_resistance <= MATERIAL_SCALE_MAX
     }
+
+    /// Whether a smith can work it: it does not burn and conducts well, as metals do.
+    #[must_use]
+    pub const fn is_metal(&self) -> bool {
+        self.flammability == 0 && self.conductivity >= 500
+    }
+}
+
+/// Integrity a blacksmith gives back for one magic stone (RFC-0043 §4). Provisional.
+pub const REPAIR_PER_STONE: u16 = 50;
+
+/// Magic stones a blacksmith asks to give back `lost` points of integrity (RFC-0043 §4).
+#[must_use]
+pub const fn repair_fee(lost: u16) -> u32 {
+    lost.div_ceil(REPAIR_PER_STONE) as u32
 }
 
 /// Per-instance dynamic material state (RFC-0006 Pillar B1).
@@ -1452,6 +1467,9 @@ pub enum PortalKind {
     Descent,
     /// The way into a rift, an instance opened on demand.
     Rift,
+    /// The way out of a rift whose guardian fell (RFC-0043 §6). It has two ends: the one in the
+    /// rift's place stands open, and the one outside never opens, for it only leads out.
+    RiftExit,
 }
 
 /// One monthly cycle of the Labyrinth (RFC-0033 §2), on a social entity. At most one is

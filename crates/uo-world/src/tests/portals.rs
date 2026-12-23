@@ -466,10 +466,10 @@ fn every_arrival_on_the_first_floor_can_be_left_on_a_real_install() -> Result<()
 }
 
 /// With a real install (`UO_DATA_DIR`), the monument and its rift can be walked to from the
-/// floor's home, and the citadel has ground for its creatures and its visitors.
+/// floor's home, and the citadel has ground for its creatures, its visitors and its way out.
 #[test]
 fn the_citadel_can_be_walked_on_a_real_install() -> Result<(), String> {
-    use crate::rift::{CITADEL, CITADEL_SPREAD, MONUMENT_AT, RIFT_AT};
+    use crate::rift::{CITADEL, CITADEL_SPREAD, EXITS, MONUMENT_AT, RIFT_AT};
     let Some(dir) = std::env::var_os("UO_DATA_DIR") else {
         eprintln!("UO_DATA_DIR not set; skipping the citadel's ground");
         return Ok(());
@@ -486,6 +486,13 @@ fn the_citadel_can_be_walked_on_a_real_install() -> Result<(), String> {
     }
     let home = terrain.walk_height(floor, CITADEL.x, CITADEL.y, CITADEL.z);
     assert_eq!(home.map_err(|e| e.to_string())?, Some(CITADEL.z));
+    for exit in EXITS {
+        let path = terrain.find_path(floor, CITADEL, exit, 400);
+        let way = path.map_err(|e| e.to_string())?;
+        assert!(way.is_some(), "a way to the way out at {exit:?}");
+        let ground = terrain.walk_height(floor, exit.x, exit.y, exit.z);
+        assert_eq!(ground.map_err(|e| e.to_string())?, Some(exit.z));
+    }
     let (standable, stuck) = arrivals(&terrain, floor, CITADEL, CITADEL_SPREAD)?;
     assert_eq!(stuck, [], "of {standable} tiles, these cannot be left");
     let tiles = usize::from(2 * CITADEL_SPREAD + 1).pow(2);
