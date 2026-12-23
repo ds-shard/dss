@@ -454,7 +454,7 @@ pub enum GameCommand {
     },
     /// A mobile gets back hits, stamina and mana with time (regeneration, RFC-0023 §7). The
     /// regeneration planner times the gains; the command carries them, each capped at its
-    /// pool's max. Refused for a ghost.
+    /// pool's max. Refused for a ghost or someone knocked out.
     Regenerate {
         /// Who regenerates.
         mobile: Serial,
@@ -509,7 +509,7 @@ pub enum GameCommand {
     },
     /// `actor` takes the poison out of `mobile`: a cure potion, a bandage, the poison wearing
     /// off by itself (`actor` is `mobile`). The shard rolled whether the cure works. Refused
-    /// when `mobile` is not poisoned or `actor` is a ghost.
+    /// when `mobile` is not poisoned or `actor` is a ghost or knocked out.
     CurePoison {
         /// Who cures.
         actor: Serial,
@@ -849,8 +849,8 @@ pub enum GameCommand {
     },
     /// `patient` gets back hits, stamina and mana from something `actor` did: a bandage
     /// applied, a potion drunk (basic parity front 8). The shard rolled the amounts; the command
-    /// carries them, each capped at its pool's max, so a replay never rolls. Refused for a
-    /// ghost.
+    /// carries them, each capped at its pool's max, so a replay never rolls. Refused when
+    /// either is a ghost or knocked out.
     Restore {
         /// Who heals: the healer, or the drinker for a potion.
         actor: Serial,
@@ -865,7 +865,7 @@ pub enum GameCommand {
     },
     /// `mobile` eats one unit of `item` (basic parity front 8): it is `fill` less hungry, up
     /// to full, and gets `stam` stamina back. The shard knows how filling the food is and
-    /// rolled the stamina; refused for a ghost or a mobile already full.
+    /// rolled the stamina; refused for a ghost, someone knocked out or a mobile already full.
     Eat {
         /// Who eats.
         mobile: Serial,
