@@ -28,10 +28,9 @@ use std::fmt;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uo_ecsr::{
-    CausalRecord, CharacterLook, CommandRejection, CreatureStats, DamageRange, DocumentPlacement,
-    DropTarget, Fact, GameCommand, ItemMade, MATERIAL_SCALE_MAX, MindAction, NewStack, PetOrder,
-    RelationKind, SocialRelation, Stats, StimulusKind, TradeSide, UnitsTaken, WorldSnapshot,
-    WornLook,
+    CausalRecord, CharacterLook, CommandRejection, CreatureStats, DamageRange, DropTarget, Fact,
+    GameCommand, ItemMade, MATERIAL_SCALE_MAX, MindAction, NewStack, PetOrder, RelationKind,
+    SocialRelation, Stats, StimulusKind, TradeSide, UnitsTaken, WorldSnapshot, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, SKILL_COUNT, SkillLock, Stat};
 
@@ -48,6 +47,7 @@ use crate::mapping::{
 use crate::world::{check_format_version, read_world, write_world};
 
 mod body_scale;
+mod documents;
 mod encode;
 mod essences;
 mod explorers;
@@ -1059,101 +1059,6 @@ struct EquipItemJson {
     item: String,
     wearer: String,
     layer: u8,
-    result: String,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-enum DocumentPlacementJson {
-    Ground { facet: u8, pos: PointJson },
-    Container { container: String },
-    Equipped { mobile: String, layer: u8 },
-}
-
-impl DocumentPlacementJson {
-    fn from_domain(placement: DocumentPlacement) -> Self {
-        match placement {
-            DocumentPlacement::Ground { facet, pos } => Self::Ground {
-                facet: facet.id(),
-                pos: pos.into(),
-            },
-            DocumentPlacement::Container { container } => Self::Container {
-                container: container.to_string(),
-            },
-            DocumentPlacement::Equipped { mobile, layer } => Self::Equipped {
-                mobile: mobile.to_string(),
-                layer: layer.to_wire(),
-            },
-        }
-    }
-
-    fn into_domain(self, context: OpContext) -> Result<DocumentPlacement, DbError> {
-        let serial =
-            |text: &str| parse_serial(text, &context.to_string()).map_err(|err| context.wrap(err));
-        match self {
-            Self::Ground { facet, pos } => Ok(DocumentPlacement::Ground {
-                facet: Facet::from_id(facet)
-                    .ok_or_else(|| context.error(format_args!("unknown facet {facet}")))?,
-                pos: pos.into(),
-            }),
-            Self::Container { container } => Ok(DocumentPlacement::Container {
-                container: serial(&container)?,
-            }),
-            Self::Equipped { mobile, layer } => Ok(DocumentPlacement::Equipped {
-                mobile: serial(&mobile)?,
-                layer: Layer::from_wire(layer)
-                    .ok_or_else(|| context.error(format_args!("unknown layer {layer}")))?,
-            }),
-        }
-    }
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct IssueDocumentJson {
-    issuer: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    prefab: Option<String>,
-    name: String,
-    subject: String,
-    beneficiary: String,
-    obligation_amount: u32,
-    claim_label: String,
-    placement: DocumentPlacementJson,
-    result: String,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ForgeDocumentJson {
-    forger: String,
-    purported_issuer: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    prefab: Option<String>,
-    name: String,
-    subject: String,
-    beneficiary: String,
-    obligation_amount: u32,
-    claim_label: String,
-    forged_quality: u16,
-    placement: DocumentPlacementJson,
-    result: String,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DocumentActorJson {
-    actor: String,
-    document: String,
-    result: String,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct VerifyClaimJson {
-    verifier: String,
-    document: String,
-    scrutiny_skill: u16,
     result: String,
 }
 
@@ -2590,22 +2495,6 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                 result: result(&json.result)?,
             }
         }
-        CommandKind::IssueDocument => {
-            let json: IssueDocumentJson = parse_payload(payload, context)?;
-            CommandRecord {
-                command: GameCommand::IssueDocument {
-                    issuer: serial(&json.issuer)?,
-                    prefab: json.prefab,
-                    name: json.name,
-                    subject: serial(&json.subject)?,
-                    beneficiary: serial(&json.beneficiary)?,
-                    obligation_amount: json.obligation_amount,
-                    claim_label: json.claim_label,
-                    placement: json.placement.into_domain(context)?,
-                },
-                result: result(&json.result)?,
-            }
-        }
         CommandKind::SetCrisisStage => {
             let json: SetCrisisStageJson = parse_payload(payload, context)?;
             let stage = crisis_stage_from_storage(&json.stage).ok_or_else(|| {
@@ -2620,45 +2509,11 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                 result: result(&json.result)?,
             }
         }
-        CommandKind::SealDocument | CommandKind::BreakSeal | CommandKind::DestroyDocument => {
-            let json: DocumentActorJson = parse_payload(payload, context)?;
-            let actor = serial(&json.actor)?;
-            let document = serial(&json.document)?;
-            CommandRecord {
-                command: match kind {
-                    CommandKind::SealDocument => GameCommand::SealDocument {
-                        issuer: actor,
-                        document,
-                    },
-                    CommandKind::BreakSeal => GameCommand::BreakSeal { actor, document },
-                    _ => GameCommand::DestroyDocument { actor, document },
-                },
-                result: result(&json.result)?,
-            }
-        }
         CommandKind::RecomputeCollectiveAggregates => {
             let json: RecomputeCollectiveAggregatesJson = parse_payload(payload, context)?;
             CommandRecord {
                 command: GameCommand::RecomputeCollectiveAggregates {
                     collective: serial(&json.collective)?,
-                },
-                result: result(&json.result)?,
-            }
-        }
-        CommandKind::ForgeDocument => {
-            let json: ForgeDocumentJson = parse_payload(payload, context)?;
-            CommandRecord {
-                command: GameCommand::ForgeDocument {
-                    forger: serial(&json.forger)?,
-                    purported_issuer: serial(&json.purported_issuer)?,
-                    prefab: json.prefab,
-                    name: json.name,
-                    subject: serial(&json.subject)?,
-                    beneficiary: serial(&json.beneficiary)?,
-                    obligation_amount: json.obligation_amount,
-                    claim_label: json.claim_label,
-                    forged_quality: json.forged_quality,
-                    placement: json.placement.into_domain(context)?,
                 },
                 result: result(&json.result)?,
             }
@@ -2766,17 +2621,12 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                 result: result(&json.result)?,
             }
         }
-        CommandKind::VerifyClaim => {
-            let json: VerifyClaimJson = parse_payload(payload, context)?;
-            CommandRecord {
-                command: GameCommand::VerifyClaim {
-                    verifier: serial(&json.verifier)?,
-                    document: serial(&json.document)?,
-                    scrutiny_skill: json.scrutiny_skill,
-                },
-                result: result(&json.result)?,
-            }
-        }
+        kind @ (CommandKind::IssueDocument
+        | CommandKind::SealDocument
+        | CommandKind::BreakSeal
+        | CommandKind::DestroyDocument
+        | CommandKind::ForgeDocument
+        | CommandKind::VerifyClaim) => documents::decode(kind, payload, context)?,
         kind @ (CommandKind::Poison | CommandKind::PoisonDamage | CommandKind::CurePoison) => {
             poison::decode(kind, payload, context)?
         }
@@ -2806,7 +2656,8 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
         | CommandKind::ChargeFragmentStone
         | CommandKind::InspectFragmentStone
         | CommandKind::AssessAnnualTax
-        | CommandKind::PayTax) => essences::decode(kind, payload, context)?,
+        | CommandKind::PayTax
+        | CommandKind::RepairGear) => essences::decode(kind, payload, context)?,
         CommandKind::SetBodyScale => body_scale::decode(payload, context)?,
         CommandKind::PerformAction => physical_verbs::decode(payload, context)?,
     })

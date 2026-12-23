@@ -28,7 +28,8 @@ pub enum NpcRole {
     /// (RFC-0033 §6.2).
     Innkeeper,
     /// Gives an explorer who says "recover" a knockout charge back for the temple's fee in
-    /// magic stones (RFC-0033 §6.2).
+    /// magic stones (RFC-0033 §6.2), and takes an essence out of one who says "remove"
+    /// (RFC-0043 §1).
     Priest,
     /// Tells an explorer who says "tax" what it owes the Crown, and takes it in magic stones
     /// on "pay tax" (RFC-0033 §9).
@@ -38,6 +39,8 @@ pub enum NpcRole {
     ExchangeBroker,
     /// Receives verified physical crime evidence in Rafdonia (RFC-0027, RFC-0033 Invariant 5).
     GuildOfficer,
+    /// Mends worn metal gear for magic stones when it hears "repair" (RFC-0043 §4).
+    Blacksmith,
 }
 
 impl NpcRole {
@@ -53,11 +56,12 @@ impl NpcRole {
             Self::TaxCollector => "tax collector",
             Self::ExchangeBroker => "exchange",
             Self::GuildOfficer => "guild_officer",
+            Self::Blacksmith => "blacksmith",
         }
     }
 
     /// Every role, in the order a config error lists them.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Banker,
         Self::Vendor,
         Self::Healer,
@@ -66,6 +70,7 @@ impl NpcRole {
         Self::TaxCollector,
         Self::ExchangeBroker,
         Self::GuildOfficer,
+        Self::Blacksmith,
     ];
 
     /// The role named `name` in the config.
@@ -86,6 +91,7 @@ impl NpcRole {
             Self::TaxCollector => "the Crown's collector",
             Self::ExchangeBroker => "the exchange broker",
             Self::GuildOfficer => "the guild officer",
+            Self::Blacksmith => "the blacksmith",
         }
     }
 }
