@@ -381,7 +381,7 @@ pub enum ManifestError {
         /// Its floor height.
         to_z: i8,
         /// Steps between their nearest tiles.
-        steps: u16,
+        steps: u32,
     },
     /// A portal slot references an unknown space zone.
     #[error("portal slot references unknown zone `{zone}`")]
@@ -573,7 +573,7 @@ impl DungeonManifest {
             }
             let (from, to) = (&self.spaces[&opening.from], &self.spaces[&opening.to]);
             let steps = steps_apart(from, to);
-            if i32::from(from.z.abs_diff(to.z)) > i32::from(steps) * MAX_STEP_HEIGHT {
+            if i64::from(from.z.abs_diff(to.z)) > i64::from(steps) * i64::from(MAX_STEP_HEIGHT) {
                 return Err(ManifestError::OpeningTooSteep {
                     id: opening.id.clone(),
                     from: opening.from.clone(),

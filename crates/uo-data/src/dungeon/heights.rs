@@ -20,10 +20,10 @@ const BOTTOMLESS: i32 = i32::MIN / 2;
 
 /// Steps between the two nearest tiles of `a` and `b`. No tunnel is shorter, wherever a cycle
 /// puts its doorways and bends, so a climb this many steps can hold is built under every seed.
-pub(super) fn steps_apart(a: &SpaceSpec, b: &SpaceSpec) -> u16 {
+pub(super) fn steps_apart(a: &SpaceSpec, b: &SpaceSpec) -> u32 {
     let gap = |a: u16, a_size: u16, b: u16, b_size: u16| {
         let (a_end, b_end) = (a + a_size - 1, b + b_size - 1);
-        b.saturating_sub(a_end).max(a.saturating_sub(b_end))
+        u32::from(b.saturating_sub(a_end).max(a.saturating_sub(b_end)))
     };
     let across = gap(a.x, a.width, b.x, b.width) + gap(a.y, a.height, b.y, b.height);
     // Rooms that overlap still have a step between them.

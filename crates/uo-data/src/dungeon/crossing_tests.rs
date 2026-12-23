@@ -8,6 +8,7 @@ use uo_types::Facet;
 use super::tests::{block_checksum, dungeon_tiledata};
 use super::*;
 use crate::client::{ClientData, Walker};
+use crate::dungeon::heights::steps_apart;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -340,6 +341,14 @@ fn refuses_a_climb_that_only_some_seeds_could_hold() {
         err,
         ManifestError::OpeningTooSteep { steps: 3, .. }
     ));
+}
+
+#[test]
+fn rooms_in_the_corners_of_the_largest_floor_are_counted_apart() -> TestResult {
+    let manifest = floor(65_528, 12, &[(0, 0, 0), (65_516, 65_516, 0)], &[], 0)?;
+    let (a, b) = (&manifest.spaces["r0"], &manifest.spaces["r1"]);
+    assert_eq!(steps_apart(a, b), 2 * (65_516 - 11));
+    Ok(())
 }
 
 /// Two rooms anywhere on the floor, touching and overlapping ones too, with the steepest climb
