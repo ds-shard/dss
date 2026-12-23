@@ -152,7 +152,6 @@ impl ShardState {
             return;
         }
         self.next_light_check = self.tick.saturating_add(LIGHT_CHECK_TICKS);
-        self.alchemy.prune_expired(self.tick);
         let players: Vec<(SessionId, Serial)> = self
             .session_to_serial
             .iter()
