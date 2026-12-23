@@ -58,7 +58,23 @@ pub enum DungeonRefusal {
         /// What was offered.
         asked: u32,
     },
-    /// A pile paid to the temple is not magic stones.
+    /// A blacksmith works metal alone (RFC-0043 §4).
+    #[error("{0} is not metal")]
+    NotMetal(Serial),
+    /// The gear has lost nothing to mend.
+    #[error("{0} is whole")]
+    NotWorn(Serial),
+    /// The blacksmith asks another price.
+    #[error("mending {item} costs {fee} magic stones, not {asked}")]
+    RepairFee {
+        /// The gear.
+        item: Serial,
+        /// What mending it costs now.
+        fee: u32,
+        /// What was offered.
+        asked: u32,
+    },
+    /// A pile paid is not magic stones.
     #[error("{0} is not a magic stone")]
     NotAStone(Serial),
     /// The stones paid do not add up to the fee.
@@ -447,8 +463,8 @@ impl EcsrWorld {
     }
 
     /// Knocks `mobile` out at tick `now` (RFC-0033 §6.1): with a charge left it spends one and
-    /// lies `Downed` until `wake_tick`; with none it dies for good, `cause` recorded as its
-    /// killer.
+    /// lies `Downed` until `wake_tick`, free of any poison (RFC-0043 §3); with none it dies for
+    /// good, `cause` recorded as its killer.
     ///
     /// # Errors
     /// An error if `mobile` is not a mobile, is a ghost, is already down or dead for good, or
@@ -479,6 +495,7 @@ impl EcsrWorld {
                 wake_tick,
             }),
         );
+        self.cure(mobile)?;
         // Whoever fought it lets go, and it lets go of its own fight (RFC-0033 §6.1).
         for (attacker, defender) in self.combatants() {
             if attacker == mobile || defender == mobile {
@@ -597,30 +614,56 @@ impl EcsrWorld {
             return Err(DungeonRefusal::ChargesFull(mobile).into());
         }
         if fee > 0 || !paid.is_empty() {
-            let asked = temple_fee(progress.temple_recoveries);
-            if fee != asked {
-                return Err(DungeonRefusal::TempleFee {
-                    mobile,
-                    fee: asked,
-                    asked: fee,
-                }
-                .into());
-            }
-            let piles: Vec<(Serial, u16)> = paid.iter().map(|t| (t.pile, t.amount)).collect();
-            self.check_units(mobile, &piles)?;
-            if let Some(taken) = paid.iter().find(|t| !self.is_magic_stone(t.pile)) {
-                return Err(DungeonRefusal::NotAStone(taken.pile).into());
-            }
-            let stones: u32 = paid.iter().map(|t| u32::from(t.amount)).sum();
-            if stones != fee {
-                return Err(DungeonRefusal::StonesShort { paid: stones, fee }.into());
-            }
-            self.take_units(&piles)?;
+            self.pay_temple(mobile, progress.temple_recoveries, fee, paid)?;
             progress.temple_recoveries = progress.temple_recoveries.saturating_add(1);
         }
         progress.knockout_charges += 1;
         self.set_component(mobile, id, SnapshotComponent::ExplorerProgress(progress));
         Ok(progress.knockout_charges)
+    }
+
+    /// The temple takes `essence` out of `explorer` and destroys it (RFC-0043 §1): `fee` is
+    /// [`temple_fee`] of the essences it took from this explorer before, and `paid` names magic
+    /// stone piles it carries that add up to it (the stones are taken).
+    ///
+    /// # Errors
+    /// An error if `explorer` cannot act or does not hold `essence`, the fee is not the
+    /// temple's, or the piles are not its magic stones adding up to the fee.
+    pub fn pay_to_remove_essence(
+        &mut self,
+        explorer: Serial,
+        essence: Serial,
+        fee: u32,
+        paid: &[UnitsTaken],
+    ) -> Result<(), EcsrError> {
+        let id = self.require_standing(explorer)?;
+        self.require_held(explorer, essence)?;
+        let mut progress = self.explorer_progress(explorer)?;
+        self.pay_temple(explorer, progress.essences_removed, fee, paid)?;
+        progress.essences_removed = progress.essences_removed.saturating_add(1);
+        self.set_component(explorer, id, SnapshotComponent::ExplorerProgress(progress));
+        self.remove_essence(explorer, essence)
+    }
+
+    /// `mobile` pays the temple's `fee` for a service it had `earlier` times, with the magic
+    /// stones `paid`. Nothing changes on a refusal.
+    fn pay_temple(
+        &mut self,
+        mobile: Serial,
+        earlier: u16,
+        fee: u32,
+        paid: &[UnitsTaken],
+    ) -> Result<(), EcsrError> {
+        let asked = temple_fee(earlier);
+        if fee != asked {
+            return Err(DungeonRefusal::TempleFee {
+                mobile,
+                fee: asked,
+                asked: fee,
+            }
+            .into());
+        }
+        self.take_stones(mobile, fee, paid)
     }
 
     /// Records `explorer`'s first kill of `species` (a prefab name) and gives it `xp`. Returns
@@ -752,6 +795,15 @@ impl EcsrWorld {
         if self.dead(mobile).is_some() {
             return Err(EcsrError::Dead(mobile));
         }
+        if self.downed(mobile).is_some() {
+            return Err(DungeonRefusal::Downed(mobile).into());
+        }
+        Ok(id)
+    }
+
+    /// A mobile that is not knocked out, alive or dead.
+    pub(super) fn require_awake(&self, mobile: Serial) -> Result<Entity, EcsrError> {
+        let id = self.require_mobile(mobile)?;
         if self.downed(mobile).is_some() {
             return Err(DungeonRefusal::Downed(mobile).into());
         }
@@ -953,11 +1005,13 @@ mod tests {
         let (ann, grub) = (m[0], m[1]);
         world.set_combatant(grub, Some(ann)).expect("grub fights");
         world.set_combatant(ann, Some(grub)).expect("ann fights");
+        world.poison(ann, 2).expect("poisoned");
         world.set_hits(ann, 0).expect("no hits");
         world
             .knock_out(ann, Some(grub), 0, DOWNED_TICKS)
             .expect("falls");
         assert_eq!(world.combatants(), Vec::new(), "both let go");
+        assert_eq!(world.poison_of(ann), None, "the poison ends there");
         world
             .set_combatant(grub, Some(ann))
             .expect("grub may aim at her to execute her");
@@ -978,6 +1032,89 @@ mod tests {
             .revive_downed(ann, grub, 10)
             .expect("grub gets her up");
         assert_eq!(world.vitals_of(ann).map(|v| v.hits), Ok(1), "up with a hit");
+    }
+
+    /// RFC-0043 §1. Whatever is refused leaves the stones and the essence, and the facts of what
+    /// is done rebuild the same world.
+    #[test]
+    fn the_temple_takes_its_fee_and_an_essence_together_or_neither() {
+        let (mut world, m) = world_with(&["Ann"]);
+        let ann = m[0];
+        for (kind, body) in [("MagicStone9", 0x1F19), ("Pebble", 0x1F1A)] {
+            let mut parts = vec![SnapshotComponent::Body(Body(body))];
+            if kind == "MagicStone9" {
+                parts.push(SnapshotComponent::MagicStone(MagicStone { grade: 9 }));
+            }
+            world.define_item_type(kind, &parts).expect("type");
+        }
+        let props = crate::components::EssenceProps {
+            grade: 9,
+            color: crate::components::EssenceColor::Green,
+            is_guardian: false,
+            passive_id: 7,
+            active_ids: [21, 0, 0, 0],
+            soul_cost: 5,
+        };
+        world
+            .define_essence("Essence_Green", props, 0x1F19, 0x0044)
+            .expect("essence");
+        let (facet, at) = (Facet::Felucca, Point3D::new(100, 100, 0));
+        let essence = world
+            .spawn_essence_drop("Essence_Green", facet, at, 5_000)
+            .expect("drop");
+        world.absorb_essence(ann, essence, 1).expect("absorb");
+        let pack = world.spawn_item("Pack", None, Some(0x0E75)).expect("pack");
+        world
+            .equip_item(pack, ann, uo_types::Layer::Backpack)
+            .expect("equip");
+        let chest = world
+            .spawn_item("Chest", None, Some(0x0E42))
+            .expect("chest");
+        world
+            .place_item_on_ground(chest, facet, at)
+            .expect("on the ground");
+        let spot = Point3D::new(60, 80, 0);
+        let stones = world
+            .gather(ann, "MagicStone9", 100, pack, None, spot)
+            .expect("stones");
+        let pebbles = world
+            .gather(ann, "Pebble", 100, pack, None, spot)
+            .expect("pebbles");
+        let far = world
+            .spawn_item_in("MagicStone9", chest, spot, 100, None)
+            .expect("stones elsewhere");
+
+        world.set_fact_recording(true);
+        let before = world.snapshot();
+        let pay = |pile: Serial, amount: u16| vec![UnitsTaken { pile, amount }];
+        for (fee, paid) in [
+            (0, Vec::new()),
+            (200, pay(stones, 100)),
+            (100, pay(stones, 99)),
+            (100, pay(pebbles, 100)),
+            (100, pay(far, 100)),
+        ] {
+            world
+                .pay_to_remove_essence(ann, essence, fee, &paid)
+                .expect_err("refused");
+        }
+        world
+            .pay_to_remove_essence(ann, pebbles, 100, &pay(stones, 100))
+            .expect_err("no essence");
+        assert_eq!(world.snapshot(), before);
+        assert_eq!(world.drain_facts(), Vec::new());
+
+        world
+            .pay_to_remove_essence(ann, essence, 100, &pay(stones, 100))
+            .expect("paid in full");
+        assert!(!world.contains(stones) && !world.contains(essence));
+        let progress = world.explorer_progress(ann).expect("progress");
+        assert_eq!((progress.essences_removed, progress.soul_power), (1, 15));
+        let mut replayed = EcsrWorld::from_snapshot(&before).expect("restore");
+        for fact in world.drain_facts() {
+            replayed.apply_fact(&fact).expect("fact");
+        }
+        assert_eq!(replayed.snapshot(), world.snapshot());
     }
 
     #[test]
@@ -1058,6 +1195,26 @@ mod tests {
             ),
             DungeonRefusal::Permadead(ann)
         );
+    }
+
+    #[test]
+    fn nothing_comes_back_to_the_fallen_until_it_wakes() {
+        let (mut world, mobiles) = world_with(&["Ann"]);
+        let ann = mobiles[0];
+        world.set_hits(ann, 0).expect("no hits");
+        world
+            .knock_out(ann, None, 100, 100 + DOWNED_TICKS)
+            .expect("falls");
+        let fallen = world.vitals_of(ann).expect("vitals");
+        assert_eq!(
+            refusal(world.regenerate(ann, 5, 5, 5).expect_err("down")),
+            DungeonRefusal::Downed(ann)
+        );
+        assert_eq!(world.vitals_of(ann), Ok(fallen));
+        world
+            .revive_downed(ann, ann, 100 + DOWNED_TICKS)
+            .expect("wakes");
+        assert_eq!(world.regenerate(ann, 5, 0, 0).expect("awake").hits, 6);
     }
 
     #[test]

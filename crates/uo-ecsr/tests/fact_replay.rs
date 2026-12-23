@@ -630,13 +630,14 @@ fn step(
         }
         62 => {
             // The Labyrinth's cycle (RFC-0033 §2): a social cycle, a floor rule, portal items
-            // and each explorer's entry; expelling the first floor ends the cycle.
+            // and each explorer's entry; a rift's way out (RFC-0043 §6); expelling the first
+            // floor ends the cycle.
             let now = u64::try_from(rng.below(300_000)).unwrap_or(0);
             let portal = w
                 .portal_gates()
-                .get(rng.below(3))
+                .get(rng.below(5))
                 .map_or(item, |(gate, _)| *gate);
-            match rng.below(4) {
+            match rng.below(5) {
                 0 => {
                     let start = uo_ecsr::LabyrinthStart {
                         cycle_id: u64::try_from(rng.below(5)).unwrap_or(0),
@@ -648,6 +649,9 @@ fn step(
                 }
                 1 => w.set_portal_open(portal, rng.below(2) == 0).is_ok(),
                 2 => w.enter_portal(mobile, portal, tile(rng), now).is_ok(),
+                3 => w
+                    .open_rift_exit(Facet::Trammel, tile(rng), tile(rng), now)
+                    .is_ok(),
                 _ => w
                     .expel_floor(Facet::Trammel, Facet::Felucca, tile(rng), now)
                     .is_ok(),
@@ -1574,17 +1578,57 @@ fn material_chemistry_and_marks_replay_losslessly_and_inherit_props() {
     w.apply_stimulus(Facet::Felucca, here, 1, None, StimulusKind::Thermal, 500, 2)
         .expect("thermal");
     for tick in 3..=10 {
+        let listed = w.perishables();
+        let before = w.snapshot().entities;
         w.step_chemistry(tick).expect("step");
+        let gone = before.iter().filter(|was| !w.contains(was.serial));
+        for was in gone {
+            assert!(listed.contains(&was.serial), "tick {tick}: {was:?}");
+        }
     }
+    assert!(!w.contains(tablet), "the tablet burned away");
 
     let facts = w.drain_facts();
     assert!(!facts.is_empty());
 
     let replayed = replay(&start, &facts);
     assert_eq!(replayed.snapshot(), w.snapshot());
+    assert_eq!(replayed.perishables(), w.perishables());
 
     let restored = EcsrWorld::from_snapshot(&w.snapshot()).expect("restore");
     assert_eq!(restored.snapshot(), w.snapshot());
+}
+
+/// A chest that burns away on a cursor has no container around it and lies on no tile (#278).
+#[test]
+fn what_a_chest_held_lies_at_its_holders_feet_when_it_burns_on_a_cursor() {
+    let mut w = EcsrWorld::new();
+    let at = Point3D::new(50, 50, 7);
+    let ann = w
+        .spawn_mobile("Ann", None, Facet::Malas, at, None)
+        .expect("Ann");
+    let chest = w
+        .spawn_ground_item("oak_chest", Facet::Malas, at, 1, None)
+        .expect("chest");
+    let gem = w.spawn_item("gem", None, None).expect("gem");
+    w.put_in_container(gem, chest).expect("in the chest");
+    w.lift_item(ann, chest).expect("Ann lifts it");
+    let burning = uo_ecsr::MaterialState {
+        temperature: 400,
+        integrity: 1,
+        ignited: true,
+        ..Default::default()
+    };
+    w.set_material_state(chest, burning).expect("on fire");
+    let start = w.snapshot();
+    w.set_fact_recording(true);
+
+    w.step_chemistry(1).expect("step");
+    assert!(!w.contains(chest), "it burned away");
+    let lies = w.ground_item(gem).expect("the gem is on the ground");
+    assert_eq!((lies.facet, lies.pos), (Facet::Malas, at));
+    let replayed = replay(&start, &w.drain_facts());
+    assert_same_world(&w, &replayed, "replayed");
 }
 
 #[test]

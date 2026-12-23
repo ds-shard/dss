@@ -9,6 +9,7 @@ description = "Pure-Rust Ultima Online client data readers (UOP, tiledata, map/s
 uo-types = { workspace = true }
 flate2 = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 toml = { workspace = true }
 

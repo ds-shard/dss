@@ -480,7 +480,14 @@ impl EcsrWorld {
             }),
         );
         self.relate(serial, id, RelationKind::InFacet, facet_id);
+        self.new_marks.push(serial);
         Ok(serial)
+    }
+
+    /// The ground marks laid since this was last asked, oldest first, for whoever shows them; a
+    /// mark that only grew stronger is not among them. Some may be gone again.
+    pub fn take_new_marks(&mut self) -> Vec<Serial> {
+        std::mem::take(&mut self.new_marks)
     }
 
     /// Removes matching [`TerrainMark`] entities on `(facet, pos)`, returning how many were scrubbed.
@@ -526,6 +533,32 @@ impl EcsrWorld {
             }
         });
         active
+    }
+
+    /// Every entity with a [`MaterialState`], sorted by serial.
+    fn material_entities(&self) -> Vec<Serial> {
+        let mut serials = Vec::new();
+        self.queries
+            .active_chemistry
+            .each(|(s, _)| serials.push(s.0));
+        serials.sort_unstable();
+        serials.dedup();
+        serials
+    }
+
+    /// Everything [`Self::step_chemistry`] can take out of the world, sorted by serial: what has
+    /// a [`MaterialState`], and the [`TerrainMark`]s that fade. What lies in a container is not
+    /// destroyed with it: it goes to the container that one lay in, or to the ground.
+    #[must_use]
+    pub fn perishables(&self) -> Vec<Serial> {
+        let mut serials = self.material_entities();
+        self.queries.terrain_marks.each(|(s, mark, _)| {
+            if mark.decay_ticks > 0 {
+                serials.push(s.0);
+            }
+        });
+        serials.sort_unstable();
+        serials
     }
 
     /// Applies a physical [`StimulusKind`] deterministically using multiplicative material rules.
@@ -697,12 +730,7 @@ impl EcsrWorld {
         let mut report = ChemistryStepReport::default();
 
         // 1. Collect all material entities in deterministic Serial order.
-        let mut material_serials = Vec::new();
-        self.queries
-            .active_chemistry
-            .each(|(s, _)| material_serials.push(s.0));
-        material_serials.sort_unstable();
-        material_serials.dedup();
+        let material_serials = self.material_entities();
 
         let mut radiant_sources: Vec<(Serial, Facet, Point3D, u32)> = Vec::new();
         let mut destroyed: Vec<Serial> = Vec::new();
@@ -1406,7 +1434,10 @@ impl EcsrWorld {
         let parent_container = view
             .target(ContainedIn::id(), 0)
             .and_then(|t| self.serial_of(t.id()));
-        let tile = self.resolve_tile_of(serial);
+        // One on a cursor is where its holder stands.
+        let tile = self
+            .resolve_tile_of(serial)
+            .or_else(|| self.entity_tile(serial).ok());
 
         // Release direct contents to parent container or ground tile before despawning.
         let mut children = self.items_in_container(serial).unwrap_or_default();

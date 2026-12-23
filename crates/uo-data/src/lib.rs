@@ -14,6 +14,7 @@ mod bytes;
 mod cache;
 mod client;
 pub mod dungeon;
+mod edits;
 mod error;
 mod los;
 mod map;
@@ -32,6 +33,7 @@ mod writer;
 
 pub use cache::CacheStats;
 pub use client::{ClientData, DEFAULT_BLOCK_CACHE_SIZE, FacetImages, FacetTerrain};
+pub use edits::MapEdits;
 pub use error::DataError;
 pub use los::{EYE_HEIGHT, MAX_LOS_RANGE, SightPoint};
 pub use map::{LAND_BLOCK_BYTES, LAND_BLOCK_SIDE, LAND_CELLS, LandBlock, LandCell};

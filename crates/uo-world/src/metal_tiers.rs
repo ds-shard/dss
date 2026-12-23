@@ -214,7 +214,7 @@ pub(crate) const fn material_armor_bonus(
 }
 
 const fn material_combat_bonus(props: &MaterialProps, state: Option<&MaterialState>) -> u16 {
-    if props.flammability > 0 || props.max_integrity <= 200 || props.conductivity < 500 {
+    if !props.is_metal() || props.max_integrity <= 200 {
         return 0;
     }
     if let Some(st) = state

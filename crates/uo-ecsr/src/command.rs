@@ -454,7 +454,7 @@ pub enum GameCommand {
     },
     /// A mobile gets back hits, stamina and mana with time (regeneration, RFC-0023 §7). The
     /// regeneration planner times the gains; the command carries them, each capped at its
-    /// pool's max. Refused for a ghost.
+    /// pool's max. Refused for a ghost or someone knocked out.
     Regenerate {
         /// Who regenerates.
         mobile: Serial,
@@ -497,16 +497,19 @@ pub enum GameCommand {
     },
     /// The poison in `mobile` hurts it for `damage` hits (basic parity front 12). The poison
     /// planner times and rolls the damage; the command carries it, so a replay never rolls. A
-    /// dose that leaves no hits kills. Refused when `mobile` is not poisoned.
+    /// dose that leaves no hits kills, or knocks an explorer out as a blow would (RFC-0043 §3).
+    /// Refused when `mobile` is not poisoned.
     PoisonDamage {
         /// Who is hurt.
         mobile: Serial,
         /// Hits taken.
         damage: u16,
+        /// Who poisoned it, if known: the cause of an explorer's last fall.
+        source: Option<Serial>,
     },
     /// `actor` takes the poison out of `mobile`: a cure potion, a bandage, the poison wearing
     /// off by itself (`actor` is `mobile`). The shard rolled whether the cure works. Refused
-    /// when `mobile` is not poisoned or `actor` is a ghost.
+    /// when `mobile` is not poisoned or `actor` is a ghost or knocked out.
     CurePoison {
         /// Who cures.
         actor: Serial,
@@ -641,7 +644,7 @@ pub enum GameCommand {
         /// Where it arrives.
         dest_pos: Point3D,
     },
-    /// The floor on `facet` closes now: every character on it goes to `to_pos` on
+    /// The floor on `facet` closes now: every player on it goes to `to_pos` on
     /// `to_facet` and leaves the cycle; the first floor's close ends the cycle (RFC-0033
     /// §2.2). Refused before the floor's expulsion tick.
     ExpelFloor {
@@ -654,7 +657,8 @@ pub enum GameCommand {
     },
     /// The explorer `explorer` offers `cost_stones` magic stones (the units `paid`) at the
     /// floor's monument and a rift opens at `at` (RFC-0033 §1). Refused outside the running
-    /// cycle or a floor, while a rift stands open, or when `paid` is not exactly the cost.
+    /// cycle or a floor, while a rift stands open, or when `paid` is not exactly the cost. The
+    /// way out of the last rift goes (RFC-0043 §6).
     OpenRift {
         /// Who offers.
         explorer: Serial,
@@ -669,6 +673,17 @@ pub enum GameCommand {
     CloseRift {
         /// The rift.
         portal: Serial,
+    },
+    /// The way out of the rift whose guardian fell opens on the floor on `facet` (RFC-0043 §6):
+    /// a portal at `at`, and at `far_end` its other end, which lets nobody in. Refused outside
+    /// a running cycle or a floor, and while a rift stands open.
+    OpenRiftExit {
+        /// The floor.
+        facet: Facet,
+        /// Where the way out stands, inside the rift's place.
+        at: Point3D,
+        /// Where its other end stands.
+        far_end: Point3D,
     },
     /// Defines essence kind `name`, the prefab its drops share (RFC-0033 §3.1). Refused for a
     /// bad name or grade.
@@ -736,15 +751,21 @@ pub enum GameCommand {
         /// Taming gained.
         delta: u16,
     },
-    /// A temple takes the essence out of `explorer` for `temple_fee` magic stones, which the
-    /// shard takes (RFC-0033 §7 front 7).
+    /// A temple takes the essence out of `explorer` and destroys it (RFC-0043 §1), for a fee in
+    /// magic stones taken from the `paid` piles it carries. Refused when it cannot act or does
+    /// not hold the essence, or when the fee is not [`temple_fee`] of the essences the temple
+    /// took from it before or the piles do not add up to it in magic stones.
+    ///
+    /// [`temple_fee`]: crate::components::temple_fee
     RemoveEssence {
         /// The explorer.
         explorer: Serial,
         /// The essence.
         essence: Serial,
-        /// Magic stones paid.
+        /// Magic stones paid for it.
         temple_fee: u32,
+        /// The magic stone piles it pays with and the units taken from each.
+        paid: Vec<UnitsTaken>,
     },
     /// The polity `polity` assesses the explorer `resident` its annual tax of `amount` magic
     /// stones, added to what it owes (RFC-0033 §9). The shard counts the residence years.
@@ -767,6 +788,22 @@ pub enum GameCommand {
         polity: Serial,
         /// Magic stones paid.
         amount: u32,
+        /// The magic stone piles it pays with and the units taken from each.
+        paid: Vec<UnitsTaken>,
+    },
+    /// A blacksmith mends the metal `item` that `mobile` wears or carries (RFC-0043 §4): all its
+    /// integrity comes back for `cost_stones` magic stones, taken from the `paid` piles. Refused
+    /// when `mobile` cannot act or does not carry it, it is not metal or has lost nothing, or
+    /// the price is not [`repair_fee`] of what it lost or the piles do not add up to it.
+    ///
+    /// [`repair_fee`]: crate::components::repair_fee
+    RepairGear {
+        /// Whose gear it is, who pays.
+        mobile: Serial,
+        /// The gear.
+        item: Serial,
+        /// Magic stones paid for it.
+        cost_stones: u32,
         /// The magic stone piles it pays with and the units taken from each.
         paid: Vec<UnitsTaken>,
     },
@@ -812,8 +849,8 @@ pub enum GameCommand {
     },
     /// `patient` gets back hits, stamina and mana from something `actor` did: a bandage
     /// applied, a potion drunk (basic parity front 8). The shard rolled the amounts; the command
-    /// carries them, each capped at its pool's max, so a replay never rolls. Refused for a
-    /// ghost.
+    /// carries them, each capped at its pool's max, so a replay never rolls. Refused when
+    /// either is a ghost or knocked out.
     Restore {
         /// Who heals: the healer, or the drinker for a potion.
         actor: Serial,
@@ -828,7 +865,7 @@ pub enum GameCommand {
     },
     /// `mobile` eats one unit of `item` (basic parity front 8): it is `fill` less hungry, up
     /// to full, and gets `stam` stamina back. The shard knows how filling the food is and
-    /// rolled the stamina; refused for a ghost or a mobile already full.
+    /// rolled the stamina; refused for a ghost, someone knocked out or a mobile already full.
     Eat {
         /// Who eats.
         mobile: Serial,
@@ -1409,7 +1446,7 @@ impl GameCommand {
             Self::PayTax { resident, .. } => Some(*resident),
             Self::EnterPortal { mobile, .. } => Some(*mobile),
             Self::OpenRift { explorer, .. } => Some(*explorer),
-            Self::CloseRift { .. } => None,
+            Self::CloseRift { .. } | Self::OpenRiftExit { .. } => None,
             Self::SetSocialRelation { subject, .. }
             | Self::RemoveSocialRelation { subject, .. } => {
                 if subject.is_mobile() {
@@ -1459,6 +1496,7 @@ impl GameCommand {
             | Self::KnockoutMobile { mobile, .. }
             | Self::EnlistExplorer { mobile }
             | Self::RecoverKnockoutCharge { mobile, .. }
+            | Self::RepairGear { mobile, .. }
             | Self::Buy { buyer: mobile, .. }
             | Self::Gather { mobile, .. }
             | Self::Craft { mobile, .. }
@@ -1739,6 +1777,7 @@ mod tests {
                     explorer: mobile,
                     essence: biter,
                     temple_fee: 40,
+                    paid: Vec::new(),
                 },
                 mobile,
             ),
@@ -1802,7 +1841,12 @@ mod tests {
             Some(biter)
         );
         assert_eq!(
-            GameCommand::PoisonDamage { mobile, damage: 4 }.actor(),
+            GameCommand::PoisonDamage {
+                mobile,
+                damage: 4,
+                source: Some(biter)
+            }
+            .actor(),
             Some(mobile)
         );
         assert_eq!(

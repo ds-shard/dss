@@ -1,7 +1,7 @@
 //! The first rift, the Bloody Citadel (RFC-0033 §1): the monument on the first floor takes 200
-//! magic stones and opens one rift; the Castellan's fall leaves its Guardian Essence and closes
-//! the rift, and its visitors go back to the monument once the essence is taken; the whole run
-//! replays with no divergence.
+//! magic stones and opens one rift; the Castellan's fall leaves its Guardian Essence, closes the
+//! rift and opens a way out that lets nobody in, and its visitors leave when they like (RFC-0043
+//! §6); the whole run replays with no divergence.
 
 use super::portals::{ANN, BOB, both_below, plaza, run, sent};
 use super::*;
@@ -9,7 +9,7 @@ use crate::command::CommandRules;
 use crate::config::LabyrinthPlaza;
 use crate::floor1::{FLOOR1_HOME, MAGIC_STONE};
 use crate::replay::replay;
-use crate::rift::{CITADEL, GUARDIAN, GUARDIAN_ESSENCE, KNIGHT, MONUMENT_AT};
+use crate::rift::{CITADEL, GUARDIAN, GUARDIAN_ESSENCE, KNIGHT, MONUMENT_AT, RIFT_AT};
 
 #[tokio::test]
 async fn an_offering_opens_the_citadel_and_its_guardian_closes_it() -> Result<(), String> {
@@ -163,33 +163,17 @@ async fn an_offering_opens_the_citadel_and_its_guardian_closes_it() -> Result<()
         .map_err(|e| format!("{e:?}"))?;
     stow(&mut state, ann, taken)?;
     state.run_tick(0.05).await;
-    let back = state
-        .world
-        .mobile_snapshot(ann)
-        .map_err(|e| e.to_string())?;
-    assert_eq!(
-        (back.facet, back.pos),
-        (floor, FLOOR1_HOME),
-        "back by the monument"
-    );
+    assert_eq!(stands(&state, ann), Some(fallen.pos), "nobody is sent back");
+    let ends = way_out(&state).ok_or("a way out")?;
+    let leave = GameCommand::EnterPortal {
+        mobile: ann,
+        portal: ends.inside,
+        dest_pos: FLOOR1_HOME,
+    };
+    run(&mut state, leave)?;
     state.run_tick(0.05).await;
 
-    let source = state
-        .db
-        .as_ref()
-        .ok_or("a database")?
-        .load_replay()
-        .map_err(|e| e.to_string())?
-        .ok_or("a checkpoint")?;
-    let rules = CommandRules {
-        terrain: None,
-        spawn: state.config.spawn,
-        tick: 0,
-    };
-    let (report, world) = replay(&source, rules)?;
-    assert_eq!(report.divergence, None, "{report}");
-    assert_eq!(world.snapshot(), state.world.snapshot());
-    Ok(())
+    replays(&state)
 }
 
 /// The rift that stands open, if one does.
@@ -197,6 +181,102 @@ fn open_rift(state: &ShardState) -> Option<Serial> {
     let gates = state.world.portal_gates();
     let rift = |(_, gate): &(Serial, uo_ecsr::PortalGate)| gate.kind == uo_ecsr::PortalKind::Rift;
     gates.into_iter().find(rift).map(|(portal, _)| portal)
+}
+
+/// Both ends of the citadel's way out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct WayOut {
+    inside: Serial,
+    outside: Serial,
+}
+
+/// The way out, if it stands: its open end is in the citadel, and its shut one by the monument.
+fn way_out(state: &ShardState) -> Option<WayOut> {
+    let ends = state.world.portals_of(uo_ecsr::PortalKind::RiftExit);
+    let end = |open| {
+        let is = |&&end: &&Serial| state.world.portal_gate(end).is_some_and(|g| g.open == open);
+        ends.iter().find(is).copied()
+    };
+    assert!(ends.len() <= 2, "{ends:?}");
+    Some(WayOut {
+        inside: end(true)?,
+        outside: end(false)?,
+    })
+}
+
+/// Where `item` lies on the first floor.
+fn lies(state: &ShardState, item: Serial) -> Option<Point3D> {
+    let ground = state.world.ground_item(item).ok()?;
+    (Some(ground.facet) == uo_ecsr::floor_facet(1)).then_some(ground.pos)
+}
+
+/// `mobile` walks onto `to` from the tile west of it, as its client asks: a turn, if it faces
+/// elsewhere, and a step.
+async fn step_onto(
+    state: &mut ShardState,
+    session: SessionId,
+    mobile: Serial,
+    to: Point3D,
+) -> Result<(), String> {
+    let beside = Point3D::new(to.x - 1, to.y, to.z);
+    let facet = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    let start = GameCommand::Teleport {
+        mobile,
+        facet,
+        to: beside,
+    };
+    run(state, start)?;
+    for _ in 0..2 {
+        if stands(state, mobile) == Some(beside) {
+            let sequence = state.sessions[&session].expected_move_seq.raw();
+            state
+                .handle_move_request(session, Direction::East, false, sequence)
+                .await;
+        }
+    }
+    Ok(())
+}
+
+/// Puts 200 magic stones in `mobile`'s backpack.
+fn give_stones(state: &mut ShardState, mobile: Serial) -> Result<Serial, String> {
+    state.ensure_backpack(mobile);
+    let (pack, _) = state.backpack_of(mobile).ok_or("a backpack")?;
+    let stones = GameCommand::SpawnItemIn {
+        item_type: MAGIC_STONE.to_string(),
+        container: pack,
+        at: Point3D::new(60, 80, 0),
+        amount: 200,
+        hue: None,
+    };
+    run(state, stones)?.ok_or_else(|| "stones".to_string())
+}
+
+/// Whether `packets` showed `item` on the ground to `session`.
+fn shown(packets: &[(SessionId, ServerPacket)], session: SessionId, item: Serial) -> bool {
+    packets.iter().any(|(to, packet)| {
+        *to == session
+            && matches!(packet, ServerPacket::WorldItem { item: seen, .. } if seen.serial == item)
+    })
+}
+
+/// Whether `packets` took `item` off the screen of `session`.
+fn gone(packets: &[(SessionId, ServerPacket)], session: SessionId, item: Serial) -> bool {
+    packets.contains(&(session, ServerPacket::RemoveEntity { serial: item }))
+}
+
+/// What the shard logged since it booted replays with no divergence, to the same world.
+fn replays(state: &ShardState) -> Result<(), String> {
+    let db = state.db.as_ref().ok_or("a database")?;
+    let source = db.load_replay().map_err(|e| e.to_string())?;
+    let rules = CommandRules {
+        terrain: None,
+        spawn: state.config.spawn,
+        tick: 0,
+    };
+    let (report, world) = replay(&source.ok_or("a checkpoint")?, rules)?;
+    assert_eq!(report.divergence, None, "{report}");
+    assert_eq!(world.snapshot(), state.world.snapshot());
+    Ok(())
 }
 
 /// The citadel's guardian, while it lives.
@@ -324,53 +404,230 @@ async fn a_rift_comes_and_goes_on_the_screens_around_it() -> Result<(), String> 
     Ok(())
 }
 
-/// However the Castellan dies its rift closes, and who fought it has the time to take what it
-/// left: the citadel sends them back once its essence is taken.
+/// Ann takes the essence in her pack, and stays while it is there.
+async fn take_essence(
+    state: &mut ShardState,
+    ann: Serial,
+    fell_at: Point3D,
+) -> Result<Serial, String> {
+    let essence = essence_at(state, fell_at).ok_or("the Guardian Essence")?;
+    let lift = GameCommand::LiftItem {
+        mobile: ann,
+        item: essence,
+        amount: None,
+    };
+    run(state, lift)?;
+    state.run_tick(0.05).await;
+    stow(state, ann, essence)?;
+    Ok(essence)
+}
+
+/// However the Castellan dies, its rift closes and a way out opens. Nobody is sent back, with the
+/// essence or without: Ann walks out when she likes, and cannot walk back in. Both ends are seen
+/// coming, and going with the next offering.
 #[tokio::test]
-async fn the_citadel_waits_for_its_essence_to_be_taken() -> Result<(), String> {
+async fn the_citadels_way_out_only_leads_out() -> Result<(), String> {
     let (mut state, mut rx, ann, bob, _) = offered().await?;
+    let rift = open_rift(&state).ok_or("a rift")?;
     enter(&mut state, ann).await?;
     sent(&mut rx);
     let fell_at = slay(&mut state, ann).await?;
     assert_eq!(open_rift(&state), None, "closed by a death by poison");
+    let ends = way_out(&state).ok_or("a way out")?;
+    let exit_at = lies(&state, ends.inside).ok_or("its end in the citadel")?;
+    assert!(crate::rift::EXITS.contains(&exit_at));
+    assert!(exit_at.chebyshev_distance(fell_at) > 1, "off the essence");
+    assert_eq!(lies(&state, ends.outside), Some(RIFT_AT));
+    let packets = sent(&mut rx);
+    assert!(gone(&packets, BOB, rift), "Bob sees the rift close");
+    assert!(shown(&packets, BOB, ends.outside), "and the way out's end");
+    assert!(shown(&packets, ANN, ends.inside), "Ann sees hers");
     let essence = essence_at(&state, fell_at).ok_or("the Guardian Essence")?;
+    assert!(shown(&packets, ANN, essence), "and the essence");
     let props = state.world.essence_props(essence).ok_or("its grants")?;
     assert_ne!(props.active_ids[0], 0, "an essence that can be cast");
-    assert!(
-        sent(&mut rx).iter().any(|(to, packet)| *to == ANN
-            && matches!(packet, ServerPacket::WorldItem { item, .. } if item.serial == essence)),
-        "Ann sees the essence"
-    );
-    for _ in 0..5 {
+
+    take_essence(&mut state, ann, fell_at).await?;
+    for _ in 0..50 {
         state.run_tick(0.05).await;
     }
-    assert_eq!(stands(&state, ann), Some(CITADEL), "it still lies there");
-    let waiting = stands(&state, bob);
+    assert_eq!(stands(&state, ann), Some(CITADEL), "she stays, with it");
+    sent(&mut rx);
 
-    run(
-        &mut state,
-        GameCommand::LiftItem {
-            mobile: ann,
-            item: essence,
-            amount: None,
-        },
-    )?;
-    state.run_tick(0.05).await;
-    assert_eq!(
-        stands(&state, ann),
-        Some(CITADEL),
-        "her pack may refuse it, and it would fall back here"
+    step_onto(&mut state, ANN, ann, exit_at).await?;
+    assert_eq!(stands(&state, ann), Some(FLOOR1_HOME), "by the monument");
+    assert!(
+        shown(&sent(&mut rx), ANN, ends.outside),
+        "sees its other end"
     );
-    stow(&mut state, ann, essence)?;
+    for (session, mobile) in [(ANN, ann), (BOB, bob)] {
+        step_onto(&mut state, session, mobile, RIFT_AT).await?;
+        assert_eq!(stands(&state, mobile), Some(RIFT_AT), "no way back in");
+        assert!(
+            sent(&mut rx).iter().any(|(to, packet)| *to == session
+                && matches!(packet, ServerPacket::UnicodeMessage { text, .. }
+                    if text.contains("only leads out"))),
+            "{session:?} hears why"
+        );
+    }
+
+    give_stones(&mut state, bob)?;
+    state.hear_monument(bob, "offer").await;
+    let next = open_rift(&state).ok_or("the next rift")?;
+    assert_eq!(way_out(&state), None);
+    for end in [ends.inside, ends.outside] {
+        assert!(!state.world.contains(end), "both ends are gone");
+    }
+    let packets = sent(&mut rx);
+    for session in [ANN, BOB] {
+        assert!(gone(&packets, session, ends.outside), "{session:?} sees it");
+        assert!(shown(&packets, session, next), "and the rift in its place");
+    }
     state.run_tick(0.05).await;
-    assert_eq!(stands(&state, ann), Some(FLOOR1_HOME), "back, with it");
-    assert_eq!(stands(&state, bob), waiting, "nobody else moved");
+    replays(&state)
+}
+
+/// The way out opens away from where the Castellan fell, so nobody who goes for the essence walks
+/// out by mistake.
+#[tokio::test]
+async fn the_way_out_opens_away_from_the_essence() -> Result<(), String> {
+    let [north, south] = crate::rift::EXITS;
+    for (falls, opens) in [(north, south), (south, north)] {
+        let (mut state, _rx, ann, _, _) = offered().await?;
+        enter(&mut state, ann).await?;
+        let there = GameCommand::Teleport {
+            mobile: guardian(&state).ok_or("the Castellan")?,
+            facet: uo_ecsr::floor_facet(1).ok_or("floor 1")?,
+            to: falls,
+        };
+        run(&mut state, there)?;
+        assert_eq!(slay(&mut state, ann).await?, falls);
+        let ends = way_out(&state).ok_or("a way out")?;
+        assert_eq!(lies(&state, ends.inside), Some(opens));
+    }
     Ok(())
 }
 
-/// Absorbing the Guardian Essence where it lies takes it too: the citadel sends Ann back.
+/// Whoever is still in the citadel leaves with the floor, and both ends of the way out go.
 #[tokio::test]
-async fn the_citadel_ends_once_its_essence_is_absorbed() -> Result<(), String> {
+async fn the_expulsion_takes_whoever_stayed_and_the_way_out() -> Result<(), String> {
+    let (mut state, mut rx, ann, bob, _) = offered().await?;
+    enter(&mut state, ann).await?;
+    slay(&mut state, ann).await?;
+    let ends = way_out(&state).ok_or("a way out")?;
+    let (_, cycle) = state.world.active_cycle().ok_or("a cycle")?;
+    state.run_tick(0.05).await;
+    // The essence fades hours before the floor closes, and that sends nobody back either.
+    state.tick += crate::floor1::ESSENCE_FADE_TICKS;
+    for _ in 0..3 {
+        state.run_tick(0.05).await;
+    }
+    assert_eq!(state.world.essence_drops(), [], "it faded");
+    assert_eq!(stands(&state, ann), Some(CITADEL));
+    state.tick = cycle.floor1_expulsion_tick - 1;
+    sent(&mut rx);
+    state.run_tick(0.05).await;
+    let plaza = state.config.labyrinth.ok_or("a plaza")?;
+    for player in [ann, bob] {
+        let there = state.world.mobile_snapshot(player);
+        let there = there.map(|m| (m.facet, m.pos));
+        assert_eq!(there, Ok((plaza.facet, plaza.blue_at)));
+    }
+    for end in [ends.inside, ends.outside] {
+        assert!(!state.world.contains(end), "both ends are gone");
+    }
+    let packets = sent(&mut rx);
+    // A client forgets what lay on the floor with its map (RFC-0021 §5).
+    for session in [ANN, BOB] {
+        let map = ServerPacket::MapChange { facet: plaza.facet };
+        assert!(
+            packets.contains(&(session, map)),
+            "off {session:?}'s screen"
+        );
+    }
+    state.run_tick(0.05).await;
+    replays(&state)
+}
+
+/// A way out is part of the world: a shard that stops with one open comes back with it, and
+/// whoever logged out in the citadel finds it there.
+#[tokio::test]
+async fn a_restart_keeps_the_way_out() -> Result<(), String> {
+    let (mut state, _rx, ann, _, _) = offered().await?;
+    enter(&mut state, ann).await?;
+    slay(&mut state, ann).await?;
+    let ends = way_out(&state).ok_or("a way out")?;
+    state.run_tick(0.05).await;
+
+    let mut db = state.db.take().ok_or("a database")?;
+    let recovery = db.load_recovery().map_err(|e| e.to_string())?;
+    let (world, tick) =
+        build_world(Some(&mut db), recovery.as_ref(), None).map_err(|e| e.to_string())?;
+    let config = ShardConfig {
+        creatures: Vec::new(),
+        ..state.config.clone()
+    };
+    drop(state);
+    let (tx, mut rx) = mpsc::channel(65_536);
+    let mut state = ShardState::new(
+        config,
+        SocketAddr::from(([127, 0, 0, 1], 2593)),
+        Ipv4Addr::LOCALHOST,
+        tx,
+        Persistence {
+            db: Some(db),
+            world,
+            tick,
+        },
+    );
+    state.log_out_characters();
+    for _ in 0..5 {
+        state.run_tick(0.05).await;
+    }
+    assert_eq!(
+        way_out(&state),
+        Some(ends),
+        "the same two ends, as they were"
+    );
+
+    run(&mut state, GameCommand::LogIn { mobile: ann })?;
+    state.sessions.entry(ANN).or_default().account = Some(ANN.0);
+    state.session_to_serial.insert(ANN, ann);
+    state.serial_to_session.insert(ann, ANN);
+    let me = state.world.mobile_snapshot(ann);
+    let me = me.map_err(|e| e.to_string())?;
+    assert!(state.items_in_view(&me).contains(&ends.inside));
+    let exit_at = lies(&state, ends.inside).ok_or("its end in the citadel")?;
+    step_onto(&mut state, ANN, ann, exit_at).await?;
+    assert_eq!(stands(&state, ann), Some(FLOOR1_HOME));
+    assert!(shown(&sent(&mut rx), ANN, ends.outside));
+    state.run_tick(0.05).await;
+    replays(&state)
+}
+
+/// A ghost walks out of the citadel like the living, so one death there does not hold the
+/// monument until the floor closes.
+#[tokio::test]
+async fn a_ghost_walks_out_of_the_citadel() -> Result<(), String> {
+    let (mut state, _rx, ann, bob, _) = offered().await?;
+    enter(&mut state, ann).await?;
+    slay(&mut state, ann).await?;
+    state.world.kill(ann).map_err(|e| e.to_string())?;
+    give_stones(&mut state, bob)?;
+    state.hear_monument(bob, "offer").await;
+    assert_eq!(open_rift(&state), None, "someone is still in there");
+    let ends = way_out(&state).ok_or("a way out")?;
+    let exit_at = lies(&state, ends.inside).ok_or("its end in the citadel")?;
+    step_onto(&mut state, ANN, ann, exit_at).await?;
+    assert_eq!(stands(&state, ann), Some(FLOOR1_HOME));
+    state.hear_monument(bob, "offer").await;
+    assert!(open_rift(&state).is_some(), "nobody is left in there");
+    Ok(())
+}
+
+/// Absorbing the Guardian Essence where it lies takes it too, and sends nobody back.
+#[tokio::test]
+async fn whoever_absorbs_the_essence_stays_in_the_citadel() -> Result<(), String> {
     let (mut state, _rx, ann, _, _) = offered().await?;
     enter(&mut state, ann).await?;
     let to = slay(&mut state, ann).await?;
@@ -391,92 +648,11 @@ async fn the_citadel_ends_once_its_essence_is_absorbed() -> Result<(), String> {
         .handle_packet(ANN, ClientVersion::default(), click)
         .await;
     assert!(state.world.essence_drop(essence).is_none(), "absorbed");
-    state.run_tick(0.05).await;
-    assert_eq!(stands(&state, ann), Some(FLOOR1_HOME));
-    Ok(())
-}
-
-/// An essence nobody takes holds the citadel only until it fades, and whoever logs in there
-/// later is not left behind.
-#[tokio::test]
-async fn nobody_is_left_in_a_citadel_that_faded() -> Result<(), String> {
-    let (mut state, _rx, ann, _, _) = offered().await?;
-    enter(&mut state, ann).await?;
-    slay(&mut state, ann).await?;
-    state.run_tick(0.05).await;
-    assert_eq!(stands(&state, ann), Some(CITADEL));
-    state.tick += crate::floor1::ESSENCE_FADE_TICKS;
-    state.run_tick(0.05).await;
-    assert_eq!(stands(&state, ann), Some(FLOOR1_HOME), "the essence faded");
-
-    let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
-    let back = GameCommand::Teleport {
-        mobile: ann,
-        facet: floor,
-        to: CITADEL,
-    };
-    run(&mut state, back)?;
-    state.run_tick(0.05).await;
-    assert_eq!(stands(&state, ann), Some(FLOOR1_HOME), "she had logged out");
-    Ok(())
-}
-
-/// The Guardian Essence fades where it lies, and the citadel lets Ann go by the tick after.
-#[tokio::test]
-async fn the_citadel_ends_once_its_essence_fades() -> Result<(), String> {
-    let (mut state, mut rx, ann, _, _) = offered().await?;
-    enter(&mut state, ann).await?;
-    let fell_at = slay(&mut state, ann).await?;
-    let essence = essence_at(&state, fell_at).ok_or("the Guardian Essence")?;
-    let drop = state.world.essence_drop(essence).ok_or("its clock")?;
-    state.tick = drop.expires_tick - 2;
-    state.run_tick(0.05).await;
-    assert!(state.world.contains(essence), "a tick left");
-    assert_eq!(stands(&state, ann), Some(CITADEL));
-    sent(&mut rx);
-    state.run_tick(0.05).await;
-    assert!(!state.world.contains(essence), "faded");
-    let gone = ServerPacket::RemoveEntity { serial: essence };
-    assert!(sent(&mut rx).contains(&(ANN, gone)));
-    state.run_tick(0.05).await;
-    assert_eq!(stands(&state, ann), Some(FLOOR1_HOME));
-    Ok(())
-}
-
-/// An essence on a cursor does not fade, but past its time it no longer holds the citadel: it
-/// goes back to the monument with whoever holds it, and fades once put down.
-#[tokio::test]
-async fn an_essence_held_past_its_time_does_not_hold_the_citadel() -> Result<(), String> {
-    let (mut state, _rx, ann, _, _) = offered().await?;
-    enter(&mut state, ann).await?;
-    let fell_at = slay(&mut state, ann).await?;
-    let essence = essence_at(&state, fell_at).ok_or("the Guardian Essence")?;
-    let drop = state.world.essence_drop(essence).ok_or("its clock")?;
-    let lift = GameCommand::LiftItem {
-        mobile: ann,
-        item: essence,
-        amount: None,
-    };
-    run(&mut state, lift)?;
-    state.tick = drop.expires_tick - 2;
-    state.run_tick(0.05).await;
-    assert_eq!(stands(&state, ann), Some(CITADEL), "a tick left");
-    for _ in 0..2 {
+    for _ in 0..5 {
         state.run_tick(0.05).await;
     }
-    assert_eq!(stands(&state, ann), Some(FLOOR1_HOME));
-    assert_eq!(state.world.held_item(ann), Some(essence));
-    let put_down = GameCommand::DropItem {
-        mobile: ann,
-        item: essence,
-        target: uo_ecsr::DropTarget::Ground {
-            facet: uo_ecsr::floor_facet(1).ok_or("floor 1")?,
-            pos: FLOOR1_HOME,
-        },
-    };
-    run(&mut state, put_down)?;
-    state.run_tick(0.05).await;
-    assert!(!state.world.contains(essence));
+    assert_eq!(stands(&state, ann), Some(to));
+    assert!(way_out(&state).is_some());
     Ok(())
 }
 
@@ -485,27 +661,12 @@ async fn an_essence_held_past_its_time_does_not_hold_the_citadel() -> Result<(),
 async fn each_rift_raises_the_citadel_anew() -> Result<(), String> {
     let (mut state, _rx, ann, _, _) = offered().await?;
     enter(&mut state, ann).await?;
-    let fell_at = slay(&mut state, ann).await?;
-    let essence = essence_at(&state, fell_at).ok_or("the Guardian Essence")?;
-    let lift = GameCommand::LiftItem {
-        mobile: ann,
-        item: essence,
-        amount: None,
-    };
-    run(&mut state, lift)?;
-    state.run_tick(0.05).await;
-    stow(&mut state, ann, essence)?;
-    state.run_tick(0.05).await;
+    slay(&mut state, ann).await?;
+    let ends = way_out(&state).ok_or("a way out")?;
+    let exit_at = lies(&state, ends.inside).ok_or("its end in the citadel")?;
+    step_onto(&mut state, ANN, ann, exit_at).await?;
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
-    let (pack, _) = state.backpack_of(ann).ok_or("a backpack")?;
-    let more = GameCommand::SpawnItemIn {
-        item_type: MAGIC_STONE.to_string(),
-        container: pack,
-        at: Point3D::new(60, 80, 0),
-        amount: 200,
-        hue: None,
-    };
-    run(&mut state, more)?;
+    give_stones(&mut state, ann)?;
     state.hear_monument(ann, "offer").await;
     assert!(open_rift(&state).is_some(), "a second rift in the cycle");
     let risen = state.world.mobiles_in_range(floor, CITADEL, 24);
@@ -570,19 +731,11 @@ async fn no_rift_opens_over_the_visitors_of_the_last() -> Result<(), String> {
     let (mut state, mut rx, ann, bob, _) = offered().await?;
     enter(&mut state, ann).await?;
     slay(&mut state, ann).await?;
-    state.ensure_backpack(bob);
-    let (pack, _) = state.backpack_of(bob).ok_or("a backpack")?;
-    let stones = GameCommand::SpawnItemIn {
-        item_type: MAGIC_STONE.to_string(),
-        container: pack,
-        at: Point3D::new(60, 80, 0),
-        amount: 200,
-        hue: None,
-    };
-    let stones = run(&mut state, stones)?.ok_or("stones")?;
+    let stones = give_stones(&mut state, bob)?;
     sent(&mut rx);
     state.hear_monument(bob, "offer").await;
     assert_eq!(open_rift(&state), None);
+    assert!(way_out(&state).is_some(), "she can still leave");
     assert_eq!(guardian(&state), None);
     let kept = state.world.item_stack(stones).map(|s| s.amount);
     assert_eq!(kept, Ok(200), "nothing taken");

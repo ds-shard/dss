@@ -92,9 +92,9 @@ pub(crate) struct Readings {
 
 #[cfg(test)]
 impl Readings {
-    /// Whether none was started: the sender the loop keeps is the only one.
-    pub(crate) fn idle(&self) -> bool {
-        self.asked.is_empty() && self.done_tx.strong_count() == 1 && self.done_rx.is_empty()
+    /// Whether one was asked for in the running tick, and so will finish.
+    pub(crate) fn asked(&self) -> bool {
+        !self.asked.is_empty()
     }
 }
 

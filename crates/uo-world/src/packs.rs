@@ -33,6 +33,7 @@ impl ShardState {
         };
         is_pack_animal(it.body)
             && self.world.controlled_by(animal) == Some(master)
+            && self.world.dead(master).is_none()
             && self.world.dead(animal).is_none()
             && me.facet == it.facet
             && me.pos.chebyshev_distance(it.pos) <= ITEM_REACH

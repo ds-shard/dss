@@ -5,7 +5,7 @@ description: Playbook for implementing or modifying a Ultima Online wire packet 
 
 # Adding or Modifying a UO Packet
 
-1. **Verify the exact wire layout** against ClassicUO (`PacketHandlers.cs` / `OutgoingPackets.cs`), ModernUO (`Projects/Server/Network/Packets/`), or POL before writing any bytes.
+1. **Verify the exact wire layout** against `dss-client`, the only client (RFC-0042; `PacketHandlers.cs` / `OutgoingPackets.cs` in its `godot/GUO/src/Network/`), then ModernUO (`Projects/Server/Network/Packets/`), or POL before writing any bytes.
 2. **Update the single-owner packet table first**:
    - Edit `crates/uo-types/src/packet_table.rs` if adding a new packet ID or version-dependent length override (`ClientVersion`).
 3. **Implement the typed codec in `crates/uo-protocol`**:

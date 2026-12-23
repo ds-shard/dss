@@ -88,6 +88,9 @@ pub(crate) fn execute(
     rules: CommandRules<'_>,
     command: &GameCommand,
 ) -> Result<Option<Serial>, CommandRejection> {
+    for doer in doers(command).into_iter().flatten() {
+        awake(world, doer).map_err(|err| failed(command, &err))?;
+    }
     match command {
         GameCommand::EnterWorld { name } => {
             let (facet, pos) = rules.spawn_point();
@@ -410,7 +413,7 @@ pub(crate) fn execute(
             fill,
             stam,
         } => {
-            living(world, *mobile).map_err(|err| failed(command, &err))?;
+            standing(world, *mobile).map_err(|err| failed(command, &err))?;
             let hunger = world
                 .hunger_of(*mobile)
                 .map_err(|err| failed(command, &err))?;
@@ -465,7 +468,7 @@ pub(crate) fn execute(
                 .map_err(|err| failed(command, &err))
         }
         GameCommand::ConsumeItem { mobile, item } => {
-            living(world, *mobile).map_err(|err| failed(command, &err))?;
+            standing(world, *mobile).map_err(|err| failed(command, &err))?;
             world
                 .consume_item(*item)
                 .map(|_| None)
@@ -478,7 +481,7 @@ pub(crate) fn execute(
             stam,
             mana,
         } => {
-            living(world, *actor).map_err(|err| failed(command, &err))?;
+            standing(world, *actor).map_err(|err| failed(command, &err))?;
             world
                 .regenerate(*patient, *hits, *stam, *mana)
                 .map(|_| None)
@@ -520,11 +523,17 @@ pub(crate) fn execute(
             poison(world, *mobile, *level).map_err(|err| failed(command, &err))?;
             Ok(None)
         }
-        GameCommand::PoisonDamage { mobile, damage } => {
-            poison_damage(world, *mobile, *damage).map_err(|err| failed(command, &err))
-        }
+        GameCommand::PoisonDamage {
+            mobile,
+            damage,
+            source,
+        } => poison_damage(world, *mobile, *damage, *source, rules.tick)
+            .map_err(|err| failed(command, &err)),
         GameCommand::CurePoison { actor, mobile } => {
-            living(world, *actor).map_err(|err| failed(command, &err))?;
+            // Poison that wears off is logged as `mobile` curing itself, which it does lying
+            // down too.
+            let able = if actor == mobile { living } else { standing };
+            able(world, *actor).map_err(|err| failed(command, &err))?;
             match world.cure(*mobile) {
                 Ok(true) => Ok(None),
                 Ok(false) => Err(failed(command, &"not poisoned")),
@@ -670,6 +679,10 @@ pub(crate) fn execute(
             .close_rift(*portal)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::OpenRiftExit { facet, at, far_end } => world
+            .open_rift_exit(*facet, *at, *far_end, rules.tick)
+            .map(Some)
+            .map_err(|err| failed(command, &err)),
         GameCommand::AssessAnnualTax {
             polity,
             resident,
@@ -686,6 +699,15 @@ pub(crate) fn execute(
         } => world
             .pay_tax(*resident, *polity, *amount, paid)
             .map(|_| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::RepairGear {
+            mobile,
+            item,
+            cost_stones,
+            paid,
+        } => world
+            .repair_gear(*mobile, *item, *cost_stones, paid)
+            .map(|()| None)
             .map_err(|err| failed(command, &err)),
         GameCommand::ChargeFragmentStone {
             item,
@@ -711,9 +733,12 @@ pub(crate) fn execute(
             .map(|_| None)
             .map_err(|err| failed(command, &err)),
         GameCommand::RemoveEssence {
-            explorer, essence, ..
+            explorer,
+            essence,
+            temple_fee,
+            paid,
         } => world
-            .remove_essence(*explorer, *essence)
+            .pay_to_remove_essence(*explorer, *essence, *temple_fee, paid)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
         GameCommand::CastEssenceActive {
@@ -1200,10 +1225,10 @@ fn give_worn_item(
     world.spawn_worn(mobile, format!("{layer:?}"), layer, graphic, hue)
 }
 
-/// One melee blow (RFC-0023 §2): `defender` loses `damage` hits. Refused when either is gone,
-/// `attacker` has no hits left, they are on different facets or further apart than
-/// [`MELEE_REACH`], or `defender` has none left. A blow that leaves no hits kills the defender
-/// (§6) and returns its corpse.
+/// One melee blow (RFC-0023 §2): `defender` loses `damage` hits. Refused when either is gone, a
+/// ghost or knocked out (only an execution reaches the fallen, RFC-0033 §6.1), `attacker` has no
+/// hits left, they are on different facets or further apart than [`MELEE_REACH`], or `defender`
+/// has none left. A blow that leaves no hits kills the defender (§6) and returns its corpse.
 fn strike(
     world: &mut EcsrWorld,
     attacker: Serial,
@@ -1213,6 +1238,8 @@ fn strike(
 ) -> Result<Option<Serial>, uo_ecsr::EcsrError> {
     let from = world.mobile_snapshot(attacker)?;
     let to = world.mobile_snapshot(defender)?;
+    standing(world, attacker)?;
+    standing(world, defender)?;
     if world.vitals_of(attacker)?.hits == 0 {
         return Err(uo_ecsr::EcsrError::NoHitsLeft(attacker));
     }
@@ -1234,7 +1261,7 @@ fn strike(
         return Ok(None);
     }
     if world.is_explorer(defender) {
-        return fall(world, defender, attacker, tick);
+        return fall(world, defender, Some(attacker), tick);
     }
     world.kill(defender).map(Some)
 }
@@ -1254,26 +1281,28 @@ fn execute_downed(
     }
 }
 
-/// An explorer's lethal blow (RFC-0033 §6.1, §6.3): with a knockout charge left it lies
-/// `Downed` for [`uo_ecsr::DOWNED_TICKS`] and no corpse falls; with none it dies for good, and
-/// its corpse and gear stay where it fell (`kill` makes them; the ghost never rises again).
+/// An explorer left with no hits, by a blow or by poison (RFC-0033 §6.1, §6.3, RFC-0043 §3):
+/// with a knockout charge left it lies `Downed` for [`uo_ecsr::DOWNED_TICKS`] and no corpse
+/// falls; with none it dies for good, `cause` being who did it, if known, and its corpse and
+/// gear stay where it fell (`kill` makes them; the ghost never rises again).
 fn fall(
     world: &mut EcsrWorld,
     explorer: Serial,
-    attacker: Serial,
+    cause: Option<Serial>,
     tick: u64,
 ) -> Result<Option<Serial>, uo_ecsr::EcsrError> {
     let wake_tick = tick.saturating_add(uo_ecsr::DOWNED_TICKS);
-    match world.knock_out(explorer, Some(attacker), tick, wake_tick)? {
+    match world.knock_out(explorer, cause, tick, wake_tick)? {
         uo_ecsr::KnockoutOutcome::Downed { .. } => Ok(None),
         uo_ecsr::KnockoutOutcome::Permadead => world.kill(explorer).map(Some),
     }
 }
 
 /// Poisons a living `mobile` at `level` (RFC-0029 §1). Refused past
-/// [`uo_ecsr::POISON_LEVEL_MAX`], or when a poison as strong or stronger is already in it.
+/// [`uo_ecsr::POISON_LEVEL_MAX`], when a poison as strong or stronger is already in it, or when
+/// it lies knocked out (RFC-0043 §3).
 fn poison(world: &mut EcsrWorld, mobile: Serial, level: u8) -> Result<(), String> {
-    living(world, mobile).map_err(|err| err.to_string())?;
+    standing(world, mobile).map_err(|err| err.to_string())?;
     if level > uo_ecsr::POISON_LEVEL_MAX {
         return Err(format!("poison level {level} is out of range"));
     }
@@ -1287,14 +1316,17 @@ fn poison(world: &mut EcsrWorld, mobile: Serial, level: u8) -> Result<(), String
     Ok(())
 }
 
-/// One pulse of poison (RFC-0029 §2): a poisoned, living `mobile` loses `damage` hits. A pulse
-/// that leaves no hits kills it and returns its corpse.
+/// One pulse of poison (RFC-0029 §2): a poisoned `mobile` on its feet loses `damage` hits. A pulse
+/// that leaves no hits kills it and returns its corpse; an explorer falls as it would to a blow
+/// of `source`, who poisoned it (RFC-0043 §3).
 fn poison_damage(
     world: &mut EcsrWorld,
     mobile: Serial,
     damage: u16,
+    source: Option<Serial>,
+    tick: u64,
 ) -> Result<Option<Serial>, String> {
-    living(world, mobile).map_err(|err| err.to_string())?;
+    standing(world, mobile).map_err(|err| err.to_string())?;
     if world.poison_of(mobile).is_none() {
         return Err("not poisoned".to_string());
     }
@@ -1308,6 +1340,9 @@ fn poison_damage(
         .map_err(|err| err.to_string())?;
     if left > 0 {
         return Ok(None);
+    }
+    if world.is_explorer(mobile) {
+        return fall(world, mobile, source, tick).map_err(|err| err.to_string());
     }
     world.kill(mobile).map(Some).map_err(|err| err.to_string())
 }
@@ -1325,6 +1360,45 @@ fn living(world: &EcsrWorld, mobile: Serial) -> Result<(), uo_ecsr::EcsrError> {
         return Err(uo_ecsr::EcsrError::Dead(mobile));
     }
     Ok(())
+}
+
+/// Refuses whoever [`living`] does and an explorer that lies knocked out: until it wakes it
+/// neither heals, eats, drinks nor strikes, and nothing but an execution hurts it (RFC-0043 §3).
+fn standing(world: &EcsrWorld, mobile: Serial) -> Result<(), uo_ecsr::EcsrError> {
+    living(world, mobile)?;
+    awake(world, mobile)
+}
+
+/// Refuses an explorer that lies knocked out.
+fn awake(world: &EcsrWorld, mobile: Serial) -> Result<(), uo_ecsr::EcsrError> {
+    if world.downed(mobile).is_some() {
+        return Err(uo_ecsr::DungeonRefusal::Downed(mobile).into());
+    }
+    Ok(())
+}
+
+/// Who does `command` of its own will: whoever lies knocked out does none of these (RFC-0043
+/// §3). Left out are the commands that ask it themselves, here or in the world (a step, a blow,
+/// a meal, a portal, an essence, the temple), and those the shard gives for somebody, such as
+/// putting back what it held.
+fn doers(command: &GameCommand) -> [Option<Serial>; 2] {
+    match command {
+        GameCommand::Trade { first, second } => [Some(first.mobile), Some(second.mobile)],
+        GameCommand::Buy { buyer: doer, .. }
+        | GameCommand::Craft { mobile: doer, .. }
+        | GameCommand::Dismount { rider: doer }
+        | GameCommand::DropItem { mobile: doer, .. }
+        | GameCommand::EquipItem { mobile: doer, .. }
+        | GameCommand::Gather { mobile: doer, .. }
+        | GameCommand::Hide { mobile: doer, .. }
+        | GameCommand::LiftItem { mobile: doer, .. }
+        | GameCommand::Mount { rider: doer, .. }
+        | GameCommand::OrderPet { master: doer, .. }
+        | GameCommand::ReleasePet { master: doer, .. }
+        | GameCommand::Sell { seller: doer, .. }
+        | GameCommand::Tame { tamer: doer, .. } => [Some(*doer), None],
+        _ => [None, None],
+    }
 }
 
 /// Why a creature's stats cannot be: no hits, a damage range upside down, or a skill past the

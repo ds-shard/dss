@@ -96,8 +96,8 @@ Each leaf uses the same fields:
 
 ### 1.5 Capabilities
 
-- **Now:** `crates/uo-types/src/capabilities.rs`: a `u32` bitset exchanged once after `0x91` as `0xBF 0x4E54` (RFC-0017 §3, which names the bits). The shard uses `body_scale` and `miasma_grey` (`SHARD_CAPABILITIES`). A vanilla client gets no answer and keeps the vanilla limits.
-- **To decide:** how the ultimate-dream client announces fine movement (RFC-0031, open question 1).
+- **Now:** `crates/uo-types/src/capabilities.rs`: a `u32` bitset exchanged once after `0x91` as `0xBF 0x4E54` (RFC-0017 §3, which names the bits). The shard uses `body_scale` and `miasma_grey` (`SHARD_CAPABILITIES`). A client that announces nothing (the shard's headless tools) gets no answer and keeps the classic limits.
+- **To decide:** which bit is next; fine movement would need one (RFC-0031).
 
 ### 1.6 Session state
 
@@ -304,7 +304,7 @@ Each leaf uses the same fields:
 
 ### 8.1 Spawning
 
-- **Now:** `CreatureSpawn` rules from config (name, body, hue, facet, home, range, count, temper, loot). Every `SPAWN_PERIOD` (200 ticks, 10 s) the spawner tops each rule up to its count, at most `MAX_SPAWNS_PER_TICK` (8) per tick. A rule counts creatures whose home, temper, facet, name and body match, so editing a rule leaves the old creatures alone. The new tile must be reachable from home (128-node check) or the creature appears at home. A home with no standable surface spawns nothing and warns. Without config, `uo-server` places default creatures near the birth tile.
+- **Now:** `CreatureSpawn` rules from config (name, body, hue, facet, home, range, count, temper, loot). Every `SPAWN_PERIOD` (200 ticks, 10 s) the spawner tops each rule up to its count, at most `MAX_SPAWNS_PER_TICK` (8) per tick. A rule counts creatures whose home, temper, facet, name and body match, so editing a rule leaves the old creatures alone. The new tile must be reachable from home (128-node check) or the creature appears at home. A home with no standable surface spawns nothing and warns. Without config, `uo-server` places default creatures near the birth tile. The Labyrinth's first floor is not topped up (RFC-0043 §5, `floor1.rs`): as a cycle starts, what the last one left loose goes and every rule of that floor rises at its full count, 8 a tick, and nobody comes back before the next cycle.
 - **Kept:** `SpawnCreature` commands are logged; `Creature { home, range, temper }` is saved.
 - **To decide:** spawn regions instead of points; respawn delays; ecology (populations that grow, migrate, starve).
 
@@ -372,7 +372,7 @@ Each leaf uses the same fields:
 ### 10.4 Death, corpses, loot, resurrection
 
 - **Now:** `EcsrWorld::kill`: a creature goes into its corpse whole and is despawned; anyone else becomes a ghost (body `0x192`/`0x193`, hits 0, war mode off, death robe), with what it wore (except hair and backpack) and its backpack's contents moved into the corpse. Loot rolls fill a creature's corpse via `SpawnItemIn`. Corpses decay after `CORPSE_DECAY` (6,000 ticks, 5 min). A ghost within `ANKH_RANGE` of an `ankh` item is resurrected on its next step.
-- **Since the snapshot:** an explorer falls `Downed` on a knockout charge instead of dying, and dies for good without one (RFC-0033 §6, `crates/uo-world/src/knockout.rs`); an inn or the temple gives charges back (`inn_temple.rs`). It absorbs an essence with a double click and casts it by voice (`crates/uo-world/src/essences.rs`).
+- **Since the snapshot:** an explorer falls `Downed` on a knockout charge instead of dying, and dies for good without one (RFC-0033 §6, `crates/uo-world/src/knockout.rs`); an inn or the temple gives charges back (`inn_temple.rs`). It absorbs an essence with a double click and casts it by voice (`crates/uo-world/src/essences.rs`). A blacksmith mends worn metal gear for magic stones (RFC-0043 §4, `repairs.rs`).
 - **Gaps:** no resurrection spells, no insurance or bless (healers came with RFC-0026 §5, murder counts and corpse-looting crimes with RFC-0027).
 - **To decide:** skill or stat loss on a fall.
 
@@ -432,7 +432,7 @@ Each leaf uses the same fields:
 
 ## 13. Materials & chemistry
 
-- **Now:** `chemistry.rs`, integer-only, no item-versus-item branches (RFC-0006 B1). `MaterialProps` (flammability, conductivity, brittleness, buoyancy, porosity, thermal resistance, max integrity, …) and `MaterialState` (temperature, wetness, integrity, ignited, contamination). Stimuli: thermal, moisture, electric, kinetic, miasma, oil, … `StepChemistryTick` runs only while chemistry is active. Containers shield their contents. `TerrainMark`s record scorch, ash, miasma residue and similar on the ground.
+- **Now:** `chemistry.rs`, integer-only, no item-versus-item branches (RFC-0006 B1). `MaterialProps` (flammability, conductivity, brittleness, buoyancy, porosity, thermal resistance, max integrity, …) and `MaterialState` (temperature, wetness, integrity, ignited, contamination). Stimuli: thermal, moisture, electric, kinetic, miasma, oil, … `StepChemistryTick` runs only while chemistry is active. Containers shield their contents. `TerrainMark`s record scorch, ash, miasma residue and similar on the ground. What a step destroys leaves the screens of whoever saw it, and what it held shows where it now lies (`uo-world` `chemistry.rs`).
 - **Mirror spirits:** `MirrorSpirit` (resonance, phase, material and mirror facets, anchor strength) with `EntangledWith` across facets (RFC-0006 B4).
 - **To decide:** which player actions create stimuli (fire, water, weapons); how marks fade; how much of this the client can show.
 

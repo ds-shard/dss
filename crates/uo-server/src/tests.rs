@@ -240,7 +240,7 @@ fn rafdonia_starts_without_britain() -> Result<(), String> {
 }
 
 #[test]
-fn rafdonia_plays_explorers_with_portals_a_priest_an_innkeeper_and_a_collector() {
+fn rafdonia_plays_explorers_with_portals_and_its_townsfolk() {
     let mut config = uo_world::ShardConfig::default();
     let plaza = Point3D::new(1200, 1200, 0);
     crate::defaults::play_rafdonia_plaza(&mut config, plaza);
@@ -259,7 +259,8 @@ fn rafdonia_plays_explorers_with_portals_a_priest_an_innkeeper_and_a_collector()
         [
             Some(NpcRole::Priest),
             Some(NpcRole::Innkeeper),
-            Some(NpcRole::TaxCollector)
+            Some(NpcRole::TaxCollector),
+            Some(NpcRole::Blacksmith)
         ]
     );
 }
@@ -569,6 +570,60 @@ fn rejects_unknown_keys_and_flags() {
     assert!(args(&["--add-account"]).is_err());
     assert!(args(&["--add-account", "Ann", "--replay"]).is_err());
     assert!(args(&["--reset-password", "Ann", "--rewind-to", "3"]).is_err());
+}
+
+#[test]
+fn map_edits_come_from_the_file_or_the_command_line() -> Result<(), String> {
+    let parse = || FileConfig::parse("map_edits = \"world\"\n", Path::new("/repo"));
+    let edits = |list: &[&str], file| Ok::<_, String>(resolve(args(list)?, file).map_edits);
+    assert_eq!(edits(&[], parse()?)?, Some(PathBuf::from("/repo/world")));
+    let flag = ["--map-edits", "mine"];
+    assert_eq!(edits(&flag, parse()?)?, Some(PathBuf::from("mine")));
+    assert_eq!(edits(&[], FileConfig::default())?, None);
+    assert!(args(&["--map-edits"]).is_err());
+
+    // A flat world has no land to grow or edit, whatever the file sets.
+    let text = "data_dir = \"UO\"\nrafdonia_seed = 5\nmap_edits = \"world\"\n";
+    let flat = resolve(
+        args(&["--flat"])?,
+        FileConfig::parse(text, Path::new("/repo"))?,
+    );
+    let land = (flat.data_dir, flat.rafdonia_seed, flat.map_edits);
+    assert_eq!(land, (None, None, None));
+    Ok(())
+}
+
+#[test]
+fn export_maps_takes_a_folder_and_excludes_every_other_mode() -> Result<(), String> {
+    let file = FileConfig::parse("data_dir = \"UO\"\nrafdonia_seed = 5\n", Path::new("/repo"))?;
+    let opts = resolve(args(&["--export-maps", "maps"])?, file);
+    assert_eq!(opts.export_maps, Some(PathBuf::from("maps")));
+    assert_eq!(opts.data_dir, Some(PathBuf::from("/repo/UO")));
+    assert_eq!(opts.rafdonia_seed, Some(5));
+    let opts = resolve(args(&[])?, FileConfig::default());
+    assert_eq!(opts.export_maps, None);
+
+    assert!(args(&["--export-maps"]).is_err());
+    for other in [
+        &["--replay"][..],
+        &["--replay-from", "0"],
+        &["--at-tick", "3"],
+        &["--branches"],
+        &["--branch", "1"],
+        &["--rewind-to", "3"],
+        &["--add-account", "Ann"],
+        &["--reset-password", "Ann"],
+    ] {
+        let both = [&["--export-maps", "maps"], other].concat();
+        match args(&both) {
+            Ok(_) => return Err(format!("{both:?} is accepted")),
+            Err(err) => assert!(
+                err.contains("--export-maps") && err.contains(other[0]),
+                "{both:?}: {err}"
+            ),
+        }
+    }
+    Ok(())
 }
 
 #[test]

@@ -15,7 +15,7 @@ use crate::rift::{CITADEL, CITADEL_SPREAD};
 use crate::state::ShardState;
 
 /// How far from the floor-1 home a player arrives (`random_arrival`), in tiles.
-const ARRIVAL_SPREAD: u16 = 8;
+pub(crate) const ARRIVAL_SPREAD: u16 = 8;
 /// How many tiles are tried for one the player can stand on.
 const ARRIVAL_DRAWS: u64 = 32;
 
@@ -44,12 +44,15 @@ impl ShardState {
     }
 
     /// Opens the next cycle when the shard has a plaza and no cycle runs, shows its portals to
-    /// whoever is near, and tells the players in the world that the Blue portal stands open.
+    /// whoever is near, and tells the players in the world that the Blue portal stands open. What
+    /// the last cycle left loose on the first floor goes, and the floor's creatures rise as the
+    /// cycle begins (RFC-0043 §5).
     pub(crate) async fn run_labyrinth(&mut self) {
         let Some(plaza) = self.config.labyrinth else {
             return;
         };
-        if self.world.active_cycle().is_some() {
+        if let Some((_, cycle)) = self.world.active_cycle() {
+            self.raise_floor1(cycle.start_tick).await;
             return;
         }
         let next = self
@@ -67,6 +70,10 @@ impl ShardState {
             red_at: plaza.red_at,
         });
         if opened.is_ok() {
+            self.clear_floor1().await;
+            if let Some((_, cycle)) = self.world.active_cycle() {
+                self.raise_floor1(cycle.start_tick).await;
+            }
             self.ensure_monument();
             for (gate, _) in self.world.portal_gates() {
                 self.announce_item(gate).await;
@@ -83,7 +90,9 @@ impl ShardState {
     }
 
     /// A player's accepted step onto an open portal: it goes down to the first floor, near its
-    /// home, or through a rift into the Bloody Citadel. Returns whether it went.
+    /// home, through a rift into the Bloody Citadel, or out of it by the monument. Returns
+    /// whether it went. One who steps onto the outer end of the citadel's way out hears that it
+    /// leads nowhere from there (RFC-0043 §6).
     pub(crate) async fn take_portal(
         &mut self,
         session: SessionId,
@@ -92,20 +101,27 @@ impl ShardState {
         in_view_before: &BTreeSet<Serial>,
         items_before: &BTreeSet<Serial>,
     ) -> bool {
-        let Some(portal) = self
-            .world
-            .items_in_range(snapshot.facet, snapshot.pos, 0)
+        let here = self.world.items_in_range(snapshot.facet, snapshot.pos, 0);
+        let gates: Vec<_> = here
             .into_iter()
-            .find(|&item| self.world.portal_gate(item).is_some_and(|gate| gate.open))
-        else {
+            .filter_map(|item| Some((item, self.world.portal_gate(item)?)))
+            .collect();
+        let Some(&(portal, gate)) = gates.iter().find(|(_, gate)| gate.open) else {
+            if gates
+                .iter()
+                .any(|(_, gate)| gate.kind == PortalKind::RiftExit)
+            {
+                self.tell_mobile(serial, "This portal only leads out of the citadel.")
+                    .await;
+            }
             return false;
         };
-        let rift = self
-            .world
-            .portal_gate(portal)
-            .is_some_and(|gate| gate.kind == PortalKind::Rift);
+        let rift = gate.kind == PortalKind::Rift;
+        let way_out = gate.kind == PortalKind::RiftExit;
         let dest_pos = if rift {
             self.arrival(serial, CITADEL, CITADEL_SPREAD)
+        } else if way_out {
+            FLOOR1_HOME
         } else {
             self.arrival(serial, FLOOR1_HOME, ARRIVAL_SPREAD)
         };
@@ -127,6 +143,14 @@ impl ShardState {
         if rift {
             self.tell_mobile(serial, "You step through the rift into the Bloody Citadel.")
                 .await;
+            return true;
+        }
+        if way_out {
+            self.tell_mobile(
+                serial,
+                "You step out of the Bloody Citadel and stand by the monument again.",
+            )
+            .await;
             return true;
         }
         self.tell_mobile(serial, "You step through the portal into the Labyrinth.")
@@ -171,7 +195,7 @@ impl ShardState {
     }
 
     /// Takes the portals of `stood` that are gone from the world off the screens around them.
-    pub(crate) async fn hide_fallen_portals(&self, stood: Vec<(Serial, Facet, Point3D)>) {
+    pub(crate) async fn hide_fallen_portals(&mut self, stood: Vec<(Serial, Facet, Point3D)>) {
         for (gate, facet, pos) in stood {
             if !self.world.contains(gate) {
                 self.remove_ground_item_from_view(facet, pos, gate).await;

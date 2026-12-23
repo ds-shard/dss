@@ -13,6 +13,7 @@ Usage:
                [--priority P0|P1|P2|P3] [--area <area>] [--kind <kind>]
                [--rfc RFC-XXXX] [--status Triage|Backlog|Ready]
   board sync   [--repo dss|dss-client|all]
+  board ui     [--host 127.0.0.1] [--port 8787] [--no-open] [--refresh 60]
 
 Environment overrides:
   DS_PROJECT_OWNER   (default: ds-shard)
@@ -24,12 +25,21 @@ commands print a clear label-based fallback instead of crashing mysteriously.
 """
 
 import argparse
+import hmac
 import json
 import os
 import re
+import secrets
+import signal
 import subprocess
 import sys
+import tempfile
+import threading
+import time
+import urllib.parse
+import webbrowser
 from collections import Counter
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 OWNER = os.environ.get("DS_PROJECT_OWNER", "ds-shard")
 PROJECT_NUMBER = int(os.environ.get("DS_PROJECT_NUMBER", "1"))
@@ -223,7 +233,7 @@ def fetch_items(repo_filter="all"):
                           labels(first:20){ nodes{ name } }
                         }
                         ... on PullRequest{
-                          number title state isDraft url
+                          number title state isDraft headRefName url
                           repository{ name nameWithOwner }
                           assignees(first:5){ nodes{ login } }
                           labels(first:20){ nodes{ name } }
@@ -258,6 +268,7 @@ def fetch_items(repo_filter="all"):
                 "title": c.get("title", ""),
                 "state": c.get("state", ""),
                 "is_draft": c.get("isDraft", False),
+                "head_ref": c.get("headRefName", ""),
                 "url": c.get("url", ""),
                 "assignees": [a["login"] for a in (c.get("assignees") or {}).get("nodes", [])],
                 "labels": [l["name"] for l in (c.get("labels") or {}).get("nodes", [])],
@@ -339,13 +350,35 @@ def set_text(meta, item_id, field_name, text):
     )
 
 
+def clear_field(meta, item_id, field_name):
+    f = meta["fields"][field_name]
+    gql(
+        """mutation($projectId:ID!,$itemId:ID!,$fieldId:ID!){
+          clearProjectV2ItemFieldValue(input:{
+            projectId:$projectId, itemId:$itemId, fieldId:$fieldId
+          }){ projectV2Item{ id } }
+        }""",
+        {"projectId": meta["id"], "itemId": item_id, "fieldId": f["id"]},
+    )
+
+
 def set_iteration(meta, item_id, field_name, which):
     f = meta["fields"][field_name]
     iters = f.get("iterations") or []
     if not iters:
         raise RuntimeError(f"No iterations configured for {field_name}.")
-    idx = 0 if which == "current" else min(1, len(iters) - 1)
-    iid = iters[idx]["id"]
+    iid = None
+    if which == "current":
+        iid = iters[0]["id"]
+    elif which == "next":
+        iid = iters[min(1, len(iters) - 1)]["id"]
+    else:
+        for it in iters:
+            if it.get("title") == which or it.get("id") == which:
+                iid = it["id"]
+                break
+        if not iid:
+            raise ValueError(f"Unknown iteration '{which}' for {field_name}.")
     gql(
         """mutation($projectId:ID!,$itemId:ID!,$fieldId:ID!,$iid:String!){
           updateProjectV2ItemFieldValue(input:{
@@ -355,6 +388,398 @@ def set_iteration(meta, item_id, field_name, which):
         }""",
         {"projectId": meta["id"], "itemId": item_id, "fieldId": f["id"], "iid": iid},
     )
+
+
+def fetch_item_detail(repo_full, number, hint_kind=None):
+    owner, name = repo_full.split("/")
+    kinds = [hint_kind] if hint_kind in ("issue", "pr") else ["issue", "pr"]
+    for k in kinds:
+        field = "issue" if k == "issue" else "pullRequest"
+        extra = (
+            "isDraft headRefName baseRefName mergeable reviewDecision"
+            if k == "pr"
+            else ""
+        )
+        try:
+            d = gql(
+                f"""query($owner:String!,$name:String!,$num:Int!){{
+                  repository(owner:$owner,name:$name){{
+                    {field}(number:$num){{
+                      id number title body state url createdAt updatedAt
+                      author{{ login }}
+                      assignees(first:10){{ nodes{{ login }} }}
+                      labels(first:30){{ nodes{{ name color }} }}
+                      comments(last:15){{ nodes{{ author{{ login }} body createdAt url }} }}
+                      {extra}
+                    }}
+                  }}
+                }}""",
+                {"owner": owner, "name": name, "num": int(number)},
+            )
+            node = d["repository"][field]
+            if node:
+                detail = {
+                    "id": node["id"],
+                    "repo_full": repo_full,
+                    "repo": name,
+                    "kind": k,
+                    "number": node["number"],
+                    "title": node.get("title", ""),
+                    "body": node.get("body") or "",
+                    "state": node.get("state", ""),
+                    "url": node.get("url", ""),
+                    "created_at": node.get("createdAt", ""),
+                    "updated_at": node.get("updatedAt", ""),
+                    "author": (node.get("author") or {}).get("login", ""),
+                    "assignees": [a["login"] for a in (node.get("assignees") or {}).get("nodes", []) if a],
+                    "labels": [
+                        {"name": l["name"], "color": l.get("color", "")}
+                        for l in (node.get("labels") or {}).get("nodes", [])
+                        if l
+                    ],
+                    "comments": [
+                        {
+                            "author": (c.get("author") or {}).get("login", ""),
+                            "body": c.get("body") or "",
+                            "created_at": c.get("createdAt", ""),
+                            "url": c.get("url", ""),
+                        }
+                        for c in (node.get("comments") or {}).get("nodes", [])
+                        if c
+                    ],
+                }
+                if k == "pr":
+                    detail["is_draft"] = bool(node.get("isDraft", False))
+                    detail["head_ref"] = node.get("headRefName", "")
+                    detail["base_ref"] = node.get("baseRefName", "")
+                    detail["mergeable"] = node.get("mergeable", "")
+                    detail["review_decision"] = node.get("reviewDecision") or ""
+                return detail
+        except RuntimeError:
+            continue
+    raise RuntimeError(f"Could not find {repo_full}#{number}")
+
+
+def parse_worktrees_porcelain(output):
+    worktrees = []
+    current = {}
+    for raw_line in (output or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            if current.get("path"):
+                path = current["path"]
+                is_linked = (
+                    "/.agents/worktrees/" in path
+                    or "/.claude/worktrees/" in path
+                    or "/.gemini/" in path
+                )
+                worktrees.append({
+                    "path": path,
+                    "branch": current.get("branch", "(detached)"),
+                    "locked": bool(current.get("locked", False)),
+                    "is_linked": is_linked,
+                })
+            current = {}
+            continue
+        if line.startswith("worktree "):
+            current["path"] = line[len("worktree "):]
+        elif line.startswith("branch refs/heads/"):
+            current["branch"] = line[len("branch refs/heads/"):]
+        elif line.startswith("branch "):
+            current["branch"] = line[len("branch "):]
+        elif line == "detached":
+            current["branch"] = "(detached)"
+        elif line.startswith("locked"):
+            current["locked"] = True
+    if current.get("path"):
+        path = current["path"]
+        is_linked = (
+            "/.agents/worktrees/" in path
+            or "/.claude/worktrees/" in path
+            or "/.gemini/" in path
+        )
+        worktrees.append({
+            "path": path,
+            "branch": current.get("branch", "(detached)"),
+            "locked": bool(current.get("locked", False)),
+            "is_linked": is_linked,
+        })
+    return worktrees
+
+
+def discover_worktrees(repo_dir=None):
+    cwd = repo_dir or os.path.dirname(os.path.abspath(__file__))
+    try:
+        out = subprocess.check_output(
+            ["git", "-C", cwd, "worktree", "list", "--porcelain"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=2,
+        )
+    except Exception:
+        return []
+    return parse_worktrees_porcelain(out)
+
+
+def match_worktree(item, worktrees):
+    if not worktrees:
+        return None
+    head_ref = item.get("head_ref") or ""
+    if head_ref:
+        for wt in worktrees:
+            if wt.get("branch") == head_ref:
+                return wt
+    num = item.get("number")
+    if num and item.get("type") == "ISSUE":
+        pat = re.compile(rf"(?:#{int(num)}(?!\d)|-{int(num)}(?:-|$))")
+        for wt in worktrees:
+            branch = wt.get("branch") or ""
+            if branch and branch != "(detached)" and pat.search(branch):
+                return wt
+    return None
+
+
+def default_cache_path():
+    override = os.environ.get("DS_BOARD_CACHE")
+    if override:
+        return override
+    xdg = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+    return os.path.join(xdg, "ds-shard", "board-cache.json")
+
+
+class BoardStore:
+    def __init__(self, cache_path=None, repo_dir=None, detail_ttl=30.0):
+        self.cache_path = cache_path or default_cache_path()
+        self.repo_dir = repo_dir
+        self.detail_ttl = detail_ttl
+        self.lock = threading.Lock()
+        self.refresh_lock = threading.Lock()
+        self.items = []
+        self.meta = None
+        self.worktrees = []
+        self.fetched_at = 0.0
+        self.refreshing = False
+        self.last_error = ""
+        self._detail_cache = {}
+        self.load_cache()
+        self.worktrees = discover_worktrees(self.repo_dir)
+
+    def load_cache(self):
+        try:
+            with open(self.cache_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if not isinstance(data, dict):
+                return False
+            with self.lock:
+                self.items = data.get("items") or []
+                self.meta = data.get("meta")
+                self.fetched_at = float(data.get("fetched_at") or 0.0)
+            return True
+        except Exception:
+            return False
+
+    def save_cache(self):
+        with self.lock:
+            payload = {
+                "owner": OWNER,
+                "project_number": PROJECT_NUMBER,
+                "fetched_at": self.fetched_at,
+                "meta": self.meta,
+                "items": self.items,
+            }
+        cache_dir = os.path.dirname(os.path.abspath(self.cache_path))
+        os.makedirs(cache_dir, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(prefix=".board-cache-", suffix=".tmp", dir=cache_dir)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(payload, f)
+            os.replace(tmp_path, self.cache_path)
+        except Exception:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
+
+    def ensure_meta(self, force=False):
+        with self.lock:
+            if self.meta and not force:
+                return self.meta
+        meta = load_project_meta()
+        with self.lock:
+            self.meta = meta
+        return meta
+
+    def refresh(self, force_meta=False):
+        if not self.refresh_lock.acquire(blocking=False):
+            return self.snapshot()
+        with self.lock:
+            self.refreshing = True
+        try:
+            wts = discover_worktrees(self.repo_dir)
+            meta = self.meta if (self.meta and not force_meta) else load_project_meta()
+            items = fetch_items("all")
+            now = time.time()
+            with self.lock:
+                self.meta = meta
+                self.items = items
+                self.worktrees = wts
+                self.fetched_at = now
+                self.last_error = ""
+            try:
+                self.save_cache()
+            except Exception as e:
+                with self.lock:
+                    self.last_error = f"Cache save failed: {e}"
+        except ScopeError as e:
+            with self.lock:
+                self.last_error = (
+                    f"Token lacks GitHub `project` scope ({e}). "
+                    "Run `gh auth refresh -s project` to enable full board access."
+                )
+        except Exception as e:
+            with self.lock:
+                self.last_error = str(e)
+        finally:
+            with self.lock:
+                self.refreshing = False
+            self.refresh_lock.release()
+        return self.snapshot()
+
+    def refresh_async(self, force_meta=False):
+        t = threading.Thread(target=self.refresh, kwargs={"force_meta": force_meta}, daemon=True)
+        t.start()
+        return t
+
+    def get_item_detail(self, repo_full, number, hint_kind=None, force=False):
+        key = (repo_full, int(number))
+        now = time.time()
+        if not force:
+            with self.lock:
+                cached = self._detail_cache.get(key)
+                if cached and (now - cached[0]) < self.detail_ttl:
+                    return cached[1]
+        detail = fetch_item_detail(repo_full, int(number), hint_kind=hint_kind)
+        with self.lock:
+            self._detail_cache[key] = (now, detail)
+        return detail
+
+    def invalidate_detail(self, repo_full, number):
+        with self.lock:
+            self._detail_cache.pop((repo_full, int(number)), None)
+
+    def _find_item_idx_locked(self, repo_full, number):
+        num = int(number)
+        for idx, it in enumerate(self.items):
+            if it.get("repo_full") == repo_full and it.get("number") == num:
+                return idx
+        return None
+
+    def _annotate_item_locked(self, item):
+        copy = dict(item)
+        wt = match_worktree(copy, self.worktrees)
+        copy["worktree"] = wt
+        return copy
+
+    def apply_move(self, repo_full, number, status, labels_added=None, labels_removed=None):
+        updated = None
+        with self.lock:
+            idx = self._find_item_idx_locked(repo_full, number)
+            if idx is not None:
+                it = dict(self.items[idx])
+                it["status"] = status
+                labels = list(it.get("labels") or [])
+                for rm in labels_removed or []:
+                    labels = [l for l in labels if l != rm]
+                for add in labels_added or []:
+                    if add not in labels:
+                        labels.append(add)
+                it["labels"] = labels
+                self.items[idx] = it
+                updated = self._annotate_item_locked(it)
+        if updated:
+            try:
+                self.save_cache()
+            except Exception:
+                pass
+        return updated
+
+    def apply_claim(self, repo_full, number, me, labels_removed=None):
+        updated = None
+        with self.lock:
+            idx = self._find_item_idx_locked(repo_full, number)
+            if idx is not None:
+                it = dict(self.items[idx])
+                it["status"] = "In Progress"
+                assignees = list(it.get("assignees") or [])
+                if me and me not in assignees:
+                    assignees.append(me)
+                it["assignees"] = assignees
+                labels = list(it.get("labels") or [])
+                for rm in labels_removed or []:
+                    labels = [l for l in labels if l != rm]
+                it["labels"] = labels
+                self.items[idx] = it
+                updated = self._annotate_item_locked(it)
+        if updated:
+            try:
+                self.save_cache()
+            except Exception:
+                pass
+        return updated
+
+    def apply_set(self, repo_full, number, updates, labels_added=None, labels_removed=None):
+        updated = None
+        with self.lock:
+            idx = self._find_item_idx_locked(repo_full, number)
+            if idx is not None:
+                it = dict(self.items[idx])
+                for k, v in updates.items():
+                    it[k] = v
+                labels = list(it.get("labels") or [])
+                for rm in labels_removed or []:
+                    labels = [l for l in labels if l != rm]
+                for add in labels_added or []:
+                    if add not in labels:
+                        labels.append(add)
+                it["labels"] = labels
+                self.items[idx] = it
+                updated = self._annotate_item_locked(it)
+        if updated:
+            try:
+                self.save_cache()
+            except Exception:
+                pass
+        return updated
+
+    def apply_new(self, item):
+        with self.lock:
+            existing = self._find_item_idx_locked(item["repo_full"], item["number"])
+            if existing is not None:
+                self.items[existing] = dict(item)
+            else:
+                self.items.append(dict(item))
+            annotated = self._annotate_item_locked(item)
+        try:
+            self.save_cache()
+        except Exception:
+            pass
+        return annotated
+
+    def snapshot(self):
+        with self.lock:
+            wts = [dict(w) for w in self.worktrees]
+            items = [self._annotate_item_locked(it) for it in self.items]
+            return {
+                "owner": OWNER,
+                "project_number": PROJECT_NUMBER,
+                "meta": self.meta,
+                "items": items,
+                "worktrees": wts,
+                "fetched_at": self.fetched_at,
+                "refreshing": self.refreshing,
+                "last_error": self.last_error,
+            }
 
 
 def edit_labels(repo_full, kind, number, add=None, remove=None):
@@ -441,33 +866,29 @@ def cmd_ready(args):
         print(f"{format_item(i)}\n      {i['url']}")
 
 
-def cmd_claim(args):
-    repo_full, num, hint = parse_ref(args.ref)
-    kind, node = fetch_content_node(repo_full, num, hint)
+def do_claim(meta, repo_full, num, force=False, hint_kind=None, item_id=None):
+    kind, node = fetch_content_node(repo_full, num, hint_kind)
     existing_assignees = [a["login"] for a in node["assignees"]["nodes"]]
     me = json.loads(run_gh(["api", "user"]))["login"]
-    if existing_assignees and me not in existing_assignees and not args.force:
+    if existing_assignees and me not in existing_assignees and not force:
         raise RuntimeError(
             f"{repo_full}#{num} is already assigned to {', '.join(existing_assignees)}. Pass --force to override."
         )
     run_gh(["issue" if kind == "issue" else "pr", "edit", str(num), "-R", repo_full, "--add-assignee", "@me"])
-    meta = load_project_meta()
-    item_id = ensure_project_item(meta["id"], node["id"])
-    set_single_select(meta, item_id, "Status", "In Progress")
+    pid = item_id or ensure_project_item(meta["id"], node["id"])
+    set_single_select(meta, pid, "Status", "In Progress")
     existing_labels = {l["name"] for l in node["labels"]["nodes"]}
     rm = [l for l in ("blocked",) if l in existing_labels]
     if rm:
         edit_labels(repo_full, kind, num, remove=rm)
-    print(f"Claimed {repo_full}#{num} -> In Progress (assigned @{me})")
+    return {"me": me, "item_id": pid, "kind": kind, "labels_removed": rm}
 
 
-def cmd_move(args):
-    repo_full, num, hint = parse_ref(args.ref)
-    target = normalize_status(args.status)
-    kind, node = fetch_content_node(repo_full, num, hint)
-    meta = load_project_meta()
-    item_id = ensure_project_item(meta["id"], node["id"])
-    set_single_select(meta, item_id, "Status", target)
+def do_move(meta, repo_full, num, status, hint_kind=None, item_id=None):
+    target = normalize_status(status)
+    kind, node = fetch_content_node(repo_full, num, hint_kind)
+    pid = item_id or ensure_project_item(meta["id"], node["id"])
+    set_single_select(meta, pid, "Status", target)
     existing_labels = {l["name"] for l in node["labels"]["nodes"]}
     add, rm = [], []
     if target == "Ready" and "agent-ready" not in existing_labels:
@@ -478,67 +899,241 @@ def cmd_move(args):
     elif "blocked" in existing_labels:
         rm.append("blocked")
     edit_labels(repo_full, kind, num, add=add, remove=rm)
-    print(f"Moved {repo_full}#{num} -> {target}")
+    return {"status": target, "item_id": pid, "kind": kind, "labels_added": add, "labels_removed": rm}
 
 
-def cmd_set(args):
-    repo_full, num, hint = parse_ref(args.ref)
-    kind, node = fetch_content_node(repo_full, num, hint)
-    meta = load_project_meta()
-    item_id = ensure_project_item(meta["id"], node["id"])
+def do_set(
+    meta,
+    repo_full,
+    num,
+    priority=None,
+    area=None,
+    kind_field=None,
+    rfc=None,
+    cycle=None,
+    hint_kind=None,
+    item_id=None,
+):
+    kind, node = fetch_content_node(repo_full, num, hint_kind)
+    pid = item_id or ensure_project_item(meta["id"], node["id"])
     existing_labels = {l["name"] for l in node["labels"]["nodes"]}
     add, rm = [], []
-    if args.priority:
-        pname = PRIO_MAP[args.priority.upper()]
-        set_single_select(meta, item_id, "Priority", pname)
-        pl = PRIO_LABEL[pname]
-        add.append(pl)
-        rm.extend([l for l in ("P0", "P1", "P2", "P3") if l != pl and l in existing_labels])
-    if args.area:
-        set_single_select(meta, item_id, "Area", args.area)
-        al = f"area:{args.area}"
-        add.append(al)
-        rm.extend([l for l in existing_labels if l.startswith("area:") and l != al])
-    if args.kind:
-        set_single_select(meta, item_id, "Kind", args.kind)
-    if args.rfc:
-        set_text(meta, item_id, "RFC", args.rfc.upper())
-    if args.cycle:
-        set_iteration(meta, item_id, "Cycle", args.cycle)
+    updates = {}
+    if priority is not None:
+        if priority == "":
+            clear_field(meta, pid, "Priority")
+            updates["priority"] = ""
+            rm.extend([l for l in ("P0", "P1", "P2", "P3") if l in existing_labels])
+        else:
+            key = priority.upper()
+            if key not in PRIO_MAP:
+                raise ValueError(f"Unknown priority '{priority}'. Expected P0, P1, P2, or P3.")
+            pname = PRIO_MAP[key]
+            set_single_select(meta, pid, "Priority", pname)
+            updates["priority"] = pname
+            pl = PRIO_LABEL[pname]
+            add.append(pl)
+            rm.extend([l for l in ("P0", "P1", "P2", "P3") if l != pl and l in existing_labels])
+    if area is not None:
+        if area == "":
+            clear_field(meta, pid, "Area")
+            updates["area"] = ""
+            rm.extend([l for l in existing_labels if l.startswith("area:")])
+        else:
+            if area not in AREAS:
+                raise ValueError(f"Unknown area '{area}'. Expected one of: {', '.join(AREAS)}")
+            set_single_select(meta, pid, "Area", area)
+            updates["area"] = area
+            al = f"area:{area}"
+            add.append(al)
+            rm.extend([l for l in existing_labels if l.startswith("area:") and l != al])
+    if kind_field is not None:
+        if kind_field == "":
+            clear_field(meta, pid, "Kind")
+            updates["kind"] = ""
+        else:
+            if kind_field not in KINDS:
+                raise ValueError(f"Unknown kind '{kind_field}'. Expected one of: {', '.join(KINDS)}")
+            set_single_select(meta, pid, "Kind", kind_field)
+            updates["kind"] = kind_field
+    if rfc is not None:
+        rfc_clean = rfc.strip().upper()
+        if rfc_clean == "":
+            clear_field(meta, pid, "RFC")
+            updates["rfc"] = ""
+        else:
+            set_text(meta, pid, "RFC", rfc_clean)
+            updates["rfc"] = rfc_clean
+    if cycle is not None:
+        if cycle == "":
+            clear_field(meta, pid, "Cycle")
+            updates["cycle"] = ""
+        else:
+            set_iteration(meta, pid, "Cycle", cycle)
+            iters = (meta["fields"].get("Cycle") or {}).get("iterations") or []
+            resolved = cycle
+            if cycle == "current" and iters:
+                resolved = iters[0].get("title", cycle)
+            elif cycle == "next" and iters:
+                resolved = iters[min(1, len(iters) - 1)].get("title", cycle)
+            else:
+                for it in iters:
+                    if it.get("id") == cycle or it.get("title") == cycle:
+                        resolved = it.get("title", cycle)
+                        break
+            updates["cycle"] = resolved
     edit_labels(repo_full, kind, num, add=add, remove=rm)
-    print(f"Updated {repo_full}#{num}")
+    return {"item_id": pid, "updates": updates, "labels_added": add, "labels_removed": rm}
 
 
-def cmd_new(args):
-    repo_full = f"{OWNER}/{args.repo}"
+def do_new(
+    meta,
+    repo,
+    title,
+    body="",
+    priority=None,
+    area=None,
+    kind_field=None,
+    rfc=None,
+    cycle=None,
+    status="Triage",
+):
+    if repo not in REPOS:
+        raise ValueError(f"Unknown repo '{repo}'. Expected one of: {', '.join(REPOS)}")
+    title = (title or "").strip()
+    if not title:
+        raise ValueError("Title is required.")
+    target_status = normalize_status(status or "Triage")
+    repo_full = f"{OWNER}/{repo}"
     labels = []
-    if args.priority:
-        labels.append(args.priority.upper())
-    if args.area:
-        labels.append(f"area:{args.area}")
-    if args.status == "Ready":
+    prio_name = ""
+    if priority:
+        key = priority.upper()
+        if key not in PRIO_MAP:
+            raise ValueError(f"Unknown priority '{priority}'.")
+        prio_name = PRIO_MAP[key]
+        labels.append(PRIO_LABEL[prio_name])
+    if area:
+        if area not in AREAS:
+            raise ValueError(f"Unknown area '{area}'.")
+        labels.append(f"area:{area}")
+    if target_status == "Ready":
         labels.append("agent-ready")
-    cmd = ["issue", "create", "-R", repo_full, "--title", args.title, "--body", args.body or ""]
+    if kind_field and kind_field not in KINDS:
+        raise ValueError(f"Unknown kind '{kind_field}'. Expected one of: {', '.join(KINDS)}")
+    cycle_title = ""
+    if cycle:
+        f = meta["fields"].get("Cycle") or {}
+        iters = f.get("iterations") or []
+        if not iters:
+            raise RuntimeError("No iterations configured for Cycle.")
+        if cycle == "current":
+            cycle_title = iters[0].get("title", cycle)
+        elif cycle == "next":
+            cycle_title = iters[min(1, len(iters) - 1)].get("title", cycle)
+        else:
+            matched = next(
+                (it for it in iters if it.get("title") == cycle or it.get("id") == cycle),
+                None,
+            )
+            if not matched:
+                raise ValueError(f"Unknown iteration '{cycle}' for Cycle.")
+            cycle_title = matched.get("title", cycle)
+    rfc_clean = (rfc or "").strip().upper()
+    cmd = ["issue", "create", "-R", repo_full, "--title", title, "--body", body or ""]
     if labels:
         cmd.extend(["--label", ",".join(labels)])
     url = run_gh(cmd).strip()
     num = int(url.rstrip("/").split("/")[-1])
     _, node = fetch_content_node(repo_full, num, "issue")
-    meta = load_project_meta()
     item_id = ensure_project_item(meta["id"], node["id"])
-    if args.status:
-        set_single_select(meta, item_id, "Status", normalize_status(args.status))
-    if args.priority:
-        set_single_select(meta, item_id, "Priority", PRIO_MAP[args.priority.upper()])
-    if args.area:
-        set_single_select(meta, item_id, "Area", args.area)
-    if args.kind:
-        set_single_select(meta, item_id, "Kind", args.kind)
-    if args.rfc:
-        set_text(meta, item_id, "RFC", args.rfc.upper())
-    if args.cycle:
-        set_iteration(meta, item_id, "Cycle", args.cycle)
-    print(url)
+    set_single_select(meta, item_id, "Status", target_status)
+    if prio_name:
+        set_single_select(meta, item_id, "Priority", prio_name)
+    if area:
+        set_single_select(meta, item_id, "Area", area)
+    if kind_field:
+        set_single_select(meta, item_id, "Kind", kind_field)
+    if rfc_clean:
+        set_text(meta, item_id, "RFC", rfc_clean)
+    if cycle:
+        set_iteration(meta, item_id, "Cycle", cycle)
+    return {
+        "item_id": item_id,
+        "type": "ISSUE",
+        "repo": repo,
+        "repo_full": repo_full,
+        "number": num,
+        "title": title,
+        "state": "OPEN",
+        "is_draft": False,
+        "head_ref": "",
+        "url": url,
+        "assignees": [],
+        "labels": labels,
+        "status": target_status,
+        "priority": prio_name,
+        "area": area or "",
+        "kind": kind_field or "",
+        "rfc": rfc_clean,
+        "cycle": cycle_title,
+    }
+
+
+def do_comment(repo_full, num, kind, body):
+    text = (body or "").strip()
+    if not text:
+        raise ValueError("Comment body cannot be empty.")
+    sub = "pr" if kind == "pr" else "issue"
+    run_gh([sub, "comment", str(int(num)), "-R", repo_full, "--body", text])
+
+
+def cmd_claim(args):
+    repo_full, num, hint = parse_ref(args.ref)
+    meta = load_project_meta()
+    res = do_claim(meta, repo_full, num, force=args.force, hint_kind=hint)
+    print(f"Claimed {repo_full}#{num} -> In Progress (assigned @{res['me']})")
+
+
+def cmd_move(args):
+    repo_full, num, hint = parse_ref(args.ref)
+    meta = load_project_meta()
+    res = do_move(meta, repo_full, num, args.status, hint_kind=hint)
+    print(f"Moved {repo_full}#{num} -> {res['status']}")
+
+
+def cmd_set(args):
+    repo_full, num, hint = parse_ref(args.ref)
+    meta = load_project_meta()
+    do_set(
+        meta,
+        repo_full,
+        num,
+        priority=args.priority,
+        area=args.area,
+        kind_field=args.kind,
+        rfc=args.rfc,
+        cycle=args.cycle,
+        hint_kind=hint,
+    )
+    print(f"Updated {repo_full}#{num}")
+
+
+def cmd_new(args):
+    meta = load_project_meta()
+    item = do_new(
+        meta,
+        args.repo,
+        args.title,
+        body=args.body or "",
+        priority=args.priority,
+        area=args.area,
+        kind_field=args.kind,
+        rfc=args.rfc,
+        cycle=args.cycle,
+        status=args.status,
+    )
+    print(item["url"])
 
 
 def cmd_sync(args):
@@ -546,6 +1141,278 @@ def cmd_sync(args):
     for r in targets:
         run_gh(["workflow", "run", "project-sync.yml", "-R", f"{OWNER}/{r}"])
         print(f"Dispatched project-sync.yml on {OWNER}/{r}")
+
+
+def _resolve_api_ref(payload):
+    if payload.get("ref"):
+        return parse_ref(str(payload["ref"]))
+    repo = str(payload.get("repo") or "").strip()
+    number = payload.get("number")
+    if not repo or number is None:
+        raise ValueError("Expected 'ref' or both 'repo' and 'number'.")
+    if "/" not in repo:
+        repo = f"{OWNER}/{repo}"
+    hint = payload.get("kind")
+    if hint not in ("issue", "pr"):
+        hint = None
+    return repo, int(number), hint
+
+
+def make_ui_server(store, host="127.0.0.1", port=8787, csrf_token=None):
+    token = csrf_token or secrets.token_urlsafe(24)
+    html_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "board_ui.html")
+
+    class BoardHandler(BaseHTTPRequestHandler):
+        def log_message(self, fmt, *args):
+            # Quiet per-request logs; only emit errors explicitly.
+            return
+
+        def _send_bytes(self, code, content_type, data):
+            self.send_response(code)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _send_json(self, code, obj):
+            data = json.dumps(obj).encode("utf-8")
+            self._send_bytes(code, "application/json; charset=utf-8", data)
+
+        def _read_json(self):
+            length_raw = self.headers.get("Content-Length") or "0"
+            try:
+                length = int(length_raw)
+            except ValueError:
+                raise ValueError("Invalid Content-Length header.")
+            if length < 0 or length > 1024 * 1024:
+                raise ValueError("Request body too large.")
+            raw = self.rfile.read(length) if length > 0 else b"{}"
+            if not raw:
+                return {}
+            data = json.loads(raw.decode("utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("Expected JSON object.")
+            return data
+
+        def _check_host(self):
+            raw = (self.headers.get("Host") or "").strip().lower()
+            if not raw:
+                return False
+            if raw.startswith("["):
+                end = raw.find("]")
+                if end < 0:
+                    return False
+                hostname = raw[1:end]
+            else:
+                hostname, sep, port = raw.rpartition(":")
+                if not sep or not port.isdigit():
+                    hostname = raw
+            allowed = {"127.0.0.1", "localhost", "::1", host.strip().lower().strip("[]")}
+            return hostname in allowed
+
+        def _check_csrf(self):
+            provided = self.headers.get("X-Board-Token") or ""
+            return bool(provided) and hmac.compare_digest(provided, token)
+
+        def _handle_error(self, err):
+            if isinstance(err, ScopeError):
+                self._send_json(
+                    403,
+                    {
+                        "error": (
+                            f"Token lacks GitHub `project` scope ({err}). "
+                            "Run `gh auth refresh -s project`."
+                        )
+                    },
+                )
+            elif isinstance(err, (ValueError, json.JSONDecodeError)):
+                self._send_json(400, {"error": str(err)})
+            else:
+                self._send_json(500, {"error": str(err)})
+
+        def do_GET(self):
+            if not self._check_host():
+                self._send_json(403, {"error": "Invalid Host header."})
+                return
+            parsed = urllib.parse.urlparse(self.path)
+            path = parsed.path
+            try:
+                if path == "/" or path == "/index.html":
+                    with open(html_path, "r", encoding="utf-8") as f:
+                        html = f.read().replace("{{CSRF_TOKEN}}", token)
+                    self._send_bytes(200, "text/html; charset=utf-8", html.encode("utf-8"))
+                elif path == "/api/board":
+                    self._send_json(200, store.snapshot())
+                elif path == "/api/item":
+                    qs = urllib.parse.parse_qs(parsed.query)
+                    repo = (qs.get("repo") or [""])[0].strip()
+                    num_raw = (qs.get("number") or [""])[0].strip()
+                    kind = (qs.get("kind") or [""])[0].strip() or None
+                    force = (qs.get("force") or [""])[0] == "1"
+                    if not repo or not num_raw:
+                        raise ValueError("Query params 'repo' and 'number' are required.")
+                    if "/" not in repo:
+                        repo = f"{OWNER}/{repo}"
+                    if kind not in (None, "issue", "pr"):
+                        kind = None
+                    detail = store.get_item_detail(repo, int(num_raw), hint_kind=kind, force=force)
+                    self._send_json(200, detail)
+                else:
+                    self._send_json(404, {"error": "Not found"})
+            except Exception as err:
+                self._handle_error(err)
+
+        def do_POST(self):
+            if not self._check_host():
+                self._send_json(403, {"error": "Invalid Host header."})
+                return
+            if not self._check_csrf():
+                self._send_json(403, {"error": "Invalid or missing X-Board-Token."})
+                return
+            parsed = urllib.parse.urlparse(self.path)
+            path = parsed.path
+            try:
+                if path == "/api/refresh":
+                    snap = store.refresh(force_meta=True)
+                    self._send_json(200, snap)
+                    return
+                payload = self._read_json()
+                if path == "/api/move":
+                    repo_full, num, hint = _resolve_api_ref(payload)
+                    status = str(payload.get("status") or "")
+                    if not status:
+                        raise ValueError("'status' is required.")
+                    meta = store.ensure_meta()
+                    res = do_move(meta, repo_full, num, status, hint_kind=hint, item_id=payload.get("item_id"))
+                    updated = store.apply_move(
+                        repo_full,
+                        num,
+                        res["status"],
+                        labels_added=res["labels_added"],
+                        labels_removed=res["labels_removed"],
+                    )
+                    self._send_json(200, updated or {"repo_full": repo_full, "number": num, "status": res["status"]})
+                elif path == "/api/claim":
+                    repo_full, num, hint = _resolve_api_ref(payload)
+                    force = bool(payload.get("force", False))
+                    meta = store.ensure_meta()
+                    res = do_claim(meta, repo_full, num, force=force, hint_kind=hint, item_id=payload.get("item_id"))
+                    updated = store.apply_claim(
+                        repo_full,
+                        num,
+                        res["me"],
+                        labels_removed=res["labels_removed"],
+                    )
+                    store.invalidate_detail(repo_full, num)
+                    self._send_json(200, updated or {"repo_full": repo_full, "number": num, "status": "In Progress"})
+                elif path == "/api/set":
+                    repo_full, num, hint = _resolve_api_ref(payload)
+                    meta = store.ensure_meta()
+                    kwargs = {}
+                    for api_key, kw_key in (
+                        ("priority", "priority"),
+                        ("area", "area"),
+                        ("kind_field", "kind_field"),
+                        ("rfc", "rfc"),
+                        ("cycle", "cycle"),
+                    ):
+                        if api_key in payload and payload[api_key] is not None:
+                            kwargs[kw_key] = str(payload[api_key])
+                    if "kind" in payload and "kind_field" not in kwargs and payload["kind"] is not None:
+                        # Avoid colliding with issue/pr hint_kind if UI sends `kind_field`
+                        val = str(payload["kind"])
+                        if val == "" or val in KINDS:
+                            kwargs["kind_field"] = val
+                    res = do_set(meta, repo_full, num, hint_kind=hint, item_id=payload.get("item_id"), **kwargs)
+                    updated = store.apply_set(
+                        repo_full,
+                        num,
+                        res["updates"],
+                        labels_added=res["labels_added"],
+                        labels_removed=res["labels_removed"],
+                    )
+                    self._send_json(200, updated or {"repo_full": repo_full, "number": num, **res["updates"]})
+                elif path == "/api/new":
+                    meta = store.ensure_meta()
+                    item = do_new(
+                        meta,
+                        str(payload.get("repo") or detect_current_repo()),
+                        str(payload.get("title") or ""),
+                        body=str(payload.get("body") or ""),
+                        priority=payload.get("priority") or None,
+                        area=payload.get("area") or None,
+                        kind_field=payload.get("kind_field") or payload.get("kind") or None,
+                        rfc=payload.get("rfc") or None,
+                        cycle=payload.get("cycle") or None,
+                        status=str(payload.get("status") or "Triage"),
+                    )
+                    annotated = store.apply_new(item)
+                    self._send_json(200, annotated)
+                elif path == "/api/comment":
+                    repo_full, num, hint = _resolve_api_ref(payload)
+                    body = str(payload.get("body") or "")
+                    kind = hint or "issue"
+                    do_comment(repo_full, num, kind, body)
+                    store.invalidate_detail(repo_full, num)
+                    self._send_json(200, {"ok": True})
+                else:
+                    self._send_json(404, {"error": "Not found"})
+            except Exception as err:
+                self._handle_error(err)
+
+    server = ThreadingHTTPServer((host, port), BoardHandler)
+    server.csrf_token = token
+    return server
+
+
+def cmd_ui(args):
+    store = BoardStore()
+    try:
+        server = make_ui_server(store, host=args.host, port=args.port)
+    except OSError as e:
+        raise RuntimeError(f"Could not bind {args.host}:{args.port}: {e}")
+    actual_host, actual_port = server.server_address[:2]
+    url = f"http://{actual_host}:{actual_port}"
+    print(f"ds-shard board UI: {url}", flush=True)
+
+    stop_event = threading.Event()
+    store.refresh_async(force_meta=not bool(store.meta))
+
+    if args.refresh and args.refresh > 0:
+        def periodic_refresh():
+            while not stop_event.wait(args.refresh):
+                store.refresh(force_meta=False)
+
+        threading.Thread(target=periodic_refresh, daemon=True).start()
+
+    if not args.no_open:
+        def open_browser():
+            time.sleep(0.15)
+            try:
+                webbrowser.open(url)
+            except Exception:
+                pass
+
+        threading.Thread(target=open_browser, daemon=True).start()
+
+    def handle_term(signum, frame):
+        stop_event.set()
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    try:
+        signal.signal(signal.SIGTERM, handle_term)
+    except Exception:
+        pass
+
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        stop_event.set()
+        server.server_close()
 
 
 def main():
@@ -599,6 +1466,13 @@ def main():
     p_sync = sub.add_parser("sync", help="Trigger project-sync.yml reconciliation")
     p_sync.add_argument("--repo", choices=("dss", "dss-client", "all"), default="all")
     p_sync.set_defaults(func=cmd_sync)
+
+    p_ui = sub.add_parser("ui", help="Start local Linear-style web UI for Project #1")
+    p_ui.add_argument("--host", default="127.0.0.1")
+    p_ui.add_argument("--port", type=int, default=8787)
+    p_ui.add_argument("--no-open", action="store_true")
+    p_ui.add_argument("--refresh", type=int, default=60, help="Auto-refresh interval in seconds (0 to disable)")
+    p_ui.set_defaults(func=cmd_ui)
 
     args = parser.parse_args()
     try:

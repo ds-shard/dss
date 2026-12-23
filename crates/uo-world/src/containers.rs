@@ -177,7 +177,7 @@ impl ShardState {
         let Some(&own) = self.session_to_serial.get(&session) else {
             return;
         };
-        let Some(gump) = self.reachable_container(own, container) else {
+        let Some(gump) = self.viewable_container(own, container) else {
             debug!(?session, %container, "0x06 on an item that is no container in reach");
             return;
         };
@@ -244,7 +244,7 @@ impl ShardState {
     }
 
     /// After `item` went into `container`: shows it (`0x25`) to every player who has the
-    /// container open and can still reach it. A player out of reach has it closed.
+    /// container open and may still look inside. For any other it is closed.
     pub(crate) async fn show_in_container(&mut self, container: Serial, item: Serial) {
         let viewers: Vec<SessionId> = self
             .sessions
@@ -256,7 +256,7 @@ impl ShardState {
             let gump = self
                 .session_to_serial
                 .get(&session)
-                .and_then(|&own| self.reachable_container(own, container));
+                .and_then(|&own| self.viewable_container(own, container));
             let Some(gump) = gump else {
                 if let Some(state) = self.sessions.get_mut(&session) {
                     state.open_containers.remove(&container);
@@ -315,9 +315,14 @@ impl ShardState {
         .await;
     }
 
-    /// After `item`, which `corpse` wore, was lifted: `0x1D` to everyone else who sees the
-    /// corpse, whose client drew it on the body.
-    pub(crate) async fn undress_corpse(&self, lifter: SessionId, corpse: Serial, item: Serial) {
+    /// After `item`, which `corpse` wore, was lifted (by `lifter`) or destroyed: `0x1D` to
+    /// everyone else who sees the corpse, whose client drew it on the body.
+    pub(crate) async fn undress_corpse(
+        &self,
+        lifter: Option<SessionId>,
+        corpse: Serial,
+        item: Serial,
+    ) {
         let Ok(ground) = self.world.ground_item(corpse) else {
             return;
         };
@@ -332,7 +337,7 @@ impl ShardState {
                 .sessions
                 .get(&session)
                 .is_some_and(|state| state.open_containers.contains(&corpse));
-            if session != lifter && !has_it_open {
+            if Some(session) != lifter && !has_it_open {
                 self.send_packet(session, ServerPacket::RemoveEntity { serial: item })
                     .await;
             }

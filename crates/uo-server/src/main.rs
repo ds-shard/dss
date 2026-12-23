@@ -16,6 +16,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 mod defaults;
+mod export;
 use defaults::default_creatures;
 use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
@@ -25,8 +26,8 @@ use uo_world::{
     Branch, CreatureSpawn, CreatureStats, DamageRange, GuardedArea, ItemPlacement, ItemType, Loot,
     MAX_WARES, MetricsLine, NpcRole, NpcSpawn, Purchase, Retention, Season, SeedAccount,
     ShardConfig, ShardMetrics, SkyConfig, Stats, Temper, TimelineStart, Ware, WornLook,
-    add_account, branches, default_outfit, is_valid_prefab_name, open_client_data, open_rafdonia,
-    replay_op_log, replay_op_log_from, reset_password, spawn_shard, world_at_tick,
+    add_account, branches, default_outfit, is_valid_prefab_name, lay_map_edits, open_client_data,
+    open_rafdonia, replay_op_log, replay_op_log_from, reset_password, spawn_shard, world_at_tick,
 };
 
 const DEFAULT_IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -50,6 +51,8 @@ struct FileConfig {
     /// Grow the island of Rafdonia from this seed as facet 0 (RFC-0033 §1), on the tile data
     /// of `data_dir`.
     rafdonia_seed: Option<u64>,
+    /// World project of GUO's editor whose map edits are laid over the land.
+    map_edits: Option<PathBuf>,
     /// Days of whole op-log history to keep; older history keeps one world per day.
     history_days: Option<u16>,
     /// Whether a login with an unknown account name creates the account (default `true`).
@@ -689,6 +692,7 @@ impl FileConfig {
     fn parse(text: &str, base_dir: &Path) -> Result<Self, String> {
         let mut cfg: Self = toml::from_str(text).map_err(|e| e.to_string())?;
         cfg.data_dir = cfg.data_dir.map(|p| base_dir.join(p));
+        cfg.map_edits = cfg.map_edits.map(|p| base_dir.join(p));
         cfg.db_path = cfg.db_path.map(|p| base_dir.join(p));
         cfg.creature_spawns = cfg
             .creatures
@@ -756,6 +760,7 @@ struct CliArgs {
     data_dir: Option<PathBuf>,
     db_path: Option<PathBuf>,
     rafdonia_seed: Option<u64>,
+    map_edits: Option<PathBuf>,
     flat: bool,
     replay: bool,
     replay_from: Option<u64>,
@@ -764,6 +769,7 @@ struct CliArgs {
     branch: Option<u64>,
     rewind_to: Option<u64>,
     account: Option<AccountAction>,
+    export_maps: Option<PathBuf>,
     show_help: bool,
 }
 
@@ -785,6 +791,8 @@ struct CliOptions {
     db_path: Option<PathBuf>,
     /// The seed of Rafdonia, when it is facet 0 (RFC-0033 §1).
     rafdonia_seed: Option<u64>,
+    /// World project of GUO's editor whose map edits are laid over the land.
+    map_edits: Option<PathBuf>,
     /// Replay the op-log of `db_path` and exit instead of serving.
     replay: bool,
     /// Like `replay`, from the checkpoint at or before this tick, and check the world it ends
@@ -802,6 +810,9 @@ struct CliOptions {
     auto_create_accounts: bool,
     /// Change an account in `db_path` and exit instead of serving.
     account: Option<AccountAction>,
+    /// Write the client map files of the facets the shard grows into this folder and exit
+    /// instead of serving.
+    export_maps: Option<PathBuf>,
     /// Creature spawn rules (RFC-0019).
     creatures: Vec<CreatureSpawn>,
     /// Item types and ground item placements (RFC-0021).
@@ -867,10 +878,12 @@ where
             "--data-dir" => cli.data_dir = Some(PathBuf::from(value("path")?)),
             "--db-path" => cli.db_path = Some(PathBuf::from(value("file")?)),
             "--rafdonia" => cli.rafdonia_seed = Some(number(&flag, &value("seed")?)?),
+            "--map-edits" => cli.map_edits = Some(PathBuf::from(value("dir")?)),
             "--at-tick" => cli.at_tick = Some(number(&flag, &value("tick")?)?),
             "--replay-from" => cli.replay_from = Some(number(&flag, &value("tick")?)?),
             "--branch" => cli.branch = Some(number(&flag, &value("id")?)?),
             "--rewind-to" => cli.rewind_to = Some(number(&flag, &value("tick")?)?),
+            "--export-maps" => cli.export_maps = Some(PathBuf::from(value("dir")?)),
             "--add-account" => {
                 cli.account = Some(AccountAction::Add(value("name")?));
             }
@@ -896,6 +909,7 @@ where
             cli.branches.then_some("--branches"),
             cli.branch.map(|_| "--branch"),
             cli.rewind_to.map(|_| "--rewind-to"),
+            cli.export_maps.as_ref().map(|_| "--export-maps"),
         ]
         .into_iter()
         .flatten()
@@ -904,26 +918,28 @@ where
             return Err(format!("{flag} cannot be used with {other}"));
         }
     }
-    let readers: Vec<&str> = [
+    // The modes that do one thing and exit instead of booting the shard.
+    let one_shots: Vec<&str> = [
         cli.replay.then_some("--replay"),
         cli.replay_from.map(|_| "--replay-from"),
         cli.at_tick.map(|_| "--at-tick"),
         cli.branches.then_some("--branches"),
+        cli.export_maps.as_ref().map(|_| "--export-maps"),
     ]
     .into_iter()
     .flatten()
     .collect();
-    if let [first, second, ..] = readers[..] {
+    if let [first, second, ..] = one_shots[..] {
         return Err(format!("{first} and {second} cannot be used together"));
     }
     let boot_flag = cli
         .branch
         .map(|_| "--branch")
         .or(cli.rewind_to.map(|_| "--rewind-to"));
-    if let (Some(reader), Some(boot_flag)) = (readers.first(), boot_flag) {
+    if let (Some(one_shot), Some(boot_flag)) = (one_shots.first(), boot_flag) {
         return Err(format!(
-            "{boot_flag} chooses where the shard boots and cannot be used with {reader}, which \
-             only reads the database"
+            "{boot_flag} chooses where the shard boots and cannot be used with {one_shot}, \
+             which exits without booting it"
         ));
     }
     Ok(cli)
@@ -943,7 +959,14 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
     } else {
         cli.data_dir.or(file.data_dir)
     };
-    let rafdonia = cli.rafdonia_seed.or(file.rafdonia_seed).is_some();
+    // Without the client data there is no land for these to go with.
+    let (file_seed, file_edits) = if cli.flat {
+        (None, None)
+    } else {
+        (file.rafdonia_seed, file.map_edits)
+    };
+    let rafdonia_seed = cli.rafdonia_seed.or(file_seed);
+    let rafdonia = rafdonia_seed.is_some();
     CliOptions {
         bind_addr: cli.bind.unwrap_or(SocketAddr::new(ip, port)),
         shard_name: cli
@@ -952,7 +975,8 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
             .unwrap_or_else(|| DEFAULT_SHARD_NAME.to_string()),
         data_dir,
         db_path: cli.db_path.or(file.db_path),
-        rafdonia_seed: cli.rafdonia_seed.or(file.rafdonia_seed),
+        rafdonia_seed,
+        map_edits: cli.map_edits.or(file_edits),
         replay: cli.replay,
         replay_from: cli.replay_from,
         at_tick: cli.at_tick,
@@ -970,6 +994,7 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
         },
         auto_create_accounts: file.auto_create_accounts.unwrap_or(true),
         account: cli.account,
+        export_maps: cli.export_maps,
         // A test shard starts empty unless it asks for creatures, so testers see only theirs;
         // so does Rafdonia, where the built-in creatures' Britain is open sea.
         creatures: file.creature_spawns.unwrap_or_else(|| {
@@ -1075,11 +1100,14 @@ fn print_usage() {
     println!("        --name <shard-name>   Shard display name (default: {DEFAULT_SHARD_NAME})");
     println!("        --data-dir <path>     UO client data dir (map0, statics0, tiledata);");
     println!("                              enables terrain Z and walkability (default: flat)");
-    println!("        --flat                Ignore any data_dir and run a flat world");
+    println!("        --flat                Run a flat world: ignore the data_dir of the config,");
+    println!("                              and the land it sets on it");
     println!("        --rafdonia <seed>     Grow the island of Rafdonia from <seed> as facet 0");
     println!(
         "                              (RFC-0033), on the tiledata and Trammel map of --data-dir"
     );
+    println!("        --map-edits <dir>     Lay the map edits of GUO's editor (a world project)");
+    println!("                              over that land; clients need its --export-maps");
     println!("        --db-path <file>      SQLite world database: loaded at boot, autosaved,");
     println!("                              saved on shutdown (default: no persistence)");
     println!("        --replay              Re-run the commands logged in the database since its");
@@ -1109,6 +1137,14 @@ fn print_usage() {
     println!("        --reset-password <name>");
     println!("                              Replace an account's password, read from stdin, and");
     println!("                              exit. The shard must be stopped");
+    println!("        --export-maps <dir>   Write the map files a client needs to play on the");
+    println!("                              land the shard grows (Rafdonia) or --map-edits");
+    println!("                              changes into <dir>, with the");
+    println!(
+        "                              {} that names them, and",
+        export::OVERRIDE_FILE
+    );
+    println!("                              exit. Never writes into the client data dir");
     println!("    -h, --help                Print help information");
     println!();
     println!("ENVIRONMENT:");
@@ -1139,6 +1175,16 @@ async fn main() -> ExitCode {
         }
     };
     let opts = resolve(cli, file);
+
+    // Reads only the client data, so it needs neither the database nor a port.
+    if let Some(dir) = &opts.export_maps {
+        let land = export::Land {
+            data_dir: opts.data_dir.as_deref(),
+            rafdonia_seed: opts.rafdonia_seed,
+            map_edits: opts.map_edits.as_deref(),
+        };
+        return export::run(dir, &land);
+    }
 
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     tracing_subscriber::fmt().with_env_filter(filter).init();
@@ -1210,6 +1256,23 @@ async fn main() -> ExitCode {
             }
         },
         (None, None) => {}
+    }
+    if let Some(dir) = &opts.map_edits {
+        let Some(terrain) = &mut config.terrain else {
+            eprintln!("error: --map-edits needs --data-dir for the land it changes");
+            return ExitCode::FAILURE;
+        };
+        match lay_map_edits(terrain, dir) {
+            Ok(edited) => {
+                for (facet, blocks) in edited {
+                    info!(dir = %dir.display(), ?facet, blocks, "map edits laid");
+                }
+            }
+            Err(err) => {
+                error!(%err, "failed to lay the map edits");
+                return ExitCode::FAILURE;
+            }
+        }
     }
     if opts.replay {
         return run_replay(&config, None);

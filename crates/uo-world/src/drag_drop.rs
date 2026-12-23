@@ -80,7 +80,7 @@ impl ShardState {
                 self.show_in_container(contained.container, left).await;
             }
             if worn_by_corpse {
-                self.undress_corpse(session, contained.container, item)
+                self.undress_corpse(Some(session), contained.container, item)
                     .await;
             }
         } else if let Some(left) = remainder {

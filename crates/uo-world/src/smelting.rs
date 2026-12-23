@@ -131,7 +131,7 @@ impl ShardState {
     }
 
     /// Whether `own` carries `item`, worn or inside what it wears.
-    fn carries(&self, own: Serial, item: Serial) -> bool {
+    pub(crate) fn carries(&self, own: Serial, item: Serial) -> bool {
         matches!(self.world.item_root(item), Ok(ItemRoot::Worn { mobile, .. }) if mobile == own)
     }
 

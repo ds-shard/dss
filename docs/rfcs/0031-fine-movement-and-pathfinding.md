@@ -43,6 +43,8 @@ The ideas behind them carry over in square form: an integer cell key whose paren
 
 RFC-0010 keeps vanilla ClassicUO, TazUO and CrossUO playable. uohd's offer needs no reply, and a uohd server uses the longer layouts on every connection; a vanilla client would misframe `0x22` and `0x77`. So:
 
+> [RFC-0042](0042-the-only-client-is-dss-client.md) amended RFC-0010: only `dss-client` is kept playable. The argument stands for every session that does not announce the fine layouts, such as an older `dss-client` or a headless tool.
+
 - A session uses the fine layouts only after the client announces them. Suggested: an RFC-0017 §3 capability bit, `fine_move`, the next free one when it lands. For the ultimate-dream ClassicUO fork, either it sends `0x4E54` with that bit, or uohd adds a reply to `0x0085`. Which one is an open question (§9).
 - The server then sends `0xBF 0x0085` (version 1) and `0xBF 0x0086` so that the fork's existing code path is reused unchanged.
 - Sessions without the bit receive standard packets through the RFC-0004 projection: the tile, the legacy direction, no sub-position. A fine mobile seen by a vanilla client moves tile to tile.
