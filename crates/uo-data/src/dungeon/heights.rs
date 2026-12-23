@@ -2,13 +2,14 @@
 //!
 //! Each tunnel ramps evenly between its own two rooms and knows nothing of the others, so two
 //! of them can cross at heights a step cannot climb (#252). [`level_tunnels`] raises the lower
-//! floor into a ramp up to the higher one. Rooms never move, and a floor without such a
+//! floor into a ramp up to the higher one. A tunnel too high to come down to a room near it is
+//! first lowered, as far as that room needs. Rooms never move, and a floor without such a
 //! crossing is left exactly as it was drawn.
 
 use std::collections::{BTreeMap, BinaryHeap};
 
 use super::manifest::SpaceSpec;
-use super::synth::{CarvedRect, CellSample, RectKind, doorway_range, sample_from_rects};
+use super::synth::{CarvedRect, CellSample, RectKind, sample_from_rects};
 use crate::physics::MAX_STEP_HEIGHT;
 
 /// A tile of the floor: `(x, y)`.
@@ -17,25 +18,16 @@ pub(super) type Tile = (u16, u16);
 /// Lower than any floor, with room to spare for sums.
 const BOTTOMLESS: i32 = i32::MIN / 2;
 
-/// The fewest steps any cycle's corridor of `width` may take from `a` to `b`: across the gap,
-/// and sideways between the two doorways when they are at their nearest.
-pub(super) fn fewest_steps(a: &SpaceSpec, b: &SpaceSpec, width: u8) -> u16 {
-    let apart = |(a_lo, a_hi): (u16, u16), (b_lo, b_hi): (u16, u16)| {
-        b_lo.saturating_sub(a_hi).max(a_lo.saturating_sub(b_hi))
+/// Steps between the two nearest tiles of `a` and `b`. No tunnel is shorter, wherever a cycle
+/// puts its doorways and bends, so a climb this many steps can hold is built under every seed.
+pub(super) fn steps_apart(a: &SpaceSpec, b: &SpaceSpec) -> u16 {
+    let gap = |a: u16, a_size: u16, b: u16, b_size: u16| {
+        let (a_end, b_end) = (a + a_size - 1, b + b_size - 1);
+        b.saturating_sub(a_end).max(a.saturating_sub(b_end))
     };
-    let side_x = |s: &SpaceSpec| (s.x, s.x + s.width - 1);
-    let side_y = |s: &SpaceSpec| (s.y, s.y + s.height - 1);
-    let doorways = |(lo, hi): (u16, u16)| doorway_range(lo, hi, width);
-    let (gap_x, gap_y) = (apart(side_x(a), side_x(b)), apart(side_y(a), side_y(b)));
-    // `pick_endpoints` leaves a room sideways whenever it can.
-    let (across, sideways) = if gap_x > 0 {
-        (gap_x, apart(doorways(side_y(a)), doorways(side_y(b))))
-    } else {
-        (gap_y, apart(doorways(side_x(a)), doorways(side_x(b))))
-    };
-    // A wide corridor cuts its own corner. Rooms that overlap still have a step between them.
-    let sideways = sideways.saturating_sub(u16::from(width) - 1);
-    if across == 0 { 1 } else { across + sideways }
+    let across = gap(a.x, a.width, b.x, b.width) + gap(a.y, a.height, b.y, b.height);
+    // Rooms that overlap still have a step between them.
+    across.max(1)
 }
 
 /// Two rooms that tunnels bring too close together for the height between them.

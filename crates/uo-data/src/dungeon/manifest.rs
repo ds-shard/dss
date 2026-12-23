@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uo_types::Point3D;
 
-use crate::dungeon::heights::fewest_steps;
+use crate::dungeon::heights::steps_apart;
 use crate::map::LAND_BLOCK_SIDE;
 use crate::physics::MAX_STEP_HEIGHT;
 
@@ -363,11 +363,11 @@ pub enum ManifestError {
         /// Missing space key.
         space: String,
     },
-    /// An opening joins two spaces too far apart in height for the shortest corridor a cycle may
-    /// carve between them.
+    /// An opening joins two spaces too near each other for the height between them. Bends often
+    /// make a tunnel longer than this counts on, but no seed is sure to draw them.
     #[error(
-        "opening `{id}` joins space `{from}` (z={from_z}) to `{to}` (z={to_z}) in as few as {steps} \
-         steps, but a step climbs at most {MAX_STEP_HEIGHT}"
+        "opening `{id}` joins space `{from}` (z={from_z}) to `{to}` (z={to_z}), {steps} steps apart, \
+         but a step climbs at most {MAX_STEP_HEIGHT}"
     )]
     OpeningTooSteep {
         /// Opening ID.
@@ -380,7 +380,7 @@ pub enum ManifestError {
         to: String,
         /// Its floor height.
         to_z: i8,
-        /// Steps in that shortest corridor.
+        /// Steps between their nearest tiles.
         steps: u16,
     },
     /// A portal slot references an unknown space zone.
@@ -572,7 +572,7 @@ impl DungeonManifest {
                 });
             }
             let (from, to) = (&self.spaces[&opening.from], &self.spaces[&opening.to]);
-            let steps = fewest_steps(from, to, opening.width);
+            let steps = steps_apart(from, to);
             if i32::from(from.z.abs_diff(to.z)) > i32::from(steps) * MAX_STEP_HEIGHT {
                 return Err(ManifestError::OpeningTooSteep {
                     id: opening.id.clone(),

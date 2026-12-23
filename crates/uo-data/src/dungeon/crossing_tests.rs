@@ -275,6 +275,13 @@ fn a_shortcut_never_costs_the_floor() -> TestResult {
         failed.len(),
         failed.join("\n")
     );
+    let mut without = Vec::new();
+    for seed in 0..8 {
+        if synthesize(&manifest, seed, &CycleEchoSummary::default())?.dropped_extras() {
+            without.push(seed);
+        }
+    }
+    assert_eq!(without, [0, 2]);
     Ok(())
 }
 
@@ -317,8 +324,43 @@ fn refuses_an_opening_too_short_for_its_climb() -> TestResult {
     let err = two_rooms(19).expect_err("a climb of 19 in 9 steps");
     assert_eq!(
         err.to_string(),
-        "opening `r0_r1` joins space `r0` (z=0) to `r1` (z=19) in as few as 9 steps, but a step \
-         climbs at most 2"
+        "opening `r0_r1` joins space `r0` (z=0) to `r1` (z=19), 9 steps apart, but a step climbs \
+         at most 2"
     );
+    Ok(())
+}
+
+/// The corridor's middle leg can run along the side of `r0`, which makes the walk shorter than
+/// the way between the doorways. Refused at once, not under half of the seeds.
+#[test]
+fn refuses_a_climb_that_only_some_seeds_could_hold() {
+    let err = floor(48, 12, &[(8, 8, 0), (22, 16, 12)], &[(0, 1, 1)], 0)
+        .expect_err("a climb of 12 between rooms 3 steps apart");
+    assert!(matches!(
+        err,
+        ManifestError::OpeningTooSteep { steps: 3, .. }
+    ));
+}
+
+/// Two rooms anywhere on the floor, touching and overlapping ones too, with the steepest climb
+/// the manifest may ask for: no seed may refuse what the manifest was allowed.
+#[test]
+fn two_rooms_a_manifest_may_join_are_joined_under_every_seed() -> TestResult {
+    let mut roll = SplitMix64::new(252);
+    for _ in 0..40 {
+        let mut at = || 2 + roll.next_range(40) as u16;
+        let rooms = [(at(), at(), 0), (at(), at(), 0)];
+        let width = 1 + roll.next_range(5) as u8;
+        let mut manifest = floor(56, 12, &rooms, &[(0, 1, width)], 0)?;
+        let climbs = |z: &i8| {
+            manifest.spaces.get_mut("r1").expect("a room").z = *z;
+            manifest.validate().is_ok()
+        };
+        let z = (0..=i8::MAX).rev().find(climbs).expect("level ground");
+        for seed in 0..12 {
+            synthesize(&manifest, seed, &CycleEchoSummary::default())
+                .map_err(|err| format!("{rooms:?} width {width} z {z} seed {seed}: {err}"))?;
+        }
+    }
     Ok(())
 }

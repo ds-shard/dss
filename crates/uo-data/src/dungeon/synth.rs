@@ -387,6 +387,7 @@ pub struct SynthesizedDungeon {
     rects: Vec<CarvedRect>,
     /// Tunnel tiles that lie at another height than their rect draws them at.
     levelled: BTreeMap<Tile, i8>,
+    dropped_extras: bool,
 }
 
 impl SynthesizedDungeon {
@@ -438,6 +439,13 @@ impl SynthesizedDungeon {
     #[must_use]
     pub fn echo_intensity_for(&self, space: &str) -> u32 {
         self.space_mortality.get(space).copied().unwrap_or(0)
+    }
+
+    /// Whether this cycle went without the grammar's shortcuts and side branches, because they
+    /// brought two spaces too close together for the height between them.
+    #[must_use]
+    pub const fn dropped_extras(&self) -> bool {
+        self.dropped_extras
     }
 
     /// Samples a single tile `(x, y)` directly from the carved geometry.
@@ -732,22 +740,6 @@ enum CorridorAxis {
     Vertical,
 }
 
-/// The first and last tile a corridor of `width` may be centred on in a room side `lo..=hi`.
-pub(super) fn doorway_range(lo: u16, hi: u16, width: u8) -> (u16, u16) {
-    let half_before = u16::from(width / 2);
-    let half_after = u16::from(width - 1 - width / 2);
-    let span = hi.saturating_sub(lo).saturating_add(1);
-    if span <= u16::from(width) {
-        let middle = lo + span / 2;
-        return (middle, middle);
-    }
-    let m_lo = lo + half_before;
-    let m_hi = hi - half_after;
-    // Stay within the middle half when wide enough for clean looking doorways.
-    let pad = (m_hi - m_lo + 1) / 4;
-    (m_lo + pad, m_hi - pad)
-}
-
 /// Picks facing doorway coordinates `(ax, ay)` on `a` and `(bx, by)` on `b`, slightly jittered
 /// by `offset_a`/`offset_b` so re-seeded cycles reshape corridors while preserving anchor rooms.
 fn pick_endpoints(
@@ -763,8 +755,21 @@ fn pick_endpoints(
     let b_y1 = b.y + b.height - 1;
 
     let jitter = |lo: u16, hi: u16, roll: u64| -> u16 {
-        let (first, last) = doorway_range(lo, hi, width);
-        first + (roll % u64::from(last - first + 1)) as u16
+        let half_before = u16::from(width / 2);
+        let half_after = u16::from(width - 1 - width / 2);
+        let span = hi.saturating_sub(lo).saturating_add(1);
+        if span <= u16::from(width) {
+            return lo + span / 2;
+        }
+        let m_lo = lo + half_before;
+        let m_hi = hi - half_after;
+        let usable = m_hi - m_lo + 1;
+        // Stay within the middle half when wide enough for clean looking doorways.
+        let pad = usable / 4;
+        let sub_lo = m_lo + pad;
+        let sub_hi = m_hi - pad;
+        let sub_span = sub_hi - sub_lo + 1;
+        sub_lo + (roll % u64::from(sub_span)) as u16
     };
 
     if a.x > b_x1 {
@@ -1759,10 +1764,12 @@ pub fn synthesize(
 
     // Build geometry & run BIM-lite clash detection. If an unforced random Collapse isolates a
     // declared space AND that opening offers Open/FloodedMiasma in its pool, promote it and recheck.
+    let mut dropped_extras;
     let (rects, levelled, resolved_openings, narrow_passage_rects, visited) = loop {
         let mut built = build_geometry(manifest, &plans, &shortcuts, &branches);
         let mut levelled = level_tunnels(&built.rects);
-        if levelled.is_err() {
+        dropped_extras = levelled.is_err();
+        if dropped_extras {
             // The grammar's extras may bring two rooms too close; the floor does without them.
             built = build_geometry(manifest, &plans, &[], &[]);
             levelled = level_tunnels(&built.rects);
@@ -1866,6 +1873,7 @@ pub fn synthesize(
         space_mortality: echo.space_mortality.clone(),
         rects,
         levelled,
+        dropped_extras,
     })
 }
 
