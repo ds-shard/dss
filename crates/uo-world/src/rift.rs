@@ -26,7 +26,7 @@ use uo_ecsr::{
 use uo_types::{Facet, Point3D, Serial};
 
 use crate::creatures::{self, CreatureSpawn, MAX_SPAWNS_PER_TICK};
-use crate::floor1::{ESSENCE_FADE_TICKS, FLOOR1_HOME};
+use crate::floor1::{CASTELLAN_ORE, ESSENCE_FADE_TICKS, FLOOR1_HOME};
 use crate::items::ItemType;
 use crate::npcs;
 use crate::state::ShardState;
@@ -79,8 +79,9 @@ pub(crate) fn builtin_type(item_type: &str) -> Option<ItemType> {
     })
 }
 
-/// The citadel's creatures on `facet`: the knights and the guardian.
-fn rules(facet: Facet) -> [CreatureSpawn; 2] {
+/// The citadel's creatures on `facet`: the knights and the guardian, whose corpse holds ore
+/// (RFC-0044).
+pub(crate) fn rules(facet: Facet) -> [CreatureSpawn; 2] {
     let rule =
         |name: &str, body, count, hits, [str_val, dex_val, int_val]: [u16; 3], (min, max)| {
             CreatureSpawn {
@@ -108,7 +109,10 @@ fn rules(facet: Facet) -> [CreatureSpawn; 2] {
         };
     [
         rule(KNIGHT, 0x0039, KNIGHTS, 80, [60, 50, 20], (6, 12)),
-        rule(GUARDIAN, 0x0018, 1, 600, [200, 90, 90], (18, 30)),
+        CreatureSpawn {
+            loot: vec![CASTELLAN_ORE.loot()],
+            ..rule(GUARDIAN, 0x0018, 1, 600, [200, 90, 90], (18, 30))
+        },
     ]
 }
 

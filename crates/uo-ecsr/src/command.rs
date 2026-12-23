@@ -897,9 +897,11 @@ pub enum GameCommand {
         /// Who shows itself.
         mobile: Serial,
     },
-    /// A corpse decays: it and everything in it are despawned (RFC-0023).
+    /// A corpse decays: it and everything in it are despawned (RFC-0023). So does a fixture the
+    /// shard laid and takes back, a thing of `FIXED_WEIGHT`: an ore vein whose cycle is over
+    /// (RFC-0044).
     DecayCorpse {
-        /// The corpse.
+        /// The corpse or the fixture.
         item: Serial,
     },
     /// The shard puts a new item of a defined type into a container: loot in a creature's

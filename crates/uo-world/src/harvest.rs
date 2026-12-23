@@ -12,7 +12,8 @@
 //! clock.
 //!
 //! The rules are ModernUO's before Age of Shadows (`Mining.cs`, `Lumberjacking.cs`,
-//! `HarvestSystem.cs`), iron ore and plain logs only.
+//! `HarvestSystem.cs`), iron ore and plain logs only. The other metals come out of the veins of
+//! `veins.rs`, dug the same way (RFC-0044): there the vein, not a bank, says what is left.
 
 use std::collections::BTreeMap;
 
@@ -25,8 +26,9 @@ use uo_types::{Facet, Layer, Point3D, SKILL_CAP, Serial};
 use crate::bodies::{self, BodyKind};
 use crate::creatures::mix;
 use crate::items::ItemType;
+use crate::metal_tiers::{self, MetalTier};
 use crate::targeting::{Picked, Purpose};
-use crate::{blacksmithy, containers, crafting, smelting, tester_box};
+use crate::{blacksmithy, containers, crafting, smelting, tester_box, veins};
 use crate::{state::ShardState, weight};
 
 /// Zero-based id of Lumberjacking.
@@ -297,6 +299,8 @@ pub(crate) struct Work {
     pub facet: Facet,
     /// The tile.
     pub pos: Point3D,
+    /// The vein dug, or `None` when the units come from the tile's bank.
+    pub vein: Option<Serial>,
     /// The tick it is done.
     pub done_at: u64,
 }
@@ -494,6 +498,7 @@ impl ShardState {
             .or_else(|| tester_box::builtin_type(item_type))
             .or_else(|| crate::fragment::builtin_type(item_type))
             .or_else(|| crate::rift::builtin_type(item_type))
+            .or_else(|| veins::builtin_type(item_type))
         else {
             return false;
         };
@@ -598,8 +603,28 @@ impl ShardState {
         Some(Tile::Static(graphic))
     }
 
-    /// The player picked where to gather with `tool`: the tile must give `resource`, lie
-    /// within reach and its bank hold enough. Then the swing starts and the work is timed.
+    /// Where the vein `item` lies in `facet`, if a tool that gathers `resource` digs it.
+    fn picked_vein(&self, resource: Resource, facet: Facet, item: Serial) -> Option<Point3D> {
+        let (_, there, pos) = self.vein(item)?;
+        (resource == Resource::Ore && there == facet).then_some(pos)
+    }
+
+    /// Units left at `pos` in `facet`: in `vein`, or without one in the tile's bank.
+    fn units_left(
+        &mut self,
+        resource: Resource,
+        facet: Facet,
+        pos: Point3D,
+        vein: Option<Serial>,
+    ) -> u16 {
+        match vein {
+            Some(vein) => self.world.amount_of(vein).unwrap_or(0),
+            None => self.harvesting.available(resource, facet, pos, self.tick),
+        }
+    }
+
+    /// The player picked where to gather with `tool`: the tile must give `resource`, or be a
+    /// vein's, lie within reach and hold enough. Then the swing starts and the work is timed.
     pub(crate) async fn harvest_target(
         &mut self,
         session: SessionId,
@@ -617,25 +642,28 @@ impl ShardState {
         let Ok(me) = self.world.mobile_snapshot(own) else {
             return;
         };
-        let Picked::Ground { pos, graphic } = picked else {
+        let (spot, vein) = match picked {
+            Picked::Ground { pos, graphic } => {
+                let tile = self.picked_tile(me.facet, pos, graphic);
+                let given = tile.is_some_and(|tile| gives(resource, tile));
+                (given.then_some(pos), None)
+            }
+            Picked::Object(item) => (self.picked_vein(resource, me.facet, item), Some(item)),
+        };
+        let Some(pos) = spot else {
             self.tell(session, def.bad_target).await;
             return;
         };
-        let tile = self.picked_tile(me.facet, pos, graphic);
-        if !tile.is_some_and(|tile| gives(resource, tile)) {
-            self.tell(session, def.bad_target).await;
-            return;
-        }
         if !near(&me, me.facet, pos, def.max_range) {
             self.tell(session, "That is too far away.").await;
             return;
         }
-        if self
-            .harvesting
-            .available(resource, me.facet, pos, self.tick)
-            < def.per_harvest
-        {
+        if self.units_left(resource, me.facet, pos, vein) < def.per_harvest {
             self.tell(session, def.none_here).await;
+            return;
+        }
+        if let Some(refusal) = vein.and_then(|vein| self.too_hard(own, vein)) {
+            self.tell(session, refusal).await;
             return;
         }
         if self.harvesting.busy(own) {
@@ -649,6 +677,7 @@ impl ShardState {
                 resource,
                 facet: me.facet,
                 pos,
+                vein,
                 done_at: self.tick.saturating_add(HARVEST_DELAY_TICKS),
             },
         );
@@ -665,20 +694,27 @@ impl ShardState {
     }
 
     /// Finishes the harvests done this tick: the player must be alive, still have its tool,
-    /// stand within reach of the tile, and the bank still hold enough. Then the skill is
-    /// checked (and may gain); on success the units join a matching stack in the backpack, or
-    /// make a new one, through `Gather`, and the bank gives them up.
+    /// stand within reach of the tile, and the bank or the vein still hold enough. Then the
+    /// skill is checked (and may gain); on success the bank or the vein gives the units up, and
+    /// they join a matching stack in the backpack, or make a new one, through `Gather`.
     pub(crate) async fn run_harvests(&mut self) {
         let tick = self.tick;
         for (own, work) in self.harvesting.due(tick) {
             let def = work.resource.definition();
             let text = match self.finish_harvest(own, work).await {
                 Finished::Gone => continue,
-                Finished::MovedAway => def.moved_away,
-                Finished::Taken => def.taken,
-                Finished::Failed => def.fail,
-                Finished::PackFull => def.pack_full,
-                Finished::Gathered => def.success,
+                Finished::MovedAway => def.moved_away.to_string(),
+                Finished::Taken => def.taken.to_string(),
+                Finished::Failed => def.fail.to_string(),
+                Finished::PackFull if work.vein.is_some() => {
+                    "Your backpack is full, so the ore stays in the vein.".to_string()
+                }
+                Finished::PackFull => def.pack_full.to_string(),
+                Finished::Gathered(None) => def.success.to_string(),
+                Finished::Gathered(Some(tier)) => {
+                    let metal = metal_tiers::spec_for(tier).name;
+                    format!("You dig some {metal} ore and put it in your backpack.")
+                }
             };
             if let Some(&session) = self.serial_to_session.get(&own) {
                 self.tell(session, text).await;
@@ -698,14 +734,19 @@ impl ShardState {
             return Finished::MovedAway;
         }
         let tick = self.tick;
-        if self
-            .harvesting
-            .available(work.resource, work.facet, work.pos, tick)
-            < def.per_harvest
-        {
+        if self.units_left(work.resource, work.facet, work.pos, work.vein) < def.per_harvest {
             return Finished::Taken;
         }
-        if !self.use_skill(own, def.skill, HARVEST_DIFFICULTY).await {
+        let metal = work.vein.and_then(|vein| self.vein(vein)).map(|(t, ..)| t);
+        let (item_type, hue, difficulty) = match metal {
+            Some(tier) => (
+                metal_tiers::ore_type_for(tier),
+                metal_tiers::spec_for(tier).hue,
+                metal_tiers::mining_difficulty(tier),
+            ),
+            None => (def.item_type, 0, HARVEST_DIFFICULTY),
+        };
+        if !self.use_skill(own, def.skill, difficulty).await {
             return Finished::Failed;
         }
         let Some(pack) = self.worn_backpack(own) else {
@@ -715,16 +756,22 @@ impl ShardState {
         if weight::contents_weight(&self.world, pack) + added > weight::BACKPACK_MAX_WEIGHT {
             return Finished::PackFull;
         }
-        if !self.ensure_builtin_type(def.item_type) {
+        if !self.ensure_builtin_type(item_type) {
             return Finished::Gone;
         }
-        let joins = self.stack_to_join(pack, def.item_type, def.graphic, def.per_harvest);
+        let joins = self.stack_to_join_hue(pack, item_type, def.graphic, hue, def.per_harvest);
         let gump = containers::gump_of(containers::BACKPACK);
         let spot = Serial::new(own.raw() ^ (tick as u32));
         let at = gump.map_or(Point3D::new(44, 65, 0), |gump| gump.default_spot(spot));
+        // The vein first: if it gives nothing up, nothing is gathered.
+        if let Some(vein) = work.vein
+            && !self.consume(own, vein).await
+        {
+            return Finished::Gone;
+        }
         let gathered = self.apply_command(GameCommand::Gather {
             mobile: own,
-            item_type: def.item_type.to_string(),
+            item_type: item_type.to_string(),
             amount: def.per_harvest,
             into: pack,
             joins,
@@ -733,29 +780,19 @@ impl ShardState {
         let Ok(Some(stack)) = gathered else {
             return Finished::Gone;
         };
-        self.harvesting
-            .take(work.resource, work.facet, work.pos, def.per_harvest, tick);
+        if work.vein.is_none() {
+            self.harvesting
+                .take(work.resource, work.facet, work.pos, def.per_harvest, tick);
+        }
         self.show_in_container(pack, stack).await;
         if let Some(&session) = self.serial_to_session.get(&own) {
             self.send_status(session, own, own).await;
         }
-        Finished::Gathered
-    }
-
-    /// The stack directly in `pack` that `amount` units of `item_type` join, when the type
-    /// stacks (tile data, RFC-0025 §1): the first of that type, plain hue, with room.
-    pub(crate) fn stack_to_join(
-        &self,
-        pack: Serial,
-        item_type: &str,
-        graphic: u16,
-        amount: u16,
-    ) -> Option<Serial> {
-        self.stack_to_join_hue(pack, item_type, graphic, 0, amount)
+        Finished::Gathered(metal)
     }
 
     /// The stack directly in `pack` that `amount` units of `item_type` with `hue` join, when
-    /// the type stacks (tile data, RFC-0025 §1).
+    /// the type stacks (tile data, RFC-0025 §1): the first of that type and hue with room.
     pub(crate) fn stack_to_join_hue(
         &self,
         pack: Serial,
@@ -795,8 +832,8 @@ enum Finished {
     Failed,
     /// The backpack could not hold the units; they are lost.
     PackFull,
-    /// The units are in the backpack.
-    Gathered,
+    /// The units are in the backpack: ore of this metal, from a vein, or what the tile gives.
+    Gathered(Option<MetalTier>),
 }
 
 #[cfg(test)]

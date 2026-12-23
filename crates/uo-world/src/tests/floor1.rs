@@ -32,7 +32,7 @@ fn herd(name: &str, facet: Facet, home: Point3D, count: u16) -> CreatureSpawn {
 
 /// The shard on the database at `path` as a boot finds it: it plays the plaza, keeps two rabbits
 /// in Rafdonia and has a rule of its own on the first floor. Dropping it is a crash.
-fn boot(path: &Path) -> Result<ShardState, String> {
+pub(super) fn boot(path: &Path) -> Result<ShardState, String> {
     let (mut db, recovery) =
         open_db(Some(path), TimelineStart::default()).map_err(|e| e.to_string())?;
     let (world, tick) =
@@ -65,7 +65,7 @@ fn boot(path: &Path) -> Result<ShardState, String> {
     Ok(state)
 }
 
-async fn ticks(state: &mut ShardState, count: u64) {
+pub(super) async fn ticks(state: &mut ShardState, count: u64) {
     for _ in 0..count {
         state.run_tick(0.05).await;
     }
@@ -103,7 +103,7 @@ fn full_but(state: &ShardState, gone: &[(&str, u16)]) -> BTreeMap<String, u16> {
 }
 
 /// The wild creatures called `name`.
-fn named(state: &ShardState, name: &str) -> Vec<Serial> {
+pub(super) fn named(state: &ShardState, name: &str) -> Vec<Serial> {
     let creatures = state
         .world
         .creatures()
@@ -150,7 +150,7 @@ async fn slay(
 
 /// The commands the shard logged since it booted, run again, end in the world it reached.
 /// Returns how many there were.
-fn replays(state: &ShardState) -> Result<usize, String> {
+pub(super) fn replays(state: &ShardState) -> Result<usize, String> {
     let db = state.db.as_ref().ok_or("a database")?;
     let source = db.load_replay().map_err(|e| e.to_string())?;
     let rules = CommandRules {

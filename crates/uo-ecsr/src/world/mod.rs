@@ -254,8 +254,8 @@ pub enum EcsrError {
     /// Only a ghost can be resurrected (RFC-0023).
     #[error("{0} is not dead")]
     NotDead(Serial),
-    /// Only a corpse decays (RFC-0023).
-    #[error("{0} is not a corpse")]
+    /// Only a corpse decays (RFC-0023), or a fixture the shard laid (RFC-0044).
+    #[error("{0} is neither a corpse nor a fixture")]
     NotACorpse(Serial),
     /// Only a creature is dismissed (RFC-0027).
     #[error("{0} is not a creature")]
