@@ -1,4 +1,4 @@
-//! Op-log cases: the Labyrinth's cycle and its portals (RFC-0033, codes 310..=315).
+//! Op-log cases: the Labyrinth's cycle and its portals (RFC-0033, codes 310..=316).
 
 use uo_ecsr::{CommandRejection, GameCommand, UnitsTaken};
 use uo_types::{Facet, Point3D, Serial};
@@ -79,6 +79,21 @@ pub(super) fn cases() -> Vec<Case> {
             record: record(GameCommand::CloseRift { portal }, Ok(())),
             kind: 315,
             payload: r#"{"portal":"0x40000010","result":"ok"}"#,
+        },
+        Case {
+            record: record(
+                GameCommand::OpenRiftExit {
+                    facet: Facet::Trammel,
+                    at: Point3D::new(594, 2227, 0),
+                    far_end: Point3D::new(1497, 1628, 10),
+                },
+                Ok(()),
+            ),
+            kind: 316,
+            payload: concat!(
+                r#"{"facet":1,"at":{"x":594,"y":2227,"z":0},"#,
+                r#""far_end":{"x":1497,"y":1628,"z":10},"result":"ok"}"#
+            ),
         },
     ]
 }

@@ -7,7 +7,7 @@ use uo_ecsr::GameCommand;
 /// Codes are part of the on-disk format: never renumber one. Command codes start at
 /// [`FIRST_COMMAND_KIND`](super::FIRST_COMMAND_KIND). RFC-0033 (Dungeon and Stone) owns
 /// `300..=349`: explorers `300..=309`, the labyrinth `310..=319`, essences `320..=329`,
-/// forensics and taxes `330..=349`.
+/// forensics, taxes and repairs `330..=349`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CommandKind {
     EnterWorld = 100,
@@ -100,6 +100,7 @@ pub(crate) enum CommandKind {
     ExpelFloor = 313,
     OpenRift = 314,
     CloseRift = 315,
+    OpenRiftExit = 316,
     DefineEssence = 320,
     SpawnEssenceDrop = 321,
     AbsorbEssence = 322,
@@ -112,6 +113,7 @@ pub(crate) enum CommandKind {
     ChargeFragmentStone = 331,
     AssessAnnualTax = 332,
     PayTax = 333,
+    RepairGear = 334,
     SetBodyScale = 350,
     PerformAction = 351,
 }
@@ -154,6 +156,7 @@ impl CommandKind {
             GameCommand::ExpelFloor { .. } => Self::ExpelFloor,
             GameCommand::OpenRift { .. } => Self::OpenRift,
             GameCommand::CloseRift { .. } => Self::CloseRift,
+            GameCommand::OpenRiftExit { .. } => Self::OpenRiftExit,
             GameCommand::DefineEssence { .. } => Self::DefineEssence,
             GameCommand::SpawnEssenceDrop { .. } => Self::SpawnEssenceDrop,
             GameCommand::AbsorbEssence { .. } => Self::AbsorbEssence,
@@ -166,6 +169,7 @@ impl CommandKind {
             GameCommand::ChargeFragmentStone { .. } => Self::ChargeFragmentStone,
             GameCommand::AssessAnnualTax { .. } => Self::AssessAnnualTax,
             GameCommand::PayTax { .. } => Self::PayTax,
+            GameCommand::RepairGear { .. } => Self::RepairGear,
             GameCommand::Tire { .. } => Self::Tire,
             GameCommand::CreateCharacter { .. } => Self::CreateCharacter,
             GameCommand::LogIn { .. } => Self::LogIn,
@@ -324,6 +328,7 @@ impl CommandKind {
             313 => Self::ExpelFloor,
             314 => Self::OpenRift,
             315 => Self::CloseRift,
+            316 => Self::OpenRiftExit,
             320 => Self::DefineEssence,
             321 => Self::SpawnEssenceDrop,
             322 => Self::AbsorbEssence,
@@ -336,6 +341,7 @@ impl CommandKind {
             331 => Self::ChargeFragmentStone,
             332 => Self::AssessAnnualTax,
             333 => Self::PayTax,
+            334 => Self::RepairGear,
             350 => Self::SetBodyScale,
             351 => Self::PerformAction,
             _ => return None,

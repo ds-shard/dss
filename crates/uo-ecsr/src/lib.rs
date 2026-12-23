@@ -32,9 +32,10 @@ pub use components::{
     MURDERER_COUNT, MagicStone, MarkKind, MaterialProps, MaterialState, MemberOf, Mind, MindTier,
     MirrorPhase, MirrorSpirit, MobileTag, Murders, Name, NarrowPassage, OPINION_MAX, OPINION_MIN,
     Opinion, Owes, POISON_LEVEL_MAX, Permadead, PetOrder, PlayerCharacter, Poisoned, PortalGate,
-    PortalKind, Position, RED_CLOSES_TICKS, RED_OPENS_TICKS, RiddenBy, SerialComponent, SkillValue,
-    Skills, SpeciesKills, StatLocks, Stats, StimulusKind, Targeting, Temper, TerrainMark,
-    TradesWith, Vitals, WarMode, Weight, mount_item, soul_power_for_level, temple_fee,
+    PortalKind, Position, RED_CLOSES_TICKS, RED_OPENS_TICKS, REPAIR_PER_STONE, RiddenBy,
+    SerialComponent, SkillValue, Skills, SpeciesKills, StatLocks, Stats, StimulusKind, Targeting,
+    Temper, TerrainMark, TradesWith, Vitals, WarMode, Weight, mount_item, repair_fee,
+    soul_power_for_level, temple_fee,
 };
 pub use fact::{ComponentKind, Fact};
 pub use snapshot::{
@@ -50,9 +51,9 @@ pub use world::{
     EcsrWorld, EssenceCastOutcome, EssencePassiveBonus, GHOST_BODY_FEMALE, GHOST_BODY_MALE,
     GroundItemSnapshot, ItemRoot, ItemStack, KnockoutOutcome, LabyrinthStart, MAX_SEAL_QUALITY,
     MAX_STACK, MirrorCascadeSummary, MirrorPhaseTransition, MobileSnapshot, PORTAL_GRAPHIC,
-    RED_PORTAL_HUE, RIFT_PORTAL_HUE, SCRUTINIZE_MAX_RANGE, ScrutinyReport, SealVerdict,
-    SerialAllocator, ShoveOutcome, THROW_BASE_RANGE, THROW_MAX_RANGE, ThrowOutcome, WorldCensus,
-    WornItem, essence_active_is_utility, essence_cast_soul_cost, essence_drift_chance,
+    RED_PORTAL_HUE, RIFT_EXIT_HUE, RIFT_PORTAL_HUE, SCRUTINIZE_MAX_RANGE, ScrutinyReport,
+    SealVerdict, SerialAllocator, ShoveOutcome, THROW_BASE_RANGE, THROW_MAX_RANGE, ThrowOutcome,
+    WorldCensus, WornItem, essence_active_is_utility, essence_cast_soul_cost, essence_drift_chance,
     essence_will_drift, floor_facet, ghost_body, hp_band, is_valid_prefab_name,
     throw_impact_intensity,
 };

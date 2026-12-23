@@ -673,6 +673,10 @@ pub(crate) fn execute(
             .close_rift(*portal)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::OpenRiftExit { facet, at, far_end } => world
+            .open_rift_exit(*facet, *at, *far_end, rules.tick)
+            .map(Some)
+            .map_err(|err| failed(command, &err)),
         GameCommand::AssessAnnualTax {
             polity,
             resident,
@@ -689,6 +693,15 @@ pub(crate) fn execute(
         } => world
             .pay_tax(*resident, *polity, *amount, paid)
             .map(|_| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::RepairGear {
+            mobile,
+            item,
+            cost_stones,
+            paid,
+        } => world
+            .repair_gear(*mobile, *item, *cost_stones, paid)
+            .map(|()| None)
             .map_err(|err| failed(command, &err)),
         GameCommand::ChargeFragmentStone {
             item,

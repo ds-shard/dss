@@ -7,13 +7,14 @@ use uo_ecsr::{CycleEntry, FloorRule, LabyrinthCycle, PortalGate, PortalKind};
 use super::{ComponentJson, facet_from_name, facet_name};
 use crate::error::DbError;
 
-/// A [`PortalKind`] by name: `"Blue"`, `"Red"`, `"Descent"` or `"Rift"`.
+/// A [`PortalKind`] by name: `"Blue"`, `"Red"`, `"Descent"`, `"Rift"` or `"RiftExit"`.
 const fn portal_kind_name(kind: PortalKind) -> &'static str {
     match kind {
         PortalKind::Blue => "Blue",
         PortalKind::Red => "Red",
         PortalKind::Descent => "Descent",
         PortalKind::Rift => "Rift",
+        PortalKind::RiftExit => "RiftExit",
     }
 }
 
@@ -24,6 +25,7 @@ fn portal_kind_from_name(name: &str, context: &str) -> Result<PortalKind, DbErro
         "Red" => Ok(PortalKind::Red),
         "Descent" => Ok(PortalKind::Descent),
         "Rift" => Ok(PortalKind::Rift),
+        "RiftExit" => Ok(PortalKind::RiftExit),
         other => Err(DbError::invalid(
             context,
             format_args!("unknown portal kind {other:?}"),
@@ -217,6 +219,20 @@ pub(super) fn samples() -> Vec<(uo_ecsr::SnapshotComponent, &'static str)> {
             concat!(
                 r#"{"kind":"Red","opens_tick":60000,"closes_tick":72000,"#,
                 r#""target_facet":"Trammel","random_arrival":true,"open":false}"#
+            ),
+        ),
+        (
+            SnapshotComponent::PortalGate(PortalGate {
+                kind: PortalKind::RiftExit,
+                opens_tick: 144_000,
+                closes_tick: 144_000,
+                target_facet: Facet::Trammel,
+                random_arrival: false,
+                open: false,
+            }),
+            concat!(
+                r#"{"kind":"RiftExit","opens_tick":144000,"closes_tick":144000,"#,
+                r#""target_facet":"Trammel","random_arrival":false,"open":false}"#
             ),
         ),
         (
