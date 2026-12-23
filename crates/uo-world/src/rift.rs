@@ -1,14 +1,18 @@
 //! The first rift, the Bloody Citadel (RFC-0033 §1, Phase 2): an explorer in the running cycle
 //! says "offer" by the monument at the heart of the first floor and gives it [`OFFERING`] magic
 //! stones. A rift opens beside the monument (`OpenRift`), and the citadel's six blood knights
-//! and its guardian, the Bloody Castellan, rise in a corner of the same floor. When the
-//! Castellan dies its Guardian Essence lies where it fell and the rift closes (`CloseRift`);
-//! once the essence is in someone's pack, is absorbed or fades, everyone in the citadel is sent
-//! back to the monument, and only then does it take another offering. The floor's expulsion
-//! closes it too.
+//! and its guardian, the Bloody Castellan, rise in a corner of the same floor. The floor's
+//! expulsion closes the rift.
 //!
-//! The planner keeps nothing: that a citadel is over is read from the world (no rift stands
-//! open, and no essence waits there), so a restart or a late login changes nothing.
+//! When the Castellan dies its Guardian Essence lies where it fell, the rift closes
+//! (`CloseRift`) and a way out opens in the citadel (`OpenRiftExit`, RFC-0043 §6): a portal back
+//! to the monument, whose other end stands where the rift did and lets nobody in. Nobody is sent
+//! back: whoever is there leaves when they like, with the essence or without it. The way out
+//! stands until the floor's expulsion, which takes whoever stayed, or until the next offering,
+//! which the monument refuses while a player is still in the citadel.
+//!
+//! The planner keeps nothing: the rift, the way out and who is in the citadel are read from the
+//! world, so a restart or a late login changes nothing.
 //!
 //! The numbers are Clara's (2026-12-21): the offering, the knights' 80 hits and the guardian's
 //! 600. The citadel borrows a corner of the first floor's map (Skara Brae, on Trammel's map)
@@ -25,7 +29,6 @@ use crate::creatures::{self, CreatureSpawn, MAX_SPAWNS_PER_TICK};
 use crate::floor1::{ESSENCE_FADE_TICKS, FLOOR1_HOME};
 use crate::items::ItemType;
 use crate::npcs;
-use crate::portals::Leaving;
 use crate::state::ShardState;
 
 /// Magic stones the monument takes to open a rift.
@@ -35,8 +38,14 @@ pub(crate) const OFFERING: u32 = 200;
 pub(crate) const CITADEL: Point3D = Point3D::new(594, 2227, 0);
 pub(crate) const CITADEL_SPREAD: u16 = 3;
 const CITADEL_RANGE: u8 = 6;
-/// How far from the citadel its visitors are sent back from when it is over.
+/// How far from the citadel a player still counts as in it.
 const CITADEL_REACH: u16 = 24;
+/// Where the citadel's way out may open: on whichever of the two is further from where the
+/// Castellan fell, so nobody who goes for its essence walks out by mistake.
+pub(crate) const EXITS: [Point3D; 2] = [
+    Point3D::new(CITADEL.x, CITADEL.y - 3, CITADEL.z),
+    Point3D::new(CITADEL.x, CITADEL.y + 3, CITADEL.z),
+];
 /// The monument stands a tile north of the first floor's home, on open ground (a building
 /// begins two tiles further); the rift opens two tiles east of it.
 pub(crate) const MONUMENT_AT: Point3D =
@@ -146,12 +155,7 @@ impl ShardState {
         {
             return;
         }
-        if self
-            .world
-            .portal_gates()
-            .iter()
-            .any(|(_, gate)| gate.kind == PortalKind::Rift)
-        {
+        if !self.world.portals_of(PortalKind::Rift).is_empty() {
             self.tell_mobile(explorer, "A rift already stands open.")
                 .await;
             return;
@@ -159,8 +163,11 @@ impl ShardState {
         // A rift now would raise the next guardian over whoever still stands there.
         let last = self.players_near(me.facet, CITADEL, CITADEL_REACH);
         if !last.is_empty() {
-            self.tell_mobile(explorer, "The citadel of the last rift has not faded yet.")
-                .await;
+            self.tell_mobile(
+                explorer,
+                "Someone is still in the citadel of the last rift.",
+            )
+            .await;
             return;
         }
         let stones = self.stones_for(explorer, OFFERING);
@@ -172,6 +179,7 @@ impl ShardState {
             .await;
             return;
         }
+        let stood = self.portals_standing();
         let Ok(Some(rift)) = self.apply_command(GameCommand::OpenRift {
             explorer,
             at: RIFT_AT,
@@ -183,6 +191,7 @@ impl ShardState {
             return;
         };
         self.show_stones_paid(explorer, &stones).await;
+        self.hide_fallen_portals(stood).await;
         self.announce_item(rift).await;
         self.raise_citadel(me.facet);
         for player in self.players_on(me.facet) {
@@ -211,18 +220,9 @@ impl ShardState {
         }
     }
 
-    /// The rifts that stand open.
-    fn rifts(&self) -> Vec<Serial> {
-        self.world
-            .portal_gates()
-            .into_iter()
-            .filter(|(_, gate)| gate.kind == PortalKind::Rift)
-            .map(|(portal, _)| portal)
-            .collect()
-    }
-
     /// `creature` died as `fallen` stood, whatever killed it: if it was the Castellan, its
-    /// Guardian Essence lies where it fell, and the rift closes. A namesake is none.
+    /// Guardian Essence lies where it fell, the rift closes and the way out opens. A namesake is
+    /// none.
     pub(crate) async fn guardian_fell(&mut self, creature: &Creature, fallen: &MobileSnapshot) {
         if !of_the_citadel(creature) || fallen.name != GUARDIAN {
             return;
@@ -251,67 +251,35 @@ impl ShardState {
             self.announce_item(essence).await;
         }
         let stood = self.portals_standing();
-        for portal in self.rifts() {
+        for portal in self.world.portals_of(PortalKind::Rift) {
             let _ = self.apply_command(GameCommand::CloseRift { portal });
         }
+        let [north, south] = EXITS;
+        let away = |exit: Point3D| exit.chebyshev_distance(fallen.pos);
+        let at = if away(north) > away(south) {
+            north
+        } else {
+            south
+        };
+        let opened = self.apply_command(GameCommand::OpenRiftExit {
+            facet: fallen.facet,
+            at,
+            far_end: RIFT_AT,
+        });
         self.hide_fallen_portals(stood).await;
+        if opened.is_err() {
+            return;
+        }
+        for end in self.world.portals_of(PortalKind::RiftExit) {
+            self.announce_item(end).await;
+        }
         for visitor in self.players_near(fallen.facet, CITADEL, CITADEL_REACH) {
             self.tell_mobile(
                 visitor.serial(),
-                "The Castellan falls, and the rift closes. Take its essence, and the citadel \
-                 lets you go.",
+                "The Castellan falls, and the rift closes. A portal opens here that leads back to \
+                 the monument, and only out.",
             )
             .await;
         }
-    }
-
-    /// Sends whoever is in the citadel back to the monument once it is over: no rift stands
-    /// open and no essence waits there, for it was taken or it faded.
-    pub(crate) async fn run_citadel(&mut self) {
-        let Some(floor) = uo_ecsr::floor_facet(1) else {
-            return;
-        };
-        if self.config.labyrinth.is_none() || !self.rifts().is_empty() {
-            return;
-        }
-        let visitors = self.players_near(floor, CITADEL, CITADEL_REACH);
-        if visitors.is_empty() || self.essence_waits_in_citadel(floor, &visitors) {
-            return;
-        }
-        for leaving in visitors {
-            let back = GameCommand::Teleport {
-                mobile: leaving.serial(),
-                facet: floor,
-                to: FLOOR1_HOME,
-            };
-            if self.apply_command(back).is_ok() {
-                self.show_moved(
-                    leaving,
-                    "The citadel fades, and you stand by the monument again.",
-                )
-                .await;
-            }
-        }
-    }
-
-    /// Whether an essence that has not faded still waits in the citadel: on its ground, or in
-    /// the hand of one of the `visitors`, whose pack may refuse it. One on a cursor does not
-    /// fade (`FadeEssence`), so past its time it is not waited for.
-    fn essence_waits_in_citadel(&self, floor: Facet, visitors: &[Leaving]) -> bool {
-        let held = |essence| {
-            let holds = |v: &Leaving| self.world.held_item(v.serial()) == Some(essence);
-            visitors.iter().any(holds)
-        };
-        self.world
-            .essence_drops()
-            .into_iter()
-            .filter(|(_, drop)| drop.expires_tick > self.tick)
-            .any(|(essence, _)| {
-                held(essence)
-                    || self.world.ground_item(essence).is_ok_and(|ground| {
-                        ground.facet == floor
-                            && ground.pos.chebyshev_distance(CITADEL) <= CITADEL_REACH
-                    })
-            })
     }
 }

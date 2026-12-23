@@ -228,7 +228,6 @@ impl ShardState {
         self.run_essence_casts().await;
         self.run_rests().await;
         self.run_labyrinth().await;
-        self.run_citadel().await;
         self.metrics.lap("combat", &mut lap);
         self.run_regen().await;
         self.metrics.lap("regen", &mut lap);

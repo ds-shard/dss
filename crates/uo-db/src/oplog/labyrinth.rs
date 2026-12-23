@@ -70,6 +70,16 @@ struct CloseRiftJson {
     result: String,
 }
 
+/// `{"facet": 1, "at": {..}, "far_end": {..}, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OpenRiftExitJson {
+    facet: u8,
+    at: PointJson,
+    far_end: PointJson,
+    result: String,
+}
+
 pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Result<Vec<u8>> {
     match command {
         GameCommand::StartLabyrinthCycle {
@@ -129,6 +139,12 @@ pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Resul
         }),
         GameCommand::CloseRift { portal } => serde_json::to_vec(&CloseRiftJson {
             portal: portal.to_string(),
+            result,
+        }),
+        GameCommand::OpenRiftExit { facet, at, far_end } => serde_json::to_vec(&OpenRiftExitJson {
+            facet: facet.id(),
+            at: (*at).into(),
+            far_end: (*far_end).into(),
             result,
         }),
         other => Err(serde::ser::Error::custom(format_args!(
@@ -217,6 +233,15 @@ pub(super) fn decode(
             let json: CloseRiftJson = parse_payload(payload, context)?;
             let command = GameCommand::CloseRift {
                 portal: serial(&json.portal)?,
+            };
+            (command, json.result)
+        }
+        CommandKind::OpenRiftExit => {
+            let json: OpenRiftExitJson = parse_payload(payload, context)?;
+            let command = GameCommand::OpenRiftExit {
+                facet: facet(json.facet)?,
+                at: json.at.into(),
+                far_end: json.far_end.into(),
             };
             (command, json.result)
         }

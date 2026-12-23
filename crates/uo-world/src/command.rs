@@ -676,6 +676,10 @@ pub(crate) fn execute(
             .close_rift(*portal)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::OpenRiftExit { facet, at, far_end } => world
+            .open_rift_exit(*facet, *at, *far_end, rules.tick)
+            .map(Some)
+            .map_err(|err| failed(command, &err)),
         GameCommand::AssessAnnualTax {
             polity,
             resident,
