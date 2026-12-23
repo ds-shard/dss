@@ -1,3 +1,5 @@
+mod blocks;
+
 use std::sync::Arc;
 
 use uo_types::{Facet, Point3D};
