@@ -484,6 +484,31 @@ fn step_toward(from: (u16, u16), to: (u16, u16)) -> Option<Direction> {
     })
 }
 
+/// [`step_toward`], going clockwise round the tile to keep off.
+fn step_round(from: (u16, u16), to: (u16, u16), kept_off: Option<(u16, u16)>) -> Option<Direction> {
+    let toward = step_toward(from, to)?;
+    if kept_off == Some(step(from, toward)) {
+        let (aside, _) = Direction::from_wire((toward.to_wire(false) + 1) & 0x07);
+        return Some(aside);
+    }
+    Some(toward)
+}
+
+/// The tile one step from `from` toward `direction`.
+fn step(from: (u16, u16), direction: Direction) -> (u16, u16) {
+    let (dx, dy) = direction.delta();
+    (add(from.0, i32::from(dx)), add(from.1, i32::from(dy)))
+}
+
+/// `tile`, or the one south of it when it is the tile to keep off.
+fn beside(tile: (u16, u16), kept_off: Option<(u16, u16)>) -> (u16, u16) {
+    if kept_off == Some(tile) {
+        (tile.0, add(tile.1, 1))
+    } else {
+        tile
+    }
+}
+
 fn add(coord: u16, delta: i32) -> u16 {
     u16::try_from((i32::from(coord) + delta).max(0)).unwrap_or(u16::MAX)
 }
@@ -529,6 +554,7 @@ struct Bot {
 impl Bot {
     fn new(plan: &BotPlan, entered: Entered) -> Self {
         let pos = (entered.pos.x, entered.pos.y);
+        let home = beside(plan.home, plan.portals.map(|p| p.other(plan.index)));
         Self {
             index: plan.index,
             load: plan.load,
@@ -536,9 +562,9 @@ impl Bot {
             serial: entered.serial,
             pos,
             facing: entered.facing,
-            home: plan.home,
-            around: plan.home,
-            target: plan.home,
+            home,
+            around: home,
+            target: home,
             at_home: false,
             portals: plan.portals,
             portal_next: true,
@@ -757,18 +783,21 @@ impl Bot {
             let to_portal = self.portal_next;
             self.portal_next = !to_portal;
             if to_portal {
-                return if self.index.is_multiple_of(2) {
-                    portals.blue
-                } else {
-                    portals.red
-                };
+                return portals.own(self.index);
             }
         }
         let wander = self.load.wander;
-        (
+        let stroll = (
             add(self.around.0, self.rng.offset(wander)),
             add(self.around.1, self.rng.offset(wander)),
-        )
+        );
+        beside(stroll, self.kept_off())
+    }
+
+    /// The tile the bot never steps on: on the plaza, the portal that is not its own.
+    fn kept_off(&self) -> Option<(u16, u16)> {
+        let portals = self.portals.filter(|_| self.facet == PLAZA_FACET)?;
+        Some(portals.other(self.index))
     }
 
     async fn send_move(&mut self) -> Result<(), String> {
@@ -779,11 +808,11 @@ impl Bot {
             }
             return Ok(());
         }
-        let direction = match step_toward(self.pos, self.target) {
+        let direction = match step_round(self.pos, self.target, self.kept_off()) {
             Some(direction) => direction,
             None => {
                 self.target = self.next_target();
-                match step_toward(self.pos, self.target) {
+                match step_round(self.pos, self.target, self.kept_off()) {
                     Some(direction) => direction,
                     None => return Ok(()),
                 }
@@ -805,11 +834,7 @@ impl Bot {
         }
         // A move toward the way the bot faces is a step; any other only turns it.
         if direction == self.facing {
-            let (dx, dy) = direction.delta();
-            self.pos = (
-                add(self.pos.0, i32::from(dx)),
-                add(self.pos.1, i32::from(dy)),
-            );
+            self.pos = step(self.pos, direction);
         } else {
             self.facing = direction;
         }
@@ -914,6 +939,26 @@ mod tests {
         assert_eq!(step_toward((5, 5), (1, 1)), Some(Direction::Up));
         assert_eq!(step_toward((5, 5), (5, 9)), Some(Direction::South));
         assert_eq!(step_toward((5, 5), (9, 1)), Some(Direction::Right));
+    }
+
+    #[test]
+    fn a_bot_walks_round_the_other_portal_and_arrives() {
+        let portal = (10, 10);
+        let tiles = || (5..=15).flat_map(|x| (5..=15).map(move |y| (x, y)));
+        for from in tiles().filter(|&tile| tile != portal) {
+            for to in tiles() {
+                let to = beside(to, Some(portal));
+                let mut at = from;
+                let mut steps = 0;
+                while let Some(direction) = step_round(at, to, Some(portal)) {
+                    at = step(at, direction);
+                    steps += 1;
+                    assert_ne!(at, portal, "from {from:?} to {to:?}");
+                    assert!(steps < 20, "from {from:?} to {to:?} goes round for ever");
+                }
+                assert_eq!(at, to);
+            }
+        }
     }
 
     #[test]

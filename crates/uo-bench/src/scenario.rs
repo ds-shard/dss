@@ -124,6 +124,27 @@ pub struct PortalSection {
 }
 
 impl PortalSection {
+    /// The portal bot `index` goes for.
+    #[must_use]
+    pub const fn own(&self, index: u32) -> (u16, u16) {
+        if index.is_multiple_of(2) {
+            self.blue
+        } else {
+            self.red
+        }
+    }
+
+    /// The portal bot `index` keeps off, so that each portal gets its half of the crowd in
+    /// every run.
+    #[must_use]
+    pub const fn other(&self, index: u32) -> (u16, u16) {
+        if index.is_multiple_of(2) {
+            self.red
+        } else {
+            self.blue
+        }
+    }
+
     /// Why the window's `blue` and `red` crossings are too few, or `None` when they are not.
     #[must_use]
     pub fn shortfall(&self, blue: u64, red: u64) -> Option<String> {
