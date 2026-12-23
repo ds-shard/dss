@@ -5,6 +5,7 @@
 //! Stage 2 ([`synthesize`]) materializes a bit-deterministic [`SynthesizedDungeon`] implementing
 //! [`crate::TerrainSource`] with automatic BFS, walk-Z, and LOS validation.
 
+mod heights;
 pub mod manifest;
 pub mod synth;
 
