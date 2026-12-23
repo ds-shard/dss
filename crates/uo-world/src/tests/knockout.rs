@@ -827,3 +827,423 @@ async fn a_swing_at_someone_who_just_fell_is_no_attack() -> Result<(), String> {
     state.run_tick(0.05).await;
     replays(&state)
 }
+
+/// Knocks `mobile` out with no blow, until long after the test.
+fn floor(state: &mut ShardState, mobile: Serial) -> Result<(), String> {
+    portals::run(
+        state,
+        GameCommand::KnockoutMobile {
+            mobile,
+            attacker: None,
+            wake_tick: state.tick + 100_000,
+        },
+    )?;
+    Ok(())
+}
+
+/// Gets `mobile` up again with every charge it had, so a test can knock it out many times.
+fn raise(state: &mut ShardState, mobile: Serial, rescuer: Serial) -> Result<(), String> {
+    portals::run(state, GameCommand::ReviveDowned { mobile, rescuer })?;
+    portals::run(
+        state,
+        GameCommand::RecoverKnockoutCharge {
+            mobile,
+            cost_stones: 0,
+            paid: Vec::new(),
+        },
+    )?;
+    Ok(())
+}
+
+/// #313: whatever a player does of its own will is refused while it lies knocked out, leaves the
+/// world as it was, and is done once it is up. The whole run replays.
+#[tokio::test]
+async fn the_fallen_do_nothing_of_their_own_will() -> Result<(), String> {
+    let (mut state, _rx, ann, bob) = portals::plaza().await?;
+    for player in [ann, bob] {
+        state.ensure_backpack(player);
+    }
+    let (pack, _) = state.backpack_of(ann).ok_or("Ann's pack")?;
+    let (bobs_pack, _) = state.backpack_of(bob).ok_or("Bob's pack")?;
+    let bread = trade::put_in(&mut state, pack, "Bread", 0x103B, 9)?;
+    let hat = trade::put_in(&mut state, pack, "Hat", 0x1718, 1)?;
+    let (facet, at) = state.config.spawn;
+    let horse = portals::run(
+        &mut state,
+        GameCommand::SpawnCreature {
+            name: "a horse".to_string(),
+            body: 0x00C8,
+            hue: 0,
+            facet,
+            at,
+            home: at,
+            range: 0,
+            temper: Temper::Calm,
+            stats: None,
+        },
+    )?
+    .ok_or("a horse")?;
+    let spot = Point3D::new(60, 60, 0);
+    let one = |pile| uo_ecsr::UnitsTaken { pile, amount: 1 };
+    let new_bread = || uo_ecsr::NewStack {
+        item_type: "Bread".to_string(),
+        amount: 1,
+        at: spot,
+    };
+    let into_pack = uo_ecsr::DropTarget::Container {
+        container: pack,
+        pos: None,
+    };
+    let lift = |item, amount| GameCommand::LiftItem {
+        mobile: ann,
+        item,
+        amount,
+    };
+    // Each is something Ann may do on her feet, one after the other.
+    let deeds = [
+        lift(bread, None),
+        GameCommand::DropItem {
+            mobile: ann,
+            item: bread,
+            target: into_pack,
+        },
+        lift(hat, None),
+        GameCommand::EquipItem {
+            mobile: ann,
+            item: hat,
+            wearer: ann,
+            layer: Layer::Helm,
+        },
+        GameCommand::Craft {
+            mobile: ann,
+            used: vec![one(bread)],
+            made: None,
+        },
+        GameCommand::Gather {
+            mobile: ann,
+            item_type: "Bread".to_string(),
+            amount: 1,
+            into: pack,
+            joins: None,
+            at: spot,
+        },
+        GameCommand::Buy {
+            buyer: ann,
+            vendor: bob,
+            paid: vec![one(bread)],
+            into: pack,
+            wares: vec![new_bread()],
+        },
+        GameCommand::Sell {
+            seller: ann,
+            vendor: bob,
+            sold: vec![one(bread)],
+            into: pack,
+            paid: vec![new_bread()],
+        },
+        GameCommand::Trade {
+            first: uo_ecsr::TradeSide {
+                mobile: bob,
+                pack: bobs_pack,
+                gives: Vec::new(),
+            },
+            second: uo_ecsr::TradeSide {
+                mobile: ann,
+                pack,
+                gives: vec![bread],
+            },
+        },
+        GameCommand::Tame {
+            tamer: ann,
+            creature: horse,
+        },
+        GameCommand::OrderPet {
+            master: ann,
+            pet: horse,
+            order: uo_ecsr::PetOrder::Stay,
+        },
+        GameCommand::Mount {
+            rider: ann,
+            mount: horse,
+        },
+        GameCommand::Dismount { rider: ann },
+        GameCommand::ReleasePet {
+            master: ann,
+            pet: horse,
+        },
+        GameCommand::Hide {
+            mobile: ann,
+            stealth_steps: 0,
+        },
+    ];
+    for deed in deeds {
+        floor(&mut state, ann)?;
+        let before = state.world.snapshot();
+        assert_eq!(
+            state.apply_command(deed.clone()),
+            Err(CommandRejection::Failed),
+            "{deed:?}"
+        );
+        assert_eq!(state.world.snapshot(), before, "{deed:?}");
+        raise(&mut state, ann, bob)?;
+        state
+            .apply_command(deed.clone())
+            .map_err(|e| format!("{deed:?} on her feet: {e:?}"))?;
+    }
+    state.run_tick(0.05).await;
+    replays(&state)
+}
+
+/// #313: whatever a player asks for with its client while knocked out, it hears why not, and
+/// nothing is left on its cursor. It still talks, looks into its pack and invites to a party.
+#[tokio::test]
+async fn the_fallen_hear_why_they_do_nothing() -> Result<(), String> {
+    use crate::knockout::KNOCKED_OUT;
+    use crate::targeting::Purpose;
+
+    let (mut state, mut rx, ann, bob) = portals::plaza().await?;
+    state.ensure_backpack(ann);
+    let (pack, _) = state.backpack_of(ann).ok_or("Ann's pack")?;
+    let bread = trade::put_in(&mut state, pack, "Bread", 0x103B, 9)?;
+    let hat = trade::put_in(&mut state, pack, "Hat", 0x1718, 1)?;
+    let (_, at) = state.config.spawn;
+    let horse = spawn(&mut state, "a horse", at)?;
+    state
+        .world
+        .set_body(horse, 0x00C8, 0)
+        .map_err(|e| e.to_string())?;
+    portals::run(
+        &mut state,
+        GameCommand::Tame {
+            tamer: ann,
+            creature: horse,
+        },
+    )?;
+    portals::run(
+        &mut state,
+        GameCommand::LiftItem {
+            mobile: ann,
+            item: hat,
+            amount: None,
+        },
+    )?;
+    floor(&mut state, ann)?;
+    let version = ClientVersion::default();
+    let raw = |packet_id: u8, rest: &[&[u8]]| {
+        let mut raw = vec![packet_id];
+        raw.extend(rest.concat());
+        ClientPacket::Unknown { packet_id, raw }
+    };
+    let (bread_id, hat_id) = (bread.raw().to_be_bytes(), hat.raw().to_be_bytes());
+    let bob_id = bob.raw().to_be_bytes();
+    let click = |serial| ClientPacket::DoubleClick {
+        serial,
+        paperdoll: false,
+    };
+    let say = |text: &str| ClientPacket::UnicodeSpeechRequest {
+        speech_type: 0,
+        hue: 0x34,
+        font: 3,
+        lang: "ENU".to_string(),
+        keywords: Vec::new(),
+        text: text.to_string(),
+    };
+    let skill = |skill: u8| ClientPacket::TextCommand {
+        kind: uo_protocol::TEXT_COMMAND_USE_SKILL,
+        text: format!("{skill} 0"),
+    };
+    let pick = |state: &ShardState| ClientPacket::TargetResponse {
+        cursor_type: uo_protocol::TARGET_OBJECT,
+        cursor: state.next_cursor,
+        flags: 0,
+        serial: bob,
+        x: 0,
+        y: 0,
+        z: 0,
+        graphic: 0,
+    };
+
+    // The hat she held goes back into the pack at her first try to put it down.
+    let drop = raw(
+        0x08,
+        &[
+            &hat_id,
+            &[0, 40, 0, 40, 0, 0],
+            &Serial::MINUS_ONE.raw().to_be_bytes(),
+        ],
+    );
+    sent(&mut rx);
+    state.handle_packet(portals::ANN, version, drop).await;
+    let packets = sent(&mut rx);
+    assert!(said(&packets, KNOCKED_OUT));
+    assert_eq!(lift_rejects(&packets), [LiftRejectReason::CannotLift]);
+    assert_eq!(state.world.held_item(ann), None);
+    assert_eq!(
+        state.world.contained_item(hat).map(|held| held.container),
+        Ok(pack)
+    );
+
+    let before = state.world.snapshot();
+    let lift = raw(0x07, &[&bread_id, &[0, 1]]);
+    for packet in [
+        lift.clone(),
+        raw(0x9F, &[&[0, 15], &bob_id, &[0, 1], &bread_id, &[0, 1]]),
+        skill(crate::hiding::HIDING),
+        skill(crate::taming::ANIMAL_TAMING),
+        click(bread),
+        click(horse),
+        click(crate::doors::serial_of(0)),
+        click(Serial::new(crate::moongates::FIRST_SERIAL)),
+        ClientPacket::AttackRequest { serial: bob },
+        ClientPacket::GumpResponse {
+            serial: ann,
+            gump_id: crate::crafting::CRAFT_GUMP,
+            button: 1,
+            switches: Vec::new(),
+            texts: Vec::new(),
+        },
+        say("all stay"),
+        say("throw"),
+        say("essence 0"),
+    ] {
+        state
+            .handle_packet(portals::ANN, version, packet.clone())
+            .await;
+        assert!(said(&sent(&mut rx), KNOCKED_OUT), "{packet:?}");
+        assert!(state.targets.is_empty(), "no cursor opens: {packet:?}");
+        assert_eq!(state.world.snapshot(), before, "{packet:?}");
+    }
+    for (purpose, refused) in [(Purpose::Tame, true), (Purpose::PartyInvite, false)] {
+        let flags = uo_protocol::TargetFlags::Neutral;
+        state.ask_target(portals::ANN, purpose, flags, false).await;
+        let answer = pick(&state);
+        state.handle_packet(portals::ANN, version, answer).await;
+        assert_eq!(said(&sent(&mut rx), KNOCKED_OUT), refused, "{purpose:?}");
+    }
+    for packet in [click(pack), click(bob), say("Help! Come here, Bob.")] {
+        state
+            .handle_packet(portals::ANN, version, packet.clone())
+            .await;
+        assert!(!said(&sent(&mut rx), KNOCKED_OUT), "{packet:?}");
+    }
+
+    // Up again, she lifts.
+    raise(&mut state, ann, bob)?;
+    state.handle_packet(portals::ANN, version, lift).await;
+    assert_eq!(state.world.held_item(ann), Some(bread));
+    Ok(())
+}
+
+/// #313: whoever falls loses the work it had under way, and shows itself if it hid. A trade it
+/// was in closes, and nobody opens one with it.
+#[tokio::test]
+async fn a_fall_ends_what_the_fallen_was_doing() -> Result<(), String> {
+    let (mut state, mut rx, ann, bob) = portals::plaza().await?;
+    for player in [ann, bob] {
+        state.ensure_backpack(player);
+    }
+    let (bobs_pack, _) = state.backpack_of(bob).ok_or("Bob's pack")?;
+    let bread = trade::put_in(&mut state, bobs_pack, "Bread", 0x103B, 9)?;
+    let version = ClientVersion::default();
+    let offer = |serial: Serial| {
+        let mut raw = vec![0x08u8];
+        raw.extend(bread.raw().to_be_bytes());
+        raw.extend([0, 40, 0, 40, 0, 0]);
+        raw.extend(serial.raw().to_be_bytes());
+        ClientPacket::Unknown {
+            packet_id: 0x08,
+            raw,
+        }
+    };
+    let lift = GameCommand::LiftItem {
+        mobile: bob,
+        item: bread,
+        amount: None,
+    };
+    portals::run(&mut state, lift.clone())?;
+    sent(&mut rx);
+    state.handle_packet(portals::BOB, version, offer(ann)).await;
+    assert!(trade_boxes(&sent(&mut rx)).is_some(), "a trade opens");
+
+    let (_, at) = state.config.spawn;
+    let horse = spawn(&mut state, "a horse", at)?;
+    state.taming.begin(ann, horse, state.tick);
+    let (facet, pos) = state.config.spawn;
+    let digging = crate::harvest::Work {
+        tool: horse,
+        resource: crate::harvest::Resource::Ore,
+        facet,
+        pos,
+        done_at: state.tick + 50,
+    };
+    state.harvesting.begin(ann, digging);
+    let hide = GameCommand::Hide {
+        mobile: ann,
+        stealth_steps: 0,
+    };
+    portals::run(&mut state, hide)?;
+    let hits = state.world.vitals_of(ann).map_err(|e| e.to_string())?.hits;
+    state.world.poison(ann, 0).map_err(|e| e.to_string())?;
+    state.poison_pulse(ann, hits, None, false).await;
+    assert!(state.world.downed(ann).is_some());
+    assert_eq!(state.world.hidden(ann), None, "whoever is near finds her");
+    assert_eq!(state.taming.tamer_of(horse), None, "no more taming");
+    assert!(!state.harvesting.busy(ann), "nor digging");
+
+    state.run_trades().await;
+    let packets = sent(&mut rx);
+    let closed = |packet: &&ServerPacket| matches!(packet, ServerPacket::TradeClose { .. });
+    assert_eq!(packets.iter().filter(closed).count(), 2, "both windows");
+    portals::run(&mut state, lift)?;
+    state.handle_packet(portals::BOB, version, offer(ann)).await;
+    let packets = sent(&mut rx);
+    assert!(trade_boxes(&packets).is_none());
+    assert!(said(&packets, "That person is knocked out."));
+    Ok(())
+}
+
+/// #313: a pet leaves the fallen alone, so its master is weighed for no attack.
+#[tokio::test]
+async fn a_pet_sent_after_the_fallen_is_no_attack() -> Result<(), String> {
+    use crate::targeting::Picked;
+
+    let (mut state, mut rx, ann, bob) = portals::plaza().await?;
+    let (_, at) = state.config.spawn;
+    let wolf = spawn(&mut state, "a wolf", at)?;
+    let tame = GameCommand::Tame {
+        tamer: bob,
+        creature: wolf,
+    };
+    portals::run(&mut state, tame)?;
+    floor(&mut state, ann)?;
+    sent(&mut rx);
+    state
+        .pet_order_target(portals::BOB, true, None, Picked::Object(ann))
+        .await;
+    assert!(said(
+        &sent(&mut rx),
+        "Your pets leave alone whoever is knocked out."
+    ));
+    assert!(!state.law.is_criminal(bob, state.tick), "no attack");
+    assert_eq!(state.world.combatant(wolf), None);
+    let order = |order| GameCommand::OrderPet {
+        master: bob,
+        pet: wolf,
+        order,
+    };
+    assert_eq!(
+        state.apply_command(order(uo_ecsr::PetOrder::Attack(ann))),
+        Err(CommandRejection::Failed),
+        "nor by the world's own rule"
+    );
+
+    // Up again, she can be attacked, and that is weighed.
+    raise(&mut state, ann, bob)?;
+    state
+        .pet_order_target(portals::BOB, true, None, Picked::Object(ann))
+        .await;
+    assert_eq!(state.world.combatant(wolf), Some(ann));
+    assert!(state.law.is_criminal(bob, state.tick));
+    state.run_tick(0.05).await;
+    replays(&state)
+}

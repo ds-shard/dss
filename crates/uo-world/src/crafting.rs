@@ -503,6 +503,13 @@ impl Crafting {
         self.menus.remove(&session);
     }
 
+    /// `own` drops the craft it has under way, and its menu.
+    pub(crate) fn stop(&mut self, own: Serial) {
+        if let Some(job) = self.jobs.remove(&own) {
+            self.menus.remove(&job.session);
+        }
+    }
+
     /// Whether nothing is open or under way.
     #[cfg(test)]
     pub(crate) fn is_idle(&self) -> bool {

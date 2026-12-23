@@ -1,7 +1,7 @@
 # RFC-0043: Ferreiro, Templo, Trocas, Quedas e a Saída da Cidadela
 
 - **Status:** Accepted (2026-12-22)
-- **Amends:** [RFC-0019](0019-creatures-that-wander.md) §3 (num andar do Labirinto, o spawner não repõe ninguém), [RFC-0029](0029-poison-and-paralysis.md) §2 (o veneno que zera os pontos de vida de um explorador o desmaia), [RFC-0030](0030-secure-trade-and-parties.md) §1 (um recipiente oferecido pode ser aberto), [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §3.3 e §6 (criaturas do andar só no início do ciclo; a cidadela termina com um portal de saída; toda queda é desmaio)
+- **Amends:** [RFC-0019](0019-creatures-that-wander.md) §3 (num andar do Labirinto, o spawner não repõe ninguém), [RFC-0029](0029-poison-and-paralysis.md) §2 (o veneno que zera os pontos de vida de um explorador o desmaia), [RFC-0030](0030-secure-trade-and-parties.md) §1 (um recipiente oferecido pode ser aberto; quem desmaia sai da troca), [RFC-0032](0032-taming-pets-and-mounts.md) §3 (um desmaiado não dá ordem a bicho, e bicho nenhum ataca um desmaiado), [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §3.3 e §6 (criaturas do andar só no início do ciclo; a cidadela termina com um portal de saída; toda queda é desmaio)
 - **Owner:** `uo-world` (`inn_temple.rs`, `trade.rs`, `poison.rs`, `rift.rs`, `portals.rs`, `creatures.rs`, `chemistry.rs` e o ofício do ferreiro), `uo-ecsr` (comandos e componentes), `uo-db` (códigos novos)
 - **Depends on:** RFC-0008 (op-log), RFC-0026 (moradores), RFC-0033 (o Labirinto, as cargas e as Pedras Mágicas)
 
@@ -17,6 +17,9 @@ O dono respondeu em 2026-12-22 às perguntas de jogo que travavam #269, #273 e #
 2. **Um recipiente oferecido numa troca pode ser aberto pelos dois.** O duplo clique de qualquer um dos dois mostra a ambos o que há nele, e em um recipiente dentro dele. Continua valendo que só o dono tira algo de lá, que nada ali pode ser usado, e que uma mudança lá dentro limpa as duas caixas de aceite.
 3. **Qualquer ponto de vida zerado é desmaio.** Um explorador que chega a 0 cai como na RFC-0033 §6, seja a causa um golpe, veneno ou outra: gasta uma carga e fica `Downed`, ou, sem carga, morre de vez. Quem desmaia deixa de estar envenenado. Quem o envenenou, se for conhecido, é a causa da queda.
    - Provisório: enquanto está desmaiado, o explorador não recupera vida, vigor nem mana, não usa bandagem, poção nem comida, e nenhum golpe, conjuração ou cura o atinge. Só a execução, um resgate ou o relógio mudam isso.
+   - Provisório: ele também não faz mais nada que peça estar de pé: pegar ou largar um item, vestir, comprar, vender, trocar, fabricar, coletar, domar, montar ou desmontar, se esconder, usar uma porta ou um portal. Ele ouve por quê. Continua falando, inclusive com o grupo e para chamar os guardas, e pode olhar a mochila; mas nem os moradores nem os bichos dele obedecem ao que diz.
+   - Provisório: ao cair, ele perde o que estava fazendo (domar, coletar, fabricar), a troca aberta se cancela, e quem estava escondido aparece. O que estava na mão continua lá até ele tentar largar; aí volta para onde estava.
+   - Provisório: um bicho de estimação não ataca um desmaiado. A ordem é recusada e a lei não a pesa contra o dono.
    - Provisório: ninguém o cura com bandagem. O resgate por um companheiro, que a RFC-0033 §7 prevê com bandagem, ainda não existe no jogo (#235); até lá, só o relógio o acorda, com 1 ponto de vida.
 4. **O ferreiro conserta.** Um morador com o papel `blacksmith` devolve toda a integridade a uma peça de metal gasta que o jogador veste ou carrega. O que já quebrou não volta.
    - Provisório: o jogador diz "repair" a até 4 tiles dele e escolhe a peça com o cursor.

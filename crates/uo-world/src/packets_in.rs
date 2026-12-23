@@ -44,6 +44,9 @@ impl ShardState {
         net_client_version: ClientVersion,
         packet: ClientPacket,
     ) {
+        if self.refuse_deed(session, &packet).await {
+            return;
+        }
         match packet {
             ClientPacket::SeedExtended { seed, version } => {
                 debug!(?session, seed = format_args!("0x{seed:08X}"), %version, "0xEF seed received");
