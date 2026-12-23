@@ -158,7 +158,12 @@ impl ShardState {
     }
 
     /// `0x27` for a lift of `item`, then where it is.
-    async fn refuse_lift(&mut self, session: SessionId, item: Serial, reason: LiftRejectReason) {
+    pub(crate) async fn refuse_lift(
+        &mut self,
+        session: SessionId,
+        item: Serial,
+        reason: LiftRejectReason,
+    ) {
         self.send_packet(session, ServerPacket::LiftReject { reason })
             .await;
         self.show_where_it_is(session, item).await;
