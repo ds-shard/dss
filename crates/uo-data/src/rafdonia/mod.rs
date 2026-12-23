@@ -670,6 +670,7 @@ impl TerrainSource for RafdoniaTerrain {
             .collect();
         let (lx, ly) = self.local(ox, oy);
         let city = in_core(lx, ly);
+        // No deck reaches here: a gate's bridge is planned only where it lands on the wild.
         if !city && past_the_coast(lx, ly) {
             return Ok(Vec::new());
         }
