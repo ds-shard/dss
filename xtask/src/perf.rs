@@ -111,6 +111,21 @@ fn run(root: &Path, program: &str, args: &[&str]) -> Result<(), String> {
     }
 }
 
+/// Exit status of `uo-bench run` for a server that did not play the scenario: it refused the
+/// config, or too few bots did what the scenario is for. The report it wrote says which.
+const UNPLAYED: i32 = 3;
+
+/// What a run on `label` that ended with `code` means: `Ok(true)` when it measured, `Ok(false)`
+/// when the server did not play the scenario and the comparison leaves the run out.
+fn played(label: &str, code: Option<i32>) -> Result<bool, String> {
+    match code {
+        Some(0) => Ok(true),
+        Some(UNPLAYED) => Ok(false),
+        Some(code) => Err(format!("the run on {label} exited with status {code}")),
+        None => Err(format!("the run on {label} was killed by a signal")),
+    }
+}
+
 fn copy(from: &Path, to: &Path) -> Result<(), String> {
     if let Some(dir) = to.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
@@ -336,6 +351,7 @@ pub(crate) fn run_perf(root: &Path, args: &[String]) -> Result<(), String> {
     copy(&bench, &bench_copy)?;
 
     let (mut base_reports, mut head_reports) = (Vec::new(), Vec::new());
+    let mut head_unplayed = Vec::new();
     for scenario in &scenarios {
         let stem = scenario.file_stem().map_or_else(
             || "scenario".to_string(),
@@ -355,21 +371,27 @@ pub(crate) fn run_perf(root: &Path, args: &[String]) -> Result<(), String> {
                     args.repeat,
                     side.name
                 );
-                run(
-                    root,
-                    &bench_copy.to_string_lossy(),
-                    &[
-                        "run",
-                        "--server",
-                        &side.server.to_string_lossy(),
-                        "--scenario",
-                        &scenario.to_string_lossy(),
-                        "--label",
-                        label,
-                        "--out",
-                        &report.to_string_lossy(),
-                    ],
-                )?;
+                let status = Command::new(&bench_copy)
+                    .current_dir(root)
+                    .arg("run")
+                    .arg("--server")
+                    .arg(&side.server)
+                    .arg("--scenario")
+                    .arg(scenario)
+                    .args(["--label", label, "--out"])
+                    .arg(&report)
+                    .status()
+                    .map_err(|e| format!("failed to spawn {}: {e}", bench_copy.display()))?;
+                if !played(label, status.code())? {
+                    if label == "head" {
+                        head_unplayed.push(stem.clone());
+                    } else {
+                        println!(
+                            "[perf] {stem}: {} does not play it; left out of the comparison",
+                            side.name
+                        );
+                    }
+                }
                 if label == "base" {
                     base_reports.push(report);
                 } else {
@@ -404,7 +426,18 @@ pub(crate) fn run_perf(root: &Path, args: &[String]) -> Result<(), String> {
         println!("\n{md}");
         println!("[perf] report and run files in {}", out.display());
     }
-    compared.map_err(|e| format!("{e} (a metric got worse; see the report)"))
+    compared.map_err(|e| format!("{e} (a metric got worse; see the report)"))?;
+    // A base older than a scenario is no fault of the head's; a head that does not play it is.
+    head_unplayed.dedup();
+    if head_unplayed.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} did not play {}; the report says why",
+            head.name,
+            head_unplayed.join(", ")
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -442,6 +475,14 @@ mod tests {
         assert_eq!(args.repeat, 5);
         assert!(args.fail_on_worse);
         Ok(())
+    }
+
+    #[test]
+    fn a_run_that_was_not_played_is_told_from_one_that_broke() {
+        assert_eq!(played("base", Some(0)), Ok(true));
+        assert_eq!(played("base", Some(UNPLAYED)), Ok(false));
+        assert!(played("head", Some(1)).is_err());
+        assert!(played("head", None).is_err());
     }
 
     #[test]

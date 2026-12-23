@@ -39,9 +39,12 @@ A scenario (`crates/uo-bench/scenarios/*.toml`) holds three tables: `[run]` (war
 - `smoke`: 5 bots on an empty world, for a quick check of the pipeline itself;
 - `town`: 50 bots and 60 creatures crowded around the spawn point, the worst case for view broadcasts (every move is seen by every bot);
 - `items`: the town crowd with 100 ground items of 4 shared types (RFC-0021) in view, so every bot is sent every item on entry; older binaries reject its config;
-- `shard`: RFC-0018's target, 100 bots on a 10 × 10 grid 40 tiles apart and 1,000 creatures in 10 herds among them, of which those near a bot are awake.
+- `shard`: RFC-0018's target, 100 bots on a 10 × 10 grid 40 tiles apart and 1,000 creatures in 10 herds among them, of which those near a bot are awake;
+- `rafdonia-portal`: 100 bots crowded on Rafdonia's plaza (RFC-0033 §2.2, on a flat world) who go down to the Labyrinth's first floor, half through the Blue portal and half through the Red one, and are all thrown back at once when it closes. `labyrinth_hurry` in its server config, a test aid, makes the shard's tick leap over the long stretches of the timetable, so a cycle takes 60 s, which is also the window: every run holds one opening of each portal and one expulsion, whatever moment it starts at.
 
 Bots reuse `uo-smoke`'s wire client (now a library, `WireClient`) and follow the real login: `0xEF`/`0x80` → `0xA0` → relay → `0x91` → character create or pick → `0x55`. With a database, each bot's account is created on its first login, so the Argon2 cost of a login is paid as on a real shard. Each bot connects from its own loopback address (`127.x.y.z`, Linux only), so the login guard sees separate hosts and its per-host limits on new accounts hold, and a busy refusal is retried with a back-off, as a real crowd would. Bots then travel to their home (fast, 100 ms a step) and wander around it (`wander`) at the scenario's pace. Their choices come from a generator seeded by their index, so two runs make the same moves.
+
+A scenario with a `[portals]` table asks for a fewest number of crossings through each portal inside the window. A run with fewer, or against a server that refuses the scenario's config because it predates one of its keys, did not play the scenario: `uo-bench run` writes the report with the reason and exits with status 3. `cargo xtask perf` leaves such a run of the base out and shows the head alone; such a run of the head fails the command.
 
 Bots decode only the packets they act on and count every other one by id, so a server that sends packets the bench does not know (a newer revision) is still measured.
 

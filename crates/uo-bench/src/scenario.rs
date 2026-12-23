@@ -21,6 +21,9 @@ pub struct Scenario {
     /// The simulated players.
     #[serde(default)]
     pub load: LoadSection,
+    /// The Labyrinth's portals the bots go through, on a shard that plays them.
+    #[serde(default)]
+    pub portals: Option<PortalSection>,
     /// How the shard is started.
     #[serde(default)]
     pub server: ServerSection,
@@ -103,6 +106,33 @@ impl Default for LoadSection {
             ping_interval_ms: 2_000,
             speech_interval_ms: 0,
         }
+    }
+}
+
+/// `[portals]`: where the Labyrinth's portals stand (RFC-0033 §2.2). Even bots go for the Blue
+/// one and odd bots for the Red one, over and over, as a crowd does that waits for them to open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PortalSection {
+    /// The Blue portal's tile.
+    pub blue: (u16, u16),
+    /// The Red portal's tile.
+    pub red: (u16, u16),
+    /// Fewest crossings the window must see through each portal: a run with fewer did not play
+    /// the scenario, whatever its figures say.
+    pub min_crossings: u64,
+}
+
+impl PortalSection {
+    /// Why the window's `blue` and `red` crossings are too few, or `None` when they are not.
+    #[must_use]
+    pub fn shortfall(&self, blue: u64, red: u64) -> Option<String> {
+        (blue.min(red) < self.min_crossings).then(|| {
+            format!(
+                "{blue} crossings through the Blue portal and {red} through the Red one, at least {} through each needed",
+                self.min_crossings
+            )
+        })
     }
 }
 
@@ -211,6 +241,14 @@ impl Scenario {
         if self.load.bots > MAX_BOTS {
             return Err(format!("load.bots must be at most {MAX_BOTS}"));
         }
+        if let Some(portals) = &self.portals {
+            if portals.blue == portals.red {
+                return Err("portals.blue and portals.red must be two tiles".to_string());
+            }
+            if portals.min_crossings == 0 {
+                return Err("portals.min_crossings must be at least 1".to_string());
+            }
+        }
         Ok(())
     }
 }
@@ -279,6 +317,25 @@ mod tests {
         assert!(Scenario::parse("[run]\nmeasure_s = 0\n", path).is_err());
         assert!(Scenario::parse("[run]\nwarmup_s = -1\n", path).is_err());
         assert!(Scenario::parse("unknown = 1\n", path).is_err());
+        let portals = |red: &str, min: u32| {
+            let text = format!("[portals]\nblue = [1, 2]\nred = {red}\nmin_crossings = {min}\n");
+            Scenario::parse(&text, path)
+        };
+        assert!(portals("[3, 2]", 1).is_ok());
+        assert!(portals("[1, 2]", 1).is_err(), "one tile for both portals");
+        assert!(portals("[3, 2]", 0).is_err(), "nothing to prove");
+    }
+
+    #[test]
+    fn each_portal_needs_its_own_crossings() {
+        let portals = PortalSection {
+            blue: (1, 2),
+            red: (3, 2),
+            min_crossings: 40,
+        };
+        assert_eq!(portals.shortfall(40, 41), None);
+        assert!(portals.shortfall(100, 39).is_some());
+        assert!(portals.shortfall(0, 100).is_some());
     }
 
     #[test]

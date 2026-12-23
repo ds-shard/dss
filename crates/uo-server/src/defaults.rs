@@ -175,3 +175,14 @@ pub(crate) fn play_rafdonia_plaza(config: &mut uo_world::ShardConfig, plaza: Poi
         });
     }
 }
+
+/// Hurries the Labyrinth, a test aid ([`uo_world::ShardConfig::labyrinth_hurry`]): each stretch
+/// of its timetable lasts at most `ticks`. A shard that does not grow Rafdonia plays its plaza
+/// at the birth tile, so a load run needs no client data.
+pub(crate) fn hurry_labyrinth(config: &mut uo_world::ShardConfig, ticks: u16) {
+    if config.labyrinth.is_none() {
+        let (_, birth) = config.spawn;
+        play_rafdonia_plaza(config, birth);
+    }
+    config.labyrinth_hurry = Some(ticks);
+}

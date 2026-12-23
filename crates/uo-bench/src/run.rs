@@ -13,7 +13,9 @@ use uo_world::{DEFAULT_SPAWN_POS, MetricsLine};
 
 use crate::bot::{BotEvent, BotOutcome, BotPlan, BotStats, Phase, home_of, loopback_for, run_bot};
 use crate::procstat::{ProcReader, clock_ticks_per_second};
-use crate::report::{MetricSet, REPORT_SCHEMA, RunReport, put_bots, put_process, put_shard};
+use crate::report::{
+    MetricSet, REPORT_SCHEMA, RunReport, put_bots, put_crossings, put_process, put_shard,
+};
 use crate::scenario::Scenario;
 
 /// Environment variable naming the file `uo-server` appends its metrics to.
@@ -71,7 +73,34 @@ fn free_port() -> Result<u16, String> {
         .map_err(|e| format!("finding a free port: {e}"))
 }
 
-async fn start_server(options: &RunOptions, dir: &Path, port: u16) -> Result<Child, String> {
+/// Why there is no server to measure.
+#[derive(Debug)]
+enum NoServer {
+    /// It refused the scenario's config: a revision older than one of its keys, or a mistake in it.
+    Refused(String),
+    /// Anything else.
+    Failed(String),
+}
+
+impl From<String> for NoServer {
+    fn from(error: String) -> Self {
+        Self::Failed(error)
+    }
+}
+
+/// What `uo-server` puts before the reason it refuses a config file.
+const CONFIG_REFUSED: &str = "error: config:";
+
+/// The reason in `log` for which a server refused its config, on one line, if it did.
+fn config_refusal(log: &str) -> Option<String> {
+    let (_, why) = log.split_once(CONFIG_REFUSED)?;
+    // TOML errors quote the file first and give the reason last, with every key they know.
+    let reason = why.lines().rev().map(str::trim).find(|l| !l.is_empty())?;
+    let reason = reason.split(", expected").next().unwrap_or(reason);
+    Some(reason.to_string())
+}
+
+async fn start_server(options: &RunOptions, dir: &Path, port: u16) -> Result<Child, NoServer> {
     options.scenario.server.check_config()?;
     let server = std::fs::canonicalize(&options.server)
         .map_err(|e| format!("server binary {}: {e}", options.server.display()))?;
@@ -109,16 +138,20 @@ async fn start_server(options: &RunOptions, dir: &Path, port: u16) -> Result<Chi
             return Ok(child);
         }
         if let Ok(Some(status)) = child.try_wait() {
-            return Err(format!(
-                "the server exited with {status} before listening:\n{}",
-                log_tail(dir)
-            ));
+            let log = std::fs::read_to_string(dir.join("server.log")).unwrap_or_default();
+            return Err(match config_refusal(&log) {
+                Some(why) => NoServer::Refused(why),
+                None => NoServer::Failed(format!(
+                    "the server exited with {status} before listening:\n{}",
+                    log_tail(dir)
+                )),
+            });
         }
         if Instant::now() > deadline {
-            return Err(format!(
+            return Err(NoServer::Failed(format!(
                 "the server did not listen on {addr} within 60 s:\n{}",
                 log_tail(dir)
-            ));
+            )));
         }
         sleep(Duration::from_millis(50)).await;
     }
@@ -181,7 +214,16 @@ async fn run_in(options: &RunOptions, dir: &Path) -> Result<RunReport, String> {
     let scenario = &options.scenario;
     let load = scenario.load;
     let port = free_port()?;
-    let server = start_server(options, dir, port).await?;
+    let server = match start_server(options, dir, port).await {
+        Ok(server) => server,
+        Err(NoServer::Refused(why)) => {
+            return Ok(unplayed(
+                options,
+                format!("the server refused the scenario's config: {why}"),
+            ));
+        }
+        Err(NoServer::Failed(error)) => return Err(error),
+    };
     let pid = server.id().unwrap_or(0);
     let mut proc_reader = ProcReader::new(pid);
     let mut notes = Vec::new();
@@ -201,6 +243,7 @@ async fn run_in(options: &RunOptions, dir: &Path) -> Result<RunReport, String> {
             local_ip: cfg!(target_os = "linux").then(|| loopback_for(index)),
             home: home_of(index, load.bots, load.spread, spawn),
             load,
+            portals: scenario.portals,
         };
         bots.push(tokio::spawn(run_bot(
             plan,
@@ -313,10 +356,14 @@ async fn run_in(options: &RunOptions, dir: &Path) -> Result<RunReport, String> {
         Err(why) => notes.push(format!("shard metrics missing: {why}")),
     }
     put_bots(&mut set, &stats, seconds);
+    let shortfall = scenario.portals.and_then(|portals| {
+        put_crossings(&mut set, &stats);
+        portals.shortfall(stats.blue_crossings, stats.red_crossings)
+    });
 
     // Less load can look faster: a run that measured fewer bots, or bots still travelling,
     // is kept for reading but left out of comparisons.
-    let incomplete = (roll.home < load.bots || roll.failed > 0).then(|| {
+    let dropped = (roll.home < load.bots || roll.failed > 0).then(|| {
         format!(
             "{} of {} bots were home, {} stopped early",
             roll.home.min(load.bots),
@@ -324,6 +371,9 @@ async fn run_in(options: &RunOptions, dir: &Path) -> Result<RunReport, String> {
             roll.failed
         )
     });
+    let unplayed = shortfall.is_some();
+    let reasons: Vec<String> = shortfall.into_iter().chain(dropped).collect();
+    let incomplete = (!reasons.is_empty()).then(|| reasons.join("; "));
     if let Some(why) = &incomplete {
         eprintln!("[bench] incomplete run, left out of comparisons: {why}");
     }
@@ -339,7 +389,25 @@ async fn run_in(options: &RunOptions, dir: &Path) -> Result<RunReport, String> {
         metrics: set.0,
         notes,
         incomplete,
+        unplayed,
     })
+}
+
+/// The report of a run that measured nothing, and `why`.
+fn unplayed(options: &RunOptions, why: String) -> RunReport {
+    RunReport {
+        schema: REPORT_SCHEMA,
+        label: options.label.clone(),
+        scenario: options.scenario.name.clone(),
+        bots_planned: options.scenario.load.bots,
+        bots_in_world: 0,
+        measured_s: 0.0,
+        started_unix_ms: unix_ms(),
+        metrics: MetricSet::default().0,
+        notes: Vec::new(),
+        incomplete: Some(why),
+        unplayed: true,
+    }
 }
 
 #[allow(clippy::cast_precision_loss)]
@@ -380,9 +448,10 @@ fn shard_window(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use uo_world::{ShardConfig, ShardMetrics, spawn_shard};
+    use uo_types::{Facet, Point3D};
+    use uo_world::{LabyrinthPlaza, ShardConfig, ShardMetrics, spawn_shard};
 
-    use crate::scenario::LoadSection;
+    use crate::scenario::{LoadSection, PortalSection};
 
     #[test]
     fn the_window_is_bracketed_by_snapshots() -> Result<(), String> {
@@ -412,26 +481,18 @@ mod tests {
         Ok(())
     }
 
-    /// Three bots against an in-process shard: they log in as guests, reach home and time
-    /// moves and pings during a short window.
-    #[tokio::test]
-    async fn bots_reach_steady_state_and_measure() -> Result<(), String> {
-        let shard = spawn_shard(ShardConfig::for_bind(SocketAddr::from((
-            Ipv4Addr::LOCALHOST,
-            0,
-        ))))
-        .await
-        .map_err(|e| format!("spawn_shard: {e}"))?;
+    /// Bots of `load` against an in-process shard of `config`: they log in as guests, settle,
+    /// and are measured for `window`. Returns what they saw.
+    async fn drive(
+        config: ShardConfig,
+        load: LoadSection,
+        portals: Option<PortalSection>,
+        window: Duration,
+    ) -> Result<BotStats, String> {
+        let shard = spawn_shard(config)
+            .await
+            .map_err(|e| format!("spawn_shard: {e}"))?;
         let server = shard.local_addr;
-        let load = LoadSection {
-            bots: 3,
-            spread: 3,
-            wander: 2,
-            move_interval_ms: 100,
-            ping_interval_ms: 100,
-            speech_interval_ms: 150,
-            ..LoadSection::default()
-        };
         let (phase_tx, phase_rx) = watch::channel(Phase::Warmup);
         let (events_tx, mut events_rx) = mpsc::unbounded_channel();
         let spawn = (DEFAULT_SPAWN_POS.x, DEFAULT_SPAWN_POS.y);
@@ -443,6 +504,7 @@ mod tests {
                 local_ip: None,
                 home: home_of(index, load.bots, load.spread, spawn),
                 load,
+                portals,
             };
             bots.push(tokio::spawn(run_bot(
                 plan,
@@ -458,9 +520,9 @@ mod tests {
                 .ok_or("event channel closed")?;
             roll.apply(event);
         }
-        assert_eq!(roll.home, 3, "{roll:?}");
+        assert_eq!(roll.home, load.bots, "{roll:?}");
         phase_tx.send(Phase::Measure).map_err(|e| e.to_string())?;
-        sleep(Duration::from_millis(800)).await;
+        sleep(window).await;
         phase_tx.send(Phase::Stop).map_err(|e| e.to_string())?;
         let mut stats = BotStats::default();
         for bot in bots {
@@ -470,15 +532,103 @@ mod tests {
             stats.merge(&outcome.stats);
         }
         shard.shutdown_and_wait().await;
+        Ok(stats)
+    }
+
+    fn local_config() -> ShardConfig {
+        ShardConfig::for_bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
+    }
+
+    /// Three bots log in as guests, reach home and time moves and pings during a short window.
+    #[tokio::test]
+    async fn bots_reach_steady_state_and_measure() -> Result<(), String> {
+        let load = LoadSection {
+            bots: 3,
+            spread: 3,
+            wander: 2,
+            move_interval_ms: 100,
+            ping_interval_ms: 100,
+            speech_interval_ms: 150,
+            ..LoadSection::default()
+        };
+        let stats = drive(local_config(), load, None, Duration::from_millis(800)).await?;
         assert_eq!(stats.bots, 3);
         assert!(stats.move_rtt_us.count() > 5, "{stats:?}");
         assert!(stats.ping_rtt_us.count() > 5, "{stats:?}");
         assert!(stats.speech_rtt_us.count() > 0, "{stats:?}");
         assert!(stats.rx_bytes > 0);
         assert_eq!(stats.login_us.count(), 3);
+        assert_eq!(stats.blue_crossings + stats.red_crossings, 0);
         let mut set = MetricSet::default();
         put_bots(&mut set, &stats, 0.8);
         assert!(set.0.contains_key("bots.move_rtt.p99"));
         Ok(())
+    }
+
+    /// The bundled plaza's portals, asking for one crossing through each.
+    const PORTALS: PortalSection = PortalSection {
+        blue: (DEFAULT_SPAWN_POS.x - 3, DEFAULT_SPAWN_POS.y),
+        red: (DEFAULT_SPAWN_POS.x + 3, DEFAULT_SPAWN_POS.y),
+        min_crossings: 1,
+    };
+    const QUICK_WALKERS: LoadSection = LoadSection {
+        bots: 4,
+        login_interval_ms: 0,
+        spread: 1,
+        wander: 1,
+        move_interval_ms: 20,
+        running: false,
+        ping_interval_ms: 0,
+        speech_interval_ms: 0,
+    };
+
+    /// Four bots on a plaza whose cycle takes two seconds go down through the portal of each,
+    /// come back with the floor's end, and are counted.
+    #[tokio::test]
+    async fn bots_go_down_through_both_portals_and_come_back() -> Result<(), String> {
+        let mut config = local_config();
+        config.tick_interval = Duration::from_millis(10);
+        config.labyrinth = Some(LabyrinthPlaza {
+            facet: Facet::Felucca,
+            blue_at: Point3D::new(PORTALS.blue.0, PORTALS.blue.1, DEFAULT_SPAWN_POS.z),
+            red_at: Point3D::new(PORTALS.red.0, PORTALS.red.1, DEFAULT_SPAWN_POS.z),
+        });
+        config.labyrinth_hurry = Some(50);
+        let stats = drive(config, QUICK_WALKERS, Some(PORTALS), Duration::from_secs(5)).await?;
+        let (blue, red) = (stats.blue_crossings, stats.red_crossings);
+        assert_eq!(PORTALS.shortfall(blue, red), None, "{stats:?}");
+        assert!(stats.expulsions > 0, "{stats:?}");
+        assert!(stats.crossing_us.count() > 0, "{stats:?}");
+        Ok(())
+    }
+
+    /// The same bots where no portal ever opens: nobody crosses, and the run says so.
+    #[tokio::test]
+    async fn bots_with_no_portal_to_take_are_a_shortfall() -> Result<(), String> {
+        let stats = drive(
+            local_config(),
+            QUICK_WALKERS,
+            Some(PORTALS),
+            Duration::from_secs(1),
+        )
+        .await?;
+        assert!(stats.moves_sent > 0, "they walked all the same: {stats:?}");
+        assert!(
+            PORTALS
+                .shortfall(stats.blue_crossings, stats.red_crossings)
+                .is_some()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_config_is_told_from_a_crash() {
+        let refused = "error: config: /x/a.server.toml: TOML parse error at line 3, column 1\n  |\n3 | labyrinth_hurry = 300\n  | ^^^^^^^^^^^^^^^\nunknown field `labyrinth_hurry`, expected one of `name`, `ip`\n\n";
+        assert_eq!(
+            config_refusal(refused).as_deref(),
+            Some("unknown field `labyrinth_hurry`")
+        );
+        assert_eq!(config_refusal("thread 'main' panicked at src/x.rs"), None);
+        assert_eq!(config_refusal(""), None);
     }
 }

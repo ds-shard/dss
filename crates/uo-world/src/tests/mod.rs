@@ -14,6 +14,7 @@ mod filling;
 mod floor1;
 mod fragment;
 mod healing;
+mod hurry;
 mod inn_temple;
 mod items;
 mod knockout;
