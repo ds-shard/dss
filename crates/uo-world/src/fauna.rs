@@ -1,0 +1,199 @@
+//! The tamable fauna of Rafdonia's wild ring (RFC-0033 §1, Phase 2): herds of horses, llamas
+//! and forest ostards to tame and ride (RFC-0032), and pack horses and pack llamas, beasts of
+//! burden for the stones and the loot an explorer brings back.
+//!
+//! Each herd grazes in the wild ring past one of the city's sides: east, north, west and south
+//! of the plaza, a little way out from the first wild tile, so a new explorer meets them by
+//! walking out of a gate. The creatures are ModernUO's (hits, attributes and damage at the
+//! middle of their ranges); the herds, their sizes and their places are provisional.
+
+use uo_data::rafdonia::Zone;
+use uo_data::{BlockPos, RafdoniaTerrain, TerrainSource};
+use uo_ecsr::{CreatureStats, DamageRange, Stats, Temper};
+use uo_types::{Facet, Point3D};
+
+use crate::creatures::CreatureSpawn;
+
+/// How far past the first wild tile a herd grazes, when the ring is that wide.
+const INTO_THE_WILD: u16 = 12;
+/// How far a herd roams from its home.
+const HERD_RANGE: u8 = 8;
+/// How far from the plaza a search for the wild ring gives up.
+const SEARCH: u16 = 1_200;
+
+/// One herd: its creature, how many, and which side of the city it grazes on.
+struct Herd {
+    name: &'static str,
+    body: u16,
+    count: u16,
+    side: (i32, i32),
+    hits: u16,
+    stats: [u16; 3],
+    damage: [u16; 2],
+}
+
+/// The herds of the wild ring (provisional counts and places).
+const HERDS: [Herd; 5] = [
+    Herd {
+        name: "a horse",
+        body: 0x00C8,
+        count: 4,
+        side: (1, 0),
+        hits: 36,
+        stats: [60, 65, 8],
+        damage: [3, 4],
+    },
+    Herd {
+        name: "a llama",
+        body: 0x00DC,
+        count: 3,
+        side: (0, -1),
+        hits: 21,
+        stats: [35, 45, 23],
+        damage: [3, 5],
+    },
+    Herd {
+        name: "a forest ostard",
+        body: 0x00DA,
+        count: 2,
+        side: (-1, 0),
+        hits: 80,
+        stats: [132, 65, 8],
+        damage: [8, 14],
+    },
+    Herd {
+        name: "a pack horse",
+        body: 0x0123,
+        count: 2,
+        side: (0, 1),
+        hits: 70,
+        stats: [82, 45, 8],
+        damage: [5, 11],
+    },
+    Herd {
+        name: "a pack llama",
+        body: 0x0124,
+        count: 2,
+        side: (0, 1),
+        hits: 50,
+        stats: [66, 45, 23],
+        damage: [2, 6],
+    },
+];
+
+/// The spawn rules of Rafdonia's tamable herds, on facet 0. A side of the city whose ring the
+/// search does not reach gets no herd.
+#[must_use]
+pub fn rafdonia_fauna(island: &RafdoniaTerrain) -> Vec<CreatureSpawn> {
+    let plaza = island.plaza();
+    HERDS
+        .iter()
+        .filter_map(|herd| {
+            let home = grazing(island, plaza, herd.side)?;
+            Some(CreatureSpawn {
+                name: herd.name.to_string(),
+                body: herd.body,
+                hue: 0,
+                temper: Temper::Calm,
+                facet: Facet::Felucca,
+                home,
+                range: HERD_RANGE,
+                count: herd.count,
+                loot: Vec::new(),
+                stats: Some(CreatureStats {
+                    hits: herd.hits,
+                    stats: Stats {
+                        str_val: herd.stats[0],
+                        dex_val: herd.stats[1],
+                        int_val: herd.stats[2],
+                    },
+                    damage: DamageRange {
+                        min: herd.damage[0],
+                        max: herd.damage[1],
+                    },
+                    skills: Vec::new(),
+                }),
+                poison: None,
+            })
+        })
+        .collect()
+}
+
+/// Where a herd on `side` of the plaza grazes: a clear [`Zone::Wild`] tile (no tree, boulder
+/// or ruin static on it) around [`INTO_THE_WILD`] tiles past the first wild tile on that line,
+/// falling back to the nearest clear wild tile between there and the wall.
+fn grazing(island: &RafdoniaTerrain, plaza: Point3D, side: (i32, i32)) -> Option<Point3D> {
+    let at = |step: u16| {
+        let x = i32::from(plaza.x) + side.0 * i32::from(step);
+        let y = i32::from(plaza.y) + side.1 * i32::from(step);
+        Some((u16::try_from(x).ok()?, u16::try_from(y).ok()?))
+    };
+    let clear = |(x, y): (u16, u16)| {
+        if island.zone(x, y) != Zone::Wild {
+            return false;
+        }
+        let Ok(statics) = island.static_block(BlockPos::new(x / 8, y / 8)) else {
+            return false;
+        };
+        let (lx, ly) = ((x % 8) as u8, (y % 8) as u8);
+        !statics.iter().any(|s| s.x == lx && s.y == ly)
+    };
+    let first =
+        (1..SEARCH).find(|&step| at(step).is_some_and(|(x, y)| island.zone(x, y) == Zone::Wild))?;
+    let deep = first + INTO_THE_WILD;
+    let pick = (first..=deep)
+        .rev()
+        .find_map(|step| at(step).filter(|&tile| clear(tile)))
+        .or_else(|| {
+            (deep + 1..=deep + INTO_THE_WILD).find_map(|step| at(step).filter(|&tile| clear(tile)))
+        });
+    let (x, y) = pick?;
+    Some(Point3D::new(x, y, 0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_herd_grazes_in_the_wild_ring_on_its_side_of_the_city() -> Result<(), String> {
+        let (width, height) = Facet::Felucca.dimensions();
+        let island = RafdoniaTerrain::new(0x5EED, width, height).map_err(|e| e.to_string())?;
+        let herds = rafdonia_fauna(&island);
+        assert_eq!(herds.len(), HERDS.len(), "every side reaches the ring");
+        let plaza = island.plaza();
+        for herd in &herds {
+            assert_eq!(
+                island.zone(herd.home.x, herd.home.y),
+                Zone::Wild,
+                "{}",
+                herd.name
+            );
+            assert_eq!(herd.facet, Facet::Felucca);
+            assert_eq!(herd.temper, Temper::Calm);
+            assert!(
+                herd.home.chebyshev_distance(plaza) > 10,
+                "{} is out of the city",
+                herd.name
+            );
+            assert!(
+                crate::taming::min_skill(herd.body).is_some(),
+                "{} can be tamed",
+                herd.name
+            );
+            let statics = island
+                .static_block(BlockPos::new(herd.home.x / 8, herd.home.y / 8))
+                .map_err(|e| e.to_string())?;
+            assert!(
+                !statics
+                    .iter()
+                    .any(|s| s.x == (herd.home.x % 8) as u8 && s.y == (herd.home.y % 8) as u8),
+                "{} stands on a clear tile",
+                herd.name
+            );
+        }
+        let east = herds.iter().find(|h| h.name == "a horse").ok_or("horses")?;
+        assert!(east.home.x > plaza.x && east.home.y == plaza.y);
+        Ok(())
+    }
+}
