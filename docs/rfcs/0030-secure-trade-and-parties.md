@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-19; proposed 2026-12-18)
 - **Amends:** [RFC-0016](0016-names-paperdolls-status.md) §4 and invariant 2 (party members see each other's real hits)
-- **Amended by:** [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §2 and §3 (§1: both players may open an offered container; a knocked-out player does not trade)
+- **Amended by:** [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §2 and §3 (§1: both players may open an offered container; a knocked-out player does not trade; §3: a party loots the corpse of a member who lets it, and sees its members' stamina and mana)
 - **Owner:** `uo-world` (trade windows, `trade.rs`; parties, `party.rs`), `uo-ecsr` (`GameCommand::Trade`), `uo-protocol` (`0x6F` and `0xBF` sub `0x06` both ways), `uo-db` (`CommandKind` 250)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0025 (backpack weight limit), RFC-0026 (gold)
 
@@ -57,6 +57,8 @@ A party is the shard's, as an open trade is: nothing saves or logs it, so it cha
 
 **Shared health bars.** Members see each other's real hits, wherever they are, where anyone else sees hits out of 25 (RFC-0016): every `0xA1` of a member's hits also goes to the rest of its party, exact, and a status bar (`0x11`) of a member asked for by another is exact. On joining, the newcomer and each member get each other's bar.
 
+> Amended by [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §3: stamina (`0xA3`) and mana (`0xA2`) go to the party as hits do, and the loot switch below is kept for each member while it stays in the party. It starts off. While it is on, the law weighs no crime when the party loots that member's corpse.
+
 Loot rights (client sub-command 6) are read and ignored: who may loot a person's corpse without committing a crime is the law's to say ([RFC-0027](0027-notoriety-and-guards.md) §3), not the party's.
 
 On the wire, all of it is `0xBF` sub-command `0x06`. From the client: 1 add, 2 remove (a serial; zero or its own to leave), 3 private message (a member and text), 4 public message (text), 6 loot rights, 8 accept and 9 decline (the leader), text in big-endian UTF-16 ending in a zero. From the shard: 1 the member list (count and serials), 2 a removal (the one removed, then the count and serials of who remains, none on a disband), 3 a private and 4 a public message (the sender and the text), 7 an invitation (the leader).
@@ -77,8 +79,9 @@ On the wire, all of it is `0xBF` sub-command `0x06`. From the client: 1 add, 2 r
 
 ## Follow-ups
 
-- Party loot rights, once corpses belong to someone.
-- Shared mana and stamina of party members (`0xA2`, `0xA3`) and the party's map positions, for clients that draw them.
+- ~~Party loot rights, once corpses belong to someone.~~ Done in [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §3.
+- ~~Shared mana and stamina of party members (`0xA2`, `0xA3`).~~ Done in [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §3.
+- The party's map positions, for clients that draw them.
 - The `/accept` and `/decline` typed as speech, for clients that send them as text.
 - Gold and platinum from the bank in the window (`0x6F` actions 3 and 4).
 - Letting the partner open an offered container to look inside.

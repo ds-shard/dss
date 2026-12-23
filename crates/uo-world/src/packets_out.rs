@@ -92,12 +92,23 @@ impl ShardState {
 
     /// `0x6E`: `mobile` plays `animation` once, for everyone who sees it.
     pub(crate) async fn animate(&self, mobile: &MobileSnapshot, animation: bodies::Animation) {
+        self.play_animation(mobile, animation, true).await;
+    }
+
+    /// `0x6E`: `mobile` plays `animation` once, `forward` or from its last frame to its first,
+    /// for everyone who sees it.
+    pub(crate) async fn play_animation(
+        &self,
+        mobile: &MobileSnapshot,
+        animation: bodies::Animation,
+        forward: bool,
+    ) {
         let packet = ServerPacket::MobileAnimation {
             serial: mobile.serial,
             action: animation.action,
             frame_count: animation.frames,
             repeat_count: 1,
-            forward: true,
+            forward,
             repeat: false,
             delay: 0,
         };

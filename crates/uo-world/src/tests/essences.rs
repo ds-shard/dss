@@ -641,7 +641,7 @@ async fn whoever_an_essence_strikes_recovers_and_a_creature_fights_back() -> Res
 #[tokio::test]
 async fn an_essence_cast_slips_bandages_and_ends_hiding() -> Result<(), String> {
     let (mut state, ann, bob) = ann_casting_at_bob().await?;
-    state.bandaging.begin(bob, bob, 50, state.tick);
+    state.bandaging.begin(bob, bob, None, 50, state.tick);
     state
         .apply_command(GameCommand::Hide {
             mobile: ann,

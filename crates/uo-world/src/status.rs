@@ -102,7 +102,7 @@ impl ShardState {
 
     /// `0x34` type `4`: the status bar. The player's own has every detail; another mobile's
     /// has its name and hits out of 25, as ModernUO hides real hits (RFC-0016), but a party
-    /// member's real ones (RFC-0030 §3).
+    /// member's real ones, followed by its stamina and mana (RFC-0030 §3).
     pub(crate) async fn send_status(&mut self, session: SessionId, own: Serial, target: Serial) {
         let Some((_, seen)) = self.visible_to(session, target) else {
             debug!(?session, %target, "0x34 status request for a mobile out of view ignored");
@@ -111,6 +111,7 @@ impl ShardState {
         let Ok(vitals) = self.world.vitals_of(target) else {
             return;
         };
+        let together = self.parties.together(own, target);
         let packet = if target == own {
             let stats = self
                 .world
@@ -137,7 +138,7 @@ impl ShardState {
                 )),
             }
         } else {
-            let (hits, hits_max) = if self.parties.together(own, target) {
+            let (hits, hits_max) = if together {
                 (vitals.hits, vitals.hits_max)
             } else {
                 hidden_hits(vitals.hits, vitals.hits_max)
@@ -152,6 +153,9 @@ impl ShardState {
             }
         };
         self.send_packet(session, packet).await;
+        if together {
+            self.send_party_pools(session, target).await;
+        }
     }
 
     /// `0x09`: the name of a mobile in view, over its head, in its notoriety color.
