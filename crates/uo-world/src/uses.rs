@@ -34,6 +34,9 @@ use crate::{doors, moongates};
 pub(crate) const USE_REACH: u16 = 1;
 /// Sound of a bandage that heals (ModernUO `0x57`).
 const BANDAGE_SOUND: u16 = 0x57;
+/// What a healer hears of a patient that lies knocked out. Provisional (RFC-0043 §3): the
+/// rescue of a fallen companion is still to come (#235).
+pub(crate) const NO_BANDAGE_FOR_THE_FALLEN: &str = "Bandages do nothing for someone knocked out.";
 /// Hue of the shard's own messages to a player (the client's default system gray).
 const MESSAGE_HUE: u16 = 0x03B2;
 /// Item type of clean bandages, defined by the shard when it gives a new healer its own.
@@ -176,6 +179,11 @@ impl ShardState {
         };
         if self.world.dead(own).is_some() {
             self.tell(session, "You cannot do that while you are dead.")
+                .await;
+            return true;
+        }
+        if self.world.downed(own).is_some() {
+            self.tell(session, "You cannot do that while you are knocked out.")
                 .await;
             return true;
         }
@@ -444,8 +452,8 @@ impl ShardState {
     }
 
     /// The player picked whom to bandage with `bandage`: the bandage must still be in reach,
-    /// the patient a living, hurt mobile within [`healing::BANDAGE_RANGE`]. Then one bandage
-    /// is used up and the work begins.
+    /// the patient a living, hurt mobile within [`healing::BANDAGE_RANGE`], and neither of the
+    /// two knocked out. Then one bandage is used up and the work begins.
     pub(crate) async fn bandage_target(
         &mut self,
         session: SessionId,
@@ -461,6 +469,11 @@ impl ShardState {
             return;
         };
         if self.world.dead(healer).is_some() {
+            return;
+        }
+        if self.world.downed(healer).is_some() {
+            self.tell(session, "You cannot do that while you are knocked out.")
+                .await;
             return;
         }
         if self
@@ -485,6 +498,10 @@ impl ShardState {
         }
         if self.world.dead(patient).is_some() {
             self.tell(session, "You cannot heal that.").await;
+            return;
+        }
+        if self.world.downed(patient).is_some() {
+            self.tell(session, NO_BANDAGE_FOR_THE_FALLEN).await;
             return;
         }
         let vitals = self.world.vitals_of(patient).unwrap_or_default();
@@ -575,8 +592,9 @@ impl ShardState {
     }
 
     /// Finishes the bandages done this tick: the healer must be alive and the patient alive and
-    /// within reach; a patient already healed is told so with no skill check. Otherwise the
-    /// roll heals (`Restore`) and both of the healer's skills are checked for a gain.
+    /// within reach, neither of them knocked out; a patient already healed is told so with no
+    /// skill check. Otherwise the roll heals (`Restore`) and both of the healer's skills are
+    /// checked for a gain.
     pub(crate) async fn run_bandages(&mut self) {
         let tick = self.tick;
         for (healer, work) in self.bandaging.due(tick) {
@@ -590,6 +608,16 @@ impl ShardState {
                     self.tell(
                         session,
                         "You were unable to finish your work before you died.",
+                    )
+                    .await;
+                }
+                continue;
+            }
+            if self.world.downed(healer).is_some() {
+                if let Some(session) = session {
+                    self.tell(
+                        session,
+                        "You were unable to finish your work before you were knocked out.",
                     )
                     .await;
                 }
@@ -609,6 +637,12 @@ impl ShardState {
             if self.world.dead(work.patient).is_some() {
                 if let Some(session) = session {
                     self.tell(session, "You cannot heal that.").await;
+                }
+                continue;
+            }
+            if self.world.downed(work.patient).is_some() {
+                if let Some(session) = session {
+                    self.tell(session, NO_BANDAGE_FOR_THE_FALLEN).await;
                 }
                 continue;
             }

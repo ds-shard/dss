@@ -454,7 +454,7 @@ pub enum GameCommand {
     },
     /// A mobile gets back hits, stamina and mana with time (regeneration, RFC-0023 §7). The
     /// regeneration planner times the gains; the command carries them, each capped at its
-    /// pool's max. Refused for a ghost.
+    /// pool's max. Refused for a ghost or someone knocked out.
     Regenerate {
         /// Who regenerates.
         mobile: Serial,
@@ -509,7 +509,7 @@ pub enum GameCommand {
     },
     /// `actor` takes the poison out of `mobile`: a cure potion, a bandage, the poison wearing
     /// off by itself (`actor` is `mobile`). The shard rolled whether the cure works. Refused
-    /// when `mobile` is not poisoned or `actor` is a ghost.
+    /// when `mobile` is not poisoned or `actor` is a ghost or knocked out.
     CurePoison {
         /// Who cures.
         actor: Serial,
@@ -644,7 +644,7 @@ pub enum GameCommand {
         /// Where it arrives.
         dest_pos: Point3D,
     },
-    /// The floor on `facet` closes now: every character on it goes to `to_pos` on
+    /// The floor on `facet` closes now: every player on it goes to `to_pos` on
     /// `to_facet` and leaves the cycle; the first floor's close ends the cycle (RFC-0033
     /// §2.2). Refused before the floor's expulsion tick.
     ExpelFloor {
@@ -657,7 +657,8 @@ pub enum GameCommand {
     },
     /// The explorer `explorer` offers `cost_stones` magic stones (the units `paid`) at the
     /// floor's monument and a rift opens at `at` (RFC-0033 §1). Refused outside the running
-    /// cycle or a floor, while a rift stands open, or when `paid` is not exactly the cost.
+    /// cycle or a floor, while a rift stands open, or when `paid` is not exactly the cost. The
+    /// way out of the last rift goes (RFC-0043 §6).
     OpenRift {
         /// Who offers.
         explorer: Serial,
@@ -672,6 +673,17 @@ pub enum GameCommand {
     CloseRift {
         /// The rift.
         portal: Serial,
+    },
+    /// The way out of the rift whose guardian fell opens on the floor on `facet` (RFC-0043 §6):
+    /// a portal at `at`, and at `far_end` its other end, which lets nobody in. Refused outside
+    /// a running cycle or a floor, and while a rift stands open.
+    OpenRiftExit {
+        /// The floor.
+        facet: Facet,
+        /// Where the way out stands, inside the rift's place.
+        at: Point3D,
+        /// Where its other end stands.
+        far_end: Point3D,
     },
     /// Defines essence kind `name`, the prefab its drops share (RFC-0033 §3.1). Refused for a
     /// bad name or grade.
@@ -837,8 +849,8 @@ pub enum GameCommand {
     },
     /// `patient` gets back hits, stamina and mana from something `actor` did: a bandage
     /// applied, a potion drunk (basic parity front 8). The shard rolled the amounts; the command
-    /// carries them, each capped at its pool's max, so a replay never rolls. Refused for a
-    /// ghost.
+    /// carries them, each capped at its pool's max, so a replay never rolls. Refused when
+    /// either is a ghost or knocked out.
     Restore {
         /// Who heals: the healer, or the drinker for a potion.
         actor: Serial,
@@ -853,7 +865,7 @@ pub enum GameCommand {
     },
     /// `mobile` eats one unit of `item` (basic parity front 8): it is `fill` less hungry, up
     /// to full, and gets `stam` stamina back. The shard knows how filling the food is and
-    /// rolled the stamina; refused for a ghost or a mobile already full.
+    /// rolled the stamina; refused for a ghost, someone knocked out or a mobile already full.
     Eat {
         /// Who eats.
         mobile: Serial,
@@ -1434,7 +1446,7 @@ impl GameCommand {
             Self::PayTax { resident, .. } => Some(*resident),
             Self::EnterPortal { mobile, .. } => Some(*mobile),
             Self::OpenRift { explorer, .. } => Some(*explorer),
-            Self::CloseRift { .. } => None,
+            Self::CloseRift { .. } | Self::OpenRiftExit { .. } => None,
             Self::SetSocialRelation { subject, .. }
             | Self::RemoveSocialRelation { subject, .. } => {
                 if subject.is_mobile() {

@@ -362,9 +362,13 @@ impl ShardState {
         let watching = self.sessions_seeing(origin);
 
         // Weighed before it lands, as a swing is: a creature struck dead is gone, and its
-        // master's loss with it.
+        // master's loss with it. A cast about to be refused (its essence taken out during the
+        // wind-up, its target out of range) is no attack.
         if let Some(target) = cast.target
-            && self.world.essence_can_reach(target)
+            && self
+                .world
+                .check_essence_cast(explorer, cast.essence, cast.active_slot, cast.target)
+                .is_ok()
         {
             self.harm(explorer, target).await;
         }

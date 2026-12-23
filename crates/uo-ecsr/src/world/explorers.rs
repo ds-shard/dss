@@ -801,6 +801,15 @@ impl EcsrWorld {
         Ok(id)
     }
 
+    /// A mobile that is not knocked out, alive or dead.
+    pub(super) fn require_awake(&self, mobile: Serial) -> Result<Entity, EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        if self.downed(mobile).is_some() {
+            return Err(DungeonRefusal::Downed(mobile).into());
+        }
+        Ok(id)
+    }
+
     /// A mobile that can still earn: anything but dead for good.
     fn require_earning(&self, mobile: Serial) -> Result<Entity, EcsrError> {
         let id = self.require_mobile(mobile)?;
@@ -1186,6 +1195,26 @@ mod tests {
             ),
             DungeonRefusal::Permadead(ann)
         );
+    }
+
+    #[test]
+    fn nothing_comes_back_to_the_fallen_until_it_wakes() {
+        let (mut world, mobiles) = world_with(&["Ann"]);
+        let ann = mobiles[0];
+        world.set_hits(ann, 0).expect("no hits");
+        world
+            .knock_out(ann, None, 100, 100 + DOWNED_TICKS)
+            .expect("falls");
+        let fallen = world.vitals_of(ann).expect("vitals");
+        assert_eq!(
+            refusal(world.regenerate(ann, 5, 5, 5).expect_err("down")),
+            DungeonRefusal::Downed(ann)
+        );
+        assert_eq!(world.vitals_of(ann), Ok(fallen));
+        world
+            .revive_downed(ann, ann, 100 + DOWNED_TICKS)
+            .expect("wakes");
+        assert_eq!(world.regenerate(ann, 5, 0, 0).expect("awake").hits, 6);
     }
 
     #[test]

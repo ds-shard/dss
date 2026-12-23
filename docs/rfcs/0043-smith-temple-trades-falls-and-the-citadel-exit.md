@@ -16,6 +16,8 @@ O dono respondeu em 2026-12-22 às perguntas de jogo que travavam #269, #273 e #
    - Provisório: o explorador diz "remove" a até 4 tiles de um sacerdote e ouve o preço e o que pode ser tirado. A essência só sai quando ele diz também o número que usa para conjurá-la ("remove 0"), para ninguém a perder por uma palavra solta.
 2. **Um recipiente oferecido numa troca pode ser aberto pelos dois.** O duplo clique de qualquer um dos dois mostra a ambos o que há nele, e em um recipiente dentro dele. Continua valendo que só o dono tira algo de lá, que nada ali pode ser usado, e que uma mudança lá dentro limpa as duas caixas de aceite.
 3. **Qualquer ponto de vida zerado é desmaio.** Um explorador que chega a 0 cai como na RFC-0033 §6, seja a causa um golpe, veneno ou outra: gasta uma carga e fica `Downed`, ou, sem carga, morre de vez. Quem desmaia deixa de estar envenenado. Quem o envenenou, se for conhecido, é a causa da queda.
+   - Provisório: enquanto está desmaiado, o explorador não recupera vida, vigor nem mana, não usa bandagem, poção nem comida, e nenhum golpe, conjuração ou cura o atinge. Só a execução, um resgate ou o relógio mudam isso.
+   - Provisório: ninguém o cura com bandagem. O resgate por um companheiro, que a RFC-0033 §7 prevê com bandagem, ainda não existe no jogo (#235); até lá, só o relógio o acorda, com 1 ponto de vida.
 4. **O ferreiro conserta.** Um morador com o papel `blacksmith` devolve toda a integridade a uma peça de metal gasta que o jogador veste ou carrega. O que já quebrou não volta.
    - Provisório: o jogador diz "repair" a até 4 tiles dele e escolhe a peça com o cursor.
    - Provisório: custa 1 Pedra Mágica por 50 pontos de integridade devolvidos, arredondado para cima (aço inteiro 7, mitril 19).

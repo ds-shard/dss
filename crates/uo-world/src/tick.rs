@@ -110,6 +110,18 @@ impl ShardState {
         } else {
             Vec::new()
         };
+        // Every test of a shard that records facts checks what `execute` promises. A step may
+        // turn its mobile before the world refuses it.
+        #[cfg(test)]
+        assert!(
+            result.is_ok()
+                || facts.is_empty()
+                || matches!(
+                    command,
+                    GameCommand::Move { .. } | GameCommand::MindAct { .. }
+                ),
+            "{command:?} changed the world and was refused: {facts:?}"
+        );
         if self.db.is_none() {
             return result;
         }
@@ -216,7 +228,6 @@ impl ShardState {
         self.run_essence_casts().await;
         self.run_rests().await;
         self.run_labyrinth().await;
-        self.run_citadel().await;
         self.metrics.lap("combat", &mut lap);
         self.run_regen().await;
         self.metrics.lap("regen", &mut lap);
