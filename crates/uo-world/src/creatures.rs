@@ -11,6 +11,9 @@
 //! is still deterministic for a given world and tick, because its only randomness is a hash of
 //! the creature's serial and the tick.
 //!
+//! The spawner leaves the Labyrinth's first floor alone: its creatures rise with each cycle, and
+//! its dead stay dead until the next (RFC-0043 §5, `floor1.rs`).
+//!
 //! Reflexes (RFC-0020) are the first wake-ups of RFC-0018 §2: when a player and a timid
 //! creature come within [`FLEE_RANGE`] of each other, the shard marks the creature in the
 //! planner's wake queue ([`Wander::startle`]); the next tick the planner serves the wake by
@@ -20,12 +23,14 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use crate::state::ShardState;
-use crate::{npcs, pets};
+use crate::{floor1, npcs, pets};
 use uo_data::ClientData;
 use uo_ecsr::{Creature, CreatureStats, EcsrWorld, GameCommand, Temper};
 use uo_types::{Direction, Facet, Point3D, Serial};
 
-/// A spawn rule: keep `count` creatures of one kind wandering within `range` tiles of `home`.
+/// A spawn rule: keep `count` creatures of one kind wandering within `range` tiles of `home`. On
+/// the Labyrinth's first floor they rise `count` strong with each cycle instead, and none comes
+/// back before the next (RFC-0043 §5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreatureSpawn {
     /// Name shown when one is clicked (`"a rabbit"`).
@@ -496,10 +501,10 @@ pub(crate) fn step_commands(world: &EcsrWorld, step: Step) -> Vec<GameCommand> {
 ///
 /// At most [`MAX_SPAWNS_PER_TICK`] commands come back; the second value is `true` when rules
 /// are still short after them, so the shard calls again on the next tick.
-pub(crate) fn spawn_commands(
+pub(crate) fn spawn_commands<'a>(
     world: &EcsrWorld,
     terrain: Option<&ClientData>,
-    rules: &[CreatureSpawn],
+    rules: impl IntoIterator<Item = &'a CreatureSpawn>,
     tick: u64,
 ) -> (Vec<GameCommand>, bool) {
     let living: Vec<_> = world
@@ -519,23 +524,10 @@ pub(crate) fn spawn_commands(
         })
         .collect();
     let mut commands = Vec::new();
-    for (index, rule) in rules.iter().enumerate() {
-        if let Some(data) = terrain
-            && !matches!(
-                data.top_z(rule.facet, rule.home.x, rule.home.y),
-                Ok(Some(_))
-            )
-        {
-            tracing::warn!(
-                creature = %rule.name,
-                facet = ?rule.facet,
-                x = rule.home.x,
-                y = rule.home.y,
-                "creature home has no place to stand; nothing spawned"
-            );
+    for (index, rule) in rules.into_iter().enumerate() {
+        let Some(home) = standable_home(terrain, rule) else {
             continue;
-        }
-        let home = snapped(terrain, rule.facet, rule.home);
+        };
         let alive = living
             .iter()
             .filter(|(at, temper, facet, name, body)| {
@@ -551,32 +543,67 @@ pub(crate) fn spawn_commands(
                 return (commands, true);
             }
             let seed = mix(mix(tick) ^ ((index as u64) << 32) ^ k as u64);
-            let candidate = snapped(
-                terrain,
-                rule.facet,
-                offset(home, rule.range, rule.facet, seed),
-            );
-            let at = match terrain {
-                Some(data) => match data.find_path(rule.facet, home, candidate, SPAWN_PATH_NODES) {
-                    Ok(Some(_)) => candidate,
-                    _ => home,
-                },
-                None => candidate,
-            };
-            commands.push(GameCommand::SpawnCreature {
-                name: rule.name.clone(),
-                body: rule.body,
-                hue: rule.hue,
-                facet: rule.facet,
-                at,
-                home,
-                range: rule.range,
-                temper: rule.temper,
-                stats: rule.stats.clone(),
-            });
+            commands.push(birth(terrain, rule, home, seed));
         }
     }
     (commands, false)
+}
+
+/// The home of `rule`, Z-snapped to terrain, or `None`, reported, when it has no place to stand.
+pub(crate) fn standable_home(
+    terrain: Option<&ClientData>,
+    rule: &CreatureSpawn,
+) -> Option<Point3D> {
+    if let Some(data) = terrain
+        && !matches!(
+            data.top_z(rule.facet, rule.home.x, rule.home.y),
+            Ok(Some(_))
+        )
+    {
+        tracing::warn!(
+            creature = %rule.name,
+            facet = ?rule.facet,
+            x = rule.home.x,
+            y = rule.home.y,
+            "creature home has no place to stand; nothing spawned"
+        );
+        return None;
+    }
+    Some(snapped(terrain, rule.facet, rule.home))
+}
+
+/// The [`GameCommand::SpawnCreature`] of one creature of `rule`, whose [`standable_home`] is
+/// `home`: on a tile within the rule's range picked by `seed`, or on the home tile when that
+/// one cannot be walked to from home.
+pub(crate) fn birth(
+    terrain: Option<&ClientData>,
+    rule: &CreatureSpawn,
+    home: Point3D,
+    seed: u64,
+) -> GameCommand {
+    let candidate = snapped(
+        terrain,
+        rule.facet,
+        offset(home, rule.range, rule.facet, seed),
+    );
+    let at = match terrain {
+        Some(data) => match data.find_path(rule.facet, home, candidate, SPAWN_PATH_NODES) {
+            Ok(Some(_)) => candidate,
+            _ => home,
+        },
+        None => candidate,
+    };
+    GameCommand::SpawnCreature {
+        name: rule.name.clone(),
+        body: rule.body,
+        hue: rule.hue,
+        facet: rule.facet,
+        at,
+        home,
+        range: rule.range,
+        temper: rule.temper,
+        stats: rule.stats.clone(),
+    }
 }
 
 /// `pos` with Z on the highest standable surface of its tile, when terrain is loaded and the
@@ -681,8 +708,8 @@ pub(crate) const fn mix(value: u64) -> u64 {
 
 impl ShardState {
     /// Plays the creatures for one tick (RFC-0019): tops the spawn rules up every
-    /// [`SPAWN_PERIOD`] ticks (a few per tick while a rule is short), then takes the
-    /// steps the wander planner has due. Both go through [`Self::apply_command`], so they are
+    /// [`SPAWN_PERIOD`] ticks (a few per tick while a rule is short; the rules of the
+    /// Labyrinth's first floor wait for a cycle, RFC-0043 §5), then takes the steps the wander planner has due. Both go through [`Self::apply_command`], so they are
     /// logged and replayed like a player's, and players in view are shown what changed.
     pub(crate) async fn run_creatures(&mut self) {
         let tick = self.tick;
@@ -699,12 +726,11 @@ impl ShardState {
             }
         }
         if !self.config.creatures.is_empty() && tick >= self.next_spawn_check {
-            let (spawns, more) = spawn_commands(
-                &self.world,
-                terrain.as_deref(),
-                &self.config.creatures,
-                tick,
-            );
+            let rules = &self.config.creatures;
+            let kept = rules
+                .iter()
+                .filter(|rule| !floor1::rises_with_a_cycle(&self.config, rule));
+            let (spawns, more) = spawn_commands(&self.world, terrain.as_deref(), kept, tick);
             self.next_spawn_check = if more { tick + 1 } else { tick + SPAWN_PERIOD };
             for command in spawns {
                 if let Ok(Some(creature)) = self.apply_command(command) {

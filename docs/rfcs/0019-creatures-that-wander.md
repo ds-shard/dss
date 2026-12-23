@@ -1,7 +1,7 @@
 # RFC-0019: Creatures That Spawn and Wander
 
 - **Status:** Accepted (2026-12-12)
-- **Amended by:** [RFC-0020](0020-reflexes.md) §1 and §5 (a creature's `temper`, which a rule counts by; aggressive creatures in the default rules), [RFC-0023](0023-combat-and-death.md) §8 and §11 (loot; hits, stats, damage and skills from the rule), [RFC-0029](0029-poison-and-paralysis.md) §6 (a rule's poison), [RFC-0032](0032-taming-pets-and-mounts.md) §1 and §4 (a creature with a master is not counted by its rule; horses in the default rules)
+- **Amended by:** [RFC-0020](0020-reflexes.md) §1 and §5 (a creature's `temper`, which a rule counts by; aggressive creatures in the default rules), [RFC-0023](0023-combat-and-death.md) §8 and §11 (loot; hits, stats, damage and skills from the rule), [RFC-0029](0029-poison-and-paralysis.md) §6 (a rule's poison), [RFC-0032](0032-taming-pets-and-mounts.md) §1 and §4 (a creature with a master is not counted by its rule; horses in the default rules), [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §5 (§3: a Labyrinth floor's creatures rise only as a cycle starts)
 - **Owner:** `uo-world` (spawn rules, wander planner, announcing moves), `uo-ecsr` (`Creature`, `SpawnCreature`), `uo-db` (storage, `CommandKind` 109), `uo-server` (`[[creatures]]`)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0014 (mobiles in view), the A* of `uo-data` (`ClientData::find_path`)
 
@@ -24,6 +24,8 @@ Until now every mobile in the world was a player's: a guest that lives as long a
 ### 3. Spawn rules
 
 `ShardConfig::creatures` is a list of `CreatureSpawn { name, body, hue, facet, home, range, count, loot, stats }` (`[[creatures]]` tables in `uo-server.toml`; empty by default in `ShardConfig`, while `uo-server` gives a config with no `creatures` key a few rabbits and cats near the birth tile, so a fresh shard has something to fight, RFC-0023, and aggressive skeletons and zombies far from it, RFC-0020 §5). On the first tick after boot and then every `SPAWN_PERIOD` (200 ticks, 10 s), the spawner counts the living creatures of each rule (same home tile, facet, name and body) and spawns the missing ones. Each appears on a tile picked within the rule's range and the facet's edges, Z-snapped to terrain, or on the home tile when the picked one cannot be walked to from home within a small A* budget. A rule whose home tile has no place to stand spawns nothing and logs a warning. At most `MAX_SPAWNS_PER_TICK` (8) creatures appear in one tick; a rule still short after that is topped up on the next tick, so a boot or a large refill never holds up player commands. Changing a rule leaves the creatures of the old rule in the world.
+
+> Amended by [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §5: on a Labyrinth floor the spawner tops nothing up; its creatures rise only as a cycle starts.
 
 > Amended: a rule counts its creatures by home tile, temper, facet, name and body ([RFC-0020](0020-reflexes.md) §1) and leaves out a creature with a master ([RFC-0032](0032-taming-pets-and-mounts.md) §1). A rule may also hold loot and stats ([RFC-0023](0023-combat-and-death.md) §8 and §11) and a poison ([RFC-0029](0029-poison-and-paralysis.md) §6). The default rules have grown with those RFCs.
 

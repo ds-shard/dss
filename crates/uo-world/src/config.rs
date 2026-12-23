@@ -65,7 +65,9 @@ pub struct ShardConfig {
     /// every autosave. `None` keeps everything. Defaults to a week of whole history, then one
     /// checkpoint world per day.
     pub history_retention: Option<Retention>,
-    /// Spawn rules of the creatures the shard plays by itself (RFC-0019). Empty by default.
+    /// Spawn rules of the creatures the shard plays by itself (RFC-0019). Empty by default. With
+    /// [`Self::explorers`] or [`Self::labyrinth`], those on facet 1, the Labyrinth's first floor,
+    /// rise only as a cycle starts (RFC-0043 §5).
     pub creatures: Vec<CreatureSpawn>,
     /// Item types the shard defines (RFC-0021). Empty by default.
     pub item_types: Vec<ItemType>,
@@ -87,10 +89,10 @@ pub struct ShardConfig {
     /// (`tester_box.rs`). `None` by default; [`crate::TESTER_BOX_POS`] puts it by the birth tile.
     pub tester_box: Option<(Facet, Point3D)>,
     /// Whether characters entering the world are enlisted as explorers (RFC-0033 §6): a lethal
-    /// blow knocks one out, with three charges, and the fourth fall is for good. It also keeps
-    /// the Labyrinth's first-floor creatures, whose kills may leave essences (`floor1.rs`,
-    /// provisional numbers). `false` by default, so a character dies and rises at an ankh as
-    /// before (RFC-0023 §6).
+    /// blow knocks one out, with three charges, and the fourth fall is for good. It also gives
+    /// each cycle of [`Self::labyrinth`] the first floor's creatures, whose kills may leave
+    /// essences (`floor1.rs`, provisional numbers). `false` by default, so a character dies and
+    /// rises at an ankh as before (RFC-0023 §6).
     pub explorers: bool,
     /// Where the Labyrinth's portals stand (RFC-0033 §2.2): with it, the shard opens a new
     /// cycle whenever none is running, and a player who steps onto an open portal goes down

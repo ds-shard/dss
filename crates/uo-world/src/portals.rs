@@ -44,12 +44,15 @@ impl ShardState {
     }
 
     /// Opens the next cycle when the shard has a plaza and no cycle runs, shows its portals to
-    /// whoever is near, and tells the players in the world that the Blue portal stands open.
+    /// whoever is near, and tells the players in the world that the Blue portal stands open. What
+    /// the last cycle left loose on the first floor goes, and the floor's creatures rise as the
+    /// cycle begins (RFC-0043 §5).
     pub(crate) async fn run_labyrinth(&mut self) {
         let Some(plaza) = self.config.labyrinth else {
             return;
         };
-        if self.world.active_cycle().is_some() {
+        if let Some((_, cycle)) = self.world.active_cycle() {
+            self.raise_floor1(cycle.start_tick).await;
             return;
         }
         let next = self
@@ -67,6 +70,10 @@ impl ShardState {
             red_at: plaza.red_at,
         });
         if opened.is_ok() {
+            self.clear_floor1().await;
+            if let Some((_, cycle)) = self.world.active_cycle() {
+                self.raise_floor1(cycle.start_tick).await;
+            }
             self.ensure_monument();
             for (gate, _) in self.world.portal_gates() {
                 self.announce_item(gate).await;

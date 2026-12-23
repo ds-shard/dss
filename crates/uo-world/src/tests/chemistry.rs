@@ -369,6 +369,50 @@ async fn a_mark_that_fades_leaves_the_screens() -> Result<(), String> {
     Ok(())
 }
 
+/// RFC-0043 §7: what a fire leaves on the ground shows at once to whoever is there, and only
+/// once however strong it grows. Miasma residue, which spreads and is soon gone, does not.
+#[tokio::test]
+async fn what_a_fire_leaves_on_the_ground_shows_at_once() -> Result<(), String> {
+    let (mut state, mut rx, _, _) = plaza().await?;
+    let deed = lay(&mut state, "parchment", 2)?;
+    burn(&mut state, deed)?;
+    let ground = state.world.ground_item(deed).map_err(|e| e.to_string())?;
+    let (facet, at) = (ground.facet, ground.pos);
+    sent(&mut rx);
+
+    state.run_tick(0.05).await;
+    let shown = sent(&mut rx);
+    let left = state.world.marks_at(facet, at);
+    let kinds: Vec<MarkKind> = left.iter().map(|(_, mark)| mark.mark_kind).collect();
+    assert_eq!(kinds, [MarkKind::Scorch, MarkKind::Ash]);
+    for &(mark, _) in &left {
+        assert!(landed(&shown, ANN, mark).is_some(), "{shown:?}");
+        assert!(landed(&shown, BOB, mark).is_some(), "{shown:?}");
+    }
+
+    let tick = state.tick;
+    let mut place = |kind, decay| {
+        let mark = state
+            .world
+            .place_terrain_mark(facet, at, kind, 1000, tick, decay);
+        mark.map_err(|e| e.to_string())
+    };
+    let miasma = place(MarkKind::MiasmaResidue, 12)?;
+    assert_eq!(
+        place(MarkKind::Ash, 0)?,
+        left[1].0,
+        "the same ash, stronger"
+    );
+    state.run_tick(0.05).await;
+    assert!(state.world.contains(miasma));
+    let shown = sent(&mut rx);
+    let world_items = shown
+        .iter()
+        .filter(|(_, packet)| matches!(packet, ServerPacket::WorldItem { .. }));
+    assert_eq!(world_items.count(), 0, "{shown:?}");
+    Ok(())
+}
+
 /// The cursor lets go of a chest that burns away on it, and what the chest held lies at its
 /// holder's feet.
 #[tokio::test]
