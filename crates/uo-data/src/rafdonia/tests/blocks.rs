@@ -149,6 +149,63 @@ fn every_block_of_six_islands_is_bit_identical() -> Result<(), DataError> {
     })
 }
 
+/// Blocks are generated whole and [`RafdoniaTerrain::zone`] answers for one tile: the two
+/// must agree on every tile.
+pub(super) fn assert_block_matches_its_zones(
+    terrain: &RafdoniaTerrain,
+    pos: BlockPos,
+) -> Result<(), DataError> {
+    let (ox, oy) = pos.origin();
+    let (w, n, e, s) = terrain.plaza_bounds();
+    let mut statics = terrain.static_block(pos)?.into_iter().peekable();
+    for (index, cell) in (0u16..).zip(terrain.land_block(pos)?.cells) {
+        let (x, y) = (ox + index % 8, oy + index / 8);
+        let (lx, ly) = terrain.local(x, y);
+        let plaza = (w..=e).contains(&x) && (n..=s).contains(&y);
+        let ground: &[&[u16; 4]] = match terrain.base_zone(lx, ly) {
+            Zone::Sea | Zone::Canal => &[&palette::WATER],
+            Zone::Shore => &[&palette::SAND],
+            Zone::Miasma => &[&palette::ASH],
+            Zone::Wild => &[&palette::DIRT, &palette::GRASS, &palette::FOREST],
+            Zone::District(_) if plaza => &[&palette::FLAGSTONE],
+            Zone::District(_) | Zone::Wall | Zone::Bridge => &[&palette::COBBLES],
+        };
+        assert!(
+            ground.iter().any(|ids| ids.contains(&cell.id)),
+            "({x}, {y}): {cell:?}"
+        );
+        let place = ((index % 8) as u8, (index / 8) as u8);
+        let item = statics.next_if(|item| (item.x, item.y) == place);
+        let id = item.map(|item| item.id);
+        let fits = match terrain.zone(x, y) {
+            Zone::Bridge => id.is_some_and(|id| palette::DECK.contains(&id)),
+            Zone::Wall => id.is_some_and(|id| palette::WALL.contains(&id)),
+            Zone::Wild => id.is_none_or(|id| {
+                [
+                    palette::BOULDERS,
+                    palette::HERBS,
+                    palette::TREES,
+                    palette::RUINS,
+                ]
+                .iter()
+                .any(|ids| ids.contains(&id))
+            }),
+            _ => id.is_none(),
+        };
+        assert!(fits, "({x}, {y}) {:?}: {item:?}", terrain.zone(x, y));
+    }
+    assert_eq!(statics.next(), None, "{pos:?}: out of order");
+    Ok(())
+}
+
+#[test]
+fn every_tile_of_a_block_is_what_its_zone_says() -> Result<(), DataError> {
+    let terrain = rafdonia(3)?;
+    island_blocks(&terrain)
+        .step_by(41)
+        .try_for_each(|pos| assert_block_matches_its_zones(&terrain, pos))
+}
+
 /// Time per block, the best of nine rounds over one block in seven:
 /// `cargo test -p uo-data --release block_times -- --ignored --nocapture`.
 #[test]

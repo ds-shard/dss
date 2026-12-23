@@ -16,7 +16,8 @@
 //! Like [`crate::FractalTerrain`], everything is integer math on SplitMix64 hashes
 //! (`procgen.rs`), so a seed yields the same tiles on every platform, in any request
 //! order. The bridges are planned once in [`RafdoniaTerrain::new`]; every query after that
-//! is a pure function of the tile.
+//! is a pure function of the tile. Land is worked out a whole block at a time, statics only
+//! on the tiles where something can stand.
 
 mod bridges;
 mod core;
@@ -83,6 +84,9 @@ const TREE_PERMILLE: u64 = 100;
 const BOULDER_PERMILLE: u64 = 60;
 /// Herbs per thousand meadow tiles.
 const HERB_PERMILLE: u64 = 15;
+/// No ground holds more trees, boulders or herbs per thousand tiles than this.
+const MOST_PERMILLE: u64 = TREE_PERMILLE;
+const _: () = assert!(BOULDER_PERMILLE <= MOST_PERMILLE && HERB_PERMILLE <= MOST_PERMILLE);
 
 const SALT_COAST_X: u64 = 0x2F0F_5A8B_0C2D_9E11;
 const SALT_COAST_Y: u64 = 0x7C3A_91E4_55D0_B6A3;
@@ -177,6 +181,28 @@ enum Cover {
     Rocky,
     Meadow,
     Forest,
+}
+
+impl Cover {
+    /// The ground where the cover noise is `height`.
+    fn of(height: u32) -> Self {
+        match height {
+            0..430 => Self::Rocky,
+            430..610 => Self::Meadow,
+            _ => Self::Forest,
+        }
+    }
+}
+
+/// The outline of a ruin in facet tiles, inclusive.
+#[derive(Debug, Clone, Copy)]
+struct Ruin {
+    west: u32,
+    north: u32,
+    east: u32,
+    south: u32,
+    /// The eastern tile of the two-tile doorway in the south side.
+    door: u32,
 }
 
 impl RafdoniaTerrain {
@@ -370,11 +396,11 @@ impl RafdoniaTerrain {
     /// so that the coastline (`SHORE_RADIUS`) wanders.
     fn radius(&self, lx: i32, ly: i32) -> i32 {
         let (fx, fy) = ((lx + self.origin.0) as u32, (ly + self.origin.1) as u32);
-        let shift =
-            |noise: &FractalTerrain| (i64::from(noise.height(fx, fy)) - 512) * COAST_WARP / 512;
-        let dx = i64::from(lx - CENTER) + shift(&self.coast_x);
-        let dy = i64::from(ly - CENTER) + shift(&self.coast_y);
-        (dx * dx + dy * dy).unsigned_abs().isqrt() as i32
+        warped_radius(
+            (lx, ly),
+            self.coast_x.height(fx, fy),
+            self.coast_y.height(fx, fy),
+        )
     }
 
     /// Miasma outside the core at island-local `(lx, ly)`, `r` being its [`Self::radius`].
@@ -393,7 +419,11 @@ impl RafdoniaTerrain {
         if in_core(lx, ly) {
             return self.core.zone(lx - CORE_MIN, ly - CORE_MIN);
         }
-        let r = self.radius(lx, ly);
+        self.ring_zone(lx, ly, self.radius(lx, ly))
+    }
+
+    /// What lies outside the core at island-local `(lx, ly)`, `r` being its [`Self::radius`].
+    fn ring_zone(&self, lx: i32, ly: i32, r: i32) -> Zone {
         if r >= SHORE_RADIUS {
             Zone::Sea
         } else if r >= SHORE_RADIUS - BEACH_WIDTH {
@@ -405,109 +435,135 @@ impl RafdoniaTerrain {
         }
     }
 
-    /// Hill height at island-local `(lx, ly)` outside the core: noise, flattened towards
-    /// the wall and the beach.
-    fn relief(&self, lx: i32, ly: i32) -> i8 {
-        let (fx, fy) = ((lx + self.origin.0) as u32, (ly + self.origin.1) as u32);
-        let r = self.radius(lx, ly);
-        let from_core = (CORE_MIN - lx)
-            .max(lx - (CORE_MIN + core::SIDE - 1))
-            .max(CORE_MIN - ly)
-            .max(ly - (CORE_MIN + core::SIDE - 1));
-        let from_beach = SHORE_RADIUS - BEACH_WIDTH - r;
-        let ramp = from_core.min(from_beach).clamp(0, RELIEF_RAMP);
-        let z = self.relief.height(fx, fy) as i32 * RELIEF_Z / 1024;
-        (z * ramp / RELIEF_RAMP) as i8
+    /// Land of the block at facet tile `(ox, oy)` in the core.
+    fn city_land(&self, ox: u16, oy: u16) -> [LandCell; LAND_CELLS] {
+        let (lx, ly) = self.local(ox, oy);
+        let zones = self.core.block_zones(lx - CORE_MIN, ly - CORE_MIN);
+        let (w, n, e, s) = self.plaza_bounds();
+        self.paint(ox, oy, |cell, x, y| match zones[cell] {
+            Zone::Canal => (&palette::WATER, WATER_Z),
+            Zone::District(_) if (w..=e).contains(&x) && (n..=s).contains(&y) => {
+                (&palette::FLAGSTONE, 0)
+            }
+            _ => (&palette::COBBLES, 0),
+        })
     }
 
-    fn cover(&self, fx: u32, fy: u32) -> Cover {
-        match self.cover.height(fx, fy) {
-            0..430 => Cover::Rocky,
-            430..610 => Cover::Meadow,
-            _ => Cover::Forest,
+    /// Land of the block at facet tile `(ox, oy)` on the island outside the core.
+    fn ring_land(&self, ox: u16, oy: u16) -> [LandCell; LAND_CELLS] {
+        let (lx, ly) = self.local(ox, oy);
+        if past_the_coast(lx, ly) {
+            return self.sea(ox, oy);
         }
+        let (fx, fy) = (u32::from(ox), u32::from(oy));
+        let coast_x = self.coast_x.block_heights(fx, fy);
+        let coast_y = self.coast_y.block_heights(fx, fy);
+        let relief = self.relief.block_heights(fx, fy);
+        let cover = self.cover.block_heights(fx, fy);
+        self.paint(ox, oy, |cell, x, y| {
+            let (lx, ly) = self.local(x, y);
+            let r = warped_radius((lx, ly), coast_x[cell], coast_y[cell]);
+            match self.ring_zone(lx, ly, r) {
+                Zone::Shore => (&palette::SAND, 0),
+                Zone::Miasma => (&palette::ASH, hill(lx, ly, r, relief[cell])),
+                Zone::Wild => {
+                    let ids = match Cover::of(cover[cell]) {
+                        Cover::Rocky => &palette::DIRT,
+                        Cover::Meadow => &palette::GRASS,
+                        Cover::Forest => &palette::FOREST,
+                    };
+                    (ids, hill(lx, ly, r, relief[cell]))
+                }
+                _ => (&palette::WATER, WATER_Z),
+            }
+        })
     }
 
-    /// Whether a ruined wall stands at facet `(fx, fy)`: at most one ruin per sector, an
-    /// outline with a doorway in the middle of its south side and gaps where it fell.
-    fn ruin(&self, fx: u32, fy: u32) -> bool {
+    /// Land of a block of open sea at facet tile `(ox, oy)`.
+    fn sea(&self, ox: u16, oy: u16) -> [LandCell; LAND_CELLS] {
+        self.paint(ox, oy, |_, _, _| (&palette::WATER, WATER_Z))
+    }
+
+    /// The block at facet tile `(ox, oy)` with the palette and Z that `ground` gives for each
+    /// cell and its facet tile.
+    fn paint(
+        &self,
+        ox: u16,
+        oy: u16,
+        ground: impl Fn(usize, u16, u16) -> (&'static [u16; 4], i8),
+    ) -> [LandCell; LAND_CELLS] {
+        std::array::from_fn(|cell| {
+            let (x, y) = (ox + cell as u16 % 8, oy + cell as u16 / 8);
+            let (ids, z) = ground(cell, x, y);
+            LandCell {
+                id: ids[self.variant(x, y)],
+                z,
+            }
+        })
+    }
+
+    /// The ruin of the sector facet tile `(fx, fy)` lies in, if it holds one.
+    fn ruin(&self, fx: u32, fy: u32) -> Option<Ruin> {
         let (sx, sy) = (fx / RUIN_SECTOR, fy / RUIN_SECTOR);
         let h = hash(self.seed, SALT_RUIN, u64::from(sx), u64::from(sy));
         if h % 100 >= RUIN_PERCENT {
-            return false;
+            return None;
         }
         let w = 8 + ((h >> 8) % 13) as u32;
         let d = 8 + ((h >> 16) % 13) as u32;
-        let x0 = sx * RUIN_SECTOR + 4 + ((h >> 24) % u64::from(RUIN_SECTOR - 8 - w)) as u32;
-        let y0 = sy * RUIN_SECTOR + 4 + ((h >> 40) % u64::from(RUIN_SECTOR - 8 - d)) as u32;
-        let (x1, y1) = (x0 + w - 1, y0 + d - 1);
-        if !(x0..=x1).contains(&fx) || !(y0..=y1).contains(&fy) {
+        let west = sx * RUIN_SECTOR + 4 + ((h >> 24) % u64::from(RUIN_SECTOR - 8 - w)) as u32;
+        let north = sy * RUIN_SECTOR + 4 + ((h >> 40) % u64::from(RUIN_SECTOR - 8 - d)) as u32;
+        Some(Ruin {
+            west,
+            north,
+            east: west + w - 1,
+            south: north + d - 1,
+            door: west + w / 2,
+        })
+    }
+
+    /// Whether a wall of `ruin` still stands at facet `(fx, fy)`: its outline, with a doorway
+    /// in the middle of its south side and gaps where it fell.
+    fn ruin_stands(&self, ruin: Ruin, fx: u32, fy: u32) -> bool {
+        if !(ruin.west..=ruin.east).contains(&fx) || !(ruin.north..=ruin.south).contains(&fy) {
             return false;
         }
-        let outline = fx == x0 || fx == x1 || fy == y0 || fy == y1;
-        let door = fy == y1 && (fx == x0 + w / 2 || fx + 1 == x0 + w / 2);
+        let outline = fx == ruin.west || fx == ruin.east || fy == ruin.north || fy == ruin.south;
+        let door = fy == ruin.south && (fx == ruin.door || fx + 1 == ruin.door);
         outline
             && !door
             && hash(self.seed, SALT_RUIN_GAP, u64::from(fx), u64::from(fy)) % 100 < RUIN_STANDING
     }
 
-    /// Land and static of facet tile `(x, y)`; the static's `x`/`y` are block-local.
-    fn tile(&self, x: u16, y: u16) -> (LandCell, Option<StaticTile>) {
+    /// Id and Z of what stands on facet tile `(x, y)` outside the core, off the decks: a piece
+    /// of the sector's `ruin`, or a tree, boulder or herb by the ground. Most tiles hold
+    /// nothing, so the cheap questions come first and the zone last.
+    fn wild_static(&self, x: u16, y: u16, ruin: Option<Ruin>) -> Option<(u16, i8)> {
+        let (fx, fy) = (u32::from(x), u32::from(y));
+        let ids = if ruin.is_some_and(|ruin| self.ruin_stands(ruin, fx, fy)) {
+            &palette::RUINS
+        } else {
+            let roll = hash(self.seed, SALT_SCATTER, u64::from(x), u64::from(y)) % 1000;
+            if roll >= MOST_PERMILLE {
+                return None;
+            }
+            let (ids, permille) = match Cover::of(self.cover.height(fx, fy)) {
+                Cover::Rocky => (&palette::BOULDERS, BOULDER_PERMILLE),
+                Cover::Meadow => (&palette::HERBS, HERB_PERMILLE),
+                Cover::Forest => (&palette::TREES, TREE_PERMILLE),
+            };
+            if roll >= permille {
+                return None;
+            }
+            ids
+        };
         let (lx, ly) = self.local(x, y);
-        let (fx, fy) = (u64::from(x), u64::from(y));
-        let variant = self.variant(x, y);
-        let roll = hash(self.seed, SALT_SCATTER, fx, fy) % 1000;
-        let pick = (hash(self.seed, SALT_PICK, fx, fy) & 3) as usize;
-        let base = self.base_zone(lx, ly);
-        let (land, z) = match base {
-            Zone::Sea | Zone::Canal => (palette::WATER[variant], WATER_Z),
-            Zone::Shore => (palette::SAND[variant], 0),
-            Zone::Miasma => (palette::ASH[variant], self.relief(lx, ly)),
-            Zone::Wild => {
-                let ids = match self.cover(u32::from(x), u32::from(y)) {
-                    Cover::Rocky => &palette::DIRT,
-                    Cover::Meadow => &palette::GRASS,
-                    Cover::Forest => &palette::FOREST,
-                };
-                (ids[variant], self.relief(lx, ly))
-            }
-            Zone::Wall | Zone::Bridge => (palette::COBBLES[variant], 0),
-            Zone::District(_) => {
-                let (w, n, e, s) = self.plaza_bounds();
-                let plaza = (w..=e).contains(&x) && (n..=s).contains(&y);
-                let ids = if plaza {
-                    &palette::FLAGSTONE
-                } else {
-                    &palette::COBBLES
-                };
-                (ids[variant], 0)
-            }
-        };
-        let land = LandCell { id: land, z };
-        let item = |id: u16, z: i8| StaticTile {
-            id,
-            x: (u32::from(x) % LAND_BLOCK_SIDE) as u8,
-            y: (u32::from(y) % LAND_BLOCK_SIDE) as u8,
-            z,
-            hue: 0,
-        };
-        if self.bridges.iter().any(|bridge| bridge.contains(x, y)) {
-            return (land, Some(item(palette::DECK[variant], 0)));
+        let r = self.radius(lx, ly);
+        if self.ring_zone(lx, ly, r) != Zone::Wild {
+            return None;
         }
-        let placed = match base {
-            Zone::Wall => Some(palette::WALL[pick % palette::WALL.len()]),
-            Zone::Wild if self.ruin(u32::from(x), u32::from(y)) => Some(palette::RUINS[pick]),
-            Zone::Wild => {
-                let (ids, permille) = match self.cover(u32::from(x), u32::from(y)) {
-                    Cover::Rocky => (&palette::BOULDERS, BOULDER_PERMILLE),
-                    Cover::Meadow => (&palette::HERBS, HERB_PERMILLE),
-                    Cover::Forest => (&palette::TREES, TREE_PERMILLE),
-                };
-                (roll < permille).then_some(ids[pick])
-            }
-            _ => None,
-        };
-        (land, placed.map(|id| item(id, z)))
+        let pick = (hash(self.seed, SALT_PICK, u64::from(x), u64::from(y)) & 3) as usize;
+        Some((ids[pick], hill(lx, ly, r, self.relief.height(fx, fy))))
     }
 
     /// Which of a palette's four ids facet tile `(x, y)` shows.
@@ -532,6 +588,41 @@ impl RafdoniaTerrain {
     }
 }
 
+/// Distance of island-local `(lx, ly)` from the island's centre once the coast noises
+/// `(x, y)` have displaced it by up to [`COAST_WARP`] on each axis.
+fn warped_radius((lx, ly): (i32, i32), x: u32, y: u32) -> i32 {
+    let shift = |height: u32| (i64::from(height) - 512) * COAST_WARP / 512;
+    let dx = i64::from(lx - CENTER) + shift(x);
+    let dy = i64::from(ly - CENTER) + shift(y);
+    (dx * dx + dy * dy).unsigned_abs().isqrt() as i32
+}
+
+/// Whether the block at island-local `(lx, ly)`, outside the core, is open sea however far the
+/// coast warp moves its tiles.
+fn past_the_coast(lx: i32, ly: i32) -> bool {
+    // The centre is on a block border, so on each axis a block lies on one side of it.
+    let nearest = |v: i32| {
+        let ends = [v, v + LAND_BLOCK_SIDE as i32 - 1].map(|v| i64::from(v - CENTER).abs());
+        (ends[0].min(ends[1]) - COAST_WARP).max(0)
+    };
+    let (dx, dy) = (nearest(lx), nearest(ly));
+    let shore = i64::from(SHORE_RADIUS);
+    dx * dx + dy * dy >= shore * shore
+}
+
+/// Hill height outside the core at island-local `(lx, ly)`, `r` being its radius and `height`
+/// its relief noise: the noise, flattened towards the wall and the beach.
+fn hill(lx: i32, ly: i32, r: i32, height: u32) -> i8 {
+    let from_core = (CORE_MIN - lx)
+        .max(lx - (CORE_MIN + core::SIDE - 1))
+        .max(CORE_MIN - ly)
+        .max(ly - (CORE_MIN + core::SIDE - 1));
+    let from_beach = SHORE_RADIUS - BEACH_WIDTH - r;
+    let ramp = from_core.min(from_beach).clamp(0, RELIEF_RAMP);
+    let z = height as i32 * RELIEF_Z / 1024;
+    (z * ramp / RELIEF_RAMP) as i8
+}
+
 /// Whether island-local `(lx, ly)` lies in the island's square.
 fn in_island(lx: i32, ly: i32) -> bool {
     let side = i32::from(ISLAND_SIDE);
@@ -551,19 +642,16 @@ impl TerrainSource for RafdoniaTerrain {
 
     fn land_block(&self, pos: BlockPos) -> Result<LandBlock, DataError> {
         let (ox, oy) = self.check(pos)?;
-        let open_sea = self.is_open_sea(ox, oy);
-        let mut cells = [LandCell::ZERO; LAND_CELLS];
-        for (index, cell) in cells.iter_mut().enumerate() {
-            let (x, y) = (ox + index as u16 % 8, oy + index as u16 / 8);
-            *cell = if open_sea {
-                LandCell {
-                    id: palette::WATER[self.variant(x, y)],
-                    z: WATER_Z,
-                }
-            } else {
-                self.tile(x, y).0
-            };
-        }
+        let (lx, ly) = self.local(ox, oy);
+        // The island's square and the core start and end on block borders: no block is half
+        // in either.
+        let cells = if self.is_open_sea(ox, oy) {
+            self.sea(ox, oy)
+        } else if in_core(lx, ly) {
+            self.city_land(ox, oy)
+        } else {
+            self.ring_land(ox, oy)
+        };
         Ok(LandBlock { header: 0, cells })
     }
 
@@ -572,8 +660,45 @@ impl TerrainSource for RafdoniaTerrain {
         if self.is_open_sea(ox, oy) {
             return Ok(Vec::new());
         }
+        let last = LAND_BLOCK_SIDE as u16 - 1;
+        let decks: Vec<&Bridge> = self
+            .bridges
+            .iter()
+            .filter(|b| {
+                b.west <= ox + last && ox <= b.east && b.north <= oy + last && oy <= b.south
+            })
+            .collect();
+        let (lx, ly) = self.local(ox, oy);
+        let city = in_core(lx, ly);
+        if !city && past_the_coast(lx, ly) {
+            return Ok(Vec::new());
+        }
+        // Sectors are whole blocks, so one ruin at most reaches into a block.
+        let ruin = self.ruin(u32::from(ox), u32::from(oy));
+        let standing = |x: u16, y: u16| {
+            if decks.iter().any(|deck| deck.contains(x, y)) {
+                return Some((palette::DECK[self.variant(x, y)], 0));
+            }
+            if !city {
+                return self.wild_static(x, y, ruin);
+            }
+            let (lx, ly) = self.local(x, y);
+            core::on_wall(lx - CORE_MIN, ly - CORE_MIN).then(|| {
+                let pick = (hash(self.seed, SALT_PICK, u64::from(x), u64::from(y)) & 3) as usize;
+                (palette::WALL[pick % palette::WALL.len()], 0)
+            })
+        };
         Ok((0..LAND_CELLS as u16)
-            .filter_map(|index| self.tile(ox + index % 8, oy + index / 8).1)
+            .filter_map(|cell| {
+                let (x, y) = (cell % 8, cell / 8);
+                standing(ox + x, oy + y).map(|(id, z)| StaticTile {
+                    id,
+                    x: x as u8,
+                    y: y as u8,
+                    z,
+                    hue: 0,
+                })
+            })
             .collect())
     }
 }

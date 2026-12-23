@@ -104,10 +104,10 @@ fn layout_checksum(terrain: &RafdoniaTerrain) -> Result<u64, DataError> {
     Ok(fnv(acc, checksum(terrain, &under)?))
 }
 
-/// Blocks off the island's square skip the noise: they are the open sea `tile` paints there,
-/// with nothing on it, and the blocks just inside the square still go through `tile`.
+/// Blocks off the island's square skip the noise: they are bare open sea, and the blocks just
+/// inside the square are generated.
 #[test]
-fn open_sea_blocks_are_what_every_tile_of_them_is() -> Result<(), DataError> {
+fn open_sea_blocks_are_the_ones_off_the_islands_square() -> Result<(), DataError> {
     let terrain = rafdonia(SEED)?;
     let (columns, rows) = terrain.block_dimensions();
     let (ox, oy) = terrain.origin();
@@ -120,13 +120,7 @@ fn open_sea_blocks_are_what_every_tile_of_them_is() -> Result<(), DataError> {
             let inside = (west..=east).contains(&x) && (north..=south).contains(&y);
             let (tx, ty) = pos.origin();
             assert_eq!(terrain.is_open_sea(tx, ty), !inside, "{pos:?}");
-            let tiles: Vec<_> = (0..64)
-                .map(|i| terrain.tile(tx + i % 8, ty + i / 8))
-                .collect();
-            let land: Vec<LandCell> = tiles.iter().map(|tile| tile.0).collect();
-            let statics: Vec<StaticTile> = tiles.iter().filter_map(|tile| tile.1).collect();
-            assert_eq!(terrain.land_block(pos)?.cells[..], land[..], "{pos:?}");
-            assert_eq!(terrain.static_block(pos)?, statics, "{pos:?}");
+            blocks::assert_block_matches_its_zones(&terrain, pos)?;
             sea += u32::from(!inside);
         }
     }

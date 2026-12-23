@@ -124,6 +124,36 @@ const fn lerp(a: i64, b: i64, t: i64) -> i64 {
     a + (((b - a) * t) >> 16)
 }
 
+/// A sum of noise values of total amplitude `weight` (`total / weight` is in `0..=65535`),
+/// scaled to `0..HEIGHT_RANGE`.
+const fn scale(total: i64, weight: i64) -> u32 {
+    (((total / weight) * HEIGHT_RANGE as i64) >> 16) as u32
+}
+
+/// One cell of an octave's lattice: the noise at its corners, `(west, east)` on each side.
+struct LatticeCell {
+    shift: u8,
+    top: (i64, i64),
+    bottom: (i64, i64),
+}
+
+impl LatticeCell {
+    /// How far coordinate `v` lies across the cell, smoothed, in 16.16 fixed point.
+    fn fade(&self, v: u32) -> i64 {
+        let mask = (1u32 << self.shift) - 1;
+        fade((u64::from(v & mask) << 16) >> self.shift) as i64
+    }
+
+    /// The noise on the top and bottom sides of the cell at column `x`.
+    fn column(&self, x: u32) -> (i64, i64) {
+        let tx = self.fade(x);
+        (
+            lerp(self.top.0, self.top.1, tx),
+            lerp(self.bottom.0, self.bottom.1, tx),
+        )
+    }
+}
+
 impl FractalTerrain {
     /// A `width`x`height`-tile facet generated from `seed` with the default configuration.
     ///
@@ -179,15 +209,21 @@ impl FractalTerrain {
 
     /// Value noise in `0..=65535` at tile `(x, y)` for lattice spacing `1 << shift`.
     fn value_noise(&self, octave: u64, x: u32, y: u32, shift: u8) -> i64 {
+        let cell = self.lattice_cell(octave, x, y, shift);
+        let (top, bottom) = cell.column(x);
+        lerp(top, bottom, cell.fade(y))
+    }
+
+    /// The lattice cell tile `(x, y)` lies in, for lattice spacing `1 << shift`.
+    fn lattice_cell(&self, octave: u64, x: u32, y: u32, shift: u8) -> LatticeCell {
         let (ix, iy) = (u64::from(x >> shift), u64::from(y >> shift));
-        let mask = (1u32 << shift) - 1;
-        let tx = fade((u64::from(x & mask) << 16) >> shift) as i64;
-        let ty = fade((u64::from(y & mask) << 16) >> shift) as i64;
         let salt = SALT_HEIGHT.wrapping_add(octave);
         let corner = |cx: u64, cy: u64| (hash(self.seed, salt, cx, cy) >> 48) as i64;
-        let top = lerp(corner(ix, iy), corner(ix + 1, iy), tx);
-        let bottom = lerp(corner(ix, iy + 1), corner(ix + 1, iy + 1), tx);
-        lerp(top, bottom, ty)
+        LatticeCell {
+            shift,
+            top: (corner(ix, iy), corner(ix + 1, iy)),
+            bottom: (corner(ix, iy + 1), corner(ix + 1, iy + 1)),
+        }
     }
 
     /// Fractal height of tile `(x, y)`, in `0..HEIGHT_RANGE`. Defined for every coordinate,
@@ -204,9 +240,39 @@ impl FractalTerrain {
             weight += amplitude;
             amplitude = (amplitude / 2).max(1);
         }
-        // `total / weight` is in 0..=65535; scale it to 0..HEIGHT_RANGE.
-        let normalised = total / weight;
-        ((normalised * i64::from(HEIGHT_RANGE)) >> 16) as u32
+        scale(total, weight)
+    }
+
+    /// [`Self::height`] of every tile of the 8x8 block whose north-west tile is `(ox, oy)`
+    /// (multiples of 8), in cell order. A block lies in one lattice cell of every octave at
+    /// least 8 tiles wide, so its four corners are hashed once instead of once per tile.
+    pub(crate) fn block_heights(&self, ox: u32, oy: u32) -> [u32; LAND_CELLS] {
+        const SIDE: usize = LAND_BLOCK_SIDE as usize;
+        let mut totals = [0i64; LAND_CELLS];
+        let mut amplitude: i64 = i64::from(HEIGHT_RANGE / 2);
+        let mut weight: i64 = 0;
+        for octave in 0..self.config.octaves {
+            let shift = self.config.base_shift - octave;
+            if (1 << shift) < LAND_BLOCK_SIDE {
+                for (index, total) in totals.iter_mut().enumerate() {
+                    let (x, y) = (ox + (index % SIDE) as u32, oy + (index / SIDE) as u32);
+                    *total += self.value_noise(u64::from(octave), x, y, shift) * amplitude;
+                }
+            } else {
+                let cell = self.lattice_cell(u64::from(octave), ox, oy, shift);
+                let columns: [(i64, i64); SIDE] =
+                    std::array::from_fn(|x| cell.column(ox + x as u32));
+                for (y, row) in totals.as_chunks_mut::<SIDE>().0.iter_mut().enumerate() {
+                    let ty = cell.fade(oy + y as u32);
+                    for (total, (top, bottom)) in row.iter_mut().zip(columns) {
+                        *total += lerp(top, bottom, ty) * amplitude;
+                    }
+                }
+            }
+            weight += amplitude;
+            amplitude = (amplitude / 2).max(1);
+        }
+        totals.map(|total| scale(total, weight))
     }
 
     /// Biome of a height.
@@ -395,6 +461,27 @@ mod tests {
             .map(|x| terrain.static_block(BlockPos::new(x, x)).map(|s| s.len()))
             .sum::<Result<usize, _>>()?;
         assert!(statics > 0, "trees and boulders are scattered");
+        Ok(())
+    }
+
+    /// Octaves finer than a block (spacing 4, 2 and 1) take the tile by tile path.
+    #[test]
+    fn heights_of_a_block_are_the_heights_of_its_tiles() -> Result<(), DataError> {
+        for (base_shift, octaves) in [(9, 3), (7, 3), (6, 4), (3, 1), (3, 4), (0, 1), (16, 17)] {
+            let config = FractalConfig {
+                base_shift,
+                octaves,
+                ..FractalConfig::default()
+            };
+            let terrain = FractalTerrain::with_config(11, 512, 512, config)?;
+            for (ox, oy) in [(0, 0), (8, 0), (504, 256), (120, 392), (65528, 65528)] {
+                let block = terrain.block_heights(ox, oy);
+                for (index, height) in (0u32..).zip(block) {
+                    let (x, y) = (ox + index % 8, oy + index / 8);
+                    assert_eq!(height, terrain.height(x, y), "{base_shift} ({x}, {y})");
+                }
+            }
+        }
         Ok(())
     }
 
