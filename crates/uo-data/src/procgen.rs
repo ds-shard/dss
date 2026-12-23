@@ -248,7 +248,7 @@ impl FractalTerrain {
     /// least 8 tiles wide, so its four corners are hashed once instead of once per tile.
     pub(crate) fn block_heights(&self, ox: u32, oy: u32) -> [u32; LAND_CELLS] {
         const SIDE: usize = LAND_BLOCK_SIDE as usize;
-        debug_assert!(ox % LAND_BLOCK_SIDE == 0 && oy % LAND_BLOCK_SIDE == 0);
+        debug_assert!([ox, oy].iter().all(|o| o.is_multiple_of(LAND_BLOCK_SIDE)));
         let mut totals = [0i64; LAND_CELLS];
         let mut amplitude: i64 = i64::from(HEIGHT_RANGE / 2);
         let mut weight: i64 = 0;
