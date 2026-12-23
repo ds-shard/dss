@@ -18,6 +18,19 @@ use crate::state::ShardState;
 pub(crate) const MOUNT_RANGE: u16 = 1;
 
 impl ShardState {
+    /// Whether `own` double-clicking `target` is about riding: its own mount's back, or getting
+    /// off it.
+    pub(crate) fn rides_or_gets_off(&self, own: Serial, target: Serial) -> bool {
+        if target == own {
+            return self.world.mount_of(own).is_some();
+        }
+        self.world.controlled_by(target) == Some(own)
+            && self
+                .world
+                .mobile_snapshot(target)
+                .is_ok_and(|it| uo_ecsr::mount_item(it.body).is_some())
+    }
+
     /// `own` double-clicked the mobile `target` (`0x06`): mounts it when it is `own`'s pet that
     /// can be ridden. Returns whether the click was about riding, so the paperdoll does not
     /// open.

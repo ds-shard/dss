@@ -6,6 +6,8 @@
 use std::collections::BTreeMap;
 
 use uo_ecsr::{GameCommand, MobileSnapshot};
+use uo_net::SessionId;
+use uo_protocol::{ClientPacket, LiftRejectReason, ServerPacket};
 use uo_types::Serial;
 
 use crate::bodies;
@@ -14,6 +16,27 @@ use crate::state::ShardState;
 
 /// How long an execution is cast before it lands: 5 s at 20 Hz (RFC-0033 §6.1).
 pub(crate) const EXECUTE_CAST_TICKS: u64 = 100;
+
+/// What a player who lies knocked out hears when it tries to do something (RFC-0043 §3).
+pub(crate) const KNOCKED_OUT: &str = "You cannot do that while you are knocked out.";
+
+/// Whether `packet` asks for what only someone on its feet does. Three go by more than their
+/// kind, and are asked where they are read: a double click (looking into a bag is no deed), a
+/// target (a player may still be invited to a party) and speech. A step has its own `0x21`.
+fn is_a_deed(packet: &ClientPacket) -> bool {
+    match packet {
+        ClientPacket::AttackRequest { .. } => true,
+        // The button that closes a gump is `0`.
+        ClientPacket::GumpResponse { button, .. } => *button != 0,
+        // Closing the buy gump sends an order with nothing past its header.
+        ClientPacket::Unknown {
+            packet_id: 0x3B,
+            raw,
+        } => raw.len() > 8,
+        ClientPacket::Unknown { packet_id, .. } => matches!(packet_id, 0x07 | 0x08 | 0x13 | 0x9F),
+        packet => packet.used_skill().is_some(),
+    }
+}
 
 /// One execution being cast: over whom, since when, and the caster's hits then (a blow that
 /// lands on the caster interrupts it).
@@ -55,10 +78,59 @@ impl ShardState {
         }
     }
 
+    /// Whether `session`'s player lies knocked out, and so does nothing but talk until it wakes
+    /// (RFC-0043 §3). It is told so.
+    pub(crate) async fn refuse_the_fallen(&self, session: SessionId) -> bool {
+        let own = self.session_to_serial.get(&session);
+        let fallen = own.is_some_and(|&own| self.world.downed(own).is_some());
+        if fallen {
+            self.tell(session, KNOCKED_OUT).await;
+        }
+        fallen
+    }
+
+    /// Whether `packet` is a deed of someone knocked out, refused here. What it holds on its
+    /// cursor goes back where it was, and its client lets go of what it tried to lift or fight.
+    pub(crate) async fn refuse_deed(&mut self, session: SessionId, packet: &ClientPacket) -> bool {
+        if !is_a_deed(packet) || !self.refuse_the_fallen(session).await {
+            return false;
+        }
+        let own = self.session_to_serial.get(&session).copied();
+        match packet {
+            ClientPacket::AttackRequest { .. } => {
+                let combatant = Serial::ZERO;
+                self.send_packet(session, ServerPacket::ChangeCombatant { combatant })
+                    .await;
+            }
+            ClientPacket::Unknown {
+                packet_id: 0x07, ..
+            } => {
+                self.reject_lift(session, LiftRejectReason::CannotLift)
+                    .await;
+            }
+            ClientPacket::Unknown {
+                packet_id: 0x08 | 0x13,
+                ..
+            } => {
+                if let Some(own) = own {
+                    self.return_held_item(session, own, LiftRejectReason::CannotLift)
+                        .await;
+                }
+            }
+            _ => {}
+        }
+        true
+    }
+
     /// What everyone sees when a blow or poison knocks the explorer `struck` out: it groans and
     /// drops, shows no hits, its poison bar goes (RFC-0043 §3), and its player hears how many
-    /// falls it has left. `struck` is the mobile as it stood before.
-    pub(crate) async fn knocked_out(&self, struck: &MobileSnapshot) {
+    /// falls it has left. If it hid, it is seen again, and the work it had under way is lost.
+    /// `struck` is the mobile as it stood before.
+    pub(crate) async fn knocked_out(&mut self, struck: &MobileSnapshot) {
+        self.reveal(struck.serial).await;
+        self.taming.stop(struck.serial);
+        self.harvesting.stop(struck.serial);
+        self.crafting.stop(struck.serial);
         let roll = crate::creatures::mix(u64::from(struck.serial.raw()) ^ self.tick);
         if let Some(sound) = bodies::death_sound(struck.body, roll) {
             self.play_sound(struck, sound).await;
