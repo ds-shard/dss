@@ -118,7 +118,11 @@ impl ShardState {
                 || facts.is_empty()
                 || matches!(
                     command,
-                    GameCommand::Move { .. } | GameCommand::MindAct { .. }
+                    GameCommand::Move { .. }
+                        | GameCommand::MindAct {
+                            action: uo_ecsr::MindAction::StepToward { .. },
+                            ..
+                        }
                 ),
             "{command:?} changed the world and was refused: {facts:?}"
         );

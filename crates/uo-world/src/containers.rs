@@ -112,7 +112,9 @@ impl ShardState {
         let reachable = match root {
             // A bank box and what is in it only while a banker keeps it open (RFC-0025 §3).
             ItemRoot::Worn { mobile: wearer, .. } => {
-                wearer == mobile && (self.in_bank(container).is_none() || self.bank_is_open(mobile))
+                (wearer == mobile
+                    && (self.in_bank(container).is_none() || self.bank_is_open(mobile)))
+                    || self.carries_for(mobile, wearer)
             }
             ItemRoot::Ground { facet, pos, .. } => {
                 self.world.mobile_snapshot(mobile).is_ok_and(|me| {

@@ -88,6 +88,9 @@ pub(crate) fn execute(
     rules: CommandRules<'_>,
     command: &GameCommand,
 ) -> Result<Option<Serial>, CommandRejection> {
+    for doer in doers(command).into_iter().flatten() {
+        awake(world, doer).map_err(|err| failed(command, &err))?;
+    }
     match command {
         GameCommand::EnterWorld { name } => {
             let (facet, pos) = rules.spawn_point();
@@ -1363,10 +1366,39 @@ fn living(world: &EcsrWorld, mobile: Serial) -> Result<(), uo_ecsr::EcsrError> {
 /// neither heals, eats, drinks nor strikes, and nothing but an execution hurts it (RFC-0043 §3).
 fn standing(world: &EcsrWorld, mobile: Serial) -> Result<(), uo_ecsr::EcsrError> {
     living(world, mobile)?;
+    awake(world, mobile)
+}
+
+/// Refuses an explorer that lies knocked out.
+fn awake(world: &EcsrWorld, mobile: Serial) -> Result<(), uo_ecsr::EcsrError> {
     if world.downed(mobile).is_some() {
         return Err(uo_ecsr::DungeonRefusal::Downed(mobile).into());
     }
     Ok(())
+}
+
+/// Who does `command` of its own will: whoever lies knocked out does none of these (RFC-0043
+/// §3). Left out are the commands that ask it themselves, here or in the world (a step, a blow,
+/// a meal, a portal, an essence, the temple), and those the shard gives for somebody, such as
+/// putting back what it held.
+fn doers(command: &GameCommand) -> [Option<Serial>; 2] {
+    match command {
+        GameCommand::Trade { first, second } => [Some(first.mobile), Some(second.mobile)],
+        GameCommand::Buy { buyer: doer, .. }
+        | GameCommand::Craft { mobile: doer, .. }
+        | GameCommand::Dismount { rider: doer }
+        | GameCommand::DropItem { mobile: doer, .. }
+        | GameCommand::EquipItem { mobile: doer, .. }
+        | GameCommand::Gather { mobile: doer, .. }
+        | GameCommand::Hide { mobile: doer, .. }
+        | GameCommand::LiftItem { mobile: doer, .. }
+        | GameCommand::Mount { rider: doer, .. }
+        | GameCommand::OrderPet { master: doer, .. }
+        | GameCommand::ReleasePet { master: doer, .. }
+        | GameCommand::Sell { seller: doer, .. }
+        | GameCommand::Tame { tamer: doer, .. } => [Some(*doer), None],
+        _ => [None, None],
+    }
 }
 
 /// Why a creature's stats cannot be: no hits, a damage range upside down, or a skill past the

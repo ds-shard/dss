@@ -187,6 +187,10 @@ impl ShardState {
             debug!(?session, cursor, "target cancelled");
             return;
         };
+        // Someone knocked out still talks, to its party too (RFC-0043 §3).
+        if pending.purpose != Purpose::PartyInvite && self.refuse_the_fallen(session).await {
+            return;
+        }
         match pending.purpose {
             Purpose::Bandage { bandage } => self.bandage_target(session, bandage, picked).await,
             Purpose::Tame => self.tame_target(session, picked).await,

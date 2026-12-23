@@ -154,7 +154,7 @@ impl EcsrWorld {
     /// # Errors
     ///
     /// Returns an error if `pet` is not a pet of `master`, if either is dead, or if the attack
-    /// target is the pet itself, its master, or not a living mobile.
+    /// target is the pet itself, its master, not a living mobile, or knocked out.
     pub fn order_pet(
         &mut self,
         master: Serial,
@@ -183,6 +183,8 @@ impl EcsrWorld {
                 if self.dead(target).is_some() {
                     return Err(EcsrError::Dead(target));
                 }
+                // A pet executes nobody, so there is no fight with the fallen (RFC-0033 §6.1).
+                self.require_awake(target)?;
                 self.set_combatant(pet, Some(target))?;
             }
             PetOrder::Stop => self.set_combatant(pet, None)?,
