@@ -936,9 +936,9 @@ impl ShardState {
             self.send_mobile_incoming(session, other).await;
         }
         // And what lies on the ground around it (RFC-0021).
-        for item in self.items_in_view(&snapshot) {
-            self.send_world_item(session, item).await;
-        }
+        self.filling.blank(session);
+        self.refresh_items_in_view(session, &BTreeSet::new(), &snapshot)
+            .await;
 
         self.send_packet(session, ServerPacket::LoginComplete).await;
 
@@ -972,6 +972,7 @@ impl ShardState {
         }
         self.targets.remove(&session);
         self.crafting.forget(session);
+        self.filling.forget(session);
         let account = self.sessions.remove(&session).and_then(|s| s.account);
         if let Some(id) = account
             && self.online_accounts.get(&id) == Some(&session)

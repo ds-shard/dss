@@ -188,7 +188,8 @@ impl ShardState {
     /// Shows `serial`'s player and everyone around where a command just moved it from `from`:
     /// the map change, the player redrawn, the mobiles and items in view, light, music and
     /// weather. `in_view_before` and `items_before` are from before the move. A client forgets
-    /// every mobile when its map changes, so whoever came along from the same view is new to it.
+    /// every mobile and every item on the ground when its map changes: whoever came along from
+    /// the same view is new to it, and it needs no word of the items left behind.
     pub(crate) async fn show_arrival(
         &mut self,
         session: SessionId,
@@ -204,7 +205,8 @@ impl ShardState {
                 return false;
             }
         };
-        if from.map(|(facet, _)| facet) != Some(snapshot.facet) {
+        let new_map = from.map(|(facet, _)| facet) != Some(snapshot.facet);
+        if new_map {
             self.send_packet(
                 session,
                 ServerPacket::MapChange {
@@ -214,7 +216,7 @@ impl ShardState {
             .await;
         }
         self.send_draw_game_player(session, &snapshot).await;
-        if from.map(|(facet, _)| facet) == Some(snapshot.facet) {
+        if !new_map {
             self.announce_move(serial, in_view_before).await;
         } else {
             let here = self.others_in_view(&snapshot);
@@ -222,8 +224,14 @@ impl ShardState {
             self.announce_move(serial, &left_behind).await;
         }
         self.close_bank_if_far(session, serial).await;
-        self.refresh_items_in_view(session, items_before, &snapshot)
-            .await;
+        if new_map {
+            self.filling.blank(session);
+            self.refresh_items_in_view(session, &BTreeSet::new(), &snapshot)
+                .await;
+        } else {
+            self.refresh_items_in_view(session, items_before, &snapshot)
+                .await;
+        }
         if let Some(before) = from {
             self.warn_murderer_entering(serial, before, &snapshot).await;
         }

@@ -39,6 +39,8 @@ A player entering the world is sent a World Item for each ground item in view, a
 
 > Amended by [RFC-0036](0036-clients-served.md) §1: the shard serves clients from 7.0.18 only, so every ground item goes as a 26-byte `0xF3` and no graphic is held back. `uo-protocol` still encodes `0x1A` and the 24-byte `0xF3`.
 
+> Amended for issue #291: nothing limits how many items lie in one place, but a connection's queue holds a limited number of packets and a client with more waiting is cut (#272). A client is therefore sent at most `ITEMS_PER_TICK` (128) items a tick, nearest first, and the rest on the next ticks, each as it is when it is sent. The `0x1D`s of items left behind count too, and get half of a tick while both wait. An item that leaves the ground before it was sent is never mentioned. On a change of facet no `0x1D` is sent for the ground left behind: the client forgets it with the map.
+
 ## Invariants
 
 1. Types and ground items appear only through `DefineItemType` and `SpawnItem` commands applied by `apply_command`; the placer never touches the world.

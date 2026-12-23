@@ -547,7 +547,7 @@ impl ShardState {
 
     /// Shows the players who saw `item` (in `container` or on the `ground`) that it is gone.
     pub(crate) async fn show_gone(
-        &self,
+        &mut self,
         item: Serial,
         container: Option<Serial>,
         ground: Option<uo_ecsr::GroundItemSnapshot>,

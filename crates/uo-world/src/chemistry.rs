@@ -143,7 +143,7 @@ impl ShardState {
     }
 
     /// Takes `item`, which is gone from `place`, off the screens that showed it there.
-    pub(crate) async fn take_off_screens(&self, item: Serial, place: Place) {
+    pub(crate) async fn take_off_screens(&mut self, item: Serial, place: Place) {
         match place {
             Place::Ground(facet, pos) => self.remove_ground_item_from_view(facet, pos, item).await,
             Place::Worn(wearer) => {

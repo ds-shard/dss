@@ -243,6 +243,8 @@ impl ShardState {
         self.metrics.lap("progress", &mut lap);
         self.run_planned().await;
         self.metrics.lap("planned", &mut lap);
+        self.run_filling().await;
+        self.metrics.lap("filling", &mut lap);
         self.tick += 1;
         self.flush_tick();
         self.start_readings();

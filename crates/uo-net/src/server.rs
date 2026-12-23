@@ -52,6 +52,7 @@ impl Default for NetConfig {
             event_channel_capacity: 4096,
             // Over three times the most sent at once to somebody arriving among 100 players, 1000
             // creatures and 600 items: 1185 packets, of which up to 573 were waiting (issue #272).
+            // Since issue #291 the shard sends 128 items a tick, however many are in view.
             outbound_queue_capacity: 4096,
             write_timeout: Duration::from_secs(10),
         }
