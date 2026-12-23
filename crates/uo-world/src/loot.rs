@@ -81,7 +81,8 @@ pub(crate) fn rule_of<'a>(
 
 /// The [`GameCommand::SpawnItemIn`]s that fill `corpse` with `rule`'s loot at `tick`, in the
 /// rule's order. Each line rolls on a hash of the corpse, the tick and its place in the list;
-/// a line whose type the world cannot spawn as an item gives nothing.
+/// a line whose type the world does not define as an item type or a material (an ore, say)
+/// gives nothing.
 pub(crate) fn loot_commands(
     world: &EcsrWorld,
     rule: &CreatureSpawn,
@@ -94,7 +95,9 @@ pub(crate) fn loot_commands(
     rule.loot
         .iter()
         .enumerate()
-        .filter(|(_, loot)| world.is_spawnable_item(&loot.item_type))
+        .filter(|(_, loot)| {
+            world.is_item_type(&loot.item_type) || world.is_spawnable_item(&loot.item_type)
+        })
         .filter_map(|(line, loot)| {
             let seed = mix(u64::from(corpse.raw()) ^ mix(tick ^ LOOT_SALT) ^ ((line as u64) << 40));
             if seed % 100 >= u64::from(loot.chance) {

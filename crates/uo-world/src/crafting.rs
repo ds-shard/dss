@@ -731,7 +731,7 @@ impl ShardState {
     }
 
     /// `own`'s base in `skill`, in tenths.
-    fn skill_base(&self, own: Serial, skill: u8) -> u16 {
+    pub(crate) fn skill_base(&self, own: Serial, skill: u8) -> u16 {
         self.world
             .skills_of(own)
             .ok()

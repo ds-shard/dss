@@ -12,8 +12,7 @@
 //! clock.
 //!
 //! The rules are ModernUO's before Age of Shadows (`Mining.cs`, `Lumberjacking.cs`,
-//! `HarvestSystem.cs`), iron ore and plain logs only. The other metals come out of the veins of
-//! `veins.rs`, dug the same way (RFC-0044): there the vein, not a bank, says what is left.
+//! `HarvestSystem.cs`), iron ore and plain logs only.
 
 use std::collections::BTreeMap;
 
@@ -26,9 +25,8 @@ use uo_types::{Facet, Layer, Point3D, SKILL_CAP, Serial};
 use crate::bodies::{self, BodyKind};
 use crate::creatures::mix;
 use crate::items::ItemType;
-use crate::metal_tiers::{self, MetalTier};
 use crate::targeting::{Picked, Purpose};
-use crate::{blacksmithy, containers, crafting, smelting, tester_box, veins};
+use crate::{blacksmithy, containers, crafting, smelting, tester_box};
 use crate::{state::ShardState, weight};
 
 /// Zero-based id of Lumberjacking.
@@ -217,7 +215,9 @@ const MOUNTAIN_AND_CAVE_LAND: &[(u16, u16)] = &[
     (0x3F91, 0x3FCF),
 ];
 
-/// Cave floor statics that hold ore (ModernUO `Mining._mountainCaveStaticTiles`).
+/// Cave floor statics that hold ore (ModernUO `Mining._mountainCaveStaticTiles`). Rafdonia's
+/// boulders ([`uo_data::rafdonia::BOULDERS`]) hold ore too: the wild ring has no mountain, and
+/// its rocky ground is where the island is mined (RFC-0033 §1).
 const CAVE_STATICS: (u16, u16) = (0x053B, 0x054F);
 
 /// Tree statics that hold wood (ModernUO `Lumberjacking.m_TreeTiles`), sorted.
@@ -254,6 +254,7 @@ pub(crate) fn gives(resource: Resource, tile: Tile) -> bool {
             .any(|&(low, high)| (low..=high).contains(&id)),
         (Resource::Ore, Tile::Static(graphic)) => {
             (CAVE_STATICS.0..=CAVE_STATICS.1).contains(&graphic)
+                || uo_data::rafdonia::BOULDERS.contains(&graphic)
         }
         (Resource::Wood, Tile::Static(graphic)) => TREES.binary_search(&graphic).is_ok(),
         (Resource::Wood, Tile::Land(_)) => false,
@@ -299,7 +300,7 @@ pub(crate) struct Work {
     pub facet: Facet,
     /// The tile.
     pub pos: Point3D,
-    /// The vein dug, or `None` when the units come from the tile's bank.
+    /// The vein a cycle laid (`lodes.rs`), or `None` when the units come from the tile's bank.
     pub vein: Option<Serial>,
     /// The tick it is done.
     pub done_at: u64,
@@ -503,7 +504,7 @@ impl ShardState {
             .or_else(|| tester_box::builtin_type(item_type))
             .or_else(|| crate::fragment::builtin_type(item_type))
             .or_else(|| crate::rift::builtin_type(item_type))
-            .or_else(|| veins::builtin_type(item_type))
+            .or_else(|| crate::lodes::builtin_type(item_type))
         else {
             return false;
         };
@@ -608,13 +609,13 @@ impl ShardState {
         Some(Tile::Static(graphic))
     }
 
-    /// Where the vein `item` lies in `facet`, if a tool that gathers `resource` digs it.
+    /// Where the laid vein `item` lies in `facet`, if a tool that gathers `resource` digs it.
     fn picked_vein(&self, resource: Resource, facet: Facet, item: Serial) -> Option<Point3D> {
         let (_, there, pos) = self.vein(item)?;
         (resource == Resource::Ore && there == facet).then_some(pos)
     }
 
-    /// Units left at `pos` in `facet`: in `vein`, or without one in the tile's bank.
+    /// Units left at `pos` in `facet`: in the laid `vein`, or without one in the tile's bank.
     fn units_left(
         &mut self,
         resource: Resource,
@@ -629,7 +630,8 @@ impl ShardState {
     }
 
     /// The player picked where to gather with `tool`: the tile must give `resource`, or be a
-    /// vein's, lie within reach and hold enough. Then the swing starts and the work is timed.
+    /// laid vein's, lie within reach and hold enough. Then the swing starts and the work is
+    /// timed.
     pub(crate) async fn harvest_target(
         &mut self,
         session: SessionId,
@@ -667,10 +669,6 @@ impl ShardState {
             self.tell(session, def.none_here).await;
             return;
         }
-        if let Some(refusal) = vein.and_then(|vein| self.too_hard(own, vein)) {
-            self.tell(session, refusal).await;
-            return;
-        }
         if self.harvesting.busy(own) {
             self.tell(session, def.busy).await;
             return;
@@ -699,26 +697,33 @@ impl ShardState {
     }
 
     /// Finishes the harvests done this tick: the player must be alive, still have its tool,
-    /// stand within reach of the tile, and the bank or the vein still hold enough. Then the
-    /// skill is checked (and may gain); on success the bank or the vein gives the units up, and
-    /// they join a matching stack in the backpack, or make a new one, through `Gather`.
+    /// stand within reach of the tile, and the bank or the laid vein still hold enough. Then the
+    /// skill is checked (and may gain); on success the units join a matching stack in the
+    /// backpack, or make a new one, through `Gather`, and the bank or the vein gives them up.
     pub(crate) async fn run_harvests(&mut self) {
         let tick = self.tick;
         for (own, work) in self.harvesting.due(tick) {
             let def = work.resource.definition();
             let text = match self.finish_harvest(own, work).await {
                 Finished::Gone => continue,
-                Finished::MovedAway => def.moved_away.to_string(),
-                Finished::Taken => def.taken.to_string(),
-                Finished::Failed => def.fail.to_string(),
+                Finished::MovedAway => def.moved_away,
+                Finished::Taken => def.taken,
+                Finished::Failed => def.fail,
                 Finished::PackFull if work.vein.is_some() => {
-                    "Your backpack is full, so the ore stays in the vein.".to_string()
+                    "Your backpack is full, so the ore stays in the vein."
                 }
-                Finished::PackFull => def.pack_full.to_string(),
-                Finished::Gathered(None) => def.success.to_string(),
-                Finished::Gathered(Some(tier)) => {
-                    let metal = metal_tiers::spec_for(tier).name;
-                    format!("You dig some {metal} ore and put it in your backpack.")
+                Finished::PackFull => def.pack_full,
+                Finished::Gathered(None) => def.success,
+                Finished::Gathered(Some(metal)) => {
+                    if let Some(&session) = self.serial_to_session.get(&own) {
+                        let name = crate::metal_tiers::spec_for(metal).name;
+                        self.tell(
+                            session,
+                            format!("You dig some {name} ore and put it in your backpack."),
+                        )
+                        .await;
+                    }
+                    continue;
                 }
             };
             if let Some(&session) = self.serial_to_session.get(&own) {
@@ -742,16 +747,27 @@ impl ShardState {
         if self.units_left(work.resource, work.facet, work.pos, work.vein) < def.per_harvest {
             return Finished::Taken;
         }
-        let metal = work.vein.and_then(|vein| self.vein(vein)).map(|(t, ..)| t);
-        let (item_type, hue, difficulty) = match metal {
-            Some(tier) => (
-                metal_tiers::ore_type_for(tier),
-                metal_tiers::spec_for(tier).hue,
-                metal_tiers::mining_difficulty(tier),
-            ),
-            None => (def.item_type, 0, HARVEST_DIFFICULTY),
+        let metal = match work.resource {
+            Resource::Ore => {
+                let vein = match work.vein {
+                    Some(vein) => self.vein(vein).map(|(tier, ..)| tier),
+                    None => {
+                        let (_, _, bx, by) = key(work.resource, work.facet, work.pos);
+                        crate::veins::vein_metal(&self.config, work.facet, (bx, by))
+                    }
+                };
+                crate::veins::dug_metal(vein, self.skill_base(own, def.skill))
+            }
+            Resource::Wood => None,
         };
-        if !self.use_skill(own, def.skill, difficulty).await {
+        let (item_type, hue) = match metal {
+            Some(tier) => (
+                crate::metal_tiers::ore_type_for(tier),
+                crate::metal_tiers::spec_for(tier).hue,
+            ),
+            None => (def.item_type, 0),
+        };
+        if !self.use_skill(own, def.skill, HARVEST_DIFFICULTY).await {
             return Finished::Failed;
         }
         let Some(pack) = self.worn_backpack(own) else {
@@ -768,7 +784,7 @@ impl ShardState {
         let gump = containers::gump_of(containers::BACKPACK);
         let spot = Serial::new(own.raw() ^ (tick as u32));
         let at = gump.map_or(Point3D::new(44, 65, 0), |gump| gump.default_spot(spot));
-        // The vein first: if it gives nothing up, nothing is gathered.
+        // The laid vein first: if it gives nothing up, nothing is gathered.
         if let Some(vein) = work.vein
             && !self.consume(own, vein).await
         {
@@ -797,7 +813,7 @@ impl ShardState {
     }
 
     /// The stack directly in `pack` that `amount` units of `item_type` with `hue` join, when
-    /// the type stacks (tile data, RFC-0025 §1): the first of that type and hue with room.
+    /// the type stacks (tile data, RFC-0025 §1).
     pub(crate) fn stack_to_join_hue(
         &self,
         pack: Serial,
@@ -837,8 +853,8 @@ enum Finished {
     Failed,
     /// The backpack could not hold the units; they are lost.
     PackFull,
-    /// The units are in the backpack: ore of this metal, from a vein, or what the tile gives.
-    Gathered(Option<MetalTier>),
+    /// The units are in the backpack: of this metal's ore, or iron ore and logs for `None`.
+    Gathered(Option<crate::metal_tiers::MetalTier>),
 }
 
 #[cfg(test)]
@@ -860,6 +876,12 @@ mod tests {
         assert!(gives(Resource::Ore, Tile::Land(260)));
         assert!(!gives(Resource::Ore, Tile::Land(3)), "grass holds no ore");
         assert!(gives(Resource::Ore, Tile::Static(0x053B)));
+        for boulder in uo_data::rafdonia::BOULDERS {
+            assert!(
+                gives(Resource::Ore, Tile::Static(boulder)),
+                "Rafdonia's boulders hold ore"
+            );
+        }
         assert!(!gives(Resource::Ore, Tile::Static(0x0CCA)));
         assert!(gives(Resource::Wood, Tile::Static(0x0CCA)));
         assert!(gives(Resource::Wood, Tile::Static(0x12C7)));

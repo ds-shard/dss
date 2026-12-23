@@ -91,7 +91,12 @@ pub(crate) fn smelt_output(ore_type: Option<&str>) -> (&'static str, u16, Diffic
         return (
             spec.ingot_type,
             spec.hue,
-            crate::metal_tiers::mining_difficulty(tier),
+            Difficulty::Range {
+                min: spec.min_skill_tenths,
+                max: spec
+                    .max_skill_tenths
+                    .max(spec.min_skill_tenths.saturating_add(1)),
+            },
         );
     }
     (INGOT, 0, SMELT_DIFFICULTY)

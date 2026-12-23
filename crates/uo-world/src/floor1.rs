@@ -7,13 +7,14 @@
 //! replaced until the next cycle, so a cycle's magic stones have an end. Nothing keeps track of
 //! how far that got: which creatures rise on a tick follows from the tick the cycle started
 //! ([`risen_by`]), so a restart goes on where the log stopped and brings nobody back. The veins
-//! of tier ore ([`LODES`], laid by `veins.rs`) come and go with them (RFC-0044).
+//! of tier ore ([`VEINS`], laid by `lodes.rs`) come and go with them (RFC-0044).
 //!
 //! **Every number here is provisional** (Clara, 2026-12-20): stats, counts, grades, soul
-//! costs, `K`, the fade time, the veins and the ore are placeholders to play with until the RFC
-//! sets them, kept in this one file so they are easy to change. `p0` = 1% and the 5% cap are hers. They are
-//! shard rules: the start of a cycle and the kill hook turn them into logged commands, so a
-//! replay never reads them.
+//! costs, `K` and the fade time are placeholders to play with until the RFC sets them, kept
+//! in this one file so they are easy to change. `p0` = 1% and the 5% cap are hers. The veins and
+//! the ore in bodies are not: they were picked to build RFC-0044. They are all shard rules: the
+//! start of a cycle and the kill hook turn them into logged commands, so a replay never reads
+//! them.
 
 use uo_data::ClientData;
 use uo_ecsr::{
@@ -43,30 +44,14 @@ pub(crate) const ESSENCE_FADE_TICKS: u64 = 6_000;
 pub(crate) const FLOOR1_HOME: Point3D = Point3D::new(1495, 1629, 10);
 const FLOOR1_RANGE: u8 = 40;
 
-/// The veins of one metal that a cycle lays on the first floor.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Lode {
-    /// The metal.
-    pub tier: MetalTier,
-    /// How many veins of it.
-    pub veins: u16,
-    /// Ore each holds, least and most.
-    pub ore: [u16; 2],
-}
-
-/// What a cycle lays: steel, and a little lythinium. Iridium and mithril wait for the floors
-/// below (RFC-0044).
-pub(crate) const LODES: [Lode; 2] = [
-    Lode {
-        tier: MetalTier::Steel,
-        veins: 6,
-        ore: [8, 12],
-    },
-    Lode {
-        tier: MetalTier::Lythinium,
-        veins: 2,
-        ore: [3, 5],
-    },
+/// How many veins a cycle lays on the first floor. Their metals follow the shares of the
+/// floor's rock, iron left out (`veins.rs`).
+pub(crate) const VEINS: u16 = 8;
+/// Ore in a laid vein of each metal, least and most.
+pub(crate) const VEIN_ORE: [(MetalTier, [u16; 2]); 3] = [
+    (MetalTier::Steel, [8, 12]),
+    (MetalTier::Lythinium, [3, 5]),
+    (MetalTier::Iridium, [2, 3]),
 ];
 /// Nearest and farthest a vein lies from [`FLOOR1_HOME`], in tiles: past wherever explorers
 /// arrive, so past the monument, the rift and the portals too, and among the creatures.
@@ -74,7 +59,7 @@ pub(crate) const VEIN_DISTANCE: [u16; 2] = [ARRIVAL_SPREAD + 1, FLOOR1_RANGE as 
 
 /// Ore a creature may leave in its corpse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct OreDrop {
+struct OreDrop {
     /// The metal.
     tier: MetalTier,
     /// Chance of it, in percent.
@@ -85,7 +70,7 @@ pub(crate) struct OreDrop {
 
 impl OreDrop {
     /// The line of a spawn rule's loot that rolls it.
-    pub(crate) fn loot(self) -> Loot {
+    fn loot(self) -> Loot {
         Loot {
             item_type: ore_type_for(self.tier).to_string(),
             chance: self.chance,
@@ -106,12 +91,6 @@ const DEATHFIEND_ORE: OreDrop = OreDrop {
     tier: MetalTier::Lythinium,
     chance: 100,
     ore: [2, 4],
-};
-/// What the Bloody Castellan always leaves (`rift.rs`).
-pub(crate) const CASTELLAN_ORE: OreDrop = OreDrop {
-    tier: MetalTier::Iridium,
-    chance: 100,
-    ore: [3, 5],
 };
 
 /// Item type of the grade-9 magic stones floor-1 creatures leave in their corpses.

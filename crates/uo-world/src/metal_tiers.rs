@@ -4,7 +4,6 @@
 
 use uo_ecsr::{MaterialProps, MaterialState};
 
-use crate::gains::Difficulty;
 use crate::harvest::MINING_DEFINITION;
 use crate::items::ItemType;
 use crate::smelting::INGOT_GRAPHIC;
@@ -183,17 +182,6 @@ pub(crate) fn tier_for_ore(ore_type: &str) -> Option<MetalTier> {
         .iter()
         .find(|spec| ore_type_for(spec.tier) == ore_type)
         .map(|spec| spec.tier)
-}
-
-/// The Mining check of digging ore of `tier` out of a vein and of smelting it, from the skill
-/// range of its [`MetalTierSpec`].
-#[must_use]
-pub(crate) const fn mining_difficulty(tier: MetalTier) -> Difficulty {
-    let spec = spec_for(tier);
-    Difficulty::Range {
-        min: spec.min_skill_tenths,
-        max: spec.max_skill_tenths,
-    }
 }
 
 /// Prefab / item type name for a blacksmithy recipe forged from `tier`.

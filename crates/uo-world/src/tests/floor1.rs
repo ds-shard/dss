@@ -103,7 +103,7 @@ fn full_but(state: &ShardState, gone: &[(&str, u16)]) -> BTreeMap<String, u16> {
 }
 
 /// The wild creatures called `name`.
-pub(super) fn named(state: &ShardState, name: &str) -> Vec<Serial> {
+fn named(state: &ShardState, name: &str) -> Vec<Serial> {
     let creatures = state
         .world
         .creatures()

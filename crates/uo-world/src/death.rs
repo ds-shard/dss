@@ -8,7 +8,7 @@ use uo_types::{Layer, Serial};
 
 use crate::npcs::NpcRole;
 use crate::state::ShardState;
-use crate::{bodies, combat, creatures, loot, npcs, rift};
+use crate::{bodies, combat, creatures, loot, npcs};
 
 impl ShardState {
     /// `fallen` died and left `corpse` (RFC-0023 §6): a creature's corpse gets its loot (a
@@ -53,21 +53,22 @@ impl ShardState {
         }
     }
 
-    /// Fills the corpse of the creature `fallen` with its rule's loot (RFC-0023 §8), one of the
-    /// shard's rules or the citadel's, before anyone is shown the corpse, so its contents go out
-    /// with it.
+    /// Fills the corpse of the creature `fallen` with its rule's loot (RFC-0023 §8), before
+    /// anyone is shown the corpse, so its contents go out with it. The citadel's creatures,
+    /// raised by their rift and not by the configuration, loot by the rift's rules.
     pub(crate) fn fill_corpse(
         &mut self,
         creature: &Creature,
         fallen: &MobileSnapshot,
         corpse: Serial,
     ) {
-        let citadel = rift::rules(fallen.facet);
-        let rule = loot::rule_of(&self.config.creatures, creature, fallen)
-            .or_else(|| loot::rule_of(&citadel, creature, fallen));
-        let Some(rule) = rule.cloned() else {
+        let citadel = crate::rift::citadel_rules(fallen.facet);
+        let Some(rule) = loot::rule_of(&self.config.creatures, creature, fallen)
+            .or_else(|| loot::rule_of(&citadel, creature, fallen))
+        else {
             return;
         };
+        let rule = rule.clone();
         for line in &rule.loot {
             self.ensure_builtin_type(&line.item_type);
         }

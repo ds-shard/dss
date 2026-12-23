@@ -26,8 +26,9 @@ use uo_ecsr::{
 use uo_types::{Facet, Point3D, Serial};
 
 use crate::creatures::{self, CreatureSpawn, MAX_SPAWNS_PER_TICK};
-use crate::floor1::{CASTELLAN_ORE, ESSENCE_FADE_TICKS, FLOOR1_HOME};
+use crate::floor1::{ESSENCE_FADE_TICKS, FLOOR1_HOME};
 use crate::items::ItemType;
+use crate::loot::Loot;
 use crate::npcs;
 use crate::state::ShardState;
 
@@ -65,6 +66,11 @@ const _: () = assert!((KNIGHTS as usize) < MAX_SPAWNS_PER_TICK);
 const BLOOD_HUE: u16 = 0x0021;
 /// The guardian's essence.
 pub(crate) const GUARDIAN_ESSENCE: &str = "Essence_Castellan_Red";
+/// Mithril ore in the Castellan's corpse, fewest and most (provisional, 2026-12-23): the only
+/// mithril of Rafdonia, which no vein holds ([`crate::veins`]).
+pub(crate) const GUARDIAN_MITHRIL: [u16; 2] = [2, 4];
+/// The item type of mithril ore.
+const MITHRIL_ORE: &str = crate::metal_tiers::ore_type_for(crate::metal_tiers::MetalTier::Mithril);
 /// The active its essence casts, after the five of the first floor's species.
 const GUARDIAN_ACTIVE: u16 = 6;
 
@@ -79,40 +85,62 @@ pub(crate) fn builtin_type(item_type: &str) -> Option<ItemType> {
     })
 }
 
-/// The citadel's creatures on `facet`: the knights and the guardian, whose corpse holds ore
-/// (RFC-0044).
-pub(crate) fn rules(facet: Facet) -> [CreatureSpawn; 2] {
-    let rule =
-        |name: &str, body, count, hits, [str_val, dex_val, int_val]: [u16; 3], (min, max)| {
-            CreatureSpawn {
-                name: name.to_string(),
+/// The citadel's creatures on `facet`: the knights and the guardian.
+pub(crate) fn citadel_rules(facet: Facet) -> [CreatureSpawn; 2] {
+    let rule = |name: &str,
                 body,
-                hue: BLOOD_HUE,
-                temper: Temper::Aggressive,
-                facet,
-                home: CITADEL,
-                range: CITADEL_RANGE,
                 count,
-                loot: Vec::new(),
-                stats: Some(CreatureStats {
-                    hits,
-                    stats: Stats {
-                        str_val,
-                        dex_val,
-                        int_val,
-                    },
-                    damage: DamageRange { min, max },
-                    skills: Vec::new(),
-                }),
-                poison: None,
-            }
-        };
-    [
-        rule(KNIGHT, 0x0039, KNIGHTS, 80, [60, 50, 20], (6, 12)),
+                hits,
+                [str_val, dex_val, int_val]: [u16; 3],
+                (min, max),
+                loot: Vec<Loot>| {
         CreatureSpawn {
-            loot: vec![CASTELLAN_ORE.loot()],
-            ..rule(GUARDIAN, 0x0018, 1, 600, [200, 90, 90], (18, 30))
-        },
+            name: name.to_string(),
+            body,
+            hue: BLOOD_HUE,
+            temper: Temper::Aggressive,
+            facet,
+            home: CITADEL,
+            range: CITADEL_RANGE,
+            count,
+            loot,
+            stats: Some(CreatureStats {
+                hits,
+                stats: Stats {
+                    str_val,
+                    dex_val,
+                    int_val,
+                },
+                damage: DamageRange { min, max },
+                skills: Vec::new(),
+            }),
+            poison: None,
+        }
+    };
+    [
+        rule(
+            KNIGHT,
+            0x0039,
+            KNIGHTS,
+            80,
+            [60, 50, 20],
+            (6, 12),
+            Vec::new(),
+        ),
+        rule(
+            GUARDIAN,
+            0x0018,
+            1,
+            600,
+            [200, 90, 90],
+            (18, 30),
+            vec![Loot {
+                item_type: MITHRIL_ORE.to_string(),
+                chance: 100,
+                min: GUARDIAN_MITHRIL[0],
+                max: GUARDIAN_MITHRIL[1],
+            }],
+        ),
     ]
 }
 
@@ -217,8 +245,12 @@ impl ShardState {
             }
         }
         let terrain = self.config.terrain.clone();
-        let (risen, _) =
-            creatures::spawn_commands(&self.world, terrain.as_deref(), &rules(facet), self.tick);
+        let (risen, _) = creatures::spawn_commands(
+            &self.world,
+            terrain.as_deref(),
+            &citadel_rules(facet),
+            self.tick,
+        );
         for command in risen {
             let _ = self.apply_command(command);
         }

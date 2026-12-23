@@ -1,7 +1,7 @@
 # RFC-0028: Gathering and Crafting
 
 - **Status:** Accepted (2026-12-19; proposed 2026-12-18)
-- **Amended by:** [RFC-0044](0044-tier-ore-in-veins-and-bodies.md) §2 to §4 (§1 and §2: steel, lythinium, iridium and mithril ore are dug out of veins of the Labyrinth, whose units are world state)
+- **Amended by:** [RFC-0044](0044-tier-ore-in-veins-and-bodies.md) §2 to §4 (§1 and §2: ore is also dug out of the veins a Labyrinth cycle lays, whose units are world state)
 - **Owner:** `uo-world` (`harvest.rs`: tools, tiles, banks, the timed swing; `crafting.rs`: the craft menu and carpentry; `smelting.rs`: ore into ingots; `blacksmithy.rs`: the smith's recipes, anvil and forge), `uo-ecsr` (`Gather`, `Craft`), `uo-db` (their payloads), `uo-protocol` (`0xB1`)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0015 §5 (skill gains), RFC-0021 (item types), RFC-0025 (stacks, weight), `docs/design/basic-uo-parity.md` front 15 and front 8 (the target cursor)
 
@@ -18,7 +18,7 @@ A tool asks for a target (`0x6C`, neutral, ground allowed) when double-clicked: 
 - **ore** from mountain and cave land tiles and cave floor statics `0x053B..=0x054F`;
 - **wood** from tree statics.
 
-> Amended by [RFC-0044](0044-tier-ore-in-veins-and-bodies.md): the same tools dig a vein, an item a Labyrinth cycle lays, for the ore of its metal. Mountains and caves still give only iron.
+> Amended by [RFC-0044](0044-tier-ore-in-veins-and-bodies.md): the same tools dig a vein, an item a Labyrinth cycle lays, for the ore of its metal. Which metal a rock holds is in [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §3.3.
 
 ClassicUO sends no graphic for land, so a land tile is looked up in the map: without client data only statics can be gathered from. With it, a static must stand on the tile picked. The tile must be within 2 tiles.
 
@@ -66,7 +66,7 @@ A smith's hammer, tongs or sledge hammer the player carries opens the same craft
 
 ## Follow-ups
 
-- ~~Colored ores by vein and skill~~ ([RFC-0044](0044-tier-ore-in-veins-and-bodies.md)); colored woods, granite, sand, and Felucca's double harvest.
+- ~~Colored ores by vein and skill~~ (RFC-0033 §3.3 and [RFC-0044](0044-tier-ore-in-veins-and-bodies.md)); colored woods, granite, sand, and Felucca's double harvest.
 - Tools that wear out (`UsesRemaining`), and a hatchet equipped at character creation.
 - Fishing; skinning and carving corpses with a blade.
 - Items that do not fit dropped at the player's feet, as ModernUO's `PlaceAtFeetIfFull`.
