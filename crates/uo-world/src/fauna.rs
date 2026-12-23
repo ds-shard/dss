@@ -7,8 +7,8 @@
 //! walking out of a gate. The creatures are ModernUO's (hits, attributes and damage at the
 //! middle of their ranges); the herds, their sizes and their places are provisional.
 
-use uo_data::RafdoniaTerrain;
 use uo_data::rafdonia::Zone;
+use uo_data::{BlockPos, RafdoniaTerrain, TerrainSource};
 use uo_ecsr::{CreatureStats, DamageRange, Stats, Temper};
 use uo_types::{Facet, Point3D};
 
@@ -119,22 +119,35 @@ pub fn rafdonia_fauna(island: &RafdoniaTerrain) -> Vec<CreatureSpawn> {
         .collect()
 }
 
-/// Where a herd on `side` of the plaza grazes: [`INTO_THE_WILD`] tiles past the first wild
-/// tile on that line, or the first wild tile when the ring is narrower there.
+/// Where a herd on `side` of the plaza grazes: a clear [`Zone::Wild`] tile (no tree, boulder
+/// or ruin static on it) around [`INTO_THE_WILD`] tiles past the first wild tile on that line,
+/// falling back to the nearest clear wild tile between there and the wall.
 fn grazing(island: &RafdoniaTerrain, plaza: Point3D, side: (i32, i32)) -> Option<Point3D> {
     let at = |step: u16| {
         let x = i32::from(plaza.x) + side.0 * i32::from(step);
         let y = i32::from(plaza.y) + side.1 * i32::from(step);
         Some((u16::try_from(x).ok()?, u16::try_from(y).ok()?))
     };
+    let clear = |(x, y): (u16, u16)| {
+        if island.zone(x, y) != Zone::Wild {
+            return false;
+        }
+        let Ok(statics) = island.static_block(BlockPos::new(x / 8, y / 8)) else {
+            return false;
+        };
+        let (lx, ly) = ((x % 8) as u8, (y % 8) as u8);
+        !statics.iter().any(|s| s.x == lx && s.y == ly)
+    };
     let first =
         (1..SEARCH).find(|&step| at(step).is_some_and(|(x, y)| island.zone(x, y) == Zone::Wild))?;
     let deep = first + INTO_THE_WILD;
-    let step = match at(deep) {
-        Some((x, y)) if island.zone(x, y) == Zone::Wild => deep,
-        _ => first,
-    };
-    let (x, y) = at(step)?;
+    let pick = (first..=deep)
+        .rev()
+        .find_map(|step| at(step).filter(|&tile| clear(tile)))
+        .or_else(|| {
+            (deep + 1..=deep + INTO_THE_WILD).find_map(|step| at(step).filter(|&tile| clear(tile)))
+        });
+    let (x, y) = pick?;
     Some(Point3D::new(x, y, 0))
 }
 
@@ -166,6 +179,16 @@ mod tests {
             assert!(
                 crate::taming::min_skill(herd.body).is_some(),
                 "{} can be tamed",
+                herd.name
+            );
+            let statics = island
+                .static_block(BlockPos::new(herd.home.x / 8, herd.home.y / 8))
+                .map_err(|e| e.to_string())?;
+            assert!(
+                !statics
+                    .iter()
+                    .any(|s| s.x == (herd.home.x % 8) as u8 && s.y == (herd.home.y % 8) as u8),
+                "{} stands on a clear tile",
                 herd.name
             );
         }

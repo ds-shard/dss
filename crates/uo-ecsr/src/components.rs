@@ -936,6 +936,21 @@ impl MaterialProps {
             && self.porosity <= MATERIAL_SCALE_MAX
             && self.thermal_resistance <= MATERIAL_SCALE_MAX
     }
+
+    /// Whether a smith can work it: it does not burn and conducts well, as metals do.
+    #[must_use]
+    pub const fn is_metal(&self) -> bool {
+        self.flammability == 0 && self.conductivity >= 500
+    }
+}
+
+/// Integrity a blacksmith gives back for one magic stone (RFC-0043 §4). Provisional.
+pub const REPAIR_PER_STONE: u16 = 50;
+
+/// Magic stones a blacksmith asks to give back `lost` points of integrity (RFC-0043 §4).
+#[must_use]
+pub const fn repair_fee(lost: u16) -> u32 {
+    lost.div_ceil(REPAIR_PER_STONE) as u32
 }
 
 /// Per-instance dynamic material state (RFC-0006 Pillar B1).
@@ -1341,6 +1356,9 @@ pub struct ExplorerProgress {
     /// Charges the temple has given back so far: each one doubles the next fee
     /// ([`temple_fee`]).
     pub temple_recoveries: u16,
+    /// Essences the temple has taken out so far: each one doubles the fee of the next
+    /// ([`temple_fee`]), apart from that of the charges (RFC-0043 §1).
+    pub essences_removed: u16,
     /// Labyrinth cycles it went into through a plaza portal: its residence years, for the
     /// annual tax (RFC-0033 §9).
     pub cycles_entered: u32,
@@ -1357,6 +1375,7 @@ impl ExplorerProgress {
         knockout_charges: KNOCKOUT_CHARGES_DEFAULT,
         knockout_max: KNOCKOUT_CHARGES_DEFAULT,
         temple_recoveries: 0,
+        essences_removed: 0,
         cycles_entered: 0,
     };
 }
@@ -1368,14 +1387,15 @@ pub const fn soul_power_for_level(level: u8) -> u16 {
     10 + 5 * level as u16
 }
 
-/// Magic stones the temple asks to give back one knockout charge after `recoveries` earlier
-/// ones: `100 × 2^recoveries` (RFC-0033 §6.2), capped at `u32::MAX`. Decided on 2026-12-20.
+/// Magic stones the temple asks for one of its services after `earlier` ones of the same kind:
+/// `100 × 2^earlier`, capped at `u32::MAX`. It gives back a knockout charge (RFC-0033 §6.2) and
+/// takes an essence out (RFC-0043 §1).
 #[must_use]
-pub const fn temple_fee(recoveries: u16) -> u32 {
-    if recoveries >= 25 {
+pub const fn temple_fee(earlier: u16) -> u32 {
+    if earlier >= 25 {
         return u32::MAX;
     }
-    100 << recoveries
+    100 << earlier
 }
 
 impl Default for ExplorerProgress {
@@ -1447,6 +1467,9 @@ pub enum PortalKind {
     Descent,
     /// The way into a rift, an instance opened on demand.
     Rift,
+    /// The way out of a rift whose guardian fell (RFC-0043 §6). It has two ends: the one in the
+    /// rift's place stands open, and the one outside never opens, for it only leads out.
+    RiftExit,
 }
 
 /// One monthly cycle of the Labyrinth (RFC-0033 §2), on a social entity. At most one is

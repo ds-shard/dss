@@ -12,7 +12,7 @@
 
 Playable today on `main`: accounts and characters (RFC-0012, RFC-0013), login and walking with resync, mobiles and what they wear in view (RFC-0014), skills window and locks (RFC-0015), names, paperdolls and status bars (RFC-0016), creatures that spawn, wander and notice players, with default rabbits and cats near the birth tile (RFC-0019, RFC-0020), items on the ground, lifting and dropping with reach, dressing by the paperdoll, backpacks and containers (RFC-0021), speech, persistence and the op-log (RFC-0008), the capability handshake (RFC-0017 §3), and combat phases 1 and 2: attacking, losing hits, death, ghosts, corpses, decay and resurrection at an ankh (RFC-0023).
 
-The client is ClassicUO (`notatree-cuo`), which already draws and plays every classic packet. So nearly every gap below is server work; the client's part is its testers (`notatree-cuo` #22, #23 and one per front), which only run on a machine with the EA client data.
+The client is `dss-client` ([RFC-0042](../rfcs/0042-the-only-client-is-dss-client.md)), a port of ClassicUO that already draws and plays every classic packet. So nearly every gap below is server work; the client's part is its testers (its `testers/`, one per front), which only run on a machine with the EA client data.
 
 Sizes: **S** is one PR, **M** two to four, **L** five or more.
 

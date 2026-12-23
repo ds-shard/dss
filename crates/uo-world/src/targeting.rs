@@ -47,6 +47,8 @@ pub(crate) enum Purpose {
     },
     /// Presenting a physical crime-evidence document to a Rafdonia authority (RFC-0027, RFC-0033).
     PresentEvidence,
+    /// Having a blacksmith mend the gear picked (RFC-0043 §4).
+    Repair,
     /// Inspecting the entity picked with `Scrutinize` (RFC-0041 §3).
     Scrutinize,
     /// Shoving the mobile picked in `direction`, or away from the actor when `None` (RFC-0041 §3).
@@ -185,6 +187,10 @@ impl ShardState {
             debug!(?session, cursor, "target cancelled");
             return;
         };
+        // Someone knocked out still talks, to its party too (RFC-0043 §3).
+        if pending.purpose != Purpose::PartyInvite && self.refuse_the_fallen(session).await {
+            return;
+        }
         match pending.purpose {
             Purpose::Bandage { bandage } => self.bandage_target(session, bandage, picked).await,
             Purpose::Tame => self.tame_target(session, picked).await,
@@ -196,6 +202,7 @@ impl ShardState {
                 self.pet_order_target(session, attack, pet, picked).await;
             }
             Purpose::PresentEvidence => self.present_evidence_target(session, picked).await,
+            Purpose::Repair => self.repair_target(session, picked).await,
             Purpose::Scrutinize => self.scrutinize_target_pick(session, picked).await,
             Purpose::Shove { direction } => {
                 self.shove_target_pick(session, direction, picked).await;

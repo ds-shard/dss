@@ -73,14 +73,18 @@ pub(super) fn cases() -> Vec<Case> {
                 GameCommand::RemoveEssence {
                     explorer,
                     essence,
-                    temple_fee: 40,
+                    temple_fee: 100,
+                    paid: vec![uo_ecsr::UnitsTaken {
+                        pile: Serial::new(0x4000_0005),
+                        amount: 100,
+                    }],
                 },
                 Ok(()),
             ),
             kind: 324,
             payload: concat!(
-                r#"{"explorer":"0x00000001","essence":"0x40000002","temple_fee":40,"#,
-                r#""result":"ok"}"#
+                r#"{"explorer":"0x00000001","essence":"0x40000002","temple_fee":100,"#,
+                r#""paid":[{"pile":"0x40000005","amount":100}],"result":"ok"}"#
             ),
         },
         Case {
@@ -180,6 +184,25 @@ pub(super) fn cases() -> Vec<Case> {
             payload: concat!(
                 r#"{"resident":"0x00000001","polity":"0x80000001","amount":250,"#,
                 r#""paid":[{"pile":"0x40000002","amount":250}],"result":"ok"}"#
+            ),
+        },
+        Case {
+            record: record(
+                GameCommand::RepairGear {
+                    mobile: explorer,
+                    item: Serial::new(0x4000_0009),
+                    cost_stones: 7,
+                    paid: vec![UnitsTaken {
+                        pile: essence,
+                        amount: 7,
+                    }],
+                },
+                Ok(()),
+            ),
+            kind: 334,
+            payload: concat!(
+                r#"{"mobile":"0x00000001","item":"0x40000009","cost_stones":7,"#,
+                r#""paid":[{"pile":"0x40000002","amount":7}],"result":"ok"}"#
             ),
         },
     ]

@@ -152,8 +152,11 @@ impl Reader {
     async fn read(&mut self) -> Result<Vec<String>, String> {
         let _ = self.said();
         assert!(self.state.use_item(self.session, self.stone).await);
+        // Asked before the tick starts it: afterwards, a thread that already sent its reading may
+        // still be winding down, and would pass for one to wait for.
+        let asked = self.state.readings.asked();
         self.state.run_tick(0.05).await;
-        if !self.state.readings.idle() {
+        if asked {
             let reading = self.state.readings.done_rx.recv().await;
             self.state
                 .push_event(ShardEvent::Reading(Box::new(reading.ok_or("a reading")?)));
@@ -327,6 +330,7 @@ async fn a_fragment_stone_tells_of_falls_deaths_and_waking() -> Result<(), Strin
     r.apply(GameCommand::PoisonDamage {
         mobile: eve,
         damage: 5,
+        source: Some(ann),
     })?;
     assert_eq!(
         r.read().await?,
@@ -337,7 +341,7 @@ async fn a_fragment_stone_tells_of_falls_deaths_and_waking() -> Result<(), Strin
             "Ann struck Bob.",
             "Bob fell to Ann.",
             "Bob got up.",
-            "Eve died.",
+            "Eve was killed by Ann.",
         ]
     );
     Ok(())

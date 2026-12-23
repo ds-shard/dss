@@ -9,6 +9,7 @@ use uo_types::{Direction, Facet, Point3D};
 
 use crate::blob::Blob;
 use crate::cache::{CacheStats, LruCache};
+use crate::edits::MapEdits;
 use crate::error::DataError;
 use crate::map::{LAND_BLOCK_SIDE, LandBlock, LandCell, LandStore};
 use crate::overlay::{TerrainOverlay, retain_on_tile};
@@ -19,6 +20,7 @@ use crate::terrain::{
 };
 use crate::tiledata::TileData;
 use crate::uop::{UopArchive, UopFile};
+use crate::writer::{ExportedFacet, MapFormat, export_facet};
 
 /// Decoded land blocks kept per facet (a block is 8×8 tiles; 4096 blocks ≈ 0.8 MiB).
 pub const DEFAULT_BLOCK_CACHE_SIZE: usize = 4096;
@@ -301,6 +303,26 @@ impl ClientData {
         Ok(())
     }
 
+    /// Lays a world project over the facets it edits: from here on its blocks are the base that
+    /// runtime edits patch and [`Self::revert_block`] goes back to. Call it before the first
+    /// runtime edit: those of an edited facet are dropped.
+    ///
+    /// # Errors
+    /// It edits a facet that is not loaded, or a block outside its facet. Nothing changes then.
+    pub fn mount_edits(&mut self, edits: &MapEdits) -> Result<(), DataError> {
+        let edited: Vec<_> = edits
+            .facets()
+            .map(|(facet, _)| {
+                let base = Arc::clone(&self.facet(facet)?.base);
+                Ok((facet, edits.over(facet, base)?))
+            })
+            .collect::<Result<_, DataError>>()?;
+        for (facet, terrain) in edited {
+            self.mount(facet, Arc::new(terrain))?;
+        }
+        Ok(())
+    }
+
     /// `facet` as a [`TerrainSource`]: its base seen through its overlay and caches. Hand it to
     /// [`crate::export_facet`] to write the facet, edits included, back to client files.
     ///
@@ -310,6 +332,19 @@ impl ClientData {
         Ok(FacetTerrain {
             data: self.facet(facet)?,
         })
+    }
+
+    /// Writes `facet` as the shard sees it, edits included, into `dir` as the files the client
+    /// takes in place of its own: [`crate::export_facet`] in [`MapFormat::Mul`].
+    ///
+    /// # Errors
+    /// The facet is not loaded, or a file cannot be created or written.
+    pub fn export_client_files(
+        &self,
+        facet: Facet,
+        dir: &Path,
+    ) -> Result<ExportedFacet, DataError> {
+        export_facet(&self.terrain(facet)?, dir, facet.id(), MapFormat::Mul)
     }
 
     /// Sets the land cell of tile `(x, y)` in the facet's overlay (the base is never mutated).

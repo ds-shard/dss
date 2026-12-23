@@ -19,6 +19,14 @@ pub enum DataError {
         /// Underlying operating-system error.
         source: std::io::Error,
     },
+    /// An exported file could not be created or written.
+    #[error("cannot write `{}`: {source}", path.display())]
+    Write {
+        /// File that caused the failure.
+        path: PathBuf,
+        /// Underlying operating-system error.
+        source: std::io::Error,
+    },
     /// The facet has no map or statics in this client data set.
     #[error("facet {facet:?} is not supported by this client data set")]
     UnsupportedFacet {
@@ -39,6 +47,14 @@ pub enum DataError {
     #[error("malformed client data: {what}")]
     Malformed {
         /// Human-readable description of the structural problem.
+        what: String,
+    },
+    /// A world project's file does not hold the edit it should.
+    #[error("map edits: `{}`: {what}", path.display())]
+    MapEdits {
+        /// File that caused the failure.
+        path: PathBuf,
+        /// What is wrong with it.
         what: String,
     },
     /// A read ran past the end of a file.

@@ -2,6 +2,7 @@
 
 - **Status:** Accepted (2026-12-19)
 - **Amends:** [RFC-0002](0002-uo-network-protocol-quirks.md) facts 2 and 9 (a raw seed followed by `0x80` is refused; unencrypted clients only), [RFC-0013](0013-character-creation.md) §2 (no client older than 7.0.18 reaches character creation; races are read as from 7.0.0), [RFC-0021](0021-items-on-the-ground.md) §5 (ground items are always a 26-byte `0xF3`), [RFC-0029](0029-poison-and-paralysis.md) §4 (poison is shown only with `0x17`), [RFC-0010](0010-server-driven-ui-and-client-fork.md) §1 and invariant 4, [RFC-0017](0017-shard-client.md) §1 and invariant 2 (CrossUO is no longer a client kept playable)
+- **Amended by:** [RFC-0042](0042-the-only-client-is-dss-client.md) (§4: ClassicUO and its forks are no longer kept playable)
 - **Owner:** `uo-net` (`MIN_CLIENT_VERSION`, `NetConfig::encryption_policy`)
 - **Depends on:** RFC-0002 (handshake and encryption), RFC-0013 (character creation), RFC-0017 (the shard client)
 
@@ -18,6 +19,8 @@ The clients the project plays with are ClassicUO and its forks (`notatree-cuo`, 
 3. **A refused client is disconnected.** As with the encryption policy, the connection closes and the shard logs why. No `0x82` is sent first, because only clients the project does not use ever reach this.
 
 4. **No other client is kept playable.** The shard cannot tell clients apart by name, so "ClassicUO and GUO" is enforced as "unencrypted, from 7.0.18". Any other client that meets both still connects, for example CrossUO with `--nocrypt` and a recent client version, but nothing is tested or kept working for it. The vanilla clients RFC-0010 and RFC-0017 keep playable are ClassicUO and its forks (TazUO, Navrey).
+
+   > Amended by [RFC-0042](0042-the-only-client-is-dss-client.md): the only client kept playable is `dss-client`.
 
 ## Consequences
 

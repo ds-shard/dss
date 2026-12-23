@@ -21,6 +21,7 @@ mod persistence;
 mod physical_verbs;
 mod prefabs;
 mod queries;
+mod repairs;
 mod skills;
 mod social;
 mod systems;
@@ -36,7 +37,8 @@ pub use essences::{
 };
 pub use explorers::{DungeonRefusal, KnockoutOutcome};
 pub use labyrinth::{
-    BLUE_PORTAL_HUE, LabyrinthStart, PORTAL_GRAPHIC, RED_PORTAL_HUE, RIFT_PORTAL_HUE, floor_facet,
+    BLUE_PORTAL_HUE, LabyrinthStart, PORTAL_GRAPHIC, RED_PORTAL_HUE, RIFT_EXIT_HUE,
+    RIFT_PORTAL_HUE, floor_facet,
 };
 use persistence::{apply_components, owned_components};
 pub use physical_verbs::{
@@ -734,6 +736,8 @@ pub struct EcsrWorld {
     pub(crate) grid: SharedGrid,
     /// Facts emitted since the last drain; `None` while recording is off.
     pub(crate) facts: Option<Vec<Fact>>,
+    /// Ground marks laid since [`Self::take_new_marks`] last took them. Not world state.
+    pub(crate) new_marks: Vec<Serial>,
     /// The planning systems' clock and queue (RFC-0033 §4.3).
     pub(crate) systems: systems::Systems,
 }
@@ -910,6 +914,7 @@ impl EcsrWorld {
             prefabs,
             grid,
             facts: None,
+            new_marks: Vec::new(),
             systems,
         }
     }

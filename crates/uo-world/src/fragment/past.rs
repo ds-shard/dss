@@ -346,6 +346,7 @@ impl Past {
         }
         let by = match &cause.command {
             GameCommand::KnockoutMobile { attacker, .. } => *attacker,
+            GameCommand::PoisonDamage { source, .. } => *source,
             command => command.actor(),
         };
         self.act(tick, verb, serial, by.filter(|&by| by != serial));

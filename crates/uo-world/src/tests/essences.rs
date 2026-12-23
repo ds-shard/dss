@@ -1,5 +1,6 @@
-//! Essences (RFC-0033 §3): defining a kind, a drop, absorbing, taming and a temple's removal
-//! go through `apply_command`, are logged, and replay with no divergence.
+//! Essences (RFC-0033 §3): defining a kind, a drop, absorbing and taming go through
+//! `apply_command`, are logged, and replay with no divergence. The temple's removal is in
+//! `inn_temple.rs`.
 
 use super::*;
 use crate::command::CommandRules;
@@ -101,21 +102,6 @@ async fn essences_replay_without_divergence() -> Result<(), String> {
             .collect::<Vec<_>>(),
         [250]
     );
-    apply(
-        &mut state,
-        GameCommand::RemoveEssence {
-            explorer,
-            essence: held,
-            temple_fee: 40,
-        },
-    )?;
-    apply(
-        &mut state,
-        GameCommand::AbsorbEssence {
-            explorer,
-            essence: other,
-        },
-    )?;
     state.run_tick(0.05).await;
 
     let source = state
@@ -132,7 +118,7 @@ async fn essences_replay_without_divergence() -> Result<(), String> {
     };
     let (report, world) = replay(&source, rules)?;
     assert_eq!(report.divergence, None, "{report}");
-    assert_eq!(report.commands, 9, "{report}");
+    assert_eq!(report.commands, 7, "{report}");
     assert_eq!(world.snapshot(), state.world.snapshot());
     Ok(())
 }
@@ -1391,4 +1377,54 @@ async fn the_dead_for_good_earn_nothing_from_their_poison() -> Result<(), String
     }
     assert_eq!(state.world.essence_drops(), []);
     Ok(())
+}
+
+/// #300: a cast that reaches its target after it was knocked out is refused before it costs or
+/// does anything, though the target has hits it could take, and the law does not weigh it.
+#[tokio::test]
+async fn a_cast_at_someone_knocked_out_changes_nothing() -> Result<(), String> {
+    let (mut state, _rx, ann, bob) = duel(uo_ecsr::EssenceColor::Red).await?;
+    state.enlist_explorer(bob);
+    state.hear_essence(SessionId(42), ann, "essence 0").await;
+    let fall = GameCommand::KnockoutMobile {
+        mobile: bob,
+        attacker: None,
+        wake_tick: 10_000,
+    };
+    state.apply_command(fall).map_err(|e| format!("{e:?}"))?;
+    state.world.set_hits(bob, 5).map_err(|e| e.to_string())?;
+    let soul = state.world.explorer_progress(ann).map(|p| p.soul_power);
+    for _ in 0..=crate::essences::ESSENCE_CAST_WINDUP_TICKS {
+        state.run_tick(0.05).await;
+    }
+    assert!(!state.has_pending_essence_cast(ann), "the wind-up ran out");
+    assert_eq!(hits(&state, bob), 5, "nothing lands");
+    assert_eq!(
+        state.world.explorer_progress(ann).map(|p| p.soul_power),
+        soul,
+        "and nothing is spent"
+    );
+    assert!(!state.law.is_criminal(ann, state.tick), "nor is it a crime");
+    replays(&state)
+}
+
+/// #303: the priest takes the essence out while its caster still winds up: the cast does
+/// nothing, so it is no attack.
+#[tokio::test]
+async fn an_essence_taken_out_during_its_cast_is_no_attack() -> Result<(), String> {
+    let (mut state, ann, bob) = ann_casting_at_bob().await?;
+    let full = hits(&state, bob);
+    state.hear_essence(SessionId(42), ann, "essence 0").await;
+    let (essence, _) = state.world.held_essences(ann).map_err(|e| e.to_string())?[0];
+    state
+        .world
+        .remove_essence(ann, essence)
+        .map_err(|e| e.to_string())?;
+    for _ in 0..=crate::essences::ESSENCE_CAST_WINDUP_TICKS {
+        state.run_tick(0.05).await;
+    }
+    assert!(!state.has_pending_essence_cast(ann), "the wind-up ran out");
+    assert_eq!(hits(&state, bob), full, "nothing lands");
+    assert!(!state.law.is_criminal(ann, state.tick), "nor is it a crime");
+    replays(&state)
 }

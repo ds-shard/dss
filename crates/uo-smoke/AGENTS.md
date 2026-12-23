@@ -1,6 +1,6 @@
 # AGENTS.md — `uo-smoke`
 
-- **Role**: Headless ClassicUO wire-protocol smoke client executed by `cargo xtask smoke` and `.github/workflows/smoke.yml`.
+- **Role**: Headless wire-protocol smoke client executed by `cargo xtask smoke` and `.github/workflows/smoke.yml`.
 - **Library**: `WireClient` (`src/client.rs`) is one client connection (framing, Huffman, `0xBD` replies, optional local bind address); the smoke binary and `uo-bench`'s bots share it. Keep it free of smoke-specific checks.
 - **Execution modes**:
   - `--self-hosted`: boots an in-process `uo-world` shard on `127.0.0.1:0` and connects over real TCP loopback; then boots a second one with a fresh temporary database and runs the protocol twice, so the first login creates a character and the second picks it.

@@ -74,7 +74,7 @@ const fn effect_look(color: EssenceColor, active_slot: u8) -> (u32, u16) {
 }
 
 /// What a player is told of an essence's colour.
-const fn color_name(color: EssenceColor) -> &'static str {
+pub(crate) const fn color_name(color: EssenceColor) -> &'static str {
     match color {
         EssenceColor::White => "white",
         EssenceColor::Yellow => "yellow",
@@ -362,9 +362,13 @@ impl ShardState {
         let watching = self.sessions_seeing(origin);
 
         // Weighed before it lands, as a swing is: a creature struck dead is gone, and its
-        // master's loss with it.
+        // master's loss with it. A cast about to be refused (its essence taken out during the
+        // wind-up, its target out of range) is no attack.
         if let Some(target) = cast.target
-            && self.world.essence_can_reach(target)
+            && self
+                .world
+                .check_essence_cast(explorer, cast.essence, cast.active_slot, cast.target)
+                .is_ok()
         {
             self.harm(explorer, target).await;
         }

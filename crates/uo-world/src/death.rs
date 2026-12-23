@@ -8,7 +8,7 @@ use uo_types::{Layer, Serial};
 
 use crate::npcs::NpcRole;
 use crate::state::ShardState;
-use crate::{DEFAULT_AOI_RANGE, bodies, combat, creatures, loot, npcs};
+use crate::{bodies, combat, creatures, loot, npcs};
 
 impl ShardState {
     /// `fallen` died and left `corpse` (RFC-0023 §6): a creature's corpse gets its loot (a
@@ -214,27 +214,15 @@ impl ShardState {
     pub(crate) async fn run_decay(&mut self) {
         let due = self.combat.decayed(&self.world, self.tick);
         for corpse in due {
-            let seen_by = self
-                .world
-                .ground_item(corpse)
-                .ok()
-                .map(|ground| {
-                    self.world
-                        .mobiles_in_range(ground.facet, ground.pos, DEFAULT_AOI_RANGE)
-                        .into_iter()
-                        .filter_map(|seer| self.serial_to_session.get(&seer).copied())
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default();
+            let lay = self.world.ground_item(corpse);
             self.law.corpse_gone(corpse);
             if self
                 .apply_command(GameCommand::DecayCorpse { item: corpse })
                 .is_ok()
+                && let Ok(lay) = lay
             {
-                for session in seen_by {
-                    self.send_packet(session, ServerPacket::RemoveEntity { serial: corpse })
-                        .await;
-                }
+                self.remove_ground_item_from_view(lay.facet, lay.pos, corpse)
+                    .await;
             }
         }
     }

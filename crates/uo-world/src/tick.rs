@@ -110,6 +110,22 @@ impl ShardState {
         } else {
             Vec::new()
         };
+        // Every test of a shard that records facts checks what `execute` promises. A step may
+        // turn its mobile before the world refuses it.
+        #[cfg(test)]
+        assert!(
+            result.is_ok()
+                || facts.is_empty()
+                || matches!(
+                    command,
+                    GameCommand::Move { .. }
+                        | GameCommand::MindAct {
+                            action: uo_ecsr::MindAction::StepToward { .. },
+                            ..
+                        }
+                ),
+            "{command:?} changed the world and was refused: {facts:?}"
+        );
         if self.db.is_none() {
             return result;
         }
@@ -216,7 +232,6 @@ impl ShardState {
         self.run_essence_casts().await;
         self.run_rests().await;
         self.run_labyrinth().await;
-        self.run_citadel().await;
         self.metrics.lap("combat", &mut lap);
         self.run_regen().await;
         self.metrics.lap("regen", &mut lap);
@@ -234,6 +249,7 @@ impl ShardState {
         self.run_doors().await;
         self.metrics.lap("sky", &mut lap);
         self.run_chemistry().await;
+        self.run_marks().await;
         self.metrics.lap("chemistry", &mut lap);
         self.run_minds().await;
         self.metrics.lap("minds", &mut lap);
@@ -242,6 +258,8 @@ impl ShardState {
         self.metrics.lap("progress", &mut lap);
         self.run_planned().await;
         self.metrics.lap("planned", &mut lap);
+        self.run_filling().await;
+        self.metrics.lap("filling", &mut lap);
         self.tick += 1;
         self.flush_tick();
         self.start_readings();
@@ -267,12 +285,6 @@ impl ShardState {
                     self.show_expelled(leaving).await;
                 }
             }
-        }
-    }
-
-    pub(crate) async fn run_chemistry(&mut self) {
-        if self.world.has_active_chemistry() {
-            let _ = self.apply_command(GameCommand::StepChemistryTick { tick: self.tick });
         }
     }
 }

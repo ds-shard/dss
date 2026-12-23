@@ -85,23 +85,31 @@ impl ShardState {
             .mobiles_in_range(ground.facet, ground.pos, DEFAULT_AOI_RANGE)
         {
             if let Some(&session) = self.serial_to_session.get(&mobile) {
-                self.send_world_item(session, item).await;
+                self.show_ground_item(session, item, ground.pos).await;
             }
         }
     }
 
-    /// Removes a ground item (`0x1D`) from every player who had `pos` in view.
+    /// Removes an item that left the ground at `pos` from every client that draws it (`0x1D`):
+    /// those of the players who have `pos` in view, unless it was still to be sent to them, and
+    /// those that left it behind and were not told yet.
     pub(crate) async fn remove_ground_item_from_view(
-        &self,
+        &mut self,
         facet: Facet,
         pos: Point3D,
         item: Serial,
     ) {
         for mobile in self.world.mobiles_in_range(facet, pos, DEFAULT_AOI_RANGE) {
-            if let Some(&session) = self.serial_to_session.get(&mobile) {
+            if let Some(&session) = self.serial_to_session.get(&mobile)
+                && self.filling.lost(session, item)
+            {
                 self.send_packet(session, ServerPacket::RemoveEntity { serial: item })
                     .await;
             }
+        }
+        for session in self.filling.lost_behind(item) {
+            self.send_packet(session, ServerPacket::RemoveEntity { serial: item })
+                .await;
         }
     }
 
@@ -125,7 +133,8 @@ impl ShardState {
 
     /// Sends a World Item for an item lying on the ground (RFC-0021): `0xF3` in the High Seas
     /// layout, which every client the shard serves reads (from `7.0.18.0`, RFC-0036).
-    pub(crate) async fn send_world_item(&self, session: SessionId, item: Serial) {
+    pub(crate) async fn send_world_item(&mut self, session: SessionId, item: Serial) {
+        self.filling.shown(session, item);
         if let Some(door) = doors::index_of(item) {
             self.send_door(session, door).await;
             return;
@@ -160,24 +169,6 @@ impl ShardState {
         .await;
         if ground.graphic == uo_ecsr::CORPSE_GRAPHIC {
             self.send_corpse_clothing(session, item, ground.amount)
-                .await;
-        }
-    }
-
-    /// Brings a player's view of the ground up to date after it moved: items that came into
-    /// view are sent, items that left it are removed (`0x1D`).
-    pub(crate) async fn refresh_items_in_view(
-        &self,
-        session: SessionId,
-        before: &BTreeSet<Serial>,
-        snapshot: &MobileSnapshot,
-    ) {
-        let now = self.items_in_view(snapshot);
-        for &item in now.difference(before) {
-            self.send_world_item(session, item).await;
-        }
-        for &item in before.difference(&now) {
-            self.send_packet(session, ServerPacket::RemoveEntity { serial: item })
                 .await;
         }
     }

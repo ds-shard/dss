@@ -282,7 +282,7 @@ fn hermetic_reproducibility_and_derivation_hash_invariants()
         .opening_states
         .insert("west_shortcut".into(), TunnelState::FloodedMiasma);
 
-    assert_eq!(SYNTH_SCHEMA_VERSION, 1);
+    assert_eq!(SYNTH_SCHEMA_VERSION, 2);
 
     let d1 = synthesize(&manifest, 42, &empty_echo)?;
     let d2 = synthesize(&manifest, 42, &empty_echo)?;

@@ -2,6 +2,7 @@
 //! packets and building a shard to drive by hand.
 
 mod body_scale;
+mod chemistry;
 mod combat;
 mod crafting;
 mod creatures;
@@ -9,6 +10,8 @@ mod essences;
 mod exchange;
 mod explorers;
 mod expulsion;
+mod filling;
+mod floor1;
 mod fragment;
 mod healing;
 mod inn_temple;
@@ -24,6 +27,7 @@ mod pets;
 mod physical_verbs;
 mod planned;
 mod portals;
+mod repairs;
 mod rift;
 mod session;
 mod sky;
@@ -31,7 +35,7 @@ mod status;
 mod taxes;
 mod trade;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;

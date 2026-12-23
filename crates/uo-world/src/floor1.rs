@@ -2,18 +2,27 @@
 //! leaves, the magic stones in their corpses, and the resonance drop curve
 //! `P(n) = p0 × (1 + n / K)`.
 //!
+//! The creatures rise with a cycle and only then (RFC-0043 §5): the one before leaves nothing
+//! loose, every rule rises at its full count, a few a tick, and whoever dies or is tamed is not
+//! replaced until the next cycle, so a cycle's magic stones have an end. Nothing keeps track of
+//! how far that got: which creatures rise on a tick follows from the tick the cycle started
+//! ([`risen_by`]), so a restart goes on where the log stopped and brings nobody back.
+//!
 //! **Every number here is provisional** (Clara, 2026-12-20): stats, counts, grades, soul
 //! costs, `K` and the fade time are placeholders to play with until the RFC sets them, kept
-//! in this one file so they are easy to change. `p0` = 1% and the 5% cap are hers. They are shard rules: the spawner and the
-//! kill hook turn them into logged commands, so a replay never reads them.
+//! in this one file so they are easy to change. `p0` = 1% and the 5% cap are hers. They are
+//! shard rules: the start of a cycle and the kill hook turn them into logged commands, so a
+//! replay never reads them.
 
+use uo_data::ClientData;
 use uo_ecsr::{
     CreatureStats, DamageRange, EssenceColor, EssenceProps, GameCommand, MobileSnapshot, Stats,
     Temper,
 };
-use uo_types::{Point3D, Serial};
+use uo_types::{Notoriety, Point3D, Serial};
 
-use crate::creatures::{CreatureSpawn, mix};
+use crate::config::ShardConfig;
+use crate::creatures::{self, CreatureSpawn, MAX_SPAWNS_PER_TICK, mix};
 use crate::loot::Loot;
 use crate::state::ShardState;
 
@@ -155,7 +164,8 @@ const SPECIES: [Species; 5] = [
     },
 ];
 
-/// The spawn rules of the floor-1 creatures, added when the shard runs explorers.
+/// The spawn rules of the floor-1 creatures, added when the shard runs explorers. They rise with
+/// each cycle ([`rises_with_a_cycle`]).
 pub(crate) fn creatures() -> Vec<CreatureSpawn> {
     let Some(facet) = uo_ecsr::floor_facet(1) else {
         return Vec::new();
@@ -195,6 +205,37 @@ pub(crate) fn creatures() -> Vec<CreatureSpawn> {
         .collect()
 }
 
+/// Whether the creatures of `rule` rise only with a cycle: those of the first floor, on a shard
+/// that plays the Labyrinth. The spawner of `creatures.rs` keeps all others up.
+pub(crate) fn rises_with_a_cycle(config: &ShardConfig, rule: &CreatureSpawn) -> bool {
+    (config.explorers || config.labyrinth.is_some()) && Some(rule.facet) == uo_ecsr::floor_facet(1)
+}
+
+/// The creatures of `rules` that rise `since` ticks into a cycle: counting every creature of
+/// every rule in order, the first [`MAX_SPAWNS_PER_TICK`] rise as it starts, the next ones a
+/// tick later, and so on until all have. How many live has no part in it.
+fn risen_by<'a>(
+    terrain: Option<&ClientData>,
+    rules: impl Iterator<Item = &'a CreatureSpawn>,
+    since: u64,
+    tick: u64,
+) -> Vec<GameCommand> {
+    let before = usize::try_from(since)
+        .unwrap_or(usize::MAX)
+        .saturating_mul(MAX_SPAWNS_PER_TICK);
+    rules
+        .flat_map(|rule| std::iter::repeat_n(rule, usize::from(rule.count)))
+        .enumerate()
+        .skip(before)
+        .take(MAX_SPAWNS_PER_TICK)
+        .filter_map(|(place, rule)| {
+            let home = creatures::standable_home(terrain, rule)?;
+            let seed = mix(mix(tick) ^ place as u64);
+            Some(creatures::birth(terrain, rule, home, seed))
+        })
+        .collect()
+}
+
 /// The drop chance after `kills` earlier kills of the species, in hundredths of a percent:
 /// `p0 × (1 + n / K)`, capped.
 pub(crate) fn drop_chance(kills: u32) -> u32 {
@@ -218,6 +259,44 @@ fn essence_props(species: &Species) -> EssenceProps {
 }
 
 impl ShardState {
+    /// Sends away the creatures the cycle before left loose on the first floor: every one with
+    /// no master, however it came there. The people the shard keeps at a post stay (RFC-0026).
+    pub(crate) async fn clear_floor1(&mut self) {
+        let floor = uo_ecsr::floor_facet(1);
+        for (mobile, _) in self.world.creatures() {
+            let there = self.world.mobile_snapshot(mobile).is_ok_and(|creature| {
+                Some(creature.facet) == floor && creature.notoriety != Notoriety::Invulnerable
+            });
+            if there && self.world.controlled_by(mobile).is_none() {
+                self.remove_from_others_view(mobile).await;
+                let _ = self.apply_command(GameCommand::DespawnCreature { mobile });
+            }
+        }
+    }
+
+    /// The creatures of the first floor that rise on this tick of the cycle that started at
+    /// `start_tick` ([`risen_by`]), shown to whoever is there.
+    pub(crate) async fn raise_floor1(&mut self, start_tick: u64) {
+        // The tick this one is logged as, as `start_tick` was (`CommandRules::tick`).
+        let Some(since) = self.tick.saturating_add(1).checked_sub(start_tick) else {
+            return;
+        };
+        let rules = &self.config.creatures;
+        let risen = risen_by(
+            self.config.terrain.as_deref(),
+            rules
+                .iter()
+                .filter(|rule| rises_with_a_cycle(&self.config, rule)),
+            since,
+            self.tick,
+        );
+        for command in risen {
+            if let Ok(Some(creature)) = self.apply_command(command) {
+                self.announce_arrival(creature).await;
+            }
+        }
+    }
+
     /// After `explorer` kills the floor-1 creature `fallen`, whose corpse is `corpse`, however it
     /// did ([`Self::fall`]): the kill is counted for its species, and the curve may lay its
     /// essence on the corpse's tile. The species is keyed by its essence kind, which is defined

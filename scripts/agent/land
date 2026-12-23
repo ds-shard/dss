@@ -30,7 +30,12 @@ fi
 
 verdict() {
   local json state head behind compare_ok=1
-  json=$(gh pr view "$pr" --json state,isDraft,mergeable,labels,statusCheckRollup,baseRefName,headRefOid)
+  # An outage says nothing about the PR: --watch asks again until its deadline.
+  if ! json=$(gh pr view "$pr" --json state,isDraft,mergeable,labels,statusCheckRollup,baseRefName,headRefOid) \
+    || [ -z "$json" ]; then
+    echo "1 waiting on: GitHub (gh failed or answered nothing)"
+    return
+  fi
   read -r state head < <(python3 -c 'import json,sys; p=json.load(sys.stdin); print(p["state"], p["headRefOid"])' <<<"$json")
   behind=0
   if [ "$state" = "OPEN" ]; then
