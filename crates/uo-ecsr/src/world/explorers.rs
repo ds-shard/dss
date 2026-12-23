@@ -58,7 +58,23 @@ pub enum DungeonRefusal {
         /// What was offered.
         asked: u32,
     },
-    /// A pile paid to the temple is not magic stones.
+    /// A blacksmith works metal alone (RFC-0043 §4).
+    #[error("{0} is not metal")]
+    NotMetal(Serial),
+    /// The gear has lost nothing to mend.
+    #[error("{0} is whole")]
+    NotWorn(Serial),
+    /// The blacksmith asks another price.
+    #[error("mending {item} costs {fee} magic stones, not {asked}")]
+    RepairFee {
+        /// The gear.
+        item: Serial,
+        /// What mending it costs now.
+        fee: u32,
+        /// What was offered.
+        asked: u32,
+    },
+    /// A pile paid is not magic stones.
     #[error("{0} is not a magic stone")]
     NotAStone(Serial),
     /// The stones paid do not add up to the fee.
