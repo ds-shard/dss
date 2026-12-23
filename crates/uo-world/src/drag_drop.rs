@@ -184,7 +184,9 @@ impl ShardState {
             return;
         }
         self.show_where_it_is(session, item).await;
-        self.show_put_back(item).await;
+        // Skip `session`, which just received the exact state (even if a container is out of
+        // reach): sending it again duplicates the packet and evicts out-of-reach open containers.
+        self.show_put_back_except(item, Some(session)).await;
         if matches!(self.where_is(item), Some(Place::Worn(_))) {
             self.send_status(session, mobile, mobile).await;
         }
@@ -192,10 +194,72 @@ impl ShardState {
 
     /// Shows `item`, which left a cursor for where it was lifted, to everyone who sees it there.
     pub(crate) async fn show_put_back(&mut self, item: Serial) {
+        self.show_put_back_except(item, None).await;
+    }
+
+    async fn show_put_back_except(&mut self, item: Serial, skip: Option<SessionId>) {
         match self.where_is(item) {
-            Some(Place::Ground(..)) => self.announce_item(item).await,
-            Some(Place::Worn(wearer)) => self.show_worn_item(wearer, item).await,
-            Some(Place::Inside(container)) => self.show_in_container(container, item).await,
+            Some(Place::Ground(..)) => {
+                let Ok(ground) = self.world.ground_item(item) else {
+                    return;
+                };
+                for mobile in
+                    self.world
+                        .mobiles_in_range(ground.facet, ground.pos, DEFAULT_AOI_RANGE)
+                {
+                    if let Some(&other) = self.serial_to_session.get(&mobile)
+                        && Some(other) != skip
+                    {
+                        self.show_ground_item(other, item, ground.pos).await;
+                    }
+                }
+            }
+            Some(Place::Worn(wearer)) => {
+                let Ok(snapshot) = self.world.mobile_snapshot(wearer) else {
+                    return;
+                };
+                let Some(worn) = self.worn_packet(wearer, item) else {
+                    return;
+                };
+                for other in self.sessions_seeing(&snapshot) {
+                    if Some(other) != skip {
+                        self.send_packet(other, worn.clone()).await;
+                    }
+                }
+            }
+            Some(Place::Inside(container)) => {
+                let viewers: Vec<SessionId> = self
+                    .sessions
+                    .iter()
+                    .filter(|(other, state)| {
+                        Some(**other) != skip && state.open_containers.contains(&container)
+                    })
+                    .map(|(&other, _)| other)
+                    .collect();
+                for other in viewers {
+                    let gump = self
+                        .session_to_serial
+                        .get(&other)
+                        .and_then(|&own| self.viewable_container(own, container));
+                    let Some(gump) = gump else {
+                        if let Some(state) = self.sessions.get_mut(&other) {
+                            state.open_containers.remove(&container);
+                        }
+                        continue;
+                    };
+                    let Some(entry) = self.contained_entry(item, gump) else {
+                        continue;
+                    };
+                    self.send_packet(
+                        other,
+                        ServerPacket::ContainerItem {
+                            item: entry,
+                            grid: true,
+                        },
+                    )
+                    .await;
+                }
+            }
             Some(Place::Held(_)) | None => {}
         }
     }
@@ -217,8 +281,9 @@ impl ShardState {
             .where_is(item)
             .filter(|_| self.has_in_view(session, item))
         {
-            Some(Place::Ground(_, pos)) => {
-                self.show_ground_item(session, item, pos).await;
+            Some(Place::Ground(..)) => {
+                // Bypass the filling tick budget so `0xF3` goes out immediately after `0x27`.
+                self.send_world_item(session, item).await;
                 return;
             }
             Some(Place::Worn(wearer)) => self.worn_packet(wearer, item).into_iter().collect(),
@@ -294,7 +359,8 @@ impl ShardState {
         };
         if self.world.held_item(mobile) != Some(item) {
             debug!(?session, %item, "0x08 drop of an item not on the cursor refused");
-            self.show_where_it_is(session, item).await;
+            self.refuse_lift(session, item, LiftRejectReason::CannotLift)
+                .await;
             return;
         }
         if self
@@ -436,7 +502,8 @@ impl ShardState {
         };
         if self.world.held_item(mobile) != Some(item) {
             debug!(?session, %item, "0x13 equip of an item not on the cursor refused");
-            self.show_where_it_is(session, item).await;
+            self.refuse_lift(session, item, LiftRejectReason::CannotLift)
+                .await;
             return;
         }
         // ClassicUO sends `0` (or the player) when the item is dropped on its own paperdoll.

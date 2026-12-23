@@ -150,7 +150,11 @@ impl ShardState {
     }
 
     /// `item` as the client draws it inside its container.
-    fn contained_entry(&self, item: Serial, gump: ContainerGump) -> Option<ContainedItem> {
+    pub(crate) fn contained_entry(
+        &self,
+        item: Serial,
+        gump: ContainerGump,
+    ) -> Option<ContainedItem> {
         // An offered item shows in the trade window, not in its owner's backpack (RFC-0030 §1).
         if self.trades.offered_by(item).is_some() {
             return None;

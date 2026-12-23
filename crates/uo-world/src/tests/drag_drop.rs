@@ -537,7 +537,8 @@ async fn whoever_leaves_with_its_shirt_in_hand_is_not_drawn() -> Result<(), Stri
     Ok(())
 }
 
-/// Whoever dies lets go of what it held: it is drawn again once the client drops it.
+/// Whoever dies lets go of what it held: it is drawn again once the client drops it, and the
+/// cursor is cleared by `0x27`.
 #[tokio::test]
 async fn what_the_dead_let_go_of_is_drawn_where_it_went() -> Result<(), String> {
     let mut scene = Scene::new().await?;
@@ -550,10 +551,12 @@ async fn what_the_dead_let_go_of_is_drawn_where_it_went() -> Result<(), String> 
         .map_err(|e| e.to_string())?;
     scene.drops_too_far(coins).await?;
     assert_eq!(scene.drawn(coins), Some((At::Ground(at), 10)));
+    assert!(scene.client.hold.is_none());
     Ok(())
 }
 
-/// What is destroyed on the cursor is drawn nowhere when it is let go.
+/// What is destroyed on the cursor is drawn nowhere when it is let go, and `0x27` clears the
+/// cursor.
 #[tokio::test]
 async fn what_is_gone_from_the_cursor_is_not_put_back() -> Result<(), String> {
     let mut scene = Scene::new().await?;
@@ -566,6 +569,7 @@ async fn what_is_gone_from_the_cursor_is_not_put_back() -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     scene.drops_too_far(coins).await?;
     assert_eq!(scene.drawn(coins), None);
+    assert!(scene.client.hold.is_none());
     Ok(())
 }
 
@@ -608,6 +612,110 @@ async fn a_door_that_is_dragged_stays() -> Result<(), String> {
     assert!(
         matches!(packets[..], [(ANN, ServerPacket::LiftReject { .. })]),
         "{packets:?}"
+    );
+    Ok(())
+}
+
+/// A refused drop sends `0xF3` immediately even when the filling budget is exhausted, sends it
+/// only once to the holder, and clears the cursor on a stale `0x13` equip.
+#[tokio::test]
+async fn refused_drop_sends_one_immediate_world_item_and_stale_equip_clears_hold()
+-> Result<(), String> {
+    let mut scene = Scene::new().await?;
+    let (coins, at) = scene.coins(10).await?;
+    scene.lifts(coins, 10).await?;
+    scene.state.filling.exhaust(ANN);
+    let (_, me) = scene.stands()?;
+    if let Some(hold) = &mut scene.client.hold {
+        hold.dropped = true;
+    }
+    let mut raw = vec![0x08];
+    raw.extend(coins.raw().to_be_bytes());
+    raw.extend((me.x + 9).to_be_bytes());
+    raw.extend(me.y.to_be_bytes());
+    raw.extend([0, 0]);
+    raw.extend(Serial::MINUS_ONE.raw().to_be_bytes());
+    scene.state.handle_drop_request(ANN, &raw).await;
+    let packets = sent(&mut scene.rx);
+    let ann_packets: Vec<&ServerPacket> = packets
+        .iter()
+        .filter_map(|(s, p)| (*s == ANN).then_some(p))
+        .collect();
+    assert_eq!(
+        ann_packets
+            .iter()
+            .filter(|p| matches!(p, ServerPacket::WorldItem { item, .. } if item.serial == coins))
+            .count(),
+        1,
+        "{ann_packets:?}"
+    );
+    for p in &ann_packets {
+        scene.client.hear(p);
+    }
+    assert_eq!(scene.drawn(coins), Some((At::Ground(at), 10)));
+
+    // Stale `0x13` equip for an item no longer held still sends `0x27` and clears hold.
+    scene.client.pick_up(coins)?;
+    if let Some(hold) = &mut scene.client.hold {
+        hold.dropped = true;
+    }
+    let mut equip = vec![0x13];
+    equip.extend(coins.raw().to_be_bytes());
+    equip.push(Layer::Shirt as u8);
+    equip.extend(scene.ann.raw().to_be_bytes());
+    scene.state.handle_equip_request(ANN, &equip).await;
+    let packets = sent(&mut scene.rx);
+    assert!(
+        packets
+            .iter()
+            .any(|(s, p)| *s == ANN && matches!(p, ServerPacket::LiftReject { .. })),
+        "{packets:?}"
+    );
+    for (s, p) in &packets {
+        if *s == ANN {
+            scene.client.hear(p);
+        }
+    }
+    assert!(scene.client.hold.is_none());
+    Ok(())
+}
+
+/// Returning an item to an open container that is out of reach (but in view) sends `0x25` once
+/// and does not evict it from `open_containers`.
+#[tokio::test]
+async fn refused_drop_from_out_of_reach_open_container_keeps_it_open() -> Result<(), String> {
+    let mut scene = Scene::new().await?;
+    let (chest, coins) = scene.chest().await?;
+    scene.lifts(coins, 10).await?;
+    let (facet, me) = scene.stands()?;
+    scene
+        .goes_to(facet, Point3D::new(me.x + 5, me.y, me.z))
+        .await?;
+    if let Some(hold) = &mut scene.client.hold {
+        hold.dropped = true;
+    }
+    let mut raw = vec![0x08];
+    raw.extend(coins.raw().to_be_bytes());
+    raw.extend((me.x + 9).to_be_bytes());
+    raw.extend(me.y.to_be_bytes());
+    raw.extend([0, 0]);
+    raw.extend(Serial::MINUS_ONE.raw().to_be_bytes());
+    scene.state.handle_drop_request(ANN, &raw).await;
+    let packets = sent(&mut scene.rx);
+    let container_items = packets
+        .iter()
+        .filter(|(s, p)| {
+            *s == ANN
+                && matches!(p, ServerPacket::ContainerItem { item, .. } if item.serial == coins)
+        })
+        .count();
+    assert_eq!(container_items, 1, "{packets:?}");
+    assert!(
+        scene
+            .state
+            .sessions
+            .get(&ANN)
+            .is_some_and(|s| s.open_containers.contains(&chest))
     );
     Ok(())
 }
