@@ -133,7 +133,8 @@ impl EcsrWorld {
     ///
     /// # Errors
     ///
-    /// Returns an error if `mobile` is not a mobile in this world, or is a ghost.
+    /// Returns an error if `mobile` is not a mobile in this world, is a ghost, or lies knocked
+    /// out: nothing comes back to it until it wakes (RFC-0043 §3).
     pub fn regenerate(
         &mut self,
         mobile: Serial,
@@ -144,6 +145,9 @@ impl EcsrWorld {
         let id = self.require_mobile(mobile)?;
         if self.dead(mobile).is_some() {
             return Err(EcsrError::Dead(mobile));
+        }
+        if self.downed(mobile).is_some() {
+            return Err(DungeonRefusal::Downed(mobile).into());
         }
         let before = self.vitals_of(mobile)?;
         let mut vitals = before;
