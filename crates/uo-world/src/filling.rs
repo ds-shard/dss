@@ -66,6 +66,9 @@ impl Gap {
     /// items to take away. When both wait, each gets half of the room.
     fn next(&mut self, from: Point3D) -> (Vec<Serial>, Vec<Serial>) {
         let room = self.room();
+        if room == 0 {
+            return (Vec::new(), Vec::new());
+        }
         let away = room
             .div_ceil(2)
             .max(room.saturating_sub(self.missing.len()))
