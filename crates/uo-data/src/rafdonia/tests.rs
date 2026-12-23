@@ -13,6 +13,8 @@ use crate::tiledata::TileFlags;
 const SEED: u64 = 0x5EED;
 /// Expanded nodes allowed for one walk between neighbouring districts.
 const LEG_NODES: usize = 40_000;
+/// How far past a gate the walk out of the city goes on, in tiles: more than a ruin's side.
+const WELL_OUT: u16 = 40;
 
 fn rafdonia(seed: u64) -> Result<RafdoniaTerrain, DataError> {
     let (width, height) = Facet::Felucca.dimensions();
@@ -461,8 +463,21 @@ fn walk(
     from: Point3D,
     to: Point3D,
 ) -> Result<Vec<Zone>, DataError> {
+    match try_walk(data, terrain, from, to)? {
+        Some(zones) => Ok(zones),
+        None => panic!("no walk from {from:?} to {to:?} within {LEG_NODES} nodes"),
+    }
+}
+
+/// [`walk`], or `None` when there is no way within [`LEG_NODES`].
+fn try_walk(
+    data: &ClientData,
+    terrain: &RafdoniaTerrain,
+    from: Point3D,
+    to: Point3D,
+) -> Result<Option<Vec<Zone>>, DataError> {
     let Some(path) = data.find_path(Facet::Felucca, from, to, LEG_NODES)? else {
-        panic!("no walk from {from:?} to {to:?} within {LEG_NODES} nodes");
+        return Ok(None);
     };
     let mut at = from;
     let mut zones = vec![terrain.zone(at.x, at.y)];
@@ -479,7 +494,7 @@ fn walk(
         zones.push(terrain.zone(at.x, at.y));
     }
     assert_eq!((at.x, at.y), (to.x, to.y));
-    Ok(zones)
+    Ok(Some(zones))
 }
 
 /// Every change of district along `zones` crosses a bridge, and nothing but districts
@@ -534,41 +549,112 @@ fn every_district_is_walked_to_from_the_plaza_only_over_bridges() -> Result<(), 
         }
     }
     assert_eq!(reached.len(), DISTRICT_COUNT);
-    // Out through every gate: from the district it lands in to the wild beyond the wall.
-    let gates: Vec<&Bridge> = terrain
-        .bridges()
-        .iter()
-        .filter(|b| b.from.is_none())
-        .collect();
-    let outside = |bridge: &Bridge, index: usize| {
-        let (mx, my) = (
-            (bridge.west + bridge.east) / 2,
-            (bridge.north + bridge.south) / 2,
-        );
-        match index {
-            0 => Point3D::new(mx, bridge.north - 2, 0),
-            1 => Point3D::new(bridge.east + 2, my, 0),
-            2 => Point3D::new(mx, bridge.south + 2, 0),
-            _ => Point3D::new(bridge.west - 2, my, 0),
+    assert_eq!(walk_out_of_every_gate(&data, &terrain)?, 4);
+    Ok(())
+}
+
+/// Walks from `from` to the tile `ahead` tiles past the outer end of gate `index` (N, E, S,
+/// W): on the middle lane of the deck or, where a tree or boulder is in the way, on the lane
+/// nearest to it that can be reached. `None` is a gate shut across its whole width.
+fn walk_past_the_gate(
+    data: &ClientData,
+    terrain: &RafdoniaTerrain,
+    from: Point3D,
+    (gate, index): (&Bridge, usize),
+    ahead: u16,
+) -> Result<Option<(Point3D, Vec<Zone>)>, DataError> {
+    let (mx, my) = ((gate.west + gate.east) / 2, (gate.north + gate.south) / 2);
+    for lane in [0i16, -1, 1, -2, 2] {
+        let (x, y) = match index {
+            0 => (mx.wrapping_add_signed(lane), gate.north - ahead),
+            1 => (gate.east + ahead, my.wrapping_add_signed(lane)),
+            2 => (mx.wrapping_add_signed(lane), gate.south + ahead),
+            _ => (gate.west - ahead, my.wrapping_add_signed(lane)),
+        };
+        let Some(z) = data.top_z(Facet::Felucca, x, y)? else {
+            continue;
+        };
+        let to = Point3D::new(x, y, z);
+        if let Some(zones) = try_walk(data, terrain, from, to)? {
+            return Ok(Some((to, zones)));
         }
-    };
-    assert_gates_cross_their_sides(&terrain);
-    for (index, gate) in gates.into_iter().enumerate() {
-        let out = outside(gate, index);
-        assert_eq!(terrain.zone(out.x, out.y), Zone::Wild, "{gate:?}");
-        let z = data.top_z(Facet::Felucca, out.x, out.y)?.unwrap_or(0);
-        let zones = walk(
-            &data,
-            &terrain,
-            center(gate.to),
-            Point3D::new(out.x, out.y, z),
-        )?;
+    }
+    Ok(None)
+}
+
+/// Walks out through each gate: from the centre of the district it lands in to the outer end
+/// of its deck, two tiles past it, and on to [`WELL_OUT`] tiles past it, so a gate that opens
+/// into a pocket (a ruin, a ring of trees) is caught too. Returns the gates walked.
+fn walk_out_of_every_gate(
+    data: &ClientData,
+    terrain: &RafdoniaTerrain,
+) -> Result<usize, DataError> {
+    assert_gates_cross_their_sides(terrain);
+    let gates = terrain.bridges().iter().filter(|b| b.from.is_none());
+    let mut walked = 0;
+    for (index, gate) in gates.enumerate() {
+        let name = format!("seed {:#x} gate {index} (N, E, S, W)", terrain.seed);
+        let (x, y) = terrain.districts()[usize::from(gate.to - 1)].center;
+        let mut at = Point3D::new(x, y, 0);
+        let mut zones = Vec::new();
+        for ahead in [0, 2, WELL_OUT] {
+            let Some((to, stepped)) = walk_past_the_gate(data, terrain, at, (gate, index), ahead)?
+            else {
+                panic!("{name}: no way {ahead} tiles past its outer end: {gate:?}");
+            };
+            let beyond = if ahead == 0 { Zone::Bridge } else { Zone::Wild };
+            assert_eq!(terrain.zone(to.x, to.y), beyond, "{name}: {to:?}");
+            zones.extend(stepped);
+            at = to;
+        }
         let first_wild = zones
             .iter()
             .position(|&z| z == Zone::Wild)
             .unwrap_or(zones.len());
-        assert!(zones[..first_wild].contains(&Zone::Bridge), "{gate:?}");
-        assert!(!zones[..first_wild].contains(&Zone::Canal));
+        assert!(zones[..first_wild].contains(&Zone::Bridge), "{name}");
+        assert!(!zones.contains(&Zone::Canal), "{name}");
+        walked += 1;
+    }
+    Ok(walked)
+}
+
+/// Builds each seed's island and walks out of its four gates, one thread per seed.
+fn assert_gates_lead_out(seeds: &[u64]) -> Result<(), DataError> {
+    let walked: Vec<Result<usize, DataError>> = std::thread::scope(|scope| {
+        let walks: Vec<_> = seeds
+            .iter()
+            .map(|&seed| {
+                scope.spawn(move || {
+                    let terrain = rafdonia(seed)?;
+                    walk_out_of_every_gate(&client_data(terrain.clone())?, &terrain)
+                })
+            })
+            .collect();
+        walks
+            .into_iter()
+            .map(|walk| match walk.join() {
+                Ok(gates) => gates,
+                Err(panic) => std::panic::resume_unwind(panic),
+            })
+            .collect()
+    });
+    for gates in walked {
+        assert_eq!(gates?, 4);
     }
     Ok(())
+}
+
+/// `0x5EED` is walked by `every_district_is_walked_to_from_the_plaza_only_over_bridges`.
+#[test]
+fn every_gate_of_other_seeds_leads_out_into_the_wild() -> Result<(), DataError> {
+    assert_gates_lead_out(&[0, 1, 42, 0xDEAD_BEEF, u64::MAX])
+}
+
+/// The same walk over many more seeds, too slow for the unit suite. Run it after a change to
+/// the generator: `cargo test -p uo-data --release many_more_seeds -- --ignored`.
+#[test]
+#[ignore = "walks the gates of 200 seeds; run it after changing the generator"]
+fn every_gate_of_many_more_seeds_leads_out() -> Result<(), DataError> {
+    let seeds: Vec<u64> = (0..200).map(|n| hash(SEED, 0, n, 0)).collect();
+    seeds.chunks(4).try_for_each(assert_gates_lead_out)
 }

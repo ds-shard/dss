@@ -37,7 +37,8 @@ pub use essences::{
 };
 pub use explorers::{DungeonRefusal, KnockoutOutcome};
 pub use labyrinth::{
-    BLUE_PORTAL_HUE, LabyrinthStart, PORTAL_GRAPHIC, RED_PORTAL_HUE, RIFT_PORTAL_HUE, floor_facet,
+    BLUE_PORTAL_HUE, LabyrinthStart, PORTAL_GRAPHIC, RED_PORTAL_HUE, RIFT_EXIT_HUE,
+    RIFT_PORTAL_HUE, floor_facet,
 };
 use persistence::{apply_components, owned_components};
 pub use physical_verbs::{
