@@ -812,6 +812,76 @@ async fn whoever_is_away_when_the_next_rift_opens_comes_back_by_the_monument() -
     Ok(())
 }
 
+/// The offering moves everyone who is away, and with each the pets at its heels, which Bob sees
+/// come. A pet told to stay stays, as it does at a portal.
+#[tokio::test]
+async fn all_who_are_away_go_and_their_pets_with_them() -> Result<(), String> {
+    let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    let (mut state, mut rx, ann, bob, _) = offered().await?;
+    let cid = GameCommand::CreateCharacter {
+        account: 3,
+        slot: 0,
+        name: "Cid".to_string(),
+        look: None,
+    };
+    let cid = run(&mut state, cid)?.ok_or("a character")?;
+    let below = GameCommand::Teleport {
+        mobile: cid,
+        facet: floor,
+        to: CITADEL,
+    };
+    run(&mut state, below)?;
+    enter(&mut state, ann).await?;
+    let mut pets = Vec::new();
+    for (tamer, name) in [(ann, "Dusk"), (cid, "Dawn"), (ann, "Stays")] {
+        let horse = GameCommand::SpawnCreature {
+            name: name.to_string(),
+            body: 0x00C8,
+            hue: 0,
+            facet: floor,
+            at: CITADEL,
+            home: CITADEL,
+            range: 0,
+            temper: uo_ecsr::Temper::Calm,
+            stats: None,
+        };
+        let creature = run(&mut state, horse)?.ok_or("a horse")?;
+        run(&mut state, GameCommand::Tame { tamer, creature })?;
+        pets.push(creature);
+    }
+    let stay = GameCommand::OrderPet {
+        master: ann,
+        pet: pets[2],
+        order: uo_ecsr::PetOrder::Stay,
+    };
+    run(&mut state, stay)?;
+    slay(&mut state, ann).await?;
+    state.handle_disconnect(ANN).await;
+    give_stones(&mut state, bob)?;
+    sent(&mut rx);
+    state.hear_monument(bob, "offer").await;
+    assert!(open_rift(&state).is_some());
+    for (who, name) in [
+        (ann, "Ann"),
+        (cid, "Cid"),
+        (pets[0], "Dusk"),
+        (pets[1], "Dawn"),
+    ] {
+        assert_eq!(stands(&state, who), Some(FLOOR1_HOME), "{name}");
+    }
+    assert_eq!(stands(&state, pets[2]), Some(CITADEL), "Stays");
+    let shown: BTreeSet<Serial> = sent(&mut rx)
+        .into_iter()
+        .filter_map(|(to, packet)| match packet {
+            ServerPacket::MobileIncoming { serial, .. } if to == BOB => Some(serial),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shown, BTreeSet::from([pets[0], pets[1]]), "Bob sees them");
+    state.run_tick(0.05).await;
+    replays(&state)
+}
+
 /// Until then she comes back where she left: to the fight while her rift is open, and to its way
 /// out once the Castellan fell without her.
 #[tokio::test]

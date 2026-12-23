@@ -10,7 +10,7 @@
 //! back: whoever is there leaves when they like, with the essence or without it. The way out
 //! stands until the floor's expulsion, which takes whoever stayed, or until the next offering,
 //! which the monument refuses while a player is still in the citadel. Whoever logged out there
-//! holds nobody up: the next offering puts them by the monument.
+//! holds nobody up: the next offering puts them by the monument, with the pets that follow them.
 //!
 //! The planner keeps nothing: the rift, the way out and who is in the citadel are read from the
 //! world, so a restart or a late login changes nothing.
@@ -194,7 +194,7 @@ impl ShardState {
         self.show_stones_paid(explorer, &stones).await;
         self.hide_fallen_portals(stood).await;
         self.announce_item(rift).await;
-        self.see_the_absent_out(me.facet);
+        self.see_the_absent_out(me.facet).await;
         self.raise_citadel(me.facet);
         for player in self.players_on(me.facet) {
             self.tell_mobile(
@@ -206,25 +206,26 @@ impl ShardState {
     }
 
     /// Puts by the monument every character that logged out in the citadel of the last rift, as
-    /// it is, awake or not, alive or dead: the offering just took the way out it would have
-    /// found (RFC-0043 §6). Nobody sees it move, for it is not in play.
-    fn see_the_absent_out(&mut self, facet: Facet) {
+    /// it is, awake or not, alive or dead, with the pets that follow it: the offering just took
+    /// the way out it would have found (RFC-0043 §6). Nobody sees the character move, for it is
+    /// not in play.
+    async fn see_the_absent_out(&mut self, facet: Facet) {
         let characters = self.world.characters().into_iter();
-        let absent: Vec<Serial> = characters
+        let absent: Vec<(Serial, Point3D)> = characters
             .filter(|(_, character)| !character.online)
-            .map(|(mobile, _)| mobile)
-            .filter(|&mobile| {
-                self.world.mobile_snapshot(mobile).is_ok_and(|m| {
-                    m.facet == facet && m.pos.chebyshev_distance(CITADEL) <= CITADEL_REACH
-                })
-            })
+            .filter_map(|(mobile, _)| self.world.mobile_snapshot(mobile).ok())
+            .filter(|m| m.facet == facet && m.pos.chebyshev_distance(CITADEL) <= CITADEL_REACH)
+            .map(|m| (m.serial, m.pos))
             .collect();
-        for mobile in absent {
-            let _ = self.apply_command(GameCommand::Teleport {
+        for (mobile, from) in absent {
+            let out = GameCommand::Teleport {
                 mobile,
                 facet,
                 to: FLOOR1_HOME,
-            });
+            };
+            if self.apply_command(out).is_ok() {
+                self.bring_pets(mobile, (facet, from)).await;
+            }
         }
     }
 
