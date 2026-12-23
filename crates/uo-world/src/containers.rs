@@ -275,6 +275,30 @@ impl ShardState {
         }
     }
 
+    /// What puts `item` back in `container` on a client that has it open: `0x25`, and `0x89` for
+    /// what a corpse wears, as in [`Self::send_corpse_clothing`].
+    pub(crate) fn contained_packets(&self, container: Serial, item: Serial) -> Vec<ServerPacket> {
+        let gump = self.world.item_graphic(container).ok().and_then(gump_of);
+        let Some(entry) = gump.and_then(|gump| self.contained_entry(item, gump)) else {
+            return Vec::new();
+        };
+        let mut packets = vec![ServerPacket::ContainerItem {
+            item: entry,
+            grid: true,
+        }];
+        let of_a_person = self.world.ground_item(container).is_ok_and(|corpse| {
+            crate::bodies::BodyKind::of(corpse.amount) == crate::bodies::BodyKind::Human
+        });
+        let clothing = self.world.corpse_clothing(container).unwrap_or_default();
+        if of_a_person && let Some(&(_, layer)) = clothing.iter().find(|&&(worn, _)| worn == item) {
+            packets.push(ServerPacket::CorpseClothing {
+                corpse: container,
+                items: vec![(layer, item)],
+            });
+        }
+        packets
+    }
+
     /// After `lifter` took `item` out of `container`: removes it (`0x1D`) for every other
     /// player who has the container open. The lifter's client already moved it to the cursor.
     /// `0x89` and `0x3C` for what `corpse` still wears, so the session's client draws it on the

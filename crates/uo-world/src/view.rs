@@ -254,28 +254,25 @@ impl ShardState {
         let Ok(snapshot) = self.world.mobile_snapshot(wearer) else {
             return;
         };
-        let Some(worn) = self
-            .world
-            .worn_items(wearer)
-            .unwrap_or_default()
-            .into_iter()
-            .find(|worn| worn.serial == item)
-        else {
+        let Some(worn) = self.worn_packet(wearer, item) else {
             return;
         };
         for session in self.sessions_seeing(&snapshot) {
-            self.send_packet(
-                session,
-                ServerPacket::WornItem {
-                    serial: worn.serial,
-                    graphic: worn.graphic,
-                    layer: worn.layer,
-                    mobile: wearer,
-                    hue: worn.hue,
-                },
-            )
-            .await;
+            self.send_packet(session, worn.clone()).await;
         }
+    }
+
+    /// `0x2E` for `item`, if `wearer` wears it.
+    pub(crate) fn worn_packet(&self, wearer: Serial, item: Serial) -> Option<ServerPacket> {
+        let worn = self.world.worn_items(wearer).unwrap_or_default();
+        let worn = worn.into_iter().find(|worn| worn.serial == item)?;
+        Some(ServerPacket::WornItem {
+            serial: worn.serial,
+            graphic: worn.graphic,
+            layer: worn.layer,
+            mobile: wearer,
+            hue: worn.hue,
+        })
     }
 
     /// The player's own mobile and `target`, if the player may look at it: itself, or a mobile

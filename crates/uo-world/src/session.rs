@@ -18,6 +18,7 @@ use crate::accounts::{
     AfterCheck, CheckOutcome, CheckRequest, PasswordCheck, credential_problem, digests_match,
     password_digest,
 };
+use crate::chemistry::Place;
 use crate::login_guard::Refusal;
 use crate::state::{AUTH_ID_TTL, PendingAuth, ShardState};
 use crate::{DEFAULT_SPAWN_POS, accounts, appearance, healing};
@@ -989,13 +990,20 @@ impl ShardState {
     /// `serial` goes with its session: out of the others' view, then logged out when it is an
     /// account's character, which stays in the world as it is, or removed with all it wears
     /// when it is a guest's. A guest first gets off its mount, shown to those around, so the
-    /// mount stays behind in view.
+    /// mount stays behind in view. What it held on its cursor goes back, for all to see.
     pub(crate) async fn leave(&mut self, account: Option<u64>, serial: Serial) {
         if account.is_none() {
             self.try_dismount(serial).await;
         }
         self.remove_from_others_view(serial).await;
+        let held = self.world.held_item(serial);
         let _ = self.apply_command(leave_command(account, serial));
+        if let Some(item) = held
+            // What it put back on is as unseen as itself.
+            && !matches!(self.where_is(item), Some(Place::Worn(_)))
+        {
+            self.show_put_back(item).await;
+        }
     }
 }
 

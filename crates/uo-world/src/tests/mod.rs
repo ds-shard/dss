@@ -6,6 +6,7 @@ mod chemistry;
 mod combat;
 mod crafting;
 mod creatures;
+mod drag_drop;
 mod essences;
 mod exchange;
 mod explorers;
