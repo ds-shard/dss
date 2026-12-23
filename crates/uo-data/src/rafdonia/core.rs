@@ -8,6 +8,7 @@
 //! (see [`super::RafdoniaTerrain::new`]), so every tile query stays a pure function.
 
 use crate::error::DataError;
+use crate::map::{LAND_BLOCK_SIDE, LAND_CELLS};
 use crate::procgen::{FractalConfig, FractalTerrain, hash};
 
 use super::Zone;
@@ -79,6 +80,8 @@ pub(super) struct Core {
     /// `2 * |a - b| * half_width(a, b)`: a point is water when its squared distance to
     /// the second seed exceeds that to the nearest by less than this.
     water: [[i64; super::DISTRICT_COUNT]; super::DISTRICT_COUNT],
+    /// The largest entry of `water`.
+    widest: i64,
     warp_x: FractalTerrain,
     warp_y: FractalTerrain,
     /// Facet coordinates of core `(0, 0)`, where the warp noise is sampled.
@@ -101,6 +104,7 @@ impl Core {
             *slot = (x + jitter(h & 0xFFFF), y + jitter(h >> 32));
         }
         let mut water = [[0; super::DISTRICT_COUNT]; super::DISTRICT_COUNT];
+        let mut widest = 0;
         for a in 0..super::DISTRICT_COUNT {
             for b in 0..super::DISTRICT_COUNT {
                 let half = if LAYOUT[a].2 == LAYOUT[b].2 {
@@ -109,6 +113,7 @@ impl Core {
                     RIVER_HALF
                 };
                 water[a][b] = 2 * distance(seeds[a], seeds[b]) * half;
+                widest = widest.max(water[a][b]);
             }
         }
         let noise = |salt: u64| {
@@ -122,6 +127,7 @@ impl Core {
         Ok(Self {
             seeds,
             water,
+            widest,
             warp_x: noise(SALT_WARP_X)?,
             warp_y: noise(SALT_WARP_Y)?,
             origin,
@@ -135,41 +141,99 @@ impl Core {
 
     /// What lies at core tile `(x, y)` (`0..SIDE` on both axes), bridges aside.
     pub(super) fn zone(&self, x: i32, y: i32) -> Zone {
-        let edge = x.min(y).min(SIDE - 1 - x).min(SIDE - 1 - y);
-        if edge < WALL_THICKNESS {
-            return Zone::Wall;
-        }
-        if edge < INNER {
-            return Zone::Canal;
-        }
-        let (px, py) = self.warped(x, y);
-        let squared = |(sx, sy): (i32, i32)| {
-            let (dx, dy) = (i64::from(px - sx), i64::from(py - sy));
-            dx * dx + dy * dy
-        };
+        rim(x, y).unwrap_or_else(|| {
+            let (fx, fy) = self.facet(x, y);
+            let (dx, dy) = (
+                warp(self.warp_x.height(fx, fy)),
+                warp(self.warp_y.height(fx, fy)),
+            );
+            self.inner_zone((x + dx, y + dy), &ALL)
+        })
+    }
+
+    /// [`Self::zone`] of every tile of the 8x8 block whose north-west tile is core `(x, y)`,
+    /// in cell order.
+    pub(super) fn block_zones(&self, x: i32, y: i32) -> [Zone; LAND_CELLS] {
+        let side = LAND_BLOCK_SIDE as i32;
+        let (fx, fy) = self.facet(x, y);
+        let (dx, dy) = (
+            self.warp_x.block_heights(fx, fy),
+            self.warp_y.block_heights(fx, fy),
+        );
+        let tile = |cell: usize| (x + cell as i32 % side, y + cell as i32 / side);
+        let points: [(i32, i32); LAND_CELLS] = std::array::from_fn(|cell| {
+            let (x, y) = tile(cell);
+            (x + warp(dx[cell]), y + warp(dy[cell]))
+        });
+        let mut near = ALL;
+        let near = self.near(&points, &mut near);
+        std::array::from_fn(|cell| {
+            let (x, y) = tile(cell);
+            rim(x, y).unwrap_or_else(|| self.inner_zone(points[cell], near))
+        })
+    }
+
+    /// The district or water at warped point `point` inside the moat, looking only at the
+    /// districts (indices, ascending) of `among`.
+    fn inner_zone(&self, point: (i32, i32), among: &[usize]) -> Zone {
         let mut nearest = 0;
         let mut best = i64::MAX;
-        for (index, &seed) in self.seeds.iter().enumerate() {
-            let d = squared(seed);
+        for &index in among {
+            let d = squared(point, self.seeds[index]);
             if d < best {
                 best = d;
                 nearest = index;
             }
         }
-        for (index, &seed) in self.seeds.iter().enumerate() {
-            if index != nearest && squared(seed) - best < self.water[nearest][index] {
-                return Zone::Canal;
-            }
+        let wet = among.iter().any(|&index| {
+            index != nearest
+                && squared(point, self.seeds[index]) - best < self.water[nearest][index]
+        });
+        if wet {
+            Zone::Canal
+        } else {
+            Zone::District(nearest as u8 + 1)
         }
-        Zone::District(nearest as u8 + 1)
     }
 
-    /// `(x, y)` displaced by the warp noise.
-    fn warped(&self, x: i32, y: i32) -> (i32, i32) {
-        let (fx, fy) = (self.origin.0 + x as u32, self.origin.1 + y as u32);
-        let shift =
-            |noise: &FractalTerrain| ((i64::from(noise.height(fx, fy)) - 512) * WARP / 512) as i32;
-        (x + shift(&self.warp_x), y + shift(&self.warp_y))
+    /// The districts that matter to [`Self::inner_zone`] at any of `points`, written to the
+    /// front of `found`. One seed is within `best` (squared) of every point, so a seed that is
+    /// nowhere closer than `best` plus the widest water is neither the nearest nor makes water.
+    fn near<'a>(
+        &self,
+        points: &[(i32, i32)],
+        found: &'a mut [usize; super::DISTRICT_COUNT],
+    ) -> &'a [usize] {
+        let (mut low, mut high) = ((i32::MAX, i32::MAX), (i32::MIN, i32::MIN));
+        for &(x, y) in points {
+            low = (low.0.min(x), low.1.min(y));
+            high = (high.0.max(x), high.1.max(y));
+        }
+        let closest = |(sx, sy): (i32, i32)| {
+            squared((sx.clamp(low.0, high.0), sy.clamp(low.1, high.1)), (sx, sy))
+        };
+        let farthest = |(sx, sy): (i32, i32)| {
+            let corner = |s: i32, low: i32, high: i32| if s - low > high - s { low } else { high };
+            squared(
+                (corner(sx, low.0, high.0), corner(sy, low.1, high.1)),
+                (sx, sy),
+            )
+        };
+        let best = self.seeds.iter().map(|&seed| farthest(seed));
+        let reach = best.fold(i64::MAX, i64::min).saturating_add(self.widest);
+        let mut count = 0;
+        for (index, &seed) in self.seeds.iter().enumerate() {
+            if closest(seed) < reach {
+                found[count] = index;
+                count += 1;
+            }
+        }
+        &found[..count]
+    }
+
+    /// Facet tile of core tile `(x, y)`, where the warp noise is sampled.
+    fn facet(&self, x: i32, y: i32) -> (u32, u32) {
+        (self.origin.0 + x as u32, self.origin.1 + y as u32)
     }
 
     /// Pairs of districts `(a, b)`, `a < b`, that get a bridge: the edges of the Gabriel
@@ -198,8 +262,74 @@ impl Core {
     }
 }
 
+/// Every district, as an index into the layout.
+const ALL: [usize; super::DISTRICT_COUNT] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+
+/// The wall or the moat at core tile `(x, y)`, or `None` inside them.
+fn rim(x: i32, y: i32) -> Option<Zone> {
+    if on_wall(x, y) {
+        return Some(Zone::Wall);
+    }
+    (edge(x, y) < INNER).then_some(Zone::Canal)
+}
+
+/// Whether core tile `(x, y)` is part of the city wall.
+pub(super) fn on_wall(x: i32, y: i32) -> bool {
+    edge(x, y) < WALL_THICKNESS
+}
+
+/// Tiles between core tile `(x, y)` and the outer edge of the core.
+fn edge(x: i32, y: i32) -> i32 {
+    x.min(y).min(SIDE - 1 - x).min(SIDE - 1 - y)
+}
+
+/// Displacement of a tile on one axis by its warp noise.
+fn warp(height: u32) -> i32 {
+    ((i64::from(height) - 512) * WARP / 512) as i32
+}
+
+/// Squared distance.
+fn squared(a: (i32, i32), b: (i32, i32)) -> i64 {
+    let (dx, dy) = (i64::from(a.0 - b.0), i64::from(a.1 - b.1));
+    dx * dx + dy * dy
+}
+
 /// Euclidean distance, rounded down.
 pub(super) fn distance(a: (i32, i32), b: (i32, i32)) -> i64 {
-    let (dx, dy) = (i64::from(a.0 - b.0), i64::from(a.1 - b.1));
-    (dx * dx + dy * dy).unsigned_abs().isqrt() as i64
+    squared(a, b).unsigned_abs().isqrt() as i64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A block looks only at the districts [`Core::near`] keeps. Those left out must not
+    /// matter at the corners of a block, nor at a lone tile, where the bound has no slack.
+    #[test]
+    fn the_districts_left_out_never_matter() -> Result<(), DataError> {
+        let mut alone = 0;
+        for seed in [0x5EED, 0, 1] {
+            let core = Core::new(seed, (0, 0), 2400, 2400)?;
+            let mut check = |points: &[(i32, i32)]| {
+                let mut found = ALL;
+                let near = core.near(points, &mut found);
+                alone += u32::from(near.len() == 1);
+                for &point in points {
+                    assert_eq!(
+                        core.inner_zone(point, near),
+                        core.inner_zone(point, &ALL),
+                        "seed {seed:#x} {point:?}: {near:?}"
+                    );
+                }
+            };
+            for x in (0..SIDE).step_by(8) {
+                for y in (0..SIDE).step_by(8) {
+                    check(&[(x, y), (x + 7, y), (x, y + 7), (x + 7, y + 7)]);
+                    check(&[(x, y)]);
+                }
+            }
+        }
+        assert!(alone > 0, "some blocks lie deep in one district");
+        Ok(())
+    }
 }
