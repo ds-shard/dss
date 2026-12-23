@@ -537,8 +537,14 @@ async fn the_expulsion_takes_whoever_stayed_and_the_way_out() -> Result<(), Stri
         assert!(!state.world.contains(end), "both ends are gone");
     }
     let packets = sent(&mut rx);
-    assert!(gone(&packets, ANN, ends.inside), "off Ann's screen");
-    assert!(gone(&packets, BOB, ends.outside), "and off Bob's");
+    // A client forgets what lay on the floor with its map (RFC-0021 §5).
+    for session in [ANN, BOB] {
+        let map = ServerPacket::MapChange { facet: plaza.facet };
+        assert!(
+            packets.contains(&(session, map)),
+            "off {session:?}'s screen"
+        );
+    }
     state.run_tick(0.05).await;
     replays(&state)
 }
