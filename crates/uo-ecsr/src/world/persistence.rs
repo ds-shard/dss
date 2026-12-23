@@ -3,8 +3,8 @@
 use super::*;
 use crate::components::{
     AbsorbedEssence, CycleEntry, Downed, EssenceDrop, EssenceProps, ExecuteCooldown,
-    ExplorerProgress, FloorRule, FragmentStone, LabyrinthCycle, MagicStone, NarrowPassage,
-    Permadead, PortalGate, SpeciesKills,
+    ExplorerProgress, FloorRule, FragmentStone, LabyrinthCycle, MagicStone, MiasmaProtection,
+    NarrowPassage, Permadead, PortalGate, SpeciesKills,
 };
 
 impl EcsrWorld {
@@ -227,6 +227,7 @@ pub(super) fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(StatLocks);
     owned!(Hidden);
     owned!(Poisoned);
+    owned!(MiasmaProtection);
     owned!(ExplorerProgress);
     owned!(Downed);
     owned!(Permadead);
@@ -347,6 +348,9 @@ pub(super) fn apply_components(view: EntityView<'_>, components: &[SnapshotCompo
                 view.set(c);
             }
             SnapshotComponent::Poisoned(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::MiasmaProtection(c) => {
                 view.set(c);
             }
             SnapshotComponent::ExplorerProgress(c) => {

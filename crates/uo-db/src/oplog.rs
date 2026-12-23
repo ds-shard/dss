@@ -47,6 +47,7 @@ use crate::mapping::{
 use crate::world::{check_format_version, read_world, write_world};
 
 mod body_scale;
+mod consumption;
 mod documents;
 mod encode;
 mod essences;
@@ -347,15 +348,6 @@ struct GainStatJson {
     result: String,
 }
 
-/// `{"mobile": "0x00000001", "item": "0x40000002", "result": "ok"}`
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ConsumeItemJson {
-    mobile: String,
-    item: String,
-    result: String,
-}
-
 /// `{"actor": "0x00000001", "patient": "0x00000002", "hits": 12, "stam": 0, "mana": 0,
 /// "result": "ok"}`
 #[derive(Debug, Serialize, Deserialize)]
@@ -366,17 +358,6 @@ struct RestoreJson {
     hits: u16,
     stam: u16,
     mana: u16,
-    result: String,
-}
-
-/// `{"mobile": "0x00000001", "item": "0x40000002", "fill": 3, "stam": 7, "result": "ok"}`
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct EatJson {
-    mobile: String,
-    item: String,
-    fill: u8,
-    stam: u16,
     result: String,
 }
 
@@ -2113,16 +2094,6 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                 result: result(&json.result)?,
             }
         }
-        CommandKind::ConsumeItem => {
-            let json: ConsumeItemJson = parse_payload(payload, context)?;
-            CommandRecord {
-                command: GameCommand::ConsumeItem {
-                    mobile: serial(&json.mobile)?,
-                    item: serial(&json.item)?,
-                },
-                result: result(&json.result)?,
-            }
-        }
         CommandKind::Restore => {
             let json: RestoreJson = parse_payload(payload, context)?;
             CommandRecord {
@@ -2132,18 +2103,6 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
                     hits: json.hits,
                     stam: json.stam,
                     mana: json.mana,
-                },
-                result: result(&json.result)?,
-            }
-        }
-        CommandKind::Eat => {
-            let json: EatJson = parse_payload(payload, context)?;
-            CommandRecord {
-                command: GameCommand::Eat {
-                    mobile: serial(&json.mobile)?,
-                    item: serial(&json.item)?,
-                    fill: json.fill,
-                    stam: json.stam,
                 },
                 result: result(&json.result)?,
             }
@@ -2531,6 +2490,9 @@ fn decode_command(kind: i64, payload: &[u8], context: OpContext) -> Result<Comma
         | CommandKind::DestroyDocument
         | CommandKind::ForgeDocument
         | CommandKind::VerifyClaim) => documents::decode(kind, payload, context)?,
+        kind @ (CommandKind::ConsumeItem | CommandKind::Eat | CommandKind::DrinkMiasmaAntidote) => {
+            consumption::decode(kind, payload, context)?
+        }
         kind @ (CommandKind::Poison | CommandKind::PoisonDamage | CommandKind::CurePoison) => {
             poison::decode(kind, payload, context)?
         }

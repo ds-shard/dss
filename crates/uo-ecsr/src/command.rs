@@ -483,6 +483,20 @@ pub enum GameCommand {
         /// What is used up.
         item: Serial,
     },
+    /// `mobile` drinks one unit of the miasma antidote `item`, which keeps the witch's miasma off
+    /// it until `until_tick` (RFC-0033 §7 front 15; the shard's rule for how long). The bottle
+    /// and what it does are one command, so no refusal takes one without the other. An earlier
+    /// antidote that lasts longer keeps its own tick. The shard checks that the item is an
+    /// antidote in the mobile's reach before it asks. Refused when `mobile` cannot act (ghost,
+    /// downed or dead for good) or `item` cannot be used up.
+    DrinkMiasmaAntidote {
+        /// Who drinks.
+        mobile: Serial,
+        /// The bottles.
+        item: Serial,
+        /// First tick on which it no longer protects.
+        until_tick: u64,
+    },
     /// `actor` poisons `mobile` at `level` (`0` Lesser to `4` Lethal, basic parity front 12): a
     /// poison potion drunk (`actor` is `mobile`), a poisonous bite. Refused for a ghost, for a
     /// level past Lethal, and when a poison as strong or stronger is already working (ModernUO
@@ -1488,6 +1502,7 @@ impl GameCommand {
             | Self::Regenerate { mobile, .. }
             | Self::Tire { mobile, .. }
             | Self::ConsumeItem { mobile, .. }
+            | Self::DrinkMiasmaAntidote { mobile, .. }
             | Self::Eat { mobile, .. }
             | Self::GrowHungry { mobile }
             | Self::Hide { mobile, .. }
@@ -1727,6 +1742,14 @@ mod tests {
                 mobile,
             ),
             (GameCommand::EnlistExplorer { mobile }, mobile),
+            (
+                GameCommand::DrinkMiasmaAntidote {
+                    mobile,
+                    item: Serial::new(0x4000_0001),
+                    until_tick: 6_000,
+                },
+                mobile,
+            ),
             (
                 GameCommand::RestoreSoulPower {
                     explorer: mobile,
