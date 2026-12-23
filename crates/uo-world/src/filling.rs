@@ -14,8 +14,8 @@ use crate::state::ShardState;
 use crate::{doors, moongates};
 
 /// Ground items one client is shown or relieved of in a tick; an item is one packet, a dressed
-/// corpse three. At 20 ticks a second this is some 60 KB/s, which a slow line still carries, and
-/// 5000 items take two seconds.
+/// corpse three. At 20 ticks a second plain items are some 60 KB/s, which a slow line still
+/// carries, and 5000 of them take two seconds.
 pub(crate) const ITEMS_PER_TICK: usize = 128;
 
 /// The clients whose screen is behind their player's view of the ground, and those shown items
@@ -28,8 +28,8 @@ pub(crate) struct Filling(BTreeMap<SessionId, Gap>);
 struct Gap {
     /// In view, but not drawn as it is now. Never more than what is in view.
     missing: BTreeMap<Serial, Missing>,
-    /// Drawn, but left behind out of view. While there are any, no more items are drawn than are
-    /// taken away, so they are never more than the largest view that was drawn.
+    /// Left behind out of view, and maybe still drawn. While there are any, no more items are
+    /// drawn than are taken away, so they stay about as many as the largest view that was drawn.
     left_behind: BTreeSet<Serial>,
     /// Items sent and taken away in this tick.
     sent: usize,
@@ -38,7 +38,8 @@ struct Gap {
 #[derive(Debug, Clone, Copy)]
 struct Missing {
     at: Point3D,
-    /// The client may still draw it as it was before.
+    /// The client may still draw it as it was before. An item that just appeared counts as
+    /// drawn: a `0x1D` too many does nothing, one too few leaves a ghost.
     drawn: bool,
 }
 
