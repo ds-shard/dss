@@ -801,6 +801,15 @@ impl EcsrWorld {
         Ok(id)
     }
 
+    /// A mobile that is not knocked out, alive or dead.
+    pub(super) fn require_awake(&self, mobile: Serial) -> Result<Entity, EcsrError> {
+        let id = self.require_mobile(mobile)?;
+        if self.downed(mobile).is_some() {
+            return Err(DungeonRefusal::Downed(mobile).into());
+        }
+        Ok(id)
+    }
+
     /// A mobile that can still earn: anything but dead for good.
     fn require_earning(&self, mobile: Serial) -> Result<Entity, EcsrError> {
         let id = self.require_mobile(mobile)?;

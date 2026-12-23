@@ -368,41 +368,6 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
             mobile: mobile.to_string(),
             result,
         }),
-        GameCommand::SpawnMirrorSpirit {
-            name,
-            body,
-            material_facet,
-            mirror_facet,
-            at,
-            phase_hue,
-            anchor_strength,
-        } => serde_json::to_vec(&SpawnMirrorSpiritJson {
-            name: name.clone(),
-            body: *body,
-            material_facet: material_facet.id(),
-            mirror_facet: mirror_facet.id(),
-            at: (*at).into(),
-            phase_hue: *phase_hue,
-            anchor_strength: *anchor_strength,
-            result,
-        }),
-        GameCommand::EntangleEntities { a, b } | GameCommand::SeverEntanglement { a, b } => {
-            serde_json::to_vec(&EntanglePairJson {
-                a: a.to_string(),
-                b: b.to_string(),
-                result,
-            })
-        }
-        GameCommand::PerturbMirror {
-            anchor,
-            intensity,
-            reason,
-        } => serde_json::to_vec(&PerturbMirrorJson {
-            anchor: anchor.to_string(),
-            intensity: *intensity,
-            reason: reason.clone(),
-            result,
-        }),
         GameCommand::GainSkill {
             mobile,
             skill,
@@ -474,10 +439,6 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         } => serde_json::to_vec(&HideJson {
             mobile: mobile.to_string(),
             stealth_steps: *stealth_steps,
-            result,
-        }),
-        GameCommand::StepMirrorPhase { decay } => serde_json::to_vec(&StepMirrorPhaseJson {
-            decay: *decay,
             result,
         }),
         GameCommand::ApplyStimulus {
@@ -761,12 +722,18 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         | GameCommand::AwardAchievement { .. }
         | GameCommand::EnlistExplorer { .. }
         | GameCommand::RestoreSoulPower { .. }) => explorers::encode(command, result),
+        command @ (GameCommand::SpawnMirrorSpirit { .. }
+        | GameCommand::EntangleEntities { .. }
+        | GameCommand::SeverEntanglement { .. }
+        | GameCommand::PerturbMirror { .. }
+        | GameCommand::StepMirrorPhase { .. }) => mirror::encode(command, result),
         command @ (GameCommand::StartLabyrinthCycle { .. }
         | GameCommand::SetPortalState { .. }
         | GameCommand::EnterPortal { .. }
         | GameCommand::ExpelFloor { .. }
         | GameCommand::OpenRift { .. }
-        | GameCommand::CloseRift { .. }) => labyrinth::encode(command, result),
+        | GameCommand::CloseRift { .. }
+        | GameCommand::OpenRiftExit { .. }) => labyrinth::encode(command, result),
         command @ (GameCommand::DefineEssence { .. }
         | GameCommand::DefineMagicStone { .. }
         | GameCommand::SpawnEssenceDrop { .. }
