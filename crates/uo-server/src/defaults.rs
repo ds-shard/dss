@@ -128,9 +128,9 @@ pub(crate) fn default_creatures() -> Vec<CreatureSpawn> {
 }
 
 /// Plays the plaza of Rafdonia by RFC-0033 (§2.2, §6): characters are explorers, the
-/// Labyrinth's Blue and Red portals stand three tiles west and east of the plaza, and a priest,
-/// a collector, an innkeeper and a blacksmith keep their posts four tiles north of it. The
-/// places are provisional.
+/// Labyrinth's Blue and Red portals stand three tiles west and east of the plaza, a priest,
+/// a collector, an innkeeper and a blacksmith keep their posts four tiles north of it, and herds
+/// to tame graze in the wild ring when the island is grown. The places are provisional.
 pub(crate) fn play_rafdonia_plaza(config: &mut uo_world::ShardConfig, plaza: Point3D) {
     let at = |dx: i32, dy: i32| {
         let along =
@@ -138,6 +138,9 @@ pub(crate) fn play_rafdonia_plaza(config: &mut uo_world::ShardConfig, plaza: Poi
         Point3D::new(along(plaza.x, dx), along(plaza.y, dy), plaza.z)
     };
     config.explorers = true;
+    if let Some(island) = config.rafdonia.clone() {
+        config.creatures.extend(uo_world::rafdonia_fauna(&island));
+    }
     config.labyrinth = Some(uo_world::LabyrinthPlaza {
         facet: Facet::Felucca,
         blue_at: at(-3, 0),

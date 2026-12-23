@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-19; proposed 2026-12-18)
 - **Amends:** [RFC-0016](0016-names-paperdolls-status.md) §4 and invariant 2 (party members see each other's real hits)
-- **Amended by:** [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §2 (§1: both players may open an offered container)
+- **Amended by:** [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §2 and §3 (§1: both players may open an offered container; a knocked-out player does not trade)
 - **Owner:** `uo-world` (trade windows, `trade.rs`; parties, `party.rs`), `uo-ecsr` (`GameCommand::Trade`), `uo-protocol` (`0x6F` and `0xBF` sub `0x06` both ways), `uo-db` (`CommandKind` 250)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0025 (backpack weight limit), RFC-0026 (gold)
 
@@ -27,6 +27,8 @@ The rules follow ModernUO's `SecureTrade`, `SecureTradeContainer`, `PlayerMobile
 **The exchange.** The completed trade is one logged command, `GameCommand::Trade { first, second }` (op code 250): each side names its player, its backpack and the items it gives, and every item given goes into the other side's backpack at the spot it had, all or nothing. The world refuses it if a player is dead, a backpack is not worn by its side's player, or an item is not carried by its giver or is given twice. A replay moves the same items and never asks who offered what.
 
 **Cancelling.** The trade is cancelled when a player closes its window (`0x6F` action 1), logs out or dies, or when the two are no longer on one facet within 2 tiles (checked every tick, as ModernUO's `ValidateAllTrades`). Nothing moves: the offers are already in their owners' backpacks and show there again.
+
+> Amended by [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §3: a player who is knocked out leaves the trade as one who dies does, and nobody opens a trade with it.
 
 Gold from the bank (`0x6F` action 3, the ledger of newer clients) is read and ignored for now; gold coins are offered like any item.
 
