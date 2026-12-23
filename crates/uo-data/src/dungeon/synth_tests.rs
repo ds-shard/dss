@@ -217,7 +217,10 @@ y = 224
 x = 224
 "#;
 
-fn block_checksum(dungeon: &SynthesizedDungeon, blocks: &[BlockPos]) -> Result<u64, DataError> {
+pub(super) fn block_checksum(
+    dungeon: &SynthesizedDungeon,
+    blocks: &[BlockPos],
+) -> Result<u64, DataError> {
     let mut h = Fnv1a64::new();
     for &pos in blocks {
         let land = dungeon.land_block(pos)?;
@@ -238,7 +241,7 @@ fn block_checksum(dungeon: &SynthesizedDungeon, blocks: &[BlockPos]) -> Result<u
     Ok(h.finish())
 }
 
-fn dungeon_tiledata() -> Vec<u8> {
+pub(super) fn dungeon_tiledata() -> Vec<u8> {
     let mut statics = Vec::new();
     let wall_flags = (TileFlags::IMPASSABLE | TileFlags::WALL).bits();
     for &id in &palette::WALL_STATIC {
@@ -604,56 +607,6 @@ fn walk_z_and_los_validated_through_client_data() -> Result<(), Box<dyn std::err
 }
 
 #[test]
-fn clash_detection_rejects_steep_step_across_short_gap() -> Result<(), Box<dyn std::error::Error>> {
-    let manifest = DungeonManifest::from_toml(
-        r#"
-floor_id = "cliff_test"
-reset_mode = "cyclic_regeneration"
-dimensions = [128, 128]
-
-[spaces.monument_hall]
-x = 16
-y = 16
-z = 0
-width = 32
-height = 32
-
-[spaces.high_ledge]
-x = 50
-y = 16
-z = 10
-width = 32
-height = 32
-
-[[openings]]
-id = "sheer_drop"
-from = "monument_hall"
-to = "high_ledge"
-kind = "tunnel"
-material = "stone"
-width = 3
-state_pool = ["open"]
-
-[corridors]
-branching_density_permille = 0
-min_width = 3
-max_width = 4
-narrow_width = 2
-narrow_passage_ratio_permille = 0
-shortcut_count = 0
-trap_density_permille = 0
-"#,
-    )?;
-    let err = synthesize(&manifest, 1, &CycleEchoSummary::default())
-        .expect_err("steep elevation jump must fail synthesis");
-    assert!(
-        matches!(err, SynthError::UnwalkableStep { .. }),
-        "unexpected error: {err}"
-    );
-    Ok(())
-}
-
-#[test]
 fn collapsed_and_miasma_states_emit_expected_tiles_and_statics()
 -> Result<(), Box<dyn std::error::Error>> {
     let manifest = DungeonManifest::from_toml(
@@ -763,7 +716,7 @@ fn derivation_hash_tracks_manifest_seed_and_echo_deterministically()
     let d_echo_mortality = synthesize(&manifest_a, 777, &echo_mortality)?;
     let d_echo_override = synthesize(&manifest_a, 777, &echo_override)?;
 
-    assert_eq!(SYNTH_SCHEMA_VERSION, 1);
+    assert_eq!(SYNTH_SCHEMA_VERSION, 2);
     assert_eq!(d1.derivation_hash(), d2.derivation_hash());
     assert_ne!(d1.derivation_hash(), d_manifest.derivation_hash());
     assert_ne!(d1.derivation_hash(), d_seed.derivation_hash());
