@@ -65,6 +65,7 @@ mod poison;
 mod portals;
 mod regen;
 mod regions;
+mod repairs;
 mod replay;
 mod rift;
 mod session;
