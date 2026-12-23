@@ -593,8 +593,8 @@ impl ShardState {
 
     /// Finishes the bandages done this tick: the healer must be alive and the patient alive and
     /// within reach, neither of them knocked out; a patient already healed is told so with no
-    /// skill check. Otherwise the
-    /// roll heals (`Restore`) and both of the healer's skills are checked for a gain.
+    /// skill check. Otherwise the roll heals (`Restore`) and both of the healer's skills are
+    /// checked for a gain.
     pub(crate) async fn run_bandages(&mut self) {
         let tick = self.tick;
         for (healer, work) in self.bandaging.due(tick) {

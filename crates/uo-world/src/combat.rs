@@ -133,10 +133,11 @@ impl Combat {
     ///
     /// A fighter swings when it has hits left (a player also needs to be online and in war
     /// mode), its combatant is online on its facet within [`MELEE_REACH`] with hits left,
-    /// neither lies knocked out, and its swing is due. A swing due while the target is out of reach waits for it. A creature
-    /// whose combatant is out of reach chases it, one step every [`RUN_PERIOD`] ticks, and
-    /// gives up when its combatant is gone, offline, elsewhere or past [`CHASE_RANGE`]. A
-    /// creature that swings first turns to face its combatant when it does not.
+    /// neither lies knocked out, and its swing is due. A swing due while the target is out of
+    /// reach waits for it. A creature whose combatant is out of reach chases it, one step every
+    /// [`RUN_PERIOD`] ticks, and gives up when its combatant is gone, offline, knocked out,
+    /// elsewhere or past [`CHASE_RANGE`]. A creature that swings first turns to face its
+    /// combatant when it does not.
     pub(crate) fn due(&mut self, world: &EcsrWorld, tick: u64) -> Vec<Action> {
         let fighters = world.combatants();
         let fighting = |serial: &Serial| {
