@@ -701,6 +701,15 @@ pub struct Poisoned {
     pub level: u8,
 }
 
+/// A mobile the witch's miasma does not dim (RFC-0033 §7 front 15): it drank an antidote that
+/// works until `until_tick`. Nothing takes it away: once that tick has come it means nothing,
+/// and the next antidote replaces it. Instance-only.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MiasmaProtection {
+    /// First tick on which it no longer protects.
+    pub until_tick: u64,
+}
+
 /// Marks a mobile the shard plays by itself: a creature (RFC-0019). It wanders within
 /// `range` tiles of `home`, where its spawn rule placed it. Saved, logged and rewound with the
 /// creature, so a creature keeps its home across restarts and replays.

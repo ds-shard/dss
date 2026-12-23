@@ -24,9 +24,9 @@ use crate::minds::{
     ObservationDigest, RulesProvider,
 };
 use crate::{
-    alchemy, combat, crafting, doors, essences, filling, food, gains, guards, harvest, healing,
-    inn_temple, knockout, law, moongates, party, pets, poison, regen, taming, targeting, trade,
-    vendors, weather,
+    combat, crafting, doors, essences, filling, food, gains, guards, harvest, healing, inn_temple,
+    knockout, law, moongates, party, pets, poison, regen, taming, targeting, trade, vendors,
+    weather,
 };
 
 /// How long a relay `auth_id` handed out by `0xA0` may be used for the `0x91` game login.
@@ -239,8 +239,6 @@ pub(crate) struct ShardState {
     pub(crate) next_cursor: u32,
     /// The tick each mobile may drink a heal potion again (basic parity front 8): never saved.
     pub(crate) potion_ready: BTreeMap<Serial, u64>,
-    /// Active miasma antidote protections (RFC-0033 §7 front 15): ephemeral planner state.
-    pub(crate) alchemy: alchemy::Alchemy,
     /// The tick each mobile may use a skill again (basic parity front 8): never saved.
     pub(crate) skill_ready: BTreeMap<Serial, u64>,
     /// The tick the players online next grow hungrier (basic parity front 8).
@@ -382,7 +380,6 @@ impl ShardState {
             targets: BTreeMap::new(),
             next_cursor: 0,
             potion_ready: BTreeMap::new(),
-            alchemy: alchemy::Alchemy::default(),
             skill_ready: BTreeMap::new(),
             next_hunger_decay: food::HUNGER_DECAY_TICKS,
             stat_gains: gains::StatGains::default(),
