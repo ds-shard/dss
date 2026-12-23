@@ -63,6 +63,21 @@ pub struct EssenceCastOutcome {
     pub corpse: Option<Serial>,
 }
 
+/// A cast that passed every check ([`EcsrWorld::cast_essence_active`]): what it goes by.
+struct ReadyCast {
+    /// The caster's entity.
+    id: Entity,
+    absorbed: AbsorbedEssence,
+    props: EssenceProps,
+    active_id: u16,
+    soul_cost: u16,
+    /// The caster's progression, before the cast is paid.
+    progress: ExplorerProgress,
+    is_utility: bool,
+    /// Whom the cast lands on.
+    recipient: Serial,
+}
+
 /// Soul power cost to invoke one active power of an essence with `props`.
 /// Grade 9 costs `2`, grade 8 costs `3`, ..., grade 1 costs `10`.
 #[must_use]
@@ -514,34 +529,43 @@ impl EcsrWorld {
         bonus
     }
 
-    /// Whether `who` can be the target of an essence active: alive, with hits left, and not a
-    /// character whose player is logged out (it stays in the world, out of every fight).
-    #[must_use]
-    pub fn essence_can_reach(&self, who: Serial) -> bool {
+    /// Whether `who` can be the target of an essence active: alive, on its feet, with hits left,
+    /// and not a character whose player is logged out (it stays in the world, out of every
+    /// fight).
+    fn essence_can_reach(&self, who: Serial) -> bool {
         self.dead(who).is_none()
             && self.permadead(who).is_none()
+            && self.downed(who).is_none()
             && self.vitals_of(who).is_ok_and(|vitals| vitals.hits > 0)
             && self
                 .player_character(who)
                 .is_none_or(|character| character.online)
     }
 
-    /// `explorer` casts active slot `active_slot` (`0..4`) of held `essence` at tick `now`
-    /// (RFC-0033 §3.1). Validates all preconditions before mutating world state.
+    /// Whether [`Self::cast_essence_active`] would land this cast now. The shard asks before
+    /// the law weighs the cast, so one that does nothing is no attack.
     ///
     /// # Errors
-    /// Refuses if `explorer` cannot act, does not hold `essence`, the slot is invalid/empty
-    /// (or non-zero on a non-guardian non-rainbow essence), soul power is short, or `target`
-    /// is missing/invalid/out of range/invulnerable/dead.
-    pub fn cast_essence_active(
-        &mut self,
+    /// Whatever the cast would be refused for.
+    pub fn check_essence_cast(
+        &self,
         explorer: Serial,
         essence: Serial,
         active_slot: u8,
         target: Option<Serial>,
-        taming_delta: u16,
-        now: u64,
-    ) -> Result<EssenceCastOutcome, EcsrError> {
+    ) -> Result<(), EcsrError> {
+        self.ready_cast(explorer, essence, active_slot, target)
+            .map(|_| ())
+    }
+
+    /// Checks everything a cast needs and returns what it goes by. Changes nothing.
+    fn ready_cast(
+        &self,
+        explorer: Serial,
+        essence: Serial,
+        active_slot: u8,
+        target: Option<Serial>,
+    ) -> Result<ReadyCast, EcsrError> {
         let id = self.require_standing(explorer)?;
         let (_, _, absorbed) = self.require_held(explorer, essence)?;
         let props = self
@@ -563,7 +587,7 @@ impl EcsrWorld {
             .into());
         }
         let soul_cost = essence_cast_soul_cost(props);
-        let mut progress = self.explorer_progress(explorer)?;
+        let progress = self.explorer_progress(explorer)?;
         if progress.soul_power < soul_cost {
             return Err(DungeonRefusal::SoulPowerShort {
                 explorer,
@@ -622,6 +646,44 @@ impl EcsrWorld {
             }
             who
         };
+        Ok(ReadyCast {
+            id,
+            absorbed,
+            props,
+            active_id,
+            soul_cost,
+            progress,
+            is_utility,
+            recipient,
+        })
+    }
+
+    /// `explorer` casts active slot `active_slot` (`0..4`) of held `essence` at tick `now`
+    /// (RFC-0033 §3.1). Validates all preconditions before mutating world state.
+    ///
+    /// # Errors
+    /// Refuses if `explorer` cannot act, does not hold `essence`, the slot is invalid/empty
+    /// (or non-zero on a non-guardian non-rainbow essence), soul power is short, or `target`
+    /// is missing/invalid/out of range/invulnerable/dead/knocked out.
+    pub fn cast_essence_active(
+        &mut self,
+        explorer: Serial,
+        essence: Serial,
+        active_slot: u8,
+        target: Option<Serial>,
+        taming_delta: u16,
+        now: u64,
+    ) -> Result<EssenceCastOutcome, EcsrError> {
+        let ReadyCast {
+            id,
+            absorbed,
+            props,
+            active_id,
+            soul_cost,
+            mut progress,
+            is_utility,
+            recipient,
+        } = self.ready_cast(explorer, essence, active_slot, target)?;
 
         // All preconditions verified — now mutate via fact-emitting primitives.
         progress.soul_power -= soul_cost;
@@ -670,12 +732,7 @@ impl EcsrWorld {
                 } else {
                     corpse = Some(self.kill(recipient)?);
                 }
-            } else if applies_poison
-                && !drifted
-                && self.poison_of(recipient).is_none()
-                // No poison takes in someone knocked out (RFC-0043 §3).
-                && self.downed(recipient).is_none()
-            {
+            } else if applies_poison && !drifted && self.poison_of(recipient).is_none() {
                 self.poison(recipient, 0)?;
                 poisoned = true;
             }
@@ -1253,10 +1310,11 @@ mod tests {
             }
         ));
     }
-    /// RFC-0043 §3: someone knocked out may have hits again before it wakes, and a cast may hit
-    /// it then, but no poison takes in it.
+
+    /// Someone knocked out may have hits again (a world saved before #300): no cast reaches it
+    /// even so, to hurt or to mend, and a refused one costs nothing.
     #[test]
-    fn a_cast_does_not_poison_someone_knocked_out() {
+    fn no_cast_reaches_someone_knocked_out() {
         let (mut w, ann) = world();
         let at = Point3D::new(102, 100, 0);
         let bob = w
@@ -1264,22 +1322,43 @@ mod tests {
             .unwrap_or_else(|e| panic!("spawn: {e}"));
         w.enlist_explorer(bob)
             .unwrap_or_else(|e| panic!("enlist: {e}"));
-        let drop = w
-            .spawn_essence_drop("Essence_Goblin_Green", Facet::Felucca, AT, 5_000)
+        // A rainbow essence strikes with its first power and mends with its last.
+        let rainbow = EssenceProps {
+            color: EssenceColor::Rainbow,
+            active_ids: [1, 2, 3, 4],
+            ..goblin(0)
+        };
+        w.define_essence("Essence_Of_All", rainbow, 0x1F19, 0x0489)
+            .unwrap_or_else(|e| panic!("define: {e}"));
+        let held = w
+            .spawn_essence_drop("Essence_Of_All", Facet::Felucca, AT, 5_000)
             .unwrap_or_else(|e| panic!("drop: {e}"));
-        w.absorb_essence(ann, drop, 10)
+        w.absorb_essence(ann, held, 10)
             .unwrap_or_else(|e| panic!("absorb: {e}"));
         w.knock_out(bob, Some(ann), 10, 10 + DOWNED_TICKS)
             .unwrap_or_else(|e| panic!("fall: {e}"));
-        w.set_hits(bob, 30).unwrap_or_else(|e| panic!("hits: {e}"));
 
-        let tick = (11..200)
-            .find(|&t| !essence_will_drift(ann, drop, 0, t))
-            .unwrap_or_else(|| panic!("expected controlled tick"));
-        let outcome = w
-            .cast_essence_active(ann, drop, 0, Some(bob), 50, tick)
-            .unwrap_or_else(|e| panic!("cast: {e}"));
-        assert_eq!((outcome.damage, outcome.poisoned), (6, false));
-        assert_eq!(w.poison_of(bob), None);
+        w.set_fact_recording(true);
+        for hits in [30, 1] {
+            w.set_hits(bob, hits)
+                .unwrap_or_else(|e| panic!("hits: {e}"));
+            let _ = w.drain_facts();
+            for power in [0, 3] {
+                let refused = Err(DungeonRefusal::EssenceCastInvalidTarget {
+                    explorer: ann,
+                    target: bob,
+                }
+                .into());
+                assert_eq!(w.check_essence_cast(ann, held, power, Some(bob)), refused);
+                let cast = w.cast_essence_active(ann, held, power, Some(bob), 50, 20);
+                assert_eq!(cast.map(|_| ()), refused);
+                assert_eq!(w.drain_facts(), [], "a refused cast changes nothing");
+            }
+        }
+        w.revive_downed(bob, ann, 30)
+            .unwrap_or_else(|e| panic!("revive: {e}"));
+        for power in [0, 3] {
+            assert_eq!(w.check_essence_cast(ann, held, power, Some(bob)), Ok(()));
+        }
     }
 }

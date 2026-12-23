@@ -362,7 +362,7 @@ pub(crate) fn startled_by(
 /// the player it goes for: when `mover` is a living player, every aggressive creature within
 /// [`AGGRO_RANGE`] that has no combatant; when it is an aggressive creature with no combatant,
 /// itself and the nearest living player in that range (lowest serial on a tie). `is_player`
-/// tells players from the other mobiles. A ghost provokes nobody.
+/// tells players from the other mobiles. A ghost or a player knocked out provokes nobody.
 pub(crate) fn provoked_by(
     world: &EcsrWorld,
     mover: Serial,
@@ -378,7 +378,9 @@ pub(crate) fn provoked_by(
             && world.combatant(serial).is_none()
             && world.controlled_by(serial).is_none()
     };
-    let prey = |serial: Serial| is_player(serial) && world.dead(serial).is_none();
+    let prey = |serial: Serial| {
+        is_player(serial) && world.dead(serial).is_none() && world.downed(serial).is_none()
+    };
     let near = world
         .mobiles_in_range(snapshot.facet, snapshot.pos, AGGRO_RANGE)
         .into_iter()
@@ -1112,6 +1114,17 @@ mod tests {
             "an aggressive creature that moves goes for the nearest player"
         );
         assert!(provoked_by(&world, timid, is_player).is_empty());
+
+        world
+            .knock_out(bo, None, 0, 900)
+            .map_err(|e| e.to_string())?;
+        assert!(provoked_by(&world, bo, is_player).is_empty());
+        assert_eq!(
+            provoked_by(&world, skeleton, is_player),
+            vec![(skeleton, ann)],
+            "someone knocked out is passed over"
+        );
+        world.revive_downed(bo, ann, 1).map_err(|e| e.to_string())?;
 
         world.kill(bo).map_err(|e| e.to_string())?;
         assert!(

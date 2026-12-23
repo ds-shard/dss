@@ -8,8 +8,8 @@
 //! The clocks are not world state: never saved or logged. After a restart the first call
 //! takes every mobile with a pool below its max (`EcsrWorld::wearied`) and starts its clocks
 //! afresh. From then on a mobile only joins when the shard says a command may have lowered
-//! its pools or brought it back online ([`watched_by`]), and leaves once its pools are full,
-//! it is a ghost, offline or gone. So each tick walks the mobiles that are regenerating,
+//! its pools or brought it back ([`watched_by`]), and leaves once its pools are full, it is a
+//! ghost, knocked out, offline or gone. So each tick walks the mobiles that are regenerating,
 //! never every mobile.
 //!
 //! The rates are ModernUO's before Age of Shadows (`RegenRates.cs`): a hit every 11 s and a
@@ -80,9 +80,9 @@ impl Regen {
     /// What every watched mobile regains at `tick`, by ascending serial.
     ///
     /// A pool that drops below its max starts its clock then, so its first point comes one
-    /// full period later. A ghost, an offline character or a mobile that is gone stops being
-    /// watched (resurrection and logging in watch it again), and so does one whose pools are
-    /// all full.
+    /// full period later. A ghost, an explorer knocked out, an offline character or a mobile
+    /// that is gone stops being watched (resurrection, waking and logging in watch it again),
+    /// and so does one whose pools are all full.
     pub(crate) fn due(&mut self, world: &EcsrWorld, tick: u64) -> Vec<Gain> {
         if !self.found {
             self.found = true;
@@ -98,7 +98,7 @@ impl Regen {
             let offline = world
                 .player_character(mobile)
                 .is_some_and(|character| !character.online);
-            if offline || world.dead(mobile).is_some() {
+            if offline || world.dead(mobile).is_some() || world.downed(mobile).is_some() {
                 return false;
             }
             let hits = pool(
@@ -141,15 +141,17 @@ impl Regen {
     }
 }
 
-/// The mobile whose pools `command` may have lowered or that it brought back online, so
-/// regeneration should watch it: the defender of a blow, a poisoned mobile losing hits, a
-/// resurrected ghost (it comes back
-/// with a tenth of its hits) and a character logging in.
+/// The mobile whose pools `command` may have lowered or that it brought back, so regeneration
+/// should watch it: the defender of a blow, a poisoned mobile losing hits, a resurrected ghost
+/// (it comes back with a tenth of its hits), an explorer getting up (with one hit) and a
+/// character logging in.
 pub(crate) fn watched_by(command: &GameCommand) -> Option<Serial> {
     match command {
         GameCommand::Strike { defender, .. } => Some(*defender),
         GameCommand::PoisonDamage { mobile, .. } => Some(*mobile),
-        GameCommand::Resurrect { mobile } | GameCommand::LogIn { mobile } => Some(*mobile),
+        GameCommand::Resurrect { mobile }
+        | GameCommand::ReviveDowned { mobile, .. }
+        | GameCommand::LogIn { mobile } => Some(*mobile),
         _ => None,
     }
 }

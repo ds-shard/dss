@@ -410,7 +410,7 @@ pub(crate) fn execute(
             fill,
             stam,
         } => {
-            living(world, *mobile).map_err(|err| failed(command, &err))?;
+            standing(world, *mobile).map_err(|err| failed(command, &err))?;
             let hunger = world
                 .hunger_of(*mobile)
                 .map_err(|err| failed(command, &err))?;
@@ -465,7 +465,7 @@ pub(crate) fn execute(
                 .map_err(|err| failed(command, &err))
         }
         GameCommand::ConsumeItem { mobile, item } => {
-            living(world, *mobile).map_err(|err| failed(command, &err))?;
+            standing(world, *mobile).map_err(|err| failed(command, &err))?;
             world
                 .consume_item(*item)
                 .map(|_| None)
@@ -478,7 +478,7 @@ pub(crate) fn execute(
             stam,
             mana,
         } => {
-            living(world, *actor).map_err(|err| failed(command, &err))?;
+            standing(world, *actor).map_err(|err| failed(command, &err))?;
             world
                 .regenerate(*patient, *hits, *stam, *mana)
                 .map(|_| None)
@@ -527,7 +527,10 @@ pub(crate) fn execute(
         } => poison_damage(world, *mobile, *damage, *source, rules.tick)
             .map_err(|err| failed(command, &err)),
         GameCommand::CurePoison { actor, mobile } => {
-            living(world, *actor).map_err(|err| failed(command, &err))?;
+            // Poison that wears off is logged as `mobile` curing itself, which it does lying
+            // down too.
+            let able = if actor == mobile { living } else { standing };
+            able(world, *actor).map_err(|err| failed(command, &err))?;
             match world.cure(*mobile) {
                 Ok(true) => Ok(None),
                 Ok(false) => Err(failed(command, &"not poisoned")),
@@ -1206,10 +1209,10 @@ fn give_worn_item(
     world.spawn_worn(mobile, format!("{layer:?}"), layer, graphic, hue)
 }
 
-/// One melee blow (RFC-0023 §2): `defender` loses `damage` hits. Refused when either is gone,
-/// `attacker` has no hits left, they are on different facets or further apart than
-/// [`MELEE_REACH`], or `defender` has none left. A blow that leaves no hits kills the defender
-/// (§6) and returns its corpse.
+/// One melee blow (RFC-0023 §2): `defender` loses `damage` hits. Refused when either is gone, a
+/// ghost or knocked out (only an execution reaches the fallen, RFC-0033 §6.1), `attacker` has no
+/// hits left, they are on different facets or further apart than [`MELEE_REACH`], or `defender`
+/// has none left. A blow that leaves no hits kills the defender (§6) and returns its corpse.
 fn strike(
     world: &mut EcsrWorld,
     attacker: Serial,
@@ -1219,6 +1222,8 @@ fn strike(
 ) -> Result<Option<Serial>, uo_ecsr::EcsrError> {
     let from = world.mobile_snapshot(attacker)?;
     let to = world.mobile_snapshot(defender)?;
+    standing(world, attacker)?;
+    standing(world, defender)?;
     if world.vitals_of(attacker)?.hits == 0 {
         return Err(uo_ecsr::EcsrError::NoHitsLeft(attacker));
     }
@@ -1281,10 +1286,7 @@ fn fall(
 /// [`uo_ecsr::POISON_LEVEL_MAX`], when a poison as strong or stronger is already in it, or when
 /// it lies knocked out (RFC-0043 §3).
 fn poison(world: &mut EcsrWorld, mobile: Serial, level: u8) -> Result<(), String> {
-    living(world, mobile).map_err(|err| err.to_string())?;
-    if world.downed(mobile).is_some() {
-        return Err("it lies knocked out".to_string());
-    }
+    standing(world, mobile).map_err(|err| err.to_string())?;
     if level > uo_ecsr::POISON_LEVEL_MAX {
         return Err(format!("poison level {level} is out of range"));
     }
@@ -1298,7 +1300,7 @@ fn poison(world: &mut EcsrWorld, mobile: Serial, level: u8) -> Result<(), String
     Ok(())
 }
 
-/// One pulse of poison (RFC-0029 §2): a poisoned, living `mobile` loses `damage` hits. A pulse
+/// One pulse of poison (RFC-0029 §2): a poisoned `mobile` on its feet loses `damage` hits. A pulse
 /// that leaves no hits kills it and returns its corpse; an explorer falls as it would to a blow
 /// of `source`, who poisoned it (RFC-0043 §3).
 fn poison_damage(
@@ -1308,7 +1310,7 @@ fn poison_damage(
     source: Option<Serial>,
     tick: u64,
 ) -> Result<Option<Serial>, String> {
-    living(world, mobile).map_err(|err| err.to_string())?;
+    standing(world, mobile).map_err(|err| err.to_string())?;
     if world.poison_of(mobile).is_none() {
         return Err("not poisoned".to_string());
     }
@@ -1340,6 +1342,16 @@ fn living(world: &EcsrWorld, mobile: Serial) -> Result<(), uo_ecsr::EcsrError> {
     world.vitals_of(mobile)?;
     if world.dead(mobile).is_some() {
         return Err(uo_ecsr::EcsrError::Dead(mobile));
+    }
+    Ok(())
+}
+
+/// Refuses whoever [`living`] does and an explorer that lies knocked out: until it wakes it
+/// neither uses, heals nor strikes, and nothing but an execution hurts it (RFC-0033 §6.1).
+fn standing(world: &EcsrWorld, mobile: Serial) -> Result<(), uo_ecsr::EcsrError> {
+    living(world, mobile)?;
+    if world.downed(mobile).is_some() {
+        return Err(uo_ecsr::DungeonRefusal::Downed(mobile).into());
     }
     Ok(())
 }

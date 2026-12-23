@@ -93,6 +93,8 @@ struct Fighter {
     pos: Point3D,
     direction: uo_types::Direction,
     hits: u16,
+    /// With hits left and not knocked out: it strikes and is struck (RFC-0033 §6.1).
+    standing: bool,
     stamina: u16,
     war_mode: bool,
     creature: bool,
@@ -111,6 +113,7 @@ impl Fighter {
             pos: snapshot.pos,
             direction: snapshot.direction,
             hits: vitals.hits,
+            standing: vitals.hits > 0 && world.downed(serial).is_none(),
             stamina: vitals.stam,
             war_mode: snapshot.war_mode,
             creature: world.creature(serial).is_some(),
@@ -129,8 +132,8 @@ impl Combat {
     /// What every fighter does at `tick`, by ascending serial of the fighter.
     ///
     /// A fighter swings when it has hits left (a player also needs to be online and in war
-    /// mode), its combatant is online on its facet within [`MELEE_REACH`] with hits left, and
-    /// its swing is due. A swing due while the target is out of reach waits for it. A creature
+    /// mode), its combatant is online on its facet within [`MELEE_REACH`] with hits left,
+    /// neither lies knocked out, and its swing is due. A swing due while the target is out of reach waits for it. A creature
     /// whose combatant is out of reach chases it, one step every [`RUN_PERIOD`] ticks, and
     /// gives up when its combatant is gone, offline, elsewhere or past [`CHASE_RANGE`]. A
     /// creature that swings first turns to face its combatant when it does not.
@@ -148,12 +151,12 @@ impl Combat {
             let Some(me) = Fighter::read(world, attacker) else {
                 continue;
             };
-            if me.hits == 0 || !me.online || (!me.creature && !me.war_mode) {
+            if !me.standing || !me.online || (!me.creature && !me.war_mode) {
                 continue;
             }
             let target = Fighter::read(world, defender).filter(|target| {
                 target.online
-                    && target.hits > 0
+                    && target.standing
                     && target.facet == me.facet
                     && (!me.creature || world.hidden(defender).is_none())
             });
@@ -228,8 +231,8 @@ impl Combat {
 
     /// The queued provocations still worth an attack, by ascending serial of the creature,
     /// emptying the queue. One is stale, and dropped, when the creature is gone, dead or
-    /// already fighting, or the player is gone, offline, dead, on another facet or past
-    /// [`AGGRO_RANGE`] (RFC-0018 §5's re-check).
+    /// already fighting, or the player is gone, offline, dead, knocked out, on another facet or
+    /// past [`AGGRO_RANGE`] (RFC-0018 §5's re-check).
     pub(crate) fn provocations(&mut self, world: &EcsrWorld) -> Vec<(Serial, Serial)> {
         std::mem::take(&mut self.provoked)
             .into_iter()
@@ -243,10 +246,10 @@ impl Combat {
                     return false;
                 };
                 aggressive
-                    && me.hits > 0
+                    && me.standing
                     && world.combatant(creature).is_none()
                     && prey.online
-                    && prey.hits > 0
+                    && prey.standing
                     && world.dead(target).is_none()
                     && world.hidden(target).is_none()
                     && prey.facet == me.facet
@@ -502,6 +505,11 @@ impl ShardState {
         let actions = self.combat.due(&self.world, tick);
         for action in actions {
             match action {
+                // An earlier blow of this tick ended the fight: one of the two fell. A swing
+                // now would land on nobody, and the law would still weigh it.
+                Action::Swing {
+                    attacker, defender, ..
+                } if self.world.combatant(attacker) != Some(defender) => {}
                 Action::Swing {
                     attacker,
                     defender,
@@ -919,6 +927,33 @@ mod tests {
         world.set_war_mode(a, true).expect("war");
         let mut combat = Combat::default();
         assert!(combat.due(&world, 10).is_empty(), "a player never chases");
+    }
+
+    /// #300: hits it regained before it wakes make no target of someone knocked out.
+    #[test]
+    fn nobody_fights_someone_knocked_out() {
+        let (mut world, fallen, player) = world_with_two(1);
+        let creature = rabbit(&mut world, Point3D::new(101, 101, 0), Temper::Aggressive);
+        world.knock_out(fallen, None, 0, 900).expect("falls");
+        world.set_hits(fallen, 5).expect("hits");
+        let mut combat = Combat::default();
+        combat.provoke(creature, fallen);
+        assert!(combat.provocations(&world).is_empty(), "no prey");
+
+        world.set_war_mode(player, true).expect("war");
+        for fighter in [player, creature] {
+            world.set_combatant(fighter, Some(fallen)).expect("aims");
+        }
+        assert_eq!(
+            combat.due(&world, 10),
+            vec![Action::GiveUp(creature)],
+            "the player waits to execute"
+        );
+        world.revive_downed(fallen, player, 20).expect("up");
+        assert!(combat.due(&world, 20).iter().any(|action| matches!(
+            action,
+            Action::Swing { attacker, .. } if *attacker == player
+        )));
     }
 
     #[test]
