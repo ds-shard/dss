@@ -48,18 +48,12 @@ async fn duels(name: &str, armor: &[(Layer, u16)]) -> Result<Duels, String> {
         },
     );
     state.sessions.entry(ANN).or_default().account = Some(ANN.0);
-    let swords = crate::weapons::weapon_of(0x13FF).ok_or("a katana")?.skill;
-    let skills = [(swords, 50), (crate::gains::TACTICS, 50)];
+    // Swordsmanship, Tactics, Alchemy and Anatomy, by the numbers the screen has for them.
     let look = CharacterCreation {
         strength: 60,
         dexterity: 20,
         intelligence: 10,
-        skills: skills
-            .into_iter()
-            .map(|(id, points)| u8::try_from(id).map(|id| (id, points)))
-            .chain([Ok((0, 20)), Ok((1, 0))])
-            .collect::<Result<_, _>>()
-            .map_err(|e: std::num::TryFromIntError| e.to_string())?,
+        skills: vec![(40, 50), (27, 50), (0, 20), (1, 0)],
         ..creation("Ann")
     };
     state.handle_create_character(ANN, look).await;
