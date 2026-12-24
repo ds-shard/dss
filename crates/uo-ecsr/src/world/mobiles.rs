@@ -113,7 +113,7 @@ impl EcsrWorld {
 
     /// Builds a [`MobileSnapshot`] for wire serialization.
     pub fn mobile_snapshot(&self, serial: Serial) -> Result<MobileSnapshot, EcsrError> {
-        let id = self.lookup_id(serial)?;
+        let id = self.require_mobile(serial)?;
         let view = self.world.entity_from_id(id);
 
         let name = view
