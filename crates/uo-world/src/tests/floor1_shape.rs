@@ -71,7 +71,7 @@ fn only_on(land: &ClientData, others: &[&ClientData]) -> Result<Point3D, String>
 
 /// Replays what `state` logged since its last checkpoint on the land it `opened`: at least
 /// `least` commands, which must end in the world as it is.
-fn replays(state: &ShardState, opened: &ClientData, least: usize) -> Result<(), String> {
+pub(super) fn replays(state: &ShardState, opened: &ClientData, least: usize) -> Result<(), String> {
     let db = state.db.as_ref().ok_or("a database")?;
     let source = db.load_replay().map_err(|e| e.to_string())?;
     let rules = CommandRules {

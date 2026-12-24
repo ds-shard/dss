@@ -189,6 +189,8 @@ provisional = true
 #   place = "citadel" na Cidadela Sangrenta, que só sobe quando a fenda abre (1º andar), a até
 #                     `range` tiles do meio dela.
 # `essence` é a essência que o abate pode deixar (curva p0 = 1%, K = 20, teto 5%, em floor1.rs).
+# `skills` é o que faz da criatura um perigo: sem luta corporal e táticas, só um golpe em quatro
+# acerta, e tira 1 ou 2 pontos. Os valores são os da criatura mais parecida do ModernUO.
 # `body`: corpos emprestados do cliente UO até termos arte própria (provisório).
 # ---------------------------------------------------------------------------------------------
 
@@ -208,6 +210,7 @@ str = 40
 dex = 30
 int = 15
 damage = [3, 7]
+skills = { wrestling = 50.0, tactics = 50.0 }
 essence = "Essence_Goblin_Green"
 loot = [
   { type = "MagicStone", min = 1, max = 3 },
@@ -230,6 +233,7 @@ str = 20
 dex = 40
 int = 30
 damage = [2, 5]
+skills = { wrestling = 35.0, tactics = 35.0 }
 essence = "Essence_Gnome_Yellow"
 loot = [
   { type = "MagicStone", min = 1, max = 2 },
@@ -252,6 +256,7 @@ str = 55
 dex = 25
 int = 10
 damage = [5, 10]
+skills = { wrestling = 55.0, tactics = 55.0 }
 essence = "Essence_Ghoul_Black"
 loot = [
   { type = "MagicStone", min = 2, max = 4 },
@@ -274,6 +279,7 @@ str = 60
 dex = 70
 int = 20
 damage = [6, 12]
+skills = { wrestling = 70.0, tactics = 60.0 }
 essence = "Essence_BladeWolf_White"
 loot = [
   { type = "MagicStone", min = 3, max = 5 },
@@ -295,6 +301,7 @@ str = 150
 dex = 80
 int = 80
 damage = [15, 25]
+skills = { wrestling = 90.0, tactics = 90.0 }
 essence = "Essence_Deathfiend_Red"
 loot = [
   { type = "MagicStone", min = 40, max = 60 },
@@ -320,6 +327,7 @@ str = 60
 dex = 50
 int = 20
 damage = [6, 12]
+skills = { wrestling = 70.0, tactics = 70.0 }
 provisional = true
 decided = ["count", "hits"]
 
@@ -338,6 +346,7 @@ str = 200
 dex = 90
 int = 90
 damage = [18, 30]
+skills = { wrestling = 95.0, tactics = 95.0 }
 essence = "Essence_Castellan_Red"
 # O único mithril de Rafdonia: nenhum veio tem (decisão da Clara, 2026-12-23).
 loot = [{ type = "MithrilOre", min = 2, max = 4 }]
