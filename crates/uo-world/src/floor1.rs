@@ -14,7 +14,7 @@
 //! in this one file so they are easy to change. `p0` = 1% and the 5% cap are hers. The veins and
 //! the ore in bodies are not: they were picked to build RFC-0044. They are all shard rules: the
 //! start of a cycle and the kill hook turn them into logged commands, so a replay never reads
-//! them.
+//! them. It does read the floor's land ([`map`]), as it reads any other terrain.
 
 use std::io;
 

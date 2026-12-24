@@ -9,7 +9,7 @@
 
 Fundir e forjar aço, lythinium, irídio e mithril já funcionava, mas nenhum jogador conseguia o minério deles. O dono disse em 2026-12-23 onde ele se acha: **"em veios do labirinto e como drops, também"**. Só isso é dele.
 
-Os números de Clara, provisórios, estão na RFC-0033 §3.3: que metal cada rocha guarda, o ferro de quem não alcança o mínimo do metal e o mithril do Castellan. Eles não bastam no 1º andar de hoje, um ponto do mapa de Britain: das poucas rochas a até 40 tiles do centro, só duas foram alcançadas a pé (busca de 2026-12-23), e as duas dão ferro. Esta RFC põe veios nele e minério nos corpos. Tirando a frase do dono, que é a primeira do §1, **toda regra e todo número desta RFC é provisório**: foi escolhido para implementar e pode mudar sem outra RFC.
+Os números de Clara, provisórios, estão na RFC-0033 §3.3: que metal cada rocha guarda, o ferro de quem não alcança o mínimo do metal e o mithril do Castellan. Eles não bastavam no 1º andar de então, um ponto do mapa de Britain: das poucas rochas a até 40 tiles do centro, só duas foram alcançadas a pé (busca de 2026-12-23), e as duas dão ferro. Esta RFC põe veios nele e minério nos corpos. Tirando a frase do dono, que é a primeira do §1, **toda regra e todo número desta RFC é provisório**: foi escolhido para implementar e pode mudar sem outra RFC.
 
 ## Decision
 
@@ -34,7 +34,7 @@ Os números de Clara, provisórios, estão na RFC-0033 §3.3: que metal cada roc
 
 ## Alternatives rejected
 
-- **Só a rocha do mapa.** No 1º andar de hoje, a que se alcança perto do centro só dá ferro.
+- **Só a rocha do mapa.** No 1º andar de então, a que se alcançava perto do centro só dava ferro. No mapa da RFC-0045, as câmaras não têm rocha, só os túneis.
 - **Veios do ciclo como bancos, fora do mundo.** Um reinício encheria todos no meio do ciclo, e o cliente não teria o que mostrar.
 - **Recusar quem está abaixo do mínimo**, em vez de dar ferro. Seriam duas regras para o mesmo gesto.
 - **Pôr outro veio quando um se esgota.** O minério de um ciclo deixaria de ter fim.

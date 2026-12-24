@@ -74,7 +74,7 @@ pub fn open_client_data(dir: &Path) -> io::Result<Arc<ClientData>> {
 /// Opens the tile data of a UO install (`tiledata.mul`) and mounts the island of Rafdonia
 /// grown from `seed` as facet 0 (RFC-0033 §1), in the middle of a sea as big as Felucca so
 /// exports stay readable by clients. The Labyrinth's first floor lies on facet 1, dug from the
-/// same seed ([`crate::floor1::map`]). The second has no map of its own yet and borrows
+/// same seed (`floor1::map`). The second has no map of its own yet and borrows
 /// Ilshenar's, read from the same install: on a facet with no map here, every step is refused.
 /// Returns the client data for
 /// [`ShardConfig::terrain`] and the island for [`ShardConfig::rafdonia`]; new characters belong
