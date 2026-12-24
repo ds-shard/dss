@@ -70,9 +70,11 @@ pub(crate) fn vein_metal(
 }
 
 /// What a miner with `mining` (base, in tenths) digs from a vein of `metal`: the metal, or
-/// iron below its minimum.
+/// iron below its minimum. A steel vein of a world saved when there were some gives iron too.
 pub(crate) fn dug_metal(metal: Option<MetalTier>, mining: u16) -> Option<MetalTier> {
-    metal.filter(|&tier| mining >= metal_tiers::spec_for(tier).min_skill_tenths)
+    metal
+        .filter(|&tier| tier != MetalTier::Steel)
+        .filter(|&tier| mining >= metal_tiers::spec_for(tier).min_skill_tenths)
 }
 
 #[cfg(test)]
@@ -92,6 +94,11 @@ mod tests {
             Some(MetalTier::Lythinium)
         );
         assert_eq!(dug_metal(None, 1000), None);
+    }
+
+    #[test]
+    fn an_old_steel_vein_gives_iron() {
+        assert_eq!(dug_metal(Some(MetalTier::Steel), 1000), None);
     }
 
     #[test]

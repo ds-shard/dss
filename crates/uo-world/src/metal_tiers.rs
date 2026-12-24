@@ -16,7 +16,7 @@ pub(crate) const ARMOR_WEAR_INTENSITY: u16 = 25;
 /// The four forged metal tiers of Rafdonia in strictly ascending order of hardness and skill.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum MetalTier {
-    /// Entry-tier alloy of iron ([`crate::alloys`]).
+    /// Entry-tier alloy of iron, made at a forge and never mined.
     Steel,
     /// Light, arcane-conductive mid-tier alloy.
     Lythinium,
