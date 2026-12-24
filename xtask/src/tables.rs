@@ -1,0 +1,1060 @@
+//! `cargo xtask tables`: the catalogs of `data/`, written out as Markdown tables to read
+//! (`docs/design/catalogs/`), and `catalog-tables-guard`, which fails when a table no longer says
+//! what its catalog says.
+//!
+//! The TOML files own every number and `uo-world` checks them; this only lays them out. So
+//! nothing here knows which fields an entry must have: a field no column shows lands in a last
+//! column, "Outros campos", and is never dropped in silence.
+//!
+//! The tables are in Portuguese, like the catalogs.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+
+use toml::{Table, Value};
+
+/// The command that writes the tables, as the guard names it.
+const COMMAND: &str = "cargo xtask tables";
+/// Where the tables live. Every Markdown file in it is one of them.
+const OUT_DIR: &str = "docs/design/catalogs";
+/// The skills catalog (RFC-0046).
+const SKILLS: &str = "data/skills.toml";
+/// The Labyrinth's catalogs (RFC-0033 §3.3), one file for some floors each.
+const LABYRINTH_DIR: &str = "data/labyrinth";
+
+/// Writes every table.
+pub(crate) fn run(root: &Path) -> Result<(), String> {
+    let dir = root.join(OUT_DIR);
+    fs::create_dir_all(&dir).map_err(|e| format!("tables: {OUT_DIR}: {e}"))?;
+    let wanted = render_all(root)?;
+    for (name, text) in &wanted {
+        fs::write(dir.join(name), text).map_err(|e| format!("tables: {OUT_DIR}/{name}: {e}"))?;
+        println!("[xtask] wrote {OUT_DIR}/{name}");
+    }
+    guard_catalog_tables(root)
+}
+
+/// Ratchet: `docs/design/catalogs/` holds what `cargo xtask tables` writes, and nothing else.
+pub(crate) fn guard_catalog_tables(root: &Path) -> Result<(), String> {
+    let problems = check(&render_all(root)?, &written(root)?);
+    if problems.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "catalog-tables-guard: the tables in {OUT_DIR}/ are not what the catalogs in data/ say. \
+         Run `{COMMAND}` and commit what it writes (never edit a table by hand, nor merge one: \
+         take either side and run it again):\n  {}",
+        problems.join("\n  ")
+    ))
+}
+
+/// How the tables on disk (file name → text) differ from the `wanted` ones, in a fixed order.
+fn check(wanted: &BTreeMap<String, String>, written: &BTreeMap<String, String>) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (name, text) in wanted {
+        match written.get(name) {
+            None => problems.push(format!("{name}: missing")),
+            Some(have) if have != text => {
+                let same = have.lines().zip(text.lines()).take_while(|(a, b)| a == b);
+                problems.push(format!("{name}: differs from line {}", same.count() + 1));
+            }
+            Some(_) => {}
+        }
+    }
+    for name in written.keys().filter(|name| !wanted.contains_key(*name)) {
+        problems.push(format!("{name}: no catalog makes it, delete it"));
+    }
+    problems
+}
+
+/// The Markdown files of [`OUT_DIR`], file name → text.
+fn written(root: &Path) -> Result<BTreeMap<String, String>, String> {
+    let dir = root.join(OUT_DIR);
+    if !dir.is_dir() {
+        return Ok(BTreeMap::new());
+    }
+    files_ending(&dir, ".md")
+}
+
+/// The files of `dir` whose name ends in `suffix`, file name → text.
+fn files_ending(dir: &Path, suffix: &str) -> Result<BTreeMap<String, String>, String> {
+    let fail = |e: std::io::Error| format!("tables: {}: {e}", dir.display());
+    let mut files = BTreeMap::new();
+    for entry in fs::read_dir(dir).map_err(fail)? {
+        let path = entry.map_err(fail)?.path();
+        if let Some(name) = path.file_name().and_then(|name| name.to_str())
+            && name.ends_with(suffix)
+        {
+            let text = fs::read_to_string(&path)
+                .map_err(|e| format!("tables: {}: {e}", path.display()))?;
+            files.insert(name.to_string(), text);
+        }
+    }
+    Ok(files)
+}
+
+/// Every table the catalogs make, file name → text.
+fn render_all(root: &Path) -> Result<BTreeMap<String, String>, String> {
+    let mut out = BTreeMap::new();
+    let source = fs::read_to_string(root.join(SKILLS)).map_err(|e| format!("{SKILLS}: {e}"))?;
+    let skills = render_skills(&source).map_err(|e| format!("{SKILLS}: {e}"))?;
+    out.insert("skills.md".to_string(), skills);
+    for (name, source) in files_ending(&root.join(LABYRINTH_DIR), ".toml")? {
+        let path = format!("{LABYRINTH_DIR}/{name}");
+        let text = render_labyrinth(&path, &source).map_err(|e| format!("{path}: {e}"))?;
+        out.insert(format!("labyrinth_{}.md", name.replace(".toml", "")), text);
+    }
+    Ok(out)
+}
+
+// --- Skills --------------------------------------------------------------------------------
+
+fn render_skills(source: &str) -> Result<String, String> {
+    let mut file = parse(source)?;
+    let meta = match file.remove("meta") {
+        Some(Value::Table(meta)) => meta,
+        _ => Table::new(),
+    };
+    let domains = take_entries(&mut file, "domains")?;
+    let skills = take_entries(&mut file, "skills")?;
+    nothing_left(&file)?;
+
+    let names: BTreeMap<&str, &str> = skills
+        .iter()
+        .filter_map(|skill| Some((text(skill, "slug")?, text(skill, "name")?)))
+        .collect();
+    let named = |slug: &str| (*names.get(slug).unwrap_or(&slug)).to_string();
+
+    let mut out = heading("Skills", SKILLS);
+    if meta.get("status").and_then(Value::as_str) == Some("provisional") {
+        out.push_str("\n**Provisório:** o catálogo inteiro ainda está marcado como provisório.\n");
+    }
+    out.push_str(
+        "\nO porquê do catálogo e as regras de ganho estão na \
+         [RFC-0046](../../rfcs/0046-original-skills-catalog.md). Em cada domínio, um tronco vem em \
+         negrito e as especialidades dele logo abaixo, com ↳. \"Aproveita\" é a skill que empresta \
+         parte do seu valor a esta.\n",
+    );
+
+    let in_domain = |slug: &str| -> Vec<&Table> {
+        let of = |skill: &&Table| text(skill, "domain") == Some(slug);
+        skills.iter().filter(of).collect()
+    };
+    let is_trunk = |skill: &&&Table| text(skill, "layer") == Some("trunk");
+
+    out.push_str("\n## Resumo\n\n");
+    let mut summary = Grid::new(&["Domínio", "Troncos", "Especialidades", "Total", "Motor"]);
+    let mut totals = [0; 2];
+    for domain in &domains {
+        let of = in_domain(text(domain, "slug").unwrap_or_default());
+        let trunks = of.iter().filter(is_trunk).count();
+        totals[0] += trunks;
+        totals[1] += of.len();
+        summary.row([
+            escaped(text(domain, "name").unwrap_or_default()),
+            trunks.to_string(),
+            (of.len() - trunks).to_string(),
+            of.len().to_string(),
+            code(text(domain, "engine").unwrap_or_default()),
+        ]);
+    }
+    summary.row([
+        "**Todos**".to_string(),
+        totals[0].to_string(),
+        (totals[1] - totals[0]).to_string(),
+        totals[1].to_string(),
+        String::new(),
+    ]);
+    out.push_str(&summary.render());
+    if totals[1] != skills.len() {
+        return Err(format!(
+            "{} skills, but the domains hold {}",
+            skills.len(),
+            totals[1]
+        ));
+    }
+
+    for domain in &domains {
+        let of = in_domain(text(domain, "slug").unwrap_or_default());
+        out.push_str(&format!(
+            "\n## {}\n\n",
+            escaped(text(domain, "name").unwrap_or_default())
+        ));
+        let mut grid = Grid::new(&[
+            "Id",
+            "Skill",
+            "Atributo",
+            "Dificuldade",
+            "Uso",
+            "Aproveita",
+            "Papel",
+            OTHERS,
+        ]);
+        for skill in families(&of) {
+            let mut row = Row::new(skill);
+            let id = row.take("id");
+            let name = row.take("name");
+            let layer = row.raw("layer").and_then(Value::as_str);
+            let parent = row.raw("parent").and_then(Value::as_str);
+            row.known("slug");
+            row.known("domain");
+            let name = if layer == Some("trunk") {
+                format!("**{name}**")
+            } else if of
+                .iter()
+                .any(|s| parent.is_some() && text(s, "slug") == parent)
+            {
+                format!("↳ {name}")
+            } else {
+                format!("↳ {name} (de {})", escaped(&named(parent.unwrap_or("?"))))
+            };
+            let attr = row.take("base_attr").to_uppercase();
+            let difficulty = row.word("difficulty");
+            let kind = row.word("kind");
+            let defaults = row.raw("defaults").and_then(Value::as_array);
+            let defaults = defaults.into_iter().flatten().map(|edge| {
+                let skill = edge.get("skill").and_then(Value::as_str);
+                let factor = edge.get("factor").and_then(number).unwrap_or_default();
+                format!(
+                    "{} {}%",
+                    escaped(&named(skill.unwrap_or("?"))),
+                    decimal(factor * 100.0)
+                )
+            });
+            let defaults = defaults.collect::<Vec<_>>().join(", ");
+            let role = row.take("role");
+            grid.row([
+                id,
+                name,
+                attr,
+                difficulty,
+                kind,
+                defaults,
+                role,
+                row.others(),
+            ]);
+        }
+        out.push_str(&grid.render());
+    }
+    Ok(out)
+}
+
+/// `skills` with every specialty right after its trunk. One whose trunk is not among them goes
+/// last.
+fn families<'a>(skills: &[&'a Table]) -> Vec<&'a Table> {
+    let mut ordered = Vec::with_capacity(skills.len());
+    let is_head = |skill: &Table| {
+        let parent = text(skill, "parent");
+        parent.is_none() || !skills.iter().any(|s| text(s, "slug") == parent)
+    };
+    let (trunks, orphans): (Vec<&Table>, Vec<&Table>) = skills
+        .iter()
+        .filter(|skill| is_head(skill))
+        .partition(|skill| text(skill, "parent").is_none());
+    for trunk in trunks {
+        ordered.push(trunk);
+        let slug = text(trunk, "slug");
+        ordered.extend(skills.iter().filter(|s| {
+            let parent = text(s, "parent");
+            parent.is_some() && parent == slug
+        }));
+    }
+    ordered.extend(orphans);
+    ordered
+}
+
+// --- The Labyrinth -------------------------------------------------------------------------
+
+fn render_labyrinth(path: &str, source: &str) -> Result<String, String> {
+    let mut file = parse(source)?;
+    file.remove("schema");
+    let stone = match file.remove("magic_stone") {
+        Some(Value::Table(stone)) => vec![stone],
+        _ => Vec::new(),
+    };
+    let essences = take_entries(&mut file, "essences")?;
+    let creatures = take_entries(&mut file, "creatures")?;
+    let items = take_entries(&mut file, "item_types")?;
+    let artifacts = take_entries(&mut file, "artifacts")?;
+    nothing_left(&file)?;
+
+    // What another entry calls each one by → its name to read.
+    let mut names = BTreeMap::new();
+    for (entries, key) in [
+        (&stone, "type"),
+        (&essences, "id"),
+        (&creatures, "name"),
+        (&items, "type"),
+        (&artifacts, "type"),
+    ] {
+        for entry in entries {
+            if let (Some(id), Some(pt)) = (text(entry, key), text(entry, "pt")) {
+                names.insert(id, pt);
+            }
+        }
+    }
+    let named = |id: &str| names.get(id).map_or_else(|| code(id), |pt| escaped(pt));
+
+    let floors: std::collections::BTreeSet<i64> = creatures
+        .iter()
+        .chain(&items)
+        .chain(&artifacts)
+        .filter_map(floor)
+        .collect();
+    let title: Vec<String> = floors.iter().map(|floor| format!("{floor}º")).collect();
+    let mut out = heading(&format!("Labirinto: {} andar", title.join(" e ")), path);
+    out.push_str(
+        "\nO cabeçalho do arquivo diz o que já está em jogo e o que é só catálogo; as regras estão \
+         na [RFC-0033](../../rfcs/0033-rafdonia-labyrinth-vertical-slice.md). Na coluna \
+         \"Situação\", **provisório** é o que ainda pode mudar, e \"decidido\" lista os campos que não \
+         mudam mais.\n",
+    );
+
+    if !stone.is_empty() {
+        out.push_str("\n## Pedra Mágica\n\n");
+        let mut grid = Grid::new(&["Item", "Tipo", "Grau", "Peso", "Arte", "Situação", OTHERS]);
+        for entry in &stone {
+            let mut row = Row::new(entry);
+            let (name, id) = (row.name(), row.code("type"));
+            let (grade, weight) = (row.take("grade"), row.take("weight"));
+            let (art, status) = (row.art("graphic"), row.status());
+            grid.row([name, id, grade, weight, art, status, row.others()]);
+        }
+        out.push_str(&grid.render());
+    }
+
+    let creature_row = |entry: &Table| {
+        let mut row = Row::new(entry);
+        row.known("floor");
+        let place = match &*row.take("place") {
+            "floor" => "andar".to_string(),
+            "citadel" => "Cidadela Sangrenta".to_string(),
+            other => other.to_string(),
+        };
+        let nest = row.code("nest");
+        let range = row.take("range");
+        let place = match (&*nest, &*range) {
+            ("", "") => place,
+            ("", range) => format!("{place}, até {range} tiles do meio"),
+            (nest, "") => format!("{place}, ninho {nest}"),
+            (nest, range) => format!("{place}, ninho {nest}, até {range} tiles"),
+        };
+        let stats = ["str", "dex", "int"].map(|key| or_dash(row.take(key)));
+        let damage = row.raw("damage").and_then(Value::as_array);
+        let damage = damage.map(|ends| ends.iter().map(plain).collect::<Vec<_>>().join(" a "));
+        let loot = row.raw("loot").and_then(Value::as_array);
+        let loot = loot
+            .into_iter()
+            .flatten()
+            .map(|line| loot_line(line, &named));
+        let loot = loot.collect::<Vec<_>>().join("<br>");
+        let essence = row.raw("essence").and_then(Value::as_str);
+        [
+            row.name(),
+            place,
+            row.take("count"),
+            row.take("hits"),
+            stats.join(" / "),
+            damage.unwrap_or_default(),
+            row.word("temper"),
+            row.word("poison"),
+            essence.map(named).unwrap_or_default(),
+            loot,
+            row.art("body"),
+            row.status(),
+            row.others(),
+        ]
+    };
+    let essence_row = |entry: &Table| {
+        let id = text(entry, "id").unwrap_or_default();
+        let mut row = Row::new(entry);
+        let from = creatures
+            .iter()
+            .filter(|c| text(c, "essence") == Some(id))
+            .map(|c| named(text(c, "name").unwrap_or_default()));
+        let guardian = row.raw("guardian").and_then(Value::as_bool);
+        let actives = row.raw("actives").and_then(Value::as_array);
+        let actives = actives.map(|ids| ids.iter().map(plain).collect::<Vec<_>>().join(", "));
+        [
+            row.name(),
+            row.code("id"),
+            from.collect::<Vec<_>>().join(", "),
+            row.word("color"),
+            row.take("grade"),
+            if guardian == Some(true) { "sim" } else { "" }.to_string(),
+            row.take("soul_cost"),
+            row.take("passive"),
+            actives.unwrap_or_default(),
+            row.art("graphic"),
+            row.status(),
+            row.others(),
+        ]
+    };
+    let item_row = |entry: &Table| {
+        let id = text(entry, "type").unwrap_or_default();
+        let mut row = Row::new(entry);
+        row.known("floor");
+        let from = creatures.iter().filter(|c| {
+            let loot = c.get("loot").and_then(Value::as_array);
+            loot.into_iter()
+                .flatten()
+                .any(|line| line.get("type").and_then(Value::as_str) == Some(id))
+        });
+        let from = from.map(|c| named(text(c, "name").unwrap_or_default()));
+        [
+            row.name(),
+            row.code("type"),
+            from.collect::<Vec<_>>().join(", "),
+            row.take("weight"),
+            row.art("graphic"),
+            row.status(),
+            row.others(),
+        ]
+    };
+    let artifact_row = |entry: &Table| {
+        let mut row = Row::new(entry);
+        row.known("floor");
+        let from = row.raw("drops_from").and_then(Value::as_str);
+        // In hundredths of a percent.
+        let chance = row.raw("chance").and_then(number);
+        [
+            row.name(),
+            row.code("type"),
+            from.map(named).unwrap_or_default(),
+            chance.map_or_else(String::new, |c| format!("{}%", decimal(c / 100.0))),
+            row.take("effect"),
+            row.take("weight"),
+            row.art("graphic"),
+            row.status(),
+            row.others(),
+        ]
+    };
+    // An essence names no floor: it is of the floor whose creature leaves it.
+    let essence_floor = |essence: &Table| {
+        let left_by = |c: &&Table| {
+            let id = text(c, "essence");
+            id.is_some() && id == text(essence, "id")
+        };
+        creatures.iter().find(left_by).and_then(floor)
+    };
+
+    let known = floors.iter().copied().map(Some);
+    for at in known.chain([None]) {
+        let mut sections = String::new();
+        let mut section = |title: &str, grid: Grid| {
+            if !grid.rows.is_empty() {
+                sections.push_str(&format!("\n### {title}\n\n{}", grid.render()));
+            }
+        };
+        let mut grid = Grid::new(&[
+            "Criatura",
+            "Onde",
+            "Quantas",
+            "Vida",
+            "For / Des / Int",
+            "Dano",
+            "Índole",
+            "Veneno",
+            "Essência",
+            "Saque",
+            "Arte",
+            "Situação",
+            OTHERS,
+        ]);
+        let here = |entry: &&Table| floor(entry) == at;
+        creatures
+            .iter()
+            .filter(here)
+            .map(creature_row)
+            .for_each(|r| grid.row(r));
+        section("Criaturas", grid);
+        let mut grid = Grid::new(&[
+            "Essência",
+            "Id",
+            "De quem",
+            "Cor",
+            "Grau",
+            "Guardião",
+            "Custo de alma",
+            "Poder passivo",
+            "Poderes ativos",
+            "Arte",
+            "Situação",
+            OTHERS,
+        ]);
+        let of_here = |essence: &&Table| essence_floor(essence) == at;
+        essences
+            .iter()
+            .filter(of_here)
+            .map(essence_row)
+            .for_each(|r| grid.row(r));
+        section("Essências", grid);
+        let mut grid = Grid::new(&["Item", "Tipo", "Cai de", "Peso", "Arte", "Situação", OTHERS]);
+        items
+            .iter()
+            .filter(here)
+            .map(item_row)
+            .for_each(|r| grid.row(r));
+        section("Itens", grid);
+        let mut grid = Grid::new(&[
+            "Artefato",
+            "Tipo",
+            "Cai de",
+            "Chance",
+            "Efeito",
+            "Peso",
+            "Arte",
+            "Situação",
+            OTHERS,
+        ]);
+        artifacts
+            .iter()
+            .filter(here)
+            .map(artifact_row)
+            .for_each(|r| grid.row(r));
+        section("Artefatos", grid);
+
+        if !sections.is_empty() {
+            let title = at.map_or("Sem andar".to_string(), |floor| format!("{floor}º andar"));
+            out.push_str(&format!("\n## {title}\n{sections}"));
+        }
+    }
+    Ok(out)
+}
+
+fn floor(entry: &Table) -> Option<i64> {
+    entry.get("floor").and_then(Value::as_integer)
+}
+
+/// One line of a corpse: `{ type = "GoblinEar", chance = 25 }` is "orelha de goblin (25%)".
+fn loot_line(line: &Value, named: &impl Fn(&str) -> String) -> String {
+    let Some(line) = line.as_table() else {
+        return inline(line);
+    };
+    let mut row = Row::new(line);
+    let item = row.raw("type").and_then(Value::as_str);
+    let (min, max, chance) = (row.take("min"), row.take("max"), row.take("chance"));
+    let mut out = item.map_or_else(|| "?".to_string(), named);
+    out.push_str(&match (&*min, &*max) {
+        ("", "") => String::new(),
+        (min, "") => format!(": {min}"),
+        ("", max) => format!(": 1 a {max}"),
+        (min, max) if min == max => format!(": {min}"),
+        (min, max) => format!(": {min} a {max}"),
+    });
+    if !chance.is_empty() && chance != "100" {
+        out.push_str(&format!(" ({chance}%)"));
+    }
+    let others = row.others();
+    if !others.is_empty() {
+        out.push_str(&format!(" [{others}]"));
+    }
+    out
+}
+
+// --- Entries -------------------------------------------------------------------------------
+
+/// The last column of every table: the fields no other column shows. A table where nothing has
+/// any goes without it.
+const OTHERS: &str = "Outros campos";
+
+/// An entry being laid out: what it was asked for, so [`Self::others`] can tell the rest.
+struct Row<'a> {
+    entry: &'a Table,
+    asked: Vec<&'static str>,
+}
+
+impl<'a> Row<'a> {
+    const fn new(entry: &'a Table) -> Self {
+        Self {
+            entry,
+            asked: Vec::new(),
+        }
+    }
+
+    /// Counts `key` as shown: the table it is in already says it.
+    fn known(&mut self, key: &'static str) {
+        self.asked.push(key);
+    }
+
+    fn raw(&mut self, key: &'static str) -> Option<&'a Value> {
+        self.known(key);
+        self.entry.get(key)
+    }
+
+    /// The value of `key` as a cell, empty when it has none.
+    fn take(&mut self, key: &'static str) -> String {
+        self.raw(key).map(plain).unwrap_or_default()
+    }
+
+    /// The value of `key` as code, empty when it has none.
+    fn code(&mut self, key: &'static str) -> String {
+        self.raw(key)
+            .and_then(Value::as_str)
+            .map(code)
+            .unwrap_or_default()
+    }
+
+    /// The value of `key`, one of the catalogs' own words, in Portuguese.
+    fn word(&mut self, key: &'static str) -> String {
+        self.raw(key)
+            .and_then(Value::as_str)
+            .map(word)
+            .unwrap_or_default()
+    }
+
+    /// Its Portuguese name in bold, and the one the game shows.
+    fn name(&mut self) -> String {
+        match (&*self.take("pt"), &*self.take("name")) {
+            ("", name) => format!("**{name}**"),
+            (pt, "") => format!("**{pt}**"),
+            (pt, name) => format!("**{pt}**<br>{name}"),
+        }
+    }
+
+    /// The client's art it borrows: `key` and the hue over it, in hexadecimal as the catalogs
+    /// write them.
+    fn art(&mut self, key: &'static str) -> String {
+        let hex = |value: Option<&Value>| value.and_then(Value::as_integer).filter(|&v| v != 0);
+        match (hex(self.raw(key)), hex(self.raw("hue"))) {
+            (None, None) => String::new(),
+            (Some(art), None) => format!("`0x{art:04X}`"),
+            (None, Some(hue)) => format!("cor `0x{hue:04X}`"),
+            (Some(art), Some(hue)) => format!("`0x{art:04X}`, cor `0x{hue:04X}`"),
+        }
+    }
+
+    /// Whether it may still change, and which of its fields the owner decided.
+    fn status(&mut self) -> String {
+        let provisional = self.raw("provisional").and_then(Value::as_bool);
+        let decided = self.raw("decided").and_then(Value::as_array);
+        let fields: Vec<String> = decided
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(field)
+            .collect();
+        match (provisional == Some(true), fields.is_empty()) {
+            (true, true) => "provisório".to_string(),
+            (true, false) => format!("provisório; decidido: {}", fields.join(", ")),
+            (false, true) => "definitivo".to_string(),
+            (false, false) => format!("decidido: {}", fields.join(", ")),
+        }
+    }
+
+    /// Every field nothing asked for, as the catalog writes it.
+    fn others(&self) -> String {
+        let rest = self.entry.iter();
+        rest.filter(|(key, _)| !self.asked.contains(&key.as_str()))
+            .map(|(key, value)| format!("{} = {}", escaped(key), inline(value)))
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+}
+
+fn parse(source: &str) -> Result<Table, String> {
+    source.parse::<Table>().map_err(|e| e.to_string())
+}
+
+/// Takes the `[[name]]` tables out of `file`, in its order.
+fn take_entries(file: &mut Table, name: &str) -> Result<Vec<Table>, String> {
+    let Some(entries) = file.remove(name) else {
+        return Ok(Vec::new());
+    };
+    let Value::Array(entries) = entries else {
+        return Err(format!("{name} is no list of [[{name}]] tables"));
+    };
+    let table = |entry| match entry {
+        Value::Table(table) => Ok(table),
+        _ => Err(format!("{name} is no list of [[{name}]] tables")),
+    };
+    entries.into_iter().map(table).collect()
+}
+
+/// A whole list this file does not lay out fails: a catalog that gains one gains its table too.
+fn nothing_left(file: &Table) -> Result<(), String> {
+    match file.keys().next() {
+        None => Ok(()),
+        Some(name) => Err(format!(
+            "no table shows {name:?}: teach xtask/src/tables.rs to lay it out"
+        )),
+    }
+}
+
+fn text<'a>(entry: &'a Table, key: &str) -> Option<&'a str> {
+    entry.get(key).and_then(Value::as_str)
+}
+
+#[expect(clippy::cast_precision_loss, reason = "catalog numbers are small")]
+fn number(value: &Value) -> Option<f64> {
+    value
+        .as_float()
+        .or_else(|| value.as_integer().map(|n| n as f64))
+}
+
+/// `n` with at most two decimals and a decimal comma: 2, 0,1, 33,33.
+fn decimal(n: f64) -> String {
+    let fixed = format!("{n:.2}");
+    let short = fixed.trim_end_matches('0').trim_end_matches('.');
+    short.replace('.', ",")
+}
+
+/// A value as a cell reads it.
+fn plain(value: &Value) -> String {
+    match value {
+        Value::String(text) => escaped(text),
+        other => inline(other),
+    }
+}
+
+/// A value as TOML writes it, on one line.
+fn inline(value: &Value) -> String {
+    let list =
+        |parts: Vec<String>, ends: [&str; 2]| format!("{}{}{}", ends[0], parts.join(", "), ends[1]);
+    match value {
+        Value::String(text) => format!("\"{}\"", escaped(text)),
+        Value::Integer(n) => n.to_string(),
+        Value::Float(n) => n.to_string(),
+        Value::Boolean(b) => b.to_string(),
+        Value::Datetime(when) => when.to_string(),
+        Value::Array(values) => list(values.iter().map(inline).collect(), ["[", "]"]),
+        Value::Table(table) => {
+            let pair =
+                |(key, value): (&String, &Value)| format!("{} = {}", escaped(key), inline(value));
+            list(table.iter().map(pair).collect(), ["{", "}"])
+        }
+    }
+}
+
+/// The catalogs' own words, in Portuguese. One not listed stays as the catalog writes it.
+fn word(raw: &str) -> String {
+    match raw {
+        "easy" => "fácil",
+        "average" => "média",
+        "hard" => "difícil",
+        "very_hard" => "muito difícil",
+        "passive" => "passiva",
+        "active" => "ativa",
+        "craft" => "ofício",
+        "ritual" => "ritual",
+        "social" => "social",
+        "white" => "branca",
+        "yellow" => "amarela",
+        "red" => "vermelha",
+        "green" => "verde",
+        "black" => "preta",
+        "blue" => "azul",
+        "rainbow" => "arco-íris",
+        "calm" => "calma",
+        "timid" => "tímida",
+        "aggressive" => "agressiva",
+        "lesser" => "fraco",
+        "regular" => "comum",
+        "greater" => "forte",
+        "deadly" => "mortal",
+        "lethal" => "letal",
+        other => return escaped(other),
+    }
+    .to_string()
+}
+
+/// A field `decided` names, called as its column is.
+fn field(raw: &str) -> String {
+    match raw {
+        "grade" => "grau",
+        "count" => "quantas",
+        "hits" => "vida",
+        "essence" => "essência",
+        "loot" => "saque",
+        "damage" => "dano",
+        "color" => "cor",
+        "soul_cost" => "custo de alma",
+        "chance" => "chance",
+        "effect" => "efeito",
+        "weight" => "peso",
+        other => return code(other),
+    }
+    .to_string()
+}
+
+fn or_dash(cell: String) -> String {
+    if cell.is_empty() {
+        "–".to_string()
+    } else {
+        cell
+    }
+}
+
+// --- Markdown ------------------------------------------------------------------------------
+
+/// The title, and where the numbers live.
+fn heading(title: &str, source: &str) -> String {
+    format!(
+        "<!-- Gerado por `{COMMAND}` a partir de {source}. Não edite à mão. -->\n\n\
+         # {title}\n\n\
+         Tabelas geradas de [`{source}`](../../../{source}), o dono destes números. Para mudar um \
+         valor, edite lá e rode `{COMMAND}`.\n"
+    )
+}
+
+/// `text` where Markdown would read none of it as its own.
+fn escaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\n' => out.push(' '),
+            '<' => out.push_str("&lt;"),
+            '|' | '*' | '_' | '`' | '[' | ']' | '\\' => out.extend(['\\', c]),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn code(text: &str) -> String {
+    format!("`{}`", text.replace('|', "\\|"))
+}
+
+/// A Markdown table of cells already escaped.
+struct Grid {
+    head: Vec<&'static str>,
+    rows: Vec<Vec<String>>,
+}
+
+impl Grid {
+    fn new(head: &[&'static str]) -> Self {
+        Self {
+            head: head.to_vec(),
+            rows: Vec::new(),
+        }
+    }
+
+    fn row<const N: usize>(&mut self, cells: [String; N]) {
+        debug_assert_eq!(N, self.head.len());
+        self.rows.push(cells.into());
+    }
+
+    /// The table, without the columns no row fills.
+    fn render(&self) -> String {
+        let filled = |column: &usize| {
+            let cell = |row: &Vec<String>| row.get(*column).is_some_and(|cell| !cell.is_empty());
+            self.rows.iter().any(cell)
+        };
+        let columns: Vec<usize> = (0..self.head.len()).filter(filled).collect();
+        let line = |cells: Vec<&str>| format!("| {} |\n", cells.join(" | "));
+        let mut out = line(columns.iter().map(|&c| self.head[c]).collect());
+        out.push_str(&line(columns.iter().map(|_| "---").collect()));
+        for row in &self.rows {
+            out.push_str(&line(columns.iter().map(|&c| &*row[c]).collect()));
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SKILLS_TOML: &str = r#"
+[meta]
+status = "provisional"
+[[domains]]
+slug = "d"
+name = "Combate"
+engine = "combat"
+[[skills]]
+id = 0
+slug = "espadas_1m"
+name = "Espadas"
+domain = "d"
+layer = "trunk"
+base_attr = "des"
+difficulty = "average"
+kind = "passive"
+defaults = []
+role = "Corte"
+[[skills]]
+id = 1
+slug = "arcos"
+name = "Arcos"
+domain = "d"
+layer = "trunk"
+base_attr = "des"
+difficulty = "very_hard"
+kind = "active"
+defaults = []
+role = "Tiro | longe"
+[[skills]]
+id = 2
+slug = "sabres"
+name = "Sabres"
+domain = "d"
+layer = "specialty"
+parent = "espadas_1m"
+base_attr = "for"
+difficulty = "easy"
+kind = "passive"
+defaults = [{ skill = "espadas_1m", factor = 0.125 }]
+role = "Finta"
+"#;
+
+    const FLOOR_TOML: &str = r#"
+schema = 1
+[magic_stone]
+type = "MagicStone"
+name = "magic stone"
+pt = "pedra mágica"
+graphic = 0x0F10
+grade = 9
+provisional = true
+[[essences]]
+id = "Essence_Goblin_Green"
+pt = "essência do goblin"
+color = "green"
+grade = 9
+passive = 1
+actives = [1, 2]
+soul_cost = 3
+provisional = true
+decided = ["grade", "novelty"]
+[[creatures]]
+floor = 1
+place = "citadel"
+name = "a goblin"
+pt = "goblin"
+body = 0x0011
+range = 6
+count = 80
+hits = 40
+str = 40
+damage = [3, 7]
+essence = "Essence_Goblin_Green"
+loot = [
+  { type = "MagicStone", min = 1, max = 3 },
+  { type = "SteelOre", chance = 10, min = 2, max = 2 },
+  { type = "GoblinEar", chance = 25 },
+]
+[[item_types]]
+type = "GoblinEar"
+name = "goblin ear"
+pt = "orelha de goblin"
+graphic = 0x0F87
+hue = 0x0044
+floor = 1
+provisional = true
+[[artifacts]]
+type = "Crown"
+name = "crown"
+graphic = 1
+floor = 2
+drops_from = "a goblin"
+chance = 10
+effect = "Brilha."
+provisional = true
+"#;
+
+    fn labyrinth(source: &str) -> String {
+        render_labyrinth("data/labyrinth/x.toml", source).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    #[track_caller]
+    fn has(text: &str, line: &str) {
+        assert!(text.contains(line), "no {line:?} in:\n{text}");
+    }
+
+    #[test]
+    fn a_specialty_follows_its_trunk() {
+        let text = render_skills(SKILLS_TOML).unwrap_or_else(|e| panic!("{e}"));
+        has(
+            &text,
+            "| 0 | **Espadas** | DES | média | passiva |  | Corte |\n\
+             | 2 | ↳ Sabres | FOR | fácil | passiva | Espadas 12,5% | Finta |\n\
+             | 1 | **Arcos** | DES | muito difícil | ativa |  | Tiro \\| longe |\n",
+        );
+        has(&text, "| Combate | 2 | 1 | 3 | `combat` |");
+        has(&text, "**Provisório:**");
+    }
+
+    #[test]
+    fn a_specialty_away_from_its_trunk_names_it() {
+        let away = SKILLS_TOML.replace(
+            "[[skills]]\nid = 0",
+            "[[domains]]\nslug = \"e\"\nname = \"Outro\"\nengine = \"e\"\n[[skills]]\nid = 0",
+        );
+        let away = away.replacen(
+            "slug = \"sabres\"\nname = \"Sabres\"\ndomain = \"d\"",
+            "slug = \"sabres\"\nname = \"Sabres\"\ndomain = \"e\"",
+            1,
+        );
+        let text = render_skills(&away).unwrap_or_else(|e| panic!("{e}"));
+        has(&text, "| 2 | ↳ Sabres (de Espadas) | FOR |");
+    }
+
+    #[test]
+    fn a_skill_of_no_domain_is_not_lost() {
+        let lost = SKILLS_TOML.replacen("domain = \"d\"", "domain = \"x\"", 1);
+        assert!(render_skills(&lost).is_err());
+    }
+
+    #[test]
+    fn a_floor_reads_by_its_names() {
+        let text = labyrinth(FLOOR_TOML);
+        has(
+            &text,
+            "| **goblin**<br>a goblin | Cidadela Sangrenta, até 6 tiles do meio | 80 | 40 \
+             | 40 / – / – | 3 a 7 | essência do goblin \
+             | pedra mágica: 1 a 3<br>`SteelOre`: 2 (10%)<br>orelha de goblin (25%) \
+             | `0x0011` | definitivo |",
+        );
+        has(
+            &text,
+            "| goblin | verde | 9 | 3 | 1 | 1, 2 | provisório; decidido: grau, `novelty` |",
+        );
+        has(
+            &text,
+            "| `GoblinEar` | goblin | `0x0F87`, cor `0x0044` | provisório |",
+        );
+        has(&text, "| **crown** | `Crown` | goblin | 0,1% | Brilha. |");
+        has(&text, "# Labirinto: 1º e 2º andar\n");
+        assert!(!text.contains(OTHERS));
+    }
+
+    #[test]
+    fn a_field_no_column_shows_is_shown_all_the_same() {
+        let text = labyrinth(&FLOOR_TOML.replace(
+            "range = 6",
+            "range = 6\ncasts = { mana = 5, words = [\"In_Vas\"] }",
+        ));
+        has(&text, OTHERS);
+        has(&text, "| casts = {mana = 5, words = [\"In\\_Vas\"]} |");
+        let loot = FLOOR_TOML.replace("max = 3 }", "max = 3, night = true }");
+        has(&labyrinth(&loot), "pedra mágica: 1 a 3 [night = true]<br>");
+    }
+
+    #[test]
+    fn a_list_no_table_shows_fails() {
+        let more = format!("{FLOOR_TOML}\n[[traps]]\nname = \"x\"\n");
+        let why = render_labyrinth("x", &more).err().unwrap_or_default();
+        assert!(why.contains("traps"), "{why}");
+    }
+
+    #[test]
+    fn a_stale_missing_or_extra_table_is_named() {
+        let files = |list: &[(&str, &str)]| -> BTreeMap<String, String> {
+            let owned = |(name, text): &(&str, &str)| (name.to_string(), text.to_string());
+            list.iter().map(owned).collect()
+        };
+        let wanted = files(&[("a.md", "1\n2\n"), ("b.md", "1\n")]);
+        assert!(check(&wanted, &wanted).is_empty());
+        let have = files(&[("a.md", "1\n3\n"), ("c.md", "")]);
+        assert_eq!(
+            check(&wanted, &have),
+            [
+                "a.md: differs from line 2",
+                "b.md: missing",
+                "c.md: no catalog makes it, delete it"
+            ]
+        );
+    }
+}
