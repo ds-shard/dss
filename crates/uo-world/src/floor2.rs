@@ -68,7 +68,7 @@ impl ShardState {
     }
 
     /// Expels the floors below the first whose hour has come back to the Blue portal's tile on
-    /// the plaza, shows those it sends where they arrive, sends its creatures away, and lets the
+    /// the plaza, shows those it sends where they arrive, clears the floor, and lets the
     /// floor take the next cycle's explorers.
     pub(crate) async fn run_lower_floors(&mut self) {
         let Some(plaza) = self.config.labyrinth else {
@@ -99,7 +99,7 @@ impl ShardState {
                     .await;
                 }
                 self.cast_out_pets(facet, plaza.facet, plaza.blue_at).await;
-                self.clear_creatures(facet).await;
+                self.clear_floor(facet).await;
                 self.welcome_back(returning).await;
             }
         }

@@ -7,7 +7,7 @@
 
 use super::*;
 use crate::components::{
-    BLUE_CLOSES_TICKS, CycleEntry, DESCENT_OPENS_TICKS, FLOOR1_EXPULSION_TICKS,
+    BLUE_CLOSES_TICKS, CycleEntry, DESCENT_OPENS_TICKS, FIXED_WEIGHT, FLOOR1_EXPULSION_TICKS,
     FLOOR2_EXPULSION_TICKS, FloorRule, LabyrinthCycle, PortalGate, PortalKind, RED_CLOSES_TICKS,
     RED_OPENS_TICKS,
 };
@@ -404,8 +404,8 @@ impl EcsrWorld {
     /// §2.2) and is out of every fight: Rafdonia's law would weigh the next blow (Invariant 5).
     /// Expelling the first floor ends the running cycle and takes its portals away, its ways
     /// down too; whoever went down stays on the second floor until that floor's own expulsion,
-    /// which takes the floor's rule away. Creatures stay until the shard clears the floor for
-    /// the next cycle (RFC-0043 §5). Returns the players sent back, by serial.
+    /// which takes the floor's rule away. Creatures and what lies on the ground stay until the
+    /// shard clears the floor ([`Self::clear_floor`]). Returns the players sent back, by serial.
     ///
     /// # Errors
     /// An error if `facet` is not a Labyrinth floor, its expulsion tick has not come, or `to`
@@ -478,6 +478,28 @@ impl EcsrWorld {
             }
         }
         Ok(expelled)
+    }
+
+    /// Takes away what lies loose on the Labyrinth floor on `facet`, corpses and terrain marks
+    /// too, and everything in it (RFC-0033 §1). Portals and things of [`FIXED_WEIGHT`] stay.
+    ///
+    /// # Errors
+    /// An error if `facet` is not a Labyrinth floor; nothing changes then.
+    pub fn clear_floor(&mut self, facet: Facet) -> Result<(), EcsrError> {
+        if floor_facet(facet.id()) != Some(facet) {
+            return Err(DungeonRefusal::NotAFloor(facet).into());
+        }
+        for item in self.items_in_range(facet, Point3D::new(0, 0, 0), u16::MAX) {
+            let lies_loose = {
+                let view = self.world.entity_from_id(self.lookup_id(item)?);
+                !view.has(PortalGate::id())
+                    && view.try_get::<&Weight>(|w| w.0) != Some(FIXED_WEIGHT)
+            };
+            if lies_loose {
+                self.despawn_with_contents(item)?;
+            }
+        }
+        Ok(())
     }
 
     /// The explorer `explorer`, in the running cycle on a Labyrinth floor, offers `cost` magic
@@ -628,6 +650,27 @@ mod tests {
                     .unwrap_or_else(|e| panic!("wake: {e}"));
             }
         }
+    }
+
+    #[test]
+    fn only_a_floor_is_cleared() {
+        let mut w = EcsrWorld::new();
+        let at = Point3D::new(300, 960, 0);
+        let floor = floor_facet(1).unwrap_or_else(|| panic!("floor 1"));
+        for facet in [Facet::Felucca, floor] {
+            w.spawn_ground_item("IronLongsword", facet, at, 1, None)
+                .unwrap_or_else(|e| panic!("sword: {e}"));
+        }
+        assert!(matches!(
+            w.clear_floor(Facet::Felucca),
+            Err(EcsrError::Dungeon(DungeonRefusal::NotAFloor(
+                Facet::Felucca
+            )))
+        ));
+        w.clear_floor(floor)
+            .unwrap_or_else(|e| panic!("clear: {e}"));
+        assert_eq!(w.items_in_range(Facet::Felucca, at, 0).len(), 1);
+        assert!(w.items_in_range(floor, at, 0).is_empty());
     }
 
     #[test]

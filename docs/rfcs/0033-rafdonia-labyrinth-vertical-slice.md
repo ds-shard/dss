@@ -83,6 +83,8 @@ Seja $x$ o tick de abertura do ciclo na Praça Dimensional (`cycle_start_tick = 
 
 *Animais (2026-12-24):* quando um andar fecha, todo animal domado que ficou nele vai para a praça, mesmo longe do dono ou com o dono fora do jogo (`ShardState::cast_out_pets`). A briga em que ele estava fica para trás.
 
+*O que ficou no chão (2026-12-24):* some com o ciclo, junto com cadáveres, o que eles guardam e as marcas no terreno (`ShardState::clear_floor`, um `ClearFloor` no op-log). O 2º andar é limpo quando expulsa, e o 1º, quando o ciclo seguinte abre. Ficam os portais e o que o shard fixou ali, como o monumento.
+
 ### 3. Modelo ECRS (`uo-ecsr`): Componentes, Relações e Comandos
 
 Tudo no loop de *Dungeon and Stone* entra como entidade, componente ou relação — sem flags globais nem árvores de classe.

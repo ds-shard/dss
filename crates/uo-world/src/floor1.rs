@@ -21,7 +21,7 @@
 //! reads any other terrain, and digs it again from the seed the command that starts a cycle
 //! carries ([`land_of`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::sync::{Arc, LazyLock};
 
@@ -320,11 +320,37 @@ pub(crate) fn drop_chance(kills: u32) -> u32 {
 }
 
 impl ShardState {
-    /// Sends away what the cycle before left loose on the first floor: its creatures
-    /// ([`Self::clear_creatures`]) and what is left of its veins.
+    /// Takes away what the cycle before left on the first floor: what is left of its veins, and
+    /// all that lies loose ([`Self::clear_floor`]).
     pub(crate) async fn clear_floor1(&mut self) {
         self.clear_veins().await;
-        self.clear_creatures(FLOOR1).await;
+        self.clear_floor(FLOOR1).await;
+    }
+
+    /// `floor` starts anew (RFC-0033 §1): its creatures go ([`Self::clear_creatures`]), and
+    /// whatever lies on the ground, corpses and terrain marks too (a logged `ClearFloor`).
+    pub(crate) async fn clear_floor(&mut self, floor: Facet) {
+        self.clear_creatures(floor).await;
+        let lay = self.world.items_in_range(floor, FLOOR1_HOME, u16::MAX);
+        let lay: Vec<_> = lay
+            .into_iter()
+            .filter_map(|item| self.world.ground_item(item).ok())
+            .collect();
+        if lay.is_empty()
+            || self
+                .apply_command(GameCommand::ClearFloor { facet: floor })
+                .is_err()
+        {
+            return;
+        }
+        let gone = lay.iter().map(|item| item.serial);
+        let gone: BTreeSet<Serial> = gone.filter(|&item| !self.world.contains(item)).collect();
+        self.combat.corpses_gone(&gone);
+        for item in lay.iter().filter(|item| gone.contains(&item.serial)) {
+            self.law.corpse_gone(item.serial);
+            self.remove_ground_item_from_view(floor, item.pos, item.serial)
+                .await;
+        }
     }
 
     /// Sends away every creature with no master on `floor`, however it came there. The people
