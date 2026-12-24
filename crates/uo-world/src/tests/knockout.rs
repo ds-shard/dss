@@ -284,7 +284,7 @@ async fn explorers_count_floor_one_kills_and_the_curve_lays_essences() -> Result
             })
             .map_err(|e| format!("{e:?}"))?
             .ok_or("a corpse")?;
-        state.floor_kill(ann, &fallen, corpse).await;
+        state.floor_kill(&[ann], &fallen, corpse).await;
         assert_eq!(
             state.world.species_kills(ann, "Essence_Goblin_Green"),
             Ok(u32::from(n) + 1)

@@ -17,8 +17,8 @@ use uo_types::Serial;
 use crate::state::ShardState;
 use crate::targeting::{Picked, Purpose};
 
-/// Most members a party has, counting the players invited to it (ModernUO `Party.Capacity`).
-pub(crate) const CAPACITY: usize = 10;
+/// Most members a party has, counting the players invited to it (RFC-0030 §3, the owner's).
+pub(crate) const CAPACITY: usize = 6;
 /// Ticks an invitation waits for its answer: 30 s at 20 ticks a second (ModernUO
 /// `DeclineTimer`).
 pub(crate) const INVITE_TICKS: u64 = 600;
@@ -27,7 +27,7 @@ const MAX_TEXT: usize = 128;
 
 const ADD_WHO: &str = "Who would you like to add to your party?";
 const ONLY_LEADER_ADDS: &str = "You may only add members to the party if you are the leader.";
-const PARTY_FULL: &str = "You may only have 10 in your party (this includes candidates).";
+const PARTY_FULL: &str = "You may only have 6 in your party (this includes candidates).";
 const NOT_YOURSELF: &str = "You cannot add yourself to a party.";
 const ONLY_PLAYERS: &str = "You may only add players to your party.";
 const ALREADY_OURS: &str = "This person is already in your party!";

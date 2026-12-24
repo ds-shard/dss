@@ -45,7 +45,7 @@ From the client, `0x6F` names the player's own box: action 1 cancels, action 2 c
 
 ### 3. Parties
 
-A party is the shard's, as an open trade is: nothing saves or logs it, so it changes nothing in the world and a restart forgets it. Its first member is its leader, the others follow in the order they joined; it holds at most 10 players, counting those invited.
+A party is the shard's, as an open trade is: nothing saves or logs it, so it changes nothing in the world and a restart forgets it. Its first member is its leader, the others follow in the order they joined; it holds at most 6 players, counting those invited (the owner's number, 2026-12-24; ModernUO's is 10).
 
 **Inviting.** The add button of the party gump asks the shard for a target cursor ("Who would you like to add to your party?"). Only a leader, or a player in no party, may ask; a full party is refused. The player picked must be another living player online, in no party and with no invitation pending; otherwise the leader reads why, in ModernUO's words. The invited player gets the invitation ("{leader} : You are invited to join the party. Type /accept to join or /decline to decline the offer."), the leader "You have invited them to join the party." A player has at most one invitation; it is declined after 30 seconds.
 

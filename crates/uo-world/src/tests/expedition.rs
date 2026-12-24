@@ -24,7 +24,7 @@ const FLOOR1: Facet = Facet::Trammel;
 /// Ticks each stretch of the timetable lasts here (`hurry.rs`), long enough to reach a nest,
 /// fight in it and tend one's wounds between the fights.
 const STRETCH: u16 = 1_500;
-/// The tick the shard starts at. The first cycle's tick draws the corner explorers land in, and
+/// The tick the shard starts at. The first cycle's tick draws where explorers arrive, and
 /// this one has goblins an easy run away: from the others the test is the same, and longer.
 const BOOT: u64 = 7;
 /// Ticks of a running step.

@@ -44,10 +44,10 @@ Elas vão da **floresta** ao **deserto**. Em 2026-12-24 o dono aprovou as quatro
 ### 3. As criaturas do 1º andar nascem em ninhos (provisório)
 
 * **Quatro ninhos por espécie, no lado dela:** goblins ao norte, lobos-lâmina a leste, ghouls ao sul e gnomos a oeste, como no RFC-0040. Três ninhos ficam na borda e um, o portão, ao lado do Salão do Monumento. Um ninho é um `Space` cujo `owner_tag` é o da espécie.
-* **Nada nasce** nas quatro chegadas dos cantos, nas galerias e lagos de cristal, no Salão do Monumento ou nos túneis. As criaturas ainda podem vagar e perseguir até lá.
+* **Nada nasce** nas quatro câmaras dos cantos, nas galerias e lagos de cristal, no Salão do Monumento ou nos túneis. As criaturas ainda podem vagar e perseguir até lá.
 * **Quando:** no início do ciclo, como manda a [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §5. Cada criatura surge num tile sorteado do seu ninho, e a que morre não volta até o ciclo seguinte.
 * **Quantas (como o resto do RFC-0033 §3.3):** 80 goblins, 60 gnomos, 48 ghouls e 40 lobos-lâmina, divididos por igual entre os ninhos da espécie. Com o Deathfiend são 229, cerca de um quinto dos 1.100 móbiles que o RFC-0018 prevê para o shard.
-* **Quem chega** pela praça surge num dos quatro cantos, perto de um dos 16 pontos de chegada do manifesto. O ponto é sorteado por ciclo e por pessoa, e um grupo tem um sorteio só: companheiros chegam juntos, mesmo que um entre pelo Azul e outro pelo Vermelho. O sorteio do grupo é o do líder, na hora de entrar no portal.
+* **Quem chega** pela praça surge num lugar qualquer do andar, sorteado por ciclo e por pessoa entre todos os tiles onde se anda (o dono, 2026-12-24), fora do alcance dos ninhos (invariante 2). Um grupo tem um sorteio só, o do líder na hora de entrar no portal: companheiros, até seis (RFC-0030 §3), chegam juntos, mesmo que um entre pelo Azul e outro pelo Vermelho.
 * **O Deathfiend é um só** e nasce num dos quatro ninhos grandes da borda, sorteado a cada ciclo. Saber em qual ele está é informação que se descobre, se vende ou se esconde.
 
 ### 4. Do 1º andar só se sai para baixo
@@ -55,6 +55,8 @@ Elas vão da **floresta** ao **deserto**. Em 2026-12-24 o dono aprovou as quatro
 À pergunta "dá para sair do 1º andar antes da expulsão?", o dono respondeu: "sim, pro 2º andar. não dá pra sair pra fora do labirinto".
 
 Antes da expulsão, a única saída do 1º andar é um portal de descida para o **2º andar**. Nenhum portal, item ou lugar leva dele de volta a Rafdonia: os portais Azul e Vermelho são só de entrada. Quem está vivo volta quando o andar em que está expulsa todos, no horário do RFC-0033 §2.2. A cidadela de uma fenda conta como parte do 1º andar: dela só se volta ao monumento (RFC-0043 §6).
+
+**Por um portal qualquer um pode fugir**, também um criminoso e quem está no meio de uma luta (o dono, 2026-12-24): nem a cor do nome nem um combate fecham um portal. O crime vai junto, como diz a RFC-0038.
 
 Provisório: o 2º andar segue a mesma regra. Para os andares de baixo, que ainda não existem, nada foi decidido.
 
@@ -70,7 +72,7 @@ Felucca, Trammel, Ilshenar, Malas e os outros não existem no jogo: ele terá um
 
 ## Consequences
 
-* Do canto noroeste ao Monumento são cerca de 6 min correndo, e o Vermelho, 50 min depois, encontra um andar grande o bastante para não cair em cima dos pioneiros.
+* Ninguém sabe de antemão onde vai surgir, nem quem estará por perto: até cerca de 6 min correndo separam alguém do Monumento, e o Vermelho, 50 min depois, encontra um andar grande o bastante para não cair em cima dos pioneiros.
 * Limpar o andar rende cerca de 600 Pedras Mágicas, seis vezes mais que antes dos ninhos. O imposto (250), o Templo (100, 200, 400…) e a oferenda da fenda (200) ficaram como estavam, então pesam menos.
 * Quem desce não volta para vender o saque: carregar peso e guardar suprimentos até a expulsão do 2º andar (`x + 3h00`) viram decisão.
 * A checagem de conectividade da síntese passou a consultar um índice de retângulos por área. O resultado é idêntico (`SYNTH_SCHEMA_VERSION` não muda), e a síntese do andar leva cerca de 25 ms em release.
@@ -85,6 +87,6 @@ Felucca, Trammel, Ilshenar, Malas e os outros não existem no jogo: ele terá um
 
 1. Manifesto de 2048×2048 com 25 câmaras, 40 passagens e as chegadas nos cantos: feito com este RFC.
 2. O andar sintetizado na faceta 1, no shard e nos arquivos que `--export-maps` escreve para o cliente, com o monumento, as chegadas, as descidas, os veios do RFC-0044 e as criaturas no Salão do Monumento, e a cidadela à parte: feito (`floor1::map`). Num shard que joga o Labirinto, as portas, cidades, músicas e o clima fixo de Britannia não existem. Cada ciclo cava a caverna de novo (RFC-0040 §3): as câmaras ficam, os túneis mudam. O comando que abre o ciclo grava a semente, e o replay cava a mesma. Num shard que não envia o chão aos clientes (`live_map = false`) ela não muda, porque eles andam nos arquivos que `--export-maps` escreveu. Um mundo salvo antes disto no meio de um ciclo guarda as posições do mapa antigo: quem estava no 1º andar acorda no vazio, e o monumento e as descidas ficam fora de alcance até a expulsão daquele ciclo (no máximo 2 h). O ciclo seguinte põe tudo no lugar novo. O eco do ciclo anterior (RFC-0040 §3) são carniçais a mais na câmara mais próxima de onde cada explorador morreu de vez: três por morte, no máximo doze por câmara, só no ciclo seguinte (provisório). Os túneis não leem o eco, porque a semente nova já os sorteia; flores-cadáver, variantes abissais e Fendas mais prováveis ainda faltam.
-3. As chegadas nos quatro cantos, os ninhos do §3 e os veios pela caverna: feito (`cavern.rs`, que lê os lugares do manifesto). As descidas ficavam no Salão do Monumento até o item 5.
+3. As chegadas pelo andar inteiro, os ninhos do §3 e os veios pela caverna: feito (`cavern.rs`, que lê os lugares do manifesto). As descidas ficavam no Salão do Monumento até o item 5.
 4. Recusar no `uo-ecsr` um portal `Descent` cujo destino não seja um andar do Labirinto (invariante 3). As descidas existem desde o #331 (`floor2.rs`) e só levam ao 2º andar.
 5. O 2º andar do §2: o manifesto e o gerador de chão aberto (`uo_data::dungeon::OpenFloor`), o andar na faceta 2 no lugar do chão emprestado e as descidas e chegadas por região (`wilds.rs`): feito. A forma do andar vem da semente do shard e ainda não muda a cada ciclo, como o RFC-0040 §3 pede. As criaturas nos ninhos, com os números do catálogo: feito (`floor2.rs`).
