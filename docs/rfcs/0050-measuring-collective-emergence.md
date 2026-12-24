@@ -72,7 +72,7 @@ Simulamos também isto: 8 pessoas a medir e 40 passantes, 400 amostras, 60 repet
 | :--- | ---: |
 | Guilda que se imita, na crise | 60 de 60 |
 | Guilda que se imita, sem crise | 60 de 60 |
-| Desconhecidos na mesma crise | 2 de 60 |
+| Desconhecidos na mesma crise | 1 de 60 |
 | Desconhecidos sem crise | 0 de 60 |
 
 A comparação precisa de pelo menos cinco passantes por membro. Com menos, o relatório diz "uníssono, sem comparação".
@@ -123,7 +123,7 @@ A comparação precisa de pelo menos cinco passantes por membro. Com menos, o re
 - **`Ψ > 0`, como no card.** Aprova desconhecidos (primeira tabela).
 - **Só olhar o `cohesion`.** Diz o quanto se gostam, e não se agem juntos.
 - **Corrigir o desconto repetido dentro da fórmula** (o trabalho de 2026). Pede escolher uma definição de redundância, e o custo cresce com o grupo. Comparar com embaralhados resolve o que precisamos sem essa escolha.
-- **Descontar de cada série a média dos passantes**, em vez de sortear grupos deles. Testado: o próprio desconto liga os membros entre si, e com 1.600 amostras até desconhecidos saem em uníssono, 60 de 60.
+- **Descontar de cada série a média dos passantes**, em vez de sortear grupos deles. Num teste à parte, que não está no script, o próprio desconto liga os membros entre si, e com 1.600 amostras até desconhecidos saem em uníssono, 60 de 60.
 - **Correlação média entre os membros.** Mais simples, e acharia o uníssono. Não vê o caso "compensam", o mais interessante: num grupo bem dividido, os membros parecem não ter relação.
 - **Perguntar a um LLM se o grupo é unido.** Não se repete e não se confere.
 
@@ -136,6 +136,8 @@ Para Clara:
 3. **Depois de confiável, um grupo reconhecido deveria ganhar algo no mundo**, como um nome na crônica ([RFC-0018](0018-minds-off-the-tick.md) §7) ou uma mente própria?
 
 ## Como a simulação foi feita
+
+[`scripts/research/emergence_null.py`](../../scripts/research/emergence_null.py) refaz todas as tabelas, com sementes fixas, em cerca de um minuto. Pede o `numpy` e não roda no CI.
 
 8 membros, 200 passos descartados, ruído normal `e` de desvio 1, `m` a média do grupo no passo anterior:
 
