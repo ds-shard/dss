@@ -4,13 +4,19 @@
 //! `tools/editor_shard/bridge/EditorBridge.cs`. Every `0x3F` is dynamic and has its command at
 //! byte 13 and a map id at byte 14. What the client needs of a server, in this order:
 //!
-//! 1. [`LiveMap::Shard`], then [`LiveMap::Maps`]: it makes a copy of its map files for the shard
-//!    and works on that from then on.
-//! 2. [`LiveMap::AskHashes`] for each map before the first [`LiveMap::Land`] or
-//!    [`LiveMap::Statics`] of it: only the question makes the client's table of that map's hashes,
-//!    and a block of a map without one throws there. The answer is [`MapHashes`].
-//! 3. Of a block that changed, the land first and then the statics. Blocks of a map the player
-//!    is not on are dropped.
+//! 1. [`LiveMap::Shard`], then [`LiveMap::Maps`] with every map the player can be on: it makes a
+//!    copy of those maps' files for the shard and works on that from then on. A map left out has
+//!    no land at all.
+//! 2. [`LiveMap::AskHashes`] with the player on a map, before the first block of it is sent. Only
+//!    that makes the client's table of the map's hashes, and a block of a map without one throws
+//!    there. A question about a map the player is not on is dropped, and so are blocks of one;
+//!    another [`LiveMap::Maps`] throws every table away. The answer is [`MapHashes`].
+//! 3. Of a block that differs, always both packets, the land and then the statics: the client
+//!    may drop either without counting the block as changed.
+//!
+//! Two things the hashes cannot settle, so a server must not send the same block over and over:
+//! the client leaves the last byte of a file out of its hash (see `uo_data::LiveBlock`), and a
+//! block sent with no statics keeps the old ones on screen (ds-shard/dss-client#42).
 
 use uo_types::Facet;
 
@@ -41,8 +47,9 @@ pub struct LiveMapSize {
     pub facet: Facet,
     /// Its width and height.
     pub size: (u16, u16),
-    /// The part of it that wraps around at its edge, as wide and as high at most.
-    pub wrap: (u16, u16),
+    /// Width of the part, from the west, that wraps around at its edge. The client would number
+    /// a map's blocks wrongly if the height of that part were not the map's, so it always is.
+    pub wrap_width: u16,
 }
 
 /// What a server tells the client about its map files.
@@ -51,7 +58,8 @@ pub enum LiveMap {
     /// `0x3F` command `0x02` (43 bytes): turns live maps on. The name is that of the folder the
     /// client keeps its copy in: 1 to [`LIVE_SHARD_NAME_MAX`] ASCII letters, digits, `-` or `_`.
     Shard(String),
-    /// `0x3F` command `0x01`: the maps that may change, and their sizes.
+    /// `0x3F` command `0x01`: every map the player can be on, and their sizes. The client cuts
+    /// each to the size of its own map 0.
     Maps(Vec<LiveMapSize>),
     /// `0x3F` command `0xFF` (15 bytes): asks for the hashes of the blocks around `block`.
     AskHashes {
@@ -81,7 +89,8 @@ pub enum LiveMap {
 }
 
 /// `0x3F` command `0xFF` from a client (65 bytes): its hashes of the 5×5 blocks around `block`,
-/// column by column from the north-west. `0` stands for a block outside the map.
+/// column by column from the north-west. Past an edge of the map they are of the blocks on its
+/// far side, so ask for blocks two away from every edge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MapHashes {
     /// The map they are of.
@@ -149,7 +158,10 @@ pub(crate) fn encode_live_map(live: &LiveMap) -> Result<Vec<u8>, ProtocolError> 
             let mut w = header(HEADER + bytes, 0, count, COMMAND_MAPS, 0);
             for map in maps {
                 w.write_u8(map.facet.id());
-                for side in [map.size.0, map.size.1, map.wrap.0, map.wrap.1] {
+                if map.wrap_width > map.size.0 {
+                    return Err(out_of_range("0x3F wrap width", usize::from(map.wrap_width)));
+                }
+                for side in [map.size.0, map.size.1, map.wrap_width, map.size.1] {
                     w.write_u16_be(side);
                 }
             }
@@ -211,10 +223,17 @@ pub(crate) fn decode_live_map(r: &mut PacketReader<'_>) -> Result<LiveMap, Proto
             r.skip(1)?;
             let mut maps = Vec::new();
             while r.remaining() >= MAP_BYTES {
+                let facet = read_facet(r)?;
+                let size = (r.read_u16_be()?, r.read_u16_be()?);
+                let wrap_width = r.read_u16_be()?;
+                let wrap_height = r.read_u16_be()?;
+                if wrap_height != size.1 || wrap_width > size.0 {
+                    return Err(out_of_range("0x3F wrap", usize::from(wrap_height)));
+                }
                 maps.push(LiveMapSize {
-                    facet: read_facet(r)?,
-                    size: (r.read_u16_be()?, r.read_u16_be()?),
-                    wrap: (r.read_u16_be()?, r.read_u16_be()?),
+                    facet,
+                    size,
+                    wrap_width,
                 });
             }
             if count.saturating_mul(7) / MAP_BYTES != maps.len() {
@@ -312,7 +331,7 @@ mod tests {
         let trammel = LiveMapSize {
             facet: Facet::Trammel,
             size: (7168, 4096),
-            wrap: (5120, 4096),
+            wrap_width: 5120,
         };
         let six = [0, 1, 2, 3, 4, 5].map(|id| LiveMapSize {
             facet: Facet::from_id(id).expect("a map"),
@@ -405,6 +424,35 @@ mod tests {
             records: vec![0; 7 * 9_363],
         };
         assert!(encode_server_packet(&ServerPacket::LiveMap(huge)).is_err());
+        let wrapped = LiveMap::Maps(vec![LiveMapSize {
+            facet: Facet::Trammel,
+            size: (2048, 2048),
+            wrap_width: 2049,
+        }]);
+        assert!(encode_server_packet(&ServerPacket::LiveMap(wrapped)).is_err());
+    }
+
+    /// One byte of a good packet changed at a time.
+    #[test]
+    fn a_malformed_live_map_packet_errs() {
+        let [_, _, one, _, ask, _, statics, _] =
+            <[LiveMap; 8]>::try_from(all()).expect("eight").map(sent);
+        for (name, wire, at, byte) in [
+            ("more statics than there are", &statics, 7, 0xFF),
+            ("fewer statics than there are", &statics, 10, 0),
+            ("a map that is not", &statics, 14, 6),
+            ("a count that is not of these maps", &one, 10, 9),
+            ("a wrap height that is not the map's", &one, 22, 1),
+            ("a command that is not", &ask, 13, 0x03),
+        ] {
+            let mut bad = wire.clone();
+            assert_ne!(bad[at], byte, "{name}");
+            bad[at] = byte;
+            assert!(read(&bad).is_err(), "{name}");
+        }
+        let mut long = ask.clone();
+        long.push(0);
+        assert!(read(&long).is_err(), "a byte too many");
     }
 
     #[test]
