@@ -396,11 +396,9 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
             atrophy: *atrophy,
             result,
         }),
-        GameCommand::ConsumeItem { mobile, item } => serde_json::to_vec(&ConsumeItemJson {
-            mobile: mobile.to_string(),
-            item: item.to_string(),
-            result,
-        }),
+        command @ (GameCommand::ConsumeItem { .. }
+        | GameCommand::Eat { .. }
+        | GameCommand::DrinkMiasmaAntidote { .. }) => consumption::encode(command, result),
         GameCommand::Restore {
             actor,
             patient,
@@ -413,18 +411,6 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
             hits: *hits,
             stam: *stam,
             mana: *mana,
-            result,
-        }),
-        GameCommand::Eat {
-            mobile,
-            item,
-            fill,
-            stam,
-        } => serde_json::to_vec(&EatJson {
-            mobile: mobile.to_string(),
-            item: item.to_string(),
-            fill: *fill,
-            stam: *stam,
             result,
         }),
         GameCommand::GrowHungry { mobile } | GameCommand::Reveal { mobile } => {

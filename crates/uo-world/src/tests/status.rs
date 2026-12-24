@@ -1,6 +1,7 @@
 //! Skills, stat locks, names, paperdolls, status bars and what ghosts see.
 
 use super::*;
+use crate::DEFAULT_AOI_RANGE;
 
 /// RFC-0023 §6: the living see a ghost only while it is in war mode, ghosts see everyone,
 /// and everyone who saw the death hears it.
@@ -590,5 +591,202 @@ async fn show_change_colors_each_viewer_s_0x77_for_that_viewer() -> Result<(), S
         }
     }
     assert_eq!(colors, vec![uo_types::Notoriety::Murderer]);
+    Ok(())
+}
+
+/// The names `session` is shown over `serial` after it clicked it (`0x09`).
+pub(super) async fn names_on_click(
+    state: &mut ShardState,
+    rx: &mut mpsc::Receiver<NetCommand>,
+    session: SessionId,
+    serial: Serial,
+) -> Vec<String> {
+    portals::sent(rx);
+    state.handle_single_click(session, serial).await;
+    portals::sent(rx)
+        .into_iter()
+        .filter_map(|(to, packet)| match packet {
+            ServerPacket::UnicodeMessage {
+                serial: over, text, ..
+            } if to == session && over == serial => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+/// dss-client asks the name of each corpse that comes into view, and of each item clicked while
+/// tooltips are off: one lying in view is named as a mobile is.
+#[tokio::test]
+async fn a_click_names_a_corpse_and_an_item_on_the_ground_in_view() -> Result<(), String> {
+    let (mut state, mut rx, ann, _) = portals::plaza().await?;
+    let me = state
+        .world
+        .mobile_snapshot(ann)
+        .map_err(|e| e.to_string())?;
+    state.ensure_backpack(ann);
+    let (pack, _) = state.backpack_of(ann).ok_or("a pack")?;
+    trade::put_in(&mut state, pack, "Apple", 0x09D0, 1)?;
+    let lay = |state: &mut ShardState, facet, steps: u16| {
+        portals::run(
+            state,
+            GameCommand::SpawnItem {
+                item_type: "Apple".to_string(),
+                facet,
+                at: Point3D::new(me.pos.x + steps, me.pos.y, me.pos.z),
+                amount: 5,
+                hue: None,
+            },
+        )?
+        .ok_or("apples")
+        .map_err(str::to_string)
+    };
+    let apples = lay(&mut state, me.facet, DEFAULT_AOI_RANGE)?;
+    let far = lay(&mut state, me.facet, DEFAULT_AOI_RANGE + 1)?;
+    let elsewhere = lay(&mut state, Facet::Malas, 0)?;
+    let rat = portals::run(
+        &mut state,
+        GameCommand::SpawnCreature {
+            name: "a rat".to_string(),
+            body: 0x00EE,
+            hue: 0,
+            facet: me.facet,
+            at: me.pos,
+            home: me.pos,
+            range: 0,
+            temper: Temper::Calm,
+            stats: None,
+        },
+    )?
+    .ok_or("a rat")?;
+    let corpse = portals::run(
+        &mut state,
+        GameCommand::Strike {
+            attacker: ann,
+            defender: rat,
+            damage: u16::MAX,
+        },
+    )?
+    .ok_or("a corpse")?;
+
+    let corpse_name = format!("{}a rat", uo_ecsr::CORPSE_NAME_PREFIX);
+    for (item, graphic, name) in [
+        (apples, 0x09D0, "apple"),
+        (corpse, uo_ecsr::CORPSE_GRAPHIC, corpse_name.as_str()),
+    ] {
+        portals::sent(&mut rx);
+        state.handle_single_click(portals::ANN, item).await;
+        assert_eq!(
+            portals::sent(&mut rx),
+            [(
+                portals::ANN,
+                ServerPacket::UnicodeMessage {
+                    serial: item,
+                    graphic,
+                    msg_type: 0x06,
+                    hue: 0x0059,
+                    font: 3,
+                    lang: "ENU".to_string(),
+                    name: name.to_string(),
+                    text: name.to_string(),
+                }
+            )]
+        );
+    }
+    for unseen in [far, elsewhere] {
+        let names = names_on_click(&mut state, &mut rx, portals::ANN, unseen).await;
+        assert!(names.is_empty(), "{names:?}");
+    }
+    Ok(())
+}
+
+/// A click names what the player carries, what lies in a container it has open and what
+/// somebody in sight wears; never what is in a closed container, in a closed bank box or on
+/// somebody hidden.
+#[tokio::test]
+async fn a_click_names_only_the_items_the_player_can_see() -> Result<(), String> {
+    let (mut state, mut rx, ann, bob) = portals::plaza().await?;
+    for player in [ann, bob] {
+        state.ensure_backpack(player);
+    }
+    let (ann_pack, _) = state.backpack_of(ann).ok_or("Ann's pack")?;
+    let (bob_pack, _) = state.backpack_of(bob).ok_or("Bob's pack")?;
+    let pouch = trade::put_in(&mut state, ann_pack, "Pouch", 0x0E79, 1)?;
+    let carried = trade::put_in(&mut state, pouch, "Apple", 0x09D0, 1)?;
+    let bobs = trade::put_in(&mut state, bob_pack, "Pear", 0x0994, 1)?;
+    let me = state
+        .world
+        .mobile_snapshot(ann)
+        .map_err(|e| e.to_string())?;
+    let chest = portals::run(
+        &mut state,
+        GameCommand::SpawnItem {
+            item_type: "Pouch".to_string(),
+            facet: me.facet,
+            at: me.pos,
+            amount: 1,
+            hue: None,
+        },
+    )?
+    .ok_or("a pouch on the ground")?;
+    let inside = trade::put_in(&mut state, chest, "Plum", 0x09D2, 1)?;
+    let wear = |state: &mut ShardState, mobile, layer, graphic| {
+        portals::run(
+            state,
+            GameCommand::GiveWornItem {
+                mobile,
+                layer,
+                graphic,
+                hue: 0,
+            },
+        )?
+        .ok_or_else(|| "worn".to_string())
+    };
+    let shirt = wear(&mut state, bob, Layer::Shirt, 0x1517)?;
+    let bank = wear(&mut state, ann, Layer::Bank, 0x0E7C)?;
+    let saved = trade::put_in(&mut state, bank, "Gem", 0x0F10, 1)?;
+    let shirt_name = state.world.entity_name(shirt).ok_or("a shirt's name")?;
+    let bobs_bank = wear(&mut state, bob, Layer::Bank, 0x0E7C)?;
+
+    let mut check = async |state: &mut ShardState, item, expected: Option<&str>, when: &str| {
+        let names = names_on_click(state, &mut rx, portals::ANN, item).await;
+        assert_eq!(names, Vec::from_iter(expected), "{when}");
+    };
+    check(&mut state, carried, Some("apple"), "in a pouch she carries").await;
+    check(&mut state, shirt, Some(&shirt_name), "Bob's shirt").await;
+    check(&mut state, bobs, None, "in Bob's pack").await;
+    check(&mut state, bobs_bank, None, "Bob's bank box").await;
+    check(&mut state, inside, None, "in a closed pouch").await;
+    state.handle_double_click(portals::ANN, chest, false).await;
+    check(&mut state, inside, Some("plum"), "in an open pouch").await;
+    check(&mut state, saved, None, "in her closed bank box").await;
+    if let Some(ann) = state.sessions.get_mut(&portals::ANN) {
+        ann.bank_with = Some(bob);
+    }
+    check(&mut state, saved, Some("gem"), "in her open bank box").await;
+
+    portals::run(
+        &mut state,
+        GameCommand::Hide {
+            mobile: bob,
+            stealth_steps: 0,
+        },
+    )?;
+    check(&mut state, shirt, None, "the shirt of a hidden Bob").await;
+    portals::run(
+        &mut state,
+        GameCommand::Hide {
+            mobile: ann,
+            stealth_steps: 0,
+        },
+    )?;
+    check(&mut state, carried, Some("apple"), "she hides herself").await;
+
+    // She walks off: the pouch stays open on the shard's side, and out of her reach.
+    let away = Point3D::new(me.pos.x + 5, me.pos.y, me.pos.z);
+    state
+        .world
+        .set_mobile_position(ann, me.facet, away)
+        .map_err(|e| e.to_string())?;
+    check(&mut state, inside, None, "in a pouch she left behind").await;
     Ok(())
 }
