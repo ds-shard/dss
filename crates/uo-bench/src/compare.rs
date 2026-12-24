@@ -338,6 +338,7 @@ mod tests {
             metrics: set.0,
             notes: vec![],
             incomplete: None,
+            unplayed: false,
         }
     }
 

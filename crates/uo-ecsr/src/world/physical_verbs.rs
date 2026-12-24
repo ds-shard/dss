@@ -537,8 +537,19 @@ impl EcsrWorld {
         let id = self.lookup_id(target)?;
         let view = self.world.entity_from_id(id);
         let is_mobile = view.has(MobileTag::id());
-        // RFC-0041 invariant 1: never leak traits of hidden targets to other actors.
-        if is_mobile && target != actor && self.hidden(target).is_some() {
+        // RFC-0041 invariant 1: never leak traits of hidden targets (or items worn/held by them)
+        // to other actors.
+        let hidden_from_actor = if is_mobile {
+            target != actor && self.hidden(target).is_some()
+        } else {
+            match self.item_root(target)? {
+                ItemRoot::Worn { mobile, .. } | ItemRoot::Held { mobile } => {
+                    mobile != actor && self.hidden(mobile).is_some()
+                }
+                ItemRoot::Ground { .. } | ItemRoot::Nowhere => false,
+            }
+        };
+        if hidden_from_actor {
             return Err(EcsrError::OutOfReach {
                 attacker: actor,
                 defender: target,
@@ -1059,5 +1070,21 @@ mod tests {
         // Self-scrutiny remains allowed.
         let self_report = world.scrutinize_target(rogue, rogue).expect("self");
         assert_eq!(self_report.status, "hidden");
+
+        // An item worn or held by a hidden mobile is also hidden from other actors, and
+        // `mobile_snapshot` rejects item serials.
+        let shirt = world
+            .spawn_worn(rogue, "shirt", uo_types::Layer::Shirt, 0x1517, 0)
+            .expect("shirt");
+        assert!(matches!(
+            world.mobile_snapshot(shirt),
+            Err(EcsrError::NotAMobile(serial)) if serial == shirt
+        ));
+        assert!(matches!(
+            world.scrutinize_target(scout, shirt),
+            Err(EcsrError::OutOfReach { .. })
+        ));
+        let rogue_shirt = world.scrutinize_target(rogue, shirt).expect("own shirt");
+        assert_eq!(rogue_shirt.status, "intact");
     }
 }

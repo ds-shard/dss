@@ -6,6 +6,10 @@ use std::process::ExitCode;
 use uo_bench::compare::any_worse;
 use uo_bench::{CompareOptions, RunOptions, RunReport, Scenario, markdown, run};
 
+/// Exit status of a run whose report says the server did not play the scenario
+/// ([`RunReport::unplayed`]); `cargo xtask perf` forgives it on the base side only.
+const UNPLAYED: u8 = 3;
+
 const USAGE: &str = "\
 Usage:
   uo-bench run --server <uo-server binary> --scenario <file.toml> --out <report.json>
@@ -16,6 +20,8 @@ Usage:
 
 run      starts the server, brings the scenario's bots to steady state, measures, and writes
          one report. --keep leaves the run's directory (database, server log, metrics).
+         Exits with status 3 when the server did not play the scenario: it refused the config
+         (an older revision), or too few bots did what the scenario is for.
 compare  prints a Markdown table of the median of each side's runs. --fail-on-worse exits
          with status 2 when a metric got worse past the threshold (default 5%).";
 
@@ -135,6 +141,14 @@ async fn main_inner(cli: Cli) -> Result<ExitCode, String> {
             );
             for note in &report.notes {
                 eprintln!("[bench] note: {note}");
+            }
+            if report.unplayed {
+                eprintln!(
+                    "error: '{}' was not played: {}",
+                    report.scenario,
+                    report.incomplete.as_deref().unwrap_or_default()
+                );
+                return Ok(ExitCode::from(UNPLAYED));
             }
             Ok(ExitCode::SUCCESS)
         }

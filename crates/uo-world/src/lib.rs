@@ -44,6 +44,7 @@ mod headless;
 mod healing;
 mod hiding;
 mod history;
+mod hurry;
 mod inn_temple;
 mod items;
 mod knockout;
