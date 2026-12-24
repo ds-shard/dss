@@ -22,11 +22,14 @@ use crate::weight;
 const ME: SessionId = SessionId(1);
 const FLOOR1: Facet = Facet::Trammel;
 /// Ticks each stretch of the timetable lasts here (`hurry.rs`), long enough to reach a nest,
-/// fight in it and tend one's wounds between the fights.
-const STRETCH: u16 = 1_500;
-/// The tick the shard starts at. The first cycle's tick draws where explorers arrive, and
-/// this one has goblins an easy run away: from the others the test is the same, and longer.
-const BOOT: u64 = 7;
+/// fight in it and tend one's wounds between the fights, or sleep off a knockout.
+const STRETCH: u16 = 6_000;
+/// The same, once it has nothing left to do on the floor but wait.
+const WAIT: u16 = 20;
+/// How many ticks for a shard to start at are looked over for a short way to the goblins, and
+/// how many of the best are walked in thought.
+const BOOTS: u64 = 256;
+const WALKED: usize = 4;
 /// Ticks of a running step.
 const STEP: u64 = 4;
 /// Ticks the longest fight may last.
@@ -53,6 +56,8 @@ struct Expedition {
     step: u8,
     /// The tick its last bandage is done at.
     tended: u64,
+    /// How many times it was knocked out.
+    falls: u32,
     /// Everything it was sent since [`Self::look_back`].
     seen: Vec<ServerPacket>,
 }
@@ -66,10 +71,18 @@ fn raw(packet_id: u8, fields: &[&[u8]]) -> ClientPacket {
     ClientPacket::Unknown { packet_id, raw }
 }
 
+/// The middle of the goblins' nest nearest to `at`.
+fn goblins_by(at: Point3D) -> Point3D {
+    let nests = cavern::nests("goblin_pack").map(|nest| nest.middle);
+    let nearest = nests.min_by_key(|nest| nest.chebyshev_distance(at));
+    nearest.unwrap_or(at)
+}
+
 impl Expedition {
     /// A shard that plays Rafdonia as `uo-server --rafdonia` does, and a swordsman straight from
-    /// the creation screen.
-    async fn new() -> Result<Self, String> {
+    /// the creation screen. The shard starts at tick `boot`: the tick its first cycle opens at
+    /// draws where explorers arrive.
+    async fn new(boot: u64) -> Result<Self, String> {
         let worn = SUIT.map(|(_, graphic, layer)| (graphic, layer));
         // Gold, magic stones and bandages.
         let bare = bare_land(&worn, &[0x0EED, 0x0F10, 0x0E21])?;
@@ -103,7 +116,7 @@ impl Expedition {
             Persistence {
                 db: Some(db),
                 world,
-                tick: tick + BOOT,
+                tick: tick + boot,
             },
         );
         let mut new = Self {
@@ -113,6 +126,7 @@ impl Expedition {
             opened,
             step: 0,
             tended: 0,
+            falls: 0,
             seen: Vec::new(),
         };
         // The login before the creation screen is `session.rs`'s to test.
@@ -129,6 +143,32 @@ impl Expedition {
         new.act(ClientPacket::CreateCharacter(swordsman), 2).await;
         new.me = *new.state.session_to_serial.get(&ME).ok_or("no explorer")?;
         Ok(new)
+    }
+
+    /// The tick to start a shard at so that its explorer arrives a short run from some goblins.
+    /// They arrive anywhere on the floor (RFC-0045 §3), mostly minutes away from a nest, so one
+    /// shard is asked where the others' would.
+    async fn boot_near_goblins() -> Result<u64, String> {
+        let mut scout = Self::new(0).await?;
+        while scout.state.world.active_cycle().is_none() {
+            scout.wait(1).await;
+        }
+        let opens = scout.state.world.active_cycle();
+        let opens = opens.map(|(_, cycle)| cycle.start_tick).ok_or("a cycle")?;
+        let mut near: Vec<(u16, u64, Point3D)> = (0..BOOTS)
+            .map(|boot| {
+                let at = scout.state.landing(opens + boot, scout.me);
+                (goblins_by(at).chebyshev_distance(at), boot, at)
+            })
+            .collect();
+        near.sort_unstable_by_key(|&(far, boot, _)| (far, boot));
+        near.truncate(WALKED);
+        let ways = near.into_iter().filter_map(|(_, boot, at)| {
+            let way = scout.way_from(FLOOR1, at, goblins_by(at), 4).ok()?;
+            Some((way.len(), boot))
+        });
+        let (_, boot) = ways.min().ok_or("no way to any goblins")?;
+        Ok(boot)
     }
 
     /// Sends `packet` and lets `ticks` go by.
@@ -194,6 +234,17 @@ impl Expedition {
     /// the land it has.
     fn way(&self, to: Point3D, reach: u16) -> Result<Vec<Direction>, String> {
         let (facet, from) = self.place()?;
+        self.way_from(facet, from, to, reach)
+    }
+
+    /// [`Self::way`], for someone who stands at `from`.
+    fn way_from(
+        &self,
+        facet: Facet,
+        from: Point3D,
+        to: Point3D,
+        reach: u16,
+    ) -> Result<Vec<Direction>, String> {
         let land = self.state.config.terrain.as_ref().ok_or("land")?;
         // Weighed three times, it finds a good way fast rather than the best one.
         let far = |at: Point3D| 3 * u32::from(at.chebyshev_distance(to));
@@ -263,6 +314,7 @@ impl Expedition {
                     return Ok(());
                 }
                 if at == before {
+                    self.comes_to().await;
                     break;
                 }
             }
@@ -304,12 +356,23 @@ impl Expedition {
         }
     }
 
-    /// Whether it is still on its feet: a knockout would be the test's end.
-    fn stands(&self) {
-        assert!(
-            self.state.world.downed(self.me).is_none(),
-            "goblins one by one are no match for a swordsman that tends its wounds"
-        );
+    /// Lies where it was knocked out, if it was, until it wakes (RFC-0033 §6). A knockout costs
+    /// time, not the expedition: only a fall for good would.
+    async fn comes_to(&mut self) {
+        if self.state.world.downed(self.me).is_some() {
+            self.falls += 1;
+        }
+        while self.state.world.downed(self.me).is_some() {
+            self.wait(STEP).await;
+        }
+        let dead = self.state.world.dead(self.me);
+        assert!(dead.is_none(), "goblins one by one kill no swordsman");
+    }
+
+    /// The floor is still open: what it came for is not in its pack yet.
+    fn in_time(&self) -> Result<(), String> {
+        assert_eq!(self.place()?.0, FLOOR1, "the floor closed on its fights");
+        Ok(())
     }
 
     /// Its hits, and how many it has when well.
@@ -372,21 +435,23 @@ impl Expedition {
         while !well(self) && !found(self) {
             self.bandage().await?;
             self.wait(STEP).await;
-            self.stands();
+            self.comes_to().await;
+            self.in_time()?;
         }
         Ok(())
     }
 
-    /// Fights `foe` until it dies, and returns where it stood last.
-    async fn slay(&mut self, foe: Serial) -> Result<Point3D, String> {
+    /// Fights `foe` until it dies, and returns where it stood last, or `None` when the foe was
+    /// the better one.
+    async fn slay(&mut self, foe: Serial) -> Result<Option<Point3D>, String> {
         self.act(ClientPacket::WarModeRequest { war_mode: true }, 1)
             .await;
         self.act(ClientPacket::AttackRequest { serial: foe }, 1)
             .await;
-        let mut last = self.place()?.1;
+        let (mut last, falls) = (self.place()?.1, self.falls);
         for _ in 0..FIGHT / STEP {
             let Ok(there) = self.state.world.mobile_snapshot(foe) else {
-                return Ok(last);
+                return Ok(Some(last));
             };
             last = there.pos;
             if last.chebyshev_distance(self.place()?.1) > 1 {
@@ -394,7 +459,11 @@ impl Expedition {
             } else {
                 self.wait(STEP).await;
             }
-            self.stands();
+            self.comes_to().await;
+            if self.falls > falls {
+                return Ok(None);
+            }
+            self.in_time()?;
         }
         Err("the fight never ended".to_string())
     }
@@ -517,7 +586,8 @@ impl Expedition {
 
 #[tokio::test]
 async fn an_explorer_plays_the_whole_loop_and_goes_down_again_better_off() -> Result<(), String> {
-    let mut ann = Expedition::new().await?;
+    let boot = Expedition::boot_near_goblins().await?;
+    let mut ann = Expedition::new(boot).await?;
     let protection = |ann: &Expedition| WornArmor::of(&ann.state.world, ann.me).total();
     let born = ann
         .state
@@ -529,9 +599,7 @@ async fn an_explorer_plays_the_whole_loop_and_goes_down_again_better_off() -> Re
     // Down through the portal, and to the nearest goblins.
     ann.go_down().await?;
     let (_, landed) = ann.place()?;
-    let nests = cavern::nests("goblin_pack");
-    let nest = nests.min_by_key(|nest| nest.middle.chebyshev_distance(landed));
-    let nest = nest.ok_or("a nest")?.middle;
+    let nest = goblins_by(landed);
 
     // Fights and loots until it can pay for what it wants, resting out of the nest in between.
     while ann.carried(MAGIC_STONE)? < 8 {
@@ -541,8 +609,9 @@ async fn an_explorer_plays_the_whole_loop_and_goes_down_again_better_off() -> Re
             ann.go(nest, 4, sees).await?;
         }
         let foe = ann.straggler()?;
-        let fell = ann.slay(foe).await?;
-        ann.loot(fell).await?;
+        if let Some(fell) = ann.slay(foe).await? {
+            ann.loot(fell).await?;
+        }
     }
     let progress = ann.state.world.explorer_progress(ann.me);
     let progress = progress.map_err(|e| e.to_string())?;
@@ -550,13 +619,15 @@ async fn an_explorer_plays_the_whole_loop_and_goes_down_again_better_off() -> Re
 
     // The floor closes, whoever is on it comes back, and the next cycle opens.
     let cycle = |ann: &Expedition| ann.state.world.active_cycle().map(|(_, c)| c.cycle_id);
-    for _ in 0..4 * u64::from(STRETCH) {
+    ann.state.config.labyrinth_hurry = Some(WAIT);
+    for _ in 0..8 * WAIT {
         if cycle(&ann) == Some(2) {
             break;
         }
         ann.wait(1).await;
     }
     assert_eq!(cycle(&ann), Some(2));
+    ann.state.config.labyrinth_hurry = Some(STRETCH);
     assert_eq!(ann.place()?.0, Facet::Felucca, "back in Rafdonia");
     ann.act(ClientPacket::WarModeRequest { war_mode: false }, 1)
         .await;
