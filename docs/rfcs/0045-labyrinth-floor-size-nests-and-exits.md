@@ -1,6 +1,6 @@
 # RFC-0045: Tamanho dos Andares 1 e 2, Ninhos da Caverna e Saída do Labirinto (pt-BR)
 
-* **Status:** Accepted (2026-12-22; §5 em 2026-12-24)
+* **Status:** Accepted (2026-12-22; §2 e §5 em 2026-12-24)
 
 * **Amends:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §2.2 (do 1º andar só se sai descendo ou na expulsão) e §3.3 (as criaturas nascem em ninhos, não em volta de um ponto), [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §1 (a Caverna de Cristal tem 2048×2048 tiles, não 512×512)
 
@@ -12,7 +12,7 @@
 
 O exemplo do RFC-0040 dava 512×512 tiles ao 1º andar, e o primeiro manifesto o seguiu. Correndo a pé (200 ms por tile), isso se atravessa em 1 min 42 s, pouco para um andar que fica aberto por 2 h. As 24 criaturas provisórias do RFC-0033 §3.3 nasciam todas em volta de um ponto, o que faz fila de gente em vez de exploração. E nenhum RFC dizia se dá para sair do 1º andar antes da expulsão.
 
-O dono do projeto decidiu em 2026-12-22 quanto tempo leva atravessar o 1º andar, quantas regiões têm os andares 1 e 2 e por onde se sai do 1º, e deixou a critério de quem implementa onde as criaturas nascem. O §5 é dele também, de 2026-12-24. O que está marcado como provisório foi escolhido ao implementar e pode mudar sem outro RFC.
+O dono do projeto decidiu em 2026-12-22 quanto tempo leva atravessar o 1º andar, quantas regiões têm os andares 1 e 2 e por onde se sai do 1º, e deixou a critério de quem implementa onde as criaturas nascem. O §5 é dele também, de 2026-12-24, e o §2 ganhou as regiões e as espécies no mesmo dia. O que está marcado como provisório foi escolhido ao implementar e pode mudar sem outro RFC.
 
 ## Decision
 
@@ -26,7 +26,19 @@ Pelos túneis, da parede oeste da câmara mais a oeste à parede leste da mais a
 
 ### 2. O 2º andar é uma região grande com quatro sub-regiões
 
-Elas vão da **floresta** ao **deserto**. As duas do meio, o tamanho do andar e o que vive nele ainda não foram decididos. Limite técnico, não de design: o cliente lê a faceta 2 com 2304×1600 tiles, então o andar cabe nisso enquanto for enviado nela.
+Elas vão da **floresta** ao **deserto**. Em 2026-12-24 o dono aprovou as quatro, de oeste a leste, o tamanho, os ninhos e quantas criaturas vivem neles, e pediu que as espécies fossem as do 2º andar de *Dungeon and Stone* (*Surviving the Game as a Barbarian*):
+
+| Região | Terreno | Espécies (ninhos, criaturas) |
+| ---- | ---- | ---- |
+| **Floresta dos Goblins** | mata com clareiras | goblin espadachim (3, 36), hobgoblin (3, 21) |
+| **Covil das Feras** | cânion que se ramifica | lobo-lâmina gigante (3, 36), tigre-dentes-de-sabre (3, 21) |
+| **Terra dos Mortos** | cemitério e ruínas | esqueleto guerreiro (3, 42), ghoul ancião (3, 21), o Dullahan (1, guardião do andar) |
+| **Deserto Rochoso** | areia e rochas | kobold (3, 36), golem de pedra (3, 15) |
+
+* **Tamanho:** 2176×1600 tiles, 544 de largura por região. De ponta a ponta, correndo a pé, são 7 min 15 s. O cliente lê a faceta 2 com 2304×1600 tiles, e a faixa que sobra a leste fica para o salão de uma fenda.
+* **É um andar aberto:** não há túneis. O mato cresce por toda parte, e trilhas limpas ligam todos os lugares. O manifesto é `data/floors/floor2_open_lands.toml`: os lugares são fixos, e a semente decide por onde as trilhas serpenteiam, os paredões e o que cresce.
+* **Descidas:** quatro no 1º andar, uma para cada região. A dos goblins leva à floresta, a dos lobos-lâmina ao Covil das Feras, a dos ghouls à Terra dos Mortos e a dos gnomos ao deserto. O lado do andar em que cada uma fica é sempre o mesmo, mas o ninho, entre os quatro da espécie, é sorteado a cada ciclo. Quem desce chega num de oito pontos da região, sorteado por ciclo e por grupo, como no 1º andar.
+* **Provisório:** o sorteio das descidas e das chegadas, onde cada ninho fica, as duas chegadas por região (no canto noroeste e no sudeste dela) e as trilhas.
 
 ### 3. As criaturas do 1º andar nascem em ninhos (provisório)
 
@@ -72,5 +84,6 @@ Felucca, Trammel, Ilshenar, Malas e os outros não existem no jogo: ele terá um
 
 1. Manifesto de 2048×2048 com 25 câmaras, 40 passagens e as chegadas nos cantos: feito com este RFC.
 2. O andar sintetizado na faceta 1, no shard e nos arquivos que `--export-maps` escreve para o cliente, com o monumento, as chegadas, as descidas, os veios do RFC-0044 e as criaturas no Salão do Monumento, e a cidadela à parte: feito (`floor1::map`). Num shard que joga o Labirinto, as portas, cidades, músicas e o clima fixo de Britannia não existem. Cada ciclo cava a caverna de novo (RFC-0040 §3): as câmaras ficam, os túneis mudam. O comando que abre o ciclo grava a semente, e o replay cava a mesma. Num shard que não envia o chão aos clientes (`live_map = false`) ela não muda, porque eles andam nos arquivos que `--export-maps` escreveu. Um mundo salvo antes disto no meio de um ciclo guarda as posições do mapa antigo: quem estava no 1º andar acorda no vazio, e o monumento e as descidas ficam fora de alcance até a expulsão daquele ciclo (no máximo 2 h). O ciclo seguinte põe tudo no lugar novo. O eco do ciclo anterior (RFC-0040 §3) são carniçais a mais na câmara mais próxima de onde cada explorador morreu de vez: três por morte, no máximo doze por câmara, só no ciclo seguinte (provisório). Os túneis não leem o eco, porque a semente nova já os sorteia; flores-cadáver, variantes abissais e Fendas mais prováveis ainda faltam.
-3. As chegadas nos quatro cantos, os ninhos do §3 e os veios pela caverna: feito (`cavern.rs`, que lê os lugares do manifesto). As duas descidas continuam no Salão do Monumento: quantas são e onde ficam é pergunta para o dono (#328), e o manifesto já tem lugares para elas nos ninhos grandes.
+3. As chegadas nos quatro cantos, os ninhos do §3 e os veios pela caverna: feito (`cavern.rs`, que lê os lugares do manifesto). As descidas ficavam no Salão do Monumento até o item 5.
 4. Recusar no `uo-ecsr` um portal `Descent` cujo destino não seja um andar do Labirinto (invariante 3). As descidas existem desde o #331 (`floor2.rs`) e só levam ao 2º andar.
+5. O 2º andar do §2: o manifesto e o gerador de chão aberto (`uo_data::dungeon::OpenFloor`), o andar na faceta 2 no lugar do chão emprestado e as descidas e chegadas por região (`wilds.rs`): feito. A forma do andar vem da semente do shard e ainda não muda a cada ciclo, como o RFC-0040 §3 pede. Faltam as criaturas.
