@@ -755,9 +755,19 @@ impl ShardState {
             }
             _ => None,
         };
-        // The blow may break it, and whatever is where it lands.
+        // The blow may break it, and whatever is where it lands, which may be short of a wall.
         let mut breakable = match action {
-            PhysicalAction::Throw { .. } => self.perishables(),
+            PhysicalAction::Throw { target, dest } => self.noted(|world| {
+                let mut struck = vec![target];
+                let terrain = self.config.terrain.as_deref();
+                if let Some(thrower) = &stood
+                    && let Ok(lands) = clamp_throw_dest(world, terrain, actor, target, dest)
+                {
+                    let there = world.grid();
+                    struck.extend(there.entities_in_range(thrower.facet, lands, 0));
+                }
+                world.matter_in(struck)
+            }),
             _ => Vec::new(),
         };
         let actor_session = self.serial_to_session.get(&actor).copied();

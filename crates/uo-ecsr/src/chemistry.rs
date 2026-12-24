@@ -12,8 +12,8 @@ use uo_types::{Facet, Point3D, Serial};
 
 use crate::components::{
     AMBIENT_TEMPERATURE_C, Body, ContainedIn, EquippedBy, Hue, MATERIAL_SCALE_MAX, MarkKind,
-    MaterialProps, MaterialState, Name, PlayerCharacter, Position, StimulusKind, TerrainMark,
-    Weight,
+    MaterialProps, MaterialState, MobileTag, Name, PlayerCharacter, Position, StimulusKind,
+    TerrainMark, Weight,
 };
 use crate::fact::ComponentKind;
 use crate::snapshot::{RelationKind, SnapshotComponent};
@@ -37,6 +37,9 @@ const IGNITION_SCORE_THRESHOLD: u32 = 90;
 /// Minimum `MiasmaResidue` mark intensity required to spread to cardinal neighbor tiles.
 const MIASMA_SPREAD_MIN_INTENSITY: u16 = 350;
 
+/// Minimum `MiasmaResidue` mark intensity that eats into what lies in it.
+const MIASMA_BITE_MIN_INTENSITY: u16 = 200;
+
 /// Summary metrics returned by [`EcsrWorld::apply_stimulus`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct StimulusReport {
@@ -59,7 +62,7 @@ pub struct StimulusReport {
 /// Summary metrics returned by [`EcsrWorld::step_chemistry`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ChemistryStepReport {
-    /// Material entities stepped.
+    /// Material entities stepped: only those that a step can change.
     pub entities_stepped: usize,
     /// New ignitions caused by radiant heat or burning containers.
     pub ignitions: usize,
@@ -549,29 +552,125 @@ impl EcsrWorld {
         active
     }
 
-    /// Every entity with a [`MaterialState`], sorted by serial.
-    fn material_entities(&self) -> Vec<Serial> {
-        let mut serials = Vec::new();
-        self.queries
-            .active_chemistry
-            .each(|(s, _)| serials.push(s.0));
-        serials.sort_unstable();
-        serials.dedup();
-        serials
+    /// The matter that [`Self::step_chemistry`] can change by itself, sorted by serial: what
+    /// burns, is hotter or colder than the air, is wet or has no integrity left, and what lies in
+    /// miasma. Other matter changes only when the heat of something that burns reaches it. What a
+    /// ridden mount carries is out of any miasma, for the mount is nowhere on the map.
+    fn restless_matter(&self) -> Vec<Serial> {
+        let mut restless = self.matter_in_miasma();
+        self.queries.active_chemistry.each(|(s, state)| {
+            if state.ignited
+                || state.temperature != AMBIENT_TEMPERATURE_C
+                || state.wetness > 0
+                || state.integrity == 0
+            {
+                restless.push(s.0);
+            }
+        });
+        restless.sort_unstable();
+        restless.dedup();
+        restless
     }
 
-    /// Everything [`Self::step_chemistry`] can take out of the world, sorted by serial: what has
-    /// a [`MaterialState`], and the [`TerrainMark`]s that fade. What lies in a container is not
+    /// The matter in miasma that eats into it, sorted by serial.
+    fn matter_in_miasma(&self) -> Vec<Serial> {
+        let mut clouds = Vec::new();
+        self.queries.terrain_marks.each(|(s, mark, pos)| {
+            if mark.mark_kind == MarkKind::MiasmaResidue
+                && mark.intensity >= MIASMA_BITE_MIN_INTENSITY
+            {
+                clouds.push((s.0, pos.0));
+            }
+        });
+        if clouds.is_empty() {
+            return Vec::new();
+        }
+        let mut tiles = BTreeSet::new();
+        let mut roots = Vec::new();
+        for (cloud, pos) in clouds {
+            let Some(facet) = self
+                .by_serial
+                .get(&cloud)
+                .and_then(|&id| self.facet_of_entity(id))
+            else {
+                continue;
+            };
+            if tiles.insert((facet, pos.x, pos.y)) {
+                roots.extend(self.grid.entities_in_range(facet, pos, 0));
+            }
+        }
+        // Whoever is logged out is off the grid, with its gear still where it was left.
+        let mut away = Vec::new();
+        self.queries.characters.each(|(s, character)| {
+            if !character.online {
+                away.push(s.0);
+            }
+        });
+        away.retain(|&character| {
+            self.resolve_tile_of(character)
+                .is_some_and(|(facet, pos)| tiles.contains(&(facet, pos.x, pos.y)))
+        });
+        roots.extend(away);
+        self.matter_in(roots)
+    }
+
+    /// Those of `roots` that are made of some material, and everything that is in or on any of
+    /// them, however deep, sorted by serial.
+    #[must_use]
+    pub fn matter_in(&self, roots: Vec<Serial>) -> Vec<Serial> {
+        let mut left = roots;
+        let mut seen = BTreeSet::new();
+        let mut matter = Vec::new();
+        while let Some(serial) = left.pop() {
+            let Some(&id) = self.by_serial.get(&serial) else {
+                continue;
+            };
+            if !seen.insert(serial) {
+                continue;
+            }
+            let view = self.world.entity_from_id(id);
+            if view.try_get::<&MaterialProps>(|_| ()).is_some() {
+                matter.push(serial);
+            }
+            left.extend(self.items_in_container(serial).unwrap_or_default());
+            if view.has(MobileTag::id()) {
+                let worn = self.equipped_items(serial).unwrap_or_default();
+                left.extend(worn.into_iter().map(|(item, _)| item));
+            }
+        }
+        matter.sort_unstable();
+        matter
+    }
+
+    /// Everything the next [`Self::step_chemistry`] can take out of the world, sorted by serial:
+    /// what burns, has no integrity left or lies in miasma, what is within reach of the heat of
+    /// something that burns, and the [`TerrainMark`]s that fade. What lies in a container is not
     /// destroyed with it: it goes to the container that one lay in, or to the ground.
     #[must_use]
     pub fn perishables(&self) -> Vec<Serial> {
-        let mut serials = self.material_entities();
+        let mut serials = self.matter_in_miasma();
+        let mut burning = Vec::new();
+        self.queries.active_chemistry.each(|(s, state)| {
+            if state.ignited {
+                burning.push(s.0);
+            } else if state.integrity == 0 {
+                serials.push(s.0);
+            }
+        });
+        let heated = burning
+            .iter()
+            .filter_map(|&source| self.resolve_tile_of(source))
+            .flat_map(|(facet, pos)| self.grid.entities_in_range(facet, pos, 1))
+            .collect();
+        serials.extend(self.matter_in(heated));
+        serials.append(&mut burning);
         self.queries.terrain_marks.each(|(s, mark, _)| {
             if mark.decay_ticks > 0 {
                 serials.push(s.0);
             }
         });
         serials.sort_unstable();
+        serials.dedup();
         serials
     }
 
@@ -741,15 +840,23 @@ impl EcsrWorld {
 
     /// Advances all active material entities and terrain marks by one deterministic tick.
     pub fn step_chemistry(&mut self, tick: u64) -> Result<ChemistryStepReport, EcsrError> {
+        let restless = self.restless_matter();
+        self.step_matter(&restless, tick)
+    }
+
+    /// [`Self::step_chemistry`] over the given `matter`, sorted by serial.
+    fn step_matter(
+        &mut self,
+        matter: &[Serial],
+        tick: u64,
+    ) -> Result<ChemistryStepReport, EcsrError> {
         let mut report = ChemistryStepReport::default();
 
-        // 1. Collect all material entities in deterministic Serial order.
-        let material_serials = self.material_entities();
-
+        // 1. Step each entity in deterministic Serial order.
         let mut radiant_sources: Vec<(Serial, Facet, Point3D, u32)> = Vec::new();
         let mut destroyed: Vec<Serial> = Vec::new();
 
-        for &serial in &material_serials {
+        for &serial in matter {
             let Some(&id) = self.by_serial.get(&serial) else {
                 continue;
             };
@@ -818,7 +925,7 @@ impl EcsrWorld {
             }
 
             // Local MiasmaResidue mark corrosion & uptake (attenuated by container shielding & salt).
-            if tile_marks.miasma >= 200 {
+            if tile_marks.miasma >= MIASMA_BITE_MIN_INTENSITY {
                 let salt_shield = u32::from(tile_marks.salt_line.min(800));
                 let miasma_eff = attenuate_by_shield(u32::from(tile_marks.miasma), shield)
                     * (1000 - salt_shield)
@@ -1605,3 +1712,6 @@ const fn attenuate_by_shield(intensity: u32, shield: u32) -> u32 {
     let clamped = if shield > 1000 { 1000 } else { shield };
     (intensity * (1000 - clamped)) / 1000
 }
+
+#[cfg(test)]
+mod tests;
