@@ -25,6 +25,7 @@ use uo_ecsr::{
 };
 use uo_types::{Facet, Point3D, Serial};
 
+use crate::bestiary::Page;
 use crate::creatures::{self, CreatureSpawn, MAX_SPAWNS_PER_TICK};
 use crate::floor1::{ESSENCE_FADE_TICKS, FLOOR1_HOME};
 use crate::items::ItemType;
@@ -66,6 +67,7 @@ const _: () = assert!((KNIGHTS as usize) < MAX_SPAWNS_PER_TICK);
 const BLOOD_HUE: u16 = 0x0021;
 /// The guardian's essence.
 pub(crate) const GUARDIAN_ESSENCE: &str = "Essence_Castellan_Red";
+const GUARDIAN_GRADE: u8 = 7;
 /// Mithril ore in the Castellan's corpse, fewest and most (provisional, 2026-12-23): the only
 /// mithril of Rafdonia, which no vein holds ([`crate::veins`]).
 pub(crate) const GUARDIAN_MITHRIL: [u16; 2] = [2, 4];
@@ -142,6 +144,22 @@ pub(crate) fn citadel_rules(facet: Facet) -> [CreatureSpawn; 2] {
             }],
         ),
     ]
+}
+
+/// What the bestiary says of the Castellan, whose essence is [`GUARDIAN_ESSENCE`]. Its knights
+/// leave none, and have no page.
+pub(crate) fn page(essence: &str) -> Option<Page> {
+    let rules = citadel_rules(Facet::Trammel);
+    let guardian = rules.iter().find(|rule| rule.name == GUARDIAN)?;
+    let stats = guardian.stats.as_ref()?;
+    (essence == GUARDIAN_ESSENCE).then(|| Page {
+        name: guardian.name.clone(),
+        grade: GUARDIAN_GRADE,
+        color: EssenceColor::Red,
+        hits: stats.hits,
+        damage: [stats.damage.min, stats.damage.max],
+        stones: [0, 0],
+    })
 }
 
 /// Whether `creature` is one the citadel raised: its home is there, whatever its name.
@@ -283,8 +301,13 @@ impl ShardState {
 
     /// `creature` died as `fallen` stood, whatever killed it: if it was the Castellan, its
     /// Guardian Essence lies where it fell, the rift closes and the way out opens. A namesake is
-    /// none.
-    pub(crate) async fn guardian_fell(&mut self, creature: &Creature, fallen: &MobileSnapshot) {
+    /// none. The kill counts for `killer`, if known.
+    pub(crate) async fn guardian_fell(
+        &mut self,
+        creature: &Creature,
+        fallen: &MobileSnapshot,
+        killer: Option<Serial>,
+    ) {
         if !of_the_citadel(creature) || fallen.name != GUARDIAN {
             return;
         }
@@ -292,7 +315,7 @@ impl ShardState {
             let _ = self.apply_command(GameCommand::DefineEssence {
                 name: GUARDIAN_ESSENCE.to_string(),
                 props: EssenceProps {
-                    grade: 7,
+                    grade: GUARDIAN_GRADE,
                     color: EssenceColor::Red,
                     is_guardian: true,
                     passive_id: 0,
@@ -302,6 +325,10 @@ impl ShardState {
                 graphic: 0x1F1C,
                 hue: BLOOD_HUE,
             });
+        }
+        if let Some(killer) = killer {
+            self.count_kill(killer, GUARDIAN, GUARDIAN_ESSENCE, GUARDIAN_GRADE)
+                .await;
         }
         if let Ok(Some(essence)) = self.apply_command(GameCommand::SpawnEssenceDrop {
             prefab: GUARDIAN_ESSENCE.to_string(),

@@ -9,6 +9,7 @@ mod documents;
 mod drag;
 mod economy;
 mod entities;
+mod epitaphs;
 mod essences;
 mod explorers;
 mod grapple;
@@ -692,7 +693,7 @@ pub struct GroundItemSnapshot {
 /// Components only an instance can have, never a prefab: where it is, who plays it, how
 /// many units its stack holds, dynamic material state, ground marks, and entity-specific
 /// claim/seal records.
-const INSTANCE_ONLY: [ComponentKind; 28] = [
+const INSTANCE_ONLY: [ComponentKind; 29] = [
     ComponentKind::Position,
     ComponentKind::EquipSlot,
     ComponentKind::LiftOrigin,
@@ -713,6 +714,7 @@ const INSTANCE_ONLY: [ComponentKind; 28] = [
     ComponentKind::ExplorerProgress,
     ComponentKind::Downed,
     ComponentKind::Permadead,
+    ComponentKind::Epitaph,
     ComponentKind::ExecuteCooldown,
     ComponentKind::LabyrinthCycle,
     ComponentKind::PortalGate,

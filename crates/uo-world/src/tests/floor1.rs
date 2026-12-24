@@ -166,7 +166,7 @@ pub(super) fn replays(state: &ShardState) -> Result<usize, String> {
     let db = state.db.as_ref().ok_or("a database")?;
     let source = db.load_replay().map_err(|e| e.to_string())?;
     let rules = CommandRules {
-        terrain: None,
+        terrain: state.config.terrain.as_deref(),
         spawn: state.config.spawn,
         tick: 0,
     };

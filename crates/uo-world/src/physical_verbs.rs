@@ -552,6 +552,7 @@ impl ShardState {
         self.show_arrival(session, actor, Some(from), in_view_before, items_before)
             .await;
         self.reveal(actor).await;
+        self.step_is_heard(actor, true);
         if let Some(gate) = moongates::at(landed.facet, landed.pos) {
             self.open_moongate(session, gate).await;
         }
