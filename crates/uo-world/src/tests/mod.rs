@@ -15,6 +15,7 @@ mod filling;
 mod floor1;
 mod floor2;
 mod fragment;
+mod grapple;
 mod healing;
 mod hurry;
 mod inn_temple;

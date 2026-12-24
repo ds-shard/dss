@@ -204,6 +204,7 @@ impl EcsrWorld {
         if self.mount_of(mobile).is_some() {
             self.dismount(mobile)?;
         }
+        self.end_holds_of(mobile);
         let fallen = self.mobile_snapshot(mobile)?;
         if self.held_item(mobile).is_some() {
             self.rollback_held_item(mobile)?;
