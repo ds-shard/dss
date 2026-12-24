@@ -6,8 +6,9 @@
 use super::portals::{ANN, arrivals, both_below, pet_left_at, plaza, run, sent};
 use super::*;
 use crate::command::CommandRules;
-use crate::floor2::{DESCENTS_OPEN, FLOOR2_HOME, WAYS_DOWN};
+use crate::floor2::DESCENTS_OPEN;
 use crate::replay::replay;
+use crate::{cavern, wilds};
 use uo_ecsr::PortalKind;
 
 /// The ways down standing now, with whether each is open.
@@ -31,7 +32,11 @@ async fn an_explorer_goes_down_to_the_second_floor_and_is_cast_back_an_hour_late
     );
     let (_, cycle) = state.world.active_cycle().ok_or("a cycle")?;
     let ways = standing_ways(&state);
-    assert_eq!(ways.len(), 2, "two ways down stand with the cycle");
+    assert_eq!(
+        ways.len(),
+        4,
+        "a way down to each region stands with the cycle"
+    );
     assert!(
         ways.iter().all(|(_, open)| !open),
         "closed for the first hour"
@@ -76,13 +81,14 @@ async fn an_explorer_goes_down_to_the_second_floor_and_is_cast_back_an_hour_late
         .mobile_snapshot(ann)
         .map_err(|e| e.to_string())?;
     assert_eq!(below.facet, second);
+    let landing = wilds::landing(ground.pos, cycle.start_tick, ann).ok_or("a landing")?;
     assert!(
-        below.pos.x.abs_diff(FLOOR2_HOME.x) <= 8 && below.pos.y.abs_diff(FLOOR2_HOME.y) <= 8,
-        "near the floor's home: {:?}",
+        below.pos.chebyshev_distance(landing) <= 8,
+        "by the landing of the region that way leads to: {:?}",
         below.pos
     );
     // Its master is cast out of the first floor, an hour before the second closes.
-    let left = pet_left_at(&mut state, bob, second, FLOOR2_HOME)?;
+    let left = pet_left_at(&mut state, bob, second, landing)?;
     state.run_tick(0.05).await;
 
     state.tick = cycle.start_tick + uo_ecsr::FLOOR1_EXPULSION_TICKS - 1;
@@ -153,39 +159,43 @@ async fn an_explorer_goes_down_to_the_second_floor_and_is_cast_back_an_hour_late
     Ok(())
 }
 
-/// With a real install (`UO_DATA_DIR`), whoever takes a way down can walk from wherever it may
-/// arrive to the second floor's home.
+/// Whoever takes a way down can walk from wherever it may arrive to the middle of that landing,
+/// in all four regions.
 #[test]
-fn every_arrival_on_the_second_floor_can_be_left_on_a_real_install() -> Result<(), String> {
+fn every_arrival_on_the_second_floor_can_be_left() -> Result<(), String> {
     use crate::portals::ARRIVAL_SPREAD;
-    let Some(dir) = std::env::var_os("UO_DATA_DIR") else {
-        eprintln!("UO_DATA_DIR not set; skipping the second floor's ground");
-        return Ok(());
-    };
-    let (terrain, _) =
-        crate::open_rafdonia(std::path::Path::new(&dir), 42).map_err(|e| e.to_string())?;
     let floor = uo_ecsr::floor_facet(2).ok_or("floor 2")?;
-    let Point3D { x, y, z } = FLOOR2_HOME;
-    let ground = terrain.walk_height(floor, x, y, z);
-    assert_eq!(ground.map_err(|e| e.to_string())?, Some(z));
-    let (drawn, stuck) = arrivals(&terrain, floor, FLOOR2_HOME, ARRIVAL_SPREAD)?;
-    assert_eq!(stuck, [], "of {drawn} tiles, these cannot be left");
-    assert!(drawn > 50, "only {drawn} tiles to arrive on");
+    for terrain in floor_lands()? {
+        for landing in wilds::landings() {
+            let ground = terrain.walk_height(floor, landing.x, landing.y, landing.z);
+            assert_eq!(ground.map_err(|e| e.to_string())?, Some(landing.z));
+            let (drawn, stuck) = arrivals(&terrain, floor, landing, ARRIVAL_SPREAD)?;
+            assert_eq!(
+                stuck,
+                [],
+                "of {drawn} tiles by {landing:?}, these cannot be left"
+            );
+            assert_eq!(drawn, 17 * 17, "nothing stands on a landing");
+        }
+    }
     Ok(())
 }
 
-/// The ways down can be walked to from the first floor's home.
+/// Wherever a cycle draws the ways down, there is floor to stand on them, and to step off. The
+/// synthesis of the cavern checks that each nest can be walked to (RFC-0040 §2).
 #[test]
-fn the_ways_down_can_be_walked_to() -> Result<(), String> {
-    use crate::floor1::FLOOR1_HOME;
+fn the_ways_down_stand_on_the_floor_of_a_nest() -> Result<(), String> {
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
-    for terrain in floor1_lands()? {
-        for way in WAYS_DOWN {
-            let ground = terrain.walk_height(floor, way.x, way.y, way.z);
-            assert_eq!(ground.map_err(|e| e.to_string())?, Some(way.z), "{way:?}");
-            let path = terrain.find_path(floor, FLOOR1_HOME, way, 10_000);
-            let path = path.map_err(|e| e.to_string())?;
-            assert!(path.is_some(), "a way to {way:?}");
+    let nests: Vec<Point3D> = cavern::lodes().iter().map(|nest| nest.middle).collect();
+    for terrain in floor_lands()? {
+        for start_tick in 0..40 {
+            for way in wilds::ways_down(start_tick) {
+                assert!(nests.contains(&way), "{way:?}");
+                let ground = terrain.walk_height(floor, way.x, way.y, way.z);
+                assert_eq!(ground.map_err(|e| e.to_string())?, Some(way.z), "{way:?}");
+                let (drawn, stuck) = arrivals(&terrain, floor, way, 2)?;
+                assert_eq!((drawn, stuck), (25, Vec::new()), "around {way:?}");
+            }
         }
     }
     Ok(())

@@ -84,7 +84,7 @@ const HERDS: [Herd; 5] = [
 /// The spawn rules of Rafdonia's tamable herds, on facet 0. A side of the city whose ring the
 /// search does not reach gets no herd.
 #[must_use]
-pub fn rafdonia_fauna(island: &RafdoniaTerrain) -> Vec<CreatureSpawn> {
+pub(crate) fn rafdonia_fauna(island: &RafdoniaTerrain) -> Vec<CreatureSpawn> {
     let plaza = island.plaza();
     HERDS
         .iter()

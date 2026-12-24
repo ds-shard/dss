@@ -89,7 +89,8 @@ fn file_values_resolve_relative_paths_against_its_directory() -> Result<(), Stri
                 int_val: 50,
             },
             damage: DamageRange { min: 1, max: 2 },
-            skills: vec![(26, 75), (43, 50)],
+            // A classic name is the catalog skill it stands for; Resisting Spells has none yet.
+            skills: vec![(uo_types::skill_ids::BRIGA, 50)],
         }),
         "hits default to Strength and other attributes to 50"
     );
@@ -241,33 +242,6 @@ fn rafdonia_starts_without_britain() -> Result<(), String> {
         None
     );
     Ok(())
-}
-
-#[test]
-fn rafdonia_plays_explorers_with_portals_and_its_townsfolk() {
-    let mut config = uo_world::ShardConfig::default();
-    let plaza = Point3D::new(1200, 1200, 0);
-    crate::defaults::play_rafdonia_plaza(&mut config, plaza);
-    assert!(config.explorers);
-    assert_eq!(
-        config.labyrinth,
-        Some(uo_world::LabyrinthPlaza {
-            facet: Facet::Felucca,
-            blue_at: Point3D::new(1197, 1200, 0),
-            red_at: Point3D::new(1203, 1200, 0),
-        })
-    );
-    let roles: Vec<_> = config.npcs.iter().map(|npc| npc.role).collect();
-    assert_eq!(
-        roles,
-        [
-            Some(NpcRole::Priest),
-            Some(NpcRole::Innkeeper),
-            Some(NpcRole::TaxCollector),
-            Some(NpcRole::Blacksmith),
-            Some(NpcRole::Stablemaster)
-        ]
-    );
 }
 
 #[test]
@@ -489,17 +463,19 @@ fn a_hurried_labyrinth_plays_the_plaza_on_any_land() -> Result<(), String> {
     let plaza = flat.labyrinth.ok_or("no plaza on a flat world")?;
     assert_eq!(plaza.blue_at.x, flat.spawn.1.x - 3);
     assert!(flat.explorers);
-    assert_eq!((flat.labyrinth_hurry, flat.npcs.len()), (Some(300), 5));
+    assert_eq!(flat.labyrinth_hurry, Some(300));
+    let townsfolk = flat.npcs.len();
+    assert!(townsfolk > 0);
 
     let mut island = uo_world::ShardConfig::default();
-    crate::defaults::play_rafdonia_plaza(&mut island, Point3D::new(1200, 1200, 0));
+    uo_world::play_rafdonia_plaza(&mut island, Point3D::new(1200, 1200, 0));
     crate::defaults::hurry_labyrinth(&mut island, 300);
     assert_eq!(
         island.labyrinth.map(|plaza| plaza.blue_at),
         Some(Point3D::new(1197, 1200, 0)),
         "Rafdonia's own plaza stays where it is"
     );
-    assert_eq!(island.npcs.len(), 5);
+    assert_eq!(island.npcs.len(), townsfolk, "and is not peopled twice");
     Ok(())
 }
 

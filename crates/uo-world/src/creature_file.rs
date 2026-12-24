@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
-use uo_types::{Facet, Point3D, SKILL_CAP, skill_id};
+use uo_types::{Facet, Point3D, SKILL_CAP, skill_id, skill_ids};
 
 use crate::{CreatureSpawn, CreatureStats, DamageRange, Loot, Stats, Temper};
 
@@ -202,8 +202,14 @@ impl CreatureFile {
         }
         let mut skills = Vec::with_capacity(self.skills.len());
         for (name, &points) in &self.skills {
-            let skill = skill_id(name)
-                .ok_or_else(|| format!("creatures {:?}: unknown skill {name:?}", self.name))?;
+            // A catalog slug, or a classic skill's name for the catalog skill it stands for
+            // (RFC-0046). A classic skill the catalog has no stand-in for is left out.
+            let skill = match crate::skills_catalog::SkillCatalog::embedded().by_slug(name) {
+                Some(def) => Some(def.id),
+                None => skill_id(name)
+                    .map(skill_ids::from_legacy)
+                    .ok_or_else(|| format!("creatures {:?}: unknown skill {name:?}", self.name))?,
+            };
             let tenths = (points * 10.0).round();
             if !(0.0..=f64::from(SKILL_CAP)).contains(&tenths) {
                 return Err(format!(
@@ -212,8 +218,16 @@ impl CreatureFile {
                     SKILL_CAP / 10
                 ));
             }
+            let Some(skill) = skill else {
+                tracing::warn!(
+                    creatures = %self.name,
+                    skill = %name,
+                    "classic skill with no catalog skill left out"
+                );
+                continue;
+            };
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            skills.push((u16::from(skill), tenths as u16));
+            skills.push((skill, tenths as u16));
         }
         skills.sort_unstable();
         skills.dedup_by_key(|(skill, _)| *skill);

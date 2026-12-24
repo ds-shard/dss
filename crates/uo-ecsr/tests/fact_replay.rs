@@ -190,7 +190,8 @@ fn step(
             w.set_character_online(mobile, online).is_ok() && changes
         }
         18 => {
-            let skill = u16::try_from(rng.below(300)).unwrap_or(0);
+            // Skill ids past the catalog (261) are refused.
+            let skill = u16::try_from(rng.below(264)).unwrap_or(0);
             let lock = rng.pick(&SkillLock::ALL);
             w.set_skill_lock(mobile, skill, lock).is_ok()
         }
@@ -457,7 +458,9 @@ fn step(
             w.resurrect(mobile, hits).is_ok()
         }
         51 => {
-            let skill = u16::try_from(rng.below(300)).unwrap_or(0);
+            // Skill ids past the catalog (261) are refused; a gain the rules turn down
+            // (locked, capped) changes nothing (RFC-0015 phase 2).
+            let skill = u16::try_from(rng.below(264)).unwrap_or(0);
             let amount = rng.pick(&[1u16, 4]);
             let lower = rng.below(2) == 0;
             if rng.below(4) == 0 {
@@ -1072,6 +1075,10 @@ fn skills_and_their_locks_replay() {
     w.set_skills(hero, skills).expect("skills");
     w.set_skill_lock(hero, 25, SkillLock::Locked).expect("lock");
     w.set_skill_lock(hero, 40, SkillLock::Down).expect("lock");
+    assert!(
+        w.set_skill_lock(hero, 262, SkillLock::Up).is_err(),
+        "no skill 262"
+    );
     let item = w.spawn_item("Thing", None, None).expect("item");
     assert!(
         w.set_skill_lock(item, 1, SkillLock::Up).is_err(),
@@ -1098,6 +1105,10 @@ fn skills_and_their_locks_replay() {
     assert!(
         !w.gain_skill(hero, 40, 1, false, 102).expect("down"),
         "set to fall"
+    );
+    assert!(
+        w.gain_skill(hero, 262, 1, false, 103).is_err(),
+        "no skill 262"
     );
     let mut full = w.skills_of(hero).expect("skills");
     for id in 2..8 {

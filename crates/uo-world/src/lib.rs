@@ -47,6 +47,7 @@ mod fragment;
 mod gains;
 mod grapple;
 mod guards;
+mod guide;
 mod harvest;
 mod headless;
 mod healing;
@@ -76,6 +77,7 @@ mod packs;
 mod party;
 mod pets;
 mod physical_verbs;
+mod plaza;
 mod poison;
 mod portals;
 mod regen;
@@ -110,6 +112,7 @@ mod view;
 mod weapons;
 mod weather;
 mod weight;
+mod wilds;
 
 pub use accounts::{SeedAccount, add_account, reset_password};
 pub use boot::ShardHandle;
@@ -120,7 +123,6 @@ pub use command::MAX_MIND_STALENESS_TICKS;
 pub use config::{LabyrinthPlaza, ShardConfig};
 pub use creature_file::CreatureFile;
 pub use creatures::CreatureSpawn;
-pub use fauna::rafdonia_fauna;
 pub use headless::HeadlessShard;
 pub use history::{TimelineStart, WorldAtTick, branches, world_at_tick};
 pub use items::{ItemPlacement, ItemType, is_shards_own_type};
@@ -137,6 +139,7 @@ pub use minds::{
     WakeEntry, WakeMetrics, WakeReason,
 };
 pub use npcs::{NpcRole, NpcSpawn, default_outfit};
+pub use plaza::play_rafdonia_plaza;
 pub use replay::{Divergence, ReplayReport, replay_op_log, replay_op_log_from};
 pub use skills_catalog::{
     DomainDef, SkillAttr, SkillCatalog, SkillCatalogError, SkillDef, SkillDefault, SkillDifficulty,
