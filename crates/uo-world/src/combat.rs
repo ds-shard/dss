@@ -374,7 +374,12 @@ pub(crate) fn hit_chance(world: &EcsrWorld, attacker: Serial, defender: Serial) 
     )
 }
 
-fn hit_chance_with(world: &EcsrWorld, attacker: Serial, defender: Serial, attack_skill: u8) -> u64 {
+fn hit_chance_with(
+    world: &EcsrWorld,
+    attacker: Serial,
+    defender: Serial,
+    attack_skill: u16,
+) -> u64 {
     let attack = skill_of(world, attacker, attack_skill);
     let defend = skill_of(world, defender, weapons::wielded(world, defender).skill);
     let bonus = world.essence_passive_bonus(attacker);
@@ -439,12 +444,11 @@ fn scaled(base: u64, tactics: u64, strength: u16) -> u64 {
 }
 
 /// `mobile`'s base value in skill `id`, in tenths of a point.
-fn skill_of(world: &EcsrWorld, mobile: Serial, id: u8) -> u64 {
+fn skill_of(world: &EcsrWorld, mobile: Serial, id: u16) -> u64 {
     world
         .skills_of(mobile)
         .ok()
-        .and_then(|skills| skills.get(id))
-        .map_or(0, |value| u64::from(value.base))
+        .map_or(0, |skills| u64::from(skills.get(id).base))
 }
 
 /// `mobile`'s strength.
@@ -822,7 +826,7 @@ impl ShardState {
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
-    use uo_ecsr::{Creature, SkillValue, Skills};
+    use uo_ecsr::{Creature, Skills};
     use uo_types::Layer;
 
     fn world_with_two(gap: u16) -> (EcsrWorld, Serial, Serial) {
@@ -979,10 +983,7 @@ mod tests {
 
         // A grandmaster wrestler against a novice almost never misses.
         let mut skills = Skills::default();
-        skills.0[usize::from(weapons::skill::WRESTLING)] = SkillValue {
-            base: 1_000,
-            ..SkillValue::default()
-        };
+        skills.set_base(weapons::skill::WRESTLING, 1_000);
         world.set_skills(a, skills).expect("skills");
         let hits = (0..1_000)
             .filter(|&tick| roll(&world, a, b, &weapons::FISTS, tick).is_some())
@@ -1087,12 +1088,9 @@ mod tests {
             .expect("wield");
     }
 
-    fn train(world: &mut EcsrWorld, mobile: Serial, id: u8, base: u16) {
+    fn train(world: &mut EcsrWorld, mobile: Serial, id: u16, base: u16) {
         let mut skills = world.skills_of(mobile).expect("skills");
-        skills.0[usize::from(id)] = SkillValue {
-            base,
-            ..SkillValue::default()
-        };
+        skills.set_base(id, base);
         world.set_skills(mobile, skills).expect("set skills");
     }
 

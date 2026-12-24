@@ -32,7 +32,7 @@ use uo_ecsr::{
     GameCommand, ItemMade, MATERIAL_SCALE_MAX, MindAction, NewStack, PetOrder, RelationKind,
     SocialRelation, Stats, StimulusKind, TradeSide, UnitsTaken, WorldSnapshot, WornLook,
 };
-use uo_types::{Direction, Facet, Layer, SKILL_COUNT, SkillLock, Stat};
+use uo_types::{Direction, Facet, Layer, SkillLock, Stat};
 
 use crate::WorldDb;
 use crate::branch::active_branch;
@@ -314,7 +314,7 @@ struct CharacterLookJson {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StartingSkillJson {
-    skill: u8,
+    skill: u16,
     base: u16,
 }
 
@@ -323,7 +323,7 @@ struct StartingSkillJson {
 #[serde(deny_unknown_fields)]
 struct SetSkillLockJson {
     mobile: String,
-    skill: u8,
+    skill: u16,
     lock: u8,
     result: String,
 }
@@ -333,9 +333,20 @@ struct SetSkillLockJson {
 #[serde(deny_unknown_fields)]
 struct GainSkillJson {
     mobile: String,
-    skill: u8,
+    skill: u16,
     amount: u16,
     lower: bool,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "skill": 250, "amount": 1, "floor": 700, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DecaySkillJson {
+    mobile: String,
+    skill: u16,
+    amount: u16,
+    floor: u16,
     result: String,
 }
 
@@ -465,14 +476,8 @@ impl CreatureStatsJson {
         let skills = self
             .skills
             .into_iter()
-            .map(|entry| {
-                if usize::from(entry.skill) < SKILL_COUNT {
-                    Ok((entry.skill, entry.base))
-                } else {
-                    Err(format!("unknown skill {}", entry.skill))
-                }
-            })
-            .collect::<Result<_, _>>()?;
+            .map(|entry| (entry.skill, entry.base))
+            .collect();
         Ok(CreatureStats {
             hits: self.hits,
             stats: Stats {
@@ -588,14 +593,8 @@ impl CharacterLookJson {
         let skills = self
             .skills
             .into_iter()
-            .map(|entry| {
-                if usize::from(entry.skill) < SKILL_COUNT {
-                    Ok((entry.skill, entry.base))
-                } else {
-                    Err(format!("unknown skill {}", entry.skill))
-                }
-            })
-            .collect::<Result<_, _>>()?;
+            .map(|entry| (entry.skill, entry.base))
+            .collect();
         Ok(CharacterLook {
             body: self.body,
             hue: self.hue,

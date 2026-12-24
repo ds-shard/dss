@@ -735,15 +735,6 @@ fn malformed_command_rows_are_errors_that_name_the_row() -> Result<(), DbError> 
             "invalid serial",
         ),
         (
-            "104",
-            concat!(
-                r#"{"account":7,"slot":1,"name":"Bo","look":{"body":401,"hue":33770,"#,
-                r#""str":40,"dex":30,"int":20,"worn":[],"skills":[{"skill":58,"base":500}]},"#,
-                r#""result":"ok"}"#
-            ),
-            "unknown skill 58",
-        ),
-        (
             "108",
             r#"{"mobile":"0x00000001","skill":1,"lock":3,"result":"ok"}"#,
             "unknown skill lock 3",

@@ -243,7 +243,7 @@ pub(super) fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(BodyScale);
     owned!(NarrowPassage);
     if view.owns(<Skills>::id())
-        && let Some(value) = view.try_get::<&Skills>(|c| *c)
+        && let Some(value) = view.try_get::<&Skills>(|c| c.clone())
     {
         out.push(SnapshotComponent::Skills(Box::new(value)));
     }

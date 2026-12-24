@@ -380,6 +380,18 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
             lower: *lower,
             result,
         }),
+        GameCommand::DecaySkill {
+            mobile,
+            skill,
+            amount,
+            floor,
+        } => serde_json::to_vec(&DecaySkillJson {
+            mobile: mobile.to_string(),
+            skill: *skill,
+            amount: *amount,
+            floor: *floor,
+            result,
+        }),
         GameCommand::SetStatLock { mobile, stat, lock } => serde_json::to_vec(&SetStatLockJson {
             mobile: mobile.to_string(),
             stat: stat.to_wire(),

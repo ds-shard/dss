@@ -7,6 +7,7 @@ use uo_net::SessionId;
 use uo_protocol::{ServerPacket, SkillEntry, StatusDetails, StatusRequest};
 use uo_types::{SKILL_CAP, SKILL_COUNT, STAT_CAP, Serial, SkillLock, Stat};
 
+use crate::skills_catalog::SkillCatalog;
 use crate::state::ShardState;
 use crate::view::notoriety_hue;
 use crate::{armor, combat, gains, weight};
@@ -29,7 +30,7 @@ impl ShardState {
     pub(crate) async fn use_skill(
         &mut self,
         mobile: Serial,
-        skill: u8,
+        skill: u16,
         difficulty: gains::Difficulty,
     ) -> bool {
         let used = gains::check(&self.world, mobile, skill, difficulty, self.tick);
@@ -39,12 +40,14 @@ impl ShardState {
                 && let Some(&session) = self.serial_to_session.get(&mobile)
             {
                 let after = self.world.skills_of(mobile).unwrap_or_default();
-                for (id, (was, now)) in (0_u16..).zip(before.0.iter().zip(&after.0)) {
-                    if was != now {
+                let legacy_count = u16::try_from(SKILL_COUNT).unwrap_or(58);
+                for id in 0..legacy_count {
+                    let now = after.get(id);
+                    if before.get(id) != now {
                         self.send_packet(
                             session,
                             ServerPacket::SkillUpdate {
-                                skill: skill_entry(id, *now),
+                                skill: skill_entry(id, now),
                             },
                         )
                         .await;
@@ -63,6 +66,45 @@ impl ShardState {
             }
         }
         used.success
+    }
+
+    /// Periodic mastery decay check for online players (RFC-0046). Emits logged
+    /// [`GameCommand::DecaySkill`] commands and sends legacy `0x3A` deltas for ids `< 58`.
+    pub(crate) async fn run_skill_decay(&mut self) {
+        if self.tick == 0 || !self.tick.is_multiple_of(gains::SKILL_DECAY_CHECK_INTERVAL) {
+            return;
+        }
+        let floor = SkillCatalog::embedded().decay_floor_tenths();
+        let mut players: Vec<Serial> = self.session_to_serial.values().copied().collect();
+        players.sort_unstable();
+        for mobile in players {
+            let commands = gains::plan_skill_decay(
+                &self.world,
+                mobile,
+                self.tick,
+                gains::SKILL_DECAY_IDLE_TICKS,
+                floor,
+            );
+            for command in commands {
+                let skill = match command {
+                    GameCommand::DecaySkill { skill, .. } => skill,
+                    _ => continue,
+                };
+                if self.apply_command(command).is_ok()
+                    && usize::from(skill) < SKILL_COUNT
+                    && let Some(&session) = self.serial_to_session.get(&mobile)
+                    && let Ok(skills) = self.world.skills_of(mobile)
+                {
+                    self.send_packet(
+                        session,
+                        ServerPacket::SkillUpdate {
+                            skill: skill_entry(skill, skills.get(skill)),
+                        },
+                    )
+                    .await;
+                }
+            }
+        }
     }
 
     /// `0x34`: the client asks for a mobile's status or skills. Only the player's own skills
@@ -90,11 +132,9 @@ impl ShardState {
         let Ok(skills) = self.world.skills_of(own) else {
             return;
         };
-        let skills = skills
-            .0
-            .iter()
-            .zip(0u16..)
-            .map(|(value, id)| skill_entry(id, *value))
+        let legacy_count = u16::try_from(SKILL_COUNT).unwrap_or(58);
+        let skills = (0..legacy_count)
+            .map(|id| skill_entry(id, skills.get(id)))
             .collect();
         self.send_packet(session, ServerPacket::SkillList { skills })
             .await;
@@ -234,16 +274,13 @@ impl ShardState {
         let Some(&mobile) = self.session_to_serial.get(&session) else {
             return;
         };
-        let Some(skill) = u8::try_from(skill)
-            .ok()
-            .filter(|&id| usize::from(id) < SKILL_COUNT)
-        else {
+        if SkillCatalog::embedded().get(skill).is_none() {
             warn!(
                 ?session,
                 skill, "0x3A lock change for an unknown skill ignored"
             );
             return;
-        };
+        }
         if self
             .apply_command(GameCommand::SetSkillLock {
                 mobile,
@@ -254,18 +291,19 @@ impl ShardState {
         {
             return;
         }
+        if usize::from(skill) >= SKILL_COUNT {
+            return;
+        }
         let Ok(skills) = self.world.skills_of(mobile) else {
             return;
         };
-        if let Some(value) = skills.get(skill) {
-            self.send_packet(
-                session,
-                ServerPacket::SkillUpdate {
-                    skill: skill_entry(u16::from(skill), value),
-                },
-            )
-            .await;
-        }
+        self.send_packet(
+            session,
+            ServerPacket::SkillUpdate {
+                skill: skill_entry(skill, skills.get(skill)),
+            },
+        )
+        .await;
     }
 }
 

@@ -437,7 +437,7 @@ async fn a_hider_vanishes_and_shows_itself_again() -> Result<(), String> {
         .get(&watcher_session)
         .ok_or("the watcher is in the world")?;
     let mut skills = state.world.skills_of(hider).map_err(|e| e.to_string())?;
-    skills.0[usize::from(crate::hiding::HIDING)].base = 1000;
+    skills.set_base(crate::hiding::HIDING, 1000);
     state
         .world
         .set_skills(hider, skills)

@@ -1,10 +1,12 @@
 //! Flecs v4 components and Entity-Entity relationship markers for `notatree-uo`.
 
+use std::collections::BTreeMap;
+
 use flecs_ecs::prelude::*;
 use uo_types::{
     BODY_SCALE_DEFAULT, BODY_SCALE_GIANT_THRESHOLD, BODY_SCALE_MAX, BODY_SCALE_MIN,
-    BODY_SCALE_TINY_THRESHOLD, Direction, Facet, Layer, Notoriety, Point3D, SKILL_CAP, SKILL_COUNT,
-    SKILL_TOTAL_CAP, STAT_CAP, STAT_FLOOR, STAT_MAX, Serial, SkillLock, Stat,
+    BODY_SCALE_TINY_THRESHOLD, Direction, Facet, Layer, Notoriety, Point3D, SKILL_CAP,
+    SKILL_DECAY_FLOOR, STAT_CAP, STAT_FLOOR, STAT_MAX, Serial, SkillLock, Stat,
 };
 
 /// Per-mobile visual and physical scale percentage (`50..=250`, default `100`; RFC-0041 §1).
@@ -511,13 +513,39 @@ pub struct WarMode {
     pub notoriety: Notoriety,
 }
 
-/// One skill of a mobile: its base value and which way it may move.
+/// One skill of a mobile: its base value, lock arrow, and mastery-decay metadata (RFC-0046).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct SkillValue {
     /// Base value in tenths (`505` is `50.5`), at most [`uo_types::SKILL_CAP`].
     pub base: u16,
     /// Which way the skill may move.
     pub lock: SkillLock,
+    /// Highest base reached above the decay floor (speeds re-learning after decay).
+    pub peak_base: u16,
+    /// Last tick on which the skill was gained or stepped down by decay (`0` if untracked).
+    pub last_used_tick: u64,
+}
+
+impl SkillValue {
+    /// Creates a skill entry with `base` and `lock`, without mastery-decay metadata.
+    #[must_use]
+    pub const fn new(base: u16, lock: SkillLock) -> Self {
+        Self {
+            base,
+            lock,
+            peak_base: 0,
+            last_used_tick: 0,
+        }
+    }
+
+    /// Whether this entry equals the default (`0.0`, `Up`, no peak or timestamp).
+    #[must_use]
+    pub const fn is_default(self) -> bool {
+        self.base == 0
+            && matches!(self.lock, SkillLock::Up)
+            && self.peak_base == 0
+            && self.last_used_tick == 0
+    }
 }
 
 /// The arrows beside Str, Dex and Int in a player's status gump (RFC-0015 §5). A mobile
@@ -540,62 +568,100 @@ impl StatLocks {
     }
 }
 
-/// A mobile's skills, indexed by zero-based skill id (RFC-0015). A mobile without its own
-/// `Skills` has every skill at `0.0`, free to rise.
-#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Skills(pub [SkillValue; SKILL_COUNT]);
-
-impl Default for Skills {
-    fn default() -> Self {
-        Self([SkillValue::default(); SKILL_COUNT])
-    }
-}
+/// A mobile's sparse skills map, keyed by zero-based `u16` skill id (RFC-0046).
+///
+/// Default entries (`0.0`, `Up`, no peak or timestamp) are omitted so RAM and SQLite size
+/// scale with what a mobile actually trained rather than the catalog size.
+#[derive(Component, Debug, Clone, Default, PartialEq, Eq)]
+pub struct Skills(pub BTreeMap<u16, SkillValue>);
 
 impl Skills {
-    /// The skill with zero-based id `skill`, or `None` past the last skill.
+    /// The skill with zero-based id `skill` (default `0.0`/`Up` when absent).
     #[must_use]
-    pub fn get(&self, skill: u8) -> Option<SkillValue> {
-        self.0.get(usize::from(skill)).copied()
+    pub fn get(&self, skill: u16) -> SkillValue {
+        self.0.get(&skill).copied().unwrap_or_default()
+    }
+
+    /// Sets `skill` to `value`, removing default entries to keep storage canonical.
+    pub fn set(&mut self, skill: u16, value: SkillValue) {
+        if value.is_default() {
+            self.0.remove(&skill);
+        } else {
+            self.0.insert(skill, value);
+        }
+    }
+
+    /// Sets only the base value of `skill`, preserving lock and decay metadata.
+    pub fn set_base(&mut self, skill: u16, base: u16) {
+        let mut entry = self.get(skill);
+        entry.base = base;
+        self.set(skill, entry);
+    }
+
+    /// Sets only the lock arrow of `skill`, preserving base and decay metadata.
+    pub fn set_lock(&mut self, skill: u16, lock: SkillLock) {
+        let mut entry = self.get(skill);
+        entry.lock = lock;
+        self.set(skill, entry);
     }
 
     /// Sum of every base value, in tenths.
     #[must_use]
     pub fn total(&self) -> u32 {
-        self.0.iter().map(|s| u32::from(s.base)).sum()
+        self.0.values().map(|s| u32::from(s.base)).sum()
     }
 
-    /// The skills after `skill` gains `amount` tenths from use (RFC-0015 phase 2), or `None`
-    /// when nothing would change.
+    /// The skills after `skill` gains `amount` tenths from use (RFC-0046), or `None` when
+    /// nothing would change.
     ///
-    /// ModernUO's rule: only a skill set to rise and below [`SKILL_CAP`] gains. With `lower`,
-    /// the first other skill set to fall that holds at least `amount` gives it up first. The
-    /// skill then rises, never past [`SKILL_CAP`], while the total is below
-    /// [`SKILL_TOTAL_CAP`]; so at the total cap a skill rises only as far as another falls.
+    /// No global `SKILL_TOTAL_CAP` is enforced; only a skill set to rise and below [`SKILL_CAP`]
+    /// gains. Legacy `lower: true` logs still lower the first other `Down` skill holding at
+    /// least `amount`. Records `peak_base` above [`SKILL_DECAY_FLOOR`] and `last_used_tick`
+    /// when `tick > 0`.
     #[must_use]
-    pub fn gain(&self, skill: u8, amount: u16, lower: bool) -> Option<Self> {
-        let index = usize::from(skill);
-        let value = self.0.get(index)?;
+    pub fn gain(&self, skill: u16, amount: u16, lower: bool, tick: u64) -> Option<Self> {
+        let value = self.get(skill);
         if value.lock != SkillLock::Up || value.base >= SKILL_CAP || amount == 0 {
             return None;
         }
-        let mut next = *self;
+        let mut next = self.clone();
         if lower
-            && let Some(fall) = next
-                .0
-                .iter_mut()
-                .enumerate()
-                .find(|(i, other)| {
-                    *i != index && other.lock == SkillLock::Down && other.base >= amount
-                })
-                .map(|(_, other)| other)
+            && let Some((&other_id, &other)) = next.0.iter().find(|&(other_id, other)| {
+                *other_id != skill && other.lock == SkillLock::Down && other.base >= amount
+            })
         {
-            fall.base -= amount;
+            let mut falling = other;
+            falling.base -= amount;
+            next.set(other_id, falling);
         }
-        if next.total() < SKILL_TOTAL_CAP
-            && let Some(rising) = next.0.get_mut(index)
-        {
-            rising.base = rising.base.saturating_add(amount).min(SKILL_CAP);
+        let mut rising = value;
+        rising.base = value.base.saturating_add(amount).min(SKILL_CAP);
+        if rising.base > SKILL_DECAY_FLOOR || rising.peak_base > 0 {
+            rising.peak_base = rising.peak_base.max(rising.base);
         }
+        if tick > 0 {
+            rising.last_used_tick = tick;
+        }
+        next.set(skill, rising);
+        (next != *self).then_some(next)
+    }
+
+    /// The skills after unused mastery in `skill` softens by up to `amount` tenths down to
+    /// `floor` (RFC-0046), or `None` when nothing would change.
+    #[must_use]
+    pub fn decay(&self, skill: u16, amount: u16, floor: u16, tick: u64) -> Option<Self> {
+        let value = self.get(skill);
+        if amount == 0 || value.base <= floor {
+            return None;
+        }
+        let mut next = self.clone();
+        let mut updated = value;
+        updated.peak_base = updated.peak_base.max(value.base);
+        updated.base = value.base.saturating_sub(amount).max(floor);
+        if tick > 0 {
+            updated.last_used_tick = tick;
+        }
+        next.set(skill, updated);
         (next != *self).then_some(next)
     }
 }
@@ -752,7 +818,7 @@ pub struct CreatureStats {
     /// The damage of its blows.
     pub damage: DamageRange,
     /// Base values in tenths by zero-based skill id, sorted by id; skills left out are `0.0`.
-    pub skills: Vec<(u8, u16)>,
+    pub skills: Vec<(u16, u16)>,
 }
 
 /// How a creature reacts to a player coming near (RFC-0020): its reflex, a rule with no model

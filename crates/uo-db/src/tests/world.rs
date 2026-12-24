@@ -1,7 +1,10 @@
 //! Tests for saving and loading the world snapshot.
 
-use uo_ecsr::{LiftOrigin, RelationKind, RelationTarget, SNAPSHOT_FORMAT_VERSION, WorldSnapshot};
-use uo_types::{Layer, Point3D, Serial};
+use uo_ecsr::{
+    LiftOrigin, RelationKind, RelationTarget, SNAPSHOT_FORMAT_VERSION, SkillValue, Skills,
+    SnapshotComponent, WorldSnapshot,
+};
+use uo_types::{Layer, Point3D, Serial, SkillLock};
 
 use super::{
     ALDRIC, BACKPACK, DAGGER, GOLD, GRISHNAK, LONGSWORD, LOOT, POUCH, TempDir, body, canonicalize,
@@ -630,12 +633,6 @@ fn unknown_uo_types_enum_names_are_rejected() -> Result<(), DbError> {
         (
             "Skills",
             ALDRIC,
-            r#"{"skills": [{"skill": 58, "base": 500, "lock": "Up"}]}"#,
-            "unknown skill 58",
-        ),
-        (
-            "Skills",
-            ALDRIC,
             r#"{"skills": [{"skill": 1, "base": 5, "lock": "Up"}, {"skill": 1, "base": 6, "lock": "Up"}]}"#,
             "skill 1 listed twice",
         ),
@@ -651,6 +648,63 @@ fn unknown_uo_types_enum_names_are_rejected() -> Result<(), DbError> {
         };
         assert!(message.contains(fragment), "{json:?}: {message}");
     }
+    Ok(())
+}
+
+#[test]
+fn sparse_u16_skills_and_decay_metadata_round_trip() -> Result<(), DbError> {
+    let mut world = rich_snapshot();
+    let mut extended = Skills::default();
+    extended.set(
+        250,
+        SkillValue {
+            base: 800,
+            lock: SkillLock::Up,
+            peak_base: 850,
+            last_used_tick: 12_345,
+        },
+    );
+    extended.set(1, SkillValue::new(500, SkillLock::Locked));
+    let aldric = world
+        .entities
+        .iter_mut()
+        .find(|e| e.serial == Serial(ALDRIC))
+        .expect("aldric");
+    aldric
+        .components
+        .retain(|c| !matches!(c, SnapshotComponent::Skills(_)));
+    aldric
+        .components
+        .push(SnapshotComponent::Skills(Box::new(extended)));
+    aldric.components.sort_by_key(SnapshotComponent::type_name);
+    let expected = canonicalize(world.clone());
+
+    let mut db = WorldDb::open_in_memory()?;
+    db.save_world(&world)?;
+    assert_eq!(db.load_world()?.map(canonicalize), Some(expected));
+
+    // Legacy RFC-0015 JSON without peak_base/last_used_tick still decodes cleanly.
+    plant_component_json(
+        &db,
+        ALDRIC,
+        "Skills",
+        r#"{"skills":[{"skill":43,"base":650,"lock":"Up"}]}"#,
+    );
+    let legacy = db.load_world()?.expect("world");
+    let aldric = legacy
+        .entities
+        .iter()
+        .find(|e| e.serial == Serial(ALDRIC))
+        .expect("aldric");
+    let loaded_skills = aldric
+        .components
+        .iter()
+        .find_map(|c| match c {
+            SnapshotComponent::Skills(s) => Some(s.as_ref()),
+            _ => None,
+        })
+        .expect("skills");
+    assert_eq!(loaded_skills.get(43), SkillValue::new(650, SkillLock::Up));
     Ok(())
 }
 
