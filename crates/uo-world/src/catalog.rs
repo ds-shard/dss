@@ -34,6 +34,8 @@ const SOURCE: &str = include_str!("../../../data/labyrinth/floors_1_2.toml");
 const SCHEMA: u32 = 1;
 /// Graphic of an essence lying on the ground, unless its entry names another.
 const ESSENCE_GRAPHIC: u16 = 0x1F1C;
+/// The most one essence adds to its holder's size, or takes from it, in percent.
+const MOST_SIZE: i16 = 100;
 /// An artifact's chance is in hundredths of a percent: at most certain.
 const CHANCE_BASIS_POINTS: u16 = 10_000;
 
@@ -66,6 +68,8 @@ pub(crate) struct EssenceKind {
     pub(crate) props: EssenceProps,
     pub(crate) graphic: u16,
     pub(crate) hue: u16,
+    /// What it adds to its holder's size, in percent, or takes from it (RFC-0041 §1).
+    pub(crate) size: i16,
 }
 
 impl EssenceKind {
@@ -321,6 +325,8 @@ struct EssenceFile {
     graphic: Option<u16>,
     #[serde(default)]
     hue: u16,
+    #[serde(default)]
+    size: i16,
 }
 }
 
@@ -346,6 +352,12 @@ impl EssenceFile {
         if self.actives.is_empty() || self.actives.len() > 4 || self.actives.contains(&0) {
             return Err(format!("essence {id:?}: 1 to 4 actives, none of them 0"));
         }
+        if self.size.abs() > MOST_SIZE {
+            return Err(format!(
+                "essence {id:?}: size {} is past {MOST_SIZE} either way",
+                self.size
+            ));
+        }
         let mut active_ids = [0; 4];
         active_ids[..self.actives.len()].copy_from_slice(&self.actives);
         Ok(EssenceKind {
@@ -360,6 +372,7 @@ impl EssenceFile {
             },
             graphic: self.graphic.unwrap_or(ESSENCE_GRAPHIC),
             hue: self.hue,
+            size: self.size,
         })
     }
 }

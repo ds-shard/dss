@@ -249,6 +249,14 @@ impl EcsrWorld {
             .try_get::<&EssenceProps>(|props| *props)
     }
 
+    /// The name of the kind essence `serial` is of (`Essence_Goblin_Green`), if it is an essence.
+    #[must_use]
+    pub fn essence_kind(&self, serial: Serial) -> Option<String> {
+        self.essence_props(serial)?;
+        let id = self.by_serial.get(&serial)?;
+        self.prefab_name_of(self.world.entity_from_id(*id))
+    }
+
     /// The essence still to be absorbed that `serial` is, if it is one: when it fades. It may
     /// lie on the ground or be held, carried or in a corpse.
     #[must_use]

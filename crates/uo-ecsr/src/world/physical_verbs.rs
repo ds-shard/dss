@@ -318,7 +318,7 @@ impl EcsrWorld {
             });
         }
 
-        let grab_reach = u16::try_from(self.body_scale(actor).melee_reach()).unwrap_or(1);
+        let grab_reach = self.body_scale(actor).melee_reach();
         let carried_by_actor = is_item
             && matches!(
                 self.item_root(target)?,
@@ -418,7 +418,7 @@ impl EcsrWorld {
                 defender: target,
             });
         }
-        let reach = u16::try_from(self.body_scale(actor).melee_reach()).unwrap_or(1);
+        let reach = self.body_scale(actor).melee_reach();
         if actor_snap.pos.chebyshev_distance(target_snap.pos) > reach {
             return Err(EcsrError::OutOfReach {
                 attacker: actor,
