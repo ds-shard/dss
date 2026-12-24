@@ -5,6 +5,7 @@ mod body_scale;
 mod chemistry;
 mod combat;
 mod crafting;
+mod creature_casts;
 mod creatures;
 mod drag_drop;
 mod essences;

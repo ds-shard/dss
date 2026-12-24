@@ -191,7 +191,7 @@ Each leaf uses the same fields:
 ### 4.5 Line of sight
 
 - **Now:** `los.rs`: symmetric 3D LOS (UOnyx, POL ordering), `EYE_HEIGHT` (16), `MAX_LOS_RANGE` (20).
-- **Gaps:** in `uo-world` the physical verbs ask for it (`throw`, `scrutinize`, `taunt`, `grapple`), an essence cast at somebody, and an aggressive creature before it picks a player: blows, speech and view ignore walls.
+- **Gaps:** in `uo-world` the physical verbs ask for it (`throw`, `scrutinize`, `taunt`, `grapple`), an essence cast at somebody (a creature's too), and an aggressive creature before it picks a player: blows, speech and view ignore walls.
 - **To decide:** which other actions require LOS (melee, seeing hidden), and whether view itself should.
 
 ### 4.6 Terrain cells, biomes and marks (planned)
@@ -376,7 +376,7 @@ Each leaf uses the same fields:
 ### 10.4 Death, corpses, loot, resurrection
 
 - **Now:** `EcsrWorld::kill`: a creature goes into its corpse whole and is despawned; anyone else becomes a ghost (body `0x192`/`0x193`, hits 0, war mode off, death robe), with what it wore (except hair and backpack) and its backpack's contents moved into the corpse. Loot rolls fill a creature's corpse via `SpawnItemIn`. Corpses decay after `CORPSE_DECAY` (6,000 ticks, 5 min). A ghost within `ANKH_RANGE` of an `ankh` item is resurrected on its next step.
-- **Since the snapshot:** an explorer falls `Downed` on a knockout charge instead of dying, and dies for good without one; anybody's bandage gets it up (RFC-0033 §6, RFC-0043 §3, `crates/uo-world/src/knockout.rs`); an inn or the temple gives charges back (`inn_temple.rs`). It absorbs an essence with a double click and casts it by voice (`crates/uo-world/src/essences.rs`). A blacksmith mends worn metal gear for magic stones (RFC-0043 §4, `repairs.rs`). Said aloud, `throw`, `shove`, `scrutinize`, `leap` and `taunt` are physical verbs (RFC-0041 §3, `physical_verbs.rs`).
+- **Since the snapshot:** an explorer falls `Downed` on a knockout charge instead of dying, and dies for good without one; anybody's bandage gets it up (RFC-0033 §6, RFC-0043 §3, `crates/uo-world/src/knockout.rs`); an inn or the temple gives charges back (`inn_temple.rs`). It absorbs an essence with a double click and casts it by voice (`crates/uo-world/src/essences.rs`); the Labyrinth's creatures cast theirs in a fight (`creature_casts.rs`). A blacksmith mends worn metal gear for magic stones (RFC-0043 §4, `repairs.rs`). Said aloud, `throw`, `shove`, `scrutinize`, `leap` and `taunt` are physical verbs (RFC-0041 §3, `physical_verbs.rs`).
 - **Gaps:** no resurrection spells, no insurance or bless (healers came with RFC-0026 §5, murder counts and corpse-looting crimes with RFC-0027).
 - **To decide:** skill or stat loss on a fall.
 

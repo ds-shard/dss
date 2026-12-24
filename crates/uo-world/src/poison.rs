@@ -410,7 +410,7 @@ impl ShardState {
         self.announce_hits(&victim).await;
         self.slip_bandage(mobile).await;
         if damage > 0 {
-            self.interrupt_execution(mobile).await;
+            self.flinch(mobile).await;
         }
         if felt {
             self.announce_poison(&victim, level).await;

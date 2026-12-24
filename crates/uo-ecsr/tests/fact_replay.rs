@@ -9,9 +9,9 @@
 use std::collections::BTreeSet;
 
 use uo_ecsr::{
-    Body, ClaimRecord, CollectiveRole, Creature, CrisisStage, DocumentPlacement, EcsrWorld, Fact,
-    Hue, MindTier, Name, NarrowPassage, PetOrder, RelationKind, SkillValue, Skills,
-    SnapshotComponent, SocialRelation, Stats, Temper, Weight,
+    Body, ClaimRecord, CollectiveRole, Creature, CrisisStage, DocumentPlacement, EcsrWorld,
+    EssenceColor, Fact, Hue, MindTier, Name, NarrowPassage, PetOrder, RelationKind, SkillValue,
+    Skills, SnapshotComponent, SocialRelation, Stats, Temper, Weight,
 };
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock, Stat};
 
@@ -601,7 +601,7 @@ fn step(
                 .ok()
                 .and_then(|held| held.first().map(|(essence, _)| *essence))
                 .unwrap_or(item);
-            match rng.below(8) {
+            match rng.below(9) {
                 0 => {
                     // Defining the same kind again changes nothing and records nothing.
                     let before = w.prefab_definition("Essence_Goblin");
@@ -621,6 +621,13 @@ fn step(
                     .cast_essence_active(mobile, held, 0, Some(mobile2), 50, now)
                     .is_ok(),
                 6 => w.fade_essence(lying, now).is_ok(),
+                7 => {
+                    let creatures = w.creatures();
+                    let creature = creatures.first().map_or(mobile, |&(creature, _)| creature);
+                    let color = rng.pick(&[EssenceColor::Green, EssenceColor::Black]);
+                    w.cast_innate_active(creature, color, 9, mobile2, now)
+                        .is_ok()
+                }
                 _ => {
                     let stone = uo_ecsr::FragmentStone {
                         charges: rng.pick(&[0u8, 3]),

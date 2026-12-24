@@ -76,6 +76,12 @@ const MITHRIL_ORE: &str = crate::metal_tiers::ore_type_for(crate::metal_tiers::M
 /// The active its essence casts, after the five of the first floor's species.
 const GUARDIAN_ACTIVE: u16 = 6;
 
+/// The essence the citadel's creature called `name` leaves, with its color and grade. Its knights
+/// leave none.
+pub(crate) fn essence_of(name: &str) -> Option<(&'static str, EssenceColor, u8)> {
+    (name == GUARDIAN).then_some((GUARDIAN_ESSENCE, EssenceColor::Red, GUARDIAN_GRADE))
+}
+
 /// The built-in type of the monument.
 pub(crate) fn builtin_type(item_type: &str) -> Option<ItemType> {
     (item_type == MONUMENT).then(|| ItemType {

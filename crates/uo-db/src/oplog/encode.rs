@@ -732,6 +732,7 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         | GameCommand::AdvanceEssenceTaming { .. }
         | GameCommand::RemoveEssence { .. }
         | GameCommand::CastEssenceActive { .. }
+        | GameCommand::CastInnateActive { .. }
         | GameCommand::ChargeFragmentStone { .. }
         | GameCommand::InspectFragmentStone { .. }
         | GameCommand::AssessAnnualTax { .. }

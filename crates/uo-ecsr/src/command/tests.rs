@@ -232,6 +232,15 @@ fn actor_is_the_mobile_that_acts() {
             mobile,
         ),
         (
+            GameCommand::CastInnateActive {
+                creature: mobile,
+                color: EssenceColor::Green,
+                grade: 9,
+                target: biter,
+            },
+            mobile,
+        ),
+        (
             GameCommand::InspectFragmentStone {
                 mobile,
                 stone: biter,

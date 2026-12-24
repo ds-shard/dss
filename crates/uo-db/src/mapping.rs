@@ -36,8 +36,8 @@ mod relations;
 
 use body_scale::{BodyScaleJson, NarrowPassageJson};
 use conditions::{HungerJson, MiasmaProtectionJson, PoisonedJson, WildNameJson};
-pub(crate) use essences::EssencePropsJson;
 use essences::{EssenceDropJson, FragmentStoneJson, MagicStoneJson};
+pub(crate) use essences::{EssencePropsJson, essence_color_from_name, essence_color_name};
 use explorers::{
     DownedJson, EpitaphJson, ExecuteCooldownJson, ExplorerProgressJson, PermadeadJson,
 };

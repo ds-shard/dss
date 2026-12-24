@@ -515,6 +515,11 @@ fn species_named(name: &str) -> Option<&'static Species> {
     SPECIES.iter().find(|species| species.name == name)
 }
 
+/// The essence the species called `name` leaves, with its color and grade.
+pub(crate) fn essence_of(name: &str) -> Option<(&'static str, EssenceColor, u8)> {
+    species_named(name).map(|species| (species.essence, species.color, species.grade))
+}
+
 /// What the bestiary says of the species whose essence is `essence`, if it is one of this floor's.
 pub(crate) fn page(essence: &str) -> Option<Page> {
     let species = SPECIES.iter().find(|species| species.essence == essence)?;

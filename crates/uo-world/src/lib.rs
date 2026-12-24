@@ -25,6 +25,7 @@ mod command;
 mod config;
 mod containers;
 mod crafting;
+mod creature_casts;
 mod creatures;
 mod death;
 mod doors;
