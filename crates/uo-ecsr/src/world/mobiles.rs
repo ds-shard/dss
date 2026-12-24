@@ -316,7 +316,11 @@ impl EcsrWorld {
         let from = self.world.entity_from_id(id);
         let from = from.try_get::<&Position>(|p| p.0).unwrap_or_default();
         let tile = from.stepped(direction, width, height);
-        if self.body_scale(serial).is_giant() && self.is_narrow_passage(facet, tile) {
+        // Whoever grew inside a passage can still walk out of it.
+        if self.body_scale(serial).is_giant()
+            && self.is_narrow_passage(facet, tile)
+            && !self.is_narrow_passage(facet, from)
+        {
             return Err(EcsrError::NarrowPassageBlocked(serial));
         }
         if self.grappled_by(serial).is_some() {

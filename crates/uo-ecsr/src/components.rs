@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 
 use flecs_ecs::prelude::*;
 use uo_types::{
-    BODY_SCALE_DEFAULT, BODY_SCALE_GIANT_THRESHOLD, BODY_SCALE_MAX, BODY_SCALE_MIN,
-    BODY_SCALE_TINY_THRESHOLD, Direction, Facet, Layer, Notoriety, Point3D, SKILL_CAP,
-    SKILL_DECAY_FLOOR, STAT_CAP, STAT_FLOOR, STAT_MAX, Serial, SkillLock, Stat,
+    BODY_SCALE_DEFAULT, BODY_SCALE_MAX, BODY_SCALE_MIN, Direction, Facet, Layer, Notoriety,
+    Point3D, SKILL_CAP, SKILL_DECAY_FLOOR, STAT_CAP, STAT_FLOOR, STAT_MAX, Serial, SizeCategory,
+    SkillLock, Stat,
 };
 
 /// Per-mobile visual and physical scale percentage (`50..=250`, default `100`; RFC-0041 §1).
@@ -36,22 +36,22 @@ impl BodyScale {
         self.0
     }
 
-    /// Whether this mobile counts as a giant (`> 135%`).
+    /// The size category the percentage falls in.
+    #[must_use]
+    pub const fn category(self) -> SizeCategory {
+        SizeCategory::of(self.0)
+    }
+
+    /// Whether a narrow passage stops this mobile (`> 135%`).
     #[must_use]
     pub const fn is_giant(self) -> bool {
-        self.0 > BODY_SCALE_GIANT_THRESHOLD
+        !self.category().fits_narrow_passages()
     }
 
-    /// Whether this mobile counts as tiny (`< 75%`).
+    /// Authoritative melee reach in Chebyshev tiles, by category.
     #[must_use]
-    pub const fn is_tiny(self) -> bool {
-        self.0 < BODY_SCALE_TINY_THRESHOLD
-    }
-
-    /// Authoritative melee reach in Chebyshev tiles (`2` for giants, `1` otherwise).
-    #[must_use]
-    pub const fn melee_reach(self) -> i32 {
-        if self.is_giant() { 2 } else { 1 }
+    pub const fn melee_reach(self) -> u16 {
+        self.category().melee_reach()
     }
 
     /// Deterministic movement noise multiplier in basis points (`10_000` = `1.00x`).

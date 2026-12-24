@@ -872,6 +872,7 @@ impl ShardState {
         // Before the snapshot below, so the worn items sent to the client include it.
         self.ensure_backpack(serial);
         self.enlist_explorer(serial);
+        self.settle_size(serial);
 
         let snapshot = match self.world.mobile_snapshot(serial) {
             Ok(snap) => snap,

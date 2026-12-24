@@ -42,6 +42,8 @@ provisional = true
 # Essências. Cores: white, yellow, red, green, black, blue, rainbow. Grau 10 (o mais baixo) a 1.
 # `soul_cost` é a alma que absorver custa. `passive` e `actives` são números de poder (até 4
 # ativas; a comum usa 1). O que cada cor faz em combate vem da cor e do grau (uo-ecsr).
+# `size` é quanto o corpo de quem a absorve cresce ou encolhe, em pontos percentuais (RFC-0041
+# §1); sem ele, nada.
 # `graphic` padrão: 0x1F1C.
 # ---------------------------------------------------------------------------------------------
 
@@ -55,6 +57,7 @@ grade = 9
 passive = 1
 actives = [1]
 soul_cost = 3
+size = -10
 provisional = true
 
 [[essences]]
@@ -65,6 +68,7 @@ grade = 9
 passive = 2
 actives = [2]
 soul_cost = 2
+size = -30
 provisional = true
 
 [[essences]]
@@ -96,6 +100,7 @@ guardian = true
 passive = 5
 actives = [5]
 soul_cost = 12
+size = 15
 provisional = true
 
 # --- Cidadela Sangrenta (1ª Fenda, no 1º andar) ---
@@ -109,6 +114,7 @@ guardian = true
 passive = 0
 actives = [6]
 soul_cost = 20
+size = 25
 hue = 0x0021
 provisional = true
 decided = ["grade"]
@@ -123,6 +129,7 @@ grade = 8
 passive = 7
 actives = [7]
 soul_cost = 6
+size = -10
 provisional = true
 
 [[essences]]
@@ -133,6 +140,7 @@ grade = 8
 passive = 8
 actives = [8]
 soul_cost = 8
+size = 15
 provisional = true
 
 [[essences]]
@@ -143,6 +151,7 @@ grade = 8
 passive = 9
 actives = [9]
 soul_cost = 7
+size = 10
 provisional = true
 
 [[essences]]
@@ -153,6 +162,7 @@ grade = 8
 passive = 10
 actives = [10]
 soul_cost = 9
+size = 10
 provisional = true
 
 [[essences]]
@@ -183,6 +193,7 @@ grade = 8
 passive = 13
 actives = [13]
 soul_cost = 5
+size = -15
 provisional = true
 
 [[essences]]
@@ -193,6 +204,7 @@ grade = 8
 passive = 14
 actives = [14]
 soul_cost = 9
+size = 40
 provisional = true
 
 [[essences]]
@@ -204,6 +216,7 @@ guardian = true
 passive = 15
 actives = [15]
 soul_cost = 18
+size = 20
 provisional = true
 
 # ---------------------------------------------------------------------------------------------
