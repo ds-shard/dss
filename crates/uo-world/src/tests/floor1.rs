@@ -7,11 +7,12 @@ use std::path::Path;
 
 use super::portals::{ANN, both_below, plaza, run, sent};
 use super::*;
-use crate::cavern;
+use crate::cavern::{self, CLEAR_OF_NESTS};
 use crate::command::CommandRules;
 use crate::config::LabyrinthPlaza;
 use crate::creatures::SPAWN_PERIOD;
 use crate::floor1::FLOOR1_HOME;
+use crate::portals::ARRIVAL_SPREAD;
 use crate::replay::replay;
 
 /// Enough ticks for every creature of the floor to rise.
@@ -444,10 +445,11 @@ async fn every_creature_rises_in_a_nest_of_its_own() -> Result<(), String> {
             );
             lairs.insert((lair.middle.x, lair.middle.y));
 
-            for leader in 0..64 {
-                let landing = cavern::landing(cycle.start_tick, Serial::new(leader));
-                let near = state.world.mobiles_in_range(floor, landing, 24);
-                assert_eq!(near, [], "someone waits by {landing:?}");
+            for leader in (0..64).map(Serial::new) {
+                let landing = state.landing(cycle.start_tick, leader);
+                let at = state.arrival(leader, floor, landing, ARRIVAL_SPREAD);
+                let near = state.world.mobiles_in_range(floor, at, CLEAR_OF_NESTS);
+                assert_eq!(near, [], "someone waits by {at:?}");
             }
             let hall = state.world.mobiles_in_range(floor, FLOOR1_HOME, 64);
             assert_eq!(hall, [], "someone is in the Monument Hall");

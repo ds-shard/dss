@@ -10,7 +10,7 @@
 use super::*;
 use crate::components::{
     AbsorbedEssence, DOWNED_TICKS, ESSENCE_TAMING_MAX, EssenceColor, EssenceDrop, EssenceProps,
-    ExplorerProgress, FragmentStone, GRADE_HIGHEST, GRADE_LOWEST, MagicStone,
+    ExplorerProgress, FragmentStone, GRADE_HIGHEST, GRADE_LOWEST, MagicStone, grade_rank,
 };
 
 /// How long an explorer must wait between essence active casts: 2 seconds at 20 Hz.
@@ -82,7 +82,7 @@ struct ReadyCast {
 /// Grade 9 costs `2`, grade 8 costs `3`, ..., grade 1 costs `10`.
 #[must_use]
 pub const fn essence_cast_soul_cost(props: EssenceProps) -> u16 {
-    2 + GRADE_LOWEST.saturating_sub(props.grade) as u16
+    1 + grade_rank(props.grade) as u16
 }
 
 /// Drift odds out of [`ESSENCE_TAMING_MAX`] for an essence at `taming_progress`.
@@ -144,7 +144,7 @@ const fn effective_color(color: EssenceColor, active_slot: u8) -> EssenceColor {
 /// does not drift; `0` for a power that strikes nobody.
 #[must_use]
 pub const fn essence_strike_damage(props: EssenceProps, active_slot: u8) -> u16 {
-    let tier = (GRADE_LOWEST.saturating_sub(props.grade) as u16).saturating_add(1);
+    let tier = grade_rank(props.grade) as u16;
     match effective_color(props.color, active_slot) {
         EssenceColor::Green | EssenceColor::Black => 4 + tier * 2,
         EssenceColor::Yellow => 5 + tier * 2,
@@ -195,7 +195,7 @@ impl EcsrWorld {
     /// Defines `item_type`, an item type of magic stones of `grade` (RFC-0033 §3.1).
     ///
     /// # Errors
-    /// [`EcsrError::InvalidPrefab`] for a grade outside `1..=9`, and the errors of
+    /// [`EcsrError::InvalidPrefab`] for a grade outside `1..=10`, and the errors of
     /// [`Self::define_item_type`].
     pub fn define_magic_stone(
         &mut self,
@@ -493,7 +493,7 @@ impl EcsrWorld {
             let Some(props) = self.essence_props(essence) else {
                 continue;
             };
-            let tier = u16::from(GRADE_LOWEST.saturating_sub(props.grade)).saturating_add(1);
+            let tier = u16::from(grade_rank(props.grade));
             match props.color {
                 EssenceColor::Green => {
                     bonus.damage_min = bonus.damage_min.saturating_add(tier);
@@ -699,7 +699,7 @@ impl EcsrWorld {
         progress.soul_power -= soul_cost;
         self.set_component(explorer, id, SnapshotComponent::ExplorerProgress(progress));
 
-        let tier = u16::from(GRADE_LOWEST.saturating_sub(props.grade)).saturating_add(1);
+        let tier = u16::from(grade_rank(props.grade));
         let drifted = essence_will_drift(explorer, essence, absorbed.taming_progress, now);
         let eff = effective_color(props.color, active_slot);
 
@@ -1176,11 +1176,11 @@ mod tests {
     #[test]
     fn a_magic_stone_type_has_a_grade_and_its_piles_count() {
         let (mut w, _) = world();
-        for grade in [0, 10] {
+        for grade in [0, 11] {
             let refused = w.define_magic_stone("MagicStone", ("magic stone", 0x0F10, 0, 0), grade);
             assert!(refused.is_err(), "grade {grade}");
         }
-        w.define_magic_stone("MagicStone", ("magic stone", 0x0F10, 0, 0), 9)
+        w.define_magic_stone("MagicStone", ("magic stone", 0x0F10, 0, 0), 10)
             .unwrap_or_else(|e| panic!("define: {e}"));
         assert!(w.is_item_type("MagicStone"));
         assert!(w.is_spawnable_item("MagicStone"));

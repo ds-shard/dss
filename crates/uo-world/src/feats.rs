@@ -1,13 +1,16 @@
 //! Experience (RFC-0033 §3.1): the first kill of each species and feats. A level gives a place for
 //! one more essence and more soul power ([`uo_ecsr::xp_for_level`]).
 //!
+//! A kill counts, whole, for everyone who hurt the creature and is in the party of whoever struck
+//! last ([`ShardState::learners`]); who struck last matters no further.
+//!
 //! No feat is stored: each follows from a count, and is done on the kill or the return that takes
 //! the count there. Kills and cycles only grow, so theirs are done once; a fall starts the run of
 //! [`Feat::Unfallen`] again. Every number here is provisional.
 
 use std::collections::BTreeSet;
 
-use uo_ecsr::{ExplorerProgress, GameCommand};
+use uo_ecsr::{ExplorerProgress, GameCommand, grade_rank};
 use uo_types::{Facet, Serial};
 
 use crate::state::ShardState;
@@ -64,18 +67,48 @@ impl Feat {
     }
 }
 
-/// The experience of the first kill of a species whose essence is of `grade`: 1 for the lowest,
-/// 9, up to 9 for grade 1.
+/// The experience of the first kill of a species whose essence is of `grade`.
 const fn first_kill_xp(grade: u8) -> u32 {
-    10_u8.saturating_sub(grade) as u32
+    grade_rank(grade) as u32
 }
 
 impl ShardState {
+    /// Who learns from the death of the creature `fallen`, that `killer` struck last, by ascending
+    /// serial: whoever hurt it with their own hands and is `killer` or in its party. A pet learns
+    /// nothing, and its blow teaches its master nothing, but the last blow of a pet is as good as
+    /// its master's for those who fought beside it.
+    pub(crate) fn learners(&mut self, fallen: Serial, killer: Option<Serial>) -> Vec<Serial> {
+        let mut hurt_it = self.threats.blows_on(fallen);
+        let Some(killer) = killer else {
+            return Vec::new();
+        };
+        hurt_it.insert(killer);
+        let person = self.world.controlled_by(killer).unwrap_or(killer);
+        let together = |one: &Serial| *one == person || self.parties.together(*one, person);
+        hurt_it.into_iter().filter(together).collect()
+    }
+
+    /// [`Self::count_kill`] for each of `learners`. Returns the most that one of them had killed
+    /// before.
+    pub(crate) async fn count_kills(
+        &mut self,
+        learners: &[Serial],
+        name: &str,
+        essence: &str,
+        grade: u8,
+    ) -> Option<u32> {
+        let mut most = None;
+        for &learner in learners {
+            most = most.max(self.count_kill(learner, name, essence, grade).await);
+        }
+        most
+    }
+
     /// `explorer` killed one of the species `name`, whose essence is `essence` (its prefab) of
     /// `grade`: the kill is counted, and earns what it is worth. Returns how many it had killed
-    /// before, or `None` when the kill counts for nobody: no explorer of a shard with explorers
-    /// struck, or one dead for good by the time its poison kills.
-    pub(crate) async fn count_kill(
+    /// before, or `None` when the kill does not count for it: it is no explorer of a shard with
+    /// explorers, or is dead for good by the time its poison kills.
+    async fn count_kill(
         &mut self,
         explorer: Serial,
         name: &str,
@@ -225,6 +258,7 @@ mod tests {
     #[test]
     fn a_rarer_essence_teaches_more() {
         assert_eq!(first_kill_xp(uo_ecsr::GRADE_LOWEST), 1);
+        assert_eq!(first_kill_xp(9), 1);
         assert_eq!(first_kill_xp(8), 2);
         assert_eq!(first_kill_xp(uo_ecsr::GRADE_HIGHEST), 9);
     }
