@@ -1,4 +1,4 @@
-//! Universal physical verbs Phase A: `Throw`, `Shove`, and `Scrutinize` (RFC-0041 §3).
+//! Universal physical verbs: `Throw`, `Shove`, `Scrutinize`, `Leap` and `Taunt` (RFC-0041 §3).
 //!
 //! `execute_perform_action` runs inside `command::execute` (pure, deterministic, replay-safe),
 //! while `ShardState::perform_action` handles wire notifications and cancels active execution
@@ -8,7 +8,10 @@ use std::collections::BTreeSet;
 
 use tracing::warn;
 use uo_data::{ClientData, StepOutcome};
-use uo_ecsr::{CommandRejection, EcsrError, EcsrWorld, GameCommand, ItemRoot, PhysicalAction};
+use uo_ecsr::{
+    CommandRejection, EcsrError, EcsrWorld, GameCommand, ItemRoot, LEAP_RANGE, LEAP_STAMINA,
+    PhysicalAction, TAUNT_STAMINA,
+};
 use uo_net::SessionId;
 use uo_protocol::TargetFlags;
 use uo_types::{Direction, Point3D, Serial};
@@ -18,17 +21,24 @@ use crate::command::CommandRules;
 use crate::packets_out::can_see;
 use crate::state::ShardState;
 use crate::targeting::{Picked, Purpose};
+use crate::{moongates, teleporters, weight};
 
 const ASK_THROW_TARGET: &str = "What do you wish to throw?";
 const ASK_THROW_DEST: &str = "Where do you wish to throw it?";
 const ASK_SHOVE_TARGET: &str = "Who do you wish to shove?";
 const ASK_SCRUTINIZE_TARGET: &str = "What do you wish to scrutinize?";
+const ASK_LEAP_DEST: &str = "Where do you wish to leap?";
+const ASK_TAUNT_TARGET: &str = "What do you wish to taunt?";
+const CANNOT_LEAP: &str = "You cannot leap there.";
+const CANNOT_TAUNT: &str = "You cannot taunt that.";
+const TOO_TIRED: &str = "You are too tired for that.";
+const TOO_HEAVY_TO_LEAP: &str = "You carry too much to leap.";
 const CANNOT_SEE_TARGET: &str = "You cannot see that.";
 const CANNOT_SHOVE: &str = "You cannot shove that.";
 const CANNOT_THROW: &str = "You cannot throw that there.";
 const PATH_BLOCKED: &str = "That path is blocked.";
 
-/// Parsed player speech invocation for Phase A physical verbs (RFC-0041 §3).
+/// Parsed player speech invocation for physical verbs (RFC-0041 §3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SpokenVerb {
     /// `throw`
@@ -40,6 +50,10 @@ pub(crate) enum SpokenVerb {
     },
     /// `scrutinize`
     Scrutinize,
+    /// `leap`
+    Leap,
+    /// `taunt`
+    Taunt,
 }
 
 /// Parses a direction word or compass abbreviation (`n`/`north`, `ne`/`northeast`, etc.).
@@ -57,8 +71,8 @@ pub(crate) fn parse_direction(raw: &str) -> Option<Direction> {
     }
 }
 
-/// Parses exact player speech commands for Phase A physical verbs: `throw`, `shove [dir]`,
-/// and `scrutinize`.
+/// Parses exact player speech commands for physical verbs: `throw`, `shove [dir]`,
+/// `scrutinize`, `leap` and `taunt`.
 pub(crate) fn parse_speech(text: &str) -> Option<SpokenVerb> {
     let lower = text.trim().to_ascii_lowercase();
     let mut parts = lower.split_whitespace();
@@ -69,6 +83,8 @@ pub(crate) fn parse_speech(text: &str) -> Option<SpokenVerb> {
             direction: Some(parse_direction(dir)?),
         }),
         (Some("scrutinize"), None, None) => Some(SpokenVerb::Scrutinize),
+        (Some("leap"), None, None) => Some(SpokenVerb::Leap),
+        (Some("taunt"), None, None) => Some(SpokenVerb::Taunt),
         _ => None,
     }
 }
@@ -110,26 +126,76 @@ pub(crate) fn execute_perform_action(
             let _report = world
                 .scrutinize_target(actor, target)
                 .map_err(|err| map_err(actor, action, &err))?;
-            if let Some(terrain) = rules.terrain {
-                let actor_snap = world
-                    .mobile_snapshot(actor)
-                    .map_err(|err| map_err(actor, action, &err))?;
-                let (target_facet, target_pos) = world
-                    .entity_tile(target)
-                    .map_err(|err| map_err(actor, action, &err))?;
-                if target_facet != actor_snap.facet {
-                    return Err(CommandRejection::Failed);
-                }
-                let sees = terrain
-                    .mobiles_see(actor_snap.facet, actor_snap.pos, target_pos)
-                    .map_err(|_| CommandRejection::Failed)?;
-                if !sees {
-                    return Err(CommandRejection::Blocked);
-                }
+            in_sight(world, rules.terrain, actor, target)
+        }
+        PhysicalAction::Leap { dest } => {
+            let (facet, _cost) = world
+                .validate_leap(actor, dest)
+                .map_err(|err| map_err(actor, action, &err))?;
+            if overloaded(world, actor) {
+                return Err(CommandRejection::Failed);
             }
-            Ok(())
+            let from = world
+                .mobile_snapshot(actor)
+                .map_err(|err| map_err(actor, action, &err))?
+                .pos;
+            let landing = match rules.terrain {
+                Some(terrain) => terrain
+                    .resolve_leap(facet, from, dest.x, dest.y)
+                    .map_err(|_| CommandRejection::Failed)?
+                    .ok_or(CommandRejection::Blocked)?,
+                None => Point3D::new(dest.x, dest.y, from.z),
+            };
+            world
+                .leap(actor, landing)
+                .map_err(|err| map_err(actor, action, &err))
+        }
+        PhysicalAction::Taunt { target } => {
+            if !entity_visible_to(world, actor, target) {
+                return Err(CommandRejection::Failed);
+            }
+            in_sight(world, rules.terrain, actor, target)?;
+            world
+                .taunt(actor, target)
+                .map_err(|err| map_err(actor, action, &err))
         }
     }
+}
+
+/// Refuses a `target` on another facet than `actor`'s, or behind something, when there is terrain
+/// to tell.
+fn in_sight(
+    world: &EcsrWorld,
+    terrain: Option<&ClientData>,
+    actor: Serial,
+    target: Serial,
+) -> Result<(), CommandRejection> {
+    let Some(terrain) = terrain else {
+        return Ok(());
+    };
+    let me = world
+        .mobile_snapshot(actor)
+        .map_err(|_| CommandRejection::Failed)?;
+    let (facet, pos) = world
+        .entity_tile(target)
+        .map_err(|_| CommandRejection::Failed)?;
+    if facet != me.facet {
+        return Err(CommandRejection::Failed);
+    }
+    match terrain.mobiles_see(facet, me.pos, pos) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(CommandRejection::Blocked),
+        Err(_) => Err(CommandRejection::Failed),
+    }
+}
+
+/// Whether `mobile` carries so much that each step tires it (RFC-0025 §2).
+fn overloaded(world: &EcsrWorld, mobile: Serial) -> bool {
+    let Ok(Some(stats)) = world.stats_of(mobile) else {
+        return false;
+    };
+    let carried = weight::carried(world, mobile).weight;
+    weight::overload_loss(carried, weight::weight_max(stats.str_val), false).is_some()
 }
 
 /// Enforces visibility parity with [`can_see`] so physical verbs never leak hidden mobiles,
@@ -292,7 +358,7 @@ fn map_err(actor: Serial, action: PhysicalAction, err: &EcsrError) -> CommandRej
 }
 
 impl ShardState {
-    /// Speech entry point for physical verbs (`throw`, `shove [dir]`, `scrutinize`).
+    /// Speech entry point for physical verbs ([`parse_speech`]).
     pub(crate) async fn hear_physical_verbs(
         &mut self,
         session: SessionId,
@@ -329,6 +395,119 @@ impl ShardState {
                     .await;
                 self.system_message(session, ASK_SCRUTINIZE_TARGET).await;
             }
+            SpokenVerb::Leap => {
+                self.ask_target(session, Purpose::Leap, TargetFlags::Neutral, true)
+                    .await;
+                self.system_message(session, ASK_LEAP_DEST).await;
+            }
+            SpokenVerb::Taunt => {
+                self.ask_target(session, Purpose::Taunt, TargetFlags::Harmful, false)
+                    .await;
+                self.system_message(session, ASK_TAUNT_TARGET).await;
+            }
+        }
+    }
+
+    /// Handles the `0x6C` pick for `Leap`: a tile, or whatever lies or stands on one.
+    pub(crate) async fn leap_target_pick(&mut self, session: SessionId, picked: Picked) {
+        let Some(&actor) = self.session_to_serial.get(&session) else {
+            return;
+        };
+        let dest = match picked {
+            Picked::Ground { pos, .. } => Some(pos),
+            Picked::Object(entity) if entity_visible_to(&self.world, actor, entity) => {
+                self.world.entity_tile(entity).ok().map(|(_, pos)| pos)
+            }
+            Picked::Object(_) => None,
+        };
+        let Some(dest) = dest else {
+            self.system_message(session, CANNOT_LEAP).await;
+            return;
+        };
+        if overloaded(&self.world, actor) {
+            self.system_message(session, TOO_HEAVY_TO_LEAP).await;
+            return;
+        }
+        let away = self
+            .world
+            .mobile_snapshot(actor)
+            .map_or(0, |me| me.pos.chebyshev_distance(dest));
+        if away <= LEAP_RANGE[1] && self.too_tired(actor, away * LEAP_STAMINA) {
+            self.system_message(session, TOO_TIRED).await;
+            return;
+        }
+        let refusal = match self
+            .perform_action(actor, PhysicalAction::Leap { dest })
+            .await
+        {
+            Ok(()) => return,
+            Err(CommandRejection::Blocked) => PATH_BLOCKED,
+            Err(_) => CANNOT_LEAP,
+        };
+        self.system_message(session, refusal).await;
+    }
+
+    /// Handles the `0x6C` pick for `Taunt`.
+    pub(crate) async fn taunt_target_pick(&mut self, session: SessionId, picked: Picked) {
+        let Some(&actor) = self.session_to_serial.get(&session) else {
+            return;
+        };
+        let Picked::Object(target) = picked else {
+            return;
+        };
+        if self.too_tired(actor, TAUNT_STAMINA) {
+            self.system_message(session, TOO_TIRED).await;
+            return;
+        }
+        if self
+            .perform_action(actor, PhysicalAction::Taunt { target })
+            .await
+            .is_err()
+        {
+            self.system_message(session, CANNOT_TAUNT).await;
+        }
+    }
+
+    /// Whether `mobile` has less stamina than the `cost` of an effort.
+    fn too_tired(&self, mobile: Serial, cost: u16) -> bool {
+        self.world.vitals_of(mobile).map_or(0, |v| v.stam) < cost
+    }
+
+    /// Shows a leap that took `actor` off the tile `from`, and what its landing brings, as for a
+    /// step: a portal, a teleporter or a moongate there takes it on, and it is out of hiding.
+    async fn show_leap(
+        &mut self,
+        actor: Serial,
+        from: (uo_types::Facet, Point3D),
+        in_view_before: &BTreeSet<Serial>,
+        items_before: &BTreeSet<Serial>,
+    ) {
+        self.announce_stamina(actor).await;
+        let (Some(&session), Ok(landed)) = (
+            self.serial_to_session.get(&actor),
+            self.world.mobile_snapshot(actor),
+        ) else {
+            self.announce_move(actor, in_view_before).await;
+            return;
+        };
+        if self
+            .take_portal(session, actor, &landed, in_view_before, items_before)
+            .await
+        {
+            return;
+        }
+        if self.britannia_travels()
+            && let Some(teleporter) = teleporters::at(landed.facet, landed.pos)
+        {
+            self.take_teleporter(session, actor, teleporter, in_view_before, items_before)
+                .await;
+            return;
+        }
+        self.show_arrival(session, actor, Some(from), in_view_before, items_before)
+            .await;
+        self.reveal(actor).await;
+        if let Some(gate) = moongates::at(landed.facet, landed.pos) {
+            self.open_moongate(session, gate).await;
         }
     }
 
@@ -516,8 +695,13 @@ impl ShardState {
                 let snapshot = self.world.mobile_snapshot(target).ok();
                 snapshot.map(|snap| (self.others_in_view(&snap), self.items_in_view(&snap)))
             }
+            PhysicalAction::Leap { .. } => {
+                let snapshot = self.world.mobile_snapshot(actor).ok();
+                snapshot.map(|snap| (self.others_in_view(&snap), self.items_in_view(&snap)))
+            }
             _ => None,
         };
+        let stood = self.world.mobile_snapshot(actor).ok();
         let thrown_from = match action {
             PhysicalAction::Throw { target, .. } if !target.is_mobile() => {
                 let root = self.world.item_root(target).ok();
@@ -579,6 +763,16 @@ impl ShardState {
                 {
                     self.tell_mobile(actor, &report.format_message()).await;
                 }
+            }
+            PhysicalAction::Leap { .. } => {
+                if let (Some((in_view, items)), Some(stood)) = (moved, stood) {
+                    self.show_leap(actor, (stood.facet, stood.pos), &in_view, &items)
+                        .await;
+                }
+            }
+            PhysicalAction::Taunt { .. } => {
+                self.announce_stamina(actor).await;
+                self.reveal(actor).await;
             }
         }
         Ok(())

@@ -21,6 +21,7 @@ mod items;
 mod knockout;
 mod labyrinth;
 mod law;
+mod leap_and_taunt;
 mod lodes;
 mod metal_tiers;
 mod miasma;

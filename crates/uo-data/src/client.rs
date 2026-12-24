@@ -555,6 +555,49 @@ impl ClientData {
         })
     }
 
+    /// Where a mobile at `from` lands when it leaps to tile `(x, y)`: the surface that
+    /// [`Self::walk_height`] finds there, or `None` when there is none or something on the way
+    /// stands too high to leap over ([`crate::LEAP_CLEARANCE`]). Water and holes on the way stop
+    /// nobody. A leap cuts no corner: where the way goes diagonally, the tiles on both sides must
+    /// be as low.
+    ///
+    /// # Errors
+    /// Unknown facet or malformed data. A tile off the map is no landing.
+    pub fn resolve_leap(
+        &self,
+        facet: Facet,
+        from: Point3D,
+        x: u16,
+        y: u16,
+    ) -> Result<Option<Point3D>, DataError> {
+        let data = self.facet(facet)?;
+        let (start, end) = (
+            (i32::from(from.x), i32::from(from.y)),
+            (i32::from(x), i32::from(y)),
+        );
+        if !data.contains(start.0, start.1) || !data.contains(end.0, end.1) {
+            return Ok(None);
+        }
+        let feet = i32::from(from.z);
+        let clears = |(tx, ty): (i32, i32)| -> Result<bool, DataError> {
+            // On the way between two tiles of the map, so on the map too.
+            let objects = self.walk_objects(data, tx as u16, ty as u16)?;
+            Ok(physics::leap_clears(&objects, feet))
+        };
+        let way = crate::los::bresenham_3d((start.0, start.1, 0), (end.0, end.1, 0));
+        for step in way.windows(2) {
+            let (here, next) = ((step[0].0, step[0].1), (step[1].0, step[1].1));
+            let corner = here.0 != next.0 && here.1 != next.1;
+            if (next != end && !clears(next)?)
+                || (corner && !(clears((here.0, next.1))? && clears((next.0, here.1))?))
+            {
+                return Ok(None);
+            }
+        }
+        let landing = self.walk_height(facet, x, y, from.z)?;
+        Ok(landing.map(|z| Point3D::new(x, y, z)))
+    }
+
     /// A [`Walker`] for `facet`: the single-step rules, keeping every tile it reads.
     ///
     /// # Errors
@@ -827,6 +870,7 @@ mod tests {
                     TileFlags::ROOF.bits() | TileFlags::IMPASSABLE.bits(),
                     0,
                 ),
+                StaticDef::simple(5, TileFlags::IMPASSABLE.bits(), 8), // a fence
             ],
             32,
         );
@@ -960,6 +1004,42 @@ mod tests {
         }
         assert_eq!(d.walk_height(Facet::Felucca, 5, 4, 5)?, None, "too high");
         assert_eq!(d.walk_height(Facet::Felucca, 6, 4, 2)?, None, "a roof");
+        Ok(())
+    }
+
+    #[test]
+    fn a_leap_crosses_water_and_low_walls_but_no_high_ones() -> Result<(), DataError> {
+        const FENCE: u16 = 5;
+        let mut map = MapGrid::flat(16, 16, GRASS, 0);
+        map.set(5, 4, WATER, 0);
+        map.set(7, 4, WATER, 0);
+        let mut statics = StaticsGrid::new(16, 16);
+        statics.add(4, 5, FENCE, 0); // 8 high: over it
+        statics.add(3, 4, WALL, 0); // 20 high: into it
+        statics.add(4, 2, FLOOR, 2); // a platform one step up
+        statics.add(4, 6, FLOOR, 3); // and one too high to land on, with no room under it
+        statics.add(6, 5, WALL, 0);
+        let d = data(&map, &statics);
+        let from = Point3D::new(4, 4, 0);
+        let lands = |x, y| d.resolve_leap(Facet::Felucca, from, x, y);
+        assert_eq!(lands(6, 4)?, Some(Point3D::new(6, 4, 0)), "over water");
+        assert_eq!(lands(4, 2)?, Some(Point3D::new(4, 2, 2)), "onto a step");
+        assert_eq!(lands(4, 7)?, Some(Point3D::new(4, 7, 0)), "over a fence");
+        assert_eq!(lands(4, 6)?, None, "too high");
+        assert_eq!(lands(2, 4)?, None, "through a wall");
+        assert_eq!(lands(7, 4)?, None, "into the water");
+        assert_eq!(lands(16, 4)?, None, "off the map");
+        // (5, 5) is open, but (6, 5) is walled: round its corner, no.
+        let past = Point3D::new(5, 5, 0);
+        assert_eq!(
+            d.resolve_leap(Facet::Felucca, past, 7, 7)?,
+            None,
+            "a corner"
+        );
+        assert_eq!(
+            d.resolve_leap(Facet::Felucca, past, 5, 7)?,
+            Some(Point3D::new(5, 7, 0))
+        );
         Ok(())
     }
 
