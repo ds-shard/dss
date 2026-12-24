@@ -3,6 +3,7 @@
 //! brings it back to the Blue portal's tile; the whole run replays with no divergence.
 
 use super::*;
+use crate::cavern;
 use crate::command::CommandRules;
 use crate::config::LabyrinthPlaza;
 use crate::floor1::FLOOR1_HOME;
@@ -460,20 +461,74 @@ pub(super) fn arrivals(
     Ok((drawn, stuck))
 }
 
-/// Whoever steps through the Blue portal can walk from wherever it may arrive to the floor's
-/// home (#257).
+/// Whoever steps through the Blue portal can walk from wherever it may arrive to the middle of
+/// that arrival (#257), in all four corners.
 #[test]
 fn every_arrival_on_the_first_floor_can_be_left() -> Result<(), String> {
     use crate::portals::ARRIVAL_SPREAD;
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
-    let Point3D { x, y, z } = FLOOR1_HOME;
     for terrain in floor1_lands()? {
-        let ground = terrain.walk_height(floor, x, y, z);
-        assert_eq!(ground.map_err(|e| e.to_string())?, Some(z));
-        let (drawn, stuck) = arrivals(&terrain, floor, FLOOR1_HOME, ARRIVAL_SPREAD)?;
-        assert_eq!(stuck, [], "of {drawn} tiles, these cannot be left");
-        assert!(drawn > 50, "only {drawn} tiles to arrive on");
+        for &landing in cavern::landings() {
+            let ground = terrain.walk_height(floor, landing.x, landing.y, landing.z);
+            assert_eq!(ground.map_err(|e| e.to_string())?, Some(landing.z));
+            let (drawn, stuck) = arrivals(&terrain, floor, landing, ARRIVAL_SPREAD)?;
+            assert_eq!(stuck, [], "of {drawn} tiles, these cannot be left");
+            assert!(drawn > 50, "only {drawn} tiles to arrive on at {landing:?}");
+        }
     }
+    Ok(())
+}
+
+/// Companions arrive together, whichever portal and minute each goes in at; whoever is alone
+/// has a draw of its own, and over the cycles comes to every corner (RFC-0045 §3).
+#[tokio::test]
+async fn a_party_arrives_together_and_the_others_anywhere() -> Result<(), String> {
+    let (mut state, _rx, ann, bob) = plaza().await?;
+    let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    let mut apart = 0;
+    let mut corners = std::collections::BTreeSet::new();
+    for cycle in 0..24 {
+        if cycle == 16 {
+            rescue::joins(&mut state, ann, BOB, bob).await;
+        }
+        let mut stood = Vec::new();
+        for (session, who, portal) in [
+            (ANN, ann, state.config.labyrinth.ok_or("a plaza")?.blue_at),
+            (BOB, bob, state.config.labyrinth.ok_or("a plaza")?.red_at),
+        ] {
+            let (_, now) = state.world.active_cycle().ok_or("a cycle")?;
+            if who == bob {
+                // The Red portal opens fifty minutes in.
+                state.tick = now.start_tick + 61_000;
+                state.run_tick(0.05).await;
+            }
+            let to_portal = GameCommand::Teleport {
+                mobile: who,
+                facet: state.config.spawn.0,
+                to: portal,
+            };
+            run(&mut state, to_portal)?;
+            let me = state.world.mobile_snapshot(who);
+            let me = me.map_err(|e| e.to_string())?;
+            let (seen, items) = (state.others_in_view(&me), state.items_in_view(&me));
+            assert!(state.take_portal(session, who, &me, &seen, &items).await);
+            let below = state.world.mobile_snapshot(who);
+            let below = below.map_err(|e| e.to_string())?;
+            assert_eq!(below.facet, floor);
+            corners.insert((below.pos.x > FLOOR1_HOME.x, below.pos.y > FLOOR1_HOME.y));
+            stood.push(below.pos);
+        }
+        let between = stood[0].chebyshev_distance(stood[1]);
+        if cycle >= 16 {
+            assert!(between <= 16, "companions {between} tiles apart");
+        } else if between > 16 {
+            apart += 1;
+        }
+        expel(&mut state).await?;
+        state.run_tick(0.05).await;
+    }
+    assert!(apart > 8, "strangers fell apart in {apart} cycles of 16");
+    assert_eq!(corners.len(), 4, "every corner");
     Ok(())
 }
 

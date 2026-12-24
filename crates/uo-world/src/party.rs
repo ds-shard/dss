@@ -78,6 +78,15 @@ impl Parties {
             .map(|(&id, _)| id)
     }
 
+    /// Who stands for the group `mobile` is in: its party's leader, or itself when it has none.
+    /// Draws that must fall alike for companions go by it. The leader and not the party, which
+    /// is made anew when a companion comes back into the game.
+    pub(crate) fn group_of(&self, mobile: Serial) -> Serial {
+        let party = self.of(mobile).and_then(|id| self.parties.get(&id));
+        let leader = party.and_then(|party| party.members.first());
+        leader.copied().unwrap_or(mobile)
+    }
+
     /// Whether `a` and `b` are two members of one party.
     pub(crate) fn together(&self, a: Serial, b: Serial) -> bool {
         a != b && self.of(a).is_some_and(|id| self.of(b) == Some(id))

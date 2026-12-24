@@ -462,7 +462,7 @@ fn a_hurried_labyrinth_plays_the_plaza_on_any_land() -> Result<(), String> {
     };
     assert_eq!(hurry("")?, None, "off by default");
     assert_eq!(hurry("labyrinth_hurry = 300\n")?, Some(300));
-    assert!(hurry("labyrinth_hurry = 5\n").is_err_and(|e| e.contains("at least 20 ticks")));
+    assert!(hurry("labyrinth_hurry = 5\n").is_err_and(|e| e.contains("at least 40 ticks")));
 
     let mut flat = uo_world::ShardConfig::default();
     crate::defaults::hurry_labyrinth(&mut flat, 300);
