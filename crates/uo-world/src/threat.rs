@@ -56,8 +56,7 @@ pub(crate) fn threat_of(world: &EcsrWorld, mobile: Serial) -> u16 {
     let skill = world
         .skills_of(mobile)
         .ok()
-        .and_then(|skills| skills.get(weapon.skill))
-        .map_or(0, |value| u64::from(value.base));
+        .map_or(0, |skills| u64::from(skills.get(weapon.skill).base));
     // `blow` is twice the average; a skill of 0 lands half of its blows, one of 50 all of them.
     let blows = blow * THREAT_WINDOW * (skill + 500)
         / (2 * 1_000 * swing_ticks(vitals.stam_max, weapon.speed).max(1));

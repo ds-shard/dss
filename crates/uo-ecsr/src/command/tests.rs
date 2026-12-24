@@ -388,6 +388,16 @@ fn actor_is_the_mobile_that_acts() {
         Some(mobile)
     );
     assert_eq!(
+        GameCommand::DecaySkill {
+            mobile,
+            skill: 250,
+            amount: 1,
+            floor: 700
+        }
+        .actor(),
+        Some(mobile)
+    );
+    assert_eq!(
         GameCommand::GainStat {
             mobile,
             stat: Stat::Str,

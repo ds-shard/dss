@@ -270,12 +270,7 @@ impl ShardState {
     /// How many animals `master` may leave in stables.
     fn stalls_of(&self, master: Serial) -> usize {
         let skills = self.world.skills_of(master).ok();
-        let of = |skill| {
-            skills
-                .as_ref()
-                .and_then(|skills| skills.get(skill))
-                .map_or(0, |value| value.base)
-        };
+        let of = |skill| skills.as_ref().map_or(0, |skills| skills.get(skill).base);
         stalls(
             of(taming::ANIMAL_TAMING),
             of(healing::ANIMAL_LORE),

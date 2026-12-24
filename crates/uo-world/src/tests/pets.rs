@@ -189,7 +189,7 @@ async fn a_tamer_tames_a_horse_that_then_follows_it() -> Result<(), String> {
         .mobile_snapshot(tamer)
         .map_err(|e| e.to_string())?;
     let mut skills = state.world.skills_of(tamer).map_err(|e| e.to_string())?;
-    skills.0[usize::from(crate::taming::ANIMAL_TAMING)].base = 1000;
+    skills.set_base(crate::taming::ANIMAL_TAMING, 1000);
     state
         .world
         .set_skills(tamer, skills)
@@ -252,7 +252,7 @@ async fn a_tamer_tames_a_horse_that_then_follows_it() -> Result<(), String> {
 
     // A daemon cannot be tamed.
     state
-        .handle_use_skill(session, u16::from(crate::taming::ANIMAL_TAMING))
+        .handle_use_skill(session, crate::taming::ANIMAL_TAMING)
         .await;
     let packets = sent(&mut rx);
     assert!(said(&packets, "Tame which animal?"));
@@ -265,7 +265,7 @@ async fn a_tamer_tames_a_horse_that_then_follows_it() -> Result<(), String> {
     // The horse is tamed after a few rounds of coaxing.
     state.tick += crate::hiding::SKILL_DELAY_TICKS;
     state
-        .handle_use_skill(session, u16::from(crate::taming::ANIMAL_TAMING))
+        .handle_use_skill(session, crate::taming::ANIMAL_TAMING)
         .await;
     let cursor = cursor_of(&sent(&mut rx)).ok_or("a target cursor")?;
     state
@@ -303,7 +303,7 @@ async fn a_tamer_tames_a_horse_that_then_follows_it() -> Result<(), String> {
     // A tamed animal cannot be tamed again.
     state.tick += crate::hiding::SKILL_DELAY_TICKS;
     state
-        .handle_use_skill(session, u16::from(crate::taming::ANIMAL_TAMING))
+        .handle_use_skill(session, crate::taming::ANIMAL_TAMING)
         .await;
     let cursor = cursor_of(&sent(&mut rx)).ok_or("a target cursor")?;
     state

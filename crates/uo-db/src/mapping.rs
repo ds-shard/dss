@@ -14,6 +14,8 @@
 //!   name that matches no variant is an error.
 //! * Serials inside JSON are written exactly as [`Serial`] displays them (`"0x40000001"`).
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uo_ecsr::{
     Amount, AuthoritySeal, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveRole, Creature,
@@ -22,7 +24,7 @@ use uo_ecsr::{
     MirrorPhase, Murders, Name, PetOrder, PlayerCharacter, Position, SkillValue, Skills,
     SnapshotComponent, StatLocks, Stats, Temper, TerrainMark, Vitals, WarMode, Weight,
 };
-use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, SKILL_COUNT, Serial, SkillLock};
+use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock};
 
 use crate::error::DbError;
 
@@ -363,13 +365,26 @@ struct SkillsJson {
     skills: Vec<SkillEntryJson>,
 }
 
-/// One entry of [`SkillsJson`].
+/// One entry of [`SkillsJson`]. `peak_base` and `last_used_tick` are omitted when `0` so
+/// legacy RFC-0015 rows stay compact and decode identically.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SkillEntryJson {
-    skill: u8,
+    skill: u16,
     base: u16,
     lock: String,
+    #[serde(default, skip_serializing_if = "is_zero_u16")]
+    peak_base: u16,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    last_used_tick: u64,
+}
+
+const fn is_zero_u16(value: &u16) -> bool {
+    *value == 0
+}
+
+const fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
 }
 
 /// `{"kind": "guild", "cohesion": 100, "wealth": 500, "reputation": 250, "threat": 0, "morale": 150, "member_count": 12}`
@@ -1158,12 +1173,13 @@ impl ComponentJson for SkillsJson {
         let skills = value
             .0
             .iter()
-            .zip(0u8..)
-            .filter(|(entry, _)| **entry != SkillValue::default())
-            .map(|(entry, skill)| SkillEntryJson {
+            .filter(|(_, entry)| !entry.is_default())
+            .map(|(&skill, entry)| SkillEntryJson {
                 skill,
                 base: entry.base,
                 lock: skill_lock_name(entry.lock).to_string(),
+                peak_base: entry.peak_base,
+                last_used_tick: entry.last_used_tick,
             })
             .collect();
         Self { skills }
@@ -1171,16 +1187,9 @@ impl ComponentJson for SkillsJson {
 
     fn into_domain(self, context: &str) -> Result<Skills, DbError> {
         let mut skills = Skills::default();
-        let mut seen = [false; SKILL_COUNT];
+        let mut seen = BTreeSet::new();
         for entry in self.skills {
-            let index = usize::from(entry.skill);
-            let Some(seen) = seen.get_mut(index) else {
-                return Err(DbError::invalid(
-                    context,
-                    format_args!("unknown skill {}", entry.skill),
-                ));
-            };
-            if std::mem::replace(seen, true) {
+            if !seen.insert(entry.skill) {
                 return Err(DbError::invalid(
                     context,
                     format_args!("skill {} listed twice", entry.skill),
@@ -1189,10 +1198,15 @@ impl ComponentJson for SkillsJson {
             let lock = skill_lock_from_name(&entry.lock).ok_or_else(|| {
                 DbError::invalid(context, format_args!("unknown skill lock {:?}", entry.lock))
             })?;
-            skills.0[index] = SkillValue {
-                base: entry.base,
-                lock,
-            };
+            skills.set(
+                entry.skill,
+                SkillValue {
+                    base: entry.base,
+                    lock,
+                    peak_base: entry.peak_base,
+                    last_used_tick: entry.last_used_tick,
+                },
+            );
         }
         Ok(skills)
     }

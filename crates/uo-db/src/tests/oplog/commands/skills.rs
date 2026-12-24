@@ -46,5 +46,18 @@ pub(super) fn cases() -> Vec<Case> {
             kind: 172,
             payload: r#"{"mobile":"0x00000001","stat":2,"lock":1,"result":"ok"}"#,
         },
+        Case {
+            record: record(
+                GameCommand::DecaySkill {
+                    mobile,
+                    skill: 250,
+                    amount: 1,
+                    floor: 700,
+                },
+                Ok(()),
+            ),
+            kind: 173,
+            payload: r#"{"mobile":"0x00000001","skill":250,"amount":1,"floor":700,"result":"ok"}"#,
+        },
     ]
 }

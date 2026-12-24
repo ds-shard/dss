@@ -158,7 +158,7 @@ pub enum EcsrError {
     InvalidFact(String),
     /// No skill has this id.
     #[error("no skill has id {0}")]
-    UnknownSkill(u8),
+    UnknownSkill(u16),
     /// No prefab (item type) has this name.
     #[error("no prefab is named {0}")]
     UnknownPrefab(String),

@@ -27,8 +27,8 @@ async fn a_miner_digs_ore_and_a_lumberjack_chops_logs_into_the_backpack() -> Res
     state.sessions.entry(session).or_default().account = Some(7);
     let mut request = creation("Digger");
     request.skills = vec![
-        (crate::harvest::MINING, 50),
-        (crate::harvest::LUMBERJACKING, 50),
+        (crate::harvest::MINING as u8, 50),
+        (crate::harvest::LUMBERJACKING as u8, 50),
         (2, 0),
         (3, 0),
     ];
@@ -230,7 +230,12 @@ async fn a_carpenter_makes_a_stool_from_logs_through_the_craft_menu() -> Result<
     let session = SessionId(9);
     state.sessions.entry(session).or_default().account = Some(7);
     let mut request = creation("Jo");
-    request.skills = vec![(crate::crafting::CARPENTRY, 50), (1, 50), (2, 0), (3, 0)];
+    request.skills = vec![
+        (crate::crafting::CARPENTRY as u8, 50),
+        (1, 50),
+        (2, 0),
+        (3, 0),
+    ];
     state.handle_create_character(session, request).await;
     let jo = *state
         .session_to_serial
@@ -380,7 +385,7 @@ async fn a_smith_makes_a_dagger_from_ingots_at_an_anvil_and_a_forge() -> Result<
     state.sessions.entry(session).or_default().account = Some(7);
     let mut request = creation("Jo");
     request.skills = vec![
-        (crate::blacksmithy::BLACKSMITH, 50),
+        (crate::blacksmithy::BLACKSMITH as u8, 50),
         (1, 50),
         (2, 0),
         (3, 0),
@@ -542,16 +547,14 @@ async fn a_miner_smelts_ore_into_ingots_at_a_forge() -> Result<(), String> {
     let session = SessionId(9);
     state.sessions.entry(session).or_default().account = Some(7);
     let mut request = creation("Jo");
-    request.skills = vec![(crate::harvest::MINING, 50), (1, 50), (2, 0), (3, 0)];
+    request.skills = vec![(crate::harvest::MINING as u8, 50), (1, 50), (2, 0), (3, 0)];
     state.handle_create_character(session, request).await;
     let jo = *state
         .session_to_serial
         .get(&session)
         .ok_or("the miner is in the world")?;
     let mut skills = state.world.skills_of(jo).map_err(|e| e.to_string())?;
-    if let Some(mining) = skills.0.get_mut(usize::from(crate::harvest::MINING)) {
-        mining.base = 800;
-    }
+    skills.set_base(crate::harvest::MINING, 800);
     state
         .world
         .set_skills(jo, skills)

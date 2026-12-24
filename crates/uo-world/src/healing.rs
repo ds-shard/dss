@@ -25,13 +25,13 @@ use crate::creatures::mix;
 use crate::gains::ODDS;
 
 /// Zero-based id of Healing, the skill that bandages people.
-pub(crate) const HEALING: u8 = 17;
+pub(crate) const HEALING: u16 = 17;
 /// Zero-based id of Anatomy, which adds to a bandage's heal on people.
-pub(crate) const ANATOMY: u8 = crate::gains::ANATOMY;
+pub(crate) const ANATOMY: u16 = crate::gains::ANATOMY;
 /// Zero-based id of Veterinary, the skill that bandages animals and monsters.
-pub(crate) const VETERINARY: u8 = 39;
+pub(crate) const VETERINARY: u16 = 39;
 /// Zero-based id of Animal Lore, which adds to a bandage's heal on animals and monsters.
-pub(crate) const ANIMAL_LORE: u8 = 2;
+pub(crate) const ANIMAL_LORE: u16 = 2;
 /// How far, in tiles, the patient may be from the healer, when it starts and when it ends.
 pub(crate) const BANDAGE_RANGE: u16 = 1;
 /// Simulation ticks in a tenth of a second (20 ticks a second).

@@ -77,8 +77,8 @@ async fn lythinium_smelt_forge_equip_combat_wear_and_overflow_e2e() -> Result<()
     state.sessions.entry(session).or_default().account = Some(11);
     let mut request = creation("Smith");
     request.skills = vec![
-        (harvest::MINING, 50),
-        (blacksmithy::BLACKSMITH, 50),
+        (harvest::MINING as u8, 50),
+        (blacksmithy::BLACKSMITH as u8, 50),
         (2, 0),
         (3, 0),
     ];
@@ -90,12 +90,8 @@ async fn lythinium_smelt_forge_equip_combat_wear_and_overflow_e2e() -> Result<()
 
     // Set Mining & Blacksmithy to 100.0 so smelting and forging always succeed deterministically.
     let mut skills = state.world.skills_of(smith).map_err(|e| e.to_string())?;
-    if let Some(mining) = skills.0.get_mut(usize::from(harvest::MINING)) {
-        mining.base = SKILL_CAP;
-    }
-    if let Some(bs) = skills.0.get_mut(usize::from(blacksmithy::BLACKSMITH)) {
-        bs.base = SKILL_CAP;
-    }
+    skills.set_base(harvest::MINING, SKILL_CAP);
+    skills.set_base(blacksmithy::BLACKSMITH, SKILL_CAP);
     state
         .world
         .set_skills(smith, skills)
