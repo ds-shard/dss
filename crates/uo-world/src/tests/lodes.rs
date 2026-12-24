@@ -128,7 +128,7 @@ async fn a_miner_digs_a_vein_smelts_its_ore_and_forges_with_it() -> Result<(), S
 /// The same on the floor's own map; with a real install (`UO_DATA_DIR`), ore stacks there.
 #[tokio::test]
 async fn a_miner_digs_a_vein_on_the_floors_map() -> Result<(), String> {
-    for terrain in floor1_lands()? {
+    for terrain in floor_lands()? {
         dig_smelt_and_forge(Some(terrain)).await?;
     }
     Ok(())
@@ -473,7 +473,7 @@ async fn the_bodies_of_the_labyrinth_hold_ore_that_stacks_with_what_is_dug() -> 
 /// Every vein of a cycle finds a tile that can be walked to from the middle of its chamber.
 #[test]
 fn every_vein_lies_within_a_walk() -> Result<(), String> {
-    for terrain in floor1_lands()? {
+    for terrain in floor_lands()? {
         veins_lie_within_a_walk(&terrain)?;
     }
     Ok(())
@@ -483,7 +483,7 @@ fn every_vein_lies_within_a_walk() -> Result<(), String> {
 /// anyone may walk over it, it is no stack, and a click on it asks for its name.
 #[test]
 fn a_veins_rock_is_no_wall_on_a_real_install() -> Result<(), String> {
-    let lands = floor1_lands()?;
+    let lands = floor_lands()?;
     let Some(terrain) = lands.get(2) else {
         eprintln!("UO_DATA_DIR not set; skipping the veins' rock");
         return Ok(());

@@ -12,7 +12,8 @@
 //!
 //! The species themselves (stats, counts, nests, loot, their essences and the magic stone) are in
 //! the Labyrinth's catalog, `data/labyrinth/floors_1_2.toml` ([`crate::catalog`]); this file keeps
-//! how they rise, the veins and the curve. **Every number is provisional** (Clara, 2026-12-20):
+//! how they rise, the veins and the curve. The second floor's creatures (`floor2.rs`) rise and
+//! leave their essences by the same rules. **Every number is provisional** (Clara, 2026-12-20):
 //! `K` and the fade time here too, placeholders to play with until the RFC sets them. `p0` = 1%
 //! and the 5% cap are hers. The veins and the ore in bodies are not: they were picked to build
 //! RFC-0044. They are all shard rules: the start of a cycle and the kill hook turn them into
@@ -179,26 +180,35 @@ fn species() -> impl Iterator<Item = &'static CatalogCreature> {
     catalog().creatures_of(1, Place::Floor)
 }
 
-/// The nests of `species`, each with how many of it live there. The guardian, which has none of
-/// its own, has one rule in every great nest, of which a cycle follows one ([`lies_elsewhere`]).
-fn homes(species: &CatalogCreature) -> Vec<(Chamber, u16)> {
-    let Some(nest) = &species.nest else {
-        return cavern::lairs().iter().map(|&lair| (lair, 1)).collect();
-    };
-    let nests = cavern::nests(nest);
+/// `count` creatures shared out among `nests`, each with how many of them live there.
+pub(crate) fn shared(
+    count: u16,
+    nests: impl ExactSizeIterator<Item = Chamber>,
+) -> Vec<(Chamber, u16)> {
     let among = u16::try_from(nests.len()).unwrap_or(u16::MAX).max(1);
-    let (each, over) = (species.count() / among, species.count() % among);
+    let (each, over) = (count / among, count % among);
     let nests = (0..).zip(nests);
     nests
         .map(|(nth, nest)| (nest, each + u16::from(nth < over)))
         .collect()
 }
 
+/// The nests of `species`, each with how many of it live there. The guardian, which has none of
+/// its own, has one rule in every great nest, of which a cycle follows one ([`lies_elsewhere`]).
+fn homes(species: &CatalogCreature) -> Vec<(Chamber, u16)> {
+    match &species.nest {
+        Some(nest) => shared(species.count(), cavern::nests(nest)),
+        None => cavern::lairs().iter().map(|&lair| (lair, 1)).collect(),
+    }
+}
+
 /// Whether `rule` is the guardian's in a great nest it does not rise in, in the cycle that
 /// started at `start_tick`.
 fn lies_elsewhere(rule: &CreatureSpawn, start_tick: u64) -> bool {
     let at_home = |lair: Chamber| lair.middle == rule.home;
-    species_named(&rule.name).is_some_and(|species| species.nest.is_none())
+    catalog()
+        .on_a_floor(&rule.name)
+        .is_some_and(|species| species.nest.is_none())
         && cavern::lairs().iter().copied().any(at_home)
         && !cavern::lair(start_tick).is_some_and(at_home)
 }
@@ -212,11 +222,11 @@ const ECHO_MOST: u16 = 12;
 /// The rule an echo's ghouls have in each chamber they may rise in: they are ghouls like the
 /// others, but for where they live.
 static ECHO_RULES: LazyLock<Vec<CreatureSpawn>> = LazyLock::new(|| {
-    let species = species_named(ECHO_SPECIES).into_iter();
+    let species = catalog().on_a_floor(ECHO_SPECIES).into_iter();
     species
         .flat_map(|species| {
             let chambers = cavern::lodes().iter();
-            chambers.map(|&chamber| rule(species, chamber, ECHO_PER_DEATH))
+            chambers.map(|&chamber| species.living_in(chamber, ECHO_PER_DEATH))
         })
         .collect()
 });
@@ -255,34 +265,32 @@ fn echo(world: &EcsrWorld, cycle_id: u64) -> Vec<CreatureSpawn> {
 }
 
 /// The spawn rules of the floor-1 creatures, one for each nest, added when the shard runs
-/// explorers. They rise with each cycle ([`rises_with_a_cycle`]).
+/// explorers. They rise with each cycle ([`rises_on`]).
 pub(crate) fn creatures() -> Vec<CreatureSpawn> {
     let rules = |species: &'static CatalogCreature| {
         let homes = homes(species).into_iter();
-        homes.map(move |(nest, count)| rule(species, nest, count))
+        homes.map(move |(nest, count)| species.living_in(nest, count))
     };
     species().flat_map(rules).collect()
 }
 
-/// The spawn rule of `count` of `species` that live in `chamber`.
-fn rule(species: &CatalogCreature, chamber: Chamber, count: u16) -> CreatureSpawn {
-    CreatureSpawn {
-        range: chamber.reach,
-        count,
-        ..species.spawn_at(FLOOR1, chamber.middle)
-    }
+/// Whether the creatures of `rule` rise on the floor `floor_number` with a cycle and only then
+/// (RFC-0043 §5), on a shard that plays the Labyrinth.
+pub(crate) fn rises_on(floor_number: u8, config: &ShardConfig, rule: &CreatureSpawn) -> bool {
+    (config.explorers || config.labyrinth.is_some())
+        && Some(rule.facet) == uo_ecsr::floor_facet(floor_number)
 }
 
-/// Whether the creatures of `rule` rise only with a cycle: those of the first floor, on a shard
-/// that plays the Labyrinth. The spawner of `creatures.rs` keeps all others up.
+/// Whether the creatures of `rule` rise with a cycle, on either floor. The spawner of
+/// `creatures.rs` keeps all others up.
 pub(crate) fn rises_with_a_cycle(config: &ShardConfig, rule: &CreatureSpawn) -> bool {
-    (config.explorers || config.labyrinth.is_some()) && Some(rule.facet) == uo_ecsr::floor_facet(1)
+    (1..=2).any(|floor_number| rises_on(floor_number, config, rule))
 }
 
-/// The creatures of `rules` that rise `since` ticks into a cycle: counting every creature of
-/// every rule in order, the first [`MAX_SPAWNS_PER_TICK`] rise as it starts, the next ones a
+/// The creatures of `rules` that rise `since` ticks after a floor begins to fill: counting every creature of
+/// every rule in order, the first [`MAX_SPAWNS_PER_TICK`] rise at once, the next ones a
 /// tick later, and so on until all have. How many live has no part in it.
-fn risen_by<'a>(
+pub(crate) fn risen_by<'a>(
     terrain: Option<&ClientData>,
     rules: impl Iterator<Item = &'a CreatureSpawn>,
     since: u64,
@@ -311,20 +319,20 @@ pub(crate) fn drop_chance(kills: u32) -> u32 {
     chance.min(DROP_CAP_BASIS_POINTS)
 }
 
-fn species_named(name: &str) -> Option<&'static CatalogCreature> {
-    species().find(|species| species.name() == name)
-}
-
 impl ShardState {
-    /// Sends away the creatures the cycle before left loose on the first floor: every one with
-    /// no master, however it came there, and what is left of its veins. The people the shard
-    /// keeps at a post stay (RFC-0026).
+    /// Sends away what the cycle before left loose on the first floor: its creatures
+    /// ([`Self::clear_creatures`]) and what is left of its veins.
     pub(crate) async fn clear_floor1(&mut self) {
         self.clear_veins().await;
-        let floor = uo_ecsr::floor_facet(1);
+        self.clear_creatures(FLOOR1).await;
+    }
+
+    /// Sends away every creature with no master on `floor`, however it came there. The people
+    /// the shard keeps at a post stay (RFC-0026).
+    pub(crate) async fn clear_creatures(&mut self, floor: Facet) {
         for (mobile, _) in self.world.creatures() {
             let there = self.world.mobile_snapshot(mobile).is_ok_and(|creature| {
-                Some(creature.facet) == floor && creature.notoriety != Notoriety::Invulnerable
+                creature.facet == floor && creature.notoriety != Notoriety::Invulnerable
             });
             if there && self.world.controlled_by(mobile).is_none() {
                 self.remove_from_others_view(mobile).await;
@@ -347,25 +355,30 @@ impl ShardState {
             self.config.terrain.as_deref(),
             rules
                 .iter()
-                .filter(|rule| rises_with_a_cycle(&self.config, rule))
+                .filter(|rule| rises_on(1, &self.config, rule))
                 .filter(|rule| !lies_elsewhere(rule, start_tick))
                 .chain(&echo),
             since,
             self.tick,
         );
-        for command in risen {
+        self.bring(risen).await;
+        self.lay_vein(start_tick, since).await;
+    }
+
+    /// Runs `births`, and shows each creature they bring to whoever is there.
+    pub(crate) async fn bring(&mut self, births: Vec<GameCommand>) {
+        for command in births {
             if let Ok(Some(creature)) = self.apply_command(command) {
                 self.announce_arrival(creature).await;
             }
         }
-        self.lay_vein(start_tick, since).await;
     }
 
-    /// After `explorer` kills the floor-1 creature `fallen`, whose corpse is `corpse`, however it
+    /// After `explorer` kills `fallen`, a creature of either floor, whose corpse is `corpse`, however it
     /// did ([`Self::fall`]): the kill is counted for its species, and the curve may lay its
     /// essence on the corpse's tile. The species is keyed by its essence kind, which is defined
     /// on first need. Someone dead for good by the time its poison kills earns neither.
-    pub(crate) async fn floor1_kill(
+    pub(crate) async fn floor_kill(
         &mut self,
         explorer: Serial,
         fallen: &MobileSnapshot,
@@ -374,7 +387,8 @@ impl ShardState {
         if !self.config.explorers || !self.world.is_explorer(explorer) {
             return;
         }
-        let essence = species_named(&fallen.name).and_then(|species| species.essence.as_deref());
+        let species = catalog().on_a_floor(&fallen.name);
+        let essence = species.and_then(|species| species.essence.as_deref());
         let Some(kind) = essence.and_then(|essence| catalog().essence(essence)) else {
             return;
         };

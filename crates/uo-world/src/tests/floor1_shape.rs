@@ -113,7 +113,7 @@ fn walk(state: &mut ShardState, mobile: Serial, from: Point3D) -> Result<Point3D
 async fn each_cycle_has_a_floor_of_its_own_that_a_restart_and_a_replay_find_again()
 -> Result<(), String> {
     let (dir, path) = temp_db("floor1-shape")?;
-    let opened = floor1_lands()?.swap_remove(0);
+    let opened = floor_lands()?.swap_remove(0);
     let mut state = boot(&path, &opened, true)?;
     let ann = state.apply_command(GameCommand::CreateCharacter {
         account: 7,
@@ -203,7 +203,7 @@ async fn each_cycle_has_a_floor_of_its_own_that_a_restart_and_a_replay_find_agai
 #[tokio::test]
 async fn without_live_maps_the_floor_keeps_its_shape() -> Result<(), String> {
     let (dir, path) = temp_db("floor1-same")?;
-    let opened = floor1_lands()?.swap_remove(0);
+    let opened = floor_lands()?.swap_remove(0);
     let mut state = boot(&path, &opened, false)?;
     state.run_tick(0.05).await;
     let (_, cycle) = state.world.active_cycle().ok_or("a cycle")?;

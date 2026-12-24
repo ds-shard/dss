@@ -76,7 +76,7 @@ pub(super) async fn ticks(state: &mut ShardState, count: u64) {
 }
 
 /// How many wild creatures of each name live on `facet`.
-fn living(state: &ShardState, facet: Facet) -> BTreeMap<String, u16> {
+pub(super) fn living(state: &ShardState, facet: Facet) -> BTreeMap<String, u16> {
     let mut count = BTreeMap::new();
     for (serial, _) in state.world.creatures() {
         let Ok(creature) = state.world.mobile_snapshot(serial) else {
@@ -109,7 +109,7 @@ fn full_but(state: &ShardState, gone: &[(&str, u16)]) -> BTreeMap<String, u16> {
 }
 
 /// The wild creatures called `name`.
-fn named(state: &ShardState, name: &str) -> Vec<Serial> {
+pub(super) fn named(state: &ShardState, name: &str) -> Vec<Serial> {
     let creatures = state
         .world
         .creatures()
@@ -138,7 +138,11 @@ async fn slay(
 }
 
 /// `killer` goes to `prey` and slays it. Returns the corpse.
-async fn slay_one(state: &mut ShardState, killer: Serial, prey: Serial) -> Result<Serial, String> {
+pub(super) async fn slay_one(
+    state: &mut ShardState,
+    killer: Serial,
+    prey: Serial,
+) -> Result<Serial, String> {
     let fallen = state.world.mobile_snapshot(prey);
     let fallen = fallen.map_err(|e| e.to_string())?;
     let creature = state.world.creature(prey);
@@ -392,7 +396,7 @@ async fn every_creature_rises_in_a_nest_of_its_own() -> Result<(), String> {
         ("a ghoul", "ghoul_brood"),
         ("a blade wolf", "bladewolf_pack"),
     ];
-    for terrain in floor1_lands()? {
+    for terrain in floor_lands()? {
         let (mut state, _rx, ..) = plaza().await?;
         let mut lairs = std::collections::BTreeSet::new();
         for _ in 0..3 {
@@ -569,7 +573,7 @@ async fn ghouls_rise_where_the_last_cycle_lost_explorers() -> Result<(), String>
 fn every_chamber_of_an_echo_has_floor_in_its_middle() -> Result<(), String> {
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
     assert_eq!(crate::floor1::echo_rules().len(), cavern::lodes().len());
-    for land in floor1_lands()? {
+    for land in floor_lands()? {
         for chamber in cavern::lodes() {
             let at = chamber.middle;
             let top = land.top_z(floor, at.x, at.y).map_err(|e| e.to_string())?;
