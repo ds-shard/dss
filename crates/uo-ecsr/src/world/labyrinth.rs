@@ -667,10 +667,15 @@ mod tests {
                 Facet::Felucca
             )))
         ));
+        w.start_labyrinth_cycle(start(1), 10)
+            .unwrap_or_else(|e| panic!("start: {e}"));
+        let way = w
+            .stand_descent(at)
+            .unwrap_or_else(|e| panic!("a way down: {e}"));
         w.clear_floor(floor)
             .unwrap_or_else(|e| panic!("clear: {e}"));
         assert_eq!(w.items_in_range(Facet::Felucca, at, 0).len(), 1);
-        assert!(w.items_in_range(floor, at, 0).is_empty());
+        assert_eq!(w.items_in_range(floor, at, 0), [way], "portals stay");
     }
 
     #[test]
