@@ -385,7 +385,7 @@ async fn a_portal_and_the_expulsion() -> Result<(), String> {
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
     let cycle = crowded.state.world.active_cycle();
     let (_, cycle) = cycle.ok_or("a cycle")?;
-    let landing = crate::cavern::landing(cycle.start_tick, ann);
+    let landing = crowded.state.landing(cycle.start_tick, ann);
     crowded.crowd(floor, landing, CROWD)?;
     let (_, at) = crowded.state.config.spawn;
     let blue_at = Point3D::new(at.x + 3, at.y, at.z);

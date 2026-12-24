@@ -22,6 +22,8 @@ use crate::state::ShardState;
 pub(crate) const ARRIVAL_SPREAD: u16 = 8;
 /// How many tiles are tried for one the player can stand on.
 const ARRIVAL_DRAWS: u64 = 32;
+/// Most tiles looked at for a walk from an arrival to the middle of it.
+const ARRIVAL_NODES: usize = 400;
 
 /// A player about to be moved, as it stood: its session, its place and what it saw.
 pub(crate) struct Leaving {
@@ -145,7 +147,7 @@ impl ShardState {
         } else {
             let cycle = self.world.active_cycle();
             let start_tick = cycle.map_or(0, |(_, cycle)| cycle.start_tick);
-            let home = cavern::landing(start_tick, self.parties.group_of(serial));
+            let home = self.landing(start_tick, self.parties.group_of(serial));
             self.arrival(serial, gate.target_facet, home, ARRIVAL_SPREAD)
         };
         let from = Some((snapshot.facet, snapshot.pos));
@@ -198,9 +200,27 @@ impl ShardState {
         entry.is_some_and(|entry| cycle.is_some_and(|(_, now)| now.cycle_id == entry.cycle_id))
     }
 
-    /// Where `mobile` arrives on the floor on `floor`: a tile it can stand on within `spread`
-    /// tiles of `home`, drawn from this tick, or `home` when [`ARRIVAL_DRAWS`] draws find none.
-    fn arrival(&self, mobile: Serial, floor: Facet, home: Point3D, spread: u16) -> Point3D {
+    /// The tile of the first floor the party `leader` stands for arrives around, or `leader`
+    /// alone, in the cycle that started at `start_tick` ([`cavern::landing`]).
+    pub(crate) fn landing(&self, start_tick: u64, leader: Serial) -> Point3D {
+        let floor = uo_ecsr::floor_facet(1);
+        let terrain = self.config.terrain.as_deref().zip(floor);
+        cavern::landing(start_tick, leader, |x, y| match terrain {
+            Some((terrain, floor)) => terrain.walk_height(floor, x, y, FLOOR1_HOME.z).ok()?,
+            None => Some(FLOOR1_HOME.z),
+        })
+    }
+
+    /// Where `mobile` arrives on the floor on `floor`: a tile it can stand on, and walk to `home`
+    /// from, within `spread` tiles of it, drawn from this tick, or `home` when
+    /// [`ARRIVAL_DRAWS`] draws find none.
+    pub(crate) fn arrival(
+        &self,
+        mobile: Serial,
+        floor: Facet,
+        home: Point3D,
+        spread: u16,
+    ) -> Point3D {
         let near = |base: u16, bits: u64| {
             let delta = i32::try_from(bits % u64::from(2 * spread + 1)).unwrap_or(0);
             u16::try_from((i32::from(base) + delta - i32::from(spread)).max(0)).unwrap_or(base)
@@ -209,11 +229,14 @@ impl ShardState {
             .find_map(|draw| {
                 let roll = mix(u64::from(mobile.raw()) ^ mix(self.tick ^ draw));
                 let (x, y) = (near(home.x, roll), near(home.y, roll >> 16));
-                let z = match self.config.terrain.as_deref() {
-                    Some(terrain) => terrain.walk_height(floor, x, y, home.z).ok()?,
-                    None => Some(home.z),
+                let Some(terrain) = self.config.terrain.as_deref() else {
+                    return Some(Point3D::new(x, y, home.z));
                 };
-                z.map(|z| Point3D::new(x, y, z))
+                let z = terrain.walk_height(floor, x, y, home.z).ok()??;
+                let at = Point3D::new(x, y, z);
+                // The next tunnel may be a few tiles away and a long walk.
+                let way = terrain.find_path(floor, at, home, ARRIVAL_NODES).ok()?;
+                way.map(|_| at)
             })
             .unwrap_or(home)
     }

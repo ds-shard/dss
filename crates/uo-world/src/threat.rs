@@ -162,6 +162,9 @@ pub(crate) struct Threats {
     shunned: BTreeMap<(Serial, Serial), u64>,
     /// Until when each creature that called for help does not call again.
     called: BTreeMap<Serial, u64>,
+    /// Who hurt each creature since it was last whole, for its kill to count for them
+    /// ([`ShardState::learners`]).
+    blows: BTreeMap<Serial, BTreeSet<Serial>>,
     /// Whoever fought somebody on the last tick.
     fighting: BTreeSet<Serial>,
 }
@@ -230,10 +233,18 @@ impl Threats {
         damage: u16,
         tick: u64,
     ) {
+        if damage > 0 && struck != by && world.creature(struck).is_some() {
+            self.blows.entry(struck).or_default().insert(by);
+        }
         if struck != by && fighter(world, struck).is_some() {
             self.resent(struck, by, share(world, struck, damage), tick);
             self.hurt_at.insert(struck, tick);
         }
+    }
+
+    /// Who hurt `creature` since it was last whole. It is forgotten: the creature is dead.
+    pub(crate) fn blows_on(&mut self, creature: Serial) -> BTreeSet<Serial> {
+        self.blows.remove(&creature).unwrap_or_default()
     }
 
     /// `creature` found no way to `foe`: it leaves it alone for [`SHUN`] ticks.
@@ -497,6 +508,10 @@ impl Threats {
         self.hurt_at.retain(|_, &mut at| tick < at + LEASH_CALM);
         self.shunned.retain(|_, &mut until| tick < until);
         self.called.retain(|_, &mut until| tick < until);
+        self.blows.retain(|&creature, _| {
+            let vitals = world.vitals_of(creature);
+            vitals.is_ok_and(|vitals| vitals.hits < vitals.hits_max)
+        });
         self.grudges.retain(|&creature, against| {
             against.retain(|&foe, grudge| grudge.left(tick) > 0 && world.contains(foe));
             !against.is_empty() && world.contains(creature)
@@ -631,6 +646,34 @@ mod tests {
         (1_000..1_000 + THINK_PERIOD)
             .flat_map(|tick| threats.turns(world, tick, &senses))
             .collect()
+    }
+
+    #[test]
+    fn who_hurt_a_creature_is_known_until_it_is_whole_again() {
+        let mut world = EcsrWorld::new();
+        let (ann, bob) = (
+            person(&mut world, "Ann", 100),
+            person(&mut world, "Bob", 101),
+        );
+        // A timid one holds no grudge, and its kill counts all the same.
+        let hare = beast(&mut world, 102, Temper::Timid, 10);
+        let mut threats = Threats::default();
+        threats.hurt(&world, hare, ann, 0, 0);
+        assert_eq!(threats.blows_on(hare), BTreeSet::new(), "a miss");
+        threats.hurt(&world, bob, ann, 5, 0);
+        assert_eq!(threats.blows_on(bob), BTreeSet::new(), "a person");
+
+        world.set_hits(hare, 90).expect("a wound");
+        threats.hurt(&world, hare, ann, 10, 0);
+        threats.hurt(&world, hare, bob, 5, 0);
+        threats.forget(&world, GRUDGE_FADE * 50);
+        assert_eq!(threats.blows_on(hare), BTreeSet::from([ann, bob]));
+        assert_eq!(threats.blows_on(hare), BTreeSet::new(), "forgotten");
+
+        threats.hurt(&world, hare, ann, 10, 0);
+        world.set_hits(hare, 100).expect("whole again");
+        threats.forget(&world, GRUDGE_FADE * 51);
+        assert_eq!(threats.blows_on(hare), BTreeSet::new());
     }
 
     #[test]

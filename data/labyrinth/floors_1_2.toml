@@ -40,7 +40,7 @@ grade = 9
 provisional = true
 
 # ---------------------------------------------------------------------------------------------
-# Essências. Cores: white, yellow, red, green, black, blue, rainbow. Grau 9 (o mais baixo) a 1.
+# Essências. Cores: white, yellow, red, green, black, blue, rainbow. Grau 10 (o mais baixo) a 1.
 # `soul_cost` é a alma que absorver custa. `passive` e `actives` são números de poder (até 4
 # ativas; a comum usa 1). O que cada cor faz em combate vem da cor e do grau (uo-ecsr).
 # `graphic` padrão: 0x1F1C.

@@ -441,7 +441,7 @@ async fn every_creature_rises_in_a_nest_of_its_own() -> Result<(), String> {
             lairs.insert((lair.middle.x, lair.middle.y));
 
             for leader in 0..64 {
-                let landing = cavern::landing(cycle.start_tick, Serial::new(leader));
+                let landing = state.landing(cycle.start_tick, Serial::new(leader));
                 let near = state.world.mobiles_in_range(floor, landing, 24);
                 assert_eq!(near, [], "someone waits by {landing:?}");
             }

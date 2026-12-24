@@ -231,7 +231,7 @@ pub(crate) fn echo_rules() -> &'static [CreatureSpawn] {
 
 /// What rises on the first floor beside its own creatures because of those who died there for
 /// good in the cycle before `cycle_id` (RFC-0040 §3): ghouls, in the chamber nearest to where
-/// each fell. No one rises where explorers arrive, nor for a death in the citadel, which is no
+/// each fell. No one rises in the four empty corners, nor for a death in the citadel, which is no
 /// part of the cavern.
 fn echo(world: &EcsrWorld, cycle_id: u64) -> Vec<CreatureSpawn> {
     let cycles = world.labyrinth_cycles().into_iter().map(|(_, cycle)| cycle);
@@ -364,17 +364,19 @@ impl ShardState {
         self.lay_vein(start_tick, since).await;
     }
 
-    /// After `explorer` kills the floor-1 creature `fallen`, whose corpse is `corpse`, however it
-    /// did ([`Self::fall`]): the kill is counted for its species, and the curve may lay its
-    /// essence on the corpse's tile. The species is keyed by its essence kind, which is defined
-    /// on first need. Someone dead for good by the time its poison kills earns neither.
+    /// After the death of the floor-1 creature `fallen`, whose corpse is `corpse`, however it
+    /// died ([`Self::fall`]): the kill is counted for each of `learners`, and the curve of the one
+    /// that had killed the most of its species may lay its essence on the corpse's tile. The
+    /// species is keyed by its essence kind, which is defined on first need. Someone dead for good
+    /// by the time its poison kills earns neither.
     pub(crate) async fn floor1_kill(
         &mut self,
-        explorer: Serial,
+        learners: &[Serial],
         fallen: &MobileSnapshot,
         corpse: Serial,
     ) {
-        if !self.config.explorers || !self.world.is_explorer(explorer) {
+        let explorers = learners.iter().any(|&one| self.world.is_explorer(one));
+        if !self.config.explorers || !explorers {
             return;
         }
         let essence = species_named(&fallen.name).and_then(|species| species.essence.as_deref());
@@ -385,7 +387,7 @@ impl ShardState {
             let _ = self.apply_command(kind.define());
         }
         let Some(kills) = self
-            .count_kill(explorer, &fallen.name, &kind.id, kind.props.grade)
+            .count_kills(learners, &fallen.name, &kind.id, kind.props.grade)
             .await
         else {
             return;
