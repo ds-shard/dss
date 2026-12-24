@@ -40,6 +40,7 @@ mod persistence;
 mod pets;
 mod physical_verbs;
 mod planned;
+mod plaza;
 mod portals;
 mod repairs;
 mod rescue;

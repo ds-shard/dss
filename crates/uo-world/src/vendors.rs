@@ -202,6 +202,10 @@ impl ShardState {
         let Some(index) = npcs::index_of(&self.world, &self.config.npcs, vendor) else {
             return;
         };
+        // A ware of the shard's own (iron gear, bandages, potions) may be the first of its type.
+        for ware in self.config.npcs[index].sells.clone() {
+            self.ensure_builtin_type(&ware.item_type);
+        }
         let left = self.stock_of(index).left.clone();
         let mut shown = Vec::new();
         for (i, (ware, &units)) in self.config.npcs[index].sells.iter().zip(&left).enumerate() {
