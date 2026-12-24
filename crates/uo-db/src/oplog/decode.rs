@@ -371,7 +371,8 @@ pub(super) fn decode_command(
             CommandRecord {
                 command: GameCommand::SetSkillLock {
                     mobile: serial(&json.mobile)?,
-                    skill: json.skill,
+                    skill: skill_from_keys(json.id, json.skill)
+                        .map_err(|err| context.error(err))?,
                     lock,
                 },
                 result: result(&json.result)?,
@@ -497,7 +498,8 @@ pub(super) fn decode_command(
             CommandRecord {
                 command: GameCommand::GainSkill {
                     mobile: serial(&json.mobile)?,
-                    skill: json.skill,
+                    skill: skill_from_keys(json.id, json.skill)
+                        .map_err(|err| context.error(err))?,
                     amount: json.amount,
                     lower: json.lower,
                 },
@@ -509,7 +511,8 @@ pub(super) fn decode_command(
             CommandRecord {
                 command: GameCommand::DecaySkill {
                     mobile: serial(&json.mobile)?,
-                    skill: json.skill,
+                    skill: skill_from_keys(json.id, json.skill)
+                        .map_err(|err| context.error(err))?,
                     amount: json.amount,
                     floor: json.floor,
                 },

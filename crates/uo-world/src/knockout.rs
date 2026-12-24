@@ -12,6 +12,7 @@ use uo_types::Serial;
 
 use crate::bodies;
 use crate::combat::MELEE_REACH;
+use crate::guide;
 use crate::state::ShardState;
 use crate::uses::BANDAGE_SOUND;
 
@@ -219,6 +220,7 @@ impl ShardState {
                 "You have fallen for the last time. This explorer is gone for good.",
             )
             .await;
+            self.tell_mobile(fallen, guide::MAKE_ANOTHER).await;
         }
     }
 

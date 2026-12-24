@@ -24,7 +24,7 @@ use uo_ecsr::{
     MirrorPhase, Murders, Name, PetOrder, PlayerCharacter, Position, SkillValue, Skills,
     SnapshotComponent, StatLocks, Stats, Temper, TerrainMark, Vitals, WarMode, Weight,
 };
-use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock};
+use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock, skill_ids};
 
 use crate::error::DbError;
 
@@ -357,8 +357,10 @@ struct WarModeJson {
     notoriety: String,
 }
 
-/// `{"skills": [{"skill": 1, "base": 500, "lock": "Up"}]}`: only the skills that differ from
-/// `0.0` and `Up`, by ascending zero-based id; every skill left out is `0.0` and `Up`.
+/// `{"skills": [{"id": 15, "base": 500, "lock": "Up"}]}`: only the skills that differ from
+/// `0.0` and `Up`, by ascending catalog id (RFC-0046); every skill left out is `0.0` and `Up`.
+/// A snapshot of the 58-skill era names each entry by its old `"skill"` id; those load as
+/// nothing, since the owner chose to start every character's skills at zero (2026-12-24).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SkillsJson {
@@ -370,7 +372,10 @@ struct SkillsJson {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SkillEntryJson {
-    skill: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    skill: Option<u16>,
     base: u16,
     lock: String,
     #[serde(default, skip_serializing_if = "is_zero_u16")]
@@ -1171,11 +1176,11 @@ impl ComponentJson for SkillsJson {
 
     fn from_domain(value: &Skills) -> Self {
         let skills = value
-            .0
             .iter()
             .filter(|(_, entry)| !entry.is_default())
-            .map(|(&skill, entry)| SkillEntryJson {
-                skill,
+            .map(|(skill, entry)| SkillEntryJson {
+                id: Some(skill),
+                skill: None,
                 base: entry.base,
                 lock: skill_lock_name(entry.lock).to_string(),
                 peak_base: entry.peak_base,
@@ -1189,17 +1194,35 @@ impl ComponentJson for SkillsJson {
         let mut skills = Skills::default();
         let mut seen = BTreeSet::new();
         for entry in self.skills {
-            if !seen.insert(entry.skill) {
-                return Err(DbError::invalid(
-                    context,
-                    format_args!("skill {} listed twice", entry.skill),
-                ));
-            }
             let lock = skill_lock_from_name(&entry.lock).ok_or_else(|| {
                 DbError::invalid(context, format_args!("unknown skill lock {:?}", entry.lock))
             })?;
+            let skill = match (entry.id, entry.skill) {
+                (Some(id), None) if id < skill_ids::CATALOG_LEN => id,
+                (Some(id), None) => {
+                    return Err(DbError::invalid(
+                        context,
+                        format_args!("unknown skill {id}"),
+                    ));
+                }
+                // A skill saved before catalog ids, by its classic id (RFC-0015, or the sparse
+                // map of #358), starts at zero (RFC-0046).
+                (None, Some(_)) => continue,
+                _ => {
+                    return Err(DbError::invalid(
+                        context,
+                        "a skill is named by \"id\" or by \"skill\", and by only one",
+                    ));
+                }
+            };
+            if !seen.insert(skill) {
+                return Err(DbError::invalid(
+                    context,
+                    format_args!("skill {skill} listed twice"),
+                ));
+            }
             skills.set(
-                entry.skill,
+                skill,
                 SkillValue {
                     base: entry.base,
                     lock,

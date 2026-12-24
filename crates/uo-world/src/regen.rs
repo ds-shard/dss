@@ -29,8 +29,8 @@ pub(crate) const HITS_PERIOD: u64 = 220;
 pub(crate) const STAM_PERIOD: u64 = 140;
 /// Ticks between two points of mana regained with no Intelligence and no Meditation (7 s).
 pub(crate) const MANA_PERIOD_MAX: u64 = 140;
-/// Zero-based id of Meditation.
-const MEDITATION: u16 = 46;
+/// Catalog id of `meditacao_fluxo`, Meditation's stand-in (RFC-0046).
+const MEDITATION: u16 = uo_types::skill_ids::MEDITACAO_FLUXO;
 /// Simulation ticks in one second.
 const TICKS_PER_SECOND: f64 = 20.0;
 
@@ -183,10 +183,7 @@ fn mana_period(world: &EcsrWorld, mobile: Serial) -> u64 {
         .flatten()
         .unwrap_or_default()
         .int_val;
-    let meditation = world
-        .skills_of(mobile)
-        .ok()
-        .map_or(0, |skills| skills.get(MEDITATION).base);
+    let meditation = crate::gains::effective(world, mobile, MEDITATION);
     // Meditation is in tenths of a point.
     let points = (f64::from(int) + f64::from(meditation) / 10.0) * 0.5;
     let seconds = if points <= 0.0 {

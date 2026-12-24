@@ -30,7 +30,7 @@ pub(crate) struct Chamber {
 }
 
 impl Chamber {
-    fn of(space: &SpaceSpec) -> Self {
+    pub(crate) fn of(space: &SpaceSpec) -> Self {
         let half = space.width.min(space.height) / 2;
         Self {
             middle: Point3D::new(
@@ -166,7 +166,8 @@ pub(crate) fn landings() -> &'static [Point3D] {
     &PLACES.landings
 }
 
-fn drawn<T>(places: &[T], seed: u64) -> Option<&T> {
+/// The one of `places` that `seed` draws.
+pub(crate) fn drawn<T>(places: &[T], seed: u64) -> Option<&T> {
     let nth = seed.checked_rem(places.len() as u64)?;
     places.get(usize::try_from(nth).ok()?)
 }

@@ -1015,7 +1015,10 @@ mod tests {
         let last = updates
             .iter()
             .rev()
-            .find(|(_, entry)| entry.id == crate::gains::WRESTLING)
+            .find(|(_, entry)| {
+                Some(entry.id)
+                    == uo_types::skill_ids::to_legacy(crate::gains::WRESTLING).map(u16::from)
+            })
             .map(|(_, entry)| entry.base)
             .ok_or("a Wrestling update")?;
         assert_eq!(last, skills.get(crate::gains::WRESTLING).base);

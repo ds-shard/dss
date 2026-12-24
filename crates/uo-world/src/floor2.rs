@@ -1,44 +1,75 @@
-//! The Labyrinth's second floor (RFC-0033 §2.2): the first floor's ways down, where whoever
-//! takes one arrives, and the floor's own expulsion three hours into the cycle, an hour after
-//! the first floor's.
+//! The Labyrinth's second floor (RFC-0033 §2.2): the first floor's ways down, the floor's
+//! creatures, and its own expulsion three hours into the cycle, an hour after the first floor's.
+//! Its land and its places are in `wilds.rs` (RFC-0045 §2).
 //!
-//! **Every place here is provisional**, like the first floor's (RFC-0033 §3.3): until it has a
-//! map of its own, the second floor borrows a spot of its facet's client map (Ilshenar).
-//! The floor has no creatures yet. Nothing here is saved: the ways down are logged commands
-//! (`StandDescent`), and the expulsion follows from the floor's rule.
+//! Its creatures rise as the ways down open and only then, because until an hour before the
+//! floor still holds the last cycle's explorers. Whoever dies is not replaced before the next
+//! cycle's (RFC-0043 §5), and those left go with the expulsion. Nothing here is saved: the ways
+//! down are logged commands (`StandDescent`), and the expulsion and which creatures rise on a
+//! tick follow from the floor's rule.
 
-use uo_ecsr::{GameCommand, PortalKind};
-use uo_types::{Facet, Point3D, Serial};
+use uo_ecsr::{DESCENT_OPENS_TICKS, FLOOR2_EXPULSION_TICKS, GameCommand, PortalKind, floor_facet};
+use uo_types::{Facet, Serial};
 
-use crate::floor1::FLOOR1_HOME;
+use crate::catalog::{CatalogCreature, Place, catalog};
+use crate::creatures::CreatureSpawn;
+use crate::floor1::{risen_by, rises_on, shared};
 use crate::state::ShardState;
-
-/// The floor-2 tile explorers arrive around: by the Compassion moongate of Ilshenar's client
-/// map.
-pub(crate) const FLOOR2_HOME: Point3D = Point3D::new(1215, 467, -13);
-
-/// Where the ways down stand on the first floor: towards two opposite corners of the Monument
-/// Hall, on two of the four places its plan keeps for portals, 32 steps from its middle.
-pub(crate) const WAYS_DOWN: [Point3D; 2] = [
-    Point3D::new(FLOOR1_HOME.x + 32, FLOOR1_HOME.y - 32, FLOOR1_HOME.z),
-    Point3D::new(FLOOR1_HOME.x - 32, FLOOR1_HOME.y + 32, FLOOR1_HOME.z),
-];
+use crate::wilds;
 
 /// What a player hears on the first floor when the ways down open.
 pub(crate) const DESCENTS_OPEN: &str = "The ways down to the second floor open.";
 
+/// The spawn rules of the floor's creatures, one for each nest, added when the shard runs
+/// explorers. The guardian has a nest of its own.
+pub(crate) fn creatures() -> Vec<CreatureSpawn> {
+    let rules = |species: &'static CatalogCreature| {
+        let nests = species.nest.as_deref().map(wilds::nests);
+        let homes = nests.map(|nests| shared(species.count(), nests));
+        let homes = homes.into_iter().flatten();
+        homes.map(move |(nest, count)| species.living_in(nest, count))
+    };
+    catalog()
+        .creatures_of(2, Place::Floor)
+        .flat_map(rules)
+        .collect()
+}
+
 impl ShardState {
-    /// Stands the running cycle's ways down on the first floor.
-    pub(crate) fn stand_descents(&mut self) {
-        for at in WAYS_DOWN {
+    /// The creatures of the floor that rise on this tick, shown to whoever is there: a few a
+    /// tick from the one after the ways down open on, which is when the cycle's rule for the
+    /// floor comes to stand.
+    pub(crate) async fn raise_floor2(&mut self) {
+        let rule = floor_facet(2).and_then(|floor| self.world.floor_rule(floor));
+        let Some((_, rule)) = rule else {
+            return;
+        };
+        let open_for = FLOOR2_EXPULSION_TICKS - DESCENT_OPENS_TICKS;
+        let opened = rule.expulsion_tick.saturating_sub(open_for);
+        let Some(since) = self.tick.checked_sub(opened) else {
+            return;
+        };
+        let rules = self.config.creatures.iter();
+        let risen = risen_by(
+            self.config.terrain.as_deref(),
+            rules.filter(|rule| rises_on(2, &self.config, rule)),
+            since,
+            self.tick,
+        );
+        self.bring(risen).await;
+    }
+
+    /// Stands the ways down of the cycle that started at `start_tick` on the first floor.
+    pub(crate) fn stand_descents(&mut self, start_tick: u64) {
+        for at in wilds::ways_down(start_tick) {
             // The command fails with no cycle or off the floor; neither changes anything.
             let _ = self.apply_command(GameCommand::StandDescent { at });
         }
     }
 
     /// Expels the floors below the first whose hour has come back to the Blue portal's tile on
-    /// the plaza, shows those it sends where they arrive, and lets the floor take the next
-    /// cycle's explorers.
+    /// the plaza, shows those it sends where they arrive, sends its creatures away, and lets the
+    /// floor take the next cycle's explorers.
     pub(crate) async fn run_lower_floors(&mut self) {
         let Some(plaza) = self.config.labyrinth else {
             return;
@@ -49,7 +80,7 @@ impl ShardState {
             .into_iter()
             .filter(|(_, rule)| rule.floor_number >= 2)
             .filter(|(_, rule)| self.tick.saturating_add(1) >= rule.expulsion_tick)
-            .filter_map(|(_, rule)| uo_ecsr::floor_facet(rule.floor_number))
+            .filter_map(|(_, rule)| floor_facet(rule.floor_number))
             .collect();
         for facet in due {
             let leaving = self.players_on(facet);
@@ -68,6 +99,7 @@ impl ShardState {
                     .await;
                 }
                 self.cast_out_pets(facet, plaza.facet, plaza.blue_at).await;
+                self.clear_creatures(facet).await;
                 self.welcome_back(returning).await;
             }
         }
@@ -92,7 +124,7 @@ impl ShardState {
         if open(self) != 1 {
             return;
         }
-        let Some(floor) = uo_ecsr::floor_facet(1) else {
+        let Some(floor) = floor_facet(1) else {
             return;
         };
         let players: Vec<Serial> = self

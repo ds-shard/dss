@@ -83,8 +83,8 @@ pub struct CharacterLook {
     pub stats: Stats,
     /// Items the character starts wearing (hair, beard, clothes).
     pub worn: Vec<WornLook>,
-    /// Starting skills as `(zero-based skill id, base in tenths)`; every other skill starts at
-    /// `0.0` (RFC-0015, RFC-0046).
+    /// Starting skills as `(catalog skill id, base in tenths)`; every other skill starts at
+    /// `0.0` (RFC-0015, ids from RFC-0046's catalog).
     pub skills: Vec<(u16, u16)>,
 }
 
@@ -202,7 +202,7 @@ pub enum GameCommand {
     SetSkillLock {
         /// The mobile.
         mobile: Serial,
-        /// Zero-based skill id.
+        /// Catalog skill id (RFC-0046).
         skill: u16,
         /// The new lock.
         lock: SkillLock,
@@ -213,7 +213,7 @@ pub enum GameCommand {
     GainSkill {
         /// The mobile.
         mobile: Serial,
-        /// Zero-based skill id.
+        /// Catalog skill id (RFC-0046).
         skill: u16,
         /// Tenths gained: 1 to 4 below `10.0`, else 1.
         amount: u16,

@@ -505,12 +505,9 @@ fn scaled(base: u64, tactics: u64, strength: u16) -> u64 {
     base * (tactics + 500) / 1_000 + u64::from(strength) / 25
 }
 
-/// `mobile`'s base value in skill `id`, in tenths of a point.
+/// `mobile`'s effective value in skill `id`, in tenths of a point (RFC-0046).
 fn skill_of(world: &EcsrWorld, mobile: Serial, id: u16) -> u64 {
-    world
-        .skills_of(mobile)
-        .ok()
-        .map_or(0, |skills| u64::from(skills.get(id).base))
+    u64::from(gains::effective(world, mobile, id))
 }
 
 /// `mobile`'s strength.
@@ -730,14 +727,13 @@ impl ShardState {
             }
             return;
         };
-        // A blow that lands checks Tactics and Anatomy, ModernUO's passive checks.
-        for skill in [gains::TACTICS, gains::ANATOMY] {
-            let difficulty = gains::Difficulty::Range {
-                min: 0,
-                max: SKILL_CAP,
-            };
-            self.use_skill(attacker, skill, difficulty).await;
-        }
+        // A blow that lands checks Tactics, ModernUO's passive check. Anatomy's check is left
+        // out: the catalog's stand-in for it is a physician's skill (RFC-0046).
+        let difficulty = gains::Difficulty::Range {
+            min: 0,
+            max: SKILL_CAP,
+        };
+        self.use_skill(attacker, gains::TACTICS, difficulty).await;
         let Ok(struck) = self.world.mobile_snapshot(defender) else {
             return;
         };
@@ -1237,7 +1233,7 @@ mod tests {
         );
         wield(&mut world, a, Layer::OneHanded, 0x13FF);
         let katana = weapons::wielded(&world, a);
-        assert_eq!(katana.skill, weapons::skill::SWORDS);
+        assert_eq!(katana.skill, weapons::skill::ESPADAS_1M);
 
         world.set_combatant(a, Some(b)).expect("attack");
         world.set_war_mode(a, true).expect("war");
@@ -1265,7 +1261,7 @@ mod tests {
 
         // A grandmaster swordsman rolls the katana's 5 to 26, times 1.5 for grandmaster
         // Tactics, plus 2 for 50 strength, halved against a person: 4 to 20.
-        train(&mut world, a, weapons::skill::SWORDS, 1_000);
+        train(&mut world, a, weapons::skill::ESPADAS_1M, 1_000);
         train(&mut world, a, TACTICS, 1_000);
         let damage: Vec<u16> = (0..500)
             .filter_map(|tick| roll(&world, a, b, &katana, tick))
@@ -1278,7 +1274,7 @@ mod tests {
         );
 
         // Wrestling no longer counts for the attacker; Swords does.
-        train(&mut world, a, weapons::skill::SWORDS, 0);
+        train(&mut world, a, weapons::skill::ESPADAS_1M, 0);
         train(&mut world, a, weapons::skill::WRESTLING, 1_000);
         let hits = (0..1_000)
             .filter(|&tick| roll(&world, a, b, &katana, tick).is_some())

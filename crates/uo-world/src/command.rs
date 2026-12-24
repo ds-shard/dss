@@ -14,7 +14,7 @@ use uo_ecsr::{
     EcsrWorld, GameCommand, Hue, MindAction, Name, Skills, SnapshotComponent, Temper, Vitals,
     Weight, WornLook,
 };
-use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial};
+use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, skill_ids};
 
 use crate::body_scale::melee_reach_of;
 use crate::skills_catalog::SkillCatalog;
@@ -1251,15 +1251,18 @@ fn starting_skills(look: &CharacterLook) -> Result<Option<Skills>, String> {
     if look.skills.is_empty() {
         return Ok(None);
     }
-    let catalog = SkillCatalog::embedded();
     let mut skills = Skills::default();
     let mut seen = BTreeSet::new();
     for &(skill, base) in &look.skills {
-        if catalog.get(skill).is_none() {
-            return Err(format!("no skill has id {skill}"));
-        }
         if !seen.insert(skill) {
             return Err(format!("skill {skill} given twice"));
+        }
+        // A character made in the 58-skill era starts with none of its old skills (RFC-0046).
+        if skill_ids::is_legacy(skill) {
+            continue;
+        }
+        if skill >= skill_ids::CATALOG_LEN {
+            return Err(format!("no skill has id {skill}"));
         }
         skills.set_base(skill, base);
     }
@@ -1497,9 +1500,8 @@ fn check_creature_stats(stats: &CreatureStats) -> Result<(), String> {
             stats.damage.min, stats.damage.max
         ));
     }
-    let catalog = SkillCatalog::embedded();
     for &(skill, base) in &stats.skills {
-        if catalog.get(skill).is_none() || base > uo_types::SKILL_CAP {
+        if !skill_ids::is_known(skill) || base > uo_types::SKILL_CAP {
             return Err(format!("skill {skill} at {base} is out of range"));
         }
     }
@@ -1526,9 +1528,12 @@ fn make_creature(
         },
     )?;
     if !stats.skills.is_empty() {
+        // A creature spawned in the 58-skill era keeps none of its old skills (RFC-0046).
         let mut skills = Skills::default();
         for &(skill, base) in &stats.skills {
-            skills.set_base(skill, base);
+            if !skill_ids::is_legacy(skill) {
+                skills.set_base(skill, base);
+            }
         }
         world.set_skills(mobile, skills)?;
     }
