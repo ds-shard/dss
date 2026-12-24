@@ -23,6 +23,7 @@ use crate::effects::{
     VisualEffect, decode_graphical_effect, decode_hued_effect, encode_graphical_effect,
     encode_hued_effect,
 };
+use crate::live_map::{self, LiveMap, MapHashes};
 use crate::messages::{LocalizedMessage, decode_localized_message, encode_localized_message};
 use crate::shard_ext::{
     encode_body_scale, encode_capabilities, encode_miasma_grey, read_body_scale, read_capabilities,
@@ -866,6 +867,8 @@ pub enum ClientPacket {
         /// Raw subcommand body bytes.
         payload: Vec<u8>,
     },
+    /// `0x3F` (65 bytes): the answer to [`LiveMap::AskHashes`].
+    MapHashes(MapHashes),
     /// Any other framed UO packet not yet promoted to a dedicated typed variant.
     Unknown {
         /// Raw packet ID byte.
@@ -1017,6 +1020,8 @@ pub enum ServerPacket {
     GraphicalEffect(VisualEffect),
     /// `0xC1` (dynamic): a cliloc message the client words itself (RFC-0015 §6).
     LocalizedMessage(LocalizedMessage),
+    /// `0x3F` (dynamic) and `0x40` (201 bytes): new land for the client's maps.
+    LiveMap(LiveMap),
     /// `0xC0` (36 bytes): hued visual effect with render mode.
     HuedEffect {
         /// Effect geometry and travel parameters.
@@ -1717,6 +1722,7 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
                 payload,
             })
         }
+        0x3F => live_map::decode_map_hashes(&mut r).map(ClientPacket::MapHashes),
         _ => Ok(ClientPacket::Unknown {
             packet_id: id,
             raw: frame.to_vec(),
@@ -2324,6 +2330,7 @@ pub fn encode_client_packet(pkt: &ClientPacket) -> Result<Vec<u8>, ProtocolError
             w.write_bytes(payload);
             w.finish()
         }
+        ClientPacket::MapHashes(answer) => live_map::encode_map_hashes(answer),
         ClientPacket::Unknown { raw, .. } => Ok(raw.clone()),
     }
 }
@@ -2465,6 +2472,7 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
         ServerPacket::MiasmaGrey { grey } => encode_miasma_grey(*grey),
         ServerPacket::GraphicalEffect(effect) => encode_graphical_effect(effect),
         ServerPacket::LocalizedMessage(message) => encode_localized_message(message),
+        ServerPacket::LiveMap(live) => live_map::encode_live_map(live),
         ServerPacket::HuedEffect {
             effect,
             hue,
@@ -3607,6 +3615,8 @@ pub fn decode_server_packet(
         0x55 => Ok(ServerPacket::LoginComplete),
         0x70 => decode_graphical_effect(&mut r).map(ServerPacket::GraphicalEffect),
         0xC1 => decode_localized_message(&mut r).map(ServerPacket::LocalizedMessage),
+        0x3F => live_map::decode_live_map(&mut r).map(ServerPacket::LiveMap),
+        0x40 => live_map::decode_live_land(&mut r).map(ServerPacket::LiveMap),
         0xC0 => {
             let (effect, hue, render_mode) = decode_hued_effect(&mut r)?;
             Ok(ServerPacket::HuedEffect {

@@ -12,7 +12,7 @@ use std::thread;
 
 use crate::error::DataError;
 use crate::map::{LAND_BLOCK_BYTES, LandBlock};
-use crate::statics::{STATIC_BLOCK_EMPTY, STATIC_TILE_BYTES};
+use crate::statics::{STATIC_BLOCK_EMPTY, STATIC_TILE_BYTES, StaticTile};
 use crate::terrain::{BlockPos, TerrainSource, validate_dimensions};
 use crate::uop::UopArchive;
 
@@ -123,6 +123,15 @@ pub fn encode_land_block(block: &LandBlock) -> [u8; LAND_BLOCK_BYTES] {
     out
 }
 
+/// The file bytes of a static, which [`StaticTile::parse`] reads back.
+#[must_use]
+pub fn encode_static_tile(tile: &StaticTile) -> [u8; STATIC_TILE_BYTES] {
+    let [id_low, id_high] = tile.id.to_le_bytes();
+    let [z] = tile.z.to_le_bytes();
+    let [hue_low, hue_high] = tile.hue.to_le_bytes();
+    [id_low, id_high, tile.x, tile.y, z, hue_low, hue_high]
+}
+
 /// Writes `map{N}.mul`: every land block of `source`, column-major.
 ///
 /// # Errors
@@ -176,13 +185,8 @@ pub fn write_statics_mul(
                     ),
                 });
             }
-            let mut record = [0u8; STATIC_TILE_BYTES];
-            record[0..2].copy_from_slice(&tile.id.to_le_bytes());
-            record[2] = tile.x;
-            record[3] = tile.y;
-            record[4] = tile.z.to_le_bytes()[0];
-            record[5..7].copy_from_slice(&tile.hue.to_le_bytes());
-            data.write_all(&record).map_err(stream_error)?;
+            data.write_all(&encode_static_tile(tile))
+                .map_err(stream_error)?;
         }
         let mut entry = [0u8; 12];
         entry[0..4].copy_from_slice(&lookup.to_le_bytes());
