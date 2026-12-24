@@ -1,6 +1,6 @@
 # RFC-0046: Catálogo Próprio de Skills em 2 Camadas (250 Skills, GURPS + D&S + UO)
 
-- **Status:** Proposed (2026-12-24)
+- **Status:** Accepted (2026-12-24)
 - **Amends:** [RFC-0015](0015-skills.md) §1–§5 (catálogo próprio de 250 skills em 2 camadas no lugar das 58 do UO; fim do `SKILL_TOTAL_CAP`; projeção dirigida pelo servidor), [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §7 (substituição das skills clássicas por catálogo declarativo)
 - **Owner:** `uo-types`, `uo-ecsr`, `uo-world`, `uo-db`, `dss-client`
 - **Depends on:** [RFC-0006](0006-design-pillars.md), [RFC-0008](0008-op-log-ledger.md), [RFC-0010](0010-server-driven-ui-and-client-fork.md), [RFC-0015](0015-skills.md), [RFC-0018](0018-minds-off-the-tick.md), [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md), [RFC-0038](0038-knowledge-gossip-and-names.md), [RFC-0041](0041-embodied-senses-scale-and-physical-verbs.md), [RFC-0042](0042-the-only-client-is-dss-client.md)
