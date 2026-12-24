@@ -8,7 +8,7 @@
 use std::sync::LazyLock;
 
 use uo_data::dungeon::{DungeonManifest, ManifestError, SpaceSpec};
-use uo_types::Point3D;
+use uo_types::{Point3D, Serial};
 
 use crate::creatures::mix;
 use crate::floor1::FLOOR1_HOME;
@@ -123,10 +123,10 @@ pub(crate) fn lair(start_tick: u64) -> Option<Chamber> {
     drawn(&PLACES.lairs, mix(start_tick ^ LAIR_SALT)).copied()
 }
 
-/// Where `group` arrives in the cycle that started at `start_tick`: whoever shares the number
-/// arrives together, in one of the four corners.
-pub(crate) fn landing(start_tick: u64, group: u64) -> Point3D {
-    let seed = mix(mix(start_tick ^ LANDING_SALT) ^ group);
+/// Where the group `leader` stands for arrives in the cycle that started at `start_tick`: all of
+/// it together, in one of the four corners.
+pub(crate) fn landing(start_tick: u64, leader: Serial) -> Point3D {
+    let seed = mix(mix(start_tick ^ LANDING_SALT) ^ u64::from(leader.raw()));
     drawn(&PLACES.landings, seed)
         .copied()
         .unwrap_or(FLOOR1_HOME)
@@ -191,11 +191,11 @@ mod tests {
             .collect();
         assert_eq!(lairs.len(), 4, "any of the great nests");
         let landings: BTreeSet<_> = (0..200)
-            .map(|group| landing(7, group))
+            .map(|leader| landing(7, Serial::new(leader)))
             .map(|at| (at.x, at.y))
             .collect();
         assert_eq!(landings.len(), 16, "all over the four corners");
-        assert_eq!(landing(7, 3), landing(7, 3), "a group stays together");
+        assert_ne!(landing(7, Serial::new(3)), landing(8, Serial::new(3)));
         for start in 0..20 {
             let veins: BTreeSet<_> = (0..20)
                 .filter_map(|nth| lode_chamber(start, nth))

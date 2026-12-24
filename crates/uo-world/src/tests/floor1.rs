@@ -387,11 +387,8 @@ async fn every_creature_rises_in_a_nest_of_its_own() -> Result<(), String> {
                     tiles.insert((at.x, at.y));
                 }
             }
-            assert!(
-                tiles.len() > 200,
-                "spread out: {} of 228 tiles",
-                tiles.len()
-            );
+            // A few draws fall on one tile; more would be creatures sent to the middle of a nest.
+            assert!(tiles.len() >= 224, "{} tiles for 228", tiles.len());
 
             let [guardian] = named(&state, "the Deathfiend")[..] else {
                 return Err("one guardian".to_string());
@@ -404,8 +401,8 @@ async fn every_creature_rises_in_a_nest_of_its_own() -> Result<(), String> {
             );
             lairs.insert((lair.middle.x, lair.middle.y));
 
-            for group in 0..64 {
-                let landing = cavern::landing(cycle.start_tick, group);
+            for leader in 0..64 {
+                let landing = cavern::landing(cycle.start_tick, Serial::new(leader));
                 let near = state.world.mobiles_in_range(floor, landing, 24);
                 assert_eq!(near, [], "someone waits by {landing:?}");
             }

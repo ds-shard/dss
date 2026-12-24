@@ -1,6 +1,5 @@
 //! The veins of tier ore a cycle lays on the Labyrinth's first floor (RFC-0044). The banks of
-//! `veins.rs` are the rock of the map, and what the floor has of it near its centre is little and
-//! gives iron, so these are laid there.
+//! `veins.rs` are the rock of the map, which the floor's chambers have none of, so these are laid there.
 //!
 //! A laid vein is an item of a type of its own for each metal (`SteelVein`), a rock in the
 //! metal's hue that nobody can lift ([`FIXED_WEIGHT`]) and whose units are the ore still in it.
@@ -10,8 +9,8 @@
 //! They come with a cycle and only then, as the floor's creatures do: one a tick
 //! ([`metal_of`]), so which is laid follows from the tick the cycle started, never from how many
 //! stand. A vein dug out is gone, and what is left of the rest goes as the next cycle starts.
-//! Their number, their ore and how far they lie are in `floor1.rs`; the metals follow the shares
-//! of the floor's rock in `veins.rs`.
+//! Their number and ore are in `floor1.rs` and the chambers they lie in come from `cavern.rs`; the
+//! metals follow the shares of the floor's rock in `veins.rs`.
 
 use tracing::warn;
 use uo_ecsr::{FIXED_WEIGHT, GameCommand};

@@ -34,7 +34,7 @@ Elas vão da **floresta** ao **deserto**. As duas do meio, o tamanho do andar e 
 * **Nada nasce** nas quatro chegadas dos cantos, nas galerias e lagos de cristal, no Salão do Monumento ou nos túneis. As criaturas ainda podem vagar e perseguir até lá.
 * **Quando:** no início do ciclo, como manda a [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §5. Cada criatura surge num tile sorteado do seu ninho, e a que morre não volta até o ciclo seguinte.
 * **Quantas (como o resto do RFC-0033 §3.3):** 80 goblins, 60 gnomos, 48 ghouls e 40 lobos-lâmina, divididos por igual entre os ninhos da espécie. Com o Deathfiend são 229, cerca de um quinto dos 1.100 móbiles que o RFC-0018 prevê para o shard.
-* **Quem chega** pela praça surge num dos quatro cantos, perto de um dos 16 pontos de chegada do manifesto. O ponto é sorteado por ciclo e por pessoa, e um grupo tem um sorteio só: companheiros chegam juntos, mesmo que um entre pelo Azul e outro pelo Vermelho. O grupo que vale é o da hora de entrar no portal.
+* **Quem chega** pela praça surge num dos quatro cantos, perto de um dos 16 pontos de chegada do manifesto. O ponto é sorteado por ciclo e por pessoa, e um grupo tem um sorteio só: companheiros chegam juntos, mesmo que um entre pelo Azul e outro pelo Vermelho. O sorteio do grupo é o do líder, na hora de entrar no portal.
 * **O Deathfiend é um só** e nasce num dos quatro ninhos grandes da borda, sorteado a cada ciclo. Saber em qual ele está é informação que se descobre, se vende ou se esconde.
 
 ### 4. Do 1º andar só se sai para baixo
