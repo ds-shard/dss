@@ -684,7 +684,7 @@ pub(crate) const fn direction_of(dx: i32, dy: i32) -> Option<Direction> {
 
 /// A tile within `range` of `center` (Chebyshev) picked by `seed`, kept inside `facet`'s
 /// tiles (clamped at its edges, never wrapped).
-fn offset(center: Point3D, range: u8, facet: Facet, seed: u64) -> Point3D {
+pub(crate) fn offset(center: Point3D, range: u8, facet: Facet, seed: u64) -> Point3D {
     let span = 2 * u64::from(range) + 1;
     let pick = |bits: u64| -> i32 { (bits % span) as i32 - i32::from(range) };
     let (width, height) = facet.dimensions();

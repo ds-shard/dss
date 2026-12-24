@@ -6,13 +6,15 @@
 //! loose, every rule rises at its full count, a few a tick, and whoever dies or is tamed is not
 //! replaced until the next cycle, so a cycle's magic stones have an end. Nothing keeps track of
 //! how far that got: which creatures rise on a tick follows from the tick the cycle started
-//! ([`risen_by`]), so a restart goes on where the log stopped and brings nobody back.
+//! ([`risen_by`]), so a restart goes on where the log stopped and brings nobody back. The veins
+//! of tier ore ([`VEINS`], laid by `lodes.rs`) come and go with them (RFC-0044).
 //!
 //! **Every number here is provisional** (Clara, 2026-12-20): stats, counts, grades, soul
 //! costs, `K` and the fade time are placeholders to play with until the RFC sets them, kept
-//! in this one file so they are easy to change. `p0` = 1% and the 5% cap are hers. They are
-//! shard rules: the start of a cycle and the kill hook turn them into logged commands, so a
-//! replay never reads them.
+//! in this one file so they are easy to change. `p0` = 1% and the 5% cap are hers. The veins and
+//! the ore in bodies are not: they were picked to build RFC-0044. They are all shard rules: the
+//! start of a cycle and the kill hook turn them into logged commands, so a replay never reads
+//! them.
 
 use uo_data::ClientData;
 use uo_ecsr::{
@@ -24,6 +26,8 @@ use uo_types::{Notoriety, Point3D, Serial};
 use crate::config::ShardConfig;
 use crate::creatures::{self, CreatureSpawn, MAX_SPAWNS_PER_TICK, mix};
 use crate::loot::Loot;
+use crate::metal_tiers::{MetalTier, ore_type_for};
+use crate::portals::ARRIVAL_SPREAD;
 use crate::state::ShardState;
 
 /// `p0`, the drop chance of a species' first kill, in hundredths of a percent: 1%.
@@ -39,6 +43,55 @@ pub(crate) const ESSENCE_FADE_TICKS: u64 = 6_000;
 /// facet's client map (Trammel's Britain).
 pub(crate) const FLOOR1_HOME: Point3D = Point3D::new(1495, 1629, 10);
 const FLOOR1_RANGE: u8 = 40;
+
+/// How many veins a cycle lays on the first floor. Their metals follow the shares of the
+/// floor's rock, iron left out (`veins.rs`).
+pub(crate) const VEINS: u16 = 8;
+/// Ore in a laid vein of each metal, least and most.
+pub(crate) const VEIN_ORE: [(MetalTier, [u16; 2]); 3] = [
+    (MetalTier::Steel, [8, 12]),
+    (MetalTier::Lythinium, [3, 5]),
+    (MetalTier::Iridium, [2, 3]),
+];
+/// Nearest and farthest a vein lies from [`FLOOR1_HOME`], in tiles: past wherever explorers
+/// arrive, so past the monument, the rift and the portals too, and among the creatures.
+pub(crate) const VEIN_DISTANCE: [u16; 2] = [ARRIVAL_SPREAD + 1, FLOOR1_RANGE as u16];
+
+/// Ore a creature may leave in its corpse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct OreDrop {
+    /// The metal.
+    tier: MetalTier,
+    /// Chance of it, in percent.
+    chance: u8,
+    /// Units, fewest and most.
+    ore: [u16; 2],
+}
+
+impl OreDrop {
+    /// The line of a spawn rule's loot that rolls it.
+    fn loot(self) -> Loot {
+        Loot {
+            item_type: ore_type_for(self.tier).to_string(),
+            chance: self.chance,
+            min: self.ore[0],
+            max: self.ore[1],
+        }
+    }
+}
+
+/// What the floor's common creatures leave now and then.
+const STRAY_STEEL: OreDrop = OreDrop {
+    tier: MetalTier::Steel,
+    chance: 10,
+    ore: [1, 2],
+};
+/// What the Deathfiend always leaves.
+const DEATHFIEND_ORE: OreDrop = OreDrop {
+    tier: MetalTier::Lythinium,
+    chance: 100,
+    ore: [2, 4],
+};
 
 /// Item type of the grade-9 magic stones floor-1 creatures leave in their corpses.
 pub(crate) const MAGIC_STONE: &str = "MagicStone";
@@ -73,6 +126,8 @@ struct Species {
     soul_cost: u16,
     /// Magic stones in its corpse, fewest and most.
     stones: [u16; 2],
+    /// Ore its corpse may hold.
+    ore: OreDrop,
 }
 
 /// The floor-1 bestiary (RFC-0033 §7 front 5). Provisional.
@@ -93,6 +148,7 @@ const SPECIES: [Species; 5] = [
         active_id: 1,
         soul_cost: 3,
         stones: [1, 3],
+        ore: STRAY_STEEL,
     },
     Species {
         name: "a gnome",
@@ -110,6 +166,7 @@ const SPECIES: [Species; 5] = [
         active_id: 2,
         soul_cost: 2,
         stones: [1, 2],
+        ore: STRAY_STEEL,
     },
     Species {
         name: "a ghoul",
@@ -127,6 +184,7 @@ const SPECIES: [Species; 5] = [
         active_id: 3,
         soul_cost: 5,
         stones: [2, 4],
+        ore: STRAY_STEEL,
     },
     Species {
         name: "a blade wolf",
@@ -144,6 +202,7 @@ const SPECIES: [Species; 5] = [
         active_id: 4,
         soul_cost: 6,
         stones: [3, 5],
+        ore: STRAY_STEEL,
     },
     Species {
         name: "the Deathfiend",
@@ -161,6 +220,7 @@ const SPECIES: [Species; 5] = [
         active_id: 5,
         soul_cost: 12,
         stones: [40, 60],
+        ore: DEATHFIEND_ORE,
     },
 ];
 
@@ -181,12 +241,15 @@ pub(crate) fn creatures() -> Vec<CreatureSpawn> {
             home: FLOOR1_HOME,
             range: FLOOR1_RANGE,
             count: species.count,
-            loot: vec![Loot {
-                item_type: MAGIC_STONE.to_string(),
-                chance: 100,
-                min: species.stones[0],
-                max: species.stones[1],
-            }],
+            loot: vec![
+                Loot {
+                    item_type: MAGIC_STONE.to_string(),
+                    chance: 100,
+                    min: species.stones[0],
+                    max: species.stones[1],
+                },
+                species.ore.loot(),
+            ],
             stats: Some(CreatureStats {
                 hits: species.hits,
                 stats: Stats {
@@ -260,8 +323,10 @@ fn essence_props(species: &Species) -> EssenceProps {
 
 impl ShardState {
     /// Sends away the creatures the cycle before left loose on the first floor: every one with
-    /// no master, however it came there. The people the shard keeps at a post stay (RFC-0026).
+    /// no master, however it came there, and what is left of its veins. The people the shard
+    /// keeps at a post stay (RFC-0026).
     pub(crate) async fn clear_floor1(&mut self) {
+        self.clear_veins().await;
         let floor = uo_ecsr::floor_facet(1);
         for (mobile, _) in self.world.creatures() {
             let there = self.world.mobile_snapshot(mobile).is_ok_and(|creature| {
@@ -275,7 +340,7 @@ impl ShardState {
     }
 
     /// The creatures of the first floor that rise on this tick of the cycle that started at
-    /// `start_tick` ([`risen_by`]), shown to whoever is there.
+    /// `start_tick` ([`risen_by`]) and the vein it lays, shown to whoever is there.
     pub(crate) async fn raise_floor1(&mut self, start_tick: u64) {
         // The tick this one is logged as, as `start_tick` was (`CommandRules::tick`).
         let Some(since) = self.tick.saturating_add(1).checked_sub(start_tick) else {
@@ -295,6 +360,7 @@ impl ShardState {
                 self.announce_arrival(creature).await;
             }
         }
+        self.lay_vein(start_tick, since).await;
     }
 
     /// After `explorer` kills the floor-1 creature `fallen`, whose corpse is `corpse`, however it

@@ -49,6 +49,7 @@ mod inn_temple;
 mod items;
 mod knockout;
 mod law;
+mod lodes;
 mod login_guard;
 mod loot;
 mod metal_tiers;

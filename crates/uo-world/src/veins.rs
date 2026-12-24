@@ -35,8 +35,9 @@ const ISLAND: Shares = [
     (Some(MetalTier::Iridium), 0),
 ];
 
-/// The rock of the Labyrinth's first floor.
-const FLOOR1: Shares = [
+/// The rock of the Labyrinth's first floor. The veins a cycle lays there have the metals of this
+/// table too, iron left out ([`crate::lodes`], RFC-0044).
+pub(crate) const FLOOR1: Shares = [
     (None, 40),
     (Some(MetalTier::Steel), 30),
     (Some(MetalTier::Lythinium), 25),
