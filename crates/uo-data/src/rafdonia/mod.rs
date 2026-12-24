@@ -46,6 +46,8 @@ pub const PLAZA_DISTRICT: u8 = 1;
 /// Miasma at and above which a cell is grey: the ground is grey there and the shard dims
 /// and greys the view of whoever stands in it.
 pub const MIASMA_GREY_THRESHOLD: u8 = 128;
+/// Graphics of the boulders on the wild ring's rocky ground, where ore is mined.
+pub const BOULDERS: [u16; 4] = palette::BOULDERS;
 
 /// Island-local tile of the island's centre.
 const CENTER: i32 = ISLAND_SIDE as i32 / 2;

@@ -89,6 +89,7 @@ mod tests;
 mod tick;
 mod trade;
 mod uses;
+mod veins;
 mod vendors;
 mod view;
 mod weapons;
