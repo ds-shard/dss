@@ -505,6 +505,7 @@ impl EcsrWorld {
             }),
         );
         self.cure(mobile)?;
+        self.end_holds_of(mobile);
         // Whoever fought it lets go, and it lets go of its own fight (RFC-0033 §6.1).
         for (attacker, defender) in self.combatants() {
             if attacker == mobile || defender == mobile {
@@ -786,6 +787,7 @@ impl EcsrWorld {
 
     /// Turns `mobile` into a permanent death record: no longer down, never executable again.
     fn die_for_good(&mut self, mobile: Serial, id: Entity, now: u64, cause: Option<Serial>) {
+        self.end_holds_of(mobile);
         self.remove_component(mobile, id, ComponentKind::Downed);
         self.remove_component(mobile, id, ComponentKind::ExecuteCooldown);
         self.set_component(

@@ -71,6 +71,8 @@ pub(crate) enum Purpose {
     },
     /// Taunting the creature picked (RFC-0041 §3).
     Taunt,
+    /// Taking hold of the mobile picked (RFC-0041 §3).
+    Grapple,
     /// Picking the destination tile for throwing `target` (RFC-0041 §3).
     ThrowDest {
         /// The item or mobile to throw.
@@ -229,6 +231,7 @@ impl ShardState {
             }
             Purpose::Smelt { ore } => self.smelt_target(session, ore, picked).await,
             Purpose::Taunt => self.taunt_target_pick(session, picked).await,
+            Purpose::Grapple => self.grapple_target_pick(session, picked).await,
             Purpose::ThrowDest { target } => self.throw_dest_pick(session, target, picked).await,
             Purpose::ThrowSelect => self.throw_select_pick(session, picked).await,
         }

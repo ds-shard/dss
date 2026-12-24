@@ -1,9 +1,9 @@
 //! `--export-maps <dir>`: writes the map files a client needs to walk the land the shard grows
-//! (Rafdonia, RFC-0033 §1), which its own files show as open sea, and the land that map edits
-//! change (`--map-edits`).
+//! (Rafdonia, RFC-0033 §1, and the Labyrinth's first floor, RFC-0045), in place of what its own
+//! files show there, and the land that map edits change (`--map-edits`).
 //!
-//! The land goes out as `map0.mul`: `dss-client` reads an overridden one before the
-//! `map0LegacyMUL.uop` of its install (`MapLoader.cs`). The variants of facet 0 a stock install
+//! The land of facet `N` goes out as `mapN.mul`: `dss-client` reads an overridden one before the
+//! `mapNLegacyMUL.uop` of its install (`MapLoader.cs`). The variants of facet 0 a stock install
 //! also holds (`map0xLegacyMUL.uop`, `staidx0x.mul`, `statics0x.mul`) need no line of their own:
 //! the client shows them only to a shard that sets bit `0x8000` of the character list flags
 //! (`0xA9`), and this one does not.
@@ -64,8 +64,8 @@ pub(crate) fn run(dir: &Path, land: &Land<'_>) -> ExitCode {
 }
 
 /// Writes the files of every facet whose land is not the client's own into `dir`, made when
-/// missing, and the [`OVERRIDE_FILE`] that names them: facet 0 when it is Rafdonia, and the ones
-/// the map edits change. The client install the shard reads is never written into.
+/// missing, and the [`OVERRIDE_FILE`] that names them: facets 0 and 1 when they are Rafdonia and
+/// the Labyrinth's first floor, and the ones the map edits change. The client install the shard reads is never written into.
 fn export_maps(dir: &Path, land: &Land<'_>) -> Result<Exported, String> {
     if land.rafdonia_seed.is_none() && land.map_edits.is_none() {
         return Err(
@@ -91,7 +91,10 @@ fn export_maps(dir: &Path, land: &Land<'_>) -> Result<Exported, String> {
         None => (open_client_data(data_dir).map_err(text)?, None),
     };
     let mut facets = BTreeSet::new();
-    facets.extend(plaza.map(|_| Facet::Felucca.id()));
+    if plaza.is_some() {
+        // The island and the Labyrinth's first floor.
+        facets.extend([Facet::Felucca.id(), Facet::Trammel.id()]);
+    }
     if let Some(project) = land.map_edits {
         let edited = lay_map_edits(&mut terrain, project).map_err(text)?;
         let blocks: usize = edited.iter().map(|(_, blocks)| blocks).sum();
@@ -231,8 +234,8 @@ mod tests {
             let scratch = Self(fs::canonicalize(dir).map_err(text)?);
             let install = scratch.install();
             fs::write(install.join("tiledata.mul"), tiledata()).map_err(text)?;
-            // The Labyrinth's floors play on Trammel and Ilshenar: 896 x 512 and 288 x 200 empty
-            // blocks, as sparse files.
+            // Trammel, which a shard on Rafdonia replaces, and Ilshenar, which its second floor
+            // borrows: 896 x 512 and 288 x 200 empty blocks, as sparse files.
             for (id, blocks) in [(1, 896 * 512), (2, 288 * 200)] {
                 for (file, bytes) in [("map", 196), ("staidx", 12), ("statics", 0)] {
                     let file = install.join(format!("{file}{id}.mul"));
@@ -286,7 +289,12 @@ mod tests {
             for (name, path) in read_overrides(list)? {
                 fs::hard_link(path, client.join(name)).map_err(text)?;
             }
-            open_client_data(&client).map_err(text)
+            let facets: Vec<Facet> = (0..6)
+                .filter(|facet| client.join(format!("map{facet}.mul")).exists())
+                .filter_map(Facet::from_id)
+                .collect();
+            let land = ClientData::open(&client, &facets).map_err(text)?;
+            Ok(Arc::new(land))
         }
     }
 
@@ -359,7 +367,9 @@ mod tests {
         assert_eq!(exported.overrides, overrides);
         let listed = read_overrides(&overrides)?;
         let names: Vec<&str> = listed.iter().map(|(name, _)| name.as_str()).collect();
-        assert_eq!(names, ["map0.mul", "staidx0.mul", "statics0.mul"]);
+        let island = ["map0.mul", "staidx0.mul", "statics0.mul"];
+        let floor1 = ["map1.mul", "staidx1.mul", "statics1.mul"];
+        assert_eq!(names, [island, floor1].concat());
         assert!(listed.iter().map(|(_, path)| path).eq(&exported.files));
 
         let (shard, island) = open_rafdonia(&install, SEED).map_err(text)?;
@@ -406,6 +416,29 @@ mod tests {
                     .ok_or_else(|| format!("no step {direction:?} from {at:?}"))?;
             }
         }
+
+        // Every tile around the Monument Hall and the citadel, and a sample of the cavern.
+        let around = |x: u16, y: u16| {
+            (y - 72..=y + 72).flat_map(move |ty| (x - 72..=x + 72).map(move |tx| (tx, ty)))
+        };
+        let cavern = (0..2048)
+            .step_by(23)
+            .flat_map(|y| (0..2048).step_by(19).map(move |x| (x, y)));
+        let (mut floor, mut walls) = (0, 0);
+        for (x, y) in around(1024, 1024).chain(around(2336, 1024)).chain(cavern) {
+            let land = client.land(Facet::Trammel, x, y).map_err(text)?;
+            let statics = client.statics(Facet::Trammel, x, y).map_err(text)?;
+            let shards = shard.land(Facet::Trammel, x, y).map_err(text)?;
+            assert_eq!(land, shards, "({x}, {y})");
+            let shards = shard.statics(Facet::Trammel, x, y).map_err(text)?;
+            assert_eq!(statics, shards, "({x}, {y})");
+            floor += usize::from(land.id != 2);
+            walls += usize::from(!statics.is_empty());
+        }
+        assert!(
+            floor > 1000 && walls > 100,
+            "{floor} of floor, {walls} of wall"
+        );
         Ok(())
     }
 
@@ -415,10 +448,10 @@ mod tests {
     fn a_shard_on_rafdonia_has_the_land_of_the_floors_below() -> Result<(), String> {
         let scratch = Scratch::new("floors")?;
         let (shard, _) = open_rafdonia(&scratch.install(), SEED).map_err(text)?;
-        for floor in [Facet::Trammel, Facet::Ilshenar] {
-            let step = shard.resolve_step(floor, Point3D::new(1215, 467, 0), Direction::East);
+        for (floor, x, y) in [(Facet::Trammel, 1024, 1024), (Facet::Ilshenar, 1215, 467)] {
+            let step = shard.resolve_step(floor, Point3D::new(x, y, 0), Direction::East);
             let to = step.map_err(text)?.position();
-            assert_eq!(to, Some(Point3D::new(1216, 467, 0)), "{floor:?}");
+            assert_eq!(to, Some(Point3D::new(x + 1, y, 0)), "{floor:?}");
         }
         fs::remove_file(scratch.install().join("map2.mul")).map_err(text)?;
         let missing = open_rafdonia(&scratch.install(), SEED).map(|_| ());
@@ -455,7 +488,7 @@ mod tests {
             ..rafdonia(&install)
         };
         let exported = export_maps(&scratch.0.join("maps"), &land)?;
-        assert_eq!(exported.files.len(), 3);
+        assert_eq!(exported.files.len(), 6);
         let client = scratch.client(&exported.overrides)?;
         assert_eq!(east(&client)?, None);
         for (x, y) in (0..24).flat_map(|x| (0..24).map(move |y| (x, y))) {
@@ -477,9 +510,9 @@ mod tests {
 
     #[test]
     fn edits_of_another_facet_go_out_with_the_island() -> Result<(), String> {
-        let scratch = Scratch::new("export-edits-trammel")?;
+        let scratch = Scratch::new("export-edits-ilshenar")?;
         let install = scratch.install();
-        let project = scratch.project(Facet::Trammel, (187, 203), 0, None)?;
+        let project = scratch.project(Facet::Ilshenar, (151, 58), 0, None)?;
         let land = Land {
             map_edits: Some(&project),
             ..rafdonia(&install)
@@ -487,9 +520,10 @@ mod tests {
         let exported = export_maps(&scratch.0.join("maps"), &land)?;
         let listed = read_overrides(&exported.overrides)?;
         let names: Vec<&str> = listed.iter().map(|(name, _)| name.as_str()).collect();
-        let felucca = ["map0.mul", "staidx0.mul", "statics0.mul"];
-        let trammel = ["map1.mul", "staidx1.mul", "statics1.mul"];
-        assert_eq!(names, [felucca, trammel].concat());
+        let island = ["map0.mul", "staidx0.mul", "statics0.mul"];
+        let floor1 = ["map1.mul", "staidx1.mul", "statics1.mul"];
+        let edited = ["map2.mul", "staidx2.mul", "statics2.mul"];
+        assert_eq!(names, [island, floor1, edited].concat());
         Ok(())
     }
 

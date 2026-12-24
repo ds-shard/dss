@@ -70,13 +70,13 @@ For automated testers (the headless clients in `dss-client`'s `testers/`), a con
 
 ### Play Rafdonia with a client
 
-With `--rafdonia <seed>` the shard grows the island of Rafdonia as facet 0, which a client's own map files show as open sea. `--export-maps` writes the island's map files, and `files_override.txt` with their paths, into a folder of their own:
+With `--rafdonia <seed>` the shard grows the island of Rafdonia as facet 0 and digs the Labyrinth's first floor as facet 1. A client's own map files show other land there. `--export-maps` writes the map files of both, and `files_override.txt` with their paths, into a folder of their own:
 
 ```bash
 cargo build --release -p uo-server && server="$PWD/target/release/uo-server"
 UO="/path/to/Ultima Online Classic"   # your client install: only read, never written
 mkdir ~/rafdonia && cd ~/rafdonia     # an empty folder, outside the install
-"$server" --export-maps maps --data-dir "$UO" --rafdonia 24301   # 100 MB, once per seed
+"$server" --export-maps maps --data-dir "$UO" --rafdonia 24301   # 200 MB, once per seed
 "$server" --data-dir "$UO" --rafdonia 24301                      # the same seed
 ```
 
@@ -86,7 +86,7 @@ Then start `dss-client` with that list, from its checkout:
 launchers/game/play.sh --files-override ~/rafdonia/maps/files_override.txt
 ```
 
-Connect as above: a new character stands on the Dimensional Plaza. Take the list out again to play on a shard with the stock maps.
+Export again after an update of the shard that changes the land, or the client walks into walls it does not see. Connect as above: a new character stands on the Dimensional Plaza. Take the list out again to play on a shard with the stock maps.
 
 ### Edit the map by hand
 

@@ -161,6 +161,7 @@ impl EcsrWorld {
     /// A mobile holding an item first has the drag rolled back, so nothing is lost.
     pub fn despawn(&mut self, serial: Serial) -> Result<(), EcsrError> {
         self.lookup_id(serial)?;
+        self.end_holds_of(serial);
         if self.held_item(serial).is_some() {
             self.rollback_held_item(serial)?;
         }

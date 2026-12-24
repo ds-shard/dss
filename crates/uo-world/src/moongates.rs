@@ -269,7 +269,7 @@ impl ShardState {
     /// A criminal or a player in the heat of a fight is told why and gets no list (ModernUO
     /// `PublicMoongate.UseGate`).
     pub(crate) async fn open_moongate(&mut self, session: SessionId, gate: Gate) {
-        if !self.britannia_travels() {
+        if !self.is_britannia() {
             return;
         }
         let Some((facet, at)) = gate.place() else {

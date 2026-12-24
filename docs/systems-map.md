@@ -166,8 +166,8 @@ Each leaf uses the same fields:
 ### 4.1 Facets and coordinates
 
 - **Now:** `Facet` (Felucca 7168×4096, Trammel 7168×4096, Ilshenar 2304×1600, Malas 2560×2048, Tokuno 1448×1448, TerMur 1280×4096) and `Point3D { x: u16, y: u16, z: i8 }` in `uo-types`. Distances are Chebyshev (`chebyshev_distance`).
-- **Since the snapshot:** with `--rafdonia` the island is facet 0 (`open_rafdonia`, `crates/uo-world/src/boot.rs`). RFC-0033's first floor is facet 1 and borrows Trammel's map, its second is facet 2 and borrows Ilshenar's (`crates/uo-world/src/floor2.rs`), and its first rift (`crates/uo-world/src/rift.rs`) borrows a corner of it.
-- **Gaps:** floors 3 to 10, and maps of their own for the first two floors and the rifts.
+- **Since the snapshot:** with `--rafdonia` the island is facet 0 (`open_rafdonia`, `crates/uo-world/src/boot.rs`). The Labyrinth's first floor is facet 1, the Crystal Cavern dug from `data/floors/` (`crates/uo-world/src/floor1.rs`, RFC-0045), with its first rift's citadel apart on the same facet (`crates/uo-world/src/rift.rs`); its second is facet 2 and borrows Ilshenar's map (`crates/uo-world/src/floor2.rs`).
+- **Gaps:** floors 3 to 10, a map of its own for the second, and new land each cycle (#204).
 - **To decide:** the floors' and rifts' sizes, whether any are spherical (RFC-0031 §alternatives).
 
 ### 4.2 Client data
@@ -191,7 +191,7 @@ Each leaf uses the same fields:
 ### 4.5 Line of sight
 
 - **Now:** `los.rs`: symmetric 3D LOS (UOnyx, POL ordering), `EYE_HEIGHT` (16), `MAX_LOS_RANGE` (20).
-- **Gaps:** in `uo-world` only the physical verbs ask for it (`throw`, `scrutinize`, `taunt`): combat, speech and view ignore walls.
+- **Gaps:** in `uo-world` only the physical verbs ask for it (`throw`, `scrutinize`, `taunt`, `grapple`): combat, speech and view ignore walls.
 - **To decide:** which actions require LOS (melee, spells, targeting, seeing hidden), and whether view itself should.
 
 ### 4.6 Terrain cells, biomes and marks (planned)
