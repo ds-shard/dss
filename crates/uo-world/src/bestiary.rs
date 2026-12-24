@@ -120,7 +120,7 @@ impl ShardState {
         ]
     }
 
-    fn bestiary_lines(&self, explorer: Serial) -> Vec<String> {
+    pub(crate) fn bestiary_lines(&self, explorer: Serial) -> Vec<String> {
         let known = self.world.species_known_to(explorer);
         let pages: Vec<String> = known
             .iter()
