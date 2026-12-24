@@ -343,6 +343,13 @@ fn render_labyrinth(path: &str, source: &str) -> Result<String, String> {
         let stats = ["str", "dex", "int"].map(|key| or_dash(row.take(key)));
         let damage = row.raw("damage").and_then(Value::as_array);
         let damage = damage.map(|ends| ends.iter().map(plain).collect::<Vec<_>>().join(" a "));
+        // `{ wrestling = 50.0 }` is "luta corporal 50".
+        let skills = row.raw("skills").and_then(Value::as_table);
+        let skills = skills.into_iter().flatten().map(|(skill, points)| {
+            let points = number(points).map_or_else(|| inline(points), decimal);
+            format!("{} {points}", word(skill))
+        });
+        let skills = skills.collect::<Vec<_>>().join("<br>");
         let loot = row.raw("loot").and_then(Value::as_array);
         let loot = loot
             .into_iter()
@@ -357,6 +364,7 @@ fn render_labyrinth(path: &str, source: &str) -> Result<String, String> {
             row.take("hits"),
             stats.join(" / "),
             damage.unwrap_or_default(),
+            skills,
             row.word("temper"),
             row.word("poison"),
             essence.map(named).unwrap_or_default(),
@@ -454,6 +462,7 @@ fn render_labyrinth(path: &str, source: &str) -> Result<String, String> {
             "Vida",
             "For / Des / Int",
             "Dano",
+            "Skills",
             "Índole",
             "Veneno",
             "Essência",
@@ -746,6 +755,8 @@ fn word(raw: &str) -> String {
         "black" => "preta",
         "blue" => "azul",
         "rainbow" => "arco-íris",
+        "wrestling" => "luta corporal",
+        "tactics" => "táticas",
         "calm" => "calma",
         "timid" => "tímida",
         "aggressive" => "agressiva",
@@ -929,6 +940,7 @@ count = 80
 hits = 40
 str = 40
 damage = [3, 7]
+skills = { wrestling = 50.0, tactics = 7.5, magery = 10 }
 essence = "Essence_Goblin_Green"
 loot = [
   { type = "MagicStone", min = 1, max = 3 },
@@ -1003,7 +1015,7 @@ provisional = true
         has(
             &text,
             "| **goblin**<br>a goblin | Cidadela Sangrenta, até 6 tiles do meio | 80 | 40 \
-             | 40 / – / – | 3 a 7 | essência do goblin \
+             | 40 / – / – | 3 a 7 | magery 10<br>táticas 7,5<br>luta corporal 50 | essência do goblin \
              | pedra mágica: 1 a 3<br>`SteelOre`: 2 (10%)<br>orelha de goblin (25%) \
              | `0x0011` | definitivo |",
         );
