@@ -178,6 +178,7 @@ impl ShardState {
     pub(crate) fn flush_tick(&mut self) {
         self.collect_uncaused_facts();
         let entries = std::mem::take(&mut self.pending);
+        self.readings.watch(self.tick, &entries);
         let Some(db) = self.db.as_mut() else {
             return;
         };
@@ -402,7 +403,9 @@ pub(crate) async fn run_shard_loop(
     if !state.inbox.is_empty() || !state.pending.is_empty() {
         state.run_tick(dt_secs).await;
     }
-    if state.log_out_characters() > 0 {
+    // What a stone was asked and nobody will see now costs no charge.
+    let given_back = state.give_back_readings();
+    if state.log_out_characters() + given_back > 0 {
         state.run_tick(dt_secs).await;
     }
     state.save_world();
