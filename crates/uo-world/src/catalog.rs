@@ -9,7 +9,7 @@
 //! effect yet).
 //!
 //! The file is parsed once, the first time something asks for it. A test parses it too
-//! ([`tests::the_catalog_parses`]), so a broken file fails `cargo xtask check`, never a
+//! (`the_catalog_parses`), so a broken file fails `cargo xtask check`, never a
 //! running shard.
 
 use std::collections::BTreeSet;
