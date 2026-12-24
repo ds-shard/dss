@@ -21,7 +21,7 @@ use uo_types::{Facet, Point3D};
 
 use crate::components::{
     ContainedIn, EquippedBy, HeldBy, InFacet, ItemTag, MobileTag, PlayerCharacter, Position,
-    RiddenBy, SerialComponent,
+    RiddenBy, SerialComponent, StabledBy,
 };
 use crate::spatial::{GridKind, SharedGrid};
 
@@ -42,6 +42,8 @@ enum Gone {
     HeldBy,
     /// Its `(RiddenBy, _)`.
     RiddenBy,
+    /// Its `(StabledBy, _)`.
+    StabledBy,
     /// Its `PlayerCharacter`.
     Character,
 }
@@ -99,6 +101,7 @@ pub(super) fn observe_grid(world: &World, grid: &SharedGrid, facets: &BTreeMap<F
     relation!(EquippedBy, Gone::EquippedBy);
     relation!(HeldBy, Gone::HeldBy);
     relation!(RiddenBy, Gone::RiddenBy);
+    relation!(StabledBy, Gone::StabledBy);
 }
 
 /// Re-derives `view`'s grid entry, as if `gone` were already removed.
@@ -133,6 +136,10 @@ fn placement(
             Gone::RiddenBy,
             view.has((RiddenBy::id(), flecs::Wildcard::ID)),
         )
+        || kept(
+            Gone::StabledBy,
+            view.has((StabledBy::id(), flecs::Wildcard::ID)),
+        )
         || (gone != Gone::Character
             && view
                 .try_get::<&PlayerCharacter>(|c| !c.online)
@@ -166,7 +173,7 @@ mod tests {
 
     use crate::components::{
         ContainedIn, Creature, EquippedBy, HeldBy, InFacet, ItemTag, MobileTag, PlayerCharacter,
-        Position, RiddenBy, Temper,
+        Position, RiddenBy, StabledBy, Temper,
     };
     use crate::spatial::{GridKind, SpatialGrid};
     use crate::world::EcsrWorld;
@@ -181,6 +188,7 @@ mod tests {
                 || view.has((EquippedBy::id(), flecs::Wildcard::ID))
                 || view.has((HeldBy::id(), flecs::Wildcard::ID))
                 || view.has((RiddenBy::id(), flecs::Wildcard::ID))
+                || view.has((StabledBy::id(), flecs::Wildcard::ID))
                 || view
                     .try_get::<&PlayerCharacter>(|c| !c.online)
                     .unwrap_or(false);

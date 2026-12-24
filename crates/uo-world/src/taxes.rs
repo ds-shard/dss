@@ -69,7 +69,7 @@ impl ShardState {
     }
 
     /// "tax" said by an explorer near the Crown's collector: it hears what it owes, and with
-    /// "pay" it pays what it can in the magic stones it carries.
+    /// "pay", in anything but a question, it pays what it can in the magic stones it carries.
     pub(crate) async fn hear_collector(&mut self, explorer: Serial, text: &str) {
         if !npcs::says(text, "tax") || !self.world.is_explorer(explorer) {
             return;
@@ -98,9 +98,9 @@ impl ShardState {
                 .await;
             return;
         }
-        if !npcs::says(text, "pay") {
-            self.tell_mobile(explorer, &format!("You owe the Crown {owed} magic stones."))
-                .await;
+        if !npcs::says(text, "pay") || npcs::asks(text) {
+            let owed = format!("You owe the Crown {owed} magic stones. Say \"pay tax\" to pay.");
+            self.tell_mobile(explorer, &owed).await;
             return;
         }
         let stones = self.stones_for(explorer, owed);

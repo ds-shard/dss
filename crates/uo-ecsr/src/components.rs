@@ -196,6 +196,12 @@ pub const fn mount_item(body: u16) -> Option<u16> {
 #[derive(Component, Debug, Default, Clone, Copy)]
 pub struct RiddenBy;
 
+/// Exclusive keeping relationship: `(Pet, StabledBy, Keeper)` marks a pet in the stable of a
+/// stablemaster (RFC-0032 §5). It keeps its master, and leaves the spatial grid like a ridden
+/// mount.
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct StabledBy;
+
 /// Exclusive holding relationship: `(Held, GrappledBy, Grappler)` marks a mobile another one
 /// holds where it stands (RFC-0041 §3).
 #[derive(Component, Debug, Default, Clone, Copy)]
@@ -721,6 +727,11 @@ pub enum PetOrder {
     Stop,
 }
 
+/// What a pet its master renamed was called in the wild (RFC-0032 §6): its spawn rule knows its
+/// creatures by name, so it goes by this one again once released.
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
+pub struct WildName(pub String);
+
 impl PetOrder {
     /// The name used in the op-log and in saves (`"follow"`, `"guard"`, `"attack"`, `"stay"`,
     /// `"stop"`).
@@ -1070,6 +1081,31 @@ impl MaterialState {
             integrity: props.max_integrity,
             ignited: false,
             contamination: 0,
+        }
+    }
+
+    /// The state of a pile of `units` units in this state after `others` units in the state
+    /// `other` join it: the mean of the units, and on fire if either was. It rounds down, so
+    /// that putting piles together never gives integrity back.
+    #[must_use]
+    pub fn mixed(self, units: u16, other: Self, others: u16) -> Self {
+        let total = i64::from(units) + i64::from(others);
+        if total == 0 {
+            return self;
+        }
+        let mean = |mine: i64, theirs: i64| {
+            (mine * i64::from(units) + theirs * i64::from(others)).div_euclid(total)
+        };
+        let share = |mine: u16, theirs: u16| {
+            u16::try_from(mean(mine.into(), theirs.into())).unwrap_or(mine.min(theirs))
+        };
+        Self {
+            temperature: i16::try_from(mean(self.temperature.into(), other.temperature.into()))
+                .unwrap_or(self.temperature),
+            wetness: share(self.wetness, other.wetness),
+            integrity: share(self.integrity, other.integrity),
+            ignited: self.ignited || other.ignited,
+            contamination: share(self.contamination, other.contamination),
         }
     }
 }

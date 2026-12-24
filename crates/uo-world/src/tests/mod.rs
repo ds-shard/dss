@@ -42,6 +42,7 @@ mod rescue;
 mod rift;
 mod session;
 mod sky;
+mod stables;
 mod status;
 mod taxes;
 mod trade;
@@ -638,6 +639,19 @@ fn tiny_terrain() -> Result<Arc<ClientData>, String> {
 
 /// [`tiny_terrain`] with static tiles `(id < 32, flags, quality)` set in its tile data.
 fn tiny_terrain_with(statics: &[(usize, u64, u8)]) -> Result<Arc<ClientData>, String> {
+    tiny_terrain_of(statics, |_, _| 0)
+}
+
+/// [`tiny_terrain`] with a ridge along x = 12, from north to south, which nobody sees over.
+fn ridge_terrain() -> Result<Arc<ClientData>, String> {
+    tiny_terrain_of(&[], |x, _| if x == 12 { 60 } else { 0 })
+}
+
+/// [`tiny_terrain_with`], and the ground as high as `height` says at each `(x, y)`.
+fn tiny_terrain_of(
+    statics: &[(usize, u64, u8)],
+    height: impl Fn(usize, usize) -> u8,
+) -> Result<Arc<ClientData>, String> {
     const W: usize = 64;
     const H: usize = 64;
     // tiledata.mul, 7.0.9.0+ layout: 512 land groups of 32 x 30 bytes, one item group.
@@ -668,7 +682,7 @@ fn tiny_terrain_with(statics: &[(usize, u64, u8)]) -> Result<Arc<ClientData>, St
                     let (x, y) = (bx * 8 + cx, by * 8 + cy);
                     let id: u16 = if (x, y) == (11, 10) { 1 } else { 3 };
                     map.extend_from_slice(&id.to_le_bytes());
-                    map.push(0);
+                    map.push(height(x, y));
                 }
             }
         }

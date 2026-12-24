@@ -18,7 +18,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use uo_ecsr::{EcsrWorld, GameCommand, PetOrder};
+use uo_ecsr::{EcsrWorld, GameCommand, MobileSnapshot, PetOrder};
 use uo_net::SessionId;
 use uo_protocol::TargetFlags;
 use uo_types::{Facet, Point3D, Serial};
@@ -57,7 +57,7 @@ pub(crate) fn guard_attacks(world: &EcsrWorld) -> Vec<(Serial, Serial)> {
     let mut attacks = Vec::new();
     for (pet, master) in world.pets() {
         if world.pet_order(pet) != Some(PetOrder::Guard)
-            || world.ridden_by(pet).is_some()
+            || world.put_away(pet)
             || world.combatant(pet).is_some()
             || world.dead(pet).is_some()
             || world.dead(master).is_some()
@@ -133,7 +133,7 @@ pub(crate) fn parse_order(text: &str) -> Option<(Option<String>, Spoken)> {
 
 /// Whether the pet called `name` answers to `called` (lowercase): its whole name, or its name
 /// without a leading `a ` or `an `.
-fn answers_to(name: &str, called: &str) -> bool {
+pub(crate) fn answers_to(name: &str, called: &str) -> bool {
     let name = name.to_ascii_lowercase();
     let bare = name
         .strip_prefix("a ")
@@ -156,10 +156,7 @@ impl Pets {
             .retain(|serial, _| pets.binary_search_by_key(serial, |(pet, _)| *pet).is_ok());
         let mut steps = Vec::new();
         for (pet, master) in pets {
-            if world.combatant(pet).is_some()
-                || world.dead(pet).is_some()
-                || world.ridden_by(pet).is_some()
-            {
+            if world.combatant(pet).is_some() || world.dead(pet).is_some() || world.put_away(pet) {
                 continue;
             }
             let Some(target) = world.pet_order(pet).and_then(|order| leader(order, master)) else {
@@ -231,26 +228,50 @@ impl ShardState {
                 .and_then(|order| leader(order, master))
                 == Some(master);
             if !follows
-                || self.world.ridden_by(pet).is_some()
+                || self.world.put_away(pet)
                 || self.world.dead(pet).is_some()
                 || before.facet != from.0
                 || before.pos.chebyshev_distance(from.1) > TRAVEL_RANGE
             {
                 continue;
             }
-            let saw: BTreeSet<SessionId> = self.sessions_seeing(&before).into_iter().collect();
-            if self
-                .apply_command(GameCommand::Teleport {
-                    mobile: pet,
-                    facet: now.facet,
-                    to: now.pos,
-                })
-                .is_ok()
-            {
-                self.show_change(pet, &saw).await;
-            }
+            self.send_pet(&before, now.facet, now.pos).await;
         }
     }
+
+    /// The floor on `floor` just closed: every living pet still on it goes to `to` on
+    /// `to_facet`, where its players went (logged `Teleport`s). [`Self::bring_pets`] took those
+    /// beside their master; these were told to stay, were out of its reach, or have a master
+    /// who is logged out or on another floor, and nobody could come back for them.
+    pub(crate) async fn cast_out_pets(&mut self, floor: Facet, to_facet: Facet, to: Point3D) {
+        for (pet, _) in self.world.pets() {
+            let Ok(before) = self.world.mobile_snapshot(pet) else {
+                continue;
+            };
+            if before.facet != floor || self.world.put_away(pet) || self.world.dead(pet).is_some() {
+                continue;
+            }
+            self.send_pet(&before, to_facet, to).await;
+        }
+    }
+
+    /// Puts the pet that stands as `before` at `to` on `facet` (a logged `Teleport`), and shows
+    /// the change to whoever saw it go or sees it come. Its fight stays behind: a pet with a foe
+    /// on another map follows nobody, and two pets cast out together would go on with theirs on
+    /// the plaza, a crime there.
+    async fn send_pet(&mut self, before: &MobileSnapshot, facet: Facet, to: Point3D) {
+        let mobile = before.serial;
+        let saw: BTreeSet<SessionId> = self.sessions_seeing(before).into_iter().collect();
+        let go = GameCommand::Teleport { mobile, facet, to };
+        if self.apply_command(go).is_ok() {
+            if self.world.combatant(mobile).is_some() {
+                let target = None;
+                let _ = self.apply_command(GameCommand::Attack { mobile, target });
+            }
+            self.show_change(mobile, &saw).await;
+        }
+    }
+
     /// `master`'s pets that hear its speech: living, on its facet within [`ORDER_RANGE`], and
     /// all of them or those answering to `name`. By ascending serial.
     pub(crate) fn pets_hearing(&self, master: Serial, name: Option<&str>) -> Vec<Serial> {
@@ -262,7 +283,7 @@ impl ShardState {
             .into_iter()
             .filter(|&pet| {
                 self.world.dead(pet).is_none()
-                    && self.world.ridden_by(pet).is_none()
+                    && !self.world.put_away(pet)
                     && self.world.mobile_snapshot(pet).is_ok_and(|it| {
                         it.facet == me.facet
                             && it.pos.chebyshev_distance(me.pos) <= ORDER_RANGE

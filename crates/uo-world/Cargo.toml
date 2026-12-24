@@ -3,6 +3,7 @@ name = "uo-world"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 
 [dependencies]
 argon2.workspace = true

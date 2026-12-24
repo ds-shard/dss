@@ -567,6 +567,24 @@ pub(crate) fn execute(
             .dismount(*rider)
             .map(Some)
             .map_err(|err| failed(command, &err)),
+        GameCommand::StablePet {
+            master,
+            pet,
+            keeper,
+            cost_stones,
+            paid,
+        } => world
+            .stable_pet(*master, *pet, *keeper, *cost_stones, paid)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::ClaimPet { master, pet } => world
+            .claim_pet(*master, *pet)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::RenamePet { master, pet, name } => world
+            .rename_pet(*master, *pet, name)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::Poison { mobile, level, .. } => {
             poison(world, *mobile, *level).map_err(|err| failed(command, &err))?;
             Ok(None)
@@ -1450,6 +1468,9 @@ fn doers(command: &GameCommand) -> [Option<Serial>; 2] {
         | GameCommand::Mount { rider: doer, .. }
         | GameCommand::OrderPet { master: doer, .. }
         | GameCommand::ReleasePet { master: doer, .. }
+        | GameCommand::StablePet { master: doer, .. }
+        | GameCommand::ClaimPet { master: doer, .. }
+        | GameCommand::RenamePet { master: doer, .. }
         | GameCommand::Sell { seller: doer, .. }
         | GameCommand::Tame { tamer: doer, .. } => [Some(*doer), None],
         _ => [None, None],

@@ -57,20 +57,45 @@ pub(crate) enum CrimeClaimKind {
     Criminal,
 }
 
-/// Classifies a `ClaimRecord`'s `claim_label` as a crime claim, or `None` for unrelated
-/// documents (debt IOUs, land titles, trade charters, etc.).
+/// Classifies a `ClaimRecord`'s `claim_label` as a crime claim by its whole words, or `None` for
+/// unrelated documents: debts (a "writ of execution" is one), land titles, a "warranty", trade
+/// charters.
 pub(crate) fn classify_crime_label(label: &str) -> Option<CrimeClaimKind> {
-    let lower = label.to_ascii_lowercase();
-    if lower.contains("murder") || lower.contains("homicide") || lower.contains("execution") {
+    const MURDER: &[&str] = &[
+        "murder",
+        "murders",
+        "murdered",
+        "murdering",
+        "murderer",
+        "murderers",
+        "homicide",
+        "homicides",
+    ];
+    const CRIME: &[&str] = &[
+        "crime",
+        "crimes",
+        "criminal",
+        "criminals",
+        "assault",
+        "assaults",
+        "assaulted",
+        "assaulting",
+        "loot",
+        "looted",
+        "looting",
+        "looter",
+        "looters",
+        "bounty",
+        "bounties",
+        "indictment",
+        "indictments",
+        "warrant",
+        "warrants",
+    ];
+    let has = |words: &[&str]| words.iter().any(|word| npcs::says(label, word));
+    if has(MURDER) {
         Some(CrimeClaimKind::Murder)
-    } else if lower.contains("crime")
-        || lower.contains("criminal")
-        || lower.contains("assault")
-        || lower.contains("loot")
-        || lower.contains("bounty")
-        || lower.contains("indictment")
-        || lower.contains("warrant")
-    {
+    } else if has(CRIME) {
         Some(CrimeClaimKind::Criminal)
     } else {
         None
@@ -636,10 +661,11 @@ impl ShardState {
     }
 
     /// Whether `issuer` is recognized by Rafdonia's law as authorized to seal a crime claim:
-    /// a town guard, a [`NpcRole::GuildOfficer`] NPC, or a social authority entity (such as a
-    /// Guild or Crown collective).
+    /// a town guard, a [`NpcRole::GuildOfficer`] NPC, or the collective of a guild or of a polity
+    /// such as the Crown. No other collective, and no crisis, is one.
     pub(crate) fn is_recognized_authority(&self, issuer: Serial) -> bool {
-        issuer.is_social()
+        let collective = self.world.collective(issuer).ok().flatten();
+        collective.is_some_and(|c| c.kind == "guild" || c.kind == "polity")
             || guards::is_guard(&self.world, issuer)
             || npcs::rule_of(&self.world, &self.config.npcs, issuer)
                 .is_some_and(|npc| npc.role == Some(NpcRole::GuildOfficer))
@@ -1214,6 +1240,60 @@ mod tests {
         assert_eq!(law.loot(&world, &alone, dave, other, 8), None);
         law.corpse_gone(corpse);
         assert_eq!(law.loot(&world, &alone, dave, corpse, 9), None);
+    }
+
+    /// A corpse whose owner died in Rafdonia, carried down to the Labyrinth, is free to loot
+    /// there, and so is one left above to whoever is below.
+    #[test]
+    fn looting_in_the_labyrinth_is_no_crime() {
+        let mut world = EcsrWorld::new();
+        let floor = uo_ecsr::floor_facet(1).expect("floor 1");
+        let above = Point3D::new(1496, 1600, 0);
+        let bob = person(&mut world, "Bob", 1496);
+        let carl = person(&mut world, "Carl", 1497);
+        let corpse = world
+            .spawn_item("corpse of Bob", None, Some(uo_ecsr::CORPSE_GRAPHIC))
+            .expect("a corpse");
+        let mut law = Law::default();
+        let alone = Parties::default();
+        for (corpse_at, carl_at, crime) in [
+            (floor, Facet::Felucca, false),
+            (Facet::Felucca, floor, false),
+            (floor, floor, false),
+            (Facet::Felucca, Facet::Felucca, true),
+        ] {
+            world
+                .place_item_on_ground(corpse, Facet::Felucca, above)
+                .expect("lay");
+            law.corpse_fell(&world, bob, corpse, 5);
+            world
+                .place_item_on_ground(corpse, corpse_at, above)
+                .expect("lay");
+            world
+                .set_mobile_position(carl, carl_at, above)
+                .expect("stand");
+            let act = law.loot(&world, &alone, carl, corpse, 6);
+            assert_eq!(act.is_some(), crime, "{corpse_at:?}, {carl_at:?}");
+        }
+    }
+
+    #[test]
+    fn a_label_alleges_a_crime_by_its_whole_words() {
+        for (label, kind) in [
+            (
+                "Murder in the Labyrinth: Floor 1",
+                Some(CrimeClaimKind::Murder),
+            ),
+            ("Report of a HOMICIDE", Some(CrimeClaimKind::Murder)),
+            ("Bounty Warrant", Some(CrimeClaimKind::Criminal)),
+            ("looting, floor 2", Some(CrimeClaimKind::Criminal)),
+            ("Writ of Execution: 500gp", None),
+            ("Warranty of a cart", None),
+            ("Deed of Lootfield Farm", None),
+            ("Debt IOU: 500gp", None),
+        ] {
+            assert_eq!(classify_crime_label(label), kind, "{label}");
+        }
     }
 
     #[test]

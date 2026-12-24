@@ -14,6 +14,17 @@ use uo_types::{Facet, Point3D};
 use crate::creatures;
 use crate::state::ShardState;
 
+/// Whether the shard defines `item_type` itself, with what an [`ItemType`] cannot carry: the
+/// grade of a magic stone, the grade and colour of an essence, or the matter of a metal. A shard
+/// that defined it from a table first would drop stones that nobody takes, drop no essence, and
+/// forge gear that never wears.
+#[must_use]
+pub fn is_shards_own_type(item_type: &str) -> bool {
+    item_type == crate::floor1::MAGIC_STONE
+        || item_type.starts_with("Essence_")
+        || crate::metal_tiers::material_builtin_type(item_type).is_some()
+}
+
 /// An item type: what every item of the type shares until it sets its own (RFC-0021).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemType {

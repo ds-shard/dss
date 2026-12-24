@@ -17,7 +17,7 @@
 
 use std::collections::BTreeSet;
 
-use uo_ecsr::{CORPSE_GRAPHIC, GameCommand, ItemRoot, MarkKind};
+use uo_ecsr::{CORPSE_GRAPHIC, EcsrWorld, GameCommand, ItemRoot, MarkKind};
 use uo_protocol::ServerPacket;
 use uo_types::{Facet, Point3D, Serial};
 
@@ -53,15 +53,19 @@ impl ShardState {
         if !self.world.has_active_chemistry() {
             return;
         }
-        let before = self.perishables();
+        let before = self.noted(EcsrWorld::perishables);
         let step = GameCommand::StepChemistryTick { tick: self.tick };
         if self.apply_command(step).is_ok() {
             self.show_losses(before).await;
         }
     }
 
-    /// Shows the marks laid on the ground since the last tick, whatever laid them.
+    /// Shows the marks laid on the ground since the last tick, whatever laid them, and takes off
+    /// the screens those that something scrubbed or dried up.
     pub(crate) async fn run_marks(&mut self) {
+        for (mark, facet, pos) in self.world.take_gone_marks() {
+            self.take_off_screens(mark, Place::Ground(facet, pos)).await;
+        }
         for mark in self.world.take_new_marks() {
             let shown = self.world.terrain_mark(mark).ok().flatten();
             if shown.is_some_and(|mark| mark.mark_kind != MarkKind::MiasmaResidue) {
@@ -70,7 +74,7 @@ impl ShardState {
         }
     }
 
-    /// The screens after something that may have destroyed items; `before` it, [`Self::perishables`]
+    /// The screens after something that may have destroyed items; `before` it, [`Self::noted`]
     /// noted them.
     pub(crate) async fn show_losses(&mut self, before: Vec<Perishable>) {
         let destroyed: Vec<Perishable> = before
@@ -102,13 +106,16 @@ impl ShardState {
         }
     }
 
-    /// Every item that chemistry may destroy and that is somewhere to be seen. None while nobody
-    /// is there to see it.
-    pub(crate) fn perishables(&self) -> Vec<Perishable> {
+    /// Every item of `perishable`, those that something may destroy, that is somewhere to be seen,
+    /// as it is now. None while nobody is there to see it.
+    pub(crate) fn noted(
+        &self,
+        perishable: impl FnOnce(&EcsrWorld) -> Vec<Serial>,
+    ) -> Vec<Perishable> {
         if self.serial_to_session.is_empty() {
             return Vec::new();
         }
-        let perishable = |item| {
+        let note = |item| {
             let root = self.world.item_root(item).ok()?;
             Some(Perishable {
                 item,
@@ -120,8 +127,8 @@ impl ShardState {
                 held: self.world.items_in_container(item).unwrap_or_default(),
             })
         };
-        let items = self.world.perishables();
-        items.into_iter().filter_map(perishable).collect()
+        let items = perishable(&self.world);
+        items.into_iter().filter_map(note).collect()
     }
 
     /// Where clients show `item`, whose chain of containers ends at `root`; `None` for one that is

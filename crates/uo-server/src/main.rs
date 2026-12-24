@@ -26,8 +26,9 @@ use uo_world::{
     Branch, CreatureSpawn, CreatureStats, DamageRange, GuardedArea, ItemPlacement, ItemType, Loot,
     MAX_WARES, MetricsLine, NpcRole, NpcSpawn, Purchase, Retention, Season, SeedAccount,
     ShardConfig, ShardMetrics, SkyConfig, Stats, Temper, TimelineStart, Ware, WornLook,
-    add_account, branches, default_outfit, is_valid_prefab_name, lay_map_edits, open_client_data,
-    open_rafdonia, replay_op_log, replay_op_log_from, reset_password, spawn_shard, world_at_tick,
+    add_account, branches, default_outfit, is_shards_own_type, is_valid_prefab_name, lay_map_edits,
+    open_client_data, open_rafdonia, replay_op_log, replay_op_log_from, reset_password,
+    spawn_shard, world_at_tick,
 };
 
 const DEFAULT_IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -157,6 +158,13 @@ impl ItemTypeFile {
         if !is_valid_prefab_name(&self.item_type) {
             return Err(format!(
                 "item_types {:?}: a type is 1 to 64 ASCII letters, digits or _, starting with a letter",
+                self.item_type
+            ));
+        }
+        if is_shards_own_type(&self.item_type) {
+            return Err(format!(
+                "item_types {:?}: the shard defines this type itself, with what no table can \
+                 give",
                 self.item_type
             ));
         }
@@ -589,7 +597,8 @@ impl NpcFile {
             .as_deref()
             .map(|name| {
                 NpcRole::parse(name).ok_or_else(|| {
-                    let known = NpcRole::ALL.map(NpcRole::as_str).join(", ");
+                    let known: Vec<_> = NpcRole::ALL.iter().map(|role| role.as_str()).collect();
+                    let known = known.join(", ");
                     format!("npcs {:?}: unknown role {name:?} ({known})", self.name)
                 })
             })
