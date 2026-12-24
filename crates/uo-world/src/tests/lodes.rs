@@ -512,7 +512,7 @@ fn veins_lie_within_a_walk(terrain: &Arc<ClientData>) -> Result<(), String> {
         },
     );
     let mut slowest = Duration::ZERO;
-    for seed in 0..250 {
+    for seed in 0..1_000 {
         let started = std::time::Instant::now();
         let chamber = lode_chamber(seed / 20, seed % 20).ok_or("a chamber")?;
         let site = state.vein_site(floor, chamber, creatures::mix(seed));

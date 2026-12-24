@@ -193,8 +193,8 @@ mod tests {
             ((4, 4), "over"),
         ] {
             let placed = facet()?.place(BlockPos::new(at.0, at.1), cell()?);
-            let err = placed.map(|_| ()).expect_err("no room for it").to_string();
-            assert!(err.contains(why), "{at:?}: {err}");
+            let refused = placed.is_err_and(|err| err.to_string().contains(why));
+            assert!(refused, "{at:?}: {why}");
         }
         assert!(facet()?.land_block(BlockPos::new(8, 0)).is_err());
         let odd = DungeonFacet::new(60, 64).place(BlockPos::new(0, 0), cell()?);
