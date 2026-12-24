@@ -769,6 +769,8 @@ pub struct EcsrWorld {
     pub(crate) facts: Option<Vec<Fact>>,
     /// Ground marks laid since [`Self::take_new_marks`] last took them. Not world state.
     pub(crate) new_marks: Vec<Serial>,
+    /// Ground marks removed since [`Self::take_gone_marks`] last took them. Not world state.
+    pub(crate) gone_marks: Vec<(Serial, Facet, Point3D)>,
     /// The planning systems' clock and queue (RFC-0033 §4.3).
     pub(crate) systems: systems::Systems,
 }
@@ -948,6 +950,7 @@ impl EcsrWorld {
             grid,
             facts: None,
             new_marks: Vec::new(),
+            gone_marks: Vec::new(),
             systems,
         }
     }

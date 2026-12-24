@@ -80,6 +80,7 @@ Every crate listed here MUST have its own `crates/<name>/AGENTS.md`.
 - One crate / one test: `cargo test -p <crate>` / `cargo test -p <crate> <test_name_substring>`
 - End-to-end wire smoke test: `cargo xtask smoke`
 - Compare two revisions under load (RFC-0022): `cargo xtask perf --base <rev> [--head <rev>] [--scenario smoke|town|items|shard|rafdonia-portal] [--repeat n]` — builds both, alternates runs and writes a Markdown table to `target/perf/runs/<time>/report.md`. On a PR, the `perf` label runs it in CI.
+- Tests marked `#[ignore]` because they are slow: `cargo test --workspace --release -- --ignored`. `nightly.yml` runs them every night, and on PRs that touch the generators of `uo-data`; it reports, never gates.
 - Fuzz the wire layers (issue #153): `cargo xtask fuzz [target]... [--time <secs>] [--build-only]` — libFuzzer targets in `fuzz/` (its own workspace, never built by `check`); `fuzz.yml` runs nightly and on PRs labelled `fuzz`. Guide: `.agents/guides/fuzzing.md`.
 - Run shard server locally: `cargo run -p uo-server -- --bind 127.0.0.1:2593`
 - Playbooks for agents live in `.agents/skills/` (`.claude/skills` symlinks here); shared hooks live in `.agents/hooks/` (`.claude/hooks` symlinks here; wired via `.agents/hooks.json` for Antigravity and `.claude/settings.json` for Claude Code); engineering guides live in `.agents/guides/`.

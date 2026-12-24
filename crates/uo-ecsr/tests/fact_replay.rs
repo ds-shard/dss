@@ -2575,9 +2575,9 @@ fn taxes_repairs_fragment_and_essence_removal_replay() {
     check_step(&mut w, &start, &mut facts, "pay_to_remove_essence");
 }
 
-/// Mutators this file does not call. Only `take_new_marks` belongs here because it changes no
-/// world state; every new mutator joins the walk or gets a test of its own (issue #320).
-const NOT_REPLAYED_YET: [&str; 1] = ["take_new_marks"];
+/// Mutators this file does not call. Only those that take the marks to show or to remove belong
+/// here, because they change no world state; every new mutator joins the walk or gets a test of its own (issue #320).
+const NOT_REPLAYED_YET: [&str; 2] = ["take_gone_marks", "take_new_marks"];
 
 /// The public methods of `EcsrWorld` that take it by `&mut`, read from the crate's source.
 fn mutators() -> BTreeSet<String> {

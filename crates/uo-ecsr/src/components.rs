@@ -1012,6 +1012,31 @@ impl MaterialState {
             contamination: 0,
         }
     }
+
+    /// The state of a pile of `units` units in this state after `others` units in the state
+    /// `other` join it: the mean of the units, and on fire if either was. It rounds down, so
+    /// that putting piles together never gives integrity back.
+    #[must_use]
+    pub fn mixed(self, units: u16, other: Self, others: u16) -> Self {
+        let total = i64::from(units) + i64::from(others);
+        if total == 0 {
+            return self;
+        }
+        let mean = |mine: i64, theirs: i64| {
+            (mine * i64::from(units) + theirs * i64::from(others)).div_euclid(total)
+        };
+        let share = |mine: u16, theirs: u16| {
+            u16::try_from(mean(mine.into(), theirs.into())).unwrap_or(mine.min(theirs))
+        };
+        Self {
+            temperature: i16::try_from(mean(self.temperature.into(), other.temperature.into()))
+                .unwrap_or(self.temperature),
+            wetness: share(self.wetness, other.wetness),
+            integrity: share(self.integrity, other.integrity),
+            ignited: self.ignited || other.ignited,
+            contamination: share(self.contamination, other.contamination),
+        }
+    }
 }
 
 /// Kind of forensic ground footprint left on a tile (RFC-0009).

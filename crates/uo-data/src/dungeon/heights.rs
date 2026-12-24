@@ -8,8 +8,8 @@
 
 use std::collections::{BTreeMap, BinaryHeap};
 
+use super::carving::{CarvedRect, CellSample, RectKind, sample_from_rects};
 use super::manifest::SpaceSpec;
-use super::synth::{CarvedRect, CellSample, RectKind, sample_from_rects};
 use crate::physics::MAX_STEP_HEIGHT;
 
 /// A tile of the floor: `(x, y)`.
