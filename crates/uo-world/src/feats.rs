@@ -1,8 +1,9 @@
 //! Experience (RFC-0033 §3.1): the first kill of each species and feats. A level gives a place for
 //! one more essence and more soul power ([`uo_ecsr::xp_for_level`]).
 //!
-//! No feat is stored: each follows from a count that only grows, so it is done on the kill or the
-//! return that takes the count there and never again. Every number here is provisional.
+//! No feat is stored: each follows from a count, and is done on the kill or the return that takes
+//! the count there. Kills and cycles only grow, so theirs are done once; a fall starts the run of
+//! [`Feat::Unfallen`] again. Every number here is provisional.
 
 use std::collections::BTreeSet;
 

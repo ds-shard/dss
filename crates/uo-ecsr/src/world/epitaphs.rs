@@ -53,7 +53,8 @@ impl EcsrWorld {
     }
 
     /// Writes the epitaph of `mobile`, killed at tick `now` by `cause`, when an account plays it:
-    /// a guest and a creature leave none.
+    /// a guest and a creature leave none. Only a wild creature is named as the killer: a person
+    /// is the law's business, and so is a person's pet, whose name its master chose.
     pub(super) fn write_epitaph(
         &mut self,
         mobile: Serial,
@@ -65,7 +66,9 @@ impl EcsrWorld {
         };
         let fallen = self.mobile_snapshot(mobile)?;
         let progress = self.explorer_progress(mobile)?;
-        let killer = cause.filter(|&killer| self.creature(killer).is_some());
+        let killer = cause.filter(|&killer| {
+            self.creature(killer).is_some() && self.controlled_by(killer).is_none()
+        });
         let epitaph = Epitaph {
             account: character.account,
             name: fallen.name,
@@ -176,15 +179,22 @@ mod tests {
         assert_eq!(world.species_known_to(bob), ["Gnome"], "another account");
         assert_eq!(world.epitaphs_of(7), epitaphs, "it outlives her");
 
-        // Whoever Bob dies by the hand of, his epitaph says no name.
+        // Whoever Bob and Cid die by the hand of, or by whose pet, their epitaphs say no name.
         fell(&mut world, bob, Some(eve));
+        let cid = explorer(&mut world, 8, 1, "Cid");
+        world.tame(ghoul, eve).expect("a pet");
+        world.rename_pet(eve, ghoul, "Ann").expect("a name");
+        fell(&mut world, cid, Some(ghoul));
         let killers: Vec<_> = world
             .epitaphs_of(8)
             .into_iter()
             .map(|e| e.1.killer)
             .collect();
-        assert_eq!(killers, [None]);
+        assert_eq!(killers, [None, None]);
 
+        let restored = EcsrWorld::from_snapshot(&world.snapshot()).expect("restore");
+        assert_eq!(restored.epitaphs_of(7), epitaphs);
+        assert_eq!(restored.species_known_to(eve), ["Ghoul", "Goblin"]);
         let mut replayed = EcsrWorld::from_snapshot(&before).expect("restore");
         for fact in world.drain_facts() {
             replayed.apply_fact(&fact).expect("apply");
