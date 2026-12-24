@@ -1,15 +1,15 @@
-//! Universal physical verbs Phase A: `Throw`, `Shove`, and `Scrutinize` (RFC-0041 §3).
+//! Universal physical verbs: `Throw`, `Shove`, `Scrutinize`, `Leap` and `Taunt` (RFC-0041 §3).
 //!
 //! All calculations are strictly integer-only, zero-I/O, and deterministic so op-log replay
 //! (`--replay-from 0`) reproduces identical state mutations and `chemistry.rs` stimuli.
 
 use flecs_ecs::prelude::*;
-use uo_types::{Direction, Facet, Point3D, Serial, skill_id};
+use uo_types::{Direction, Facet, Notoriety, Point3D, Serial, skill_id};
 
 use crate::chemistry::StimulusReport;
 use crate::components::{
     Amount, EquipSlot, ItemTag, MATERIAL_SCALE_MAX, MaterialProps, MaterialState, MobileTag, Name,
-    StimulusKind, Weight,
+    StimulusKind, Temper, Weight,
 };
 use crate::world::drag::is_fixed;
 use crate::world::{EcsrError, EcsrWorld, ItemRoot};
@@ -27,6 +27,18 @@ pub const THROW_MAX_RANGE: u16 = 10;
 
 /// Maximum Chebyshev range for `Scrutinize` (within `uo_data::MAX_LOS_RANGE`).
 pub const SCRUTINIZE_MAX_RANGE: u16 = 12;
+
+/// Fewest and most Chebyshev tiles a leap covers; one is a step.
+pub const LEAP_RANGE: [u16; 2] = [2, 3];
+
+/// Stamina a leap costs for each tile of it.
+pub const LEAP_STAMINA: u16 = 5;
+
+/// Maximum Chebyshev range of a `Taunt`.
+pub const TAUNT_RANGE: u16 = 8;
+
+/// Stamina a `Taunt` costs.
+pub const TAUNT_STAMINA: u16 = 10;
 
 /// Default strength assumed when a mobile has no `Stats` component.
 const DEFAULT_STRENGTH: u16 = 50;
@@ -618,6 +630,96 @@ impl EcsrWorld {
             hp_band: hp_band_val,
             material_summary,
         })
+    }
+
+    /// Whether `actor` may leap to the tile of `dest`: the facet and the stamina it costs. The
+    /// caller with terrain data then resolves what lies on the way and the Z it lands on.
+    ///
+    /// # Errors
+    /// Rejects if `actor` cannot act, rides, lacks the stamina, or if `dest` is outside
+    /// [`LEAP_RANGE`] or the facet, or if a giant would pass a [`crate::NarrowPassage`].
+    pub fn validate_leap(&self, actor: Serial, dest: Point3D) -> Result<(Facet, u16), EcsrError> {
+        self.require_acting_mobile(actor)?;
+        if let Some(mount) = self.mount_of(actor) {
+            return Err(EcsrError::AlreadyMounted(mount));
+        }
+        let me = self.mobile_snapshot(actor)?;
+        let distance = me.pos.chebyshev_distance(dest);
+        let [least, most] = LEAP_RANGE;
+        if !(least..=most).contains(&distance) {
+            return Err(EcsrError::InvalidFact(format!(
+                "leap of {distance} tiles is not {least} to {most}"
+            )));
+        }
+        let cost = distance * LEAP_STAMINA;
+        self.require_stamina(actor, cost)?;
+        self.facet_entity(me.facet, dest)?;
+        let narrow =
+            |&(x, y): &(u16, u16)| self.is_narrow_passage(me.facet, Point3D::new(x, y, dest.z));
+        if self.body_scale(actor).is_giant() && me.pos.way_to(dest).iter().any(narrow) {
+            return Err(EcsrError::NarrowPassageBlocked(actor));
+        }
+        Ok((me.facet, cost))
+    }
+
+    /// `actor` leaps to `landing`, which terrain already resolved, and tires.
+    ///
+    /// # Errors
+    /// Same validation errors as [`Self::validate_leap`].
+    pub fn leap(&mut self, actor: Serial, landing: Point3D) -> Result<(), EcsrError> {
+        let (facet, cost) = self.validate_leap(actor, landing)?;
+        self.set_mobile_position(actor, facet, landing)?;
+        self.tire(actor, cost)?;
+        Ok(())
+    }
+
+    /// The creature `target` takes `actor` for its combatant, whomever it was fighting, and
+    /// `actor` tires. Callers with terrain data should also verify LOS first.
+    ///
+    /// # Errors
+    /// Rejects if `actor` cannot act or lacks the stamina, or if `target` is not a wild creature
+    /// that would fight within [`TAUNT_RANGE`]: a person, a townsperson nobody can harm, a guard,
+    /// a timid creature, somebody's pet, or one that is on `actor` already.
+    pub fn taunt(&mut self, actor: Serial, target: Serial) -> Result<(), EcsrError> {
+        self.require_acting_mobile(actor)?;
+        let refuse = |why: &str| Err(EcsrError::InvalidFact(format!("{target} {why}")));
+        let Some(creature) = self.creature(target) else {
+            return refuse("is no creature to taunt");
+        };
+        if matches!(creature.temper, Temper::Timid | Temper::Guard) {
+            return refuse("heeds no taunt");
+        }
+        let (me, foe) = (self.mobile_snapshot(actor)?, self.mobile_snapshot(target)?);
+        if foe.notoriety == Notoriety::Invulnerable {
+            return Err(EcsrError::Invulnerable(target));
+        }
+        if self.pets().iter().any(|&(pet, _)| pet == target) {
+            return refuse("heeds its master");
+        }
+        if me.facet != foe.facet || me.pos.chebyshev_distance(foe.pos) > TAUNT_RANGE {
+            return Err(EcsrError::OutOfReach {
+                attacker: actor,
+                defender: target,
+            });
+        }
+        if self.combatant(target) == Some(actor) {
+            return refuse("is on its taunter already");
+        }
+        self.require_stamina(actor, TAUNT_STAMINA)?;
+        self.set_combatant(target, Some(actor))?;
+        self.tire(actor, TAUNT_STAMINA)?;
+        Ok(())
+    }
+
+    /// Refuses an effort that costs `mobile` more stamina than it has.
+    fn require_stamina(&self, mobile: Serial, cost: u16) -> Result<(), EcsrError> {
+        let stam = self.vitals_of(mobile)?.stam;
+        if stam < cost {
+            return Err(EcsrError::InvalidFact(format!(
+                "{mobile} has {stam} stamina of the {cost} it takes"
+            )));
+        }
+        Ok(())
     }
 
     /// Ensures `body_scale` helper matches compile-time contract (helper for tests).

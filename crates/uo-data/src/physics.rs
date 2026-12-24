@@ -13,6 +13,8 @@ use crate::tiledata::TileFlags;
 pub const MAX_STEP_HEIGHT: i32 = 2;
 /// Vertical room a mobile needs above the surface it stands on.
 pub const MOBILE_HEIGHT: i32 = 16;
+/// How high above its feet a leaping mobile draws them up: what ends below that is leapt over.
+pub const LEAP_CLEARANCE: i32 = 10;
 
 /// The object occupies space a mobile cannot share.
 const WALK_BLOCK: u8 = 1;
@@ -162,6 +164,17 @@ fn headroom_blocked(objects: &[WalkObject], floor_z: i32, skip: usize) -> bool {
             && other.flags & WALK_BLOCK != 0
             && other.base_z < floor_z + MOBILE_HEIGHT
             && other.base_z + other.height > floor_z
+    })
+}
+
+/// Whether a mobile that leaps from `feet_z` passes over the tile `objects` describe: nothing
+/// solid stands between its drawn-up feet and its head. The land, which comes first, is solid all
+/// the way down.
+pub(crate) fn leap_clears(objects: &[WalkObject], feet_z: i32) -> bool {
+    !objects.iter().enumerate().any(|(index, object)| {
+        object.flags & WALK_BLOCK != 0
+            && (index == 0 || object.base_z < feet_z + MOBILE_HEIGHT)
+            && object.base_z + object.height > feet_z + LEAP_CLEARANCE
     })
 }
 

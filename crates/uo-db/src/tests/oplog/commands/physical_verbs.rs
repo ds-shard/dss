@@ -48,5 +48,31 @@ pub(super) fn cases() -> Vec<Case> {
             kind: 351,
             payload: r#"{"actor":"0x00000001","action":{"verb":"scrutinize","target":"0x00000002"},"result":"ok"}"#,
         },
+        Case {
+            record: record(
+                GameCommand::PerformAction {
+                    actor: Serial::new(1),
+                    action: PhysicalAction::Leap {
+                        dest: Point3D::new(103, 100, 0),
+                    },
+                },
+                Ok(()),
+            ),
+            kind: 351,
+            payload: r#"{"actor":"0x00000001","action":{"verb":"leap","dest":{"x":103,"y":100,"z":0}},"result":"ok"}"#,
+        },
+        Case {
+            record: record(
+                GameCommand::PerformAction {
+                    actor: Serial::new(1),
+                    action: PhysicalAction::Taunt {
+                        target: Serial::new(2),
+                    },
+                },
+                Ok(()),
+            ),
+            kind: 351,
+            payload: r#"{"actor":"0x00000001","action":{"verb":"taunt","target":"0x00000002"},"result":"ok"}"#,
+        },
     ]
 }

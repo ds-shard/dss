@@ -39,7 +39,9 @@ pub use los::{EYE_HEIGHT, MAX_LOS_RANGE, SightPoint};
 pub use map::{LAND_BLOCK_BYTES, LAND_BLOCK_SIDE, LAND_CELLS, LandBlock, LandCell};
 pub use overlay::{Layered, TerrainOverlay};
 pub use path::DEFAULT_PATH_NODES;
-pub use physics::{MAX_STEP_HEIGHT, MOBILE_HEIGHT, StepOutcome, land_average_z, land_direction_z};
+pub use physics::{
+    LEAP_CLEARANCE, MAX_STEP_HEIGHT, MOBILE_HEIGHT, StepOutcome, land_average_z, land_direction_z,
+};
 pub use procgen::{Biome, FractalConfig, FractalTerrain, HEIGHT_RANGE, WATER_Z};
 pub use rafdonia::RafdoniaTerrain;
 pub use statics::{

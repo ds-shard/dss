@@ -145,7 +145,7 @@ pub struct ItemMade {
     pub at: Point3D,
 }
 
-/// Physical verb action executed via [`GameCommand::PerformAction`] (RFC-0041 §3 Phase A).
+/// Physical verb action executed via [`GameCommand::PerformAction`] (RFC-0041 §3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PhysicalAction {
     /// Throws an item or light mobile toward `dest`, emitting `StimulusKind::Kinetic` on landing.
@@ -165,6 +165,16 @@ pub enum PhysicalAction {
     /// Focused perceptual inspection of `target` within range and line of sight.
     Scrutinize {
         /// Item or mobile serial being inspected.
+        target: Serial,
+    },
+    /// The actor leaps to `dest` over what lies between.
+    Leap {
+        /// Tile it leaps to; terrain decides the Z.
+        dest: Point3D,
+    },
+    /// The creature `target` turns on the actor, whomever it was fighting.
+    Taunt {
+        /// Creature serial being provoked.
         target: Serial,
     },
 }

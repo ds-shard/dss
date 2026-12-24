@@ -719,8 +719,8 @@ fn step(
             ok
         }
         66 => {
-            // Physical verbs Phase A: Throw (item & mobile), Shove, Scrutinize (RFC-0041 §3).
-            match rng.below(3) {
+            // Physical verbs: Throw (item & mobile), Shove, Leap, Taunt, Scrutinize (RFC-0041 §3).
+            match rng.below(5) {
                 0 => {
                     let target = if rng.below(2) == 0 { item } else { mobile2 };
                     let dest = match w.mobile_snapshot(mobile) {
@@ -747,6 +747,14 @@ fn step(
                     let dir = rng.pick(&DIRECTIONS);
                     w.shove_target(mobile, mobile2, dir).is_ok()
                 }
+                2 => {
+                    let ahead = rng.pick(&[0u16, 2, 3]);
+                    w.mobile_snapshot(mobile).is_ok_and(|me| {
+                        let to = Point3D::new(me.pos.x, me.pos.y.saturating_add(ahead), me.pos.z);
+                        w.leap(mobile, to).is_ok()
+                    })
+                }
+                3 => w.taunt(mobile, mobile2).is_ok(),
                 _ => {
                     let target = if rng.below(2) == 0 { item } else { mobile2 };
                     let _ = w.scrutinize_target(mobile, target);
@@ -1983,6 +1991,45 @@ fn body_scale_narrow_passage_and_physical_verbs_replay_identically() {
             .expect("replayed scrutinize chest"),
         item_report
     );
+
+    // A leap moves the leaper and tires it, never a giant into a narrow passage; a taunted
+    // creature turns on its taunter.
+    let before_leap = w.snapshot();
+    let goblin_at = w.mobile_snapshot(goblin).expect("goblin").pos;
+    let landing = Point3D::new(goblin_at.x, goblin_at.y + 3, goblin_at.z);
+    let rested = w.vitals_of(goblin).expect("vitals").stam;
+    w.leap(goblin, landing).expect("leap");
+    assert_eq!(w.mobile_snapshot(goblin).expect("goblin").pos, landing);
+    let tired = w.vitals_of(goblin).expect("vitals").stam;
+    assert_eq!(tired, rested - 3 * uo_ecsr::LEAP_STAMINA);
+    assert!(
+        w.leap(goblin, landing).is_err(),
+        "no leap onto its own tile"
+    );
+    let giant_at = w.mobile_snapshot(giant).expect("giant").pos;
+    let past = Point3D::new(giant_at.x + 3, giant_at.y, giant_at.z);
+    assert!(giant_at.way_to(past).contains(&(102, 100)), "the passage");
+    let over = w.leap(giant, past);
+    assert_eq!(
+        over,
+        Err(uo_ecsr::EcsrError::NarrowPassageBlocked(giant)),
+        "nor over a passage it does not fit"
+    );
+    let wolf = w
+        .spawn_mobile("a wolf", Some("Human"), Facet::Felucca, landing, None)
+        .expect("wolf");
+    let calm = Creature {
+        home: landing,
+        range: 0,
+        temper: Temper::Calm,
+        damage: None,
+    };
+    w.set_creature(wolf, calm).expect("creature");
+    w.taunt(goblin, wolf).expect("taunt");
+    assert_eq!(w.combatant(wolf), Some(goblin));
+    assert!(w.taunt(goblin, wolf).is_err(), "it is on him already");
+    let after_leap = replay(&before_leap, &w.drain_facts());
+    assert_same_world(&w, &after_leap, "after a leap and a taunt");
 
     // Removing the NarrowPassage replays identically and unblocks movement into that tile.
     let before_remove = w.snapshot();

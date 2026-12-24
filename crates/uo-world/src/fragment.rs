@@ -327,6 +327,7 @@ impl ShardState {
             Verb::Cast => format!("{who} cast an essence."),
             Verb::Shoved => did("shoved"),
             Verb::Threw => did("threw"),
+            Verb::Taunted => did("taunted"),
             Verb::Fell if whom.is_some() => did("fell to"),
             Verb::Fell => format!("{who} fell."),
             Verb::Died if whom.is_some() => did("was killed by"),

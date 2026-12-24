@@ -43,8 +43,9 @@ pub use labyrinth::{
 };
 use persistence::{apply_components, owned_components};
 pub use physical_verbs::{
-    BASE_MOBILE_WEIGHT, SCRUTINIZE_MAX_RANGE, ScrutinyReport, ShoveOutcome, THROW_BASE_RANGE,
-    THROW_MAX_RANGE, ThrowOutcome, hp_band, throw_impact_intensity,
+    BASE_MOBILE_WEIGHT, LEAP_RANGE, LEAP_STAMINA, SCRUTINIZE_MAX_RANGE, ScrutinyReport,
+    ShoveOutcome, TAUNT_RANGE, TAUNT_STAMINA, THROW_BASE_RANGE, THROW_MAX_RANGE, ThrowOutcome,
+    hp_band, throw_impact_intensity,
 };
 use prefabs::checked_prefab_definition;
 
