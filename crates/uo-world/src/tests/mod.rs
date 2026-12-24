@@ -12,6 +12,7 @@ mod explorers;
 mod expulsion;
 mod filling;
 mod floor1;
+mod floor2;
 mod fragment;
 mod healing;
 mod inn_temple;

@@ -7,8 +7,9 @@
 
 use super::*;
 use crate::components::{
-    BLUE_CLOSES_TICKS, CycleEntry, FLOOR1_EXPULSION_TICKS, FloorRule, LabyrinthCycle, PortalGate,
-    PortalKind, RED_CLOSES_TICKS, RED_OPENS_TICKS,
+    BLUE_CLOSES_TICKS, CycleEntry, DESCENT_OPENS_TICKS, FLOOR1_EXPULSION_TICKS,
+    FLOOR2_EXPULSION_TICKS, FloorRule, LabyrinthCycle, PortalGate, PortalKind, RED_CLOSES_TICKS,
+    RED_OPENS_TICKS,
 };
 
 /// The art of a portal: the moongate's.
@@ -17,6 +18,9 @@ pub const PORTAL_GRAPHIC: u16 = 0x0F6C;
 pub const BLUE_PORTAL_HUE: u16 = 0x0063;
 /// The hue of the Red portal.
 pub const RED_PORTAL_HUE: u16 = 0x0021;
+
+/// The hue of a way down to the next floor (provisional, RFC-0033 §3.3).
+pub const DESCENT_HUE: u16 = 0x0489;
 
 /// The hue of a rift.
 pub const RIFT_PORTAL_HUE: u16 = 0x0485;
@@ -221,6 +225,58 @@ impl EcsrWorld {
         Ok(portal)
     }
 
+    /// A way down to the second floor stands at `at` on the first floor, for the running cycle
+    /// (RFC-0033 §2.2): closed until [`DESCENT_OPENS_TICKS`] into the cycle, when its clock
+    /// opens it (`world/systems.rs`), and gone with the first floor's expulsion. Returns it.
+    ///
+    /// # Errors
+    /// An error if no cycle is running or `at` lies off the first floor; nothing changes then.
+    pub fn stand_descent(&mut self, at: Point3D) -> Result<Serial, EcsrError> {
+        let (_, cycle) = self.active_cycle().ok_or(DungeonRefusal::NoCycle)?;
+        let floor = floor_facet(1).ok_or(DungeonRefusal::NoSuchFloor(1))?;
+        let below = floor_facet(2).ok_or(DungeonRefusal::NoSuchFloor(2))?;
+        self.facet_entity(floor, at)?;
+        let gate = PortalGate {
+            kind: PortalKind::Descent,
+            opens_tick: cycle.start_tick.saturating_add(DESCENT_OPENS_TICKS),
+            closes_tick: cycle.floor1_expulsion_tick,
+            target_facet: below,
+            random_arrival: true,
+            open: false,
+        };
+        self.stand_portal(("a way down", DESCENT_HUE), gate, floor, at)
+    }
+
+    /// The floor on `facet`, below the first, takes the running cycle's explorers: its rule
+    /// expels them at the cycle's start plus the floor's hours (RFC-0033 §2.2), whenever they
+    /// came down. While the rule of an earlier cycle stands, nobody else goes down.
+    fn hold_floor(&mut self, facet: Facet) -> Result<(), EcsrError> {
+        let (_, cycle) = self.active_cycle().ok_or(DungeonRefusal::NoCycle)?;
+        let floor_number = facet.id();
+        if floor_facet(floor_number) != Some(facet) || floor_number != 2 {
+            return Err(DungeonRefusal::NotAFloor(facet).into());
+        }
+        let rule = FloorRule {
+            floor_number,
+            resets_on_cycle: true,
+            expulsion_tick: cycle.start_tick.saturating_add(FLOOR2_EXPULSION_TICKS),
+        };
+        match self.floor_rule(facet) {
+            Some((_, held)) if held == rule => Ok(()),
+            Some((_, held)) => Err(DungeonRefusal::FloorHeld {
+                facet,
+                expulsion_tick: held.expulsion_tick,
+            }
+            .into()),
+            None => {
+                let serial = self.serials.alloc_social()?;
+                let id = self.spawn_social_entity(serial, None);
+                self.set_component(serial, id, SnapshotComponent::FloorRule(rule));
+                Ok(())
+            }
+        }
+    }
+
     /// Every portal of `kind` standing in the world, by serial.
     #[must_use]
     pub fn portals_of(&self, kind: PortalKind) -> Vec<Serial> {
@@ -242,6 +298,9 @@ impl EcsrWorld {
             .ok_or(DungeonRefusal::NotAPortal(portal))?;
         if gate.open == open {
             return Err(DungeonRefusal::PortalAlready { portal, open }.into());
+        }
+        if open && gate.kind == PortalKind::Descent {
+            self.hold_floor(gate.target_facet)?;
         }
         gate.open = open;
         self.set_component(portal, id, SnapshotComponent::PortalGate(gate));
@@ -318,9 +377,10 @@ impl EcsrWorld {
     /// Closes the floor on `facet` at tick `now`: every player on it (a character, or a guest who
     /// came in through a portal) is sent to `to` on `to_facet`, leaves the cycle (RFC-0033 §1,
     /// §2.2) and is out of every fight: Rafdonia's law would weigh the next blow (Invariant 5).
-    /// Expelling the first floor ends the running cycle and takes its portals away. Creatures
-    /// stay until the shard clears the floor for the next cycle (RFC-0043 §5). Returns the
-    /// players sent back, by serial.
+    /// Expelling the first floor ends the running cycle and takes its portals away, its ways
+    /// down too; whoever went down stays on the second floor until that floor's own expulsion,
+    /// which takes the floor's rule away. Creatures stay until the shard clears the floor for
+    /// the next cycle (RFC-0043 §5). Returns the players sent back, by serial.
     ///
     /// # Errors
     /// An error if `facet` is not a Labyrinth floor, its expulsion tick has not come, or `to`
@@ -380,11 +440,17 @@ impl EcsrWorld {
             for (gate, portal) in self.portal_gates() {
                 if matches!(
                     portal.kind,
-                    PortalKind::Blue | PortalKind::Red | PortalKind::Rift | PortalKind::RiftExit
+                    PortalKind::Blue
+                        | PortalKind::Red
+                        | PortalKind::Descent
+                        | PortalKind::Rift
+                        | PortalKind::RiftExit
                 ) {
                     self.despawn(gate)?;
                 }
             }
+        } else if let Some((rule_serial, _)) = self.floor_rule(facet) {
+            self.despawn(rule_serial)?;
         }
         Ok(expelled)
     }
@@ -929,5 +995,170 @@ mod tests {
         assert_eq!(expelled, Ok(vec![guest]));
         assert_eq!(w.cycle_entry(guest), None);
         assert_eq!(w.mobile_snapshot(goblin).map(|m| m.facet), Ok(floor));
+    }
+
+    /// Stands one way down on the first floor of the running cycle and returns it.
+    fn descent(w: &mut EcsrWorld) -> Serial {
+        w.stand_descent(Point3D::new(120, 100, 0))
+            .unwrap_or_else(|e| panic!("descent: {e}"))
+    }
+
+    /// RFC-0033 §2.2: a way down opens an hour in and leads to the second floor, which keeps
+    /// whoever went down after the first floor's expulsion and expels them three hours into the
+    /// cycle; its rule goes with them.
+    #[test]
+    fn a_way_down_keeps_its_explorers_an_hour_past_the_first_floor() {
+        assert_eq!(
+            (DESCENT_OPENS_TICKS, FLOOR2_EXPULSION_TICKS),
+            (72_000, 216_000)
+        );
+        let mut w = EcsrWorld::new();
+        assert_eq!(
+            refusal(
+                w.stand_descent(Point3D::new(120, 100, 0))
+                    .err()
+                    .unwrap_or_else(|| panic!())
+            ),
+            DungeonRefusal::NoCycle
+        );
+        let x = 5_000;
+        w.start_labyrinth_cycle(start(1), x)
+            .unwrap_or_else(|e| panic!("start: {e}"));
+        let (ann, bob) = (explorer(&mut w, "Ann"), explorer(&mut w, "Bob"));
+        let (blue, _) = gate_of(&w, PortalKind::Blue);
+        let (first, second) = (
+            floor_facet(1).unwrap_or_else(|| panic!("floor 1")),
+            floor_facet(2).unwrap_or_else(|| panic!("floor 2")),
+        );
+        for m in [ann, bob] {
+            w.enter_portal(m, blue, Point3D::new(100, 100, 0), x + 10)
+                .unwrap_or_else(|e| panic!("blue: {e}"));
+        }
+        let down = descent(&mut w);
+        let gate = w.portal_gate(down).unwrap_or_else(|| panic!("a gate"));
+        assert_eq!(
+            gate,
+            PortalGate {
+                kind: PortalKind::Descent,
+                opens_tick: x + 72_000,
+                closes_tick: x + 144_000,
+                target_facet: second,
+                random_arrival: true,
+                open: false,
+            }
+        );
+        assert_eq!(w.ground_item(down).map(|item| item.facet), Ok(first));
+        assert_eq!(w.floor_rule(second), None, "nobody holds the floor yet");
+
+        w.progress(x + 71_999, 0.05);
+        let opens = |w: &EcsrWorld| {
+            w.drain_pending_commands()
+                .into_iter()
+                .filter(|c| matches!(c, crate::GameCommand::SetPortalState { portal, open: true } if *portal == down))
+                .count()
+        };
+        assert_eq!(opens(&w), 0, "not before the hour");
+        w.progress(x + 72_000, 0.05);
+        assert_eq!(opens(&w), 1, "its clock opens it");
+        w.set_portal_open(down, true)
+            .unwrap_or_else(|e| panic!("open: {e}"));
+        let rule = FloorRule {
+            floor_number: 2,
+            resets_on_cycle: true,
+            expulsion_tick: x + 216_000,
+        };
+        assert_eq!(w.floor_rule(second).map(|(_, r)| r), Some(rule));
+
+        let below = Point3D::new(200, 200, 0);
+        w.enter_portal(ann, down, below, x + 72_000)
+            .unwrap_or_else(|e| panic!("down: {e}"));
+        assert_eq!(
+            w.mobile_snapshot(ann).map(|s| (s.facet, s.pos)).ok(),
+            Some((second, below))
+        );
+        assert_eq!(
+            w.cycle_entry(ann).map(|e| e.portal),
+            Some(PortalKind::Blue),
+            "going down keeps how she came in"
+        );
+        let stranger = explorer(&mut w, "Stranger");
+        assert_eq!(
+            refusal(
+                w.enter_portal(stranger, down, below, x + 72_000)
+                    .err()
+                    .unwrap_or_else(|| panic!())
+            ),
+            DungeonRefusal::NotInCycle(stranger)
+        );
+
+        let sent_back = w
+            .expel_floor(first, Facet::Felucca, PLAZA, x + 144_000)
+            .unwrap_or_else(|e| panic!("expel the first: {e}"));
+        assert_eq!(sent_back, vec![bob], "Ann is below");
+        assert_eq!(w.active_cycle(), None);
+        assert!(w.portals_of(PortalKind::Descent).is_empty(), "ways down go");
+        assert_eq!(w.mobile_snapshot(ann).map(|s| s.facet).ok(), Some(second));
+        assert!(w.cycle_entry(ann).is_some());
+
+        assert!(matches!(
+            refusal(
+                w.expel_floor(second, Facet::Felucca, PLAZA, x + 215_999)
+                    .err()
+                    .unwrap_or_else(|| panic!())
+            ),
+            DungeonRefusal::TooSoonToExpel { .. }
+        ));
+        let sent_back = w
+            .expel_floor(second, Facet::Felucca, PLAZA, x + 216_000)
+            .unwrap_or_else(|e| panic!("expel the second: {e}"));
+        assert_eq!(sent_back, vec![ann]);
+        assert_eq!(
+            w.mobile_snapshot(ann).map(|s| (s.facet, s.pos)).ok(),
+            Some((Facet::Felucca, PLAZA))
+        );
+        assert_eq!(w.cycle_entry(ann), None);
+        assert_eq!(w.floor_rule(second), None, "the rule goes with them");
+    }
+
+    /// With cycles back to back, the next cycle's ways down wait until the second floor has
+    /// expelled the last cycle's explorers: one rule per floor, one expulsion for everyone on it.
+    #[test]
+    fn the_next_way_down_waits_for_the_floor_below_to_empty() {
+        let mut w = EcsrWorld::new();
+        w.start_labyrinth_cycle(start(1), 0)
+            .unwrap_or_else(|e| panic!("start: {e}"));
+        let first_way = descent(&mut w);
+        w.set_portal_open(first_way, true)
+            .unwrap_or_else(|e| panic!("open: {e}"));
+        let (first, second) = (
+            floor_facet(1).unwrap_or_else(|| panic!("floor 1")),
+            floor_facet(2).unwrap_or_else(|| panic!("floor 2")),
+        );
+        w.expel_floor(first, Facet::Felucca, PLAZA, 144_000)
+            .unwrap_or_else(|e| panic!("expel: {e}"));
+
+        w.start_labyrinth_cycle(start(2), 144_000)
+            .unwrap_or_else(|e| panic!("start 2: {e}"));
+        let next_way = descent(&mut w);
+        assert_eq!(
+            refusal(
+                w.set_portal_open(next_way, true)
+                    .err()
+                    .unwrap_or_else(|| panic!())
+            ),
+            DungeonRefusal::FloorHeld {
+                facet: second,
+                expulsion_tick: 216_000,
+            }
+        );
+        assert_eq!(w.portal_gate(next_way).map(|g| g.open), Some(false));
+        w.expel_floor(second, Facet::Felucca, PLAZA, 216_000)
+            .unwrap_or_else(|e| panic!("expel the second: {e}"));
+        w.set_portal_open(next_way, true)
+            .unwrap_or_else(|e| panic!("open the next: {e}"));
+        assert_eq!(
+            w.floor_rule(second).map(|(_, r)| r.expulsion_tick),
+            Some(144_000 + 216_000)
+        );
     }
 }
