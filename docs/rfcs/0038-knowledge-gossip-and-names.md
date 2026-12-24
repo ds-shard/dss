@@ -179,7 +179,7 @@ At the target (100 players, 1,100 mobiles): about 100 players × about 200 known
 
 A first slice of phase 3 stands on characters, before there are profiles (phase 2) and deed entities:
 
-- **The witness pass** (`ShardState::witnesses`) follows §6, but it needs line of sight to the doer: a doer nobody sees leaves nobody aware. Witnesses are people, players or not, who are awake, and the victim, even knocked out. The bite of a poison tells nobody who gave it; the act of poisoning does.
+- **The witness pass** (`ShardState::witnesses`) follows §6, but it needs line of sight to the doer: a doer nobody sees leaves nobody aware. Witnesses are people, players or not, who are awake, and the victim, at any distance and even knocked out. The bite of a poison tells nobody who gave it; the act of poisoning does.
 - **A fresh crime** is known to its doer and its witnesses for `CRIMINAL_TICKS`. Who knows is planner state, as RFC-0027's criminal flag was, and a restart forgives it.
 - **A murder** is remembered for good: `(KnownMurders(n), murderer)`, `DontFragment`, set by the logged `SetSocialRelation`. When the victim dies, it and the people within `WITNESS_RANGE` who see it fall add one to `n` if they knew of the murderer's crime, or if they saw the murderer strike the last blow outside the Labyrinth. A crime done in Rafdonia whose victim dies on a labyrinth floor is counted by the same rule.
 - **Colors, guard calls and looting** read what the viewer knows (§8), with `KNOWN_MURDERS` at 1. Evidence accepted by an authority tells whoever presented it.
