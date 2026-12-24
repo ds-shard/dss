@@ -361,7 +361,7 @@ async fn enters(shard: &mut ShardState, session: SessionId, body: u16) -> Serial
         name: format!("Someone{}", session.0),
         look: Some(look),
     });
-    let mobile = created.clone().expect("created").expect("a mobile");
+    let mobile = created.expect("created").expect("a mobile");
     shard
         .apply_command(GameCommand::LogIn { mobile })
         .expect("logged in");
