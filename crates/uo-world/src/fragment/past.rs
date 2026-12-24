@@ -8,7 +8,7 @@ use std::path::Path;
 use uo_db::{DbError, LoggedCommand, LoggedOp, WorldDb};
 use uo_ecsr::{
     CORPSE_NAME_PREFIX, ComponentKind, DropTarget, Fact, GameCommand, LiftOrigin, PhysicalAction,
-    RelationKind, RelationTarget, SnapshotComponent,
+    RelationKind, RelationTarget, SnapshotComponent, SnapshotRelation,
 };
 use uo_types::{Facet, Point3D, Serial};
 
@@ -40,6 +40,8 @@ pub(crate) enum Verb {
 pub(crate) struct Act {
     /// The tick it happened in.
     pub tick: u64,
+    /// The id of its op in the log.
+    pub op: u64,
     pub verb: Verb,
     /// Who did it, or whom it befell.
     pub who: Serial,
@@ -64,6 +66,18 @@ impl Act {
     }
 }
 
+/// What an item is in or on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Home {
+    Ground,
+    In(Serial),
+    /// Worn by this mobile, or on its cursor.
+    On(Serial),
+}
+
+/// Height between two floors of a building.
+const STOREY: u16 = 20;
+
 /// The spot a reading is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Spot {
@@ -79,9 +93,11 @@ impl Spot {
         facet == self.facet && self.reaches(pos)
     }
 
-    /// Whether the tile `pos` is in the spot if its facet is the spot's.
+    /// Whether the tile `pos` is in the spot if its facet is the spot's. The floors above and
+    /// below are not.
     fn reaches(self, pos: Point3D) -> bool {
         self.centre.chebyshev_distance(pos) <= self.radius
+            && i16::from(self.centre.z).abs_diff(i16::from(pos.z)) < STOREY
     }
 }
 
@@ -90,8 +106,8 @@ impl Spot {
 struct Cause {
     id: u64,
     command: GameCommand,
-    /// Name of the corpse it left, without the prefix.
-    corpse: Option<String>,
+    /// The corpse it left, and its name without the prefix.
+    corpse: Option<(Serial, String)>,
     /// The last one it was seen to kill.
     killed: Option<Serial>,
 }
@@ -100,6 +116,10 @@ struct Cause {
 #[derive(Debug)]
 pub(crate) struct Past {
     spot: Spot,
+    /// The tick the reading was asked in. Later ops only help to place what happened by then.
+    until: u64,
+    /// The id of the op being read.
+    op: u64,
     /// What happened in the spot, and what may have ([`Act::unmoved`]).
     pub acts: Vec<Act>,
     /// Names of the creatures that died in the stretch: the world no longer knows them.
@@ -110,6 +130,9 @@ pub(crate) struct Past {
     walked: BTreeMap<Serial, u64>,
     /// Acts still open for each entity ([`Act::is_open`]), by index.
     waiting: BTreeMap<Serial, Vec<usize>>,
+    /// Every place each item was put in the stretch, with the op that put it there, oldest
+    /// first; op 0 is where it was before the first of them.
+    homes: BTreeMap<Serial, Vec<(u64, Home)>>,
     /// Whether each entity was hidden, once the log says so.
     hidden: BTreeMap<Serial, bool>,
     /// A position whose facet comes in a later fact.
@@ -118,24 +141,27 @@ pub(crate) struct Past {
 }
 
 impl Past {
-    pub(crate) const fn new(spot: Spot) -> Self {
+    pub(crate) const fn new(spot: Spot, until: u64) -> Self {
         Self {
             spot,
+            until,
+            op: 0,
             acts: Vec::new(),
             names: BTreeMap::new(),
             places: BTreeMap::new(),
             walked: BTreeMap::new(),
             waiting: BTreeMap::new(),
+            homes: BTreeMap::new(),
             hidden: BTreeMap::new(),
             unplaced: None,
             cause: None,
         }
     }
 
-    /// Reads the ops logged at or after tick `since` from the database at `path`, beside the
+    /// Reads the acts of the ticks `since` to `until` from the database at `path`, beside the
     /// shard writing it.
-    pub(crate) fn read(path: &Path, spot: Spot, since: u64) -> Result<Self, DbError> {
-        let mut past = Self::new(spot);
+    pub(crate) fn read(path: &Path, spot: Spot, since: u64, until: u64) -> Result<Self, DbError> {
+        let mut past = Self::new(spot, until);
         WorldDb::open_read_only(path)?.visit_ops_since_tick(since, |op| past.op(op))?;
         past.acts.retain(|act| act.here || act.is_open());
         Ok(past)
@@ -144,8 +170,12 @@ impl Past {
     /// Takes in the next op of the log.
     pub(crate) fn op(&mut self, op: LoggedOp) {
         match op {
-            LoggedOp::Command(logged) => self.command(logged),
+            LoggedOp::Command(logged) => {
+                self.op = logged.id;
+                self.command(logged);
+            }
             LoggedOp::Fact(logged) => {
+                self.op = logged.id;
                 let caused = logged.cause.is_some()
                     && logged.cause == self.cause.as_ref().map(|cause| cause.id);
                 self.fact(logged.tick, logged.fact, caused);
@@ -234,7 +264,40 @@ impl Past {
         });
     }
 
+    /// What `item` was in or on when the op `op` was logged; `None` when it was put nowhere in
+    /// the stretch.
+    pub(crate) fn home(&self, item: Serial, op: u64) -> Option<Home> {
+        let put = self.homes.get(&item)?.iter();
+        put.rev().find(|&&(at, _)| at <= op).map(|&(_, home)| home)
+    }
+
+    /// `relation` began, or `ended`: keeps what it says of where an item is.
+    fn rehome(&mut self, relation: &SnapshotRelation, ended: bool) {
+        let home = match (relation.kind, &relation.target) {
+            (RelationKind::InFacet, _) => Home::Ground,
+            (RelationKind::ContainedIn, RelationTarget::Entity(container)) => Home::In(*container),
+            (RelationKind::EquippedBy | RelationKind::HeldBy, RelationTarget::Entity(mobile)) => {
+                Home::On(*mobile)
+            }
+            _ => return,
+        };
+        if relation.subject.is_mobile() {
+            return;
+        }
+        let homes = self.homes.entry(relation.subject).or_default();
+        if !ended {
+            homes.push((self.op, home));
+        } else if homes.is_empty() {
+            homes.push((0, home));
+        }
+    }
+
     fn fact(&mut self, tick: u64, fact: Fact, caused: bool) {
+        match &fact {
+            Fact::AddRelation(relation) => self.rehome(relation, false),
+            Fact::RemoveRelation(relation) => self.rehome(relation, true),
+            _ => {}
+        }
         match fact {
             Fact::SetComponent { serial, component } => match component {
                 SnapshotComponent::Position(pos) => {
@@ -250,11 +313,12 @@ impl Past {
                     if let (Some(cause), Some(of)) =
                         (&mut self.cause, name.0.strip_prefix(CORPSE_NAME_PREFIX))
                     {
-                        cause.corpse = Some(of.to_string());
+                        cause.corpse = Some((serial, of.to_string()));
                     }
                 }
                 SnapshotComponent::Downed(_) if caused => self.fell(tick, Verb::Fell, serial),
                 SnapshotComponent::Dead(_) | SnapshotComponent::Permadead(_) if caused => {
+                    self.lies(serial);
                     self.fell(tick, Verb::Died, serial);
                 }
                 SnapshotComponent::LiftOrigin(origin) if caused => {
@@ -279,9 +343,17 @@ impl Past {
             }
             Fact::Despawn { serial } if caused && serial.is_mobile() => {
                 // A creature that dies leaves a corpse; one taken off the world does not.
-                if let Some(name) = self.cause.as_mut().and_then(|cause| cause.corpse.take()) {
+                self.lies(serial);
+                if let Some((_, name)) = self.cause.as_mut().and_then(|cause| cause.corpse.take()) {
                     self.names.insert(serial, name);
                     self.fell(tick, Verb::Died, serial);
+                }
+            }
+            // What decays lies on the ground, and so does all that was in it.
+            Fact::Despawn { serial } if caused && self.decays() => {
+                let homes = self.homes.entry(serial).or_default();
+                if homes.is_empty() {
+                    homes.push((0, Home::Ground));
                 }
             }
             _ => {}
@@ -292,6 +364,12 @@ impl Past {
     fn walks(&self, serial: Serial) -> bool {
         matches!(&self.cause, Some(Cause { command: GameCommand::Move { mobile, .. }, .. })
             if *mobile == serial)
+    }
+
+    /// Whether the command being read is the decay of something.
+    fn decays(&self) -> bool {
+        let command = self.cause.as_ref().map(|cause| &cause.command);
+        matches!(command, Some(GameCommand::DecayCorpse { .. }))
     }
 
     /// `serial` walked to `pos`, on the facet it was on. One not placed before stood a step
@@ -326,6 +404,27 @@ impl Past {
             let there = act.facetless.contains(&serial);
             act.facetless.retain(|&other| other != serial);
             act.here |= walked && there && facet == self.spot.facet;
+        }
+        self.places.insert(serial, (Some(facet), pos));
+    }
+
+    /// The command being read killed `serial`: its corpse, if it left one, lies where it stood
+    /// since it last moved, so its open acts happened there or a walk away on that facet.
+    fn lies(&mut self, serial: Serial) {
+        let corpse = self.cause.as_ref().and_then(|cause| cause.corpse.as_ref());
+        let Some(&(Some(facet), pos)) = corpse.and_then(|(corpse, _)| self.places.get(corpse))
+        else {
+            return;
+        };
+        for index in self.waiting.remove(&serial).unwrap_or_default() {
+            let act = &mut self.acts[index];
+            act.here |= if act.unmoved.contains(&serial) {
+                self.spot.covers(facet, pos)
+            } else {
+                act.facetless.contains(&serial) && facet == self.spot.facet
+            };
+            act.unmoved.retain(|&other| other != serial);
+            act.facetless.retain(|&other| other != serial);
         }
         self.places.insert(serial, (Some(facet), pos));
     }
@@ -390,6 +489,7 @@ impl Past {
     ) {
         let act = Act {
             tick,
+            op: self.op,
             verb,
             who,
             whom: Some(item),
@@ -404,6 +504,7 @@ impl Past {
     fn act(&mut self, tick: u64, verb: Verb, who: Serial, whom: Option<Serial>) {
         let act = Act {
             tick,
+            op: self.op,
             verb,
             who,
             whom,
@@ -418,8 +519,12 @@ impl Past {
         }
     }
 
-    /// Keeps `act` unless everyone `involved` is known to have been elsewhere.
+    /// Keeps `act`, if it happened in time, unless everyone `involved` is known to have been
+    /// elsewhere.
     fn add(&mut self, mut act: Act, involved: &[Serial]) {
+        if act.tick > self.until {
+            return;
+        }
         for &serial in involved {
             match self.places.get(&serial) {
                 Some(&(Some(facet), pos)) => act.here |= self.spot.covers(facet, pos),
