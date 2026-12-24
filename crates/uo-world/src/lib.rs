@@ -37,6 +37,7 @@ mod essences;
 mod exchange;
 mod fauna;
 mod feats;
+mod fight_numbers;
 mod filling;
 mod floor1;
 mod floor2;
@@ -98,6 +99,7 @@ mod teleporters;
 mod tester_box;
 #[cfg(test)]
 mod tests;
+mod threat;
 mod tick;
 mod trade;
 mod uses;

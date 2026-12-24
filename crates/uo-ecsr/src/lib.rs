@@ -56,6 +56,6 @@ pub use world::{
     RIFT_EXIT_HUE, RIFT_PORTAL_HUE, SCRUTINIZE_MAX_RANGE, ScrutinyReport, SealVerdict,
     SerialAllocator, ShoveOutcome, TAUNT_RANGE, TAUNT_STAMINA, THROW_BASE_RANGE, THROW_MAX_RANGE,
     ThrowOutcome, WorldCensus, WornItem, essence_active_is_utility, essence_cast_soul_cost,
-    essence_drift_chance, essence_will_drift, floor_facet, ghost_body, hp_band, is_pet_name,
-    is_valid_prefab_name, throw_impact_intensity,
+    essence_drift_chance, essence_strike_damage, essence_will_drift, floor_facet, ghost_body,
+    hp_band, is_pet_name, is_valid_prefab_name, throw_impact_intensity,
 };

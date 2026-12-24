@@ -491,18 +491,23 @@ impl ShardState {
     }
 
     /// Plays the fights for one tick (RFC-0023): the attacks of aggressive creatures provoked
-    /// since the last tick (RFC-0020 §5), then the swings, chases and give-ups the combat
-    /// planner has due. Blows, chase steps and changes of combatant go through
+    /// since the last tick (RFC-0020 §5), the creatures that turn on another foe (RFC-0051),
+    /// then the swings, chases and give-ups the combat planner has due. Blows, chase steps and changes of combatant go through
     /// [`Self::apply_command`], so they are logged and replayed; a miss changes nothing and is
     /// only shown.
     pub(crate) async fn run_combat(&mut self) {
         let tick = self.tick;
-        for (mobile, target) in self.combat.provocations(&self.world) {
+        for (mobile, provoker) in self.combat.provocations(&self.world) {
+            // Whoever came near woke it; it goes for whom it wants most of those it sees.
+            let wanted = self.with_threats(|threats, world, tick, senses| {
+                threats.first_foe(world, mobile, tick, senses)
+            });
             let _ = self.apply_command(GameCommand::Attack {
                 mobile,
-                target: Some(target),
+                target: Some(wanted.unwrap_or(provoker)),
             });
         }
+        self.run_threats();
         let actions = self.combat.due(&self.world, tick);
         for action in actions {
             match action {
@@ -635,6 +640,8 @@ impl ShardState {
         }) else {
             return;
         };
+        self.threats
+            .hurt(&self.world, defender, attacker, damage, self.tick);
         self.wear_gear(&swinger, &struck, weapon_item, hit_armor)
             .await;
         for side in [attacker, defender] {
