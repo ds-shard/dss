@@ -15,7 +15,7 @@ use crate::physics::MAX_STEP_HEIGHT;
 /// Compact bitset over a `width × height` grid.
 pub(super) struct BitGrid {
     pub(super) width: usize,
-    pub(super) words: Vec<u64>,
+    words: Vec<u64>,
 }
 
 impl BitGrid {
@@ -45,7 +45,7 @@ impl BitGrid {
 }
 
 /// Tiles per side of a [`RectIndex`] cell.
-pub(super) const RECT_INDEX_CELL: usize = 64;
+const RECT_INDEX_CELL: usize = 64;
 
 /// The carved rects that touch each 64×64-tile cell, in carving order, so sampling a tile reads
 /// a handful of rects instead of the whole floor's. Same answers as [`sample_from_rects`].

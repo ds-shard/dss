@@ -82,7 +82,7 @@ impl CarvedRect {
 }
 
 /// Integer linear ramp from `(start, z0)` to `(end, z1)`, clamping outside `[start, end]`.
-pub(super) fn ramp_z(pos: u16, start: u16, end: u16, z0: i8, z1: i8) -> i8 {
+fn ramp_z(pos: u16, start: u16, end: u16, z0: i8, z1: i8) -> i8 {
     if start == end || z0 == z1 {
         return z0;
     }

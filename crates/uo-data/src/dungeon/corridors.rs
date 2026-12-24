@@ -34,7 +34,7 @@ impl OpeningPlan<'_> {
 }
 
 /// Clamps `desired` inside `[lo, hi]` with margins for corridor width `w` when the span permits.
-pub(super) fn clamp_with_margin(desired: u16, lo: u16, hi: u16, width: u8) -> u16 {
+fn clamp_with_margin(desired: u16, lo: u16, hi: u16, width: u8) -> u16 {
     let half_before = u16::from(width / 2);
     let half_after = u16::from(width - 1 - width / 2);
     let span = hi.saturating_sub(lo).saturating_add(1);
@@ -55,7 +55,7 @@ pub(super) enum CorridorAxis {
 
 /// Picks facing doorway coordinates `(ax, ay)` on `a` and `(bx, by)` on `b`, slightly jittered
 /// by `offset_a`/`offset_b` so re-seeded cycles reshape corridors while preserving anchor rooms.
-pub(super) fn pick_endpoints(
+fn pick_endpoints(
     a: &SpaceSpec,
     b: &SpaceSpec,
     width: u8,
@@ -126,7 +126,7 @@ pub(super) fn pick_endpoints(
 /// Clamps `[start, end]` into `[min_bound, max_bound]` **before** expanding by
 /// `half_before`/`half_after`, guaranteeing `lo <= hi` and staying within bounds even when a
 /// space touches the map border.
-pub(super) fn clamp_span(
+fn clamp_span(
     start: u16,
     end: u16,
     min_bound: u16,
@@ -302,7 +302,7 @@ pub(super) fn build_z_corridor(
 }
 
 /// Returns true if any segment overlaps a space other than `from_key` or `to_key`.
-pub(super) fn overlaps_other_space(
+fn overlaps_other_space(
     segments: &[CarvedRect],
     spaces: &BTreeMap<String, SpaceSpec>,
     from_key: &str,
@@ -457,7 +457,7 @@ pub(super) fn clashes_existing_elevation(segments: &[CarvedRect], existing: &[Ca
 }
 
 /// Picks the longest straight segment bounds from a corridor's carved segments.
-pub(super) fn primary_segment_rect(segments: &[CarvedRect]) -> Option<(u16, u16, u16, u16)> {
+fn primary_segment_rect(segments: &[CarvedRect]) -> Option<(u16, u16, u16, u16)> {
     segments
         .iter()
         .max_by_key(|seg| {

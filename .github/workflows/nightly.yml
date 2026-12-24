@@ -9,6 +9,7 @@ on:
   pull_request:
     paths:
       - "crates/uo-data/src/dungeon/**"
+      - "crates/uo-data/src/procgen.rs"
       - "crates/uo-data/src/rafdonia/**"
       - ".github/workflows/nightly.yml"
   workflow_dispatch:
