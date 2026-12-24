@@ -64,6 +64,7 @@ pub mod minds;
 mod moongates;
 mod mounts;
 mod movement;
+mod noise;
 mod npcs;
 mod packets_in;
 mod packets_out;

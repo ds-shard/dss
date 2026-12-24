@@ -29,6 +29,9 @@ O servidor é a única fonte de verdade do que cada ator (jogador ou mente IA) p
 
 * **Visão dividida:** `Senses` separa Alcance ($R_{\max}$) de Nitidez ($R_{\text{sharp}}$). Entre $R_{\text{sharp}}$ e $R_{\max}$, o servidor projeta **silhuetas mascaradas** — nunca enviando detalhes reais para clientes modificados esconderem ou filtrarem depois.
 * **Audição (`NoiseImpulse`):** acopla marcha (`Sneak`/`Walk`/`Run`), peso carregado e `BodyScale` à propagação acústica.
+  * Provisório (2026-12-24): quem anda é ouvido a 4 tiles e quem corre ou salta, a 10. Carga cheia soma até 4. O total é multiplicado por `BodyScale` e não passa de 16. Quem dá passos furtivos não faz barulho, nem um fantasma.
+  * Provisório: o que estiver no caminho (parede, pedra) corta a distância pela metade, até o grafo de aberturas da RFC-0040 dizer quanto cada passagem abafa.
+  * Provisório: uma criatura agressiva sem luta que ouve alguém que não vê anda até de onde veio o som, a até 16 tiles do seu território, e ataca quem encontrar (RFC-0020 §5). Ela atende a um som por segundo.
 * **Condições sensoriais anti-tédio (`SensoryCondition`):**
   * `Blinded`: bloqueia projeção visual, mas ativa *pings* acústicos diegéticos.
   * `Deafened`: suprime pacotes de som (`0x54`) e fala acima de `3` tiles, preservando gestos/fala próxima em `≤ 3` tiles.
