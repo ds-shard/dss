@@ -37,7 +37,7 @@ Os padrões ficam em `data/stories.toml`, lidos e validados no boot (B6). Um pad
 ```toml
 [[story]]
 id = "resgate-traido"
-within = 1_728_000            # um dia real a 20 ticks por segundo
+within = 1_728_000            # um dia, a 20 ticks por segundo
 steps = [
   { command = "ReviveDowned",  rescuer = "A", mobile = "B" },
   { command = "ExecuteDowned", attacker = "B", victim = "A" },
@@ -80,7 +80,7 @@ Depois de um rewind (RFC-0008 §5), as crônicas do futuro desfeito não existem
 
 ### 4. A raridade decide o que vira livro
 
-O cronista não escreve na hora. Ele junta as histórias completas de um dia real e escreve no máximo **três** (provisório).
+O cronista não escreve na hora. Ele junta as histórias completas de um dia e escreve no máximo **três** (provisório). O dia é contado em ticks, como tudo no op-log (RFC-0008 §1): 1.728.000, que são 24 h com o shard em dia. Atraso e tempo desligado esticam o dia e não mudam a escolha. O mesmo log dá sempre os mesmos livros.
 
 Para cada história, as propriedades são: a espécie de cada personagem, a faceta e o andar, a hora do dia, se dois papéis já apareceram juntos em outra história, e o intervalo entre os passos em quatro faixas. A nota é a média das frequências dessas propriedades entre as histórias **do mesmo padrão**, como no artigo: quanto menor, mais rara. O dia escolhe as três menores, em inteiros de base 10.000, com empate decidido pelo op mais antigo.
 
@@ -131,4 +131,4 @@ Para Clara:
 1. **O que o cronista sabe?** O log vê o que ninguém viu, e um livro pode entregar um segredo mesmo sem dar o nome. O código de hoje já nomearia o falsificador ("Secret Forgery Logged"). *Sugestão:* até o RFC-0038 dar conhecimento a cada um, o cronista só conta histórias em que ninguém estava escondido (`Hide`), e nunca falsificações. Quem mata continua sem nome (§1).
 2. **Quem é o cronista, e onde os livros aparecem?** *Sugestão:* um personagem na praça de Rafdonia, com os livros ao lado dele.
 3. **Os três padrões do §1 são as histórias que você quer ouvir primeiro?** E quais faltam?
-4. **Três livros por dia real** é pouco, muito ou certo?
+4. **Três livros por dia** é pouco, muito ou certo?
