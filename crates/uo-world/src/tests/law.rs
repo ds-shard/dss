@@ -451,6 +451,8 @@ async fn authentic_evidence_in_rafdonia_triggers_lawful_enforcement_and_replays(
         pack,
         true,
     )?;
+    // The witness already saw another crime of theirs, and sees them gray.
+    state.harm(accused, victim).await;
     state.run_tick(0.05).await;
     let _ = drain_packets(&mut rx, SessionId(1));
 
@@ -492,6 +494,14 @@ async fn authentic_evidence_in_rafdonia_triggers_lawful_enforcement_and_replays(
         .await;
 
     assert_eq!(state.world.murders(accused), 1, "murder count raised");
+    let red = |packet: &ServerPacket| {
+        matches!(packet, ServerPacket::MobileMoving { serial, notoriety: Notoriety::Murderer, .. }
+            if *serial == accused)
+    };
+    assert!(
+        drain_packets(&mut rx, SessionId(1)).iter().any(red),
+        "redrawn"
+    );
     assert!(state.law.is_criminal(accused, state.tick));
     assert!(state.law.is_callable(accused, state.tick));
     assert_eq!(
@@ -500,7 +510,7 @@ async fn authentic_evidence_in_rafdonia_triggers_lawful_enforcement_and_replays(
     );
     assert_eq!(
         state.notoriety_for(Some(victim), accused),
-        Notoriety::Innocent,
+        Notoriety::Criminal,
         "the document tells its bearer alone"
     );
     assert!(

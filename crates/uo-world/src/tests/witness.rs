@@ -3,6 +3,7 @@
 use super::law::{FLOOR1_POS, PLAZA, guard_count, law_shard, spawn_player};
 use super::*;
 use crate::command::CommandRules;
+use crate::death::Cause;
 use crate::law::{AGGRESSION_TICKS, CRIMINAL_TICKS, WITNESS_RANGE};
 use crate::replay::replay;
 
@@ -231,6 +232,44 @@ async fn a_death_in_the_labyrinth_of_a_crime_done_above_is_a_murder() -> Result<
         ] {
             let known = state.world.known_murders(knower, ann);
             assert_eq!(known, knows, "{knower}, by Ann: {by_ann}");
+        }
+    }
+    Ok(())
+}
+
+/// A fight that lasts longer than the crime that began it is remembered: whoever sees the last
+/// blow knows who struck it, the victim too, unless a bite of poison was the last.
+#[tokio::test]
+async fn the_victim_knows_who_struck_the_last_blow_however_long_the_fight() -> Result<(), String> {
+    for by_poison in [false, true] {
+        let (mut state, _rx) = law_shard(None, false)?;
+        let who = people(&mut state, 3)?;
+        let &[ann, bob, near] = who.as_slice() else {
+            return Err("three people".to_string());
+        };
+        state.harm(ann, bob).await;
+        for _ in 0..2 {
+            state.harm(bob, ann).await;
+            state.tick += CRIMINAL_TICKS / 2;
+            state.harm(ann, bob).await;
+        }
+        state.run_law().await;
+        assert!(!state.law.knows_criminal(bob, ann, state.tick), "forgotten");
+        let struck = state
+            .world
+            .mobile_snapshot(bob)
+            .map_err(|e| e.to_string())?;
+        if by_poison {
+            let corpse = state.world.kill(bob).map_err(|e| e.to_string())?;
+            let bite = Cause::Poison(Some(ann));
+            state.fall(&struck, None, corpse, None, bite).await;
+        } else {
+            state.swing(ann, bob, 0, Some(200)).await;
+        }
+        assert_eq!(state.world.murders(ann), 1);
+        let knows = u16::from(!by_poison);
+        for knower in [bob, near] {
+            assert_eq!(state.world.known_murders(knower, ann), knows, "{knower}");
         }
     }
     Ok(())

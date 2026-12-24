@@ -22,6 +22,7 @@ use uo_ecsr::{EcsrWorld, GameCommand, POISON_LEVEL_MAX};
 use uo_types::Serial;
 
 use crate::creatures::mix;
+use crate::death::Cause;
 use crate::law;
 use uo_ecsr::MobileSnapshot;
 use uo_net::SessionId;
@@ -399,7 +400,8 @@ impl ShardState {
             }
         }
         if let Some(corpse) = corpse {
-            self.fall(&victim, creature, corpse, ridden, source).await;
+            self.fall(&victim, creature, corpse, ridden, Cause::Poison(source))
+                .await;
             self.tell_if_dead_for_good(mobile).await;
             return;
         }

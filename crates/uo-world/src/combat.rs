@@ -22,6 +22,7 @@ use crate::armor::WornArmor;
 use crate::bodies::{self, BodyKind};
 use crate::body_scale::melee_reach_of;
 use crate::creatures::{AGGRO_RANGE, Step, direction_of, mix};
+use crate::death::Cause;
 use crate::fight_numbers::ROUT_PERCENT;
 use crate::footwork::{Footwork, Ground};
 use crate::gains::{ODDS, TACTICS};
@@ -755,7 +756,7 @@ impl ShardState {
             self.play_sound(&swinger, sound).await;
         }
         if let Some(corpse) = corpse {
-            self.fall(&struck, creature, corpse, ridden, Some(attacker))
+            self.fall(&struck, creature, corpse, ridden, Cause::Blow(attacker))
                 .await;
             self.tell_if_dead_for_good(defender).await;
             return;

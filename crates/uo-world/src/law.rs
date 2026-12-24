@@ -25,6 +25,7 @@ use uo_protocol::TargetFlags;
 use uo_types::{Facet, Notoriety, Point3D, Serial};
 
 use crate::bodies::BodyKind;
+use crate::death::Cause;
 use crate::guards;
 use crate::npcs::{self, NpcRole};
 use crate::party::Parties;
@@ -613,22 +614,28 @@ impl ShardState {
     }
 
     /// The people who see `doer` now (RFC-0038 §6), `doer` left out: awake, within
-    /// [`WITNESS_RANGE`] tiles, with nothing in the way, and it not hidden.
-    pub(crate) fn witnesses(&self, doer: Serial) -> BTreeSet<Serial> {
+    /// [`WITNESS_RANGE`] tiles, with nothing in the way, and it not hidden. The `victim` is one
+    /// even knocked out or dead: it knows who struck it.
+    fn witnesses(&self, doer: Serial, victim: Option<Serial>) -> BTreeSet<Serial> {
         let Ok(at) = self.world.mobile_snapshot(doer) else {
             return BTreeSet::new();
         };
-        let terrain = self.config.terrain.as_deref();
         self.world
             .mobiles_in_range(at.facet, at.pos, WITNESS_RANGE)
             .into_iter()
-            .filter(|&witness| {
-                witness != doer
-                    && can_witness(&self.world, witness)
-                    && self.sees(witness, &at)
-                    && in_sight(&self.world, terrain, witness, doer).is_ok()
-            })
+            .filter(|&witness| can_witness(&self.world, witness))
+            .chain(victim.filter(|&victim| is_person(&self.world, victim)))
+            .filter(|&witness| witness != doer && self.watches(witness, doer))
             .collect()
+    }
+
+    /// Whether `viewer`, near `doer`, sees it: it is not hidden and nothing is in the way.
+    fn watches(&self, viewer: Serial, doer: Serial) -> bool {
+        let terrain = self.config.terrain.as_deref();
+        self.world
+            .mobile_snapshot(doer)
+            .is_ok_and(|doer| self.sees(viewer, &doer))
+            && in_sight(&self.world, terrain, viewer, doer).is_ok()
     }
 
     /// `attacker` attacks or swings at `defender` (RFC-0027): the law weighs it, and whoever
@@ -650,7 +657,7 @@ impl ShardState {
     /// one, and the rest is [`Self::after_unseen_act`]'s.
     pub(crate) async fn after_act(&mut self, doer: Serial, act: Act, other: Option<Serial>) {
         let news = act.criminal && {
-            let witnesses = self.witnesses(doer);
+            let witnesses = self.witnesses(doer, other);
             self.law.witnessed(doer, &witnesses, self.tick)
         };
         self.after_unseen_act(doer, act, other, news).await;
@@ -691,15 +698,14 @@ impl ShardState {
         }
     }
 
-    /// `fallen` died (RFC-0027 §4), struck by `killer` if known: each person whose crime against
-    /// it was fresh is counted a murder (`CountMurder`), whoever knows that remembers it
-    /// (`KnownMurders`), and the fight is over for everyone in it. `fallen` is the mobile as it
-    /// stood before the blow.
+    /// `fallen` died of `cause` (RFC-0027 §4): each person whose crime against it was fresh is
+    /// counted a murder (`CountMurder`), whoever knows that remembers it (`KnownMurders`), and
+    /// the fight is over for everyone in it. `fallen` is the mobile as it stood before the blow.
     pub(crate) async fn judge_death(
         &mut self,
         fallen: &MobileSnapshot,
         murderers: &[Serial],
-        killer: Option<Serial>,
+        cause: Cause,
     ) {
         let victim = fallen.serial;
         for &murderer in murderers {
@@ -711,7 +717,7 @@ impl ShardState {
             }
             self.tell_mobile(murderer, "You have committed murder!")
                 .await;
-            for witness in self.witnesses_of_murder(fallen, murderer, killer) {
+            for witness in self.witnesses_of_murder(fallen, murderer, cause) {
                 self.learn_of_murder(witness, murderer);
             }
         }
@@ -727,15 +733,16 @@ impl ShardState {
         &self,
         fallen: &MobileSnapshot,
         murderer: Serial,
-        killer: Option<Serial>,
+        cause: Cause,
     ) -> BTreeSet<Serial> {
-        let struck = killer == Some(murderer) && !is_labyrinth_facet(&self.world, fallen.facet);
+        let terrain = self.config.terrain.as_deref();
+        let struck =
+            cause == Cause::Blow(murderer) && !is_labyrinth_facet(&self.world, fallen.facet);
         let saw_the_blow = if struck {
-            self.witnesses(murderer)
+            self.witnesses(murderer, Some(fallen.serial))
         } else {
             BTreeSet::new()
         };
-        let terrain = self.config.terrain.as_deref();
         self.world
             .mobiles_in_range(fallen.facet, fallen.pos, WITNESS_RANGE)
             .into_iter()
@@ -1117,7 +1124,7 @@ impl ShardState {
         }
         let became_criminal = self.law.commit_crime(accused, self.tick);
         let told = BTreeSet::from([presenter]);
-        let news = self.law.witnessed(accused, &told, self.tick);
+        let news = self.law.witnessed(accused, &told, self.tick) || kind == CrimeClaimKind::Murder;
         let act = Act {
             criminal: true,
             became_criminal,
