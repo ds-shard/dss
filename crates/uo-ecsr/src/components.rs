@@ -661,6 +661,11 @@ pub enum PetOrder {
     Stop,
 }
 
+/// What a pet its master renamed was called in the wild (RFC-0032 §6): its spawn rule knows its
+/// creatures by name, so it goes by this one again once released.
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
+pub struct WildName(pub String);
+
 impl PetOrder {
     /// The name used in the op-log and in saves (`"follow"`, `"guard"`, `"attack"`, `"stay"`,
     /// `"stop"`).

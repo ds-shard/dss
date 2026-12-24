@@ -16,6 +16,7 @@ use crate::components::{
     Hunger, LabyrinthCycle, LiftOrigin, MagicStone, MaterialProps, MaterialState, MiasmaProtection,
     Mind, MirrorSpirit, Murders, Name, NarrowPassage, Permadead, PetOrder, PlayerCharacter,
     Poisoned, PortalGate, Position, Skills, StatLocks, Stats, TerrainMark, Vitals, WarMode, Weight,
+    WildName,
 };
 
 /// Snapshot format version carried by [`WorldSnapshot::format_version`].
@@ -82,6 +83,8 @@ pub enum SnapshotComponent {
     Hunger(Hunger),
     /// The standing order of a pet (RFC-0032).
     PetOrder(PetOrder),
+    /// What a renamed pet was called in the wild (RFC-0032).
+    WildName(WildName),
     /// The lock arrows of a mobile's stats (RFC-0015 §5).
     StatLocks(StatLocks),
     /// A mobile hidden from sight (basic parity front 8).

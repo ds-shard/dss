@@ -2,7 +2,7 @@
 //!
 //! A player says "stable" near a stablemaster and picks one of its pets near them both: for
 //! [`STABLE_FEE`] magic stones the animal goes into the stable, off the land and out of its
-//! master's followers, until its master says "claim" (every pet it can lead) or "claim <name>"
+//! master's followers, until its master says "claim" (every pet it can lead) or "claim" and a name
 //! to any stablemaster. A pet's name is what its master types on its health bar (`0x75`).
 //!
 //! The words, the rules and the number of stalls are ModernUO's (`AnimalTrainer`); its price is

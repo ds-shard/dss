@@ -296,7 +296,7 @@ impl ShardState {
     }
 
     /// The player's own mobile and `target`, if the player may look at it: itself, or a mobile
-    /// in view (RFC-0016).
+    /// in view (RFC-0016). A mobile that is put away keeps a place and is on no screen.
     pub(crate) fn visible_to(
         &self,
         session: SessionId,
@@ -308,6 +308,7 @@ impl ShardState {
             let viewer = self.world.mobile_snapshot(own).ok()?;
             if viewer.facet != seen.facet
                 || viewer.pos.chebyshev_distance(seen.pos) > DEFAULT_AOI_RANGE
+                || self.world.put_away(target)
                 || !self.sees(own, &seen)
             {
                 return None;

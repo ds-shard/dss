@@ -167,15 +167,23 @@ impl EcsrWorld {
         if !is_pet_name(name) {
             return Err(EcsrError::NotAPetName(name.to_string()));
         }
+        let renamed = self.world.entity_from_id(id).owns(WildName::id());
+        if !renamed && let Some(wild) = self.entity_name(pet) {
+            self.set_component(pet, id, SnapshotComponent::WildName(WildName(wild)));
+        }
         self.set_component(pet, id, SnapshotComponent::Name(Name(name.to_string())));
         Ok(())
     }
 
-    /// Whoever is leaving the world for good keeps no stable: the pets it left in one are sold,
-    /// gone with whatever they wear.
-    pub(super) fn sell_stabled_pets_of(&mut self, master: Serial) -> Result<(), EcsrError> {
-        for pet in self.stabled_pets_of(master) {
-            self.despawn_creature(pet)?;
+    /// Whoever is leaving the world for good keeps no pet: those it left in a stable are sold,
+    /// gone with whatever they wear, and the others go wild.
+    pub(super) fn leave_pets_of(&mut self, master: Serial) -> Result<(), EcsrError> {
+        for pet in self.pets_of(master) {
+            if self.stabled_by(pet).is_some() {
+                self.despawn_creature(pet)?;
+            } else {
+                self.release_pet(pet)?;
+            }
         }
         Ok(())
     }
@@ -403,8 +411,49 @@ mod tests {
         world
             .rename_pet(yard.ann, yard.horse, "Biscuit")
             .expect("named");
-        assert_eq!(world.entity_name(yard.horse).as_deref(), Some("Biscuit"));
+        world
+            .rename_pet(yard.ann, yard.horse, "Dusk")
+            .expect("named again");
+        assert_eq!(world.entity_name(yard.horse).as_deref(), Some("Dusk"));
         assert_replays(world, &before);
+
+        // Wild again, it is one of its herd, whether she lets it go or leaves the world.
+        let mut left = EcsrWorld::from_snapshot(&world.snapshot()).expect("a copy");
+        left.leave_world(yard.ann).expect("Ann is gone");
+        let before = world.snapshot();
+        world.release_pet_of(yard.ann, yard.horse).expect("let go");
+        assert_replays(world, &before);
+        for world in [world, &left] {
+            assert_eq!(world.controlled_by(yard.horse), None);
+            assert_eq!(world.pet_order(yard.horse), None);
+            let name = world.entity_name(yard.horse);
+            assert_eq!(name.as_deref(), Some("a pack horse"));
+        }
+    }
+
+    /// Bob holds what he took out of the horse's pack while Ann stables it, by then empty. It
+    /// does not follow the horse in, where nobody could reach it.
+    #[test]
+    fn what_was_lifted_from_a_pack_does_not_go_back_into_a_stable() {
+        let mut yard = yard();
+        yard.world
+            .put_in_container(yard.stones, yard.horse_pack)
+            .expect("loaded");
+        yard.world.lift_item(yard.bob, yard.stones).expect("lifted");
+        yard.world
+            .stable_pet(yard.ann, yard.horse, yard.keeper, 0, &[])
+            .expect("taken in, its pack empty");
+        yard.world.set_fact_recording(true);
+        let before = yard.world.snapshot();
+        let back = yard.world.rollback_held_item(yard.bob);
+        assert_eq!(back, Ok(Some(yard.stones)));
+        let feet = ItemRoot::Ground {
+            item: yard.stones,
+            facet: Facet::Felucca,
+            pos: AT,
+        };
+        assert_eq!(yard.world.item_root(yard.stones), Ok(feet), "by Bob");
+        assert_replays(&mut yard.world, &before);
     }
 
     /// Without its keeper the pet stands where it was taken in. Without its master nobody could

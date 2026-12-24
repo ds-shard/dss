@@ -488,7 +488,7 @@ fn a_hurried_labyrinth_plays_the_plaza_on_any_land() -> Result<(), String> {
     let plaza = flat.labyrinth.ok_or("no plaza on a flat world")?;
     assert_eq!(plaza.blue_at.x, flat.spawn.1.x - 3);
     assert!(flat.explorers);
-    assert_eq!((flat.labyrinth_hurry, flat.npcs.len()), (Some(300), 4));
+    assert_eq!((flat.labyrinth_hurry, flat.npcs.len()), (Some(300), 5));
 
     let mut island = uo_world::ShardConfig::default();
     crate::defaults::play_rafdonia_plaza(&mut island, Point3D::new(1200, 1200, 0));
@@ -498,7 +498,7 @@ fn a_hurried_labyrinth_plays_the_plaza_on_any_land() -> Result<(), String> {
         Some(Point3D::new(1197, 1200, 0)),
         "Rafdonia's own plaza stays where it is"
     );
-    assert_eq!(island.npcs.len(), 4);
+    assert_eq!(island.npcs.len(), 5);
     Ok(())
 }
 

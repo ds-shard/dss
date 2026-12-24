@@ -53,17 +53,17 @@ Horses, llamas and ostards are mountable (`uo_ecsr::mount_item`, ModernUO's body
 
 A stablemaster (`role = "stablemaster"`; Hugo, on the plaza of Rafdonia) keeps pets. Its words and rules are ModernUO's `AnimalTrainer`:
 
-- **"stable"** within 4 tiles asks for a target. A living pet of the speaker's within 12 tiles of the stablemaster goes in for **2 magic stones**, however long it stays (ModernUO: 30 gold, about a stone and a half at the exchange; provisional). It is refused with something in its pack or in the middle of a fight.
+- **"stable"** within 4 tiles asks for a target. A living pet of the speaker's within 12 tiles of the stablemaster goes in for **2 magic stones**, however long it stays (ModernUO: 30 gold, about a stone and a half at the exchange; provisional). It is refused with something in its pack or in the middle of a fight. What someone lifted from the pack and still holds does not go back into it: it falls at their feet.
 - **"claim"** takes out every stabled pet of the speaker's, and **"claim <name>"** those of that name, at any stablemaster and for nothing. Each stands on its master's tile and follows. One that would make a sixth follower stays.
 - A master has 2 stalls, up to 5 by the sum of Animal Taming, Animal Lore and Veterinary (160, 200, 240) and one more for each of them at 100.
 
 `GameCommand::StablePet { master, pet, keeper, cost_stones, paid }` (`CommandKind` 225) relates the exclusive pair `(pet, StabledBy, keeper)`; `ClaimPet { master, pet }` (226) drops it. The pet keeps `ControlledBy`, so it is nobody else's and the wander planner leaves it alone, but it does not count as a follower. Like a ridden mount it is out of the spatial grid: nobody sees, orders, fights or names it. Its keeper cures it of poison.
 
-Whoever leaves the world for good (a deleted character, a guest who disconnects) leaves its stabled pets to be sold: they are despawned, since nobody could claim them. If the stablemaster leaves the world, Flecs drops the pair and the pet stands where it was taken in, still its master's.
+Whoever leaves the world for good (a deleted character, a guest who disconnects) leaves its stabled pets to be sold: they are despawned, since nobody could claim them. Those outside go wild. If the stablemaster leaves the world, Flecs drops the pair and the pet stands where it was taken in, still its master's.
 
 ### 6. Names
 
-A master types a pet's name on its health bar (`0x75`; the shard says who may in `0x11`): `GameCommand::RenamePet { master, pet, name }` (`CommandKind` 227), within 12 tiles, 1 to 16 ASCII letters (ModernUO `ValidatePetName`). "all" is refused, since "all follow me" speaks to every pet. Everyone who sees the pet is sent its status with the new name. There is no list of rude words yet, as there is none for characters.
+A master types a pet's name on its health bar (`0x75`; the shard says who may in `0x11`): `GameCommand::RenamePet { master, pet, name }` (`CommandKind` 227), within 12 tiles, 1 to 16 ASCII letters (ModernUO `ValidatePetName`). "all" is refused, since "all follow me" speaks to every pet. Everyone who sees the pet is sent its status with the new name. A released pet goes by its old name again (`WildName`): spawn rules know their creatures by name, and one that kept a pet's name would be counted by none. There is no list of rude words yet, as there is none for characters.
 
 ### 7. Packs and the party
 

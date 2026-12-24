@@ -203,8 +203,9 @@ impl EcsrWorld {
     /// Puts the item on `mobile`'s cursor back where it was lifted from (`0x27` LiftReject,
     /// invalid drop, or disconnect). Returns the item, or `None` when nothing was held.
     ///
-    /// If the origin is gone (container deleted, layer taken meanwhile), the item lands at the
-    /// holder's feet instead, so a rollback never loses or duplicates an item.
+    /// If the origin is gone (container deleted, layer taken meanwhile) or on a mobile that is
+    /// put away, where nobody could reach it, the item lands at the holder's feet instead, so a
+    /// rollback never loses or duplicates an item.
     pub fn rollback_held_item(&mut self, mobile: Serial) -> Result<Option<Serial>, EcsrError> {
         let mobile_id = self.require_mobile(mobile)?;
         let Some(item) = self.held_item(mobile) else {
@@ -219,7 +220,9 @@ impl EcsrWorld {
 
         let restored = match origin {
             Some(LiftOrigin::Container { container }) => {
-                self.put_in_container(item, container).is_ok()
+                let root = self.item_root(container);
+                !matches!(root, Ok(ItemRoot::Worn { mobile, .. }) if self.put_away(mobile))
+                    && self.put_in_container(item, container).is_ok()
             }
             Some(LiftOrigin::Equipped {
                 mobile: wearer,

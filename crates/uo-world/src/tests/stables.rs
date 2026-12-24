@@ -1,6 +1,6 @@
 //! Stables, pets' names and packs open to the party (RFC-0032 §5 to §7).
 
-use super::portals::{ANN, BOB, plaza, run, sent};
+use super::portals::{ANN, BOB, both_below, expel, plaza, run, sent};
 use super::rescue::{joins, lifts, picks, sends, to};
 use super::*;
 use crate::command::CommandRules;
@@ -235,6 +235,29 @@ async fn a_pack_horse_waits_in_the_stable_over_a_restart() -> Result<(), String>
         none,
         ["But I have no animals stabled with me at the moment!"]
     );
+    Ok(())
+}
+
+/// Its last order was to follow her, and it is a step from where she stands: it stays in the
+/// stable all the same when she walks into the Labyrinth and when the floor casts her out, and
+/// she no longer sees it.
+#[tokio::test]
+async fn a_stabled_pet_does_not_go_down_with_its_master() -> Result<(), String> {
+    let mut yard = yard().await?;
+    let (ann, horse) = (yard.ann, yard.horse);
+    let state = &yard.state;
+    assert!(state.visible_to(ANN, horse).is_some(), "it stands by her");
+    assert_eq!(yard.stables(horse).await?, STABLED);
+    let state = &mut yard.state;
+    assert!(state.visible_to(ANN, horse).is_none(), "in the stable");
+    let kept = state.world.entity_placement(horse);
+    let from = state.world.entity_placement(ann).ok_or("Ann's place")?;
+    both_below(state, ann, yard.bob)?;
+    state.bring_pets(ann, from).await;
+    assert_eq!(state.world.entity_placement(horse), kept);
+    expel(state).await?;
+    assert_eq!(state.world.entity_placement(horse), kept);
+    assert!(state.world.stabled_by(horse).is_some());
     Ok(())
 }
 

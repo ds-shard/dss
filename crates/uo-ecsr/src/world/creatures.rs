@@ -111,7 +111,7 @@ impl EcsrWorld {
     }
 
     /// Turns the tamed creature `pet` wild again (RFC-0032 §3): its master and order are
-    /// dropped, and so is its fight.
+    /// dropped, and so are its fight and the name its master gave it (§6).
     ///
     /// # Errors
     ///
@@ -125,6 +125,11 @@ impl EcsrWorld {
         self.set_combatant(pet, None)?;
         self.unrelate_all(pet, id, RelationKind::ControlledBy);
         self.remove_component(pet, id, ComponentKind::PetOrder);
+        let wild = self.world.entity_from_id(id);
+        if let Some(name) = wild.try_get::<&WildName>(|wild| wild.0.clone()) {
+            self.set_component(pet, id, SnapshotComponent::Name(Name(name)));
+            self.remove_component(pet, id, ComponentKind::WildName);
+        }
         Ok(())
     }
 

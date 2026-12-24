@@ -580,6 +580,7 @@ pub(super) fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) 
         ComponentKind::Murders => remove_owned!(Murders),
         ComponentKind::Hunger => remove_owned!(Hunger),
         ComponentKind::PetOrder => remove_owned!(PetOrder),
+        ComponentKind::WildName => remove_owned!(WildName),
         ComponentKind::StatLocks => remove_owned!(StatLocks),
         ComponentKind::Hidden => remove_owned!(Hidden),
         ComponentKind::Poisoned => remove_owned!(Poisoned),
