@@ -416,6 +416,7 @@ impl EcsrWorld {
         accounts.dedup();
         for account in accounts {
             let _ = writeln!(out, "account {account} {:?}", self.characters_of(account));
+            let _ = writeln!(out, "epitaphs {:?}", self.epitaphs_of(account));
         }
         let _ = writeln!(out, "creatures {:?}", self.creatures());
         let _ = writeln!(out, "downed {:?}", self.downed_mobiles());

@@ -9,7 +9,7 @@
 
 ## Verification
 
-- [ ] `cargo xtask check` passes locally (guards + fmt + clippy + unit tests + rustdoc)
+- [ ] `cargo xtask check` passes locally (guards + fmt + dependency policy + clippy + unit tests + rustdoc)
 - [ ] `cargo xtask smoke` passes locally (real TCP client handshake + Huffman + movement)
 - [ ] Per-crate `AGENTS.md` updated if a hard fact or invariant changed
 
