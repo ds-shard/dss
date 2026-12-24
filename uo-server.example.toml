@@ -17,15 +17,19 @@ port = 2593
 # and the Labyrinth's first floor as facet 1, on the tiledata and Ilshenar map of data_dir (the
 # second floor plays on that one). New characters are born on its Dimensional Plaza; the grey miasma round its coast dims the light of whoever walks in. Without a [[creatures]] or
 # [[guarded]] key the island starts with no creatures and no guards (the built-in ones belong
-# to Britain). `--rafdonia <seed>` on the command line does the same. A client shows other land
-# in both until it has their map files, which `uo-server --export-maps <dir>` writes
-# ("Play Rafdonia with a client" in README.md).
+# to Britain). `--rafdonia <seed>` on the command line does the same.
 # rafdonia_seed = 24301
 
 # Map edits made in GUO's editor: the folder of its world project, laid over the land above at
-# boot and only read. `--map-edits <dir>` does the same. Clients need the edited maps too, from
-# `uo-server --export-maps <dir>` ("Edit the map by hand" in README.md).
+# boot and only read. `--map-edits <dir>` does the same ("Edit the map by hand" in README.md).
 # map_edits = "rafdonia-edits"
+
+# Whether the shard sends each client the land around its player that the client's own map files
+# have otherwise (RFC-0009 §8). The client then plays on a copy of its maps, some 240 MB on
+# Rafdonia, which it makes the first time. On by default with rafdonia_seed or map_edits, off
+# without them. With `false`, clients need the files that `uo-server --export-maps <dir>` writes
+# ("Play Rafdonia with a client" in README.md).
+# live_map = true
 
 # SQLite world database: loaded at boot, autosaved, saved on shutdown. Omit for no persistence.
 # db_path = "world.db"

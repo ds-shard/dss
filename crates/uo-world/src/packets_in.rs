@@ -326,8 +326,7 @@ impl ShardState {
                 self.handle_equip_request(session, &raw).await;
             }
             ClientPacket::MapHashes(answer) => {
-                // Nothing asks for them yet (issue #204).
-                debug!(?session, facet = ?answer.facet, block = answer.block, "map hashes ignored");
+                self.compare_hashes(session, &answer);
             }
             ClientPacket::Unknown { packet_id, raw } => {
                 debug!(

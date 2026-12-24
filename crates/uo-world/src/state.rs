@@ -25,8 +25,8 @@ use crate::minds::{
 };
 use crate::{
     combat, crafting, doors, essences, filling, food, gains, guards, harvest, healing, inn_temple,
-    knockout, law, moongates, party, pets, poison, regen, taming, targeting, trade, vendors,
-    weather,
+    knockout, law, live_map, moongates, party, pets, poison, regen, taming, targeting, trade,
+    vendors, weather,
 };
 
 /// How long a relay `auth_id` handed out by `0xA0` may be used for the `0x91` game login.
@@ -234,6 +234,8 @@ pub(crate) struct ShardState {
     pub(crate) crafting: crafting::Crafting,
     /// The views of the ground still being sent (RFC-0021 §5): never saved.
     pub(crate) filling: filling::Filling,
+    /// The land each client is being kept up to date with (RFC-0009 §8): never saved.
+    pub(crate) live_land: live_map::LiveLand,
     /// The target cursor each session has out (basic parity front 8): never saved.
     pub(crate) targets: BTreeMap<SessionId, targeting::Pending>,
     /// Id of the last target cursor sent.
@@ -379,6 +381,7 @@ impl ShardState {
             harvesting: harvest::Harvesting::default(),
             crafting: crafting::Crafting::default(),
             filling: filling::Filling::default(),
+            live_land: live_map::LiveLand::default(),
             targets: BTreeMap::new(),
             next_cursor: 0,
             potion_ready: BTreeMap::new(),

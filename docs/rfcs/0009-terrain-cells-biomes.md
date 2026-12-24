@@ -126,7 +126,7 @@ Clients without (1)–(4) see the base map. Gameplay stays correct because walk 
 
 ## Rollout
 
-1. `0x3F` codec (block query, terrain, statics, map definitions), CRC cache, fuzz tests. The codec and the hash of a block are done (`uo-protocol`'s `live_map.rs`, `uo-data`'s `live.rs`); the cache comes with the shard that streams, for the Labyrinth's floors first (issue #204).
+1. `0x3F` codec (block query, terrain, statics, map definitions), CRC cache, fuzz tests. Done for land that stays as the shard booted with it: the codec (`uo-protocol`'s `live_map.rs`), the hash of a block (`uo-data`'s `live.rs`), and the shard that asks and sends (`uo-world`'s `live_map.rs`). Nothing takes a block out of the cache yet; that comes with the first land that changes under players, the Labyrinth's floors (issue #204).
 2. Cells, biomes and marks, seeded initial state, staggered 60 s cadence, a first rule (moisture → desert), benchmark at 8×8 and 16×16.
 3. `project_block` with interpolation, noise and marks, golden tests. Cell checkpoints.
 4. End to end in our client fork via `0x3F`. Then the field-streaming extension.

@@ -101,6 +101,9 @@ struct FileConfig {
     /// Whether the tester's box lies by the birth tile ([`uo_world::TESTER_BOX_POS`]): yes
     /// unless `false`, except on a `[test]` shard.
     tester_box: Option<bool>,
+    /// Whether clients are sent the land their own map files have otherwise
+    /// ([`ShardConfig::live_map`]): unless said, when the shard grows or edits any.
+    live_map: Option<bool>,
     /// A test aid: plays the Labyrinth's plaza at the birth tile, on any land, and cuts each
     /// stretch of its timetable to this many ticks ([`ShardConfig::labyrinth_hurry`]).
     labyrinth_hurry: Option<u16>,
@@ -840,6 +843,8 @@ struct CliOptions {
     sky: SkyConfig,
     /// Whether the tester's box lies by the birth tile.
     tester_box: bool,
+    /// Whether clients are sent the land around their player.
+    live_map: bool,
     /// Most ticks each stretch of the Labyrinth's timetable lasts, a test aid.
     labyrinth_hurry: Option<u16>,
 }
@@ -982,6 +987,7 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
     };
     let rafdonia_seed = cli.rafdonia_seed.or(file_seed);
     let rafdonia = rafdonia_seed.is_some();
+    let map_edits = cli.map_edits.or(file_edits);
     CliOptions {
         bind_addr: cli.bind.unwrap_or(SocketAddr::new(ip, port)),
         shard_name: cli
@@ -991,7 +997,9 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
         data_dir,
         db_path: cli.db_path.or(file.db_path),
         rafdonia_seed,
-        map_edits: cli.map_edits.or(file_edits),
+        // Clients have every other land in their own files.
+        live_map: file.live_map.unwrap_or(rafdonia || map_edits.is_some()),
+        map_edits,
         replay: cli.replay,
         replay_from: cli.replay_from,
         at_tick: cli.at_tick,
@@ -1226,6 +1234,7 @@ async fn main() -> ExitCode {
     config.guarded = opts.guarded;
     config.npcs = opts.npcs;
     config.sky = opts.sky;
+    config.live_map = opts.live_map;
     config.tester_box = opts
         .tester_box
         .then_some((Facet::Felucca, uo_world::TESTER_BOX_POS));
