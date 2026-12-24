@@ -647,6 +647,13 @@ pub enum GameCommand {
         /// Whether it opens.
         open: bool,
     },
+    /// A way down to the second floor stands at `at` on the first floor, for the running
+    /// cycle (RFC-0033 §2.2): it opens [`crate::DESCENT_OPENS_TICKS`] into the cycle and closes
+    /// with the first floor. Refused with no cycle running or when `at` lies off the floor.
+    StandDescent {
+        /// Where it stands, on the first floor.
+        at: Point3D,
+    },
     /// `mobile` walks through the open `portal` and arrives at `dest_pos` on the floor it
     /// leads to; through a plaza portal it enters the running cycle (RFC-0033 §2.2). The
     /// arrival spot is the shard's draw, carried so a replay never draws.
@@ -1446,6 +1453,7 @@ impl GameCommand {
             | Self::RecomputeCollectiveAggregates { .. }
             | Self::StartLabyrinthCycle { .. }
             | Self::SetPortalState { .. }
+            | Self::StandDescent { .. }
             | Self::ExpelFloor { .. }
             | Self::DefineEssence { .. }
             | Self::DefineMagicStone { .. }
@@ -1836,6 +1844,9 @@ mod tests {
             GameCommand::SetPortalState {
                 portal: biter,
                 open: true,
+            },
+            GameCommand::StandDescent {
+                at: Point3D::new(1, 1, 0),
             },
             GameCommand::ExpelFloor {
                 facet: Facet::Trammel,

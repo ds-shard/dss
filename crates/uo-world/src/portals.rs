@@ -1,7 +1,8 @@
 //! The Labyrinth on the shard (RFC-0033 §2.2): a new cycle opens on the plaza whenever none is
-//! running, a player who steps onto an open portal goes down to the first floor, and the
-//! players the first floor's expulsion sends back are shown arriving. Every change is a logged
-//! command (`StartLabyrinthCycle`, `EnterPortal`, `ExpelFloor`); the planners keep nothing.
+//! running, a player who steps onto an open portal goes down to the first floor, or from there
+//! to the second (`floor2.rs`), and the players a floor's expulsion sends back are shown
+//! arriving. Every change is a logged command (`StartLabyrinthCycle`, `StandDescent`,
+//! `EnterPortal`, `ExpelFloor`); the planners keep nothing.
 
 use std::collections::BTreeSet;
 
@@ -11,6 +12,7 @@ use uo_types::{Facet, Point3D, Serial};
 
 use crate::creatures::mix;
 use crate::floor1::FLOOR1_HOME;
+use crate::floor2::FLOOR2_HOME;
 use crate::rift::{CITADEL, CITADEL_SPREAD};
 use crate::state::ShardState;
 
@@ -46,11 +48,13 @@ impl ShardState {
     /// Opens the next cycle when the shard has a plaza and no cycle runs, shows its portals to
     /// whoever is near, and tells the players in the world that the Blue portal stands open. What
     /// the last cycle left loose on the first floor goes, and the floor's creatures rise as the
-    /// cycle begins (RFC-0043 §5).
+    /// cycle begins (RFC-0043 §5), and the cycle's ways down to the second floor stand. A floor
+    /// below the first is expelled at its own hour first.
     pub(crate) async fn run_labyrinth(&mut self) {
         let Some(plaza) = self.config.labyrinth else {
             return;
         };
+        self.run_lower_floors().await;
         if let Some((_, cycle)) = self.world.active_cycle() {
             self.raise_floor1(cycle.start_tick).await;
             return;
@@ -75,6 +79,7 @@ impl ShardState {
                 self.raise_floor1(cycle.start_tick).await;
             }
             self.ensure_monument();
+            self.stand_descents();
             for (gate, _) in self.world.portal_gates() {
                 self.announce_item(gate).await;
             }
@@ -90,7 +95,8 @@ impl ShardState {
     }
 
     /// A player's accepted step onto an open portal: it goes down to the first floor, near its
-    /// home, through a rift into the Bloody Citadel, or out of it by the monument. Returns
+    /// home, from there down to the second, through a rift into the Bloody Citadel, or out of
+    /// it by the monument. Returns
     /// whether it went. One who steps onto the outer end of the citadel's way out hears that it
     /// leads nowhere from there (RFC-0043 §6).
     pub(crate) async fn take_portal(
@@ -118,12 +124,15 @@ impl ShardState {
         };
         let rift = gate.kind == PortalKind::Rift;
         let way_out = gate.kind == PortalKind::RiftExit;
+        let down = gate.kind == PortalKind::Descent;
         let dest_pos = if rift {
-            self.arrival(serial, CITADEL, CITADEL_SPREAD)
+            self.arrival(serial, gate.target_facet, CITADEL, CITADEL_SPREAD)
         } else if way_out {
             FLOOR1_HOME
+        } else if down {
+            self.arrival(serial, gate.target_facet, FLOOR2_HOME, ARRIVAL_SPREAD)
         } else {
-            self.arrival(serial, FLOOR1_HOME, ARRIVAL_SPREAD)
+            self.arrival(serial, gate.target_facet, FLOOR1_HOME, ARRIVAL_SPREAD)
         };
         let from = Some((snapshot.facet, snapshot.pos));
         if self
@@ -153,21 +162,23 @@ impl ShardState {
             .await;
             return true;
         }
+        if down {
+            self.tell_mobile(serial, "You go down to the second floor of the Labyrinth.")
+                .await;
+            return true;
+        }
         self.tell_mobile(serial, "You step through the portal into the Labyrinth.")
             .await;
         self.count_residence(serial).await;
         true
     }
 
-    /// Where `mobile` arrives on the first floor: a tile it can stand on within `spread` tiles
-    /// of `home`, drawn from this tick, or `home` when [`ARRIVAL_DRAWS`] draws find none.
-    fn arrival(&self, mobile: Serial, home: Point3D, spread: u16) -> Point3D {
+    /// Where `mobile` arrives on the floor on `floor`: a tile it can stand on within `spread`
+    /// tiles of `home`, drawn from this tick, or `home` when [`ARRIVAL_DRAWS`] draws find none.
+    fn arrival(&self, mobile: Serial, floor: Facet, home: Point3D, spread: u16) -> Point3D {
         let near = |base: u16, bits: u64| {
             let delta = i32::try_from(bits % u64::from(2 * spread + 1)).unwrap_or(0);
             u16::try_from((i32::from(base) + delta - i32::from(spread)).max(0)).unwrap_or(base)
-        };
-        let Some(floor) = uo_ecsr::floor_facet(1) else {
-            return home;
         };
         (0..ARRIVAL_DRAWS)
             .find_map(|draw| {

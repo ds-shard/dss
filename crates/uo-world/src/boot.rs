@@ -73,17 +73,20 @@ pub fn open_client_data(dir: &Path) -> io::Result<Arc<ClientData>> {
 
 /// Opens the tile data of a UO install (`tiledata.mul`) and mounts the island of Rafdonia
 /// grown from `seed` as facet 0 (RFC-0033 §1), in the middle of a sea as big as Felucca so
-/// exports stay readable by clients. The Labyrinth's first floor has no map of its own yet and
-/// plays on that of its facet, Trammel, read from the same install. Returns the client data for [`ShardConfig::terrain`] and
-/// the island for [`ShardConfig::rafdonia`]; new characters belong on its
-/// [`RafdoniaTerrain::plaza`].
+/// exports stay readable by clients. The Labyrinth's floors that explorers reach have no maps of
+/// their own yet and play on those of their facets, Trammel and Ilshenar, read from the same
+/// install: on a facet with no map here, every step is refused. Returns the client data for
+/// [`ShardConfig::terrain`] and the island for [`ShardConfig::rafdonia`]; new characters belong
+/// on its [`RafdoniaTerrain::plaza`].
 ///
 /// # Errors
-/// A missing or malformed `tiledata.mul` or Trammel map, or a seed whose layout leaves a district cut off
-/// (see [`RafdoniaTerrain::new`]), reported as [`io::ErrorKind::InvalidData`].
+/// A missing or malformed `tiledata.mul` or map of Trammel or Ilshenar, or a seed whose layout
+/// leaves a district cut off (see [`RafdoniaTerrain::new`]), reported as
+/// [`io::ErrorKind::InvalidData`].
 pub fn open_rafdonia(dir: &Path, seed: u64) -> io::Result<(Arc<ClientData>, Arc<RafdoniaTerrain>)> {
     let invalid = |err: uo_data::DataError| invalid_data(err.to_string());
-    let mut data = ClientData::open(dir, &[Facet::Trammel]).map_err(invalid)?;
+    let floors = [Facet::Trammel, Facet::Ilshenar];
+    let mut data = ClientData::open(dir, &floors).map_err(invalid)?;
     let (width, height) = Facet::Felucca.dimensions();
     let island = Arc::new(RafdoniaTerrain::new(seed, width, height).map_err(invalid)?);
     data.mount(Facet::Felucca, island.clone())

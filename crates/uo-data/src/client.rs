@@ -577,8 +577,8 @@ impl ClientData {
         Ok(physics::top_z(&objects).map(|z| z as i8))
     }
 
-    /// Surface a mobile at `z` lands on at tile `(x, y)` (within one step of `z`, with
-    /// headroom), or `None`.
+    /// Surface a mobile at `z` lands on at tile `(x, y)`: the highest within one step of `z`
+    /// with headroom, or `None`.
     ///
     /// # Errors
     /// Unknown facet, out-of-bounds coordinate, or malformed data.
@@ -942,6 +942,24 @@ mod tests {
         assert!(step(&d, Point3D::new(4, 5, 0), Direction::South).is_blocked());
         assert_eq!(d.top_z(Facet::Felucca, 6, 4)?, Some(5));
         assert_eq!(d.walk_height(Facet::Felucca, 5, 4, 4)?, Some(5));
+        Ok(())
+    }
+
+    /// Of the surfaces within one step, the highest with headroom counts: a platform leaves none
+    /// to the ground under it (Ilshenar's moongates stand on such ones).
+    #[test]
+    fn a_platform_one_step_above_the_ground_is_what_holds_a_mobile() -> Result<(), DataError> {
+        let map = MapGrid::flat(16, 16, GRASS, 0);
+        let mut statics = StaticsGrid::new(16, 16);
+        statics.add(5, 4, FLOOR, 2);
+        statics.add(6, 4, FLOOR, 2);
+        statics.add(6, 4, ROOF, 12); // no headroom on the platform either
+        let d = data(&map, &statics);
+        for z in [0, 2, 4] {
+            assert_eq!(d.walk_height(Facet::Felucca, 5, 4, z)?, Some(2), "from {z}");
+        }
+        assert_eq!(d.walk_height(Facet::Felucca, 5, 4, 5)?, None, "too high");
+        assert_eq!(d.walk_height(Facet::Felucca, 6, 4, 2)?, None, "a roof");
         Ok(())
     }
 

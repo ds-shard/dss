@@ -280,7 +280,16 @@ impl ShardState {
                 }
                 _ => (Vec::new(), Vec::new()),
             };
+            let way_down = match &command {
+                GameCommand::SetPortalState { portal, open: true } => {
+                    self.is_closed_descent(*portal)
+                }
+                _ => false,
+            };
             if self.apply_command(command).is_ok() {
+                if way_down {
+                    self.announce_descents().await;
+                }
                 self.hide_fallen_portals(portals).await;
                 for leaving in expelled {
                     self.show_expelled(leaving).await;
