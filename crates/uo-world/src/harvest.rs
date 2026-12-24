@@ -27,7 +27,7 @@ use crate::bodies::{self, BodyKind};
 use crate::creatures::mix;
 use crate::items::ItemType;
 use crate::targeting::{Picked, Purpose};
-use crate::{blacksmithy, containers, crafting, smelting, tester_box};
+use crate::{alchemy, blacksmithy, containers, crafting, smelting, tester_box};
 use crate::{state::ShardState, weight};
 
 /// Catalog id of `corte_madeira`, the lumberjack's skill (RFC-0046).
@@ -430,12 +430,13 @@ pub(crate) fn swing_sound(resource: Resource, mobile: Serial, tick: u64) -> u16 
 
 /// A tool a new character finds in its pack for a starting skill (ModernUO
 /// `CharacterCreation`): a pickaxe for Mining, a hatchet for Lumberjacking, a saw for
-/// Carpentry, a smith's hammer for Blacksmithy.
-pub(crate) const STARTER_TOOLS: [(u16, &str); 4] = [
+/// Carpentry, a smith's hammer for Blacksmithy, a mortar and pestle for Alchemy.
+pub(crate) const STARTER_TOOLS: [(u16, &str); 5] = [
     (MINING, "Pickaxe"),
     (LUMBERJACKING, "Hatchet"),
     (crafting::CARPENTRY, "Saw"),
     (blacksmithy::BLACKSMITH, blacksmithy::HAMMER),
+    (alchemy::ALCHEMY, alchemy::MORTAR),
 ];
 
 /// The built-in item types of gathering: the resources and the starter tools, defined when the
@@ -500,7 +501,7 @@ impl ShardState {
         let Some(t) = builtin_type(item_type)
             .or_else(|| crafting::builtin_type(item_type))
             .or_else(|| smelting::builtin_type(item_type))
-            .or_else(|| crate::alchemy::builtin_type(item_type))
+            .or_else(|| alchemy::builtin_type(item_type))
             .or_else(|| tester_box::builtin_type(item_type))
             .or_else(|| crate::fragment::builtin_type(item_type))
             .or_else(|| crate::rift::builtin_type(item_type))
