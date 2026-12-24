@@ -157,7 +157,7 @@ impl ShardState {
     }
 
     /// The graphic, hue and name of `item_type`, if it is an item type.
-    fn look_of(&self, item_type: &str) -> Option<(u16, u16, String)> {
+    pub(crate) fn look_of(&self, item_type: &str) -> Option<(u16, u16, String)> {
         if !self.world.is_spawnable_item(item_type) {
             return None;
         }
