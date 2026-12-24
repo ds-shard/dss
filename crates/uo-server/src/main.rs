@@ -39,8 +39,8 @@ const DEFAULT_CONFIG_FILE: &str = "uo-server.toml";
 /// performance pipeline ignores it instead of refusing to start.
 const METRICS_FILE_ENV: &str = "UO_METRICS_FILE";
 
-/// Shortest stretch `labyrinth_hurry` may ask for: one second.
-const MIN_HURRY_TICKS: u16 = 20;
+/// Shortest stretch `labyrinth_hurry` may ask for: two seconds.
+const MIN_HURRY_TICKS: u16 = 40;
 
 /// Contents of the TOML config file; every key is optional.
 #[derive(Debug, Default, Deserialize)]

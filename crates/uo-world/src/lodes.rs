@@ -1,6 +1,5 @@
 //! The veins of tier ore a cycle lays on the Labyrinth's first floor (RFC-0044). The banks of
-//! `veins.rs` are the rock of the map, and what the floor has of it near its centre is little and
-//! gives iron, so these are laid there.
+//! `veins.rs` are the rock of the map, which the floor's chambers have none of, so these are laid there.
 //!
 //! A laid vein is an item of a type of its own for each metal (`SteelVein`), a rock in the
 //! metal's hue that nobody can lift ([`FIXED_WEIGHT`]) and whose units are the ore still in it.
@@ -10,15 +9,16 @@
 //! They come with a cycle and only then, as the floor's creatures do: one a tick
 //! ([`metal_of`]), so which is laid follows from the tick the cycle started, never from how many
 //! stand. A vein dug out is gone, and what is left of the rest goes as the next cycle starts.
-//! Their number, their ore and how far they lie are in `floor1.rs`; the metals follow the shares
-//! of the floor's rock in `veins.rs`.
+//! Their number and ore are in `floor1.rs` and the chambers they lie in come from `cavern.rs`; the
+//! metals follow the shares of the floor's rock in `veins.rs`.
 
 use tracing::warn;
 use uo_ecsr::{FIXED_WEIGHT, GameCommand};
 use uo_types::{Facet, Point3D, Serial};
 
+use crate::cavern::{self, Chamber};
 use crate::creatures::{self, mix};
-use crate::floor1::{FLOOR1_HOME, VEIN_DISTANCE, VEIN_ORE, VEINS};
+use crate::floor1::{FLOOR1_HOME, VEIN_ORE, VEINS};
 use crate::items::ItemType;
 use crate::metal_tiers::{ALL_METAL_TIERS, MetalTier, prefix_for, spec_for};
 use crate::state::ShardState;
@@ -32,7 +32,7 @@ const SUFFIX: &str = "Vein";
 const LODE_SALT: u64 = 0x0E1A_5E57_0000_0001;
 /// How many tiles are drawn for one a vein can lie on.
 const DRAWS: u64 = 32;
-/// Most tiles looked at for a walk from the floor's home to a vein.
+/// Most tiles looked at for a walk from the middle of a chamber to its vein.
 const PATH_NODES: usize = 256;
 
 /// Item type of a vein of `tier`.
@@ -99,7 +99,8 @@ impl ShardState {
         };
         let seed = mix(mix(start_tick ^ LODE_SALT) ^ since);
         let item_type = vein_type(tier);
-        let Some(at) = self.vein_site(floor, seed) else {
+        let chamber = cavern::lode_chamber(start_tick, since);
+        let Some(at) = chamber.and_then(|chamber| self.vein_site(floor, chamber, seed)) else {
             warn!(%item_type, start_tick, "no tile for a vein; none laid");
             return;
         };
@@ -119,20 +120,18 @@ impl ShardState {
         }
     }
 
-    /// The first tile drawn from `seed` that lies [`VEIN_DISTANCE`] away from the floor's home,
-    /// has no item on it and, with terrain, can be walked to from there.
-    pub(crate) fn vein_site(&self, floor: Facet, seed: u64) -> Option<Point3D> {
+    /// The first tile of `chamber` drawn from `seed` that has no item on it and, with terrain,
+    /// can be walked to from the chamber's middle.
+    pub(crate) fn vein_site(&self, floor: Facet, chamber: Chamber, seed: u64) -> Option<Point3D> {
         let terrain = self.config.terrain.as_deref();
-        let [nearest, farthest] = VEIN_DISTANCE;
-        let range = u8::try_from(farthest).unwrap_or(u8::MAX);
+        let Chamber { middle, reach } = chamber;
         (0..DRAWS).find_map(|draw| {
-            let drawn = creatures::offset(FLOOR1_HOME, range, floor, mix(seed ^ draw));
+            let drawn = creatures::offset(middle, reach, floor, mix(seed ^ draw));
             let at = creatures::snapped(terrain, floor, drawn);
-            let free = at.chebyshev_distance(FLOOR1_HOME) >= nearest
-                && self.world.items_in_range(floor, at, 0).is_empty();
+            let free = self.world.items_in_range(floor, at, 0).is_empty();
             let walked_to = || {
                 terrain.is_none_or(|terrain| {
-                    let way = terrain.find_path(floor, FLOOR1_HOME, at, PATH_NODES);
+                    let way = terrain.find_path(floor, middle, at, PATH_NODES);
                     matches!(way, Ok(Some(_)))
                 })
             };

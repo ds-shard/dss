@@ -7,11 +7,15 @@ use std::path::Path;
 
 use super::portals::{ANN, both_below, plaza, run, sent};
 use super::*;
+use crate::cavern;
 use crate::command::CommandRules;
 use crate::config::LabyrinthPlaza;
 use crate::creatures::SPAWN_PERIOD;
 use crate::floor1::FLOOR1_HOME;
 use crate::replay::replay;
+
+/// Enough ticks for every creature of the floor to rise.
+const RISEN: u64 = 40;
 
 /// A rule of the shard's config, in Rafdonia or on the first floor.
 fn herd(name: &str, facet: Facet, home: Point3D, count: u16) -> CreatureSpawn {
@@ -89,10 +93,12 @@ fn living(state: &ShardState, facet: Facet) -> BTreeMap<String, u16> {
 fn full_but(state: &ShardState, gone: &[(&str, u16)]) -> BTreeMap<String, u16> {
     let floor = uo_ecsr::floor_facet(1);
     let rules = state.config.creatures.iter();
-    let mut count: BTreeMap<_, _> = rules
-        .filter(|rule| Some(rule.facet) == floor)
-        .map(|rule| (rule.name.clone(), rule.count))
-        .collect();
+    let mut count = BTreeMap::new();
+    for rule in rules.filter(|rule| Some(rule.facet) == floor) {
+        *count.entry(rule.name.clone()).or_default() += rule.count;
+    }
+    // The guardian has a rule in every great nest and rises in one.
+    count.insert("the Deathfiend".to_string(), 1);
     for &(name, dead) in gone {
         if let Some(left) = count.get_mut(name) {
             *left -= dead;
@@ -177,7 +183,7 @@ async fn the_dead_of_the_first_floor_rise_only_with_the_next_cycle() -> Result<(
         look: None,
     };
     let ann = run(&mut state, ann)?.ok_or("Ann")?;
-    ticks(&mut state, 5).await;
+    ticks(&mut state, RISEN).await;
     assert_eq!(living(&state, floor), full_but(&state, &[]));
 
     slay(&mut state, ann, "a goblin", 2).await?;
@@ -219,7 +225,7 @@ async fn the_dead_of_the_first_floor_rise_only_with_the_next_cycle() -> Result<(
     state.tick = cycle.floor1_expulsion_tick - 1;
     ticks(&mut state, 1).await;
     assert_eq!(state.world.active_cycle(), None, "the floor closed");
-    ticks(&mut state, 5).await;
+    ticks(&mut state, RISEN).await;
     let (_, next) = state.world.active_cycle().ok_or("the next cycle")?;
     assert_eq!(next.cycle_id, cycle.cycle_id + 1);
     assert_eq!(living(&state, floor), full_but(&state, &[]), "all of them");
@@ -275,7 +281,9 @@ async fn a_new_cycle_is_seen_by_whoever_is_already_below() -> Result<(), String>
     let (mut state, mut rx, ann, bob) = plaza().await?;
     both_below(&mut state, ann, bob)?;
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
-    let near = Point3D::new(FLOOR1_HOME.x + 2, FLOOR1_HOME.y, FLOOR1_HOME.z);
+    let nest = cavern::nests("goblin_pack").next().ok_or("a nest")?;
+    let nest = nest.middle;
+    let near = Point3D::new(nest.x + 2, nest.y, nest.z);
     let stray = GameCommand::SpawnCreature {
         name: "a stray".to_string(),
         body: 0x00CD,
@@ -306,12 +314,12 @@ async fn a_new_cycle_is_seen_by_whoever_is_already_below() -> Result<(), String>
     let below = GameCommand::Teleport {
         mobile: ann,
         facet: floor,
-        to: FLOOR1_HOME,
+        to: nest,
     };
     run(&mut state, below)?;
     sent(&mut rx);
 
-    ticks(&mut state, 5).await;
+    ticks(&mut state, RISEN).await;
     let shown = sent(&mut rx);
     assert!(!state.world.contains(stray));
     assert!(
@@ -330,6 +338,78 @@ async fn a_new_cycle_is_seen_by_whoever_is_already_below() -> Result<(), String>
                 && matches!(packet, ServerPacket::MobileIncoming { serial, .. } if *serial == creature)),
             "she sees {creature} come"
         );
+    }
+    Ok(())
+}
+
+/// On the floor's own map every creature rises on a tile of a nest of its species, the guardian
+/// in one great nest, and nobody where explorers arrive or by the monument (RFC-0045 §3).
+#[tokio::test]
+async fn every_creature_rises_in_a_nest_of_its_own() -> Result<(), String> {
+    let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    let owners = [
+        ("a goblin", "goblin_pack"),
+        ("a gnome", "gnome_conclave"),
+        ("a ghoul", "ghoul_brood"),
+        ("a blade wolf", "bladewolf_pack"),
+    ];
+    for terrain in floor1_lands()? {
+        let (mut state, _rx, ..) = plaza().await?;
+        let mut lairs = std::collections::BTreeSet::new();
+        for _ in 0..3 {
+            if let Some((_, cycle)) = state.world.active_cycle() {
+                state.tick = cycle.floor1_expulsion_tick - 1;
+            }
+            state.config.terrain = Some(terrain.clone());
+            ticks(&mut state, RISEN).await;
+            let (_, cycle) = state.world.active_cycle().ok_or("a cycle")?;
+            assert_eq!(living(&state, floor), full_but(&state, &[]));
+
+            let mut tiles = std::collections::BTreeSet::new();
+            for (name, owner) in owners {
+                let risen = named(&state, name);
+                let mut held = 0;
+                for nest in cavern::nests(owner) {
+                    let inside = risen.iter().filter(|&&creature| {
+                        let there = state.world.mobile_snapshot(creature);
+                        there.is_ok_and(|c| {
+                            c.pos.chebyshev_distance(nest.middle) <= u16::from(nest.reach)
+                        })
+                    });
+                    let inside = inside.count();
+                    assert_eq!(inside, risen.len() / 4, "{name} at {:?}", nest.middle);
+                    held += inside;
+                }
+                assert_eq!(held, risen.len(), "{name}");
+                for creature in risen {
+                    let there = state.world.mobile_snapshot(creature);
+                    let at = there.map_err(|e| e.to_string())?.pos;
+                    tiles.insert((at.x, at.y));
+                }
+            }
+            // A few draws fall on one tile; more would be creatures sent to the middle of a nest.
+            assert!(tiles.len() >= 224, "{} tiles for 228", tiles.len());
+
+            let [guardian] = named(&state, "the Deathfiend")[..] else {
+                return Err("one guardian".to_string());
+            };
+            let guardian = state.world.creature(guardian).ok_or("its creature")?;
+            let lair = cavern::lair(cycle.start_tick).ok_or("a lair")?;
+            assert_eq!(
+                (guardian.home.x, guardian.home.y),
+                (lair.middle.x, lair.middle.y)
+            );
+            lairs.insert((lair.middle.x, lair.middle.y));
+
+            for leader in 0..64 {
+                let landing = cavern::landing(cycle.start_tick, Serial::new(leader));
+                let near = state.world.mobiles_in_range(floor, landing, 24);
+                assert_eq!(near, [], "someone waits by {landing:?}");
+            }
+            let hall = state.world.mobiles_in_range(floor, FLOOR1_HOME, 64);
+            assert_eq!(hall, [], "someone is in the Monument Hall");
+        }
+        assert!(lairs.len() > 1, "the guardian moves house: {lairs:?}");
     }
     Ok(())
 }
