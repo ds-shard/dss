@@ -63,3 +63,5 @@ If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same
 | [0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) | The Smith, the Temple, Trades, Falls and the Citadel's Way Out (pt-BR) | Accepted |
 | [0044](0044-tier-ore-in-veins-and-bodies.md) | Tier Ore in the Labyrinth's Veins and Bodies (pt-BR) | Accepted |
 | [0045](0045-labyrinth-floor-size-nests-and-exits.md) | The Size of Floors 1 and 2, the Cavern's Nests and the Way Out of the Labyrinth (pt-BR) | Accepted |
+| [0046](0046-original-skills-catalog.md) | Catálogo Próprio de Skills (80–100 Skills no Release 1) (pt-BR) | Proposed |
+| [0047](0047-headless-client-core-and-dynamapper-renderer.md) | Core Headless em Rust (`anima-client`) e Integração de `UODynamapper` sem Descarte do `dss-client` (pt-BR) | Proposed |
