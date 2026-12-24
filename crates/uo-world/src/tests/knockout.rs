@@ -1141,6 +1141,7 @@ async fn a_fall_ends_what_the_fallen_was_doing() -> Result<(), String> {
         resource: crate::harvest::Resource::Ore,
         facet,
         pos,
+        vein: None,
         done_at: state.tick + 50,
     };
     state.harvesting.begin(ann, digging);
