@@ -522,11 +522,11 @@ fn weight(value: u16) -> SnapshotComponent {
     SnapshotComponent::Weight(Weight(value))
 }
 
-/// Skills with the given `(zero-based id, base, lock)` entries; every other skill at `0.0`, `Up`.
-fn skills(entries: &[(u8, u16, SkillLock)]) -> SnapshotComponent {
+/// Skills with the given `(catalog id, base, lock)` entries; every other skill at `0.0`, `Up`.
+fn skills(entries: &[(u16, u16, SkillLock)]) -> SnapshotComponent {
     let mut skills = Skills::default();
     for &(skill, base, lock) in entries {
-        skills.set(u16::from(skill), SkillValue::new(base, lock));
+        skills.set(skill, SkillValue::new(base, lock));
     }
     SnapshotComponent::Skills(Box::new(skills))
 }

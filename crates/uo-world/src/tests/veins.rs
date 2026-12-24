@@ -31,8 +31,8 @@ async fn a_floor1_vein_gives_its_metal_to_a_miner_skilled_enough() -> Result<(),
     state.sessions.entry(session).or_default().account = Some(7);
     let mut request = creation("Digger");
     request.skills = vec![
-        (MINING as u8, 50),
-        (crate::harvest::LUMBERJACKING as u8, 50),
+        (classic(MINING), 50),
+        (classic(crate::harvest::LUMBERJACKING), 50),
         (2, 0),
         (3, 0),
     ];
