@@ -45,7 +45,7 @@ UO_CRASH_SEED=8841 cargo test -p uo-world crash_simulation -- --nocapture
 
 ### 2. As falhas usam só o que o SQLite oferece, sem `unsafe`
 
-O workspace proíbe `unsafe`, o que descarta trocar a camada de disco do SQLite. Duas técnicas bastam:
+O workspace proíbe `unsafe`, o que descarta trocar a camada de disco do SQLite. Três técnicas bastam:
 
 - **Queda.** O simulador copia os arquivos do banco antes e depois de uma operação e monta a cópia que uma queda deixaria: o WAL cortado num byte qualquer do trecho novo, com ou sem lixo no fim. Para a passagem do WAL, monta o arquivo principal com parte das páginas novas e o WAL inteiro, que é o que o SQLite deixa no disco se parar ali. Um `wal_autocheckpoint` pequeno faz essa passagem acontecer muitas vezes por partida.
   São imagens montadas depois, e não uma escrita interrompida de verdade. Bastam porque o WAL só cresce no fim e cada trecho dele confere os anteriores: o que uma queda deixa é um começo válido e um resto que não confere. O alvo não é o SQLite, que já é testado assim, e sim **o que o nosso código põe em cada transação** e como o boot lê o que sobrou.
