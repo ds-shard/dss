@@ -17,10 +17,12 @@ use uo_protocol::TargetFlags;
 use uo_types::{Facet, Point3D, Serial};
 
 use crate::gains::Difficulty;
-use crate::harvest::MINING;
 use crate::items::ItemType;
 use crate::targeting::{Picked, Purpose};
 use crate::{containers, state::ShardState};
+
+/// Catalog id of `fundicao_aco`, the skill that smelts ore (RFC-0046; Mining smelted before).
+pub(crate) const SMELTING: u16 = uo_types::skill_ids::FUNDICAO_ACO;
 
 /// Item type of the ingots smelting makes.
 pub(crate) const INGOT: &str = "IronIngot";
@@ -193,7 +195,7 @@ impl ShardState {
             return;
         };
         let (ingot_type, ingot_hue, difficulty) = smelt_output(pile.item_type.as_deref());
-        let success = self.use_skill(own, MINING, difficulty).await;
+        let success = self.use_skill(own, SMELTING, difficulty).await;
         let made = if success {
             if !self.ensure_builtin_type(ingot_type) {
                 warn!(ingot_type, "the ingot type could not be defined");
