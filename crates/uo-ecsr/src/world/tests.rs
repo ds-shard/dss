@@ -1324,6 +1324,10 @@ fn physical_claims_lifecycle_inspection_custody_and_destruction() {
     assert_eq!(authentic.verdict, SealVerdict::AuthenticIntact);
     assert!(authentic.appears_enforceable);
     assert!(authentic.objectively_authentic);
+    assert_eq!(
+        w.seal_document(guildmaster, iou),
+        Err(EcsrError::AlreadySealed(iou))
+    );
 
     // Thief lifts IOU (held on cursor), then drops into backpack.
     w.lift_item(thief, iou).expect("lift iou");

@@ -111,6 +111,21 @@ impl Reader {
         Ok((me.facet, me.pos))
     }
 
+    /// Ann, a bag in her pack, a trinket in the bag, and the pack.
+    fn bag_and_trinket(&mut self) -> Result<(Serial, Serial, Serial, Serial), String> {
+        let pack = self.state.worn_backpack(self.ann).ok_or("a backpack")?;
+        let world = &mut self.state.world;
+        let mut inside = |name: &str, graphic, container| {
+            let item = world.spawn_item(name, None, Some(graphic));
+            let item = item.map_err(|e| e.to_string())?;
+            let put = world.put_in_container(item, container);
+            put.map(|()| item).map_err(|e| e.to_string())
+        };
+        let bag = inside("a bag", 0x0E76, pack)?;
+        let trinket = inside("a trinket", 0x0F10, bag)?;
+        Ok((self.ann, bag, trinket, pack))
+    }
+
     fn hide(&mut self, mobile: Serial, stealth_steps: u16) -> Result<(), String> {
         self.apply(GameCommand::Hide {
             mobile,
@@ -148,6 +163,25 @@ impl Reader {
         lines
     }
 
+    /// Asks the stone, and returns its reading of the log before anyone is shown it.
+    async fn ask(&mut self) -> Result<crate::fragment::Reading, String> {
+        assert!(self.state.use_item(self.session, self.stone).await);
+        self.state.run_tick(0.05).await;
+        let reading = self.state.readings.done_rx.recv().await;
+        reading.ok_or_else(|| "a reading".to_string())
+    }
+
+    /// Shows `reading` in the next tick and returns what Ann is told, without when.
+    async fn show(&mut self, reading: crate::fragment::Reading) -> Vec<String> {
+        let _ = self.said();
+        self.state
+            .push_event(ShardEvent::Reading(Box::new(reading)));
+        self.state.run_tick(0.05).await;
+        let said = self.said().into_iter();
+        said.map(|line| line.rsplit("] ").next().unwrap_or_default().to_string())
+            .collect()
+    }
+
     /// Reads the stone and returns what Ann is told, without when.
     async fn read(&mut self) -> Result<Vec<String>, String> {
         let _ = self.said();
@@ -167,6 +201,27 @@ impl Reader {
             .into_iter()
             .map(|line| line.rsplit("] ").next().unwrap_or_default().to_string())
             .collect())
+    }
+}
+
+/// `mobile` picks `item` up.
+const fn lift(mobile: Serial, item: Serial) -> GameCommand {
+    GameCommand::LiftItem {
+        mobile,
+        item,
+        amount: None,
+    }
+}
+
+/// `mobile` puts `item` into `container`.
+const fn drop_in(mobile: Serial, item: Serial, container: Serial) -> GameCommand {
+    GameCommand::DropItem {
+        mobile,
+        item,
+        target: DropTarget::Container {
+            container,
+            pos: None,
+        },
     }
 }
 
@@ -477,7 +532,7 @@ async fn a_fragment_stone_tells_of_casts_shoves_and_throws() -> Result<(), Strin
         ),
     ] {
         let shown = format!("{command:?}");
-        let mut past = Past::new(spot);
+        let mut past = Past::new(spot, 1);
         past.op(LoggedOp::Command(LoggedCommand {
             id: 1,
             tick: 1,
@@ -495,5 +550,279 @@ async fn a_fragment_stone_tells_of_casts_shoves_and_throws() -> Result<(), Strin
         assert_eq!(told.first().map(String::as_str), line, "{shown}");
         assert!(past.acts.iter().all(|act| act.who == ann), "{shown}");
     }
+    Ok(())
+}
+
+/// What someone did with a container is judged by where it was then: a bag that was on the ground
+/// and is now in a pack was in the open, one that was in a pack and is now on the ground was not,
+/// and a corpse that has decayed lay in the open.
+#[tokio::test]
+async fn a_fragment_stone_judges_a_container_by_where_it_was() -> Result<(), String> {
+    let mut r = Reader::new("containers").await?;
+    let (facet, here) = r.here()?;
+    let ann = r.ann;
+    let pack = r.state.worn_backpack(ann).ok_or("a backpack")?;
+    let mut make = |name: &str, graphic| {
+        let item = r.state.world.spawn_item(name, None, Some(graphic));
+        item.map_err(|e| e.to_string())
+    };
+    let (bag, trinket) = (make("a bag", 0x0E76)?, make("a trinket", 0x0F10)?);
+    let corpse = make("corpse of a rat", uo_ecsr::CORPSE_GRAPHIC)?;
+    let ring = make("a ring", 0x108A)?;
+    let world = &mut r.state.world;
+    world
+        .put_in_container(bag, pack)
+        .map_err(|e| e.to_string())?;
+    world
+        .put_in_container(trinket, bag)
+        .map_err(|e| e.to_string())?;
+    let laid = world.place_item_on_ground(corpse, facet, here);
+    laid.map_err(|e| e.to_string())?;
+    world
+        .put_in_container(ring, corpse)
+        .map_err(|e| e.to_string())?;
+    r.forget(4).await?;
+
+    let lift = |item| GameCommand::LiftItem {
+        mobile: ann,
+        item,
+        amount: None,
+    };
+    let drop = |item, target| GameCommand::DropItem {
+        mobile: ann,
+        item,
+        target,
+    };
+    let into = |container| DropTarget::Container {
+        container,
+        pos: None,
+    };
+    let ground = DropTarget::Ground { facet, pos: here };
+
+    // Out of the bag and back in while the bag is in the pack.
+    r.apply(lift(trinket))?;
+    r.apply(drop(trinket, into(bag)))?;
+    r.apply(lift(bag))?;
+    r.apply(drop(bag, ground))?;
+    assert_eq!(
+        r.read().await?,
+        [SHOWN, "Ann put down a bag."],
+        "the trinket moved about in Ann's own pack"
+    );
+
+    // Out of the bag while it is on the ground, and then the bag goes back into the pack.
+    r.apply(lift(trinket))?;
+    r.apply(drop(trinket, into(pack)))?;
+    r.apply(lift(bag))?;
+    r.apply(drop(bag, into(pack)))?;
+    // Out of a corpse, which then decays.
+    r.apply(lift(ring))?;
+    r.apply(drop(ring, into(pack)))?;
+    r.apply(GameCommand::DecayCorpse { item: corpse })?;
+    assert_eq!(
+        r.read().await?,
+        [
+            SHOWN,
+            "Ann put down a bag.",
+            "Ann picked up a trinket.",
+            "Ann picked up a bag.",
+            "Ann picked up a ring.",
+        ]
+    );
+    Ok(())
+}
+
+/// A bag that lay on the ground since before the stretch was in the open until it was picked up,
+/// though lifting it off the ground is not logged as leaving it.
+#[tokio::test]
+async fn a_fragment_stone_knows_what_lay_on_the_ground_all_along() -> Result<(), String> {
+    let mut r = Reader::new("ground").await?;
+    let (facet, here) = r.here()?;
+    let (ann, bag, trinket, pack) = r.bag_and_trinket()?;
+    let world = &mut r.state.world;
+    let laid = world.place_item_on_ground(bag, facet, here);
+    laid.map_err(|e| e.to_string())?;
+    r.forget(4).await?;
+    for item in [trinket, bag] {
+        r.apply(lift(ann, item))?;
+        r.apply(drop_in(ann, item, pack))?;
+    }
+    assert_eq!(
+        r.read().await?,
+        [SHOWN, "Ann picked up a trinket.", "Ann picked up a bag."]
+    );
+    Ok(())
+}
+
+/// What moves after the log was read and before the reading is shown is not where it was: the
+/// bag that Ann sets down then was in her pack, and Bob, carried here then, was somewhere else.
+#[tokio::test]
+async fn a_fragment_stone_does_not_mind_what_moved_since() -> Result<(), String> {
+    for late in [false, true] {
+        let mut r = Reader::new(if late { "late" } else { "since" }).await?;
+        let (facet, here) = r.here()?;
+        let (ann, bag, trinket, _) = r.bag_and_trinket()?;
+        let far = Point3D::new(here.x + 40, here.y, here.z);
+        let bob = r.person("Bob", facet, far)?;
+        r.forget(4).await?;
+        r.apply(lift(ann, trinket))?;
+        r.apply(drop_in(ann, trinket, bag))?;
+        r.hide(bob, 0)?;
+        let reading = r.ask().await?;
+        r.apply(lift(ann, bag))?;
+        r.apply(GameCommand::DropItem {
+            mobile: ann,
+            item: bag,
+            target: DropTarget::Ground { facet, pos: here },
+        })?;
+        r.put(bob, facet, here)?;
+        if late {
+            // In a tick of its own, before the one that shows the reading.
+            r.state.run_tick(0.05).await;
+        }
+        assert_eq!(r.show(reading).await, [NOTHING], "{late}");
+    }
+    Ok(())
+}
+
+/// A creature that never moved and dies by nobody's hand is placed by the corpse it leaves, and
+/// so is what was done to it before.
+#[tokio::test]
+async fn a_fragment_stone_places_the_dead_by_their_corpse() -> Result<(), String> {
+    let mut r = Reader::new("corpse").await?;
+    let (facet, here) = r.here()?;
+    let ann = r.ann;
+    let far = Point3D::new(here.x + 40, here.y, here.z);
+    let mut rats = Vec::new();
+    for (name, at) in [("a rat", here), ("a far rat", far)] {
+        let rat = r.apply(GameCommand::SpawnCreature {
+            name: name.to_string(),
+            body: 0x00EE,
+            hue: 0,
+            facet,
+            at,
+            home: at,
+            range: 0,
+            temper: Temper::Calm,
+            stats: None,
+        })?;
+        rats.push(rat.ok_or("a rat")?);
+    }
+    let eve = r.person("Eve", facet, here)?;
+    let dan = r.person("Dan", facet, far)?;
+    r.forget(4).await?;
+    r.hide(eve, 0)?;
+    for &mobile in &rats {
+        // From afar, and so only the rat says where that was.
+        r.apply(GameCommand::Attack {
+            mobile: dan,
+            target: Some(mobile),
+        })?;
+        r.apply(GameCommand::Poison {
+            actor: ann,
+            mobile,
+            level: 0,
+        })?;
+        r.apply(GameCommand::PoisonDamage {
+            mobile,
+            damage: 500,
+            source: None,
+        })?;
+        assert!(r.state.world.mobile_snapshot(mobile).is_err(), "it died");
+    }
+    // Eve stood here too, and was carried off after she died.
+    r.apply(GameCommand::Poison {
+        actor: eve,
+        mobile: eve,
+        level: 0,
+    })?;
+    r.apply(GameCommand::PoisonDamage {
+        mobile: eve,
+        damage: 500,
+        source: None,
+    })?;
+    r.put(eve, facet, far)?;
+    assert_eq!(
+        r.read().await?,
+        [
+            SHOWN,
+            "Eve vanished from sight.",
+            "Dan attacked a rat.",
+            "a rat died.",
+            "Eve died.",
+        ]
+    );
+    Ok(())
+}
+
+/// What happens a storey above or below the reader is not told.
+#[tokio::test]
+async fn a_fragment_stone_does_not_read_other_storeys() -> Result<(), String> {
+    let mut r = Reader::new("storeys").await?;
+    let (facet, here) = r.here()?;
+    for (name, up) in [("Bob", 0), ("Cid", 10), ("Dan", 20), ("Eve", -20)] {
+        let at = Point3D::new(here.x, here.y, here.z + up);
+        let person = r.person(name, facet, at)?;
+        r.hide(person, 0)?;
+    }
+    assert_eq!(
+        r.read().await?,
+        [
+            SHOWN,
+            "Bob vanished from sight.",
+            "Cid vanished from sight."
+        ]
+    );
+    Ok(())
+}
+
+/// Two readings run at a time; the third waits and shows only what had happened when it was
+/// asked for. One that nobody can see gives its charge back.
+#[tokio::test]
+async fn a_fragment_stone_waits_its_turn() -> Result<(), String> {
+    let mut r = Reader::new("turn").await?;
+    let (facet, here) = r.here()?;
+    let stone = r.stone;
+    let charges = |r: &Reader| r.state.world.fragment_stone(stone).map(|s| s.charges);
+    let bob = r.person("Bob", facet, here)?;
+    r.hide(bob, 0)?;
+    for _ in 0..3 {
+        assert!(r.state.use_item(r.session, stone).await);
+    }
+    assert_eq!(charges(&r), Some(0));
+    r.state.run_tick(0.05).await;
+    assert_eq!(r.state.readings.running(), 2);
+    assert!(r.state.readings.asked(), "the third waits");
+
+    // Bob does this after the third was asked for.
+    r.apply(GameCommand::Reveal { mobile: bob })?;
+    r.hide(bob, 0)?;
+    r.state.run_tick(0.05).await;
+    for _ in 0..3 {
+        let _ = r.said();
+        let reading = r.state.readings.done_rx.recv().await.ok_or("a reading")?;
+        r.state.push_event(ShardEvent::Reading(Box::new(reading)));
+        r.state.run_tick(0.05).await;
+        assert_eq!(
+            r.said(),
+            [SHOWN, "[moments ago] Bob vanished from sight."],
+            "once"
+        );
+    }
+    assert_eq!(r.state.readings.running(), 0);
+    assert_eq!(charges(&r), Some(0), "each was seen");
+
+    r.apply(GameCommand::ChargeFragmentStone {
+        item: stone,
+        charges: 3,
+        lookback_ticks: 100,
+    })?;
+    for _ in 0..3 {
+        assert!(r.state.use_item(r.session, stone).await);
+    }
+    r.state.run_tick(0.05).await;
+    assert_eq!(charges(&r), Some(0));
+    assert_eq!(r.state.give_back_readings(), 3, "the shard stops");
+    assert_eq!(charges(&r), Some(3));
     Ok(())
 }

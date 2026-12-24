@@ -233,6 +233,9 @@ pub enum EcsrError {
     /// The document's [`AuthoritySeal`] is already broken.
     #[error("authority seal on {0} is already broken")]
     SealAlreadyBroken(Serial),
+    /// The document already bears an [`AuthoritySeal`], whole or broken.
+    #[error("{0} already bears an authority seal")]
+    AlreadySealed(Serial),
     /// The document has no [`ClaimRecord`].
     #[error("{0} has no claim record")]
     MissingClaim(Serial),
