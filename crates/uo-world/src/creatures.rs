@@ -11,8 +11,8 @@
 //! is still deterministic for a given world and tick, because its only randomness is a hash of
 //! the creature's serial and the tick.
 //!
-//! The spawner leaves the Labyrinth's first floor alone: its creatures rise with each cycle, and
-//! its dead stay dead until the next (RFC-0043 §5, `floor1.rs`).
+//! The spawner leaves the Labyrinth's floors alone: their creatures rise with each cycle, and
+//! their dead stay dead until the next (RFC-0043 §5, `floor1.rs`, `floor2.rs`).
 //!
 //! Reflexes (RFC-0020) are the first wake-ups of RFC-0018 §2: when a player and a timid
 //! creature come within [`FLEE_RANGE`] of each other, the shard marks the creature in the
@@ -29,7 +29,7 @@ use uo_ecsr::{Creature, CreatureStats, EcsrWorld, GameCommand, Temper};
 use uo_types::{Direction, Facet, Point3D, Serial};
 
 /// A spawn rule: keep `count` creatures of one kind wandering within `range` tiles of `home`. On
-/// the Labyrinth's first floor they rise `count` strong with each cycle instead, and none comes
+/// the Labyrinth's floors they rise `count` strong with each cycle instead, and none comes
 /// back before the next (RFC-0043 §5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreatureSpawn {
@@ -792,8 +792,9 @@ pub(crate) const fn mix(value: u64) -> u64 {
 impl ShardState {
     /// Plays the creatures for one tick (RFC-0019): tops the spawn rules up every
     /// [`SPAWN_PERIOD`] ticks (a few per tick while a rule is short; the rules of the
-    /// Labyrinth's first floor wait for a cycle, RFC-0043 §5), then takes the steps the wander planner has due. Both go through [`Self::apply_command`], so they are
-    /// logged and replayed like a player's, and players in view are shown what changed.
+    /// Labyrinth's floors wait for a cycle, RFC-0043 §5), then takes the steps the wander
+    /// planner has due. Both go through [`Self::apply_command`], so they are logged and replayed
+    /// like a player's, and players in view are shown what changed.
     pub(crate) async fn run_creatures(&mut self) {
         let tick = self.tick;
         let terrain = self.config.terrain.clone();

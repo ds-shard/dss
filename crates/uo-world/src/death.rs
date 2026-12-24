@@ -17,7 +17,8 @@ impl ShardState {
     /// blow; `creature` is what it was, if a creature; `ridden` is the mount item it wore and
     /// the mount it rode, if it rode one: the rider fell off before it died (RFC-0032 §4);
     /// `killer` is whoever struck, cast or poisoned, if known (a poison's giver is forgotten
-    /// at a restart), and an explorer's kill counts for the floor's resonance curve.
+    /// at a restart), and the kill counts for it and those of its party who hurt the creature
+    /// ([`Self::learners`]).
     pub(crate) async fn fall(
         &mut self,
         fallen: &MobileSnapshot,
@@ -46,10 +47,9 @@ impl ShardState {
             self.show_poison(mobile).await;
         }
         if let Some(creature) = creature {
-            self.guardian_fell(&creature, fallen, killer).await;
-            if let Some(killer) = killer {
-                self.floor1_kill(killer, fallen, corpse).await;
-            }
+            let learners = self.learners(mobile, killer);
+            self.guardian_fell(&creature, fallen, &learners).await;
+            self.floor_kill(&learners, fallen, corpse).await;
         }
     }
 

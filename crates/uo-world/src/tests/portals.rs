@@ -145,28 +145,32 @@ pub(super) async fn plaza()
             tick,
         },
     );
-    let mut players = Vec::new();
-    for (session, name) in [(ANN, "Ann"), (BOB, "Bob")] {
-        let account = session.0;
-        let serial = run(
-            &mut state,
-            GameCommand::CreateCharacter {
-                account,
-                slot: 0,
-                name: name.to_string(),
-                look: None,
-            },
-        )?
-        .ok_or("a character")?;
-        run(&mut state, GameCommand::LogIn { mobile: serial })?;
-        state.enlist_explorer(serial);
-        state.sessions.entry(session).or_default().account = Some(account);
-        state.session_to_serial.insert(session, serial);
-        state.serial_to_session.insert(serial, session);
-        players.push(serial);
-    }
+    let ann = enters(&mut state, ANN, "Ann")?;
+    let bob = enters(&mut state, BOB, "Bob")?;
     state.run_tick(0.05).await;
-    Ok((state, rx, players[0], players[1]))
+    Ok((state, rx, ann, bob))
+}
+
+/// `name`, an explorer, comes into the game on `session`, whose number is its account's too.
+pub(super) fn enters(
+    state: &mut ShardState,
+    session: SessionId,
+    name: &str,
+) -> Result<Serial, String> {
+    let account = session.0;
+    let create = GameCommand::CreateCharacter {
+        account,
+        slot: 0,
+        name: name.to_string(),
+        look: None,
+    };
+    let serial = run(state, create)?.ok_or("a character")?;
+    run(state, GameCommand::LogIn { mobile: serial })?;
+    state.enlist_explorer(serial);
+    state.sessions.entry(session).or_default().account = Some(account);
+    state.session_to_serial.insert(session, serial);
+    state.serial_to_session.insert(serial, session);
+    Ok(serial)
 }
 
 pub(super) fn run(state: &mut ShardState, command: GameCommand) -> Result<Option<Serial>, String> {
@@ -473,32 +477,97 @@ pub(super) fn arrivals(
     Ok((drawn, stuck))
 }
 
-/// Whoever steps through the Blue portal can walk from wherever it may arrive to the middle of
-/// that arrival (#257), in all four corners.
-#[test]
-fn every_arrival_on_the_first_floor_can_be_left() -> Result<(), String> {
+/// Wherever a portal of the plaza leads, companions can walk to each other and none is by a nest
+/// (RFC-0045 §3, #257). Tunnels, where the next one may be a few tiles away, and chambers are
+/// tried alike.
+#[tokio::test]
+async fn every_arrival_on_the_first_floor_can_be_left() -> Result<(), String> {
     use crate::portals::ARRIVAL_SPREAD;
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    let plan = cavern::plan().map_err(|e| e.to_string())?;
+    let (mut state, _rx, ann, bob) = plaza().await?;
     for terrain in floor_lands()? {
-        for &landing in cavern::landings() {
-            let ground = terrain.walk_height(floor, landing.x, landing.y, landing.z);
-            assert_eq!(ground.map_err(|e| e.to_string())?, Some(landing.z));
-            let (drawn, stuck) = arrivals(&terrain, floor, landing, ARRIVAL_SPREAD)?;
-            assert_eq!(stuck, [], "of {drawn} tiles, these cannot be left");
-            assert!(drawn > 50, "only {drawn} tiles to arrive on at {landing:?}");
+        state.config.terrain = Some(Arc::clone(&terrain));
+        let mut tried = [0; 2];
+        for leader in 0..200 {
+            let landing = state.landing(7, Serial::new(leader));
+            assert_ne!(landing, FLOOR1_HOME, "no tile found for {leader}");
+            let mut spaces = plan.spaces.values();
+            let tunnel = !spaces.any(|space| {
+                (space.x..space.x + space.width).contains(&landing.x)
+                    && (space.y..space.y + space.height).contains(&landing.y)
+            });
+            let tried = &mut tried[usize::from(tunnel)];
+            *tried += 1;
+            if *tried > 6 {
+                continue;
+            }
+            let way = |from, to, nodes| {
+                let path = terrain.find_path(floor, from, to, nodes);
+                path.map(|way| way.is_some()).map_err(|e| e.to_string())
+            };
+            for tick in 0..4 {
+                state.tick = tick;
+                let [hers, his] =
+                    [ann, bob].map(|who| state.arrival(who, floor, landing, ARRIVAL_SPREAD));
+                for at in [hers, his] {
+                    assert!(at.chebyshev_distance(landing) <= ARRIVAL_SPREAD);
+                    assert!(
+                        !cavern::by_a_nest(at.x, at.y, cavern::CLEAR_OF_NESTS),
+                        "{at:?}"
+                    );
+                }
+                assert!(way(hers, his, 800)?, "from {hers:?} to {his:?}");
+            }
+        }
+        assert!(tried.iter().all(|&tried| tried >= 20), "{tried:?}");
+    }
+    Ok(())
+}
+
+/// No arrival is cut off from the middle of the floor: every tile one can walk to from there is
+/// walked.
+#[tokio::test]
+#[ignore = "walks half a million tiles; run with --release"]
+async fn no_arrival_on_the_first_floor_is_cut_off() -> Result<(), String> {
+    let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    let (mut state, _rx, _, _) = plaza().await?;
+    for terrain in floor_lands()? {
+        let mut walked = std::collections::BTreeSet::from([(FLOOR1_HOME.x, FLOOR1_HOME.y)]);
+        let mut ends = vec![FLOOR1_HOME];
+        while let Some(from) = ends.pop() {
+            for way in [
+                Direction::North,
+                Direction::East,
+                Direction::South,
+                Direction::West,
+            ] {
+                let step = terrain.resolve_step(floor, from, way);
+                if let uo_data::StepOutcome::Stepped { position, .. } =
+                    step.map_err(|e| e.to_string())?
+                    && walked.insert((position.x, position.y))
+                {
+                    ends.push(position);
+                }
+            }
+        }
+        state.config.terrain = Some(terrain);
+        for leader in 0..5_000 {
+            let at = state.landing(7, Serial::new(leader));
+            assert!(walked.contains(&(at.x, at.y)), "{at:?} is cut off");
         }
     }
     Ok(())
 }
 
 /// Companions arrive together, whichever portal and minute each goes in at; whoever is alone
-/// has a draw of its own, and over the cycles comes to every corner (RFC-0045 §3).
+/// has a draw of its own, and over the cycles comes to every quarter of the floor (RFC-0045 §3).
 #[tokio::test]
 async fn a_party_arrives_together_and_the_others_anywhere() -> Result<(), String> {
     let (mut state, _rx, ann, bob) = plaza().await?;
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
     let mut apart = 0;
-    let mut corners = std::collections::BTreeSet::new();
+    let mut quarters = std::collections::BTreeSet::new();
     for cycle in 0..24 {
         if cycle == 16 {
             rescue::joins(&mut state, ann, BOB, bob).await;
@@ -527,7 +596,7 @@ async fn a_party_arrives_together_and_the_others_anywhere() -> Result<(), String
             let below = state.world.mobile_snapshot(who);
             let below = below.map_err(|e| e.to_string())?;
             assert_eq!(below.facet, floor);
-            corners.insert((below.pos.x > FLOOR1_HOME.x, below.pos.y > FLOOR1_HOME.y));
+            quarters.insert((below.pos.x > FLOOR1_HOME.x, below.pos.y > FLOOR1_HOME.y));
             stood.push(below.pos);
         }
         let between = stood[0].chebyshev_distance(stood[1]);
@@ -540,7 +609,7 @@ async fn a_party_arrives_together_and_the_others_anywhere() -> Result<(), String
         state.run_tick(0.05).await;
     }
     assert!(apart > 8, "strangers fell apart in {apart} cycles of 16");
-    assert_eq!(corners.len(), 4, "every corner");
+    assert_eq!(quarters.len(), 4, "every quarter of the floor");
     Ok(())
 }
 
@@ -764,7 +833,7 @@ async fn an_essence_a_kill_leaves_is_shown() -> Result<(), String> {
         };
         let corpse = run(&mut state, strike)?.ok_or("a corpse")?;
         sent(&mut rx);
-        state.floor1_kill(ann, &fallen, corpse).await;
+        state.floor_kill(&[ann], &fallen, corpse).await;
         let Some(&(essence, _)) = state.world.essence_drops().first() else {
             continue;
         };
