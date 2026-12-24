@@ -21,6 +21,7 @@ mod labyrinth;
 mod law;
 mod metal_tiers;
 mod miasma;
+mod minds;
 mod movement;
 mod packs;
 mod persistence;
