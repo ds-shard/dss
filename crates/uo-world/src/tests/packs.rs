@@ -136,14 +136,20 @@ async fn a_pack_horse_carries_its_masters_things_and_nobody_elses_hands() -> Res
         .await;
     assert_eq!(inside(&state), Ok(ann_pack));
 
-    state
-        .apply_command(GameCommand::Teleport {
-            mobile: ann,
-            facet,
-            to: Point3D::new(at.x + 6, at.y, at.z),
-        })
-        .map_err(|e| format!("{e:?}"))?;
-    assert!(!state.carries_for(ann, horse), "out of reach");
+    // She reaches into it from two tiles, and one she has open stays so a tile farther.
+    let horse_at = state.world.mobile_snapshot(horse);
+    let horse_at = horse_at.map_err(|e| e.to_string())?.pos;
+    for (steps, reaches, open) in [(2, true, true), (3, false, true), (6, false, false)] {
+        state
+            .apply_command(GameCommand::Teleport {
+                mobile: ann,
+                facet,
+                to: Point3D::new(horse_at.x + steps, horse_at.y, horse_at.z),
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        assert_eq!(state.carries_for(ann, horse), reaches, "{steps} tiles");
+        assert_eq!(state.still_open(ann, pack).is_some(), open, "{steps} tiles");
+    }
     state.handle_double_click(ann_session, horse, false).await;
     let mut far = false;
     while let Ok(command) = rx.try_recv() {

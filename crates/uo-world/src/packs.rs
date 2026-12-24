@@ -26,6 +26,11 @@ impl ShardState {
     /// Whether `animal` is a living pack animal that `master` controls, within reach of it, and
     /// `master` is on its feet: whoever lies knocked out has no hand in the pack (RFC-0043 §3).
     pub(crate) fn carries_for(&self, master: Serial, animal: Serial) -> bool {
+        self.carries_within(master, animal, ITEM_REACH)
+    }
+
+    /// [`Self::carries_for`] with the animal `range` tiles away at most.
+    pub(crate) fn carries_within(&self, master: Serial, animal: Serial, range: u16) -> bool {
         let (Ok(me), Ok(it)) = (
             self.world.mobile_snapshot(master),
             self.world.mobile_snapshot(animal),
@@ -38,7 +43,7 @@ impl ShardState {
             && self.world.downed(master).is_none()
             && self.world.dead(animal).is_none()
             && me.facet == it.facet
-            && me.pos.chebyshev_distance(it.pos) <= ITEM_REACH
+            && me.pos.chebyshev_distance(it.pos) <= range
     }
 
     /// The pack `animal` wears, given to it first if it has none.
