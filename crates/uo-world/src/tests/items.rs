@@ -700,12 +700,15 @@ async fn a_backpack_opens_and_takes_items() -> Result<(), String> {
             high_seas: ver.high_seas(),
         }
     );
+    let ServerPacket::ContainerContents { items, grid } = reader.read_packet().await? else {
+        return Err("no contents after the open backpack".to_string());
+    };
+    assert_eq!(grid, ver.container_grid_lines());
+    let held: Vec<u16> = items.iter().map(|item| item.graphic).collect();
     assert_eq!(
-        reader.read_packet().await?,
-        ServerPacket::ContainerContents {
-            items: Vec::new(),
-            grid: ver.container_grid_lines(),
-        }
+        held,
+        [crate::alchemy::MORTAR_GRAPHIC],
+        "an alchemist starts with a mortar and pestle"
     );
 
     // Dropped at a spot in the open backpack, the deed is drawn where it was put.
@@ -739,7 +742,7 @@ async fn a_backpack_opens_and_takes_items() -> Result<(), String> {
     assert_eq!(
         reader.read_packet().await?,
         ServerPacket::ContainerContents {
-            items: vec![on_player],
+            items: [vec![on_player], items].concat(),
             grid: ver.container_grid_lines(),
         }
     );

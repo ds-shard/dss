@@ -1,6 +1,7 @@
 //! The shard's tests, one file per system, and the helpers they share: logging in, reading
 //! packets and building a shard to drive by hand.
 
+mod alchemy;
 mod body_scale;
 mod chemistry;
 mod combat;
@@ -648,7 +649,7 @@ fn tiny_terrain() -> Result<Arc<ClientData>, String> {
     tiny_terrain_with(&[])
 }
 
-/// [`tiny_terrain`] with static tiles `(id < 32, flags, quality)` set in its tile data.
+/// [`tiny_terrain`] with static tiles `(id, flags, quality)` set in its tile data.
 fn tiny_terrain_with(statics: &[(usize, u64, u8)]) -> Result<Arc<ClientData>, String> {
     tiny_terrain_of(statics, |_, _| 0)
 }
@@ -678,7 +679,8 @@ fn tiny_land(
 ) -> Result<Arc<ClientData>, String> {
     const W: usize = 64;
     const H: usize = 64;
-    // tiledata.mul, 7.0.9.0+ layout: 512 land groups of 32 x 30 bytes, one item group.
+    // tiledata.mul, 7.0.9.0+ layout: 512 land groups of 32 x 30 bytes, then as many item groups
+    // of 32 x 41 bytes as `statics` needs, each group after 4 bytes.
     let mut tiledata = Vec::new();
     for group in 0..512 {
         tiledata.extend_from_slice(&[0; 4]);
@@ -688,11 +690,12 @@ fn tiny_land(
             tiledata.extend_from_slice(&[0; 22]);
         }
     }
-    tiledata.extend_from_slice(&[0; 4]);
-    let first_static = tiledata.len();
-    tiledata.extend_from_slice(&[0; 32 * 41]);
+    const ITEM_GROUP: usize = 4 + 32 * 41;
+    let items = tiledata.len();
+    let groups = statics.iter().map(|&(id, ..)| id / 32 + 1).max();
+    tiledata.resize(items + groups.unwrap_or(1) * ITEM_GROUP, 0);
     for &(id, flags, quality) in statics {
-        let at = first_static + id * 41;
+        let at = items + id / 32 * ITEM_GROUP + 4 + id % 32 * 41;
         tiledata[at..at + 8].copy_from_slice(&flags.to_le_bytes());
         tiledata[at + 9] = quality;
     }
