@@ -308,10 +308,13 @@ fn deterministic_and_request_order_independent() -> Result<(), Box<dyn std::erro
 fn rect_index_samples_every_tile_like_the_full_scan() -> Result<(), Box<dyn std::error::Error>> {
     let manifest = DungeonManifest::from_toml(CONNECTED_FLOOR_TOML)?;
     let dungeon = synthesize(&manifest, 7, &CycleEchoSummary::default())?;
-    let index = RectIndex::new(&dungeon.rects, dungeon.width, dungeon.height);
-    for y in 0..dungeon.height {
-        for x in 0..dungeon.width {
-            assert_eq!(index.sample(x, y), dungeon.sample_tile(x, y), "({x}, {y})");
+    // The floor as it is, and cut short of a whole index cell and through its rects.
+    let whole = (dungeon.width, dungeon.height);
+    for (width, height) in [whole, (whole.0 - 100, whole.1 - 40)] {
+        let index = RectIndex::new(&dungeon.rects, width, height);
+        for (x, y) in (0..height).flat_map(|y| (0..width).map(move |x| (x, y))) {
+            let scan = sample_from_rects(&dungeon.rects, x, y);
+            assert_eq!(index.sample(x, y), scan, "({x}, {y}) of {width}x{height}");
         }
     }
     Ok(())

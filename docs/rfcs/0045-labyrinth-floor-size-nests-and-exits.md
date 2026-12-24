@@ -1,6 +1,6 @@
 # RFC-0045: Tamanho dos Andares 1 e 2, Ninhos da Caverna e Saída do Labirinto (pt-BR)
 
-* **Status:** Accepted (2026-12-22)
+* **Status:** Accepted (2026-12-22; §5 em 2026-12-24)
 
 * **Amends:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §2.2 (do 1º andar só se sai descendo ou na expulsão) e §3.3 (as criaturas nascem em ninhos, não em volta de um ponto), [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §1 (a Caverna de Cristal tem 2048×2048 tiles, não 512×512)
 
@@ -12,33 +12,37 @@
 
 O exemplo do RFC-0040 dava 512×512 tiles ao 1º andar, e o primeiro manifesto o seguiu. Correndo a pé (200 ms por tile), isso se atravessa em 1 min 42 s, pouco para um andar que fica aberto por 2 h. As 24 criaturas provisórias do RFC-0033 §3.3 nasciam todas em volta de um ponto, o que faz fila de gente em vez de exploração. E nenhum RFC dizia se dá para sair do 1º andar antes da expulsão.
 
-O dono do projeto decidiu os §§1, 2 e 4 em 2026-12-22 e deixou o §3 a critério de quem implementa. O §5 é de 2026-12-24.
+O dono do projeto decidiu em 2026-12-22 quanto tempo leva atravessar o 1º andar, quantas regiões têm os andares 1 e 2 e por onde se sai do 1º, e deixou a critério de quem implementa onde as criaturas nascem. O §5 é dele também, de 2026-12-24. O que está marcado como provisório foi escolhido ao implementar e pode mudar sem outro RFC.
 
 ## Decision
 
 ### 1. O 1º andar é a Caverna de Cristal: uma região só, de 5 a 10 minutos
 
-Atravessar o andar de ponta a ponta, correndo a pé e sem obstáculos, leva **de 5 a 10 minutos**: de 1.500 a 3.000 tiles. O andar tem **2048×2048 tiles** (6 min 50 s).
+Atravessar o andar de ponta a ponta, correndo a pé e sem obstáculos, leva **de 5 a 10 minutos**: de 1.500 a 3.000 tiles. Provisório: o andar tem **2048×2048 tiles** (6 min 50 s).
 
-É uma região só. As 25 câmaras do manifesto são lugares da mesma caverna, não sub-regiões: clima, luz do dia e regras são os mesmos em todas.
+É uma região só. Provisório: as 25 câmaras do manifesto são lugares da mesma caverna, não sub-regiões, com o mesmo clima, a mesma luz do dia e as mesmas regras.
 
 Pelos túneis, da parede oeste da câmara mais a oeste à parede leste da mais a leste, foram de 2.027 a 2.629 passos nas quatro sementes medidas (6 min 45 s a 8 min 46 s). O teste `crossing_the_cavern_takes_five_to_ten_minutes` cobra a faixa. De um canto ao canto oposto, os túneis levam cerca de 11 min. Uma montaria corre no dobro da velocidade e faz tudo na metade do tempo.
 
 ### 2. O 2º andar é uma região grande com quatro sub-regiões
 
-Elas vão da **floresta** ao **deserto**. As duas do meio, o tamanho do andar e o que vive nele ainda não foram decididos. A faceta 2 tem 2304×1600 tiles no cliente, e esse é o teto enquanto o andar 2 for enviado ao cliente nela.
+Elas vão da **floresta** ao **deserto**. As duas do meio, o tamanho do andar e o que vive nele ainda não foram decididos. Limite técnico, não de design: o cliente lê a faceta 2 com 2304×1600 tiles, então o andar cabe nisso enquanto for enviado nela.
 
-### 3. As criaturas do 1º andar nascem em ninhos
+### 3. As criaturas do 1º andar nascem em ninhos (provisório)
 
 * **Quatro ninhos por espécie, no lado dela:** goblins ao norte, lobos-lâmina a leste, ghouls ao sul e gnomos a oeste, como no RFC-0040. Três ninhos ficam na borda e um, o portão, ao lado do Salão do Monumento. Um ninho é um `Space` cujo `owner_tag` é o da espécie.
 * **Nada nasce** nas quatro chegadas dos cantos, nas galerias e lagos de cristal, no Salão do Monumento ou nos túneis. As criaturas ainda podem vagar e perseguir até lá.
 * **Quando:** no início do ciclo, como manda a [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §5. Cada criatura surge num tile sorteado do seu ninho, e a que morre não volta até o ciclo seguinte.
-* **Quantas (provisório, como o resto do RFC-0033 §3.3):** 80 goblins, 60 gnomos, 48 ghouls e 40 lobos-lâmina, divididos por igual entre os ninhos da espécie. Com o Deathfiend são 229, cerca de um quinto dos 1.100 móbiles que o RFC-0018 prevê para o shard.
+* **Quantas (como o resto do RFC-0033 §3.3):** 80 goblins, 60 gnomos, 48 ghouls e 40 lobos-lâmina, divididos por igual entre os ninhos da espécie. Com o Deathfiend são 229, cerca de um quinto dos 1.100 móbiles que o RFC-0018 prevê para o shard.
 * **O Deathfiend é um só** e nasce num dos quatro ninhos grandes da borda, sorteado a cada ciclo. Saber em qual ele está é informação que se descobre, se vende ou se esconde.
 
 ### 4. Do 1º andar só se sai para baixo
 
-Antes da expulsão, a única saída do 1º andar é um portal de descida para o **2º andar**. Nenhum portal, item ou lugar leva do Labirinto de volta a Rafdonia: os portais Azul e Vermelho são só de entrada. Quem está vivo volta quando o andar em que está expulsa todos, no horário do RFC-0033 §2.2.
+À pergunta "dá para sair do 1º andar antes da expulsão?", o dono respondeu: "sim, pro 2º andar. não dá pra sair pra fora do labirinto".
+
+Antes da expulsão, a única saída do 1º andar é um portal de descida para o **2º andar**. Nenhum portal, item ou lugar leva dele de volta a Rafdonia: os portais Azul e Vermelho são só de entrada. Quem está vivo volta quando o andar em que está expulsa todos, no horário do RFC-0033 §2.2. A cidadela de uma fenda conta como parte do 1º andar: dela só se volta ao monumento (RFC-0043 §6).
+
+Provisório: o 2º andar segue a mesma regra. Para os andares de baixo, que ainda não existem, nada foi decidido.
 
 ### 5. Os mapas clássicos são só um empréstimo
 
@@ -48,7 +52,7 @@ Felucca, Trammel, Ilshenar, Malas e os outros não existem no jogo: ele terá um
 
 1. De ponta a ponta, o 1º andar leva de 5 a 10 minutos correndo a pé, em linha reta e pelos túneis de oeste a leste.
 2. Nenhuma chegada fica a 24 tiles ou menos de um ninho.
-3. Nenhum `EnterPortal` leva de uma faceta do Labirinto a Rafdonia; só `ExpelFloor` faz isso.
+3. Nenhum `EnterPortal` leva do 1º andar a Rafdonia; só `ExpelFloor` faz isso.
 
 ## Consequences
 
@@ -65,6 +69,6 @@ Felucca, Trammel, Ilshenar, Malas e os outros não existem no jogo: ele terá um
 ## Rollout
 
 1. Manifesto de 2048×2048 com 25 câmaras, 40 passagens e as chegadas nos cantos: feito com este RFC.
-2. Montar o andar sintetizado na faceta 1, no shard e nos arquivos que `--export-maps` escreve para o cliente, e pôr chegadas, monumento e descidas nele. Hoje o shard ainda não usa o manifesto.
+2. Montar o andar sintetizado na faceta 1, no shard e nos arquivos que `--export-maps` escreve para o cliente, e pôr chegadas, monumento, descidas, os veios do RFC-0044 e a cidadela nele: todos estão hoje em lugares do mapa emprestado. O shard ainda não usa o manifesto.
 3. Trocar `FLOOR1_HOME` pelos ninhos do §3 em `floor1.rs`. Depende do passo 2.
 4. Recusar no `uo-ecsr` um portal `Descent` cujo destino não seja um andar do Labirinto (invariante 3). As descidas existem desde o #331 (`floor2.rs`) e só levam ao 2º andar.
