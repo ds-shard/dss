@@ -104,6 +104,12 @@ impl Filling {
         self.0.values().all(Gap::is_closed)
     }
 
+    /// Marks `session`'s tick budget as spent, so the next `show_ground_item` defers.
+    #[cfg(test)]
+    pub(crate) fn exhaust(&mut self, session: SessionId) {
+        self.0.entry(session).or_default().sent = ITEMS_PER_TICK;
+    }
+
     /// `session` is gone.
     pub(crate) fn forget(&mut self, session: SessionId) {
         self.0.remove(&session);

@@ -246,11 +246,23 @@ impl ShardState {
     /// After `item` went into `container`: shows it (`0x25`) to every player who has the
     /// container open and may still look inside. For any other it is closed.
     pub(crate) async fn show_in_container(&mut self, container: Serial, item: Serial) {
+        self.show_in_container_except(container, item, None).await;
+    }
+
+    /// [`Self::show_in_container`], but for `except`, which knows of it already: its window
+    /// stays open on its screen even out of reach.
+    pub(crate) async fn show_in_container_except(
+        &mut self,
+        container: Serial,
+        item: Serial,
+        except: Option<SessionId>,
+    ) {
         let viewers: Vec<SessionId> = self
             .sessions
             .iter()
             .filter(|(_, state)| state.open_containers.contains(&container))
             .map(|(&session, _)| session)
+            .filter(|&session| Some(session) != except)
             .collect();
         for session in viewers {
             let gump = self
@@ -275,6 +287,30 @@ impl ShardState {
             )
             .await;
         }
+    }
+
+    /// What puts `item` back in `container` on a client that has it open: `0x25`, and `0x89` for
+    /// what a corpse wears, as in [`Self::send_corpse_clothing`].
+    pub(crate) fn contained_packets(&self, container: Serial, item: Serial) -> Vec<ServerPacket> {
+        let gump = self.world.item_graphic(container).ok().and_then(gump_of);
+        let Some(entry) = gump.and_then(|gump| self.contained_entry(item, gump)) else {
+            return Vec::new();
+        };
+        let mut packets = vec![ServerPacket::ContainerItem {
+            item: entry,
+            grid: true,
+        }];
+        let of_a_person = self.world.ground_item(container).is_ok_and(|corpse| {
+            crate::bodies::BodyKind::of(corpse.amount) == crate::bodies::BodyKind::Human
+        });
+        let clothing = self.world.corpse_clothing(container).unwrap_or_default();
+        if of_a_person && let Some(&(_, layer)) = clothing.iter().find(|&&(worn, _)| worn == item) {
+            packets.push(ServerPacket::CorpseClothing {
+                corpse: container,
+                items: vec![(layer, item)],
+            });
+        }
+        packets
     }
 
     /// After `lifter` took `item` out of `container`: removes it (`0x1D`) for every other

@@ -518,18 +518,24 @@ async fn both_players_look_into_an_offered_bag() -> Result<(), String> {
             if text == "You cannot use that while it is offered in a trade."),
         "{answer:?}"
     );
-    let mut raw = vec![0x07u8];
-    raw.extend_from_slice(&offer.potion.raw().to_be_bytes());
-    raw.extend_from_slice(&1u16.to_be_bytes());
-    offer.state.handle_lift_request(portals::BOB, &raw).await;
-    let answer = portals::sent(&mut offer.rx);
-    assert!(
-        matches!(
-            answer.as_slice(),
-            [(portals::BOB, ServerPacket::LiftReject { .. })]
-        ),
-        "{answer:?}"
-    );
+    // His client puts back what he may not take (issue #318): the bag in the trade window, and
+    // the potion in its pouch.
+    for (item, put_back) in [(offer.bag, None), (offer.potion, Some(offer.pouch))] {
+        let mut raw = vec![0x07u8];
+        raw.extend_from_slice(&item.raw().to_be_bytes());
+        raw.extend_from_slice(&1u16.to_be_bytes());
+        offer.state.handle_lift_request(portals::BOB, &raw).await;
+        let answer = portals::sent(&mut offer.rx);
+        let shown = match answer.as_slice() {
+            [(portals::BOB, ServerPacket::LiftReject { .. })] => None,
+            [
+                (portals::BOB, ServerPacket::LiftReject { .. }),
+                (portals::BOB, ServerPacket::ContainerItem { item: shown, .. }),
+            ] if shown.serial == item => Some(shown.container),
+            _ => return Err(format!("{item}: {answer:?}")),
+        };
+        assert_eq!(shown, put_back, "{item}");
+    }
     let bob = offer.state.session_to_serial[&portals::BOB];
     let ring = put_in(&mut offer.state, offer.bob_pack, "Ring", 0x108A, 1)?;
     portals::run(
