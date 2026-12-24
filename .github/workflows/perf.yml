@@ -15,7 +15,7 @@ on:
         required: false
         default: ""
       scenarios:
-        description: "Scenarios, separated by spaces (smoke, town, items, shard)"
+        description: "Scenarios, separated by spaces (smoke, town, items, shard, rafdonia-portal)"
         required: false
         default: "smoke town"
       repeat:

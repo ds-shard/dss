@@ -1,14 +1,15 @@
-//! Parties (RFC-0030 §3): players who invite each other, talk on the party line and see each
-//! other's real health.
+//! Parties (RFC-0030 §3): players who invite each other, talk on the party line, see each
+//! other's real health, stamina and mana, and may let the others loot their corpse.
 //!
 //! A party is the shard's, as an open trade is: nothing saves or logs it, and a player who logs
 //! out leaves it. The leader is the player who invited the others; only it adds or removes
 //! members, and a party whose leader leaves, or that is down to one member, disbands. The rules
-//! and the lines players read follow ModernUO's `Party`, without loot rights.
+//! and the lines players read follow ModernUO's `Party`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use tracing::debug;
+use uo_ecsr::Vitals;
 use uo_net::SessionId;
 use uo_protocol::{PartyRequest, ServerPacket, TargetFlags};
 use uo_types::Serial;
@@ -39,9 +40,11 @@ const LAST_LEFT: &str = "The last person has left the party...";
 const REMOVED_YOU: &str = "You have been removed from the party.";
 const REMOVED_ONE: &str = "A player has been removed from your party.";
 const NOT_IN_PARTY: &str = "You are not in a party.";
+const MAY_LOOT: &str = "You have chosen to allow your party to loot your corpse.";
+const MAY_NOT_LOOT: &str = "You have chosen to prevent your party from looting your corpse.";
 
 /// A party: its leader first, then the members in the order they joined.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Party {
     members: Vec<Serial>,
 }
@@ -60,6 +63,10 @@ pub(crate) struct Parties {
     next: u32,
     /// Each invited player's invitation; a player has at most one.
     invites: BTreeMap<Serial, Invite>,
+    /// The players who let their party loot their corpse. Nobody does until it says so, and the
+    /// choice holds from party to party until the player leaves the game: dss-client remembers
+    /// it so and tells only of a change (`PartyManager.CanLoot`, `PartyGump.OnButtonClick`).
+    lootable: BTreeSet<Serial>,
 }
 
 impl Parties {
@@ -74,6 +81,11 @@ impl Parties {
     /// Whether `a` and `b` are two members of one party.
     pub(crate) fn together(&self, a: Serial, b: Serial) -> bool {
         a != b && self.of(a).is_some_and(|id| self.of(b) == Some(id))
+    }
+
+    /// Whether `looter` is in the party of `owner`, who lets it loot its corpse.
+    pub(crate) fn may_loot(&self, owner: Serial, looter: Serial) -> bool {
+        self.lootable.contains(&owner) && self.together(owner, looter)
     }
 
     /// Members of the party led by `leader` plus the players it invited.
@@ -164,7 +176,18 @@ impl ShardState {
                 }
             }
             PartyRequest::CanLoot(can) => {
-                debug!(?session, can, "party loot rights ignored");
+                if self.parties.of(mobile).is_none() {
+                    self.system_message(session, NOT_IN_PARTY).await;
+                    return;
+                }
+                let line = if can {
+                    self.parties.lootable.insert(mobile);
+                    MAY_LOOT
+                } else {
+                    self.parties.lootable.remove(&mobile);
+                    MAY_NOT_LOOT
+                };
+                self.system_message(session, line).await;
             }
             PartyRequest::Accept(leader) => self.accept_invite(mobile, leader).await,
             PartyRequest::Decline(leader) => self.decline_invite(mobile, leader).await,
@@ -301,7 +324,40 @@ impl ShardState {
         debug!(%mobile, %leader, "joined a party");
     }
 
-    /// `0x11` of a party member with its real hits, wherever it is (shared health bars).
+    /// Who is shown the stamina and mana of `mobile`: its own player and its party, wherever
+    /// they are.
+    fn sessions_sharing(&self, mobile: Serial) -> Vec<SessionId> {
+        match self.parties.of(mobile) {
+            Some(id) => self.sessions_of(&self.parties.parties[&id].members),
+            None => self.sessions_of(&[mobile]),
+        }
+    }
+
+    /// `0xA3`: the stamina of `mobile` after it changed, to its own player and its party.
+    pub(crate) async fn announce_stamina(&self, mobile: Serial) {
+        let vitals = self.world.vitals_of(mobile).unwrap_or_default();
+        for session in self.sessions_sharing(mobile) {
+            self.send_packet(session, stamina(mobile, &vitals)).await;
+        }
+    }
+
+    /// `0xA2`: the mana of `mobile` after it changed, to its own player and its party.
+    pub(crate) async fn announce_mana(&self, mobile: Serial) {
+        let vitals = self.world.vitals_of(mobile).unwrap_or_default();
+        for session in self.sessions_sharing(mobile) {
+            self.send_packet(session, mana(mobile, &vitals)).await;
+        }
+    }
+
+    /// `0xA3` and `0xA2` of a party member, which a `0x11` of someone else does not carry.
+    pub(crate) async fn send_party_pools(&self, session: SessionId, member: Serial) {
+        let vitals = self.world.vitals_of(member).unwrap_or_default();
+        self.send_packet(session, stamina(member, &vitals)).await;
+        self.send_packet(session, mana(member, &vitals)).await;
+    }
+
+    /// `0x11` of a party member with its real hits, then its stamina and mana, wherever it is
+    /// (shared health bars).
     async fn send_party_status(&mut self, session: SessionId, member: Serial) {
         let (Ok(seen), Ok(vitals)) = (
             self.world.mobile_snapshot(member),
@@ -321,6 +377,7 @@ impl ShardState {
             },
         )
         .await;
+        self.send_party_pools(session, member).await;
     }
 
     /// `mobile` declines `leader`'s invitation, or lets it run out.
@@ -345,6 +402,12 @@ impl ShardState {
         if let Some(&to) = self.serial_to_session.get(&mobile) {
             self.system_message(to, DECLINED).await;
         }
+    }
+
+    /// `mobile` leaves the game, its party and what it let the party do.
+    pub(crate) async fn leave_party_for_good(&mut self, mobile: Serial) {
+        self.parties.lootable.remove(&mobile);
+        self.leave_party(mobile).await;
     }
 
     /// `mobile` leaves its party, or is removed by the leader. The leader leaving, or a party
@@ -428,6 +491,24 @@ impl ShardState {
     }
 }
 
+/// `0xA3` of `mobile`.
+fn stamina(mobile: Serial, vitals: &Vitals) -> ServerPacket {
+    ServerPacket::UpdateStamina {
+        serial: mobile,
+        stam_max: vitals.stam_max,
+        stam: vitals.stam,
+    }
+}
+
+/// `0xA2` of `mobile`.
+fn mana(mobile: Serial, vitals: &Vitals) -> ServerPacket {
+    ServerPacket::UpdateMana {
+        serial: mobile,
+        mana_max: vitals.mana_max,
+        mana: vitals.mana,
+    }
+}
+
 /// A party message as it goes out: trimmed, at most [`MAX_TEXT`] characters, `None` if empty.
 fn party_text(text: &str) -> Option<String> {
     let text: String = text.trim().chars().take(MAX_TEXT).collect();
@@ -448,6 +529,7 @@ mod tests {
                 members: vec![ann, bob],
             },
         );
+        parties.lootable.extend([ann]);
         parties.invites.insert(
             cid,
             Invite {
@@ -461,6 +543,9 @@ mod tests {
             "an invitation is not a membership"
         );
         assert!(!parties.together(ann, ann));
+        assert!(parties.may_loot(ann, bob), "Ann lets her party");
+        assert!(!parties.may_loot(bob, ann), "Bob does not");
+        assert!(!parties.may_loot(ann, cid), "Cid is not in it yet");
         assert_eq!(parties.size_with_invites(ann), 3);
         assert_eq!(parties.size_with_invites(cid), 1);
     }

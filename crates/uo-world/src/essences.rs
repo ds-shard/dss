@@ -342,6 +342,7 @@ impl ShardState {
         };
         let props = self.world.essence_props(cast.essence);
         let caster_hits_before = self.world.vitals_of(explorer).map(|v| v.hits).unwrap_or(0);
+        let caster_stam_before = self.world.vitals_of(explorer).map(|v| v.stam).unwrap_or(0);
         let target_before = cast.target.and_then(|t| self.world.mobile_snapshot(t).ok());
         let target_hits_before = cast
             .target
@@ -443,6 +444,11 @@ impl ShardState {
         // `0x11`: the hits and stamina a heal or a recoil changed.
         if let Some(&session) = self.serial_to_session.get(&explorer) {
             self.send_status(session, explorer, explorer).await;
+        }
+        // `0xA3`: its party, which that `0x11` does not reach.
+        let caster_stam_after = self.world.vitals_of(explorer).map(|v| v.stam).unwrap_or(0);
+        if caster_stam_after != caster_stam_before {
+            self.announce_stamina(explorer).await;
         }
 
         if let (Some(target), Some(struck)) = (cast.target, target_before.as_ref()) {

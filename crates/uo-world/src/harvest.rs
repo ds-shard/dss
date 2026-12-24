@@ -299,6 +299,8 @@ pub(crate) struct Work {
     pub facet: Facet,
     /// The tile.
     pub pos: Point3D,
+    /// The vein a cycle laid (`lodes.rs`), or `None` when the units come from the tile's bank.
+    pub vein: Option<Serial>,
     /// The tick it is done.
     pub done_at: u64,
 }
@@ -502,6 +504,7 @@ impl ShardState {
             .or_else(|| tester_box::builtin_type(item_type))
             .or_else(|| crate::fragment::builtin_type(item_type))
             .or_else(|| crate::rift::builtin_type(item_type))
+            .or_else(|| crate::lodes::builtin_type(item_type))
             .or_else(|| crate::catalog::builtin_type(item_type))
         else {
             return false;
@@ -607,8 +610,29 @@ impl ShardState {
         Some(Tile::Static(graphic))
     }
 
-    /// The player picked where to gather with `tool`: the tile must give `resource`, lie
-    /// within reach and its bank hold enough. Then the swing starts and the work is timed.
+    /// Where the laid vein `item` lies in `facet`, if a tool that gathers `resource` digs it.
+    fn picked_vein(&self, resource: Resource, facet: Facet, item: Serial) -> Option<Point3D> {
+        let (_, there, pos) = self.vein(item)?;
+        (resource == Resource::Ore && there == facet).then_some(pos)
+    }
+
+    /// Units left at `pos` in `facet`: in the laid `vein`, or without one in the tile's bank.
+    fn units_left(
+        &mut self,
+        resource: Resource,
+        facet: Facet,
+        pos: Point3D,
+        vein: Option<Serial>,
+    ) -> u16 {
+        match vein {
+            Some(vein) => self.world.amount_of(vein).unwrap_or(0),
+            None => self.harvesting.available(resource, facet, pos, self.tick),
+        }
+    }
+
+    /// The player picked where to gather with `tool`: the tile must give `resource`, or be a
+    /// laid vein's, lie within reach and hold enough. Then the swing starts and the work is
+    /// timed.
     pub(crate) async fn harvest_target(
         &mut self,
         session: SessionId,
@@ -626,27 +650,27 @@ impl ShardState {
         let Ok(me) = self.world.mobile_snapshot(own) else {
             return;
         };
-        let Picked::Ground { pos, graphic } = picked else {
+        let (spot, vein) = match picked {
+            Picked::Ground { pos, graphic } => {
+                let tile = self.picked_tile(me.facet, pos, graphic);
+                let island_rock = |tile| {
+                    resource == Resource::Ore
+                        && crate::veins::island_rock(&self.config, me.facet, tile)
+                };
+                let given = tile.is_some_and(|tile| gives(resource, tile) || island_rock(tile));
+                (given.then_some(pos), None)
+            }
+            Picked::Object(item) => (self.picked_vein(resource, me.facet, item), Some(item)),
+        };
+        let Some(pos) = spot else {
             self.tell(session, def.bad_target).await;
             return;
         };
-        let tile = self.picked_tile(me.facet, pos, graphic);
-        let island_rock = |tile| {
-            resource == Resource::Ore && crate::veins::island_rock(&self.config, me.facet, tile)
-        };
-        if !tile.is_some_and(|tile| gives(resource, tile) || island_rock(tile)) {
-            self.tell(session, def.bad_target).await;
-            return;
-        }
         if !near(&me, me.facet, pos, def.max_range) {
             self.tell(session, "That is too far away.").await;
             return;
         }
-        if self
-            .harvesting
-            .available(resource, me.facet, pos, self.tick)
-            < def.per_harvest
-        {
+        if self.units_left(resource, me.facet, pos, vein) < def.per_harvest {
             self.tell(session, def.none_here).await;
             return;
         }
@@ -661,6 +685,7 @@ impl ShardState {
                 resource,
                 facet: me.facet,
                 pos,
+                vein,
                 done_at: self.tick.saturating_add(HARVEST_DELAY_TICKS),
             },
         );
@@ -677,9 +702,9 @@ impl ShardState {
     }
 
     /// Finishes the harvests done this tick: the player must be alive, still have its tool,
-    /// stand within reach of the tile, and the bank still hold enough. Then the skill is
-    /// checked (and may gain); on success the units join a matching stack in the backpack, or
-    /// make a new one, through `Gather`, and the bank gives them up.
+    /// stand within reach of the tile, and the bank or the laid vein still hold enough. Then the
+    /// skill is checked (and may gain); on success the units join a matching stack in the
+    /// backpack, or make a new one, through `Gather`, and the bank or the vein gives them up.
     pub(crate) async fn run_harvests(&mut self) {
         let tick = self.tick;
         for (own, work) in self.harvesting.due(tick) {
@@ -689,6 +714,9 @@ impl ShardState {
                 Finished::MovedAway => def.moved_away,
                 Finished::Taken => def.taken,
                 Finished::Failed => def.fail,
+                Finished::PackFull if work.vein.is_some() => {
+                    "Your backpack is full, so the ore stays in the vein."
+                }
                 Finished::PackFull => def.pack_full,
                 Finished::Gathered(None) => def.success,
                 Finished::Gathered(Some(metal)) => {
@@ -721,17 +749,18 @@ impl ShardState {
             return Finished::MovedAway;
         }
         let tick = self.tick;
-        if self
-            .harvesting
-            .available(work.resource, work.facet, work.pos, tick)
-            < def.per_harvest
-        {
+        if self.units_left(work.resource, work.facet, work.pos, work.vein) < def.per_harvest {
             return Finished::Taken;
         }
         let metal = match work.resource {
             Resource::Ore => {
-                let (_, _, bx, by) = key(work.resource, work.facet, work.pos);
-                let vein = crate::veins::vein_metal(&self.config, work.facet, (bx, by));
+                let vein = match work.vein {
+                    Some(vein) => self.vein(vein).map(|(tier, ..)| tier),
+                    None => {
+                        let (_, _, bx, by) = key(work.resource, work.facet, work.pos);
+                        crate::veins::vein_metal(&self.config, work.facet, (bx, by))
+                    }
+                };
                 crate::veins::dug_metal(vein, self.skill_base(own, def.skill))
             }
             Resource::Wood => None,
@@ -760,6 +789,12 @@ impl ShardState {
         let gump = containers::gump_of(containers::BACKPACK);
         let spot = Serial::new(own.raw() ^ (tick as u32));
         let at = gump.map_or(Point3D::new(44, 65, 0), |gump| gump.default_spot(spot));
+        // The laid vein first: if it gives nothing up, nothing is gathered.
+        if let Some(vein) = work.vein
+            && !self.consume(own, vein).await
+        {
+            return Finished::Gone;
+        }
         let gathered = self.apply_command(GameCommand::Gather {
             mobile: own,
             item_type: item_type.to_string(),
@@ -771,8 +806,10 @@ impl ShardState {
         let Ok(Some(stack)) = gathered else {
             return Finished::Gone;
         };
-        self.harvesting
-            .take(work.resource, work.facet, work.pos, def.per_harvest, tick);
+        if work.vein.is_none() {
+            self.harvesting
+                .take(work.resource, work.facet, work.pos, def.per_harvest, tick);
+        }
         self.show_in_container(pack, stack).await;
         if let Some(&session) = self.serial_to_session.get(&own) {
             self.send_status(session, own, own).await;

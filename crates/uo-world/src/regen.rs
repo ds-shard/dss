@@ -19,7 +19,6 @@
 use std::collections::BTreeMap;
 
 use uo_ecsr::{EcsrWorld, GameCommand};
-use uo_protocol::ServerPacket;
 use uo_types::Serial;
 
 use crate::state::ShardState;
@@ -207,7 +206,7 @@ fn mana_period(world: &EcsrWorld, mobile: Serial) -> u64 {
 impl ShardState {
     /// Gives back the hits, stamina and mana due this tick (RFC-0023 §10) through `Regenerate`
     /// commands, and shows them: `0xA1` to everyone who sees a mobile whose hits rose, `0xA3`
-    /// and `0xA2` to its own player for stamina and mana.
+    /// and `0xA2` to its own player and its party for stamina and mana.
     pub(crate) async fn run_regen(&mut self) {
         let gains = self.regen.due(&self.world, self.tick);
         for gain in gains {
@@ -233,31 +232,11 @@ impl ShardState {
             {
                 self.announce_hits(&snapshot).await;
             }
-            let Some(&session) = self.serial_to_session.get(&mobile) else {
-                continue;
-            };
-            let vitals = self.world.vitals_of(mobile).unwrap_or_default();
             if stam > 0 {
-                self.send_packet(
-                    session,
-                    ServerPacket::UpdateStamina {
-                        serial: mobile,
-                        stam_max: vitals.stam_max,
-                        stam: vitals.stam,
-                    },
-                )
-                .await;
+                self.announce_stamina(mobile).await;
             }
             if mana > 0 {
-                self.send_packet(
-                    session,
-                    ServerPacket::UpdateMana {
-                        serial: mobile,
-                        mana_max: vitals.mana_max,
-                        mana: vitals.mana,
-                    },
-                )
-                .await;
+                self.announce_mana(mobile).await;
             }
         }
     }

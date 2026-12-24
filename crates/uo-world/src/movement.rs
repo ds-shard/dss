@@ -91,7 +91,7 @@ impl ShardState {
                 })
                 .is_ok()
         {
-            self.send_stamina(session, serial).await;
+            self.announce_stamina(serial).await;
         }
 
         match self.world.mobile_snapshot(serial) {
@@ -338,22 +338,6 @@ impl ShardState {
         let strength = self.world.stats_of(mobile).ok().flatten()?.str_val;
         let carried = weight::carried(&self.world, mobile);
         weight::overload_loss(carried.weight, weight::weight_max(strength), running)
-    }
-
-    /// `0xA3`: the player's own stamina, after it changed.
-    pub(crate) async fn send_stamina(&mut self, session: SessionId, mobile: Serial) {
-        let Ok(vitals) = self.world.vitals_of(mobile) else {
-            return;
-        };
-        self.send_packet(
-            session,
-            ServerPacket::UpdateStamina {
-                serial: mobile,
-                stam_max: vitals.stam_max,
-                stam: vitals.stam,
-            },
-        )
-        .await;
     }
 
     pub(crate) async fn reject_move(&mut self, session: SessionId, serial: Serial, sequence: u8) {

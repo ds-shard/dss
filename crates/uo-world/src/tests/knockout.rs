@@ -44,7 +44,7 @@ fn sent(rx: &mut mpsc::Receiver<NetCommand>) -> Vec<ServerPacket> {
 }
 
 /// Re-runs what `state` logged since its last checkpoint: the same world, no divergence.
-fn replays(state: &ShardState) -> Result<(), String> {
+pub(super) fn replays(state: &ShardState) -> Result<(), String> {
     let db = state.db.as_ref().ok_or("a database")?;
     let source = db.load_replay().map_err(|e| e.to_string())?;
     let rules = CommandRules {
@@ -687,69 +687,33 @@ async fn healer(
     Ok((healer, bandages))
 }
 
-/// #300: no bandage is finished by or on someone knocked out, and none is wasted on one.
+/// #300: whoever falls drops the bandage it was applying, on itself or on another, and hears so
+/// at once.
 #[tokio::test]
-async fn no_bandage_heals_by_or_on_the_fallen() -> Result<(), String> {
-    let (mut state, mut rx) = heard_shard(true)?;
-    let (of_ann, of_bob) = (SessionId(7), SessionId(8));
-    let (ann, _) = healer(&mut state, of_ann, "Ann").await?;
-    let (bob, bandages) = healer(&mut state, of_bob, "Bob").await?;
-    state.enlist_explorer(ann);
-    let hits = |state: &ShardState, mobile| state.world.vitals_of(mobile).map_or(0, |v| v.hits);
-    fell_with_hits(&mut state, ann, bob, 5)?;
-    state.world.set_hits(bob, 5).map_err(|e| e.to_string())?;
-
-    let unfinished = "You were unable to finish your work before you were knocked out.";
-    for (healer, patient, words) in [
-        (ann, ann, unfinished),
-        (ann, bob, unfinished),
-        (bob, ann, crate::uses::NO_BANDAGE_FOR_THE_FALLEN),
-    ] {
+async fn whoever_falls_finishes_no_bandage() -> Result<(), String> {
+    for on_itself in [true, false] {
+        let (mut state, mut rx) = heard_shard(true)?;
+        let (ann, _) = healer(&mut state, SessionId(7), "Ann").await?;
+        let (bob, _) = healer(&mut state, SessionId(8), "Bob").await?;
+        state.enlist_explorer(ann);
+        let hits = |state: &ShardState, mobile| state.world.vitals_of(mobile).map_or(0, |v| v.hits);
+        state.world.set_hits(bob, 5).map_err(|e| e.to_string())?;
+        let patient = if on_itself { ann } else { bob };
+        let done = state.bandaging.begin(ann, patient, None, 50, state.tick);
+        state.world.poison(ann, 0).map_err(|e| e.to_string())?;
+        let left = hits(&state, ann);
         sent(&mut rx);
-        state.tick = state.bandaging.begin(healer, patient, 50, state.tick);
+        state.poison_pulse(ann, left, None, false).await;
+        assert!(state.world.downed(ann).is_some());
+        assert!(state.bandaging.is_idle(), "the bandage is dropped");
+        assert!(said(
+            &sent(&mut rx),
+            "You were unable to finish your work before you were knocked out."
+        ));
+        state.tick = done;
         state.run_bandages().await;
-        assert!(state.bandaging.is_idle(), "the bandage is done with");
-        assert_eq!((hits(&state, ann), hits(&state, bob)), (5, 5), "{words}");
-        assert!(said(&sent(&mut rx), words), "{words}");
+        assert_eq!((hits(&state, ann), hits(&state, bob)), (0, 5));
     }
-
-    // Bob picks her with the cursor: told so, and the bandage stays in his pack.
-    state.handle_double_click(of_bob, bandages, false).await;
-    let cursor = sent(&mut rx)
-        .iter()
-        .find_map(|packet| match packet {
-            ServerPacket::TargetCursor { cursor, .. } => Some(*cursor),
-            _ => None,
-        })
-        .ok_or("a target cursor")?;
-    let pick = ClientPacket::TargetResponse {
-        cursor_type: uo_protocol::TARGET_OBJECT,
-        cursor,
-        flags: 2,
-        serial: ann,
-        x: 0,
-        y: 0,
-        z: 0,
-        graphic: 0,
-    };
-    state.handle_target_response(of_bob, pick).await;
-    assert!(state.bandaging.is_idle(), "no work begins");
-    assert_eq!(
-        state.world.amount_of(bandages),
-        Ok(crate::uses::STARTER_BANDAGES)
-    );
-    assert!(said(&sent(&mut rx), crate::uses::NO_BANDAGE_FOR_THE_FALLEN));
-
-    // On her feet, the same bandage heals her.
-    state
-        .apply_command(GameCommand::ReviveDowned {
-            mobile: ann,
-            rescuer: bob,
-        })
-        .map_err(|e| format!("{e:?}"))?;
-    state.tick = state.bandaging.begin(bob, ann, 50, state.tick);
-    state.run_bandages().await;
-    assert!(hits(&state, ann) > 5, "a grandmaster never fails");
     Ok(())
 }
 
@@ -828,14 +792,14 @@ async fn a_swing_at_someone_who_just_fell_is_no_attack() -> Result<(), String> {
     replays(&state)
 }
 
-/// Knocks `mobile` out with no blow, until long after the test.
+/// Knocks `mobile` out with no blow, until long after the test and the cycle it plays in.
 fn floor(state: &mut ShardState, mobile: Serial) -> Result<(), String> {
     portals::run(
         state,
         GameCommand::KnockoutMobile {
             mobile,
             attacker: None,
-            wake_tick: state.tick + 100_000,
+            wake_tick: state.tick + 10 * uo_ecsr::FLOOR1_EXPULSION_TICKS,
         },
     )?;
     Ok(())
@@ -966,7 +930,6 @@ async fn the_fallen_do_nothing_of_their_own_will() -> Result<(), String> {
             rider: ann,
             mount: horse,
         },
-        GameCommand::Dismount { rider: ann },
         GameCommand::ReleasePet {
             master: ann,
             pet: horse,
@@ -989,6 +952,10 @@ async fn the_fallen_do_nothing_of_their_own_will() -> Result<(), String> {
         state
             .apply_command(deed.clone())
             .map_err(|e| format!("{deed:?} on her feet: {e:?}"))?;
+        if matches!(deed, GameCommand::Mount { .. }) {
+            // The shard takes a rider off too, so this one is refused where the player asks.
+            portals::run(&mut state, GameCommand::Dismount { rider: ann })?;
+        }
     }
     state.run_tick(0.05).await;
     replays(&state)
@@ -1174,6 +1141,7 @@ async fn a_fall_ends_what_the_fallen_was_doing() -> Result<(), String> {
         resource: crate::harvest::Resource::Ore,
         facet,
         pos,
+        vein: None,
         done_at: state.tick + 50,
     };
     state.harvesting.begin(ann, digging);
@@ -1246,4 +1214,219 @@ async fn a_pet_sent_after_the_fallen_is_no_attack() -> Result<(), String> {
     assert!(state.law.is_criminal(bob, state.tick));
     state.run_tick(0.05).await;
     replays(&state)
+}
+
+/// Someone knocked out neither loads, unloads nor opens its pack animal (RFC-0033 §1). Thrown
+/// out with the floor, it is still down, and the animal that follows it comes along.
+#[tokio::test]
+async fn the_fallen_do_not_load_their_pack_animal() -> Result<(), String> {
+    use crate::knockout::KNOCKED_OUT;
+
+    let (mut state, mut rx, ann, bob) = portals::plaza().await?;
+    portals::both_below(&mut state, ann, bob)?;
+    state.run_tick(0.05).await;
+    state.ensure_backpack(ann);
+    let (own_pack, _) = state.backpack_of(ann).ok_or("Ann's pack")?;
+    let hat = trade::put_in(&mut state, own_pack, "Hat", 0x1718, 1)?;
+    let here = state
+        .world
+        .mobile_snapshot(ann)
+        .map_err(|e| e.to_string())?;
+    let horse = GameCommand::SpawnCreature {
+        name: "a pack horse".to_string(),
+        body: 0x0123,
+        hue: 0,
+        facet: here.facet,
+        at: here.pos,
+        home: here.pos,
+        range: 0,
+        temper: Temper::Calm,
+        stats: None,
+    };
+    let mut tamed = Vec::new();
+    for _ in 0..2 {
+        let horse = portals::run(&mut state, horse.clone())?.ok_or("a pack horse")?;
+        let tame = GameCommand::Tame {
+            tamer: ann,
+            creature: horse,
+        };
+        portals::run(&mut state, tame)?;
+        tamed.push(horse);
+    }
+    let (horse, without_pack) = (tamed[0], tamed[1]);
+    let pack = state.pack_of(horse).ok_or("its pack")?;
+    let bread = trade::put_in(&mut state, pack, "Bread", 0x103B, 9)?;
+    let raw = |packet_id: u8, item: Serial, rest: &[u8]| {
+        let mut raw = vec![packet_id];
+        raw.extend(item.raw().to_be_bytes());
+        raw.extend(rest);
+        ClientPacket::Unknown { packet_id, raw }
+    };
+    let mut onto_horse = vec![0xFF, 0xFF, 0xFF, 0xFF, 0, 0];
+    onto_horse.extend(horse.raw().to_be_bytes());
+    let load = raw(0x08, hat, &onto_horse);
+    let version = ClientVersion::default();
+
+    // She falls with the hat in her hand.
+    let lift = GameCommand::LiftItem {
+        mobile: ann,
+        item: hat,
+        amount: None,
+    };
+    portals::run(&mut state, lift)?;
+    floor(&mut state, ann)?;
+    for (packet, what) in [(load, "load"), (raw(0x07, bread, &[0, 1]), "unload")] {
+        sent(&mut rx);
+        state.handle_packet(portals::ANN, version, packet).await;
+        assert!(said(&sent(&mut rx), KNOCKED_OUT), "{what}");
+        assert_eq!(state.world.held_item(ann), None, "{what}");
+        assert_eq!(state.world.items_in_container(pack), Ok(vec![bread]));
+    }
+    // Opening the pack of the other would also make it one. The pack itself is on her screen
+    // when she opened it before she fell.
+    for clicked in [horse, without_pack, pack] {
+        let look = ClientPacket::DoubleClick {
+            serial: clicked,
+            paperdoll: false,
+        };
+        let before = state.world.snapshot();
+        state.handle_packet(portals::ANN, version, look).await;
+        let packets = sent(&mut rx);
+        assert!(clicked == pack || said(&packets, KNOCKED_OUT));
+        let opened = |packet: &ServerPacket| matches!(packet, ServerPacket::OpenContainer { .. });
+        assert!(!packets.iter().any(opened));
+        assert_eq!(state.world.snapshot(), before);
+    }
+
+    state.run_tick(0.05).await;
+    portals::expel(&mut state).await?;
+    let (above, _) = state.config.spawn;
+    for mobile in [ann, horse] {
+        let seen = state.world.mobile_snapshot(mobile);
+        assert_eq!(seen.map(|seen| seen.facet), Ok(above));
+    }
+    assert!(
+        state.world.downed(ann).is_some(),
+        "the way out heals nobody"
+    );
+    replays(&state)
+}
+
+/// A guest who leaves while knocked out on its mount is taken off it as any other: whoever is
+/// near sees the horse at once (RFC-0032 §4). It could not get off by itself.
+#[tokio::test]
+async fn a_fallen_guest_leaves_its_mount_in_view() -> Result<(), String> {
+    let (mut state, mut rx, ann, _) = portals::plaza().await?;
+    state.sessions.entry(portals::ANN).or_default().account = None;
+    let (_, at) = state.config.spawn;
+    let horse = spawn(&mut state, "a horse", at)?;
+    state
+        .world
+        .set_body(horse, 0x00C8, 0)
+        .map_err(|e| e.to_string())?;
+    let tame = GameCommand::Tame {
+        tamer: ann,
+        creature: horse,
+    };
+    portals::run(&mut state, tame)?;
+    let mount = GameCommand::Mount {
+        rider: ann,
+        mount: horse,
+    };
+    portals::run(&mut state, mount)?;
+    floor(&mut state, ann)?;
+    let off = ClientPacket::DoubleClick {
+        serial: ann,
+        paperdoll: false,
+    };
+    let version = ClientVersion::default();
+    state.handle_packet(portals::ANN, version, off).await;
+    assert!(said(&sent(&mut rx), crate::knockout::KNOCKED_OUT));
+    assert_eq!(state.world.mount_of(ann), Some(horse), "not by herself");
+
+    state.handle_disconnect(portals::ANN).await;
+    assert!(!state.world.contains(ann), "a guest goes with its session");
+    let shown = portals::sent(&mut rx).into_iter().any(|(to, packet)| {
+        to == portals::BOB
+            && matches!(packet, ServerPacket::MobileIncoming { serial, .. } if serial == horse)
+    });
+    assert!(shown, "Bob sees the horse");
+    Ok(())
+}
+
+/// What someone holds on its cursor as it falls is never lost nor doubled, however the fall
+/// ends: a rescue and an execution that takes a charge leave it in hand, logging out puts it
+/// back where it was, and an execution for good leaves it in the corpse with the rest.
+#[tokio::test]
+async fn what_the_fallen_holds_is_neither_lost_nor_doubled() -> Result<(), String> {
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum End {
+        Rescued,
+        LosesACharge,
+        LogsOut,
+        ForGood,
+    }
+    for end in [End::Rescued, End::LosesACharge, End::LogsOut, End::ForGood] {
+        let (mut state, _rx, ann, bob) = portals::plaza().await?;
+        state.ensure_backpack(ann);
+        let (pack, _) = state.backpack_of(ann).ok_or("Ann's pack")?;
+        let bread = trade::put_in(&mut state, pack, "Bread", 0x103B, 9)?;
+        let lift = GameCommand::LiftItem {
+            mobile: ann,
+            item: bread,
+            amount: Some(4),
+        };
+        portals::run(&mut state, lift)?;
+        if end == End::ForGood {
+            let charges = state.world.explorer_progress(ann);
+            for _ in 1..charges.map_err(|e| e.to_string())?.knockout_charges {
+                floor(&mut state, ann)?;
+                let revive = GameCommand::ReviveDowned {
+                    mobile: ann,
+                    rescuer: bob,
+                };
+                portals::run(&mut state, revive)?;
+            }
+        }
+        floor(&mut state, ann)?;
+        assert_eq!(state.world.held_item(ann), Some(bread), "{end:?}: in hand");
+        let execute = GameCommand::ExecuteDowned {
+            attacker: bob,
+            victim: ann,
+        };
+        let holder = match end {
+            End::Rescued => {
+                raise(&mut state, ann, bob)?;
+                None
+            }
+            End::LosesACharge => portals::run(&mut state, execute)?,
+            End::LogsOut => {
+                state.handle_disconnect(portals::ANN).await;
+                Some(pack)
+            }
+            End::ForGood => {
+                let corpse = portals::run(&mut state, execute)?;
+                assert!(state.world.permadead(ann).is_some());
+                corpse
+            }
+        };
+        match holder {
+            None => assert_eq!(state.world.held_item(ann), Some(bread), "{end:?}"),
+            Some(holder) => {
+                assert_eq!(state.world.held_item(ann), None, "{end:?}");
+                let lies = state.world.contained_item(bread).map(|item| item.container);
+                assert_eq!(lies, Ok(holder), "{end:?}");
+            }
+        }
+        // Four in hand and five left behind, before and after.
+        let piles = state.world.snapshot().entities.into_iter();
+        let units: u32 = piles
+            .filter(|entity| state.world.item_graphic(entity.serial) == Ok(0x103B))
+            .map(|entity| u32::from(state.world.amount_of(entity.serial).unwrap_or(0)))
+            .sum();
+        assert_eq!(units, 9, "{end:?}");
+        state.run_tick(0.05).await;
+        replays(&state).map_err(|e| format!("{end:?}: {e}"))?;
+    }
+    Ok(())
 }

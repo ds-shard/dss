@@ -641,7 +641,7 @@ async fn whoever_an_essence_strikes_recovers_and_a_creature_fights_back() -> Res
 #[tokio::test]
 async fn an_essence_cast_slips_bandages_and_ends_hiding() -> Result<(), String> {
     let (mut state, ann, bob) = ann_casting_at_bob().await?;
-    state.bandaging.begin(bob, bob, 50, state.tick);
+    state.bandaging.begin(bob, bob, None, 50, state.tick);
     state
         .apply_command(GameCommand::Hide {
             mobile: ann,
@@ -725,6 +725,26 @@ async fn a_blue_essence_cure_clears_the_poisoned_bar() -> Result<(), String> {
         )),
         "and shown so"
     );
+    Ok(())
+}
+
+/// The caster reads its stamina off its status bar (`0x11`); its party has only `0xA3`.
+#[tokio::test]
+async fn a_party_is_shown_the_stamina_a_blue_essence_gives_back() -> Result<(), String> {
+    let (mut state, mut rx, ann, bob) = duel(uo_ecsr::EssenceColor::Blue).await?;
+    super::rescue::joins(&mut state, ann, SessionId(43), bob).await;
+    let tired = state.world.tire(ann, 5).map_err(|e| e.to_string())?.stam;
+    sent(&mut rx);
+    cast_essence(&mut state, ann).await;
+    let now = state.world.vitals_of(ann).map_err(|e| e.to_string())?;
+    assert!(now.stam > tired, "it gives stamina back");
+    let to_bob = ServerPacket::UpdateStamina {
+        serial: ann,
+        stam_max: now.stam_max,
+        stam: now.stam,
+    };
+    let shown = super::portals::sent(&mut rx);
+    assert!(shown.contains(&(SessionId(43), to_bob)), "Bob's party bar");
     Ok(())
 }
 
@@ -1405,6 +1425,44 @@ async fn a_cast_at_someone_knocked_out_changes_nothing() -> Result<(), String> {
         "and nothing is spent"
     );
     assert!(!state.law.is_criminal(ann, state.tick), "nor is it a crime");
+    replays(&state)
+}
+
+/// An essence still winding up is lost as its caster falls, by poison as by a blow, and not
+/// only refused once it is due: someone may have got the caster up by then.
+#[tokio::test]
+async fn a_cast_under_way_ends_with_the_fall_of_its_caster() -> Result<(), String> {
+    let (mut state, mut rx, ann, bob) = duel(uo_ecsr::EssenceColor::Red).await?;
+    state.enlist_explorer(ann);
+    let full = hits(&state, bob);
+    state.hear_essence(SessionId(42), ann, "essence 0").await;
+    assert!(state.has_pending_essence_cast(ann));
+    let poison = GameCommand::Poison {
+        actor: bob,
+        mobile: ann,
+        level: 0,
+    };
+    state.apply_command(poison).map_err(|e| format!("{e:?}"))?;
+    let left = hits(&state, ann);
+    state.poison_pulse(ann, left, Some(bob), false).await;
+    assert!(state.world.downed(ann).is_some());
+    let mut heard = false;
+    while let Ok(command) = rx.try_recv() {
+        heard |= matches!(command, NetCommand::Send {
+            session: SessionId(42),
+            packet: ServerPacket::UnicodeMessage { text, .. },
+        } if text == "Your essence cast is interrupted.");
+    }
+    assert!(heard, "she is told");
+    let revive = GameCommand::ReviveDowned {
+        mobile: ann,
+        rescuer: bob,
+    };
+    state.apply_command(revive).map_err(|e| format!("{e:?}"))?;
+    for _ in 0..=crate::essences::ESSENCE_CAST_WINDUP_TICKS {
+        state.run_tick(0.05).await;
+    }
+    assert_eq!(hits(&state, bob), full, "nothing lands");
     replays(&state)
 }
 

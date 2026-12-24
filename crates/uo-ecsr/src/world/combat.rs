@@ -2,6 +2,7 @@
 //! murders and poison.
 
 use super::*;
+use crate::components::FIXED_WEIGHT;
 
 impl EcsrWorld {
     /// Adds a **symmetric** `(HostileTo, b)` combat edge between `a` and `b`.
@@ -356,12 +357,14 @@ impl EcsrWorld {
         Ok(())
     }
 
-    /// Despawns a corpse and everything in it, in serial order (RFC-0023 §6).
+    /// Despawns a corpse (RFC-0023 §6), or a fixture the shard laid, a thing of
+    /// [`FIXED_WEIGHT`] (an ore vein, RFC-0044), and everything in it, in serial order.
     ///
     /// # Errors
     /// [`EcsrError::NotACorpse`] for any other item, or an error if `item` is not an item.
     pub fn decay_corpse(&mut self, item: Serial) -> Result<(), EcsrError> {
-        if self.item_graphic(item)? != CORPSE_GRAPHIC {
+        let stack = self.item_stack(item)?;
+        if stack.graphic != CORPSE_GRAPHIC && stack.weight != FIXED_WEIGHT {
             return Err(EcsrError::NotACorpse(item));
         }
         self.despawn_with_contents(item)

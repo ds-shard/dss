@@ -6,14 +6,16 @@
 //! loose, every rule rises at its full count, a few a tick, and whoever dies or is tamed is not
 //! replaced until the next cycle, so a cycle's magic stones have an end. Nothing keeps track of
 //! how far that got: which creatures rise on a tick follows from the tick the cycle started
-//! ([`risen_by`]), so a restart goes on where the log stopped and brings nobody back.
+//! ([`risen_by`]), so a restart goes on where the log stopped and brings nobody back. The veins
+//! of tier ore ([`VEINS`], laid by `lodes.rs`) come and go with them (RFC-0044).
 //!
 //! The species themselves (stats, counts, loot, their essences and the magic stone) are in the
 //! Labyrinth's catalog, `data/labyrinth/floors_1_2.toml` ([`crate::catalog`]); this file keeps
-//! where they live and the curve. **Every number is provisional** (Clara, 2026-12-20): `K` and
-//! the fade time here too, placeholders to play with until the RFC sets them. `p0` = 1% and the
-//! 5% cap are hers. They are shard rules: the start of a cycle and the kill hook turn them into
-//! logged commands, so a replay never reads them.
+//! where they live, the veins and the curve. **Every number is provisional** (Clara,
+//! 2026-12-20): `K` and the fade time here too, placeholders to play with until the RFC sets
+//! them. `p0` = 1% and the 5% cap are hers. The veins and the ore in bodies are not: they were
+//! picked to build RFC-0044. They are all shard rules: the start of a cycle and the kill hook
+//! turn them into logged commands, so a replay never reads them.
 
 use uo_data::ClientData;
 use uo_ecsr::{GameCommand, MobileSnapshot};
@@ -22,6 +24,8 @@ use uo_types::{Notoriety, Point3D, Serial};
 use crate::catalog::{Place, catalog};
 use crate::config::ShardConfig;
 use crate::creatures::{self, CreatureSpawn, MAX_SPAWNS_PER_TICK, mix};
+use crate::metal_tiers::MetalTier;
+use crate::portals::ARRIVAL_SPREAD;
 use crate::state::ShardState;
 
 /// `p0`, the drop chance of a species' first kill, in hundredths of a percent: 1%.
@@ -32,10 +36,25 @@ pub(crate) const DROP_K: u32 = 20;
 pub(crate) const DROP_CAP_BASIS_POINTS: u32 = 500;
 /// How long an essence lies on the floor before it fades: 5 minutes at 20 Hz.
 pub(crate) const ESSENCE_FADE_TICKS: u64 = 6_000;
-/// The floor-1 tile the creatures gather around and explorers arrive at (how far they spread
-/// is each species' `range` in the catalog). Until floor 1 has a map of its own it borrows a walkable spot of its
+/// The floor-1 tile the creatures gather around and explorers arrive at, and how far the floor
+/// reaches from it: where its veins may lie (each species' own spread is its `range` in the
+/// catalog). Until floor 1 has a map of its own it borrows a walkable spot of its
 /// facet's client map (Trammel's Britain).
 pub(crate) const FLOOR1_HOME: Point3D = Point3D::new(1495, 1629, 10);
+const FLOOR1_RANGE: u8 = 40;
+
+/// How many veins a cycle lays on the first floor. Their metals follow the shares of the
+/// floor's rock, iron left out (`veins.rs`).
+pub(crate) const VEINS: u16 = 8;
+/// Ore in a laid vein of each metal, least and most.
+pub(crate) const VEIN_ORE: [(MetalTier, [u16; 2]); 3] = [
+    (MetalTier::Steel, [8, 12]),
+    (MetalTier::Lythinium, [3, 5]),
+    (MetalTier::Iridium, [2, 3]),
+];
+/// Nearest and farthest a vein lies from [`FLOOR1_HOME`], in tiles: past wherever explorers
+/// arrive, so past the monument, the rift and the portals too, and among the creatures.
+pub(crate) const VEIN_DISTANCE: [u16; 2] = [ARRIVAL_SPREAD + 1, FLOOR1_RANGE as u16];
 
 /// Item type of the magic stones floor-1 creatures leave in their corpses. The catalog defines
 /// it; the name is fixed because the temple, the tax and the rift count stones by it.
@@ -107,8 +126,10 @@ fn essence_of(name: &str) -> Option<&'static str> {
 
 impl ShardState {
     /// Sends away the creatures the cycle before left loose on the first floor: every one with
-    /// no master, however it came there. The people the shard keeps at a post stay (RFC-0026).
+    /// no master, however it came there, and what is left of its veins. The people the shard
+    /// keeps at a post stay (RFC-0026).
     pub(crate) async fn clear_floor1(&mut self) {
+        self.clear_veins().await;
         let floor = uo_ecsr::floor_facet(1);
         for (mobile, _) in self.world.creatures() {
             let there = self.world.mobile_snapshot(mobile).is_ok_and(|creature| {
@@ -122,7 +143,7 @@ impl ShardState {
     }
 
     /// The creatures of the first floor that rise on this tick of the cycle that started at
-    /// `start_tick` ([`risen_by`]), shown to whoever is there.
+    /// `start_tick` ([`risen_by`]) and the vein it lays, shown to whoever is there.
     pub(crate) async fn raise_floor1(&mut self, start_tick: u64) {
         // The tick this one is logged as, as `start_tick` was (`CommandRules::tick`).
         let Some(since) = self.tick.saturating_add(1).checked_sub(start_tick) else {
@@ -142,6 +163,7 @@ impl ShardState {
                 self.announce_arrival(creature).await;
             }
         }
+        self.lay_vein(start_tick, since).await;
     }
 
     /// After `explorer` kills the floor-1 creature `fallen`, whose corpse is `corpse`, however it
@@ -204,6 +226,8 @@ mod tests {
         let rules = creatures();
         assert_eq!(rules.len(), catalog().creatures_of(1, Place::Floor).count());
         assert!(!rules.is_empty());
+        // None of them spreads past the floor's reach, where the veins lie.
+        assert!(rules.iter().all(|rule| rule.range <= FLOOR1_RANGE));
         assert!(
             rules
                 .iter()

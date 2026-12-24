@@ -1368,3 +1368,26 @@ fn query_view_tells_an_items_name_hue_and_body() {
         }
     }
 }
+
+/// What `DecayCorpse` takes: a corpse and a fixture nobody can lift, and no other item.
+#[test]
+fn only_a_corpse_or_a_fixture_decays() {
+    use crate::components::FIXED_WEIGHT;
+    let mut w = EcsrWorld::new();
+    for (name, weight) in [("Rock", FIXED_WEIGHT), ("Stone", FIXED_WEIGHT - 1)] {
+        let look = [
+            SnapshotComponent::Body(Body(0x1775)),
+            SnapshotComponent::Weight(Weight(weight)),
+        ];
+        w.define_item_type(name, &look).expect("type");
+    }
+    let rock = w.spawn_item("Rock", Some("Rock"), None).expect("rock");
+    let stone = w.spawn_item("Stone", Some("Stone"), None).expect("stone");
+    let corpse = w
+        .spawn_item("Corpse", None, Some(CORPSE_GRAPHIC))
+        .expect("corpse");
+    assert_eq!(w.decay_corpse(rock), Ok(()));
+    assert_eq!(w.decay_corpse(corpse), Ok(()));
+    assert_eq!(w.decay_corpse(stone), Err(EcsrError::NotACorpse(stone)));
+    assert!(!w.contains(rock) && !w.contains(corpse) && w.contains(stone));
+}

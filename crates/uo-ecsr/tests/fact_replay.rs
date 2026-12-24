@@ -633,13 +633,13 @@ fn step(
         62 => {
             // The Labyrinth's cycle (RFC-0033 §2): a social cycle, a floor rule, portal items
             // and each explorer's entry; a rift's way out (RFC-0043 §6); expelling the first
-            // floor ends the cycle.
+            // floor ends the cycle; a way down holds the second floor until its own expulsion.
             let now = u64::try_from(rng.below(300_000)).unwrap_or(0);
             let portal = w
                 .portal_gates()
                 .get(rng.below(5))
                 .map_or(item, |(gate, _)| *gate);
-            match rng.below(5) {
+            match rng.below(7) {
                 0 => {
                     let start = uo_ecsr::LabyrinthStart {
                         cycle_id: u64::try_from(rng.below(5)).unwrap_or(0),
@@ -653,6 +653,10 @@ fn step(
                 2 => w.enter_portal(mobile, portal, tile(rng), now).is_ok(),
                 3 => w
                     .open_rift_exit(Facet::Trammel, tile(rng), tile(rng), now)
+                    .is_ok(),
+                4 => w.stand_descent(tile(rng)).is_ok(),
+                5 => w
+                    .expel_floor(Facet::Ilshenar, Facet::Felucca, tile(rng), now)
                     .is_ok(),
                 _ => w
                     .expel_floor(Facet::Trammel, Facet::Felucca, tile(rng), now)

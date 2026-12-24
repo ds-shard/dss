@@ -33,10 +33,7 @@ use crate::{doors, moongates};
 /// `Bandage.Range` before Age of Shadows).
 pub(crate) const USE_REACH: u16 = 1;
 /// Sound of a bandage that heals (ModernUO `0x57`).
-const BANDAGE_SOUND: u16 = 0x57;
-/// What a healer hears of a patient that lies knocked out. Provisional (RFC-0043 §3): the
-/// rescue of a fallen companion is still to come (#235).
-pub(crate) const NO_BANDAGE_FOR_THE_FALLEN: &str = "Bandages do nothing for someone knocked out.";
+pub(crate) const BANDAGE_SOUND: u16 = 0x57;
 /// Hue of the shard's own messages to a player (the client's default system gray).
 const MESSAGE_HUE: u16 = 0x03B2;
 /// Item type of clean bandages, defined by the shard when it gives a new healer its own.
@@ -227,23 +224,6 @@ impl ShardState {
         }
     }
 
-    /// `0xA2` stamina to `mobile`'s own player.
-    async fn show_stamina(&self, mobile: Serial) {
-        let Some(&session) = self.serial_to_session.get(&mobile) else {
-            return;
-        };
-        let vitals = self.world.vitals_of(mobile).unwrap_or_default();
-        self.send_packet(
-            session,
-            ServerPacket::UpdateStamina {
-                serial: mobile,
-                stam_max: vitals.stam_max,
-                stam: vitals.stam,
-            },
-        )
-        .await;
-    }
-
     /// The eat-and-drink motion of a human body, for everyone who sees it.
     pub(crate) async fn eat_motion(&self, me: &MobileSnapshot, sound: u16) {
         self.play_sound(me, sound).await;
@@ -337,7 +317,7 @@ impl ShardState {
             self.announce_hits(&me).await;
         }
         if stam > 0 {
-            self.show_stamina(own).await;
+            self.announce_stamina(own).await;
         }
         self.eat_motion(&me, food::DRINK_SOUND).await;
     }
@@ -424,7 +404,7 @@ impl ShardState {
         let now = self.world.hunger_of(own).unwrap_or(uo_ecsr::HUNGER_MAX);
         self.tell(session, food::after_eating(now)).await;
         if stam > 0 {
-            self.show_stamina(own).await;
+            self.announce_stamina(own).await;
         }
         if let Ok(me) = self.world.mobile_snapshot(own) {
             self.eat_motion(&me, food::eat_sound(own, tick)).await;
@@ -450,8 +430,8 @@ impl ShardState {
     }
 
     /// The player picked whom to bandage with `bandage`: the bandage must still be in reach,
-    /// the patient a living, hurt mobile within [`healing::BANDAGE_RANGE`], and neither of the
-    /// two knocked out. Then one bandage is used up and the work begins.
+    /// the patient a living mobile within [`healing::BANDAGE_RANGE`], hurt or knocked out. Then
+    /// one bandage is used up and the work begins.
     pub(crate) async fn bandage_target(
         &mut self,
         session: SessionId,
@@ -493,12 +473,12 @@ impl ShardState {
             self.tell(session, "You cannot heal that.").await;
             return;
         }
-        if self.world.downed(patient).is_some() {
-            self.tell(session, NO_BANDAGE_FOR_THE_FALLEN).await;
-            return;
-        }
+        let fall = self.world.downed(patient).map(|downed| downed.since_tick);
         let vitals = self.world.vitals_of(patient).unwrap_or_default();
-        if vitals.hits >= vitals.hits_max && self.world.poison_of(patient).is_none() {
+        if fall.is_none()
+            && vitals.hits >= vitals.hits_max
+            && self.world.poison_of(patient).is_none()
+        {
             self.tell(session, "That being is not damaged!").await;
             return;
         }
@@ -511,14 +491,18 @@ impl ShardState {
             .ok()
             .flatten()
             .map_or(0, |s| s.dex_val);
-        let done_at = self.bandaging.begin(healer, patient, dex, self.tick);
+        let done_at = self.bandaging.begin(healer, patient, fall, dex, self.tick);
         debug!(%healer, %patient, done_at, "bandaging");
         self.tell(session, "You begin applying the bandages.").await;
         if patient != healer
             && let Some(&other) = self.serial_to_session.get(&patient)
         {
-            self.tell(other, format!("{} : Attempting to heal you.", me.name))
-                .await;
+            let doing = if fall.is_some() {
+                "Attempting to get you up."
+            } else {
+                "Attempting to heal you."
+            };
+            self.tell(other, format!("{} : {doing}", me.name)).await;
         }
     }
 
@@ -585,9 +569,9 @@ impl ShardState {
     }
 
     /// Finishes the bandages done this tick: the healer must be alive and the patient alive and
-    /// within reach, neither of them knocked out; a patient already healed is told so with no
-    /// skill check. Otherwise the roll heals (`Restore`) and both of the healer's skills are
-    /// checked for a gain.
+    /// within reach, both of them in the game. A patient who lies knocked out gets up
+    /// ([`Self::finish_rescue`]); one already healed is told so with no skill check. Otherwise
+    /// the roll heals (`Restore`) and both of the healer's skills are checked for a gain.
     pub(crate) async fn run_bandages(&mut self) {
         let tick = self.tick;
         for (healer, work) in self.bandaging.due(tick) {
@@ -596,6 +580,14 @@ impl ShardState {
             let Ok(me) = self.world.mobile_snapshot(healer) else {
                 continue;
             };
+            // A character whose player left stays in the world, out of everybody's sight.
+            let left = |mobile| {
+                let character = self.world.player_character(mobile);
+                character.is_some_and(|character| !character.online)
+            };
+            if left(healer) {
+                continue;
+            }
             if !alive {
                 if let Some(session) = session {
                     self.tell(
@@ -606,18 +598,10 @@ impl ShardState {
                 }
                 continue;
             }
-            if self.world.downed(healer).is_some() {
-                if let Some(session) = session {
-                    self.tell(
-                        session,
-                        "You were unable to finish your work before you were knocked out.",
-                    )
-                    .await;
-                }
-                continue;
-            }
             let them = self.world.mobile_snapshot(work.patient).ok();
-            let Some(them) = them.filter(|them| within(&me, them, healing::BANDAGE_RANGE)) else {
+            let Some(them) = them
+                .filter(|them| within(&me, them, healing::BANDAGE_RANGE) && !left(work.patient))
+            else {
                 if let Some(session) = session {
                     self.tell(
                         session,
@@ -633,10 +617,9 @@ impl ShardState {
                 }
                 continue;
             }
-            if self.world.downed(work.patient).is_some() {
-                if let Some(session) = session {
-                    self.tell(session, NO_BANDAGE_FOR_THE_FALLEN).await;
-                }
+            if let Some(downed) = self.world.downed(work.patient) {
+                let begun_since = work.fall == Some(downed.since_tick);
+                self.finish_rescue(healer, &them, begun_since).await;
                 continue;
             }
             let people = BodyKind::of(them.body) == BodyKind::Human;

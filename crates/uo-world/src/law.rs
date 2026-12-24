@@ -22,6 +22,7 @@ use uo_types::{Facet, Notoriety, Point3D, Serial};
 use crate::bodies::BodyKind;
 use crate::guards;
 use crate::npcs::{self, NpcRole};
+use crate::party::Parties;
 use crate::targeting::{Picked, Purpose};
 use tracing::warn;
 
@@ -422,12 +423,13 @@ impl Law {
     }
 
     /// `looter` lifted something out of `corpse` at `tick`. Looting the corpse of someone who
-    /// died innocent is a crime, unless it is your own or you were fighting them (ModernUO
-    /// `CorpseNotoriety`, `Corpse.CheckLoot`). Returns the act, or `None` when it was no
-    /// crime.
+    /// died innocent is a crime, unless it is your own, you were fighting them, or you are in
+    /// the party they let loot it (ModernUO `CorpseNotoriety`, `Corpse.IsCriminalAction`).
+    /// Returns the act, or `None` when it was no crime.
     pub(crate) fn loot(
         &mut self,
         world: &EcsrWorld,
+        parties: &Parties,
         looter: Serial,
         corpse: Serial,
         tick: u64,
@@ -439,6 +441,7 @@ impl Law {
         let crime = rights.innocent
             && rights.owner != looter
             && !rights.aggressors.contains(&looter)
+            && !parties.may_loot(rights.owner, looter)
             && is_person(world, looter);
         if !crime {
             return None;
@@ -1186,16 +1189,21 @@ mod tests {
         let mut law = Law::default();
         law.attack(&world, ann, bob, 0);
         law.corpse_fell(&world, bob, corpse, 5);
+        let alone = Parties::default();
         assert_eq!(
-            law.loot(&world, ann, corpse, 6),
+            law.loot(&world, &alone, ann, corpse, 6),
             None,
             "its killer loots freely"
         );
-        assert_eq!(law.loot(&world, bob, corpse, 6), None, "its owner too");
-        let act = law.loot(&world, carl, corpse, 6).expect("a crime");
+        assert_eq!(
+            law.loot(&world, &alone, bob, corpse, 6),
+            None,
+            "its owner too"
+        );
+        let act = law.loot(&world, &alone, carl, corpse, 6).expect("a crime");
         assert!(act.became_criminal);
         assert_eq!(
-            law.loot(&world, carl, other, 6),
+            law.loot(&world, &alone, carl, other, 6),
             None,
             "a corpse it never saw"
         );
@@ -1203,9 +1211,9 @@ mod tests {
         // A criminal's corpse is free to loot.
         law.corpse_fell(&world, ann, other, 7);
         let dave = person(&mut world, "Dave", 1498);
-        assert_eq!(law.loot(&world, dave, other, 8), None);
+        assert_eq!(law.loot(&world, &alone, dave, other, 8), None);
         law.corpse_gone(corpse);
-        assert_eq!(law.loot(&world, dave, corpse, 9), None);
+        assert_eq!(law.loot(&world, &alone, dave, corpse, 9), None);
     }
 
     #[test]

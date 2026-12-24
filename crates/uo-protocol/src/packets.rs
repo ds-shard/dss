@@ -1319,7 +1319,7 @@ pub enum ServerPacket {
         /// Current hits.
         hits: u16,
     },
-    /// `0xA2` (9 bytes): Update Mana of a mobile, sent to its own player.
+    /// `0xA2` (9 bytes): Update Mana of a mobile, sent to its own player and its party.
     UpdateMana {
         /// Whose mana.
         serial: Serial,
@@ -1328,7 +1328,7 @@ pub enum ServerPacket {
         /// Current mana.
         mana: u16,
     },
-    /// `0xA3` (9 bytes): Update Stamina of a mobile, sent to its own player.
+    /// `0xA3` (9 bytes): Update Stamina of a mobile, sent to its own player and its party.
     UpdateStamina {
         /// Whose stamina.
         serial: Serial,

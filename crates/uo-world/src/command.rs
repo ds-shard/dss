@@ -624,6 +624,10 @@ pub(crate) fn execute(
             .set_portal_open(*portal, *open)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::StandDescent { at } => world
+            .stand_descent(*at)
+            .map(Some)
+            .map_err(|err| failed(command, &err)),
         GameCommand::EnterPortal {
             mobile,
             portal,
@@ -1387,14 +1391,14 @@ fn awake(world: &EcsrWorld, mobile: Serial) -> Result<(), uo_ecsr::EcsrError> {
 
 /// Who does `command` of its own will: whoever lies knocked out does none of these (RFC-0043
 /// §3). Left out are the commands that ask it themselves, here or in the world (a step, a blow,
-/// a meal, a portal, an essence, the temple), and those the shard gives for somebody, such as
-/// putting back what it held.
+/// a meal, a portal, an essence, the temple), and those the shard gives for somebody: putting
+/// back what it held, or taking a guest who leaves off its mount. A player who asks for one of
+/// those is refused by the shard (`ShardState::refuse_the_fallen`).
 fn doers(command: &GameCommand) -> [Option<Serial>; 2] {
     match command {
         GameCommand::Trade { first, second } => [Some(first.mobile), Some(second.mobile)],
         GameCommand::Buy { buyer: doer, .. }
         | GameCommand::Craft { mobile: doer, .. }
-        | GameCommand::Dismount { rider: doer }
         | GameCommand::DropItem { mobile: doer, .. }
         | GameCommand::EquipItem { mobile: doer, .. }
         | GameCommand::Gather { mobile: doer, .. }

@@ -38,7 +38,7 @@ pub use essences::{
 };
 pub use explorers::{DungeonRefusal, KnockoutOutcome};
 pub use labyrinth::{
-    BLUE_PORTAL_HUE, LabyrinthStart, PORTAL_GRAPHIC, RED_PORTAL_HUE, RIFT_EXIT_HUE,
+    BLUE_PORTAL_HUE, DESCENT_HUE, LabyrinthStart, PORTAL_GRAPHIC, RED_PORTAL_HUE, RIFT_EXIT_HUE,
     RIFT_PORTAL_HUE, floor_facet,
 };
 use persistence::{apply_components, owned_components};
@@ -255,8 +255,8 @@ pub enum EcsrError {
     /// Only a ghost can be resurrected (RFC-0023).
     #[error("{0} is not dead")]
     NotDead(Serial),
-    /// Only a corpse decays (RFC-0023).
-    #[error("{0} is not a corpse")]
+    /// Only a corpse decays (RFC-0023), or a fixture the shard laid (RFC-0044).
+    #[error("{0} is neither a corpse nor a fixture")]
     NotACorpse(Serial),
     /// Only a creature is dismissed (RFC-0027).
     #[error("{0} is not a creature")]

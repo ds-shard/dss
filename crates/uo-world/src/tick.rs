@@ -207,6 +207,7 @@ impl ShardState {
     pub(crate) async fn run_tick(&mut self, dt_secs: f32) {
         let start = std::time::Instant::now();
         let mut lap = start;
+        self.hurry_labyrinth();
         while let Some((_seq, event)) = self.inbox.pop_front() {
             self.metrics.events_applied += 1;
             match event {
@@ -269,8 +270,8 @@ impl ShardState {
 
     /// Applies what the Flecs systems planned during `progress` (RFC-0033 §4.3), in the
     /// serial order they come in, each through [`Self::apply_command`] so it is logged. The
-    /// players a floor's expulsion moved are shown where they arrive, and the portals it took
-    /// away leave the plaza's screens.
+    /// players a floor's expulsion moved are shown where they arrive, the portals it took away
+    /// leave the plaza's screens, and whoever wakes from a knockout is seen to get up.
     pub(crate) async fn run_planned(&mut self) {
         for command in self.world.drain_pending_commands() {
             let (expelled, portals) = match &command {
@@ -279,7 +280,24 @@ impl ShardState {
                 }
                 _ => (Vec::new(), Vec::new()),
             };
+            let way_down = match &command {
+                GameCommand::SetPortalState { portal, open: true } => {
+                    self.is_closed_descent(*portal)
+                }
+                _ => false,
+            };
+            let woken = match &command {
+                GameCommand::ReviveDowned { mobile, .. } => Some(*mobile),
+                _ => None,
+            };
             if self.apply_command(command).is_ok() {
+                if way_down {
+                    self.announce_descents().await;
+                }
+                if let Some(woken) = woken {
+                    self.tell_mobile(woken, "You wake up.").await;
+                    self.got_up(woken).await;
+                }
                 self.hide_fallen_portals(portals).await;
                 for leaving in expelled {
                     self.show_expelled(leaving).await;

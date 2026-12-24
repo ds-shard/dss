@@ -1,4 +1,4 @@
-//! Op-log cases: the Labyrinth's cycle and its portals (RFC-0033, codes 310..=316).
+//! Op-log cases: the Labyrinth's cycle and its portals (RFC-0033, codes 310..=317).
 
 use uo_ecsr::{CommandRejection, GameCommand, UnitsTaken};
 use uo_types::{Facet, Point3D, Serial};
@@ -43,6 +43,16 @@ pub(super) fn cases() -> Vec<Case> {
                 r#"{"mobile":"0x00000001","portal":"0x40000010","#,
                 r#""dest_pos":{"x":100,"y":120,"z":5},"result":"failed"}"#
             ),
+        },
+        Case {
+            record: record(
+                GameCommand::StandDescent {
+                    at: Point3D::new(1525, 1629, 10),
+                },
+                Ok(()),
+            ),
+            kind: 317,
+            payload: r#"{"at":{"x":1525,"y":1629,"z":10},"result":"ok"}"#,
         },
         Case {
             record: record(
