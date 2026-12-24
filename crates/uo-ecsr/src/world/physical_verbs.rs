@@ -156,8 +156,7 @@ impl EcsrWorld {
         };
         self.skills_of(actor)
             .ok()
-            .and_then(|skills| skills.0.get(usize::from(id)).map(|v| v.base))
-            .unwrap_or(0)
+            .map_or(0, |skills| skills.get(u16::from(id)).base)
     }
 
     /// Computes how many stones `actor` can throw from `Stats.str_val`, `BodyScale`, and

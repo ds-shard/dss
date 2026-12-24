@@ -5,6 +5,8 @@
 //! build (RFC-0008 phase 3). Every world mutation the shard makes outside `progress` goes
 //! through [`execute`].
 
+use std::collections::BTreeSet;
+
 use tracing::warn;
 use uo_data::{ClientData, StepOutcome};
 use uo_ecsr::{
@@ -12,9 +14,10 @@ use uo_ecsr::{
     EcsrWorld, GameCommand, Hue, MindAction, Name, Skills, SnapshotComponent, Temper, Vitals,
     Weight, WornLook,
 };
-use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, SKILL_COUNT, Serial};
+use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial};
 
 use crate::body_scale::melee_reach_of;
+use crate::skills_catalog::SkillCatalog;
 
 /// Maximum age (in simulation ticks) of an `ObservationDigest` before a [`GameCommand::MindAct`]
 /// is rejected as [`CommandRejection::StaleMindCommand`].
@@ -187,19 +190,43 @@ pub(crate) fn execute(
             mobile,
             skill,
             lock,
-        } => world
-            .set_skill_lock(*mobile, *skill, *lock)
-            .map(|()| None)
-            .map_err(|err| failed(command, &err)),
+        } => {
+            if SkillCatalog::embedded().get(*skill).is_none() {
+                return Err(CommandRejection::Failed);
+            }
+            world
+                .set_skill_lock(*mobile, *skill, *lock)
+                .map(|()| None)
+                .map_err(|err| failed(command, &err))
+        }
         GameCommand::GainSkill {
             mobile,
             skill,
             amount,
             lower,
-        } => world
-            .gain_skill(*mobile, *skill, *amount, *lower)
-            .map(|_| None)
-            .map_err(|err| failed(command, &err)),
+        } => {
+            if SkillCatalog::embedded().get(*skill).is_none() {
+                return Err(CommandRejection::Failed);
+            }
+            world
+                .gain_skill(*mobile, *skill, *amount, *lower, rules.tick)
+                .map(|_| None)
+                .map_err(|err| failed(command, &err))
+        }
+        GameCommand::DecaySkill {
+            mobile,
+            skill,
+            amount,
+            floor,
+        } => {
+            if SkillCatalog::embedded().get(*skill).is_none() {
+                return Err(CommandRejection::Failed);
+            }
+            world
+                .decay_skill(*mobile, *skill, *amount, *floor, rules.tick)
+                .map(|_| None)
+                .map_err(|err| failed(command, &err))
+        }
         GameCommand::SetStatLock { mobile, stat, lock } => world
             .set_stat_lock(*mobile, *stat, *lock)
             .map(|()| None)
@@ -1216,16 +1243,17 @@ fn starting_skills(look: &CharacterLook) -> Result<Option<Skills>, String> {
     if look.skills.is_empty() {
         return Ok(None);
     }
+    let catalog = SkillCatalog::embedded();
     let mut skills = Skills::default();
-    let mut seen = [false; SKILL_COUNT];
+    let mut seen = BTreeSet::new();
     for &(skill, base) in &look.skills {
-        let index = usize::from(skill);
-        match seen.get_mut(index) {
-            None => return Err(format!("no skill has id {skill}")),
-            Some(true) => return Err(format!("skill {skill} given twice")),
-            Some(seen) => *seen = true,
+        if catalog.get(skill).is_none() {
+            return Err(format!("no skill has id {skill}"));
         }
-        skills.0[index].base = base;
+        if !seen.insert(skill) {
+            return Err(format!("skill {skill} given twice"));
+        }
+        skills.set_base(skill, base);
     }
     Ok(Some(skills))
 }
@@ -1461,8 +1489,9 @@ fn check_creature_stats(stats: &CreatureStats) -> Result<(), String> {
             stats.damage.min, stats.damage.max
         ));
     }
+    let catalog = SkillCatalog::embedded();
     for &(skill, base) in &stats.skills {
-        if usize::from(skill) >= uo_types::SKILL_COUNT || base > uo_types::SKILL_CAP {
+        if catalog.get(skill).is_none() || base > uo_types::SKILL_CAP {
             return Err(format!("skill {skill} at {base} is out of range"));
         }
     }
@@ -1491,7 +1520,7 @@ fn make_creature(
     if !stats.skills.is_empty() {
         let mut skills = Skills::default();
         for &(skill, base) in &stats.skills {
-            skills.0[usize::from(skill)].base = base;
+            skills.set_base(skill, base);
         }
         world.set_skills(mobile, skills)?;
     }

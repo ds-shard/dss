@@ -482,7 +482,7 @@ impl CreatureFile {
                 ));
             }
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            skills.push((skill, tenths as u16));
+            skills.push((u16::from(skill), tenths as u16));
         }
         skills.sort_unstable();
         skills.dedup_by_key(|(skill, _)| *skill);
