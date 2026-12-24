@@ -61,33 +61,41 @@ pub(crate) enum CrimeClaimKind {
 /// unrelated documents: debts (a "writ of execution" is one), land titles, a "warranty", trade
 /// charters.
 pub(crate) fn classify_crime_label(label: &str) -> Option<CrimeClaimKind> {
-    const MURDER: [&str; 6] = [
+    const MURDER: &[&str] = &[
         "murder",
         "murders",
         "murdered",
+        "murdering",
         "murderer",
+        "murderers",
         "homicide",
         "homicides",
     ];
-    const CRIME: [&str; 13] = [
+    const CRIME: &[&str] = &[
         "crime",
         "crimes",
         "criminal",
+        "criminals",
         "assault",
         "assaults",
         "assaulted",
+        "assaulting",
         "loot",
         "looted",
         "looting",
         "looter",
+        "looters",
         "bounty",
+        "bounties",
         "indictment",
+        "indictments",
         "warrant",
+        "warrants",
     ];
     let has = |words: &[&str]| words.iter().any(|word| npcs::says(label, word));
-    if has(&MURDER) {
+    if has(MURDER) {
         Some(CrimeClaimKind::Murder)
-    } else if has(&CRIME) {
+    } else if has(CRIME) {
         Some(CrimeClaimKind::Criminal)
     } else {
         None

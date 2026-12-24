@@ -771,6 +771,10 @@ async fn guards_do_not_answer_in_the_labyrinth() -> Result<(), String> {
         };
         state.apply_command(count).map_err(|e| format!("{e:?}"))?;
     }
+    // A crime on the plaza that guards can still be called for, too.
+    state.law.attack(&state.world, bob, ann, state.tick);
+    state.law.make_callable(bob, state.tick);
+    assert!(state.law.is_criminal(bob, state.tick));
     for (facet, at, guards) in [(floor1, FLOOR1_POS, 0), (Facet::Felucca, PLAZA, 1)] {
         for mobile in [ann, bob] {
             let stands = state.world.set_mobile_position(mobile, facet, at);
