@@ -113,10 +113,10 @@ pub(crate) fn settle_look(request: &CharacterCreation) -> CharacterLook {
 
 /// The weapon for the fighting skill a new character starts highest in, if it starts with any
 /// of Swordsmanship, Mace Fighting or Fencing. Gargoyles wait for their own weapons.
-fn starter_weapon(skills: &[(u8, u16)]) -> Option<u16> {
+fn starter_weapon(skills: &[(u16, u16)]) -> Option<u16> {
     let mut best: Option<(u16, u16)> = None;
     for &(skill, graphic) in &STARTER_WEAPONS {
-        let Some(&(_, base)) = skills.iter().find(|&&(id, _)| id == skill) else {
+        let Some(&(_, base)) = skills.iter().find(|&&(id, _)| id == u16::from(skill)) else {
             continue;
         };
         if best.is_none_or(|(highest, _)| base > highest) {
@@ -133,7 +133,7 @@ const MAX_STARTING_SKILL: u8 = 50;
 /// they are ones the screen could have sent: each at most 50, no skill twice, adding up to 100
 /// (three-skill screens) or 120 (four-skill screens), as ModernUO checks them. Otherwise none
 /// (RFC-0015).
-fn settle_skills(request: &CharacterCreation) -> Vec<(u8, u16)> {
+fn settle_skills(request: &CharacterCreation) -> Vec<(u16, u16)> {
     let chosen: Vec<(u8, u8)> = request
         .skills
         .iter()
@@ -152,7 +152,7 @@ fn settle_skills(request: &CharacterCreation) -> Vec<(u8, u16)> {
     }
     chosen
         .into_iter()
-        .map(|(skill, value)| (skill, u16::from(value) * 10))
+        .map(|(skill, value)| (u16::from(skill), u16::from(value) * 10))
         .collect()
 }
 
@@ -364,7 +364,7 @@ mod tests {
         for (skill, graphic) in STARTER_WEAPONS {
             assert_eq!(
                 crate::weapons::weapon_of(graphic).map(|w| w.skill),
-                Some(skill),
+                Some(u16::from(skill)),
                 "{graphic:#06X}"
             );
         }

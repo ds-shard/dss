@@ -23,7 +23,7 @@ use uo_types::Serial;
 use crate::{gains, state::ShardState};
 
 /// Zero-based id of Hiding.
-pub(crate) const HIDING: u8 = 21;
+pub(crate) const HIDING: u16 = 21;
 /// Ticks before the next skill use after a full try (ModernUO 10 s).
 pub(crate) const SKILL_DELAY_TICKS: u64 = 200;
 /// Ticks before the next skill use after a try cut short by a fight (ModernUO 1 s).
@@ -56,9 +56,9 @@ impl ShardState {
                 .await;
             return;
         }
-        let delay = if skill == u16::from(HIDING) {
+        let delay = if skill == HIDING {
             self.hide(session, own).await
-        } else if skill == u16::from(crate::taming::ANIMAL_TAMING) {
+        } else if skill == crate::taming::ANIMAL_TAMING {
             self.use_animal_taming(session).await;
             SKILL_DELAY_TICKS
         } else {
@@ -79,8 +79,7 @@ impl ShardState {
             .world
             .skills_of(own)
             .ok()
-            .and_then(|skills| skills.get(HIDING))
-            .map_or(0, |value| value.base);
+            .map_or(0, |skills| skills.get(HIDING).base);
         let range = hide_range(base);
         let near = |other: Serial| {
             self.world.mobile_snapshot(other).is_ok_and(|them| {

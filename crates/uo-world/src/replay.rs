@@ -910,13 +910,12 @@ mod tests {
         for _ in 0..600 {
             state.run_tick(0.05).await;
         }
-        let base = |mobile: Serial, skill: u8| {
+        let base = |mobile: Serial, skill: u16| {
             state
                 .world
                 .skills_of(mobile)
                 .ok()
-                .and_then(|skills| skills.get(skill))
-                .map_or(0, |value| value.base)
+                .map_or(0, |skills| skills.get(skill).base)
         };
         assert!(state.world.dead(ann).is_none(), "Ann is still standing");
         assert!(
@@ -1016,13 +1015,10 @@ mod tests {
         let last = updates
             .iter()
             .rev()
-            .find(|(_, entry)| entry.id == u16::from(crate::gains::WRESTLING))
+            .find(|(_, entry)| entry.id == crate::gains::WRESTLING)
             .map(|(_, entry)| entry.base)
             .ok_or("a Wrestling update")?;
-        assert_eq!(
-            Some(last),
-            skills.get(crate::gains::WRESTLING).map(|value| value.base)
-        );
+        assert_eq!(last, skills.get(crate::gains::WRESTLING).base);
         Ok(())
     }
 
