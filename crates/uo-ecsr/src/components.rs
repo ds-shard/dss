@@ -1731,10 +1731,20 @@ pub struct CycleEntry {
 
 /// Most taming progress an absorbed essence reaches (RFC-0033 §3.1).
 pub const ESSENCE_TAMING_MAX: u16 = 1000;
-/// Highest essence and stone grade (9 is the lowest).
+/// Highest grade of a creature, its essence and its stones.
 pub const GRADE_HIGHEST: u8 = 1;
-/// Lowest essence and stone grade.
-pub const GRADE_LOWEST: u8 = 9;
+/// Lowest grade of a creature, its essence and its stones.
+pub const GRADE_LOWEST: u8 = 10;
+
+/// What a grade is worth, more the higher it is: 9 for grade 1, 1 for grade 9. Grade 10 is worth
+/// the same 1, provisionally: nothing in the game has it yet.
+#[must_use]
+pub const fn grade_rank(grade: u8) -> u8 {
+    match GRADE_LOWEST.saturating_sub(grade) {
+        0 => 1,
+        rank => rank,
+    }
+}
 
 /// The colour of an essence (RFC-0033 §3.1): what kind of power it carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -1760,7 +1770,7 @@ pub enum EssenceColor {
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 #[flecs(traits((OnInstantiate, Inherit)))]
 pub struct EssenceProps {
-    /// Grade, from [`GRADE_LOWEST`] (9) to [`GRADE_HIGHEST`] (1).
+    /// Grade, from [`GRADE_LOWEST`] to [`GRADE_HIGHEST`].
     pub grade: u8,
     /// Its colour.
     pub color: EssenceColor,

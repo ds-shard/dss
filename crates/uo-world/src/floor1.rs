@@ -160,13 +160,10 @@ impl ShardState {
 
 /// How many veins a cycle lays on the first floor. Their metals follow the shares of the
 /// floor's rock, iron left out (`veins.rs`).
-pub(crate) const VEINS: u16 = 8;
+pub(crate) const VEINS: u16 = 4;
 /// Ore in a laid vein of each metal, least and most.
-pub(crate) const VEIN_ORE: [(MetalTier, [u16; 2]); 3] = [
-    (MetalTier::Steel, [8, 12]),
-    (MetalTier::Lythinium, [3, 5]),
-    (MetalTier::Iridium, [2, 3]),
-];
+pub(crate) const VEIN_ORE: [(MetalTier, [u16; 2]); 2] =
+    [(MetalTier::Lythinium, [3, 5]), (MetalTier::Iridium, [2, 3])];
 
 /// Item type of the magic stones floor-1 creatures leave in their corpses. The catalog defines
 /// it; the name is fixed because the temple, the tax and the rift count stones by it.
@@ -241,7 +238,7 @@ pub(crate) fn echo_rules() -> &'static [CreatureSpawn] {
 
 /// What rises on the first floor beside its own creatures because of those who died there for
 /// good in the cycle before `cycle_id` (RFC-0040 §3): ghouls, in the chamber nearest to where
-/// each fell. No one rises where explorers arrive, nor for a death in the citadel, which is no
+/// each fell. No one rises in the four empty corners, nor for a death in the citadel, which is no
 /// part of the cavern.
 fn echo(world: &EcsrWorld, cycle_id: u64) -> Vec<CreatureSpawn> {
     let cycles = world.labyrinth_cycles().into_iter().map(|(_, cycle)| cycle);
@@ -377,17 +374,19 @@ impl ShardState {
         }
     }
 
-    /// After `explorer` kills `fallen`, a creature of either floor, whose corpse is `corpse`, however it
-    /// did ([`Self::fall`]): the kill is counted for its species, and the curve may lay its
-    /// essence on the corpse's tile. The species is keyed by its essence kind, which is defined
-    /// on first need. Someone dead for good by the time its poison kills earns neither.
+    /// After the death of `fallen`, a creature of either floor, whose corpse is `corpse`, however
+    /// it died ([`Self::fall`]): the kill is counted for each of `learners`, and the curve of the
+    /// one that had killed the most of its species may lay its essence on the corpse's tile. The
+    /// species is keyed by its essence kind, which is defined on first need. Someone dead for good
+    /// by the time its poison kills earns neither.
     pub(crate) async fn floor_kill(
         &mut self,
-        explorer: Serial,
+        learners: &[Serial],
         fallen: &MobileSnapshot,
         corpse: Serial,
     ) {
-        if !self.config.explorers || !self.world.is_explorer(explorer) {
+        let explorers = learners.iter().any(|&one| self.world.is_explorer(one));
+        if !self.config.explorers || !explorers {
             return;
         }
         let species = catalog().on_a_floor(&fallen.name);
@@ -399,7 +398,7 @@ impl ShardState {
             let _ = self.apply_command(kind.define());
         }
         let Some(kills) = self
-            .count_kill(explorer, &fallen.name, &kind.id, kind.props.grade)
+            .count_kills(learners, &fallen.name, &kind.id, kind.props.grade)
             .await
         else {
             return;

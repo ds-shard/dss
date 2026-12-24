@@ -57,11 +57,11 @@ port = 2593
 # weather = true
 
 # The tester's box, a test aid: a box two tiles east of the birth tile with a tool bag (saw,
-# smith's hammer, pickaxe, hatchet), a resource bag (logs, iron ingots, iron ore), a combat bag
-# (a weapon of each fighting skill, plate armor, a shield), a healing bag (bandages, heal,
-# refresh, cure and poison potions, food) and 1000 gold, with an anvil and a forge beside it.
-# A bag taken out comes back full within 10 s, and so does a box taken away. On unless
-# `false`; a [test] shard has none unless it says `true`.
+# smith's hammer, pickaxe, hatchet, mortar and pestle), a resource bag (logs, iron ingots, iron
+# ore), a combat bag (a weapon of each fighting skill, plate armor, a shield), a healing bag
+# (bandages, heal, refresh, cure and poison potions, food) and 1000 gold, with an anvil and a
+# forge beside it. A bag taken out comes back full within 10 s, and so does a box taken away.
+# On unless `false`; a [test] shard has none unless it says `true`.
 # tester_box = true
 
 # The Labyrinth in a hurry, a test aid for load runs and testers: each stretch of its timetable

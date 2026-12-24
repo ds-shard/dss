@@ -1,8 +1,8 @@
 # RFC-0028: Gathering and Crafting
 
 - **Status:** Accepted (2026-12-19; proposed 2026-12-18)
-- **Amended by:** [RFC-0044](0044-tier-ore-in-veins-and-bodies.md) §2 to §4 (§1 and §2: ore is also dug out of the veins a Labyrinth cycle lays, whose units are world state)
-- **Owner:** `uo-world` (`harvest.rs`: tools, tiles, banks, the timed swing; `crafting.rs`: the craft menu and carpentry; `smelting.rs`: ore into ingots; `blacksmithy.rs`: the smith's recipes, anvil and forge), `uo-ecsr` (`Gather`, `Craft`), `uo-db` (their payloads), `uo-protocol` (`0xB1`)
+- **Amended by:** [RFC-0044](0044-tier-ore-in-veins-and-bodies.md) §2 to §4 and §7 (§1 and §2: ore is also dug out of the veins a Labyrinth cycle lays, whose units are world state; §4: a forge also makes steel, of iron ingots)
+- **Owner:** `uo-world` (`harvest.rs`: tools, tiles, banks, the timed swing; `crafting.rs`: the craft menu and carpentry; `smelting.rs`: ore into ingots; `blacksmithy.rs`: the smith's recipes, anvil and forge; `alchemy.rs`: the draughts), `uo-ecsr` (`Gather`, `Craft`), `uo-db` (their payloads), `uo-protocol` (`0xB1`)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0015 §5 (skill gains), RFC-0021 (item types), RFC-0025 (stacks, weight), `docs/design/basic-uo-parity.md` front 15 and front 8 (the target cursor)
 
 ## Context
@@ -48,6 +48,10 @@ Double-clicking ore the player carries asks for a target ("Select the forge on w
 
 A smith's hammer, tongs or sledge hammer the player carries opens the same craft menu with ModernUO's blacksmithy (`DefBlacksmithy` before Age of Shadows, iron ingots only): ringmail, chainmail, platemail, helmets, shields, and the bladed, axe, polearm and bashing weapons the weapon table knows (the war mace waits for its row). The menu opens only within 2 tiles of an anvil and a forge, items or statics ("You must be near an anvil and a forge to smith items."), and both are checked again when the craft starts and ends. The hammer sounds, the craft takes the same 1.25 s, and the chance starts at none at the item's lowest skill (ModernUO's `GetChanceAtMin` of 0.0), so the lowest skills below zero let a novice try a buckler or a dagger. A success uses the ingots and puts the item in the backpack; a failure loses half of them, through the same `Craft`. Carpentry and blacksmithy are two `CraftSystem`s of one menu; make last remembers each craft apart. A new character with Blacksmithy starts with a smith's hammer.
 
+### 6. Alchemy
+
+*Added 2026-12-24.* A mortar and pestle (`MortarPestle`, `0x0E9B`) the player carries opens the same menu, with ModernUO's title and grinding sound, on Rafdonia's two draughts: Magic Water and the miasma antidote. They have no cliloc, so the menu writes their names itself, with what each takes. The skill is `alquimia_agua_magica` ([RFC-0046](0046-original-skills-catalog.md)); the chance is a half at a draught's lowest skill, as in carpentry, and a failure loses half the reagent, at least one unit. A recipe may name its own reagent in place of its craft's one resource. Bottles stack in the backpack where the client's tile data says they do. A new character with Alchemy starts with a mortar and pestle. Which reagents, how many and from what skill are provisional numbers of [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §3.3.
+
 ## Invariants
 
 1. A tool gathers only what its tile gives, within reach, from a bank that holds enough (`a_miner_digs_ore_and_a_lumberjack_chops_logs_into_the_backpack`, `ore_lies_in_mountains_and_caves_and_wood_in_trees`).
@@ -58,6 +62,7 @@ A smith's hammer, tongs or sledge hammer the player carries opens the same craft
 6. Ore becomes ingots only at a forge in reach (`a_miner_smelts_ore_into_ingots_at_a_forge`, `a_large_ore_gives_two_ingots_and_small_ore_one_for_two`).
 7. A smith crafts only by an anvil and a forge in reach, and what it makes is armor, a shield or a weapon the shard knows (`a_smith_makes_a_dagger_from_ingots_at_an_anvil_and_a_forge`, `what_a_smith_makes_is_armor_a_shield_or_a_weapon_the_shard_knows`).
 8. The menu answers only the session that has it open; too little skill or wood changes nothing; a craft that succeeds makes the item after its time (`a_carpenter_makes_a_stool_from_logs_through_the_craft_menu`, `the_chance_is_a_half_at_the_lowest_skill_and_sure_at_the_highest`).
+9. A draught takes only its own reagent, from the skill it asks, and alchemy can be learned from zero (`an_alchemist_brews_magic_water_from_two_magic_stones`, `an_antidote_needs_an_adept_and_shields_who_drinks_it`, `a_novice_learns_alchemy_on_magic_water`).
 
 ## Alternatives rejected
 
@@ -71,5 +76,6 @@ A smith's hammer, tongs or sledge hammer the player carries opens the same craft
 - Fishing; skinning and carving corpses with a blade.
 - Items that do not fit dropped at the player's feet, as ModernUO's `PlaceAtFeetIfFull`.
 - Boards, exceptional quality and the maker's mark, colored woods, the item details page, LAST TEN, more pages, and items that need other resources (kegs, instruments, cloth).
+- The classic potions (heal, refresh, cure) on the alchemist's menu, and bottles to fill.
 - Tailoring, tinkering and the other craft skills on the same menu; colored metals, repairs, smelting items back, the war mace.
-- Combining two piles of ore, colored ores and ingots, and ore smelted from the ground beside the player.
+- Combining two piles of ore, and ore smelted from the ground beside the player.
