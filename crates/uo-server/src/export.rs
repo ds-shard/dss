@@ -231,10 +231,14 @@ mod tests {
             let scratch = Self(fs::canonicalize(dir).map_err(text)?);
             let install = scratch.install();
             fs::write(install.join("tiledata.mul"), tiledata()).map_err(text)?;
-            // Trammel, which floor 1 plays on: 896 x 512 empty blocks, as sparse files.
-            for (file, bytes) in [("map1.mul", 196), ("staidx1.mul", 12), ("statics1.mul", 0)] {
-                let file = fs::File::create(install.join(file)).map_err(text)?;
-                file.set_len(896 * 512 * bytes).map_err(text)?;
+            // The Labyrinth's floors play on Trammel and Ilshenar: 896 x 512 and 288 x 200 empty
+            // blocks, as sparse files.
+            for (id, blocks) in [(1, 896 * 512), (2, 288 * 200)] {
+                for (file, bytes) in [("map", 196), ("staidx", 12), ("statics", 0)] {
+                    let file = install.join(format!("{file}{id}.mul"));
+                    let file = fs::File::create(file).map_err(text)?;
+                    file.set_len(blocks * bytes).map_err(text)?;
+                }
             }
             Ok(scratch)
         }
@@ -402,6 +406,26 @@ mod tests {
                     .ok_or_else(|| format!("no step {direction:?} from {at:?}"))?;
             }
         }
+        Ok(())
+    }
+
+    /// On a facet the shard has no map of, every step is refused: whoever went down to it would
+    /// stand still until the floor's expulsion.
+    #[test]
+    fn a_shard_on_rafdonia_has_the_land_of_the_floors_below() -> Result<(), String> {
+        let scratch = Scratch::new("floors")?;
+        let (shard, _) = open_rafdonia(&scratch.install(), SEED).map_err(text)?;
+        for floor in [Facet::Trammel, Facet::Ilshenar] {
+            let step = shard.resolve_step(floor, Point3D::new(1215, 467, 0), Direction::East);
+            let to = step.map_err(text)?.position();
+            assert_eq!(to, Some(Point3D::new(1216, 467, 0)), "{floor:?}");
+        }
+        fs::remove_file(scratch.install().join("map2.mul")).map_err(text)?;
+        let missing = open_rafdonia(&scratch.install(), SEED).map(|_| ());
+        assert!(
+            missing.is_err(),
+            "an install without the second floor's map"
+        );
         Ok(())
     }
 

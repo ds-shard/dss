@@ -18,48 +18,23 @@ use crate::state::ShardState;
 /// map.
 pub(crate) const FLOOR2_HOME: Point3D = Point3D::new(1215, 467, -13);
 
-/// Where the ways down stand, from the first floor's home: 30 tiles east and 30 west.
-const DESCENT_OFFSETS: [(i32, i32); 2] = [(30, 0), (-30, 0)];
-
-/// How far from its spot a way down may move to find ground, in tiles.
-const DESCENT_SEARCH: i32 = 4;
+/// Where the ways down stand on the first floor, by streets of Britain on its borrowed map: 27
+/// tiles east and 30 west of its home, both a walk of as many steps away.
+pub(crate) const WAYS_DOWN: [Point3D; 2] = [
+    Point3D::new(FLOOR1_HOME.x + 27, FLOOR1_HOME.y - 1, FLOOR1_HOME.z),
+    Point3D::new(FLOOR1_HOME.x - 30, FLOOR1_HOME.y, FLOOR1_HOME.z + 10),
+];
 
 /// What a player hears on the first floor when the ways down open.
 pub(crate) const DESCENTS_OPEN: &str = "The ways down to the second floor open.";
 
 impl ShardState {
-    /// Stands the running cycle's ways down on the first floor, on ground near their spots.
+    /// Stands the running cycle's ways down on the first floor.
     pub(crate) fn stand_descents(&mut self) {
-        let Some(floor) = uo_ecsr::floor_facet(1) else {
-            return;
-        };
-        for offset in DESCENT_OFFSETS {
-            let at = self.ground_near(floor, FLOOR1_HOME, offset);
+        for at in WAYS_DOWN {
             // The command fails with no cycle or off the floor; neither changes anything.
             let _ = self.apply_command(GameCommand::StandDescent { at });
         }
-    }
-
-    /// The tile at `offset` from `home` on `facet`, or the nearest with ground within
-    /// [`DESCENT_SEARCH`] tiles, row by row; `home`'s height when the shard has no terrain.
-    fn ground_near(&self, facet: Facet, home: Point3D, (dx, dy): (i32, i32)) -> Point3D {
-        let shift = |base: u16, by: i32| u16::try_from(i32::from(base) + by).unwrap_or(base);
-        let (x, y) = (shift(home.x, dx), shift(home.y, dy));
-        let Some(terrain) = self.config.terrain.as_deref() else {
-            return Point3D::new(x, y, home.z);
-        };
-        let mut tiles: Vec<(i32, i32)> = (-DESCENT_SEARCH..=DESCENT_SEARCH)
-            .flat_map(|ty| (-DESCENT_SEARCH..=DESCENT_SEARCH).map(move |tx| (tx, ty)))
-            .collect();
-        tiles.sort_by_key(|&(tx, ty)| (tx.abs().max(ty.abs()), ty, tx));
-        tiles
-            .into_iter()
-            .find_map(|(tx, ty)| {
-                let (x, y) = (shift(x, tx), shift(y, ty));
-                let z = terrain.walk_height(facet, x, y, home.z).ok()??;
-                Some(Point3D::new(x, y, z))
-            })
-            .unwrap_or(Point3D::new(x, y, home.z))
     }
 
     /// Expels the floors below the first whose hour has come back to the Blue portal's tile on

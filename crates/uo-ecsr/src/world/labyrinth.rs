@@ -427,9 +427,11 @@ impl EcsrWorld {
                 self.set_combatant(fighter, None)?;
             }
         }
-        if rule.floor_number == 1
-            && let Some((cycle_serial, mut cycle)) = self.active_cycle()
-        {
+        if rule.floor_number != 1 {
+            if let Some((rule_serial, _)) = self.floor_rule(facet) {
+                self.despawn(rule_serial)?;
+            }
+        } else if let Some((cycle_serial, mut cycle)) = self.active_cycle() {
             cycle.active = false;
             let cycle_id = self.lookup_id(cycle_serial)?;
             self.set_component(
@@ -449,8 +451,6 @@ impl EcsrWorld {
                     self.despawn(gate)?;
                 }
             }
-        } else if let Some((rule_serial, _)) = self.floor_rule(facet) {
-            self.despawn(rule_serial)?;
         }
         Ok(expelled)
     }
@@ -1096,6 +1096,11 @@ mod tests {
             .unwrap_or_else(|e| panic!("expel the first: {e}"));
         assert_eq!(sent_back, vec![bob], "Ann is below");
         assert_eq!(w.active_cycle(), None);
+        let first_rule = w.floor_rule(first);
+        assert!(first_rule.is_some(), "the first floor keeps its rule");
+        w.expel_floor(first, Facet::Felucca, PLAZA, x + 144_001)
+            .unwrap_or_else(|e| panic!("expel an empty first floor: {e}"));
+        assert_eq!(w.floor_rule(first), first_rule, "with no cycle running too");
         assert!(w.portals_of(PortalKind::Descent).is_empty(), "ways down go");
         assert_eq!(w.mobile_snapshot(ann).map(|s| s.facet).ok(), Some(second));
         assert!(w.cycle_entry(ann).is_some());

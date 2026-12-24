@@ -247,11 +247,15 @@ pub(crate) fn top_z(objects: &[WalkObject]) -> Option<i32> {
 /// Surface a mobile falling onto a tile from `current_z` would land on: the highest walkable
 /// surface within one step of `current_z` that has headroom, or `None` when there is none.
 pub(crate) fn walk_height(objects: &[WalkObject], current_z: i32) -> Option<i32> {
-    let floor = objects.iter().position(|candidate| {
-        candidate.is_walkable()
-            && (i8::MIN as i32..=i8::MAX as i32).contains(&candidate.walk_z)
-            && (candidate.walk_z - current_z).abs() <= MAX_STEP_HEIGHT
-    })?;
-    let floor_z = objects[floor].walk_z;
-    (!headroom_blocked(objects, floor_z, floor)).then_some(floor_z)
+    objects
+        .iter()
+        .enumerate()
+        .filter(|(_, candidate)| {
+            candidate.is_walkable()
+                && (i8::MIN as i32..=i8::MAX as i32).contains(&candidate.walk_z)
+                && (candidate.walk_z - current_z).abs() <= MAX_STEP_HEIGHT
+        })
+        .filter(|&(index, candidate)| !headroom_blocked(objects, candidate.walk_z, index))
+        .map(|(_, candidate)| candidate.walk_z)
+        .max()
 }
