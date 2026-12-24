@@ -13,9 +13,9 @@ use crate::components::{
     AbsorbedEssence, Amount, AuthoritySeal, Body, BodyScale, ChronicleEntry, ClaimRecord,
     Collective, CollectiveRole, Creature, Crisis, CycleEntry, Dead, Downed, EquipSlot, EssenceDrop,
     EssenceProps, ExecuteCooldown, ExplorerProgress, Facing, FloorRule, FragmentStone, Hidden, Hue,
-    Hunger, LabyrinthCycle, LiftOrigin, MagicStone, MaterialProps, MaterialState, Mind,
-    MirrorSpirit, Murders, Name, NarrowPassage, Permadead, PetOrder, PlayerCharacter, Poisoned,
-    PortalGate, Position, Skills, StatLocks, Stats, TerrainMark, Vitals, WarMode, Weight,
+    Hunger, LabyrinthCycle, LiftOrigin, MagicStone, MaterialProps, MaterialState, MiasmaProtection,
+    Mind, MirrorSpirit, Murders, Name, NarrowPassage, Permadead, PetOrder, PlayerCharacter,
+    Poisoned, PortalGate, Position, Skills, StatLocks, Stats, TerrainMark, Vitals, WarMode, Weight,
 };
 
 /// Snapshot format version carried by [`WorldSnapshot::format_version`].
@@ -88,6 +88,8 @@ pub enum SnapshotComponent {
     Hidden(Hidden),
     /// A poisoned mobile (basic parity front 12).
     Poisoned(Poisoned),
+    /// A mobile the miasma does not dim (RFC-0033 §7).
+    MiasmaProtection(MiasmaProtection),
     /// An explorer's progression and knockout charges (RFC-0033 §3.1).
     ExplorerProgress(ExplorerProgress),
     /// A knocked-out mobile (RFC-0033 §6).

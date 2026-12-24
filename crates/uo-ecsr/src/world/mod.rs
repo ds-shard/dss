@@ -13,6 +13,7 @@ mod essences;
 mod explorers;
 mod items;
 mod labyrinth;
+mod miasma;
 mod minds;
 mod mirror;
 mod mobiles;
@@ -662,7 +663,7 @@ pub struct GroundItemSnapshot {
 /// Components only an instance can have, never a prefab: where it is, who plays it, how
 /// many units its stack holds, dynamic material state, ground marks, and entity-specific
 /// claim/seal records.
-const INSTANCE_ONLY: [ComponentKind; 26] = [
+const INSTANCE_ONLY: [ComponentKind; 27] = [
     ComponentKind::Position,
     ComponentKind::EquipSlot,
     ComponentKind::LiftOrigin,
@@ -678,6 +679,7 @@ const INSTANCE_ONLY: [ComponentKind; 26] = [
     ComponentKind::PetOrder,
     ComponentKind::Hidden,
     ComponentKind::Poisoned,
+    ComponentKind::MiasmaProtection,
     ComponentKind::ExplorerProgress,
     ComponentKind::Downed,
     ComponentKind::Permadead,

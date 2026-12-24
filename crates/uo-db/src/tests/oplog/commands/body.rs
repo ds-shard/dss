@@ -1,4 +1,4 @@
-//! Op-log cases: Using items up, healing, food and hunger, hiding.
+//! Op-log cases: Using items up, healing, food, drink and hunger, hiding.
 
 use uo_ecsr::{CommandRejection, GameCommand};
 use uo_types::Serial;
@@ -72,6 +72,21 @@ pub(super) fn cases() -> Vec<Case> {
             record: record(GameCommand::Reveal { mobile }, Ok(())),
             kind: 185,
             payload: r#"{"mobile":"0x00000001","result":"ok"}"#,
+        },
+        Case {
+            record: record(
+                GameCommand::DrinkMiasmaAntidote {
+                    mobile,
+                    item: Serial::new(0x4000_0002),
+                    until_tick: 6_000,
+                },
+                Ok(()),
+            ),
+            kind: 186,
+            payload: concat!(
+                r#"{"mobile":"0x00000001","item":"0x40000002","until_tick":6000,"#,
+                r#""result":"ok"}"#
+            ),
         },
     ]
 }
