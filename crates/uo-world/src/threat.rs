@@ -157,13 +157,19 @@ pub(crate) struct Threats {
     casts: BTreeMap<Serial, u64>,
     /// The tick until which a creature stays on its foe.
     held: BTreeMap<Serial, u64>,
-    /// The creatures that fought someone when they last thought.
+    /// The tick each creature was last hurt.
+    hurt_at: BTreeMap<Serial, u64>,
+    /// By creature and foe, until when it leaves alone one it found no way to.
+    shunned: BTreeMap<(Serial, Serial), u64>,
+    /// Until when each creature that called for help does not call again.
+    called: BTreeMap<Serial, u64>,
+    /// Whoever fought somebody on the last tick.
     fighting: BTreeSet<Serial>,
 }
 
 /// The creature `mobile` is, if it picks its own fights: a wild one that is neither timid nor a
 /// guard, who goes for whom it was called on.
-fn fighter(world: &EcsrWorld, mobile: Serial) -> Option<Creature> {
+pub(crate) fn fighter(world: &EcsrWorld, mobile: Serial) -> Option<Creature> {
     let creature = world.creature(mobile)?;
     let own_will = !matches!(creature.temper, Temper::Timid | Temper::Guard)
         && world.controlled_by(mobile).is_none();
@@ -227,7 +233,75 @@ impl Threats {
     ) {
         if struck != by && fighter(world, struck).is_some() {
             self.resent(struck, by, share(world, struck, damage), tick);
+            self.hurt_at.insert(struck, tick);
         }
+    }
+
+    /// `creature` found no way to `foe`: it leaves it alone for [`SHUN`] ticks.
+    pub(crate) fn shun(&mut self, creature: Serial, foe: Serial, tick: u64) {
+        self.shunned.insert((creature, foe), tick + SHUN);
+    }
+
+    /// Whom `creature`, that `foe` just hurt, calls to its side: others of its name within
+    /// [`CALL_RANGE`] that fight nobody and are aggressive, the nearest first. Each takes the
+    /// foe for its own if it sees it (the next [`Self::turns`]); the others are returned, to come
+    /// and see. A creature calls once every [`CALL_PERIOD`].
+    pub(crate) fn call(
+        &mut self,
+        world: &EcsrWorld,
+        creature: Serial,
+        foe: Serial,
+        tick: u64,
+        senses: &Senses<'_>,
+    ) -> Vec<Serial> {
+        if self
+            .called
+            .get(&creature)
+            .is_some_and(|&until| tick < until)
+            || fighter(world, creature).is_none_or(|c| c.temper != Temper::Aggressive)
+        {
+            return Vec::new();
+        }
+        self.called.insert(creature, tick + CALL_PERIOD);
+        let Ok(me) = world.mobile_snapshot(creature) else {
+            return Vec::new();
+        };
+        let mut kin: Vec<(u16, Serial)> = world
+            .mobiles_in_range(me.facet, me.pos, CALL_RANGE)
+            .into_iter()
+            .filter(|&other| {
+                other != creature
+                    && other != foe
+                    && fighter(world, other).is_some_and(|c| c.temper == Temper::Aggressive)
+                    && world.combatant(other).is_none()
+            })
+            .filter_map(|other| {
+                let them = world.mobile_snapshot(other).ok()?;
+                (them.name == me.name).then(|| (them.pos.chebyshev_distance(me.pos), other))
+            })
+            .collect();
+        kin.sort_unstable();
+        kin.truncate(CALL_MOST);
+        let mut blind = Vec::new();
+        for (_, other) in kin {
+            self.resent(other, foe, CALL_GRUDGE * GRUDGE_UNIT, tick);
+            self.fighting.insert(other);
+            if !(senses.sees)(other, foe) {
+                blind.push(other);
+            }
+        }
+        blind
+    }
+
+    /// Whether `creature` went further from home than it fights, and nobody hurts it there.
+    fn is_astray(&self, world: &EcsrWorld, creature: Serial, tick: u64) -> bool {
+        let (Some(wild), Ok(me)) = (fighter(world, creature), world.mobile_snapshot(creature))
+        else {
+            return false;
+        };
+        let hurt = self.hurt_at.get(&creature);
+        me.pos.chebyshev_distance(wild.home) > u16::from(wild.range) + FIGHT_LEASH
+            && hurt.is_none_or(|&at| tick >= at + LEASH_CALM)
     }
 
     /// `healer` gave `patient` back `hits`: every creature that fights the patient holds it
@@ -273,43 +347,53 @@ impl Threats {
     /// The creatures that turn on someone else at `tick`, each with its new foe, by ascending
     /// serial: one whose foe is gone, fell or got away takes the next at once, and one still
     /// fighting looks for a better foe once every [`THINK_PERIOD`] ticks, unless it just turned
-    /// or was taunted.
+    /// or was taunted. One too far from home gets `None`: it lets go and heads back.
     pub(crate) fn turns(
         &mut self,
         world: &EcsrWorld,
         tick: u64,
         senses: &Senses<'_>,
-    ) -> Vec<(Serial, Serial)> {
+    ) -> Vec<(Serial, Option<Serial>)> {
         let fights = world.combatants();
         let mut crowds: BTreeMap<Serial, u16> = BTreeMap::new();
         for &(_, foe) in &fights {
             *crowds.entry(foe).or_default() += 1;
         }
-        let now: BTreeMap<Serial, Serial> = fights
-            .into_iter()
-            .filter(|&(mobile, _)| fighter(world, mobile).is_some())
-            .collect();
+        // Who among them picks its own fights is asked only of those that would turn.
+        let now: BTreeSet<Serial> = fights.iter().map(|&(mobile, _)| mobile).collect();
         let thinks = |mobile: Serial| (u64::from(mobile.raw()) + tick).is_multiple_of(THINK_PERIOD);
         let mut turns = Vec::new();
         for lost in std::mem::take(&mut self.fighting) {
-            if !now.contains_key(&lost)
+            if !now.contains(&lost)
                 && let Some(foe) = self.pick(world, lost, None, &crowds, tick, senses)
             {
-                turns.push((lost, foe));
+                turns.push((lost, Some(foe)));
             }
         }
-        for (&creature, &foe) in &now {
+        for (creature, foe) in fights {
+            if !thinks(creature) || fighter(world, creature).is_none() {
+                continue;
+            }
+            if self.is_astray(world, creature, tick) {
+                self.grudges.remove(&creature);
+                turns.push((creature, None));
+                continue;
+            }
             let held = self.held.get(&creature).is_some_and(|&until| tick < until);
             if !held
-                && thinks(creature)
                 && let Some(better) = self.pick(world, creature, Some(foe), &crowds, tick, senses)
                 && better != foe
             {
                 self.held.insert(creature, tick + TURN_HOLD);
-                turns.push((creature, better));
+                turns.push((creature, Some(better)));
             }
         }
-        self.fighting = now.into_keys().collect();
+        self.fighting = now;
+        for (creature, foe) in &turns {
+            if foe.is_none() {
+                self.fighting.remove(creature);
+            }
+        }
         self.forget(world, tick);
         turns.sort_unstable();
         turns
@@ -347,12 +431,17 @@ impl Threats {
         {
             return None;
         }
+        if current.is_none() && self.is_astray(world, creature, tick) {
+            return None;
+        }
         let cunning = cunning(world, creature);
         let mut wanted: Vec<(i64, Serial)> = Vec::new();
         for other in world.mobiles_in_range(me.facet, me.pos, CHASE_RANGE) {
             let grudge = self.grudge(creature, other, tick);
             let player = temper == Temper::Aggressive && (senses.is_player)(other);
+            let shunned = self.shunned.get(&(creature, other));
             if other == creature
+                || shunned.is_some_and(|&until| tick < until)
                 || (current != Some(other) && grudge == 0 && !player)
                 || !is_prey(world, other)
             {
@@ -406,6 +495,9 @@ impl Threats {
         self.reckoned.retain(|_, &mut (_, until)| tick < until);
         self.casts.retain(|_, &mut at| tick < at + CASTER_MEMORY);
         self.held.retain(|_, &mut until| tick < until);
+        self.hurt_at.retain(|_, &mut at| tick < at + LEASH_CALM);
+        self.shunned.retain(|_, &mut until| tick < until);
+        self.called.retain(|_, &mut until| tick < until);
         self.grudges.retain(|&creature, against| {
             against.retain(|&foe, grudge| grudge.left(tick) > 0 && world.contains(foe));
             !against.is_empty() && world.contains(creature)
@@ -420,18 +512,41 @@ fn share(world: &EcsrWorld, creature: Serial, hits: u16) -> u32 {
 }
 
 impl ShardState {
+    /// `by` took `damage` hits from `struck`: a creature holds it against it and calls its kin,
+    /// and those that do not see who did it come and see (RFC-0051 §5).
+    pub(crate) fn wounded(&mut self, struck: Serial, by: Serial, damage: u16) {
+        self.threats
+            .hurt(&self.world, struck, by, damage, self.tick);
+        if damage == 0 || !self.world.contains(struck) {
+            return;
+        }
+        let blind = self.with_threats(|threats, world, tick, senses| {
+            threats.call(world, struck, by, tick, senses)
+        });
+        if let Ok(caller) = self.world.mobile_snapshot(struck) {
+            for creature in blind {
+                self.wander.hear(creature, caller.pos);
+            }
+        }
+    }
+
     /// The creatures that turn on another foe at the running tick do (`Attack`).
-    pub(crate) fn run_threats(&mut self) {
+    pub(crate) async fn run_threats(&mut self) {
         let turns =
             self.with_threats(|threats, world, tick, senses| threats.turns(world, tick, senses));
         for (mobile, target) in turns {
-            let attack = GameCommand::Attack {
-                mobile,
-                target: Some(target),
-            };
-            // Its new foe may fall before the next tick, and it must know that it lost one.
-            if self.apply_command(attack).is_ok() {
+            let idle = self.world.combatant(mobile).is_none();
+            let attack = GameCommand::Attack { mobile, target };
+            if self.apply_command(attack).is_err() {
+                continue;
+            }
+            if let Some(foe) = target {
+                // Its new foe may fall before the next tick, and it must know that it lost one.
                 self.threats.fighting.insert(mobile);
+                if idle {
+                    self.combat.notice(mobile, self.tick);
+                }
+                self.face(mobile, foe).await;
             }
         }
     }
@@ -504,7 +619,11 @@ mod tests {
             .expect("a beast")
     }
 
-    fn turns(threats: &mut Threats, world: &EcsrWorld, people: &[Serial]) -> Vec<(Serial, Serial)> {
+    fn turns(
+        threats: &mut Threats,
+        world: &EcsrWorld,
+        people: &[Serial],
+    ) -> Vec<(Serial, Option<Serial>)> {
         // Long enough for everyone to think once.
         let senses = Senses {
             is_player: &|serial| people.contains(&serial),
@@ -581,7 +700,10 @@ mod tests {
         threats.hurt(&world, wolf, bob, 5, 1_000);
         assert!(turns(&mut threats, &world, &people).is_empty(), "a scratch");
         threats.hurt(&world, wolf, bob, 30, 1_000);
-        assert_eq!(turns(&mut threats, &world, &people), vec![(wolf, bob)]);
+        assert_eq!(
+            turns(&mut threats, &world, &people),
+            vec![(wolf, Some(bob))]
+        );
 
         // Taunted by Ann, it stays on her.
         let mut threats = Threats::default();
@@ -606,7 +728,7 @@ mod tests {
         threats.cast(bob, 1_000);
         assert_eq!(
             turns(&mut threats, &world, &[ann, bob]),
-            vec![(captain, bob)]
+            vec![(captain, Some(bob))]
         );
     }
 
@@ -631,7 +753,7 @@ mod tests {
             };
             for tick in 0..THINK_PERIOD {
                 for (wolf, foe) in threats.turns(&world, round * 100 + tick, &senses) {
-                    world.set_combatant(wolf, Some(foe)).expect("turns");
+                    world.set_combatant(wolf, foe).expect("turns");
                 }
             }
         }
@@ -663,7 +785,7 @@ mod tests {
         };
         assert_eq!(
             threats.turns(&world, 1_010, &everyone),
-            vec![(wolf, bob)],
+            vec![(wolf, Some(bob))],
             "a calm one has nothing against Bob"
         );
         let senses = Senses {
