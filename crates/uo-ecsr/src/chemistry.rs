@@ -490,6 +490,20 @@ impl EcsrWorld {
         std::mem::take(&mut self.new_marks)
     }
 
+    /// The ground marks that something scrubbed or dried up since this was last asked, and where
+    /// they lay, for whoever takes them off the screens. Those that [`Self::step_chemistry`]
+    /// lets fade are in its report instead.
+    pub fn take_gone_marks(&mut self) -> Vec<(Serial, Facet, Point3D)> {
+        std::mem::take(&mut self.gone_marks)
+    }
+
+    /// Removes `mark`, which lies on `(facet, pos)`.
+    fn remove_mark(&mut self, mark: Serial, facet: Facet, pos: Point3D) -> Result<(), EcsrError> {
+        self.despawn(mark)?;
+        self.gone_marks.push((mark, facet, pos));
+        Ok(())
+    }
+
     /// Removes matching [`TerrainMark`] entities on `(facet, pos)`, returning how many were scrubbed.
     ///
     /// # Errors
@@ -509,7 +523,7 @@ impl EcsrWorld {
             .collect();
         let count = targets.len();
         for serial in targets {
-            self.despawn(serial)?;
+            self.remove_mark(serial, facet, pos)?;
         }
         Ok(count)
     }
@@ -1311,7 +1325,7 @@ impl EcsrWorld {
                         if mark.mark_kind == MarkKind::Puddle {
                             let rem = mark.intensity.saturating_sub(evap);
                             if rem == 0 {
-                                let _ = self.despawn(serial);
+                                let _ = self.remove_mark(serial, facet, pos);
                             } else if let Ok(id) = self.lookup_id(serial) {
                                 let mut updated = mark;
                                 updated.intensity = rem;
@@ -1527,6 +1541,34 @@ impl EcsrWorld {
                 id,
                 SnapshotComponent::MaterialState(MaterialState::for_props(&props)),
             );
+        }
+    }
+
+    /// The state of `id`, or that of a new item of its matter if it has none of its own yet.
+    /// `None` for what is made of nothing that chemistry knows.
+    pub(crate) fn state_or_whole(&self, id: Entity) -> Option<MaterialState> {
+        let view = self.world.entity_from_id(id);
+        view.try_get::<&MaterialState>(|state| *state)
+            .or_else(|| view.try_get::<&MaterialProps>(MaterialState::for_props))
+    }
+
+    /// Gives the pile `stack` the state it has once `units` units in `state` lie among its own
+    /// ([`MaterialState::mixed`]). Call it before its amount changes.
+    pub(crate) fn mix_into_pile(
+        &mut self,
+        stack: Serial,
+        stack_id: Entity,
+        units: u16,
+        state: Option<MaterialState>,
+    ) {
+        let (Some(state), Some(own)) = (state, self.state_or_whole(stack_id)) else {
+            return;
+        };
+        let view = self.world.entity_from_id(stack_id);
+        let lay = view.try_get::<&Amount>(|a| a.0).unwrap_or(1);
+        let mixed = own.mixed(lay, state, units);
+        if mixed != own {
+            self.set_component(stack, stack_id, SnapshotComponent::MaterialState(mixed));
         }
     }
 

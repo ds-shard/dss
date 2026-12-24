@@ -60,8 +60,12 @@ impl ShardState {
         }
     }
 
-    /// Shows the marks laid on the ground since the last tick, whatever laid them.
+    /// Shows the marks laid on the ground since the last tick, whatever laid them, and takes off
+    /// the screens those that something scrubbed or dried up.
     pub(crate) async fn run_marks(&mut self) {
+        for (mark, facet, pos) in self.world.take_gone_marks() {
+            self.take_off_screens(mark, Place::Ground(facet, pos)).await;
+        }
         for mark in self.world.take_new_marks() {
             let shown = self.world.terrain_mark(mark).ok().flatten();
             if shown.is_some_and(|mark| mark.mark_kind != MarkKind::MiasmaResidue) {
