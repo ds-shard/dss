@@ -207,6 +207,7 @@ impl ShardState {
     pub(crate) async fn run_tick(&mut self, dt_secs: f32) {
         let start = std::time::Instant::now();
         let mut lap = start;
+        self.hurry_labyrinth();
         while let Some((_seq, event)) = self.inbox.pop_front() {
             self.metrics.events_applied += 1;
             match event {

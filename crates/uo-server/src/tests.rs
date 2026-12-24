@@ -456,6 +456,34 @@ fn season_and_light_are_checked() -> Result<(), String> {
 }
 
 #[test]
+fn a_hurried_labyrinth_plays_the_plaza_on_any_land() -> Result<(), String> {
+    let hurry = |text: &str| -> Result<Option<u16>, String> {
+        Ok(resolve(args(&["--flat"])?, FileConfig::parse(text, Path::new("."))?).labyrinth_hurry)
+    };
+    assert_eq!(hurry("")?, None, "off by default");
+    assert_eq!(hurry("labyrinth_hurry = 300\n")?, Some(300));
+    assert!(hurry("labyrinth_hurry = 5\n").is_err_and(|e| e.contains("at least 20 ticks")));
+
+    let mut flat = uo_world::ShardConfig::default();
+    crate::defaults::hurry_labyrinth(&mut flat, 300);
+    let plaza = flat.labyrinth.ok_or("no plaza on a flat world")?;
+    assert_eq!(plaza.blue_at.x, flat.spawn.1.x - 3);
+    assert!(flat.explorers);
+    assert_eq!((flat.labyrinth_hurry, flat.npcs.len()), (Some(300), 4));
+
+    let mut island = uo_world::ShardConfig::default();
+    crate::defaults::play_rafdonia_plaza(&mut island, Point3D::new(1200, 1200, 0));
+    crate::defaults::hurry_labyrinth(&mut island, 300);
+    assert_eq!(
+        island.labyrinth.map(|plaza| plaza.blue_at),
+        Some(Point3D::new(1197, 1200, 0)),
+        "Rafdonia's own plaza stays where it is"
+    );
+    assert_eq!(island.npcs.len(), 4);
+    Ok(())
+}
+
+#[test]
 fn the_testers_box_lies_unless_turned_off() -> Result<(), String> {
     let config = |text: &str| -> Result<bool, String> {
         Ok(resolve(args(&[])?, FileConfig::parse(text, Path::new("."))?).tester_box)

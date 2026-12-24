@@ -29,6 +29,7 @@ O dono respondeu em 2026-12-22 às perguntas de jogo que travavam #269, #273 e #
 6. **A cidadela termina com um portal de saída.** Quando o Castellan cai, a fenda fecha para quem está fora, e abre um portal na cidadela que leva ao monumento. Quem está no monumento vê a outra ponta do portal, mas não entra por ela.
    - Ninguém mais é mandado de volta quando a essência é guardada ou se desfaz: cada um sai quando quiser. A expulsão do andar leva quem ficou.
    - Provisório: o portal dura até a expulsão do andar ou a próxima oferenda. O monumento continua a recusar oferenda enquanto houver alguém na cidadela.
+   - Provisório: quem saiu do jogo dentro da cidadela não segura o monumento. Volta para onde estava enquanto a fenda ou o portal de saída daquela oferenda estiver aberto. A oferenda seguinte, que leva o portal, põe junto do monumento quem estiver fora do jogo lá dentro, esteja bem, desmaiado ou morto, com os animais que o seguem. Se antes disso o andar fechar, volta na praça, como todos (#309).
 7. **A marca que a química deixa no chão aparece na hora** para quem está perto: cinza, queimado, poça, óleo e sal. Antes, só a via quem saía e voltava. O resíduo de miasma fica de fora, porque se espalha e some em menos de um segundo. É uma escolha técnica (#280), não do dono.
 
 O custo de 20 de alma da Essência de Guardião fica acima dos 15 de um explorador de nível 1 de propósito. O valor exato ainda não importa.
