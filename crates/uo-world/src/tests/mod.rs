@@ -1067,10 +1067,10 @@ async fn sell(
         .map_err(|e| e.to_string())
 }
 
-/// The first floor as two seeds dig it (`floor1::map`), on tile data where only void, walls and
-/// rubble stand in the way and everything past them stacks, as ore does; and, with a real install
-/// (`UO_DATA_DIR`), as a shard on Rafdonia opens it.
-fn floor1_lands() -> Result<Vec<Arc<ClientData>>, String> {
+/// The Labyrinth's floors as two seeds make them (`floor1::map`, `wilds::map`), on tile data
+/// where void, walls, rubble and whatever grows stand in the way and everything past them stacks,
+/// as ore does; and, with a real install (`UO_DATA_DIR`), as a shard on Rafdonia opens them.
+fn floor_lands() -> Result<Vec<Arc<ClientData>>, String> {
     const IMPASSABLE: u64 = 0x40;
     const STACKABLE: u64 = 0x800;
     const VOID: u16 = 2;
@@ -1098,9 +1098,15 @@ fn floor1_lands() -> Result<Vec<Arc<ClientData>>, String> {
     let bare = ClientData::from_memory(&tiledata, Vec::new()).map_err(|e| text(&e))?;
     let mut lands = Vec::new();
     for seed in [42, 7] {
-        let floor = crate::floor1::map(seed).map_err(|e| text(&e))?;
-        let land = bare.with_land(Facet::Trammel, Arc::new(floor));
-        lands.push(Arc::new(land.map_err(|e| text(&e))?));
+        let mut land = bare.clone();
+        for (facet, floor) in [
+            (Facet::Trammel, crate::floor1::map(seed)),
+            (Facet::Ilshenar, crate::wilds::map(seed)),
+        ] {
+            let floor = Arc::new(floor.map_err(|e| text(&e))?);
+            land = land.with_land(facet, floor).map_err(|e| text(&e))?;
+        }
+        lands.push(Arc::new(land));
     }
     if let Some(dir) = std::env::var_os("UO_DATA_DIR") {
         let opened = crate::open_rafdonia(std::path::Path::new(&dir), 42);

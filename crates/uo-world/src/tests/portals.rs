@@ -479,7 +479,7 @@ pub(super) fn arrivals(
 fn every_arrival_on_the_first_floor_can_be_left() -> Result<(), String> {
     use crate::portals::ARRIVAL_SPREAD;
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
-    for terrain in floor1_lands()? {
+    for terrain in floor_lands()? {
         for &landing in cavern::landings() {
             let ground = terrain.walk_height(floor, landing.x, landing.y, landing.z);
             assert_eq!(ground.map_err(|e| e.to_string())?, Some(landing.z));
@@ -550,7 +550,7 @@ async fn a_party_arrives_together_and_the_others_anywhere() -> Result<(), String
 fn the_citadel_can_be_walked_but_not_left() -> Result<(), String> {
     use crate::rift::{CITADEL, CITADEL_SPREAD, EXITS, MONUMENT_AT, RIFT_AT};
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
-    for terrain in floor1_lands()? {
+    for terrain in floor_lands()? {
         let way = |from: Point3D, to: Point3D| {
             let path = terrain.find_path(floor, from, to, 20_000);
             path.map(|way| way.is_some()).map_err(|e| e.to_string())
