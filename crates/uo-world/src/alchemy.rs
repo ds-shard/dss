@@ -2,12 +2,10 @@
 //! restoration clamping, and tick-bounded miasma protection for players in Rafdonia's grey
 //! perimeter.
 //!
-//! Item consumption goes strictly through [`ShardState::consume`] (logged
-//! `GameCommand::ConsumeItem`). Protection timers are ephemeral planner state stored on
-//! [`Alchemy`], never persisted directly to the ECS world, matching `potion_ready` and
-//! `miasma.rs`.
-
-use std::collections::BTreeMap;
+//! What a draught does is world state, changed by logged commands alone: Magic Water is
+//! `GameCommand::RestoreSoulPower` and a `ConsumeItem`, the antidote one
+//! `GameCommand::DrinkMiasmaAntidote`. The protection is a component of its drinker that says
+//! when it ends, so it outlives a restart and nothing here keeps time.
 
 use uo_ecsr::GameCommand;
 use uo_net::SessionId;
@@ -85,55 +83,6 @@ pub(crate) const ALCHEMY_RECIPES: [AlchemyRecipe; 2] = [
     },
 ];
 
-/// Tick-bounded protection record for a mobile under the effect of a Miasma Antidote.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct MiasmaProtection {
-    /// First simulation tick on which the protection is no longer active.
-    pub until_tick: u64,
-}
-
-/// Ephemeral alchemy planner state owned by [`ShardState`].
-#[derive(Debug, Default)]
-pub(crate) struct Alchemy {
-    /// Active miasma protections keyed by mobile serial.
-    protections: BTreeMap<Serial, MiasmaProtection>,
-}
-
-impl Alchemy {
-    /// Grants `duration_ticks` of miasma protection to `mobile` starting at `now_tick`,
-    /// extending (never shortening) any active protection.
-    pub(crate) fn grant_miasma_protection(
-        &mut self,
-        mobile: Serial,
-        now_tick: u64,
-        duration_ticks: u64,
-    ) -> MiasmaProtection {
-        let candidate = now_tick.saturating_add(duration_ticks);
-        let until_tick = self
-            .protections
-            .get(&mobile)
-            .map_or(candidate, |prev| prev.until_tick.max(candidate));
-        let protection = MiasmaProtection { until_tick };
-        self.protections.insert(mobile, protection);
-        protection
-    }
-
-    /// Returns whether `mobile` is actively shielded from miasma at `tick`
-    /// (`tick < until_tick`).
-    #[must_use]
-    pub(crate) fn has_miasma_protection(&self, mobile: Serial, tick: u64) -> bool {
-        self.protections
-            .get(&mobile)
-            .is_some_and(|protection| tick < protection.until_tick)
-    }
-
-    /// Drops expired protection entries as of `tick`.
-    pub(crate) fn prune_expired(&mut self, tick: u64) {
-        self.protections
-            .retain(|_, protection| tick < protection.until_tick);
-    }
-}
-
 /// Returns the immutable recipe for `kind`.
 #[must_use]
 pub(crate) const fn recipe_for(kind: AlchemyKind) -> &'static AlchemyRecipe {
@@ -175,15 +124,15 @@ pub(crate) fn builtin_type(item_type: &str) -> Option<ItemType> {
 }
 
 impl ShardState {
-    /// Returns whether `mobile` is currently shielded from miasma dimming/corrosion at
-    /// `self.tick`.
+    /// Returns whether an antidote keeps the miasma's dimming/corrosion off `mobile` at `tick`.
     #[must_use]
     pub(crate) fn has_miasma_protection(&self, mobile: Serial, tick: u64) -> bool {
-        self.alchemy.has_miasma_protection(mobile, tick)
+        self.world
+            .miasma_protection(mobile)
+            .is_some_and(|protection| tick < protection.until_tick)
     }
 
-    /// Consumes a Magic Water or Miasma Antidote bottle through the op-logged
-    /// [`GameCommand::ConsumeItem`] and [`GameCommand::RestoreSoulPower`] paths.
+    /// `own` drinks a Magic Water or Miasma Antidote bottle.
     pub(crate) async fn drink_alchemy(
         &mut self,
         session: SessionId,
@@ -255,11 +204,19 @@ impl ShardState {
 
     async fn drink_miasma_antidote(&mut self, session: SessionId, own: Serial, item: Serial) {
         let recipe = recipe_for(AlchemyKind::MiasmaAntidote);
-        if !self.consume(own, item).await {
+        let container = self.world.contained_item(item).ok().map(|c| c.container);
+        let ground = self.world.ground_item(item).ok();
+        if self
+            .apply_command(GameCommand::DrinkMiasmaAntidote {
+                mobile: own,
+                item,
+                until_tick: self.tick.saturating_add(recipe.protection_ticks),
+            })
+            .is_err()
+        {
             return;
         }
-        self.alchemy
-            .grant_miasma_protection(own, self.tick, recipe.protection_ticks);
+        self.show_used(item, container, ground).await;
         if let Ok(me) = self.world.mobile_snapshot(own) {
             self.eat_motion(&me, food::DRINK_SOUND).await;
             // Re-evaluate miasma dimming right away so a player already in the grey lifts it.

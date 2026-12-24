@@ -1,12 +1,15 @@
 //! The witch's miasma dimming a player's view on Rafdonia (RFC-0033 §1), and telling the
 //! clients that can draw its grey (RFC-0017 §3).
 
+use std::path::Path;
+
 use uo_data::{BlockPos, RafdoniaTerrain};
 use uo_ecsr::PhysicalAction;
 
 use super::*;
 use crate::alchemy::MIASMA_ANTIDOTE_DURATION_TICKS;
 use crate::miasma::{MIASMA_GREY_THRESHOLD, MIASMA_LIGHT};
+use crate::replay::replay_op_log_from;
 use crate::sky::{DAY_LIGHT, LIGHT_CHECK_TICKS};
 use crate::state::SessionState;
 
@@ -377,6 +380,170 @@ async fn an_antidote_lifts_the_grey_until_it_runs_out() -> Result<(), String> {
         }
         assert_eq!(told(&mut rx), hears(true), "the antidote ran out");
     }
+    Ok(())
+}
+
+/// `cfg`'s shard on the database at `path`, off the network, as a boot finds it. Dropping it is
+/// a crash.
+fn boot(
+    cfg: &ShardConfig,
+    path: &Path,
+) -> Result<(ShardState, mpsc::Receiver<NetCommand>), String> {
+    let (mut db, recovery) =
+        open_db(Some(path), TimelineStart::default()).map_err(|e| e.to_string())?;
+    let (world, tick) =
+        build_world(db.as_mut(), recovery.as_ref(), Some(path)).map_err(|e| e.to_string())?;
+    let (tx, rx) = mpsc::channel(4_096);
+    let state = ShardState::new(
+        cfg.clone(),
+        SocketAddr::from(([127, 0, 0, 1], 2593)),
+        Ipv4Addr::LOCALHOST,
+        tx,
+        Persistence { db, world, tick },
+    );
+    Ok((state, rx))
+}
+
+/// Makes a character for `account`, with a pack that holds `bottles` antidotes.
+fn drinker(state: &mut ShardState, account: u64, bottles: u16) -> Result<(Serial, Serial), String> {
+    let mobile = state
+        .apply_command(GameCommand::CreateCharacter {
+            account,
+            slot: 0,
+            name: "Drinker".to_string(),
+            look: None,
+        })
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or("a character")?;
+    state.ensure_backpack(mobile);
+    let (pack, _) = state.backpack_of(mobile).ok_or("a pack")?;
+    assert!(state.ensure_builtin_type("MiasmaAntidote"));
+    let antidotes = state
+        .apply_command(GameCommand::SpawnItemIn {
+            item_type: "MiasmaAntidote".to_string(),
+            container: pack,
+            at: Point3D::new(60, 80, 0),
+            amount: bottles,
+            hue: None,
+        })
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or("the bottles")?;
+    Ok((mobile, antidotes))
+}
+
+/// Whether an antidote works on `mobile` now and stops exactly at tick `expected`.
+fn shielded_until(state: &ShardState, mobile: Serial, expected: u64) -> bool {
+    state.has_miasma_protection(mobile, state.tick)
+        && state.has_miasma_protection(mobile, expected - 1)
+        && !state.has_miasma_protection(mobile, expected)
+}
+
+/// An antidote works for all of its five minutes across a crash and across a saved world, and a
+/// replay of the whole log finds what the shard did.
+#[tokio::test]
+async fn an_antidote_still_works_after_a_restart() -> Result<(), String> {
+    let (mut cfg, grey, _) = on_the_island()?;
+    let (dir, path) = temp_db("antidote-restart")?;
+    cfg.spawn = (Facet::Felucca, grey);
+    cfg.db_path = Some(path.clone());
+    let (mut state, _) = boot(&cfg, &path)?;
+    let (ann, bottles) = drinker(&mut state, 2, 1)?;
+    played_by(&mut state, ann, Capabilities::MIASMA_GREY);
+    let ends = state.tick + MIASMA_ANTIDOTE_DURATION_TICKS;
+    assert!(state.use_item(ANN, bottles).await);
+    assert!(!state.world.contains(bottles), "the bottle is empty");
+    state.run_tick(0.05).await;
+
+    for saved in [false, true] {
+        if saved {
+            assert!(state.save_world());
+        }
+        drop(state);
+        let mut rx;
+        (state, rx) = boot(&cfg, &path)?;
+        assert!(state.tick > 0, "the world came back");
+        assert!(!state.world.contains(bottles), "the bottle stays empty");
+        assert!(
+            shielded_until(&state, ann, ends),
+            "still shielded (saved: {saved})"
+        );
+        played_by(&mut state, ann, Capabilities::MIASMA_GREY);
+        state.enter_world(ANN, Ok(Some(ann)), 0).await;
+        assert_eq!(told(&mut rx), Vec::<bool>::new(), "no grey to draw");
+        if saved {
+            state.tick = ends;
+            state.next_light_check = ends;
+            state.run_sky().await;
+            assert_eq!(told(&mut rx), [true], "the antidote ran out");
+        }
+    }
+    drop(state);
+
+    let report = replay_op_log_from(&cfg, 0).map_err(|e| e.to_string())?;
+    assert_eq!(report.divergence, None, "{report}");
+    std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())
+}
+
+/// What becomes of a working antidote: a second one starts the five minutes again, and going
+/// away, a fall and a death leave it running.
+#[tokio::test]
+async fn an_antidote_runs_on_whatever_becomes_of_its_drinker() -> Result<(), String> {
+    let (cfg, grey, _) = on_the_island()?;
+    let (mut state, _rx, _) = shard_with_ann(cfg, grey).await?;
+    let (cy, bottles) = drinker(&mut state, 3, 4)?;
+    played_by(&mut state, cy, Capabilities::NONE);
+    let left = |state: &ShardState| state.world.item_stack(bottles).map(|s| s.amount);
+    let apply = |state: &mut ShardState, command| {
+        state
+            .apply_command(command)
+            .map(|_| ())
+            .map_err(|e| format!("{e:?}"))
+    };
+    assert!(state.use_item(ANN, bottles).await);
+    assert!(shielded_until(
+        &state,
+        cy,
+        state.tick + MIASMA_ANTIDOTE_DURATION_TICKS
+    ));
+
+    // The second does not add its five minutes to what was left of the first.
+    state.tick += 1_000;
+    let ends = state.tick + MIASMA_ANTIDOTE_DURATION_TICKS;
+    assert!(state.use_item(ANN, bottles).await);
+    assert_eq!(left(&state), Ok(2));
+    assert!(shielded_until(&state, cy, ends), "a second dose");
+
+    // The clock runs while nobody plays the character.
+    apply(&mut state, GameCommand::LogIn { mobile: cy })?;
+    apply(&mut state, GameCommand::LogOut { mobile: cy })?;
+    state.tick += 1_000;
+    assert!(shielded_until(&state, cy, ends), "logged out");
+    apply(&mut state, GameCommand::LogIn { mobile: cy })?;
+    assert!(shielded_until(&state, cy, ends), "back in");
+
+    // Knocked out, it keeps what it drank and cannot drink more.
+    state.enlist_explorer(cy);
+    let wake_tick = state.tick + 1_200;
+    apply(
+        &mut state,
+        GameCommand::KnockoutMobile {
+            mobile: cy,
+            attacker: None,
+            wake_tick,
+        },
+    )?;
+    assert!(shielded_until(&state, cy, ends), "knocked out");
+    assert!(state.use_item(ANN, bottles).await);
+    assert_eq!(left(&state), Ok(2), "no bottle for whoever lies down");
+    assert!(shielded_until(&state, cy, ends), "and no more time");
+
+    // A ghost keeps it too.
+    let (dee, one) = drinker(&mut state, 4, 1)?;
+    played_by(&mut state, dee, Capabilities::NONE);
+    let ends = state.tick + MIASMA_ANTIDOTE_DURATION_TICKS;
+    assert!(state.use_item(ANN, one).await);
+    state.world.kill(dee).map_err(|e| e.to_string())?;
+    assert!(shielded_until(&state, dee, ends), "a ghost");
     Ok(())
 }
 

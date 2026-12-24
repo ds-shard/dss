@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use tracing::warn;
-use uo_ecsr::MobileSnapshot;
+use uo_ecsr::{ItemRoot, MobileSnapshot};
 use uo_net::SessionId;
 use uo_protocol::{GroundItem, MobileItem, ServerPacket, WorldItemLayout};
 use uo_types::{Facet, Layer, MobileFlags, Notoriety, Point3D, Serial};
@@ -77,6 +77,11 @@ impl ShardState {
 
     /// Shows an item that just appeared on the ground to the players who have it in view.
     pub(crate) async fn announce_item(&mut self, item: Serial) {
+        self.announce_item_except(item, None).await;
+    }
+
+    /// [`Self::announce_item`], but for `except`, which knows of it already.
+    pub(crate) async fn announce_item_except(&mut self, item: Serial, except: Option<SessionId>) {
         let Ok(ground) = self.world.ground_item(item) else {
             return;
         };
@@ -84,7 +89,9 @@ impl ShardState {
             .world
             .mobiles_in_range(ground.facet, ground.pos, DEFAULT_AOI_RANGE)
         {
-            if let Some(&session) = self.serial_to_session.get(&mobile) {
+            if let Some(&session) = self.serial_to_session.get(&mobile)
+                && Some(session) != except
+            {
                 self.show_ground_item(session, item, ground.pos).await;
             }
         }
@@ -251,31 +258,40 @@ impl ShardState {
 
     /// `0x2E` for an item `wearer` now wears, to everyone who sees `wearer`.
     pub(crate) async fn show_worn_item(&self, wearer: Serial, item: Serial) {
+        self.show_worn_item_except(wearer, item, None).await;
+    }
+
+    /// [`Self::show_worn_item`], but for `except`, which knows of it already.
+    pub(crate) async fn show_worn_item_except(
+        &self,
+        wearer: Serial,
+        item: Serial,
+        except: Option<SessionId>,
+    ) {
         let Ok(snapshot) = self.world.mobile_snapshot(wearer) else {
             return;
         };
-        let Some(worn) = self
-            .world
-            .worn_items(wearer)
-            .unwrap_or_default()
-            .into_iter()
-            .find(|worn| worn.serial == item)
-        else {
+        let Some(worn) = self.worn_packet(wearer, item) else {
             return;
         };
         for session in self.sessions_seeing(&snapshot) {
-            self.send_packet(
-                session,
-                ServerPacket::WornItem {
-                    serial: worn.serial,
-                    graphic: worn.graphic,
-                    layer: worn.layer,
-                    mobile: wearer,
-                    hue: worn.hue,
-                },
-            )
-            .await;
+            if Some(session) != except {
+                self.send_packet(session, worn.clone()).await;
+            }
         }
+    }
+
+    /// `0x2E` for `item`, if `wearer` wears it.
+    pub(crate) fn worn_packet(&self, wearer: Serial, item: Serial) -> Option<ServerPacket> {
+        let worn = self.world.worn_items(wearer).unwrap_or_default();
+        let worn = worn.into_iter().find(|worn| worn.serial == item)?;
+        Some(ServerPacket::WornItem {
+            serial: worn.serial,
+            graphic: worn.graphic,
+            layer: worn.layer,
+            mobile: wearer,
+            hue: worn.hue,
+        })
     }
 
     /// The player's own mobile and `target`, if the player may look at it: itself, or a mobile
@@ -297,6 +313,43 @@ impl ShardState {
             }
         }
         Some((own, seen))
+    }
+
+    /// Whether `session`'s player sees `item`, wherever it is: on the ground in view, worn by a
+    /// mobile in view, carried by the player itself (its bank box only while that is open), or in
+    /// a container or a trade window it has open. Nothing is seen on a mobile it does not see.
+    pub(crate) fn sees_item(&self, session: SessionId, item: Serial) -> bool {
+        let (Some(&own), Some(state), Ok(root)) = (
+            self.session_to_serial.get(&session),
+            self.sessions.get(&session),
+            self.world.item_root(item),
+        ) else {
+            return false;
+        };
+        if let ItemRoot::Worn { mobile, .. } | ItemRoot::Held { mobile } = root {
+            if mobile == own {
+                return self.in_bank(item).is_none() || self.bank_is_open(own);
+            }
+            if self.visible_to(session, mobile).is_none() {
+                return false;
+            }
+        }
+        if let Ok(contained) = self.world.contained_item(item) {
+            let container = contained.container;
+            return self.trades.shows(own, item)
+                || (state.open_containers.contains(&container)
+                    && self.viewable_container(own, container).is_some());
+        }
+        match root {
+            ItemRoot::Ground { facet, pos, .. } => {
+                self.world.mobile_snapshot(own).is_ok_and(|me| {
+                    me.facet == facet && me.pos.chebyshev_distance(pos) <= DEFAULT_AOI_RANGE
+                })
+            }
+            // `0x78` shows everything worn but the bank box.
+            ItemRoot::Worn { .. } => self.in_bank(item).is_none(),
+            ItemRoot::Held { .. } | ItemRoot::Nowhere => false,
+        }
     }
 
     /// `0x77` for `mobile` as `viewer` sees it, in its notoriety color for that viewer.
