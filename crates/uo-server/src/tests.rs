@@ -162,6 +162,9 @@ fn file_values_resolve_relative_paths_against_its_directory() -> Result<(), Stri
     for bad in [
         "[[item_types]]\ntype = \"gold coin\"\nname = \"a\"\ngraphic = 1\n".to_string(),
         "[[item_types]]\ntype = \"\"\nname = \"a\"\ngraphic = 1\n".to_string(),
+        "[[item_types]]\ntype = \"MagicStone\"\nname = \"a\"\ngraphic = 1\n".to_string(),
+        "[[item_types]]\ntype = \"Essence_Goblin_Green\"\nname = \"a\"\ngraphic = 1\n".to_string(),
+        "[[item_types]]\ntype = \"SteelIngot\"\nname = \"a\"\ngraphic = 1\n".to_string(),
         format!("{coin}{coin}"),
         "[[items]]\ntype = \"Coin\"\nx = 1\ny = 1\n".to_string(),
         format!("{coin}[[items]]\ntype = \"Coin\"\nx = 1\ny = 1\nfacet = 9\n"),

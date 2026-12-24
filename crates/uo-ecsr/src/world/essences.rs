@@ -1162,10 +1162,10 @@ mod tests {
     #[test]
     fn a_magic_stone_type_has_a_grade_and_its_piles_count() {
         let (mut w, _) = world();
-        assert!(
-            w.define_magic_stone("MagicStone", ("magic stone", 0x0F10, 0, 0), 10)
-                .is_err()
-        );
+        for grade in [0, 10] {
+            let refused = w.define_magic_stone("MagicStone", ("magic stone", 0x0F10, 0, 0), grade);
+            assert!(refused.is_err(), "grade {grade}");
+        }
         w.define_magic_stone("MagicStone", ("magic stone", 0x0F10, 0, 0), 9)
             .unwrap_or_else(|e| panic!("define: {e}"));
         assert!(w.is_item_type("MagicStone"));

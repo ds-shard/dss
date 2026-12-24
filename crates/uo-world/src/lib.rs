@@ -113,7 +113,7 @@ pub use creatures::CreatureSpawn;
 pub use fauna::rafdonia_fauna;
 pub use headless::HeadlessShard;
 pub use history::{TimelineStart, WorldAtTick, branches, world_at_tick};
-pub use items::{ItemPlacement, ItemType};
+pub use items::{ItemPlacement, ItemType, is_shards_own_type};
 pub use law::GuardedArea;
 pub use loot::{GOLD, Loot, gold_coin};
 pub use metal_tiers::{

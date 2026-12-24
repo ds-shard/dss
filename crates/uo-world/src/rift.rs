@@ -173,7 +173,7 @@ impl ShardState {
     }
 
     /// "offer" said by an explorer by the monument: with the offering in its pack, the stones
-    /// go and the rift opens; short of it, with a rift already open or with someone still in the
+    /// go and the rift opens; asking, short of it, with a rift already open or with someone still in the
     /// citadel of the last, it hears why.
     pub(crate) async fn hear_monument(&mut self, explorer: Serial, text: &str) {
         if !npcs::says(text, "offer") || !self.world.is_explorer(explorer) {
@@ -203,10 +203,10 @@ impl ShardState {
             return;
         }
         let stones = self.stones_for(explorer, OFFERING);
-        if stones.amount < OFFERING {
+        if stones.amount < OFFERING || npcs::asks(text) {
             self.tell_mobile(
                 explorer,
-                &format!("The monument asks {OFFERING} magic stones."),
+                &format!("The monument asks {OFFERING} magic stones. Say \"offer\"."),
             )
             .await;
             return;
