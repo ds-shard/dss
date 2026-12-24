@@ -9,7 +9,9 @@ use crate::command::CommandRules;
 use crate::config::LabyrinthPlaza;
 use crate::floor1::{FLOOR1_HOME, MAGIC_STONE};
 use crate::replay::replay;
-use crate::rift::{CITADEL, GUARDIAN, GUARDIAN_ESSENCE, KNIGHT, MONUMENT_AT, RIFT_AT};
+use crate::rift::{
+    CITADEL, GUARDIAN, GUARDIAN_ESSENCE, GUARDIAN_MITHRIL, KNIGHT, MONUMENT_AT, RIFT_AT,
+};
 
 #[tokio::test]
 async fn an_offering_opens_the_citadel_and_its_guardian_closes_it() -> Result<(), String> {
@@ -141,6 +143,19 @@ async fn an_offering_opens_the_citadel_and_its_guardian_closes_it() -> Result<()
         .ok_or("a corpse")?;
     state.fall(&fallen, creature, corpse, None, Some(ann)).await;
     assert_eq!(rift(&state), None, "the rift closed with its guardian");
+    let mithril: u16 = state
+        .world
+        .items_in_container(corpse)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|item| state.world.item_stack(item).ok())
+        .filter(|stack| stack.item_type.as_deref() == Some("MithrilOre"))
+        .map(|stack| stack.amount)
+        .sum();
+    assert!(
+        (GUARDIAN_MITHRIL[0]..=GUARDIAN_MITHRIL[1]).contains(&mithril),
+        "the Castellan's corpse holds its mithril ore, {mithril}"
+    );
     assert!(
         state.world.essence_drops().iter().any(|(drop, _)| state
             .world
