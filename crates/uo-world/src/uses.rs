@@ -677,6 +677,8 @@ impl ShardState {
                         })
                         .is_ok()
                     {
+                        self.threats
+                            .healed(&self.world, healer, work.patient, hits, tick);
                         if let Some(session) = session {
                             let text = if barely {
                                 "You apply the bandages, but they barely help."

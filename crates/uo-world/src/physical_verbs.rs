@@ -22,6 +22,7 @@ use crate::command::CommandRules;
 use crate::packets_out::can_see;
 use crate::state::ShardState;
 use crate::targeting::{Picked, Purpose};
+use crate::threat::threat_of;
 use crate::{doors, moongates, teleporters, weight};
 
 const ASK_THROW_TARGET: &str = "What do you wish to throw?";
@@ -822,6 +823,10 @@ impl ShardState {
                     && let Ok(report) = self.world.scrutinize_target(actor, target)
                 {
                     self.tell_mobile(actor, &report.format_message()).await;
+                    if target.is_mobile() {
+                        let threat = threat_of(&self.world, target);
+                        self.tell_mobile(actor, &format!("Threat: {threat}.")).await;
+                    }
                 }
             }
             PhysicalAction::Leap { .. } => {
@@ -830,7 +835,8 @@ impl ShardState {
                         .await;
                 }
             }
-            PhysicalAction::Taunt { .. } => {
+            PhysicalAction::Taunt { target } => {
+                self.threats.taunted(target, actor, self.tick);
                 self.announce_stamina(actor).await;
                 self.reveal(actor).await;
             }

@@ -36,7 +36,7 @@ use entities::{
 pub use essences::{
     ESSENCE_CAST_COOLDOWN_TICKS, ESSENCE_CAST_RANGE, ESSENCE_CAST_TAMING_GAIN, EssenceCastOutcome,
     EssencePassiveBonus, essence_active_is_utility, essence_cast_soul_cost, essence_drift_chance,
-    essence_will_drift,
+    essence_strike_damage, essence_will_drift,
 };
 pub use explorers::{DungeonRefusal, KnockoutOutcome};
 pub use grapple::{GRAPPLE_STAMINA, HOLD_STAMINA};

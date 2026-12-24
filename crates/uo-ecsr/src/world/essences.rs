@@ -140,6 +140,20 @@ const fn effective_color(color: EssenceColor, active_slot: u8) -> EssenceColor {
     }
 }
 
+/// Hits the active power in `active_slot` of an essence with `props` takes from its target when it
+/// does not drift; `0` for a power that strikes nobody.
+#[must_use]
+pub const fn essence_strike_damage(props: EssenceProps, active_slot: u8) -> u16 {
+    let tier = (GRADE_LOWEST.saturating_sub(props.grade) as u16).saturating_add(1);
+    match effective_color(props.color, active_slot) {
+        EssenceColor::Green | EssenceColor::Black => 4 + tier * 2,
+        EssenceColor::Yellow => 5 + tier * 2,
+        EssenceColor::White => 6 + tier * 3,
+        EssenceColor::Red | EssenceColor::Rainbow => 7 + tier * 3,
+        EssenceColor::Blue => 0,
+    }
+}
+
 /// Gives the essence relation its Flecs traits; `EcsrWorld::new` calls it once.
 pub(super) fn register_components(world: &World) {
     world
@@ -689,16 +703,16 @@ impl EcsrWorld {
         let drifted = essence_will_drift(explorer, essence, absorbed.taming_progress, now);
         let eff = effective_color(props.color, active_slot);
 
-        let (base_damage, base_heal, base_stam, base_recoil, applies_poison, cures_poison) =
-            match eff {
-                EssenceColor::Green => (4 + tier * 2, 0, 0, 2, true, false),
-                EssenceColor::Yellow => (5 + tier * 2, 0, 0, 2, false, false),
-                EssenceColor::Black => (4 + tier * 2, 2 + tier, 0, 2, false, false),
-                EssenceColor::White => (6 + tier * 3, 0, 0, 3, false, false),
-                EssenceColor::Red => (7 + tier * 3, 0, 0, 3, false, false),
-                EssenceColor::Blue => (0, 6 + tier * 3, 4 + tier * 2, 1, false, true),
-                EssenceColor::Rainbow => (7 + tier * 3, 0, 0, 3, false, false),
-            };
+        let base_damage = essence_strike_damage(props, active_slot);
+        let (base_heal, base_stam, base_recoil, applies_poison, cures_poison) = match eff {
+            EssenceColor::Green => (0, 0, 2, true, false),
+            EssenceColor::Yellow => (0, 0, 2, false, false),
+            EssenceColor::Black => (2 + tier, 0, 2, false, false),
+            EssenceColor::White | EssenceColor::Red | EssenceColor::Rainbow => {
+                (0, 0, 3, false, false)
+            }
+            EssenceColor::Blue => (6 + tier * 3, 4 + tier * 2, 1, false, true),
+        };
 
         let mut damage = 0;
         let mut healed = 0;
