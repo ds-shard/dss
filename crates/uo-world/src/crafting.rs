@@ -735,8 +735,7 @@ impl ShardState {
         self.world
             .skills_of(own)
             .ok()
-            .and_then(|skills| skills.get(skill))
-            .map_or(0, |value| value.base)
+            .map_or(0, |skills| skills.get(skill).base)
     }
 
     /// Why `own` cannot try the recipe of `craft` with `material` now, as a notice, or `None`

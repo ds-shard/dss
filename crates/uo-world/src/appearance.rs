@@ -120,7 +120,7 @@ pub(crate) fn settle_look(request: &CharacterCreation) -> CharacterLook {
 fn starter_weapon(skills: &[(u16, u16)]) -> Option<u16> {
     let mut best: Option<(u16, u16)> = None;
     for &(skill, graphic) in &STARTER_WEAPONS {
-        let Some(&(_, base)) = skills.iter().find(|&&(id, _)| id == skill) else {
+        let Some(&(_, base)) = skills.iter().find(|&&(id, _)| id == u16::from(skill)) else {
             continue;
         };
         if best.is_none_or(|(highest, _)| base > highest) {
@@ -371,7 +371,7 @@ mod tests {
         for (skill, graphic) in STARTER_WEAPONS {
             assert_eq!(
                 crate::weapons::weapon_of(graphic).map(|w| w.skill),
-                Some(skill),
+                Some(u16::from(skill)),
                 "{graphic:#06X}"
             );
         }

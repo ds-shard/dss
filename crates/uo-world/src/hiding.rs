@@ -83,8 +83,7 @@ impl ShardState {
             .world
             .skills_of(own)
             .ok()
-            .and_then(|skills| skills.get(HIDING))
-            .map_or(0, |value| value.base);
+            .map_or(0, |skills| skills.get(HIDING).base);
         let range = hide_range(base);
         let near = |other: Serial| {
             self.world.mobile_snapshot(other).is_ok_and(|them| {

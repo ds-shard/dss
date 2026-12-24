@@ -14,6 +14,8 @@
 //!   name that matches no variant is an error.
 //! * Serials inside JSON are written exactly as [`Serial`] displays them (`"0x40000001"`).
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uo_ecsr::{
     Amount, AuthoritySeal, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveRole, Creature,
@@ -22,9 +24,7 @@ use uo_ecsr::{
     MirrorPhase, Murders, Name, PetOrder, PlayerCharacter, Position, SkillValue, Skills,
     SnapshotComponent, StatLocks, Stats, Temper, TerrainMark, Vitals, WarMode, Weight,
 };
-use uo_types::{
-    Direction, Facet, Layer, Notoriety, Point3D, SKILL_COUNT, Serial, SkillLock, skill_ids,
-};
+use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock, skill_ids};
 
 use crate::error::DbError;
 
@@ -367,16 +367,29 @@ struct SkillsJson {
     skills: Vec<SkillEntryJson>,
 }
 
-/// One entry of [`SkillsJson`].
+/// One entry of [`SkillsJson`]. `peak_base` and `last_used_tick` are omitted when `0` so
+/// legacy RFC-0015 rows stay compact and decode identically.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SkillEntryJson {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     id: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    skill: Option<u8>,
+    skill: Option<u16>,
     base: u16,
     lock: String,
+    #[serde(default, skip_serializing_if = "is_zero_u16")]
+    peak_base: u16,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    last_used_tick: u64,
+}
+
+const fn is_zero_u16(value: &u16) -> bool {
+    *value == 0
+}
+
+const fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
 }
 
 /// `{"kind": "guild", "cohesion": 100, "wealth": 500, "reputation": 250, "threat": 0, "morale": 150, "member_count": 12}`
@@ -1164,11 +1177,14 @@ impl ComponentJson for SkillsJson {
     fn from_domain(value: &Skills) -> Self {
         let skills = value
             .iter()
+            .filter(|(_, entry)| !entry.is_default())
             .map(|(skill, entry)| SkillEntryJson {
                 id: Some(skill),
                 skill: None,
                 base: entry.base,
                 lock: skill_lock_name(entry.lock).to_string(),
+                peak_base: entry.peak_base,
+                last_used_tick: entry.last_used_tick,
             })
             .collect();
         Self { skills }
@@ -1176,7 +1192,7 @@ impl ComponentJson for SkillsJson {
 
     fn into_domain(self, context: &str) -> Result<Skills, DbError> {
         let mut skills = Skills::default();
-        let mut seen = std::collections::BTreeSet::new();
+        let mut seen = BTreeSet::new();
         for entry in self.skills {
             let lock = skill_lock_from_name(&entry.lock).ok_or_else(|| {
                 DbError::invalid(context, format_args!("unknown skill lock {:?}", entry.lock))
@@ -1189,14 +1205,9 @@ impl ComponentJson for SkillsJson {
                         format_args!("unknown skill {id}"),
                     ));
                 }
-                // The 58-skill era's skills start at zero (RFC-0046).
-                (None, Some(old)) if usize::from(old) < SKILL_COUNT => continue,
-                (None, Some(old)) => {
-                    return Err(DbError::invalid(
-                        context,
-                        format_args!("unknown skill {old}"),
-                    ));
-                }
+                // A skill saved before catalog ids, by its classic id (RFC-0015, or the sparse
+                // map of #358), starts at zero (RFC-0046).
+                (None, Some(_)) => continue,
                 _ => {
                     return Err(DbError::invalid(
                         context,
@@ -1215,6 +1226,8 @@ impl ComponentJson for SkillsJson {
                 SkillValue {
                     base: entry.base,
                     lock,
+                    peak_base: entry.peak_base,
+                    last_used_tick: entry.last_used_tick,
                 },
             );
         }

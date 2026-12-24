@@ -6,7 +6,7 @@ use flecs_ecs::prelude::*;
 use uo_types::{
     BODY_SCALE_DEFAULT, BODY_SCALE_GIANT_THRESHOLD, BODY_SCALE_MAX, BODY_SCALE_MIN,
     BODY_SCALE_TINY_THRESHOLD, Direction, Facet, Layer, Notoriety, Point3D, SKILL_CAP,
-    SKILL_TOTAL_CAP, STAT_CAP, STAT_FLOOR, STAT_MAX, Serial, SkillLock, Stat,
+    SKILL_DECAY_FLOOR, STAT_CAP, STAT_FLOOR, STAT_MAX, Serial, SkillLock, Stat,
 };
 
 /// Per-mobile visual and physical scale percentage (`50..=250`, default `100`; RFC-0041 §1).
@@ -519,13 +519,39 @@ pub struct WarMode {
     pub notoriety: Notoriety,
 }
 
-/// One skill of a mobile: its base value and which way it may move.
+/// One skill of a mobile: its base value, lock arrow, and mastery-decay metadata (RFC-0046).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct SkillValue {
     /// Base value in tenths (`505` is `50.5`), at most [`uo_types::SKILL_CAP`].
     pub base: u16,
     /// Which way the skill may move.
     pub lock: SkillLock,
+    /// Highest base reached above the decay floor (speeds re-learning after decay).
+    pub peak_base: u16,
+    /// Last tick on which the skill was gained or stepped down by decay (`0` if untracked).
+    pub last_used_tick: u64,
+}
+
+impl SkillValue {
+    /// Creates a skill entry with `base` and `lock`, without mastery-decay metadata.
+    #[must_use]
+    pub const fn new(base: u16, lock: SkillLock) -> Self {
+        Self {
+            base,
+            lock,
+            peak_base: 0,
+            last_used_tick: 0,
+        }
+    }
+
+    /// Whether this entry equals the default (`0.0`, `Up`, no peak or timestamp).
+    #[must_use]
+    pub const fn is_default(self) -> bool {
+        self.base == 0
+            && matches!(self.lock, SkillLock::Up)
+            && self.peak_base == 0
+            && self.last_used_tick == 0
+    }
 }
 
 /// The arrows beside Str, Dex and Int in a player's status gump (RFC-0015 §5). A mobile
@@ -548,62 +574,53 @@ impl StatLocks {
     }
 }
 
-/// A mobile's skills by catalog id (RFC-0046: `data/skills.toml`, read by `uo-world`). Only
-/// the skills that differ from `0.0` and `Up` are kept, so a mobile carries the few dozen it
-/// practised, whatever the catalog's size; any other id reads as `0.0` and `Up`. A mobile
-/// without its own `Skills` has every skill that way. Which ids exist is the catalog's to say:
-/// `uo-world` refuses commands for an id the catalog does not hold.
+/// A mobile's sparse skills map, keyed by `u16` catalog id (RFC-0046: `data/skills.toml`, read
+/// by `uo-world`, which refuses commands for an id the catalog does not hold).
+///
+/// Default entries (`0.0`, `Up`, no peak or timestamp) are omitted so RAM and SQLite size
+/// scale with what a mobile actually trained rather than the catalog size.
 #[derive(Component, Debug, Clone, Default, PartialEq, Eq)]
-pub struct Skills(BTreeMap<u16, SkillValue>);
+pub struct Skills(pub BTreeMap<u16, SkillValue>);
 
 impl Skills {
-    /// Skills with these values; entries at `0.0` and `Up` are left out, the last of a repeated
-    /// id wins.
+    /// The skill with zero-based id `skill` (default `0.0`/`Up` when absent).
     #[must_use]
-    pub fn from_entries(entries: impl IntoIterator<Item = (u16, SkillValue)>) -> Self {
-        let mut skills = Self::default();
-        for (skill, value) in entries {
-            skills.set(skill, value);
-        }
-        skills
+    pub fn get(&self, skill: u16) -> SkillValue {
+        self.0.get(&skill).copied().unwrap_or_default()
     }
 
-    /// The skill with catalog id `skill`: `0.0` and `Up` when the mobile never moved it. Always
-    /// `Some`; the `Option` lets callers chain it after [`EcsrWorld`](crate::EcsrWorld) reads.
-    #[must_use]
-    #[allow(clippy::unnecessary_wraps)]
-    pub fn get(&self, skill: u16) -> Option<SkillValue> {
-        Some(self.0.get(&skill).copied().unwrap_or_default())
-    }
-
-    /// The base value of `skill`, in tenths.
-    #[must_use]
-    pub fn base(&self, skill: u16) -> u16 {
-        self.0.get(&skill).map_or(0, |value| value.base)
-    }
-
-    /// Sets `skill` to `value`, dropping the entry when it is `0.0` and `Up`.
+    /// Sets `skill` to `value`, removing default entries to keep storage canonical.
     pub fn set(&mut self, skill: u16, value: SkillValue) {
-        if value == SkillValue::default() {
+        if value.is_default() {
             self.0.remove(&skill);
         } else {
             self.0.insert(skill, value);
         }
     }
 
-    /// Sets the base of `skill` to `base`, keeping its lock.
-    pub fn set_base(&mut self, skill: u16, base: u16) {
-        let lock = self
-            .0
-            .get(&skill)
-            .map(|value| value.lock)
-            .unwrap_or_default();
-        self.set(skill, SkillValue { base, lock });
+    /// The base value of `skill`, in tenths.
+    #[must_use]
+    pub fn base(&self, skill: u16) -> u16 {
+        self.get(skill).base
     }
 
-    /// The skills kept, by ascending id: every one that is not `0.0` and `Up`.
+    /// The skills kept, by ascending id: every one that is not the default.
     pub fn iter(&self) -> impl Iterator<Item = (u16, SkillValue)> + '_ {
         self.0.iter().map(|(&skill, &value)| (skill, value))
+    }
+
+    /// Sets only the base value of `skill`, preserving lock and decay metadata.
+    pub fn set_base(&mut self, skill: u16, base: u16) {
+        let mut entry = self.get(skill);
+        entry.base = base;
+        self.set(skill, entry);
+    }
+
+    /// Sets only the lock arrow of `skill`, preserving base and decay metadata.
+    pub fn set_lock(&mut self, skill: u16, lock: SkillLock) {
+        let mut entry = self.get(skill);
+        entry.lock = lock;
+        self.set(skill, entry);
     }
 
     /// Sum of every base value, in tenths.
@@ -612,33 +629,57 @@ impl Skills {
         self.0.values().map(|s| u32::from(s.base)).sum()
     }
 
-    /// The skills after `skill` gains `amount` tenths from use (RFC-0015 phase 2), or `None`
-    /// when nothing would change.
+    /// The skills after `skill` gains `amount` tenths from use (RFC-0046), or `None` when
+    /// nothing would change.
     ///
-    /// ModernUO's rule: only a skill set to rise and below [`SKILL_CAP`] gains. With `lower`,
-    /// the first other skill (by id) set to fall that holds at least `amount` gives it up
-    /// first. The skill then rises, never past [`SKILL_CAP`], while the total is below
-    /// [`SKILL_TOTAL_CAP`]; so at the total cap a skill rises only as far as another falls.
+    /// No global `SKILL_TOTAL_CAP` is enforced; only a skill set to rise and below [`SKILL_CAP`]
+    /// gains. Legacy `lower: true` logs still lower the first other `Down` skill holding at
+    /// least `amount`. Records `peak_base` above [`SKILL_DECAY_FLOOR`] and `last_used_tick`
+    /// when `tick > 0`.
     #[must_use]
-    pub fn gain(&self, skill: u16, amount: u16, lower: bool) -> Option<Self> {
-        let value = self.get(skill).unwrap_or_default();
+    pub fn gain(&self, skill: u16, amount: u16, lower: bool, tick: u64) -> Option<Self> {
+        let value = self.get(skill);
         if value.lock != SkillLock::Up || value.base >= SKILL_CAP || amount == 0 {
             return None;
         }
         let mut next = self.clone();
         if lower
-            && let Some((fall, mut other)) = self.iter().find(|&(other_id, other)| {
-                other_id != skill && other.lock == SkillLock::Down && other.base >= amount
+            && let Some((&other_id, &other)) = next.0.iter().find(|&(other_id, other)| {
+                *other_id != skill && other.lock == SkillLock::Down && other.base >= amount
             })
         {
-            other.base -= amount;
-            next.set(fall, other);
+            let mut falling = other;
+            falling.base -= amount;
+            next.set(other_id, falling);
         }
-        if next.total() < SKILL_TOTAL_CAP {
-            let mut rising = value;
-            rising.base = rising.base.saturating_add(amount).min(SKILL_CAP);
-            next.set(skill, rising);
+        let mut rising = value;
+        rising.base = value.base.saturating_add(amount).min(SKILL_CAP);
+        if rising.base > SKILL_DECAY_FLOOR || rising.peak_base > 0 {
+            rising.peak_base = rising.peak_base.max(rising.base);
         }
+        if tick > 0 {
+            rising.last_used_tick = tick;
+        }
+        next.set(skill, rising);
+        (next != *self).then_some(next)
+    }
+
+    /// The skills after unused mastery in `skill` softens by up to `amount` tenths down to
+    /// `floor` (RFC-0046), or `None` when nothing would change.
+    #[must_use]
+    pub fn decay(&self, skill: u16, amount: u16, floor: u16, tick: u64) -> Option<Self> {
+        let value = self.get(skill);
+        if amount == 0 || value.base <= floor {
+            return None;
+        }
+        let mut next = self.clone();
+        let mut updated = value;
+        updated.peak_base = updated.peak_base.max(value.base);
+        updated.base = value.base.saturating_sub(amount).max(floor);
+        if tick > 0 {
+            updated.last_used_tick = tick;
+        }
+        next.set(skill, updated);
         (next != *self).then_some(next)
     }
 }

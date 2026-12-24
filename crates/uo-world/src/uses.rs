@@ -629,7 +629,7 @@ impl ShardState {
                 (healing::VETERINARY, healing::ANIMAL_LORE)
             };
             let skills = self.world.skills_of(healer).unwrap_or_default();
-            let base = |skill: u16| skills.get(skill).map_or(0, |value| value.base);
+            let base = |skill: u16| skills.get(skill).base;
             let difficulty = gains::Difficulty::Range {
                 min: 0,
                 max: SKILL_CAP + SKILL_CAP / 5,
@@ -677,6 +677,8 @@ impl ShardState {
                         })
                         .is_ok()
                     {
+                        self.threats
+                            .healed(&self.world, healer, work.patient, hits, tick);
                         if let Some(session) = session {
                             let text = if barely {
                                 "You apply the bandages, but they barely help."

@@ -364,14 +364,13 @@ fn step(
         }
         39 => {
             let mut skills = Skills::default();
-            let id = u16::try_from(rng.below(usize::from(uo_types::skill_ids::CATALOG_LEN)))
-                .unwrap_or(0);
+            let id = u16::try_from(rng.below(262)).unwrap_or(0);
             skills.set(
                 id,
-                SkillValue {
-                    base: u16::try_from(rng.below(1000)).unwrap_or(0),
-                    lock: rng.pick(&SkillLock::ALL),
-                },
+                SkillValue::new(
+                    u16::try_from(rng.below(1000)).unwrap_or(0),
+                    rng.pick(&SkillLock::ALL),
+                ),
             );
             w.set_skills(mobile, skills).is_ok()
         }
@@ -464,7 +463,11 @@ fn step(
             let skill = u16::try_from(rng.below(264)).unwrap_or(0);
             let amount = rng.pick(&[1u16, 4]);
             let lower = rng.below(2) == 0;
-            matches!(w.gain_skill(mobile, skill, amount, lower), Ok(true))
+            if rng.below(4) == 0 {
+                matches!(w.decay_skill(mobile, skill, amount, 700, 10), Ok(true))
+            } else {
+                matches!(w.gain_skill(mobile, skill, amount, lower, 10), Ok(true))
+            }
         }
         52 => {
             // A stat at its max or the sum at its cap changes nothing (RFC-0015 phase 2).
@@ -1065,13 +1068,10 @@ fn skills_and_their_locks_replay() {
         "a mobile without skills of its own has every skill at 0.0, free to rise"
     );
 
-    let base = |base| uo_ecsr::SkillValue {
-        base,
-        lock: SkillLock::Up,
-    };
     let mut skills = uo_ecsr::Skills::default();
-    skills.set(1, base(500));
-    skills.set(25, base(300));
+    skills.set_base(1, 500);
+    skills.set_base(25, 300);
+    skills.set_base(250, 820);
     w.set_skills(hero, skills).expect("skills");
     w.set_skill_lock(hero, 25, SkillLock::Locked).expect("lock");
     w.set_skill_lock(hero, 40, SkillLock::Down).expect("lock");
@@ -1086,49 +1086,57 @@ fn skills_and_their_locks_replay() {
     );
 
     let now = w.skills_of(hero).expect("skills");
+    assert_eq!((now.get(1).base, now.get(1).lock), (500, SkillLock::Up));
     assert_eq!(
-        now.get(1).map(|s| (s.base, s.lock)),
-        Some((500, SkillLock::Up))
+        (now.get(25).base, now.get(25).lock),
+        (300, SkillLock::Locked)
     );
-    assert_eq!(
-        now.get(25).map(|s| (s.base, s.lock)),
-        Some((300, SkillLock::Locked))
-    );
-    assert_eq!(
-        now.get(40).map(|s| (s.base, s.lock)),
-        Some((0, SkillLock::Down))
-    );
-    assert_eq!(now.get(262).map(|s| s.base), Some(0));
-    assert_eq!(now.total(), 800);
+    assert_eq!((now.get(40).base, now.get(40).lock), (0, SkillLock::Down));
+    assert_eq!(now.get(250).base, 820);
+    assert_eq!(now.get(999).base, 0);
+    assert_eq!(now.total(), 1620);
 
-    // Use raises a skill set to rise; at the total cap one set to fall gives way first.
-    assert!(w.gain_skill(hero, 1, 3, false).expect("gain"));
-    assert!(!w.gain_skill(hero, 25, 1, false).expect("locked"), "locked");
+    // No global cap (RFC-0046): gains work past 700.0; legacy `lower: true` still lowers a Down skill.
+    assert!(w.gain_skill(hero, 1, 3, false, 100).expect("gain"));
     assert!(
-        !w.gain_skill(hero, 40, 1, false).expect("down"),
+        !w.gain_skill(hero, 25, 1, false, 101).expect("locked"),
+        "locked"
+    );
+    assert!(
+        !w.gain_skill(hero, 40, 1, false, 102).expect("down"),
         "set to fall"
     );
-    assert!(w.gain_skill(hero, 262, 1, false).is_err(), "no skill 262");
+    assert!(w.gain_skill(hero, 262, 1, false, 103).is_err(), "no skill 262");
     let mut full = w.skills_of(hero).expect("skills");
     for id in 2..8 {
-        full.set(id, base(1_000));
+        full.set_base(id, 1_000);
     }
-    full.set(
-        40,
-        uo_ecsr::SkillValue {
-            base: 197,
-            lock: SkillLock::Down,
-        },
-    );
+    full.set_base(40, 197);
     w.set_skills(hero, full).expect("skills");
-    assert_eq!(w.skills_of(hero).expect("skills").total(), 7_000);
+    assert!(w.skills_of(hero).expect("skills").total() > 7_000);
     assert!(
-        !w.gain_skill(hero, 1, 1, false).expect("capped"),
-        "total cap"
+        w.gain_skill(hero, 1, 1, false, 103).expect("no global cap"),
+        "no global cap"
     );
-    assert!(w.gain_skill(hero, 1, 1, true).expect("room"));
+    assert!(w.gain_skill(hero, 1, 1, true, 104).expect("legacy lower"));
     let now = w.skills_of(hero).expect("skills");
-    assert_eq!((now.base(1), now.base(40)), (504, 196));
+    assert_eq!((now.get(1).base, now.get(40).base), (505, 196));
+    assert_eq!(now.get(1).last_used_tick, 104);
+
+    // Decay softens unused mastery above floor and records peak_base.
+    assert!(w.decay_skill(hero, 250, 20, 700, 500).expect("decay"));
+    assert_eq!(
+        (
+            w.skills_of(hero).expect("skills").get(250).base,
+            w.skills_of(hero).expect("skills").get(250).peak_base,
+            w.skills_of(hero).expect("skills").get(250).last_used_tick,
+        ),
+        (800, 820, 500)
+    );
+    assert!(
+        !w.decay_skill(hero, 1, 10, 700, 501).expect("below floor"),
+        "skills at or below floor never decay"
+    );
 
     let replayed = replay(&start, &w.drain_facts());
     assert_eq!(replayed.snapshot(), w.snapshot());

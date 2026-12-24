@@ -506,6 +506,18 @@ pub(super) fn decode_command(
                 result: result(&json.result)?,
             }
         }
+        CommandKind::DecaySkill => {
+            let json: DecaySkillJson = parse_payload(payload, context)?;
+            CommandRecord {
+                command: GameCommand::DecaySkill {
+                    mobile: serial(&json.mobile)?,
+                    skill: skill_from_keys(json.id, json.skill).map_err(|err| context.error(err))?,
+                    amount: json.amount,
+                    floor: json.floor,
+                },
+                result: result(&json.result)?,
+            }
+        }
         CommandKind::SetStatLock => {
             let json: SetStatLockJson = parse_payload(payload, context)?;
             let stat = Stat::from_wire(json.stat)

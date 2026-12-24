@@ -526,7 +526,7 @@ fn weight(value: u16) -> SnapshotComponent {
 fn skills(entries: &[(u16, u16, SkillLock)]) -> SnapshotComponent {
     let mut skills = Skills::default();
     for &(skill, base, lock) in entries {
-        skills.set(skill, SkillValue { base, lock });
+        skills.set(skill, SkillValue::new(base, lock));
     }
     SnapshotComponent::Skills(Box::new(skills))
 }

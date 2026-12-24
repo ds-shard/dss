@@ -61,5 +61,32 @@ pub(super) fn cases() -> Vec<Case> {
             kind: 172,
             payload: r#"{"mobile":"0x00000001","stat":2,"lock":1,"result":"ok"}"#,
         },
+        Case {
+            record: record(
+                GameCommand::DecaySkill {
+                    mobile,
+                    skill: 250,
+                    amount: 1,
+                    floor: 700,
+                },
+                Ok(()),
+            ),
+            kind: 173,
+            payload: r#"{"mobile":"0x00000001","id":250,"amount":1,"floor":700,"result":"ok"}"#,
+        },
+        // A decay logged with #358's classic ids reads back as a legacy id (RFC-0046).
+        Case {
+            record: record(
+                GameCommand::DecaySkill {
+                    mobile,
+                    skill: uo_types::skill_ids::legacy(43),
+                    amount: 1,
+                    floor: 700,
+                },
+                Ok(()),
+            ),
+            kind: 173,
+            payload: r#"{"mobile":"0x00000001","skill":43,"amount":1,"floor":700,"result":"ok"}"#,
+        },
     ]
 }
