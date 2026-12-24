@@ -559,7 +559,8 @@ mod tests {
             .collect::<Result<_, _>>()?;
         left.sort();
         assert_eq!(left, ["file", "install", "link", "lower", "mixed"]);
-        assert_eq!(fs::read_dir(&install).map_err(text)?.count(), 4);
+        // The tile data and the three files of each of the two maps.
+        assert_eq!(fs::read_dir(&install).map_err(text)?.count(), 7);
         for (dir, _) in others {
             assert_eq!(fs::read_dir(scratch.0.join(dir)).map_err(text)?.count(), 1);
         }
