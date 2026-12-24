@@ -1307,3 +1307,24 @@ async fn a_vendor_sells_its_stock_for_gold_from_the_backpack() -> Result<(), Str
     drop(dir);
     Ok(())
 }
+
+/// The other side's offer lies in a window the player has open: a click names it, and what is
+/// in an offered bag once the bag is open.
+#[tokio::test]
+async fn a_click_names_what_the_other_side_offers() -> Result<(), String> {
+    let mut offer = BagOffer::new().await?;
+    let (bag, apple, bob) = (offer.bag, offer.apple, portals::BOB);
+    let (state, rx) = (&mut offer.state, &mut offer.rx);
+    assert_eq!(status::names_on_click(state, rx, bob, bag).await, ["bag"]);
+    assert!(
+        status::names_on_click(state, rx, bob, apple)
+            .await
+            .is_empty()
+    );
+    state.handle_double_click(bob, bag, false).await;
+    assert_eq!(
+        status::names_on_click(state, rx, bob, apple).await,
+        ["apple"]
+    );
+    Ok(())
+}

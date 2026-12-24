@@ -703,3 +703,126 @@ async fn an_essence_a_kill_leaves_is_shown() -> Result<(), String> {
     }
     Err("no essence in 600 kills".to_string())
 }
+
+/// A pet that follows its master goes down the Blue portal with it and comes back with the
+/// floor's expulsion (RFC-0033, Phase 2); one told to stay keeps to the plaza.
+#[tokio::test]
+async fn following_pets_go_through_the_portal_and_come_back() -> Result<(), String> {
+    let (world, tick) = build_world(None, None, None).map_err(|e| e.to_string())?;
+    let (tx, _rx) = mpsc::channel(65_536);
+    let mut config = ShardConfig::default();
+    let (facet, at) = config.spawn;
+    let blue_at = Point3D::new(at.x + 3, at.y, at.z);
+    config.labyrinth = Some(LabyrinthPlaza {
+        facet,
+        blue_at,
+        red_at: Point3D::new(at.x + 6, at.y, at.z),
+    });
+    let mut state = ShardState::new(
+        config,
+        SocketAddr::from(([127, 0, 0, 1], 2593)),
+        Ipv4Addr::LOCALHOST,
+        tx,
+        Persistence {
+            db: None,
+            world,
+            tick,
+        },
+    );
+    let ann = state
+        .apply_command(GameCommand::CreateCharacter {
+            account: 7,
+            slot: 0,
+            name: "Ann".to_string(),
+            look: None,
+        })
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or("a character")?;
+    let session = SessionId(9);
+    state.serial_to_session.insert(ann, session);
+    state.session_to_serial.insert(session, ann);
+    state.run_tick(0.05).await;
+    let animal = |state: &mut ShardState, name: &str, dx: u16| {
+        state
+            .apply_command(GameCommand::SpawnCreature {
+                name: name.to_string(),
+                body: 0x00C8,
+                hue: 0,
+                facet,
+                at: Point3D::new(blue_at.x + dx, blue_at.y, blue_at.z),
+                home: Point3D::new(blue_at.x + dx, blue_at.y, blue_at.z),
+                range: 0,
+                temper: Temper::Calm,
+                stats: None,
+            })
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or_else(|| format!("no {name}"))
+    };
+    let (dusk, stays) = (
+        animal(&mut state, "Dusk", 1)?,
+        animal(&mut state, "Stays", 2)?,
+    );
+    for pet in [dusk, stays] {
+        state
+            .apply_command(GameCommand::Tame {
+                tamer: ann,
+                creature: pet,
+            })
+            .map_err(|e| format!("{e:?}"))?;
+    }
+    state
+        .apply_command(GameCommand::OrderPet {
+            master: ann,
+            pet: stays,
+            order: uo_ecsr::PetOrder::Stay,
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    state
+        .apply_command(GameCommand::Teleport {
+            mobile: ann,
+            facet,
+            to: blue_at,
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    let on_portal = state
+        .world
+        .mobile_snapshot(ann)
+        .map_err(|e| e.to_string())?;
+    let (in_view, items) = (
+        state.others_in_view(&on_portal),
+        state.items_in_view(&on_portal),
+    );
+    assert!(
+        state
+            .take_portal(session, ann, &on_portal, &in_view, &items)
+            .await
+    );
+    let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    let place = |state: &ShardState, mobile| {
+        state
+            .world
+            .mobile_snapshot(mobile)
+            .map(|s| (s.facet, s.pos))
+            .map_err(|e| e.to_string())
+    };
+    let down = place(&state, ann)?;
+    assert_eq!(down.0, floor);
+    assert_eq!(place(&state, dusk)?, down, "Dusk went down with Ann");
+    assert_eq!(
+        place(&state, stays)?.0,
+        facet,
+        "the pet told to stay stayed"
+    );
+
+    let opened = state
+        .world
+        .active_cycle()
+        .map(|(_, c)| c.start_tick)
+        .ok_or("cycle")?;
+    state.tick = opened + uo_ecsr::FLOOR1_EXPULSION_TICKS - 1;
+    state.run_tick(0.05).await;
+    let back = place(&state, ann)?;
+    assert_eq!(back, (facet, blue_at), "cast back to the plaza");
+    assert_eq!(place(&state, dusk)?, back, "and Dusk with her");
+    Ok(())
+}
