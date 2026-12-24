@@ -13,7 +13,7 @@
 
 use std::collections::BTreeMap;
 
-use uo_ecsr::{EcsrWorld, GameCommand};
+use uo_ecsr::{EcsrWorld, GameCommand, SkillValue};
 use uo_types::{SKILL_CAP, SKILL_COUNT, STAT_CAP, Serial, SkillLock, Stat, skill_ids};
 
 use crate::creatures::mix;
@@ -27,6 +27,20 @@ pub(crate) const WRESTLING: u16 = skill_ids::BRIGA;
 pub(crate) const SKILL_DECAY_IDLE_TICKS: u64 = 7 * 24 * 60 * 60 * 20;
 /// How often the shard checks online players for unused mastery decay (1 minute at 20 TPS).
 pub(crate) const SKILL_DECAY_CHECK_INTERVAL: u64 = 60 * 20;
+/// `skills`' effective value in `skill`, in tenths (RFC-0046): its own base, or the best of
+/// what the catalog's defaults give it from the skills it defaults to, whichever is higher.
+/// An id outside the catalog is `0`.
+pub(crate) fn effective_in(skills: &uo_ecsr::Skills, skill: u16) -> u16 {
+    crate::skills_catalog::SkillCatalog::embedded().effective_skill(skill, |id| skills.base(id))
+}
+
+/// `mobile`'s effective value in `skill`, in tenths ([`effective_in`]).
+pub(crate) fn effective(world: &EcsrWorld, mobile: Serial, skill: u16) -> u16 {
+    world
+        .skills_of(mobile)
+        .map_or(0, |skills| effective_in(&skills, skill))
+}
+
 /// Odds are counted out of this many.
 pub(crate) const ODDS: u64 = 10_000;
 /// The least chance to gain from a use, out of [`ODDS`] (1 %).
@@ -94,7 +108,12 @@ pub(crate) fn check(
     let value = skills.get(skill);
     let (chance, success) = match difficulty {
         Difficulty::Direct { chance, success } => (chance, success),
+        // A use succeeds by the effective value, so a default helps; the gain is to the base.
         Difficulty::Range { min, max } => {
+            let value = SkillValue {
+                base: effective_in(&skills, skill),
+                ..value
+            };
             if value.base < min {
                 return Use {
                     success: false,
