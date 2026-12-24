@@ -383,6 +383,10 @@ impl ShardState {
         }) else {
             return;
         };
+        if let Some(source) = source {
+            self.threats
+                .hurt(&self.world, mobile, source, damage, self.tick);
+        }
         for side in std::iter::once(mobile).chain(source) {
             if let Some(&session) = self.serial_to_session.get(&side) {
                 self.send_packet(

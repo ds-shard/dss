@@ -25,6 +25,7 @@ use uo_types::{Facet, Point3D, Serial};
 
 use crate::creatures::{self, Step};
 use crate::targeting::{Picked, Purpose};
+use crate::threat::threat_of;
 use crate::{combat, state::ShardState};
 
 /// How near, in tiles, a pet stays to the one it follows.
@@ -51,8 +52,8 @@ fn leader(order: PetOrder, master: Serial) -> Option<Serial> {
     }
 }
 
-/// The attacks guarding pets start: each guarding pet that is not fighting turns on the
-/// first mobile, by serial, within [`GUARD_RANGE`] that fights its master. By ascending pet.
+/// The attacks guarding pets start: each guarding pet that is not fighting turns on the most
+/// dangerous mobile (RFC-0051) within [`GUARD_RANGE`] that fights its master. By ascending pet.
 pub(crate) fn guard_attacks(world: &EcsrWorld) -> Vec<(Serial, Serial)> {
     let mut attacks = Vec::new();
     for (pet, master) in world.pets() {
@@ -67,14 +68,15 @@ pub(crate) fn guard_attacks(world: &EcsrWorld) -> Vec<(Serial, Serial)> {
         let Ok(me) = world.mobile_snapshot(pet) else {
             continue;
         };
-        let mut near = world.mobiles_in_range(me.facet, me.pos, GUARD_RANGE);
-        near.sort_unstable();
-        let foe = near.into_iter().find(|&other| {
+        let near = world.mobiles_in_range(me.facet, me.pos, GUARD_RANGE);
+        let foes = near.into_iter().filter(|&other| {
             other != pet
                 && world.combatant(other) == Some(master)
                 && world.dead(other).is_none()
                 && world.vitals_of(other).is_ok_and(|vitals| vitals.hits > 0)
         });
+        // The lowest serial on a tie.
+        let foe = foes.max_by_key(|&foe| (threat_of(world, foe), std::cmp::Reverse(foe)));
         if let Some(foe) = foe {
             attacks.push((pet, foe));
         }
