@@ -11,26 +11,36 @@ const DUELS: u64 = 16;
 const LONGEST: u64 = 20 * 180;
 
 /// Ringmail and a helmet, as the plaza sells them, worn over the trousers one is born in.
-const RINGMAIL: [(Layer, u16); 4] = [
+pub(super) const RINGMAIL: [(Layer, u16); 4] = [
     (Layer::Gloves, 0x13EB),
     (Layer::InnerTorso, 0x13EC),
     (Layer::Arms, 0x13EE),
     (Layer::Helm, 0x140A),
 ];
 
-/// How a newcomer's duels against one species went.
+/// How an explorer's duels against one species went.
 #[derive(Debug, Default)]
-struct Duels {
-    won: u64,
+pub(super) struct Duels {
+    pub(super) won: u64,
     /// Hits lost in all of them.
-    lost: u64,
+    pub(super) lost: u64,
+}
+
+/// The first floor's rule for the species called `name`.
+fn on_floor1(name: &str) -> Result<CreatureSpawn, String> {
+    let mut rules = floor1::creatures().into_iter();
+    let rule = rules.find(|rule| rule.name == name);
+    rule.ok_or(name.to_string())
 }
 
 /// A newcomer as the creation screen makes a swordsman, wearing `armor`, meets one creature of
-/// the species called `name` after another, rested before each.
-async fn duels(name: &str, armor: &[(Layer, u16)]) -> Result<Duels, String> {
-    let rules = floor1::creatures();
-    let rule = rules.iter().find(|rule| rule.name == name).ok_or(name)?;
+/// `rule`'s species after another, rested before each. With `trained`, it has these attributes
+/// and swordsmanship, tactics and anatomy instead of a newcomer's.
+pub(super) async fn duels(
+    rule: &CreatureSpawn,
+    trained: Option<(uo_ecsr::Stats, u16)>,
+    armor: &[(Layer, u16)],
+) -> Result<Duels, String> {
     let mut db = WorldDb::open_in_memory().map_err(|e| e.to_string())?;
     let (world, tick) = build_world(Some(&mut db), None, None).map_err(|e| e.to_string())?;
     let (tx, mut rx) = mpsc::channel(65_536);
@@ -58,6 +68,15 @@ async fn duels(name: &str, armor: &[(Layer, u16)]) -> Result<Duels, String> {
     };
     state.handle_create_character(ANN, look).await;
     let ann = *state.session_to_serial.get(&ANN).ok_or("Ann")?;
+    if let Some((stats, skill)) = trained {
+        let mut skills = uo_ecsr::Skills::default();
+        for name in ["swordsmanship", "tactics", "anatomy"] {
+            skills.set_base(uo_types::skill_id(name).ok_or(name)?.into(), skill);
+        }
+        let world = &mut state.world;
+        world.set_stats(ann, stats).map_err(|e| e.to_string())?;
+        world.set_skills(ann, skills).map_err(|e| e.to_string())?;
+    }
     for &(layer, graphic) in armor {
         let wear = GameCommand::GiveWornItem {
             mobile: ann,
@@ -120,7 +139,7 @@ async fn duels(name: &str, armor: &[(Layer, u16)]) -> Result<Duels, String> {
 async fn each_species_is_a_worse_foe_than_the_one_before() -> Result<(), String> {
     let mut before = 0;
     for name in ["a gnome", "a goblin", "a ghoul", "a blade wolf"] {
-        let went = duels(name, &[]).await?;
+        let went = duels(&on_floor1(name)?, None, &[]).await?;
         assert!(went.lost > before, "{name}: {went:?}, after {before}");
         before = went.lost;
     }
@@ -129,8 +148,9 @@ async fn each_species_is_a_worse_foe_than_the_one_before() -> Result<(), String>
 
 #[tokio::test]
 async fn armor_from_the_plaza_pays() -> Result<(), String> {
-    let bare = duels("a blade wolf", &[]).await?;
-    let clad = duels("a blade wolf", &RINGMAIL).await?;
+    let wolf = on_floor1("a blade wolf")?;
+    let bare = duels(&wolf, None, &[]).await?;
+    let clad = duels(&wolf, None, &RINGMAIL).await?;
     assert!(
         clad.lost * 4 < bare.lost * 3,
         "bare {bare:?}, clad {clad:?}"
