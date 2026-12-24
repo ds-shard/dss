@@ -1,6 +1,6 @@
 # Rafdonia's plaza with its townsfolk and portals on a flat world, at the birth tile, and the
 # Labyrinth's first floor with its creatures. Revisions before this key refuse the file.
-labyrinth_hurry = 300
+labyrinth_hurry = 290
 
 # Neither Britain's creatures nor its guards, as on Rafdonia.
 creatures = []

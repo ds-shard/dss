@@ -339,7 +339,7 @@ impl ShardState {
             let container = contained.container;
             return self.trades.shows(own, item)
                 || (state.open_containers.contains(&container)
-                    && self.viewable_container(own, container).is_some());
+                    && self.still_open(own, container).is_some());
         }
         match root {
             ItemRoot::Ground { facet, pos, .. } => {
