@@ -261,6 +261,11 @@ impl EcsrWorld {
         match joined {
             Some((stack, total)) => {
                 let id = self.require_item(stack)?;
+                let whole = self
+                    .world
+                    .entity_from_id(id)
+                    .try_get::<&MaterialProps>(MaterialState::for_props);
+                self.mix_into_pile(stack, id, amount, whole);
                 self.set_amount(stack, id, total);
                 Ok(stack)
             }

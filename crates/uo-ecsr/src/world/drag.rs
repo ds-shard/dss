@@ -161,8 +161,8 @@ impl EcsrWorld {
         self.equip_item(item, wearer, layer)
     }
 
-    /// Drops the held `item` onto the stack `stack` (RFC-0025 §1): the stack takes its units and
-    /// the held item is despawned. Both must be instances of the same item type with the same
+    /// Drops the held `item` onto the stack `stack` (RFC-0025 §1): the stack takes its units, wear
+    /// and all, and the held item is despawned. Both must be instances of the same item type with the same
     /// hue, hold at most [`MAX_STACK`] units together, and `stack` must not be on a cursor.
     /// On error the item stays on the cursor.
     pub fn drop_item_on_stack(
@@ -194,6 +194,8 @@ impl EcsrWorld {
             .ok()
             .filter(|&total| total <= MAX_STACK)
             .ok_or(mismatch)?;
+        let joining = held.try_get::<&Amount>(|a| a.0).unwrap_or(1);
+        self.mix_into_pile(stack, stack_id, joining, self.state_or_whole(item_id));
         self.set_amount(stack, stack_id, total);
         self.despawn(item)
     }
