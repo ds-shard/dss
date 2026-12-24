@@ -49,7 +49,7 @@ impl ShardState {
         if let Some(creature) = creature {
             let learners = self.learners(mobile, killer);
             self.guardian_fell(&creature, fallen, &learners).await;
-            self.floor1_kill(&learners, fallen, corpse).await;
+            self.floor_kill(&learners, fallen, corpse).await;
         }
     }
 

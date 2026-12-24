@@ -36,7 +36,7 @@ pub(crate) struct Chamber {
 }
 
 impl Chamber {
-    fn of(space: &SpaceSpec) -> Self {
+    pub(crate) fn of(space: &SpaceSpec) -> Self {
         let half = space.width.min(space.height) / 2;
         Self {
             middle: Point3D::new(

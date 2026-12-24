@@ -1,6 +1,6 @@
 //! Where things stand on the Labyrinth's second floor (RFC-0045 §2), read from its plan, the
-//! open lands: which region each way down from the first floor leads to, and the tiles
-//! explorers arrive at there.
+//! open lands: which region each way down from the first floor leads to, the tiles explorers
+//! arrive at there, and the nests of each species.
 //!
 //! Whichever nest of a species the way down stands in, it leads to that species' side of the
 //! floor below: the goblins' to the forest, the blade wolves' to the canyon of the beasts, the
@@ -43,6 +43,22 @@ static LANDINGS: LazyLock<[Vec<Point3D>; 4]> = LazyLock::new(|| {
             .unwrap_or_default()
     })
 });
+
+/// Each nest of the floor with the tag of the species that owns it. Empty as [`LANDINGS`] is.
+static NESTS: LazyLock<Vec<(String, Chamber)>> = LazyLock::new(|| {
+    let spaces = plan().map(|plan| plan.spaces).unwrap_or_default();
+    spaces
+        .values()
+        .filter_map(|space| Some((space.owner_tag.clone()?, Chamber::of(space))))
+        .collect()
+});
+
+/// The nests of the species the plan calls `owner`.
+pub(crate) fn nests(owner: &str) -> impl ExactSizeIterator<Item = Chamber> {
+    let nests = NESTS.iter().filter(|(tag, _)| tag == owner);
+    let own: Vec<Chamber> = nests.map(|&(_, nest)| nest).collect();
+    own.into_iter()
+}
 
 fn landings_of(plan: &OpenManifest, name: &str) -> Vec<Point3D> {
     let Some(region) = plan.regions.iter().find(|region| region.name == name) else {

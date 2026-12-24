@@ -833,7 +833,7 @@ async fn an_essence_a_kill_leaves_is_shown() -> Result<(), String> {
         };
         let corpse = run(&mut state, strike)?.ok_or("a corpse")?;
         sent(&mut rx);
-        state.floor1_kill(&[ann], &fallen, corpse).await;
+        state.floor_kill(&[ann], &fallen, corpse).await;
         let Some(&(essence, _)) = state.world.essence_drops().first() else {
             continue;
         };
