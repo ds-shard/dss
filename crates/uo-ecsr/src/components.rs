@@ -1561,7 +1561,7 @@ pub enum PortalKind {
 
 /// One monthly cycle of the Labyrinth (RFC-0033 §2), on a social entity. At most one is
 /// active at a time. Instance-only.
-#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
 pub struct LabyrinthCycle {
     /// Which cycle, counted from 1.
     pub cycle_id: u64,
@@ -1572,6 +1572,9 @@ pub struct LabyrinthCycle {
     /// What this cycle's first floor is dug from (RFC-0040 §3); 0 leaves it as the shard
     /// opened it.
     pub floor1_seed: u64,
+    /// Where on its first floor each of those who died for good there fell, in that order. It
+    /// is kept here because their records go with them when they are deleted.
+    pub fallen: Vec<Point3D>,
     /// Whether it is still running: it stops when its first floor is expelled.
     pub active: bool,
 }

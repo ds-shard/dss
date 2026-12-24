@@ -1827,16 +1827,7 @@ mod tests {
 
     #[test]
     fn every_enum_variant_has_a_distinct_storage_name() {
-        let directions = [
-            Direction::North,
-            Direction::Right,
-            Direction::East,
-            Direction::Down,
-            Direction::South,
-            Direction::Left,
-            Direction::West,
-            Direction::Up,
-        ];
+        let directions = Direction::ALL;
         let layers = [
             Layer::OneHanded,
             Layer::TwoHanded,

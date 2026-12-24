@@ -25,18 +25,6 @@ use crate::physics::MOBILE_HEIGHT;
 /// many mobiles belong off the tick or under a per-tick budget.
 pub const DEFAULT_PATH_NODES: usize = 1024;
 
-/// Every direction, in wire order: the order of [`crate::client::Walker::steps`].
-const DIRECTIONS: [Direction; 8] = [
-    Direction::North,
-    Direction::Right,
-    Direction::East,
-    Direction::Down,
-    Direction::South,
-    Direction::Left,
-    Direction::West,
-    Direction::Up,
-];
-
 /// A place in the search: tile and Z.
 type Node = (u16, u16, i8);
 
@@ -101,7 +89,7 @@ impl ClientData {
                 return Ok(None);
             }
             let landed = walker.steps(Point3D::new(at.0, at.1, at.2))?;
-            for (direction, position) in DIRECTIONS.into_iter().zip(landed) {
+            for (direction, position) in Direction::ALL.into_iter().zip(landed) {
                 let Some(position) = position else {
                     continue;
                 };
@@ -222,7 +210,7 @@ mod tests {
                 };
                 let at = Point3D::new(x, y, z);
                 let landed = walker.steps(at)?;
-                for (direction, got) in DIRECTIONS.into_iter().zip(landed) {
+                for (direction, got) in Direction::ALL.into_iter().zip(landed) {
                     let want = match d.resolve_step(Facet::Felucca, at, direction)? {
                         StepOutcome::Stepped {
                             position,
