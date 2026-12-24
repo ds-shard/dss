@@ -14,85 +14,70 @@ use uo_types::{Facet, Layer, Notoriety, Point3D, Serial};
 use crate::creatures::snapped;
 use crate::vendors::{Purchase, Ware};
 
-/// What an NPC does for the players who speak to it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NpcRole {
+/// Writes [`NpcRole`] from one list, so that no role is missing from what reads them all.
+macro_rules! npc_roles {
+    ($($(#[$doc:meta])* $role:ident: $name:literal, $title:literal;)+) => {
+        /// What an NPC does for the players who speak to it.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum NpcRole {
+            $($(#[$doc])* $role,)+
+        }
+
+        impl NpcRole {
+            /// Every role, in the order a config error lists them.
+            pub const ALL: &'static [Self] = &[$(Self::$role),+];
+
+            /// The role's name in the config (`"banker"`).
+            #[must_use]
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$role => $name,)+
+                }
+            }
+
+            /// The title shown after an NPC's name when the config gives none (`"the banker"`).
+            #[must_use]
+            pub const fn title(self) -> &'static str {
+                match self {
+                    $(Self::$role => $title,)+
+                }
+            }
+        }
+    };
+}
+
+npc_roles! {
     /// Opens a player's bank box when it hears "bank", and tells the gold in it on "balance".
-    Banker,
+    Banker: "banker", "the banker";
     /// Sells its wares (RFC-0026 §4) when it hears "buy", and buys what it lists (§6) on
     /// "sell".
-    Vendor,
+    Vendor: "vendor", "the vendor";
     /// Resurrects a ghost that walks within 4 tiles of it (RFC-0026 §5).
-    Healer,
+    Healer: "healer", "the healer";
     /// Lets an explorer who says "rest" and stays by it get a knockout charge back for free
     /// (RFC-0033 §6.2).
-    Innkeeper,
+    Innkeeper: "innkeeper", "the innkeeper";
     /// Gives an explorer who says "recover" a knockout charge back for the temple's fee in
     /// magic stones (RFC-0033 §6.2), and takes an essence out of one who says "remove"
     /// (RFC-0043 §1).
-    Priest,
+    Priest: "priest", "the priest";
     /// Tells an explorer who says "tax" what it owes the Crown, and takes it in magic stones
     /// on "pay tax" (RFC-0033 §9).
-    TaxCollector,
+    TaxCollector: "tax collector", "the Crown's collector";
     /// Converts `MagicStone` stacks into gold coins when it hears "exchange" (RFC-0033 §3.1,
     /// §7 front 6).
-    ExchangeBroker,
+    ExchangeBroker: "exchange", "the exchange broker";
     /// Receives verified physical crime evidence in Rafdonia (RFC-0027, RFC-0033 Invariant 5).
-    GuildOfficer,
+    GuildOfficer: "guild_officer", "the guild officer";
     /// Mends worn metal gear for magic stones when it hears "repair" (RFC-0043 §4).
-    Blacksmith,
+    Blacksmith: "blacksmith", "the blacksmith";
 }
 
 impl NpcRole {
-    /// The role's name in the config (`"banker"`).
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Banker => "banker",
-            Self::Vendor => "vendor",
-            Self::Healer => "healer",
-            Self::Innkeeper => "innkeeper",
-            Self::Priest => "priest",
-            Self::TaxCollector => "tax collector",
-            Self::ExchangeBroker => "exchange",
-            Self::GuildOfficer => "guild_officer",
-            Self::Blacksmith => "blacksmith",
-        }
-    }
-
-    /// Every role, in the order a config error lists them.
-    pub const ALL: [Self; 9] = [
-        Self::Banker,
-        Self::Vendor,
-        Self::Healer,
-        Self::Innkeeper,
-        Self::Priest,
-        Self::TaxCollector,
-        Self::ExchangeBroker,
-        Self::GuildOfficer,
-        Self::Blacksmith,
-    ];
-
     /// The role named `name` in the config.
     #[must_use]
     pub fn parse(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|role| role.as_str() == name)
-    }
-
-    /// The title shown after an NPC's name when the config gives none (`"the banker"`).
-    #[must_use]
-    pub const fn title(self) -> &'static str {
-        match self {
-            Self::Banker => "the banker",
-            Self::Vendor => "the vendor",
-            Self::Healer => "the healer",
-            Self::Innkeeper => "the innkeeper",
-            Self::Priest => "the priest",
-            Self::TaxCollector => "the Crown's collector",
-            Self::ExchangeBroker => "the exchange broker",
-            Self::GuildOfficer => "the guild officer",
-            Self::Blacksmith => "the blacksmith",
-        }
+        Self::ALL.iter().copied().find(|role| role.as_str() == name)
     }
 }
 
@@ -256,9 +241,57 @@ pub(crate) fn says(text: &str, word: &str) -> bool {
         .any(|said| said.eq_ignore_ascii_case(word))
 }
 
+/// Whether `text` asks something, or says not to, instead of ordering it ("Do I have to pay the
+/// tax", "exchange?", "Sir, how much to recover"):
+/// who takes stones for a service tells its price then, and takes nothing.
+pub(crate) fn asks(text: &str) -> bool {
+    // "don" is what is left of "don't".
+    const OPENINGS: [&str; 22] = [
+        "am", "are", "can", "could", "did", "do", "does", "don", "have", "is", "may", "must",
+        "shall", "should", "what", "when", "where", "which", "who", "why", "will", "would",
+    ];
+    let first = text
+        .split(|c: char| !c.is_alphanumeric())
+        .find(|w| !w.is_empty());
+    text.contains('?')
+        || says(text, "how")
+        || first.is_some_and(|word| OPENINGS.iter().any(|o| word.eq_ignore_ascii_case(o)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_question_is_no_order() {
+        for asked in [
+            "Do I have to pay the tax",
+            "exchange?",
+            "  What do I offer",
+            "Sir, how much to recover",
+            "Don't I have to pay the tax",
+            "Have I got to pay the tax",
+        ] {
+            assert!(asks(asked), "{asked}");
+        }
+        for said in [
+            "pay tax",
+            "I'll pay my tax",
+            "exchange",
+            "I do offer",
+            "domino",
+            "",
+        ] {
+            assert!(!asks(said), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_role_is_read_back_from_its_name() {
+        for &role in NpcRole::ALL {
+            assert_eq!(NpcRole::parse(role.as_str()), Some(role));
+        }
+    }
 
     #[test]
     fn keywords_are_whole_words_in_any_case() {

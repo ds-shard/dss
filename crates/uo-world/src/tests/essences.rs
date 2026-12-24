@@ -1673,3 +1673,50 @@ async fn a_player_comes_back_in_the_war_mode_it_left_in() -> Result<(), String> 
     }
     Ok(())
 }
+
+/// The stones a creature leaves are of a grade that is paid with, from the first corpse, which
+/// brings their type to the world, to the next, and they replay as they fell.
+#[tokio::test]
+async fn corpses_leave_stones_of_a_grade() -> Result<(), String> {
+    let (mut state, _rx, ann, _) = below().await?;
+    let first = goblin(&mut state, 5)?;
+    let stands = state.world.mobile_snapshot(first);
+    let stands = stands.map_err(|e| e.to_string())?;
+    state.config.creatures = vec![crate::CreatureSpawn {
+        name: stands.name,
+        body: stands.body,
+        hue: 0,
+        temper: Temper::Calm,
+        facet: stands.facet,
+        home: stands.pos,
+        range: 0,
+        count: 0,
+        loot: vec![crate::Loot {
+            item_type: crate::floor1::MAGIC_STONE.to_string(),
+            chance: 100,
+            min: 3,
+            max: 3,
+        }],
+        stats: None,
+        poison: None,
+    }];
+    assert!(!state.world.is_item_type(crate::floor1::MAGIC_STONE));
+    let second = goblin(&mut state, 5)?;
+    for prey in [first, second] {
+        assert!(state.poison_mobile(ann, prey, 4).await);
+        state.poison_pulse(prey, 10, Some(ann), false).await;
+        assert!(!state.world.contains(prey));
+    }
+    let around = state.world.items_in_range(stands.facet, stands.pos, 1);
+    let piles: Vec<_> = around
+        .into_iter()
+        .flat_map(|corpse| crate::weight::stone_piles(&state.world, corpse))
+        .collect();
+    assert_eq!(piles.len(), 2, "one in each corpse");
+    for (pile, units) in piles {
+        assert_eq!(units, 3);
+        assert_eq!(crate::exchange::stone_grade(&state.world, pile), Some(9));
+    }
+    state.run_tick(0.05).await;
+    replays(&state)
+}
