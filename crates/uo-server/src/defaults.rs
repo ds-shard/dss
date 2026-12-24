@@ -127,63 +127,6 @@ pub(crate) fn default_creatures() -> Vec<CreatureSpawn> {
     ]
 }
 
-/// Plays the plaza of Rafdonia by RFC-0033 (§2.2, §6): characters are explorers, the
-/// Labyrinth's Blue and Red portals stand three tiles west and east of the plaza, a priest,
-/// a collector, an innkeeper, a blacksmith and a stablemaster keep their posts four tiles north
-/// of it, and herds to tame graze in the wild ring when the island is grown. The places are provisional.
-pub(crate) fn play_rafdonia_plaza(config: &mut uo_world::ShardConfig, plaza: Point3D) {
-    let at = |dx: i32, dy: i32| {
-        let along =
-            |base: u16, delta: i32| u16::try_from((i32::from(base) + delta).max(0)).unwrap_or(base);
-        Point3D::new(along(plaza.x, dx), along(plaza.y, dy), plaza.z)
-    };
-    config.explorers = true;
-    if let Some(island) = config.rafdonia.clone() {
-        config.creatures.extend(uo_world::rafdonia_fauna(&island));
-    }
-    config.labyrinth = Some(uo_world::LabyrinthPlaza {
-        facet: Facet::Felucca,
-        blue_at: at(-3, 0),
-        red_at: at(3, 0),
-    });
-    for (name, role, home) in [
-        ("Ilda the priest", uo_world::NpcRole::Priest, at(-2, -4)),
-        (
-            "Tobias the innkeeper",
-            uo_world::NpcRole::Innkeeper,
-            at(2, -4),
-        ),
-        (
-            "Odo the Crown's collector",
-            uo_world::NpcRole::TaxCollector,
-            at(0, -4),
-        ),
-        (
-            "Brom the blacksmith",
-            uo_world::NpcRole::Blacksmith,
-            at(4, -4),
-        ),
-        (
-            "Hugo the stablemaster",
-            uo_world::NpcRole::Stablemaster,
-            at(-4, -4),
-        ),
-    ] {
-        config.npcs.push(uo_world::NpcSpawn {
-            name: name.to_string(),
-            role: Some(role),
-            body: 0x0190,
-            hue: 0x83EA,
-            facet: Facet::Felucca,
-            home,
-            range: 0,
-            outfit: uo_world::default_outfit(0x0190),
-            sells: Vec::new(),
-            buys: Vec::new(),
-        });
-    }
-}
-
 /// Hurries the Labyrinth, a test aid ([`uo_world::ShardConfig::labyrinth_hurry`]): each stretch
 /// of its timetable lasts at most `ticks`. A shard that does not grow Rafdonia plays its plaza
 /// at the birth tile, so a load run needs no client data. It is meant for a flat world: a
@@ -191,7 +134,7 @@ pub(crate) fn play_rafdonia_plaza(config: &mut uo_world::ShardConfig, plaza: Poi
 pub(crate) fn hurry_labyrinth(config: &mut uo_world::ShardConfig, ticks: u16) {
     if config.labyrinth.is_none() {
         let (_, birth) = config.spawn;
-        play_rafdonia_plaza(config, birth);
+        uo_world::play_rafdonia_plaza(config, birth);
     }
     config.labyrinth_hurry = Some(ticks);
 }
