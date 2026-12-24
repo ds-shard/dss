@@ -33,13 +33,22 @@ fn portal_kind_from_name(name: &str, context: &str) -> Result<PortalKind, DbErro
     }
 }
 
-/// `{"cycle_id": 1, "start_tick": 0, "floor1_expulsion_tick": 144000, "active": true}`
+/// Whether a field is left out, as in payloads written before it existed.
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde calls it so")]
+pub(crate) fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
+
+/// `{"cycle_id": 1, "start_tick": 0, "floor1_expulsion_tick": 144000, "floor1_seed": 7,
+/// "active": true}`; without a seed the floor is as the shard opened it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct LabyrinthCycleJson {
     cycle_id: u64,
     start_tick: u64,
     floor1_expulsion_tick: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    floor1_seed: u64,
     active: bool,
 }
 
@@ -82,6 +91,7 @@ impl ComponentJson for LabyrinthCycleJson {
             cycle_id: value.cycle_id,
             start_tick: value.start_tick,
             floor1_expulsion_tick: value.floor1_expulsion_tick,
+            floor1_seed: value.floor1_seed,
             active: value.active,
         }
     }
@@ -100,6 +110,7 @@ impl ComponentJson for LabyrinthCycleJson {
             cycle_id: self.cycle_id,
             start_tick: self.start_tick,
             floor1_expulsion_tick: self.floor1_expulsion_tick,
+            floor1_seed: self.floor1_seed,
             active: self.active,
         })
     }
@@ -203,9 +214,23 @@ pub(super) fn samples() -> Vec<(uo_ecsr::SnapshotComponent, &'static str)> {
                 cycle_id: 1,
                 start_tick: 0,
                 floor1_expulsion_tick: 144_000,
+                floor1_seed: 0,
                 active: true,
             }),
             r#"{"cycle_id":1,"start_tick":0,"floor1_expulsion_tick":144000,"active":true}"#,
+        ),
+        (
+            SnapshotComponent::LabyrinthCycle(LabyrinthCycle {
+                cycle_id: 2,
+                start_tick: 0,
+                floor1_expulsion_tick: 144_000,
+                floor1_seed: u64::MAX,
+                active: true,
+            }),
+            concat!(
+                r#"{"cycle_id":2,"start_tick":0,"floor1_expulsion_tick":144000,"#,
+                r#""floor1_seed":18446744073709551615,"active":true}"#
+            ),
         ),
         (
             SnapshotComponent::PortalGate(PortalGate {

@@ -38,6 +38,8 @@ pub struct LabyrinthStart {
     pub blue_at: Point3D,
     /// Where the Red portal stands.
     pub red_at: Point3D,
+    /// What the first floor is dug from ([`LabyrinthCycle::floor1_seed`]).
+    pub floor1_seed: u64,
 }
 
 /// Floor `floor` of the Labyrinth: facet `floor` (RFC-0033 §1), if there is one.
@@ -157,6 +159,7 @@ impl EcsrWorld {
                 cycle_id: start.cycle_id,
                 start_tick: now,
                 floor1_expulsion_tick: expulsion,
+                floor1_seed: start.floor1_seed,
                 active: true,
             }),
         );
@@ -589,6 +592,7 @@ mod tests {
             plaza: Facet::Felucca,
             blue_at: PLAZA,
             red_at: Point3D::new(PLAZA.x + 4, PLAZA.y, 0),
+            floor1_seed: 7,
         }
     }
 
@@ -655,6 +659,7 @@ mod tests {
                 cycle_id: 1,
                 start_tick: x,
                 floor1_expulsion_tick: x + 144_000,
+                floor1_seed: 7,
                 active: true,
             }
         );

@@ -200,6 +200,7 @@ async fn floor1_pvp_murder_and_looting_leave_perpetrator_and_looter_blue_in_rafd
                 plaza: Facet::Felucca,
                 blue_at: Point3D::new(PLAZA.x + 1, PLAZA.y, PLAZA.z),
                 red_at: Point3D::new(PLAZA.x + 3, PLAZA.y, PLAZA.z),
+                floor1_seed: 0,
             },
             state.tick,
         )
