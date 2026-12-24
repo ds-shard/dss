@@ -107,7 +107,12 @@ async fn an_explorer_goes_down_to_the_second_floor_and_is_cast_back_an_hour_late
     );
 
     state.tick = cycle.start_tick + uo_ecsr::FLOOR2_EXPULSION_TICKS - 1;
+    let _ = sent(&mut rx);
     state.run_tick(0.05).await;
+    let feats = sent(&mut rx).into_iter().filter(|(session, packet)| {
+        *session == ANN && format!("{packet:?}").contains("You came back from the Labyrinth.")
+    });
+    assert_eq!(feats.count(), 1, "her first return, from the second floor");
     assert_eq!(
         place(&state, ann)?,
         (plaza_facet, blue_at),

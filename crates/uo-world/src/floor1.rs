@@ -33,6 +33,7 @@ use uo_ecsr::{
 };
 use uo_types::{Facet, Notoriety, Point3D, Serial};
 
+use crate::bestiary::Page;
 use crate::cavern::{self, Chamber};
 use crate::config::ShardConfig;
 use crate::creatures::{self, CreatureSpawn, MAX_SPAWNS_PER_TICK, mix};
@@ -514,6 +515,19 @@ fn species_named(name: &str) -> Option<&'static Species> {
     SPECIES.iter().find(|species| species.name == name)
 }
 
+/// What the bestiary says of the species whose essence is `essence`, if it is one of this floor's.
+pub(crate) fn page(essence: &str) -> Option<Page> {
+    let species = SPECIES.iter().find(|species| species.essence == essence)?;
+    Some(Page {
+        name: species.name.to_string(),
+        grade: species.grade,
+        color: species.color,
+        hits: species.hits,
+        damage: species.damage,
+        stones: species.stones,
+    })
+}
+
 fn essence_props(species: &Species) -> EssenceProps {
     EssenceProps {
         grade: species.grade,
@@ -595,17 +609,12 @@ impl ShardState {
                 hue: 0,
             });
         }
-        let kills = self
-            .world
-            .species_kills(explorer, species.essence)
-            .unwrap_or(0);
-        let count = GameCommand::CountSpeciesKill {
-            explorer,
-            species_prefab: species.essence.to_string(),
-        };
-        if self.apply_command(count).is_err() {
+        let Some(kills) = self
+            .count_kill(explorer, species.name, species.essence, species.grade)
+            .await
+        else {
             return;
-        }
+        };
         // The planner's roll, as for loot: hashed from the corpse and the tick, never replayed.
         let roll = mix(u64::from(corpse.raw()) ^ self.tick.rotate_left(17)) % 10_000;
         if roll < u64::from(drop_chance(kills))
