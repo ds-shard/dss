@@ -17,7 +17,7 @@ Os números de Clara, provisórios, estão na RFC-0033 §3.3: que metal cada roc
 2. **O ciclo põe veios no 1º andar, como põe as criaturas** (RFC-0043 §5). O que sobrou dos veios do ciclo anterior some quando o novo começa. Um veio esgotado some e não volta até o ciclo seguinte.
    - 4 veios por ciclo. Os metais seguem a tabela da rocha do 1º andar (RFC-0033 §3.3) sem o ferro, o que hoje dá 3 de lythinium e 1 de irídio. Eram 8 quando havia 4 de aço.
    - Um veio de lythinium guarda 3 a 5 minérios e um de irídio 2 a 3.
-   - Cada veio fica numa câmara só dele, sorteada a partir do tick em que o ciclo começou entre os 16 ninhos e as 4 câmaras de cristal da RFC-0045, num tile livre de outros itens e alcançável a pé desde o meio da câmara. As chegadas e o Salão do Monumento não têm veio.
+   - Cada veio fica numa câmara só dele, sorteada a partir do tick em que o ciclo começou entre os 16 ninhos e as 4 câmaras de cristal da RFC-0045, num tile livre de outros itens e alcançável a pé desde o meio da câmara. As quatro câmaras vazias dos cantos e o Salão do Monumento não têm veio.
 3. **Um veio se cava como a rocha**: a mesma ferramenta, o mesmo cursor, o mesmo golpe e o mesmo teste de Mining, um minério por acerto. Quem está abaixo do mínimo do metal tira ferro, como na rocha, e o veio perde a unidade. Ninguém consegue levantar um veio.
 4. **O que resta num veio está no mundo.** O veio é um item, e a quantidade dele é o minério que resta: um reinício no meio do ciclo o encontra como estava. O banco da rocha continua fora do mundo (RFC-0028), porque enche de novo e ninguém o vê. O veio não enche, e todos veem quem chegou primeiro.
 5. **As criaturas do 1º andar deixam minério no corpo**, pelo mesmo saque das Pedras Mágicas.

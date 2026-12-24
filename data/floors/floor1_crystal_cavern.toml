@@ -26,8 +26,9 @@ dimensions = [2048, 2048]
 #   gnome_workings sw_crystal_lake    ghoul_gate     se_crystal_lake    bladewolf_run
 #   sw_landing     ghoul_ossuary      south_ghouls   ghoul_pits         se_landing
 #
-# A space whose `owner_tag` names a species is one of its nests (RFC-0045 §3). Landings,
-# crystal galleries and lakes have no owner: nothing spawns there.
+# A space whose `owner_tag` names a species is one of its nests (RFC-0045 §3). Landings (the
+# corners, empty of creatures and veins), crystal galleries and lakes have no owner: nothing
+# spawns there. Explorers arrive anywhere away from the nests, not only on the landings.
 #
 # Elevations stay within [-2, 0], one step from top to bottom. The generator would allow more:
 # it ramps tunnels that cross at different heights into each other.
@@ -744,7 +745,7 @@ state_pool = ["open"]
 # Portal Slots (one candidate group per zone, at the space's exact floor Z)
 # ---------------------------------------------------------------------------
 
-# Landings: where the Blue and Red portals set explorers down, away from every nest
+# Landings: four empty corners, away from every nest
 
 [[portal_slots]]
 zone = "nw_landing"

@@ -222,12 +222,12 @@ impl ShardState {
 
     /// `creature` died as `fallen` stood, whatever killed it: if it was the Castellan, its
     /// Guardian Essence lies where it fell, the rift closes and the way out opens. A namesake is
-    /// none. The kill counts for `killer`, if known.
+    /// none. The kill counts for `learners`.
     pub(crate) async fn guardian_fell(
         &mut self,
         creature: &Creature,
         fallen: &MobileSnapshot,
-        killer: Option<Serial>,
+        learners: &[Serial],
     ) {
         if !of_the_citadel(creature) || fallen.name != GUARDIAN {
             return;
@@ -236,10 +236,8 @@ impl ShardState {
             if self.world.prefab_definition(GUARDIAN_ESSENCE).is_none() {
                 let _ = self.apply_command(kind.define());
             }
-            if let Some(killer) = killer {
-                self.count_kill(killer, GUARDIAN, GUARDIAN_ESSENCE, kind.props.grade)
-                    .await;
-            }
+            self.count_kills(learners, GUARDIAN, GUARDIAN_ESSENCE, kind.props.grade)
+                .await;
         }
         if let Ok(Some(essence)) = self.apply_command(GameCommand::SpawnEssenceDrop {
             prefab: GUARDIAN_ESSENCE.to_string(),
