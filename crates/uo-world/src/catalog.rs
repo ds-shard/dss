@@ -1,0 +1,758 @@
+//! The Labyrinth's catalog of its first two floors (RFC-0033 §3.3, §7 front 5): essences,
+//! creatures, monster parts and artifacts, written in `data/labyrinth/floors_1_2.toml` and
+//! embedded when the crate is built. That file owns these numbers; the code only says where
+//! the creatures live and when they rise ([`crate::floor1`], [`crate::rift`]).
+//!
+//! In play: the first floor's creatures and the Bloody Citadel's, the essences they leave, the
+//! magic stone and the monster parts of their loot. Read and checked but not yet in play: the
+//! second floor (it has no creatures yet, #328) and the artifacts (no rule gives them an
+//! effect yet).
+//!
+//! The file is parsed once, the first time something asks for it. A test parses it too
+//! (`the_catalog_parses`), so a broken file fails `cargo xtask check`, never a
+//! running shard.
+
+use std::collections::BTreeSet;
+use std::sync::LazyLock;
+
+use serde::Deserialize;
+use uo_ecsr::{
+    EssenceColor, EssenceProps, GRADE_HIGHEST, GRADE_LOWEST, GameCommand, is_valid_prefab_name,
+};
+use uo_types::{Facet, Point3D};
+
+use crate::bestiary::Page;
+use crate::cavern;
+use crate::creature_file::{CreatureFile, LootFile};
+use crate::creatures::{CreatureSpawn, MAX_SPAWNS_PER_TICK};
+use crate::items::ItemType;
+
+/// The catalog as written.
+const SOURCE: &str = include_str!("../../../data/labyrinth/floors_1_2.toml");
+/// The one schema this code reads.
+const SCHEMA: u32 = 1;
+/// Graphic of an essence lying on the ground, unless its entry names another.
+const ESSENCE_GRAPHIC: u16 = 0x1F1C;
+/// An artifact's chance is in hundredths of a percent: at most certain.
+const CHANCE_BASIS_POINTS: u16 = 10_000;
+
+static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
+    // The file is embedded and a test parses it, so this only fails on a build whose tests
+    // did not run.
+    parse(SOURCE).unwrap_or_else(|why| panic!("data/labyrinth/floors_1_2.toml: {why}"))
+});
+
+/// The catalog of floors 1 and 2.
+pub(crate) fn catalog() -> &'static Catalog {
+    &CATALOG
+}
+
+/// Where on its floor a creature lives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Place {
+    /// Around the floor's home, rising with each cycle.
+    Floor,
+    /// In the Bloody Citadel, rising when its rift opens (first floor only).
+    Citadel,
+}
+
+/// An essence kind: the prefab a creature's drop is made of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct EssenceKind {
+    /// Prefab name (`"Essence_Goblin_Green"`).
+    pub(crate) id: String,
+    pub(crate) props: EssenceProps,
+    pub(crate) graphic: u16,
+    pub(crate) hue: u16,
+}
+
+impl EssenceKind {
+    /// The command that defines this kind.
+    pub(crate) fn define(&self) -> GameCommand {
+        GameCommand::DefineEssence {
+            name: self.id.clone(),
+            props: self.props,
+            graphic: self.graphic,
+            hue: self.hue,
+        }
+    }
+}
+
+/// A creature of the catalog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CatalogCreature {
+    pub(crate) floor: u8,
+    pub(crate) place: Place,
+    /// Its rule, on its floor's facet, with its home at the origin until [`Self::spawn_at`]
+    /// puts it somewhere.
+    spawn: CreatureSpawn,
+    /// The essence kind its kill may leave.
+    pub(crate) essence: Option<String>,
+    /// The tag its nests have in the floor's plan (`data/floors/`, RFC-0045 §3). The guardian
+    /// of a floor has none: it rises in one of the great nests.
+    pub(crate) nest: Option<String>,
+}
+
+impl CatalogCreature {
+    /// Its name (`"a goblin"`).
+    pub(crate) fn name(&self) -> &str {
+        &self.spawn.name
+    }
+
+    /// How many of it a cycle brings, or a rift, shared out among its nests.
+    pub(crate) const fn count(&self) -> u16 {
+        self.spawn.count
+    }
+
+    /// What its corpse holds.
+    pub(crate) fn loot(&self) -> &[crate::Loot] {
+        &self.spawn.loot
+    }
+
+    /// Its spawn rule around `home` on `facet`.
+    pub(crate) fn spawn_at(&self, facet: Facet, home: Point3D) -> CreatureSpawn {
+        CreatureSpawn {
+            facet,
+            home,
+            ..self.spawn.clone()
+        }
+    }
+}
+
+/// An artifact: a guardian's rare piece. Catalog only until a rule gives it its effect.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Artifact {
+    pub(crate) item: ItemType,
+    pub(crate) floor: u8,
+    /// The name of the creature that may drop it.
+    pub(crate) drops_from: String,
+    /// In hundredths of a percent.
+    pub(crate) chance: u16,
+    /// What it would do, in words.
+    pub(crate) effect: String,
+}
+
+/// The parsed catalog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Catalog {
+    /// The magic stone's type and grade.
+    pub(crate) magic_stone: (ItemType, u8),
+    pub(crate) essences: Vec<EssenceKind>,
+    pub(crate) creatures: Vec<CatalogCreature>,
+    /// The monster parts.
+    pub(crate) item_types: Vec<ItemType>,
+    pub(crate) artifacts: Vec<Artifact>,
+}
+
+impl Catalog {
+    /// The creatures of `place` on `floor`, in the file's order.
+    pub(crate) fn creatures_of(
+        &self,
+        floor: u8,
+        place: Place,
+    ) -> impl Iterator<Item = &CatalogCreature> {
+        self.creatures
+            .iter()
+            .filter(move |creature| creature.floor == floor && creature.place == place)
+    }
+
+    /// The essence kind named `id`.
+    pub(crate) fn essence(&self, id: &str) -> Option<&EssenceKind> {
+        self.essences.iter().find(|kind| kind.id == id)
+    }
+
+    /// The monster part named `item_type`.
+    pub(crate) fn item_type(&self, item_type: &str) -> Option<&ItemType> {
+        self.item_types.iter().find(|t| t.item_type == item_type)
+    }
+
+    /// What the bestiary says of the species whose essence is `essence`. The citadel's knights
+    /// leave none, and have no page.
+    pub(crate) fn page(&self, essence: &str) -> Option<Page> {
+        let kind = self.essence(essence)?;
+        let mut creatures = self.creatures.iter();
+        let creature = creatures.find(|c| c.essence.as_deref() == Some(essence))?;
+        let stats = creature.spawn.stats.as_ref()?;
+        let stone = &self.magic_stone.0.item_type;
+        let stones = creature.loot().iter().find(|l| &l.item_type == stone);
+        Some(Page {
+            name: creature.name().to_string(),
+            grade: kind.props.grade,
+            color: kind.props.color,
+            hits: stats.hits,
+            damage: [stats.damage.min, stats.damage.max],
+            stones: stones.map_or([0, 0], |line| [line.min, line.max]),
+        })
+    }
+
+    /// The command that defines the magic stone.
+    pub(crate) fn define_magic_stone(&self) -> GameCommand {
+        let (stone, grade) = &self.magic_stone;
+        GameCommand::DefineMagicStone {
+            item_type: stone.item_type.clone(),
+            name: stone.name.clone(),
+            graphic: stone.graphic,
+            hue: stone.hue,
+            weight: stone.weight,
+            grade: *grade,
+        }
+    }
+}
+
+/// The built-in type of a monster part of the catalog.
+pub(crate) fn builtin_type(item_type: &str) -> Option<ItemType> {
+    catalog().item_type(item_type).cloned()
+}
+
+// --- The file ------------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CatalogFile {
+    schema: u32,
+    magic_stone: ItemFile,
+    #[serde(default)]
+    essences: Vec<EssenceFile>,
+    #[serde(default)]
+    creatures: Vec<CreatureEntry>,
+    #[serde(default)]
+    item_types: Vec<ItemFile>,
+    #[serde(default)]
+    artifacts: Vec<ArtifactFile>,
+}
+
+/// What every entry may say of itself besides its numbers (its Portuguese name `pt`, whether
+/// it is `provisional`, which of its fields the owner `decided`) is read for the people who edit
+/// the file and kept by no one: the shard plays an entry the same either way. A macro so every
+/// table takes the same three.
+macro_rules! notes {
+    ($(#[$meta:meta])* struct $name:ident { $($body:tt)* }) => {
+        $(#[$meta])*
+        struct $name {
+            $($body)*
+            #[serde(default, rename = "pt")]
+            _pt: Option<String>,
+            #[serde(default, rename = "provisional")]
+            _provisional: bool,
+            #[serde(default, rename = "decided")]
+            _decided: Vec<String>,
+        }
+    };
+}
+
+notes! {
+/// `[magic_stone]`, an `[[item_types]]` table and the item part of an `[[artifacts]]` table:
+/// the fields of `uo-server.example.toml`'s `[[item_types]]`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ItemFile {
+    #[serde(rename = "type")]
+    item_type: String,
+    name: String,
+    graphic: u16,
+    #[serde(default)]
+    hue: u16,
+    #[serde(default)]
+    weight: u16,
+    /// The magic stone's grade.
+    #[serde(default)]
+    grade: Option<u8>,
+    #[serde(default)]
+    floor: Option<u8>,
+}
+}
+
+impl ItemFile {
+    fn into_type(self) -> Result<ItemType, String> {
+        if !is_valid_prefab_name(&self.item_type) || self.name.is_empty() {
+            return Err(format!(
+                "item {:?}: a type is 1 to 64 letters, digits or underscores starting with a \
+                 letter, and needs a name",
+                self.item_type
+            ));
+        }
+        Ok(ItemType {
+            item_type: self.item_type,
+            name: self.name,
+            graphic: self.graphic,
+            hue: self.hue,
+            weight: self.weight,
+        })
+    }
+}
+
+notes! {
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EssenceFile {
+    id: String,
+    color: String,
+    grade: u8,
+    #[serde(default)]
+    guardian: bool,
+    passive: u16,
+    actives: Vec<u16>,
+    soul_cost: u16,
+    #[serde(default)]
+    graphic: Option<u16>,
+    #[serde(default)]
+    hue: u16,
+}
+}
+
+impl EssenceFile {
+    fn into_kind(self) -> Result<EssenceKind, String> {
+        let id = self.id;
+        if !is_valid_prefab_name(&id) {
+            return Err(format!("essence {id:?}: not a prefab name"));
+        }
+        let color = color_named(&self.color).ok_or_else(|| {
+            format!(
+                "essence {id:?}: unknown color {:?} (white, yellow, red, green, black, blue or \
+                 rainbow)",
+                self.color
+            )
+        })?;
+        if !(GRADE_HIGHEST..=GRADE_LOWEST).contains(&self.grade) {
+            return Err(format!(
+                "essence {id:?}: grade {} is out of {GRADE_HIGHEST} to {GRADE_LOWEST}",
+                self.grade
+            ));
+        }
+        if self.actives.is_empty() || self.actives.len() > 4 || self.actives.contains(&0) {
+            return Err(format!("essence {id:?}: 1 to 4 actives, none of them 0"));
+        }
+        let mut active_ids = [0; 4];
+        active_ids[..self.actives.len()].copy_from_slice(&self.actives);
+        Ok(EssenceKind {
+            id,
+            props: EssenceProps {
+                grade: self.grade,
+                color,
+                is_guardian: self.guardian,
+                passive_id: self.passive,
+                active_ids,
+                soul_cost: self.soul_cost,
+            },
+            graphic: self.graphic.unwrap_or(ESSENCE_GRAPHIC),
+            hue: self.hue,
+        })
+    }
+}
+
+notes! {
+/// One `[[creatures]]` table: the fields of `uo-server.example.toml`'s, read by the same
+/// [`CreatureFile`], with its floor and place instead of a map and a home.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreatureEntry {
+    floor: u8,
+    place: Place,
+    #[serde(default)]
+    essence: Option<String>,
+    name: String,
+    body: u16,
+    #[serde(default)]
+    hue: u16,
+    /// The tag of its nests. A species that has nests has no `range`: each nest is as wide as
+    /// its chamber.
+    #[serde(default)]
+    nest: Option<String>,
+    /// How far from the citadel's middle it roams.
+    #[serde(default)]
+    range: u8,
+    count: u16,
+    #[serde(default)]
+    temper: Option<String>,
+    #[serde(default)]
+    hits: Option<u16>,
+    #[serde(default, rename = "str")]
+    str_val: Option<u16>,
+    #[serde(default, rename = "dex")]
+    dex_val: Option<u16>,
+    #[serde(default, rename = "int")]
+    int_val: Option<u16>,
+    #[serde(default)]
+    damage: Option<[u16; 2]>,
+    #[serde(default)]
+    skills: std::collections::BTreeMap<String, f64>,
+    #[serde(default)]
+    loot: Vec<LootFile>,
+    #[serde(default)]
+    poison: Option<String>,
+}
+}
+
+impl CreatureEntry {
+    fn into_creature(self) -> Result<CatalogCreature, String> {
+        let facet = uo_ecsr::floor_facet(self.floor)
+            .filter(|_| (1..=2).contains(&self.floor))
+            .ok_or_else(|| {
+                format!(
+                    "creature {:?}: floor {} is not 1 or 2",
+                    self.name, self.floor
+                )
+            })?;
+        if self.place == Place::Citadel && self.floor != 1 {
+            return Err(format!(
+                "creature {:?}: the citadel is on the first floor",
+                self.name
+            ));
+        }
+        // The second floor has no plan yet to look its nests up in (#328).
+        let placed = match (self.place, &self.nest) {
+            (Place::Citadel, nest) => nest.is_none() && self.range > 0,
+            (Place::Floor, Some(nest)) => {
+                self.range == 0 && (self.floor != 1 || cavern::nests(nest).len() > 0)
+            }
+            (Place::Floor, None) => self.range == 0,
+        };
+        if !placed {
+            return Err(format!(
+                "creature {:?}: on a floor it has a nest of the floor's plan (its guardian none) \
+                 and no range, in the citadel a range and no nest",
+                self.name
+            ));
+        }
+        let file = CreatureFile {
+            name: self.name,
+            body: self.body,
+            hue: self.hue,
+            facet: facet.id(),
+            x: 0,
+            y: 0,
+            z: 0,
+            range: self.range,
+            count: self.count,
+            temper: self.temper,
+            hits: self.hits,
+            str_val: self.str_val,
+            dex_val: self.dex_val,
+            int_val: self.int_val,
+            damage: self.damage,
+            skills: self.skills,
+            loot: self.loot,
+            poison: self.poison,
+        };
+        Ok(CatalogCreature {
+            floor: self.floor,
+            place: self.place,
+            spawn: file.into_spawn()?,
+            essence: self.essence,
+            nest: self.nest,
+        })
+    }
+}
+
+notes! {
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ArtifactFile {
+    #[serde(rename = "type")]
+    item_type: String,
+    name: String,
+    graphic: u16,
+    #[serde(default)]
+    hue: u16,
+    #[serde(default)]
+    weight: u16,
+    floor: u8,
+    drops_from: String,
+    chance: u16,
+    effect: String,
+}
+}
+
+const fn color_named(name: &str) -> Option<EssenceColor> {
+    Some(match name.as_bytes() {
+        b"white" => EssenceColor::White,
+        b"yellow" => EssenceColor::Yellow,
+        b"red" => EssenceColor::Red,
+        b"green" => EssenceColor::Green,
+        b"black" => EssenceColor::Black,
+        b"blue" => EssenceColor::Blue,
+        b"rainbow" => EssenceColor::Rainbow,
+        _ => return None,
+    })
+}
+
+/// The catalog written in `source`, or the first thing wrong with it.
+pub(crate) fn parse(source: &str) -> Result<Catalog, String> {
+    let file: CatalogFile = toml::from_str(source).map_err(|why| why.to_string())?;
+    if file.schema != SCHEMA {
+        return Err(format!(
+            "schema {} (this shard reads {SCHEMA})",
+            file.schema
+        ));
+    }
+    let grade = file
+        .magic_stone
+        .grade
+        .filter(|grade| (GRADE_HIGHEST..=GRADE_LOWEST).contains(grade))
+        .ok_or("magic_stone: a grade of 1 to 9")?;
+    let magic_stone = (file.magic_stone.into_type()?, grade);
+
+    let essences = file
+        .essences
+        .into_iter()
+        .map(EssenceFile::into_kind)
+        .collect::<Result<Vec<_>, _>>()?;
+    unique(essences.iter().map(|kind| kind.id.as_str()), "essence")?;
+
+    let item_types = file
+        .item_types
+        .into_iter()
+        .map(|item| {
+            let floor = item.floor;
+            let item = item.into_type()?;
+            match floor {
+                Some(1 | 2) => Ok(item),
+                _ => Err(format!("item {:?}: floor 1 or 2", item.item_type)),
+            }
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+
+    let creatures = file
+        .creatures
+        .into_iter()
+        .map(CreatureEntry::into_creature)
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut seen = BTreeSet::new();
+    for creature in &creatures {
+        let name = creature.name();
+        if !seen.insert((creature.floor, creature.place == Place::Citadel, name)) {
+            return Err(format!("creature {name:?}: twice in one place"));
+        }
+        if let Some(essence) = &creature.essence
+            && !essences.iter().any(|kind| &kind.id == essence)
+        {
+            return Err(format!("creature {name:?}: no essence {essence:?}"));
+        }
+        for line in creature.loot() {
+            let known = line.item_type == magic_stone.0.item_type
+                || item_types.iter().any(|t| t.item_type == line.item_type)
+                || crate::metal_tiers::material_builtin_type(&line.item_type).is_some();
+            if !known {
+                return Err(format!(
+                    "creature {name:?}: loot {:?} is no item the shard knows",
+                    line.item_type
+                ));
+            }
+        }
+    }
+    let citadel: usize = creatures
+        .iter()
+        .filter(|creature| creature.place == Place::Citadel)
+        .map(|creature| usize::from(creature.spawn.count))
+        .sum();
+    // Every creature of the citadel rises on the tick its rift opens.
+    if citadel > MAX_SPAWNS_PER_TICK {
+        return Err(format!(
+            "the citadel holds {citadel} creatures, more than the {MAX_SPAWNS_PER_TICK} that rise \
+             in a tick"
+        ));
+    }
+    // The rift knows its knights and its guardian by name, and the guardian by its essence.
+    if citadel > 0 {
+        let at_citadel = |name: &str| {
+            creatures
+                .iter()
+                .find(|c| c.place == Place::Citadel && c.name() == name)
+        };
+        let guardian = at_citadel(crate::rift::GUARDIAN);
+        if at_citadel(crate::rift::KNIGHT).is_none()
+            || guardian.and_then(|g| g.essence.as_deref()) != Some(crate::rift::GUARDIAN_ESSENCE)
+        {
+            return Err(format!(
+                "the citadel needs {:?} and {:?}, who leaves {:?}",
+                crate::rift::KNIGHT,
+                crate::rift::GUARDIAN,
+                crate::rift::GUARDIAN_ESSENCE
+            ));
+        }
+    }
+
+    let artifacts = file
+        .artifacts
+        .into_iter()
+        .map(|artifact| {
+            if !creatures
+                .iter()
+                .any(|c| c.floor == artifact.floor && c.name() == artifact.drops_from)
+            {
+                return Err(format!(
+                    "artifact {:?}: no {:?} on floor {}",
+                    artifact.item_type, artifact.drops_from, artifact.floor
+                ));
+            }
+            if !(1..=CHANCE_BASIS_POINTS).contains(&artifact.chance) {
+                return Err(format!(
+                    "artifact {:?}: a chance of 1 to {CHANCE_BASIS_POINTS}",
+                    artifact.item_type
+                ));
+            }
+            let item = ItemFile {
+                item_type: artifact.item_type,
+                name: artifact.name,
+                graphic: artifact.graphic,
+                hue: artifact.hue,
+                weight: artifact.weight,
+                grade: None,
+                floor: None,
+                _pt: None,
+                _provisional: false,
+                _decided: Vec::new(),
+            }
+            .into_type()?;
+            Ok(Artifact {
+                item,
+                floor: artifact.floor,
+                drops_from: artifact.drops_from,
+                chance: artifact.chance,
+                effect: artifact.effect,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+
+    unique(
+        std::iter::once(magic_stone.0.item_type.as_str())
+            .chain(item_types.iter().map(|t| t.item_type.as_str()))
+            .chain(artifacts.iter().map(|a| a.item.item_type.as_str())),
+        "item",
+    )?;
+    Ok(Catalog {
+        magic_stone,
+        essences,
+        creatures,
+        item_types,
+        artifacts,
+    })
+}
+
+/// Fails on the first name `names` holds twice.
+fn unique<'a>(names: impl Iterator<Item = &'a str>, what: &str) -> Result<(), String> {
+    let mut seen = BTreeSet::new();
+    for name in names {
+        if !seen.insert(name) {
+            return Err(format!("{what} {name:?}: twice"));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_catalog_parses() {
+        let catalog = parse(SOURCE).unwrap_or_else(|why| panic!("{why}"));
+        assert!(catalog.creatures_of(1, Place::Floor).count() >= 1);
+        assert!(catalog.creatures_of(2, Place::Floor).count() >= 1);
+        assert!(!catalog.artifacts.is_empty());
+        assert!(!catalog.item_types.is_empty());
+        assert_eq!(catalog.magic_stone.0.item_type, crate::floor1::MAGIC_STONE);
+    }
+
+    #[test]
+    fn every_creature_essence_and_part_is_named_once_and_known() {
+        let catalog = catalog();
+        for creature in &catalog.creatures {
+            if let Some(essence) = &creature.essence {
+                assert!(catalog.essence(essence).is_some(), "{essence}");
+            }
+        }
+        // Every essence belongs to some creature: none is listed for nothing.
+        for kind in &catalog.essences {
+            assert!(
+                catalog
+                    .creatures
+                    .iter()
+                    .any(|c| c.essence.as_deref() == Some(kind.id.as_str())),
+                "{} is no creature's",
+                kind.id
+            );
+        }
+        // Every monster part drops from some creature of its floor.
+        for part in &catalog.item_types {
+            assert!(
+                catalog
+                    .creatures
+                    .iter()
+                    .flat_map(|c| &c.spawn.loot)
+                    .any(|line| line.item_type == part.item_type),
+                "{} drops from nobody",
+                part.item_type
+            );
+        }
+    }
+
+    #[test]
+    fn a_broken_catalog_says_what_is_wrong() {
+        let base = |extra: &str| {
+            format!(
+                "schema = 1\n[magic_stone]\ntype = \"MagicStone\"\nname = \"magic stone\"\n\
+                 graphic = 1\ngrade = 9\n{extra}"
+            )
+        };
+        assert!(parse(&base("")).is_ok());
+        let wrong = [
+            ("schema = 2", "schema"),
+            (
+                "[[essences]]\nid = \"E\"\ncolor = \"pink\"\ngrade = 9\npassive = 1\n\
+                 actives = [1]\nsoul_cost = 1",
+                "unknown color",
+            ),
+            (
+                "[[essences]]\nid = \"E\"\ncolor = \"red\"\ngrade = 10\npassive = 1\n\
+                 actives = [1]\nsoul_cost = 1",
+                "grade 10",
+            ),
+            (
+                "[[creatures]]\nfloor = 3\nplace = \"floor\"\nname = \"a\"\nbody = 1\n\
+                 range = 1\ncount = 1",
+                "floor 3",
+            ),
+            (
+                "[[creatures]]\nfloor = 2\nplace = \"citadel\"\nname = \"a\"\nbody = 1\n\
+                 range = 1\ncount = 1",
+                "citadel",
+            ),
+            (
+                "[[creatures]]\nfloor = 1\nplace = \"floor\"\nname = \"a\"\nbody = 1\n\
+                 nest = \"goblin_pack\"\ncount = 1\nessence = \"Nope\"",
+                "no essence",
+            ),
+            (
+                "[[creatures]]\nfloor = 1\nplace = \"floor\"\nname = \"a\"\nbody = 1\n\
+                 nest = \"goblin_pack\"\ncount = 1\nloot = [{ type = \"Nothing\" }]",
+                "no item",
+            ),
+            (
+                "[[creatures]]\nfloor = 1\nplace = \"floor\"\nname = \"a\"\nbody = 1\n\
+                 nest = \"dragon_roost\"\ncount = 1",
+                "a nest of the floor's plan",
+            ),
+            (
+                "[[creatures]]\nfloor = 1\nplace = \"citadel\"\nname = \"a\"\nbody = 1\n\
+                 range = 1\ncount = 9",
+                "citadel holds 9",
+            ),
+            (
+                "[[creatures]]\nfloor = 1\nplace = \"floor\"\nname = \"a\"\nbody = 1\n\
+                 nest = \"goblin_pack\"\ncount = 1\n[[artifacts]]\ntype = \"A\"\nname = \"a\"\n\
+                 graphic = 1\nfloor = 2\ndrops_from = \"a\"\nchance = 1\neffect = \"\"",
+                "no \"a\" on floor 2",
+            ),
+            (
+                "[[item_types]]\ntype = \"MagicStone\"\nname = \"x\"\ngraphic = 1\nfloor = 1",
+                "twice",
+            ),
+        ];
+        for (extra, says) in wrong {
+            let why = parse(&base(extra)).err().unwrap_or_default();
+            assert!(why.contains(says), "{extra:?} gave {why:?}");
+        }
+    }
+}
