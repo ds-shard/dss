@@ -424,3 +424,44 @@ fn a_creature_is_born_with_its_rule_stats() -> Result<(), String> {
     assert_eq!(state.world.creatures().len(), before, "nothing appeared");
     Ok(())
 }
+
+/// An aggressive creature goes for nobody it does not see (RFC-0020 §5): not for a player who
+/// walks behind a ridge, and not for the nearest one when that one is behind it.
+#[tokio::test]
+async fn an_aggressive_creature_goes_only_for_whom_it_sees() -> Result<(), String> {
+    let (mut state, _rx, ann, bob) = portals::plaza().await?;
+    state.config.terrain = Some(ridge_terrain()?);
+    state.config.labyrinth = None;
+    let facet = Facet::Felucca;
+    let stand = |state: &mut ShardState, mobile, x| {
+        let to = Point3D::new(x, 10, 0);
+        portals::run(state, GameCommand::Teleport { mobile, facet, to }).map(|_| ())
+    };
+    // The ridge runs along x = 12: the wolf is 5 tiles from Ann, across it, and 7 from Bob.
+    let den = Point3D::new(15, 10, 0);
+    let wolf = GameCommand::SpawnCreature {
+        name: "a wolf".to_string(),
+        body: 0x00E1,
+        hue: 0,
+        facet,
+        at: den,
+        home: den,
+        range: 0,
+        temper: Temper::Aggressive,
+        stats: None,
+    };
+    let wolf = portals::run(&mut state, wolf)?.ok_or("a wolf")?;
+    stand(&mut state, ann, 10)?;
+    stand(&mut state, bob, 40)?;
+    for mover in [ann, wolf] {
+        state.startle_near(mover);
+        assert_eq!(state.combat.provocations(&state.world), [], "{mover}");
+    }
+    stand(&mut state, bob, 22)?;
+    for mover in [bob, wolf] {
+        state.startle_near(mover);
+        let provoked = state.combat.provocations(&state.world);
+        assert_eq!(provoked, [(wolf, bob)], "{mover}");
+    }
+    Ok(())
+}

@@ -1486,3 +1486,48 @@ async fn an_essence_taken_out_during_its_cast_is_no_attack() -> Result<(), Strin
     assert!(!state.law.is_criminal(ann, state.tick), "nor is it a crime");
     replays(&state)
 }
+
+/// An essence does not go through what stands between its caster and its target, neither as the
+/// cast begins nor as it lands, and one that goes nowhere is no attack.
+#[tokio::test]
+async fn an_essence_does_not_reach_whoever_is_out_of_sight() -> Result<(), String> {
+    let (mut state, mut rx, ann, bob) = duel(uo_ecsr::EssenceColor::Red).await?;
+    state.config.terrain = Some(ridge_terrain()?);
+    let stand = |state: &mut ShardState, mobile, x| {
+        let to = Point3D::new(x, 10, 0);
+        let facet = Facet::Felucca;
+        let go = GameCommand::Teleport { mobile, facet, to };
+        let gone = state.apply_command(go);
+        gone.map(|_| ()).map_err(|e| format!("{e:?}"))
+    };
+    let refusals = |rx: &mut mpsc::Receiver<NetCommand>| {
+        let packets = sent(rx).into_iter();
+        let refusal = |packet: &ServerPacket| {
+            matches!(packet, ServerPacket::UnicodeMessage { text, .. }
+                if text == "You cannot see your target.")
+        };
+        packets.filter(refusal).count()
+    };
+    let full = hits(&state, bob);
+    // The ridge runs along x = 12.
+    stand(&mut state, ann, 9)?;
+    stand(&mut state, bob, 15)?;
+    state.hear_essence(SessionId(42), ann, "essence 0").await;
+    assert!(!state.has_pending_essence_cast(ann));
+    assert_eq!(refusals(&mut rx), 1);
+
+    stand(&mut state, bob, 7)?;
+    state.hear_essence(SessionId(42), ann, "essence 0").await;
+    assert!(state.has_pending_essence_cast(ann), "in the open");
+    stand(&mut state, bob, 15)?;
+    state.tick += crate::essences::ESSENCE_CAST_WINDUP_TICKS;
+    state.run_essence_casts().await;
+    assert_eq!(refusals(&mut rx), 1, "he got behind the ridge");
+    assert_eq!(hits(&state, bob), full);
+    assert!(!state.law.is_criminal(ann, state.tick));
+
+    stand(&mut state, bob, 7)?;
+    cast_essence(&mut state, ann).await;
+    assert!(hits(&state, bob) < full, "no time lost to recharge");
+    Ok(())
+}

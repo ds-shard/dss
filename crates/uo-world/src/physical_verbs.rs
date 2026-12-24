@@ -186,7 +186,10 @@ pub(crate) fn execute_perform_action(
 
 /// Refuses a `target` on another facet than `actor`'s, or behind something, when there is terrain
 /// to tell.
-fn in_sight(
+///
+/// # Errors
+/// [`CommandRejection::Blocked`] with something in the way, `Failed` for the rest.
+pub(crate) fn in_sight(
     world: &EcsrWorld,
     terrain: Option<&ClientData>,
     actor: Serial,

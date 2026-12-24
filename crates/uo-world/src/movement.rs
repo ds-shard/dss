@@ -9,6 +9,7 @@ use uo_net::SessionId;
 use uo_protocol::ServerPacket;
 use uo_types::{Direction, Facet, MoveSequence, Point3D, Serial};
 
+use crate::physical_verbs::in_sight;
 use crate::state::ShardState;
 use crate::{creatures, moongates, teleporters, weight};
 
@@ -303,7 +304,9 @@ impl ShardState {
         for (creature, threat) in creatures::startled_by(&self.world, mover, is_player) {
             self.wander.startle(creature, threat);
         }
-        for (creature, prey) in creatures::provoked_by(&self.world, mover, is_player) {
+        let terrain = self.config.terrain.as_deref();
+        let sees = |a: Serial, b: Serial| in_sight(&self.world, terrain, a, b).is_ok();
+        for (creature, prey) in creatures::provoked_by(&self.world, mover, is_player, sees) {
             self.combat.provoke(creature, prey);
         }
     }
