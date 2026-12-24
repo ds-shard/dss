@@ -13,12 +13,13 @@
 use uo_ecsr::{EcsrWorld, EssenceColor, essence_strike_damage};
 use uo_types::Serial;
 
+use crate::catalog::catalog;
 use crate::essences::{PendingCast, Power};
 use crate::fight_numbers::*;
 use crate::physical_verbs::in_sight;
+use crate::rift::GUARDIAN_ESSENCE;
 use crate::state::ShardState;
 use crate::threat::fighter;
-use crate::{floor1, rift};
 
 /// When a kind uses its power, besides having a foe in reach.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,13 +69,13 @@ pub(crate) fn innate(world: &EcsrWorld, creature: Serial) -> Option<Innate> {
     if Some(snapshot.facet) != uo_ecsr::floor_facet(1) {
         return None;
     }
-    let (essence, color, grade) =
-        floor1::essence_of(&snapshot.name).or_else(|| rift::essence_of(&snapshot.name))?;
-    let (when, recharge) = match essence {
+    let essence = catalog().essence_of(1, &snapshot.name)?;
+    let (color, grade) = (essence.props.color, essence.props.grade);
+    let (when, recharge) = match essence.id.as_str() {
         "Essence_Goblin_Green" => (When::FoeNotPoisoned, GOBLIN_RECHARGE),
         "Essence_Gnome_Yellow" => (When::Always, GNOME_RECHARGE),
         "Essence_Ghoul_Black" => (When::HurtBelow(GHOUL_DRAINS_BELOW), GHOUL_RECHARGE),
-        "Essence_Deathfiend_Red" | rift::GUARDIAN_ESSENCE => (When::Always, CHIEF_RECHARGE),
+        "Essence_Deathfiend_Red" | GUARDIAN_ESSENCE => (When::Always, CHIEF_RECHARGE),
         // The blade wolf has its teeth.
         _ => return None,
     };
