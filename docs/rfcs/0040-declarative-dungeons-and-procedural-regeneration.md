@@ -4,6 +4,8 @@
 
 * **Amends:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1 e §8 (andares 1–5 usam manifesto declarativo + síntese determinística + regeneração cíclica; Rafdonia e andares 6+ regeneram continuamente)
 
+* **Amended by:** [RFC-0045](0045-labyrinth-floor-size-nests-and-exits.md) §1 (a Caverna de Cristal tem 2048×2048 tiles, não 512×512)
+
 * **Owner:** `uo-data` (manifesto TOML, síntese determinística, validação BFS/walk-Z/LOS), `uo-ecsr` e `uo-world` (resumo de ciclo do op-log, regeneração cíclica e orgânica)
 
 * **Depends on:** RFC-0006 (pilares), RFC-0008 (op-log e replay), RFC-0009 (células/biomas/marcas), RFC-0033 (Rafdonia e Labirinto), RFC-0041 (`BodyScale` e `NarrowPassage`)
@@ -31,6 +33,8 @@ Em vez de pintar "tiles burros" por ID gráfico, o manifesto segue uma filosofia
 * **Gramática de corredores:** densidade de ramificação ("formigueiro"), largura padrão (`3..=5` tiles), percentual de passagens estreitas (`NarrowPassage`), atalhos/ciclos e densidade de armadilhas.
 
 Exemplo ilustrativo:
+
+> Amended by [RFC-0045](0045-labyrinth-floor-size-nests-and-exits.md) §1: a Caverna de Cristal tem 2048×2048 tiles e 25 câmaras. O manifesto que vale é `data/floors/floor1_crystal_cavern.toml`; o trecho abaixo mostra só a forma.
 
 ```toml
 floor_id = "crystal_cavern"

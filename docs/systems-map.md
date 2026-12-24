@@ -196,7 +196,7 @@ Each leaf uses the same fields:
 
 ### 4.6 Terrain cells, biomes and marks (planned)
 
-- **Now:** RFC-0009 (Proposed): seasons, climate and biomes as cell entities with tiles as a projection; deeds as sparse `TerrainMark`s. `TerrainMark` and the chemistry already exist (§13).
+- **Now:** RFC-0009: seasons, climate and biomes as cell entities with tiles as a projection; deeds as sparse `TerrainMark`s. `TerrainMark` and the chemistry already exist (§13).
 - **To decide:** everything in RFC-0009's open questions.
 
 ---

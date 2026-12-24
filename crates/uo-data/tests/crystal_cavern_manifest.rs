@@ -1,10 +1,12 @@
-//! Integration tests for the declarative Crystal Cavern Floor 1 manifest (RFC-0040, #206).
+//! Integration tests for the declarative Crystal Cavern Floor 1 manifest (RFC-0040, RFC-0045).
 //!
 //! Validates `data/floors/floor1_crystal_cavern.toml` against the `uo-data` manifest parser,
 //! canonical hashing, deterministic synthesis, BIM-lite clash detection (BFS, walk-Z, LOS),
-//! and Nix-like hermetic `derivation_hash` reproducibility across seeds and cycle echoes.
+//! Nix-like hermetic `derivation_hash` reproducibility across seeds and cycle echoes, and the
+//! time it takes to cross the floor (RFC-0045 §1).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
+use std::ops::Range;
 
 use uo_data::dungeon::{
     CycleEchoSummary, DungeonManifest, MAX_NARROW_WIDTH, ResetMode, SYNTH_SCHEMA_VERSION,
@@ -13,6 +15,29 @@ use uo_data::dungeon::{
 use uo_data::{BlockPos, DataError, TerrainSource};
 
 const CRYSTAL_CAVERN_TOML: &str = include_str!("../../../data/floors/floor1_crystal_cavern.toml");
+
+/// The floor's side in tiles (RFC-0045 §1).
+const FLOOR_SIDE: u16 = 2048;
+/// A player's running pace on foot, in milliseconds a tile.
+const RUN_MS_PER_TILE: u32 = 200;
+/// The owner's rule: 5 to 10 minutes from end to end (RFC-0045 §1).
+const CROSSING_MS: std::ops::RangeInclusive<u32> = 300_000..=600_000;
+/// How near a player wakes a creature: `uo-world`'s `WAKE_RANGE`.
+const WAKE_RANGE: u16 = 24;
+
+const LANDINGS: [&str; 4] = ["nw_landing", "ne_landing", "sw_landing", "se_landing"];
+const GREAT_NESTS: [&str; 4] = [
+    "north_goblins",
+    "east_bladewolves",
+    "south_ghouls",
+    "west_gnomes",
+];
+const SPECIES_TAGS: [&str; 4] = [
+    "goblin_pack",
+    "bladewolf_pack",
+    "ghoul_brood",
+    "gnome_conclave",
+];
 
 /// Pure integer 64-bit FNV-1a checksum over rendered land & static blocks.
 fn fnv1a_blocks(dungeon: &SynthesizedDungeon, blocks: &[BlockPos]) -> Result<u64, DataError> {
@@ -105,30 +130,36 @@ fn parses_crystal_cavern_manifest_and_validates_bim_structure()
     let manifest = DungeonManifest::from_toml(CRYSTAL_CAVERN_TOML)?;
     assert_eq!(manifest.floor_id, "crystal_cavern");
     assert_eq!(manifest.reset_mode, ResetMode::CyclicRegeneration);
-    assert_eq!(manifest.dimensions, [512, 512]);
+    assert_eq!(manifest.dimensions, [FLOOR_SIDE, FLOOR_SIDE]);
 
-    // Central hub + 4 cardinal enclaves (RFC-0033 §3.3 / RFC-0040).
-    let expected_spaces = [
-        "monument_hall",
-        "north_goblins",
-        "east_bladewolves",
-        "south_ghouls",
-        "west_gnomes",
-    ];
-    assert_eq!(manifest.spaces.len(), expected_spaces.len());
-    for name in expected_spaces {
+    // One cavern of 25 chambers: the hub, the great nests, and the rest (RFC-0045 §1).
+    assert_eq!(manifest.spaces.len(), 25);
+    for name in ["monument_hall"].into_iter().chain(GREAT_NESTS) {
         let space = manifest
             .spaces
             .get(name)
             .ok_or_else(|| format!("missing anchor space `{name}`"))?;
-        assert!(space.stamp.is_some(), "space `{name}` should pin a stamp");
         assert!(
             space.owner_tag.is_some(),
             "space `{name}` should declare an owner_tag"
         );
+    }
+    for (name, space) in &manifest.spaces {
+        assert!(space.stamp.is_some(), "space `{name}` should pin a stamp");
         // Keep generous margin from map borders so perimeter walls never clip.
         assert!(space.x >= 16 && space.y >= 16);
-        assert!(space.x + space.width <= 496 && space.y + space.height <= 496);
+        assert!(space.x + space.width <= FLOOR_SIDE - 16);
+        assert!(space.y + space.height <= FLOOR_SIDE - 16);
+    }
+
+    // Each species nests in four chambers (RFC-0045 §3).
+    for species in SPECIES_TAGS {
+        let nests = manifest
+            .spaces
+            .values()
+            .filter(|space| space.owner_tag.as_deref() == Some(species))
+            .count();
+        assert_eq!(nests, 4, "nests of `{species}`");
     }
 
     // Anchor spaces must not overlap each other.
@@ -169,8 +200,20 @@ fn parses_crystal_cavern_manifest_and_validates_bim_structure()
     assert!(materials.contains("iron"));
     assert!(materials.contains("wood"));
 
-    // Portal slots cover all 5 zones, each candidate safely inside its space at floor Z.
-    assert_eq!(manifest.portal_slots.len(), expected_spaces.len());
+    // Portal slots cover the landings, the hub and the great nests, each candidate safely
+    // inside its space at floor Z.
+    let zones: BTreeSet<&str> = manifest
+        .portal_slots
+        .iter()
+        .map(|slot| slot.zone.as_str())
+        .collect();
+    let expected_zones: BTreeSet<&str> = LANDINGS
+        .into_iter()
+        .chain(["monument_hall"])
+        .chain(GREAT_NESTS)
+        .collect();
+    assert_eq!(zones, expected_zones);
+    assert_eq!(manifest.portal_slots.len(), expected_zones.len());
     for slot in &manifest.portal_slots {
         let space = &manifest.spaces[&slot.zone];
         let pts = slot
@@ -190,7 +233,31 @@ fn parses_crystal_cavern_manifest_and_validates_bim_structure()
         }
     }
 
-    // Corridor grammar matches issue #206 (widths 3..=5, narrow_width <= 2).
+    // Nobody lands within waking range of a nest (RFC-0045 §3).
+    for slot in &manifest.portal_slots {
+        if !LANDINGS.contains(&slot.zone.as_str()) {
+            continue;
+        }
+        let points = slot.candidate_points().ok_or("invalid landing points")?;
+        for (name, nest) in &manifest.spaces {
+            let tag = nest.owner_tag.as_deref();
+            if !tag.is_some_and(|tag| SPECIES_TAGS.contains(&tag)) {
+                continue;
+            }
+            for pt in &points {
+                let dx = nest.x.saturating_sub(pt.x);
+                let dx = dx.max(pt.x.saturating_sub(nest.x + nest.width - 1));
+                let dy = nest.y.saturating_sub(pt.y);
+                let dy = dy.max(pt.y.saturating_sub(nest.y + nest.height - 1));
+                assert!(
+                    dx.max(dy) > WAKE_RANGE,
+                    "landing {pt:?} wakes the nest `{name}`"
+                );
+            }
+        }
+    }
+
+    // Corridor grammar matches RFC-0040 (widths 3..=5, narrow_width <= 2).
     assert_eq!(manifest.corridors.min_width, 3);
     assert_eq!(manifest.corridors.max_width, 5);
     assert!(manifest.corridors.narrow_width >= 1);
@@ -209,17 +276,37 @@ fn parses_crystal_cavern_manifest_and_validates_bim_structure()
     assert_eq!(manifest.manifest_hash(), reordered.manifest_hash());
 
     // Pin the canonical manifest hash; update intentionally when the TOML changes.
-    assert_eq!(manifest.manifest_hash(), 0xae32_6e51_dd45_131d);
+    assert_eq!(manifest.manifest_hash(), 0x63c8_5539_0902_1a27);
     Ok(())
 }
 
+// Twenty seeds under every echo, in four tests so they run side by side.
+
 #[test]
-fn synthesizes_cleanly_across_seed_sweep_and_echo_variants()
--> Result<(), Box<dyn std::error::Error>> {
+fn synthesizes_cleanly_with_seeds_0_to_4() -> Result<(), Box<dyn std::error::Error>> {
+    synthesizes_cleanly(0..5)
+}
+
+#[test]
+fn synthesizes_cleanly_with_seeds_5_to_9() -> Result<(), Box<dyn std::error::Error>> {
+    synthesizes_cleanly(5..10)
+}
+
+#[test]
+fn synthesizes_cleanly_with_seeds_10_to_14() -> Result<(), Box<dyn std::error::Error>> {
+    synthesizes_cleanly(10..15)
+}
+
+#[test]
+fn synthesizes_cleanly_with_seeds_15_to_19() -> Result<(), Box<dyn std::error::Error>> {
+    synthesizes_cleanly(15..20)
+}
+
+fn synthesizes_cleanly(seeds: Range<u64>) -> Result<(), Box<dyn std::error::Error>> {
     let manifest = DungeonManifest::from_toml(CRYSTAL_CAVERN_TOML)?;
     let variants = echo_variants();
 
-    for seed in 0u64..20 {
+    for seed in seeds {
         for (label, echo) in &variants {
             let dungeon = synthesize(&manifest, seed, echo)
                 .map_err(|err| format!("synthesis failed for seed={seed}, echo={label}: {err}"))?;
@@ -337,5 +424,80 @@ fn hermetic_reproducibility_and_derivation_hash_invariants()
         }
     }
 
+    Ok(())
+}
+
+/// Tiles a mobile can stand on: carved floor with no wall or rubble on it, row by row.
+fn open_tiles(dungeon: &SynthesizedDungeon) -> Result<Vec<bool>, DataError> {
+    const VOID_LAND: u16 = 0x0002;
+    let side = usize::from(FLOOR_SIDE);
+    let mut open = vec![false; side * side];
+    for pos in all_blocks(dungeon) {
+        let (ox, oy) = pos.origin();
+        let at = |x: usize, y: usize| (usize::from(oy) + y) * side + usize::from(ox) + x;
+        for (i, cell) in dungeon.land_block(pos)?.cells.iter().enumerate() {
+            open[at(i % 8, i / 8)] = cell.id != VOID_LAND;
+        }
+        for tile in dungeon.static_block(pos)? {
+            open[at(usize::from(tile.x), usize::from(tile.y))] = false;
+        }
+    }
+    Ok(open)
+}
+
+/// Fewest steps from one open tile to another: 8 directions, no cutting corners.
+fn steps_between(open: &[bool], from: (u16, u16), to: (u16, u16)) -> Option<u32> {
+    let side = usize::from(FLOOR_SIDE);
+    let at = |(x, y): (u16, u16)| usize::from(y) * side + usize::from(x);
+    let mut steps = vec![u32::MAX; open.len()];
+    let mut queue = VecDeque::from([at(from)]);
+    steps[at(from)] = 0;
+    while let Some(here) = queue.pop_front() {
+        if here == at(to) {
+            return Some(steps[here]);
+        }
+        // The floor's edge is always wall, so a neighbour never leaves the grid.
+        let (west, east, north, south) = (here - 1, here + 1, here - side, here + side);
+        for (next, beside) in [
+            (west, [west, west]),
+            (east, [east, east]),
+            (north, [north, north]),
+            (south, [south, south]),
+            (north - 1, [north, west]),
+            (north + 1, [north, east]),
+            (south - 1, [south, west]),
+            (south + 1, [south, east]),
+        ] {
+            if open[next] && beside.iter().all(|&b| open[b]) && steps[next] == u32::MAX {
+                steps[next] = steps[here] + 1;
+                queue.push_back(next);
+            }
+        }
+    }
+    None
+}
+
+#[test]
+fn crossing_the_cavern_takes_five_to_ten_minutes() -> Result<(), Box<dyn std::error::Error>> {
+    // Nothing in the way: one tile a step, in a straight line or a diagonal.
+    let straight = u32::from(FLOOR_SIDE) * RUN_MS_PER_TILE;
+    assert!(CROSSING_MS.contains(&straight), "{straight} ms");
+
+    // Through the tunnels, from the west wall of the westmost chamber to the east wall of the
+    // eastmost one, whatever the cycle made of them.
+    let manifest = DungeonManifest::from_toml(CRYSTAL_CAVERN_TOML)?;
+    let west = &manifest.spaces["west_gnomes"];
+    let east = &manifest.spaces["east_bladewolves"];
+    for seed in 0u64..4 {
+        let dungeon = synthesize(&manifest, seed, &CycleEchoSummary::default())?;
+        let steps = steps_between(
+            &open_tiles(&dungeon)?,
+            (west.x, west.y + west.height / 2),
+            (east.x + east.width - 1, east.y + east.height / 2),
+        )
+        .ok_or("no way across")?;
+        let took = steps * RUN_MS_PER_TILE;
+        assert!(CROSSING_MS.contains(&took), "seed {seed}: {took} ms");
+    }
     Ok(())
 }

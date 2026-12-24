@@ -12,13 +12,14 @@ use crate::dungeon::heights::steps_apart;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-const FLOOR_1_TOML: &str = include_str!("../../../../data/floors/floor1_crystal_cavern.toml");
+/// The first draft of floor 1, small enough to build many times.
+const FIVE_ROOMS_TOML: &str = include_str!("../../tests/data/five_rooms.toml");
 
-/// Floor 1's plan with its rooms at other heights, portals included.
-fn floor_1_at(heights: &[(&str, i8)]) -> Result<DungeonManifest, ManifestError> {
-    let mut manifest = DungeonManifest::from_toml(FLOOR_1_TOML)?;
+/// The five rooms at other heights, portals included.
+fn five_rooms_at(heights: &[(&str, i8)]) -> Result<DungeonManifest, ManifestError> {
+    let mut manifest = DungeonManifest::from_toml(FIVE_ROOMS_TOML)?;
     for &(name, z) in heights {
-        manifest.spaces.get_mut(name).expect("a room of floor 1").z = z;
+        manifest.spaces.get_mut(name).expect("one of the five").z = z;
         for slot in manifest.portal_slots.iter_mut().filter(|s| s.zone == name) {
             for candidate in &mut slot.candidates {
                 candidate[2] = i32::from(z);
@@ -190,7 +191,7 @@ fn nine_rooms(heights: [i8; 9], extras: u16) -> Result<DungeonManifest, Manifest
 /// the cliff was found.
 #[test]
 fn every_opening_is_walkable_when_rooms_lie_six_apart() -> TestResult {
-    let manifest = floor_1_at(&[
+    let manifest = five_rooms_at(&[
         ("north_goblins", 2),
         ("south_ghouls", -4),
         ("west_gnomes", -4),
@@ -206,18 +207,18 @@ fn every_opening_is_walkable_when_rooms_lie_six_apart() -> TestResult {
     Ok(())
 }
 
-/// The digest was taken from the generator as it was before it levelled tunnels: no height on
-/// floor 1 is more than a step from any other, so not one tile of it may move.
+/// The digest was taken from the generator as it was before it levelled tunnels: none of the
+/// five rooms lies more than a step above another, so not one tile may move.
 #[test]
-fn floor_1_is_generated_as_before() -> TestResult {
-    let manifest = DungeonManifest::from_toml(FLOOR_1_TOML)?;
-    assert_eq!(floor_1_digest(&manifest)?, 0x2900_0721_723a_9a15);
+fn the_five_rooms_are_generated_as_before() -> TestResult {
+    let manifest = DungeonManifest::from_toml(FIVE_ROOMS_TOML)?;
+    assert_eq!(floor_digest(&manifest)?, 0x2900_0721_723a_9a15);
     Ok(())
 }
 
-/// Digest of all that floor 1 gives the shard over many cycles: every block, opening, narrow
+/// Digest of all that a floor gives the shard over many cycles: every block, opening, narrow
 /// passage and portal.
-fn floor_1_digest(manifest: &DungeonManifest) -> Result<u64, Box<dyn std::error::Error>> {
+fn floor_digest(manifest: &DungeonManifest) -> Result<u64, Box<dyn std::error::Error>> {
     let blocks: Vec<BlockPos> = (0..64)
         .flat_map(|x| (0..64).map(move |y| BlockPos::new(x, y)))
         .collect();

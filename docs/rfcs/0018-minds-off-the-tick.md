@@ -1,6 +1,6 @@
 # RFC-0018: Minds Off the Tick — Tiered AI Actors, Wake-Ups and Dense Relations
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-22)
 - **Owner:** `uo-ecsr` (`Mind`, digests, relation storage), `uo-world` (wake queue, mind commands), a future `uo-mind` crate (the broker)
 - **Depends on:** [RFC-0006](0006-design-pillars.md) pillars A5, B5 and B6, [RFC-0008](0008-op-log-ledger.md) (commands, causality, replay), [RFC-0011](0011-confidence-gated-swarm-routing.md) (Jev as a calibrated decision source)
 - **Origin:** Owner's long-term target (2026-12-11)

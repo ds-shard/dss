@@ -1,6 +1,6 @@
 # RFC-0009: Terrain Cells, Biomes, Marks and Tile Projection
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-22)
 - **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1 (cells are 8×8 on Rafdonia)
 - **Owner:** `uo-ecsr` (cell, biome and mark entities), `uo-world` (cadence, projection, streaming), `uo-data` (layers, writers), `uo-protocol` (UltimaLive `0x3F`)
 - **Depends on:** RFC-0001 (ECSR), RFC-0004 (projection boundary), RFC-0006 (A1, B1, B2, B3), RFC-0008 (op-log), RFC-0010 (client fork, authoring tools)
