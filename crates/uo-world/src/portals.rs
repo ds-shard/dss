@@ -75,11 +75,12 @@ impl ShardState {
         });
         if opened.is_ok() {
             self.clear_floor1().await;
+            // Before the veins, which keep off a tile with an item on it.
+            self.ensure_monument();
+            self.stand_descents();
             if let Some((_, cycle)) = self.world.active_cycle() {
                 self.raise_floor1(cycle.start_tick).await;
             }
-            self.ensure_monument();
-            self.stand_descents();
             for (gate, _) in self.world.portal_gates() {
                 self.announce_item(gate).await;
             }

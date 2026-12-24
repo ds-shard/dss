@@ -9,21 +9,21 @@
 
 Fundir e forjar aço, lythinium, irídio e mithril já funcionava, mas nenhum jogador conseguia o minério deles. O dono disse em 2026-12-23 onde ele se acha: **"em veios do labirinto e como drops, também"**. Só isso é dele.
 
-Os números de Clara, provisórios, estão na RFC-0033 §3.3: que metal cada rocha guarda, o ferro de quem não alcança o mínimo do metal e o mithril do Castellan. Eles não bastam no 1º andar de hoje, um ponto do mapa de Britain: das poucas rochas a até 40 tiles do centro, só duas foram alcançadas a pé (busca de 2026-12-23), e as duas dão ferro. Esta RFC põe veios nele e minério nos corpos. Cada regra e número marcado aqui como **provisório** foi escolhido para implementar e pode mudar sem outra RFC.
+Os números de Clara, provisórios, estão na RFC-0033 §3.3: que metal cada rocha guarda, o ferro de quem não alcança o mínimo do metal e o mithril do Castellan. Eles não bastam no 1º andar de hoje, um ponto do mapa de Britain: das poucas rochas a até 40 tiles do centro, só duas foram alcançadas a pé (busca de 2026-12-23), e as duas dão ferro. Esta RFC põe veios nele e minério nos corpos. Tirando a frase do dono, que é a primeira do §1, **toda regra e todo número desta RFC é provisório**: foi escolhido para implementar e pode mudar sem outra RFC.
 
 ## Decision
 
 1. **O minério dos patamares sai de veios do Labirinto e do corpo das criaturas de lá.** Se a ilha também dá aço, como está hoje na RFC-0033 §3.3, é uma pergunta em aberto que esta RFC não responde.
 2. **O ciclo põe veios no 1º andar, como põe as criaturas** (RFC-0043 §5). O que sobrou dos veios do ciclo anterior some quando o novo começa. Um veio esgotado some e não volta até o ciclo seguinte.
-   - Provisório: 8 veios por ciclo. Os metais seguem a tabela da rocha do 1º andar (RFC-0033 §3.3) sem o ferro, o que hoje dá 4 de aço, 3 de lythinium e 1 de irídio.
-   - Provisório: um veio de aço guarda 8 a 12 minérios, um de lythinium 3 a 5 e um de irídio 2 a 3.
-   - Provisório: cada veio fica de 9 a 40 tiles do centro do andar, num tile sorteado a partir do tick em que o ciclo começou, livre de outros itens e alcançável a pé desde o centro. A distância mínima o mantém fora da área de chegada, do monumento, da fenda e dos portais.
+   - 8 veios por ciclo. Os metais seguem a tabela da rocha do 1º andar (RFC-0033 §3.3) sem o ferro, o que hoje dá 4 de aço, 3 de lythinium e 1 de irídio.
+   - Um veio de aço guarda 8 a 12 minérios, um de lythinium 3 a 5 e um de irídio 2 a 3.
+   - Cada veio fica de 9 a 40 tiles do centro do andar, num tile sorteado a partir do tick em que o ciclo começou, livre de outros itens e alcançável a pé desde o centro. A distância mínima o mantém fora da área de chegada, do monumento e da fenda. As descidas para o 2º andar surgem antes dos veios, então nenhum cai em cima delas.
 3. **Um veio se cava como a rocha**: a mesma ferramenta, o mesmo cursor, o mesmo golpe e o mesmo teste de Mining, um minério por acerto. Quem está abaixo do mínimo do metal tira ferro, como na rocha, e o veio perde a unidade. Ninguém consegue levantar um veio.
 4. **O que resta num veio está no mundo.** O veio é um item, e a quantidade dele é o minério que resta: um reinício no meio do ciclo o encontra como estava. O banco da rocha continua fora do mundo (RFC-0028), porque enche de novo e ninguém o vê. O veio não enche, e todos veem quem chegou primeiro.
 5. **As criaturas do 1º andar deixam minério no corpo**, pelo mesmo saque das Pedras Mágicas.
-   - Provisório: goblin, gnomo, ghoul e lobo-lâmina têm 10% de chance de deixar 1 ou 2 minérios de aço.
-   - Provisório: o Deathfiend sempre deixa 2 a 4 de lythinium.
-6. **Provisório: o veio é uma rocha (`0x1775`) na cor do metal**, a mesma do minério e do lingote. Um clique mostra o nome ("steel vein"). No tiledata do cliente a rocha não bloqueia o passo.
+   - Goblin, gnomo, ghoul e lobo-lâmina têm 10% de chance de deixar 1 ou 2 minérios de aço.
+   - O Deathfiend sempre deixa 2 a 4 de lythinium.
+6. **O veio é uma rocha (`0x1775`) na cor do metal**, a mesma do minério e do lingote. Um clique mostra o nome ("steel vein"). No tiledata do cliente a rocha não bloqueia o passo.
 
 ## Consequences
 

@@ -141,7 +141,8 @@ fn installed() -> Result<Option<Arc<ClientData>>, String> {
 }
 
 /// Ann goes below as a cycle starts, digs a whole steel vein, smelts the ore, forges a
-/// broadsword, and digs lythinium's vein with too little skill for it. Returns the shard as she left it.
+/// broadsword, and digs lythinium's vein with skill enough for it and then with too little.
+/// Returns the shard as she left it.
 async fn dig_smelt_and_forge(terrain: Option<Arc<ClientData>>) -> Result<ShardState, String> {
     let (mut state, mut rx, ann, bob) = plaza().await?;
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
@@ -274,16 +275,23 @@ async fn dig_smelt_and_forge(terrain: Option<Arc<ClientData>>) -> Result<ShardSt
     assert_eq!(piles(&state, pack, "SteelBroadsword").len(), 1);
     assert_eq!(ingots(&state), 2 * ore - 10);
 
-    // Too green for lythinium (45.0), she digs iron out of its vein, which has that much less.
+    // As good a miner as she is now, she gets lythinium out of its vein.
     let (vein, at, ore) = deep;
     assert_eq!(state.world.amount_of(vein), Ok(ore), "as it was laid");
-    train(&mut state, ann, 300)?;
     let walk = GameCommand::Teleport {
         mobile: ann,
         facet: floor,
         to: Point3D::new(at.x + 1, at.y, at.z),
     };
     run(&mut state, walk)?;
+    use_on(&mut state, &mut rx, pickaxe, vein).await?;
+    ticks(&mut state, HARVEST_DELAY_TICKS + 1).await;
+    let lythinium = |state: &ShardState| piles(state, pack, ore_type_for(MetalTier::Lythinium));
+    assert!(matches!(lythinium(&state)[..], [(_, 1)]));
+    assert_eq!(state.world.amount_of(vein), Ok(ore - 1));
+
+    // Too green for it (45.0), she digs iron there, and the vein has that much less.
+    train(&mut state, ann, 300)?;
     for _ in 0..60 {
         use_on(&mut state, &mut rx, pickaxe, vein).await?;
         ticks(&mut state, HARVEST_DELAY_TICKS + 1).await;
@@ -293,8 +301,8 @@ async fn dig_smelt_and_forge(terrain: Option<Arc<ClientData>>) -> Result<ShardSt
     }
     let iron = piles(&state, pack, MINING_DEFINITION.item_type);
     assert!(matches!(iron[..], [(_, 1)]), "{iron:?}");
-    assert!(piles(&state, pack, ore_type_for(MetalTier::Lythinium)).is_empty());
-    assert_eq!(state.world.amount_of(vein), Ok(ore - 1));
+    assert!(matches!(lythinium(&state)[..], [(_, 1)]), "no more of it");
+    assert_eq!(state.world.amount_of(vein), Ok(ore - 2));
     Ok(state)
 }
 
