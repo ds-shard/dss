@@ -629,6 +629,23 @@ fn validate_defaults_acyclic(skills: &[SkillDef]) -> Result<(), SkillCatalogErro
 mod tests {
     use super::*;
 
+    /// The ids code names in [`uo_types::skill_ids`] are the embedded catalog's.
+    #[test]
+    fn the_named_ids_are_the_catalogs() {
+        let catalog = SkillCatalog::embedded();
+        assert_eq!(
+            catalog.skills().len(),
+            usize::from(uo_types::skill_ids::CATALOG_LEN)
+        );
+        for (id, slug) in uo_types::skill_ids::NAMED {
+            assert_eq!(
+                catalog.get(id).map(|def| def.slug.as_str()),
+                Some(slug),
+                "{id}"
+            );
+        }
+    }
+
     fn minimal_catalog(body: &str, total: usize) -> String {
         format!(
             r#"

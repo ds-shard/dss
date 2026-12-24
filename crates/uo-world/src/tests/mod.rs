@@ -279,6 +279,12 @@ async fn login_entry(
     Ok((reader, entered))
 }
 
+/// The classic skill id the creation screen and the skill window send for catalog skill
+/// `skill` (RFC-0046).
+fn classic(skill: u16) -> u8 {
+    uo_types::skill_ids::to_legacy(skill).unwrap_or(u8::MAX)
+}
+
 /// A creation request for a man with short hair, as the screen sends it.
 fn creation(name: &str) -> CharacterCreation {
     CharacterCreation {

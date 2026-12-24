@@ -32,8 +32,8 @@ use crate::items::ItemType;
 use crate::metal_tiers::MetalTier;
 use crate::{blacksmithy, containers, state::ShardState, weight};
 
-/// Zero-based id of Carpentry.
-pub(crate) const CARPENTRY: u16 = 11;
+/// Catalog id of `carpintaria` (RFC-0046).
+pub(crate) const CARPENTRY: u16 = uo_types::skill_ids::CARPINTARIA;
 /// Ticks one craft takes: ModernUO's craft delay of 1.25 s at 20 ticks a second.
 pub(crate) const CRAFT_DELAY_TICKS: u64 = 25;
 /// Gump id of the craft menu, the same on every open so an answer can be told apart.
