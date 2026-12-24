@@ -54,7 +54,7 @@ Horses, llamas and ostards are mountable (`uo_ecsr::mount_item`, ModernUO's body
 A stablemaster (`role = "stablemaster"`; Hugo, on the plaza of Rafdonia) keeps pets. Its words and rules are ModernUO's `AnimalTrainer`:
 
 - **"stable"** within 4 tiles asks for a target. A living pet of the speaker's within 12 tiles of the stablemaster goes in for **2 magic stones**, however long it stays (ModernUO: 30 gold, about a stone and a half at the exchange; provisional). It is refused with something in its pack or in the middle of a fight. What someone lifted from the pack and still holds does not go back into it: it falls at their feet.
-- **"claim"** takes out every stabled pet of the speaker's, and **"claim <name>"** those of that name, at any stablemaster and for nothing. Each stands on its master's tile and follows. One that would make a sixth follower stays.
+- **"claim"** takes out every stabled pet of the speaker's, and **"claim <name>"** those of that name, for nothing, **at the stable it was left in** (the owner, 2026-12-24). Each stands on its master's tile and follows. One that would make a sixth follower stays. Asked for an animal that is elsewhere, a stablemaster says who has it. If whoever took it in is a stablemaster no longer, renamed or moved in the shard's config, any other gives it back, or nobody ever would.
 - A master has 2 stalls, up to 5 by the sum of Animal Taming, Animal Lore and Veterinary (160, 200, 240) and one more for each of them at 100.
 
 `GameCommand::StablePet { master, pet, keeper, cost_stones, paid }` (`CommandKind` 225) relates the exclusive pair `(pet, StabledBy, keeper)`; `ClaimPet { master, pet }` (226) drops it. The pet keeps `ControlledBy`, so it is nobody else's and the wander planner leaves it alone, but it does not count as a follower. Like a ridden mount it is out of the spatial grid: nobody sees, orders, fights or names it. Its keeper cures it of poison.
@@ -80,7 +80,7 @@ The pack of a tamed pack horse or llama (`packs.rs`, RFC-0033 §1) opens to its 
 - **A `Tamed` flag in `Creature`.** It cannot say who owns the creature, and RFC-0001 models ownership as `ControlledBy`.
 - **The mount inside the mount item (`ContainedIn`), as ModernUO internalizes it.** Item code that walks contents (weight, corpses, containers) would meet a mobile; a dedicated pair keeps mobiles out of containers.
 - **Taking the master off a stabled pet, as ModernUO does.** A second pair would have to say whose it is, and a creature with no master is the wander planner's.
-- **A pet claimed only where it was left.** `StabledBy` says who keeps it, so it could be; ModernUO gives it back at any stable, and a stablemaster renamed in the config would keep it for ever.
+- **A pet claimed at any stable, as in ModernUO.** The owner's rule: an animal is where it was left, so where to leave it before a journey is a choice.
 - **A mount item made up on the wire.** It needs an item serial nobody else uses; a real worn item gets one from the allocator and is saved with the rider.
 
 ## Follow-ups
