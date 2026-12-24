@@ -70,7 +70,9 @@ O garimpo roda no sidecar, fora da thread do shard, e não acrescenta trabalho a
 
 ### 3. O próprio op-log lembra o que já foi contado
 
-`RecordChronicle` e `ChronicleEntry` trocam a fonte única (`source_op_id`) por `sources: Vec<i64>`, com os ops de cada passo, mais o `id` do padrão. A leitura aceita o formato antigo como uma lista de um.
+`RecordChronicle` e `ChronicleEntry` trocam a fonte única (`source_op_id`) por `sources: Vec<i64>`, com os ops de cada passo, mais o `story`, o `id` do padrão.
+
+O op-log não aceita mudança em linha gravada, então o formato antigo existe para sempre e não há migração. Quem escreve usa só o novo (`"sources": [120, 4811], "story": "resgate-traido"`). Quem lê aceita os dois: sem `sources`, um `"source_op_id": 120` vira `sources: [120]`, sem `story`. Vale para o comando, para o fato e para a cópia do mundo nos checkpoints, e um teste lê, recupera e repete um banco gravado no formato antigo.
 
 No boot, o sidecar relê o log desde o prazo mais longo, refaz as histórias pela metade e recolhe os `RecordChronicle` aceitos que encontra. Uma história com o mesmo padrão e as mesmas fontes não é escrita outra vez. Não há cursor salvo nem tabela nova.
 
@@ -92,7 +94,7 @@ O texto sai do molde do padrão. Quando o `uo-mind` existir ([#212](https://gith
 
 ## Invariants
 
-1. **O garimpo incremental acha o mesmo que a releitura completa** do mesmo trecho do log.
+1. **O garimpo incremental acha o mesmo que a releitura completa** do mesmo trecho do log, enquanto o teto do §2 não descarta nada. Com descarte, ele acha um subconjunto, nunca uma história falsa, e o contador diz quantas saíram.
 2. **Um reinício não repete nem perde** uma crônica cujas fontes ainda estão na retenção.
 3. **Toda crônica aponta as suas fontes**, e cada fonte existe no log quando ela é escrita (B5).
 4. **As histórias pela metade têm teto**, e passar dele é contado.
@@ -100,7 +102,7 @@ O texto sai do molde do padrão. Quando o `uo-mind` existir ([#212](https://gith
 
 ## Verification
 
-- **Invariante 1:** jogos aleatórios com semente, no molde de `equivalence.rs`, comparados com um buscador ingênuo que testa todas as combinações. É o oráculo, e só existe no teste.
+- **Invariante 1:** jogos aleatórios com semente, no molde de `equivalence.rs`, comparados com um buscador ingênuo que testa todas as combinações. É o oráculo, e só existe no teste. Um caso com o teto baixado de propósito confere o subconjunto e o contador.
 - **Invariante 2:** o mesmo jogo com reinícios e um rewind no meio.
 - **Histórias plantadas:** um teste por padrão com a história, outro com o `unless` no meio, outro com o prazo vencido por um tick.
 - **Custo:** ops por segundo do sidecar e pico de histórias pela metade no cenário `shard` do RFC-0022. O tick não pode mudar.
