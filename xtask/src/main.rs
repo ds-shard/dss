@@ -110,7 +110,7 @@ fn run_dependency_policy(root: &Path) -> Result<(), String> {
         .is_ok_and(|o| o.status.success());
     if !installed {
         return Err(
-            "cargo-deny is not installed: run inside `nix develop` (the flake ships it) or `cargo install cargo-deny --locked`"
+            "cargo-deny is not installed: run inside `nix develop` (the flake ships it; leave and re-enter a shell older than that) or `cargo install cargo-deny --locked`"
                 .to_string(),
         );
     }
