@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 
 use uo_ecsr::{GameCommand, MobileSnapshot, PortalKind};
 use uo_net::SessionId;
+use uo_protocol::ServerPacket;
 use uo_types::{Facet, Point3D, Serial};
 
 use crate::cavern;
@@ -29,6 +30,8 @@ pub(crate) struct Leaving {
     from: (Facet, Point3D),
     in_view: BTreeSet<Serial>,
     items: BTreeSet<Serial>,
+    /// Whether it was fighting someone.
+    fighting: bool,
 }
 
 impl Leaving {
@@ -78,11 +81,10 @@ impl ShardState {
         });
         if opened.is_ok() {
             // First of all, as a replay does: whatever follows happens on this cycle's floor.
-            let new = land.is_some_and(|land| self.lay_floor1(land));
-            self.clear_floor1().await;
-            if new {
-                self.dig_out_pets();
+            if let Some(land) = land {
+                self.lay_floor1(land);
             }
+            self.clear_floor1().await;
             // Before the veins, which keep off a tile with an item on it.
             self.ensure_monument();
             self.stand_descents();
@@ -147,14 +149,18 @@ impl ShardState {
             self.arrival(serial, gate.target_facet, home, ARRIVAL_SPREAD)
         };
         let from = Some((snapshot.facet, snapshot.pos));
-        if self
-            .apply_command(GameCommand::EnterPortal {
-                mobile: serial,
-                portal,
-                dest_pos,
-            })
-            .is_err()
-        {
+        let enter = GameCommand::EnterPortal {
+            mobile: serial,
+            portal,
+            dest_pos,
+        };
+        if self.apply_command(enter).is_err() {
+            if self.went_in_this_cycle(serial)
+                && matches!(gate.kind, PortalKind::Blue | PortalKind::Red)
+            {
+                self.tell_mobile(serial, "The Labyrinth lets nobody in twice in one cycle.")
+                    .await;
+            }
             return false;
         }
         self.show_arrival(session, serial, from, in_view_before, items_before)
@@ -183,6 +189,13 @@ impl ShardState {
             .await;
         self.count_residence(serial).await;
         true
+    }
+
+    /// Whether `mobile` already went down in the running cycle (RFC-0033 §2.1: once each).
+    fn went_in_this_cycle(&self, mobile: Serial) -> bool {
+        let entry = self.world.cycle_entry(mobile);
+        let cycle = self.world.active_cycle();
+        entry.is_some_and(|entry| cycle.is_some_and(|(_, now)| now.cycle_id == entry.cycle_id))
     }
 
     /// Where `mobile` arrives on the floor on `floor`: a tile it can stand on within `spread`
@@ -236,6 +249,7 @@ impl ShardState {
             from: (before.facet, before.pos),
             in_view: self.others_in_view(&before),
             items: self.items_in_view(&before),
+            fighting: self.world.combatant(serial).is_some(),
         })
     }
 
@@ -278,6 +292,12 @@ impl ShardState {
             return;
         }
         self.interrupt_execution(leaving.serial).await;
+        if leaving.fighting && self.world.combatant(leaving.serial).is_none() {
+            // `0xAA`: its client marks the old foe until it is told of none.
+            let combatant = Serial::ZERO;
+            self.send_packet(leaving.session, ServerPacket::ChangeCombatant { combatant })
+                .await;
+        }
         self.show_arrival(
             leaving.session,
             leaving.serial,

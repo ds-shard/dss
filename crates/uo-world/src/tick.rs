@@ -273,8 +273,9 @@ impl ShardState {
 
     /// Applies what the Flecs systems planned during `progress` (RFC-0033 §4.3), in the
     /// serial order they come in, each through [`Self::apply_command`] so it is logged. The
-    /// players a floor's expulsion moved are shown where they arrive, the portals it took away
-    /// leave the plaza's screens, and whoever wakes from a knockout is seen to get up.
+    /// players a floor's expulsion moved are shown where they arrive, the pets left on the floor
+    /// go after them, the portals it took away leave the plaza's screens, and whoever wakes from
+    /// a knockout is seen to get up.
     pub(crate) async fn run_planned(&mut self) {
         for command in self.world.drain_pending_commands() {
             let (expelled, portals) = match &command {
@@ -282,6 +283,14 @@ impl ShardState {
                     (self.players_on(*facet), self.portals_standing())
                 }
                 _ => (Vec::new(), Vec::new()),
+            };
+            let closing = match &command {
+                GameCommand::ExpelFloor {
+                    facet,
+                    to_facet,
+                    to_pos,
+                } => Some((*facet, *to_facet, *to_pos)),
+                _ => None,
             };
             let way_down = match &command {
                 GameCommand::SetPortalState { portal, open: true } => {
@@ -304,6 +313,9 @@ impl ShardState {
                 self.hide_fallen_portals(portals).await;
                 for leaving in expelled {
                     self.show_expelled(leaving).await;
+                }
+                if let Some((floor, facet, to)) = closing {
+                    self.cast_out_pets(floor, facet, to).await;
                 }
             }
         }

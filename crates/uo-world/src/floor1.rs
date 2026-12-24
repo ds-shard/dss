@@ -150,33 +150,10 @@ impl ShardState {
     }
 
     /// The shard stands on `land` from now on, in which only the first floor may be new.
-    /// Returns whether it is.
-    pub(crate) fn lay_floor1(&mut self, land: Arc<ClientData>) -> bool {
+    pub(crate) fn lay_floor1(&mut self, land: Arc<ClientData>) {
         let old = self.config.terrain.replace(Arc::clone(&land));
-        if old.is_some_and(|old| Arc::ptr_eq(&old, &land)) {
-            return false;
-        }
-        self.live_land.forget_map(FLOOR1);
-        true
-    }
-
-    /// The pets left on the floor where it has rock now go to the middle of the nearest chamber:
-    /// they would never take another step. A thing that lies there stays, buried until some
-    /// cycle's tunnel passes by. Nobody is on the floor to see it.
-    pub(crate) fn dig_out_pets(&mut self) {
-        let Some(land) = self.config.terrain.clone() else {
-            return;
-        };
-        for (mobile, _) in self.world.creatures() {
-            let Some((facet, at)) = self.world.entity_placement(mobile) else {
-                continue;
-            };
-            if facet != FLOOR1 || !matches!(land.top_z(facet, at.x, at.y), Ok(None)) {
-                continue;
-            }
-            if let Some(Chamber { middle: to, .. }) = cavern::nearest(at) {
-                let _ = self.apply_command(GameCommand::Teleport { mobile, facet, to });
-            }
+        if !old.is_some_and(|old| Arc::ptr_eq(&old, &land)) {
+            self.live_land.forget_map(FLOOR1);
         }
     }
 }
