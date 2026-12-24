@@ -3,6 +3,7 @@ name = "uo-data"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 description = "Pure-Rust Ultima Online client data readers (UOP, tiledata, map/statics) plus movement Z and line-of-sight resolvers."
 
 [dependencies]

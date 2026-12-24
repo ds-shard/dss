@@ -18,6 +18,7 @@
             rustfmt
             clippy
             rust-analyzer
+            cargo-deny
             cargo-fuzz
             stdenv.cc
             clang

@@ -1,3 +1,7 @@
+# What the workspace may depend on. `cargo xtask check` runs `bans`, `licenses` and `sources`,
+# which a change to the dependencies alone can break. `advisories.yml` runs `advisories`, which a
+# new report breaks with nothing changed here.
+
 [advisories]
 version = 2
 
@@ -16,8 +20,13 @@ allow = [
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+# The workspace's own crates name each other by path; none is published.
+allow-wildcard-paths = true
 
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# The project's Flecs-Rust fork (RFC-0034), pinned by commit in Cargo.toml.
+allow-git = ["https://github.com/wramalho/Flecs-Rust"]
+required-git-spec = "rev"
