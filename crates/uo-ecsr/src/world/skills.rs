@@ -14,7 +14,7 @@ impl EcsrWorld {
         Ok(())
     }
 
-    /// Reads a mobile's [`Skills`]: its own, else its prefab's, else every skill at `0.0`.
+    /// Reads a mobile's [`Skills`]: its own, else its prefab's, else empty (every skill at `0.0`).
     ///
     /// # Errors
     ///
@@ -22,52 +22,70 @@ impl EcsrWorld {
     pub fn skills_of(&self, mobile: Serial) -> Result<Skills, EcsrError> {
         let id = self.require_mobile(mobile)?;
         let view = self.world.entity_from_id(id);
-        Ok(view.try_get::<&Skills>(|s| *s).unwrap_or_default())
+        Ok(view.try_get::<&Skills>(|s| s.clone()).unwrap_or_default())
     }
 
-    /// Sets which way one of a mobile's skills may move.
+    /// Sets which way one of a mobile's skills may move (RFC-0046).
     ///
     /// # Errors
     ///
-    /// Returns an error if `mobile` is not a mobile in this world or no skill has id `skill`.
+    /// Returns an error if `mobile` is not a mobile in this world.
     pub fn set_skill_lock(
         &mut self,
         mobile: Serial,
-        skill: u8,
+        skill: u16,
         lock: SkillLock,
     ) -> Result<(), EcsrError> {
         let mut skills = self.skills_of(mobile)?;
-        let entry = skills
-            .0
-            .get_mut(usize::from(skill))
-            .ok_or(EcsrError::UnknownSkill(skill))?;
-        entry.lock = lock;
+        skills.set_lock(skill, lock);
         self.set_skills(mobile, skills)
     }
 
     /// Has `mobile`'s skill `skill` gain `amount` tenths from use, by [`Skills::gain`]
-    /// (RFC-0015 phase 2). Returns whether any skill moved; a gain the rules turn down (a skill
-    /// not set to rise, at its cap, or the total cap with nothing set to fall) changes nothing.
+    /// (RFC-0046). Returns whether any skill moved.
     ///
     /// # Errors
     ///
-    /// [`EcsrError::UnknownSkill`] past the last skill, [`EcsrError::Dead`] for a ghost, or an
-    /// error if `mobile` is not a mobile in this world.
+    /// Returns [`EcsrError::Dead`] for a ghost, or an error if `mobile` is not a mobile in this
+    /// world.
     pub fn gain_skill(
         &mut self,
         mobile: Serial,
-        skill: u8,
+        skill: u16,
         amount: u16,
         lower: bool,
+        tick: u64,
     ) -> Result<bool, EcsrError> {
         let skills = self.skills_of(mobile)?;
-        if skills.get(skill).is_none() {
-            return Err(EcsrError::UnknownSkill(skill));
-        }
         if self.dead(mobile).is_some() {
             return Err(EcsrError::Dead(mobile));
         }
-        match skills.gain(skill, amount, lower) {
+        match skills.gain(skill, amount, lower, tick) {
+            Some(next) => self.set_skills(mobile, next).map(|()| true),
+            None => Ok(false),
+        }
+    }
+
+    /// Softens unused mastery in `mobile`'s skill `skill` toward `floor`, by [`Skills::decay`]
+    /// (RFC-0046). Returns whether the skill moved.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EcsrError::Dead`] for a ghost, or an error if `mobile` is not a mobile in this
+    /// world.
+    pub fn decay_skill(
+        &mut self,
+        mobile: Serial,
+        skill: u16,
+        amount: u16,
+        floor: u16,
+        tick: u64,
+    ) -> Result<bool, EcsrError> {
+        let skills = self.skills_of(mobile)?;
+        if self.dead(mobile).is_some() {
+            return Err(EcsrError::Dead(mobile));
+        }
+        match skills.decay(skill, amount, floor, tick) {
             Some(next) => self.set_skills(mobile, next).map(|()| true),
             None => Ok(false),
         }

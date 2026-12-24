@@ -5,8 +5,8 @@
 use uo_ecsr::{EssenceColor, ExplorerProgress, xp_for_level};
 use uo_types::{Facet, Serial};
 
+use crate::catalog::catalog;
 use crate::state::ShardState;
-use crate::{floor1, rift};
 
 /// What the bestiary says of a species.
 pub(crate) struct Page {
@@ -125,7 +125,7 @@ impl ShardState {
         let pages: Vec<String> = known
             .iter()
             .filter_map(|species| {
-                let page = floor1::page(species).or_else(|| rift::page(species))?;
+                let page = catalog().page(species)?;
                 let kills = self.world.species_kills(explorer, species).unwrap_or(0);
                 Some(page.text(kills))
             })

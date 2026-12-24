@@ -33,7 +33,7 @@ use crate::metal_tiers::MetalTier;
 use crate::{blacksmithy, containers, state::ShardState, weight};
 
 /// Zero-based id of Carpentry.
-pub(crate) const CARPENTRY: u8 = 11;
+pub(crate) const CARPENTRY: u16 = 11;
 /// Ticks one craft takes: ModernUO's craft delay of 1.25 s at 20 ticks a second.
 pub(crate) const CRAFT_DELAY_TICKS: u64 = 25;
 /// Gump id of the craft menu, the same on every open so an answer can be told apart.
@@ -79,7 +79,7 @@ pub(crate) enum Craft {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CraftSystem {
     /// The skill checked, zero-based.
-    pub skill: u8,
+    pub skill: u16,
     /// Cliloc of the menu's title.
     pub title: u32,
     /// The menu.
@@ -731,12 +731,11 @@ impl ShardState {
     }
 
     /// `own`'s base in `skill`, in tenths.
-    pub(crate) fn skill_base(&self, own: Serial, skill: u8) -> u16 {
+    pub(crate) fn skill_base(&self, own: Serial, skill: u16) -> u16 {
         self.world
             .skills_of(own)
             .ok()
-            .and_then(|skills| skills.get(skill))
-            .map_or(0, |value| value.base)
+            .map_or(0, |skills| skills.get(skill).base)
     }
 
     /// Why `own` cannot try the recipe of `craft` with `material` now, as a notice, or `None`

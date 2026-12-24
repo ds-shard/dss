@@ -348,6 +348,39 @@ async fn a_new_cycle_is_seen_by_whoever_is_already_below() -> Result<(), String>
     Ok(())
 }
 
+/// The first floor's loot is the catalog's (`data/labyrinth/floors_1_2.toml`): the Deathfiend's
+/// corpse holds its magic stones and, always, its horn, a monster part the shard defines from
+/// the catalog when the first one drops.
+#[tokio::test]
+async fn the_deathfiends_corpse_holds_the_catalogs_loot() -> Result<(), String> {
+    let (dir, path) = temp_db("floor1-loot")?;
+    let mut state = boot(&path)?;
+    ticks(&mut state, RISEN).await;
+    let fiend = named(&state, "the Deathfiend");
+    let killer = named(&state, "a goblin")[0];
+    let corpse = slay_one(&mut state, killer, fiend[0]).await?;
+
+    let held = |item_type: &str| -> u16 {
+        state
+            .world
+            .items_in_container(corpse)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|item| state.world.item_stack(item).ok())
+            .filter(|stack| stack.item_type.as_deref() == Some(item_type))
+            .map(|stack| stack.amount)
+            .sum()
+    };
+    assert!((40..=60).contains(&held(crate::floor1::MAGIC_STONE)));
+    assert_eq!(held("DeathfiendHorn"), 1);
+    // The tick writes what the kill logged.
+    ticks(&mut state, 1).await;
+    assert!(replays(&state)? > 0);
+    drop(state);
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+
 /// On the floor's own map every creature rises on a tile of a nest of its species, the guardian
 /// in one great nest, and nobody where explorers arrive or by the monument (RFC-0045 §3).
 #[tokio::test]
