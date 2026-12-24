@@ -13,6 +13,7 @@ mod explorers;
 mod expulsion;
 mod filling;
 mod floor1;
+mod floor1_shape;
 mod floor2;
 mod fragment;
 mod grapple;
@@ -1035,8 +1036,9 @@ async fn sell(
         .map_err(|e| e.to_string())
 }
 
-/// The first floor as it is dug (`floor1::map`), on tile data where only void, walls and rubble
-/// stand in the way and everything past them stacks, as ore does; and, with a real install (`UO_DATA_DIR`), as a shard on Rafdonia has it.
+/// The first floor as two seeds dig it (`floor1::map`), on tile data where only void, walls and
+/// rubble stand in the way and everything past them stacks, as ore does; and, with a real install
+/// (`UO_DATA_DIR`), as a shard on Rafdonia opens it.
 fn floor1_lands() -> Result<Vec<Arc<ClientData>>, String> {
     const IMPASSABLE: u64 = 0x40;
     const STACKABLE: u64 = 0x800;
@@ -1062,11 +1064,13 @@ fn floor1_lands() -> Result<Vec<Arc<ClientData>>, String> {
         tiledata.extend_from_slice(&entry);
     }
     let text = |err: &dyn std::fmt::Display| err.to_string();
-    let mut dug = ClientData::from_memory(&tiledata, Vec::new()).map_err(|e| text(&e))?;
-    let floor = crate::floor1::map(42).map_err(|e| text(&e))?;
-    dug.mount(Facet::Trammel, Arc::new(floor))
-        .map_err(|e| text(&e))?;
-    let mut lands = vec![Arc::new(dug)];
+    let bare = ClientData::from_memory(&tiledata, Vec::new()).map_err(|e| text(&e))?;
+    let mut lands = Vec::new();
+    for seed in [42, 7] {
+        let floor = crate::floor1::map(seed).map_err(|e| text(&e))?;
+        let land = bare.with_land(Facet::Trammel, Arc::new(floor));
+        lands.push(Arc::new(land.map_err(|e| text(&e))?));
+    }
     if let Some(dir) = std::env::var_os("UO_DATA_DIR") {
         let opened = crate::open_rafdonia(std::path::Path::new(&dir), 42);
         lands.push(opened.map_err(|e| text(&e))?.0);

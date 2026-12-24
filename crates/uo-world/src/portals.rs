@@ -68,14 +68,21 @@ impl ShardState {
             .max()
             .unwrap_or(0)
             + 1;
+        let (floor1_seed, land) = self.next_floor1(next);
         let opened = self.apply_command(GameCommand::StartLabyrinthCycle {
             cycle_id: next,
             plaza: plaza.facet,
             blue_at: plaza.blue_at,
             red_at: plaza.red_at,
+            floor1_seed,
         });
         if opened.is_ok() {
+            // First of all, as a replay does: whatever follows happens on this cycle's floor.
+            let new = land.is_some_and(|land| self.lay_floor1(land));
             self.clear_floor1().await;
+            if new {
+                self.dig_out_pets();
+            }
             // Before the veins, which keep off a tile with an item on it.
             self.ensure_monument();
             self.stand_descents();

@@ -37,6 +37,18 @@ pub(crate) struct LiveLand {
     hashes: BTreeMap<(Facet, BlockPos), Option<u16>>,
 }
 
+impl LiveLand {
+    /// The shard has new land on `facet`: whoever is there is asked all over again.
+    pub(crate) fn forget_map(&mut self, facet: Facet) {
+        self.hashes.retain(|&(map, _), _| map != facet);
+        for client in self.clients.values_mut() {
+            if client.at.is_some_and(|(map, _)| map == facet) {
+                *client = Client::default();
+            }
+        }
+    }
+}
+
 /// What the shard knows of one client's copy of the map its player is on.
 #[derive(Debug, Default)]
 struct Client {

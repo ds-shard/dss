@@ -81,7 +81,9 @@ mkdir ~/rafdonia && cd ~/rafdonia     # an empty folder, outside the install
 
 Connect as above, with a `dss-client` from 2026-12-24 or later: a new character stands on the Dimensional Plaza. A client's own map files show other land there, so the shard sends it the land around its player as it walks. The client keeps it in a copy of its maps, some 240 MB in a folder of `~/.local/share` whose name ends in `-maps`, which it makes the first time it enters. Its world map goes on showing its old land.
 
-With `live_map = false` in the config the shard sends no land. Each client then needs the map files that `--export-maps` writes, and new ones after every update that changes the land, or it walks into walls it does not see:
+The first floor has new tunnels each cycle; its chambers stay where they are.
+
+With `live_map = false` in the config the shard sends no land, and the first floor keeps one shape. Each client then needs the map files that `--export-maps` writes, and new ones after every update that changes the land, or it walks into walls it does not see:
 
 ```bash
 "$server" --export-maps maps --data-dir "$UO" --rafdonia 24301   # the shard's seed; 200 MB

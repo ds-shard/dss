@@ -618,6 +618,9 @@ pub enum GameCommand {
         blue_at: Point3D,
         /// Where the Red portal stands.
         red_at: Point3D,
+        /// What the first floor is dug from while it runs (RFC-0040 §3); 0 leaves it as the
+        /// shard opened it.
+        floor1_seed: u64,
     },
     /// Opens or closes `portal`, as the shard does on its ticks (RFC-0033 §2.2). Refused
     /// when it is not a portal or already in that state.
@@ -1822,6 +1825,7 @@ mod tests {
                 plaza: Facet::Felucca,
                 blue_at: Point3D::new(1, 1, 0),
                 red_at: Point3D::new(2, 1, 0),
+                floor1_seed: 0,
             },
             GameCommand::SetPortalState {
                 portal: biter,

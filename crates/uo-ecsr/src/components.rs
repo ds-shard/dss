@@ -1503,6 +1503,9 @@ pub struct LabyrinthCycle {
     pub start_tick: u64,
     /// Tick the first floor closes and expels everyone on it.
     pub floor1_expulsion_tick: u64,
+    /// What this cycle's first floor is dug from (RFC-0040 §3); 0 leaves it as the shard
+    /// opened it.
+    pub floor1_seed: u64,
     /// Whether it is still running: it stops when its first floor is expelled.
     pub active: bool,
 }
