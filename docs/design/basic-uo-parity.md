@@ -10,7 +10,7 @@
 
 ## Where things stand (2026-12-24)
 
-Every front but magic is on `main`. The RFCs named below own what each front does; this list only says where it stands.
+Every front but magic has landed on `main`; paralysis, half of front 12, waits for magic. The RFCs named below own what each front does; this list only says where it stands.
 
 | # | Front | Where it stands |
 | :--- | :--- | :--- |
@@ -21,7 +21,7 @@ Every front but magic is on `main`. The RFCs named below own what each front doe
 | 5 | Creatures and loot | On `main` (#96, #102). RFC-0019, RFC-0020 §5, RFC-0023 §8. |
 | 6 | Gold, the bank and weight | On `main` (#110, #112, #116). RFC-0025. |
 | 7 | Human NPCs and vendors | On `main` (#129, #130, #131). RFC-0026. |
-| 8 | Targeting and using things | On `main` (#113, #118, #128). |
+| 8 | Targeting and using things | On `main` (#113, #118, #128). RFC-0004 §1.8 (the cursor), RFC-0033 §7. |
 | 9 | Magic | **On hold by the owner's word** (2026-12-18). RFC-0033 §7 replaces the OSI circles with essence actives on the same cast machinery. |
 | 10 | Doors, travel, light and weather | On `main` (#111, #125, #126, #127, #135). RFC-0024. |
 | 11 | Notoriety and guards | On `main` (#114). RFC-0027. |
