@@ -20,6 +20,7 @@ mod floor1;
 mod floor1_fights;
 mod floor1_shape;
 mod floor2;
+mod floor2_fights;
 mod footwork;
 mod fragment;
 mod grapple;
