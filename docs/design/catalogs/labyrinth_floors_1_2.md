@@ -61,37 +61,46 @@ O cabeçalho do arquivo diz o que já está em jogo e o que é só catálogo; as
 
 | Criatura | Onde | Quantas | Vida | For / Des / Int | Dano | Índole | Veneno | Essência | Saque | Arte | Situação |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **aranha gigante**<br>a giant spider | andar | 6 | 90 | 90 / 80 / 30 | 6 a 14 | agressiva | comum | essência verde da aranha gigante | pedra mágica: 3 a 6<br>glândula de veneno de aranha (25%) | `0x001C` | provisório |
-| **harpia**<br>a harpy | andar | 6 | 70 | 60 / 90 / 40 | 5 a 11 | agressiva |  | essência amarela da harpia | pedra mágica: 3 a 5<br>pena de harpia (25%) | `0x001E` | provisório |
-| **ogro**<br>an ogre | andar | 4 | 140 | 160 / 45 / 30 | 9 a 16 | agressiva |  | essência vermelha do ogro | pedra mágica: 6 a 10<br>couro de ogro (25%) | `0x0001` | provisório |
-| **troll**<br>a troll | andar | 4 | 160 | 140 / 60 / 30 | 10 a 18 | agressiva |  | essência preta do troll | pedra mágica: 7 a 12<br>sangue de troll (25%) | `0x0035` | provisório |
-| **serpente gigante**<br>a giant serpent | andar | 5 | 100 | 100 / 70 / 30 | 7 a 13 | agressiva |  | essência azul da serpente gigante | pedra mágica: 4 a 7<br>escama de serpente (25%) | `0x0015` | provisório |
-| **o Senhor dos Ettins (guardião do 2º andar)**<br>the Ettin Warlord | andar | 1 | 900 | 250 / 90 / 60 | 20 a 34 | agressiva |  | essência branca do Senhor dos Ettins | pedra mágica: 120 a 180<br>presa do Senhor dos Ettins | `0x0012` | provisório |
+| **goblin espadachim**<br>a goblin swordsman | andar, ninho `goblin_swordsmen` | 36 | 90 | 90 / 80 / 30 | 6 a 14 | agressiva | comum | essência verde do goblin espadachim | pedra mágica: 3 a 6<br>orelha de goblin espadachim (25%) | `0x0007` | provisório |
+| **hobgoblin**<br>a hobgoblin | andar, ninho `hobgoblins` | 21 | 140 | 160 / 45 / 30 | 9 a 16 | agressiva |  | essência vermelha do hobgoblin | pedra mágica: 6 a 10<br>couro de hobgoblin (25%) | `0x008A` | provisório |
+| **lobo-lâmina gigante**<br>a dire blade wolf | andar, ninho `dire_bladewolves` | 36 | 100 | 100 / 70 / 30 | 7 a 13 | agressiva |  | essência branca do lobo-lâmina gigante | pedra mágica: 4 a 7<br>presa de lobo-lâmina gigante (25%) | `0x0017` | provisório |
+| **tigre-dentes-de-sabre**<br>a sabertooth tiger | andar, ninho `sabertooths` | 21 | 160 | 140 / 60 / 30 | 10 a 18 | agressiva |  | essência amarela do tigre-dentes-de-sabre | pedra mágica: 7 a 12<br>dente-de-sabre (25%) | `0x00D6`, cor `0x0035` | provisório |
+| **esqueleto guerreiro**<br>a skeleton warrior | andar, ninho `skeleton_warriors` | 42 | 80 | 70 / 60 / 20 | 6 a 13 | agressiva |  | essência branca do esqueleto guerreiro | pedra mágica: 3 a 6<br>crânio de esqueleto guerreiro (25%) | `0x0038` | provisório |
+| **ghoul ancião**<br>an elder ghoul | andar, ninho `elder_ghouls` | 21 | 110 | 100 / 45 / 15 | 8 a 15 | agressiva |  | essência preta do ghoul ancião | pedra mágica: 5 a 8<br>garra de ghoul ancião (25%) | `0x0099`, cor `0x0455` | provisório |
+| **kobold**<br>a kobold | andar, ninho `kobolds` | 36 | 70 | 60 / 90 / 40 | 5 a 11 | agressiva |  | essência verde do kobold | pedra mágica: 3 a 5<br>orelha de kobold (25%) | `0x002A` | provisório |
+| **golem de pedra**<br>a stone golem | andar, ninho `stone_golems` | 15 | 200 | 180 / 35 / 10 | 12 a 20 | agressiva |  | essência azul do golem de pedra | pedra mágica: 8 a 14<br>núcleo de golem de pedra (25%) | `0x000E` | provisório |
+| **o Dullahan (guardião do 2º andar)**<br>the Dullahan | andar, ninho `dullahan` | 1 | 900 | 250 / 90 / 60 | 20 a 34 | agressiva |  | essência preta do Dullahan | pedra mágica: 120 a 180<br>lasca da armadura do Dullahan | `0x001F`, cor `0x0455` | provisório |
 
 ### Essências
 
 | Essência | Id | De quem | Cor | Grau | Guardião | Custo de alma | Poder passivo | Poderes ativos | Situação |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **essência verde da aranha gigante** | `Essence_GiantSpider_Green` | aranha gigante | verde | 8 |  | 6 | 7 | 7 | provisório |
-| **essência amarela da harpia** | `Essence_Harpy_Yellow` | harpia | amarela | 8 |  | 5 | 8 | 8 | provisório |
-| **essência vermelha do ogro** | `Essence_Ogre_Red` | ogro | vermelha | 8 |  | 8 | 9 | 9 | provisório |
-| **essência preta do troll** | `Essence_Troll_Black` | troll | preta | 8 |  | 9 | 10 | 10 | provisório |
-| **essência azul da serpente gigante** | `Essence_Serpent_Blue` | serpente gigante | azul | 8 |  | 7 | 11 | 11 | provisório |
-| **essência branca do Senhor dos Ettins** | `Essence_EttinWarlord_White` | o Senhor dos Ettins (guardião do 2º andar) | branca | 7 | sim | 18 | 12 | 12 | provisório |
+| **essência verde do goblin espadachim** | `Essence_GoblinSwordsman_Green` | goblin espadachim | verde | 8 |  | 6 | 7 | 7 | provisório |
+| **essência vermelha do hobgoblin** | `Essence_Hobgoblin_Red` | hobgoblin | vermelha | 8 |  | 8 | 8 | 8 | provisório |
+| **essência branca do lobo-lâmina gigante** | `Essence_DireBladeWolf_White` | lobo-lâmina gigante | branca | 8 |  | 7 | 9 | 9 | provisório |
+| **essência amarela do tigre-dentes-de-sabre** | `Essence_Sabertooth_Yellow` | tigre-dentes-de-sabre | amarela | 8 |  | 9 | 10 | 10 | provisório |
+| **essência branca do esqueleto guerreiro** | `Essence_SkeletonWarrior_White` | esqueleto guerreiro | branca | 8 |  | 5 | 11 | 11 | provisório |
+| **essência preta do ghoul ancião** | `Essence_ElderGhoul_Black` | ghoul ancião | preta | 8 |  | 8 | 12 | 12 | provisório |
+| **essência verde do kobold** | `Essence_Kobold_Green` | kobold | verde | 8 |  | 5 | 13 | 13 | provisório |
+| **essência azul do golem de pedra** | `Essence_StoneGolem_Blue` | golem de pedra | azul | 8 |  | 9 | 14 | 14 | provisório |
+| **essência preta do Dullahan** | `Essence_Dullahan_Black` | o Dullahan (guardião do 2º andar) | preta | 7 | sim | 18 | 15 | 15 | provisório |
 
 ### Itens
 
 | Item | Tipo | Cai de | Peso | Arte | Situação |
 | --- | --- | --- | --- | --- | --- |
-| **glândula de veneno de aranha**<br>spider venom sac | `SpiderVenomSac` | aranha gigante | 1 | `0x0F7D`, cor `0x0044` | provisório |
-| **pena de harpia**<br>harpy feather | `HarpyFeather` | harpia | 1 | `0x1BD1`, cor `0x0035` | provisório |
-| **couro de ogro**<br>ogre hide | `OgreHide` | ogro | 3 | `0x1079`, cor `0x0026` | provisório |
-| **sangue de troll**<br>troll blood | `TrollBlood` | troll | 1 | `0x0F82`, cor `0x0455` | provisório |
-| **escama de serpente**<br>serpent scale | `SerpentScale` | serpente gigante | 1 | `0x26B4`, cor `0x0058` | provisório |
-| **presa do Senhor dos Ettins**<br>Ettin Warlord tusk | `EttinTusk` | o Senhor dos Ettins (guardião do 2º andar) | 3 | `0x0F80`, cor `0x0481` | provisório |
+| **orelha de goblin espadachim**<br>goblin swordsman ear | `SwordsmanEar` | goblin espadachim | 1 | `0x0F87`, cor `0x0058` | provisório |
+| **couro de hobgoblin**<br>hobgoblin hide | `HobgoblinHide` | hobgoblin | 3 | `0x1079`, cor `0x0026` | provisório |
+| **presa de lobo-lâmina gigante**<br>dire blade wolf fang | `DireWolfFang` | lobo-lâmina gigante | 2 | `0x0F80`, cor `0x0480` | provisório |
+| **dente-de-sabre**<br>sabertooth fang | `SabertoothFang` | tigre-dentes-de-sabre | 2 | `0x0F80`, cor `0x0035` | provisório |
+| **crânio de esqueleto guerreiro**<br>skeleton warrior's skull | `WarriorSkull` | esqueleto guerreiro | 1 | `0x1AE0` | provisório |
+| **garra de ghoul ancião**<br>elder ghoul claw | `ElderGhoulClaw` | ghoul ancião | 1 | `0x0F80`, cor `0x0455` | provisório |
+| **orelha de kobold**<br>kobold ear | `KoboldEar` | kobold | 1 | `0x0F87`, cor `0x0035` | provisório |
+| **núcleo de golem de pedra**<br>stone golem core | `GolemCore` | golem de pedra | 4 | `0x0F8B`, cor `0x0481` | provisório |
+| **lasca da armadura do Dullahan**<br>shard of the Dullahan's armor | `DullahanPlate` | o Dullahan (guardião do 2º andar) | 3 | `0x0F8A`, cor `0x0455` | provisório |
 
 ### Artefatos
 
 | Artefato | Tipo | Cai de | Chance | Efeito | Peso | Arte | Situação |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| **Torque Duplo do Senhor dos Ettins**<br>the Ettin Warlord's twin torc | `Artifact_EttinTorc` | o Senhor dos Ettins (guardião do 2º andar) | 3% | Enquanto no pescoço, +10 de alma máxima. | 1 | `0x1088`, cor `0x0481` | provisório |
+| **Elmo Perdido do Dullahan**<br>the Dullahan's lost helm | `Artifact_DullahanHelm` | o Dullahan (guardião do 2º andar) | 3% | Enquanto na cabeça, +10 de alma máxima. | 5 | `0x1412`, cor `0x0455` | provisório |
