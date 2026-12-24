@@ -21,6 +21,7 @@ pub(crate) enum Verb {
     Shoved,
     Threw,
     Taunted,
+    Grappled,
     Fell,
     Died,
     Executed,
@@ -182,6 +183,10 @@ impl Past {
                 actor,
                 action: PhysicalAction::Taunt { target },
             } => self.act(tick, Verb::Taunted, *actor, Some(*target)),
+            GameCommand::PerformAction {
+                actor,
+                action: PhysicalAction::Grapple { target },
+            } => self.act(tick, Verb::Grappled, *actor, Some(*target)),
             GameCommand::ExecuteDowned { attacker, victim } => {
                 self.act(tick, Verb::Executed, *attacker, Some(*victim));
             }

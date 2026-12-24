@@ -1,4 +1,5 @@
-//! Universal physical verbs: `Throw`, `Shove`, `Scrutinize`, `Leap` and `Taunt` (RFC-0041 §3).
+//! Universal physical verbs: `Throw`, `Shove`, `Scrutinize`, `Leap`, `Taunt` and `Grapple`
+//! (RFC-0041 §3).
 //!
 //! `execute_perform_action` runs inside `command::execute` (pure, deterministic, replay-safe),
 //! while `ShardState::perform_action` handles wire notifications and cancels active execution
@@ -9,8 +10,8 @@ use std::collections::BTreeSet;
 use tracing::warn;
 use uo_data::{ClientData, StepOutcome};
 use uo_ecsr::{
-    CommandRejection, EcsrError, EcsrWorld, GameCommand, ItemRoot, LEAP_RANGE, LEAP_STAMINA,
-    MobileSnapshot, PhysicalAction, TAUNT_STAMINA,
+    CommandRejection, EcsrError, EcsrWorld, GRAPPLE_STAMINA, GameCommand, ItemRoot, LEAP_RANGE,
+    LEAP_STAMINA, MobileSnapshot, PhysicalAction, TAUNT_STAMINA,
 };
 use uo_net::SessionId;
 use uo_protocol::TargetFlags;
@@ -31,6 +32,9 @@ const ASK_LEAP_DEST: &str = "Where do you wish to leap?";
 const ASK_TAUNT_TARGET: &str = "What do you wish to taunt?";
 const CANNOT_LEAP: &str = "You cannot leap there.";
 const CANNOT_TAUNT: &str = "You cannot taunt that.";
+const ASK_GRAPPLE_TARGET: &str = "Whom do you wish to grapple?";
+const CANNOT_GRAPPLE: &str = "You cannot take hold of that.";
+const HOLDS_NOBODY: &str = "You hold nobody.";
 const TOO_TIRED: &str = "You are too tired for that.";
 const TOO_HEAVY_TO_LEAP: &str = "You carry too much to leap.";
 const CANNOT_SEE_TARGET: &str = "You cannot see that.";
@@ -54,6 +58,10 @@ pub(crate) enum SpokenVerb {
     Leap,
     /// `taunt`
     Taunt,
+    /// `grapple`
+    Grapple,
+    /// `let go`
+    LetGo,
 }
 
 /// Parses a direction word or compass abbreviation (`n`/`north`, `ne`/`northeast`, etc.).
@@ -72,7 +80,7 @@ pub(crate) fn parse_direction(raw: &str) -> Option<Direction> {
 }
 
 /// Parses exact player speech commands for physical verbs: `throw`, `shove [dir]`,
-/// `scrutinize`, `leap` and `taunt`.
+/// `scrutinize`, `leap`, `taunt`, `grapple` and `let go`.
 pub(crate) fn parse_speech(text: &str) -> Option<SpokenVerb> {
     let lower = text.trim().to_ascii_lowercase();
     let mut parts = lower.split_whitespace();
@@ -85,6 +93,8 @@ pub(crate) fn parse_speech(text: &str) -> Option<SpokenVerb> {
         (Some("scrutinize"), None, None) => Some(SpokenVerb::Scrutinize),
         (Some("leap"), None, None) => Some(SpokenVerb::Leap),
         (Some("taunt"), None, None) => Some(SpokenVerb::Taunt),
+        (Some("grapple"), None, None) => Some(SpokenVerb::Grapple),
+        (Some("let"), Some("go"), None) => Some(SpokenVerb::LetGo),
         _ => None,
     }
 }
@@ -159,6 +169,18 @@ pub(crate) fn execute_perform_action(
                 .taunt(actor, target)
                 .map_err(|err| map_err(actor, action, &err))
         }
+        PhysicalAction::Grapple { target } => {
+            if !entity_visible_to(world, actor, target) {
+                return Err(CommandRejection::Failed);
+            }
+            in_sight(world, rules.terrain, actor, target)?;
+            world
+                .grapple(actor, target)
+                .map_err(|err| map_err(actor, action, &err))
+        }
+        PhysicalAction::LetGo => world
+            .let_go(actor)
+            .map_err(|err| map_err(actor, action, &err)),
     }
 }
 
@@ -377,6 +399,17 @@ impl ShardState {
                     .await;
                 self.system_message(session, ASK_TAUNT_TARGET).await;
             }
+            SpokenVerb::Grapple => {
+                self.ask_target(session, Purpose::Grapple, TargetFlags::Harmful, false)
+                    .await;
+                self.system_message(session, ASK_GRAPPLE_TARGET).await;
+            }
+            SpokenVerb::LetGo => {
+                let let_go = self.perform_action(actor, PhysicalAction::LetGo);
+                if let_go.await.is_err() {
+                    self.system_message(session, HOLDS_NOBODY).await;
+                }
+            }
         }
     }
 
@@ -441,6 +474,27 @@ impl ShardState {
             .is_err()
         {
             self.system_message(session, CANNOT_TAUNT).await;
+        }
+    }
+
+    /// Handles the `0x6C` pick for `Grapple`.
+    pub(crate) async fn grapple_target_pick(&mut self, session: SessionId, picked: Picked) {
+        let Some(&actor) = self.session_to_serial.get(&session) else {
+            return;
+        };
+        let Picked::Object(target) = picked else {
+            return;
+        };
+        if self.too_tired(actor, GRAPPLE_STAMINA) {
+            self.system_message(session, TOO_TIRED).await;
+            return;
+        }
+        if self
+            .perform_action(actor, PhysicalAction::Grapple { target })
+            .await
+            .is_err()
+        {
+            self.system_message(session, CANNOT_GRAPPLE).await;
         }
     }
 
@@ -708,6 +762,10 @@ impl ShardState {
             .then(|| actor_session.map(|_| crate::weight::carried(&self.world, actor)))
             .flatten();
 
+        // Whoever was held and got free this tick is shown so before anyone takes hold of it again.
+        if matches!(action, PhysicalAction::Grapple { .. }) {
+            self.run_grapples().await;
+        }
         self.apply_command(GameCommand::PerformAction { actor, action })?;
 
         match action {
@@ -763,6 +821,8 @@ impl ShardState {
                 self.announce_stamina(actor).await;
                 self.reveal(actor).await;
             }
+            PhysicalAction::Grapple { target } => self.took_hold(actor, target).await,
+            PhysicalAction::LetGo => self.run_grapples().await,
         }
         Ok(())
     }

@@ -139,6 +139,7 @@ impl EcsrWorld {
             notoriety: war.notoriety,
             hidden: view.owns(Hidden::id()),
             poisoned: view.owns(Poisoned::id()),
+            held: view.has((GrappledBy::id(), flecs::Wildcard::ID)),
             body_scale: view
                 .try_get::<&BodyScale>(|s| s.pct())
                 .unwrap_or(uo_types::BODY_SCALE_DEFAULT),
@@ -290,12 +291,18 @@ impl EcsrWorld {
             if self.body_scale(serial).is_giant() && self.is_narrow_passage(facet, candidate) {
                 return Err(EcsrError::NarrowPassageBlocked(serial));
             }
+            if self.grappled_by(serial).is_some() {
+                return Err(EcsrError::Grappled(serial));
+            }
             candidate
         } else {
             // UO classic rule: turning to a new facing does not translate XY on the turn step.
             current_pos
         };
 
+        if next_pos != current_pos {
+            self.end_holds_of(serial);
+        }
         self.set_component(serial, id, SnapshotComponent::Position(Position(next_pos)));
         self.set_component(
             serial,
@@ -316,6 +323,10 @@ impl EcsrWorld {
     ) -> Result<(), EcsrError> {
         let id = self.require_mobile(mobile)?;
         let facet_id = self.facet_entity(facet, pos)?;
+        let from = self.world.entity_from_id(id).try_get::<&Position>(|p| p.0);
+        if from != Some(pos) || self.facet_of_entity(id) != Some(facet) {
+            self.end_holds_of(mobile);
+        }
         self.set_component(mobile, id, SnapshotComponent::Position(Position(pos)));
         self.relate(mobile, id, RelationKind::InFacet, facet_id);
         Ok(())

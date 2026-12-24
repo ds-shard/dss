@@ -25,6 +25,8 @@ enum PhysicalActionJson {
     Scrutinize { target: String },
     Leap { dest: PointJson },
     Taunt { target: String },
+    Grapple { target: String },
+    LetGo,
 }
 
 /// The payload of a `PerformAction` command, `result` being its stored outcome.
@@ -47,6 +49,10 @@ pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Resul
                 PhysicalAction::Taunt { target } => PhysicalActionJson::Taunt {
                     target: target.to_string(),
                 },
+                PhysicalAction::Grapple { target } => PhysicalActionJson::Grapple {
+                    target: target.to_string(),
+                },
+                PhysicalAction::LetGo => PhysicalActionJson::LetGo,
             };
             serde_json::to_vec(&PerformActionJson {
                 actor: actor.to_string(),
@@ -86,6 +92,10 @@ pub(super) fn decode(payload: &[u8], context: OpContext) -> Result<CommandRecord
         PhysicalActionJson::Taunt { target } => PhysicalAction::Taunt {
             target: serial(&target)?,
         },
+        PhysicalActionJson::Grapple { target } => PhysicalAction::Grapple {
+            target: serial(&target)?,
+        },
+        PhysicalActionJson::LetGo => PhysicalAction::LetGo,
     };
     Ok(CommandRecord {
         command: GameCommand::PerformAction { actor, action },
