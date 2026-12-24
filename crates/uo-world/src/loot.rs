@@ -95,9 +95,7 @@ pub(crate) fn loot_commands(
     rule.loot
         .iter()
         .enumerate()
-        .filter(|(_, loot)| {
-            world.is_item_type(&loot.item_type) || world.is_spawnable_item(&loot.item_type)
-        })
+        .filter(|(_, loot)| world.is_spawnable_item(&loot.item_type))
         .filter_map(|(line, loot)| {
             let seed = mix(u64::from(corpse.raw()) ^ mix(tick ^ LOOT_SALT) ^ ((line as u64) << 40));
             if seed % 100 >= u64::from(loot.chance) {

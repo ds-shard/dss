@@ -12,7 +12,8 @@
 //! clock.
 //!
 //! The rules are ModernUO's before Age of Shadows (`Mining.cs`, `Lumberjacking.cs`,
-//! `HarvestSystem.cs`), iron ore and plain logs only.
+//! `HarvestSystem.cs`), plain logs only; what metal a
+//! rock holds is `veins.rs`'s to say.
 
 use std::collections::BTreeMap;
 
@@ -215,9 +216,8 @@ const MOUNTAIN_AND_CAVE_LAND: &[(u16, u16)] = &[
     (0x3F91, 0x3FCF),
 ];
 
-/// Cave floor statics that hold ore (ModernUO `Mining._mountainCaveStaticTiles`). Rafdonia's
-/// boulders ([`uo_data::rafdonia::BOULDERS`]) hold ore too: the wild ring has no mountain, and
-/// its rocky ground is where the island is mined (RFC-0033 §1).
+/// Cave floor statics that hold ore (ModernUO `Mining._mountainCaveStaticTiles`). Rafdonia has
+/// rock of its own too ([`crate::veins::island_rock`]).
 const CAVE_STATICS: (u16, u16) = (0x053B, 0x054F);
 
 /// Tree statics that hold wood (ModernUO `Lumberjacking.m_TreeTiles`), sorted.
@@ -254,7 +254,6 @@ pub(crate) fn gives(resource: Resource, tile: Tile) -> bool {
             .any(|&(low, high)| (low..=high).contains(&id)),
         (Resource::Ore, Tile::Static(graphic)) => {
             (CAVE_STATICS.0..=CAVE_STATICS.1).contains(&graphic)
-                || uo_data::rafdonia::BOULDERS.contains(&graphic)
         }
         (Resource::Wood, Tile::Static(graphic)) => TREES.binary_search(&graphic).is_ok(),
         (Resource::Wood, Tile::Land(_)) => false,
@@ -630,7 +629,10 @@ impl ShardState {
             return;
         };
         let tile = self.picked_tile(me.facet, pos, graphic);
-        if !tile.is_some_and(|tile| gives(resource, tile)) {
+        let island_rock = |tile| {
+            resource == Resource::Ore && crate::veins::island_rock(&self.config, me.facet, tile)
+        };
+        if !tile.is_some_and(|tile| gives(resource, tile) || island_rock(tile)) {
             self.tell(session, def.bad_target).await;
             return;
         }
@@ -840,12 +842,6 @@ mod tests {
         assert!(gives(Resource::Ore, Tile::Land(260)));
         assert!(!gives(Resource::Ore, Tile::Land(3)), "grass holds no ore");
         assert!(gives(Resource::Ore, Tile::Static(0x053B)));
-        for boulder in uo_data::rafdonia::BOULDERS {
-            assert!(
-                gives(Resource::Ore, Tile::Static(boulder)),
-                "Rafdonia's boulders hold ore"
-            );
-        }
         assert!(!gives(Resource::Ore, Tile::Static(0x0CCA)));
         assert!(gives(Resource::Wood, Tile::Static(0x0CCA)));
         assert!(gives(Resource::Wood, Tile::Static(0x12C7)));

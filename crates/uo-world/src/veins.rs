@@ -9,8 +9,8 @@
 //! - Mithril is never mined: it comes from the Bloody Castellan's corpse ([`crate::rift`]).
 //!
 //! A miner below the metal's minimum Mining (its tier's [`MetalTierSpec::min_skill_tenths`],
-//! steel 20.0, lythinium 45.0, iridium 70.0, mithril 85.0) digs iron from that vein. Every
-//! other facet keeps ModernUO's iron only.
+//! steel 20.0, lythinium 45.0, iridium 70.0) digs iron from that vein. Every other facet
+//! keeps ModernUO's iron only.
 //!
 //! [`MetalTierSpec::min_skill_tenths`]: crate::metal_tiers::MetalTierSpec::min_skill_tenths
 
@@ -18,6 +18,7 @@ use uo_types::Facet;
 
 use crate::config::ShardConfig;
 use crate::creatures::mix;
+use crate::harvest::Tile;
 use crate::metal_tiers::{self, MetalTier};
 
 /// Salt that keeps the choice of a vein's metal apart from the bank's other rolls.
@@ -42,9 +43,21 @@ const FLOOR1: Shares = [
     (Some(MetalTier::Iridium), 5),
 ];
 
+/// Whether `facet` is Rafdonia's island under `config`.
+fn is_island(config: &ShardConfig, facet: Facet) -> bool {
+    config.rafdonia.is_some() && facet == Facet::Felucca
+}
+
+/// Whether `tile` is one of the boulders of Rafdonia's rocky ground. The wild ring has no
+/// mountain, so the island is mined there (RFC-0033 §1); on any other land they are scenery.
+pub(crate) fn island_rock(config: &ShardConfig, facet: Facet, tile: Tile) -> bool {
+    is_island(config, facet)
+        && matches!(tile, Tile::Static(id) if uo_data::rafdonia::BOULDERS.contains(&id))
+}
+
 /// The share of the veins on `facet` under `config`, or `None` where only iron is mined.
 fn shares(config: &ShardConfig, facet: Facet) -> Option<&'static Shares> {
-    if config.rafdonia.is_some() && facet == Facet::Felucca {
+    if is_island(config, facet) {
         return Some(&ISLAND);
     }
     let labyrinth = config.explorers || config.labyrinth.is_some();
@@ -106,6 +119,36 @@ mod tests {
         for bx in 0..200 {
             assert_eq!(vein_metal(&config, Facet::Felucca, (bx, 7)), None);
         }
+    }
+
+    #[test]
+    fn only_rafdonia_is_mined_at_its_boulders_and_gives_iron_and_steel() -> Result<(), String> {
+        let island = uo_data::RafdoniaTerrain::new(42, 7168, 4096).map_err(|e| e.to_string())?;
+        let rafdonia = ShardConfig {
+            explorers: true,
+            rafdonia: Some(std::sync::Arc::new(island)),
+            ..ShardConfig::default()
+        };
+        let floor = uo_ecsr::floor_facet(1).ok_or("floor 1 has a facet")?;
+        for boulder in uo_data::rafdonia::BOULDERS.map(Tile::Static) {
+            assert!(island_rock(&rafdonia, Facet::Felucca, boulder));
+            assert!(!island_rock(&rafdonia, floor, boulder), "on floor 1");
+            let britannia = ShardConfig::default();
+            assert!(!island_rock(&britannia, Facet::Felucca, boulder));
+        }
+        assert!(!island_rock(
+            &rafdonia,
+            Facet::Felucca,
+            Tile::Static(0x0CCA)
+        ));
+        let veins = (0..10_000).map(|n| {
+            let bank = (n % 100, n / 100);
+            vein_metal(&rafdonia, Facet::Felucca, bank)
+        });
+        let (steel, iron): (Vec<_>, Vec<_>) = veins.partition(Option::is_some);
+        assert!(steel.iter().all(|&metal| metal == Some(MetalTier::Steel)));
+        assert!(iron.len().abs_diff(8_000) <= 200, "{} of iron", iron.len());
+        Ok(())
     }
 
     #[test]
