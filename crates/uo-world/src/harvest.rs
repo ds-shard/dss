@@ -31,9 +31,9 @@ use crate::{blacksmithy, containers, crafting, smelting, tester_box};
 use crate::{state::ShardState, weight};
 
 /// Zero-based id of Lumberjacking.
-pub(crate) const LUMBERJACKING: u8 = 44;
+pub(crate) const LUMBERJACKING: u16 = 44;
 /// Zero-based id of Mining.
-pub(crate) const MINING: u8 = 45;
+pub(crate) const MINING: u16 = 45;
 /// Ticks one harvest takes: ModernUO's `EffectDelay` of 1.6 s at 20 ticks a second.
 pub(crate) const HARVEST_DELAY_TICKS: u64 = 32;
 /// Frames of a harvest's swing (ModernUO `HarvestSystem.DoHarvestingEffect`).
@@ -56,7 +56,7 @@ pub(crate) enum Resource {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Definition {
     /// The skill checked.
-    pub skill: u8,
+    pub skill: u16,
     /// Width of a bank, in tiles.
     pub bank_width: u16,
     /// Height of a bank, in tiles.
@@ -431,7 +431,7 @@ pub(crate) fn swing_sound(resource: Resource, mobile: Serial, tick: u64) -> u16 
 /// A tool a new character finds in its pack for a starting skill (ModernUO
 /// `CharacterCreation`): a pickaxe for Mining, a hatchet for Lumberjacking, a saw for
 /// Carpentry, a smith's hammer for Blacksmithy.
-pub(crate) const STARTER_TOOLS: [(u8, &str); 4] = [
+pub(crate) const STARTER_TOOLS: [(u16, &str); 4] = [
     (MINING, "Pickaxe"),
     (LUMBERJACKING, "Hatchet"),
     (crafting::CARPENTRY, "Saw"),
@@ -473,7 +473,8 @@ fn near(me: &MobileSnapshot, facet: Facet, pos: Point3D, range: u16) -> bool {
 impl ShardState {
     /// Defines `item_type` from [`metal_tiers::material_builtin_type`] (as a material prefab
     /// carrying orthogonal [`uo_ecsr::MaterialProps`]), or from [`builtin_type`], crafting's,
-    /// smelting's, alchemy's or the tester's box's built-in types, unless the world already has
+    /// smelting's, alchemy's, the tester's box's, the rift's or the Labyrinth catalog's (monster
+    /// parts) built-in types, unless the world already has
     /// it. Returns whether the type exists now.
     pub(crate) fn ensure_builtin_type(&mut self, item_type: &str) -> bool {
         if self.world.is_spawnable_item(item_type) {
@@ -504,6 +505,7 @@ impl ShardState {
             .or_else(|| crate::fragment::builtin_type(item_type))
             .or_else(|| crate::rift::builtin_type(item_type))
             .or_else(|| crate::lodes::builtin_type(item_type))
+            .or_else(|| crate::catalog::builtin_type(item_type))
         else {
             return false;
         };
@@ -528,7 +530,7 @@ impl ShardState {
 
     /// Puts the tools of [`STARTER_TOOLS`] for the starting skills `skills` in a new
     /// character's pack.
-    pub(crate) fn give_starter_tools(&mut self, mobile: Serial, skills: &[(u8, u16)]) {
+    pub(crate) fn give_starter_tools(&mut self, mobile: Serial, skills: &[(u16, u16)]) {
         let Some(backpack) = self.worn_backpack(mobile) else {
             return;
         };

@@ -1,0 +1,645 @@
+# Labirinto, andares 1 e 2: essências, monstros, artefatos e itens (RFC-0033 §3.3, §7 frente 5)
+#
+# Este arquivo é o dono destes números. O servidor o embute ao compilar
+# (`crates/uo-world/src/catalog.rs`) e o confere num teste, então um erro aqui quebra o
+# `cargo xtask check`, nunca o shard rodando.
+#
+# O que o jogo usa hoje:
+#   - as criaturas do 1º andar (place = "floor") e da Cidadela Sangrenta (place = "citadel");
+#   - as essências que elas deixam;
+#   - a Pedra Mágica e as partes de monstro do 1º andar, no saque dos corpos.
+# O que é só catálogo por enquanto (lido e conferido, mas ainda fora do jogo):
+#   - o 2º andar inteiro: ele ainda não tem criaturas (PR #331, issue #328);
+#   - os artefatos: ainda não há regra para o efeito deles.
+#
+# `provisional = true` marca o que ainda é provisório (só para jogar e testar). `decided` lista
+# os campos que a Clara já decidiu; o resto da entrada continua provisório.
+#
+# Itens do Labirinto que já têm dono em outro lugar do código, e por isso não se repetem aqui:
+#   - Pedra-Fragmento (`FragmentStone`): crates/uo-world/src/fragment.rs;
+#   - Água Mágica e antídoto do miasma (`MagicWater`, `MiasmaAntidote`): alchemy.rs;
+#   - minérios de patamar (ferro, aço, lythinium, irídio, mithril), a sorte de cada veio e os
+#     veios que cada ciclo põe no 1º andar: metal_tiers.rs, veins.rs, lodes.rs e floor1.rs
+#     (RFC-0044). O minério que cai dos corpos está no saque de cada criatura, abaixo;
+#   - o monumento central (`RiftMonument`): rift.rs.
+
+schema = 1
+
+# ---------------------------------------------------------------------------------------------
+# Pedra Mágica: a moeda do Labirinto. Conta por unidade, qualquer que seja o grau.
+# ---------------------------------------------------------------------------------------------
+
+[magic_stone]
+type = "MagicStone"
+name = "magic stone"
+pt = "pedra mágica"
+graphic = 0x0F10
+hue = 0
+weight = 0
+grade = 9
+provisional = true
+
+# ---------------------------------------------------------------------------------------------
+# Essências. Cores: white, yellow, red, green, black, blue, rainbow. Grau 9 (o mais baixo) a 1.
+# `soul_cost` é a alma que absorver custa. `passive` e `actives` são números de poder (até 4
+# ativas; a comum usa 1). O que cada cor faz em combate vem da cor e do grau (uo-ecsr).
+# `graphic` padrão: 0x1F1C.
+# ---------------------------------------------------------------------------------------------
+
+# --- 1º andar ---
+
+[[essences]]
+id = "Essence_Goblin_Green"
+pt = "essência verde do goblin"
+color = "green"
+grade = 9
+passive = 1
+actives = [1]
+soul_cost = 3
+provisional = true
+
+[[essences]]
+id = "Essence_Gnome_Yellow"
+pt = "essência amarela do gnomo"
+color = "yellow"
+grade = 9
+passive = 2
+actives = [2]
+soul_cost = 2
+provisional = true
+
+[[essences]]
+id = "Essence_Ghoul_Black"
+pt = "essência preta do ghoul"
+color = "black"
+grade = 9
+passive = 3
+actives = [3]
+soul_cost = 5
+provisional = true
+
+[[essences]]
+id = "Essence_BladeWolf_White"
+pt = "essência branca do lobo-lâmina"
+color = "white"
+grade = 9
+passive = 4
+actives = [4]
+soul_cost = 6
+provisional = true
+
+[[essences]]
+id = "Essence_Deathfiend_Red"
+pt = "essência vermelha do Deathfiend"
+color = "red"
+grade = 8
+guardian = true
+passive = 5
+actives = [5]
+soul_cost = 12
+provisional = true
+
+# --- Cidadela Sangrenta (1ª Fenda, no 1º andar) ---
+
+[[essences]]
+id = "Essence_Castellan_Red"
+pt = "Essência de Guardião do Castelão Sangrento"
+color = "red"
+grade = 7
+guardian = true
+passive = 0
+actives = [6]
+soul_cost = 20
+hue = 0x0021
+provisional = true
+decided = ["grade"]
+
+# --- 2º andar (só catálogo) ---
+
+[[essences]]
+id = "Essence_GiantSpider_Green"
+pt = "essência verde da aranha gigante"
+color = "green"
+grade = 8
+passive = 7
+actives = [7]
+soul_cost = 6
+provisional = true
+
+[[essences]]
+id = "Essence_Harpy_Yellow"
+pt = "essência amarela da harpia"
+color = "yellow"
+grade = 8
+passive = 8
+actives = [8]
+soul_cost = 5
+provisional = true
+
+[[essences]]
+id = "Essence_Ogre_Red"
+pt = "essência vermelha do ogro"
+color = "red"
+grade = 8
+passive = 9
+actives = [9]
+soul_cost = 8
+provisional = true
+
+[[essences]]
+id = "Essence_Troll_Black"
+pt = "essência preta do troll"
+color = "black"
+grade = 8
+passive = 10
+actives = [10]
+soul_cost = 9
+provisional = true
+
+[[essences]]
+id = "Essence_Serpent_Blue"
+pt = "essência azul da serpente gigante"
+color = "blue"
+grade = 8
+passive = 11
+actives = [11]
+soul_cost = 7
+provisional = true
+
+[[essences]]
+id = "Essence_EttinWarlord_White"
+pt = "essência branca do Senhor dos Ettins"
+color = "white"
+grade = 7
+guardian = true
+passive = 12
+actives = [12]
+soul_cost = 18
+provisional = true
+
+# ---------------------------------------------------------------------------------------------
+# Monstros. Mesmos campos do `[[creatures]]` do uo-server.example.toml (name, body, hue, range,
+# count, temper, hits, str, dex, int, damage, skills, loot, poison), sem x, y e facet: o
+# lugar vem de `floor` e `place`.
+#   place = "floor"   nos ninhos da espécie, que são as câmaras com a tag `nest` no manifesto do
+#                     andar (data/floors/, RFC-0045 §3). `count` é o total do ciclo, dividido por
+#                     igual entre os ninhos. O guardião não tem `nest`: nasce num dos ninhos
+#                     grandes, sorteado a cada ciclo. Sem `range`: cada ninho vai até onde a
+#                     câmara vai;
+#   place = "citadel" na Cidadela Sangrenta, que só sobe quando a fenda abre (1º andar), a até
+#                     `range` tiles do meio dela.
+# `essence` é a essência que o abate pode deixar (curva p0 = 1%, K = 20, teto 5%, em floor1.rs).
+# `body`: corpos emprestados do cliente UO até termos arte própria (provisório).
+# ---------------------------------------------------------------------------------------------
+
+# --- 1º andar: Caverna de Cristal ---
+
+[[creatures]]
+floor = 1
+place = "floor"
+name = "a goblin"
+pt = "goblin"
+body = 0x0011
+nest = "goblin_pack"
+count = 80
+temper = "aggressive"
+hits = 40
+str = 40
+dex = 30
+int = 15
+damage = [3, 7]
+essence = "Essence_Goblin_Green"
+loot = [
+  { type = "MagicStone", min = 1, max = 3 },
+  { type = "SteelOre", chance = 10, min = 1, max = 2 },
+  { type = "GoblinEar", chance = 25 },
+]
+provisional = true
+
+[[creatures]]
+floor = 1
+place = "floor"
+name = "a gnome"
+pt = "gnomo"
+body = 0x0033
+nest = "gnome_conclave"
+count = 60
+temper = "calm"
+hits = 25
+str = 20
+dex = 40
+int = 30
+damage = [2, 5]
+essence = "Essence_Gnome_Yellow"
+loot = [
+  { type = "MagicStone", min = 1, max = 2 },
+  { type = "SteelOre", chance = 10, min = 1, max = 2 },
+  { type = "GnomeBeard", chance = 25 },
+]
+provisional = true
+
+[[creatures]]
+floor = 1
+place = "floor"
+name = "a ghoul"
+pt = "ghoul"
+body = 0x0099
+nest = "ghoul_brood"
+count = 48
+temper = "aggressive"
+hits = 60
+str = 55
+dex = 25
+int = 10
+damage = [5, 10]
+essence = "Essence_Ghoul_Black"
+loot = [
+  { type = "MagicStone", min = 2, max = 4 },
+  { type = "SteelOre", chance = 10, min = 1, max = 2 },
+  { type = "GhoulBone", chance = 25 },
+]
+provisional = true
+
+[[creatures]]
+floor = 1
+place = "floor"
+name = "a blade wolf"
+pt = "lobo-lâmina"
+body = 0x00E1
+nest = "bladewolf_pack"
+count = 40
+temper = "aggressive"
+hits = 70
+str = 60
+dex = 70
+int = 20
+damage = [6, 12]
+essence = "Essence_BladeWolf_White"
+loot = [
+  { type = "MagicStone", min = 3, max = 5 },
+  { type = "SteelOre", chance = 10, min = 1, max = 2 },
+  { type = "BladeWolfFang", chance = 25 },
+]
+provisional = true
+
+[[creatures]]
+floor = 1
+place = "floor"
+name = "the Deathfiend"
+pt = "o Deathfiend (guardião do 1º andar)"
+body = 0x0009
+count = 1
+temper = "aggressive"
+hits = 400
+str = 150
+dex = 80
+int = 80
+damage = [15, 25]
+essence = "Essence_Deathfiend_Red"
+loot = [
+  { type = "MagicStone", min = 40, max = 60 },
+  { type = "LythiniumOre", min = 2, max = 4 },
+  { type = "DeathfiendHorn" },
+]
+provisional = true
+
+# --- 1º andar: Cidadela Sangrenta (sobe com a oferenda de 200 pedras no monumento) ---
+
+[[creatures]]
+floor = 1
+place = "citadel"
+name = "a blood knight"
+pt = "cavaleiro de sangue"
+body = 0x0039
+hue = 0x0021
+range = 6
+count = 6
+temper = "aggressive"
+hits = 80
+str = 60
+dex = 50
+int = 20
+damage = [6, 12]
+provisional = true
+decided = ["count", "hits"]
+
+[[creatures]]
+floor = 1
+place = "citadel"
+name = "the Bloody Castellan"
+pt = "o Castelão Sangrento (guardião da Cidadela)"
+body = 0x0018
+hue = 0x0021
+range = 6
+count = 1
+temper = "aggressive"
+hits = 600
+str = 200
+dex = 90
+int = 90
+damage = [18, 30]
+essence = "Essence_Castellan_Red"
+# O único mithril de Rafdonia: nenhum veio tem (decisão da Clara, 2026-12-23).
+loot = [{ type = "MithrilOre", min = 2, max = 4 }]
+provisional = true
+decided = ["count", "hits", "essence", "loot"]
+
+# --- 2º andar: andar aberto (só catálogo; ainda não sobe no jogo) ---
+
+[[creatures]]
+floor = 2
+place = "floor"
+name = "a giant spider"
+pt = "aranha gigante"
+body = 0x001C
+count = 6
+temper = "aggressive"
+hits = 90
+str = 90
+dex = 80
+int = 30
+damage = [6, 14]
+poison = "regular"
+essence = "Essence_GiantSpider_Green"
+loot = [
+  { type = "MagicStone", min = 3, max = 6 },
+  { type = "SpiderVenomSac", chance = 25 },
+]
+provisional = true
+
+[[creatures]]
+floor = 2
+place = "floor"
+name = "a harpy"
+pt = "harpia"
+body = 0x001E
+count = 6
+temper = "aggressive"
+hits = 70
+str = 60
+dex = 90
+int = 40
+damage = [5, 11]
+essence = "Essence_Harpy_Yellow"
+loot = [
+  { type = "MagicStone", min = 3, max = 5 },
+  { type = "HarpyFeather", chance = 25 },
+]
+provisional = true
+
+[[creatures]]
+floor = 2
+place = "floor"
+name = "an ogre"
+pt = "ogro"
+body = 0x0001
+count = 4
+temper = "aggressive"
+hits = 140
+str = 160
+dex = 45
+int = 30
+damage = [9, 16]
+essence = "Essence_Ogre_Red"
+loot = [
+  { type = "MagicStone", min = 6, max = 10 },
+  { type = "OgreHide", chance = 25 },
+]
+provisional = true
+
+[[creatures]]
+floor = 2
+place = "floor"
+name = "a troll"
+pt = "troll"
+body = 0x0035
+count = 4
+temper = "aggressive"
+hits = 160
+str = 140
+dex = 60
+int = 30
+damage = [10, 18]
+essence = "Essence_Troll_Black"
+loot = [
+  { type = "MagicStone", min = 7, max = 12 },
+  { type = "TrollBlood", chance = 25 },
+]
+provisional = true
+
+[[creatures]]
+floor = 2
+place = "floor"
+name = "a giant serpent"
+pt = "serpente gigante"
+body = 0x0015
+count = 5
+temper = "aggressive"
+hits = 100
+str = 100
+dex = 70
+int = 30
+damage = [7, 13]
+essence = "Essence_Serpent_Blue"
+loot = [
+  { type = "MagicStone", min = 4, max = 7 },
+  { type = "SerpentScale", chance = 25 },
+]
+provisional = true
+
+[[creatures]]
+floor = 2
+place = "floor"
+name = "the Ettin Warlord"
+pt = "o Senhor dos Ettins (guardião do 2º andar)"
+body = 0x0012
+count = 1
+temper = "aggressive"
+hits = 900
+str = 250
+dex = 90
+int = 60
+damage = [20, 34]
+essence = "Essence_EttinWarlord_White"
+loot = [
+  { type = "MagicStone", min = 120, max = 180 },
+  { type = "EttinTusk" },
+]
+provisional = true
+
+# ---------------------------------------------------------------------------------------------
+# Itens: partes de monstro. Mesmos campos do `[[item_types]]` do uo-server.example.toml (type,
+# name, graphic, hue, weight). Ainda não servem para nada além de guardar e trocar; a ideia é
+# alimentar alquimia e forja depois. Arte emprestada do cliente UO (provisório).
+# ---------------------------------------------------------------------------------------------
+
+# --- 1º andar ---
+
+[[item_types]]
+type = "GoblinEar"
+name = "goblin ear"
+pt = "orelha de goblin"
+graphic = 0x0F87
+hue = 0x0044
+weight = 1
+floor = 1
+provisional = true
+
+[[item_types]]
+type = "GnomeBeard"
+name = "gnome beard"
+pt = "barba de gnomo"
+graphic = 0x0DF8
+hue = 0x0035
+weight = 1
+floor = 1
+provisional = true
+
+[[item_types]]
+type = "GhoulBone"
+name = "ghoul bone"
+pt = "osso de ghoul"
+graphic = 0x0F7E
+hue = 0x0455
+weight = 1
+floor = 1
+provisional = true
+
+[[item_types]]
+type = "BladeWolfFang"
+name = "blade wolf fang"
+pt = "presa de lobo-lâmina"
+graphic = 0x0F80
+hue = 0x0481
+weight = 1
+floor = 1
+provisional = true
+
+[[item_types]]
+type = "DeathfiendHorn"
+name = "Deathfiend horn"
+pt = "chifre do Deathfiend"
+graphic = 0x0F80
+hue = 0x0026
+weight = 2
+floor = 1
+provisional = true
+
+# --- 2º andar (só catálogo) ---
+
+[[item_types]]
+type = "SpiderVenomSac"
+name = "spider venom sac"
+pt = "glândula de veneno de aranha"
+graphic = 0x0F7D
+hue = 0x0044
+weight = 1
+floor = 2
+provisional = true
+
+[[item_types]]
+type = "HarpyFeather"
+name = "harpy feather"
+pt = "pena de harpia"
+graphic = 0x1BD1
+hue = 0x0035
+weight = 1
+floor = 2
+provisional = true
+
+[[item_types]]
+type = "OgreHide"
+name = "ogre hide"
+pt = "couro de ogro"
+graphic = 0x1079
+hue = 0x0026
+weight = 3
+floor = 2
+provisional = true
+
+[[item_types]]
+type = "TrollBlood"
+name = "troll blood"
+pt = "sangue de troll"
+graphic = 0x0F82
+hue = 0x0455
+weight = 1
+floor = 2
+provisional = true
+
+[[item_types]]
+type = "SerpentScale"
+name = "serpent scale"
+pt = "escama de serpente"
+graphic = 0x26B4
+hue = 0x0058
+weight = 1
+floor = 2
+provisional = true
+
+[[item_types]]
+type = "EttinTusk"
+name = "Ettin Warlord tusk"
+pt = "presa do Senhor dos Ettins"
+graphic = 0x0F80
+hue = 0x0481
+weight = 3
+floor = 2
+provisional = true
+
+# ---------------------------------------------------------------------------------------------
+# Artefatos: peças raras dos guardiões. Só catálogo: o efeito é uma proposta em texto, e
+# nenhum cai no jogo até existir a regra dele. `chance` em centésimos de por cento (100 = 1%).
+# ---------------------------------------------------------------------------------------------
+
+[[artifacts]]
+type = "Artifact_DeathfiendCrown"
+name = "the Deathfiend's crown"
+pt = "Coroa do Deathfiend"
+graphic = 0x1F0B
+hue = 0x0026
+weight = 3
+floor = 1
+drops_from = "the Deathfiend"
+chance = 200
+effect = "Enquanto vestida, +1 vaga de essência além das do nível."
+provisional = true
+
+[[artifacts]]
+type = "Artifact_CrystalLantern"
+name = "crystal lantern"
+pt = "Lanterna de Cristal"
+graphic = 0x0A15
+hue = 0x0480
+weight = 2
+floor = 1
+drops_from = "a ghoul"
+chance = 10
+effect = "Na mão, ilumina 10 tiles em volta e segura o filtro cinza do miasma."
+provisional = true
+
+[[artifacts]]
+type = "Artifact_CastellanBloodseal"
+name = "the Castellan's bloodseal"
+pt = "Selo de Sangue do Castelão"
+graphic = 0x108A
+hue = 0x0021
+weight = 1
+floor = 1
+drops_from = "the Bloody Castellan"
+chance = 500
+effect = "Enquanto no dedo, cada golpe que acerta devolve 5% do dano em vida."
+provisional = true
+
+[[artifacts]]
+type = "Artifact_EttinTorc"
+name = "the Ettin Warlord's twin torc"
+pt = "Torque Duplo do Senhor dos Ettins"
+graphic = 0x1088
+hue = 0x0481
+weight = 1
+floor = 2
+drops_from = "the Ettin Warlord"
+chance = 300
+effect = "Enquanto no pescoço, +10 de alma máxima."
+provisional = true
