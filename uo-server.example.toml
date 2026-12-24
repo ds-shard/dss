@@ -60,6 +60,12 @@ port = 2593
 # `false`; a [test] shard has none unless it says `true`.
 # tester_box = true
 
+# The Labyrinth in a hurry, a test aid for load runs and testers: each stretch of its timetable
+# (RFC-0033 §2.2) lasts at most this many ticks (20 a second), and then the shard's clock leaps
+# to the end of the stretch. It plays the Dimensional Plaza at the birth tile on any land, a flat
+# world included. Never set it on a shard people play. Off by default.
+# labyrinth_hurry = 300
+
 # Creatures the shard plays by itself (RFC-0019). Each [[creatures]] table keeps `count` of
 # one kind alive within `range` tiles of its home (x, y on map `facet`, 0 = Felucca). They
 # appear at boot and come back within 10 s when one is gone, and walk around their home while

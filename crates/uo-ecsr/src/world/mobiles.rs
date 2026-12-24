@@ -113,7 +113,7 @@ impl EcsrWorld {
 
     /// Builds a [`MobileSnapshot`] for wire serialization.
     pub fn mobile_snapshot(&self, serial: Serial) -> Result<MobileSnapshot, EcsrError> {
-        let id = self.lookup_id(serial)?;
+        let id = self.require_mobile(serial)?;
         let view = self.world.entity_from_id(id);
 
         let name = view
@@ -266,14 +266,15 @@ impl EcsrWorld {
     /// If the requested direction differs from current facing, the mobile turns in place
     /// without translating XY; if facing already matches, it steps 1 tile within facet bounds.
     /// Wire movement sequence tracking lives in `uo-world`, keeping `uo-ecsr` protocol-free.
-    /// A knocked-out mobile neither turns nor steps (RFC-0033 §6.1).
+    /// A knocked-out mobile neither turns nor steps (RFC-0033 §6.1), and an item never does: both
+    /// are refused before anything changes.
     pub fn move_mobile(
         &mut self,
         serial: Serial,
         direction: Direction,
         running: bool,
     ) -> Result<MobileSnapshot, EcsrError> {
-        let id = self.lookup_id(serial)?;
+        let id = self.require_mobile(serial)?;
         if self.downed(serial).is_some() {
             return Err(DungeonRefusal::Downed(serial).into());
         }
@@ -376,6 +377,13 @@ impl EcsrWorld {
                 .filter(|&other| self.are_hostile(s, other).unwrap_or(false))
                 .collect();
             let _ = writeln!(out, "{s} member_of={factions:?} hostile_to={hostile:?}");
+            // `mobile_snapshot` is a mobile's alone: this is what an item is called and looks like.
+            let _ = writeln!(
+                out,
+                "{s} {:?} {:?}",
+                self.entity_name(s),
+                self.item_stack(s)
+            );
             let _ = writeln!(out, "{s} {}", self.explorer_view(s));
         }
         let characters = self.characters();

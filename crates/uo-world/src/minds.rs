@@ -355,16 +355,15 @@ impl MindScheduler {
             }
             Fact::SetComponent {
                 serial,
-                component: SnapshotComponent::Position(pos),
+                component: SnapshotComponent::Position(_),
             } => {
-                let Ok(snap) = world.mobile_snapshot(*serial) else {
+                // An item in a container has a spot in its gump and no place in the world.
+                let Some((facet, at)) = world.entity_placement(*serial) else {
                     return;
                 };
-                for near in world.mobiles_in_range(snap.facet, pos.0, WAKE_PROXIMITY_RANGE) {
-                    if near == *serial {
-                        continue;
-                    }
-                    if let Ok(Some(mind)) = world.mind(near)
+                for near in world.mobiles_in_range(facet, at, WAKE_PROXIMITY_RANGE) {
+                    if near != *serial
+                        && let Ok(Some(mind)) = world.mind(near)
                         && matches!(mind.tier, MindTier::Notable | MindTier::Prominent)
                     {
                         self.enqueue_wake(near, WakeReason::NearbyMove, *serial, tick);
@@ -421,8 +420,8 @@ impl MindScheduler {
                             self.enqueue_wake(mind_serial, WakeReason::CrisisShift, *serial, tick);
                         }
                         MindTier::Notable | MindTier::Common if escalating => {
-                            if let Ok(snap) = world.mobile_snapshot(mind_serial)
-                                && snap.pos.chebyshev_distance(crisis.center) <= crisis.radius
+                            if let Some((_, at)) = world.entity_placement(mind_serial)
+                                && at.chebyshev_distance(crisis.center) <= crisis.radius
                             {
                                 self.enqueue_wake(
                                     mind_serial,

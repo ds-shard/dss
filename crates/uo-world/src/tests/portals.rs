@@ -196,7 +196,7 @@ pub(super) fn both_below(state: &mut ShardState, ann: Serial, bob: Serial) -> Re
 }
 
 /// Runs the tick on which the first floor expels everyone.
-async fn expel(state: &mut ShardState) -> Result<(), String> {
+pub(super) async fn expel(state: &mut ShardState) -> Result<(), String> {
     let (_, cycle) = state.world.active_cycle().ok_or("a cycle")?;
     state.tick = cycle.start_tick + uo_ecsr::FLOOR1_EXPULSION_TICKS - 1;
     state.run_tick(0.05).await;

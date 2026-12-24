@@ -745,3 +745,187 @@ async fn no_rift_opens_over_the_visitors_of_the_last() -> Result<(), String> {
     );
     Ok(())
 }
+
+/// Ann comes back into the game, as her client does. Returns where she stands.
+async fn comes_back(
+    state: &mut ShardState,
+    ann: Serial,
+) -> Result<Option<(Facet, Point3D)>, String> {
+    let back = run(state, GameCommand::LogIn { mobile: ann }).map(|_| Some(ann));
+    state.sessions.entry(ANN).or_default().account = Some(ANN.0);
+    state.enter_world(ANN, Ok(back?), 0).await;
+    let there = state.world.mobile_snapshot(ann);
+    Ok(there.ok().map(|m| (m.facet, m.pos)))
+}
+
+/// Whoever logged out in the citadel neither holds the monument for the others nor comes back
+/// shut in with the next guardian (issue #309), however it was when it left.
+#[tokio::test]
+async fn whoever_is_away_when_the_next_rift_opens_comes_back_by_the_monument() -> Result<(), String>
+{
+    let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    for left in ["well", "knocked out", "dead"] {
+        let (mut state, _rx, ann, bob, _) = offered().await?;
+        enter(&mut state, ann).await?;
+        slay(&mut state, ann).await?;
+        match left {
+            "knocked out" => {
+                let brute = GameCommand::SpawnCreature {
+                    name: "a brute".to_string(),
+                    body: 0x0190,
+                    hue: 0,
+                    facet: floor,
+                    at: CITADEL,
+                    home: CITADEL,
+                    range: 0,
+                    temper: uo_ecsr::Temper::Calm,
+                    stats: None,
+                };
+                let attacker = run(&mut state, brute)?.ok_or("a brute")?;
+                let blow = GameCommand::Strike {
+                    attacker,
+                    defender: ann,
+                    damage: 10_000,
+                };
+                run(&mut state, blow)?;
+                assert!(state.world.downed(ann).is_some());
+            }
+            "dead" => {
+                state.world.kill(ann).map_err(|e| e.to_string())?;
+            }
+            _ => {}
+        }
+        state.handle_disconnect(ANN).await;
+        assert_eq!(stands(&state, ann), Some(CITADEL));
+        give_stones(&mut state, bob)?;
+        state.hear_monument(bob, "offer").await;
+        assert!(open_rift(&state).is_some(), "{left}: she holds nobody up");
+        assert!(guardian(&state).is_some());
+
+        let there = comes_back(&mut state, ann).await?;
+        assert_eq!(there, Some((floor, FLOOR1_HOME)), "{left}");
+        assert_eq!(state.world.downed(ann).is_some(), left == "knocked out");
+        assert_eq!(state.world.dead(ann).is_some(), left == "dead");
+        state.run_tick(0.05).await;
+        replays(&state)?;
+    }
+    Ok(())
+}
+
+/// The offering moves everyone who is away, and with each the pets at its heels, which Bob sees
+/// come. A pet told to stay stays, as it does at a portal.
+#[tokio::test]
+async fn all_who_are_away_go_and_their_pets_with_them() -> Result<(), String> {
+    let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    let (mut state, mut rx, ann, bob, _) = offered().await?;
+    let cid = GameCommand::CreateCharacter {
+        account: 3,
+        slot: 0,
+        name: "Cid".to_string(),
+        look: None,
+    };
+    let cid = run(&mut state, cid)?.ok_or("a character")?;
+    let below = GameCommand::Teleport {
+        mobile: cid,
+        facet: floor,
+        to: CITADEL,
+    };
+    run(&mut state, below)?;
+    enter(&mut state, ann).await?;
+    let mut pets = Vec::new();
+    for (tamer, name) in [(ann, "Dusk"), (cid, "Dawn"), (ann, "Stays")] {
+        let horse = GameCommand::SpawnCreature {
+            name: name.to_string(),
+            body: 0x00C8,
+            hue: 0,
+            facet: floor,
+            at: CITADEL,
+            home: CITADEL,
+            range: 0,
+            temper: uo_ecsr::Temper::Calm,
+            stats: None,
+        };
+        let creature = run(&mut state, horse)?.ok_or("a horse")?;
+        run(&mut state, GameCommand::Tame { tamer, creature })?;
+        pets.push(creature);
+    }
+    let stay = GameCommand::OrderPet {
+        master: ann,
+        pet: pets[2],
+        order: uo_ecsr::PetOrder::Stay,
+    };
+    run(&mut state, stay)?;
+    slay(&mut state, ann).await?;
+    state.handle_disconnect(ANN).await;
+    give_stones(&mut state, bob)?;
+    sent(&mut rx);
+    state.hear_monument(bob, "offer").await;
+    assert!(open_rift(&state).is_some());
+    for (who, name) in [
+        (ann, "Ann"),
+        (cid, "Cid"),
+        (pets[0], "Dusk"),
+        (pets[1], "Dawn"),
+    ] {
+        assert_eq!(stands(&state, who), Some(FLOOR1_HOME), "{name}");
+    }
+    assert_eq!(stands(&state, pets[2]), Some(CITADEL), "Stays");
+    let shown: BTreeSet<Serial> = sent(&mut rx)
+        .into_iter()
+        .filter_map(|(to, packet)| match packet {
+            ServerPacket::MobileIncoming { serial, .. } if to == BOB => Some(serial),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shown, BTreeSet::from([pets[0], pets[1]]), "Bob sees them");
+    state.run_tick(0.05).await;
+    replays(&state)
+}
+
+/// Until then she comes back where she left: to the fight while her rift is open, and to its way
+/// out once the Castellan fell without her.
+#[tokio::test]
+async fn whoever_is_away_comes_back_to_its_own_rift() -> Result<(), String> {
+    let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    let (mut state, _rx, ann, bob, _) = offered().await?;
+    enter(&mut state, ann).await?;
+    state.handle_disconnect(ANN).await;
+    give_stones(&mut state, bob)?;
+    let rift = open_rift(&state);
+    state.hear_monument(bob, "offer").await;
+    assert_eq!(open_rift(&state), rift, "one rift at a time");
+    let there = comes_back(&mut state, ann).await?;
+    assert_eq!(there, Some((floor, CITADEL)));
+
+    state.handle_disconnect(ANN).await;
+    slay(&mut state, bob).await?;
+    let there = comes_back(&mut state, ann).await?;
+    assert_eq!(there, Some((floor, CITADEL)));
+    let ends = way_out(&state).ok_or("a way out")?;
+    let exit_at = lies(&state, ends.inside).ok_or("its end in the citadel")?;
+    step_onto(&mut state, ANN, ann, exit_at).await?;
+    assert_eq!(stands(&state, ann), Some(FLOOR1_HOME));
+    Ok(())
+}
+
+/// The floor's end takes those who are away too: they come back on the plaza, whether or not
+/// the next cycle began.
+#[tokio::test]
+async fn whoever_is_away_when_the_floor_closes_comes_back_on_the_plaza() -> Result<(), String> {
+    for ticks in [1, 3] {
+        let (mut state, _rx, ann, _, _) = offered().await?;
+        enter(&mut state, ann).await?;
+        state.handle_disconnect(ANN).await;
+        let (_, cycle) = state.world.active_cycle().ok_or("a cycle")?;
+        state.tick = cycle.floor1_expulsion_tick - 1;
+        for _ in 0..ticks {
+            state.run_tick(0.05).await;
+        }
+        let next = state.world.active_cycle().map(|(_, cycle)| cycle.cycle_id);
+        assert_eq!(next, (ticks > 1).then_some(cycle.cycle_id + 1));
+        let plaza = state.config.labyrinth.ok_or("a plaza")?;
+        let there = comes_back(&mut state, ann).await?;
+        assert_eq!(there, Some((plaza.facet, plaza.blue_at)));
+    }
+    Ok(())
+}

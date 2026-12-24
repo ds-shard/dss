@@ -154,9 +154,18 @@ impl ShardState {
         self.send_packet(session, packet).await;
     }
 
-    /// `0x09`: the name of a mobile in view, over its head, in its notoriety color.
+    /// `0x09`: the name of a mobile in view, over its head, in its notoriety color, or of an
+    /// item the player sees ([`Self::sees_item`]), in the color of the innocent.
     pub(crate) async fn handle_single_click(&mut self, session: SessionId, serial: Serial) {
-        let Some((_, seen)) = self.visible_to(session, serial) else {
+        let seen = if serial.is_item() {
+            let name = self.world.entity_name(serial);
+            name.filter(|_| self.sees_item(session, serial))
+                .map(|name| (self.world.item_graphic(serial).unwrap_or(0), name))
+        } else {
+            self.visible_to(session, serial)
+                .map(|(_, seen)| (seen.body, seen.name))
+        };
+        let Some((graphic, name)) = seen else {
             debug!(?session, %serial, "0x09 click on nothing in view ignored");
             return;
         };
@@ -164,15 +173,15 @@ impl ShardState {
             session,
             ServerPacket::UnicodeMessage {
                 serial,
-                graphic: seen.body,
+                graphic,
                 msg_type: LABEL_MESSAGE,
                 hue: notoriety_hue(
                     self.notoriety_for(self.session_to_serial.get(&session).copied(), serial),
                 ),
                 font: 3,
                 lang: "ENU".to_string(),
-                name: seen.name.clone(),
-                text: seen.name,
+                name: name.clone(),
+                text: name,
             },
         )
         .await;

@@ -146,6 +146,12 @@ impl Trades {
             .map(|side| side.mobile)
     }
 
+    /// Whether `item` lies in the window of the trade `mobile` is in, whoever offers it.
+    pub(crate) fn shows(&self, mobile: Serial, item: Serial) -> bool {
+        let trade = self.of(mobile).and_then(|(id, _)| self.open.get(&id));
+        trade.is_some_and(|trade| trade.sides.iter().any(|s| s.offers.contains_key(&item)))
+    }
+
     fn open(&mut self, first: Serial, second: Serial) -> u32 {
         let mut id = self.next;
         while self.open.contains_key(&id) {
