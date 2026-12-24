@@ -27,7 +27,7 @@ use uo_types::{Facet, Point3D, Serial};
 
 use crate::bestiary::Page;
 use crate::creatures::{self, CreatureSpawn, MAX_SPAWNS_PER_TICK};
-use crate::floor1::{ESSENCE_FADE_TICKS, FLOOR1_HOME};
+use crate::floor1::{ESSENCE_FADE_TICKS, FLOOR1_HOME, fighting};
 use crate::items::ItemType;
 use crate::loot::Loot;
 use crate::npcs;
@@ -95,6 +95,7 @@ pub(crate) fn citadel_rules(facet: Facet) -> [CreatureSpawn; 2] {
                 hits,
                 [str_val, dex_val, int_val]: [u16; 3],
                 (min, max),
+                skills: [u16; 2],
                 loot: Vec<Loot>| {
         CreatureSpawn {
             name: name.to_string(),
@@ -114,7 +115,7 @@ pub(crate) fn citadel_rules(facet: Facet) -> [CreatureSpawn; 2] {
                     int_val,
                 },
                 damage: DamageRange { min, max },
-                skills: Vec::new(),
+                skills: fighting(skills),
             }),
             poison: None,
         }
@@ -127,6 +128,7 @@ pub(crate) fn citadel_rules(facet: Facet) -> [CreatureSpawn; 2] {
             80,
             [60, 50, 20],
             (6, 12),
+            [70, 70],
             Vec::new(),
         ),
         rule(
@@ -136,6 +138,7 @@ pub(crate) fn citadel_rules(facet: Facet) -> [CreatureSpawn; 2] {
             600,
             [200, 90, 90],
             (18, 30),
+            [95, 95],
             vec![Loot {
                 item_type: MITHRIL_ORE.to_string(),
                 chance: 100,

@@ -37,6 +37,7 @@ use crate::bestiary::Page;
 use crate::cavern::{self, Chamber};
 use crate::config::ShardConfig;
 use crate::creatures::{self, CreatureSpawn, MAX_SPAWNS_PER_TICK, mix};
+use crate::gains;
 use crate::loot::Loot;
 use crate::metal_tiers::{MetalTier, ore_type_for};
 use crate::state::ShardState;
@@ -233,6 +234,9 @@ struct Species {
     hits: u16,
     stats: [u16; 3],
     damage: [u16; 2],
+    /// Wrestling and Tactics, in points: ModernUO's for the creature closest to it (a skeleton,
+    /// a zombie, a ghoul, a dire wolf), and a master's for the guardian.
+    fighting: [u16; 2],
     essence: &'static str,
     grade: u8,
     color: EssenceColor,
@@ -257,6 +261,7 @@ const SPECIES: [Species; 5] = [
         hits: 40,
         stats: [40, 30, 15],
         damage: [3, 7],
+        fighting: [50, 50],
         essence: "Essence_Goblin_Green",
         grade: 9,
         color: EssenceColor::Green,
@@ -276,6 +281,7 @@ const SPECIES: [Species; 5] = [
         hits: 25,
         stats: [20, 40, 30],
         damage: [2, 5],
+        fighting: [35, 35],
         essence: "Essence_Gnome_Yellow",
         grade: 9,
         color: EssenceColor::Yellow,
@@ -295,6 +301,7 @@ const SPECIES: [Species; 5] = [
         hits: 60,
         stats: [55, 25, 10],
         damage: [5, 10],
+        fighting: [55, 55],
         essence: "Essence_Ghoul_Black",
         grade: 9,
         color: EssenceColor::Black,
@@ -314,6 +321,7 @@ const SPECIES: [Species; 5] = [
         hits: 70,
         stats: [60, 70, 20],
         damage: [6, 12],
+        fighting: [70, 60],
         essence: "Essence_BladeWolf_White",
         grade: 9,
         color: EssenceColor::White,
@@ -333,6 +341,7 @@ const SPECIES: [Species; 5] = [
         hits: 400,
         stats: [150, 80, 80],
         damage: [15, 25],
+        fighting: [90, 90],
         essence: "Essence_Deathfiend_Red",
         grade: 8,
         color: EssenceColor::Red,
@@ -436,6 +445,15 @@ pub(crate) fn creatures() -> Vec<CreatureSpawn> {
         .collect()
 }
 
+/// The skills of a creature that fights with `wrestling` and `tactics`, in points: how often it
+/// lands a blow or dodges one, and how hard it strikes (RFC-0023 §5).
+pub(crate) fn fighting([wrestling, tactics]: [u16; 2]) -> Vec<(u16, u16)> {
+    vec![
+        (gains::TACTICS, tactics * 10),
+        (gains::WRESTLING, wrestling * 10),
+    ]
+}
+
 /// The spawn rule of `count` of `species` that live in `chamber`.
 fn rule(species: &Species, chamber: Chamber, count: u16) -> CreatureSpawn {
     CreatureSpawn {
@@ -467,7 +485,7 @@ fn rule(species: &Species, chamber: Chamber, count: u16) -> CreatureSpawn {
                 min: species.damage[0],
                 max: species.damage[1],
             },
-            skills: Vec::new(),
+            skills: fighting(species.fighting),
         }),
         poison: None,
     }
