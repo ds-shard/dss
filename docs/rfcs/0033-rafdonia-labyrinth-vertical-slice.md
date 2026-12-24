@@ -4,7 +4,7 @@
 
 * **Amends:** [RFC-0009](0009-terrain-cells-biomes.md) §3 (células de 8×8 em Rafdonia), [RFC-0023](0023-combat-and-death.md) §6 e §8 (3 cargas de desmaio e morte permanente no lugar de fantasmas ressuscitados em Ankh; Pedras e essências como saque), [RFC-0024](0024-a-world-to-walk.md) §1, §2, §5 e §6 (Rafdonia e os andares do Labirinto no lugar de Felucca e Trammel; o relógio e a luz do Labirinto; portais Azul, Vermelho e de descida), [RFC-0025](0025-gold-stacks-weight-bank.md) §3 (Pedras Mágicas como moeda; cofres físicos além do banco), [RFC-0026](0026-people-and-vendors.md) §5 (sem fantasmas, o Sacerdote do Templo recupera cargas de desmaio), [RFC-0027](0027-notoriety-and-guards.md) §3 e §5 (guardas e notoriedade automática só em Rafdonia)
 
-* **Amended by:** [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §1 e §8 (andares 1–5 usam manifesto declarativo + síntese determinística + regeneração cíclica; Rafdonia e andares 6+ regeneram continuamente), [RFC-0042](0042-the-only-client-is-dss-client.md) (§1: como o corte visual cinza é enviado), [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §1 e §3 a §6 (§3.3 e §6: o preço de tirar uma essência, toda queda é desmaio, o ferreiro que conserta, criaturas do andar só no início do ciclo e o portal de saída da cidadela), [RFC-0044](0044-tier-ore-in-veins-and-bodies.md) §2 a §5 (§3.3: veios de minério que vêm com o ciclo e minério no saque)
+* **Amended by:** [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §1 e §8 (andares 1–5 usam manifesto declarativo + síntese determinística + regeneração cíclica; Rafdonia e andares 6+ regeneram continuamente), [RFC-0042](0042-the-only-client-is-dss-client.md) (§1: como o corte visual cinza é enviado), [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §1 e §3 a §6 (§3.3 e §6: o preço de tirar uma essência, toda queda é desmaio, o ferreiro que conserta, criaturas do andar só no início do ciclo e o portal de saída da cidadela), [RFC-0044](0044-tier-ore-in-veins-and-bodies.md) §2 a §5 (§3.3: veios de minério que vêm com o ciclo e minério no saque), [RFC-0045](0045-labyrinth-floor-size-nests-and-exits.md) §2.2 (do 1º andar só se sai descendo ou na expulsão) e §3.3 (as criaturas nascem em ninhos, não em volta de um ponto)
 
 * **Owner:** `uo-ecsr` (componentes D&S, queries cacheadas, observers, `CommandQueue`), `uo-world` (ciclo de portais, desmaio/permadeath, planners síncronos, refatoração de módulos), `uo-db` (novos `CommandKind`s, leitura forense via Pedra-Fragmento), `uo-data` (ilha de Rafdonia + borda de miasma), `uo-protocol` (`0x3F` UltimaLive, filtro cinza/iluminação)
 
@@ -78,6 +78,8 @@ Seja $x$ o tick de abertura do ciclo na Praça Dimensional (`cycle_start_tick = 
 | **Expulsão do 1º Andar** | $x + 120\text{ min}$ | `144.000` | 1º andar fecha e expulsa todos para Rafdonia | Quem desceu ao 2º andar continua lá (até $x + 180\text{ min}$); quem morreu deixa corpo/itens perdidos no reset do 1º andar. | 
 
 *Regra de descida:* o tempo de expulsão de todos os andares é **ancorado no início do ciclo** (`cycle_start_tick`), igual para todos, não importa quando cada personagem desceu (1º andar: `x + 2h00`, 2º andar: `x + 3h00`, 3º andar: `x + 4h30`; andares 4+ exigem zonas de acampamento seguro para logout entre sessões). A entrada de cada personagem registra `CycleEntry { cycle_id, portal: PortalKind::Blue | PortalKind::Red, entered_tick }`, permitindo que o `Chronicler` e as mentes distingam pioneiros azuis de retardatários/caçadores vermelhos.
+
+> Amended by [RFC-0045](0045-labyrinth-floor-size-nests-and-exits.md) §4: antes da expulsão, a única saída do 1º andar é descer ao 2º. Nenhum portal leva do Labirinto de volta a Rafdonia.
 
 ### 3. Modelo ECRS (`uo-ecsr`): Componentes, Relações e Comandos
 
@@ -186,6 +188,8 @@ pub struct FragmentStone {
 * **Forense e Impostos:** `InspectFragmentStone { mobile, stone, target_tick, radius }` (gera projeção somente-leitura para a sessão a partir de `uo-db`, consumindo 1 carga da pedra), `AssessAnnualTax { polity, resident, amount }`, `PayTax { resident, polity, amount }`.
 
 #### 3.3 Números Provisórios (2026-12-20)
+
+> Amended by [RFC-0045](0045-labyrinth-floor-size-nests-and-exits.md) §3: as criaturas do 1º andar nascem em ninhos espalhados pela caverna, 229 ao todo. A lista abaixo descreve o que o código faz até o manifesto ser montado no shard.
 
 Clara pediu números provisórios para destravar o 1º andar. Os valores abaixo são só para jogar e testar, e ficam todos em `crates/uo-world/src/floor1.rs`, que é o único lugar a mudar:
 

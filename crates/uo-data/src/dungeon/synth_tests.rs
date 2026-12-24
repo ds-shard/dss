@@ -305,6 +305,19 @@ fn deterministic_and_request_order_independent() -> Result<(), Box<dyn std::erro
 }
 
 #[test]
+fn rect_index_samples_every_tile_like_the_full_scan() -> Result<(), Box<dyn std::error::Error>> {
+    let manifest = DungeonManifest::from_toml(CONNECTED_FLOOR_TOML)?;
+    let dungeon = synthesize(&manifest, 7, &CycleEchoSummary::default())?;
+    let index = RectIndex::new(&dungeon.rects, dungeon.width, dungeon.height);
+    for y in 0..dungeon.height {
+        for x in 0..dungeon.width {
+            assert_eq!(index.sample(x, y), dungeon.sample_tile(x, y), "({x}, {y})");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn seed_and_echo_reshape_corridors_while_preserving_anchor_spaces()
 -> Result<(), Box<dyn std::error::Error>> {
     let manifest = DungeonManifest::from_toml(CONNECTED_FLOOR_TOML)?;

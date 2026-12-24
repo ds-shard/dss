@@ -1469,6 +1469,41 @@ impl BitGrid {
     }
 }
 
+/// Tiles per side of a [`RectIndex`] cell.
+const RECT_INDEX_CELL: usize = 64;
+
+/// The carved rects that touch each 64×64-tile cell, in carving order, so sampling a tile reads
+/// a handful of rects instead of the whole floor's. Same answers as [`sample_from_rects`].
+struct RectIndex<'a> {
+    columns: usize,
+    cells: Vec<Vec<&'a CarvedRect>>,
+}
+
+impl<'a> RectIndex<'a> {
+    fn new(rects: &'a [CarvedRect], width: u16, height: u16) -> Self {
+        let columns = usize::from(width).div_ceil(RECT_INDEX_CELL);
+        let rows = usize::from(height).div_ceil(RECT_INDEX_CELL);
+        let mut cells = vec![Vec::new(); columns * rows];
+        for rect in rects {
+            let last_column = (usize::from(rect.x1) / RECT_INDEX_CELL).min(columns - 1);
+            let last_row = (usize::from(rect.y1) / RECT_INDEX_CELL).min(rows - 1);
+            for row in usize::from(rect.y0) / RECT_INDEX_CELL..=last_row {
+                for column in usize::from(rect.x0) / RECT_INDEX_CELL..=last_column {
+                    cells[row * columns + column].push(rect);
+                }
+            }
+        }
+        Self { columns, cells }
+    }
+
+    /// Samples a tile inside the floor.
+    fn sample(&self, x: u16, y: u16) -> Option<CellSample> {
+        let cell =
+            usize::from(y) / RECT_INDEX_CELL * self.columns + usize::from(x) / RECT_INDEX_CELL;
+        sample_from_refs(&self.cells[cell], x, y)
+    }
+}
+
 /// Runs 4-connected BFS over walkable carved tiles starting at `start`, enforcing
 /// `|z_next - z_cur| <= MAX_STEP_HEIGHT` on every transition.
 ///
@@ -1480,8 +1515,14 @@ fn bfs_walkable(
     height: u16,
     start: (u16, u16),
 ) -> (BitGrid, Option<SynthError>) {
+    let index = RectIndex::new(rects, width, height);
     let mut visited = BitGrid::new(usize::from(width), usize::from(height));
-    let Some(start_cell) = sample_floor(rects, levelled, start.0, start.1) else {
+    let sample = |x, y| {
+        index
+            .sample(x, y)
+            .map(|cell| at_levelled_height(cell, levelled, (x, y)))
+    };
+    let Some(start_cell) = sample(start.0, start.1) else {
         return (visited, None);
     };
     if !start_cell.kind.is_walkable() {
@@ -1505,7 +1546,7 @@ fn bfs_walkable(
             if visited.contains(nx, ny) {
                 continue;
             }
-            let Some(next) = sample_floor(rects, levelled, nx, ny) else {
+            let Some(next) = sample(nx, ny) else {
                 continue;
             };
             if !next.kind.is_walkable() {
