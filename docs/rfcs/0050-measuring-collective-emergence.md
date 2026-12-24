@@ -101,7 +101,7 @@ A comparação precisa de pelo menos cinco passantes por membro. Com menos, o re
 
 1. **A medida nunca escreve** no banco nem no mundo.
 2. **O mesmo banco e a mesma semente dão o mesmo relatório.**
-3. **Grupos de desconhecidos não viram coletivos:** entre grupos simulados sem ligação, no máximo 5% saem do veredito "soma".
+3. **Desconhecidos não viram coletivos:** depois das duas comparações, no máximo 5% dos grupos simulados sem ligação entre si terminam em "uníssono" ou "complementar", vivam ou não a mesma crise. "Soma" e "mesma causa" são as respostas certas para eles.
 4. **Falta de dados tem nome próprio** e nunca vira "soma".
 
 ## Verification
