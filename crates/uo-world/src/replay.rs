@@ -23,12 +23,15 @@
 
 use std::fmt;
 use std::io;
+use std::sync::Arc;
 
+use uo_data::ClientData;
 use uo_db::{HistoryReplay, LoggedCommand, LoggedFact, LoggedOp, ReplaySource, WorldDb};
-use uo_ecsr::{CommandRejection, EcsrWorld, Fact, WorldSnapshot};
+use uo_ecsr::{CommandRejection, EcsrWorld, Fact, GameCommand, WorldSnapshot};
 use uo_types::Serial;
 
 use crate::command::{self, CommandRules};
+use crate::floor1;
 use crate::{boot::invalid_data, config::ShardConfig, state::SessionMobiles};
 
 /// What a command replay found.
@@ -269,6 +272,7 @@ fn replay_checking(
         .map_err(|e| format!("restore checkpoint {}: {e}", source.checkpoint.id))?;
     world.set_fact_recording(true);
     let mut replay = Replay {
+        land: floor1::land_of(&world, rules.terrain).map_err(|e| e.to_string())?,
         world,
         checkpoint: &source.snapshot,
         rules,
@@ -311,6 +315,8 @@ fn replay_checking(
 }
 
 struct Replay<'a> {
+    /// The land once it is no longer the one in `rules`: each cycle has a first floor of its own.
+    land: Option<Arc<ClientData>>,
     world: EcsrWorld,
     checkpoint: &'a WorldSnapshot,
     rules: CommandRules<'a>,
@@ -354,6 +360,7 @@ impl Replay<'_> {
         }
 
         let cmd_rules = CommandRules {
+            terrain: self.land.as_deref().or(self.rules.terrain),
             tick: logged.tick,
             ..self.rules
         };
@@ -373,6 +380,10 @@ impl Replay<'_> {
             ));
         }
         compare_facts(logged, caused, &replayed)?;
+        if matches!(record.command, GameCommand::StartLabyrinthCycle { .. }) && result.is_ok() {
+            self.land = floor1::land_of(&self.world, self.rules.terrain)
+                .map_err(|err| diverged_at_command(logged, err.to_string()))?;
+        }
         self.report.commands += 1;
         self.report.facts += caused.len();
         Ok(())

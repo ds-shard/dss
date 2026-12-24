@@ -44,6 +44,7 @@ async fn the_clock_expels_the_first_floor_and_ends_the_cycle() -> Result<(), Str
             plaza,
             blue_at,
             red_at: Point3D::new(at.x + 3, at.y, at.z),
+            floor1_seed: 0,
         },
     )?;
     let blue = state

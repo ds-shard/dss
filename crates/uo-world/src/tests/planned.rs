@@ -56,6 +56,7 @@ async fn planned_wakes_and_portal_ticks_are_logged_and_replay() -> Result<(), St
             plaza: Facet::Felucca,
             blue_at: Point3D::new(at.x + 1, at.y, at.z),
             red_at: Point3D::new(at.x + 3, at.y, at.z),
+            floor1_seed: 0,
         },
     )?;
     for _ in 0..4 {

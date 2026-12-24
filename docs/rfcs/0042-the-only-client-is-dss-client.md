@@ -2,6 +2,7 @@
 
 - **Status:** Accepted (2026-12-22)
 - **Amends:** [RFC-0036](0036-clients-served.md) §4 (ClassicUO and its forks are no longer kept playable), [RFC-0017](0017-shard-client.md) §1, §5 and invariant 2 (one client in place of two tracks and the vanilla clients), [RFC-0010](0010-server-driven-ui-and-client-fork.md) §1 and invariant 4 (no compatibility floor for other clients), [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1 (how the miasma's grey is sent)
+- **Amended by:** [RFC-0047](0047-headless-client-core-and-dynamapper-renderer.md) §1 e §4 (caminho incremental de evolução do `dss-client` sem descartar o que já existe)
 - **Owner:** the root `AGENTS.md` (Target Client)
 - **Depends on:** RFC-0017 §3 (capability bits), RFC-0036 §1 to §3 (oldest version, encryption, refusal)
 

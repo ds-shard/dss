@@ -798,6 +798,7 @@ impl EcsrWorld {
                 cause_serial: cause,
             }),
         );
+        self.mourn(mobile);
     }
 
     /// A mobile that can act: alive, not a ghost, not down, not dead for good.

@@ -6,10 +6,11 @@ use uo_types::Facet;
 
 use super::{CommandKind, CommandRecord, OpContext, RESULT_OK, UnitsTakenJson, parse_payload};
 use crate::error::DbError;
-use crate::mapping::{PointJson, parse_serial};
+use crate::mapping::{PointJson, is_zero, parse_serial};
 
-/// `{"cycle_id": 1, "plaza": 0, "blue_at": {..}, "red_at": {..}, "result": "ok"}`; facets
-/// by id, as `Teleport` stores them.
+/// `{"cycle_id": 1, "plaza": 0, "blue_at": {..}, "red_at": {..}, "floor1_seed": 7, "result":
+/// "ok"}`; facets by id, as `Teleport` stores them. Without a seed the floor is as the shard
+/// opened it.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StartLabyrinthCycleJson {
@@ -17,6 +18,8 @@ struct StartLabyrinthCycleJson {
     plaza: u8,
     blue_at: PointJson,
     red_at: PointJson,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    floor1_seed: u64,
     result: String,
 }
 
@@ -95,11 +98,13 @@ pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Resul
             plaza,
             blue_at,
             red_at,
+            floor1_seed,
         } => serde_json::to_vec(&StartLabyrinthCycleJson {
             cycle_id: *cycle_id,
             plaza: plaza.id(),
             blue_at: (*blue_at).into(),
             red_at: (*red_at).into(),
+            floor1_seed: *floor1_seed,
             result,
         }),
         GameCommand::SetPortalState { portal, open } => serde_json::to_vec(&SetPortalStateJson {
@@ -192,6 +197,7 @@ pub(super) fn decode(
                 plaza: facet(json.plaza)?,
                 blue_at: json.blue_at.into(),
                 red_at: json.red_at.into(),
+                floor1_seed: json.floor1_seed,
             };
             (command, json.result)
         }

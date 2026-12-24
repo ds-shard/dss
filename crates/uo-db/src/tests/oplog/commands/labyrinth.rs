@@ -15,6 +15,7 @@ pub(super) fn cases() -> Vec<Case> {
                     plaza: Facet::Felucca,
                     blue_at: Point3D::new(3584, 2048, 0),
                     red_at: Point3D::new(3588, 2048, 0),
+                    floor1_seed: 0,
                 },
                 Ok(()),
             ),
@@ -22,6 +23,24 @@ pub(super) fn cases() -> Vec<Case> {
             payload: concat!(
                 r#"{"cycle_id":1,"plaza":0,"blue_at":{"x":3584,"y":2048,"z":0},"#,
                 r#""red_at":{"x":3588,"y":2048,"z":0},"result":"ok"}"#
+            ),
+        },
+        Case {
+            record: record(
+                GameCommand::StartLabyrinthCycle {
+                    cycle_id: 2,
+                    plaza: Facet::Felucca,
+                    blue_at: Point3D::new(3584, 2048, 0),
+                    red_at: Point3D::new(3588, 2048, 0),
+                    floor1_seed: u64::MAX,
+                },
+                Ok(()),
+            ),
+            kind: 310,
+            payload: concat!(
+                r#"{"cycle_id":2,"plaza":0,"blue_at":{"x":3584,"y":2048,"z":0},"#,
+                r#""red_at":{"x":3588,"y":2048,"z":0},"#,
+                r#""floor1_seed":18446744073709551615,"result":"ok"}"#
             ),
         },
         Case {
