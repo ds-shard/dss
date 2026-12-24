@@ -29,8 +29,8 @@ dimensions = [2048, 2048]
 # A space whose `owner_tag` names a species is one of its nests (RFC-0045 §3). Landings,
 # crystal galleries and lakes have no owner: nothing spawns there.
 #
-# Elevations stay within [-2, 0] (total span == MAX_STEP_HEIGHT = 2) so crossing corridors
-# can never create an unwalkable Z cliff under any cycle seed.
+# Elevations stay within [-2, 0], one step from top to bottom. The generator would allow more:
+# it ramps tunnels that cross at different heights into each other.
 # ---------------------------------------------------------------------------
 
 [spaces.nw_landing]

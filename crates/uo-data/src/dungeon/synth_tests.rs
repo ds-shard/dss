@@ -5,6 +5,10 @@ use uo_types::{Direction, Facet};
 
 use super::*;
 use crate::client::ClientData;
+use crate::dungeon::carving::{RampAxis, sample_from_rects};
+use crate::dungeon::corridors::{CorridorAxis, build_z_corridor, clashes_existing_elevation};
+use crate::dungeon::manifest::MAX_NARROW_WIDTH;
+use crate::dungeon::reach::RectIndex;
 use crate::physics::StepOutcome;
 use crate::testdata::{StaticDef, TileDataLayout, tiledata_image};
 use crate::tiledata::TileFlags;
