@@ -700,8 +700,8 @@ async fn a_click_names_a_corpse_and_an_item_on_the_ground_in_view() -> Result<()
 }
 
 /// A click names what the player carries, what lies in a container it has open and what
-/// somebody in sight wears; never what is in a closed container, in a closed bank box or on
-/// somebody hidden.
+/// somebody in sight wears; never what is in a closed container, in a closed bank box, on
+/// somebody hidden or out of sight, or on somebody else's cursor.
 #[tokio::test]
 async fn a_click_names_only_the_items_the_player_can_see() -> Result<(), String> {
     let (mut state, mut rx, ann, bob) = portals::plaza().await?;
@@ -781,12 +781,35 @@ async fn a_click_names_only_the_items_the_player_can_see() -> Result<(), String>
     )?;
     check(&mut state, carried, Some("apple"), "she hides herself").await;
 
-    // She walks off: the pouch stays open on the shard's side, and out of her reach.
-    let away = Point3D::new(me.pos.x + 5, me.pos.y, me.pos.z);
-    state
-        .world
-        .set_mobile_position(ann, me.facet, away)
-        .map_err(|e| e.to_string())?;
-    check(&mut state, inside, None, "in a pouch she left behind").await;
+    // She walks off: her client shuts the pouch past three tiles.
+    let go = |state: &mut ShardState, who, steps: u16| {
+        let to = Point3D::new(me.pos.x + steps, me.pos.y, me.pos.z);
+        let moved = state.world.set_mobile_position(who, me.facet, to);
+        moved.map_err(|e| e.to_string())
+    };
+    for (steps, name) in [(3, Some("plum")), (4, None)] {
+        go(&mut state, ann, steps)?;
+        let when = format!("in the pouch, {steps} tiles away");
+        check(&mut state, inside, name, &when).await;
+        // Nor is she shown what is put in it from there on.
+        let put = trade::put_in(&mut state, chest, "Fig", 0x09D2, 1)?;
+        state.show_in_container(chest, put).await;
+        let open = &state.sessions[&portals::ANN].open_containers;
+        assert_eq!(open.contains(&chest), name.is_some(), "{when}");
+    }
+
+    // Bob is seen again, first out of sight and then with the shirt on his cursor.
+    portals::run(&mut state, GameCommand::Reveal { mobile: bob })?;
+    go(&mut state, bob, 4 + DEFAULT_AOI_RANGE + 1)?;
+    check(&mut state, shirt, None, "Bob's shirt, out of sight").await;
+    go(&mut state, bob, 4)?;
+    check(&mut state, shirt, Some(&shirt_name), "Bob is back").await;
+    let lift = GameCommand::LiftItem {
+        mobile: bob,
+        item: shirt,
+        amount: None,
+    };
+    portals::run(&mut state, lift)?;
+    check(&mut state, shirt, None, "the shirt on Bob's cursor").await;
     Ok(())
 }

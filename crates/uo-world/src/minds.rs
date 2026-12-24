@@ -7,6 +7,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use crate::command::CommandRules;
 use crate::state::ShardState;
 use uo_ecsr::{
     CausalRecord, ClaimControl, Collective, Crisis, CrisisStage, EcsrWorld, Fact, GameCommand,
@@ -727,13 +728,15 @@ impl MindScheduler {
 
     /// Dispatches up to `max_dispatches` coalesced wake entries, prioritized by tier
     /// (`Slow` / `Prominent` first, deterministic tie-breaking by `newest_tick` then `Serial`),
-    /// returning [`GameCommand::MindAct`] commands to execute at the tick boundary.
+    /// returning [`GameCommand::MindAct`] commands to execute at the tick boundary. `open_ways`
+    /// tells each mind where its body can walk ([`ObservationDigest::open_ways`]).
     pub fn dispatch_due(
         &mut self,
         world: &EcsrWorld,
         tick: u64,
         provider: &mut dyn MindProvider,
         max_dispatches: usize,
+        open_ways: &dyn Fn(Serial) -> [bool; 8],
     ) -> Vec<GameCommand> {
         if self.queue.is_empty() || max_dispatches == 0 {
             return Vec::new();
@@ -764,9 +767,15 @@ impl MindScheduler {
             let Some(entry) = self.queue.remove(&serial) else {
                 continue;
             };
-            let Some(digest) =
-                ObservationDigest::from_world(world, serial, &entry, &self.recent_facts, tick)
-            else {
+            let ways = open_ways(serial);
+            let Some(digest) = ObservationDigest::from_world(
+                world,
+                serial,
+                &entry,
+                &self.recent_facts,
+                tick,
+                ways,
+            ) else {
                 continue;
             };
             self.metrics.coalesced_dispatches = self.metrics.coalesced_dispatches.saturating_add(1);
@@ -898,6 +907,8 @@ pub struct DigestMobile {
     pub pos: Point3D,
     /// Whether this mobile is a `Prominent` protagonist.
     pub prominent: bool,
+    /// Whether it has a [`Mind`] at all: only who has one has renown.
+    pub minded: bool,
 }
 
 /// Summary of nearby ground item perceived in [`ObservationDigest`].
@@ -981,6 +992,9 @@ pub struct ObservationDigest {
     pub facet: Option<Facet>,
     /// Current tile position, if positioned.
     pub pos: Option<Point3D>,
+    /// Which steps its body can take, in the order of [`Direction::ALL`]: none while it is held
+    /// or lies knocked out, and none into a wall.
+    pub open_ways: [bool; 8],
     /// Accumulated renown.
     pub renown: u32,
     /// Remaining window budget on the component.
@@ -1020,6 +1034,7 @@ impl ObservationDigest {
         wake: &WakeEntry,
         recent_facts: &VecDeque<FactNote>,
         tick: u64,
+        open_ways: [bool; 8],
     ) -> Option<Self> {
         let mind = world.mind(actor).ok().flatten()?;
         let name = world
@@ -1067,16 +1082,13 @@ impl ObservationDigest {
                 .take(12)
             {
                 if let Ok(snap) = world.mobile_snapshot(other) {
-                    let prominent = world
-                        .mind(other)
-                        .ok()
-                        .flatten()
-                        .is_some_and(|m| m.tier == MindTier::Prominent);
+                    let mind = world.mind(other).ok().flatten();
                     nearby_mobiles.push(DigestMobile {
                         serial: other,
                         name: snap.name,
                         pos: snap.pos,
-                        prominent,
+                        prominent: mind.is_some_and(|m| m.tier == MindTier::Prominent),
+                        minded: mind.is_some(),
                     });
                     if let Ok(entangled) = world.entangled_entities(other) {
                         spirit_candidates.extend(entangled);
@@ -1232,6 +1244,7 @@ impl ObservationDigest {
             tier: mind.tier,
             facet,
             pos,
+            open_ways,
             renown: mind.renown,
             budget_remaining: mind.budget_remaining,
             wake_counts: wake.counts,
@@ -1251,6 +1264,11 @@ impl ObservationDigest {
         Some(digest)
     }
 
+    /// Whether the body can take a step towards `direction`.
+    fn can_step(&self, direction: Direction) -> bool {
+        self.open_ways[direction as usize]
+    }
+
     /// Deterministic 64-bit FNV-1a hash of the digest state.
     fn compute_hash(&self) -> u64 {
         let mut h = FnvHasher::new();
@@ -1261,6 +1279,9 @@ impl ObservationDigest {
             h.write_u16(pos.x);
             h.write_u16(pos.y);
             h.write_i8(pos.z);
+        }
+        for open in self.open_ways {
+            h.write_u16(u16::from(open));
         }
         h.write_u32(self.renown);
         for &count in &self.wake_counts {
@@ -1273,6 +1294,7 @@ impl ObservationDigest {
             h.write_u32(m.serial.raw());
             h.write_u16(m.pos.x);
             h.write_u16(m.pos.y);
+            h.write_u16(u16::from(m.minded));
         }
         for r in &self.relations {
             h.write_str(r.kind.as_str());
@@ -1342,6 +1364,10 @@ impl MindProvider for RulesProvider {
         decide_with_rules(digest, self.provider_name(), self.release_name())
     }
 }
+
+/// An action, the question it answers, the odds of each kind of action, and the decision told
+/// in a sentence and as the world sees it.
+type Choice = (MindAction, &'static str, Vec<(String, u16)>, String, String);
 
 fn decide_with_rules(
     digest: &ObservationDigest,
@@ -1430,8 +1456,14 @@ fn decide_with_rules(
             if let Some(&(crisis_serial, crisis)) = active_crisis
                 && let Some(pos) = digest.pos
             {
-                if pos.chebyshev_distance(crisis.center) > 2 {
-                    let dir = direction_toward(pos, crisis.center);
+                let dir = direction_toward(pos, crisis.center);
+                let far = pos.chebyshev_distance(crisis.center) > 2;
+                if far && !digest.can_step(dir) {
+                    decide_to_stay(
+                        digest,
+                        "How does the protagonist answer a crisis out of reach?",
+                    )
+                } else if far {
                     (
                         MindAction::StepToward {
                             direction: dir,
@@ -1614,19 +1646,26 @@ fn decide_with_rules(
                 && let Some(pos) = digest.pos
             {
                 let away = direction_toward(crisis.center, pos);
-                (
-                    MindAction::StepToward {
-                        direction: away,
-                        running: true,
-                    },
-                    "How does the townsfolk react to the extraordinary crisis?",
-                    vec![
-                        ("Proclaim".to_string(), 2000),
-                        ("StepToward".to_string(), 8000),
-                    ],
-                    format!("{} retreats {away:?} from crisis hazard", digest.name),
-                    format!("{} flees {away:?} shouting a warning!", digest.name),
-                )
+                if digest.can_step(away) {
+                    (
+                        MindAction::StepToward {
+                            direction: away,
+                            running: true,
+                        },
+                        "How does the townsfolk react to the extraordinary crisis?",
+                        vec![
+                            ("Proclaim".to_string(), 2000),
+                            ("StepToward".to_string(), 8000),
+                        ],
+                        format!("{} retreats {away:?} from crisis hazard", digest.name),
+                        format!("{} flees {away:?} shouting a warning!", digest.name),
+                    )
+                } else {
+                    decide_to_stay(
+                        digest,
+                        "How does the townsfolk answer a crisis with no way out?",
+                    )
+                }
             } else if digest.local_forensic_marks.miasma_residue > 0
                 || digest.mirror_echo.ruptured_count > 0
             {
@@ -1827,7 +1866,7 @@ impl MindProvider for CalibratedChoiceProvider {
 
         let (action, dist, summary, signifier) = match digest.tier {
             MindTier::Prominent => {
-                if let Some(ally) = digest.nearby_mobiles.first()
+                if let Some(ally) = digest.nearby_mobiles.iter().find(|m| m.minded)
                     && draw.is_multiple_of(3)
                 {
                     (
@@ -1927,6 +1966,19 @@ impl MindProvider for CalibratedChoiceProvider {
     }
 }
 
+/// What a mind does about a crisis when its body cannot take the step it wants.
+fn decide_to_stay(digest: &ObservationDigest, question: &'static str) -> Choice {
+    (
+        MindAction::Proclaim {
+            text: format!("{} calls for help!", digest.name),
+        },
+        question,
+        vec![("Proclaim".to_string(), 10000)],
+        format!("{} has no way to walk", digest.name),
+        format!("{} calls out and stays in place", digest.name),
+    )
+}
+
 /// Deterministic integer direction from `from` toward `to`.
 fn direction_toward(from: Point3D, to: Point3D) -> Direction {
     let dx = i32::from(to.x) - i32::from(from.x);
@@ -2022,11 +2074,18 @@ impl ShardState {
         }
 
         self.mind_scheduler.enqueue_cadence_wakes(&self.world, tick);
+        let rules = CommandRules {
+            terrain: self.config.terrain.as_deref(),
+            spawn: self.config.spawn,
+            tick,
+        };
+        let world = &self.world;
         let commands = self.mind_scheduler.dispatch_due(
-            &self.world,
+            world,
             tick,
             &mut self.mind_provider,
             self.mind_dispatch_per_tick,
+            &|mind| rules.open_ways(world, mind),
         );
         for cmd in commands {
             let moved_mobile = match &cmd {
@@ -2054,203 +2113,4 @@ impl ShardState {
 
 #[cfg(test)]
 #[allow(clippy::expect_used)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn wake_queue_coalesces_multiple_signals_per_mind() {
-        let mut world = EcsrWorld::new();
-        let npc = world
-            .spawn_mobile(
-                "Captain",
-                Some("Human"),
-                Facet::Felucca,
-                Point3D::new(1500, 1629, 10),
-                None,
-            )
-            .expect("npc");
-        world
-            .assign_mind(npc, MindTier::Notable, 5, 100)
-            .expect("mind");
-
-        let mut sched = MindScheduler::new();
-        for t in 1..=10u64 {
-            let mover = Serial::new(u32::try_from(t + 10).unwrap_or(11));
-            sched.enqueue_wake(npc, WakeReason::NearbyMove, mover, t);
-        }
-        assert_eq!(sched.queue_len(), 1, "multiple wakes coalesce into 1 entry");
-        assert_eq!(sched.metrics.raw_wake_signals, 10);
-        assert_eq!(sched.metrics.max_queue_depth, 1);
-
-        let entry = sched.queue.get(&npc).expect("entry");
-        assert_eq!(entry.counts[WakeReason::NearbyMove as usize], 10);
-        assert_eq!(entry.subjects.len(), MAX_WAKE_SUBJECTS);
-        assert_eq!(entry.newest_tick, 10);
-    }
-
-    #[test]
-    fn calibrated_provider_degrades_gracefully_to_rules_on_budget_exhaustion() {
-        let mut world = EcsrWorld::new();
-        let hero = world
-            .spawn_mobile(
-                "Aldric",
-                Some("Human"),
-                Facet::Felucca,
-                Point3D::new(1495, 1629, 10),
-                None,
-            )
-            .expect("hero");
-        let ally = world
-            .spawn_mobile(
-                "Brenna",
-                Some("Human"),
-                Facet::Felucca,
-                Point3D::new(1496, 1629, 10),
-                None,
-            )
-            .expect("ally");
-        world
-            .assign_mind(hero, MindTier::Prominent, 2, 10)
-            .expect("mind");
-
-        let wake = WakeEntry::new(WakeReason::CadenceDue, hero, 10);
-        let recent = VecDeque::new();
-        let digest =
-            ObservationDigest::from_world(&world, hero, &wake, &recent, 10).expect("digest");
-        assert_eq!(digest.nearby_mobiles[0].serial, ally);
-
-        let cfg = MindBudgetConfig {
-            per_mind_cap: 2,
-            ..Default::default()
-        };
-        let mut provider = CalibratedChoiceProvider::new(0x18, cfg);
-
-        let d1 = provider.decide(&digest).expect("d1");
-        let d2 = provider.decide(&digest).expect("d2");
-        let d3 = provider.decide(&digest).expect("d3");
-
-        assert_eq!(d1.cause.provider, "jev-sim");
-        assert_eq!(d2.cause.provider, "jev-sim");
-        assert_eq!(d3.cause.provider, "rules");
-        assert_eq!(provider.metrics.calibrated_calls, 2);
-        assert_eq!(provider.metrics.degraded_to_rules, 1);
-        assert_eq!(provider.metrics.exhausted_mind, 1);
-    }
-
-    #[test]
-    fn cross_assemblage_wakes_and_digest_hash_sensitivity() {
-        let mut world = EcsrWorld::new();
-        world.set_fact_recording(true);
-        let pos = Point3D::new(1495, 1629, 10);
-
-        let guildmaster = world
-            .spawn_mobile("Guildmaster", Some("Human"), Facet::Felucca, pos, None)
-            .expect("gm");
-        let bailiff = world
-            .spawn_mobile("Bailiff", Some("Human"), Facet::Felucca, pos, None)
-            .expect("bailiff");
-        let inert_guard = world
-            .spawn_mobile("Guard", Some("Human"), Facet::Felucca, pos, None)
-            .expect("guard");
-        world
-            .assign_mind(guildmaster, MindTier::Prominent, 10, 100)
-            .expect("gm mind");
-        world
-            .assign_mind(bailiff, MindTier::Notable, 10, 100)
-            .expect("bailiff mind");
-        world
-            .assign_mind(inert_guard, MindTier::Inert, 0, u64::MAX)
-            .expect("inert mind");
-
-        let charter = world
-            .issue_document(
-                guildmaster,
-                Some("charter"),
-                "Guild Charter",
-                uo_ecsr::ClaimRecord {
-                    subject: guildmaster,
-                    beneficiary: guildmaster,
-                    obligation_amount: 1000,
-                    claim_label: "Guild Charter".to_string(),
-                    revoked: false,
-                },
-                uo_ecsr::DocumentPlacement::Ground {
-                    facet: Facet::Felucca,
-                    pos,
-                },
-            )
-            .expect("charter");
-        world.seal_document(guildmaster, charter).expect("seal");
-
-        let wraith = world
-            .spawn_mirror_spirit(
-                "Charter Echo",
-                0x001A,
-                Facet::Felucca,
-                Facet::Malas,
-                pos,
-                MirrorPhase::Latent.spectral_hue(),
-                1000,
-            )
-            .expect("spirit");
-        world.entangle_entities(charter, wraith).expect("entangle");
-
-        let mut sched = MindScheduler::new();
-        let init_facts = world.drain_facts();
-        sched.observe_facts(&init_facts, 1, &world);
-        // Clear any initial queue entries.
-        let mut rules = RulesProvider;
-        let _ = sched.dispatch_due(&world, 1, &mut rules, 16);
-
-        let baseline_entry = WakeEntry::new(WakeReason::CadenceDue, guildmaster, 2);
-        let baseline_digest = ObservationDigest::from_world(
-            &world,
-            guildmaster,
-            &baseline_entry,
-            &sched.recent_facts,
-            2,
-        )
-        .expect("baseline digest");
-        assert_eq!(baseline_digest.nearby_intact_claims, 1);
-        assert_eq!(baseline_digest.mirror_echo.entangled_spirit_count, 1);
-        assert_eq!(baseline_digest.mirror_echo.max_resonance, 0);
-
-        // 1. Seal break + Ash mark + Mirror rupture must wake guildmaster & bailiff, never inert_guard.
-        world.break_seal(bailiff, charter).expect("break seal");
-        world
-            .place_terrain_mark(Facet::Felucca, pos, MarkKind::Ash, 700, 3, 0)
-            .expect("ash");
-        world
-            .propagate_mirror_perturbation(charter, 950)
-            .expect("rupture");
-        let facts = world.drain_facts();
-        sched.observe_facts(&facts, 3, &world);
-
-        assert!(sched.queue.contains_key(&guildmaster));
-        assert!(sched.queue.contains_key(&bailiff));
-        assert!(!sched.queue.contains_key(&inert_guard));
-
-        let post_entry = sched.queue.get(&guildmaster).expect("gm wake");
-        assert!(post_entry.counts[WakeReason::ClaimAlert as usize] >= 1);
-        assert!(post_entry.counts[WakeReason::ForensicHazard as usize] >= 1);
-        assert!(post_entry.counts[WakeReason::MirrorShift as usize] >= 1);
-
-        let post_digest =
-            ObservationDigest::from_world(&world, guildmaster, post_entry, &sched.recent_facts, 3)
-                .expect("post digest");
-        assert_eq!(post_digest.nearby_intact_claims, 0);
-        assert_eq!(post_digest.local_forensic_marks.ash, 1);
-        assert_eq!(post_digest.mirror_echo.max_phase, MirrorPhase::Ruptured);
-        assert_eq!(post_digest.mirror_echo.ruptured_count, 1);
-        assert_ne!(post_digest.digest_hash, baseline_digest.digest_hash);
-
-        let cmds = sched.dispatch_due(&world, 3, &mut rules, 16);
-        assert_eq!(cmds.len(), 2);
-
-        // 2. Claim destruction (Despawn) also wakes concerned minds.
-        world.destroy_document(bailiff, charter).expect("destroy");
-        let destroy_facts = world.drain_facts();
-        sched.observe_facts(&destroy_facts, 4, &world);
-        assert!(sched.queue.contains_key(&guildmaster));
-    }
-}
+mod tests;

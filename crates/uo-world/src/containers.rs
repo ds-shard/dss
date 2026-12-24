@@ -19,6 +19,10 @@ pub(crate) const BACKPACK: u16 = 0x0E75;
 /// How far, in tiles, a player may reach to open or fill a container on the ground.
 pub(crate) const REACH: u16 = 2;
 
+/// How far, in tiles, a container on the ground, or on a pack animal, stays open once it is: up
+/// to here `dss-client` keeps its gump (`MAX_CONTAINER_OPENED_ON_GROUND_RANGE`).
+const OPEN_RANGE: u16 = 3;
+
 /// The gump a container opens with, and the area of it where items lie (gump pixels).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ContainerGump {
@@ -108,19 +112,36 @@ impl ShardState {
         mobile: Serial,
         container: Serial,
     ) -> Option<ContainerGump> {
+        self.container_within(mobile, container, REACH)
+    }
+
+    /// The gump of `container` if `mobile`, who opened it before, still has it open: it stays so
+    /// a tile farther than it can be opened from.
+    pub(crate) fn still_open(&self, mobile: Serial, container: Serial) -> Option<ContainerGump> {
+        self.container_within(mobile, container, OPEN_RANGE)
+            .or_else(|| self.viewable_container(mobile, container))
+    }
+
+    /// [`Self::reachable_container`] with the ground and a pack animal reached `range` tiles away.
+    fn container_within(
+        &self,
+        mobile: Serial,
+        container: Serial,
+        range: u16,
+    ) -> Option<ContainerGump> {
         let root = self.world.item_root(container).ok()?;
         let reachable = match root {
             // A bank box and what is in it only while a banker keeps it open (RFC-0025 §3).
             ItemRoot::Worn { mobile: wearer, .. } => {
                 (wearer == mobile
                     && (self.in_bank(container).is_none() || self.bank_is_open(mobile)))
-                    || self.carries_for(mobile, wearer)
+                    || self.carries_within(mobile, wearer, range)
             }
             ItemRoot::Ground { facet, pos, .. } => {
                 self.world.mobile_snapshot(mobile).is_ok_and(|me| {
                     me.facet == facet
-                        && me.pos.x.abs_diff(pos.x) <= REACH
-                        && me.pos.y.abs_diff(pos.y) <= REACH
+                        && me.pos.x.abs_diff(pos.x) <= range
+                        && me.pos.y.abs_diff(pos.y) <= range
                 })
             }
             ItemRoot::Held { .. } | ItemRoot::Nowhere => false,
@@ -268,7 +289,7 @@ impl ShardState {
             let gump = self
                 .session_to_serial
                 .get(&session)
-                .and_then(|&own| self.viewable_container(own, container));
+                .and_then(|&own| self.still_open(own, container));
             let Some(gump) = gump else {
                 if let Some(state) = self.sessions.get_mut(&session) {
                     state.open_containers.remove(&container);

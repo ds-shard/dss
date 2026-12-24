@@ -1108,3 +1108,38 @@ fn auth_id_generator_avoids_reserved_sentinels() {
         assert!(issued.is_none(), "auth_id 0x{id:08X} handed out twice");
     }
 }
+
+/// The creation screen offers the place where characters are really born: the plaza on a shard
+/// that plays the Labyrinth, on the tile the shard was told, and New Haven elsewhere.
+#[tokio::test]
+async fn the_creation_screen_names_the_birthplace() -> Result<(), String> {
+    let (mut state, mut rx, ..) = portals::plaza().await?;
+    let version = ClientVersion::DEFAULT_CLASSIC_UO;
+    let tile = Point3D::new(3595, 2069, 0);
+    state.config.spawn = (Facet::Felucca, tile);
+    let mut offered = Vec::new();
+    for labyrinth in [state.config.labyrinth, None] {
+        state.config.labyrinth = labyrinth;
+        portals::sent(&mut rx);
+        state
+            .finish_game_login(SessionId(70), "Newcomer".to_string(), version, None)
+            .await;
+        for (_, packet) in portals::sent(&mut rx) {
+            if let ServerPacket::CharacterList { cities, .. } = packet {
+                assert!(
+                    cities
+                        .iter()
+                        .all(|c| (c.facet, c.location) == state.config.spawn)
+                );
+                offered.extend(cities.into_iter().map(|c| (c.city, c.building)));
+            }
+        }
+    }
+    let place = |city: &str, land: &str| (city.to_string(), land.to_string());
+    let expected = [
+        place("Dimensional Plaza", "Rafdonia"),
+        place("New Haven", "Britannia"),
+    ];
+    assert_eq!(offered, expected);
+    Ok(())
+}
