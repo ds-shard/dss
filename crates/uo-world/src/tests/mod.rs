@@ -33,6 +33,7 @@ mod physical_verbs;
 mod planned;
 mod portals;
 mod repairs;
+mod rescue;
 mod rift;
 mod session;
 mod sky;

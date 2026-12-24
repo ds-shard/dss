@@ -13,6 +13,9 @@
 //! to bandage someone else (Dexterity 100 and up, 40 and up, below 40). The patient must stay
 //! within one tile. A blow that lands on the healer makes its fingers slip, each slip taking
 //! 2 % off the chance and 4 hits off the heal.
+//!
+//! A bandage on someone knocked out gets them up instead (RFC-0043 §3), in the same time and
+//! reach and with no roll; `ReviveDowned` is what it ends in.
 
 use std::collections::BTreeMap;
 
@@ -47,6 +50,9 @@ pub(crate) struct Work {
     pub done_at: u64,
     /// How often the healer's fingers slipped so far.
     pub slips: u16,
+    /// The fall it is to get the patient up from, by the tick of that fall; `None` when the
+    /// patient was on its feet as the work began.
+    pub fall: Option<u64>,
 }
 
 /// Every bandage being applied, by healer. A healer applies one at a time.
@@ -56,9 +62,16 @@ pub(crate) struct Bandaging {
 }
 
 impl Bandaging {
-    /// `healer` starts bandaging `patient` at `tick`, dropping a bandage it was still
-    /// applying. Returns the tick it is done.
-    pub(crate) fn begin(&mut self, healer: Serial, patient: Serial, dex: u16, tick: u64) -> u64 {
+    /// `healer` starts bandaging `patient`, who lies knocked out since `fall` or stands, at
+    /// `tick`, dropping a bandage it was still applying. Returns the tick it is done.
+    pub(crate) fn begin(
+        &mut self,
+        healer: Serial,
+        patient: Serial,
+        fall: Option<u64>,
+        dex: u16,
+        tick: u64,
+    ) -> u64 {
         let done_at = tick.saturating_add(delay_ticks(healer == patient, dex));
         self.work.insert(
             healer,
@@ -66,9 +79,15 @@ impl Bandaging {
                 patient,
                 done_at,
                 slips: 0,
+                fall,
             },
         );
         done_at
+    }
+
+    /// `healer` drops the bandage it was applying, if any. Returns whether it was.
+    pub(crate) fn stop(&mut self, healer: Serial) -> bool {
+        self.work.remove(&healer).is_some()
     }
 
     /// `healer`'s fingers slip, if it is bandaging. Returns whether it was.
@@ -253,12 +272,12 @@ mod tests {
         let patient = Serial::new(2);
         let mut planner = Bandaging::default();
         assert!(!planner.slip(healer), "nothing to slip on");
-        let done = planner.begin(healer, patient, 50, 100);
+        let done = planner.begin(healer, patient, None, 50, 100);
         assert_eq!(done, 180);
         assert!(planner.slip(healer));
         assert_eq!(planner.work_of(healer).map(|w| w.slips), Some(1));
         // A second bandage replaces the first, slips and all.
-        planner.begin(healer, healer, 50, 110);
+        planner.begin(healer, healer, None, 50, 110);
         assert_eq!(
             planner.work_of(healer).map(|w| (w.patient, w.slips)),
             Some((healer, 0))
@@ -267,6 +286,10 @@ mod tests {
         let due = planner.due(382);
         assert_eq!(due.len(), 1);
         assert!(planner.work_of(healer).is_none(), "done bandages leave");
+        assert!(!planner.stop(healer), "nothing to drop");
+        planner.begin(healer, patient, None, 50, 400);
+        assert!(planner.stop(healer));
+        assert!(planner.is_idle());
     }
 
     #[test]

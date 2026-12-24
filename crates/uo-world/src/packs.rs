@@ -23,7 +23,8 @@ pub(crate) const fn is_pack_animal(body: u16) -> bool {
 }
 
 impl ShardState {
-    /// Whether `animal` is a living pack animal that `master` controls, within reach of it.
+    /// Whether `animal` is a living pack animal that `master` controls, within reach of it, and
+    /// `master` is on its feet: whoever lies knocked out has no hand in the pack (RFC-0043 §3).
     pub(crate) fn carries_for(&self, master: Serial, animal: Serial) -> bool {
         let (Ok(me), Ok(it)) = (
             self.world.mobile_snapshot(master),
@@ -34,6 +35,7 @@ impl ShardState {
         is_pack_animal(it.body)
             && self.world.controlled_by(animal) == Some(master)
             && self.world.dead(master).is_none()
+            && self.world.downed(master).is_none()
             && self.world.dead(animal).is_none()
             && me.facet == it.facet
             && me.pos.chebyshev_distance(it.pos) <= ITEM_REACH
@@ -63,6 +65,9 @@ impl ShardState {
         };
         if !is_pack_animal(it.body) || self.world.controlled_by(target) != Some(own) {
             return false;
+        }
+        if self.refuse_the_fallen(session).await {
+            return true;
         }
         if !self.carries_for(own, target) {
             self.tell(session, "That is too far away.").await;

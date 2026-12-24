@@ -67,6 +67,13 @@ pub(crate) const fn hurt(body: u16) -> Animation {
     }
 }
 
+/// A person falling on its back, played backwards when it gets up (RFC-0043 §3): only people
+/// are knocked out. 6 frames, as ModernUO's `ColossalBlow` plays the fall.
+pub(crate) const FALL: Animation = Animation {
+    action: 21,
+    frames: 6,
+};
+
 /// The sounds a body makes in a fight; `None` where it makes none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct Sounds {

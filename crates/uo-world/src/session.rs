@@ -969,7 +969,7 @@ impl ShardState {
     pub(crate) async fn handle_disconnect(&mut self, session: SessionId) {
         if let Some(&serial) = self.session_to_serial.get(&session) {
             self.cancel_trade_of(serial).await;
-            self.leave_party(serial).await;
+            self.leave_party_for_good(serial).await;
         }
         self.targets.remove(&session);
         self.crafting.forget(session);

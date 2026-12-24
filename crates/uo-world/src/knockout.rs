@@ -13,6 +13,7 @@ use uo_types::Serial;
 use crate::bodies;
 use crate::combat::MELEE_REACH;
 use crate::state::ShardState;
+use crate::uses::BANDAGE_SOUND;
 
 /// How long an execution is cast before it lands: 5 s at 20 Hz (RFC-0033 §6.1).
 pub(crate) const EXECUTE_CAST_TICKS: u64 = 100;
@@ -133,6 +134,14 @@ impl ShardState {
         self.taming.stop(struck.serial);
         self.harvesting.stop(struck.serial);
         self.crafting.stop(struck.serial);
+        self.interrupt_execution(struck.serial).await;
+        if self.bandaging.stop(struck.serial) {
+            self.tell_mobile(
+                struck.serial,
+                "You were unable to finish your work before you were knocked out.",
+            )
+            .await;
+        }
         let roll = crate::creatures::mix(u64::from(struck.serial.raw()) ^ self.tick);
         if let Some(sound) = bodies::death_sound(struck.body, roll) {
             self.play_sound(struck, sound).await;
@@ -153,6 +162,53 @@ impl ShardState {
             n => format!("You are knocked out. You can survive {n} more falls."),
         };
         self.tell_mobile(struck.serial, &text).await;
+    }
+
+    /// The bandage of `healer` on `fallen`, who lies knocked out, is done (RFC-0043 §3): it gets
+    /// them up through `ReviveDowned`, whatever the healer's skill. Getting someone up takes the
+    /// whole of a bandage, so one that was not begun since this fall does nothing.
+    pub(crate) async fn finish_rescue(
+        &mut self,
+        healer: Serial,
+        fallen: &MobileSnapshot,
+        begun_since: bool,
+    ) {
+        if !begun_since {
+            let text = format!(
+                "{} was knocked out while you worked. Only a new bandage gets them up.",
+                fallen.name
+            );
+            self.tell_mobile(healer, &text).await;
+            return;
+        }
+        let revive = GameCommand::ReviveDowned {
+            mobile: fallen.serial,
+            rescuer: healer,
+        };
+        if self.apply_command(revive).is_err() {
+            return;
+        }
+        let text = format!("You get {} back on their feet.", fallen.name);
+        self.tell_mobile(healer, &text).await;
+        let text = format!("{} gets you back on your feet.", self.name_of(healer));
+        self.tell_mobile(fallen.serial, &text).await;
+        self.play_sound(fallen, BANDAGE_SOUND).await;
+        self.got_up(fallen.serial).await;
+    }
+
+    /// What everyone sees when `mobile` gets up, with help or by itself: it rises, unless it
+    /// sits on a mount, and whoever sees it, its party and its own player get its hits, stamina
+    /// and mana as they are now.
+    pub(crate) async fn got_up(&self, mobile: Serial) {
+        let Ok(up) = self.world.mobile_snapshot(mobile) else {
+            return;
+        };
+        if self.world.mount_of(mobile).is_none() {
+            self.play_animation(&up, bodies::FALL, false).await;
+        }
+        self.announce_hits(&up).await;
+        self.announce_stamina(mobile).await;
+        self.announce_mana(mobile).await;
     }
 
     /// Tells the player of `fallen` that it is dead for good, when it is (RFC-0033 §6.3).

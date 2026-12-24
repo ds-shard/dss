@@ -121,7 +121,8 @@ impl ShardState {
     /// it may be a corpse.
     pub(crate) async fn took_from(&mut self, taker: Serial, container: Serial) {
         let corpse = self.outermost_container(container);
-        if let Some(act) = self.law.loot(&self.world, taker, corpse, self.tick) {
+        let (world, parties, tick) = (&self.world, &self.parties, self.tick);
+        if let Some(act) = self.law.loot(world, parties, taker, corpse, tick) {
             self.after_act(taker, act, None).await;
         }
     }
