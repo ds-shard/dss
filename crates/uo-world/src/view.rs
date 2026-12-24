@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use tracing::warn;
-use uo_ecsr::MobileSnapshot;
+use uo_ecsr::{ItemRoot, MobileSnapshot};
 use uo_net::SessionId;
 use uo_protocol::{GroundItem, MobileItem, ServerPacket, WorldItemLayout};
 use uo_types::{Facet, Layer, MobileFlags, Notoriety, Point3D, Serial};
@@ -297,6 +297,43 @@ impl ShardState {
             }
         }
         Some((own, seen))
+    }
+
+    /// Whether `session`'s player sees `item`, wherever it is: on the ground in view, worn by a
+    /// mobile in view, carried by the player itself (its bank box only while that is open), or in
+    /// a container or a trade window it has open. Nothing is seen on a mobile it does not see.
+    pub(crate) fn sees_item(&self, session: SessionId, item: Serial) -> bool {
+        let (Some(&own), Some(state), Ok(root)) = (
+            self.session_to_serial.get(&session),
+            self.sessions.get(&session),
+            self.world.item_root(item),
+        ) else {
+            return false;
+        };
+        if let ItemRoot::Worn { mobile, .. } | ItemRoot::Held { mobile } = root {
+            if mobile == own {
+                return self.in_bank(item).is_none() || self.bank_is_open(own);
+            }
+            if self.visible_to(session, mobile).is_none() {
+                return false;
+            }
+        }
+        if let Ok(contained) = self.world.contained_item(item) {
+            let container = contained.container;
+            return self.trades.shows(own, item)
+                || (state.open_containers.contains(&container)
+                    && self.viewable_container(own, container).is_some());
+        }
+        match root {
+            ItemRoot::Ground { facet, pos, .. } => {
+                self.world.mobile_snapshot(own).is_ok_and(|me| {
+                    me.facet == facet && me.pos.chebyshev_distance(pos) <= DEFAULT_AOI_RANGE
+                })
+            }
+            // `0x78` shows everything worn but the bank box.
+            ItemRoot::Worn { .. } => self.in_bank(item).is_none(),
+            ItemRoot::Held { .. } | ItemRoot::Nowhere => false,
+        }
     }
 
     /// `0x77` for `mobile` as `viewer` sees it, in its notoriety color for that viewer.
