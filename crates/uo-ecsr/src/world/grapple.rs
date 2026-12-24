@@ -80,9 +80,7 @@ impl EcsrWorld {
                 return Err(EcsrError::Grappled(side));
             }
         }
-        if self.ridden_by(target).is_some() {
-            return refuse("is being ridden");
-        }
+        self.require_out(target)?;
         let (me, foe) = (self.mobile_snapshot(actor)?, self.mobile_snapshot(target)?);
         let guard = self.creature(target).map(|c| c.temper) == Some(Temper::Guard);
         if guard || foe.notoriety == Notoriety::Invulnerable {

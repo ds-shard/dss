@@ -218,6 +218,7 @@ impl ShardState {
             ClientPacket::AttackRequest { serial } => {
                 self.handle_attack_request(session, serial).await;
             }
+            ClientPacket::RenameRequest(asked) => self.handle_rename(session, asked).await,
             ClientPacket::StatusRequest { request, serial } => {
                 self.handle_status_request(session, request, serial).await;
             }
