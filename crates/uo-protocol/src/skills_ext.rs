@@ -389,6 +389,45 @@ fn write_state_list(w: &mut PacketWriter, entries: &[WireSkillState]) -> Result<
     Ok(())
 }
 
+const MIN_DOMAIN_BYTES: usize = 6;
+const MIN_SKILL_BYTES: usize = 16;
+const MIN_DEFAULT_BYTES: usize = 4;
+
+fn check_remaining_for(
+    r: &PacketReader<'_>,
+    count: usize,
+    min_each: usize,
+) -> Result<(), ProtocolError> {
+    let needed = count.saturating_mul(min_each);
+    if r.remaining() < needed {
+        return Err(ProtocolError::UnexpectedEof {
+            needed,
+            remaining: r.remaining(),
+        });
+    }
+    Ok(())
+}
+
+fn check_catalog_hash(catalog_hash: u32) -> Result<(), ProtocolError> {
+    if catalog_hash == 0 {
+        return Err(ProtocolError::FieldOutOfRange {
+            field: "0xBF skills_ext catalog_hash",
+            value: 0,
+        });
+    }
+    Ok(())
+}
+
+fn check_layer_parent(layer: WireSkillLayer, parent_id: Option<u16>) -> Result<(), ProtocolError> {
+    match (layer, parent_id) {
+        (WireSkillLayer::Trunk, None) | (WireSkillLayer::Specialty, Some(_)) => Ok(()),
+        _ => Err(ProtocolError::FieldOutOfRange {
+            field: "0xBF skills_ext layer/parent",
+            value: u32::from(layer.to_wire()),
+        }),
+    }
+}
+
 fn read_state_list(r: &mut PacketReader<'_>) -> Result<Vec<WireSkillState>, ProtocolError> {
     let count = usize::from(r.read_u16_be()?);
     check_bound(
@@ -396,13 +435,7 @@ fn read_state_list(r: &mut PacketReader<'_>) -> Result<Vec<WireSkillState>, Prot
         count,
         SKILLS_EXT_MAX_STATE_ENTRIES,
     )?;
-    let needed = count.saturating_mul(WIRE_SKILL_STATE_BYTES);
-    if r.remaining() < needed {
-        return Err(ProtocolError::UnexpectedEof {
-            needed,
-            remaining: r.remaining(),
-        });
-    }
+    check_remaining_for(r, count, WIRE_SKILL_STATE_BYTES)?;
     let mut entries = Vec::with_capacity(count);
     for _ in 0..count {
         let id = r.read_u16_be()?;
@@ -493,6 +526,7 @@ pub(crate) fn encode_skills_ext_server(msg: &SkillsExtServer) -> Result<Vec<u8>,
     w.write_u16_be(SKILLS_EXT_SUBCOMMAND);
     match msg {
         SkillsExtServer::CatalogUpToDate { catalog_hash } => {
+            check_catalog_hash(*catalog_hash)?;
             w.write_u8(S2C_CATALOG_UP_TO_DATE);
             w.write_u32_be(*catalog_hash);
         }
@@ -504,6 +538,7 @@ pub(crate) fn encode_skills_ext_server(msg: &SkillsExtServer) -> Result<Vec<u8>,
             domains,
             skills,
         } => {
+            check_catalog_hash(*catalog_hash)?;
             check_chunk_header(*chunk_index, *chunk_count)?;
             check_bound(
                 "0xBF skills_ext domain count",
@@ -544,6 +579,7 @@ pub(crate) fn encode_skills_ext_server(msg: &SkillsExtServer) -> Result<Vec<u8>,
                     SKILLS_EXT_MAX_DEFAULTS_PER_SKILL,
                 )?;
                 let parent = check_parent_id(skill.parent_id)?;
+                check_layer_parent(skill.layer, skill.parent_id)?;
                 w.write_u16_be(skill.id);
                 w.write_u8(skill.domain_index);
                 w.write_u8(skill.layer.to_wire());
@@ -597,9 +633,11 @@ pub(crate) fn read_skills_ext_server(
     check_declared_len(declared_len, r)?;
     let op = r.read_u8()?;
     let msg = match op {
-        S2C_CATALOG_UP_TO_DATE => SkillsExtServer::CatalogUpToDate {
-            catalog_hash: r.read_u32_be()?,
-        },
+        S2C_CATALOG_UP_TO_DATE => {
+            let catalog_hash = r.read_u32_be()?;
+            check_catalog_hash(catalog_hash)?;
+            SkillsExtServer::CatalogUpToDate { catalog_hash }
+        }
         S2C_CATALOG_CHUNK => {
             if usize::from(declared_len) > SKILLS_EXT_MAX_CHUNK_BYTES {
                 return Err(ProtocolError::FieldOutOfRange {
@@ -608,6 +646,7 @@ pub(crate) fn read_skills_ext_server(
                 });
             }
             let catalog_hash = r.read_u32_be()?;
+            check_catalog_hash(catalog_hash)?;
             let decay_floor_tenths = r.read_u16_be()?;
             let chunk_index = r.read_u16_be()?;
             let chunk_count = r.read_u16_be()?;
@@ -619,6 +658,7 @@ pub(crate) fn read_skills_ext_server(
                 domain_count,
                 SKILLS_EXT_MAX_DOMAINS,
             )?;
+            check_remaining_for(r, domain_count, MIN_DOMAIN_BYTES)?;
             let mut domains = Vec::with_capacity(domain_count);
             for _ in 0..domain_count {
                 let slug = read_text(r, "0xBF skills_ext domain slug")?;
@@ -633,6 +673,7 @@ pub(crate) fn read_skills_ext_server(
                 skill_count,
                 SKILLS_EXT_MAX_SKILLS_PER_CHUNK,
             )?;
+            check_remaining_for(r, skill_count, MIN_SKILL_BYTES)?;
             let mut skills = Vec::with_capacity(skill_count);
             for _ in 0..skill_count {
                 let id = r.read_u16_be()?;
@@ -645,6 +686,7 @@ pub(crate) fn read_skills_ext_server(
                     })?;
                 let raw_parent = r.read_u16_be()?;
                 let parent_id = (raw_parent != NO_PARENT_SENTINEL).then_some(raw_parent);
+                check_layer_parent(layer, parent_id)?;
                 let raw_attr = r.read_u8()?;
                 let base_attr =
                     WireSkillAttr::from_wire(raw_attr).ok_or(ProtocolError::FieldOutOfRange {
@@ -670,6 +712,7 @@ pub(crate) fn read_skills_ext_server(
                     def_count,
                     SKILLS_EXT_MAX_DEFAULTS_PER_SKILL,
                 )?;
+                check_remaining_for(r, def_count, MIN_DEFAULT_BYTES)?;
                 let mut defaults = Vec::with_capacity(def_count);
                 for _ in 0..def_count {
                     let skill_id = r.read_u16_be()?;
@@ -812,10 +855,89 @@ mod tests {
             }
             let mut trailing = wire.clone();
             trailing.push(0xAA);
-            trailing[2] = trailing[2].wrapping_add(1);
+            let new_len = u16::try_from(trailing.len()).expect("fits u16");
+            trailing[1..3].copy_from_slice(&new_len.to_be_bytes());
             assert!(
                 decode_client_packet(&trailing).is_err(),
                 "trailing byte must fail for {req:?}"
+            );
+            let mut mismatched = wire.clone();
+            let bad_len = u16::try_from(mismatched.len() + 1).expect("fits u16");
+            mismatched[1..3].copy_from_slice(&bad_len.to_be_bytes());
+            assert!(decode_client_packet(&mismatched).is_err());
+        }
+    }
+
+    #[test]
+    fn pins_raw_wire_vectors() {
+        let vectors_c: &[(SkillsExtClient, &[u8])] = &[
+            (
+                SkillsExtClient::RequestCatalog {
+                    known_hash: 0x1234_5678,
+                },
+                &[0xBF, 0x00, 0x0A, 0x4E, 0x57, 0x01, 0x12, 0x34, 0x56, 0x78],
+            ),
+            (
+                SkillsExtClient::RequestState,
+                &[0xBF, 0x00, 0x06, 0x4E, 0x57, 0x02],
+            ),
+            (
+                SkillsExtClient::SetLock {
+                    skill: 250,
+                    lock: SkillLock::Locked,
+                },
+                &[0xBF, 0x00, 0x09, 0x4E, 0x57, 0x03, 0x00, 0xFA, 0x02],
+            ),
+            (
+                SkillsExtClient::UseSkill { skill: 261 },
+                &[0xBF, 0x00, 0x08, 0x4E, 0x57, 0x04, 0x01, 0x05],
+            ),
+        ];
+        for (req, expected) in vectors_c {
+            let wire = encode_client_packet(&ClientPacket::SkillsExt(req.clone())).expect("encode");
+            assert_eq!(wire.as_slice(), *expected);
+            assert_eq!(
+                decode_client_packet(expected).expect("decode"),
+                ClientPacket::SkillsExt(req.clone())
+            );
+        }
+
+        let vectors_s: &[(SkillsExtServer, &[u8])] = &[
+            (
+                SkillsExtServer::CatalogUpToDate {
+                    catalog_hash: 0xCAFE_BABE,
+                },
+                &[0xBF, 0x00, 0x0A, 0x4E, 0x57, 0x00, 0xCA, 0xFE, 0xBA, 0xBE],
+            ),
+            (
+                SkillsExtServer::StateSnapshot {
+                    entries: Vec::new(),
+                },
+                &[0xBF, 0x00, 0x08, 0x4E, 0x57, 0x02, 0x00, 0x00],
+            ),
+            (
+                SkillsExtServer::StateDelta {
+                    entries: vec![WireSkillState {
+                        id: 250,
+                        base: 850,
+                        effective: 850,
+                        peak_base: 850,
+                        cap: 1000,
+                        lock: SkillLock::Locked,
+                    }],
+                },
+                &[
+                    0xBF, 0x00, 0x13, 0x4E, 0x57, 0x03, 0x00, 0x01, 0x00, 0xFA, 0x03, 0x52, 0x03,
+                    0x52, 0x03, 0x52, 0x03, 0xE8, 0x02,
+                ],
+            ),
+        ];
+        for (msg, expected) in vectors_s {
+            let wire = encode_server_packet(&ServerPacket::SkillsExt(msg.clone())).expect("encode");
+            assert_eq!(wire.as_slice(), *expected);
+            assert_eq!(
+                decode_server_packet(expected, ClientVersion::DEFAULT_CLASSIC_UO).expect("decode"),
+                ServerPacket::SkillsExt(msg.clone())
             );
         }
     }
@@ -867,10 +989,19 @@ mod tests {
                 );
             }
             let mut bad_len = wire.clone();
-            bad_len[2] = bad_len[2].wrapping_add(1);
+            let longer = u16::try_from(bad_len.len() + 1).expect("fits u16");
+            bad_len[1..3].copy_from_slice(&longer.to_be_bytes());
             assert!(
                 decode_server_packet(&bad_len, ClientVersion::DEFAULT_CLASSIC_UO).is_err(),
                 "declared length mismatch must fail"
+            );
+            let mut trailing = wire.clone();
+            trailing.push(0xAA);
+            let with_extra = u16::try_from(trailing.len()).expect("fits u16");
+            trailing[1..3].copy_from_slice(&with_extra.to_be_bytes());
+            assert!(
+                decode_server_packet(&trailing, ClientVersion::DEFAULT_CLASSIC_UO).is_err(),
+                "trailing byte must fail"
             );
         }
     }
@@ -959,5 +1090,61 @@ mod tests {
             domains[0].name = long;
         }
         assert!(encode_server_packet(&ServerPacket::SkillsExt(big)).is_err());
+
+        // Zero catalog hash rejected on both encode and decode.
+        assert!(
+            encode_server_packet(&ServerPacket::SkillsExt(SkillsExtServer::CatalogUpToDate {
+                catalog_hash: 0
+            }))
+            .is_err()
+        );
+        assert!(decode_s(&[0xBF, 0x00, 0x0A, 0x4E, 0x57, 0x00, 0x00, 0x00, 0x00, 0x00]).is_err());
+
+        // Truncated StateSnapshot with matched declared length fails pre-alloc check.
+        assert!(decode_s(&[0xBF, 0x00, 0x08, 0x4E, 0x57, 0x02, 0x00, 0x02]).is_err());
+
+        // Invalid lock byte on S->C StateDelta.
+        assert!(
+            decode_s(&[
+                0xBF, 0x00, 0x13, 0x4E, 0x57, 0x03, 0x00, 0x01, 0x00, 0xFA, 0x03, 0x52, 0x03, 0x52,
+                0x03, 0x52, 0x03, 0xE8, 0x03,
+            ])
+            .is_err()
+        );
+
+        // Oversized domain_count (> 64) and skill_count (> 512) rejected on decode.
+        assert!(
+            decode_s(&[
+                0xBF, 0x00, 0x11, 0x4E, 0x57, 0x01, 0x00, 0x00, 0x00, 0x01, 0x02, 0xBC, 0x00, 0x00,
+                0x00, 0x01, 0x41,
+            ])
+            .is_err()
+        );
+        assert!(
+            decode_s(&[
+                0xBF, 0x00, 0x13, 0x4E, 0x57, 0x01, 0x00, 0x00, 0x00, 0x01, 0x02, 0xBC, 0x00, 0x00,
+                0x00, 0x01, 0x00, 0x02, 0x01,
+            ])
+            .is_err()
+        );
+        // Crafted short CatalogChunk with skill_count = 512 fails remaining check before alloc.
+        assert!(
+            decode_s(&[
+                0xBF, 0x00, 0x13, 0x4E, 0x57, 0x01, 0x00, 0x00, 0x00, 0x01, 0x02, 0xBC, 0x00, 0x00,
+                0x00, 0x01, 0x00, 0x02, 0x00,
+            ])
+            .is_err()
+        );
+        // Layer/parent mismatch rejected on encode (Trunk with parent, Specialty without parent).
+        let mut trunk_with_parent = sample_chunk();
+        if let SkillsExtServer::CatalogChunk { skills, .. } = &mut trunk_with_parent {
+            skills[0].parent_id = Some(1);
+        }
+        assert!(encode_server_packet(&ServerPacket::SkillsExt(trunk_with_parent)).is_err());
+        let mut spec_without_parent = sample_chunk();
+        if let SkillsExtServer::CatalogChunk { skills, .. } = &mut spec_without_parent {
+            skills[1].parent_id = None;
+        }
+        assert!(encode_server_packet(&ServerPacket::SkillsExt(spec_without_parent)).is_err());
     }
 }

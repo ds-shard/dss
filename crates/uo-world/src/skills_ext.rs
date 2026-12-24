@@ -83,7 +83,7 @@ fn encoded_chunk_len(
     skills: &[WireSkillDef],
 ) -> Result<usize, String> {
     let chunk = SkillsExtServer::CatalogChunk {
-        catalog_hash: 0,
+        catalog_hash: 1,
         decay_floor_tenths,
         chunk_index: 0,
         chunk_count: 1,
@@ -108,27 +108,31 @@ fn build_wire_catalog(catalog: &SkillCatalog) -> Result<CachedWireCatalog, Strin
     let all_skills: Vec<WireSkillDef> = catalog
         .skills()
         .iter()
-        .map(|s| WireSkillDef {
-            id: s.id,
-            domain_index: u8::try_from(s.domain_index).unwrap_or(u8::MAX),
-            layer: wire_layer(s.layer),
-            parent_id: s.parent_id,
-            base_attr: wire_attr(s.base_attr),
-            difficulty: wire_difficulty(s.difficulty),
-            kind: wire_kind(s.kind),
-            defaults: s
-                .defaults
-                .iter()
-                .map(|d| WireSkillDefault {
-                    skill_id: d.skill_id,
-                    factor_bps: d.factor_bps,
-                })
-                .collect(),
-            slug: s.slug.clone(),
-            name: s.name.clone(),
-            role: s.role.clone(),
+        .map(|s| {
+            let domain_index = u8::try_from(s.domain_index)
+                .map_err(|_| format!("domain_index {} exceeds u8::MAX", s.domain_index))?;
+            Ok(WireSkillDef {
+                id: s.id,
+                domain_index,
+                layer: wire_layer(s.layer),
+                parent_id: s.parent_id,
+                base_attr: wire_attr(s.base_attr),
+                difficulty: wire_difficulty(s.difficulty),
+                kind: wire_kind(s.kind),
+                defaults: s
+                    .defaults
+                    .iter()
+                    .map(|d| WireSkillDefault {
+                        skill_id: d.skill_id,
+                        factor_bps: d.factor_bps,
+                    })
+                    .collect(),
+                slug: s.slug.clone(),
+                name: s.name.clone(),
+                role: s.role.clone(),
+            })
         })
-        .collect();
+        .collect::<Result<_, String>>()?;
 
     let floor = catalog.decay_floor_tenths();
     let mut raw_chunks: Vec<(Vec<WireSkillDomain>, Vec<WireSkillDef>)> = Vec::new();
@@ -164,7 +168,7 @@ fn build_wire_catalog(catalog: &SkillCatalog) -> Result<CachedWireCatalog, Strin
         let chunk_index = u16::try_from(idx)
             .map_err(|_| "skills_ext chunk index exceeds u16::MAX".to_string())?;
         let placeholder = SkillsExtServer::CatalogChunk {
-            catalog_hash: 0,
+            catalog_hash: 1,
             decay_floor_tenths: floor,
             chunk_index,
             chunk_count,

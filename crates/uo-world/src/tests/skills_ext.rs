@@ -257,6 +257,26 @@ async fn skills_ext_progressive_state_defaults_locks_gains_and_decay() -> Result
         )),
         "expected StateDelta for decayed skill 250: {sent:?}"
     );
+
+    // Raising trunk espadas_1m (0) propagates effective delta to tracked specialty espadas_2m (1).
+    let before = state.world.skills_of(mobile).map_err(|e| e.to_string())?;
+    let mut after = before.clone();
+    after.set_base(0, 802);
+    state
+        .world
+        .set_skills(mobile, after.clone())
+        .map_err(|e| e.to_string())?;
+    state.send_skills_ext_delta(session, &before, &after).await;
+    let sent = drain_sent(&mut rx);
+    assert!(
+        sent.iter().any(|(_, pkt)| matches!(
+            pkt,
+            ServerPacket::SkillsExt(SkillsExtServer::StateDelta { entries })
+                if entries.iter().any(|e| e.id == 0 && e.base == 802)
+                    && entries.iter().any(|e| e.id == 1 && e.base == 0 && e.effective == 401)
+        )),
+        "expected StateDelta propagating trunk effective change to specialty 1: {sent:?}"
+    );
     Ok(())
 }
 
