@@ -4,6 +4,7 @@
 use super::portals::{ANN, run};
 use super::*;
 use crate::floor1;
+use uo_types::skill_ids;
 
 /// Duels fought for each figure: enough that luck does not decide the order.
 const DUELS: u64 = 16;
@@ -70,8 +71,12 @@ pub(super) async fn duels(
     let ann = *state.session_to_serial.get(&ANN).ok_or("Ann")?;
     if let Some((stats, skill)) = trained {
         let mut skills = uo_ecsr::Skills::default();
-        for name in ["swordsmanship", "tactics", "anatomy"] {
-            skills.set_base(uo_types::skill_id(name).ok_or(name)?.into(), skill);
+        for id in [
+            skill_ids::ESPADAS_1M,
+            skill_ids::TATICA_COMBATE,
+            skill_ids::DIAGNOSTICO_MEDICO,
+        ] {
+            skills.set_base(id, skill);
         }
         let world = &mut state.world;
         world.set_stats(ann, stats).map_err(|e| e.to_string())?;
