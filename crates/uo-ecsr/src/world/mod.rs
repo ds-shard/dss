@@ -70,8 +70,8 @@ use crate::components::{
     Collective, CollectiveMember, CollectiveRole, CollectiveTag, ContainedIn, ControlledBy,
     Creature, Crisis, CrisisStage, CrisisTag, Dead, EntangledWith, EquipSlot, EquippedBy, Facing,
     GrappledBy, HUNGER_MAX, HeldBy, Hidden, HostileTo, Hue, Hunger, InFacet, IssuedBy, ItemTag,
-    Knows, LiftOrigin, MaterialProps, MaterialState, MemberOf, Mind, MindTier, MirrorPhase,
-    MirrorSpirit, MobileTag, Murders, Name, OPINION_MAX, OPINION_MIN, Opinion, Owes,
+    KnownMurders, Knows, LiftOrigin, MaterialProps, MaterialState, MemberOf, Mind, MindTier,
+    MirrorPhase, MirrorSpirit, MobileTag, Murders, Name, OPINION_MAX, OPINION_MIN, Opinion, Owes,
     POISON_LEVEL_MAX, PetOrder, PlayerCharacter, Poisoned, Position, RiddenBy, SerialComponent,
     Skills, StabledBy, StatLocks, Stats, Targeting, TerrainMark, TradesWith, Vitals, WarMode,
     Weight, WildName, mount_item,
@@ -844,6 +844,7 @@ impl EcsrWorld {
         // thousands of pairs per mobile/collective never fragment archetype tables.
         world.component::<Knows>().add(flecs::DontFragment);
         world.component::<Opinion>().add(flecs::DontFragment);
+        world.component::<KnownMurders>().add(flecs::DontFragment);
         world.component::<Owes>().add(flecs::DontFragment);
         world.component::<TradesWith>().add(flecs::DontFragment);
         world

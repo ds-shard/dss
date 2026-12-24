@@ -18,6 +18,7 @@ use uo_protocol::{EffectKind, LiftRejectReason, ServerPacket, VisualEffect};
 use uo_types::{Point3D, Serial};
 
 use crate::combat::retaliation;
+use crate::death::Cause;
 use crate::physical_verbs::in_sight;
 use crate::state::ShardState;
 
@@ -530,7 +531,7 @@ impl ShardState {
                     target_creature,
                     corpse_serial,
                     target_ridden,
-                    Some(explorer),
+                    Cause::Blow(explorer),
                 )
                 .await;
                 self.tell_if_dead_for_good(target).await;
