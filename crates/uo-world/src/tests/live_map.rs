@@ -316,6 +316,75 @@ async fn a_client_is_sent_nothing_of_a_map_its_player_left() -> Result<(), Strin
     Ok(())
 }
 
+/// The packets about land in `packets` that are for `session`.
+fn about_land(packets: &[(SessionId, ServerPacket)], session: SessionId) -> Vec<&LiveMap> {
+    let own = packets.iter().filter(|(to, _)| *to == session);
+    own.filter_map(|(_, packet)| match packet {
+        ServerPacket::LiveMap(live) => Some(live),
+        _ => None,
+    })
+    .collect()
+}
+
+/// A world with gates to every facet tells a client of all of them, and one with land of its
+/// own only of that: a map left out has no land on the client.
+#[test]
+fn a_client_is_told_of_every_map_its_player_can_be_on() -> Result<(), String> {
+    let land = lands()?;
+    let told = |britannia| -> Vec<(Facet, (u16, u16))> {
+        let maps = crate::live_map::maps(&land, britannia);
+        maps.iter().map(|map| (map.facet, map.size)).collect()
+    };
+    let own = [Facet::Felucca, Facet::Trammel].map(|facet| (facet, (SIDE * 8, SIDE * 8)));
+    assert_eq!(told(false), own);
+    let all = told(true);
+    assert_eq!((all.len(), &all[..2]), (6, &own[..]));
+    assert_eq!(all[3], (Facet::Malas, Facet::Malas.dimensions()));
+    Ok(())
+}
+
+/// Each client is sent its own land, whoever leaves is forgotten, and one that comes back is
+/// told and asked everything again.
+#[tokio::test]
+async fn clients_are_kept_apart_and_start_over() -> Result<(), String> {
+    let mut shard = Box::new(Shard::new(true).await?);
+    shard.settle().await?;
+    for _ in 0..2 {
+        let entered = shard.state.apply_command(GameCommand::EnterWorld {
+            name: "Bob".to_string(),
+        });
+        shard.state.enter_world(BOB, entered, 0).await;
+        shard.state.run_tick(0.05).await;
+        let packets = sent(&mut shard.rx);
+        let bobs = about_land(&packets, BOB);
+        assert!(matches!(
+            bobs[..],
+            [
+                LiveMap::Shard(_),
+                LiveMap::Maps(_),
+                LiveMap::AskHashes { .. },
+                ..
+            ]
+        ));
+        assert_eq!(about_land(&packets, ANN), Vec::<&LiveMap>::new());
+        assert!(!shard.state.live_land.is_done(), "Bob has not answered");
+        shard.state.handle_disconnect(BOB).await;
+        assert!(shard.state.live_land.is_done(), "and never will");
+        sent(&mut shard.rx);
+    }
+
+    // Where the shard has no land there is nothing to ask about, and back it starts over.
+    shard.go(Facet::Malas, HOME).await?;
+    shard.state.run_tick(0.05).await;
+    let there = sent(&mut shard.rx);
+    assert_eq!(about_land(&there, ANN), Vec::<&LiveMap>::new());
+    shard.go(Facet::Felucca, HOME).await?;
+    shard.state.run_tick(0.05).await;
+    let back = sent(&mut shard.rx);
+    assert!(!about_land(&back, ANN).is_empty());
+    Ok(())
+}
+
 #[tokio::test]
 async fn hashes_nobody_asked_for_are_ignored() -> Result<(), String> {
     for live_map in [false, true] {
@@ -337,13 +406,9 @@ async fn hashes_nobody_asked_for_are_ignored() -> Result<(), String> {
             }
         }
         shard.state.run_tick(0.05).await;
-        let about_land =
-            |(_, packet): &(SessionId, ServerPacket)| matches!(packet, ServerPacket::LiveMap(_));
         // Off, not even the client's copy of the maps is made.
-        assert_eq!(
-            sent(&mut shard.rx).iter().filter(|p| about_land(p)).count(),
-            0
-        );
+        let packets = sent(&mut shard.rx);
+        assert_eq!(about_land(&packets, ANN), Vec::<&LiveMap>::new());
         assert!(shard.state.live_land.is_done());
         // Nor does a session that is not in the world get an answer.
         let answer = MapHashes {

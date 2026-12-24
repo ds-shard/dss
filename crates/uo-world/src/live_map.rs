@@ -22,8 +22,8 @@ const REACH: u16 = 3;
 const SQUARE: u16 = 5;
 /// Tiles across a block.
 const SIDE: u16 = 8;
-/// Blocks one client is sent in a tick, two packets each. A block of a wood or a cavern is some
-/// 400 bytes, so this is as much as a crowded view of items is given (`filling.rs`), and all a
+/// Blocks one client is sent in a tick, two packets each. Most blocks of a wood or a cavern are
+/// some 400 bytes, so this is as much as a crowded view of items is given (`filling.rs`), and all a
 /// player can walk to in the next second follows within one.
 pub(crate) const BLOCKS_PER_TICK: usize = 8;
 /// What the name of the folder a client keeps its copy in ends with.
@@ -117,12 +117,15 @@ fn folder(name: &str) -> String {
     format!("{}{FOLDER}", &name[..name.len().min(room)])
 }
 
-/// Every map there is land for, which a client must be told of before it goes there.
-fn maps(terrain: &ClientData) -> Vec<LiveMapSize> {
+/// Every map a player can be on, all of which a client must be told of: it has no land on any
+/// other. In `britannia`, whose gates lead to every facet, those the shard has no land of are
+/// as the client has them.
+pub(crate) fn maps(terrain: &ClientData, britannia: bool) -> Vec<LiveMapSize> {
     (0..=u8::MAX)
         .map_while(Facet::from_id)
         .filter_map(|facet| {
-            let size = terrain.dimensions(facet)?;
+            let stock = britannia.then(|| facet.dimensions());
+            let size = terrain.dimensions(facet).or(stock)?;
             Some(LiveMapSize {
                 facet,
                 size,
@@ -176,7 +179,7 @@ impl ShardState {
             return;
         }
         let shard = LiveMap::Shard(folder(&self.config.shard_name));
-        let maps = LiveMap::Maps(maps(terrain));
+        let maps = LiveMap::Maps(maps(terrain, self.is_britannia()));
         self.live_land.clients.insert(session, Client::default());
         for packet in [shard, maps] {
             self.send_packet(session, ServerPacket::LiveMap(packet))
@@ -196,11 +199,14 @@ impl ShardState {
             let Some((facet, Point3D { x, y, .. })) = place else {
                 continue;
             };
-            let Some((width, height)) = terrain.dimensions(facet) else {
+            let blocks = terrain.dimensions(facet).map(|(w, h)| (w / SIDE, h / SIDE));
+            // On a map too small for one square a client would answer for other blocks.
+            let Some(size) = blocks.filter(|size| size.0.min(size.1) >= SQUARE) else {
+                // Nothing to ask about here, and it drops what it was asked about elsewhere.
+                *client = Client::default();
                 continue;
             };
-            let rows = u32::from(height / SIDE);
-            let size = (width / SIDE, height / SIDE);
+            let rows = u32::from(size.1);
             for middle in client.come_to(facet, BlockPos::of_tile(x, y), size) {
                 let block = middle.index(rows);
                 packets.push((session, LiveMap::AskHashes { facet, block }));

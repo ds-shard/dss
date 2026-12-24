@@ -56,9 +56,8 @@ const CITADEL_BLOCK: BlockPos = BlockPos::new(288, 124);
 /// The land of facet 1: the cavern from its north-west corner on, the citadel apart to the east,
 /// and void around both.
 ///
-/// It is dug once, from the shard's `seed`, and is the same every cycle: a client walks the map
-/// files it was given (`uo-server --export-maps`), and nothing sends it new land yet. The floor
-/// takes a new shape each cycle (RFC-0040 §3) once something does (issue #204).
+/// It is dug once, from the shard's `seed`, and is the same every cycle: a new shape each cycle
+/// (RFC-0040 §3) is still to come (issue #204).
 ///
 /// # Errors
 /// The seed's cavern has a chamber nobody can reach, reported as
