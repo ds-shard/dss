@@ -288,7 +288,6 @@ impl ShardState {
                     id,
                     Party {
                         members: vec![leader],
-                        ..Party::default()
                     },
                 );
                 id
