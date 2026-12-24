@@ -48,7 +48,8 @@ UO_CRASH_SEED=8841 cargo test -p uo-world crash_simulation -- --nocapture
 O workspace proíbe `unsafe`, o que descarta trocar a camada de disco do SQLite. Duas técnicas bastam:
 
 - **Queda.** O simulador copia os arquivos do banco antes e depois de uma operação e monta a cópia que uma queda deixaria: o WAL cortado num byte qualquer do trecho novo, com ou sem lixo no fim. Para a passagem do WAL, monta o arquivo principal com parte das páginas novas e o WAL inteiro. Um `wal_autocheckpoint` pequeno faz essa passagem acontecer muitas vezes por partida.
-- **Disco cheio.** `PRAGMA max_page_count` no tamanho atual faz a próxima escrita que precisar de espaço falhar com o erro real de disco cheio, e levantar o limite "libera espaço". O `uo-db` ganha uma função para isso, compilada só em testes.
+- **Banco sem espaço para crescer.** `PRAGMA max_page_count` no tamanho atual faz a próxima escrita que precisar de uma página nova falhar com `SQLITE_FULL`, e levantar o limite "libera espaço". O `uo-db` ganha uma função para isso, compilada só em testes. Ela cobre a reação do shard ao erro, com semente e em qualquer máquina. Não cobre o disco que enche no meio de uma escrita no WAL.
+- **Disco cheio de verdade.** Para esse caso, a rodada noturna põe o banco num `tmpfs` de poucos MiB e joga até ele encher. O ponto exato da falha não vem da semente, e por isso não entra no portão.
 
 ### 3. O que toda queda tem de respeitar
 
@@ -57,7 +58,7 @@ Depois de cada falha, o simulador abre o banco pelo caminho do boot e confere:
 1. **O banco abre.** Uma queda nunca deixa o shard sem subir.
 2. **O mundo é um dos que existiram:** o do último tick confirmado ou, se a gravação terminou, o do tick em andamento. Nunca uma mistura.
 3. **Nada se duplica nem some:** cada item está num lugar só, e cada personagem de conta existe uma vez.
-4. **A vida continua:** a partida segue por mais alguns ticks, e o replay (invariante 2 do RFC-0008) não diverge.
+4. **A vida continua:** a partida segue por mais alguns ticks, e o replay (invariante 2 do RFC-0008) não diverge. Se o log parou e perdeu ticks (`lost_since`), o replay parte do checkpoint que o retomou, e um que tente atravessar a lacuna tem de ser recusado como fora do histórico.
 5. **O passado é honesto:** todo tick anterior é reconstruído igual ao que foi, ou o banco responde que ele está fora do histórico. Nunca devolve outro mundo.
 6. **Um rewind interrompido** deixa o ramo antigo ativo e intacto, ou o novo completo.
 
@@ -76,7 +77,7 @@ Depois de cada falha, o simulador abre o banco pelo caminho do boot e confere:
 ## Rollout
 
 1. **Fase 1:** queda no meio de um tick e de um checkpoint, com as verificações 1 a 5, o defeito plantado e a rodada noturna. É o protótipo, feito direito.
-2. **Fase 2:** disco cheio, e queda enquanto o log está parado (`lost_since`).
+2. **Fase 2:** banco sem espaço, disco cheio na rodada noturna, e queda enquanto o log está parado (`lost_since`).
 3. **Fase 3:** passagem do WAL, boot, migração, retenção e rewind (verificação 6).
 4. **Quando for útil:** as partidas passam a incluir trocas, essências e mortes definitivas, os comandos que mais doeriam perder.
 
