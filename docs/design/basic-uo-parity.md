@@ -2,15 +2,35 @@
 
 > Reordered by [RFC-0033](../rfcs/0033-rafdonia-labyrinth-vertical-slice.md) §7: its table says which fronts the Rafdonia vertical slice keeps, adapts, replaces or cuts, and in what priority. The order below is the original, OSI one.
 
-> A living list of what the shard and its client still lack to play as a basic Ultima Online: fight, heal, grow skills, loot, buy and sell, cast, travel. It is the queue the work is cut from; each front below becomes one task and a few small PRs.
+> The list the shard and its client were cut from to play as a basic Ultima Online: fight, heal, grow skills, loot, buy and sell, cast, travel. Each front below became one task and a few small PRs; the table under "Where things stand" says which are done.
 
 - **Owner's word (2026-12-16):** "feature-parity mínimo com o uo básico". Parity is with UO as a game, not with OSI systems the shard does not want (RFC-0017 §4 and §9: the client keeps the classic machinery and assets; shard systems reach it through the server-driven UI when the classic gumps do not fit).
 - **Scale:** every front keeps the tick cheap for about 100 players and 1,000 mobiles: planners walk only the entities that are active (fighting, regenerating, casting), never every mobile.
 - **Rule for every front:** the world changes only through logged commands (RFC-0008); rolls and timers live in planners that are never saved.
 
-## Where things stand (2026-12-16)
+## Where things stand (2026-12-24)
 
-Playable today on `main`: accounts and characters (RFC-0012, RFC-0013), login and walking with resync, mobiles and what they wear in view (RFC-0014), skills window and locks (RFC-0015), names, paperdolls and status bars (RFC-0016), creatures that spawn, wander and notice players, with default rabbits and cats near the birth tile (RFC-0019, RFC-0020), items on the ground, lifting and dropping with reach, dressing by the paperdoll, backpacks and containers (RFC-0021), speech, persistence and the op-log (RFC-0008), the capability handshake (RFC-0017 §3), and combat phases 1 and 2: attacking, losing hits, death, ghosts, corpses, decay and resurrection at an ankh (RFC-0023).
+Every front but magic has landed on `main`; paralysis, half of front 12, waits for magic. The RFCs named below own what each front does; this list only says where it stands.
+
+| # | Front | Where it stands |
+| :--- | :--- | :--- |
+| 1 | Combat feedback | On `main` (#100, #105, #109, #148): sounds, get-hit animations, ghosts seen only by those who may see them, corpse clothing. RFC-0023 §5. |
+| 2 | Regeneration and creature hits | On `main` (#99, #106). RFC-0023 §8 and §11. |
+| 3 | Skill and stat gains | On `main` (#98, #104, #107). RFC-0015. |
+| 4 | Weapons and armor | On `main` (#97, #101, #103). RFC-0023 §7. |
+| 5 | Creatures and loot | On `main` (#96, #102). RFC-0019, RFC-0020 §5, RFC-0023 §8. |
+| 6 | Gold, the bank and weight | On `main` (#110, #112, #116). RFC-0025. |
+| 7 | Human NPCs and vendors | On `main` (#129, #130, #131). RFC-0026. |
+| 8 | Targeting and using things | On `main` (#113, #118, #128). RFC-0004 §1.8 (the cursor), RFC-0033 §7. |
+| 9 | Magic | **On hold by the owner's word** (2026-12-18). RFC-0033 §7 replaces the OSI circles with essence actives on the same cast machinery. |
+| 10 | Doors, travel, light and weather | On `main` (#111, #125, #126, #127, #135). RFC-0024. |
+| 11 | Notoriety and guards | On `main` (#114). RFC-0027. |
+| 12 | Poison and paralysis | Poison on `main` (#134, #137, #141); paralysis waits for front 9. RFC-0029. |
+| 13 | Mounts and taming | On `main` (#138, #142, #146). RFC-0032. |
+| 14 | Secure trade and parties | On `main` (#133, #139). RFC-0030. |
+| 15 | Gathering and crafting | On `main` (#132, #140, #145, #147). RFC-0028. |
+
+What came before the fronts: accounts and characters (RFC-0012, RFC-0013), login and walking with resync, mobiles in view (RFC-0014), names, paperdolls and status bars (RFC-0016), creatures that spawn, wander and notice players (RFC-0019, RFC-0020), items on the ground and containers (RFC-0021), speech, persistence and the op-log (RFC-0008), the capability handshake (RFC-0017 §3), and combat and death (RFC-0023). The Rafdonia vertical slice (RFC-0033) builds on all of it and reclassifies the fronts in its §7.
 
 The client is `dss-client` ([RFC-0042](../rfcs/0042-the-only-client-is-dss-client.md)), a port of ClassicUO that already draws and plays every classic packet. So nearly every gap below is server work; the client's part is its testers (its `testers/`, one per front), which only run on a machine with the EA client data.
 
