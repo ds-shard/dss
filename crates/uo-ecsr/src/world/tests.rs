@@ -675,6 +675,92 @@ fn a_dropped_stack_joins_a_stack_of_its_type_and_hue() {
     assert_eq!(w.held_item(hero), None);
 }
 
+/// A pile keeps its wear when it is split, and shares it when it joins another, so neither ever
+/// mends it. A pile of what chemistry does not know has no state to share.
+#[test]
+fn piles_split_and_join_with_their_wear() {
+    let (mut w, hero) = coin_world();
+    let props = MaterialProps {
+        max_integrity: 350,
+        ..MaterialProps::default()
+    };
+    let ingot = [
+        SnapshotComponent::Body(Body(0x1BF2)),
+        SnapshotComponent::MaterialProps(props),
+    ];
+    w.define_prefab("Ingot", &ingot).expect("ingot type");
+    let pack = w.spawn_item("Pack", None, Some(0x0E75)).expect("pack");
+    w.equip_item(pack, hero, Layer::Backpack).expect("equip");
+    let mut pile = |amount| {
+        let spot = Point3D::new(60, 80, 0);
+        w.spawn_item_in("Ingot", pack, spot, amount, None)
+            .expect("ingots")
+    };
+    let (worn, whole) = (pile(30), pile(10));
+    let rust = MaterialState {
+        temperature: -10,
+        wetness: 100,
+        integrity: 101,
+        ignited: false,
+        contamination: 7,
+    };
+    w.set_material_state(worn, rust).expect("rust");
+    let state = |w: &EcsrWorld, item| w.material_state(item).expect("item").expect("state");
+
+    // Split: both parts are as worn as the pile was.
+    let (_, left) = w.lift_part(hero, worn, Some(10)).expect("lift 10");
+    let left = left.expect("a remainder");
+    assert_eq!((state(&w, worn), state(&w, left)), (rust, rust));
+    // Ten worn ones on the ten whole ones: the mean, rounded down.
+    w.drop_item_on_stack(hero, worn, whole).expect("join");
+    let mixed = MaterialState {
+        temperature: 5,
+        wetness: 50,
+        integrity: 225,
+        ignited: false,
+        contamination: 3,
+    };
+    assert_eq!(state(&w, whole), mixed);
+    // The other way about, the pile that is dropped on wears it too: twenty of each.
+    w.lift_item(hero, whole).expect("lift");
+    w.drop_item_on_stack(hero, whole, left).expect("join");
+    assert_eq!(state(&w, left).integrity, 163);
+    // One on fire sets the pile on fire.
+    let brand = w
+        .spawn_ground_item("Ingot", Facet::Felucca, felucca(101, 100), 1, None)
+        .expect("brand");
+    let burning = MaterialState {
+        ignited: true,
+        ..MaterialState::for_props(&props)
+    };
+    w.set_material_state(brand, burning).expect("fire");
+    w.lift_item(hero, brand).expect("lift");
+    w.drop_item_on_stack(hero, brand, left).expect("join");
+    assert!(state(&w, left).ignited);
+    assert_eq!(w.amount_of(left), Ok(41));
+
+    // New units come whole.
+    let made = ItemMade {
+        item_type: "Ingot".to_string(),
+        amount: 41,
+        into: pack,
+        joins: Some(left),
+        at: Point3D::new(60, 80, 0),
+    };
+    let before = state(&w, left).integrity;
+    w.craft(hero, &[], Some(&made)).expect("made");
+    assert_eq!(state(&w, left).integrity, u16::midpoint(before, 350));
+
+    let mut coins = |x| {
+        w.spawn_ground_item("Coin", Facet::Felucca, felucca(x, 100), 5, None)
+            .expect("coins")
+    };
+    let (coins, more) = (coins(101), coins(102));
+    w.lift_item(hero, coins).expect("lift");
+    w.drop_item_on_stack(hero, coins, more).expect("join");
+    assert_eq!(w.material_state(more), Ok(None));
+}
+
 #[test]
 fn grid_tracks_spawn_move_containment_and_despawn() {
     let mut w = EcsrWorld::new();

@@ -369,6 +369,43 @@ async fn a_mark_that_fades_leaves_the_screens() -> Result<(), String> {
     Ok(())
 }
 
+/// So is one that heat burns off or dries up at once, with no step of the chemistry.
+#[tokio::test]
+async fn marks_that_heat_removes_leave_the_screens() -> Result<(), String> {
+    let (mut state, mut rx, _, _) = plaza().await?;
+    let (facet, at) = state.config.spawn;
+    let tick = state.tick;
+    let mut mark = |kind, intensity| {
+        let mark = state
+            .world
+            .place_terrain_mark(facet, at, kind, intensity, tick, 0);
+        mark.map_err(|e| e.to_string())
+    };
+    let gone = [mark(MarkKind::Puddle, 100)?, mark(MarkKind::OilSlick, 900)?];
+    let salt = mark(MarkKind::SaltLine, 900)?;
+    sent(&mut rx);
+
+    let heat = GameCommand::ApplyStimulus {
+        facet,
+        at,
+        radius: 0,
+        target: None,
+        kind: uo_ecsr::StimulusKind::Thermal,
+        intensity: 500,
+        tick,
+    };
+    run(&mut state, heat)?;
+    state.run_tick(0.05).await;
+    let shown = sent(&mut rx);
+    for mark in gone {
+        assert!(!state.world.contains(mark), "{mark} is gone");
+        let times = (lost(&shown, ANN, mark), lost(&shown, BOB, mark));
+        assert_eq!(times, (1, 1), "{mark}");
+    }
+    assert_eq!(lost(&shown, ANN, salt), 0, "the salt stays");
+    Ok(())
+}
+
 /// RFC-0043 §7: what a fire leaves on the ground shows at once to whoever is there, and only
 /// once however strong it grows. Miasma residue, which spreads and is soon gone, does not.
 #[tokio::test]

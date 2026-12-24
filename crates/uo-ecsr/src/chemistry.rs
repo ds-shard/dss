@@ -11,9 +11,9 @@ use flecs_ecs::prelude::*;
 use uo_types::{Facet, Point3D, Serial};
 
 use crate::components::{
-    AMBIENT_TEMPERATURE_C, Body, ContainedIn, EquippedBy, Hue, MATERIAL_SCALE_MAX, MarkKind,
-    MaterialProps, MaterialState, MobileTag, Name, PlayerCharacter, Position, StimulusKind,
-    TerrainMark, Weight,
+    AMBIENT_TEMPERATURE_C, Amount, Body, ContainedIn, EquippedBy, Hue, MATERIAL_SCALE_MAX,
+    MarkKind, MaterialProps, MaterialState, MobileTag, Name, PlayerCharacter, Position,
+    StimulusKind, TerrainMark, Weight,
 };
 use crate::fact::ComponentKind;
 use crate::snapshot::{RelationKind, SnapshotComponent};
