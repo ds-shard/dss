@@ -1,213 +1,239 @@
-# RFC-0046: Catálogo Próprio de Skills (80–100 Skills no Release 1)
+# RFC-0046: Catálogo Próprio de Skills (100 Skills, GURPS + D&S + UO)
 
 - **Status:** Proposed (2026-12-24)
-- **Amends:** [RFC-0015](0015-skills.md) §1–§5 (catálogo próprio de 80–100 skills no lugar das 58 do UO; projeção dirigida pelo servidor), [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §7 (substituição das skills clássicas por catálogo declarativo)
+- **Amends:** [RFC-0015](0015-skills.md) §1–§5 (catálogo próprio de 100 skills no lugar das 58 do UO; fim do `SKILL_TOTAL_CAP`; projeção dirigida pelo servidor), [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §7 (substituição das skills clássicas por catálogo declarativo)
 - **Owner:** `uo-types`, `uo-ecsr`, `uo-world`, `uo-db`, `dss-client`
 - **Depends on:** [RFC-0006](0006-design-pillars.md), [RFC-0008](0008-op-log-ledger.md), [RFC-0010](0010-server-driven-ui-and-client-fork.md), [RFC-0015](0015-skills.md), [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md), [RFC-0041](0041-embodied-senses-scale-and-physical-verbs.md), [RFC-0042](0042-the-only-client-is-dss-client.md)
 
 ## Contexto
 
-A [RFC-0015](0015-skills.md) manteve inicialmente as **58 skills fixas do Ultima Online (OSI)** (`SKILL_COUNT = 58`) e a janela clássica alimentada pelo pacote `0x3A`, indexado diretamente na tabela `skills.mul` do cliente EA. As PRs `#344` (*Anatomy* e *Evaluating Intelligence*), `#345` (*Stealth* e *Detecting Hidden*) e `#349` (*Arms Lore*) continuavam reproduzindo esse catálogo legado.
+A [RFC-0015](0015-skills.md) manteve inicialmente as **58 skills fixas do Ultima Online (OSI)** (`SKILL_COUNT = 58`), um teto global fixo (`SKILL_TOTAL_CAP = 700.0`) e a janela clássica alimentada pelo pacote `0x3A`, indexado diretamente na tabela `skills.mul` do cliente EA. As PRs `#344` (*Anatomy* e *Evaluating Intelligence*), `#345` (*Stealth* e *Detecting Hidden*) e `#349` (*Arms Lore*) continuavam reproduzindo esse catálogo legado e foram fechadas em 2026-12-24.
 
-Em **2026-12-24**, o dono decidiu dois rumos que encerram essa reprodução direta:
+Como o único cliente-alvo é o `dss-client` ([RFC-0042](0042-the-only-client-is-dss-client.md)), não há motivo técnico para permanecer preso às 58 linhas de `skills.mul`.
 
-1. **As skills não devem reproduzir simplesmente as skills do UO.** Cada skill precisa nascer dos pilares de `ds-shard/dss`: Rafdonia, o Labirinto de dois portais, Essências (devir-monstro), Química Material (Pilar B1), Ontologia Plana e documentos físicos (B2), Tempo Profundo e forense (B3), Mundo Espelho (B4) e Verbos Físicos ([RFC-0041](0041-embodied-senses-scale-and-physical-verbs.md)).
-2. **A lista de skills deve ter pelo menos 80–100 skills no Release 1.**
+## Decisões do Dono (2026-12-24)
 
-Como o único cliente-alvo é o `dss-client` ([RFC-0042](0042-the-only-client-is-dss-client.md)), não há motivo técnico para permanecer preso ao limite de 58 linhas de `skills.mul`.
+1. **Inspiração tripla (GURPS + *Dungeon and Stone / Surviving the Game as a Barbarian* + Ultima Online):**
+   - **GURPS:** amplitude de vida real, investigação, influência social, atributo-base (`FOR`/`DES`/`INT`/`VON`), **dificuldade por skill** (`F` Fácil, `M` Média, `D` Difícil, `MD` Muito Difícil) e **defaults / sinergias** entre skills irmãs (ex.: *Espadas* dá piso parcial em *Adagas*; *Manha & Submundo* dá sinergia com *Contrabando* e *Detectar Mentiras*).
+   - ***Dungeon and Stone*:** Rafdonia, Labirinto de dois portais, Essências (devir-monstro), Bestiário, Fendas, Escolas da Torre, Templo, Tradições Élfica/Fada/Anã, Submundo/Bipron e Ontologia Plana.
+   - **Ultima Online:** ganho orgânico e tátil por uso contínuo e artesanato sandbox.
+2. **Sem teto global (`SKILL_TOTAL_CAP` abolido):** substitui o teto arbitrário de `700.0` (RFC-0015 §5) por **curva de dificuldade (`F`/`M`/`D`/`MD`) + decaimento suave por desuso acima de um piso de maestria + especialização orgânica** (tempo de prática e sinergia com Essências). O que o personagem aprendeu abaixo do piso não evapora; manter maestria alta (`> 70.0` provisório) exige prática contínua, e reaprender algo já dominado antes recupera mais rápido. Locks (`Up`/`Down`/`Locked`) seguem disponíveis apenas como escolha do jogador de não treinar ou esquecer, nunca como imposição de teto global.
+3. **Combate e Magia separados:** armas separam *Adagas & Lâminas Curtas* de *Espadas* e *Escudo & Bloqueio* de *Aparar com Arma*. A magia da Torre é dividida em escolas próprias (*Taumatologia*, *Fogo & Relâmpago*, *Gelo & Terra*, *Abjuração & Selos*, *Espaço & Invocação*) ao lado de *Magia de Espírito (Elfos)*, *Ilusão & Encantamento (Fadas)*, *Fé & Ritos do Templo*, *Inscrição Rúnica* e *Mundo Espelho*.
+4. **Resistências treináveis por exposição/uso:** *Tolerância à Dor & Firmeza*, *Resistência a Venenos*, *Resistência ao Miasma* e *Vontade & Resistência Mental* sobem organicamente ao enfrentar esses efeitos.
+5. **Lacunas de Rafdonia preenchidas e ofícios enxugados:** inclui *Natação*, *Condução de Barcos*, *Pesca*, *Etiqueta & Nobreza*, *Arqueologia, História & Heráldica*, *Furto & Punga*, *Liderança* e *Música & Jogos de Taverna*; ofícios enxugados de 19 para 12 skills coesas (sem redundâncias como *Reparo* separado de *Têmpera* ou *Óleos* separado de *Sais*).
 
-## Decisão
+## Arquitetura Técnica
 
 ### 1. Catálogo declarativo de skills (`data/skills.toml`)
 
-As definições de skill deixam de ser constantes OSI espalhadas em código e passam a viver em um único catálogo declarativo `data/skills.toml`, seguindo o mesmo padrão embutido e validado em build/teste adotado para o Labirinto:
+As definições deixam de ser constantes OSI espalhadas em código e vivem em um único catálogo declarativo `data/skills.toml`, embutido e validado em build/teste (mesmo padrão adotado para o Labirinto):
 
 - `id: u16` — identificador numérico estável (nunca reutilizado após aceite no op-log).
-- `slug: String` — chave legível e estável (ex.: `esgrima_lamina`, `doma_essencia`).
+- `slug: String` — chave legível e estável (ex.: `espadas_laminas_longas`, `doma_essencia`).
 - `name: String` — nome exibido ao jogador.
-- `domain: String` — uma das famílias do catálogo (para agrupamento, filtro e busca na UI).
+- `domain: String` — família do catálogo (agrupamento, filtro e busca na UI).
+- `base_attr` — atributo-base (`for` / `des` / `int` / `von`).
+- `difficulty` — dificuldade GURPS (`easy` / `average` / `hard` / `very_hard`), que escala o custo/ritmo de ganho por uso.
+- `defaults` — lista opcional de sinergias/defaults (`[{ from_skill, penalty_or_factor }]`) para skills irmãs.
 - `kind` — `passive`, `active`, `craft`, `ritual` ou `social`.
-- `verb` — verbo/gatilho associado (`PerformAction`, cursor de alvo, janela de crafting, uso contínuo em combate, leitura forense etc.), quando houver.
-- `stat_weights` — pesos de ganho em `Str`, `Dex`, `Int` e `soul_power` (quando aplicável).
+- `verb` — verbo/gatilho associado (`PerformAction`, cursor de alvo, crafting, uso contínuo em combate, exposição ambiental, leitura forense etc.), quando houver.
+- `decay_floor` / `specialization_note` — piso de retenção e regras de decaimento/reaprendizado (sem teto global).
 - `provisional` / `decided` — explicita o que ainda é rascunho de balanceamento e o que já foi decidido pelo dono.
 
-Testes unitários validam o `data/skills.toml` real (IDs únicos, slugs únicos, domínios válidos, pesos válidos) antes que qualquer edição chegue a um shard em execução.
+Testes unitários validam o `data/skills.toml` real (IDs únicos, slugs únicos, domínios válidos, `defaults` apontando para IDs existentes sem ciclos) antes que qualquer edição chegue a um shard em execução.
 
 ### 2. Desacoplamento de `SKILL_COUNT = 58` em `uo-ecsr` e `uo-db`
 
 - O componente `Skills` deixa de armazenar um array fixo `[SkillValue; 58]` e passa a usar uma coleção ordenada `BTreeMap<u16, SkillValue>` (determinística no snapshot, no op-log e no replay; zero `HashMap`).
-- Skills ausentes no mapa significam valor `0` e lock `Up`, preservando armazenamento compacto no `uo-db` (grava-se apenas o que difere do padrão).
-- Hoje `GainSkill` e `SetSkillLock` carregam `skill: u8` (`crates/uo-ecsr/src/command.rs`, `crates/uo-db/src/oplog.rs`), `GainSkill` usa `lower: bool` (que reduz a primeira skill marcada `Down`) e `StartingSkillJson` também usa `skill: u8`. Na Fase B, `skill` é alargado para `u16` nos comandos, snapshots e op-log (mantendo `lower: bool` ou evoluindo-o explicitamente se necessário), preservando decodificação de logs legados da RFC-0015 (IDs `0..57`) sem quebrar `--replay-from 0`.
+- Para sustentar decaimento suave e reaprendizado rápido sem relógio de parede, cada entrada em uso acima do piso guarda metadados determinísticos de tick (`last_used_tick: u64`, `peak_base: u16`, opcionais), e o decaimento entra apenas via comando logado (`DecaySkill` / comando determinístico na cadência do tick — nunca mutação silenciosa fora do op-log).
+- Skills ausentes no mapa significam valor `0` e lock `Up`, preservando armazenamento compacto no `uo-db`.
+- Hoje `GainSkill` e `SetSkillLock` carregam `skill: u8` (`crates/uo-ecsr/src/command.rs`, `crates/uo-db/src/oplog.rs`), `GainSkill` usa `lower: bool` (que reduz a primeira skill marcada `Down`) e `StartingSkillJson` também usa `skill: u8`. Na Fase B, `skill` é alargado para `u16` nos comandos, snapshots e op-log (retirando a lógica de redução forçada pelo teto global em `lower`, mantendo-a apenas para compatibilidade de logs antigos da RFC-0015 com IDs `0..57`), sem quebrar `--replay-from 0`.
 
 ### 3. Projeção no fio dirigida pelo servidor (fim da dependência de `skills.mul`)
 
 - Em vez de depender das 58 entradas fixas do `skills.mul`, a janela de skills do `dss-client` é dirigida pelo servidor:
-  - Preferencialmente via `ui_tree` ([RFC-0010](0010-server-driven-ui-and-client-fork.md) §2), permitindo busca, categorias por domínio, filtros (ativas/passivas/em treino), sinergias com Essências e descrições reais;
+  - Preferencialmente via `ui_tree` ([RFC-0010](0010-server-driven-ui-and-client-fork.md) §2), permitindo busca, categorias por domínio, atributo/dificuldade, defaults ativos, status de decaimento/especialização, filtros e sinergias com Essências;
   - Ou, enquanto o renderer completo de `ui_tree` evolui, por um pacote capability-gated reaproveitando a bit **3 (`skills_ext`)** já reservada em `0xBF 0x4E54` (`crates/uo-types/src/capabilities.rs` e [RFC-0017](0017-shard-client.md) §3), eliminando a criação de uma bit duplicada.
 - Clientes que não anunciam a bit (`uo-smoke`, `uo-bench`, clientes de teste) continuam recebendo `0x3A` apenas para o subconjunto compatível (`id < 58`), sem risco de misframing.
 
-### 4. Catálogo inicial provisório — 90 skills em 10 domínios
+## Catálogo Inicial — 100 Skills em 11 Domínios (`0..99`)
 
-> **Provisório (2026-12-24):** todos os nomes, IDs, divisões e papéis abaixo são rascunho para revisão e corte/ajuste do dono antes de congelar o `data/skills.toml`. A meta do Release 1 é **80–100 skills** (90 nesta proposta).
+> **Status dos números:** a arquitetura (GURPS + D&S + UO, 100 skills, sem teto global, combate/magia separados, resistências treináveis) reflete as decisões do dono de 2026-12-24; os pesos finos de ganho, `defaults` exatos e o piso de decaimento (`70.0` provisório) ficam para calibração no `data/skills.toml`.
 
-#### 4.1 Combate Tátil & Posturas (12)
+### 1. Combate Corpo a Corpo & Posturas (13)
 
-| ID | Skill | Tipo | Papel no jogo |
-| :--- | :--- | :--- | :--- |
-| 0 | Esgrima de Lâmina | passive | Uso de espadas e adagas; corte, precisão e velocidade de golpe |
-| 1 | Contusão & Impacto | passive | Maças e martelos; desgaste de armadura e choque cinético |
-| 2 | Armas de Haste | passive | Lanças e alabardas; controle de alcance e pressão em corredor |
-| 3 | Arquearia & Bestas | passive | Ataques à distância, tiro em arco e penetração |
-| 4 | Arremesso Tátil (`Throw`) | active | Alcance, peso máximo e precisão ao lançar itens e corpos leves (RFC-0041) |
-| 5 | Luta Corporal & Agarrão (`Grapple`) | active | Desarmado, imobilização e disputa de `BodyScale` / vigor |
-| 6 | Aparar & Escudo | passive | Bloqueio ativo e mitigação direcional com escudos |
-| 7 | Quebra de Guarda | active | Abertura de defesa e aumento de dano em alvos abalados ou em fuga |
-| 8 | Esquiva & Jogo de Pernas | passive | Redução de acerto recebido conforme peso carregado e terreno |
-| 9 | Combate Montado | passive | Estabilidade e precisão ao lutar sobre montarias |
-| 10 | Postura & Pressão (`Taunt` / Shove) | active | Controle de ameaça, empurrão físico e sustentação de linha (RFC-0041) |
-| 11 | Tática de Formação | passive | Bônus coordenado em party e posicionamento em passagens estreitas |
+| ID | Skill | Atrib./Dif. | Tipo | Papel no jogo |
+| :--- | :--- | :--- | :--- | :--- |
+| 0 | Espadas & Lâminas Longas | DES/M | passive | Corte, precisão e velocidade com espadas e lâminas longas |
+| 1 | Adagas & Lâminas Curtas | DES/F | passive | Ataques rápidos, estocadas e combate próximo (default parcial de Espadas) |
+| 2 | Machados & Armas Pesadas | FOR/M | passive | Alto impacto e assinatura bárbara |
+| 3 | Maças & Martelos | FOR/M | passive | Dano contra armadura, choque cinético e atordoamento |
+| 4 | Lanças & Armas de Haste | DES/M | passive | Alcance e controle de corredor |
+| 5 | Escudo & Bloqueio | DES/F | passive | Bloqueio ativo e mitigação direcional (GURPS *Shield*) |
+| 6 | Aparar com Arma | DES/M | passive | Desvio defensivo usando a própria arma equipada |
+| 7 | Briga | DES/F | passive | Combate desarmado rápido e golpes sujos |
+| 8 | Luta Livre & Agarrão | FOR/M | active | Imobilização, queda e disputa física (`Grapple`, `BodyScale`) |
+| 9 | Esquiva & Jogo de Pernas | DES/M | passive | Redução de acerto conforme peso carregado e terreno |
+| 10 | Combate Montado | DES/D | passive | Estabilidade e precisão ao lutar sobre montarias |
+| 11 | Grito de Guerra & Provocação | VON/M | active | Agressividade, pressão psicológica e controle de ameaça (`Taunt`) |
+| 12 | Tática & Formação | INT/D | passive | Coordenação de party e posicionamento em passagens estreitas |
 
-#### 4.2 Corpo, Sentidos & Furtividade (9)
+### 2. Combate à Distância & Arremesso (3)
 
-| ID | Skill | Tipo | Papel no jogo |
-| :--- | :--- | :--- | :--- |
-| 12 | Percepção Visual (`R_sharp`) | passive | Alcance de silhueta nítida e identificação de alvos sob baixa luz (RFC-0041) |
-| 13 | Escuta & Rastreio Acústico (`NoiseImpulse`) | passive | Detecção de passos, combates e ecos atrás de paredes e túneis |
-| 14 | Ocultação nas Sombras | active | Esconder-se usando luz local (`0x4E`), cobertura e distância |
-| 15 | Passo Silencioso | passive | Deslocamento oculto reduzindo ruído emitido por tile |
-| 16 | Vigor & Limiar de Corpo | passive | Reserva de estamina, resistência a derrubada e tolerância a carga |
-| 17 | Tolerância a Toxinas | passive | Redução de gravidade e duração de venenos comuns e peçonhas |
-| 18 | Resistência ao Miasma | passive | Desacelera corrosão e fadiga dentro do `WitchMiasma` (RFC-0033 §1) |
-| 19 | Salto & Acrobacia (`Leap`) | active | Salto sobre fendas/obstáculos respeitando Z e pé-direito (RFC-0041) |
-| 20 | Acampamento Seguro (`Camp`) | active | Monta zonas seguras de logout exigidas nos andares 4+ (RFC-0041) |
+| ID | Skill | Atrib./Dif. | Tipo | Papel no jogo |
+| :--- | :--- | :--- | :--- | :--- |
+| 13 | Arco | DES/M | passive | Disparo à distância com arcos e tiro em arco |
+| 14 | Besta | DES/F | passive | Disparo preciso de alta penetração e recarga tática |
+| 15 | Arremesso Tátil | DES/M | active | Alcance e precisão ao lançar armas, frascos e corpos leves (`Throw`, RFC-0041) |
 
-#### 4.3 Essências & Devir-Monstro (10)
+### 3. Corpo, Movimento & Resistências (10)
 
-| ID | Skill | Tipo | Papel no jogo |
-| :--- | :--- | :--- | :--- |
-| 21 | Doma de Essência (`Essence Taming`) | passive | Acelera `taming_progress` das essências absorvidas (RFC-0033 §3.1) |
-| 22 | Canalização de Alma (`soul_power`) | passive | Recuperação e eficiência de gasto de `soul_power` |
-| 23 | Controle de Deriva (*Drift*) | passive | Reduz chance de descontrole/deriva ao conjurar ativas de essência |
-| 24 | Ressonância de Espécie | passive | Melhora curva de drop e leitura após `FirstKill` / abates repetidos |
-| 25 | Sinergia Passiva | passive | Amplifica bônus de passivas de essências compatíveis em grau/cor |
-| 26 | Domínio de Ativas | passive | Reduz recarga e interrupção das habilidades ativas de essência |
-| 27 | Sobrecarga de Guardião | active | Uso seguro das múltiplas ativas de essências Arco-Íris (`is_guardian`) |
-| 28 | Extração & Purificação | ritual | Auxilia remoção/preparo de essências e reduz desgaste ritual |
-| 29 | Leitura de Essências | active | Identifica grau, cor, custo de alma e compatibilidade de um drop |
-| 30 | Resistência Espiritual | passive | Mitiga efeitos mentais, medo, maldições e dano de essência |
+| ID | Skill | Atrib./Dif. | Tipo | Papel no jogo |
+| :--- | :--- | :--- | :--- | :--- |
+| 16 | Atletismo & Corrida | FOR/F | passive | Velocidade sustentada, fôlego e desempenho físico |
+| 17 | Escalada | DES/M | passive | Desníveis acentuados, muros e encostas |
+| 18 | Salto & Acrobacia | DES/D | active | Salto sobre vãos e obstáculos respeitando Z e pé-direito (`Leap`, RFC-0041) |
+| 19 | Natação | FOR/F | passive | Travessia de rios, canais de Rafdonia e costa |
+| 20 | Força de Carga | FOR/M | passive | Limite de peso e arrastar corpos/caídos (GURPS *Lifting*) |
+| 21 | Tolerância à Dor & Firmeza | VON/D | passive | Treinada por dano sofrido; segura consciência antes de `Downed` |
+| 22 | Resistência a Venenos | FOR/M | passive | Treinada por exposição; reduz gravidade e duração de toxinas |
+| 23 | Resistência ao Miasma | VON/D | passive | Treinada no `WitchMiasma` / Bipron; desacelera corrosão e fadiga |
+| 24 | Escapismo | DES/D | active | Soltar-se de *Grapple*, redes e amarras |
+| 25 | Acampamento Profundo | INT/F | active | Monta zonas seguras de logout exigidas nos andares 4+ (`Camp`, RFC-0041) |
 
-#### 4.4 Magia de Espírito, Torre & Mundo Espelho (8)
+### 4. Sentidos, Furtividade & Ladinagem (10)
 
-| ID | Skill | Tipo | Papel no jogo |
-| :--- | :--- | :--- | :--- |
-| 31 | Conjuração da Torre | active | Feitiços estudados da Torre dos Magos (foco em controle e projeção) |
-| 32 | Magia de Espírito | active | Ritos élficos e espíritos ligados ao ecossistema de Rafdonia |
-| 33 | Ancoragem no Espelho (`MirrorSpirit`) | passive | Estabilidade e afinidade com entidades entrelaçadas (Pilar B4) |
-| 34 | Ressonância de Fase | active | Detecta e interage com manifestações `Latent`/`Resonant`/`Manifest` |
-| 35 | Rasgo & Travessia de Véu | ritual | Perturbações controladas entre plano material e faceta espelho |
-| 36 | Selagem Arcana | ritual | Proteção de portas, cofres e túneis com selos energéticos |
-| 37 | Dissipação & Contramagia | active | Interrompe conjurações, remove maldições e neutraliza runas |
-| 38 | Meditação & Fluxo | active | Acelera recuperação de mana e foco espiritual fora de combate |
+| ID | Skill | Atrib./Dif. | Tipo | Papel no jogo |
+| :--- | :--- | :--- | :--- | :--- |
+| 26 | Furtividade | DES/M | active | Ocultação visual e sonora usando luz local e cobertura |
+| 27 | Seguir & Espreitar | INT/M | active | Seguir alvos e saqueadores sem ser notado (GURPS *Shadowing*) |
+| 28 | Observação & Busca | INT/M | active | Alcance de `R_sharp`, itens escondidos e alvos ocultos (RFC-0041) |
+| 29 | Escuta & Rastreio Acústico | INT/M | passive | Leitura de `NoiseImpulse` atrás de paredes e túneis |
+| 30 | Rastreamento | INT/M | active | Pegadas, sangue e `TerrainMark` recentes |
+| 31 | Armadilhas | INT/M | active | Detectar, armar e desarmar armadilhas e gatilhos |
+| 32 | Arrombamento | DES/M | active | Abertura de cofres (`iron_lockbox`) e portas trancadas |
+| 33 | Furto & Punga | DES/D | active | Roubo físico sujeito à lei e testemunhas de Rafdonia |
+| 34 | Disfarce & Ocultação de Identidade | INT/M | active | Ocultar nome, fama e aparência contra caçadores e autoridades |
+| 35 | Contrabando | INT/M | active | Ocultar cargas, essências e itens de inspeções e impostos |
 
-#### 4.5 Labirinto, Sobrevivência & Exploração (10)
+### 5. Essências & Devir-Monstro (8)
 
-| ID | Skill | Tipo | Papel no jogo |
-| :--- | :--- | :--- | :--- |
-| 39 | Cartografia de Andares | active | Registra mapas parciais e marca `portal_slots` e ninhos visitados |
-| 40 | Orientação Subterrânea | passive | Percepção de direção, profundidade e tempo restante de expulsão |
-| 41 | Leitura de Portais & Fendas | active | Avalia janela Azul/Vermelho, destino de descida e estado de fendas |
-| 42 | Detecção de Armadilhas & Passagens | active | Revela armadilhas, `NarrowPassage` e paredes frágeis (BIM-lite) |
-| 43 | Escalada & Travessia | passive | Supera desníveis acentuados e reduz penalidade de terreno irregular |
-| 44 | Primeiros Socorros & Reanimação | active | Bandagens, estabilização e resgate de aliados `Downed` (RFC-0043 §3) |
-| 45 | Coleta Botânica & Fungos | active | Extração de ervas, reagentes do miasma e flora subterrânea |
-| 46 | Esfolamento & Anatomia de Monstros | active | Extração de partes raras de cadáveres e avaliação de fraquezas |
-| 47 | Mineração de Patamares | active | Coleta de minério `Steel → Lythinium → Iridium → Mithril` (RFC-0044) |
-| 48 | Corte de Madeira & Recursos | active | Extração de lenha e materiais brutos no anel silvestre |
+| ID | Skill | Atrib./Dif. | Tipo | Papel no jogo |
+| :--- | :--- | :--- | :--- | :--- |
+| 36 | Doma de Essência | VON/D | passive | Acelera `taming_progress` das essências absorvidas (RFC-0033 §3.1) |
+| 37 | Composição & Sinergia de Essências | INT/MD | passive | Eficiência ao combinar passivas e ativas de cores e graus distintos |
+| 38 | Canalização de Alma | VON/M | passive | Reserva e regeneração de `soul_power` |
+| 39 | Controle de Deriva & Sobrecarga | VON/D | passive | Reduz deriva e instabilidade de essências de alto grau |
+| 40 | Ressonância de Espécie | VON/D | passive | Potencializa `FirstKill`, `SpeciesKills` e curva de drop |
+| 41 | Domínio de Guardião (Arco-Íris) | VON/MD | active | Uso seguro das 4 ativas de essências `is_guardian` |
+| 42 | Avaliação de Essências | INT/M | active | Identifica grau, cor, custo de alma e compatibilidade de um drop |
+| 43 | Vontade & Resistência Mental | VON/D | passive | Treinada por pressão mental; mitiga medo, charme, ilusão e corrupção |
 
-#### 4.6 Forja, Metalurgia & Engenharia (10)
+### 6. Tradições Mágicas, Escolas da Torre, Fé & Mundo Espelho (11)
 
-| ID | Skill | Tipo | Papel no jogo |
-| :--- | :--- | :--- | :--- |
-| 49 | Fundição de Patamares (`MetalTier`) | craft | Converte minério em lingotes preservando `MaterialProps` |
-| 50 | Forja de Lâminas | craft | Produção de armas cortantes e perfurantes de patamar |
-| 51 | Forja de Armaduras | craft | Produção de placas, malhas e escudos escalados por material |
-| 52 | Manutenção & Reparo de Campo | craft | Reduz desgaste e melhora eficiência ao reparar peças metálicas |
-| 53 | Têmpera & Afiação | craft | Ajusta dureza, fragilidade e integridade máxima do equipamento |
-| 54 | Carpintaria & Obras | craft | Estruturas de madeira, escudos leves, mobiliário e barricadas |
-| 55 | Engenharia de Passagens & Cerco | craft | Escoramento, demolição controlada e abertura de passagens (BIM-lite) |
-| 56 | Serralheria & Cofres (`iron_lockbox`) | craft | Fechaduras físicas, chaves, reforço e arrombamento tátil |
-| 57 | Lapidação de Pedras Mágicas | craft | Preparo e conversão de `MagicStone` de graus superiores |
-| 58 | Engaste de Artefatos | craft | Combinação de partes de monstros, metais e pedras em peças únicas |
+| ID | Skill | Atrib./Dif. | Tipo | Papel no jogo |
+| :--- | :--- | :--- | :--- | :--- |
+| 44 | Taumatologia da Torre | INT/MD | passive | Teoria arcana, leitura de grimórios e análise de feitiços (GURPS *Thaumatology*) |
+| 45 | Escola do Fogo & Relâmpago | INT/D | active | Feitiços ofensivos de calor, combustão e descarga elétrica (Pilar B1) |
+| 46 | Escola do Gelo & Terra | INT/D | active | Controle de terreno, barreiras, frio e impacto mineral |
+| 47 | Escola de Abjuração & Selos | INT/D | active | Proteções, dissipação, contramagia e selagem arcana de portas/cofres |
+| 48 | Escola de Espaço & Invocação | INT/MD | active | Deslocamento espacial, portais menores e entidades invocadas |
+| 49 | Magia de Espírito (Elfos) | VON/D | active | Pactos e invocações elementais/espirituais da tradição élfica |
+| 50 | Ilusão & Encantamento (Fadas) | INT/D | active | Engano sensorial, luzes, auras e manipulação de percepção |
+| 51 | Fé & Ritos do Templo | VON/M | ritual | Bênçãos, purificação e ritos de recuperação de carga de desmaio |
+| 52 | Inscrição Rúnica | INT/MD | craft | Gravação de runas em armas, armaduras e selos (tradição Anã/Torre) |
+| 53 | Ancoragem no Mundo Espelho | VON/D | passive | Afinidade e estabilidade com `MirrorSpirit` (Pilar B4) |
+| 54 | Ressonância & Travessia de Véu | INT/MD | ritual | Detecção de fases (`Latent`/`Resonant`/`Manifest`) e operação no véu |
 
-#### 4.7 Alquimia & Química Material (9)
+### 7. Labirinto, Navegação & Coleta (10)
 
-| ID | Skill | Tipo | Papel no jogo |
-| :--- | :--- | :--- | :--- |
-| 59 | Alquimia de Água Mágica | craft | Poções de cura, vigor e restauração de alma |
-| 60 | Formulação de Antídotos | craft | Antídotos contra venenos e `MiasmaProtection` (RFC-0033 §1) |
-| 61 | Preparo de Venenos | craft | Extração e aplicação segura de toxinas em armas/reagentes |
-| 62 | Óleos & Compostos Incendiários | craft | Misturas inflamáveis que interagem com `MaterialState` (Pilar B1) |
-| 63 | Sais & Condutores Elétricos | craft | Soluções e reagentes que amplificam condutividade em água/metal |
-| 64 | Culinária & Provisões | craft | Ração de expedição e buffs leves de recuperação |
-| 65 | Neutralização & Limpeza de Marcas | active | Trata `TerrainMark`s (óleo, miasma, queimadura) no chão (RFC-0009) |
-| 66 | Curtume & Couro Tratado | craft | Equipamentos leves e bolsas resistentes à umidade e miasma |
-| 67 | Tecelagem Reforçada | craft | Mantos, bandagens e tecidos tratados contra calor ou frio |
+| ID | Skill | Atrib./Dif. | Tipo | Papel no jogo |
+| :--- | :--- | :--- | :--- | :--- |
+| 55 | Bestiário & Anatomia de Monstros | INT/M | active | Fraquezas, hábitos, esfolamento e extração de partes raras |
+| 56 | Conhecimento do Labirinto & Fendas | INT/D | active | Portais Azul/Vermelho, padrões de andares, fendas e tempo de expulsão |
+| 57 | Cartografia | INT/M | active | Mapear andares, `portal_slots`, ninhos e rotas de fuga |
+| 58 | Navegação & Orientação | INT/M | passive | Orientação em cavernas, névoa, miasma e mar aberto |
+| 59 | Condução de Barcos | DES/M | active | Navegação nos canais/rios de Rafdonia e costa de Bipron |
+| 60 | Pesca | INT/F | active | Pesca em canais, costa e lagos subterrâneos |
+| 61 | Naturalista & Coleta Botânica | INT/M | active | Ervas, fungos do miasma e ecologia (GURPS *Naturalist*) |
+| 62 | Mineração de Patamares | FOR/M | active | Coleta de `Steel → Lythinium → Iridium → Mithril` (RFC-0044) |
+| 63 | Corte de Madeira | FOR/F | active | Lenha e insumos brutos no anel silvestre |
+| 64 | Primeiros Socorros | INT/F | active | Bandagens, estancamento e reanimação de `Downed` (RFC-0043 §3) |
 
-#### 4.8 Fauna, Doma & Logística (6)
+### 8. Ofícios, Metalurgia & Química Material (12)
 
-| ID | Skill | Tipo | Papel no jogo |
-| :--- | :--- | :--- | :--- |
-| 68 | Doma de Feras | active | Doma da fauna do anel silvestre de Rafdonia (RFC-0032/0033) |
-| 69 | Adestramento de Guarda & Caça | passive | Obediência, alcance e eficácia tática de pets comandados |
-| 70 | Equitação & Montarias | passive | Velocidade, manobra e resistência da montaria |
-| 71 | Logística de Bestas de Carga | passive | Eficiência e capacidade de transporte em animais de carga (`packs.rs`) |
-| 72 | Cuidado Veterinário | active | Cura e estabilização de montarias e animais feridos |
-| 73 | Pactos de Homens-Fera | social | Comunicação, contratos e confiança com facções bestiais |
+| ID | Skill | Atrib./Dif. | Tipo | Papel no jogo |
+| :--- | :--- | :--- | :--- | :--- |
+| 65 | Fundição & Metalurgia | INT/M | craft | Lingotes de patamar preservando `MaterialProps` |
+| 66 | Ferreiro de Armas | DES/M | craft | Forja, balanceamento e afiação de armas |
+| 67 | Armeiro | INT/M | craft | Forja, ajuste e reparo de armaduras e escudos (GURPS *Armoury*) |
+| 68 | Carpintaria & Marcenaria | DES/F | craft | Arcos, escudos leves, mobiliário, estruturas e barcos |
+| 69 | Engenharia & Demolição | INT/D | craft | Passagens destrutíveis (BIM-lite), escoras e mecanismos |
+| 70 | Serralheria & Cofres | DES/M | craft | Fechaduras físicas, chaves e `iron_lockbox` |
+| 71 | Lapidação & Joalheria | DES/D | craft | `MagicStone` de alto grau, engaste e artefatos |
+| 72 | Alquimia | INT/MD | craft | Água Mágica, antídotos de miasma e elixires |
+| 73 | Venenos & Toxinas | INT/D | craft | Extração, dosagem e aplicação segura em armas (GURPS *Poisons*) |
+| 74 | Química Material & Compostos | INT/D | craft | Óleos incendiários, sais condutores e limpeza de `TerrainMark` (Pilar B1) |
+| 75 | Culinária & Conservação | INT/F | craft | Rações duráveis e buffs leves de expedição |
+| 76 | Curtume & Costura | DES/F | craft | Couros tratados contra miasma, bolsas, mantos e bandagens |
 
-#### 4.9 Forense, Escriba & Memória Profunda (7)
+### 9. Fauna, Montarias & Logística (5)
 
-| ID | Skill | Tipo | Papel no jogo |
-| :--- | :--- | :--- | :--- |
-| 74 | Leitura de Pedra-Fragmento | active | Amplia janela, raio e precisão ao ler o op-log (`FragmentStone`) |
-| 75 | Caligrafia & Selos de Autoridade | craft | Emissão de contratos, escrituras e `AuthoritySeal` físicos (B2) |
-| 76 | Falsificação & Adulteração | craft | Criação/alteração clandestina de `ClaimRecord` (contra-jogo forense) |
-| 77 | Perícia & Autenticação | active | Verifica integridade de selos, contratos e assinatura física |
-| 78 | Crônica & Arquivística | social | Registro de Feitos, livros físicos e memória do `Chronicler` |
-| 79 | Cifras & Códigos | active | Redação e quebra de mensagens cifradas entre coletivos |
-| 80 | Investigação de Cena & Rastros | active | Interpretação de `TerrainMark`s, sangue, cinzas e pegadas recentes |
+| ID | Skill | Atrib./Dif. | Tipo | Papel no jogo |
+| :--- | :--- | :--- | :--- | :--- |
+| 77 | Manejo & Doma de Animais | INT/M | active | Doma e comando da fauna do anel silvestre (RFC-0032/0033) |
+| 78 | Equitação | DES/M | passive | Cavalos, lhamas e ostards |
+| 79 | Logística de Carga & Caravanas | INT/F | passive | Bestas de carga (`packs.rs`), peso e rotas de suprimento |
+| 80 | Veterinária | INT/D | active | Cura e estabilização de montarias e pets |
+| 81 | Trato com Homens-Fera | INT/M | social | Língua, costumes e contratos de clãs bestiais |
 
-#### 4.10 Política, Lei, Comércio & Mundo Social (9)
+### 10. Investigação, Forense & Erudição (6)
 
-| ID | Skill | Tipo | Papel no jogo |
-| :--- | :--- | :--- | :--- |
-| 81 | Barganha & Câmbio | social | Melhores taxas em mercadores e na Casa de Câmbio de Pedras |
-| 82 | Avaliação de Artefatos & Cargas | active | Estimativa de valor, pureza e estado de itens, minérios e lotes |
-| 83 | Liderança de Expedição | passive | Coordenação, divisão de saque e moral de party no Labirinto |
-| 84 | Retórica & Persuasão | social | Interações com NPCs de mente ativa (`Notable`/`Prominent`, RFC-0018) |
-| 85 | Diplomacia de Coletivos | social | Tratados, alianças e negociação entre `Collective`s e guildas |
-| 86 | Intimidação & Coerção | social | Pressão sobre testemunhas, inimigos feridos e rivais políticos |
-| 87 | Espionagem & Rede de Boatos | social | Propagação, filtragem e coleta de boatos (`RFC-0038`) |
-| 88 | Jurisprudência & Acusação | social | Uso legal de provas físicas em Rafdonia (denúncias e julgamentos) |
-| 89 | Finanças & Tributação | social | Gestão de dívidas (`Owes`), imposto anual (`taxes.rs`) e tesouraria |
+| ID | Skill | Atrib./Dif. | Tipo | Papel no jogo |
+| :--- | :--- | :--- | :--- | :--- |
+| 82 | Leitura de Pedra-Fragmento | INT/D | active | Forense sobre o op-log (`FragmentStone`, RFC-0033 §3.3) |
+| 83 | Investigação de Cena | INT/D | active | Reconstrução de combates, crimes e causas de morte (*Forensics*) |
+| 84 | Caligrafia & Selos | DES/M | craft | Emissão de contratos, escrituras e `AuthoritySeal` físicos (B2) |
+| 85 | Falsificação | INT/D | craft | Adulteração de `ClaimRecord` e documentos (contra-jogo forense) |
+| 86 | Arqueologia, História & Heráldica | INT/M | social | Memória do `Chronicler`, ruínas, clãs nobres e artefatos antigos |
+| 87 | Cirurgia & Diagnóstico | INT/MD | active | Ferimentos críticos, maldições físicas e autópsia (GURPS *Surgery*) |
 
-*Contagem total: `12 + 9 + 10 + 8 + 10 + 10 + 9 + 6 + 7 + 9 = 90` skills (dentro da faixa 80–100 do Release 1).*
+### 11. Influência, Cultura, Submundo & Política (12)
+
+| ID | Skill | Atrib./Dif. | Tipo | Papel no jogo |
+| :--- | :--- | :--- | :--- | :--- |
+| 88 | Diplomacia | INT/D | social | Tratados e negociação formal entre coletivos, clãs e Coroa |
+| 89 | Etiqueta & Nobreza | INT/F | social | Protocolo dos distritos, guildas e tribunais de Rafdonia |
+| 90 | Lábia | INT/M | social | Blefe rápido, enganar guardas e saqueadores (GURPS *Fast-Talk*) |
+| 91 | Intimidação | VON/M | social | Pressão psicológica e física (escala com `BodyScale`) |
+| 92 | Detectar Mentiras & Linguagem Corporal | INT/D | social | Ler blefes e intenções de jogadores e NPCs |
+| 93 | Manha & Submundo | INT/M | social | Mercado negro, Bipron, saqueadores e informantes (*Streetwise*) |
+| 94 | Boato & Espionagem Social | INT/M | social | Plantar e filtrar informações (`RFC-0038`) |
+| 95 | Interrogatório | INT/M | social | Extrair informações de prisioneiros e alvos `Downed` |
+| 96 | Comércio & Avaliação | INT/M | social | Barganha, Casa de Câmbio, avaliação de lotes e artefatos (*Merchant*) |
+| 97 | Direito, Finanças & Tributação | INT/D | social | Leis de Rafdonia, provas físicas, impostos (`taxes.rs`) e dívidas (`Owes`) |
+| 98 | Liderança | VON/M | social | Moral de expedição e coordenação de party/coletivos |
+| 99 | Música & Jogos de Taverna | DES/F | social | Instrumentos, apostas e convívio nas estalagens de Rafdonia |
+
+*Contagem total: `13 + 3 + 10 + 10 + 8 + 11 + 10 + 12 + 5 + 6 + 12 = 100` skills (`0..99`).*
 
 ## Invariantes
 
-1. **Fonte única:** toda skill válida no shard existe em `data/skills.toml`; nenhum módulo espalha tabelas paralelas de nomes ou IDs OSI.
+1. **Fonte única:** toda skill válida existe em `data/skills.toml`; nenhum módulo mantém tabelas paralelas de nomes ou IDs OSI.
 2. **IDs estáveis no op-log:** um `id: u16` publicado nunca é reaproveitado para outra skill (apenas marcado como depreciado se removido).
-3. **Sem teto de 58 no núcleo:** `uo-ecsr` e `uo-db` aceitam `id: u16` arbitrário em coleção ordenada (`BTreeMap<u16, SkillValue>`), preservando replay determinístico.
-4. **Projeção segura por capability:** nenhum cliente recebe pacotes de catálogo estendido sem anunciar a capability correspondente ([RFC-0042](0042-the-only-client-is-dss-client.md) §3).
-5. **Escopo do Release 1:** antes do Release 1, o catálogo validado deve conter entre **80 e 100 skills** ativas ou explicitamente planejadas com dono e gatilho.
+3. **Sem teto de 58 e sem teto global:** `uo-ecsr` e `uo-db` aceitam `id: u16` arbitrário em `BTreeMap<u16, SkillValue>` sem `SKILL_TOTAL_CAP`; a progressão é moldada por dificuldade (`F`/`M`/`D`/`MD`), especialização e decaimento determinístico logado acima do piso.
+4. **Projeção segura por capability:** nenhum cliente recebe catálogo estendido sem anunciar a bit `skills_ext` (ou `ui_tree`, conforme [RFC-0042](0042-the-only-client-is-dss-client.md) §3).
+5. **Escopo do Release 1:** o catálogo validado contém entre **80 e 100 skills** (100 nesta proposta).
 
 ## Fases de Migração
 
-1. **Fase A (dados):** criar `data/skills.toml` com o catálogo revisado pelo dono e parser validado em `uo-world` (sem remover `0x3A` ainda).
-2. **Fase B (núcleo):** migrar `Skills` em `uo-ecsr` e `uo-db` de array fixo de 58 para `BTreeMap<u16, SkillValue>`, mantendo compatibilidade de leitura de snapshots/logs antigos.
-3. **Fase C (fio e cliente):** expor o catálogo e os valores/locks via `ui_tree` ([RFC-0010](0010-server-driven-ui-and-client-fork.md)) ou pacote capability-gated no `dss-client`, removendo a dependência de `skills.mul`.
-4. **Fase D (ligação por frentes):** conectar cada grupo de skills aos verbos físicos (`PerformAction`), Essências, Química Material, Labirinto e social conforme as frentes do vertical slice avançam.
+1. **Fase A (dados):** criar `data/skills.toml` com as 100 skills (`base_attr`, `difficulty`, `defaults`, `decay_floor`) e parser validado em `uo-world` (sem remover `0x3A` ainda).
+2. **Fase B (núcleo):** migrar `Skills` em `uo-ecsr` e `uo-db` de array fixo de 58 para `BTreeMap<u16, SkillValue>`, alargar `skill: u8 → u16`, abolir `SKILL_TOTAL_CAP` em favor de dificuldade + decaimento determinístico acima do piso e manter leitura de logs/snapshots antigos.
+3. **Fase C (fio e cliente):** expor catálogo, atributo/dificuldade, defaults, locks e decaimento via `ui_tree` ([RFC-0010](0010-server-driven-ui-and-client-fork.md)) ou bit 3 `skills_ext` no `dss-client`, removendo a dependência de `skills.mul`.
+4. **Fase D (ligação por frentes):** conectar cada domínio aos verbos físicos (`PerformAction`), Essências, escolas da Torre, Química Material, Labirinto e mundo social conforme as frentes do vertical slice avançam.
 
 ## Alternativas Rejeitadas
 
 - **Implementar primeiro as 58 skills do UO e renomeá-las depois:** desperdiça trabalho de protocolo, testes e UI em torno de `skills.mul` e acopla o design a abstrações OSI incompatíveis com Essências, Química Material e Ontologia Plana.
+- **Impor um teto global fixo (`700.0`):** pune roleplay e exploração orgânica; dificuldade + decaimento suave por desuso acima de um piso de maestria produz especialização mais crível e alinhada ao GURPS e ao ritmo do sandbox.
 - **Manter apenas 20–30 skills enxutas no Release 1:** contraria a decisão explícita do dono (mínimo de 80–100 skills) e empobrece a especialização em um mundo sistêmico.
