@@ -6,9 +6,12 @@
 //! [`crate::TerrainSource`] with automatic BFS, walk-Z, and LOS validation. [`DungeonFacet`] lays
 //! floors on a facet of the client's size.
 
+mod carving;
+mod corridors;
 mod facet;
 mod heights;
 pub mod manifest;
+mod reach;
 pub mod synth;
 
 pub use facet::DungeonFacet;

@@ -1,6 +1,7 @@
 //! Tunnels that cross at different heights (#252): whatever the seed, the floor is built, has no
 //! cliff, and a player can walk every declared opening from one room to the other.
 #![allow(clippy::expect_used)]
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use uo_types::Facet;
@@ -342,6 +343,26 @@ fn refuses_a_climb_that_only_some_seeds_could_hold() {
         err,
         ManifestError::OpeningTooSteep { steps: 3, .. }
     ));
+}
+
+/// Rooms side by side have no tunnel to ramp between them. The walk from the hub checks only the
+/// steps to tiles that it has not reached yet, so it misses a cliff whose two sides it reaches at
+/// the same time.
+#[test]
+fn refuses_rooms_that_touch_at_heights_a_step_cannot_climb() -> TestResult {
+    let rooms = |z| {
+        let rooms = [(8, 8, 0), (20, 8, z), (32, 8, 0)];
+        floor(64, 12, &rooms, &[(0, 2, 3)], 0)
+    };
+    let err = rooms(3).expect_err("a drop of 3 between two rooms");
+    assert_eq!(
+        err.to_string(),
+        "spaces `r0` (z=0) and `r1` (z=3) touch, but a step climbs at most 2"
+    );
+    // Apart, or a step lower, they are fine.
+    synthesize(&rooms(2)?, 0, &CycleEchoSummary::default())?;
+    floor(64, 12, &[(8, 8, 0), (21, 21, 9)], &[], 0)?;
+    Ok(())
 }
 
 #[test]
