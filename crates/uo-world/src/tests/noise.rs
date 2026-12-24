@@ -151,6 +151,93 @@ async fn a_run_is_heard_only_by_whoever_would_go() -> Result<(), String> {
     Ok(())
 }
 
+/// The sound is the maker's: none for a turn, a stealth step or a ghost, and more for a load and
+/// a big body. A tamed creature leaves it to its master.
+#[tokio::test]
+async fn a_step_sounds_like_whoever_takes_it() -> Result<(), String> {
+    let (mut state, _rx, ann, near) = across_a_ridge().await?;
+    // Behind the ridge like the first, 7 and 8 tiles from her.
+    let further = wolf(&mut state, Point3D::new(17, 10, 0), 0)?;
+    let furthest = wolf(&mut state, Point3D::new(18, 10, 0), 0)?;
+    let took = |state: &mut ShardState| {
+        let heard: Vec<Serial> = [near, further, furthest]
+            .into_iter()
+            .filter(|&wolf| state.wander.has_heard(wolf))
+            .collect();
+        state.wander = crate::creatures::Wander::default();
+        heard
+    };
+    let facing = state.world.mobile_snapshot(ann).map(|s| s.direction);
+    let (turn, back) = if facing == Ok(Direction::South) {
+        (Direction::North, Direction::South)
+    } else {
+        (Direction::South, Direction::North)
+    };
+    let sequence = state.sessions.entry(ANN).or_default().expected_move_seq;
+    let sequence = sequence.raw();
+    state.handle_move_request(ANN, turn, true, sequence).await;
+    assert_eq!(at(&state, ann)?, Point3D::new(10, 10, 0));
+    assert_eq!(took(&mut state), [], "she only turned");
+
+    let hide = GameCommand::Hide {
+        mobile: ann,
+        stealth_steps: 1,
+    };
+    run(&mut state, hide)?;
+    step(&mut state, ann, turn, true).await;
+    assert_ne!(at(&state, ann)?, Point3D::new(10, 10, 0));
+    assert_eq!(took(&mut state), [], "the last stealth step is one too");
+    step(&mut state, ann, back, true).await;
+    assert_eq!(at(&state, ann)?, Point3D::new(10, 10, 0));
+    assert_eq!(took(&mut state), [near], "none left");
+
+    let big = |scale_pct| GameCommand::SetBodyScale {
+        mobile: ann,
+        scale_pct,
+    };
+    run(&mut state, big(160))?;
+    state.step_is_heard(ann, true);
+    assert_eq!(took(&mut state), [near, further, furthest], "a big body");
+    run(&mut state, big(100))?;
+    load(&mut state, ann)?;
+    state.step_is_heard(ann, true);
+    assert_eq!(took(&mut state), [near, further], "a full load");
+
+    let (creature, tamer) = (near, ann);
+    run(&mut state, GameCommand::Tame { creature, tamer })?;
+    state.step_is_heard(ann, true);
+    assert_eq!(took(&mut state), [further], "the near one is hers");
+    // Her load stays with her corpse, so somebody near has to listen.
+    let other = wolf(&mut state, DEN, 0)?;
+    state.world.kill(ann).map_err(|e| e.to_string())?;
+    assert!(state.world.dead(ann).is_some());
+    state.step_is_heard(ann, true);
+    assert!(!state.wander.has_heard(other), "nobody hears a ghost");
+    Ok(())
+}
+
+/// Puts more than `mobile` can carry in its pack.
+fn load(state: &mut ShardState, mobile: Serial) -> Result<(), String> {
+    state.ensure_backpack(mobile);
+    let container = state.worn_backpack(mobile).ok_or("a backpack")?;
+    let define = GameCommand::DefineItemType {
+        item_type: "Anchor".to_string(),
+        name: "anchor".to_string(),
+        graphic: 0x14F7,
+        hue: 0,
+        weight: 200,
+    };
+    run(state, define)?;
+    let put = GameCommand::SpawnItemIn {
+        item_type: "Anchor".to_string(),
+        container,
+        at: Point3D::new(60, 80, 0),
+        amount: 5,
+        hue: None,
+    };
+    run(state, put).map(|_| ())
+}
+
 /// A creature on its way to a sound heeds the next one a second later, not at every step of
 /// somebody who runs on.
 #[tokio::test]
