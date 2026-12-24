@@ -511,7 +511,8 @@ pub(super) fn decode_command(
             CommandRecord {
                 command: GameCommand::DecaySkill {
                     mobile: serial(&json.mobile)?,
-                    skill: skill_from_keys(json.id, json.skill).map_err(|err| context.error(err))?,
+                    skill: skill_from_keys(json.id, json.skill)
+                        .map_err(|err| context.error(err))?,
                     amount: json.amount,
                     floor: json.floor,
                 },

@@ -11,8 +11,8 @@ use tracing::warn;
 use uo_data::{ClientData, StepOutcome};
 use uo_ecsr::{
     Body, CharacterLook, ClaimRecord, CommandRejection, Creature, CreatureStats, DropTarget,
-    EcsrWorld, GameCommand, Hue, MindAction, Name, Skills, SnapshotComponent, Temper,
-    Vitals, Weight, WornLook,
+    EcsrWorld, GameCommand, Hue, MindAction, Name, Skills, SnapshotComponent, Temper, Vitals,
+    Weight, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, skill_ids};
 

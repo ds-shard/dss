@@ -1106,7 +1106,10 @@ fn skills_and_their_locks_replay() {
         !w.gain_skill(hero, 40, 1, false, 102).expect("down"),
         "set to fall"
     );
-    assert!(w.gain_skill(hero, 262, 1, false, 103).is_err(), "no skill 262");
+    assert!(
+        w.gain_skill(hero, 262, 1, false, 103).is_err(),
+        "no skill 262"
+    );
     let mut full = w.skills_of(hero).expect("skills");
     for id in 2..8 {
         full.set_base(id, 1_000);
