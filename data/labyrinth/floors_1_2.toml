@@ -17,7 +17,7 @@
 # Itens do Labirinto que já têm dono em outro lugar do código, e por isso não se repetem aqui:
 #   - Pedra-Fragmento (`FragmentStone`): crates/uo-world/src/fragment.rs;
 #   - Água Mágica e antídoto do miasma (`MagicWater`, `MiasmaAntidote`): alchemy.rs;
-#   - minérios de patamar (ferro, aço, lythinium, irídio, mithril), a sorte de cada veio e os
+#   - metais de patamar (ferro, aço, lythinium, irídio, mithril), a sorte de cada veio e os
 #     veios que cada ciclo põe no 1º andar: metal_tiers.rs, veins.rs, lodes.rs e floor1.rs
 #     (RFC-0044). O minério que cai dos corpos está no saque de cada criatura, abaixo;
 #   - o monumento central (`RiftMonument`): rift.rs.
@@ -243,7 +243,7 @@ skills = { wrestling = 50.0, tactics = 50.0 }
 essence = "Essence_Goblin_Green"
 loot = [
   { type = "MagicStone", min = 1, max = 3 },
-  { type = "SteelOre", chance = 10, min = 1, max = 2 },
+  { type = "IronOre", chance = 10, min = 1, max = 2 },
   { type = "GoblinEar", chance = 25 },
 ]
 provisional = true
@@ -266,7 +266,7 @@ skills = { wrestling = 35.0, tactics = 35.0 }
 essence = "Essence_Gnome_Yellow"
 loot = [
   { type = "MagicStone", min = 1, max = 2 },
-  { type = "SteelOre", chance = 10, min = 1, max = 2 },
+  { type = "IronOre", chance = 10, min = 1, max = 2 },
   { type = "GnomeBeard", chance = 25 },
 ]
 provisional = true
@@ -289,7 +289,7 @@ skills = { wrestling = 55.0, tactics = 55.0 }
 essence = "Essence_Ghoul_Black"
 loot = [
   { type = "MagicStone", min = 2, max = 4 },
-  { type = "SteelOre", chance = 10, min = 1, max = 2 },
+  { type = "IronOre", chance = 10, min = 1, max = 2 },
   { type = "GhoulBone", chance = 25 },
 ]
 provisional = true
@@ -312,7 +312,7 @@ skills = { wrestling = 70.0, tactics = 60.0 }
 essence = "Essence_BladeWolf_White"
 loot = [
   { type = "MagicStone", min = 3, max = 5 },
-  { type = "SteelOre", chance = 10, min = 1, max = 2 },
+  { type = "IronOre", chance = 10, min = 1, max = 2 },
   { type = "BladeWolfFang", chance = 25 },
 ]
 provisional = true

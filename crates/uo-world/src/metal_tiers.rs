@@ -16,7 +16,7 @@ pub(crate) const ARMOR_WEAR_INTENSITY: u16 = 25;
 /// The four forged metal tiers of Rafdonia in strictly ascending order of hardness and skill.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum MetalTier {
-    /// Entry-tier forged alloy above iron.
+    /// Entry-tier alloy of iron, made at a forge and never mined.
     Steel,
     /// Light, arcane-conductive mid-tier alloy.
     Lythinium,
@@ -153,7 +153,8 @@ pub fn tier_by_name(name: &str) -> Option<MetalTier> {
         .map(|spec| spec.tier)
 }
 
-/// Prefab / item type name for raw ore of `tier`.
+/// Prefab / item type name for raw ore of `tier`. Nothing gives ore of steel, an alloy
+/// ([`crate::alloys`]), but a world saved when something did may still hold some, and it smelts.
 #[must_use]
 pub(crate) const fn ore_type_for(tier: MetalTier) -> &'static str {
     match tier {

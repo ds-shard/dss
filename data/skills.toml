@@ -2030,7 +2030,7 @@ base_attr = "for"
 difficulty = "hard"
 kind = "active"
 defaults = [{ skill = "mineracao_comum", factor = 0.50 }]
-role = "Extração de veios Steel/Lythinium/Iridium/Mithril (RFC-0044)"
+role = "Extração de veios Lythinium/Iridium (RFC-0044)"
 
 [[skills]]
 id = 156

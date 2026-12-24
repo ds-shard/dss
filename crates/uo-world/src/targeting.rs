@@ -65,6 +65,11 @@ pub(crate) enum Purpose {
         /// The ore double-clicked.
         ore: Serial,
     },
+    /// Making steel of the iron ingots `iron` at the forge picked (RFC-0044 §7).
+    Alloy {
+        /// The ingots double-clicked.
+        iron: Serial,
+    },
     /// Taunting the creature picked (RFC-0041 §3).
     Taunt,
     /// Taking hold of the mobile picked (RFC-0041 §3).
@@ -218,6 +223,7 @@ impl ShardState {
                 self.shove_target_pick(session, direction, picked).await;
             }
             Purpose::Smelt { ore } => self.smelt_target(session, ore, picked).await,
+            Purpose::Alloy { iron } => self.alloy_target(session, iron, picked).await,
             Purpose::Taunt => self.taunt_target_pick(session, picked).await,
             Purpose::Grapple => self.grapple_target_pick(session, picked).await,
             Purpose::ThrowDest { target } => self.throw_dest_pick(session, target, picked).await,
