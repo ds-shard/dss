@@ -128,11 +128,12 @@ impl ShardState {
             .into_iter()
             .chain(
                 doors::in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE)
+                    .filter(|_| self.is_britannia())
                     .map(doors::serial_of),
             )
             .chain(
                 moongates::in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE)
-                    .filter(|_| self.britannia_travels())
+                    .filter(|_| self.is_britannia())
                     .map(moongates::Gate::serial),
             )
             .collect()
