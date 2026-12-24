@@ -47,10 +47,12 @@ impl ShardState {
         {
             return;
         }
+        let asks = npcs::asks(text);
         if recover {
-            self.recover_at_temple(explorer).await;
+            self.recover_at_temple(explorer, asks).await;
         } else {
-            self.remove_at_temple(explorer, slot_said(text)).await;
+            let slot = slot_said(text).filter(|_| !asks);
+            self.remove_at_temple(explorer, slot).await;
         }
     }
 
@@ -131,9 +133,9 @@ impl ShardState {
         }
     }
 
-    /// The priest gives a charge back: with every charge, `explorer` hears so; short of the fee
-    /// in magic stones, it hears the fee; otherwise the stones are taken.
-    async fn recover_at_temple(&mut self, explorer: Serial) {
+    /// The priest gives a charge back: with every charge, `explorer` hears so; if it only `asks`
+    /// or is short of the fee in magic stones, it hears the fee; otherwise the stones are taken.
+    async fn recover_at_temple(&mut self, explorer: Serial, asks: bool) {
         let Ok(progress) = self.world.explorer_progress(explorer) else {
             return;
         };
@@ -144,10 +146,10 @@ impl ShardState {
         }
         let fee = uo_ecsr::temple_fee(progress.temple_recoveries);
         let stones = self.stones_for(explorer, fee);
-        if stones.amount < fee {
+        if stones.amount < fee || asks {
             self.tell_mobile(
                 explorer,
-                &format!("The temple asks {fee} magic stones to mend your soul."),
+                &format!("The temple asks {fee} magic stones to mend your soul. Say \"recover\"."),
             )
             .await;
             return;

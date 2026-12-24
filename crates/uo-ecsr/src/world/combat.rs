@@ -27,7 +27,7 @@ impl EcsrWorld {
     ///
     /// Returns an error if `mobile` or `target` is not a mobile in this world, if `target` is
     /// `mobile` itself, if `target` has no hits left and is not downed (an execution aims at
-    /// a downed explorer), or if `target` is a ridden mount.
+    /// a downed explorer), or if `target` is ridden or in a stable.
     pub fn set_combatant(
         &mut self,
         mobile: Serial,
@@ -44,9 +44,7 @@ impl EcsrWorld {
             Some(target) if target == mobile => return Err(EcsrError::SelfTarget(mobile)),
             Some(target) => {
                 let target_id = self.require_mobile(target)?;
-                if self.ridden_by(target).is_some() {
-                    return Err(EcsrError::AlreadyMounted(target));
-                }
+                self.require_out(target)?;
                 // A downed explorer has no hits but can still be aimed at, to be executed
                 // (RFC-0033 §6.1).
                 if self.vitals_of(target)?.hits == 0 && self.downed(target).is_none() {
@@ -204,6 +202,7 @@ impl EcsrWorld {
         if self.mount_of(mobile).is_some() {
             self.dismount(mobile)?;
         }
+        self.end_holds_of(mobile);
         let fallen = self.mobile_snapshot(mobile)?;
         if self.held_item(mobile).is_some() {
             self.rollback_held_item(mobile)?;

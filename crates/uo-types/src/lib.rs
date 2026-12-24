@@ -110,6 +110,52 @@ impl Point3D {
         if dx > dy { dx } else { dy }
     }
 
+    /// The tiles of the straight line from here to `other` (integer Bresenham), both ends
+    /// included.
+    #[must_use]
+    pub fn line_to(self, other: Self) -> Vec<(u16, u16)> {
+        let (mut x, mut y) = (i32::from(self.x), i32::from(self.y));
+        let (tx, ty) = (i32::from(other.x), i32::from(other.y));
+        let dx = (tx - x).abs();
+        let dy = -(ty - y).abs();
+        let sx = if x < tx { 1 } else { -1 };
+        let sy = if y < ty { 1 } else { -1 };
+        let mut err = dx + dy;
+        let mut out = Vec::new();
+        loop {
+            // Between two tiles, so within their range.
+            out.push((x as u16, y as u16));
+            if x == tx && y == ty {
+                break;
+            }
+            let e2 = err * 2;
+            if e2 >= dy {
+                err += dy;
+                x += sx;
+            }
+            if e2 <= dx {
+                err += dx;
+                y += sy;
+            }
+        }
+        out
+    }
+
+    /// Every tile a body touches on its straight way from here to `other`: the line's, without
+    /// the first, and both corners wherever it goes diagonally.
+    #[must_use]
+    pub fn way_to(self, other: Self) -> Vec<(u16, u16)> {
+        let mut out = Vec::new();
+        for step in self.line_to(other).windows(2) {
+            let (here, next) = (step[0], step[1]);
+            if here.0 != next.0 && here.1 != next.1 {
+                out.extend([(here.0, next.1), (next.0, here.1)]);
+            }
+            out.push(next);
+        }
+        out
+    }
+
     /// Applies one tile step in `dir`, saturating at facet bounds.
     #[must_use]
     pub fn stepped(self, dir: Direction, width: u16, height: u16) -> Self {
@@ -150,6 +196,17 @@ pub enum Direction {
 }
 
 impl Direction {
+    /// Every direction, in wire order: `ALL[d as usize]` is `d`.
+    pub const ALL: [Self; 8] = [
+        Self::North,
+        Self::Right,
+        Self::East,
+        Self::Down,
+        Self::South,
+        Self::Left,
+        Self::West,
+        Self::Up,
+    ];
     /// Bitmask selecting the 3-bit cardinal/ordinal facing.
     pub const FACING_MASK: u8 = 0x07;
     /// Bitflag indicating running movement on the wire (`0x80`).
@@ -981,6 +1038,19 @@ impl MoveSequence {
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_way_touches_both_corners_of_a_diagonal() {
+        let at = |x, y| Point3D::new(x, y, 0);
+        assert_eq!(at(5, 5).line_to(at(7, 5)), [(5, 5), (6, 5), (7, 5)]);
+        assert_eq!(at(5, 5).line_to(at(5, 5)), [(5, 5)]);
+        assert_eq!(at(5, 5).way_to(at(5, 3)), [(5, 4), (5, 3)]);
+        assert_eq!(at(5, 5).way_to(at(4, 6)), [(5, 6), (4, 5), (4, 6)]);
+        assert_eq!(at(0, 0).way_to(at(0, 0)), []);
+        let there = at(3, 9).line_to(at(6, 7));
+        assert_eq!((there[0], there[there.len() - 1]), ((3, 9), (6, 7)));
+        assert_eq!(there.len(), 4, "one tile a step");
+    }
 
     #[test]
     fn skills_are_found_by_name() {

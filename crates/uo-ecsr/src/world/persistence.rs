@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::components::{
-    AbsorbedEssence, CycleEntry, Downed, EssenceDrop, EssenceProps, ExecuteCooldown,
+    AbsorbedEssence, CycleEntry, Downed, Epitaph, EssenceDrop, EssenceProps, ExecuteCooldown,
     ExplorerProgress, FloorRule, FragmentStone, LabyrinthCycle, MagicStone, MiasmaProtection,
     NarrowPassage, Permadead, PortalGate, SpeciesKills,
 };
@@ -224,6 +224,7 @@ pub(super) fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(Murders);
     owned!(Hunger);
     owned!(PetOrder);
+    owned!(WildName);
     owned!(StatLocks);
     owned!(Hidden);
     owned!(Poisoned);
@@ -231,6 +232,7 @@ pub(super) fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(ExplorerProgress);
     owned!(Downed);
     owned!(Permadead);
+    owned!(Epitaph);
     owned!(ExecuteCooldown);
     owned!(LabyrinthCycle);
     owned!(PortalGate);
@@ -344,6 +346,9 @@ pub(super) fn apply_components(view: EntityView<'_>, components: &[SnapshotCompo
             SnapshotComponent::PetOrder(c) => {
                 view.set(c);
             }
+            SnapshotComponent::WildName(c) => {
+                view.set(c);
+            }
             SnapshotComponent::Hidden(c) => {
                 view.set(c);
             }
@@ -360,6 +365,9 @@ pub(super) fn apply_components(view: EntityView<'_>, components: &[SnapshotCompo
                 view.set(c);
             }
             SnapshotComponent::Permadead(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Epitaph(c) => {
                 view.set(c);
             }
             SnapshotComponent::ExecuteCooldown(c) => {

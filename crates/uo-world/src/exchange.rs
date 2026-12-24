@@ -73,7 +73,8 @@ pub(crate) fn gold_stacks(mut gold: u32, at: Point3D) -> Vec<NewStack> {
 impl ShardState {
     /// Handles `"exchange"` spoken within [`EXCHANGE_RANGE`] tiles of an
     /// [`NpcRole::ExchangeBroker`]: converts exchangeable `MagicStone` stacks in the speaker's
-    /// backpack into gold coins via a single logged [`GameCommand::Sell`].
+    /// backpack into gold coins via a single logged [`GameCommand::Sell`]. Asked about it, the
+    /// broker only says what it would give.
     pub(crate) async fn hear_exchange(&mut self, mobile: Serial, text: &str) {
         if !npcs::says(text, "exchange") {
             return;
@@ -122,6 +123,15 @@ impl ShardState {
         if sold.is_empty() || total_gold == 0 {
             self.npc_say(broker, "Thou hast no magic stones to exchange.")
                 .await;
+            return;
+        }
+        let plural = if total_stones == 1 { "" } else { "s" };
+        if npcs::asks(text) {
+            let offer = format!(
+                "I give {total_gold} gold for thy {total_stones} magic stone{plural}. Say \
+                 \"exchange\"."
+            );
+            self.npc_say(broker, &offer).await;
             return;
         }
 
@@ -174,7 +184,6 @@ impl ShardState {
         if let Some(&session) = self.serial_to_session.get(&mobile) {
             self.send_status(session, mobile, mobile).await;
         }
-        let plural = if total_stones == 1 { "" } else { "s" };
         self.npc_say(
             broker,
             &format!("I exchange {total_stones} magic stone{plural} for {total_gold} gold."),

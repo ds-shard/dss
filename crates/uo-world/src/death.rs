@@ -8,7 +8,7 @@ use uo_types::{Layer, Serial};
 
 use crate::npcs::NpcRole;
 use crate::state::ShardState;
-use crate::{bodies, combat, creatures, loot, npcs};
+use crate::{bodies, combat, creatures, floor1, loot, npcs};
 
 impl ShardState {
     /// `fallen` died and left `corpse` (RFC-0023 §6): a creature's corpse gets its loot (a
@@ -46,7 +46,7 @@ impl ShardState {
             self.show_poison(mobile).await;
         }
         if let Some(creature) = creature {
-            self.guardian_fell(&creature, fallen).await;
+            self.guardian_fell(&creature, fallen, killer).await;
             if let Some(killer) = killer {
                 self.floor1_kill(killer, fallen, corpse).await;
             }
@@ -55,7 +55,8 @@ impl ShardState {
 
     /// Fills the corpse of the creature `fallen` with its rule's loot (RFC-0023 §8), before
     /// anyone is shown the corpse, so its contents go out with it. The citadel's creatures,
-    /// raised by their rift and not by the configuration, loot by the rift's rules.
+    /// raised by their rift and not by the configuration, loot by the rift's rules, and those of
+    /// an echo by its own (`floor1::echo`).
     pub(crate) fn fill_corpse(
         &mut self,
         creature: &Creature,
@@ -65,6 +66,7 @@ impl ShardState {
         let citadel = crate::rift::citadel_rules(fallen.facet);
         let Some(rule) = loot::rule_of(&self.config.creatures, creature, fallen)
             .or_else(|| loot::rule_of(&citadel, creature, fallen))
+            .or_else(|| loot::rule_of(floor1::echo_rules(), creature, fallen))
         else {
             return;
         };

@@ -25,8 +25,8 @@ use uo_world::{
     Branch, CreatureFile, CreatureSpawn, GuardedArea, ItemPlacement, ItemType, MAX_WARES,
     MetricsLine, NpcRole, NpcSpawn, Purchase, Retention, Season, SeedAccount, ShardConfig,
     ShardMetrics, SkyConfig, TimelineStart, Ware, WornLook, add_account, branches, default_outfit,
-    is_valid_prefab_name, lay_map_edits, open_client_data, open_rafdonia, replay_op_log,
-    replay_op_log_from, reset_password, spawn_shard, world_at_tick,
+    is_shards_own_type, is_valid_prefab_name, lay_map_edits, open_client_data, open_rafdonia,
+    replay_op_log, replay_op_log_from, reset_password, spawn_shard, world_at_tick,
 };
 
 const DEFAULT_IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -38,8 +38,8 @@ const DEFAULT_CONFIG_FILE: &str = "uo-server.toml";
 /// performance pipeline ignores it instead of refusing to start.
 const METRICS_FILE_ENV: &str = "UO_METRICS_FILE";
 
-/// Shortest stretch `labyrinth_hurry` may ask for: one second.
-const MIN_HURRY_TICKS: u16 = 20;
+/// Shortest stretch `labyrinth_hurry` may ask for: two seconds.
+const MIN_HURRY_TICKS: u16 = 40;
 
 /// Contents of the TOML config file; every key is optional.
 #[derive(Debug, Default, Deserialize)]
@@ -100,6 +100,9 @@ struct FileConfig {
     /// Whether the tester's box lies by the birth tile ([`uo_world::TESTER_BOX_POS`]): yes
     /// unless `false`, except on a `[test]` shard.
     tester_box: Option<bool>,
+    /// Whether clients are sent the land their own map files have otherwise
+    /// ([`ShardConfig::live_map`]): unless said, when the shard grows or edits any.
+    live_map: Option<bool>,
     /// A test aid: plays the Labyrinth's plaza at the birth tile, on any land, and cuts each
     /// stretch of its timetable to this many ticks ([`ShardConfig::labyrinth_hurry`]).
     labyrinth_hurry: Option<u16>,
@@ -153,6 +156,13 @@ impl ItemTypeFile {
         if !is_valid_prefab_name(&self.item_type) {
             return Err(format!(
                 "item_types {:?}: a type is 1 to 64 ASCII letters, digits or _, starting with a letter",
+                self.item_type
+            ));
+        }
+        if is_shards_own_type(&self.item_type) {
+            return Err(format!(
+                "item_types {:?}: the shard defines this type itself, with what no table can \
+                 give",
                 self.item_type
             ));
         }
@@ -378,7 +388,8 @@ impl NpcFile {
             .as_deref()
             .map(|name| {
                 NpcRole::parse(name).ok_or_else(|| {
-                    let known = NpcRole::ALL.map(NpcRole::as_str).join(", ");
+                    let known: Vec<_> = NpcRole::ALL.iter().map(|role| role.as_str()).collect();
+                    let known = known.join(", ");
                     format!("npcs {:?}: unknown role {name:?} ({known})", self.name)
                 })
             })
@@ -632,6 +643,8 @@ struct CliOptions {
     sky: SkyConfig,
     /// Whether the tester's box lies by the birth tile.
     tester_box: bool,
+    /// Whether clients are sent the land around their player.
+    live_map: bool,
     /// Most ticks each stretch of the Labyrinth's timetable lasts, a test aid.
     labyrinth_hurry: Option<u16>,
 }
@@ -774,6 +787,7 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
     };
     let rafdonia_seed = cli.rafdonia_seed.or(file_seed);
     let rafdonia = rafdonia_seed.is_some();
+    let map_edits = cli.map_edits.or(file_edits);
     CliOptions {
         bind_addr: cli.bind.unwrap_or(SocketAddr::new(ip, port)),
         shard_name: cli
@@ -783,7 +797,9 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
         data_dir,
         db_path: cli.db_path.or(file.db_path),
         rafdonia_seed,
-        map_edits: cli.map_edits.or(file_edits),
+        // Clients have every other land in their own files.
+        live_map: file.live_map.unwrap_or(rafdonia || map_edits.is_some()),
+        map_edits,
         replay: cli.replay,
         replay_from: cli.replay_from,
         at_tick: cli.at_tick,
@@ -911,9 +927,8 @@ fn print_usage() {
     println!("        --flat                Run a flat world: ignore the data_dir of the config,");
     println!("                              and the land it sets on it");
     println!("        --rafdonia <seed>     Grow the island of Rafdonia from <seed> as facet 0");
-    println!(
-        "                              (RFC-0033), on the tiledata, Trammel and Ilshenar maps of --data-dir"
-    );
+    println!("                              and the Labyrinth's first floor as facet 1, on");
+    println!("                              the tiledata and Ilshenar map of --data-dir");
     println!("        --map-edits <dir>     Lay the map edits of GUO's editor (a world project)");
     println!("                              over that land; clients need its --export-maps");
     println!("        --db-path <file>      SQLite world database: loaded at boot, autosaved,");
@@ -1019,6 +1034,7 @@ async fn main() -> ExitCode {
     config.guarded = opts.guarded;
     config.npcs = opts.npcs;
     config.sky = opts.sky;
+    config.live_map = opts.live_map;
     config.tester_box = opts
         .tester_box
         .then_some((Facet::Felucca, uo_world::TESTER_BOX_POS));

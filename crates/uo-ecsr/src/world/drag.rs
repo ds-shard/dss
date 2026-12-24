@@ -161,8 +161,8 @@ impl EcsrWorld {
         self.equip_item(item, wearer, layer)
     }
 
-    /// Drops the held `item` onto the stack `stack` (RFC-0025 §1): the stack takes its units and
-    /// the held item is despawned. Both must be instances of the same item type with the same
+    /// Drops the held `item` onto the stack `stack` (RFC-0025 §1): the stack takes its units, wear
+    /// and all, and the held item is despawned. Both must be instances of the same item type with the same
     /// hue, hold at most [`MAX_STACK`] units together, and `stack` must not be on a cursor.
     /// On error the item stays on the cursor.
     pub fn drop_item_on_stack(
@@ -194,6 +194,8 @@ impl EcsrWorld {
             .ok()
             .filter(|&total| total <= MAX_STACK)
             .ok_or(mismatch)?;
+        let joining = held.try_get::<&Amount>(|a| a.0).unwrap_or(1);
+        self.mix_into_pile(stack, stack_id, joining, self.state_or_whole(item_id));
         self.set_amount(stack, stack_id, total);
         self.despawn(item)
     }
@@ -201,8 +203,9 @@ impl EcsrWorld {
     /// Puts the item on `mobile`'s cursor back where it was lifted from (`0x27` LiftReject,
     /// invalid drop, or disconnect). Returns the item, or `None` when nothing was held.
     ///
-    /// If the origin is gone (container deleted, layer taken meanwhile), the item lands at the
-    /// holder's feet instead, so a rollback never loses or duplicates an item.
+    /// If the origin is gone (container deleted, layer taken meanwhile) or on a mobile that is
+    /// put away, where nobody could reach it, the item lands at the holder's feet instead, so a
+    /// rollback never loses or duplicates an item.
     pub fn rollback_held_item(&mut self, mobile: Serial) -> Result<Option<Serial>, EcsrError> {
         let mobile_id = self.require_mobile(mobile)?;
         let Some(item) = self.held_item(mobile) else {
@@ -217,7 +220,9 @@ impl EcsrWorld {
 
         let restored = match origin {
             Some(LiftOrigin::Container { container }) => {
-                self.put_in_container(item, container).is_ok()
+                let root = self.item_root(container);
+                !matches!(root, Ok(ItemRoot::Worn { mobile, .. }) if self.put_away(mobile))
+                    && self.put_in_container(item, container).is_ok()
             }
             Some(LiftOrigin::Equipped {
                 mobile: wearer,

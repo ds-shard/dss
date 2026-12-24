@@ -4,11 +4,17 @@
 
 pub mod codec;
 mod effects;
+mod live_map;
 pub mod packets;
+mod pet_names;
 mod shard_ext;
 
 pub use codec::{PacketReader, PacketWriter, ProtocolError};
 pub use effects::{EffectKind, VisualEffect};
+pub use live_map::{
+    LIVE_HASHES, LIVE_LAND_BYTES, LIVE_SHARD_NAME_MAX, LIVE_STATIC_BYTES, LiveMap, LiveMapSize,
+    MapHashes,
+};
 pub use packets::{
     CharacterCreation, CharacterSlot, CityEntry, ClientPacket, ContainedItem,
     DeleteCharacterRefusal, GroundItem, HEALTHBAR_POISON, HEALTHBAR_YELLOW, LiftRejectReason,
@@ -18,3 +24,4 @@ pub use packets::{
     WorldItemLayout, decode_client_packet, decode_server_packet, encode_client_packet,
     encode_server_packet,
 };
+pub use pet_names::RenameRequest;

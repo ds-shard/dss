@@ -161,6 +161,7 @@ impl EcsrWorld {
     /// A mobile holding an item first has the drag rolled back, so nothing is lost.
     pub fn despawn(&mut self, serial: Serial) -> Result<(), EcsrError> {
         self.lookup_id(serial)?;
+        self.end_holds_of(serial);
         if self.held_item(serial).is_some() {
             self.rollback_held_item(serial)?;
         }
@@ -438,8 +439,8 @@ impl EcsrWorld {
         }
     }
 
-    /// Leaves a new item with `units` units of `item`'s type and hue where `item` lies (on the
-    /// ground or in its container, at its spot), for a partial lift.
+    /// Leaves a new item with `units` units of `item`'s type, hue and state where `item` lies (on
+    /// the ground or in its container, at its spot), for a partial lift.
     pub(super) fn split_off(
         &mut self,
         item: Serial,
@@ -456,6 +457,7 @@ impl EcsrWorld {
             .then(|| view.try_get::<&Hue>(|h| h.0))
             .flatten();
         let pos = view.try_get::<&Position>(|p| p.0);
+        let state = view.try_get::<&MaterialState>(|state| *state);
         let place = match origin {
             LiftOrigin::Container { container } => Some(self.lookup_id(container)?),
             LiftOrigin::Ground { .. } => view.target(InFacet::id(), 0).map(|facet| facet.id()),
@@ -477,6 +479,9 @@ impl EcsrWorld {
             RelationKind::InFacet
         };
         self.relate(serial, id, relation, place);
+        if let Some(state) = state {
+            self.set_component(serial, id, SnapshotComponent::MaterialState(state));
+        }
         self.init_material_state_if_applicable(serial, id);
         Ok(serial)
     }

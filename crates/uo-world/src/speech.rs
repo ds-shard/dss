@@ -9,9 +9,9 @@ use crate::{DEFAULT_SPEECH_RANGE, essences, npcs, pets, physical_verbs, rift};
 
 /// The words the people and the places of the shard answer to, for someone knocked out to be
 /// told why they do not. One left out is refused all the same, in silence.
-const REQUESTS: [&str; 13] = [
-    "balance", "bank", "buy", "evidence", "exchange", "offer", "recover", "remove", "repair",
-    "report", "rest", "sell", "tax",
+const REQUESTS: [&str; 15] = [
+    "balance", "bank", "buy", "claim", "evidence", "exchange", "offer", "recover", "remove",
+    "repair", "report", "rest", "sell", "stable", "tax",
 ];
 
 impl ShardState {
@@ -27,6 +27,9 @@ impl ShardState {
         let Some(&serial) = self.session_to_serial.get(&session) else {
             return;
         };
+        if self.answer_explorer(serial, &text).await {
+            return;
+        }
         let Ok(snapshot) = self.world.mobile_snapshot(serial) else {
             return;
         };
@@ -69,6 +72,7 @@ impl ShardState {
             self.hear_physical_verbs(session, serial, &text).await;
             self.hear_priest(serial, &text).await;
             self.hear_blacksmith(session, serial, &text).await;
+            self.hear_stablemaster(session, serial, &text).await;
             self.hear_innkeeper(serial, &text).await;
             self.hear_collector(serial, &text).await;
             self.hear_monument(serial, &text).await;

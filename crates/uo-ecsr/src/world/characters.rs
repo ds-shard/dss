@@ -18,6 +18,7 @@ impl EcsrWorld {
         if self.mount_of(mobile).is_some() {
             self.dismount(mobile)?;
         }
+        self.leave_pets_of(mobile)?;
         self.despawn_with_worn(mobile)
     }
 
@@ -33,6 +34,7 @@ impl EcsrWorld {
         if self.mount_of(mobile).is_some() {
             self.dismount(mobile)?;
         }
+        self.leave_pets_of(mobile)?;
         self.despawn_with_worn(mobile)
     }
 
@@ -75,6 +77,9 @@ impl EcsrWorld {
             .ok_or(EcsrError::UnknownSerial(mobile))?;
         if !online && self.held_item(mobile).is_some() {
             self.rollback_held_item(mobile)?;
+        }
+        if !online {
+            self.end_holds_of(mobile);
         }
         if character.online != online {
             self.set_component(

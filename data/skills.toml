@@ -1,0 +1,3368 @@
+# Catálogo declarativo de skills em 2 camadas (RFC-0046).
+# Dono único das 262 skills (Troncos + Especialidades/Técnicas), sem teto global.
+
+[meta]
+version = 1
+status = "provisional"
+rfc = "RFC-0046"
+total_skills = 262
+global_cap = "none"
+decay_floor_tenths = 700
+inspirations = ["GURPS", "Dungeon and Stone / Surviving the Game as a Barbarian", "Ultima Online", "Kingdom Come: Deliverance II", "Dungeon Crawler Carl", "Abiotic Factor"]
+
+[[domains]]
+slug = "combate_corpo_a_corpo"
+name = "Combate Corpo a Corpo & Técnicas"
+engine = "combat"
+
+[[domains]]
+slug = "combate_distancia"
+name = "Combate à Distância & Cerco"
+engine = "combat_ranged"
+
+[[domains]]
+slug = "corpo_mobilidade_resistencias"
+name = "Corpo, Mobilidade & Resistências"
+engine = "body_movement_resists"
+
+[[domains]]
+slug = "sentidos_furtividade_submundo"
+name = "Sentidos, Furtividade & Submundo"
+engine = "senses_stealth"
+
+[[domains]]
+slug = "essencias_devir_monstro"
+name = "Essências & Devir-Monstro"
+engine = "essences"
+
+[[domains]]
+slug = "magia_fe_mundo_espelho"
+name = "Tradições Mágicas, Fé & Mundo Espelho"
+engine = "magic_mirror"
+
+[[domains]]
+slug = "labirinto_sobrevivencia_bestiario"
+name = "Labirinto, Sobrevivência & Bestiário"
+engine = "labyrinth_survival"
+
+[[domains]]
+slug = "coleta_metalurgia_engenharia"
+name = "Coleta, Metalurgia & Engenharia"
+engine = "gathering_crafting"
+
+[[domains]]
+slug = "alquimia_quimica_medicina"
+name = "Alquimia, Química Material & Medicina"
+engine = "chemistry_medicine"
+
+[[domains]]
+slug = "fauna_montarias_logistica"
+name = "Fauna, Montarias & Logística"
+engine = "fauna_logistics"
+
+[[domains]]
+slug = "forense_erudicao_linguas"
+name = "Forense, Erudição & Línguas"
+engine = "forensics_lore"
+
+[[domains]]
+slug = "politica_lei_economia_artes"
+name = "Política, Direito, Economia & Artes"
+engine = "social_politics"
+
+[[skills]]
+id = 0
+slug = "espadas_1m"
+name = "Espadas 1M"
+domain = "combate_corpo_a_corpo"
+layer = "trunk"
+base_attr = "des"
+difficulty = "average"
+kind = "passive"
+defaults = []
+role = "Corte, precisão e cadência com espadas de uma mão"
+
+[[skills]]
+id = 1
+slug = "espadas_2m"
+name = "Espadas de Duas Mãos"
+domain = "combate_corpo_a_corpo"
+layer = "specialty"
+parent = "espadas_1m"
+base_attr = "for"
+difficulty = "average"
+kind = "passive"
+defaults = [{ skill = "espadas_1m", factor = 0.50 }]
+role = "Golpes amplos e alavanca com montantes e espadões"
+
+[[skills]]
+id = 2
+slug = "sabres_rapieiras"
+name = "Sabres & Rapieiras"
+domain = "combate_corpo_a_corpo"
+layer = "specialty"
+parent = "espadas_1m"
+base_attr = "des"
+difficulty = "average"
+kind = "passive"
+defaults = [{ skill = "espadas_1m", factor = 0.50 }]
+role = "Estocadas rápidas, fintas e duelos de precisão"
+
+[[skills]]
+id = 3
+slug = "adagas_laminas_curtas"
+name = "Adagas & Lâminas Curtas"
+domain = "combate_corpo_a_corpo"
+layer = "trunk"
+base_attr = "des"
+difficulty = "easy"
+kind = "passive"
+defaults = [{ skill = "espadas_1m", factor = 0.40 }]
+role = "Ataques velozes e combate em curta distância"
+
+[[skills]]
+id = 4
+slug = "machados_1m"
+name = "Machados 1M"
+domain = "combate_corpo_a_corpo"
+layer = "trunk"
+base_attr = "for"
+difficulty = "average"
+kind = "passive"
+defaults = []
+role = "Corte pesado e abertura de escudos com machados curtos"
+
+[[skills]]
+id = 5
+slug = "machados_pesados"
+name = "Machados Pesados"
+domain = "combate_corpo_a_corpo"
+layer = "specialty"
+parent = "machados_1m"
+base_attr = "for"
+difficulty = "average"
+kind = "passive"
+defaults = [{ skill = "machados_1m", factor = 0.50 }]
+role = "Assinatura bárbara: alto impacto e destruição de guarda"
+
+[[skills]]
+id = 6
+slug = "macas"
+name = "Maças"
+domain = "combate_corpo_a_corpo"
+layer = "trunk"
+base_attr = "for"
+difficulty = "average"
+kind = "passive"
+defaults = []
+role = "Impacto contundente eficaz contra armaduras rígidas"
+
+[[skills]]
+id = 7
+slug = "martelos_guerra"
+name = "Martelos de Guerra"
+domain = "combate_corpo_a_corpo"
+layer = "specialty"
+parent = "macas"
+base_attr = "for"
+difficulty = "average"
+kind = "passive"
+defaults = [{ skill = "macas", factor = 0.50 }]
+role = "Choque cinético elevado e desgaste estrutural de placas"
+
+[[skills]]
+id = 8
+slug = "lancas"
+name = "Lanças"
+domain = "combate_corpo_a_corpo"
+layer = "trunk"
+base_attr = "des"
+difficulty = "average"
+kind = "passive"
+defaults = []
+role = "Alcance frontal e controle de corredor com hastes leves"
+
+[[skills]]
+id = 9
+slug = "alabardas_hastes"
+name = "Alabardas & Hastes"
+domain = "combate_corpo_a_corpo"
+layer = "specialty"
+parent = "lancas"
+base_attr = "for"
+difficulty = "hard"
+kind = "passive"
+defaults = [{ skill = "lancas", factor = 0.45 }]
+role = "Controle de distância, varredura e perfuração de montarias"
+
+[[skills]]
+id = 10
+slug = "cajados_combate"
+name = "Cajados de Combate"
+domain = "combate_corpo_a_corpo"
+layer = "specialty"
+parent = "lancas"
+base_attr = "des"
+difficulty = "average"
+kind = "passive"
+defaults = [{ skill = "lancas", factor = 0.40 }]
+role = "Defesa e impacto ágil com bordões e varas reforçadas"
+
+[[skills]]
+id = 11
+slug = "chicotes_correntes"
+name = "Chicotes & Correntes"
+domain = "combate_corpo_a_corpo"
+layer = "specialty"
+parent = "lancas"
+base_attr = "des"
+difficulty = "hard"
+kind = "passive"
+defaults = []
+role = "Enrosco, alcance irregular e controle de membros"
+
+[[skills]]
+id = 12
+slug = "escudo_bloqueio"
+name = "Escudo & Bloqueio"
+domain = "combate_corpo_a_corpo"
+layer = "trunk"
+base_attr = "des"
+difficulty = "easy"
+kind = "passive"
+defaults = []
+role = "Bloqueio ativo e mitigação direcional com escudos"
+
+[[skills]]
+id = 13
+slug = "aparar_arma"
+name = "Aparar com Arma"
+domain = "combate_corpo_a_corpo"
+layer = "trunk"
+base_attr = "des"
+difficulty = "average"
+kind = "passive"
+defaults = []
+role = "Desvio defensivo usando a própria arma equipada"
+
+[[skills]]
+id = 14
+slug = "esquiva_jogo_pernas"
+name = "Esquiva & Jogo de Pernas"
+domain = "combate_corpo_a_corpo"
+layer = "trunk"
+base_attr = "des"
+difficulty = "average"
+kind = "passive"
+defaults = []
+role = "Redução de acerto conforme carga e terreno"
+
+[[skills]]
+id = 15
+slug = "briga"
+name = "Briga"
+domain = "combate_corpo_a_corpo"
+layer = "trunk"
+base_attr = "des"
+difficulty = "easy"
+kind = "passive"
+defaults = []
+role = "Combate desarmado rápido e golpes improvisados"
+
+[[skills]]
+id = 16
+slug = "luta_livre_agarrao"
+name = "Luta Livre & Agarrão"
+domain = "combate_corpo_a_corpo"
+layer = "trunk"
+base_attr = "for"
+difficulty = "average"
+kind = "active"
+defaults = [{ skill = "briga", factor = 0.45 }]
+role = "Imobilização, queda e disputa física de BodyScale (Grapple)"
+
+[[skills]]
+id = 17
+slug = "quebra_guarda"
+name = "Quebra de Guarda"
+domain = "combate_corpo_a_corpo"
+layer = "specialty"
+parent = "machados_1m"
+base_attr = "for"
+difficulty = "hard"
+kind = "active"
+defaults = [{ skill = "macas", factor = 0.35 }]
+role = "Abre a defesa de alvos em postura ou com escudo"
+
+[[skills]]
+id = 18
+slug = "desarme"
+name = "Desarme"
+domain = "combate_corpo_a_corpo"
+layer = "specialty"
+parent = "aparar_arma"
+base_attr = "des"
+difficulty = "hard"
+kind = "active"
+defaults = [{ skill = "luta_livre_agarrao", factor = 0.35 }]
+role = "Retira ou desloca a arma empunhada pelo adversário"
+
+[[skills]]
+id = 19
+slug = "golpe_preciso"
+name = "Golpe Preciso"
+domain = "combate_corpo_a_corpo"
+layer = "specialty"
+parent = "espadas_1m"
+base_attr = "des"
+difficulty = "hard"
+kind = "active"
+defaults = [{ skill = "adagas_laminas_curtas", factor = 0.35 }]
+role = "Mira em frestas de armadura e pontos vitais"
+
+[[skills]]
+id = 20
+slug = "combate_duas_armas"
+name = "Combate com Duas Armas"
+domain = "combate_corpo_a_corpo"
+layer = "specialty"
+parent = "espadas_1m"
+base_attr = "des"
+difficulty = "hard"
+kind = "passive"
+defaults = [{ skill = "adagas_laminas_curtas", factor = 0.40 }]
+role = "Coordenação ofensiva e defensiva com arma secundária"
+
+[[skills]]
+id = 21
+slug = "combate_montado"
+name = "Combate Montado"
+domain = "combate_corpo_a_corpo"
+layer = "specialty"
+parent = "lancas"
+base_attr = "des"
+difficulty = "hard"
+kind = "passive"
+defaults = []
+role = "Estabilidade, investida e mira sobre montarias"
+
+[[skills]]
+id = 22
+slug = "combate_formacao"
+name = "Combate em Formação"
+domain = "combate_corpo_a_corpo"
+layer = "specialty"
+parent = "escudo_bloqueio"
+base_attr = "int"
+difficulty = "average"
+kind = "passive"
+defaults = []
+role = "Bônus coordenado em passagens estreitas e linha de party"
+
+[[skills]]
+id = 23
+slug = "grito_guerra_provocacao"
+name = "Grito de Guerra & Provocação"
+domain = "combate_corpo_a_corpo"
+layer = "trunk"
+base_attr = "von"
+difficulty = "average"
+kind = "active"
+defaults = []
+role = "Pressão moral e redirecionamento de ameaça (Taunt)"
+
+[[skills]]
+id = 24
+slug = "furia_controlada"
+name = "Fúria Controlada"
+domain = "combate_corpo_a_corpo"
+layer = "specialty"
+parent = "grito_guerra_provocacao"
+base_attr = "von"
+difficulty = "hard"
+kind = "active"
+defaults = []
+role = "Troca cautela defensiva por potência física temporária"
+
+[[skills]]
+id = 25
+slug = "postura_defensiva"
+name = "Postura Defensiva"
+domain = "combate_corpo_a_corpo"
+layer = "specialty"
+parent = "escudo_bloqueio"
+base_attr = "des"
+difficulty = "average"
+kind = "active"
+defaults = [{ skill = "aparar_arma", factor = 0.40 }]
+role = "Retenção de terreno e absorção de empurrão (Shove)"
+
+[[skills]]
+id = 26
+slug = "tatica_combate"
+name = "Tática de Combate"
+domain = "combate_corpo_a_corpo"
+layer = "trunk"
+base_attr = "int"
+difficulty = "hard"
+kind = "passive"
+defaults = []
+role = "Leitura de flancos, terreno e priorização de alvos"
+
+[[skills]]
+id = 27
+slug = "estrategia_expedicao"
+name = "Estratégia de Expedição"
+domain = "combate_corpo_a_corpo"
+layer = "specialty"
+parent = "tatica_combate"
+base_attr = "int"
+difficulty = "very_hard"
+kind = "passive"
+defaults = [{ skill = "tatica_combate", factor = 0.50 }]
+role = "Planejamento de grupos, cercos e incursões em múltiplos andares"
+
+[[skills]]
+id = 28
+slug = "arco_curto"
+name = "Arco Curto"
+domain = "combate_distancia"
+layer = "trunk"
+base_attr = "des"
+difficulty = "average"
+kind = "passive"
+defaults = []
+role = "Disparos rápidos e mobilidade em corredores e floresta"
+
+[[skills]]
+id = 29
+slug = "arco_longo"
+name = "Arco Longo"
+domain = "combate_distancia"
+layer = "specialty"
+parent = "arco_curto"
+base_attr = "for"
+difficulty = "hard"
+kind = "passive"
+defaults = [{ skill = "arco_curto", factor = 0.50 }]
+role = "Longo alcance, alta tensão e penetração em terreno aberto"
+
+[[skills]]
+id = 30
+slug = "besta_leve"
+name = "Besta Leve"
+domain = "combate_distancia"
+layer = "trunk"
+base_attr = "des"
+difficulty = "easy"
+kind = "passive"
+defaults = []
+role = "Mira estável e fácil manejo em baixa experiência"
+
+[[skills]]
+id = 31
+slug = "besta_pesada"
+name = "Besta Pesada"
+domain = "combate_distancia"
+layer = "specialty"
+parent = "besta_leve"
+base_attr = "for"
+difficulty = "average"
+kind = "passive"
+defaults = [{ skill = "besta_leve", factor = 0.50 }]
+role = "Virotes perfurantes contra placas e monstros blindados"
+
+[[skills]]
+id = 32
+slug = "funda"
+name = "Funda"
+domain = "combate_distancia"
+layer = "specialty"
+parent = "arco_curto"
+base_attr = "des"
+difficulty = "hard"
+kind = "passive"
+defaults = []
+role = "Projéteis baratos e de impacto com pedras e bolas de metal"
+
+[[skills]]
+id = 33
+slug = "facas_arremesso"
+name = "Facas de Arremesso"
+domain = "combate_distancia"
+layer = "specialty"
+parent = "arremesso_tatil"
+base_attr = "des"
+difficulty = "average"
+kind = "active"
+defaults = [{ skill = "adagas_laminas_curtas", factor = 0.35 }]
+role = "Arremesso rápido e silencioso em média-curta distância"
+
+[[skills]]
+id = 34
+slug = "machadinhas_arremesso"
+name = "Machadinhas de Arremesso"
+domain = "combate_distancia"
+layer = "specialty"
+parent = "arremesso_tatil"
+base_attr = "for"
+difficulty = "average"
+kind = "active"
+defaults = [{ skill = "machados_1m", factor = 0.35 }]
+role = "Arremesso de alto impacto para quebrar investidas"
+
+[[skills]]
+id = 35
+slug = "lancas_arremesso"
+name = "Lanças de Arremesso"
+domain = "combate_distancia"
+layer = "specialty"
+parent = "arremesso_tatil"
+base_attr = "for"
+difficulty = "average"
+kind = "active"
+defaults = [{ skill = "lancas", factor = 0.40 }]
+role = "Azagaias e lanças leves com penetração elevada"
+
+[[skills]]
+id = 36
+slug = "arremesso_tatil"
+name = "Arremesso Tátil de Frascos & Cargas"
+domain = "combate_distancia"
+layer = "trunk"
+base_attr = "des"
+difficulty = "average"
+kind = "active"
+defaults = []
+role = "Alcance e precisão ao lançar frascos, itens e corpos leves (Throw)"
+
+[[skills]]
+id = 37
+slug = "pontaria_tiro_preciso"
+name = "Pontaria & Tiro Preciso"
+domain = "combate_distancia"
+layer = "specialty"
+parent = "arco_curto"
+base_attr = "des"
+difficulty = "hard"
+kind = "active"
+defaults = [{ skill = "besta_leve", factor = 0.40 }]
+role = "Disparo concentrado em alvos móveis ou parciais"
+
+[[skills]]
+id = 38
+slug = "tiro_movimento_montado"
+name = "Tiro em Movimento & Montado"
+domain = "combate_distancia"
+layer = "specialty"
+parent = "arco_curto"
+base_attr = "des"
+difficulty = "hard"
+kind = "passive"
+defaults = [{ skill = "arco_curto", factor = 0.45 }]
+role = "Disparar correndo ou em sela sem perder cadência"
+
+[[skills]]
+id = 39
+slug = "maquinas_cerco"
+name = "Máquinas de Cerco"
+domain = "combate_distancia"
+layer = "specialty"
+parent = "besta_leve"
+base_attr = "int"
+difficulty = "hard"
+kind = "active"
+defaults = []
+role = "Operação de balistas, catapultas e engenhos defensivos"
+
+[[skills]]
+id = 40
+slug = "atletismo"
+name = "Atletismo"
+domain = "corpo_mobilidade_resistencias"
+layer = "trunk"
+base_attr = "for"
+difficulty = "easy"
+kind = "passive"
+defaults = []
+role = "Base física de deslocamento, fôlego e impulsão"
+
+[[skills]]
+id = 41
+slug = "corrida_fundo"
+name = "Corrida de Fundo"
+domain = "corpo_mobilidade_resistencias"
+layer = "specialty"
+parent = "atletismo"
+base_attr = "for"
+difficulty = "easy"
+kind = "passive"
+defaults = [{ skill = "atletismo", factor = 0.50 }]
+role = "Sustentação de corrida e fuga prolongada"
+
+[[skills]]
+id = 42
+slug = "escalada"
+name = "Escalada"
+domain = "corpo_mobilidade_resistencias"
+layer = "trunk"
+base_attr = "des"
+difficulty = "average"
+kind = "passive"
+defaults = [{ skill = "atletismo", factor = 0.35 }]
+role = "Subida e travessia de encostas, ruínas e muralhas"
+
+[[skills]]
+id = 43
+slug = "salto_acrobacia"
+name = "Salto & Acrobacia"
+domain = "corpo_mobilidade_resistencias"
+layer = "trunk"
+base_attr = "des"
+difficulty = "hard"
+kind = "active"
+defaults = [{ skill = "atletismo", factor = 0.35 }]
+role = "Salto sobre vãos e obstáculos respeitando Z (Leap)"
+
+[[skills]]
+id = 44
+slug = "queda_segura"
+name = "Queda Segura"
+domain = "corpo_mobilidade_resistencias"
+layer = "specialty"
+parent = "salto_acrobacia"
+base_attr = "des"
+difficulty = "average"
+kind = "passive"
+defaults = [{ skill = "salto_acrobacia", factor = 0.45 }]
+role = "Rolamento e redução de dano por quedas"
+
+[[skills]]
+id = 45
+slug = "natacao"
+name = "Natação"
+domain = "corpo_mobilidade_resistencias"
+layer = "trunk"
+base_attr = "for"
+difficulty = "easy"
+kind = "passive"
+defaults = []
+role = "Deslocamento em rios, canais de Rafdonia e costa"
+
+[[skills]]
+id = 46
+slug = "mergulho_apneia"
+name = "Mergulho & Apneia"
+domain = "corpo_mobilidade_resistencias"
+layer = "specialty"
+parent = "natacao"
+base_attr = "for"
+difficulty = "average"
+kind = "passive"
+defaults = [{ skill = "natacao", factor = 0.50 }]
+role = "Fôlego submerso e busca em águas profundas"
+
+[[skills]]
+id = 47
+slug = "equilibrio"
+name = "Equilíbrio"
+domain = "corpo_mobilidade_resistencias"
+layer = "specialty"
+parent = "salto_acrobacia"
+base_attr = "des"
+difficulty = "average"
+kind = "passive"
+defaults = [{ skill = "esquiva_jogo_pernas", factor = 0.35 }]
+role = "Estabilidade em pontes estreitas, gelo e terreno instável"
+
+[[skills]]
+id = 48
+slug = "forca_carga"
+name = "Força de Carga"
+domain = "corpo_mobilidade_resistencias"
+layer = "trunk"
+base_attr = "for"
+difficulty = "average"
+kind = "passive"
+defaults = [{ skill = "atletismo", factor = 0.40 }]
+role = "Capacidade de peso e arrastar corpos/caídos (Lifting)"
+
+[[skills]]
+id = 49
+slug = "escapismo"
+name = "Escapismo"
+domain = "corpo_mobilidade_resistencias"
+layer = "trunk"
+base_attr = "des"
+difficulty = "hard"
+kind = "active"
+defaults = [{ skill = "luta_livre_agarrao", factor = 0.30 }]
+role = "Soltar-se de Grapple, redes, cordas e amarras"
+
+[[skills]]
+id = 50
+slug = "vigilia_sono"
+name = "Vigília & Resistência ao Sono"
+domain = "corpo_mobilidade_resistencias"
+layer = "specialty"
+parent = "tolerancia_dor"
+base_attr = "von"
+difficulty = "average"
+kind = "passive"
+defaults = []
+role = "Mantém atenção e desempenho em guardas e expedições longas"
+
+[[skills]]
+id = 51
+slug = "marcha_forcada"
+name = "Marcha Forçada"
+domain = "corpo_mobilidade_resistencias"
+layer = "specialty"
+parent = "atletismo"
+base_attr = "for"
+difficulty = "average"
+kind = "passive"
+defaults = [{ skill = "corrida_fundo", factor = 0.45 }]
+role = "Sustenta passo acelerado com carga em longas distâncias"
+
+[[skills]]
+id = 52
+slug = "acampamento_profundo"
+name = "Acampamento Profundo"
+domain = "corpo_mobilidade_resistencias"
+layer = "trunk"
+base_attr = "int"
+difficulty = "easy"
+kind = "active"
+defaults = []
+role = "Monta zonas seguras de logout exigidas nos andares 4+ (Camp)"
+
+[[skills]]
+id = 53
+slug = "tolerancia_dor"
+name = "Tolerância à Dor & Firmeza"
+domain = "corpo_mobilidade_resistencias"
+layer = "trunk"
+base_attr = "von"
+difficulty = "hard"
+kind = "passive"
+defaults = []
+role = "Treinada por dano sofrido; segura consciência antes de Downed"
+
+[[skills]]
+id = 54
+slug = "resistencia_venenos"
+name = "Resistência a Venenos"
+domain = "corpo_mobilidade_resistencias"
+layer = "trunk"
+base_attr = "for"
+difficulty = "average"
+kind = "passive"
+defaults = []
+role = "Treinada por exposição; reduz gravidade e duração de toxinas"
+
+[[skills]]
+id = 55
+slug = "resistencia_miasma"
+name = "Resistência ao Miasma"
+domain = "corpo_mobilidade_resistencias"
+layer = "trunk"
+base_attr = "von"
+difficulty = "hard"
+kind = "passive"
+defaults = []
+role = "Treinada no WitchMiasma e Bipron; desacelera corrosão"
+
+[[skills]]
+id = 56
+slug = "resistencia_calor"
+name = "Resistência ao Calor"
+domain = "corpo_mobilidade_resistencias"
+layer = "specialty"
+parent = "tolerancia_dor"
+base_attr = "for"
+difficulty = "average"
+kind = "passive"
+defaults = []
+role = "Reduz desgaste por fogo, forjas e áreas vulcânicas"
+
+[[skills]]
+id = 57
+slug = "resistencia_frio"
+name = "Resistência ao Frio"
+domain = "corpo_mobilidade_resistencias"
+layer = "specialty"
+parent = "tolerancia_dor"
+base_attr = "for"
+difficulty = "average"
+kind = "passive"
+defaults = []
+role = "Mitiga lentidão e dano em cavernas e zonas glaciais"
+
+[[skills]]
+id = 58
+slug = "resistencia_paralisia"
+name = "Resistência à Paralisia"
+domain = "corpo_mobilidade_resistencias"
+layer = "specialty"
+parent = "tolerancia_dor"
+base_attr = "von"
+difficulty = "hard"
+kind = "passive"
+defaults = []
+role = "Encurta travamentos físicos e efeitos petrificantes"
+
+[[skills]]
+id = 59
+slug = "controle_sangramento"
+name = "Controle de Sangramento"
+domain = "corpo_mobilidade_resistencias"
+layer = "specialty"
+parent = "tolerancia_dor"
+base_attr = "for"
+difficulty = "average"
+kind = "passive"
+defaults = []
+role = "Reduz perda contínua de vida em ferimentos abertos"
+
+[[skills]]
+id = 60
+slug = "resistencia_impacto"
+name = "Resistência a Impacto"
+domain = "corpo_mobilidade_resistencias"
+layer = "specialty"
+parent = "tolerancia_dor"
+base_attr = "for"
+difficulty = "hard"
+kind = "passive"
+defaults = [{ skill = "forca_carga", factor = 0.35 }]
+role = "Reduz atordoamento e deslocamento por choque/empurrão"
+
+[[skills]]
+id = 61
+slug = "condicionamento_profundo"
+name = "Condicionamento em Profundidade"
+domain = "corpo_mobilidade_resistencias"
+layer = "specialty"
+parent = "resistencia_miasma"
+base_attr = "von"
+difficulty = "hard"
+kind = "passive"
+defaults = [{ skill = "acampamento_profundo", factor = 0.40 }]
+role = "Adaptação física e mental aos andares profundos do Labirinto"
+
+[[skills]]
+id = 62
+slug = "furtividade_sombras"
+name = "Furtividade nas Sombras"
+domain = "sentidos_furtividade_submundo"
+layer = "trunk"
+base_attr = "des"
+difficulty = "average"
+kind = "active"
+defaults = []
+role = "Ocultação visual aproveitando luz local e cobertura"
+
+[[skills]]
+id = 63
+slug = "passo_silencioso"
+name = "Passo Silencioso"
+domain = "sentidos_furtividade_submundo"
+layer = "specialty"
+parent = "furtividade_sombras"
+base_attr = "des"
+difficulty = "average"
+kind = "passive"
+defaults = [{ skill = "furtividade_sombras", factor = 0.45 }]
+role = "Reduz NoiseImpulse emitido ao andar ou correr agachado"
+
+[[skills]]
+id = 64
+slug = "seguir_espreitar"
+name = "Seguir & Espreitar"
+domain = "sentidos_furtividade_submundo"
+layer = "trunk"
+base_attr = "int"
+difficulty = "average"
+kind = "active"
+defaults = [{ skill = "furtividade_sombras", factor = 0.35 }]
+role = "Acompanhar alvos na cidade ou no andar sem ser notado (Shadowing)"
+
+[[skills]]
+id = 65
+slug = "observacao_visual"
+name = "Observação Visual"
+domain = "sentidos_furtividade_submundo"
+layer = "trunk"
+base_attr = "int"
+difficulty = "average"
+kind = "active"
+defaults = []
+role = "Amplia alcance de R_sharp e percepção de alvos ocultos"
+
+[[skills]]
+id = 66
+slug = "busca_revista"
+name = "Busca & Revista"
+domain = "sentidos_furtividade_submundo"
+layer = "specialty"
+parent = "observacao_visual"
+base_attr = "int"
+difficulty = "average"
+kind = "active"
+defaults = [{ skill = "observacao_visual", factor = 0.45 }]
+role = "Localiza fundos falsos, itens escondidos e portas secretas"
+
+[[skills]]
+id = 67
+slug = "escuta_acustica"
+name = "Escuta & Rastreio Acústico"
+domain = "sentidos_furtividade_submundo"
+layer = "trunk"
+base_attr = "int"
+difficulty = "average"
+kind = "passive"
+defaults = []
+role = "Interpreta NoiseImpulse atrás de paredes e túneis"
+
+[[skills]]
+id = 68
+slug = "rastreamento_selva_caverna"
+name = "Rastreamento em Selva & Caverna"
+domain = "sentidos_furtividade_submundo"
+layer = "trunk"
+base_attr = "int"
+difficulty = "average"
+kind = "active"
+defaults = []
+role = "Lê pegadas, sangue e TerrainMark fora da cidade"
+
+[[skills]]
+id = 69
+slug = "rastreamento_urbano"
+name = "Rastreamento Urbano"
+domain = "sentidos_furtividade_submundo"
+layer = "specialty"
+parent = "rastreamento_selva_caverna"
+base_attr = "int"
+difficulty = "average"
+kind = "active"
+defaults = [{ skill = "rastreamento_selva_caverna", factor = 0.40 }]
+role = "Segue rastros, testemunhas e rotas pelos canais e becos"
+
+[[skills]]
+id = 70
+slug = "armadilhas_desarme"
+name = "Detecção & Desarme de Armadilhas"
+domain = "sentidos_furtividade_submundo"
+layer = "trunk"
+base_attr = "int"
+difficulty = "average"
+kind = "active"
+defaults = [{ skill = "observacao_visual", factor = 0.30 }]
+role = "Identifica e neutraliza gatilhos mecânicos e mágicos"
+
+[[skills]]
+id = 71
+slug = "armadilhas_construcao"
+name = "Construção de Armadilhas"
+domain = "sentidos_furtividade_submundo"
+layer = "specialty"
+parent = "armadilhas_desarme"
+base_attr = "int"
+difficulty = "hard"
+kind = "craft"
+defaults = [{ skill = "armadilhas_desarme", factor = 0.45 }]
+role = "Monta laços, dardos e armadilhas com materiais do Pillar B1"
+
+[[skills]]
+id = 72
+slug = "arrombamento_fechaduras"
+name = "Arrombamento de Fechaduras"
+domain = "sentidos_furtividade_submundo"
+layer = "trunk"
+base_attr = "des"
+difficulty = "average"
+kind = "active"
+defaults = []
+role = "Abre portas e fechaduras simples sem chave"
+
+[[skills]]
+id = 73
+slug = "arrombamento_cofres"
+name = "Arrombamento de Cofres"
+domain = "sentidos_furtividade_submundo"
+layer = "specialty"
+parent = "arrombamento_fechaduras"
+base_attr = "des"
+difficulty = "hard"
+kind = "active"
+defaults = [{ skill = "arrombamento_fechaduras", factor = 0.50 }]
+role = "Lida com cofres reforçados e trancas complexas (iron_lockbox)"
+
+[[skills]]
+id = 74
+slug = "furto_punga"
+name = "Furto & Punga"
+domain = "sentidos_furtividade_submundo"
+layer = "trunk"
+base_attr = "des"
+difficulty = "hard"
+kind = "active"
+defaults = []
+role = "Subtrações discretas sujeitas à lei e testemunhas de Rafdonia"
+
+[[skills]]
+id = 75
+slug = "prestidigitacao"
+name = "Prestidigitação"
+domain = "sentidos_furtividade_submundo"
+layer = "specialty"
+parent = "furto_punga"
+base_attr = "des"
+difficulty = "hard"
+kind = "active"
+defaults = [{ skill = "furto_punga", factor = 0.45 }]
+role = "Troca rápida de objetos, dados, chaves e documentos na mão"
+
+[[skills]]
+id = 76
+slug = "disfarce"
+name = "Disfarce"
+domain = "sentidos_furtividade_submundo"
+layer = "trunk"
+base_attr = "int"
+difficulty = "average"
+kind = "active"
+defaults = []
+role = "Oculta identidade, aparência e fama contra autoridades"
+
+[[skills]]
+id = 77
+slug = "atuacao_mimetismo"
+name = "Atuação & Mimetismo"
+domain = "sentidos_furtividade_submundo"
+layer = "specialty"
+parent = "disfarce"
+base_attr = "int"
+difficulty = "average"
+kind = "social"
+defaults = [{ skill = "disfarce", factor = 0.40 }]
+role = "Sustenta personagens, vozes e posturas sociais convincentes"
+
+[[skills]]
+id = 78
+slug = "contrabando"
+name = "Contrabando"
+domain = "sentidos_furtividade_submundo"
+layer = "trunk"
+base_attr = "int"
+difficulty = "average"
+kind = "active"
+defaults = []
+role = "Esconde cargas, essências e bens de inspeções e impostos"
+
+[[skills]]
+id = 79
+slug = "manha_submundo_rafdonia"
+name = "Manha & Submundo — Rafdonia"
+domain = "sentidos_furtividade_submundo"
+layer = "trunk"
+base_attr = "int"
+difficulty = "average"
+kind = "social"
+defaults = []
+role = "Contatos, becos, receptadores e boatos criminais dos 13 distritos"
+
+[[skills]]
+id = 80
+slug = "submundo_bipron"
+name = "Submundo de Bipron (Exílio)"
+domain = "sentidos_furtividade_submundo"
+layer = "specialty"
+parent = "manha_submundo_rafdonia"
+base_attr = "int"
+difficulty = "hard"
+kind = "social"
+defaults = [{ skill = "manha_submundo_rafdonia", factor = 0.50 }]
+role = "Sobrevivência social e comércio ilícito na zona de exílio"
+
+[[skills]]
+id = 81
+slug = "jogos_azar_apostas"
+name = "Jogos de Azar & Apostas"
+domain = "sentidos_furtividade_submundo"
+layer = "specialty"
+parent = "manha_submundo_rafdonia"
+base_attr = "int"
+difficulty = "easy"
+kind = "social"
+defaults = []
+role = "Leitura de probabilidades e blefes em tavernas e covis"
+
+[[skills]]
+id = 82
+slug = "reconhecimento_saqueadores"
+name = "Reconhecimento de Saqueadores"
+domain = "sentidos_furtividade_submundo"
+layer = "specialty"
+parent = "observacao_visual"
+base_attr = "int"
+difficulty = "average"
+kind = "passive"
+defaults = [{ skill = "manha_submundo_rafdonia", factor = 0.40 }]
+role = "Detecta emboscadas e padrões de PKs / retardatários vermelhos"
+
+[[skills]]
+id = 83
+slug = "avaliacao_mercado_negro"
+name = "Avaliação de Mercado Negro"
+domain = "sentidos_furtividade_submundo"
+layer = "specialty"
+parent = "contrabando"
+base_attr = "int"
+difficulty = "average"
+kind = "social"
+defaults = [{ skill = "contrabando", factor = 0.45 }]
+role = "Precifica bens roubados, essências ilegais e relíquias proibidas"
+
+[[skills]]
+id = 84
+slug = "doma_essencia"
+name = "Doma de Essência"
+domain = "essencias_devir_monstro"
+layer = "trunk"
+base_attr = "von"
+difficulty = "hard"
+kind = "passive"
+defaults = []
+role = "Acelera taming_progress das essências absorvidas"
+
+[[skills]]
+id = 85
+slug = "composicao_sinergia_build"
+name = "Composição & Sinergia de Build"
+domain = "essencias_devir_monstro"
+layer = "trunk"
+base_attr = "int"
+difficulty = "very_hard"
+kind = "passive"
+defaults = []
+role = "Eficiência ao combinar passivas e ativas de graus distintos"
+
+[[skills]]
+id = 86
+slug = "canalizacao_alma"
+name = "Canalização de Alma"
+domain = "essencias_devir_monstro"
+layer = "trunk"
+base_attr = "von"
+difficulty = "average"
+kind = "passive"
+defaults = []
+role = "Reserva, estabilidade e regeneração de soul_power"
+
+[[skills]]
+id = 87
+slug = "controle_deriva"
+name = "Controle de Deriva"
+domain = "essencias_devir_monstro"
+layer = "trunk"
+base_attr = "von"
+difficulty = "hard"
+kind = "passive"
+defaults = [{ skill = "canalizacao_alma", factor = 0.35 }]
+role = "Reduz chance de deriva ao conjurar habilidades de essência"
+
+[[skills]]
+id = 88
+slug = "controle_sobrecarga"
+name = "Controle de Sobrecarga"
+domain = "essencias_devir_monstro"
+layer = "specialty"
+parent = "controle_deriva"
+base_attr = "von"
+difficulty = "very_hard"
+kind = "passive"
+defaults = [{ skill = "controle_deriva", factor = 0.50 }]
+role = "Suporta essências de grau elevado sem colapso espiritual"
+
+[[skills]]
+id = 89
+slug = "dominio_guardiao_arco_iris"
+name = "Domínio de Guardião (Arco-Íris)"
+domain = "essencias_devir_monstro"
+layer = "trunk"
+base_attr = "von"
+difficulty = "very_hard"
+kind = "active"
+defaults = [{ skill = "composicao_sinergia_build", factor = 0.35 }]
+role = "Uso coordenado das 4 ativas de essências is_guardian"
+
+[[skills]]
+id = 90
+slug = "avaliacao_essencias"
+name = "Avaliação de Essências"
+domain = "essencias_devir_monstro"
+layer = "trunk"
+base_attr = "int"
+difficulty = "average"
+kind = "active"
+defaults = []
+role = "Identifica grau, cor, custo de alma e risco de um drop"
+
+[[skills]]
+id = 91
+slug = "rito_extracao_purificacao"
+name = "Rito de Extração & Purificação"
+domain = "essencias_devir_monstro"
+layer = "specialty"
+parent = "avaliacao_essencias"
+base_attr = "int"
+difficulty = "very_hard"
+kind = "ritual"
+defaults = [{ skill = "avaliacao_essencias", factor = 0.40 }]
+role = "Prepara, limpa e reduz desgaste em remoções rituais"
+
+[[skills]]
+id = 92
+slug = "sinergia_passiva"
+name = "Sinergia Passiva"
+domain = "essencias_devir_monstro"
+layer = "specialty"
+parent = "composicao_sinergia_build"
+base_attr = "von"
+difficulty = "hard"
+kind = "passive"
+defaults = [{ skill = "doma_essencia", factor = 0.35 }]
+role = "Amplifica efeitos passivos de essências alinhadas"
+
+[[skills]]
+id = 93
+slug = "dominio_ativas"
+name = "Domínio de Ativas"
+domain = "essencias_devir_monstro"
+layer = "specialty"
+parent = "doma_essencia"
+base_attr = "von"
+difficulty = "hard"
+kind = "passive"
+defaults = [{ skill = "canalizacao_alma", factor = 0.35 }]
+role = "Reduz recarga e interrupção de ativas de essência"
+
+[[skills]]
+id = 94
+slug = "vontade_resistencia_mental"
+name = "Vontade & Resistência Mental"
+domain = "essencias_devir_monstro"
+layer = "trunk"
+base_attr = "von"
+difficulty = "hard"
+kind = "passive"
+defaults = []
+role = "Treinada por pressão mental; mitiga medo, charme e corrupção"
+
+[[skills]]
+id = 95
+slug = "ressonancia_branca"
+name = "Ressonância Branca"
+domain = "essencias_devir_monstro"
+layer = "specialty"
+parent = "composicao_sinergia_build"
+base_attr = "von"
+difficulty = "hard"
+kind = "passive"
+defaults = []
+role = "Afinidade com essências EssenceColor::White"
+
+[[skills]]
+id = 96
+slug = "ressonancia_amarela"
+name = "Ressonância Amarela"
+domain = "essencias_devir_monstro"
+layer = "specialty"
+parent = "composicao_sinergia_build"
+base_attr = "von"
+difficulty = "hard"
+kind = "passive"
+defaults = []
+role = "Afinidade com essências EssenceColor::Yellow"
+
+[[skills]]
+id = 97
+slug = "ressonancia_vermelha"
+name = "Ressonância Vermelha"
+domain = "essencias_devir_monstro"
+layer = "specialty"
+parent = "composicao_sinergia_build"
+base_attr = "von"
+difficulty = "hard"
+kind = "passive"
+defaults = []
+role = "Afinidade com essências EssenceColor::Red"
+
+[[skills]]
+id = 98
+slug = "ressonancia_verde"
+name = "Ressonância Verde"
+domain = "essencias_devir_monstro"
+layer = "specialty"
+parent = "composicao_sinergia_build"
+base_attr = "von"
+difficulty = "hard"
+kind = "passive"
+defaults = []
+role = "Afinidade com essências EssenceColor::Green"
+
+[[skills]]
+id = 99
+slug = "ressonancia_preta"
+name = "Ressonância Preta"
+domain = "essencias_devir_monstro"
+layer = "specialty"
+parent = "composicao_sinergia_build"
+base_attr = "von"
+difficulty = "hard"
+kind = "passive"
+defaults = []
+role = "Afinidade com essências EssenceColor::Black"
+
+[[skills]]
+id = 100
+slug = "ressonancia_azul"
+name = "Ressonância Azul"
+domain = "essencias_devir_monstro"
+layer = "specialty"
+parent = "composicao_sinergia_build"
+base_attr = "von"
+difficulty = "hard"
+kind = "passive"
+defaults = []
+role = "Afinidade com essências EssenceColor::Blue"
+
+[[skills]]
+id = 101
+slug = "ressonancia_especie"
+name = "Ressonância de Espécie"
+domain = "essencias_devir_monstro"
+layer = "specialty"
+parent = "avaliacao_essencias"
+base_attr = "von"
+difficulty = "hard"
+kind = "passive"
+defaults = [{ skill = "avaliacao_essencias", factor = 0.35 }]
+role = "Potencializa FirstKill, SpeciesKills e curva de drop"
+
+[[skills]]
+id = 102
+slug = "taumatologia_torre"
+name = "Taumatologia da Torre"
+domain = "magia_fe_mundo_espelho"
+layer = "trunk"
+base_attr = "int"
+difficulty = "very_hard"
+kind = "passive"
+defaults = []
+role = "Teoria arcana, grimórios e análise de feitiços (Thaumatology)"
+
+[[skills]]
+id = 103
+slug = "escola_fogo"
+name = "Escola do Fogo"
+domain = "magia_fe_mundo_espelho"
+layer = "trunk"
+base_attr = "int"
+difficulty = "hard"
+kind = "active"
+defaults = []
+role = "Combustão e feitiços térmicos acoplados ao Pilar B1"
+
+[[skills]]
+id = 104
+slug = "escola_relampago"
+name = "Escola do Relâmpago"
+domain = "magia_fe_mundo_espelho"
+layer = "trunk"
+base_attr = "int"
+difficulty = "hard"
+kind = "active"
+defaults = []
+role = "Descargas elétricas amplificadas por água e metal (Pilar B1)"
+
+[[skills]]
+id = 105
+slug = "escola_gelo"
+name = "Escola do Gelo"
+domain = "magia_fe_mundo_espelho"
+layer = "trunk"
+base_attr = "int"
+difficulty = "hard"
+kind = "active"
+defaults = []
+role = "Congelamento, lentidão e superfícies escorregadias"
+
+[[skills]]
+id = 106
+slug = "escola_terra"
+name = "Escola da Terra"
+domain = "magia_fe_mundo_espelho"
+layer = "trunk"
+base_attr = "int"
+difficulty = "hard"
+kind = "active"
+defaults = []
+role = "Barreiras minerais, tremor e controle estrutural"
+
+[[skills]]
+id = 107
+slug = "escola_abjuracao"
+name = "Escola de Abjuração & Proteção"
+domain = "magia_fe_mundo_espelho"
+layer = "trunk"
+base_attr = "int"
+difficulty = "hard"
+kind = "active"
+defaults = []
+role = "Escudos arcanos, resistências temporárias e proteção"
+
+[[skills]]
+id = 108
+slug = "escola_selos_barreiras"
+name = "Escola de Selos & Barreiras"
+domain = "magia_fe_mundo_espelho"
+layer = "specialty"
+parent = "escola_abjuracao"
+base_attr = "int"
+difficulty = "hard"
+kind = "ritual"
+defaults = [{ skill = "escola_abjuracao", factor = 0.45 }]
+role = "Trancas mágicas em portas, cofres e passagens"
+
+[[skills]]
+id = 109
+slug = "escola_espaco_portais"
+name = "Escola de Espaço & Portais"
+domain = "magia_fe_mundo_espelho"
+layer = "trunk"
+base_attr = "int"
+difficulty = "very_hard"
+kind = "active"
+defaults = [{ skill = "taumatologia_torre", factor = 0.35 }]
+role = "Deslocamento espacial curto e leitura de distorções"
+
+[[skills]]
+id = 110
+slug = "escola_invocacao"
+name = "Escola de Invocação"
+domain = "magia_fe_mundo_espelho"
+layer = "trunk"
+base_attr = "int"
+difficulty = "very_hard"
+kind = "active"
+defaults = [{ skill = "taumatologia_torre", factor = 0.35 }]
+role = "Chamamento e sustentação de construtos ou familiares"
+
+[[skills]]
+id = 111
+slug = "escola_sangue_ossos"
+name = "Escola de Sangue & Ossos"
+domain = "magia_fe_mundo_espelho"
+layer = "specialty"
+parent = "taumatologia_torre"
+base_attr = "von"
+difficulty = "very_hard"
+kind = "active"
+defaults = []
+role = "Magia proibida de vitalidade e restos mortais"
+
+[[skills]]
+id = 112
+slug = "contramagia_dissipacao"
+name = "Contramagia & Dissipação"
+domain = "magia_fe_mundo_espelho"
+layer = "specialty"
+parent = "escola_abjuracao"
+base_attr = "int"
+difficulty = "hard"
+kind = "active"
+defaults = [{ skill = "escola_abjuracao", factor = 0.40 }]
+role = "Interrompe conjurações e quebra encantamentos ativos"
+
+[[skills]]
+id = 113
+slug = "meditacao_fluxo"
+name = "Meditação & Fluxo Arcano"
+domain = "magia_fe_mundo_espelho"
+layer = "specialty"
+parent = "taumatologia_torre"
+base_attr = "von"
+difficulty = "average"
+kind = "active"
+defaults = []
+role = "Acelera recuperação de mana e foco fora de combate"
+
+[[skills]]
+id = 114
+slug = "espirito_fogo"
+name = "Magia de Espírito — Fogo"
+domain = "magia_fe_mundo_espelho"
+layer = "trunk"
+base_attr = "von"
+difficulty = "hard"
+kind = "active"
+defaults = []
+role = "Pactos élficos com espíritos da chama"
+
+[[skills]]
+id = 115
+slug = "espirito_agua"
+name = "Magia de Espírito — Água"
+domain = "magia_fe_mundo_espelho"
+layer = "specialty"
+parent = "espirito_fogo"
+base_attr = "von"
+difficulty = "hard"
+kind = "active"
+defaults = []
+role = "Pactos élficos com espíritos das marés, cura e névoa"
+
+[[skills]]
+id = 116
+slug = "espirito_vento"
+name = "Magia de Espírito — Vento"
+domain = "magia_fe_mundo_espelho"
+layer = "specialty"
+parent = "espirito_fogo"
+base_attr = "von"
+difficulty = "hard"
+kind = "active"
+defaults = []
+role = "Pactos élficos com rajadas, deslocamento e sons"
+
+[[skills]]
+id = 117
+slug = "espirito_terra"
+name = "Magia de Espírito — Terra"
+domain = "magia_fe_mundo_espelho"
+layer = "specialty"
+parent = "espirito_fogo"
+base_attr = "von"
+difficulty = "hard"
+kind = "active"
+defaults = []
+role = "Pactos élficos com raízes, pedra e firmeza"
+
+[[skills]]
+id = 118
+slug = "ilusao_fadas"
+name = "Ilusão Sensorial — Fadas"
+domain = "magia_fe_mundo_espelho"
+layer = "trunk"
+base_attr = "int"
+difficulty = "hard"
+kind = "active"
+defaults = []
+role = "Engano visual/sonoro e camuflagem feérica"
+
+[[skills]]
+id = 119
+slug = "encantamento_fadas"
+name = "Encantamento & Aura — Fadas"
+domain = "magia_fe_mundo_espelho"
+layer = "specialty"
+parent = "ilusao_fadas"
+base_attr = "int"
+difficulty = "hard"
+kind = "active"
+defaults = [{ skill = "ilusao_fadas", factor = 0.45 }]
+role = "Auras sutis, luzes guias e distração sensorial"
+
+[[skills]]
+id = 120
+slug = "fe_bencaos_templo"
+name = "Fé & Bênçãos do Templo"
+domain = "magia_fe_mundo_espelho"
+layer = "trunk"
+base_attr = "von"
+difficulty = "average"
+kind = "ritual"
+defaults = []
+role = "Orações, bênçãos e apoio espiritual de Rafdonia"
+
+[[skills]]
+id = 121
+slug = "purificacao_exorcismo"
+name = "Purificação & Exorcismo"
+domain = "magia_fe_mundo_espelho"
+layer = "specialty"
+parent = "fe_bencaos_templo"
+base_attr = "von"
+difficulty = "hard"
+kind = "ritual"
+defaults = [{ skill = "fe_bencaos_templo", factor = 0.45 }]
+role = "Remove maldições, corrupção e entidades hostis"
+
+[[skills]]
+id = 122
+slug = "ritos_desmaio_alma"
+name = "Ritos de Desmaio & Alma"
+domain = "magia_fe_mundo_espelho"
+layer = "specialty"
+parent = "fe_bencaos_templo"
+base_attr = "von"
+difficulty = "hard"
+kind = "ritual"
+defaults = [{ skill = "fe_bencaos_templo", factor = 0.40 }]
+role = "Ritos do Templo ligados a cargas de desmaio e permadeath"
+
+[[skills]]
+id = 123
+slug = "inscricao_runica_armas"
+name = "Inscrição Rúnica — Armas & Armaduras"
+domain = "magia_fe_mundo_espelho"
+layer = "trunk"
+base_attr = "int"
+difficulty = "very_hard"
+kind = "craft"
+defaults = []
+role = "Gravação de runas anãs/da Torre em equipamento"
+
+[[skills]]
+id = 124
+slug = "inscricao_runica_mecanismos"
+name = "Inscrição Rúnica — Mecanismos & Portas"
+domain = "magia_fe_mundo_espelho"
+layer = "specialty"
+parent = "inscricao_runica_armas"
+base_attr = "int"
+difficulty = "very_hard"
+kind = "craft"
+defaults = [{ skill = "inscricao_runica_armas", factor = 0.50 }]
+role = "Runas de gatilho, fechamento e proteção arquitetônica"
+
+[[skills]]
+id = 125
+slug = "ancoragem_espelho"
+name = "Ancoragem no Mundo Espelho"
+domain = "magia_fe_mundo_espelho"
+layer = "trunk"
+base_attr = "von"
+difficulty = "hard"
+kind = "passive"
+defaults = []
+role = "Estabilidade e afinidade com MirrorSpirit (Pilar B4)"
+
+[[skills]]
+id = 126
+slug = "ressonancia_fase"
+name = "Ressonância de Fase"
+domain = "magia_fe_mundo_espelho"
+layer = "specialty"
+parent = "ancoragem_espelho"
+base_attr = "int"
+difficulty = "hard"
+kind = "active"
+defaults = [{ skill = "ancoragem_espelho", factor = 0.45 }]
+role = "Detecta e interage com manifestações Latent/Resonant/Manifest"
+
+[[skills]]
+id = 127
+slug = "travessia_veu"
+name = "Travessia & Rasgo de Véu"
+domain = "magia_fe_mundo_espelho"
+layer = "specialty"
+parent = "ancoragem_espelho"
+base_attr = "int"
+difficulty = "very_hard"
+kind = "ritual"
+defaults = [{ skill = "ressonancia_fase", factor = 0.45 }]
+role = "Operações rituais entre plano material e faceta espelho"
+
+[[skills]]
+id = 128
+slug = "sobrevivencia_floresta"
+name = "Sobrevivência em Floresta"
+domain = "labirinto_sobrevivencia_bestiario"
+layer = "trunk"
+base_attr = "int"
+difficulty = "average"
+kind = "passive"
+defaults = []
+role = "Abrigo, água e perigos no anel silvestre de Rafdonia"
+
+[[skills]]
+id = 129
+slug = "sobrevivencia_cavernas"
+name = "Sobrevivência em Cavernas"
+domain = "labirinto_sobrevivencia_bestiario"
+layer = "trunk"
+base_attr = "int"
+difficulty = "average"
+kind = "passive"
+defaults = [{ skill = "sobrevivencia_floresta", factor = 0.35 }]
+role = "Ar, escuridão, desmoronamento e economia de tochas"
+
+[[skills]]
+id = 130
+slug = "sobrevivencia_miasma"
+name = "Sobrevivência no Miasma"
+domain = "labirinto_sobrevivencia_bestiario"
+layer = "specialty"
+parent = "sobrevivencia_floresta"
+base_attr = "int"
+difficulty = "hard"
+kind = "passive"
+defaults = [{ skill = "resistencia_miasma", factor = 0.35 }]
+role = "Orientação e contenção de danos na faixa cinza e Bipron"
+
+[[skills]]
+id = 131
+slug = "sobrevivencia_costeira"
+name = "Sobrevivência Costeira & Marítima"
+domain = "labirinto_sobrevivencia_bestiario"
+layer = "specialty"
+parent = "sobrevivencia_floresta"
+base_attr = "int"
+difficulty = "average"
+kind = "passive"
+defaults = [{ skill = "natacao", factor = 0.30 }]
+role = "Marés, tempestades e recursos de praia e ilha"
+
+[[skills]]
+id = 132
+slug = "sobrevivencia_ruinas"
+name = "Sobrevivência em Ruínas"
+domain = "labirinto_sobrevivencia_bestiario"
+layer = "specialty"
+parent = "sobrevivencia_cavernas"
+base_attr = "int"
+difficulty = "average"
+kind = "passive"
+defaults = []
+role = "Estruturas instáveis, poeira tóxica e armadilhas antigas"
+
+[[skills]]
+id = 133
+slug = "sobrevivencia_profunda"
+name = "Sobrevivência em Andares Profundos"
+domain = "labirinto_sobrevivencia_bestiario"
+layer = "specialty"
+parent = "sobrevivencia_cavernas"
+base_attr = "int"
+difficulty = "hard"
+kind = "passive"
+defaults = [{ skill = "sobrevivencia_cavernas", factor = 0.45 }]
+role = "Sustentação em expedições longas nos andares 4+"
+
+[[skills]]
+id = 134
+slug = "conhecimento_labirinto"
+name = "Conhecimento do Labirinto"
+domain = "labirinto_sobrevivencia_bestiario"
+layer = "trunk"
+base_attr = "int"
+difficulty = "hard"
+kind = "active"
+defaults = []
+role = "Reconhece padrões de andar, ninhos e regras de expulsão"
+
+[[skills]]
+id = 135
+slug = "leitura_portais_fendas"
+name = "Leitura de Portais & Fendas"
+domain = "labirinto_sobrevivencia_bestiario"
+layer = "specialty"
+parent = "conhecimento_labirinto"
+base_attr = "int"
+difficulty = "hard"
+kind = "active"
+defaults = [{ skill = "conhecimento_labirinto", factor = 0.45 }]
+role = "Avalia janelas Azul/Vermelho, descidas e fendas abertas"
+
+[[skills]]
+id = 136
+slug = "cartografia_superficie"
+name = "Cartografia de Superfície"
+domain = "labirinto_sobrevivencia_bestiario"
+layer = "trunk"
+base_attr = "int"
+difficulty = "average"
+kind = "active"
+defaults = []
+role = "Mapeamento de distritos, canais e ilhas de Rafdonia"
+
+[[skills]]
+id = 137
+slug = "cartografia_subterranea"
+name = "Cartografia Subterrânea"
+domain = "labirinto_sobrevivencia_bestiario"
+layer = "specialty"
+parent = "cartografia_superficie"
+base_attr = "int"
+difficulty = "hard"
+kind = "active"
+defaults = [{ skill = "cartografia_superficie", factor = 0.45 }]
+role = "Registra andares, portal_slots e túneis variáveis (RFC-0040)"
+
+[[skills]]
+id = 138
+slug = "navegacao_terrestre"
+name = "Navegação Terrestre"
+domain = "labirinto_sobrevivencia_bestiario"
+layer = "trunk"
+base_attr = "int"
+difficulty = "average"
+kind = "passive"
+defaults = []
+role = "Orientação por estrelas, relevo e marcos sem mapa"
+
+[[skills]]
+id = 139
+slug = "navegacao_maritima"
+name = "Navegação Marítima"
+domain = "labirinto_sobrevivencia_bestiario"
+layer = "specialty"
+parent = "navegacao_terrestre"
+base_attr = "int"
+difficulty = "hard"
+kind = "passive"
+defaults = [{ skill = "navegacao_terrestre", factor = 0.45 }]
+role = "Correntes, nevoeiro e rotas em torno do atol"
+
+[[skills]]
+id = 140
+slug = "barcos_remo"
+name = "Condução de Barcos a Remo"
+domain = "labirinto_sobrevivencia_bestiario"
+layer = "trunk"
+base_attr = "des"
+difficulty = "easy"
+kind = "active"
+defaults = []
+role = "Botes e barcaças nos canais e rios internos"
+
+[[skills]]
+id = 141
+slug = "barcos_vela"
+name = "Condução de Barcos a Vela"
+domain = "labirinto_sobrevivencia_bestiario"
+layer = "specialty"
+parent = "barcos_remo"
+base_attr = "des"
+difficulty = "average"
+kind = "active"
+defaults = [{ skill = "barcos_remo", factor = 0.45 }]
+role = "Navegação costeira e embarcações médias/pesadas"
+
+[[skills]]
+id = 142
+slug = "pesca_rio_canal"
+name = "Pesca de Rio & Canal"
+domain = "labirinto_sobrevivencia_bestiario"
+layer = "trunk"
+base_attr = "int"
+difficulty = "easy"
+kind = "active"
+defaults = []
+role = "Pesca artesanal nos rios e canais de Rafdonia"
+
+[[skills]]
+id = 143
+slug = "pesca_mar_subterranea"
+name = "Pesca Marítima & Subterrânea"
+domain = "labirinto_sobrevivencia_bestiario"
+layer = "specialty"
+parent = "pesca_rio_canal"
+base_attr = "int"
+difficulty = "average"
+kind = "active"
+defaults = [{ skill = "pesca_rio_canal", factor = 0.45 }]
+role = "Espécies raras da costa e de lagos do Labirinto"
+
+[[skills]]
+id = 144
+slug = "naturalista"
+name = "Naturalista"
+domain = "labirinto_sobrevivencia_bestiario"
+layer = "trunk"
+base_attr = "int"
+difficulty = "average"
+kind = "active"
+defaults = []
+role = "Identifica flora, fauna, água potável e ciclos naturais"
+
+[[skills]]
+id = 145
+slug = "coleta_botanica"
+name = "Coleta Botânica"
+domain = "labirinto_sobrevivencia_bestiario"
+layer = "specialty"
+parent = "naturalista"
+base_attr = "int"
+difficulty = "average"
+kind = "active"
+defaults = [{ skill = "naturalista", factor = 0.45 }]
+role = "Colheita de ervas medicinais e reagentes do anel silvestre"
+
+[[skills]]
+id = 146
+slug = "micologia"
+name = "Micologia (Fungos & Esporos)"
+domain = "labirinto_sobrevivencia_bestiario"
+layer = "specialty"
+parent = "naturalista"
+base_attr = "int"
+difficulty = "hard"
+kind = "active"
+defaults = [{ skill = "coleta_botanica", factor = 0.40 }]
+role = "Coleta e manejo seguro de fungos subterrâneos e do miasma"
+
+[[skills]]
+id = 147
+slug = "esfolamento_partes"
+name = "Esfolamento & Extração de Partes"
+domain = "labirinto_sobrevivencia_bestiario"
+layer = "trunk"
+base_attr = "des"
+difficulty = "easy"
+kind = "active"
+defaults = []
+role = "Extrai peles, presas, chifres e órgãos intactos de corpos"
+
+[[skills]]
+id = 148
+slug = "bestiario_humanoides"
+name = "Bestiário: Humanoides"
+domain = "labirinto_sobrevivencia_bestiario"
+layer = "specialty"
+parent = "esfolamento_partes"
+base_attr = "int"
+difficulty = "average"
+kind = "passive"
+defaults = []
+role = "Fraquezas e hábitos de goblins, gnomos, orcs e clãs hostis"
+
+[[skills]]
+id = 149
+slug = "bestiario_feras"
+name = "Bestiário: Feras"
+domain = "labirinto_sobrevivencia_bestiario"
+layer = "specialty"
+parent = "esfolamento_partes"
+base_attr = "int"
+difficulty = "average"
+kind = "passive"
+defaults = []
+role = "Comportamento de predadores, lobos-lâmina e bestas selvagens"
+
+[[skills]]
+id = 150
+slug = "bestiario_mortos_vivos"
+name = "Bestiário: Mortos-Vivos"
+domain = "labirinto_sobrevivencia_bestiario"
+layer = "specialty"
+parent = "esfolamento_partes"
+base_attr = "int"
+difficulty = "average"
+kind = "passive"
+defaults = []
+role = "Táticas contra ghouls, esqueletos, zumbis e espectros"
+
+[[skills]]
+id = 151
+slug = "bestiario_insetoides"
+name = "Bestiário: Insetoides & Peçonhentos"
+domain = "labirinto_sobrevivencia_bestiario"
+layer = "specialty"
+parent = "esfolamento_partes"
+base_attr = "int"
+difficulty = "average"
+kind = "passive"
+defaults = []
+role = "Anatomia e toxinas de aranhas, serpentes e enxames"
+
+[[skills]]
+id = 152
+slug = "bestiario_constructos"
+name = "Bestiário: Constructos & Golens"
+domain = "labirinto_sobrevivencia_bestiario"
+layer = "specialty"
+parent = "esfolamento_partes"
+base_attr = "int"
+difficulty = "hard"
+kind = "passive"
+defaults = []
+role = "Pontos frágeis e núcleos de golens e guardas de pedra"
+
+[[skills]]
+id = 153
+slug = "bestiario_demonios_guardioes"
+name = "Bestiário: Demônios & Guardiões"
+domain = "labirinto_sobrevivencia_bestiario"
+layer = "specialty"
+parent = "esfolamento_partes"
+base_attr = "int"
+difficulty = "very_hard"
+kind = "passive"
+defaults = [{ skill = "conhecimento_labirinto", factor = 0.35 }]
+role = "Padrões de Deathfiends, Castellan e chefes de fenda"
+
+[[skills]]
+id = 154
+slug = "mineracao_comum"
+name = "Mineração Comum"
+domain = "coleta_metalurgia_engenharia"
+layer = "trunk"
+base_attr = "for"
+difficulty = "easy"
+kind = "active"
+defaults = []
+role = "Extração de pedra, ferro e minerais básicos"
+
+[[skills]]
+id = 155
+slug = "mineracao_patamares"
+name = "Mineração de Patamares"
+domain = "coleta_metalurgia_engenharia"
+layer = "specialty"
+parent = "mineracao_comum"
+base_attr = "for"
+difficulty = "hard"
+kind = "active"
+defaults = [{ skill = "mineracao_comum", factor = 0.50 }]
+role = "Extração de veios Steel/Lythinium/Iridium/Mithril (RFC-0044)"
+
+[[skills]]
+id = 156
+slug = "prospeccao_geologica"
+name = "Prospecção Geológica"
+domain = "coleta_metalurgia_engenharia"
+layer = "specialty"
+parent = "mineracao_comum"
+base_attr = "int"
+difficulty = "average"
+kind = "active"
+defaults = [{ skill = "mineracao_comum", factor = 0.35 }]
+role = "Detecta veios ocultos e pureza de rocha subterrânea"
+
+[[skills]]
+id = 157
+slug = "corte_madeira"
+name = "Corte de Madeira"
+domain = "coleta_metalurgia_engenharia"
+layer = "trunk"
+base_attr = "for"
+difficulty = "easy"
+kind = "active"
+defaults = []
+role = "Extração de lenha e tábuas no anel silvestre"
+
+[[skills]]
+id = 158
+slug = "pedreiro_alvenaria"
+name = "Pedreiro & Alvenaria"
+domain = "coleta_metalurgia_engenharia"
+layer = "specialty"
+parent = "mineracao_comum"
+base_attr = "for"
+difficulty = "average"
+kind = "craft"
+defaults = []
+role = "Construção e reparo de muros, pontes e fundações"
+
+[[skills]]
+id = 159
+slug = "fundicao_aco"
+name = "Fundição de Aço"
+domain = "coleta_metalurgia_engenharia"
+layer = "trunk"
+base_attr = "int"
+difficulty = "easy"
+kind = "craft"
+defaults = []
+role = "Lingotes de Aço preservando MaterialProps"
+
+[[skills]]
+id = 160
+slug = "fundicao_lythinium"
+name = "Fundição de Lythinium"
+domain = "coleta_metalurgia_engenharia"
+layer = "specialty"
+parent = "fundicao_aco"
+base_attr = "int"
+difficulty = "average"
+kind = "craft"
+defaults = [{ skill = "fundicao_aco", factor = 0.50 }]
+role = "Lingotes de Lythinium em forja controlada"
+
+[[skills]]
+id = 161
+slug = "fundicao_iridio"
+name = "Fundição de Irídio"
+domain = "coleta_metalurgia_engenharia"
+layer = "specialty"
+parent = "fundicao_aco"
+base_attr = "int"
+difficulty = "hard"
+kind = "craft"
+defaults = [{ skill = "fundicao_lythinium", factor = 0.45 }]
+role = "Lingotes de Irídio sob alta temperatura"
+
+[[skills]]
+id = 162
+slug = "fundicao_mithril"
+name = "Fundição de Mithril"
+domain = "coleta_metalurgia_engenharia"
+layer = "specialty"
+parent = "fundicao_aco"
+base_attr = "int"
+difficulty = "very_hard"
+kind = "craft"
+defaults = [{ skill = "fundicao_iridio", factor = 0.45 }]
+role = "Lingotes de Mithril sem perda de pureza"
+
+[[skills]]
+id = 163
+slug = "forja_laminas"
+name = "Forja de Lâminas"
+domain = "coleta_metalurgia_engenharia"
+layer = "trunk"
+base_attr = "des"
+difficulty = "average"
+kind = "craft"
+defaults = []
+role = "Espadas, adagas, machados e pontas de lança"
+
+[[skills]]
+id = 164
+slug = "forja_armas_impacto"
+name = "Forja de Armas de Impacto"
+domain = "coleta_metalurgia_engenharia"
+layer = "specialty"
+parent = "forja_laminas"
+base_attr = "for"
+difficulty = "average"
+kind = "craft"
+defaults = [{ skill = "forja_laminas", factor = 0.45 }]
+role = "Maças, martelos e cabeças pesadas balanceadas"
+
+[[skills]]
+id = 165
+slug = "armeiro_placas"
+name = "Armeiro — Placas"
+domain = "coleta_metalurgia_engenharia"
+layer = "trunk"
+base_attr = "int"
+difficulty = "hard"
+kind = "craft"
+defaults = []
+role = "Peitorais, elmos e placas articuladas"
+
+[[skills]]
+id = 166
+slug = "armeiro_malhas_escudos"
+name = "Armeiro — Malhas & Escudos"
+domain = "coleta_metalurgia_engenharia"
+layer = "specialty"
+parent = "armeiro_placas"
+base_attr = "int"
+difficulty = "average"
+kind = "craft"
+defaults = [{ skill = "armeiro_placas", factor = 0.45 }]
+role = "Cotas de malha, escudos e reforços metálicos"
+
+[[skills]]
+id = 167
+slug = "tempera_afiacao"
+name = "Têmpera & Afiação"
+domain = "coleta_metalurgia_engenharia"
+layer = "specialty"
+parent = "forja_laminas"
+base_attr = "int"
+difficulty = "hard"
+kind = "craft"
+defaults = [{ skill = "forja_laminas", factor = 0.40 }]
+role = "Ajusta dureza, fragilidade e integridade máxima do metal"
+
+[[skills]]
+id = 168
+slug = "reparo_campo"
+name = "Reparo de Campo"
+domain = "coleta_metalurgia_engenharia"
+layer = "specialty"
+parent = "armeiro_placas"
+base_attr = "des"
+difficulty = "average"
+kind = "craft"
+defaults = [{ skill = "forja_laminas", factor = 0.35 }]
+role = "Manutenção rápida de equipamento durante expedições"
+
+[[skills]]
+id = 169
+slug = "carpintaria"
+name = "Carpintaria"
+domain = "coleta_metalurgia_engenharia"
+layer = "trunk"
+base_attr = "des"
+difficulty = "easy"
+kind = "craft"
+defaults = []
+role = "Mobiliário, escudos leves, caixas e escoras"
+
+[[skills]]
+id = 170
+slug = "construcao_naval"
+name = "Construção Naval"
+domain = "coleta_metalurgia_engenharia"
+layer = "specialty"
+parent = "carpintaria"
+base_attr = "int"
+difficulty = "hard"
+kind = "craft"
+defaults = [{ skill = "carpintaria", factor = 0.45 }]
+role = "Botes, barcaças e velas para canais e costa"
+
+[[skills]]
+id = 171
+slug = "arcos_flechas"
+name = "Fabricação de Arcos & Flechas"
+domain = "coleta_metalurgia_engenharia"
+layer = "specialty"
+parent = "carpintaria"
+base_attr = "des"
+difficulty = "average"
+kind = "craft"
+defaults = [{ skill = "carpintaria", factor = 0.40 }]
+role = "Arcos, bestas, flechas e virotes (Bowyer/Fletcher)"
+
+[[skills]]
+id = 172
+slug = "engenharia_mecanica"
+name = "Engenharia Mecânica"
+domain = "coleta_metalurgia_engenharia"
+layer = "trunk"
+base_attr = "int"
+difficulty = "hard"
+kind = "craft"
+defaults = []
+role = "Alavancas, portões, guinchos e mecanismos de sala"
+
+[[skills]]
+id = 173
+slug = "engenharia_cerco_demolicao"
+name = "Engenharia de Cerco & Demolição"
+domain = "coleta_metalurgia_engenharia"
+layer = "specialty"
+parent = "engenharia_mecanica"
+base_attr = "int"
+difficulty = "hard"
+kind = "craft"
+defaults = [{ skill = "engenharia_mecanica", factor = 0.45 }]
+role = "Abertura controlada de passagens destrutíveis (BIM-lite)"
+
+[[skills]]
+id = 174
+slug = "serralheria_fechaduras"
+name = "Serralheria & Fechaduras"
+domain = "coleta_metalurgia_engenharia"
+layer = "trunk"
+base_attr = "des"
+difficulty = "average"
+kind = "craft"
+defaults = []
+role = "Chaves, dobradiças e trancas mecânicas"
+
+[[skills]]
+id = 175
+slug = "cofres_blindagem"
+name = "Cofres & Blindagem"
+domain = "coleta_metalurgia_engenharia"
+layer = "specialty"
+parent = "serralheria_fechaduras"
+base_attr = "int"
+difficulty = "hard"
+kind = "craft"
+defaults = [{ skill = "serralheria_fechaduras", factor = 0.50 }]
+role = "Reforço físico e proteção de iron_lockbox"
+
+[[skills]]
+id = 176
+slug = "vidracaria"
+name = "Vidraçaria"
+domain = "coleta_metalurgia_engenharia"
+layer = "specialty"
+parent = "fundicao_aco"
+base_attr = "des"
+difficulty = "average"
+kind = "craft"
+defaults = []
+role = "Frascos alquímicos, lentes, lanternas e recipientes"
+
+[[skills]]
+id = 177
+slug = "ceramica_olaria"
+name = "Cerâmica & Olaria"
+domain = "coleta_metalurgia_engenharia"
+layer = "specialty"
+parent = "carpintaria"
+base_attr = "des"
+difficulty = "easy"
+kind = "craft"
+defaults = []
+role = "Ânforas, cadinhos, potes de óleo e tijolos"
+
+[[skills]]
+id = 178
+slug = "lapidacao_pedras"
+name = "Lapidação de Pedras Mágicas"
+domain = "coleta_metalurgia_engenharia"
+layer = "trunk"
+base_attr = "des"
+difficulty = "hard"
+kind = "craft"
+defaults = []
+role = "Corte e conversão de MagicStone de alto grau"
+
+[[skills]]
+id = 179
+slug = "joalheria_engaste"
+name = "Joalheria & Engaste de Artefatos"
+domain = "coleta_metalurgia_engenharia"
+layer = "specialty"
+parent = "lapidacao_pedras"
+base_attr = "des"
+difficulty = "very_hard"
+kind = "craft"
+defaults = [{ skill = "lapidacao_pedras", factor = 0.50 }]
+role = "Combina partes raras, metais e pedras em artefatos únicos"
+
+[[skills]]
+id = 180
+slug = "alquimia_agua_magica"
+name = "Alquimia de Água Mágica"
+domain = "alquimia_quimica_medicina"
+layer = "trunk"
+base_attr = "int"
+difficulty = "very_hard"
+kind = "craft"
+defaults = []
+role = "Elixires, Água Mágica e restauração de vida/alma"
+
+[[skills]]
+id = 181
+slug = "antidotos_venenos"
+name = "Antídotos de Venenos"
+domain = "alquimia_quimica_medicina"
+layer = "specialty"
+parent = "alquimia_agua_magica"
+base_attr = "int"
+difficulty = "hard"
+kind = "craft"
+defaults = [{ skill = "alquimia_agua_magica", factor = 0.45 }]
+role = "Neutralizantes específicos contra peçonhas"
+
+[[skills]]
+id = 182
+slug = "antidotos_miasma"
+name = "Antídotos de Miasma"
+domain = "alquimia_quimica_medicina"
+layer = "specialty"
+parent = "alquimia_agua_magica"
+base_attr = "int"
+difficulty = "hard"
+kind = "craft"
+defaults = [{ skill = "alquimia_agua_magica", factor = 0.45 }]
+role = "Fórmulas de MiasmaProtection contra a faixa cinza"
+
+[[skills]]
+id = 183
+slug = "toxicologia_venenos"
+name = "Toxicologia & Venenos"
+domain = "alquimia_quimica_medicina"
+layer = "trunk"
+base_attr = "int"
+difficulty = "hard"
+kind = "craft"
+defaults = []
+role = "Extração, dosagem e aplicação segura em armas (Poisons)"
+
+[[skills]]
+id = 184
+slug = "quimica_oleos_incendiarios"
+name = "Química Material — Óleos & Incendiários"
+domain = "alquimia_quimica_medicina"
+layer = "trunk"
+base_attr = "int"
+difficulty = "hard"
+kind = "craft"
+defaults = []
+role = "Misturas inflamáveis para reações térmicas (Pilar B1)"
+
+[[skills]]
+id = 185
+slug = "sais_condutores"
+name = "Sais & Condutores Elétricos"
+domain = "alquimia_quimica_medicina"
+layer = "specialty"
+parent = "quimica_oleos_incendiarios"
+base_attr = "int"
+difficulty = "hard"
+kind = "craft"
+defaults = [{ skill = "quimica_oleos_incendiarios", factor = 0.45 }]
+role = "Reagentes que amplificam condutividade elétrica"
+
+[[skills]]
+id = 186
+slug = "acidos_corrosivos"
+name = "Ácidos & Corrosivos"
+domain = "alquimia_quimica_medicina"
+layer = "specialty"
+parent = "quimica_oleos_incendiarios"
+base_attr = "int"
+difficulty = "hard"
+kind = "craft"
+defaults = [{ skill = "quimica_oleos_incendiarios", factor = 0.40 }]
+role = "Degradam fechaduras, armaduras e barreiras materiais"
+
+[[skills]]
+id = 187
+slug = "fumacas_gases"
+name = "Fumaças & Gases"
+domain = "alquimia_quimica_medicina"
+layer = "specialty"
+parent = "quimica_oleos_incendiarios"
+base_attr = "int"
+difficulty = "hard"
+kind = "craft"
+defaults = [{ skill = "quimica_oleos_incendiarios", factor = 0.40 }]
+role = "Cortinas visuais, irritantes e neblinas táticas"
+
+[[skills]]
+id = 188
+slug = "resinas_selantes"
+name = "Resinas & Selantes"
+domain = "alquimia_quimica_medicina"
+layer = "specialty"
+parent = "quimica_oleos_incendiarios"
+base_attr = "int"
+difficulty = "average"
+kind = "craft"
+defaults = []
+role = "Impermeabilização contra umidade, óleo e miasma"
+
+[[skills]]
+id = 189
+slug = "neutralizacao_marcas"
+name = "Neutralização de Marcas"
+domain = "alquimia_quimica_medicina"
+layer = "specialty"
+parent = "quimica_oleos_incendiarios"
+base_attr = "int"
+difficulty = "average"
+kind = "active"
+defaults = []
+role = "Remove ou atenua TerrainMark no solo (RFC-0009)"
+
+[[skills]]
+id = 190
+slug = "culinaria"
+name = "Culinária"
+domain = "alquimia_quimica_medicina"
+layer = "trunk"
+base_attr = "int"
+difficulty = "easy"
+kind = "craft"
+defaults = []
+role = "Refeições quentes e buffs leves em estalagens/acampamento"
+
+[[skills]]
+id = 191
+slug = "conservacao_salga"
+name = "Conservação & Salga"
+domain = "alquimia_quimica_medicina"
+layer = "specialty"
+parent = "culinaria"
+base_attr = "int"
+difficulty = "easy"
+kind = "craft"
+defaults = [{ skill = "culinaria", factor = 0.50 }]
+role = "Rações duráveis para longas incursões"
+
+[[skills]]
+id = 192
+slug = "cervejaria_fermentacao"
+name = "Cervejaria & Fermentação"
+domain = "alquimia_quimica_medicina"
+layer = "specialty"
+parent = "culinaria"
+base_attr = "int"
+difficulty = "average"
+kind = "craft"
+defaults = [{ skill = "culinaria", factor = 0.40 }]
+role = "Bebidas típicas de Rafdonia, moral e comércio de taverna"
+
+[[skills]]
+id = 193
+slug = "curtume"
+name = "Curtume"
+domain = "alquimia_quimica_medicina"
+layer = "trunk"
+base_attr = "des"
+difficulty = "easy"
+kind = "craft"
+defaults = []
+role = "Couros curtidos e tratados contra umidade e miasma"
+
+[[skills]]
+id = 194
+slug = "costura_alfaiataria"
+name = "Costura & Alfaiataria"
+domain = "alquimia_quimica_medicina"
+layer = "trunk"
+base_attr = "des"
+difficulty = "easy"
+kind = "craft"
+defaults = []
+role = "Roupas, mantos, bolsas e bandagens"
+
+[[skills]]
+id = 195
+slug = "tecelagem_reforcada"
+name = "Tecelagem Reforçada"
+domain = "alquimia_quimica_medicina"
+layer = "specialty"
+parent = "costura_alfaiataria"
+base_attr = "des"
+difficulty = "average"
+kind = "craft"
+defaults = [{ skill = "costura_alfaiataria", factor = 0.45 }]
+role = "Tecidos tratados contra fogo, frio e cortes leves"
+
+[[skills]]
+id = 196
+slug = "primeiros_socorros"
+name = "Primeiros Socorros"
+domain = "alquimia_quimica_medicina"
+layer = "trunk"
+base_attr = "int"
+difficulty = "easy"
+kind = "active"
+defaults = []
+role = "Bandagens, estancamento e resgate de aliados Downed"
+
+[[skills]]
+id = 197
+slug = "diagnostico_medico"
+name = "Diagnóstico Médico"
+domain = "alquimia_quimica_medicina"
+layer = "specialty"
+parent = "primeiros_socorros"
+base_attr = "int"
+difficulty = "hard"
+kind = "active"
+defaults = [{ skill = "primeiros_socorros", factor = 0.40 }]
+role = "Identifica venenos, maldições e gravidade real de ferimentos"
+
+[[skills]]
+id = 198
+slug = "cirurgia"
+name = "Cirurgia"
+domain = "alquimia_quimica_medicina"
+layer = "trunk"
+base_attr = "int"
+difficulty = "very_hard"
+kind = "active"
+defaults = [{ skill = "primeiros_socorros", factor = 0.30 }]
+role = "Tratamento de ferimentos críticos e extração corporal (Surgery)"
+
+[[skills]]
+id = 199
+slug = "farmacologia_herbalismo"
+name = "Farmacologia & Herbalismo"
+domain = "alquimia_quimica_medicina"
+layer = "specialty"
+parent = "alquimia_agua_magica"
+base_attr = "int"
+difficulty = "hard"
+kind = "craft"
+defaults = [{ skill = "coleta_botanica", factor = 0.35 }]
+role = "Cataplasmas, tinturas e compostos medicinais"
+
+[[skills]]
+id = 200
+slug = "tratamento_queimaduras"
+name = "Tratamento de Queimaduras & Choque"
+domain = "alquimia_quimica_medicina"
+layer = "specialty"
+parent = "primeiros_socorros"
+base_attr = "int"
+difficulty = "average"
+kind = "active"
+defaults = [{ skill = "primeiros_socorros", factor = 0.45 }]
+role = "Recuperação de danos térmicos e elétricos"
+
+[[skills]]
+id = 201
+slug = "estabilizacao_caidos"
+name = "Estabilização de Caídos"
+domain = "alquimia_quimica_medicina"
+layer = "specialty"
+parent = "primeiros_socorros"
+base_attr = "int"
+difficulty = "average"
+kind = "active"
+defaults = [{ skill = "primeiros_socorros", factor = 0.50 }]
+role = "Segura aliados em Downed sob pressão de combate"
+
+[[skills]]
+id = 202
+slug = "doma_montarias"
+name = "Doma de Montarias"
+domain = "fauna_montarias_logistica"
+layer = "trunk"
+base_attr = "int"
+difficulty = "average"
+kind = "active"
+defaults = []
+role = "Doma cavalos, lhamas e ostards do anel silvestre"
+
+[[skills]]
+id = 203
+slug = "doma_feras_combate"
+name = "Doma de Feras de Combate"
+domain = "fauna_montarias_logistica"
+layer = "specialty"
+parent = "doma_montarias"
+base_attr = "von"
+difficulty = "hard"
+kind = "active"
+defaults = [{ skill = "doma_montarias", factor = 0.40 }]
+role = "Doma predadores mais agressivos e raros"
+
+[[skills]]
+id = 204
+slug = "adestramento_guarda"
+name = "Adestramento de Guarda"
+domain = "fauna_montarias_logistica"
+layer = "specialty"
+parent = "doma_montarias"
+base_attr = "int"
+difficulty = "average"
+kind = "passive"
+defaults = [{ skill = "doma_montarias", factor = 0.40 }]
+role = "Obediência defensiva e alcance de resposta de pets"
+
+[[skills]]
+id = 205
+slug = "adestramento_caca"
+name = "Adestramento de Caça & Rastreio"
+domain = "fauna_montarias_logistica"
+layer = "specialty"
+parent = "doma_montarias"
+base_attr = "int"
+difficulty = "average"
+kind = "passive"
+defaults = [{ skill = "doma_montarias", factor = 0.40 }]
+role = "Pets que localizam rastros e atacam em matilha"
+
+[[skills]]
+id = 206
+slug = "equitacao_cavalos"
+name = "Equitação — Cavalos"
+domain = "fauna_montarias_logistica"
+layer = "trunk"
+base_attr = "des"
+difficulty = "average"
+kind = "passive"
+defaults = []
+role = "Velocidade, curva e resistência com cavalos"
+
+[[skills]]
+id = 207
+slug = "equitacao_lhamas_ostards"
+name = "Equitação — Lhamas & Ostards"
+domain = "fauna_montarias_logistica"
+layer = "specialty"
+parent = "equitacao_cavalos"
+base_attr = "des"
+difficulty = "average"
+kind = "passive"
+defaults = [{ skill = "equitacao_cavalos", factor = 0.50 }]
+role = "Condução estável em terreno rochoso ou arenoso"
+
+[[skills]]
+id = 208
+slug = "logistica_bestas_carga"
+name = "Logística de Bestas de Carga"
+domain = "fauna_montarias_logistica"
+layer = "trunk"
+base_attr = "int"
+difficulty = "easy"
+kind = "passive"
+defaults = []
+role = "Aproveitamento de peso e organização em packs.rs"
+
+[[skills]]
+id = 209
+slug = "gestao_caravanas"
+name = "Gestão de Caravanas"
+domain = "fauna_montarias_logistica"
+layer = "specialty"
+parent = "logistica_bestas_carga"
+base_attr = "int"
+difficulty = "average"
+kind = "social"
+defaults = [{ skill = "logistica_bestas_carga", factor = 0.45 }]
+role = "Escolta, rotas e transporte coletivo entre distritos"
+
+[[skills]]
+id = 210
+slug = "ferrador_arreios"
+name = "Ferrador & Arreios"
+domain = "fauna_montarias_logistica"
+layer = "specialty"
+parent = "equitacao_cavalos"
+base_attr = "des"
+difficulty = "easy"
+kind = "craft"
+defaults = []
+role = "Ferraduras, selas e alforjes que aumentam conforto e carga"
+
+[[skills]]
+id = 211
+slug = "veterinaria"
+name = "Veterinária"
+domain = "fauna_montarias_logistica"
+layer = "trunk"
+base_attr = "int"
+difficulty = "hard"
+kind = "active"
+defaults = [{ skill = "primeiros_socorros", factor = 0.35 }]
+role = "Cura e estabilização de montarias e animais feridos"
+
+[[skills]]
+id = 212
+slug = "falcoaria_mensageiros"
+name = "Falcoaria & Aves Mensageiras"
+domain = "fauna_montarias_logistica"
+layer = "specialty"
+parent = "doma_montarias"
+base_attr = "int"
+difficulty = "hard"
+kind = "active"
+defaults = []
+role = "Envio físico de mensagens e reconhecimento aéreo leve"
+
+[[skills]]
+id = 213
+slug = "trato_homens_fera"
+name = "Trato & Pactos com Homens-Fera"
+domain = "fauna_montarias_logistica"
+layer = "trunk"
+base_attr = "int"
+difficulty = "average"
+kind = "social"
+defaults = []
+role = "Língua, costumes e contratos com clãs bestiais"
+
+[[skills]]
+id = 214
+slug = "leitura_fragmento"
+name = "Leitura de Pedra-Fragmento"
+domain = "forense_erudicao_linguas"
+layer = "trunk"
+base_attr = "int"
+difficulty = "hard"
+kind = "active"
+defaults = []
+role = "Amplia janela e clareza forense sobre o op-log (FragmentStone)"
+
+[[skills]]
+id = 215
+slug = "investigacao_cena"
+name = "Investigação de Cena"
+domain = "forense_erudicao_linguas"
+layer = "trunk"
+base_attr = "int"
+difficulty = "hard"
+kind = "active"
+defaults = []
+role = "Reconstrução de combates, roubos e crimes (Forensics)"
+
+[[skills]]
+id = 216
+slug = "autopsia_patologia"
+name = "Autópsia & Patologia"
+domain = "forense_erudicao_linguas"
+layer = "specialty"
+parent = "investigacao_cena"
+base_attr = "int"
+difficulty = "hard"
+kind = "active"
+defaults = [{ skill = "cirurgia", factor = 0.35 }]
+role = "Identifica causa exata de morte, veneno ou arma em cadáveres"
+
+[[skills]]
+id = 217
+slug = "caligrafia"
+name = "Caligrafia"
+domain = "forense_erudicao_linguas"
+layer = "trunk"
+base_attr = "des"
+difficulty = "average"
+kind = "craft"
+defaults = []
+role = "Redação clara de livros, contratos e escrituras"
+
+[[skills]]
+id = 218
+slug = "selos_autoridade"
+name = "Selos de Autoridade"
+domain = "forense_erudicao_linguas"
+layer = "specialty"
+parent = "caligrafia"
+base_attr = "des"
+difficulty = "hard"
+kind = "craft"
+defaults = [{ skill = "caligrafia", factor = 0.45 }]
+role = "Cunhagem e aplicação de AuthoritySeal físicos (Pilar B2)"
+
+[[skills]]
+id = 219
+slug = "falsificacao_documentos"
+name = "Falsificação de Documentos"
+domain = "forense_erudicao_linguas"
+layer = "trunk"
+base_attr = "int"
+difficulty = "hard"
+kind = "craft"
+defaults = [{ skill = "caligrafia", factor = 0.35 }]
+role = "Adulteração clandestina de ClaimRecord (contra-jogo forense)"
+
+[[skills]]
+id = 220
+slug = "falsificacao_selos"
+name = "Falsificação de Selos"
+domain = "forense_erudicao_linguas"
+layer = "specialty"
+parent = "falsificacao_documentos"
+base_attr = "des"
+difficulty = "very_hard"
+kind = "craft"
+defaults = [{ skill = "falsificacao_documentos", factor = 0.45 }]
+role = "Réplicas ilícitas de selos de guilda ou da Coroa"
+
+[[skills]]
+id = 221
+slug = "pericia_autenticacao"
+name = "Perícia & Autenticação"
+domain = "forense_erudicao_linguas"
+layer = "specialty"
+parent = "investigacao_cena"
+base_attr = "int"
+difficulty = "hard"
+kind = "active"
+defaults = [{ skill = "caligrafia", factor = 0.30 }]
+role = "Detecta rasuras, selos falsos e tintas adulteradas"
+
+[[skills]]
+id = 222
+slug = "criptografia_cifras"
+name = "Criptografia & Cifras"
+domain = "forense_erudicao_linguas"
+layer = "trunk"
+base_attr = "int"
+difficulty = "hard"
+kind = "active"
+defaults = []
+role = "Redação e quebra de mensagens cifradas entre coletivos"
+
+[[skills]]
+id = 223
+slug = "encadernacao_livros"
+name = "Encadernação & Livros"
+domain = "forense_erudicao_linguas"
+layer = "specialty"
+parent = "caligrafia"
+base_attr = "des"
+difficulty = "easy"
+kind = "craft"
+defaults = []
+role = "Produção física de tomos, mapas e códices duráveis"
+
+[[skills]]
+id = 224
+slug = "cronica_arquivistica"
+name = "Crônica & Arquivística"
+domain = "forense_erudicao_linguas"
+layer = "trunk"
+base_attr = "int"
+difficulty = "average"
+kind = "social"
+defaults = []
+role = "Organização de registros, Feitos e memória do Chronicler"
+
+[[skills]]
+id = 225
+slug = "historia_rafdonia"
+name = "História de Rafdonia"
+domain = "forense_erudicao_linguas"
+layer = "specialty"
+parent = "cronica_arquivistica"
+base_attr = "int"
+difficulty = "average"
+kind = "social"
+defaults = []
+role = "Eventos, tratados e crises passadas dos 13 distritos"
+
+[[skills]]
+id = 226
+slug = "heraldica_linhagens"
+name = "Heráldica & Linhagens"
+domain = "forense_erudicao_linguas"
+layer = "specialty"
+parent = "cronica_arquivistica"
+base_attr = "int"
+difficulty = "average"
+kind = "social"
+defaults = []
+role = "Brasões, casas nobres, clãs e bandeiras de coletivos"
+
+[[skills]]
+id = 227
+slug = "arqueologia_ruinas"
+name = "Arqueologia de Ruínas"
+domain = "forense_erudicao_linguas"
+layer = "specialty"
+parent = "cronica_arquivistica"
+base_attr = "int"
+difficulty = "hard"
+kind = "active"
+defaults = []
+role = "Interpretação de relíquias, inscrições e monumentos antigos"
+
+[[skills]]
+id = 228
+slug = "teologia_cultos"
+name = "Teologia & Cultos"
+domain = "forense_erudicao_linguas"
+layer = "specialty"
+parent = "cronica_arquivistica"
+base_attr = "int"
+difficulty = "average"
+kind = "social"
+defaults = []
+role = "Doutrinas do Templo, seitas de Bipron e cultos do Labirinto"
+
+[[skills]]
+id = 229
+slug = "linguas_dialetos"
+name = "Línguas & Dialetos"
+domain = "forense_erudicao_linguas"
+layer = "trunk"
+base_attr = "int"
+difficulty = "hard"
+kind = "social"
+defaults = []
+role = "Leitura e fala de élfico, anão, bestial e runas antigas"
+
+[[skills]]
+id = 230
+slug = "diplomacia"
+name = "Diplomacia"
+domain = "politica_lei_economia_artes"
+layer = "trunk"
+base_attr = "int"
+difficulty = "hard"
+kind = "social"
+defaults = []
+role = "Tratados, tréguas e negociação formal entre coletivos"
+
+[[skills]]
+id = 231
+slug = "etiqueta_nobreza"
+name = "Etiqueta & Nobreza"
+domain = "politica_lei_economia_artes"
+layer = "trunk"
+base_attr = "int"
+difficulty = "easy"
+kind = "social"
+defaults = []
+role = "Protocolo dos distritos, guildas e tribunais de Rafdonia"
+
+[[skills]]
+id = 232
+slug = "labia"
+name = "Lábia"
+domain = "politica_lei_economia_artes"
+layer = "trunk"
+base_attr = "int"
+difficulty = "average"
+kind = "social"
+defaults = []
+role = "Blefe rápido para enganar guardas e rivais (Fast-Talk)"
+
+[[skills]]
+id = 233
+slug = "oratoria_persuasao"
+name = "Oratória & Persuasão"
+domain = "politica_lei_economia_artes"
+layer = "specialty"
+parent = "diplomacia"
+base_attr = "von"
+difficulty = "average"
+kind = "social"
+defaults = [{ skill = "diplomacia", factor = 0.40 }]
+role = "Discursos públicos, mobilização e reputação em praça"
+
+[[skills]]
+id = 234
+slug = "intimidacao"
+name = "Intimidação"
+domain = "politica_lei_economia_artes"
+layer = "trunk"
+base_attr = "von"
+difficulty = "average"
+kind = "social"
+defaults = []
+role = "Pressão psicológica e física (escala com BodyScale)"
+
+[[skills]]
+id = 235
+slug = "detectar_mentiras"
+name = "Detectar Mentiras"
+domain = "politica_lei_economia_artes"
+layer = "trunk"
+base_attr = "int"
+difficulty = "hard"
+kind = "social"
+defaults = []
+role = "Percebe contradições e intenções falsas em negociações"
+
+[[skills]]
+id = 236
+slug = "linguagem_corporal"
+name = "Linguagem Corporal"
+domain = "politica_lei_economia_artes"
+layer = "specialty"
+parent = "detectar_mentiras"
+base_attr = "int"
+difficulty = "hard"
+kind = "social"
+defaults = [{ skill = "detectar_mentiras", factor = 0.45 }]
+role = "Lê tensão, hesitação e preparação hostil em silêncio"
+
+[[skills]]
+id = 237
+slug = "interrogatorio"
+name = "Interrogatório"
+domain = "politica_lei_economia_artes"
+layer = "specialty"
+parent = "detectar_mentiras"
+base_attr = "int"
+difficulty = "average"
+kind = "social"
+defaults = [{ skill = "intimidacao", factor = 0.35 }]
+role = "Extrai informações úteis de prisioneiros e alvos Downed"
+
+[[skills]]
+id = 238
+slug = "espionagem_boatos"
+name = "Espionagem & Boatos"
+domain = "politica_lei_economia_artes"
+layer = "trunk"
+base_attr = "int"
+difficulty = "average"
+kind = "social"
+defaults = []
+role = "Planta, filtra e rastreia rumores sociais (RFC-0038)"
+
+[[skills]]
+id = 239
+slug = "comercio_barganha"
+name = "Comércio & Barganha"
+domain = "politica_lei_economia_artes"
+layer = "trunk"
+base_attr = "int"
+difficulty = "average"
+kind = "social"
+defaults = []
+role = "Taxas em vendedores, negociação direta e Casa de Câmbio"
+
+[[skills]]
+id = 240
+slug = "avaliacao_pedras_metais"
+name = "Avaliação de Pedras & Metais"
+domain = "politica_lei_economia_artes"
+layer = "specialty"
+parent = "comercio_barganha"
+base_attr = "int"
+difficulty = "average"
+kind = "active"
+defaults = [{ skill = "comercio_barganha", factor = 0.40 }]
+role = "Estima pureza e valor de MagicStone e lingotes de patamar"
+
+[[skills]]
+id = 241
+slug = "avaliacao_armas_artefatos"
+name = "Avaliação de Armas & Artefatos"
+domain = "politica_lei_economia_artes"
+layer = "specialty"
+parent = "comercio_barganha"
+base_attr = "int"
+difficulty = "average"
+kind = "active"
+defaults = [{ skill = "comercio_barganha", factor = 0.40 }]
+role = "Estima dano, integridade e origem de equipamento e relíquias"
+
+[[skills]]
+id = 242
+slug = "leilao_partilha_saque"
+name = "Leilão & Partilha de Saque"
+domain = "politica_lei_economia_artes"
+layer = "specialty"
+parent = "comercio_barganha"
+base_attr = "int"
+difficulty = "average"
+kind = "social"
+defaults = []
+role = "Divisão justa e lances em grupos após expedições"
+
+[[skills]]
+id = 243
+slug = "contabilidade"
+name = "Contabilidade"
+domain = "politica_lei_economia_artes"
+layer = "specialty"
+parent = "comercio_barganha"
+base_attr = "int"
+difficulty = "average"
+kind = "social"
+defaults = []
+role = "Livro-razão, lucros e controle de dívidas (Owes)"
+
+[[skills]]
+id = 244
+slug = "tributacao_cambio"
+name = "Tributação & Câmbio"
+domain = "politica_lei_economia_artes"
+layer = "specialty"
+parent = "comercio_barganha"
+base_attr = "int"
+difficulty = "hard"
+kind = "social"
+defaults = [{ skill = "contabilidade", factor = 0.45 }]
+role = "Gestão de impostos anuais (taxes.rs) e conversão de pedras"
+
+[[skills]]
+id = 245
+slug = "direito_criminal"
+name = "Direito Criminal"
+domain = "politica_lei_economia_artes"
+layer = "trunk"
+base_attr = "int"
+difficulty = "hard"
+kind = "social"
+defaults = []
+role = "Acusações, provas físicas e penas sob a lei de Rafdonia"
+
+[[skills]]
+id = 246
+slug = "direito_contratual"
+name = "Direito Contratual & Comercial"
+domain = "politica_lei_economia_artes"
+layer = "specialty"
+parent = "direito_criminal"
+base_attr = "int"
+difficulty = "hard"
+kind = "social"
+defaults = [{ skill = "direito_criminal", factor = 0.45 }]
+role = "Validade de escrituras, pactos e arbitragem de disputas"
+
+[[skills]]
+id = 247
+slug = "administracao_coletivo"
+name = "Administração de Coletivo & Guilda"
+domain = "politica_lei_economia_artes"
+layer = "specialty"
+parent = "lideranca_expedicao"
+base_attr = "int"
+difficulty = "hard"
+kind = "social"
+defaults = [{ skill = "contabilidade", factor = 0.35 }]
+role = "Gestão de cargos, cofres, regras e membros de Collective"
+
+[[skills]]
+id = 248
+slug = "lideranca_expedicao"
+name = "Liderança de Expedição"
+domain = "politica_lei_economia_artes"
+layer = "trunk"
+base_attr = "von"
+difficulty = "average"
+kind = "social"
+defaults = []
+role = "Moral, foco e coordenação de party no Labirinto"
+
+[[skills]]
+id = 249
+slug = "musica_artes_taverna"
+name = "Música & Artes de Taverna"
+domain = "politica_lei_economia_artes"
+layer = "trunk"
+base_attr = "des"
+difficulty = "easy"
+kind = "social"
+defaults = []
+role = "Instrumentos, canto e convívio nas estalagens de Rafdonia"
+
+[[skills]]
+id = 250
+slug = "armas_improvisadas"
+name = "Armas Improvisadas"
+domain = "combate_corpo_a_corpo"
+layer = "specialty"
+parent = "briga"
+base_attr = "des"
+difficulty = "easy"
+kind = "passive"
+defaults = [{ skill = "briga", factor = 0.50 }, { skill = "macas", factor = 0.40 }]
+role = "Combate com cadeiras, garrafas, tochas, ferramentas e objetos do cenário (DCC)"
+
+[[skills]]
+id = 251
+slug = "evasao_tatica"
+name = "Improviso sob Crise & Evasão Tática"
+domain = "combate_corpo_a_corpo"
+layer = "specialty"
+parent = "tatica_combate"
+base_attr = "int"
+difficulty = "hard"
+kind = "active"
+defaults = [{ skill = "tatica_combate", factor = 0.50 }, { skill = "esquiva_jogo_pernas", factor = 0.40 }]
+role = "Leitura de rotas de fuga, quebra de cerco e sobrevivência em encontros desiguais (DCC / D&S)"
+
+[[skills]]
+id = 252
+slug = "recarga_cadencia"
+name = "Recarga & Cadência"
+domain = "combate_distancia"
+layer = "specialty"
+parent = "besta_leve"
+base_attr = "des"
+difficulty = "average"
+kind = "passive"
+defaults = [{ skill = "besta_leve", factor = 0.50 }, { skill = "arco_curto", factor = 0.40 }]
+role = "Velocidade de recarga de bestas, aljavas, fundas e peças sob pressão (Abiotic Factor)"
+
+[[skills]]
+id = 253
+slug = "bebida_tolerancia"
+name = "Tolerância ao Álcool & Bebida"
+domain = "corpo_mobilidade_resistencias"
+layer = "trunk"
+base_attr = "for"
+difficulty = "easy"
+kind = "passive"
+defaults = [{ skill = "resistencia_venenos", factor = 0.35 }]
+role = "Resistência a embriaguez e ressaca, bônus sociais em taverna e gestão de vício (KCDII)"
+
+[[skills]]
+id = 254
+slug = "fortificacao_barricadas"
+name = "Fortificação de Campo & Barricadas"
+domain = "coleta_metalurgia_engenharia"
+layer = "specialty"
+parent = "engenharia_mecanica"
+base_attr = "int"
+difficulty = "average"
+kind = "craft"
+defaults = [{ skill = "carpintaria", factor = 0.50 }, { skill = "engenharia_mecanica", factor = 0.40 }]
+role = "Construção rápida de barricadas, bloqueios de corredor e defesas de acampamento no Labirinto (Abiotic Factor)"
+
+[[skills]]
+id = 255
+slug = "agricultura_cultivo"
+name = "Agricultura, Cultivo & Estufa"
+domain = "labirinto_sobrevivencia_bestiario"
+layer = "trunk"
+base_attr = "int"
+difficulty = "average"
+kind = "craft"
+defaults = [{ skill = "naturalista", factor = 0.45 }, { skill = "coleta_botanica", factor = 0.40 }]
+role = "Plantio, fungicultura e cultivo em canteiros ou estufas de base (Abiotic Factor)"
+
+[[skills]]
+id = 256
+slug = "desmontagem_sucata"
+name = "Desmontagem & Sucata (Salvage)"
+domain = "coleta_metalurgia_engenharia"
+layer = "trunk"
+base_attr = "int"
+difficulty = "easy"
+kind = "craft"
+defaults = [{ skill = "engenharia_mecanica", factor = 0.45 }, { skill = "reparo_campo", factor = 0.40 }]
+role = "Desmontar armas, armaduras, fechaduras e constructos para recuperar ligas e peças (Abiotic Factor)"
+
+[[skills]]
+id = 257
+slug = "gambiarra_engenharia_improvisada"
+name = "Gambiarra & Engenharia Improvisada"
+domain = "coleta_metalurgia_engenharia"
+layer = "specialty"
+parent = "desmontagem_sucata"
+base_attr = "int"
+difficulty = "hard"
+kind = "craft"
+defaults = [{ skill = "desmontagem_sucata", factor = 0.50 }, { skill = "engenharia_mecanica", factor = 0.45 }]
+role = "Montagem rápida de gatilhos, ferramentas e dispositivos improvisados com sucata (DCC / Abiotic Factor)"
+
+[[skills]]
+id = 258
+slug = "explosivos_detonadores"
+name = "Explosivos & Detonadores"
+domain = "alquimia_quimica_medicina"
+layer = "specialty"
+parent = "quimica_oleos_incendiarios"
+base_attr = "int"
+difficulty = "very_hard"
+kind = "craft"
+defaults = [{ skill = "quimica_oleos_incendiarios", factor = 0.50 }, { skill = "engenharia_cerco_demolicao", factor = 0.40 }]
+role = "Cargas, pavios, misturas reativas e detonação controlada sobre Química Material B1 (DCC)"
+
+[[skills]]
+id = 259
+slug = "leitura_estudo"
+name = "Leitura & Estudo (Erudição)"
+domain = "forense_erudicao_linguas"
+layer = "trunk"
+base_attr = "int"
+difficulty = "average"
+kind = "passive"
+defaults = [{ skill = "historia_rafdonia", factor = 0.35 }]
+role = "Compreensão rápida de tomos, pesquisa e bônus de aprendizado por estudo (KCDII)"
+
+[[skills]]
+id = 260
+slug = "cuidado_aparencia_vestes"
+name = "Cuidado, Aparência & Manutenção de Vestes"
+domain = "politica_lei_economia_artes"
+layer = "trunk"
+base_attr = "von"
+difficulty = "easy"
+kind = "passive"
+defaults = [{ skill = "costura_alfaiataria", factor = 0.45 }, { skill = "etiqueta_nobreza", factor = 0.40 }]
+role = "Higiene, limpeza de sangue/lama, conservação de trajes e impacto social nos NPCs (KCDII)"
+
+[[skills]]
+id = 261
+slug = "presenca_teatralidade_fama"
+name = "Presença, Teatralidade & Fama Pública"
+domain = "politica_lei_economia_artes"
+layer = "specialty"
+parent = "musica_artes_taverna"
+base_attr = "von"
+difficulty = "average"
+kind = "social"
+defaults = [{ skill = "musica_artes_taverna", factor = 0.50 }, { skill = "oratoria_persuasao", factor = 0.45 }]
+role = "Espetáculo em taverna/arena, gestão de fama na Guilda e amplificação de boatos (DCC / RFC-0038)"

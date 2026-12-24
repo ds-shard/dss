@@ -92,6 +92,8 @@ pub(crate) const RUN_PERIOD: u64 = 4;
 /// A creature rests between `REST_MIN` and `REST_MIN + REST_SPAN - 1` ticks between walks.
 const REST_MIN: u64 = 20;
 const REST_SPAN: u64 = 80;
+/// Ticks before a creature that went to see what made a sound heeds another: one second.
+pub(crate) const LISTEN_PERIOD: u64 = 20;
 
 /// What one creature is doing, as far as the planner is concerned.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,13 +120,17 @@ pub(crate) struct Step {
     pub running: bool,
 }
 
-/// The wander planner: one [`Plan`] per creature it has seen, and the wake queue of the
-/// creatures startled since it last ran (RFC-0020). The queue holds one entry per creature,
-/// the newest player that startled it, so it never grows past the number of creatures.
+/// The wander planner: one [`Plan`] per creature it has seen, and the wake queues of the
+/// creatures startled (RFC-0020) or that heard something (RFC-0041 §2) since it last ran. A
+/// queue holds one entry per creature, the newest player that startled it or the newest sound,
+/// so it never grows past the number of creatures.
 #[derive(Debug, Default)]
 pub(crate) struct Wander {
     plans: BTreeMap<Serial, Plan>,
     startled: BTreeMap<Serial, Serial>,
+    heard: BTreeMap<Serial, Point3D>,
+    /// The tick from which each creature that went after a sound heeds another.
+    listens: BTreeMap<Serial, u64>,
 }
 
 impl Wander {
@@ -138,7 +144,8 @@ impl Wander {
     /// Startled creatures are served first, sharing that search budget: one still within
     /// [`FLEE_RANGE`] of the player that startled it runs to the tile around it furthest from
     /// that player. A wake the budget leaves unserved waits for the next tick; a stale one
-    /// (the player went away or is gone) is dropped.
+    /// (the player went away or is gone) is dropped. Then come those that heard something: each
+    /// walks to where the sound came from.
     pub(crate) fn due_steps(
         &mut self,
         world: &EcsrWorld,
@@ -155,8 +162,12 @@ impl Wander {
         let alive = |serial: &Serial| creatures.binary_search_by_key(serial, |(s, _)| *s).is_ok();
         self.plans.retain(|serial, _| alive(serial));
         self.startled.retain(|serial, _| alive(serial));
+        self.heard.retain(|serial, _| alive(serial));
+        self.listens
+            .retain(|serial, from| alive(serial) && tick < *from);
         let mut searches = 0;
         self.serve_wakes(world, &creatures, terrain, tick, &mut searches);
+        self.go_and_see(world, terrain, tick, &mut searches);
         let mut due = Vec::new();
         for (serial, creature) in creatures {
             let Ok(snapshot) = world.mobile_snapshot(serial) else {
@@ -279,6 +290,54 @@ impl Wander {
         }
     }
 
+    /// Sends whoever heard something to where it came from, by ascending serial, one path search
+    /// each out of `searches`. One that went after another sound less than [`LISTEN_PERIOD`]
+    /// ago waits; one that has somebody to fight by now, is running away or finds no way there
+    /// forgets it.
+    fn go_and_see(
+        &mut self,
+        world: &EcsrWorld,
+        terrain: Option<&ClientData>,
+        tick: u64,
+        searches: &mut usize,
+    ) {
+        let ready = self.heard.keys().copied();
+        let ready: Vec<Serial> = ready
+            .filter(|serial| !self.listens.contains_key(serial))
+            .collect();
+        for serial in ready {
+            if *searches == MAX_SEARCHES_PER_TICK {
+                break;
+            }
+            let Some(at) = self.heard.remove(&serial) else {
+                continue;
+            };
+            let Ok(snapshot) = world.mobile_snapshot(serial) else {
+                continue;
+            };
+            // One already walking keeps its pace.
+            let next = match self.plans.get(&serial) {
+                Some(Plan::Walking { running: true, .. }) => continue,
+                Some(Plan::Walking { next, .. }) => tick.max(*next),
+                _ => tick,
+            };
+            if world.combatant(serial).is_some() {
+                continue;
+            }
+            *searches += 1;
+            self.listens.insert(serial, tick + LISTEN_PERIOD);
+            let way = walk(terrain, snapshot.facet, snapshot.pos, at);
+            if let Some(steps) = way.filter(|steps| !steps.is_empty()) {
+                let plan = Plan::Walking {
+                    steps: steps.into(),
+                    next,
+                    running: false,
+                };
+                self.plans.insert(serial, plan);
+            }
+        }
+    }
+
     /// The world refused a step of `mobile` (terrain changed, or it is no longer there): it
     /// gives up its walk and rests.
     pub(crate) fn refused(&mut self, mobile: Serial, tick: u64) {
@@ -302,10 +361,22 @@ impl Wander {
         }
     }
 
+    /// `creature` heard something at `at`: it goes to see on the next tick. A newer sound
+    /// replaces an older one that is not served yet.
+    pub(crate) fn hear(&mut self, creature: Serial, at: Point3D) {
+        self.heard.insert(creature, at);
+    }
+
     /// Whether `mobile` is walking somewhere now.
     #[cfg(test)]
     pub(crate) fn is_walking(&self, mobile: Serial) -> bool {
         matches!(self.plans.get(&mobile), Some(Plan::Walking { .. }))
+    }
+
+    /// Whether `mobile` heard something it has not gone after yet.
+    #[cfg(test)]
+    pub(crate) fn has_heard(&self, mobile: Serial) -> bool {
+        self.heard.contains_key(&mobile)
     }
 
     /// Whether `mobile` is running away now.
@@ -362,11 +433,13 @@ pub(crate) fn startled_by(
 /// the player it goes for: when `mover` is a living player, every aggressive creature within
 /// [`AGGRO_RANGE`] that has no combatant; when it is an aggressive creature with no combatant,
 /// itself and the nearest living player in that range (lowest serial on a tie). `is_player`
-/// tells players from the other mobiles. A ghost or a player knocked out provokes nobody.
+/// tells players from the other mobiles, and `sees` who has nothing in the way of whom: a
+/// creature goes for nobody behind a wall. A ghost or a player knocked out provokes nobody.
 pub(crate) fn provoked_by(
     world: &EcsrWorld,
     mover: Serial,
     is_player: impl Fn(Serial) -> bool,
+    sees: impl Fn(Serial, Serial) -> bool,
 ) -> Vec<(Serial, Serial)> {
     let Ok(snapshot) = world.mobile_snapshot(mover) else {
         return Vec::new();
@@ -389,18 +462,23 @@ pub(crate) fn provoked_by(
         if !prey(mover) {
             return Vec::new();
         }
-        near.filter(|&other| idle_aggressive(other))
+        near.filter(|&other| idle_aggressive(other) && sees(other, mover))
             .map(|creature| (creature, mover))
             .collect()
     } else if idle_aggressive(mover) {
-        near.filter(|&other| prey(other))
+        let mut players: Vec<(u16, Serial)> = near
+            .filter(|&other| prey(other))
             .filter_map(|player| {
                 let pos = world.mobile_snapshot(player).ok()?.pos;
                 Some((pos.chebyshev_distance(snapshot.pos), player))
             })
-            .min()
-            .map(|(_, player)| vec![(mover, player)])
-            .unwrap_or_default()
+            .collect();
+        players.sort_unstable();
+        let nearest = players.into_iter().find(|&(_, player)| sees(mover, player));
+        nearest
+            .map(|(_, player)| (mover, player))
+            .into_iter()
+            .collect()
     } else {
         Vec::new()
     }
@@ -475,7 +553,8 @@ fn flee_goals(
 
 /// The commands that take `step.mobile` one step towards `step.direction`: a turn first when
 /// it faces elsewhere (a [`GameCommand::Move`] only turns a mobile that faces another way),
-/// then the step, running when it flees.
+/// then the step, running when it flees. Whoever is held (RFC-0041 §3) only turns, so that the
+/// log does not fill with steps that are refused.
 pub(crate) fn step_commands(world: &EcsrWorld, step: Step) -> Vec<GameCommand> {
     let Step {
         mobile,
@@ -488,6 +567,8 @@ pub(crate) fn step_commands(world: &EcsrWorld, step: Step) -> Vec<GameCommand> {
         running,
     };
     match world.mobile_snapshot(mobile) {
+        Ok(snapshot) if snapshot.held && snapshot.direction == direction => Vec::new(),
+        Ok(snapshot) if snapshot.held => vec![step],
         Ok(snapshot) if snapshot.direction != direction => vec![step.clone(), step],
         _ => vec![step],
     }
@@ -1106,21 +1187,24 @@ mod tests {
         let players = [ann, bo, far];
         let is_player = |serial| players.contains(&serial);
 
-        assert_eq!(provoked_by(&world, ann, is_player), vec![(skeleton, ann)]);
-        assert!(provoked_by(&world, far, is_player).is_empty());
         assert_eq!(
-            provoked_by(&world, skeleton, is_player),
+            provoked_by(&world, ann, is_player, |_, _| true),
+            vec![(skeleton, ann)]
+        );
+        assert!(provoked_by(&world, far, is_player, |_, _| true).is_empty());
+        assert_eq!(
+            provoked_by(&world, skeleton, is_player, |_, _| true),
             vec![(skeleton, bo)],
             "an aggressive creature that moves goes for the nearest player"
         );
-        assert!(provoked_by(&world, timid, is_player).is_empty());
+        assert!(provoked_by(&world, timid, is_player, |_, _| true).is_empty());
 
         world
             .knock_out(bo, None, 0, 900)
             .map_err(|e| e.to_string())?;
-        assert!(provoked_by(&world, bo, is_player).is_empty());
+        assert!(provoked_by(&world, bo, is_player, |_, _| true).is_empty());
         assert_eq!(
-            provoked_by(&world, skeleton, is_player),
+            provoked_by(&world, skeleton, is_player, |_, _| true),
             vec![(skeleton, ann)],
             "someone knocked out is passed over"
         );
@@ -1128,11 +1212,11 @@ mod tests {
 
         world.kill(bo).map_err(|e| e.to_string())?;
         assert!(
-            provoked_by(&world, bo, is_player).is_empty(),
+            provoked_by(&world, bo, is_player, |_, _| true).is_empty(),
             "a ghost provokes nobody"
         );
         assert_eq!(
-            provoked_by(&world, skeleton, is_player),
+            provoked_by(&world, skeleton, is_player, |_, _| true),
             vec![(skeleton, ann)],
             "and is never picked"
         );
@@ -1141,7 +1225,7 @@ mod tests {
             .set_combatant(skeleton, Some(ann))
             .map_err(|e| e.to_string())?;
         assert!(
-            provoked_by(&world, ann, is_player).is_empty(),
+            provoked_by(&world, ann, is_player, |_, _| true).is_empty(),
             "a creature already fighting is not provoked again"
         );
         Ok(())
@@ -1169,8 +1253,8 @@ mod tests {
             world.tame(mobile, ann).map_err(|e| e.to_string())?;
         }
         let is_player = |serial| serial == ann;
-        assert!(provoked_by(&world, ann, is_player).is_empty());
-        assert!(provoked_by(&world, wolf, is_player).is_empty());
+        assert!(provoked_by(&world, ann, is_player, |_, _| true).is_empty());
+        assert!(provoked_by(&world, wolf, is_player, |_, _| true).is_empty());
         assert!(startled_by(&world, ann, is_player).is_empty());
         assert!(startled_by(&world, rabbit, is_player).is_empty());
 

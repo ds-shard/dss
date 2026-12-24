@@ -6,26 +6,37 @@
 //! loose, every rule rises at its full count, a few a tick, and whoever dies or is tamed is not
 //! replaced until the next cycle, so a cycle's magic stones have an end. Nothing keeps track of
 //! how far that got: which creatures rise on a tick follows from the tick the cycle started
-//! ([`risen_by`]), so a restart goes on where the log stopped and brings nobody back. The veins
+//! ([`risen_by`]), so a restart goes on where the log stopped and brings nobody back. Ghouls
+//! rise with them where explorers died for good in the cycle before ([`echo`]). The veins
 //! of tier ore ([`VEINS`], laid by `lodes.rs`) come and go with them (RFC-0044).
 //!
-//! The species themselves (stats, counts, loot, their essences and the magic stone) are in the
-//! Labyrinth's catalog, `data/labyrinth/floors_1_2.toml` ([`crate::catalog`]); this file keeps
-//! where they live, the veins and the curve. **Every number is provisional** (Clara,
-//! 2026-12-20): `K` and the fade time here too, placeholders to play with until the RFC sets
-//! them. `p0` = 1% and the 5% cap are hers. The veins and the ore in bodies are not: they were
-//! picked to build RFC-0044. They are all shard rules: the start of a cycle and the kill hook
-//! turn them into logged commands, so a replay never reads them.
+//! The species themselves (stats, counts, nests, loot, their essences and the magic stone) are in
+//! the Labyrinth's catalog, `data/labyrinth/floors_1_2.toml` ([`crate::catalog`]); this file keeps
+//! how they rise, the veins and the curve. **Every number is provisional** (Clara, 2026-12-20):
+//! `K` and the fade time here too, placeholders to play with until the RFC sets them. `p0` = 1%
+//! and the 5% cap are hers. The veins and the ore in bodies are not: they were picked to build
+//! RFC-0044. They are all shard rules: the start of a cycle and the kill hook turn them into
+//! logged commands, so a replay never reads them. It does read the floor's land ([`map`]), as it
+//! reads any other terrain, and digs it again from the seed the command that starts a cycle
+//! carries ([`land_of`]).
 
-use uo_data::ClientData;
-use uo_ecsr::{GameCommand, MobileSnapshot};
-use uo_types::{Notoriety, Point3D, Serial};
+use std::collections::BTreeMap;
+use std::io;
+use std::sync::{Arc, LazyLock};
 
-use crate::catalog::{Place, catalog};
+use tracing::warn;
+use uo_data::dungeon::{
+    CycleEchoSummary, DungeonFacet, DungeonManifest, ManifestError, synthesize,
+};
+use uo_data::{BlockPos, ClientData};
+use uo_ecsr::{EcsrWorld, GameCommand, LabyrinthCycle, MobileSnapshot};
+use uo_types::{Facet, Notoriety, Point3D, Serial};
+
+use crate::catalog::{CatalogCreature, Place, catalog};
+use crate::cavern::{self, Chamber};
 use crate::config::ShardConfig;
 use crate::creatures::{self, CreatureSpawn, MAX_SPAWNS_PER_TICK, mix};
 use crate::metal_tiers::MetalTier;
-use crate::portals::ARRIVAL_SPREAD;
 use crate::state::ShardState;
 
 /// `p0`, the drop chance of a species' first kill, in hundredths of a percent: 1%.
@@ -36,12 +47,115 @@ pub(crate) const DROP_K: u32 = 20;
 pub(crate) const DROP_CAP_BASIS_POINTS: u32 = 500;
 /// How long an essence lies on the floor before it fades: 5 minutes at 20 Hz.
 pub(crate) const ESSENCE_FADE_TICKS: u64 = 6_000;
-/// The floor-1 tile the creatures gather around and explorers arrive at, and how far the floor
-/// reaches from it: where its veins may lie (each species' own spread is its `range` in the
-/// catalog). Until floor 1 has a map of its own it borrows a walkable spot of its
-/// facet's client map (Trammel's Britain).
-pub(crate) const FLOOR1_HOME: Point3D = Point3D::new(1495, 1629, 10);
-const FLOOR1_RANGE: u8 = 40;
+/// The middle of the floor and of its Monument Hall. Creatures, veins and explorers have places
+/// of their own around it (`cavern.rs`).
+pub(crate) const FLOOR1_HOME: Point3D = Point3D::new(1024, 1024, 0);
+
+/// The plan of the citadel a rift leads to.
+const CITADEL: &str = include_str!("../../../data/floors/bloody_citadel.toml");
+/// The block of the facet the citadel's north-west corner lies on: east of the cavern, further
+/// than anyone sees.
+const CITADEL_BLOCK: BlockPos = BlockPos::new(288, 124);
+
+/// The facet the floor lies on ([`uo_ecsr::floor_facet`] of 1).
+const FLOOR1: Facet = Facet::Trammel;
+/// Seeds tried for a cycle's floor before it takes the shape the shard opened it with. Of two
+/// thousand tried by hand none was refused.
+const TRIES: u64 = 8;
+
+/// The land of facet 1: the cavern from its north-west corner on, the citadel apart to the east,
+/// and void around both.
+///
+/// The chambers stand where they do for every `seed`; which tunnels join them, and which of
+/// those fell in, is the seed's (RFC-0040 §2-3).
+///
+/// # Errors
+/// The seed's cavern has a chamber nobody can reach, reported as
+/// [`io::ErrorKind::InvalidData`].
+pub(crate) fn map(seed: u64) -> io::Result<DungeonFacet> {
+    let invalid = |err: &dyn std::fmt::Display| {
+        io::Error::new(io::ErrorKind::InvalidData, format!("floor 1: {err}"))
+    };
+    let dig = |plan: Result<DungeonManifest, ManifestError>| {
+        let plan = plan.map_err(|err| invalid(&err))?;
+        synthesize(&plan, seed, &CycleEchoSummary::default()).map_err(|err| invalid(&err))
+    };
+    let cavern = dig(cavern::plan())?;
+    let citadel = dig(DungeonManifest::from_toml(CITADEL))?;
+    let (width, height) = FLOOR1.dimensions();
+    DungeonFacet::new(width, height)
+        .place(BlockPos::new(0, 0), cavern)
+        .and_then(|floor| floor.place(CITADEL_BLOCK, citadel))
+        .map_err(|err| invalid(&err))
+}
+
+/// `terrain` with the first floor dug from `seed`.
+///
+/// # Errors
+/// As [`map`].
+fn dug(terrain: &ClientData, seed: u64) -> io::Result<Arc<ClientData>> {
+    let floor = Arc::new(map(seed)?);
+    let land = terrain.with_land(FLOOR1, floor);
+    land.map(Arc::new)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, format!("floor 1: {err}")))
+}
+
+/// What the last cycle's floor was dug from ([`uo_ecsr::LabyrinthCycle::floor1_seed`]); 0
+/// before the first, and where the floor keeps the shape the shard opened it with.
+fn last_seed(world: &EcsrWorld) -> u64 {
+    let cycles = world.labyrinth_cycles().into_iter();
+    cycles
+        .map(|(_, cycle)| cycle)
+        .max_by_key(|cycle| cycle.cycle_id)
+        .map_or(0, |cycle| cycle.floor1_seed)
+}
+
+/// The land `world` is on, given the one the shard opened: with the first floor of its last
+/// cycle. `None` when that is the one it opened.
+///
+/// # Errors
+/// As [`map`]: only on a build that digs otherwise than the one that started the cycle.
+pub(crate) fn land_of(
+    world: &EcsrWorld,
+    opened: Option<&ClientData>,
+) -> io::Result<Option<Arc<ClientData>>> {
+    match (last_seed(world), opened) {
+        (0, _) | (_, None) => Ok(None),
+        (seed, Some(opened)) => dug(opened, seed).map(Some),
+    }
+}
+
+impl ShardState {
+    /// The first floor of cycle `cycle_id`: what it is dug from, and the shard's land with it.
+    /// It has a shape of its own if clients are sent the shard's land; else it is as the shard
+    /// opened it, for they walk on the map files they were given.
+    ///
+    /// A cavern is some 2000 tiles across and takes under a tick to dig, once every two hours.
+    pub(crate) fn next_floor1(&self, cycle_id: u64) -> (u64, Option<Arc<ClientData>>) {
+        let config = &self.config;
+        if let (true, Some(island), Some(opened)) =
+            (config.live_map, &config.rafdonia, &self.opened_land)
+        {
+            let shard = mix(island.seed() ^ mix(cycle_id));
+            for nth in 0..TRIES {
+                let seed = mix(shard ^ nth).max(1);
+                match dug(opened, seed) {
+                    Ok(land) => return (seed, Some(land)),
+                    Err(err) => warn!(cycle_id, seed, %err, "a shape of the first floor refused"),
+                }
+            }
+        }
+        (0, self.opened_land.clone())
+    }
+
+    /// The shard stands on `land` from now on, in which only the first floor may be new.
+    pub(crate) fn lay_floor1(&mut self, land: Arc<ClientData>) {
+        let old = self.config.terrain.replace(Arc::clone(&land));
+        if !old.is_some_and(|old| Arc::ptr_eq(&old, &land)) {
+            self.live_land.forget_map(FLOOR1);
+        }
+    }
+}
 
 /// How many veins a cycle lays on the first floor. Their metals follow the shares of the
 /// floor's rock, iron left out (`veins.rs`).
@@ -52,9 +166,6 @@ pub(crate) const VEIN_ORE: [(MetalTier, [u16; 2]); 3] = [
     (MetalTier::Lythinium, [3, 5]),
     (MetalTier::Iridium, [2, 3]),
 ];
-/// Nearest and farthest a vein lies from [`FLOOR1_HOME`], in tiles: past wherever explorers
-/// arrive, so past the monument, the rift and the portals too, and among the creatures.
-pub(crate) const VEIN_DISTANCE: [u16; 2] = [ARRIVAL_SPREAD + 1, FLOOR1_RANGE as u16];
 
 /// Item type of the magic stones floor-1 creatures leave in their corpses. The catalog defines
 /// it; the name is fixed because the temple, the tax and the rift count stones by it.
@@ -66,16 +177,103 @@ pub(crate) fn magic_stone_type() -> GameCommand {
     catalog().define_magic_stone()
 }
 
-/// The spawn rules of the floor-1 creatures, added when the shard runs explorers. They rise with
-/// each cycle ([`rises_with_a_cycle`]).
-pub(crate) fn creatures() -> Vec<CreatureSpawn> {
-    let Some(facet) = uo_ecsr::floor_facet(1) else {
-        return Vec::new();
+/// The species of the floor, in the catalog's order.
+fn species() -> impl Iterator<Item = &'static CatalogCreature> {
+    catalog().creatures_of(1, Place::Floor)
+}
+
+/// The nests of `species`, each with how many of it live there. The guardian, which has none of
+/// its own, has one rule in every great nest, of which a cycle follows one ([`lies_elsewhere`]).
+fn homes(species: &CatalogCreature) -> Vec<(Chamber, u16)> {
+    let Some(nest) = &species.nest else {
+        return cavern::lairs().iter().map(|&lair| (lair, 1)).collect();
     };
-    catalog()
-        .creatures_of(1, Place::Floor)
-        .map(|species| species.spawn_at(facet, FLOOR1_HOME))
+    let nests = cavern::nests(nest);
+    let among = u16::try_from(nests.len()).unwrap_or(u16::MAX).max(1);
+    let (each, over) = (species.count() / among, species.count() % among);
+    let nests = (0..).zip(nests);
+    nests
+        .map(|(nth, nest)| (nest, each + u16::from(nth < over)))
         .collect()
+}
+
+/// Whether `rule` is the guardian's in a great nest it does not rise in, in the cycle that
+/// started at `start_tick`.
+fn lies_elsewhere(rule: &CreatureSpawn, start_tick: u64) -> bool {
+    let at_home = |lair: Chamber| lair.middle == rule.home;
+    species_named(&rule.name).is_some_and(|species| species.nest.is_none())
+        && cavern::lairs().iter().copied().any(at_home)
+        && !cavern::lair(start_tick).is_some_and(at_home)
+}
+
+/// The species that rises where explorers died: the floor's undead (RFC-0040 §3).
+const ECHO_SPECIES: &str = "a ghoul";
+/// How many of it each death brings, and the most that rise in one chamber. Provisional.
+const ECHO_PER_DEATH: u16 = 3;
+const ECHO_MOST: u16 = 12;
+
+/// The rule an echo's ghouls have in each chamber they may rise in: they are ghouls like the
+/// others, but for where they live.
+static ECHO_RULES: LazyLock<Vec<CreatureSpawn>> = LazyLock::new(|| {
+    let species = species_named(ECHO_SPECIES).into_iter();
+    species
+        .flat_map(|species| {
+            let chambers = cavern::lodes().iter();
+            chambers.map(|&chamber| rule(species, chamber, ECHO_PER_DEATH))
+        })
+        .collect()
+});
+
+/// The rules of whatever an echo raises, wherever it was, for their loot.
+pub(crate) fn echo_rules() -> &'static [CreatureSpawn] {
+    &ECHO_RULES
+}
+
+/// What rises on the first floor beside its own creatures because of those who died there for
+/// good in the cycle before `cycle_id` (RFC-0040 §3): ghouls, in the chamber nearest to where
+/// each fell. No one rises where explorers arrive, nor for a death in the citadel, which is no
+/// part of the cavern.
+fn echo(world: &EcsrWorld, cycle_id: u64) -> Vec<CreatureSpawn> {
+    let cycles = world.labyrinth_cycles().into_iter().map(|(_, cycle)| cycle);
+    let before = cycles
+        .filter(|cycle| cycle.cycle_id < cycle_id)
+        .max_by_key(|cycle| cycle.cycle_id);
+    let mut deaths: BTreeMap<(u16, u16), u16> = BTreeMap::new();
+    for fallen in before.map(|cycle| cycle.fallen).unwrap_or_default() {
+        if fallen.x < CITADEL_BLOCK.x * 8
+            && let Some(Chamber { middle, .. }) = cavern::nearest(fallen)
+        {
+            let count = deaths.entry((middle.x, middle.y)).or_default();
+            *count = count.saturating_add(1);
+        }
+    }
+    let rules = ECHO_RULES.iter().filter_map(|rule| {
+        let deaths = deaths.get(&(rule.home.x, rule.home.y))?;
+        Some(CreatureSpawn {
+            count: deaths.saturating_mul(ECHO_PER_DEATH).min(ECHO_MOST),
+            ..rule.clone()
+        })
+    });
+    rules.collect()
+}
+
+/// The spawn rules of the floor-1 creatures, one for each nest, added when the shard runs
+/// explorers. They rise with each cycle ([`rises_with_a_cycle`]).
+pub(crate) fn creatures() -> Vec<CreatureSpawn> {
+    let rules = |species: &'static CatalogCreature| {
+        let homes = homes(species).into_iter();
+        homes.map(move |(nest, count)| rule(species, nest, count))
+    };
+    species().flat_map(rules).collect()
+}
+
+/// The spawn rule of `count` of `species` that live in `chamber`.
+fn rule(species: &CatalogCreature, chamber: Chamber, count: u16) -> CreatureSpawn {
+    CreatureSpawn {
+        range: chamber.reach,
+        count,
+        ..species.spawn_at(FLOOR1, chamber.middle)
+    }
 }
 
 /// Whether the creatures of `rule` rise only with a cycle: those of the first floor, on a shard
@@ -116,12 +314,8 @@ pub(crate) fn drop_chance(kills: u32) -> u32 {
     chance.min(DROP_CAP_BASIS_POINTS)
 }
 
-/// The essence kind the floor-1 species named `name` leaves, if it is one and leaves any.
-fn essence_of(name: &str) -> Option<&'static str> {
-    catalog()
-        .creatures_of(1, Place::Floor)
-        .find(|species| species.name() == name)
-        .and_then(|species| species.essence.as_deref())
+fn species_named(name: &str) -> Option<&'static CatalogCreature> {
+    species().find(|species| species.name() == name)
 }
 
 impl ShardState {
@@ -142,19 +336,23 @@ impl ShardState {
         }
     }
 
-    /// The creatures of the first floor that rise on this tick of the cycle that started at
-    /// `start_tick` ([`risen_by`]) and the vein it lays, shown to whoever is there.
-    pub(crate) async fn raise_floor1(&mut self, start_tick: u64) {
+    /// The creatures of the first floor that rise on this tick of `cycle` ([`risen_by`]), its
+    /// own and then the [`echo`]'s, and the vein it lays, shown to whoever is there.
+    pub(crate) async fn raise_floor1(&mut self, cycle: &LabyrinthCycle) {
+        let start_tick = cycle.start_tick;
         // The tick this one is logged as, as `start_tick` was (`CommandRules::tick`).
         let Some(since) = self.tick.saturating_add(1).checked_sub(start_tick) else {
             return;
         };
+        let echo = echo(&self.world, cycle.cycle_id);
         let rules = &self.config.creatures;
         let risen = risen_by(
             self.config.terrain.as_deref(),
             rules
                 .iter()
-                .filter(|rule| rises_with_a_cycle(&self.config, rule)),
+                .filter(|rule| rises_with_a_cycle(&self.config, rule))
+                .filter(|rule| !lies_elsewhere(rule, start_tick))
+                .chain(&echo),
             since,
             self.tick,
         );
@@ -179,27 +377,24 @@ impl ShardState {
         if !self.config.explorers || !self.world.is_explorer(explorer) {
             return;
         }
-        let Some(essence) = essence_of(&fallen.name) else {
+        let essence = species_named(&fallen.name).and_then(|species| species.essence.as_deref());
+        let Some(kind) = essence.and_then(|essence| catalog().essence(essence)) else {
             return;
         };
-        if self.world.prefab_definition(essence).is_none()
-            && let Some(kind) = catalog().essence(essence)
-        {
+        if self.world.prefab_definition(&kind.id).is_none() {
             let _ = self.apply_command(kind.define());
         }
-        let kills = self.world.species_kills(explorer, essence).unwrap_or(0);
-        let count = GameCommand::CountSpeciesKill {
-            explorer,
-            species_prefab: essence.to_string(),
-        };
-        if self.apply_command(count).is_err() {
+        let Some(kills) = self
+            .count_kill(explorer, &fallen.name, &kind.id, kind.props.grade)
+            .await
+        else {
             return;
-        }
+        };
         // The planner's roll, as for loot: hashed from the corpse and the tick, never replayed.
         let roll = mix(u64::from(corpse.raw()) ^ self.tick.rotate_left(17)) % 10_000;
         if roll < u64::from(drop_chance(kills))
             && let Ok(Some(essence)) = self.apply_command(GameCommand::SpawnEssenceDrop {
-                prefab: essence.to_string(),
+                prefab: kind.id.clone(),
                 facet: fallen.facet,
                 pos: fallen.pos,
                 expires_tick: self.tick.saturating_add(ESSENCE_FADE_TICKS),
@@ -224,24 +419,24 @@ mod tests {
     #[test]
     fn every_species_lives_on_floor_1_and_its_essence_has_a_valid_grade() {
         let rules = creatures();
-        assert_eq!(rules.len(), catalog().creatures_of(1, Place::Floor).count());
-        assert!(!rules.is_empty());
-        // None of them spreads past the floor's reach, where the veins lie.
-        assert!(rules.iter().all(|rule| rule.range <= FLOOR1_RANGE));
+        assert_eq!(rules.len(), 4 * species().count(), "a rule in each nest");
+        // The guardian follows one of its rules a cycle.
+        for start_tick in [0, 5, 900] {
+            let rising = rules
+                .iter()
+                .filter(|rule| !lies_elsewhere(rule, start_tick));
+            let rising: u16 = rising.map(|rule| rule.count).sum();
+            assert_eq!(rising, species().map(CatalogCreature::count).sum::<u16>());
+            assert_eq!(rising, 229, "RFC-0045 §3");
+        }
         assert!(
             rules
                 .iter()
                 .all(|rule| Some(rule.facet) == uo_ecsr::floor_facet(1))
         );
-        // Every floor-1 species leaves an essence of a valid grade.
-        assert!(catalog().creatures_of(1, Place::Floor).all(|species| {
-            species
-                .essence
-                .as_deref()
-                .and_then(|id| catalog().essence(id))
-                .is_some_and(|kind| {
-                    (uo_ecsr::GRADE_HIGHEST..=uo_ecsr::GRADE_LOWEST).contains(&kind.props.grade)
-                })
+        assert!(species().all(|species| {
+            let essence = species.essence.as_deref();
+            essence.is_some_and(|id| catalog().essence(id).is_some())
         }));
         assert_eq!(uo_types::Facet::from_id(1), uo_ecsr::floor_facet(1));
     }

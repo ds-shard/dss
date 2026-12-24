@@ -119,7 +119,11 @@ impl Histogram {
     /// Mean of the recorded values, or `None` when there are none.
     #[must_use]
     pub fn mean(&self) -> Option<f64> {
-        (self.count > 0).then(|| self.sum as f64 / self.count as f64)
+        if self.count == 0 {
+            None
+        } else {
+            Some(self.sum as f64 / self.count as f64)
+        }
     }
 
     /// The value below which a fraction `q` (0 to 1) of the recorded values lie: the middle of

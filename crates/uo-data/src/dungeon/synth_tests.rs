@@ -5,6 +5,10 @@ use uo_types::{Direction, Facet};
 
 use super::*;
 use crate::client::ClientData;
+use crate::dungeon::carving::{RampAxis, sample_from_rects};
+use crate::dungeon::corridors::{CorridorAxis, build_z_corridor, clashes_existing_elevation};
+use crate::dungeon::manifest::MAX_NARROW_WIDTH;
+use crate::dungeon::reach::RectIndex;
 use crate::physics::StepOutcome;
 use crate::testdata::{StaticDef, TileDataLayout, tiledata_image};
 use crate::tiledata::TileFlags;
@@ -301,6 +305,22 @@ fn deterministic_and_request_order_independent() -> Result<(), Box<dyn std::erro
         .collect::<Result<_, _>>()?;
     reversed.reverse();
     assert_eq!(forward, reversed);
+    Ok(())
+}
+
+#[test]
+fn rect_index_samples_every_tile_like_the_full_scan() -> Result<(), Box<dyn std::error::Error>> {
+    let manifest = DungeonManifest::from_toml(CONNECTED_FLOOR_TOML)?;
+    let dungeon = synthesize(&manifest, 7, &CycleEchoSummary::default())?;
+    // The floor as it is, and cut short of a whole index cell and through its rects.
+    let whole = (dungeon.width, dungeon.height);
+    for (width, height) in [whole, (whole.0 - 100, whole.1 - 40)] {
+        let index = RectIndex::new(&dungeon.rects, width, height);
+        for (x, y) in (0..height).flat_map(|y| (0..width).map(move |x| (x, y))) {
+            let scan = sample_from_rects(&dungeon.rects, x, y);
+            assert_eq!(index.sample(x, y), scan, "({x}, {y}) of {width}x{height}");
+        }
+    }
     Ok(())
 }
 

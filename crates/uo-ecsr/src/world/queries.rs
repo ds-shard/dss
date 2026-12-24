@@ -15,10 +15,11 @@
 //! still sorts what it collects (RFC-0008 invariant 4).
 
 use crate::components::{
-    Body, ChronicleEntry, ClaimRecord, Collective, ContainedIn, ControlledBy, Creature, Crisis,
-    Downed, EquipSlot, EquippedBy, EssenceDrop, FloorRule, HeldBy, ItemTag, LabyrinthCycle,
-    MaterialState, Mind, MirrorSpirit, MobileTag, NarrowPassage, PlayerCharacter, Poisoned,
-    PortalGate, Position, SerialComponent, Targeting, TerrainMark, Vitals,
+    AbsorbedEssence, Body, ChronicleEntry, ClaimRecord, Collective, ContainedIn, ControlledBy,
+    Creature, Crisis, Downed, Epitaph, EquipSlot, EquippedBy, EssenceDrop, FloorRule, GrappledBy,
+    HeldBy, ItemTag, LabyrinthCycle, MaterialState, Mind, MirrorSpirit, MobileTag, NarrowPassage,
+    PlayerCharacter, Poisoned, PortalGate, Position, SerialComponent, Targeting, TerrainMark,
+    Vitals,
 };
 use flecs_ecs::prelude::*;
 
@@ -43,6 +44,20 @@ impl<T: QueryTuple> Related<T> {
     }
 }
 
+/// A query over the pairs of one entity, the query variable `$target`. A pair that does not
+/// fragment lies in no table, so Flecs has nothing to cache: only the building is saved.
+pub(crate) struct PairsOf {
+    query: Query<()>,
+    var: i32,
+}
+
+impl PairsOf {
+    /// Iterates the pairs of `target`.
+    pub(crate) fn run(&self, target: Entity, func: impl FnMut(TableIter<'_, true>)) {
+        self.query.iterable().set_var(self.var, target).run(func);
+    }
+}
+
 /// The world's hot-path queries, built once (RFC-0033 §4.1).
 pub(crate) struct CachedQueries {
     /// Creatures (RFC-0019): the creature planner and the census.
@@ -51,6 +66,8 @@ pub(crate) struct CachedQueries {
     pub(crate) pets: Serials,
     /// Fighters, `(Targeting, *)` (RFC-0023).
     pub(crate) fighters: Serials,
+    /// Mobiles somebody holds, `(GrappledBy, *)` (RFC-0041 §3).
+    pub(crate) grappled: Serials,
     /// Poisoned mobiles (RFC-0029).
     pub(crate) poisoned: Each<Poisoned>,
     /// Knocked-out mobiles (RFC-0033 §6): the wake planner.
@@ -81,6 +98,8 @@ pub(crate) struct CachedQueries {
     pub(crate) mirror_spirits: Each<MirrorSpirit>,
     /// Claim documents (RFC-0006 B2).
     pub(crate) claim_records: Each<ClaimRecord>,
+    /// What is left of explorers dead for good (RFC-0033 §6.3).
+    pub(crate) epitaphs: Each<Epitaph>,
     /// Chronicle entries (RFC-0018).
     pub(crate) chronicle_entries: Each<ChronicleEntry>,
     /// Entities with dynamic material state (RFC-0006 B1): the chemistry step.
@@ -99,6 +118,8 @@ pub(crate) struct CachedQueries {
     pub(crate) equipped_by: Related<(&'static SerialComponent, &'static EquipSlot)>,
     /// The item `(HeldBy, $target)`.
     pub(crate) held_by: Related<&'static SerialComponent>,
+    /// The pairs `(AbsorbedEssence, *)` of `$target` (RFC-0033 §3.1): every blow asks for them.
+    pub(crate) essences_held_by: PairsOf,
 }
 
 impl CachedQueries {
@@ -116,6 +137,11 @@ impl CachedQueries {
                 .with((Targeting::id(), flecs::Wildcard::ID))
                 .set_cached()
                 .build(),
+            grappled: world
+                .query::<&SerialComponent>()
+                .with((GrappledBy::id(), flecs::Wildcard::ID))
+                .set_cached()
+                .build(),
             poisoned: world.query().with(MobileTag::id()).set_cached().build(),
             downed: world.query().with(MobileTag::id()).set_cached().build(),
             essence_drops: world.query().with(ItemTag::id()).set_cached().build(),
@@ -131,6 +157,7 @@ impl CachedQueries {
             crises: world.query().set_cached().build(),
             mirror_spirits: world.query().set_cached().build(),
             claim_records: world.query().set_cached().build(),
+            epitaphs: world.query().set_cached().build(),
             chronicle_entries: world.query().set_cached().build(),
             active_chemistry: world.query().set_cached().build(),
             terrain_marks: world.query().set_cached().build(),
@@ -138,6 +165,7 @@ impl CachedQueries {
             slots_contained_in: related::<(&SerialComponent, &EquipSlot)>(world, ContainedIn::id()),
             equipped_by: related::<(&SerialComponent, &EquipSlot)>(world, EquippedBy::id()),
             held_by: related::<&SerialComponent>(world, HeldBy::id()),
+            essences_held_by: pairs_of(world, (AbsorbedEssence::id(), flecs::Wildcard::ID)),
         }
     }
 }
@@ -152,6 +180,17 @@ fn related<T: QueryTuple>(world: &World, relation: impl IntoEntity) -> Related<T
         .build();
     let var = query.find_var(TARGET).unwrap_or(-1);
     Related { query, var }
+}
+
+fn pairs_of(world: &World, pairs: impl IntoId) -> PairsOf {
+    let query = world
+        .query::<()>()
+        .with(pairs)
+        .src()
+        .set_var(&format!("${TARGET}"))
+        .build();
+    let var = query.find_var(TARGET).unwrap_or(-1);
+    PairsOf { query, var }
 }
 
 #[cfg(test)]
@@ -172,7 +211,6 @@ mod tests {
         ("world/documents.rs", "inspect_claim"),
         // One explorer's kill counts, sourced from it: a lookup, not a scan (RFC-0033).
         ("world/explorers.rs", "species_kill_counts"),
-        ("world/essences.rs", "held_essences"),
     ];
 
     /// Every `.query::<` in the crate's sources lies in this file or in a [`COLD_QUERIES`]

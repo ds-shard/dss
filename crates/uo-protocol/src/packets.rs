@@ -23,6 +23,8 @@ use crate::effects::{
     VisualEffect, decode_graphical_effect, decode_hued_effect, encode_graphical_effect,
     encode_hued_effect,
 };
+use crate::live_map::{self, LiveMap, MapHashes};
+use crate::pet_names::{RenameRequest, decode_rename, encode_rename};
 use crate::shard_ext::{
     encode_body_scale, encode_capabilities, encode_miasma_grey, read_body_scale, read_capabilities,
     read_miasma_grey,
@@ -865,6 +867,10 @@ pub enum ClientPacket {
         /// Raw subcommand body bytes.
         payload: Vec<u8>,
     },
+    /// `0x3F` (65 bytes): the answer to [`LiveMap::AskHashes`].
+    MapHashes(MapHashes),
+    /// `0x75` (35 bytes): a new name for a pet (RFC-0032 §6).
+    RenameRequest(RenameRequest),
     /// Any other framed UO packet not yet promoted to a dedicated typed variant.
     Unknown {
         /// Raw packet ID byte.
@@ -1014,6 +1020,8 @@ pub enum ServerPacket {
     },
     /// `0x70` (28 bytes): unhued visual effect (bolt, lightning, fixed glow).
     GraphicalEffect(VisualEffect),
+    /// `0x3F` (dynamic) and `0x40` (201 bytes): new land for the client's maps.
+    LiveMap(LiveMap),
     /// `0xC0` (36 bytes): hued visual effect with render mode.
     HuedEffect {
         /// Effect geometry and travel parameters.
@@ -1714,6 +1722,8 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
                 payload,
             })
         }
+        0x3F => live_map::decode_map_hashes(&mut r).map(ClientPacket::MapHashes),
+        0x75 => decode_rename(&mut r).map(ClientPacket::RenameRequest),
         _ => Ok(ClientPacket::Unknown {
             packet_id: id,
             raw: frame.to_vec(),
@@ -2321,6 +2331,8 @@ pub fn encode_client_packet(pkt: &ClientPacket) -> Result<Vec<u8>, ProtocolError
             w.write_bytes(payload);
             w.finish()
         }
+        ClientPacket::MapHashes(answer) => live_map::encode_map_hashes(answer),
+        ClientPacket::RenameRequest(asked) => encode_rename(asked),
         ClientPacket::Unknown { raw, .. } => Ok(raw.clone()),
     }
 }
@@ -2461,6 +2473,7 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
         ServerPacket::BodyScale { serial, scale_pct } => encode_body_scale(*serial, *scale_pct),
         ServerPacket::MiasmaGrey { grey } => encode_miasma_grey(*grey),
         ServerPacket::GraphicalEffect(effect) => encode_graphical_effect(effect),
+        ServerPacket::LiveMap(live) => live_map::encode_live_map(live),
         ServerPacket::HuedEffect {
             effect,
             hue,
@@ -3602,6 +3615,8 @@ pub fn decode_server_packet(
         }
         0x55 => Ok(ServerPacket::LoginComplete),
         0x70 => decode_graphical_effect(&mut r).map(ServerPacket::GraphicalEffect),
+        0x3F => live_map::decode_live_map(&mut r).map(ServerPacket::LiveMap),
+        0x40 => live_map::decode_live_land(&mut r).map(ServerPacket::LiveMap),
         0xC0 => {
             let (effect, hue, render_mode) = decode_hued_effect(&mut r)?;
             Ok(ServerPacket::HuedEffect {

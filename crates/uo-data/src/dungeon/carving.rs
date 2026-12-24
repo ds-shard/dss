@@ -1,0 +1,166 @@
+//! What a floor is carved from: rects at a height or along a ramp, and which of them wins a tile.
+
+use std::collections::BTreeMap;
+
+use super::heights::Tile;
+
+/// Semantic kind of a carved axis-aligned rectangle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RectKind {
+    /// Fixed anchor `SpaceSpec` interior (highest priority; always walkable).
+    AnchorFloor,
+    /// Open carved corridor floor (walkable).
+    CorridorFloor,
+    /// Flooded miasma corridor floor (walkable, marked with miasma floor tile).
+    MiasmaFloor,
+    /// Collapsed opening rubble (blocks walkability outside anchor spaces and open paths).
+    CollapsedRubble,
+}
+
+impl RectKind {
+    pub(super) const fn priority(self) -> u8 {
+        match self {
+            Self::CollapsedRubble => 1,
+            Self::MiasmaFloor => 2,
+            Self::CorridorFloor => 3,
+            Self::AnchorFloor => 4,
+        }
+    }
+
+    pub(super) const fn is_walkable(self) -> bool {
+        !matches!(self, Self::CollapsedRubble)
+    }
+}
+
+/// Direction along which a corridor segment ramps from `z0` to `z1`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RampAxis {
+    Flat,
+    Horizontal,
+    Vertical,
+}
+
+/// Compact axis-aligned carved primitive covering inclusive tile bounds `[x0..=x1, y0..=y1]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct CarvedRect {
+    pub(super) x0: u16,
+    pub(super) y0: u16,
+    pub(super) x1: u16,
+    pub(super) y1: u16,
+    pub(super) kind: RectKind,
+    pub(super) axis: RampAxis,
+    /// Start coordinate along `axis` for Z interpolation.
+    pub(super) ramp_start: u16,
+    /// End coordinate along `axis` for Z interpolation.
+    pub(super) ramp_end: u16,
+    pub(super) z0: i8,
+    pub(super) z1: i8,
+    /// True if this segment belongs to a narrow passage (`width <= MAX_NARROW_WIDTH`).
+    pub(super) is_narrow: bool,
+}
+
+impl CarvedRect {
+    pub(super) const fn bounds(&self) -> (u16, u16, u16, u16) {
+        (self.x0, self.y0, self.x1, self.y1)
+    }
+
+    pub(super) const fn overlaps(&self, min_x: u16, min_y: u16, max_x: u16, max_y: u16) -> bool {
+        self.x0 <= max_x && self.x1 >= min_x && self.y0 <= max_y && self.y1 >= min_y
+    }
+
+    pub(super) const fn contains(&self, x: u16, y: u16) -> bool {
+        x >= self.x0 && x <= self.x1 && y >= self.y0 && y <= self.y1
+    }
+
+    pub(super) fn z_at(&self, x: u16, y: u16) -> i8 {
+        match self.axis {
+            RampAxis::Flat => self.z0,
+            RampAxis::Horizontal => ramp_z(x, self.ramp_start, self.ramp_end, self.z0, self.z1),
+            RampAxis::Vertical => ramp_z(y, self.ramp_start, self.ramp_end, self.z0, self.z1),
+        }
+    }
+}
+
+/// Integer linear ramp from `(start, z0)` to `(end, z1)`, clamping outside `[start, end]`.
+fn ramp_z(pos: u16, start: u16, end: u16, z0: i8, z1: i8) -> i8 {
+    if start == end || z0 == z1 {
+        return z0;
+    }
+    let lo = start.min(end);
+    let hi = start.max(end);
+    let clamped = pos.clamp(lo, hi);
+    let len = i32::from(end) - i32::from(start);
+    let off = i32::from(clamped) - i32::from(start);
+    let dz = i32::from(z1) - i32::from(z0);
+    // Integer division truncates deterministically toward zero across all platforms.
+    (i32::from(z0) + (dz * off) / len) as i8
+}
+
+/// Resolved cell content stored in the 10×10 block scratchpad.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct CellSample {
+    pub(super) kind: RectKind,
+    pub(super) z: i8,
+}
+
+/// Evaluates the winning [`CellSample`] at `(x, y)` across `rects`.
+pub(super) fn sample_from_rects(rects: &[CarvedRect], x: u16, y: u16) -> Option<CellSample> {
+    let mut best: Option<CellSample> = None;
+    for rect in rects {
+        if !rect.contains(x, y) {
+            continue;
+        }
+        let better = match best {
+            None => true,
+            Some(prev) => rect.kind.priority() > prev.kind.priority(),
+        };
+        if better {
+            best = Some(CellSample {
+                kind: rect.kind,
+                z: rect.z_at(x, y),
+            });
+        }
+    }
+    best
+}
+
+/// `cell` at the height its tile was levelled to, if it was.
+pub(super) fn at_levelled_height(
+    cell: CellSample,
+    levelled: &BTreeMap<Tile, i8>,
+    tile: Tile,
+) -> CellSample {
+    let z = levelled.get(&tile).copied().unwrap_or(cell.z);
+    CellSample { z, ..cell }
+}
+
+/// The floor at `(x, y)`: the winning rect there, at its levelled height.
+pub(super) fn sample_floor(
+    rects: &[CarvedRect],
+    levelled: &BTreeMap<Tile, i8>,
+    x: u16,
+    y: u16,
+) -> Option<CellSample> {
+    sample_from_rects(rects, x, y).map(|cell| at_levelled_height(cell, levelled, (x, y)))
+}
+
+/// Evaluates the winning [`CellSample`] at `(x, y)` across a filtered slice of rect refs.
+pub(super) fn sample_from_refs(rects: &[&CarvedRect], x: u16, y: u16) -> Option<CellSample> {
+    let mut best: Option<CellSample> = None;
+    for rect in rects {
+        if !rect.contains(x, y) {
+            continue;
+        }
+        let better = match best {
+            None => true,
+            Some(prev) => rect.kind.priority() > prev.kind.priority(),
+        };
+        if better {
+            best = Some(CellSample {
+                kind: rect.kind,
+                z: rect.z_at(x, y),
+            });
+        }
+    }
+    best
+}

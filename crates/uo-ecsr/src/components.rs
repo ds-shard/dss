@@ -194,6 +194,17 @@ pub const fn mount_item(body: u16) -> Option<u16> {
 #[derive(Component, Debug, Default, Clone, Copy)]
 pub struct RiddenBy;
 
+/// Exclusive keeping relationship: `(Pet, StabledBy, Keeper)` marks a pet in the stable of a
+/// stablemaster (RFC-0032 §5). It keeps its master, and leaves the spatial grid like a ridden
+/// mount.
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct StabledBy;
+
+/// Exclusive holding relationship: `(Held, GrappledBy, Grappler)` marks a mobile another one
+/// holds where it stands (RFC-0041 §3).
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct GrappledBy;
+
 /// Symmetric cross-realm entanglement relationship: `(EntityA, EntangledWith, EntityB)`.
 #[derive(Component, Debug, Default, Clone, Copy)]
 pub struct EntangledWith;
@@ -650,6 +661,11 @@ pub enum PetOrder {
     Stop,
 }
 
+/// What a pet its master renamed was called in the wild (RFC-0032 §6): its spawn rule knows its
+/// creatures by name, so it goes by this one again once released.
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
+pub struct WildName(pub String);
+
 impl PetOrder {
     /// The name used in the op-log and in saves (`"follow"`, `"guard"`, `"attack"`, `"stay"`,
     /// `"stop"`).
@@ -999,6 +1015,31 @@ impl MaterialState {
             integrity: props.max_integrity,
             ignited: false,
             contamination: 0,
+        }
+    }
+
+    /// The state of a pile of `units` units in this state after `others` units in the state
+    /// `other` join it: the mean of the units, and on fire if either was. It rounds down, so
+    /// that putting piles together never gives integrity back.
+    #[must_use]
+    pub fn mixed(self, units: u16, other: Self, others: u16) -> Self {
+        let total = i64::from(units) + i64::from(others);
+        if total == 0 {
+            return self;
+        }
+        let mean = |mine: i64, theirs: i64| {
+            (mine * i64::from(units) + theirs * i64::from(others)).div_euclid(total)
+        };
+        let share = |mine: u16, theirs: u16| {
+            u16::try_from(mean(mine.into(), theirs.into())).unwrap_or(mine.min(theirs))
+        };
+        Self {
+            temperature: i16::try_from(mean(self.temperature.into(), other.temperature.into()))
+                .unwrap_or(self.temperature),
+            wetness: share(self.wetness, other.wetness),
+            integrity: share(self.integrity, other.integrity),
+            ignited: self.ignited || other.ignited,
+            contamination: share(self.contamination, other.contamination),
         }
     }
 }
@@ -1371,6 +1412,8 @@ pub struct ExplorerProgress {
     /// Labyrinth cycles it went into through a plaza portal: its residence years, for the
     /// annual tax (RFC-0033 §9).
     pub cycles_entered: u32,
+    /// What [`Self::cycles_entered`] was when it last fell; 0 when it never did.
+    pub fell_in_cycle: u32,
 }
 
 impl ExplorerProgress {
@@ -1386,7 +1429,37 @@ impl ExplorerProgress {
         temple_recoveries: 0,
         essences_removed: 0,
         cycles_entered: 0,
+        fell_in_cycle: 0,
     };
+
+    /// How many cycles in a row it went through with no fall, up to the last one it entered.
+    #[must_use]
+    pub const fn cycles_unfallen(self) -> u32 {
+        self.cycles_entered.saturating_sub(self.fell_in_cycle)
+    }
+
+    /// Adds `xp` (saturating) and raises the level to what the experience is worth: the most
+    /// soul power grows with it, and the explorer has the difference to spend at once.
+    #[must_use]
+    pub(crate) fn earning(mut self, xp: u32) -> Self {
+        self.xp = self.xp.saturating_add(xp);
+        while self.level < u8::MAX && self.xp >= xp_for_level(self.level + 1) {
+            self.level += 1;
+            let most = soul_power_for_level(self.level).max(self.soul_power_max);
+            self.soul_power += most - self.soul_power_max;
+            self.soul_power_max = most;
+        }
+        self
+    }
+}
+
+/// The experience at which an explorer reaches `level`: each level asks 5 more than the one
+/// before it did, so 5 for level 2, 15 for level 3, 30 for level 4 (RFC-0033 §3.1). A
+/// provisional rule, decided on 2026-12-24; change it here.
+#[must_use]
+pub const fn xp_for_level(level: u8) -> u32 {
+    let below = level.saturating_sub(1) as u32;
+    5 * below * (below + 1) / 2
 }
 
 /// The most soul power an explorer of `level` holds: `10 + 5 × level` (RFC-0033 §3.1). A
@@ -1421,6 +1494,31 @@ pub struct Downed {
     pub since_tick: u64,
     /// First tick it may wake by itself.
     pub wake_tick: u64,
+}
+
+/// What is left of an explorer of an account that died for good (RFC-0033 §6.3), on an entity of
+/// its own: it outlives the character, whose slot its player may free. Its `(FirstKill, species)`
+/// pairs are the species that explorer had killed. Nothing changes one once written.
+/// Instance-only.
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
+pub struct Epitaph {
+    /// The account that played it.
+    pub account: u64,
+    /// Its name.
+    pub name: String,
+    /// The level it reached.
+    pub level: u8,
+    /// Labyrinth cycles it went into.
+    pub cycles_entered: u32,
+    /// Tick it died.
+    pub died_tick: u64,
+    /// The facet it died on.
+    pub facet: Facet,
+    /// Where it died.
+    pub at: Point3D,
+    /// The creature that killed it, by name. `None` for whatever else: who a person that killed
+    /// it was is for the law to find out (RFC-0027).
+    pub killer: Option<String>,
 }
 
 /// A mobile that fell with no knockout charge left: dead for good (RFC-0033 §6.3). It is never
@@ -1490,7 +1588,7 @@ pub enum PortalKind {
 
 /// One monthly cycle of the Labyrinth (RFC-0033 §2), on a social entity. At most one is
 /// active at a time. Instance-only.
-#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
 pub struct LabyrinthCycle {
     /// Which cycle, counted from 1.
     pub cycle_id: u64,
@@ -1498,6 +1596,12 @@ pub struct LabyrinthCycle {
     pub start_tick: u64,
     /// Tick the first floor closes and expels everyone on it.
     pub floor1_expulsion_tick: u64,
+    /// What this cycle's first floor is dug from (RFC-0040 §3); 0 leaves it as the shard
+    /// opened it.
+    pub floor1_seed: u64,
+    /// Where on its first floor each of those who died for good there fell, in that order. It
+    /// is kept here because their records go with them when they are deleted.
+    pub fallen: Vec<Point3D>,
     /// Whether it is still running: it stops when its first floor is expelled.
     pub active: bool,
 }

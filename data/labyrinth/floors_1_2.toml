@@ -181,8 +181,13 @@ provisional = true
 # Monstros. Mesmos campos do `[[creatures]]` do uo-server.example.toml (name, body, hue, range,
 # count, temper, hits, str, dex, int, damage, skills, loot, poison), sem x, y e facet: o
 # lugar vem de `floor` e `place`.
-#   place = "floor"   em volta da casa do andar (1º andar: Britain no mapa de Trammel, provisório);
-#   place = "citadel" na Cidadela Sangrenta, que só sobe quando a fenda abre (1º andar).
+#   place = "floor"   nos ninhos da espécie, que são as câmaras com a tag `nest` no manifesto do
+#                     andar (data/floors/, RFC-0045 §3). `count` é o total do ciclo, dividido por
+#                     igual entre os ninhos. O guardião não tem `nest`: nasce num dos ninhos
+#                     grandes, sorteado a cada ciclo. Sem `range`: cada ninho vai até onde a
+#                     câmara vai;
+#   place = "citadel" na Cidadela Sangrenta, que só sobe quando a fenda abre (1º andar), a até
+#                     `range` tiles do meio dela.
 # `essence` é a essência que o abate pode deixar (curva p0 = 1%, K = 20, teto 5%, em floor1.rs).
 # `body`: corpos emprestados do cliente UO até termos arte própria (provisório).
 # ---------------------------------------------------------------------------------------------
@@ -195,8 +200,8 @@ place = "floor"
 name = "a goblin"
 pt = "goblin"
 body = 0x0011
-range = 40
-count = 8
+nest = "goblin_pack"
+count = 80
 temper = "aggressive"
 hits = 40
 str = 40
@@ -217,8 +222,8 @@ place = "floor"
 name = "a gnome"
 pt = "gnomo"
 body = 0x0033
-range = 40
-count = 6
+nest = "gnome_conclave"
+count = 60
 temper = "calm"
 hits = 25
 str = 20
@@ -239,8 +244,8 @@ place = "floor"
 name = "a ghoul"
 pt = "ghoul"
 body = 0x0099
-range = 40
-count = 5
+nest = "ghoul_brood"
+count = 48
 temper = "aggressive"
 hits = 60
 str = 55
@@ -261,8 +266,8 @@ place = "floor"
 name = "a blade wolf"
 pt = "lobo-lâmina"
 body = 0x00E1
-range = 40
-count = 4
+nest = "bladewolf_pack"
+count = 40
 temper = "aggressive"
 hits = 70
 str = 60
@@ -283,7 +288,6 @@ place = "floor"
 name = "the Deathfiend"
 pt = "o Deathfiend (guardião do 1º andar)"
 body = 0x0009
-range = 40
 count = 1
 temper = "aggressive"
 hits = 400
@@ -348,7 +352,6 @@ place = "floor"
 name = "a giant spider"
 pt = "aranha gigante"
 body = 0x001C
-range = 40
 count = 6
 temper = "aggressive"
 hits = 90
@@ -370,7 +373,6 @@ place = "floor"
 name = "a harpy"
 pt = "harpia"
 body = 0x001E
-range = 40
 count = 6
 temper = "aggressive"
 hits = 70
@@ -391,7 +393,6 @@ place = "floor"
 name = "an ogre"
 pt = "ogro"
 body = 0x0001
-range = 40
 count = 4
 temper = "aggressive"
 hits = 140
@@ -412,7 +413,6 @@ place = "floor"
 name = "a troll"
 pt = "troll"
 body = 0x0035
-range = 40
 count = 4
 temper = "aggressive"
 hits = 160
@@ -433,7 +433,6 @@ place = "floor"
 name = "a giant serpent"
 pt = "serpente gigante"
 body = 0x0015
-range = 40
 count = 5
 temper = "aggressive"
 hits = 100
@@ -454,7 +453,6 @@ place = "floor"
 name = "the Ettin Warlord"
 pt = "o Senhor dos Ettins (guardião do 2º andar)"
 body = 0x0012
-range = 40
 count = 1
 temper = "aggressive"
 hits = 900

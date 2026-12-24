@@ -4,7 +4,7 @@
 - **Owner:** the shard client (client side); `uo-protocol` and `uo-types` (shared codec and limits); `uo-world` (capability gating)
 - **Depends on:** RFC-0002 (wire safety), RFC-0006 (B6), RFC-0009 (terrain), RFC-0010 (UI tiers, capability bitset, patch fetching), RFC-0015 (skills), RFC-0016 (status)
 - **Amends:** [RFC-0010](0010-server-driven-ui-and-client-fork.md) §6 (the client fork roadmap, replaced by §7 below)
-- **Amended by:** [RFC-0036](0036-clients-served.md) §4 (§1 and invariant 2: CrossUO is no longer a client kept playable), [RFC-0042](0042-the-only-client-is-dss-client.md) (§1, §5 and invariant 2: the only client is `dss-client`)
+- **Amended by:** [RFC-0036](0036-clients-served.md) §4 (§1 and invariant 2: CrossUO is no longer a client kept playable), [RFC-0042](0042-the-only-client-is-dss-client.md) (§1, §5 and invariant 2: the only client is `dss-client`), [RFC-0047](0047-headless-client-core-and-dynamapper-renderer.md) (§1 e §7: trilha B em Rust volta a ser direção ativa como core headless compartilhado e base de avaliação de renderer Bevy/UODynamapper)
 
 ## Context
 

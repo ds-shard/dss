@@ -1,6 +1,6 @@
 # RFC-0009: Terrain Cells, Biomes, Marks and Tile Projection
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-22)
 - **Amended by:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1 (cells are 8×8 on Rafdonia)
 - **Owner:** `uo-ecsr` (cell, biome and mark entities), `uo-world` (cadence, projection, streaming), `uo-data` (layers, writers), `uo-protocol` (UltimaLive `0x3F`)
 - **Depends on:** RFC-0001 (ECSR), RFC-0004 (projection boundary), RFC-0006 (A1, B1, B2, B3), RFC-0008 (op-log), RFC-0010 (client fork, authoring tools)
@@ -126,7 +126,7 @@ Clients without (1)–(4) see the base map. Gameplay stays correct because walk 
 
 ## Rollout
 
-1. `0x3F` codec (block query, terrain, statics, map definitions), CRC cache, fuzz tests.
+1. `0x3F` codec (block query, terrain, statics, map definitions), CRC cache, fuzz tests. Done for whole maps: the codec (`uo-protocol`'s `live_map.rs`), the hash of a block (`uo-data`'s `live.rs`), and the shard that asks and sends (`uo-world`'s `live_map.rs`), which asks again on a map whose land changed (`LiveLand::forget_map`; the Labyrinth's first floor, each cycle). Nothing changes a single block yet: that comes with the marks.
 2. Cells, biomes and marks, seeded initial state, staggered 60 s cadence, a first rule (moisture → desert), benchmark at 8×8 and 16×16.
 3. `project_block` with interpolation, noise and marks, golden tests. Cell checkpoints.
 4. End to end in our client fork via `0x3F`. Then the field-streaming extension.

@@ -16,6 +16,7 @@ mod client;
 pub mod dungeon;
 mod edits;
 mod error;
+mod live;
 mod los;
 mod map;
 mod overlay;
@@ -35,11 +36,14 @@ pub use cache::CacheStats;
 pub use client::{ClientData, DEFAULT_BLOCK_CACHE_SIZE, FacetImages, FacetTerrain};
 pub use edits::MapEdits;
 pub use error::DataError;
+pub use live::LiveBlock;
 pub use los::{EYE_HEIGHT, MAX_LOS_RANGE, SightPoint};
 pub use map::{LAND_BLOCK_BYTES, LAND_BLOCK_SIDE, LAND_CELLS, LandBlock, LandCell};
 pub use overlay::{Layered, TerrainOverlay};
 pub use path::DEFAULT_PATH_NODES;
-pub use physics::{MAX_STEP_HEIGHT, MOBILE_HEIGHT, StepOutcome, land_average_z, land_direction_z};
+pub use physics::{
+    LEAP_CLEARANCE, MAX_STEP_HEIGHT, MOBILE_HEIGHT, StepOutcome, land_average_z, land_direction_z,
+};
 pub use procgen::{Biome, FractalConfig, FractalTerrain, HEIGHT_RANGE, WATER_Z};
 pub use rafdonia::RafdoniaTerrain;
 pub use statics::{
@@ -54,5 +58,5 @@ pub use tiledata::{
 pub use uop::{DEFAULT_CHUNK_CACHE_SIZE, MAX_UOP_BLOCK_BYTES, UopArchive, UopEntry, UopFile};
 pub use writer::{
     ExportedFacet, MapFormat, UOP_BLOCKS_PER_CHUNK, UOP_TABLE_CAPACITY, encode_land_block,
-    export_facet, write_map_mul, write_map_uop, write_statics_mul,
+    encode_static_tile, export_facet, write_map_mul, write_map_uop, write_statics_mul,
 };

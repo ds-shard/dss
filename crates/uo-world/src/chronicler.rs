@@ -10,8 +10,8 @@ use std::path::Path;
 
 use uo_db::{DbError, LoggedOp, WorldDb};
 use uo_ecsr::{
-    CausalRecord, CommandRejection, CrisisStage, Fact, GameCommand, MarkKind, MindAction, MindTier,
-    MirrorPhase, SnapshotComponent,
+    CausalRecord, CommandRejection, CrisisStage, Epitaph, Fact, GameCommand, MarkKind, MindAction,
+    MindTier, MirrorPhase, SnapshotComponent,
 };
 use uo_types::{Facet, Point3D, Serial};
 
@@ -147,6 +147,21 @@ impl ChroniclerSidecar {
                 SnapshotComponent::ClaimRecord(claim) => {
                     self.claim_labels.insert(*serial, claim.claim_label.clone());
                     None
+                }
+                SnapshotComponent::Epitaph(epitaph) => {
+                    let Epitaph {
+                        name,
+                        level,
+                        cycles_entered,
+                        ..
+                    } = epitaph;
+                    let by = epitaph.killer.as_deref().unwrap_or("a hand nobody named");
+                    let title = format!("Epitaph of {name}");
+                    let body = format!(
+                        "On tick {tick}, {name}, an explorer of level {level} who went into the \
+                         Labyrinth {cycles_entered} times, fell for good to {by} (op #{op_id})."
+                    );
+                    Some(self.emit_chronicle(op_id, tick, title, body))
                 }
                 SnapshotComponent::MirrorSpirit(spirit) => {
                     let prev = self.spirit_phases.insert(*serial, spirit.phase);

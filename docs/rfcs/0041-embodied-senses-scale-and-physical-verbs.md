@@ -29,6 +29,9 @@ O servidor é a única fonte de verdade do que cada ator (jogador ou mente IA) p
 
 * **Visão dividida:** `Senses` separa Alcance ($R_{\max}$) de Nitidez ($R_{\text{sharp}}$). Entre $R_{\text{sharp}}$ e $R_{\max}$, o servidor projeta **silhuetas mascaradas** — nunca enviando detalhes reais para clientes modificados esconderem ou filtrarem depois.
 * **Audição (`NoiseImpulse`):** acopla marcha (`Sneak`/`Walk`/`Run`), peso carregado e `BodyScale` à propagação acústica.
+  * Provisório (2026-12-24): quem anda é ouvido a 4 tiles e quem corre ou salta, a 10. Carga cheia soma até 4. O total é multiplicado por `BodyScale` e não passa de 16. Quem dá passos furtivos não faz barulho, nem um fantasma.
+  * Provisório: o que estiver no caminho (parede, pedra) corta a distância pela metade, até o grafo de aberturas da RFC-0040 dizer quanto cada passagem abafa.
+  * Provisório: uma criatura agressiva sem luta que ouve alguém que não vê anda até de onde veio o som, a até 16 tiles do seu território, e ataca quem encontrar (RFC-0020 §5). Ela atende a um som por segundo.
 * **Condições sensoriais anti-tédio (`SensoryCondition`):**
   * `Blinded`: bloqueia projeção visual, mas ativa *pings* acústicos diegéticos.
   * `Deafened`: suprime pacotes de som (`0x54`) e fala acima de `3` tiles, preservando gestos/fala próxima em `≤ 3` tiles.
@@ -45,8 +48,17 @@ Todas as manobras físicas passam por um único comando logado no op-log (RFC-00
   * `Scrutinize`: inspeção perceptiva focada dentro de alcance e LOS.
 * **Fase B:**
   * `Grapple`: imobilização/agarrão condicionado por `BodyScale` e vigor.
+    * Provisório: agarra quem está ao alcance do corpo a corpo e à vista, a pé, e não é mais forte (`Strength` × `BodyScale`). Não falha. Não funciona com guarda, com quem ninguém pode ferir nem com quem está caído. Cada um está num agarrão só por vez.
+    * Provisório: quem está preso não anda nem salta, mas luta, conjura e empurra. Uma criatura presa ainda vira; um jogador não, porque o `dss-client` não pede passo nenhum enquanto está preso. O agarrão interrompe o que ele estava conjurando.
+    * Provisório: custa 15 de vigor ao agarrar e até 8 por segundo, menos quanto mais fraco for o preso. Acaba quando falta vigor, quando quem agarra diz `let go`, ou quando um dos dois sai do tile (um empurrão basta), cai, monta ou sai do jogo.
+    * Provisório: vale como ataque para a lei (RFC-0027), e a criatura agarrada que não foge nem está em outra luta revida.
   * `Leap`: salto sobre obstáculos ou brechas validado contra `walk Z` e folga vertical.
+    * Provisório: 2 ou 3 tiles, a 5 de vigor por tile; montado ou sobrecarregado (RFC-0025 §2), ninguém salta. Um gigante não salta por cima de uma `NarrowPassage`.
+    * Provisório: passa por cima de água, de buraco e do que tem até 10 de altura (cerca, mesa). Parede, janela, porta fechada e quina param o salto, que cai numa superfície a até um passo de altura de onde saiu.
+    * Provisório: vale como um passo para o que há no tile de chegada (portal, teleporte, moongate), e quem salta escondido aparece.
   * `Taunt`: redirecionamento de ameaça/postura nos reflexos de combate.
+    * Provisório: a criatura provocada, a até 8 tiles e à vista, larga quem estiver atacando e ataca quem a provocou. Custa 10 de vigor e não falha. Quem provoca escondido aparece.
+    * Provisório: não funciona com pessoa, morador, guarda, animal domado nem criatura que foge.
   * `Camp`: montagem de acampamento seguro para logout obrigatório em andares profundos (`4+`).
 
 ## Invariants

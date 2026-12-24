@@ -18,8 +18,8 @@
 //! The offering is Clara's (2026-12-21), and so are the six knights' 80 hits, the guardian's 600,
 //! its essence's grade 7 and its mithril: those and the rest of the citadel's creatures and
 //! essence are in the Labyrinth's catalog, `data/labyrinth/floors_1_2.toml`
-//! ([`crate::catalog`]), which marks what is still a placeholder. The citadel borrows a corner of
-//! the first floor's map (Skara Brae, on Trammel's map) until it has a map of its own.
+//! ([`crate::catalog`]), which marks what is still a placeholder. The citadel's hall is
+//! `data/floors/bloody_citadel.toml`, laid by `floor1::map`.
 
 use uo_ecsr::{Creature, FIXED_WEIGHT, GameCommand, MobileSnapshot, PortalKind};
 use uo_types::{Facet, Point3D, Serial};
@@ -35,7 +35,7 @@ use crate::state::ShardState;
 pub(crate) const OFFERING: u32 = 200;
 /// Where the citadel lies on the first floor, and how far from it its visitors arrive (how far
 /// its creatures roam is their `range` in the catalog).
-pub(crate) const CITADEL: Point3D = Point3D::new(594, 2227, 0);
+pub(crate) const CITADEL: Point3D = Point3D::new(2336, 1024, 0);
 pub(crate) const CITADEL_SPREAD: u16 = 3;
 /// How far from the citadel a player still counts as in it.
 const CITADEL_REACH: u16 = 24;
@@ -45,8 +45,8 @@ pub(crate) const EXITS: [Point3D; 2] = [
     Point3D::new(CITADEL.x, CITADEL.y - 3, CITADEL.z),
     Point3D::new(CITADEL.x, CITADEL.y + 3, CITADEL.z),
 ];
-/// The monument stands a tile north of the first floor's home, on open ground (a building
-/// begins two tiles further); the rift opens two tiles east of it.
+/// The monument stands a tile north of the first floor's home; the rift opens two tiles east of
+/// it.
 pub(crate) const MONUMENT_AT: Point3D =
     Point3D::new(FLOOR1_HOME.x, FLOOR1_HOME.y - 1, FLOOR1_HOME.z);
 pub(crate) const RIFT_AT: Point3D = Point3D::new(MONUMENT_AT.x + 2, MONUMENT_AT.y, MONUMENT_AT.z);
@@ -112,7 +112,7 @@ impl ShardState {
     }
 
     /// "offer" said by an explorer by the monument: with the offering in its pack, the stones
-    /// go and the rift opens; short of it, with a rift already open or with someone still in the
+    /// go and the rift opens; asking, short of it, with a rift already open or with someone still in the
     /// citadel of the last, it hears why.
     pub(crate) async fn hear_monument(&mut self, explorer: Serial, text: &str) {
         if !npcs::says(text, "offer") || !self.world.is_explorer(explorer) {
@@ -142,10 +142,10 @@ impl ShardState {
             return;
         }
         let stones = self.stones_for(explorer, OFFERING);
-        if stones.amount < OFFERING {
+        if stones.amount < OFFERING || npcs::asks(text) {
             self.tell_mobile(
                 explorer,
-                &format!("The monument asks {OFFERING} magic stones."),
+                &format!("The monument asks {OFFERING} magic stones. Say \"offer\"."),
             )
             .await;
             return;
@@ -222,15 +222,24 @@ impl ShardState {
 
     /// `creature` died as `fallen` stood, whatever killed it: if it was the Castellan, its
     /// Guardian Essence lies where it fell, the rift closes and the way out opens. A namesake is
-    /// none.
-    pub(crate) async fn guardian_fell(&mut self, creature: &Creature, fallen: &MobileSnapshot) {
+    /// none. The kill counts for `killer`, if known.
+    pub(crate) async fn guardian_fell(
+        &mut self,
+        creature: &Creature,
+        fallen: &MobileSnapshot,
+        killer: Option<Serial>,
+    ) {
         if !of_the_citadel(creature) || fallen.name != GUARDIAN {
             return;
         }
-        if self.world.prefab_definition(GUARDIAN_ESSENCE).is_none()
-            && let Some(kind) = catalog().essence(GUARDIAN_ESSENCE)
-        {
-            let _ = self.apply_command(kind.define());
+        if let Some(kind) = catalog().essence(GUARDIAN_ESSENCE) {
+            if self.world.prefab_definition(GUARDIAN_ESSENCE).is_none() {
+                let _ = self.apply_command(kind.define());
+            }
+            if let Some(killer) = killer {
+                self.count_kill(killer, GUARDIAN, GUARDIAN_ESSENCE, kind.props.grade)
+                    .await;
+            }
         }
         if let Ok(Some(essence)) = self.apply_command(GameCommand::SpawnEssenceDrop {
             prefab: GUARDIAN_ESSENCE.to_string(),

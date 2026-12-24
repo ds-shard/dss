@@ -16,6 +16,10 @@ use crate::components::{
 };
 use crate::snapshot::RelationKind;
 
+mod physical;
+
+pub use physical::PhysicalAction;
+
 /// Where a held item is dropped by [`GameCommand::DropItem`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DropTarget {
@@ -143,30 +147,6 @@ pub struct ItemMade {
     pub joins: Option<Serial>,
     /// Where a new stack lies in that container's gump, in gump pixels.
     pub at: Point3D,
-}
-
-/// Physical verb action executed via [`GameCommand::PerformAction`] (RFC-0041 §3 Phase A).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PhysicalAction {
-    /// Throws an item or light mobile toward `dest`, emitting `StimulusKind::Kinetic` on landing.
-    Throw {
-        /// Item or mobile serial being thrown.
-        target: Serial,
-        /// Requested landing tile.
-        dest: Point3D,
-    },
-    /// Shoves `target` one tile in `direction`, interrupting any active cast.
-    Shove {
-        /// Mobile serial being shoved.
-        target: Serial,
-        /// Push direction.
-        direction: Direction,
-    },
-    /// Focused perceptual inspection of `target` within range and line of sight.
-    Scrutinize {
-        /// Item or mobile serial being inspected.
-        target: Serial,
-    },
 }
 
 /// A world-changing intent, applied at a tick boundary.
@@ -638,6 +618,9 @@ pub enum GameCommand {
         blue_at: Point3D,
         /// Where the Red portal stands.
         red_at: Point3D,
+        /// What the first floor is dug from while it runs (RFC-0040 §3); 0 leaves it as the
+        /// shard opened it.
+        floor1_seed: u64,
     },
     /// Opens or closes `portal`, as the shard does on its ticks (RFC-0033 §2.2). Refused
     /// when it is not a portal or already in that state.
@@ -995,6 +978,39 @@ pub enum GameCommand {
     Dismount {
         /// Who dismounts.
         rider: Serial,
+    },
+    /// `keeper`, a stablemaster, takes in the pet `pet` of `master` (RFC-0032 §5) for
+    /// `cost_stones` magic stones, taken from the `paid` piles. Refused unless `pet` is a living
+    /// pet of `master` that is out, unloaded and not fighting, and the piles add up to the price.
+    StablePet {
+        /// Whose pet it is, who pays.
+        master: Serial,
+        /// The pet taken in.
+        pet: Serial,
+        /// Who keeps it.
+        keeper: Serial,
+        /// Magic stones paid for it.
+        cost_stones: u32,
+        /// The magic stone piles it pays with and the units taken from each.
+        paid: Vec<UnitsTaken>,
+    },
+    /// `master` takes its pet `pet` out of the stable (RFC-0032 §5): it stands by its master and
+    /// follows.
+    ClaimPet {
+        /// Whose pet it is.
+        master: Serial,
+        /// The pet taken out.
+        pet: Serial,
+    },
+    /// `master` gives its pet `pet` a name (RFC-0032 §6). Refused unless `name` is
+    /// [a pet's name](crate::is_pet_name).
+    RenamePet {
+        /// Whose pet it is.
+        master: Serial,
+        /// The pet named.
+        pet: Serial,
+        /// Its new name.
+        name: String,
     },
     /// Spawns a Mirror Spirit entity at congruent coordinates `at` in `mirror_facet` (RFC-0006 B4).
     SpawnMirrorSpirit {
@@ -1542,7 +1558,11 @@ impl GameCommand {
             Self::Strike { attacker, .. } => Some(*attacker),
             Self::CountMurder { murderer, .. } => Some(*murderer),
             Self::Tame { tamer, .. } => Some(*tamer),
-            Self::OrderPet { master, .. } | Self::ReleasePet { master, .. } => Some(*master),
+            Self::OrderPet { master, .. }
+            | Self::ReleasePet { master, .. }
+            | Self::StablePet { master, .. }
+            | Self::ClaimPet { master, .. }
+            | Self::RenamePet { master, .. } => Some(*master),
             Self::Mount { rider, .. } | Self::Dismount { rider } => Some(*rider),
             Self::Restore { actor, .. }
             | Self::Poison { actor, .. }
@@ -1592,397 +1612,4 @@ impl CommandRejection {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn actor_is_the_mobile_that_acts() {
-        let mobile = Serial::new(7);
-        assert_eq!(
-            GameCommand::EnterWorld {
-                name: "Ann".to_string()
-            }
-            .actor(),
-            None
-        );
-        assert_eq!(
-            GameCommand::SpawnCreature {
-                name: "a rabbit".to_string(),
-                body: 0x00CD,
-                hue: 0,
-                facet: Facet::Felucca,
-                at: Point3D::new(1, 2, 0),
-                home: Point3D::new(1, 2, 0),
-                range: 4,
-                temper: Temper::Timid,
-                stats: None,
-            }
-            .actor(),
-            None
-        );
-        assert_eq!(GameCommand::LeaveWorld { mobile }.actor(), Some(mobile));
-        assert_eq!(
-            GameCommand::DeleteCharacter { mobile }.actor(),
-            Some(mobile)
-        );
-        assert_eq!(
-            GameCommand::Move {
-                mobile,
-                direction: Direction::East,
-                running: true
-            }
-            .actor(),
-            Some(mobile)
-        );
-        assert_eq!(
-            GameCommand::PerformAction {
-                actor: mobile,
-                action: PhysicalAction::Scrutinize {
-                    target: Serial::new(9),
-                },
-            }
-            .actor(),
-            Some(mobile)
-        );
-        assert_eq!(
-            GameCommand::SetWarMode {
-                mobile,
-                war_mode: true
-            }
-            .actor(),
-            Some(mobile)
-        );
-        assert_eq!(
-            GameCommand::Attack {
-                mobile,
-                target: None
-            }
-            .actor(),
-            Some(mobile)
-        );
-        assert_eq!(
-            GameCommand::Strike {
-                attacker: mobile,
-                defender: Serial::new(8),
-                damage: 3
-            }
-            .actor(),
-            Some(mobile)
-        );
-        assert_eq!(GameCommand::Resurrect { mobile }.actor(), Some(mobile));
-        assert_eq!(
-            GameCommand::Regenerate {
-                mobile,
-                hits: 1,
-                stam: 1,
-                mana: 0,
-            }
-            .actor(),
-            Some(mobile)
-        );
-        assert_eq!(GameCommand::Tire { mobile, stam: 5 }.actor(), Some(mobile));
-        assert_eq!(
-            GameCommand::ConsumeItem {
-                mobile,
-                item: Serial::new(0x4000_0001),
-            }
-            .actor(),
-            Some(mobile)
-        );
-        assert_eq!(
-            GameCommand::Restore {
-                actor: mobile,
-                patient: Serial::new(8),
-                hits: 5,
-                stam: 0,
-                mana: 0,
-            }
-            .actor(),
-            Some(mobile)
-        );
-        assert_eq!(
-            GameCommand::Eat {
-                mobile,
-                item: Serial::new(0x4000_0001),
-                fill: 3,
-                stam: 7,
-            }
-            .actor(),
-            Some(mobile)
-        );
-        assert_eq!(GameCommand::GrowHungry { mobile }.actor(), Some(mobile));
-        let biter = Serial::new(9);
-        for (command, actor) in [
-            (
-                GameCommand::KnockoutMobile {
-                    mobile,
-                    attacker: Some(biter),
-                    wake_tick: 900,
-                },
-                mobile,
-            ),
-            (
-                GameCommand::ReviveDowned {
-                    mobile,
-                    rescuer: biter,
-                },
-                biter,
-            ),
-            (
-                GameCommand::ExecuteDowned {
-                    attacker: biter,
-                    victim: mobile,
-                },
-                biter,
-            ),
-            (
-                GameCommand::RecoverKnockoutCharge {
-                    mobile,
-                    cost_stones: 0,
-                    paid: Vec::new(),
-                },
-                mobile,
-            ),
-            (
-                GameCommand::RecordFirstKill {
-                    explorer: mobile,
-                    species_prefab: "Goblin".to_string(),
-                    xp_awarded: 50,
-                },
-                mobile,
-            ),
-            (GameCommand::EnlistExplorer { mobile }, mobile),
-            (
-                GameCommand::DrinkMiasmaAntidote {
-                    mobile,
-                    item: Serial::new(0x4000_0001),
-                    until_tick: 6_000,
-                },
-                mobile,
-            ),
-            (
-                GameCommand::RestoreSoulPower {
-                    explorer: mobile,
-                    amount: 10,
-                },
-                mobile,
-            ),
-            (
-                GameCommand::CountSpeciesKill {
-                    explorer: mobile,
-                    species_prefab: "Goblin".to_string(),
-                },
-                mobile,
-            ),
-            (
-                GameCommand::AwardAchievement {
-                    explorer: mobile,
-                    achievement_id: 3,
-                    xp_awarded: 100,
-                },
-                mobile,
-            ),
-            (
-                GameCommand::EnterPortal {
-                    mobile,
-                    portal: biter,
-                    dest_pos: Point3D::new(1, 1, 0),
-                },
-                mobile,
-            ),
-            (
-                GameCommand::AbsorbEssence {
-                    explorer: mobile,
-                    essence: biter,
-                },
-                mobile,
-            ),
-            (
-                GameCommand::AdvanceEssenceTaming {
-                    explorer: mobile,
-                    essence: biter,
-                    delta: 5,
-                },
-                mobile,
-            ),
-            (
-                GameCommand::RemoveEssence {
-                    explorer: mobile,
-                    essence: biter,
-                    temple_fee: 40,
-                    paid: Vec::new(),
-                },
-                mobile,
-            ),
-            (
-                GameCommand::CastEssenceActive {
-                    explorer: mobile,
-                    essence: biter,
-                    active_slot: 0,
-                    target: Some(biter),
-                    taming_delta: 50,
-                },
-                mobile,
-            ),
-            (
-                GameCommand::InspectFragmentStone {
-                    mobile,
-                    stone: biter,
-                    target_tick: 10,
-                    radius: 6,
-                },
-                mobile,
-            ),
-        ] {
-            assert_eq!(command.actor(), Some(actor), "{command:?}");
-        }
-        for command in [
-            GameCommand::StartLabyrinthCycle {
-                cycle_id: 1,
-                plaza: Facet::Felucca,
-                blue_at: Point3D::new(1, 1, 0),
-                red_at: Point3D::new(2, 1, 0),
-            },
-            GameCommand::SetPortalState {
-                portal: biter,
-                open: true,
-            },
-            GameCommand::StandDescent {
-                at: Point3D::new(1, 1, 0),
-            },
-            GameCommand::ExpelFloor {
-                facet: Facet::Trammel,
-                to_facet: Facet::Felucca,
-                to_pos: Point3D::new(1, 1, 0),
-            },
-            GameCommand::DefineMagicStone {
-                item_type: "MagicStone".to_string(),
-                name: "magic stone".to_string(),
-                graphic: 0x0F10,
-                hue: 0,
-                weight: 0,
-                grade: 9,
-            },
-            GameCommand::FadeEssence { essence: biter },
-        ] {
-            assert_eq!(command.actor(), None, "the shard's clock: {command:?}");
-        }
-        assert_eq!(
-            GameCommand::Poison {
-                actor: biter,
-                mobile,
-                level: 1
-            }
-            .actor(),
-            Some(biter)
-        );
-        assert_eq!(
-            GameCommand::PoisonDamage {
-                mobile,
-                damage: 4,
-                source: Some(biter)
-            }
-            .actor(),
-            Some(mobile)
-        );
-        assert_eq!(
-            GameCommand::CurePoison {
-                actor: biter,
-                mobile
-            }
-            .actor(),
-            Some(biter)
-        );
-        assert_eq!(
-            GameCommand::Hide {
-                mobile,
-                stealth_steps: 0
-            }
-            .actor(),
-            Some(mobile)
-        );
-        assert_eq!(GameCommand::Reveal { mobile }.actor(), Some(mobile));
-        assert_eq!(
-            GameCommand::Tame {
-                tamer: mobile,
-                creature: Serial::new(8)
-            }
-            .actor(),
-            Some(mobile)
-        );
-        assert_eq!(
-            GameCommand::OrderPet {
-                master: mobile,
-                pet: Serial::new(8),
-                order: PetOrder::Stay
-            }
-            .actor(),
-            Some(mobile)
-        );
-        assert_eq!(
-            GameCommand::ReleasePet {
-                master: mobile,
-                pet: Serial::new(8)
-            }
-            .actor(),
-            Some(mobile)
-        );
-        assert_eq!(
-            GameCommand::Mount {
-                rider: mobile,
-                mount: Serial::new(8)
-            }
-            .actor(),
-            Some(mobile)
-        );
-        assert_eq!(
-            GameCommand::Dismount { rider: mobile }.actor(),
-            Some(mobile)
-        );
-        assert_eq!(
-            GameCommand::GainSkill {
-                mobile,
-                skill: 43,
-                amount: 1,
-                lower: false
-            }
-            .actor(),
-            Some(mobile)
-        );
-        assert_eq!(
-            GameCommand::GainStat {
-                mobile,
-                stat: Stat::Str,
-                atrophy: false
-            }
-            .actor(),
-            Some(mobile)
-        );
-        assert_eq!(
-            GameCommand::DecayCorpse {
-                item: Serial::new(0x4000_0001)
-            }
-            .actor(),
-            None
-        );
-        assert_eq!(
-            GameCommand::SpawnItemIn {
-                item_type: "GoldCoin".to_string(),
-                container: Serial::new(0x4000_0001),
-                at: Point3D::new(40, 90, 0),
-                amount: 12,
-                hue: None,
-            }
-            .actor(),
-            None
-        );
-    }
-
-    #[test]
-    fn rejection_codes_round_trip() {
-        for rejection in CommandRejection::ALL {
-            assert_eq!(CommandRejection::parse(rejection.as_str()), Some(rejection));
-        }
-        assert_eq!(CommandRejection::parse("ok"), None);
-    }
-}
+mod tests;

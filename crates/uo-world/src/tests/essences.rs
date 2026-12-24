@@ -252,6 +252,7 @@ async fn floor1_essence_combat_loop_casts_effects_interrupts_and_replays() -> Re
             target: Some(gob),
         })
         .map_err(|e| format!("{e:?}"))?;
+    state.handle_war_mode(session, true).await;
     let gob_hits_before = state
         .world
         .vitals_of(gob)
@@ -475,6 +476,11 @@ async fn duel(
             target: Some(bob),
         },
     )?;
+    let war = GameCommand::SetWarMode {
+        mobile: ann,
+        war_mode: true,
+    };
+    run(&mut state, war)?;
     Ok((state, rx, ann, bob))
 }
 
@@ -639,9 +645,9 @@ async fn whoever_an_essence_strikes_recovers_and_a_creature_fights_back() -> Res
 }
 
 #[tokio::test]
-async fn an_essence_cast_slips_bandages_and_ends_hiding() -> Result<(), String> {
-    let (mut state, ann, bob) = ann_casting_at_bob().await?;
-    state.bandaging.begin(bob, bob, None, 50, state.tick);
+async fn an_essence_cast_ends_hiding() -> Result<(), String> {
+    // Hiding ends war mode, so only an essence that mends is cast from hiding.
+    let (mut state, _rx, ann, _bob) = duel(uo_ecsr::EssenceColor::Blue).await?;
     state
         .apply_command(GameCommand::Hide {
             mobile: ann,
@@ -650,6 +656,14 @@ async fn an_essence_cast_slips_bandages_and_ends_hiding() -> Result<(), String> 
         .map_err(|e| format!("{e:?}"))?;
     cast_essence(&mut state, ann).await;
     assert!(state.world.hidden(ann).is_none(), "casting gives her away");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_essence_cast_slips_bandages() -> Result<(), String> {
+    let (mut state, ann, bob) = ann_casting_at_bob().await?;
+    state.bandaging.begin(bob, bob, None, 50, state.tick);
+    cast_essence(&mut state, ann).await;
     assert_eq!(
         state.bandaging.work_of(bob).map(|work| work.slips),
         Some(1),
@@ -1321,6 +1335,7 @@ async fn ann_casting_at_a_goblin(
     let prey = goblin(&mut state, hits)?;
     let attack = ClientPacket::AttackRequest { serial: prey };
     from(&mut state, portals::ANN, attack).await;
+    state.handle_war_mode(portals::ANN, true).await;
     Ok((state, ann, prey))
 }
 
@@ -1484,5 +1499,224 @@ async fn an_essence_taken_out_during_its_cast_is_no_attack() -> Result<(), Strin
     assert!(!state.has_pending_essence_cast(ann), "the wind-up ran out");
     assert_eq!(hits(&state, bob), full, "nothing lands");
     assert!(!state.law.is_criminal(ann, state.tick), "nor is it a crime");
+    replays(&state)
+}
+
+/// An essence does not go through what stands between its caster and its target, neither as the
+/// cast begins nor as it lands, and one that goes nowhere is no attack.
+#[tokio::test]
+async fn an_essence_does_not_reach_whoever_is_out_of_sight() -> Result<(), String> {
+    let (mut state, mut rx, ann, bob) = duel(uo_ecsr::EssenceColor::Red).await?;
+    state.config.terrain = Some(ridge_terrain()?);
+    let stand = |state: &mut ShardState, mobile, x| {
+        let to = Point3D::new(x, 10, 0);
+        let facet = Facet::Felucca;
+        let go = GameCommand::Teleport { mobile, facet, to };
+        let gone = state.apply_command(go);
+        gone.map(|_| ()).map_err(|e| format!("{e:?}"))
+    };
+    let refusals = |rx: &mut mpsc::Receiver<NetCommand>| {
+        let packets = sent(rx).into_iter();
+        let refusal = |packet: &ServerPacket| {
+            matches!(packet, ServerPacket::UnicodeMessage { text, .. }
+                if text == "You cannot see your target.")
+        };
+        packets.filter(refusal).count()
+    };
+    let full = hits(&state, bob);
+    // The ridge runs along x = 12.
+    stand(&mut state, ann, 9)?;
+    stand(&mut state, bob, 15)?;
+    state.hear_essence(SessionId(42), ann, "essence 0").await;
+    assert!(!state.has_pending_essence_cast(ann));
+    assert_eq!(refusals(&mut rx), 1);
+
+    stand(&mut state, bob, 7)?;
+    state.hear_essence(SessionId(42), ann, "essence 0").await;
+    assert!(state.has_pending_essence_cast(ann), "in the open");
+    stand(&mut state, bob, 15)?;
+    state.tick += crate::essences::ESSENCE_CAST_WINDUP_TICKS;
+    state.run_essence_casts().await;
+    assert_eq!(refusals(&mut rx), 1, "he got behind the ridge");
+    assert_eq!(hits(&state, bob), full);
+    assert!(!state.law.is_criminal(ann, state.tick));
+
+    stand(&mut state, bob, 7)?;
+    cast_essence(&mut state, ann).await;
+    assert!(hits(&state, bob) < full, "no time lost to recharge");
+    Ok(())
+}
+
+/// What the shard has told Ann since `rx` was last read.
+fn told_ann(rx: &mut mpsc::Receiver<NetCommand>) -> Vec<String> {
+    let mut words = Vec::new();
+    while let Ok(command) = rx.try_recv() {
+        if let NetCommand::Send {
+            session: SessionId(42),
+            packet: ServerPacket::UnicodeMessage { text, .. },
+        } = command
+        {
+            words.push(text);
+        }
+    }
+    words
+}
+
+/// Poison's bite breaks a cast under way, as a blow does.
+#[tokio::test]
+async fn a_poison_bite_breaks_a_cast() -> Result<(), String> {
+    let (mut state, mut rx, ann, bob) = duel(uo_ecsr::EssenceColor::Red).await?;
+    let poison = GameCommand::Poison {
+        actor: bob,
+        mobile: ann,
+        level: 0,
+    };
+    state.apply_command(poison).map_err(|e| format!("{e:?}"))?;
+    state.hear_essence(SessionId(42), ann, "essence 0").await;
+    assert!(state.has_pending_essence_cast(ann));
+    state.poison_pulse(ann, 1, Some(bob), false).await;
+    assert!(!state.has_pending_essence_cast(ann));
+    let words = told_ann(&mut rx);
+    assert!(words.contains(&"Your essence cast is interrupted.".to_string()));
+    Ok(())
+}
+
+/// Said again during its wind-up, an essence lands when it would have.
+#[tokio::test]
+async fn an_essence_said_again_does_not_start_over() -> Result<(), String> {
+    let (mut state, mut rx, ann, bob) = duel(uo_ecsr::EssenceColor::Red).await?;
+    let full = hits(&state, bob);
+    state.hear_essence(SessionId(42), ann, "essence 0").await;
+    state.tick += crate::essences::ESSENCE_CAST_WINDUP_TICKS - 1;
+    state.run_essence_casts().await;
+    assert_eq!(hits(&state, bob), full, "not yet");
+    state.hear_essence(SessionId(42), ann, "essence 0").await;
+    assert_eq!(told_ann(&mut rx), ["You are already invoking an essence."]);
+    state.tick += 1;
+    state.run_essence_casts().await;
+    assert!(hits(&state, bob) < full);
+    Ok(())
+}
+
+/// Out of war mode an old foe is struck by no essence, as by no blade.
+#[tokio::test]
+async fn an_essence_strikes_only_in_war_mode() -> Result<(), String> {
+    let (mut state, mut rx, ann, bob) = duel(uo_ecsr::EssenceColor::Red).await?;
+    let peace = GameCommand::SetWarMode {
+        mobile: ann,
+        war_mode: false,
+    };
+    state.apply_command(peace).map_err(|e| format!("{e:?}"))?;
+    assert_eq!(state.world.combatant(ann), Some(bob), "still her foe");
+    state.hear_essence(SessionId(42), ann, "essence 0").await;
+    assert!(!state.has_pending_essence_cast(ann));
+    let refused = ["You must be in war mode to invoke that essence."];
+    assert_eq!(told_ann(&mut rx), refused);
+
+    // Nor when she makes peace while it winds up, and that is no attack.
+    let full = hits(&state, bob);
+    state.handle_war_mode(SessionId(42), true).await;
+    state.hear_essence(SessionId(42), ann, "essence 0").await;
+    assert!(state.has_pending_essence_cast(ann));
+    state.handle_war_mode(SessionId(42), false).await;
+    state.tick += crate::essences::ESSENCE_CAST_WINDUP_TICKS;
+    state.run_essence_casts().await;
+    assert_eq!(told_ann(&mut rx), refused);
+    assert_eq!(hits(&state, bob), full);
+    assert!(!state.law.is_criminal(ann, state.tick));
+    Ok(())
+}
+
+/// An essence that mends asks for no foe and no war mode, and what is shown of it lasts as long
+/// as its animations do in the client: 16 frames of 50 ms, and 16 of 100.
+#[tokio::test]
+async fn a_mending_essence_is_shown_whole() -> Result<(), String> {
+    let (mut state, mut rx, ann, _bob) = duel(uo_ecsr::EssenceColor::Blue).await?;
+    let peace = GameCommand::SetWarMode {
+        mobile: ann,
+        war_mode: false,
+    };
+    state.apply_command(peace).map_err(|e| format!("{e:?}"))?;
+    cast_essence(&mut state, ann).await;
+    let mut shown: Vec<_> = sent(&mut rx)
+        .into_iter()
+        .filter_map(|packet| match packet {
+            ServerPacket::GraphicalEffect(effect) | ServerPacket::HuedEffect { effect, .. } => {
+                Some((effect.item_id, effect.speed, effect.duration))
+            }
+            _ => None,
+        })
+        .collect();
+    shown.dedup();
+    assert_eq!(shown, [(0x373A, 5, 16), (0x376A, 5, 32)]);
+    Ok(())
+}
+
+/// Whoever leaves the game in war mode comes back in it, and its client, which starts at peace,
+/// is told so: an essence or a blow would surprise it otherwise.
+#[tokio::test]
+async fn a_player_comes_back_in_the_war_mode_it_left_in() -> Result<(), String> {
+    for war_mode in [true, false] {
+        let (mut state, mut rx, ann, _bob) = duel(uo_ecsr::EssenceColor::Red).await?;
+        state.handle_war_mode(SessionId(42), war_mode).await;
+        state.handle_disconnect(SessionId(42)).await;
+        let _ = sent(&mut rx);
+        let back = GameCommand::LogIn { mobile: ann };
+        state.apply_command(back).map_err(|e| format!("{e:?}"))?;
+        state.sessions.entry(SessionId(42)).or_default().account = Some(42);
+        state.enter_world(SessionId(42), Ok(Some(ann)), 0).await;
+        let stance = state.world.mobile_snapshot(ann).map(|me| me.war_mode);
+        assert_eq!(stance, Ok(war_mode));
+        let packets = sent(&mut rx).into_iter();
+        let told = packets.filter(|p| matches!(p, ServerPacket::WarModeAck { war_mode: true }));
+        assert_eq!(told.count(), usize::from(war_mode));
+    }
+    Ok(())
+}
+
+/// The stones a creature leaves are of a grade that is paid with, from the first corpse, which
+/// brings their type to the world, to the next, and they replay as they fell.
+#[tokio::test]
+async fn corpses_leave_stones_of_a_grade() -> Result<(), String> {
+    let (mut state, _rx, ann, _) = below().await?;
+    let first = goblin(&mut state, 5)?;
+    let stands = state.world.mobile_snapshot(first);
+    let stands = stands.map_err(|e| e.to_string())?;
+    state.config.creatures = vec![crate::CreatureSpawn {
+        name: stands.name,
+        body: stands.body,
+        hue: 0,
+        temper: Temper::Calm,
+        facet: stands.facet,
+        home: stands.pos,
+        range: 0,
+        count: 0,
+        loot: vec![crate::Loot {
+            item_type: crate::floor1::MAGIC_STONE.to_string(),
+            chance: 100,
+            min: 3,
+            max: 3,
+        }],
+        stats: None,
+        poison: None,
+    }];
+    assert!(!state.world.is_item_type(crate::floor1::MAGIC_STONE));
+    let second = goblin(&mut state, 5)?;
+    for prey in [first, second] {
+        assert!(state.poison_mobile(ann, prey, 4).await);
+        state.poison_pulse(prey, 10, Some(ann), false).await;
+        assert!(!state.world.contains(prey));
+    }
+    let around = state.world.items_in_range(stands.facet, stands.pos, 1);
+    let piles: Vec<_> = around
+        .into_iter()
+        .flat_map(|corpse| crate::weight::stone_piles(&state.world, corpse))
+        .collect();
+    assert_eq!(piles.len(), 2, "one in each corpse");
+    for (pile, units) in piles {
+        assert_eq!(units, 3);
+        assert_eq!(crate::exchange::stone_grade(&state.world, pile), Some(9));
+    }
+    state.run_tick(0.05).await;
     replays(&state)
 }

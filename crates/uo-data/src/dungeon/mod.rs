@@ -3,12 +3,18 @@
 //! Stage 1 parses and validates TOML floor manifests into strongly typed data structures and
 //! computes a canonical, serialization-order-independent [`DungeonManifest::manifest_hash`].
 //! Stage 2 ([`synthesize`]) materializes a bit-deterministic [`SynthesizedDungeon`] implementing
-//! [`crate::TerrainSource`] with automatic BFS, walk-Z, and LOS validation.
+//! [`crate::TerrainSource`] with automatic BFS, walk-Z, and LOS validation. [`DungeonFacet`] lays
+//! floors on a facet of the client's size.
 
+mod carving;
+mod corridors;
+mod facet;
 mod heights;
 pub mod manifest;
+mod reach;
 pub mod synth;
 
+pub use facet::DungeonFacet;
 pub use manifest::{
     CorridorGrammar, DEFAULT_ACOUSTICS_PERMILLE, DEFAULT_SOUND_TRANSMISSION_PERMILLE,
     DungeonManifest, MAX_BASE_LIGHT, MAX_NARROW_WIDTH, MAX_PERMILLE, ManifestError, OpeningKind,

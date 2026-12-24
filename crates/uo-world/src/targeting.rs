@@ -47,8 +47,12 @@ pub(crate) enum Purpose {
     },
     /// Presenting a physical crime-evidence document to a Rafdonia authority (RFC-0027, RFC-0033).
     PresentEvidence,
+    /// Leaping to the tile picked (RFC-0041 §3).
+    Leap,
     /// Having a blacksmith mend the gear picked (RFC-0043 §4).
     Repair,
+    /// Leaving the pet picked with a stablemaster (RFC-0032 §5).
+    Stable,
     /// Inspecting the entity picked with `Scrutinize` (RFC-0041 §3).
     Scrutinize,
     /// Shoving the mobile picked in `direction`, or away from the actor when `None` (RFC-0041 §3).
@@ -61,6 +65,10 @@ pub(crate) enum Purpose {
         /// The ore double-clicked.
         ore: Serial,
     },
+    /// Taunting the creature picked (RFC-0041 §3).
+    Taunt,
+    /// Taking hold of the mobile picked (RFC-0041 §3).
+    Grapple,
     /// Picking the destination tile for throwing `target` (RFC-0041 §3).
     ThrowDest {
         /// The item or mobile to throw.
@@ -202,12 +210,16 @@ impl ShardState {
                 self.pet_order_target(session, attack, pet, picked).await;
             }
             Purpose::PresentEvidence => self.present_evidence_target(session, picked).await,
+            Purpose::Leap => self.leap_target_pick(session, picked).await,
             Purpose::Repair => self.repair_target(session, picked).await,
+            Purpose::Stable => self.stable_target(session, picked).await,
             Purpose::Scrutinize => self.scrutinize_target_pick(session, picked).await,
             Purpose::Shove { direction } => {
                 self.shove_target_pick(session, direction, picked).await;
             }
             Purpose::Smelt { ore } => self.smelt_target(session, ore, picked).await,
+            Purpose::Taunt => self.taunt_target_pick(session, picked).await,
+            Purpose::Grapple => self.grapple_target_pick(session, picked).await,
             Purpose::ThrowDest { target } => self.throw_dest_pick(session, target, picked).await,
             Purpose::ThrowSelect => self.throw_select_pick(session, picked).await,
         }

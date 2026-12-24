@@ -71,6 +71,8 @@ pub enum ComponentKind {
     Hunger,
     /// The standing order of a pet (RFC-0032).
     PetOrder,
+    /// What a renamed pet was called in the wild (RFC-0032).
+    WildName,
     /// The lock arrows of a mobile's stats (RFC-0015 §5).
     StatLocks,
     /// A mobile hidden from sight.
@@ -85,6 +87,8 @@ pub enum ComponentKind {
     Downed,
     /// A mobile dead for good (RFC-0033).
     Permadead,
+    /// What is left of an account's explorer dead for good (RFC-0033 §6.3).
+    Epitaph,
     /// A downed victim that cannot be executed yet (RFC-0033).
     ExecuteCooldown,
     /// A cycle of the Labyrinth (RFC-0033 §2).
@@ -111,7 +115,7 @@ pub enum ComponentKind {
 
 impl ComponentKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 47] = [
+    pub const ALL: [Self; 49] = [
         Self::Name,
         Self::Position,
         Self::Facing,
@@ -141,6 +145,7 @@ impl ComponentKind {
         Self::Murders,
         Self::Hunger,
         Self::PetOrder,
+        Self::WildName,
         Self::StatLocks,
         Self::Hidden,
         Self::Poisoned,
@@ -148,6 +153,7 @@ impl ComponentKind {
         Self::ExplorerProgress,
         Self::Downed,
         Self::Permadead,
+        Self::Epitaph,
         Self::ExecuteCooldown,
         Self::LabyrinthCycle,
         Self::PortalGate,
@@ -194,6 +200,7 @@ impl ComponentKind {
             Self::Murders => "Murders",
             Self::Hunger => "Hunger",
             Self::PetOrder => "PetOrder",
+            Self::WildName => "WildName",
             Self::StatLocks => "StatLocks",
             Self::Hidden => "Hidden",
             Self::Poisoned => "Poisoned",
@@ -201,6 +208,7 @@ impl ComponentKind {
             Self::ExplorerProgress => "ExplorerProgress",
             Self::Downed => "Downed",
             Self::Permadead => "Permadead",
+            Self::Epitaph => "Epitaph",
             Self::ExecuteCooldown => "ExecuteCooldown",
             Self::LabyrinthCycle => "LabyrinthCycle",
             Self::PortalGate => "PortalGate",
@@ -327,6 +335,7 @@ impl SnapshotComponent {
             Self::Murders(_) => ComponentKind::Murders,
             Self::Hunger(_) => ComponentKind::Hunger,
             Self::PetOrder(_) => ComponentKind::PetOrder,
+            Self::WildName(_) => ComponentKind::WildName,
             Self::StatLocks(_) => ComponentKind::StatLocks,
             Self::Hidden(_) => ComponentKind::Hidden,
             Self::Poisoned(_) => ComponentKind::Poisoned,
@@ -334,6 +343,7 @@ impl SnapshotComponent {
             Self::ExplorerProgress(_) => ComponentKind::ExplorerProgress,
             Self::Downed(_) => ComponentKind::Downed,
             Self::Permadead(_) => ComponentKind::Permadead,
+            Self::Epitaph(_) => ComponentKind::Epitaph,
             Self::ExecuteCooldown(_) => ComponentKind::ExecuteCooldown,
             Self::LabyrinthCycle(_) => ComponentKind::LabyrinthCycle,
             Self::PortalGate(_) => ComponentKind::PortalGate,

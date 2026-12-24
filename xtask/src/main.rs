@@ -70,6 +70,7 @@ fn workspace_root() -> Result<PathBuf, String> {
 fn run_check(root: &Path, skip_smoke: bool) -> Result<(), String> {
     run_guards(root)?;
     run_cmd(root, "cargo", &["fmt", "--all", "--", "--check"], &[])?;
+    run_dependency_policy(root)?;
     run_cmd(
         root,
         "cargo",
@@ -98,6 +99,37 @@ fn run_check(root: &Path, skip_smoke: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Holds the dependencies to `deny.toml`: their licenses, where they come from, no wildcard
+/// versions. Reported vulnerabilities are not asked for here: they need the network, and one
+/// published today would stop a pull request that has nothing to do with it
+/// (`.github/workflows/advisories.yml` asks).
+fn run_dependency_policy(root: &Path) -> Result<(), String> {
+    let installed = Command::new("cargo")
+        .args(["deny", "--version"])
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !installed {
+        return Err(
+            "cargo-deny is not installed: run inside `nix develop` (the flake ships it; leave and re-enter a shell older than that) or `cargo install cargo-deny --locked`"
+                .to_string(),
+        );
+    }
+    run_cmd(
+        root,
+        "cargo",
+        &[
+            "deny",
+            "--log-level",
+            "error",
+            "check",
+            "bans",
+            "licenses",
+            "sources",
+        ],
+        &[],
+    )
+}
+
 fn run_smoke(root: &Path) -> Result<(), String> {
     println!("[xtask] Running end-to-end TCP ClassicUO wire-protocol smoke test...");
     run_cmd(
@@ -118,10 +150,45 @@ fn run_guards(root: &Path) -> Result<(), String> {
     guard_sim_ordered_collections(root)?;
     guard_source_sizes(root)?;
     guard_gitignore_hygiene(root)?;
+    guard_toolchain(root)?;
     guard_agent_configs(root)?;
     guard_agent_hooks(root)?;
     println!("[xtask] All structural ratchets passed.");
     Ok(())
+}
+
+/// Ratchet: the `rustc` at hand is the one `rust-toolchain.toml` names. Nix takes its own from
+/// `flake.lock` and CI's rustup from that file, so a lint new to one of them cannot pass here
+/// and fail there.
+fn guard_toolchain(root: &Path) -> Result<(), String> {
+    let path = root.join("rust-toolchain.toml");
+    let file = std::fs::read_to_string(&path)
+        .map_err(|e| format!("toolchain-guard: {}: {e}", path.display()))?;
+    let out = Command::new("rustc")
+        .arg("--version")
+        .current_dir(root)
+        .output()
+        .map_err(|e| format!("toolchain-guard: failed to run rustc: {e}"))?;
+    let version = String::from_utf8_lossy(&out.stdout);
+    check_toolchain(&file, &version)
+}
+
+/// Whether `version`, as `rustc --version` prints it, is the `channel` of a
+/// `rust-toolchain.toml`.
+fn check_toolchain(file: &str, version: &str) -> Result<(), String> {
+    let channel = file
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("channel"))
+        .and_then(|rest| rest.split('"').nth(1))
+        .ok_or("toolchain-guard: rust-toolchain.toml names no channel")?;
+    let have = version.split_whitespace().nth(1).unwrap_or("none");
+    if have == channel {
+        return Ok(());
+    }
+    Err(format!(
+        "toolchain-guard: rust-toolchain.toml says {channel} and this shell has rustc {have}: run \
+         inside `nix develop`, or name {have} there if flake.lock moved"
+    ))
 }
 
 /// Ratchet: fail if any git-ignored file is still tracked in the index.
@@ -430,7 +497,7 @@ const MAX_SOURCE_LINES: usize = 2_000;
 /// lines it may hold. A ceiling only goes down: split the file by system, then lower or drop it.
 const SOURCE_SIZE_CEILINGS: [(&str, usize); 2] = [
     ("crates/uo-protocol/src/packets.rs", 5_889),
-    ("crates/uo-world/src/minds.rs", 2_257),
+    ("crates/uo-world/src/minds.rs", 2_116),
 ];
 
 /// Ratchet: no Rust source file grows past [`MAX_SOURCE_LINES`] (or its old ceiling).
@@ -694,6 +761,20 @@ fn run_cmd(root: &Path, program: &str, args: &[&str], envs: &[(&str, &str)]) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_toolchain_guard_wants_the_named_rustc() {
+        let file = "# Rust\n[toolchain]\nchannel = \"1.99.1\"\ncomponents = [\"clippy\"]\n";
+        assert!(check_toolchain(file, "rustc 1.99.1 (58cf8f9c3 2026-10-13)\n").is_ok());
+        for other in [
+            "rustc 1.101.0 (4fe83d837 2026-12-22)",
+            "rustc 1.99.10 (x)",
+            "",
+        ] {
+            assert!(check_toolchain(file, other).is_err(), "{other:?}");
+        }
+        assert!(check_toolchain("[toolchain]\n", "rustc 1.99.1").is_err());
+    }
 
     #[test]
     fn parse_dependency_keys_handles_inline_and_dotted_workspace_tables() {

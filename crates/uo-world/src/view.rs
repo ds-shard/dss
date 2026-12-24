@@ -128,11 +128,12 @@ impl ShardState {
             .into_iter()
             .chain(
                 doors::in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE)
+                    .filter(|_| self.is_britannia())
                     .map(doors::serial_of),
             )
             .chain(
                 moongates::in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE)
-                    .filter(|_| self.britannia_travels())
+                    .filter(|_| self.is_britannia())
                     .map(moongates::Gate::serial),
             )
             .collect()
@@ -295,7 +296,7 @@ impl ShardState {
     }
 
     /// The player's own mobile and `target`, if the player may look at it: itself, or a mobile
-    /// in view (RFC-0016).
+    /// in view (RFC-0016). A mobile that is put away keeps a place and is on no screen.
     pub(crate) fn visible_to(
         &self,
         session: SessionId,
@@ -307,6 +308,7 @@ impl ShardState {
             let viewer = self.world.mobile_snapshot(own).ok()?;
             if viewer.facet != seen.facet
                 || viewer.pos.chebyshev_distance(seen.pos) > DEFAULT_AOI_RANGE
+                || self.world.put_away(target)
                 || !self.sees(own, &seen)
             {
                 return None;
@@ -338,7 +340,7 @@ impl ShardState {
             let container = contained.container;
             return self.trades.shows(own, item)
                 || (state.open_containers.contains(&container)
-                    && self.viewable_container(own, container).is_some());
+                    && self.still_open(own, container).is_some());
         }
         match root {
             ItemRoot::Ground { facet, pos, .. } => {
@@ -389,7 +391,10 @@ pub(crate) const fn mobile_flags(snapshot: &MobileSnapshot) -> u8 {
     } else {
         MobileFlags::EMPTY
     };
-    flags.with_hidden(snapshot.hidden).to_wire()
+    flags
+        .with_hidden(snapshot.hidden)
+        .with_frozen(snapshot.held)
+        .to_wire()
 }
 
 /// The color of a name shown over a mobile (ModernUO `Notoriety.Hues`).

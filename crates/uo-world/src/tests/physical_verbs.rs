@@ -21,7 +21,7 @@ fn test_state(db: Option<WorldDb>) -> (ShardState, mpsc::Receiver<NetCommand>) {
     (state, rx)
 }
 
-fn drain_sent(rx: &mut mpsc::Receiver<NetCommand>) -> Vec<(SessionId, ServerPacket)> {
+pub(super) fn drain_sent(rx: &mut mpsc::Receiver<NetCommand>) -> Vec<(SessionId, ServerPacket)> {
     let mut out = Vec::new();
     while let Ok(cmd) = rx.try_recv() {
         if let NetCommand::Send { session, packet } = cmd {
@@ -419,7 +419,7 @@ async fn perform_action_replays_deterministically_through_oplog() -> Result<(), 
     Ok(())
 }
 
-fn terrain_test_state() -> (ShardState, mpsc::Receiver<NetCommand>) {
+pub(super) fn terrain_test_state() -> (ShardState, mpsc::Receiver<NetCommand>) {
     let terrain = tiny_terrain().expect("tiny terrain");
     let (world, tick) = build_world(None, None, None).expect("build world");
     let (tx, rx) = mpsc::channel(256);
@@ -592,7 +592,7 @@ async fn shove_validates_eligibility_before_terrain_and_emits_single_position_fa
     assert_eq!(pos_facts, 1, "expected exactly 1 Position fact: {facts:?}");
 }
 
-fn speech_packet(text: &str) -> ClientPacket {
+pub(super) fn speech_packet(text: &str) -> ClientPacket {
     ClientPacket::UnicodeSpeechRequest {
         speech_type: 0x00,
         hue: 0x0035,
@@ -603,7 +603,7 @@ fn speech_packet(text: &str) -> ClientPacket {
     }
 }
 
-fn target_object_packet(cursor: u32, serial: Serial) -> ClientPacket {
+pub(super) fn target_object_packet(cursor: u32, serial: Serial) -> ClientPacket {
     ClientPacket::TargetResponse {
         cursor_type: uo_protocol::TARGET_OBJECT,
         cursor,
@@ -616,7 +616,7 @@ fn target_object_packet(cursor: u32, serial: Serial) -> ClientPacket {
     }
 }
 
-fn target_ground_packet(cursor: u32, pos: Point3D) -> ClientPacket {
+pub(super) fn target_ground_packet(cursor: u32, pos: Point3D) -> ClientPacket {
     ClientPacket::TargetResponse {
         cursor_type: uo_protocol::TARGET_GROUND,
         cursor,
@@ -629,7 +629,7 @@ fn target_ground_packet(cursor: u32, pos: Point3D) -> ClientPacket {
     }
 }
 
-fn last_cursor(packets: &[(SessionId, ServerPacket)], session: SessionId) -> u32 {
+pub(super) fn last_cursor(packets: &[(SessionId, ServerPacket)], session: SessionId) -> u32 {
     packets
         .iter()
         .rev()
@@ -650,7 +650,12 @@ fn packets_for(packets: &[(SessionId, ServerPacket)], session: SessionId) -> Vec
         .collect()
 }
 
-fn bind_player(shard: &mut ShardState, session: SessionId, name: &str, pos: Point3D) -> Serial {
+pub(super) fn bind_player(
+    shard: &mut ShardState,
+    session: SessionId,
+    name: &str,
+    pos: Point3D,
+) -> Serial {
     let serial = shard
         .world
         .spawn_mobile(name, Some("Human"), Facet::Felucca, pos, None)
@@ -689,6 +694,10 @@ fn parse_speech_and_direction_handle_physical_verbs() {
 
     assert_eq!(parse_speech("scrutinize"), Some(SpokenVerb::Scrutinize));
     assert_eq!(parse_speech("scrutinize room"), None);
+
+    assert_eq!(parse_speech("Leap"), Some(SpokenVerb::Leap));
+    assert_eq!(parse_speech("leap of faith"), None);
+    assert_eq!(parse_speech("taunt"), Some(SpokenVerb::Taunt));
 }
 
 #[tokio::test]

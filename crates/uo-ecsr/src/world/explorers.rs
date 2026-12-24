@@ -491,10 +491,11 @@ impl EcsrWorld {
         }
         let mut progress = self.explorer_progress(mobile)?;
         if progress.knockout_charges == 0 {
-            self.die_for_good(mobile, id, now, cause);
+            self.die_for_good(mobile, id, now, cause)?;
             return Ok(KnockoutOutcome::Permadead);
         }
         progress.knockout_charges -= 1;
+        progress.fell_in_cycle = progress.cycles_entered;
         self.set_component(mobile, id, SnapshotComponent::ExplorerProgress(progress));
         self.set_component(
             mobile,
@@ -505,6 +506,7 @@ impl EcsrWorld {
             }),
         );
         self.cure(mobile)?;
+        self.end_holds_of(mobile);
         // Whoever fought it lets go, and it lets go of its own fight (RFC-0033 §6.1).
         for (attacker, defender) in self.combatants() {
             if attacker == mobile || defender == mobile {
@@ -582,7 +584,7 @@ impl EcsrWorld {
         }
         let mut progress = self.explorer_progress(victim)?;
         if progress.knockout_charges == 0 {
-            self.die_for_good(victim, victim_id, now, Some(attacker));
+            self.die_for_good(victim, victim_id, now, Some(attacker))?;
             return Ok(KnockoutOutcome::Permadead);
         }
         progress.knockout_charges -= 1;
@@ -727,18 +729,19 @@ impl EcsrWorld {
         Ok(count)
     }
 
-    /// Adds `xp` to `explorer`'s experience (saturating). Returns its experience after; giving
+    /// Adds `xp` to `explorer`'s experience (saturating), and with it the levels it is worth
+    /// ([`xp_for_level`](crate::components::xp_for_level)). Returns its experience after; giving
     /// nothing changes nothing.
     ///
     /// # Errors
     /// An error if `explorer` is not a mobile or is dead for good.
     pub fn award_xp(&mut self, explorer: Serial, xp: u32) -> Result<u32, EcsrError> {
         let id = self.require_earning(explorer)?;
-        let mut progress = self.explorer_progress(explorer)?;
+        let progress = self.explorer_progress(explorer)?;
         if xp == 0 {
             return Ok(progress.xp);
         }
-        progress.xp = progress.xp.saturating_add(xp);
+        let progress = progress.earning(xp);
         self.set_component(explorer, id, SnapshotComponent::ExplorerProgress(progress));
         Ok(progress.xp)
     }
@@ -772,20 +775,30 @@ impl EcsrWorld {
     /// What the explorer queries say about `serial`, for [`Self::query_view`].
     pub(super) fn explorer_view(&self, serial: Serial) -> String {
         format!(
-            "explorer {:?} {:?} {:?} {:?} {:?} {:?} {:?} {}",
+            "explorer {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {}",
             self.explorer_progress(serial).ok(),
             self.downed(serial),
             self.permadead(serial),
             self.execute_cooldown(serial),
             self.first_kills(serial).ok(),
+            self.species_known_to(serial),
             self.species_kill_counts(serial).ok(),
             self.cycle_entry(serial),
             self.essence_view(serial),
         )
     }
 
-    /// Turns `mobile` into a permanent death record: no longer down, never executable again.
-    fn die_for_good(&mut self, mobile: Serial, id: Entity, now: u64, cause: Option<Serial>) {
+    /// Turns `mobile` into a permanent death record: no longer down, never executable again. A
+    /// character of an account leaves its epitaph.
+    fn die_for_good(
+        &mut self,
+        mobile: Serial,
+        id: Entity,
+        now: u64,
+        cause: Option<Serial>,
+    ) -> Result<(), EcsrError> {
+        self.write_epitaph(mobile, now, cause)?;
+        self.end_holds_of(mobile);
         self.remove_component(mobile, id, ComponentKind::Downed);
         self.remove_component(mobile, id, ComponentKind::ExecuteCooldown);
         self.set_component(
@@ -796,6 +809,8 @@ impl EcsrWorld {
                 cause_serial: cause,
             }),
         );
+        self.mourn(mobile);
+        Ok(())
     }
 
     /// A mobile that can act: alive, not a ghost, not down, not dead for good.
@@ -828,7 +843,7 @@ impl EcsrWorld {
         Ok(id)
     }
 
-    fn require_species(&self, species: &str) -> Result<Entity, EcsrError> {
+    pub(super) fn require_species(&self, species: &str) -> Result<Entity, EcsrError> {
         self.prefabs
             .get(species)
             .copied()
@@ -841,7 +856,7 @@ impl EcsrWorld {
     }
 
     /// The species prefabs `id` points at through `kind`, by name.
-    fn species_targets(&self, id: Entity, kind: RelationKind) -> Vec<(String, Entity)> {
+    pub(super) fn species_targets(&self, id: Entity, kind: RelationKind) -> Vec<(String, Entity)> {
         let view = self.world.entity_from_id(id);
         let mut out = Vec::new();
         let mut index = 0;

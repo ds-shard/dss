@@ -21,6 +21,8 @@ use uo_ecsr::{
 };
 use uo_types::{Facet, Point3D};
 
+use crate::bestiary::Page;
+use crate::cavern;
 use crate::creature_file::{CreatureFile, LootFile};
 use crate::creatures::{CreatureSpawn, MAX_SPAWNS_PER_TICK};
 use crate::items::ItemType;
@@ -87,12 +89,20 @@ pub(crate) struct CatalogCreature {
     spawn: CreatureSpawn,
     /// The essence kind its kill may leave.
     pub(crate) essence: Option<String>,
+    /// The tag its nests have in the floor's plan (`data/floors/`, RFC-0045 §3). The guardian
+    /// of a floor has none: it rises in one of the great nests.
+    pub(crate) nest: Option<String>,
 }
 
 impl CatalogCreature {
     /// Its name (`"a goblin"`).
     pub(crate) fn name(&self) -> &str {
         &self.spawn.name
+    }
+
+    /// How many of it a cycle brings, or a rift, shared out among its nests.
+    pub(crate) const fn count(&self) -> u16 {
+        self.spawn.count
     }
 
     /// What its corpse holds.
@@ -155,6 +165,25 @@ impl Catalog {
     /// The monster part named `item_type`.
     pub(crate) fn item_type(&self, item_type: &str) -> Option<&ItemType> {
         self.item_types.iter().find(|t| t.item_type == item_type)
+    }
+
+    /// What the bestiary says of the species whose essence is `essence`. The citadel's knights
+    /// leave none, and have no page.
+    pub(crate) fn page(&self, essence: &str) -> Option<Page> {
+        let kind = self.essence(essence)?;
+        let mut creatures = self.creatures.iter();
+        let creature = creatures.find(|c| c.essence.as_deref() == Some(essence))?;
+        let stats = creature.spawn.stats.as_ref()?;
+        let stone = &self.magic_stone.0.item_type;
+        let stones = creature.loot().iter().find(|l| &l.item_type == stone);
+        Some(Page {
+            name: creature.name().to_string(),
+            grade: kind.props.grade,
+            color: kind.props.color,
+            hits: stats.hits,
+            damage: [stats.damage.min, stats.damage.max],
+            stones: stones.map_or([0, 0], |line| [line.min, line.max]),
+        })
     }
 
     /// The command that defines the magic stone.
@@ -326,6 +355,12 @@ struct CreatureEntry {
     body: u16,
     #[serde(default)]
     hue: u16,
+    /// The tag of its nests. A species that has nests has no `range`: each nest is as wide as
+    /// its chamber.
+    #[serde(default)]
+    nest: Option<String>,
+    /// How far from the citadel's middle it roams.
+    #[serde(default)]
     range: u8,
     count: u16,
     #[serde(default)]
@@ -365,6 +400,21 @@ impl CreatureEntry {
                 self.name
             ));
         }
+        // The second floor has no plan yet to look its nests up in (#328).
+        let placed = match (self.place, &self.nest) {
+            (Place::Citadel, nest) => nest.is_none() && self.range > 0,
+            (Place::Floor, Some(nest)) => {
+                self.range == 0 && (self.floor != 1 || cavern::nests(nest).len() > 0)
+            }
+            (Place::Floor, None) => self.range == 0,
+        };
+        if !placed {
+            return Err(format!(
+                "creature {:?}: on a floor it has a nest of the floor's plan (its guardian none) \
+                 and no range, in the citadel a range and no nest",
+                self.name
+            ));
+        }
         let file = CreatureFile {
             name: self.name,
             body: self.body,
@@ -390,6 +440,7 @@ impl CreatureEntry {
             place: self.place,
             spawn: file.into_spawn()?,
             essence: self.essence,
+            nest: self.nest,
         })
     }
 }
@@ -670,13 +721,18 @@ mod tests {
             ),
             (
                 "[[creatures]]\nfloor = 1\nplace = \"floor\"\nname = \"a\"\nbody = 1\n\
-                 range = 1\ncount = 1\nessence = \"Nope\"",
+                 nest = \"goblin_pack\"\ncount = 1\nessence = \"Nope\"",
                 "no essence",
             ),
             (
                 "[[creatures]]\nfloor = 1\nplace = \"floor\"\nname = \"a\"\nbody = 1\n\
-                 range = 1\ncount = 1\nloot = [{ type = \"Nothing\" }]",
+                 nest = \"goblin_pack\"\ncount = 1\nloot = [{ type = \"Nothing\" }]",
                 "no item",
+            ),
+            (
+                "[[creatures]]\nfloor = 1\nplace = \"floor\"\nname = \"a\"\nbody = 1\n\
+                 nest = \"dragon_roost\"\ncount = 1",
+                "a nest of the floor's plan",
             ),
             (
                 "[[creatures]]\nfloor = 1\nplace = \"citadel\"\nname = \"a\"\nbody = 1\n\
@@ -685,7 +741,7 @@ mod tests {
             ),
             (
                 "[[creatures]]\nfloor = 1\nplace = \"floor\"\nname = \"a\"\nbody = 1\n\
-                 range = 1\ncount = 1\n[[artifacts]]\ntype = \"A\"\nname = \"a\"\n\
+                 nest = \"goblin_pack\"\ncount = 1\n[[artifacts]]\ntype = \"A\"\nname = \"a\"\n\
                  graphic = 1\nfloor = 2\ndrops_from = \"a\"\nchance = 1\neffect = \"\"",
                 "no \"a\" on floor 2",
             ),

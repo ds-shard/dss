@@ -110,6 +110,8 @@ async fn the_priest_takes_the_fee_and_the_inn_rests_for_free() -> Result<(), Str
         .world
         .gather(ann, "MagicStone9", 250, pack, Some(stones), spot)
         .map_err(|e| e.to_string())?;
+    state.hear_priest(ann, "Can I recover").await;
+    assert_eq!(charges(&state), Some(1), "she only asks");
     state.hear_priest(ann, "please recover me").await;
     assert_eq!(charges(&state), Some(2));
     assert_eq!(

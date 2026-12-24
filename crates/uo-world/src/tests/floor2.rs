@@ -3,7 +3,7 @@
 //! sends them back to the plaza three hours in, before the next cycle's ways down open; the
 //! whole run replays with no divergence.
 
-use super::portals::{ANN, arrivals, both_below, plaza, run, sent};
+use super::portals::{ANN, arrivals, both_below, pet_left_at, plaza, run, sent};
 use super::*;
 use crate::command::CommandRules;
 use crate::floor2::{DESCENTS_OPEN, FLOOR2_HOME, WAYS_DOWN};
@@ -81,6 +81,8 @@ async fn an_explorer_goes_down_to_the_second_floor_and_is_cast_back_an_hour_late
         "near the floor's home: {:?}",
         below.pos
     );
+    // Its master is cast out of the first floor, an hour before the second closes.
+    let left = pet_left_at(&mut state, bob, second, FLOOR2_HOME)?;
     state.run_tick(0.05).await;
 
     state.tick = cycle.start_tick + uo_ecsr::FLOOR1_EXPULSION_TICKS - 1;
@@ -95,6 +97,7 @@ async fn an_explorer_goes_down_to_the_second_floor_and_is_cast_back_an_hour_late
         "Bob is cast out"
     );
     assert_eq!(place(&state, ann)?.0, second, "Ann stays below");
+    assert_eq!(place(&state, left)?.0, second, "so does Bob's horse");
     state.run_tick(0.05).await;
     let (_, next) = state.world.active_cycle().ok_or("the next cycle")?;
     assert!(next.cycle_id > cycle.cycle_id);
@@ -104,12 +107,18 @@ async fn an_explorer_goes_down_to_the_second_floor_and_is_cast_back_an_hour_late
     );
 
     state.tick = cycle.start_tick + uo_ecsr::FLOOR2_EXPULSION_TICKS - 1;
+    let _ = sent(&mut rx);
     state.run_tick(0.05).await;
+    let feats = sent(&mut rx).into_iter().filter(|(session, packet)| {
+        *session == ANN && format!("{packet:?}").contains("You came back from the Labyrinth.")
+    });
+    assert_eq!(feats.count(), 1, "her first return, from the second floor");
     assert_eq!(
         place(&state, ann)?,
         (plaza_facet, blue_at),
         "three hours in, the second floor casts her back"
     );
+    assert_eq!(place(&state, left)?, (plaza_facet, blue_at));
     assert_eq!(state.world.floor_rule(second), None);
 
     state.tick = next.start_tick + uo_ecsr::DESCENT_OPENS_TICKS - 1;
@@ -165,24 +174,19 @@ fn every_arrival_on_the_second_floor_can_be_left_on_a_real_install() -> Result<(
     Ok(())
 }
 
-/// With a real install (`UO_DATA_DIR`), the ways down can be walked to from the first floor's
-/// home.
+/// The ways down can be walked to from the first floor's home.
 #[test]
-fn the_ways_down_can_be_walked_to_on_a_real_install() -> Result<(), String> {
+fn the_ways_down_can_be_walked_to() -> Result<(), String> {
     use crate::floor1::FLOOR1_HOME;
-    let Some(dir) = std::env::var_os("UO_DATA_DIR") else {
-        eprintln!("UO_DATA_DIR not set; skipping the ways down");
-        return Ok(());
-    };
-    let (terrain, _) =
-        crate::open_rafdonia(std::path::Path::new(&dir), 42).map_err(|e| e.to_string())?;
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
-    for way in WAYS_DOWN {
-        let ground = terrain.walk_height(floor, way.x, way.y, way.z);
-        assert_eq!(ground.map_err(|e| e.to_string())?, Some(way.z), "{way:?}");
-        let path = terrain.find_path(floor, FLOOR1_HOME, way, 10_000);
-        let path = path.map_err(|e| e.to_string())?;
-        assert!(path.is_some(), "a way to {way:?}");
+    for terrain in floor1_lands()? {
+        for way in WAYS_DOWN {
+            let ground = terrain.walk_height(floor, way.x, way.y, way.z);
+            assert_eq!(ground.map_err(|e| e.to_string())?, Some(way.z), "{way:?}");
+            let path = terrain.find_path(floor, FLOOR1_HOME, way, 10_000);
+            let path = path.map_err(|e| e.to_string())?;
+            assert!(path.is_some(), "a way to {way:?}");
+        }
     }
     Ok(())
 }

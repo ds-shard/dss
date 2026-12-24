@@ -11,10 +11,13 @@ mod essences;
 mod exchange;
 mod explorers;
 mod expulsion;
+mod feats;
 mod filling;
 mod floor1;
+mod floor1_shape;
 mod floor2;
 mod fragment;
+mod grapple;
 mod healing;
 mod hurry;
 mod inn_temple;
@@ -22,11 +25,14 @@ mod items;
 mod knockout;
 mod labyrinth;
 mod law;
+mod leap_and_taunt;
+mod live_map;
 mod lodes;
 mod metal_tiers;
 mod miasma;
 mod minds;
 mod movement;
+mod noise;
 mod packs;
 mod persistence;
 mod pets;
@@ -38,6 +44,7 @@ mod rescue;
 mod rift;
 mod session;
 mod sky;
+mod stables;
 mod status;
 mod taxes;
 mod trade;
@@ -634,6 +641,19 @@ fn tiny_terrain() -> Result<Arc<ClientData>, String> {
 
 /// [`tiny_terrain`] with static tiles `(id < 32, flags, quality)` set in its tile data.
 fn tiny_terrain_with(statics: &[(usize, u64, u8)]) -> Result<Arc<ClientData>, String> {
+    tiny_terrain_of(statics, |_, _| 0)
+}
+
+/// [`tiny_terrain`] with a ridge along x = 12, from north to south, which nobody sees over.
+fn ridge_terrain() -> Result<Arc<ClientData>, String> {
+    tiny_terrain_of(&[], |x, _| if x == 12 { 60 } else { 0 })
+}
+
+/// [`tiny_terrain_with`], and the ground as high as `height` says at each `(x, y)`.
+fn tiny_terrain_of(
+    statics: &[(usize, u64, u8)],
+    height: impl Fn(usize, usize) -> u8,
+) -> Result<Arc<ClientData>, String> {
     const W: usize = 64;
     const H: usize = 64;
     // tiledata.mul, 7.0.9.0+ layout: 512 land groups of 32 x 30 bytes, one item group.
@@ -664,7 +684,7 @@ fn tiny_terrain_with(statics: &[(usize, u64, u8)]) -> Result<Arc<ClientData>, St
                     let (x, y) = (bx * 8 + cx, by * 8 + cy);
                     let id: u16 = if (x, y) == (11, 10) { 1 } else { 3 };
                     map.extend_from_slice(&id.to_le_bytes());
-                    map.push(0);
+                    map.push(height(x, y));
                 }
             }
         }
@@ -1030,4 +1050,46 @@ async fn sell(
         .write_all(&bytes)
         .await
         .map_err(|e| e.to_string())
+}
+
+/// The first floor as two seeds dig it (`floor1::map`), on tile data where only void, walls and
+/// rubble stand in the way and everything past them stacks, as ore does; and, with a real install
+/// (`UO_DATA_DIR`), as a shard on Rafdonia opens it.
+fn floor1_lands() -> Result<Vec<Arc<ClientData>>, String> {
+    const IMPASSABLE: u64 = 0x40;
+    const STACKABLE: u64 = 0x800;
+    const VOID: u16 = 2;
+    let mut tiledata = Vec::new();
+    for id in 0..0x4000_u16 {
+        if id % 32 == 0 {
+            tiledata.extend_from_slice(&[0; 4]);
+        }
+        let flags = if id == VOID { IMPASSABLE } else { 0 };
+        tiledata.extend_from_slice(&flags.to_le_bytes());
+        tiledata.extend_from_slice(&[0; 22]);
+    }
+    for id in 0..0x2000_u16 {
+        if id % 32 == 0 {
+            tiledata.extend_from_slice(&[0; 4]);
+        }
+        let solid = id < 0x1400;
+        let flags = if solid { IMPASSABLE } else { STACKABLE };
+        let mut entry = [0; 41];
+        entry[..8].copy_from_slice(&flags.to_le_bytes());
+        entry[20] = if solid { 20 } else { 0 }; // its height
+        tiledata.extend_from_slice(&entry);
+    }
+    let text = |err: &dyn std::fmt::Display| err.to_string();
+    let bare = ClientData::from_memory(&tiledata, Vec::new()).map_err(|e| text(&e))?;
+    let mut lands = Vec::new();
+    for seed in [42, 7] {
+        let floor = crate::floor1::map(seed).map_err(|e| text(&e))?;
+        let land = bare.with_land(Facet::Trammel, Arc::new(floor));
+        lands.push(Arc::new(land.map_err(|e| text(&e))?));
+    }
+    if let Some(dir) = std::env::var_os("UO_DATA_DIR") {
+        let opened = crate::open_rafdonia(std::path::Path::new(&dir), 42);
+        lands.push(opened.map_err(|e| text(&e))?.0);
+    }
+    Ok(lands)
 }

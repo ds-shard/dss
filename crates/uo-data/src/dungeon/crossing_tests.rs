@@ -1,6 +1,7 @@
 //! Tunnels that cross at different heights (#252): whatever the seed, the floor is built, has no
 //! cliff, and a player can walk every declared opening from one room to the other.
 #![allow(clippy::expect_used)]
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use uo_types::Facet;
@@ -12,13 +13,14 @@ use crate::dungeon::heights::steps_apart;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-const FLOOR_1_TOML: &str = include_str!("../../../../data/floors/floor1_crystal_cavern.toml");
+/// The first draft of floor 1, small enough to build many times.
+const FIVE_ROOMS_TOML: &str = include_str!("../../tests/data/five_rooms.toml");
 
-/// Floor 1's plan with its rooms at other heights, portals included.
-fn floor_1_at(heights: &[(&str, i8)]) -> Result<DungeonManifest, ManifestError> {
-    let mut manifest = DungeonManifest::from_toml(FLOOR_1_TOML)?;
+/// The five rooms at other heights, portals included.
+fn five_rooms_at(heights: &[(&str, i8)]) -> Result<DungeonManifest, ManifestError> {
+    let mut manifest = DungeonManifest::from_toml(FIVE_ROOMS_TOML)?;
     for &(name, z) in heights {
-        manifest.spaces.get_mut(name).expect("a room of floor 1").z = z;
+        manifest.spaces.get_mut(name).expect("one of the five").z = z;
         for slot in manifest.portal_slots.iter_mut().filter(|s| s.zone == name) {
             for candidate in &mut slot.candidates {
                 candidate[2] = i32::from(z);
@@ -190,7 +192,7 @@ fn nine_rooms(heights: [i8; 9], extras: u16) -> Result<DungeonManifest, Manifest
 /// the cliff was found.
 #[test]
 fn every_opening_is_walkable_when_rooms_lie_six_apart() -> TestResult {
-    let manifest = floor_1_at(&[
+    let manifest = five_rooms_at(&[
         ("north_goblins", 2),
         ("south_ghouls", -4),
         ("west_gnomes", -4),
@@ -206,18 +208,18 @@ fn every_opening_is_walkable_when_rooms_lie_six_apart() -> TestResult {
     Ok(())
 }
 
-/// The digest was taken from the generator as it was before it levelled tunnels: no height on
-/// floor 1 is more than a step from any other, so not one tile of it may move.
+/// The digest was taken from the generator as it was before it levelled tunnels: none of the
+/// five rooms lies more than a step above another, so not one tile may move.
 #[test]
-fn floor_1_is_generated_as_before() -> TestResult {
-    let manifest = DungeonManifest::from_toml(FLOOR_1_TOML)?;
-    assert_eq!(floor_1_digest(&manifest)?, 0x2900_0721_723a_9a15);
+fn the_five_rooms_are_generated_as_before() -> TestResult {
+    let manifest = DungeonManifest::from_toml(FIVE_ROOMS_TOML)?;
+    assert_eq!(floor_digest(&manifest)?, 0x2900_0721_723a_9a15);
     Ok(())
 }
 
-/// Digest of all that floor 1 gives the shard over many cycles: every block, opening, narrow
+/// Digest of all that a floor gives the shard over many cycles: every block, opening, narrow
 /// passage and portal.
-fn floor_1_digest(manifest: &DungeonManifest) -> Result<u64, Box<dyn std::error::Error>> {
+fn floor_digest(manifest: &DungeonManifest) -> Result<u64, Box<dyn std::error::Error>> {
     let blocks: Vec<BlockPos> = (0..64)
         .flat_map(|x| (0..64).map(move |y| BlockPos::new(x, y)))
         .collect();
@@ -341,6 +343,26 @@ fn refuses_a_climb_that_only_some_seeds_could_hold() {
         err,
         ManifestError::OpeningTooSteep { steps: 3, .. }
     ));
+}
+
+/// Rooms side by side have no tunnel to ramp between them. The walk from the hub checks only the
+/// steps to tiles that it has not reached yet, so it misses a cliff whose two sides it reaches at
+/// the same time.
+#[test]
+fn refuses_rooms_that_touch_at_heights_a_step_cannot_climb() -> TestResult {
+    let rooms = |z| {
+        let rooms = [(8, 8, 0), (20, 8, z), (32, 8, 0)];
+        floor(64, 12, &rooms, &[(0, 2, 3)], 0)
+    };
+    let err = rooms(3).expect_err("a drop of 3 between two rooms");
+    assert_eq!(
+        err.to_string(),
+        "spaces `r0` (z=0) and `r1` (z=3) touch, but a step climbs at most 2"
+    );
+    // Apart, or a step lower, they are fine.
+    synthesize(&rooms(2)?, 0, &CycleEchoSummary::default())?;
+    floor(64, 12, &[(8, 8, 0), (21, 21, 9)], &[], 0)?;
+    Ok(())
 }
 
 #[test]

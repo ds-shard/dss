@@ -33,10 +33,18 @@ impl EcsrWorld {
     }
 
     /// Strikes an authentic intact [`AuthoritySeal`] from `issuer` onto `document` and updates
-    /// `(document, IssuedBy, issuer)`.
+    /// `(document, IssuedBy, issuer)`. A document takes one seal: breaking it is how the law
+    /// marks a claim as used, and a new one would let it be used again.
+    ///
+    /// # Errors
+    /// [`EcsrError::AlreadySealed`] for a document with a seal, whole, broken or forged, or an
+    /// error if `issuer` or `document` is unknown.
     pub fn seal_document(&mut self, issuer: Serial, document: Serial) -> Result<(), EcsrError> {
         let issuer_id = self.lookup_id(issuer)?;
         let doc_id = self.require_item(document)?;
+        if self.authority_seal(document)?.is_some() {
+            return Err(EcsrError::AlreadySealed(document));
+        }
         self.set_component(
             document,
             doc_id,

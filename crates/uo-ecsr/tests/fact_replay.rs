@@ -646,6 +646,7 @@ fn step(
                         plaza: Facet::Felucca,
                         blue_at: tile(rng),
                         red_at: tile(rng),
+                        floor1_seed: 7,
                     };
                     w.start_labyrinth_cycle(start, now).is_ok()
                 }
@@ -719,8 +720,8 @@ fn step(
             ok
         }
         66 => {
-            // Physical verbs Phase A: Throw (item & mobile), Shove, Scrutinize (RFC-0041 §3).
-            match rng.below(3) {
+            // Physical verbs: Throw (item & mobile), Shove, Leap, Taunt, Grapple, Scrutinize (RFC-0041 §3).
+            match rng.below(7) {
                 0 => {
                     let target = if rng.below(2) == 0 { item } else { mobile2 };
                     let dest = match w.mobile_snapshot(mobile) {
@@ -747,6 +748,16 @@ fn step(
                     let dir = rng.pick(&DIRECTIONS);
                     w.shove_target(mobile, mobile2, dir).is_ok()
                 }
+                2 => {
+                    let ahead = rng.pick(&[0u16, 2, 3]);
+                    w.mobile_snapshot(mobile).is_ok_and(|me| {
+                        let to = Point3D::new(me.pos.x, me.pos.y.saturating_add(ahead), me.pos.z);
+                        w.leap(mobile, to).is_ok()
+                    })
+                }
+                3 => w.taunt(mobile, mobile2).is_ok(),
+                4 => w.grapple(mobile, mobile2).is_ok(),
+                5 => w.let_go(mobile).is_ok(),
                 _ => {
                     let target = if rng.below(2) == 0 { item } else { mobile2 };
                     let _ = w.scrutinize_target(mobile, target);
@@ -1719,6 +1730,39 @@ fn a_tamed_creature_follows_its_master_and_replays() {
 }
 
 #[test]
+fn a_named_horse_goes_into_a_stable_and_out_and_all_of_it_replays() {
+    let mut w = EcsrWorld::new();
+    w.set_fact_recording(true);
+    let start = w.snapshot();
+    let home = Point3D { x: 30, y: 30, z: 0 };
+    let mut spawn = |name: &str| {
+        w.spawn_mobile(name, None, Facet::Felucca, home, None)
+            .expect("spawn")
+    };
+    let (ann, keeper, horse) = (spawn("Ann"), spawn("Hugo"), spawn("a horse"));
+    let calm = Creature {
+        home,
+        range: 5,
+        temper: Temper::Calm,
+        damage: None,
+    };
+    w.set_creature(horse, calm).expect("a creature");
+    w.tame(horse, ann).expect("Ann tames the horse");
+    w.rename_pet(ann, horse, "Biscuit").expect("Ann names it");
+    w.stable_pet(ann, horse, keeper, 0, &[])
+        .expect("Hugo keeps it for nothing");
+    let stabled = replay(&start, &w.drain_facts());
+    assert_same_world(&w, &stabled, "stabled");
+    assert_eq!(stabled.stabled_by(horse), Some(keeper));
+
+    let start = w.snapshot();
+    w.claim_pet(ann, horse).expect("Ann takes it back");
+    let claimed = replay(&start, &w.drain_facts());
+    assert_same_world(&w, &claimed, "claimed");
+    assert_eq!(claimed.stabled_by(horse), None);
+}
+
+#[test]
 fn a_rider_mounts_its_horse_and_gets_off_and_both_replay() {
     let mut w = EcsrWorld::new();
     w.set_fact_recording(true);
@@ -1984,6 +2028,55 @@ fn body_scale_narrow_passage_and_physical_verbs_replay_identically() {
         item_report
     );
 
+    // A leap moves the leaper and tires it, never a giant into a narrow passage; a taunted
+    // creature turns on its taunter.
+    let before_leap = w.snapshot();
+    let goblin_at = w.mobile_snapshot(goblin).expect("goblin").pos;
+    let landing = Point3D::new(goblin_at.x, goblin_at.y + 3, goblin_at.z);
+    let rested = w.vitals_of(goblin).expect("vitals").stam;
+    w.leap(goblin, landing).expect("leap");
+    assert_eq!(w.mobile_snapshot(goblin).expect("goblin").pos, landing);
+    let tired = w.vitals_of(goblin).expect("vitals").stam;
+    assert_eq!(tired, rested - 3 * uo_ecsr::LEAP_STAMINA);
+    assert!(
+        w.leap(goblin, landing).is_err(),
+        "no leap onto its own tile"
+    );
+    let giant_at = w.mobile_snapshot(giant).expect("giant").pos;
+    let past = Point3D::new(giant_at.x + 3, giant_at.y, giant_at.z);
+    assert!(giant_at.way_to(past).contains(&(102, 100)), "the passage");
+    let over = w.leap(giant, past);
+    assert_eq!(
+        over,
+        Err(uo_ecsr::EcsrError::NarrowPassageBlocked(giant)),
+        "nor over a passage it does not fit"
+    );
+    let wolf = w
+        .spawn_mobile("a wolf", Some("Human"), Facet::Felucca, landing, None)
+        .expect("wolf");
+    let calm = Creature {
+        home: landing,
+        range: 0,
+        temper: Temper::Calm,
+        damage: None,
+    };
+    w.set_creature(wolf, calm).expect("creature");
+    w.taunt(goblin, wolf).expect("taunt");
+    assert_eq!(w.combatant(wolf), Some(goblin));
+    assert!(w.taunt(goblin, wolf).is_err(), "it is on him already");
+    // The giant takes hold of the wolf, and lets it go again.
+    let beside = w.mobile_snapshot(wolf).expect("wolf").pos;
+    w.set_mobile_position(giant, Facet::Felucca, beside)
+        .expect("beside the wolf");
+    w.grapple(giant, wolf).expect("grapple");
+    assert_eq!(w.holds(), [(wolf, giant)]);
+    let held = replay(&before_leap, &w.drain_facts());
+    assert_same_world(&w, &held, "after a leap, a taunt and a grapple");
+    let before_let_go = w.snapshot();
+    w.let_go(giant).expect("let go");
+    let freed = replay(&before_let_go, &w.drain_facts());
+    assert_same_world(&w, &freed, "after a hold ended");
+
     // Removing the NarrowPassage replays identically and unblocks movement into that tile.
     let before_remove = w.snapshot();
     w.remove_narrow_passage(passage).expect("remove passage");
@@ -2017,6 +2110,7 @@ fn rifts_open_close_and_leave_a_way_out_in_a_replay() {
         plaza,
         blue_at: at(101),
         red_at: at(102),
+        floor1_seed: 7,
     };
     w.start_labyrinth_cycle(cycle, 10).expect("cycle");
     let blue = w
@@ -2056,38 +2150,434 @@ fn rifts_open_close_and_leave_a_way_out_in_a_replay() {
     assert!(!w.contains(exit), "and the way out went");
 }
 
-/// Mutators this file does not call yet, though every one should be here (issue #320). A new
-/// mutator never joins the list: it joins the walk, or gets a test of its own. `take_new_marks`
-/// alone changes no world state.
-const NOT_REPLAYED_YET: [&str; 27] = [
-    "assess_annual_tax",
-    "craft",
-    "destroy_document",
-    "drop_item_on_stack",
-    "equip_item_as",
-    "gather",
-    "inspect_fragment_stone",
-    "join_collective",
-    "lift_part",
-    "pay_tax",
-    "pay_to_remove_essence",
-    "regenerate",
-    "repair_gear",
-    "scrub_terrain_marks",
-    "set_knows",
-    "set_material_props",
-    "set_mind",
-    "set_mirror_spirit",
-    "set_notoriety",
-    "set_opinion",
-    "set_owes",
-    "set_trades_with",
-    "set_vitals",
-    "take_new_marks",
-    "tire",
-    "trade",
-    "vendor_exchange",
-];
+/// Checks that the latest mutation emitted at least one fact and that both replaying from `start`
+/// and restoring from the current snapshot match `w`.
+fn check_step(
+    w: &mut EcsrWorld,
+    start: &uo_ecsr::WorldSnapshot,
+    facts: &mut Vec<Fact>,
+    what: &str,
+) {
+    let new = w.drain_facts();
+    assert!(!new.is_empty(), "{what} emitted no fact (invariant 3)");
+    facts.extend(new);
+    assert_same_world(w, &replay(start, facts), what);
+    assert_same_world(
+        w,
+        &EcsrWorld::from_snapshot(&w.snapshot()).expect("restore"),
+        what,
+    );
+}
+
+#[test]
+fn mobiles_vitals_notoriety_and_equip_replay() {
+    use uo_ecsr::Vitals;
+    use uo_types::Notoriety;
+
+    let mut w = EcsrWorld::new();
+    let at = Point3D::new(100, 100, 0);
+    let ann = w
+        .spawn_mobile("Ann", Some("Human"), Facet::Felucca, at, None)
+        .expect("ann");
+    let sword = w.spawn_item("Sword", None, Some(0x0F5E)).expect("sword");
+    let start = w.snapshot();
+    w.set_fact_recording(true);
+    let mut facts = Vec::new();
+
+    w.set_notoriety(ann, Notoriety::Criminal)
+        .expect("set notoriety");
+    check_step(&mut w, &start, &mut facts, "set_notoriety");
+
+    let max_vitals = Vitals {
+        hits: 100,
+        hits_max: 100,
+        stam: 80,
+        stam_max: 80,
+        mana: 50,
+        mana_max: 50,
+    };
+    w.set_vitals(ann, max_vitals).expect("set vitals");
+    check_step(&mut w, &start, &mut facts, "set_vitals");
+
+    w.tire(ann, 25).expect("tire");
+    check_step(&mut w, &start, &mut facts, "tire");
+
+    w.regenerate(ann, 0, 10, 0).expect("regenerate");
+    check_step(&mut w, &start, &mut facts, "regenerate");
+
+    w.equip_item_as(ann, sword, ann, Layer::OneHanded)
+        .expect("equip as");
+    check_step(&mut w, &start, &mut facts, "equip_item_as");
+}
+
+#[test]
+fn partial_lift_and_stack_drop_replay() {
+    let mut w = EcsrWorld::new();
+    let at = Point3D::new(100, 100, 0);
+    let ann = w
+        .spawn_mobile("Ann", Some("Human"), Facet::Felucca, at, None)
+        .expect("ann");
+    w.define_item_type("Gold", &[SnapshotComponent::Body(Body(0x0EED))])
+        .expect("define gold");
+    let stack = w
+        .spawn_ground_item("Gold", Facet::Felucca, at, 10, None)
+        .expect("gold stack");
+    let other = w
+        .spawn_ground_item("Gold", Facet::Felucca, Point3D::new(101, 100, 0), 5, None)
+        .expect("other stack");
+    let start = w.snapshot();
+    w.set_fact_recording(true);
+    let mut facts = Vec::new();
+
+    let (_origin, rest) = w.lift_part(ann, stack, Some(4)).expect("lift part");
+    assert!(rest.is_some());
+    check_step(&mut w, &start, &mut facts, "lift_part");
+
+    w.drop_item_on_stack(ann, stack, other)
+        .expect("drop on stack");
+    check_step(&mut w, &start, &mut facts, "drop_item_on_stack");
+}
+
+#[test]
+fn economy_gather_craft_trade_and_vendor_replay() {
+    use uo_ecsr::{ItemMade, NewStack, TradeSide, UnitsTaken};
+
+    let mut w = EcsrWorld::new();
+    let at = Point3D::new(100, 100, 0);
+    let ann = w
+        .spawn_mobile("Ann", Some("Human"), Facet::Felucca, at, None)
+        .expect("ann");
+    let bob = w
+        .spawn_mobile("Bob", Some("Human"), Facet::Felucca, at, None)
+        .expect("bob");
+    let vendor = w
+        .spawn_mobile("Vendor", Some("Human"), Facet::Felucca, at, None)
+        .expect("vendor");
+    let ann_pack = w
+        .spawn_worn(ann, "Ann's Pack", Layer::Backpack, 0x0E75, 0)
+        .expect("ann pack");
+    let bob_pack = w
+        .spawn_worn(bob, "Bob's Pack", Layer::Backpack, 0x0E75, 0)
+        .expect("bob pack");
+    w.define_item_type("Logs", &[SnapshotComponent::Body(Body(0x1BDD))])
+        .expect("logs");
+    w.define_item_type("Plank", &[SnapshotComponent::Body(Body(0x1BD7))])
+        .expect("plank");
+    w.define_item_type("Coin", &[SnapshotComponent::Body(Body(0x0EED))])
+        .expect("coin");
+    let bob_coins = w
+        .spawn_item_in("Coin", bob_pack, Point3D::new(60, 80, 0), 20, None)
+        .expect("bob coins");
+    let start = w.snapshot();
+    w.set_fact_recording(true);
+    let mut facts = Vec::new();
+
+    let logs = w
+        .gather(ann, "Logs", 6, ann_pack, None, Point3D::new(50, 50, 0))
+        .expect("gather");
+    check_step(&mut w, &start, &mut facts, "gather");
+
+    let made = ItemMade {
+        item_type: "Plank".to_string(),
+        amount: 2,
+        into: ann_pack,
+        joins: None,
+        at: Point3D::new(70, 80, 0),
+    };
+    let planks = w
+        .craft(
+            ann,
+            &[UnitsTaken {
+                pile: logs,
+                amount: 2,
+            }],
+            Some(&made),
+        )
+        .expect("craft")
+        .expect("crafted planks");
+    check_step(&mut w, &start, &mut facts, "craft");
+
+    w.trade(
+        &TradeSide {
+            mobile: ann,
+            pack: ann_pack,
+            gives: vec![planks],
+        },
+        &TradeSide {
+            mobile: bob,
+            pack: bob_pack,
+            gives: vec![bob_coins],
+        },
+    )
+    .expect("trade");
+    check_step(&mut w, &start, &mut facts, "trade");
+
+    w.vendor_exchange(
+        ann,
+        vendor,
+        &[UnitsTaken {
+            pile: bob_coins,
+            amount: 5,
+        }],
+        ann_pack,
+        &[NewStack {
+            item_type: "Plank".to_string(),
+            amount: 1,
+            at: Point3D::new(80, 80, 0),
+        }],
+    )
+    .expect("vendor exchange");
+    check_step(&mut w, &start, &mut facts, "vendor_exchange");
+}
+
+#[test]
+fn social_minds_mirror_and_documents_replay() {
+    use uo_ecsr::{Mind, MirrorPhase, MirrorSpirit};
+
+    let mut w = EcsrWorld::new();
+    let at = Point3D::new(100, 100, 0);
+    let ann = w
+        .spawn_mobile("Ann", Some("Human"), Facet::Felucca, at, None)
+        .expect("ann");
+    let bob = w
+        .spawn_mobile("Bob", Some("Human"), Facet::Felucca, at, None)
+        .expect("bob");
+    let guild = w
+        .spawn_collective("Merchants", "guild")
+        .expect("collective");
+    let doc = w
+        .issue_document(
+            ann,
+            None,
+            "Bond",
+            ClaimRecord {
+                subject: bob,
+                beneficiary: ann,
+                obligation_amount: 10,
+                claim_label: "Debt IOU: 10".to_string(),
+                revoked: false,
+            },
+            DocumentPlacement::Ground {
+                facet: Facet::Felucca,
+                pos: at,
+            },
+        )
+        .expect("issue doc");
+    let start = w.snapshot();
+    w.set_fact_recording(true);
+    let mut facts = Vec::new();
+
+    w.join_collective(ann, guild, CollectiveRole::Member)
+        .expect("join collective");
+    check_step(&mut w, &start, &mut facts, "join_collective");
+
+    w.set_knows(ann, bob).expect("set knows");
+    check_step(&mut w, &start, &mut facts, "set_knows");
+
+    w.set_opinion(ann, bob, 42).expect("set opinion");
+    check_step(&mut w, &start, &mut facts, "set_opinion");
+
+    w.set_owes(ann, bob, 15).expect("set owes");
+    check_step(&mut w, &start, &mut facts, "set_owes");
+
+    w.set_trades_with(ann, bob).expect("set trades with");
+    check_step(&mut w, &start, &mut facts, "set_trades_with");
+
+    w.set_mind(
+        ann,
+        Mind {
+            tier: MindTier::Notable,
+            plan_due_tick: 100,
+            last_wake_tick: 5,
+            budget_remaining: 3,
+            renown: 20,
+        },
+    )
+    .expect("set mind");
+    check_step(&mut w, &start, &mut facts, "set_mind");
+
+    w.set_mirror_spirit(
+        bob,
+        MirrorSpirit {
+            resonance: 300,
+            phase: MirrorPhase::Resonant,
+            material_facet: Facet::Felucca,
+            mirror_facet: Facet::Malas,
+            phase_hue: 0x0480,
+            anchor_strength: 500,
+        },
+    )
+    .expect("set mirror spirit");
+    check_step(&mut w, &start, &mut facts, "set_mirror_spirit");
+
+    w.destroy_document(ann, doc).expect("destroy document");
+    check_step(&mut w, &start, &mut facts, "destroy_document");
+}
+
+#[test]
+fn material_props_and_scrub_marks_replay() {
+    use uo_ecsr::{MarkKind, MaterialProps};
+
+    let mut w = EcsrWorld::new();
+    let here = Point3D::new(50, 50, 0);
+    let item = w.spawn_item("Ingot", None, Some(0x1BF2)).expect("item");
+    w.place_terrain_mark(Facet::Felucca, here, MarkKind::Scorch, 700, 1, 50)
+        .expect("scorch mark");
+    let start = w.snapshot();
+    w.set_fact_recording(true);
+    let mut facts = Vec::new();
+
+    w.set_material_props(
+        item,
+        MaterialProps {
+            flammability: 0,
+            conductivity: 850,
+            brittleness: 200,
+            buoyancy: 60,
+            porosity: 20,
+            thermal_resistance: 780,
+            max_integrity: 350,
+        },
+    )
+    .expect("set material props");
+    check_step(&mut w, &start, &mut facts, "set_material_props");
+
+    let scrubbed = w
+        .scrub_terrain_marks(Facet::Felucca, here, Some(MarkKind::Scorch))
+        .expect("scrub marks");
+    assert_eq!(scrubbed, 1);
+    check_step(&mut w, &start, &mut facts, "scrub_terrain_marks");
+}
+
+#[test]
+fn taxes_repairs_fragment_and_essence_removal_replay() {
+    use uo_ecsr::{
+        EssenceColor, EssenceProps, FragmentStone, MaterialProps, MaterialState, UnitsTaken,
+        repair_fee, temple_fee,
+    };
+
+    const STEEL: MaterialProps = MaterialProps {
+        flammability: 0,
+        conductivity: 850,
+        brittleness: 200,
+        buoyancy: 60,
+        porosity: 20,
+        thermal_resistance: 780,
+        max_integrity: 350,
+    };
+
+    let mut w = EcsrWorld::new();
+    let at = Point3D::new(100, 100, 0);
+    let ann = w
+        .spawn_mobile("Ann", Some("Human"), Facet::Felucca, at, None)
+        .expect("ann");
+    w.enlist_explorer(ann).expect("enlist");
+    let pack = w
+        .spawn_worn(ann, "Pack", Layer::Backpack, 0x0E75, 0)
+        .expect("pack");
+    let crown = w
+        .spawn_collective("the Crown of Rafdonia", "polity")
+        .expect("crown");
+    w.define_magic_stone("MagicStone_9", ("a magic stone", 0x0F10, 0, 0), 9)
+        .expect("stones");
+    let stones = w
+        .spawn_item_in("MagicStone_9", pack, Point3D::new(60, 80, 0), 400, None)
+        .expect("stone pile");
+    let sword = w.spawn_item("Sword", None, Some(0x0F5E)).expect("sword");
+    w.put_in_container(sword, pack).expect("pack sword");
+    w.set_material_props(sword, STEEL).expect("steel props");
+    w.set_material_state(
+        sword,
+        MaterialState {
+            integrity: 249,
+            ..MaterialState::for_props(&STEEL)
+        },
+    )
+    .expect("worn steel state");
+    let fragment = w
+        .spawn_item("Fragment", None, Some(0x1F19))
+        .expect("fragment");
+    w.put_in_container(fragment, pack).expect("pack fragment");
+    w.set_fragment_stone(
+        fragment,
+        FragmentStone {
+            charges: 3,
+            lookback_ticks: 6000,
+        },
+    )
+    .expect("set fragment");
+    w.define_essence(
+        "Essence_Goblin",
+        EssenceProps {
+            grade: 9,
+            color: EssenceColor::Green,
+            is_guardian: false,
+            passive_id: 1,
+            active_ids: [1, 0, 0, 0],
+            soul_cost: 2,
+        },
+        0x1F19,
+        0x0044,
+    )
+    .expect("define essence");
+    let essence = w
+        .spawn_essence_drop("Essence_Goblin", Facet::Felucca, at, 6000)
+        .expect("essence drop");
+    w.absorb_essence(ann, essence, 10).expect("absorb");
+
+    let start = w.snapshot();
+    w.set_fact_recording(true);
+    let mut facts = Vec::new();
+
+    w.assess_annual_tax(crown, ann, 250).expect("assess tax");
+    check_step(&mut w, &start, &mut facts, "assess_annual_tax");
+
+    w.pay_tax(
+        ann,
+        crown,
+        100,
+        &[UnitsTaken {
+            pile: stones,
+            amount: 100,
+        }],
+    )
+    .expect("pay tax");
+    check_step(&mut w, &start, &mut facts, "pay_tax");
+
+    let r_fee = repair_fee(350 - 249);
+    w.repair_gear(
+        ann,
+        sword,
+        r_fee,
+        &[UnitsTaken {
+            pile: stones,
+            amount: u16::try_from(r_fee).expect("fee fits u16"),
+        }],
+    )
+    .expect("repair gear");
+    check_step(&mut w, &start, &mut facts, "repair_gear");
+
+    w.inspect_fragment_stone(ann, fragment, 10, 50)
+        .expect("inspect fragment stone");
+    check_step(&mut w, &start, &mut facts, "inspect_fragment_stone");
+
+    let t_fee = temple_fee(0);
+    w.pay_to_remove_essence(
+        ann,
+        essence,
+        t_fee,
+        &[UnitsTaken {
+            pile: stones,
+            amount: u16::try_from(t_fee).expect("fee fits u16"),
+        }],
+    )
+    .expect("pay to remove essence");
+    check_step(&mut w, &start, &mut facts, "pay_to_remove_essence");
+}
+
+/// Mutators this file does not call. Only those that take the marks to show or to remove belong
+/// here, because they change no world state; every new mutator joins the walk or gets a test of its own (issue #320).
+const NOT_REPLAYED_YET: [&str; 2] = ["take_gone_marks", "take_new_marks"];
 
 /// The public methods of `EcsrWorld` that take it by `&mut`, read from the crate's source.
 fn mutators() -> BTreeSet<String> {

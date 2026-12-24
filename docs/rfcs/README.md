@@ -26,8 +26,8 @@ If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same
 | [0006](0006-design-pillars.md) | Design Pillars: Rhizomatic Simulation, Procedural Worlds & Legible AI | Accepted |
 | [0007](0007-autonomous-agent-swarm.md) | Autonomous Agent Swarm (Parallel Worktrees, Teams, Land) | Accepted |
 | [0008](0008-op-log-ledger.md) | Op-Log Ledger: Tick-Stamped Commands, Facts and Checkpoints | Accepted |
-| [0009](0009-terrain-cells-biomes.md) | Terrain Cells, Biomes, Marks and Tile Projection | Proposed |
-| [0010](0010-server-driven-ui-and-client-fork.md) | Server-Driven UI, Authoring Tools and the Shard Client Fork | Proposed |
+| [0009](0009-terrain-cells-biomes.md) | Terrain Cells, Biomes, Marks and Tile Projection | Accepted |
+| [0010](0010-server-driven-ui-and-client-fork.md) | Server-Driven UI, Authoring Tools and the Shard Client Fork | Accepted |
 | [0011](0011-confidence-gated-swarm-routing.md) | Confidence-Gated Routing of Flash Worker Swarms | Proposed |
 | [0012](0012-accounts-and-characters.md) | Accounts with Passwords and Characters That Stay in the World | Accepted |
 | [0013](0013-character-creation.md) | Character Creation, Slots and Deletion | Accepted |
@@ -35,7 +35,7 @@ If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same
 | [0015](0015-skills.md) | Skills: Starting Skills, the Skill Window, Locks and Gains of Skills and Stats | Accepted |
 | [0016](0016-names-paperdolls-status.md) | Names, Paperdolls and Status Bars | Accepted |
 | [0017](0017-shard-client.md) | The Shard Client: a ClassicUO Soft Fork Now, a Rust Client Next | Proposed |
-| [0018](0018-minds-off-the-tick.md) | Minds Off the Tick: Tiered AI Actors, Wake-Ups and Dense Relations | Proposed |
+| [0018](0018-minds-off-the-tick.md) | Minds Off the Tick: Tiered AI Actors, Wake-Ups and Dense Relations | Accepted |
 | [0019](0019-creatures-that-wander.md) | Creatures That Spawn and Wander | Accepted |
 | [0020](0020-reflexes.md) | Reflexes: Creatures That Notice Players | Accepted |
 | [0021](0021-items-on-the-ground.md) | Items on the Ground | Accepted |
@@ -62,3 +62,6 @@ If a PR alters behavior pinned by an RFC, the PR MUST update the RFC in the same
 | [0042](0042-the-only-client-is-dss-client.md) | The Only Client Is dss-client | Accepted |
 | [0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) | The Smith, the Temple, Trades, Falls and the Citadel's Way Out (pt-BR) | Accepted |
 | [0044](0044-tier-ore-in-veins-and-bodies.md) | Tier Ore in the Labyrinth's Veins and Bodies (pt-BR) | Accepted |
+| [0045](0045-labyrinth-floor-size-nests-and-exits.md) | The Size of Floors 1 and 2, the Cavern's Nests and the Way Out of the Labyrinth (pt-BR) | Accepted |
+| [0046](0046-original-skills-catalog.md) | Catálogo Próprio de Skills em 2 Camadas (262 Skills, GURPS + D&S + UO + KCDII + DCC + Abiotic Factor) (pt-BR) | Accepted |
+| [0047](0047-headless-client-core-and-dynamapper-renderer.md) | Core Headless em Rust (`anima-client`) e Integração de `UODynamapper` sem Descarte do `dss-client` (pt-BR) | Proposed |
