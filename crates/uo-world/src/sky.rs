@@ -8,7 +8,7 @@
 use uo_types::{Facet, Point3D};
 
 use crate::miasma;
-use crate::regions::{self, RegionKind};
+use crate::regions::{Region, RegionKind};
 use uo_ecsr::MobileSnapshot;
 use uo_net::SessionId;
 use uo_protocol::ServerPacket;
@@ -129,14 +129,20 @@ pub(crate) fn light_of_hour(hours: u8, minutes: u8) -> u8 {
     u8::try_from(level).unwrap_or(NIGHT_LIGHT)
 }
 
-/// The global light a player standing on `pos` of `facet` sees at `tick`: the fixed level
-/// when the shard keeps one, the dungeon's darkness inside a dungeon, the hour's light
-/// elsewhere.
-pub(crate) fn global_light(sky: SkyConfig, tick: u64, facet: Facet, pos: Point3D) -> u8 {
+/// The global light a player standing on `pos` of `facet`, in `region`, sees at `tick`: the
+/// fixed level when the shard keeps one, the dungeon's darkness inside a dungeon, the hour's
+/// light elsewhere.
+pub(crate) fn global_light(
+    sky: SkyConfig,
+    tick: u64,
+    facet: Facet,
+    pos: Point3D,
+    region: Option<&Region>,
+) -> u8 {
     if let Some(level) = sky.fixed_light {
         return level.min(MAX_LIGHT);
     }
-    if regions::at(facet, pos).is_some_and(|region| region.kind == RegionKind::Dungeon) {
+    if region.is_some_and(|region| region.kind == RegionKind::Dungeon) {
         return DUNGEON_LIGHT;
     }
     let (hours, minutes) = time_at(tick, facet, pos.x);
@@ -168,10 +174,10 @@ impl ShardState {
     /// miasma's grey (RFC-0033 §1), unless it was the last level that client got.
     pub(crate) async fn send_light(&mut self, session: SessionId, snapshot: &MobileSnapshot) {
         let grey = self.note_miasma(session, snapshot).await;
-        let level = miasma::dim(
-            global_light(self.config.sky, self.tick, snapshot.facet, snapshot.pos),
-            grey,
-        );
+        let (facet, pos) = (snapshot.facet, snapshot.pos);
+        let region = self.region(facet, pos);
+        let light = global_light(self.config.sky, self.tick, facet, pos, region);
+        let level = miasma::dim(light, grey);
         let Some(state) = self.sessions.get_mut(&session) else {
             return;
         };
@@ -226,20 +232,21 @@ mod tests {
     #[test]
     fn dungeons_are_dark_and_a_fixed_light_wins() {
         let sky = SkyConfig::default();
-        assert_eq!(global_light(sky, 0, Facet::Felucca, BIRTH), DAY_LIGHT);
+        let light = |sky, tick, pos| {
+            let region = crate::regions::at(Facet::Felucca, pos);
+            global_light(sky, tick, Facet::Felucca, pos, region)
+        };
+        assert_eq!(light(sky, 0, BIRTH), DAY_LIGHT);
         let midnight = TICKS_PER_UO_MINUTE * (24 * 60 - 8 * 60 - u64::from(BIRTH.x / 16));
         assert_eq!(time_at(midnight, Facet::Felucca, BIRTH.x), (0, 0));
-        assert_eq!(
-            global_light(sky, midnight, Facet::Felucca, BIRTH),
-            NIGHT_LIGHT
-        );
+        assert_eq!(light(sky, midnight, BIRTH), NIGHT_LIGHT);
         let despise = Point3D::new(5500, 600, 0);
-        assert_eq!(global_light(sky, 0, Facet::Felucca, despise), DUNGEON_LIGHT);
+        assert_eq!(light(sky, 0, despise), DUNGEON_LIGHT);
         let fixed = SkyConfig {
             fixed_light: Some(40),
             ..sky
         };
-        assert_eq!(global_light(fixed, 0, Facet::Felucca, despise), MAX_LIGHT);
+        assert_eq!(light(fixed, 0, despise), MAX_LIGHT);
     }
 
     #[test]

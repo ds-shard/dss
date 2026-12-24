@@ -4,7 +4,7 @@
 
 * **Amends:** [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §2.2 (do 1º andar só se sai descendo ou na expulsão) e §3.3 (as criaturas nascem em ninhos, não em volta de um ponto), [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §1 (a Caverna de Cristal tem 2048×2048 tiles, não 512×512)
 
-* **Owner:** `uo-data` (`data/floors/`, síntese), `uo-world` (`floor1.rs`: onde as criaturas nascem; portais)
+* **Owner:** `uo-data` (`data/floors/`, síntese), `uo-world` (`cavern.rs`: os lugares; `floor1.rs`: as criaturas; portais)
 
 * **Depends on:** RFC-0019 (criaturas que nascem e vagam), RFC-0033 (Rafdonia e Labirinto), RFC-0040 (manifesto dos andares)
 
@@ -34,6 +34,7 @@ Elas vão da **floresta** ao **deserto**. As duas do meio, o tamanho do andar e 
 * **Nada nasce** nas quatro chegadas dos cantos, nas galerias e lagos de cristal, no Salão do Monumento ou nos túneis. As criaturas ainda podem vagar e perseguir até lá.
 * **Quando:** no início do ciclo, como manda a [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §5. Cada criatura surge num tile sorteado do seu ninho, e a que morre não volta até o ciclo seguinte.
 * **Quantas (como o resto do RFC-0033 §3.3):** 80 goblins, 60 gnomos, 48 ghouls e 40 lobos-lâmina, divididos por igual entre os ninhos da espécie. Com o Deathfiend são 229, cerca de um quinto dos 1.100 móbiles que o RFC-0018 prevê para o shard.
+* **Quem chega** pela praça surge num dos quatro cantos, perto de um dos 16 pontos de chegada do manifesto. O ponto é sorteado por ciclo e por pessoa, e um grupo tem um sorteio só: companheiros chegam juntos, mesmo que um entre pelo Azul e outro pelo Vermelho. O sorteio do grupo é o do líder, na hora de entrar no portal.
 * **O Deathfiend é um só** e nasce num dos quatro ninhos grandes da borda, sorteado a cada ciclo. Saber em qual ele está é informação que se descobre, se vende ou se esconde.
 
 ### 4. Do 1º andar só se sai para baixo
@@ -57,6 +58,7 @@ Felucca, Trammel, Ilshenar, Malas e os outros não existem no jogo: ele terá um
 ## Consequences
 
 * Do canto noroeste ao Monumento são cerca de 6 min correndo, e o Vermelho, 50 min depois, encontra um andar grande o bastante para não cair em cima dos pioneiros.
+* Limpar o andar rende cerca de 600 Pedras Mágicas, seis vezes mais que antes dos ninhos. O imposto (250), o Templo (100, 200, 400…) e a oferenda da fenda (200) ficaram como estavam, então pesam menos.
 * Quem desce não volta para vender o saque: carregar peso e guardar suprimentos até a expulsão do 2º andar (`x + 3h00`) viram decisão.
 * A checagem de conectividade da síntese passou a consultar um índice de retângulos por área. O resultado é idêntico (`SYNTH_SCHEMA_VERSION` não muda), e a síntese do andar leva cerca de 25 ms em release.
 
@@ -69,6 +71,6 @@ Felucca, Trammel, Ilshenar, Malas e os outros não existem no jogo: ele terá um
 ## Rollout
 
 1. Manifesto de 2048×2048 com 25 câmaras, 40 passagens e as chegadas nos cantos: feito com este RFC.
-2. Montar o andar sintetizado na faceta 1, no shard e nos arquivos que `--export-maps` escreve para o cliente, e pôr chegadas, monumento, descidas, os veios do RFC-0044 e a cidadela nele: todos estão hoje em lugares do mapa emprestado. O shard ainda não usa o manifesto.
-3. Trocar `FLOOR1_HOME` pelos ninhos do §3 em `floor1.rs`. Depende do passo 2.
+2. O andar sintetizado na faceta 1, no shard e nos arquivos que `--export-maps` escreve para o cliente, com o monumento, as chegadas, as descidas, os veios do RFC-0044 e as criaturas no Salão do Monumento, e a cidadela à parte: feito (`floor1::map`). Num shard que joga o Labirinto, as portas, cidades, músicas e o clima fixo de Britannia não existem. A caverna é uma só por semente do shard, igual em todos os ciclos, porque nada envia chão novo ao cliente ainda; mudá-la a cada ciclo é a issue #204. Um mundo salvo antes disto no meio de um ciclo guarda as posições do mapa antigo: quem estava no 1º andar acorda no vazio, e o monumento e as descidas ficam fora de alcance até a expulsão daquele ciclo (no máximo 2 h). O ciclo seguinte põe tudo no lugar novo.
+3. As chegadas nos quatro cantos, os ninhos do §3 e os veios pela caverna: feito (`cavern.rs`, que lê os lugares do manifesto). As duas descidas continuam no Salão do Monumento: quantas são e onde ficam é pergunta para o dono (#328), e o manifesto já tem lugares para elas nos ninhos grandes.
 4. Recusar no `uo-ecsr` um portal `Descent` cujo destino não seja um andar do Labirinto (invariante 3). As descidas existem desde o #331 (`floor2.rs`) e só levam ao 2º andar.

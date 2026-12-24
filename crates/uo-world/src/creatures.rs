@@ -475,7 +475,8 @@ fn flee_goals(
 
 /// The commands that take `step.mobile` one step towards `step.direction`: a turn first when
 /// it faces elsewhere (a [`GameCommand::Move`] only turns a mobile that faces another way),
-/// then the step, running when it flees.
+/// then the step, running when it flees. Whoever is held (RFC-0041 §3) only turns, so that the
+/// log does not fill with steps that are refused.
 pub(crate) fn step_commands(world: &EcsrWorld, step: Step) -> Vec<GameCommand> {
     let Step {
         mobile,
@@ -488,6 +489,8 @@ pub(crate) fn step_commands(world: &EcsrWorld, step: Step) -> Vec<GameCommand> {
         running,
     };
     match world.mobile_snapshot(mobile) {
+        Ok(snapshot) if snapshot.held && snapshot.direction == direction => Vec::new(),
+        Ok(snapshot) if snapshot.held => vec![step],
         Ok(snapshot) if snapshot.direction != direction => vec![step.clone(), step],
         _ => vec![step],
     }

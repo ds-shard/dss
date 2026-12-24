@@ -194,6 +194,11 @@ pub const fn mount_item(body: u16) -> Option<u16> {
 #[derive(Component, Debug, Default, Clone, Copy)]
 pub struct RiddenBy;
 
+/// Exclusive holding relationship: `(Held, GrappledBy, Grappler)` marks a mobile another one
+/// holds where it stands (RFC-0041 §3).
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct GrappledBy;
+
 /// Symmetric cross-realm entanglement relationship: `(EntityA, EntangledWith, EntityB)`.
 #[derive(Component, Debug, Default, Clone, Copy)]
 pub struct EntangledWith;

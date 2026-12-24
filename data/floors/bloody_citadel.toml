@@ -1,0 +1,26 @@
+# The Bloody Citadel, where a rift of floor 1 leads (RFC-0033 §3.3): one hall, apart from the
+# floor on the same facet. Its size and shape are provisional, like the rest of the rift.
+
+floor_id = "bloody_citadel"
+reset_mode = "cyclic_regeneration"
+dimensions = [64, 64]
+
+[spaces.castellan_hall]
+x = 8
+y = 8
+z = 0
+width = 48
+height = 48
+stamp = "castellan_hall_v1"
+base_light = 12
+acoustics_permille = 800
+base_miasma = 0
+
+[corridors]
+branching_density_permille = 0
+min_width = 3
+max_width = 5
+narrow_width = 2
+narrow_passage_ratio_permille = 0
+shortcut_count = 0
+trap_density_permille = 0

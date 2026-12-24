@@ -128,11 +128,12 @@ impl ShardState {
             .into_iter()
             .chain(
                 doors::in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE)
+                    .filter(|_| self.is_britannia())
                     .map(doors::serial_of),
             )
             .chain(
                 moongates::in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE)
-                    .filter(|_| self.britannia_travels())
+                    .filter(|_| self.is_britannia())
                     .map(moongates::Gate::serial),
             )
             .collect()
@@ -389,7 +390,10 @@ pub(crate) const fn mobile_flags(snapshot: &MobileSnapshot) -> u8 {
     } else {
         MobileFlags::EMPTY
     };
-    flags.with_hidden(snapshot.hidden).to_wire()
+    flags
+        .with_hidden(snapshot.hidden)
+        .with_frozen(snapshot.held)
+        .to_wire()
 }
 
 /// The color of a name shown over a mobile (ModernUO `Notoriety.Hues`).

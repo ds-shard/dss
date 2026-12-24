@@ -111,17 +111,24 @@ const HEADINGS: [(i32, i32); 16] = [
 
 /// The weather a player standing on `pos` of `facet` is under at `tick`, if any. Dungeons are
 /// dry; where fronts overlap, the fixed fronts come first, then the storms in order.
-pub(crate) fn at(tick: u64, facet: Facet, pos: Point3D) -> Option<Weather> {
-    if !matches!(facet, Facet::Felucca | Facet::Trammel) {
-        return None;
-    }
-    if regions::at(facet, pos).is_some_and(|region| region.kind == RegionKind::Dungeon) {
+///
+/// Off `britannia` only the island has a sky, facet 0: storms cross it, but the fixed fronts and
+/// the dungeons are places of Britannia's, and the first floor is a cavern.
+pub(crate) fn at(tick: u64, facet: Facet, pos: Point3D, britannia: bool) -> Option<Weather> {
+    let dungeon =
+        || regions::at(facet, pos).is_some_and(|region| region.kind == RegionKind::Dungeon);
+    let open = match facet {
+        Facet::Felucca => !britannia || !dungeon(),
+        Facet::Trammel => britannia && !dungeon(),
+        _ => false,
+    };
+    if !open {
         return None;
     }
     let step = tick / STAGE_TICKS;
     let (x, y) = (pos.x, pos.y);
     for (index, front) in (0u64..).zip(&FIXED) {
-        if front.area.iter().any(|area| area.contains(x, y)) {
+        if britannia && front.area.iter().any(|area| area.contains(x, y)) {
             let dice = Dice::new(facet, index, step);
             if let Some(weather) = dice.weather(
                 front.temperature,
@@ -270,7 +277,7 @@ impl ShardState {
     /// under none and its client last got some.
     pub(crate) async fn send_weather(&mut self, session: SessionId, snapshot: &MobileSnapshot) {
         let now = if self.config.sky.weather {
-            at(self.tick, snapshot.facet, snapshot.pos)
+            at(self.tick, snapshot.facet, snapshot.pos, self.is_britannia())
         } else {
             None
         };
@@ -298,7 +305,9 @@ impl ShardState {
     /// from the last music its client got (ModernUO `Region.OnRegionChange`). Walking out of a
     /// region with music into one without lets the tune play out.
     pub(crate) async fn send_music(&mut self, session: SessionId, snapshot: &MobileSnapshot) {
-        let music = regions::at(snapshot.facet, snapshot.pos).and_then(|region| region.music);
+        let music = self
+            .region(snapshot.facet, snapshot.pos)
+            .and_then(|region| region.music);
         let Some(state) = self.sessions.get_mut(&session) else {
             return;
         };
@@ -322,8 +331,22 @@ mod tests {
     /// Every step of a few days of weather on `pos`.
     fn days(facet: Facet, pos: Point3D) -> Vec<Option<Weather>> {
         (0..STAGES * 50)
-            .map(|step| at(step * STAGE_TICKS, facet, pos))
+            .map(|step| at(step * STAGE_TICKS, facet, pos, true))
             .collect()
+    }
+
+    /// Rafdonia lies on facet 0 and the first floor on facet 1 (RFC-0045 §5).
+    #[test]
+    fn off_britannia_storms_cross_the_island_only() {
+        let rains = |facet, pos| {
+            (0..STAGES * 200).any(|step| at(step * STAGE_TICKS, facet, pos, false).is_some())
+        };
+        let plaza = Point3D::new(3584, 2048, 0);
+        assert!(rains(Facet::Felucca, plaza));
+        assert!(!rains(Facet::Trammel, Point3D::new(1300, 1100, 0)));
+        // Ice Island always has a front of its own, so a dry step there is a step without it.
+        let dry = |step| at(step * STAGE_TICKS, Facet::Felucca, ICE_ISLAND, false).is_none();
+        assert!((0..STAGES * 50).any(dry));
     }
 
     #[test]
@@ -347,11 +370,12 @@ mod tests {
 
     #[test]
     fn weather_holds_still_within_a_stage_and_is_the_same_every_run() {
-        let a = at(STAGE_TICKS * 7, Facet::Felucca, ICE_ISLAND);
+        let a = at(STAGE_TICKS * 7, Facet::Felucca, ICE_ISLAND, true);
         let b = at(
             STAGE_TICKS * 7 + STAGE_TICKS - 1,
             Facet::Felucca,
             ICE_ISLAND,
+            true,
         );
         assert_eq!(a, b);
         assert_eq!(
