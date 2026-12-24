@@ -1,36 +1,23 @@
-//! The Labyrinth's second floor (RFC-0033 §2.2): the first floor's ways down, where whoever
-//! takes one arrives, and the floor's own expulsion three hours into the cycle, an hour after
-//! the first floor's.
+//! The Labyrinth's second floor (RFC-0033 §2.2): the first floor's ways down, and the floor's
+//! own expulsion three hours into the cycle, an hour after the first floor's. Its land and its
+//! places are in `wilds.rs` (RFC-0045 §2).
 //!
-//! **Every place here is provisional**, like the first floor's (RFC-0033 §3.3): until it has a
-//! map of its own, the second floor borrows a spot of its facet's client map (Ilshenar).
 //! The floor has no creatures yet. Nothing here is saved: the ways down are logged commands
 //! (`StandDescent`), and the expulsion follows from the floor's rule.
 
 use uo_ecsr::{GameCommand, PortalKind};
-use uo_types::{Facet, Point3D, Serial};
+use uo_types::{Facet, Serial};
 
-use crate::floor1::FLOOR1_HOME;
 use crate::state::ShardState;
-
-/// The floor-2 tile explorers arrive around: by the Compassion moongate of Ilshenar's client
-/// map.
-pub(crate) const FLOOR2_HOME: Point3D = Point3D::new(1215, 467, -13);
-
-/// Where the ways down stand on the first floor: towards two opposite corners of the Monument
-/// Hall, on two of the four places its plan keeps for portals, 32 steps from its middle.
-pub(crate) const WAYS_DOWN: [Point3D; 2] = [
-    Point3D::new(FLOOR1_HOME.x + 32, FLOOR1_HOME.y - 32, FLOOR1_HOME.z),
-    Point3D::new(FLOOR1_HOME.x - 32, FLOOR1_HOME.y + 32, FLOOR1_HOME.z),
-];
+use crate::wilds;
 
 /// What a player hears on the first floor when the ways down open.
 pub(crate) const DESCENTS_OPEN: &str = "The ways down to the second floor open.";
 
 impl ShardState {
-    /// Stands the running cycle's ways down on the first floor.
-    pub(crate) fn stand_descents(&mut self) {
-        for at in WAYS_DOWN {
+    /// Stands the ways down of the cycle that started at `start_tick` on the first floor.
+    pub(crate) fn stand_descents(&mut self, start_tick: u64) {
+        for at in wilds::ways_down(start_tick) {
             // The command fails with no cycle or off the floor; neither changes anything.
             let _ = self.apply_command(GameCommand::StandDescent { at });
         }

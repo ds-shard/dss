@@ -191,7 +191,8 @@ pub(crate) fn nearest(at: Point3D) -> Option<Chamber> {
     })
 }
 
-fn drawn<T>(places: &[T], seed: u64) -> Option<&T> {
+/// The one of `places` that `seed` draws.
+pub(crate) fn drawn<T>(places: &[T], seed: u64) -> Option<&T> {
     let nth = seed.checked_rem(places.len() as u64)?;
     places.get(usize::try_from(nth).ok()?)
 }

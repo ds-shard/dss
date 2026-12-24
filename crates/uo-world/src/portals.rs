@@ -14,11 +14,11 @@ use uo_types::{Facet, Point3D, Serial};
 use crate::cavern;
 use crate::creatures::mix;
 use crate::floor1::FLOOR1_HOME;
-use crate::floor2::FLOOR2_HOME;
 use crate::rift::{CITADEL, CITADEL_SPREAD};
 use crate::state::ShardState;
+use crate::wilds;
 
-/// How far from the floor-1 home a player arrives (`random_arrival`), in tiles.
+/// How far from the landing drawn for it a player arrives (`random_arrival`), in tiles.
 pub(crate) const ARRIVAL_SPREAD: u16 = 8;
 /// How many tiles are tried for one the player can stand on.
 const ARRIVAL_DRAWS: u64 = 32;
@@ -45,8 +45,8 @@ impl Leaving {
 
 impl ShardState {
     /// Whether this world is Britannia, with its towns, doors, public moongates and teleporters
-    /// where ModernUO puts them. A shard that plays the Labyrinth has land of its own, where they would
-    /// stand in the open; the second floor only borrows its ground (RFC-0045 §5).
+    /// where ModernUO puts them. A shard that plays the Labyrinth has land of its own, where they
+    /// would stand in the open.
     pub(crate) fn is_britannia(&self) -> bool {
         self.config.labyrinth.is_none()
     }
@@ -89,8 +89,8 @@ impl ShardState {
             self.clear_floor1().await;
             // Before the veins, which keep off a tile with an item on it.
             self.ensure_monument();
-            self.stand_descents();
             if let Some((_, cycle)) = self.world.active_cycle() {
+                self.stand_descents(cycle.start_tick);
                 self.raise_floor1(&cycle).await;
             }
             for (gate, _) in self.world.portal_gates() {
@@ -108,7 +108,7 @@ impl ShardState {
     }
 
     /// A player's accepted step onto an open portal: it goes down to the first floor, near its
-    /// home, from there down to the second, through a rift into the Bloody Citadel, or out of
+    /// home, from there down to the second, in the region that way leads to, through a rift into the Bloody Citadel, or out of
     /// it by the monument. Returns
     /// whether it went. One who steps onto the outer end of the citadel's way out hears that it
     /// leads nowhere from there (RFC-0043 §6).
@@ -138,16 +138,20 @@ impl ShardState {
         let rift = gate.kind == PortalKind::Rift;
         let way_out = gate.kind == PortalKind::RiftExit;
         let down = gate.kind == PortalKind::Descent;
+        let cycle = self.world.active_cycle();
+        let start_tick = cycle.map_or(0, |(_, cycle)| cycle.start_tick);
+        let leader = self.parties.group_of(serial);
         let dest_pos = if rift {
             self.arrival(serial, gate.target_facet, CITADEL, CITADEL_SPREAD)
         } else if way_out {
             FLOOR1_HOME
         } else if down {
-            self.arrival(serial, gate.target_facet, FLOOR2_HOME, ARRIVAL_SPREAD)
+            let Some(home) = wilds::landing(snapshot.pos, start_tick, leader) else {
+                return false;
+            };
+            self.arrival(serial, gate.target_facet, home, ARRIVAL_SPREAD)
         } else {
-            let cycle = self.world.active_cycle();
-            let start_tick = cycle.map_or(0, |(_, cycle)| cycle.start_tick);
-            let home = self.landing(start_tick, self.parties.group_of(serial));
+            let home = self.landing(start_tick, leader);
             self.arrival(serial, gate.target_facet, home, ARRIVAL_SPREAD)
         };
         let from = Some((snapshot.facet, snapshot.pos));

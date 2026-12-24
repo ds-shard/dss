@@ -486,7 +486,7 @@ async fn every_arrival_on_the_first_floor_can_be_left() -> Result<(), String> {
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
     let plan = cavern::plan().map_err(|e| e.to_string())?;
     let (mut state, _rx, ann, bob) = plaza().await?;
-    for terrain in floor1_lands()? {
+    for terrain in floor_lands()? {
         state.config.terrain = Some(Arc::clone(&terrain));
         let mut tried = [0; 2];
         for leader in 0..200 {
@@ -532,7 +532,7 @@ async fn every_arrival_on_the_first_floor_can_be_left() -> Result<(), String> {
 async fn no_arrival_on_the_first_floor_is_cut_off() -> Result<(), String> {
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
     let (mut state, _rx, _, _) = plaza().await?;
-    for terrain in floor1_lands()? {
+    for terrain in floor_lands()? {
         let mut walked = std::collections::BTreeSet::from([(FLOOR1_HOME.x, FLOOR1_HOME.y)]);
         let mut ends = vec![FLOOR1_HOME];
         while let Some(from) = ends.pop() {
@@ -619,7 +619,7 @@ async fn a_party_arrives_together_and_the_others_anywhere() -> Result<(), String
 fn the_citadel_can_be_walked_but_not_left() -> Result<(), String> {
     use crate::rift::{CITADEL, CITADEL_SPREAD, EXITS, MONUMENT_AT, RIFT_AT};
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
-    for terrain in floor1_lands()? {
+    for terrain in floor_lands()? {
         let way = |from: Point3D, to: Point3D| {
             let path = terrain.find_path(floor, from, to, 20_000);
             path.map(|way| way.is_some()).map_err(|e| e.to_string())

@@ -393,7 +393,7 @@ async fn every_creature_rises_in_a_nest_of_its_own() -> Result<(), String> {
         ("a ghoul", "ghoul_brood"),
         ("a blade wolf", "bladewolf_pack"),
     ];
-    for terrain in floor1_lands()? {
+    for terrain in floor_lands()? {
         let (mut state, _rx, ..) = plaza().await?;
         let mut lairs = std::collections::BTreeSet::new();
         for _ in 0..3 {
@@ -571,7 +571,7 @@ async fn ghouls_rise_where_the_last_cycle_lost_explorers() -> Result<(), String>
 fn every_chamber_of_an_echo_has_floor_in_its_middle() -> Result<(), String> {
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
     assert_eq!(crate::floor1::echo_rules().len(), cavern::lodes().len());
-    for land in floor1_lands()? {
+    for land in floor_lands()? {
         for chamber in cavern::lodes() {
             let at = chamber.middle;
             let top = land.top_z(floor, at.x, at.y).map_err(|e| e.to_string())?;
