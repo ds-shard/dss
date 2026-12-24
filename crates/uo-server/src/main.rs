@@ -1119,9 +1119,8 @@ fn print_usage() {
     println!("        --flat                Run a flat world: ignore the data_dir of the config,");
     println!("                              and the land it sets on it");
     println!("        --rafdonia <seed>     Grow the island of Rafdonia from <seed> as facet 0");
-    println!(
-        "                              (RFC-0033), on the tiledata, Trammel and Ilshenar maps of --data-dir"
-    );
+    println!("                              and the Labyrinth's first floor as facet 1, on");
+    println!("                              the tiledata and Ilshenar map of --data-dir");
     println!("        --map-edits <dir>     Lay the map edits of GUO's editor (a world project)");
     println!("                              over that land; clients need its --export-maps");
     println!("        --db-path <file>      SQLite world database: loaded at boot, autosaved,");

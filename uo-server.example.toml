@@ -14,11 +14,11 @@ port = 2593
 # data_dir = "../UO-Data/Ultima Online Classic"
 
 # Rafdonia (RFC-0033 §1): grow the island from this seed as facet 0, in place of Felucca's map,
-# on the tiledata, Trammel and Ilshenar maps of data_dir (the Labyrinth's first two floors play
-# on those two). New characters are born on its Dimensional Plaza; the grey miasma round its coast dims the light of whoever walks in. Without a [[creatures]] or
+# and the Labyrinth's first floor as facet 1, on the tiledata and Ilshenar map of data_dir (the
+# second floor plays on that one). New characters are born on its Dimensional Plaza; the grey miasma round its coast dims the light of whoever walks in. Without a [[creatures]] or
 # [[guarded]] key the island starts with no creatures and no guards (the built-in ones belong
-# to Britain). `--rafdonia <seed>` on the command line does the same. A client shows open sea
-# there until it has the island's map files, which `uo-server --export-maps <dir>` writes
+# to Britain). `--rafdonia <seed>` on the command line does the same. A client shows other land
+# in both until it has their map files, which `uo-server --export-maps <dir>` writes
 # ("Play Rafdonia with a client" in README.md).
 # rafdonia_seed = 24301
 

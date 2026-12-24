@@ -120,24 +120,13 @@ async fn a_miner_digs_a_vein_smelts_its_ore_and_forges_with_it() -> Result<(), S
     Ok(())
 }
 
-/// With a real install (`UO_DATA_DIR`), the same on the floor's map, where ore stacks.
+/// The same on the floor's own map; with a real install (`UO_DATA_DIR`), ore stacks there.
 #[tokio::test]
-async fn a_miner_digs_a_vein_on_a_real_install() -> Result<(), String> {
-    let Some(terrain) = installed()? else {
-        return Ok(());
-    };
-    dig_smelt_and_forge(Some(terrain)).await.map(|_| ())
-}
-
-/// The map of a real install, when `UO_DATA_DIR` points at one.
-fn installed() -> Result<Option<Arc<ClientData>>, String> {
-    let Some(dir) = std::env::var_os("UO_DATA_DIR") else {
-        eprintln!("UO_DATA_DIR not set; skipping the veins' ground");
-        return Ok(None);
-    };
-    let opened = crate::open_rafdonia(std::path::Path::new(&dir), 42);
-    let (terrain, _) = opened.map_err(|e| e.to_string())?;
-    Ok(Some(terrain))
+async fn a_miner_digs_a_vein_on_the_floors_map() -> Result<(), String> {
+    for terrain in floor1_lands()? {
+        dig_smelt_and_forge(Some(terrain)).await?;
+    }
+    Ok(())
 }
 
 /// Ann goes below as a cycle starts, digs a whole steel vein, smelts the ore, forges a
@@ -467,12 +456,22 @@ async fn the_bodies_of_the_labyrinth_hold_ore_that_stacks_with_what_is_dug() -> 
     Ok(())
 }
 
-/// With a real install (`UO_DATA_DIR`), every vein of a cycle finds a tile that can be walked to
-/// from the floor's home, and its rock shows as the client's tile data draws it: anyone may walk
-/// over it, it is no stack, and a click on it asks for its name.
+/// Every vein of a cycle finds a tile that can be walked to from the floor's home.
 #[test]
-fn every_vein_lies_within_a_walk_on_a_real_install() -> Result<(), String> {
-    let Some(terrain) = installed()? else {
+fn every_vein_lies_within_a_walk() -> Result<(), String> {
+    for terrain in floor1_lands()? {
+        veins_lie_within_a_walk(&terrain)?;
+    }
+    Ok(())
+}
+
+/// With a real install (`UO_DATA_DIR`), a vein's rock shows as the client's tile data draws it:
+/// anyone may walk over it, it is no stack, and a click on it asks for its name.
+#[test]
+fn a_veins_rock_is_no_wall_on_a_real_install() -> Result<(), String> {
+    let lands = floor1_lands()?;
+    let Some(terrain) = lands.get(1) else {
+        eprintln!("UO_DATA_DIR not set; skipping the veins' rock");
         return Ok(());
     };
     let rock = terrain.tiledata().static_tile(VEIN_GRAPHIC);
@@ -481,6 +480,10 @@ fn every_vein_lies_within_a_walk_on_a_real_install() -> Result<(), String> {
     for flag in [TileFlags::IMPASSABLE, TileFlags::STACKABLE] {
         assert!(!rock.flags.contains(flag), "{flag:?}");
     }
+    Ok(())
+}
+
+fn veins_lie_within_a_walk(terrain: &Arc<ClientData>) -> Result<(), String> {
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
     let (world, tick) = build_world(None, None, None).map_err(|e| e.to_string())?;
     let (tx, _rx) = mpsc::channel(8);

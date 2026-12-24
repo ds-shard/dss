@@ -450,7 +450,7 @@ impl ShardState {
     pub(crate) fn door_in_the_way(&self, me: &MobileSnapshot, dest: Point3D) -> bool {
         let way = me.pos.way_to(dest);
         doors::in_range(me.facet, me.pos, LEAP_RANGE[1])
-            .filter(|&door| !self.doors.is_open(door))
+            .filter(|&door| self.is_britannia() && !self.doors.is_open(door))
             .map(|door| doors::DOORS[door].at)
             .any(|at| way.contains(&(at.x, at.y)) && at.z.abs_diff(me.pos.z) < doors::HEIGHT)
     }
@@ -484,7 +484,7 @@ impl ShardState {
             self.reveal(actor).await;
             return;
         }
-        if self.britannia_travels()
+        if self.is_britannia()
             && let Some(teleporter) = teleporters::at(landed.facet, landed.pos)
         {
             self.take_teleporter(session, actor, teleporter, in_view_before, items_before)

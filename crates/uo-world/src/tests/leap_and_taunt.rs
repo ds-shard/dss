@@ -168,6 +168,8 @@ async fn a_leap_onto_a_portal_goes_down_and_one_out_of_hiding_is_seen() -> Resul
 #[tokio::test]
 async fn nobody_leaps_through_a_closed_door() -> Result<(), String> {
     let (mut state, mut rx, ann, _bob) = plaza().await?;
+    // Only Britannia has doors.
+    state.config.labyrinth = None;
     let door_at = Point3D::new(1411, 1621, 30);
     let door = crate::doors::in_range(Facet::Felucca, door_at, 0)
         .find(|&i| crate::doors::DOORS[i].at == door_at)

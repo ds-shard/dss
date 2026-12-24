@@ -49,7 +49,7 @@ async fn music_and_weather_reach_a_player() -> Result<(), String> {
         let shard = spawn_shard(cfg).await.map_err(|e| e.to_string())?;
         let (reader, entry) = login_entry(shard.local_addr, "Frost", "pw", ver).await?;
         let expected = weather
-            .then(|| crate::weather::at(0, Facet::Felucca, ice_island))
+            .then(|| crate::weather::at(0, Facet::Felucca, ice_island, true))
             .flatten()
             .map(|w| (w.kind, w.density, w.temperature));
         assert!(
