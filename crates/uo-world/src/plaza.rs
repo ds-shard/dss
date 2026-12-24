@@ -55,12 +55,13 @@ const WEAPONS: [(&str, u32); 16] = [
     ("Saw", 15),
 ];
 
-/// What the apothecary sells.
-const SUPPLIES: [(&str, u32); 6] = [
+/// What the apothecary sells, with the alchemist's tool beside the potions.
+const SUPPLIES: [(&str, u32); 7] = [
     (crate::uses::BANDAGE_TYPE, 5),
     HEAL_POTION,
     ("RefreshPotion", 15),
     ("CurePotion", 15),
+    (crate::alchemy::MORTAR, 8),
     ("BreadLoaf", 6),
     ("CookedBird", 17),
 ];

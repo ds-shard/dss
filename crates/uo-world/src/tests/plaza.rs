@@ -90,6 +90,10 @@ async fn every_ware_exists_and_does_what_its_shop_says() -> Result<(), String> {
                 "Goran the weaponsmith" => {
                     assert!(tool || weapons::weapon_of(graphic).is_some(), "{name}");
                 }
+                "Nadia the apothecary" if name == crate::alchemy::MORTAR => {
+                    let craft = crate::crafting::Craft::of_tool(graphic);
+                    assert_eq!(craft, Some(crate::crafting::Craft::Alchemy));
+                }
                 _ => {}
             }
         }
@@ -212,9 +216,13 @@ async fn the_stones_of_an_expedition_buy_what_the_next_one_needs() -> Result<(),
     };
     let mut left = 400;
     for (at, wanted, cost) in [
-        ((-6, 3), ["ringmail tunic", "helmet"], 121 + 31),
-        ((0, 4), ["mace", "smith's hammer"], 28 + 21),
-        ((6, 3), ["clean bandage", "heal potion"], 5 + 30),
+        ((-6, 3), &["ringmail tunic", "helmet"][..], 121 + 31),
+        ((0, 4), &["mace", "smith's hammer"], 28 + 21),
+        (
+            (6, 3),
+            &["clean bandage", "heal potion", "mortar and pestle"],
+            5 + 30 + 8,
+        ),
     ] {
         let _ = sent(&mut rx);
         go_and_say(&mut state, ann, at, "buy").await?;
@@ -251,6 +259,7 @@ async fn the_stones_of_an_expedition_buy_what_the_next_one_needs() -> Result<(),
         "SmithHammer",
         "Bandage",
         "HealPotion",
+        "MortarPestle",
     ] {
         assert!(carried.iter().any(|t| t == bought), "{bought}: {carried:?}");
     }
