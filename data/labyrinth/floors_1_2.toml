@@ -401,6 +401,7 @@ dex = 80
 int = 30
 damage = [6, 14]
 poison = "regular"
+skills = { wrestling = 70.0, tactics = 70.0 }
 essence = "Essence_GoblinSwordsman_Green"
 loot = [
   { type = "MagicStone", min = 3, max = 6 },
@@ -422,6 +423,7 @@ str = 160
 dex = 45
 int = 30
 damage = [9, 16]
+skills = { wrestling = 75.0, tactics = 80.0 }
 essence = "Essence_Hobgoblin_Red"
 loot = [
   { type = "MagicStone", min = 6, max = 10 },
@@ -445,6 +447,7 @@ str = 100
 dex = 70
 int = 30
 damage = [7, 13]
+skills = { wrestling = 75.0, tactics = 65.0 }
 essence = "Essence_DireBladeWolf_White"
 loot = [
   { type = "MagicStone", min = 4, max = 7 },
@@ -467,6 +470,7 @@ str = 140
 dex = 60
 int = 30
 damage = [10, 18]
+skills = { wrestling = 80.0, tactics = 75.0 }
 essence = "Essence_Sabertooth_Yellow"
 loot = [
   { type = "MagicStone", min = 7, max = 12 },
@@ -490,6 +494,7 @@ str = 70
 dex = 60
 int = 20
 damage = [6, 13]
+skills = { wrestling = 65.0, tactics = 65.0 }
 essence = "Essence_SkeletonWarrior_White"
 loot = [
   { type = "MagicStone", min = 3, max = 6 },
@@ -512,6 +517,7 @@ str = 100
 dex = 45
 int = 15
 damage = [8, 15]
+skills = { wrestling = 70.0, tactics = 70.0 }
 essence = "Essence_ElderGhoul_Black"
 loot = [
   { type = "MagicStone", min = 5, max = 8 },
@@ -535,6 +541,7 @@ str = 60
 dex = 90
 int = 40
 damage = [5, 11]
+skills = { wrestling = 65.0, tactics = 60.0 }
 essence = "Essence_Kobold_Green"
 loot = [
   { type = "MagicStone", min = 3, max = 5 },
@@ -556,6 +563,7 @@ str = 180
 dex = 35
 int = 10
 damage = [12, 20]
+skills = { wrestling = 80.0, tactics = 80.0 }
 essence = "Essence_StoneGolem_Blue"
 loot = [
   { type = "MagicStone", min = 8, max = 14 },
@@ -580,6 +588,7 @@ str = 250
 dex = 90
 int = 60
 damage = [20, 34]
+skills = { wrestling = 100.0, tactics = 100.0 }
 essence = "Essence_Dullahan_Black"
 loot = [
   { type = "MagicStone", min = 120, max = 180 },
