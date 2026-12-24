@@ -9,9 +9,7 @@ use crate::command::CommandRules;
 use crate::config::LabyrinthPlaza;
 use crate::floor1::{FLOOR1_HOME, MAGIC_STONE};
 use crate::replay::replay;
-use crate::rift::{
-    CITADEL, GUARDIAN, GUARDIAN_ESSENCE, GUARDIAN_MITHRIL, KNIGHT, MONUMENT_AT, RIFT_AT,
-};
+use crate::rift::{CITADEL, GUARDIAN, GUARDIAN_ESSENCE, KNIGHT, MONUMENT_AT, RIFT_AT};
 
 #[tokio::test]
 async fn an_offering_opens_the_citadel_and_its_guardian_closes_it() -> Result<(), String> {
@@ -152,8 +150,18 @@ async fn an_offering_opens_the_citadel_and_its_guardian_closes_it() -> Result<()
         .filter(|stack| stack.item_type.as_deref() == Some("MithrilOre"))
         .map(|stack| stack.amount)
         .sum();
+    // The catalog's mithril line for the Castellan (2 to 4, Clara's).
+    let line = crate::catalog::catalog()
+        .creatures_of(1, crate::catalog::Place::Citadel)
+        .find(|creature| creature.name() == GUARDIAN)
+        .and_then(|guardian| {
+            guardian
+                .loot()
+                .iter()
+                .find(|line| line.item_type == "MithrilOre")
+        });
     assert!(
-        (GUARDIAN_MITHRIL[0]..=GUARDIAN_MITHRIL[1]).contains(&mithril),
+        line.is_some_and(|line| (line.min..=line.max).contains(&mithril)),
         "the Castellan's corpse holds its mithril ore, {mithril}"
     );
     assert!(
