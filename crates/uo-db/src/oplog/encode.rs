@@ -268,12 +268,16 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
             mobile,
             skill,
             lock,
-        } => serde_json::to_vec(&SetSkillLockJson {
-            mobile: mobile.to_string(),
-            skill: *skill,
-            lock: lock.to_wire(),
-            result,
-        }),
+        } => {
+            let (id, skill) = skill_keys(*skill);
+            serde_json::to_vec(&SetSkillLockJson {
+                mobile: mobile.to_string(),
+                id,
+                skill,
+                lock: lock.to_wire(),
+                result,
+            })
+        }
         GameCommand::SpawnCreature {
             name,
             body,
@@ -376,25 +380,33 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
             skill,
             amount,
             lower,
-        } => serde_json::to_vec(&GainSkillJson {
-            mobile: mobile.to_string(),
-            skill: *skill,
-            amount: *amount,
-            lower: *lower,
-            result,
-        }),
+        } => {
+            let (id, skill) = skill_keys(*skill);
+            serde_json::to_vec(&GainSkillJson {
+                mobile: mobile.to_string(),
+                id,
+                skill,
+                amount: *amount,
+                lower: *lower,
+                result,
+            })
+        }
         GameCommand::DecaySkill {
             mobile,
             skill,
             amount,
             floor,
-        } => serde_json::to_vec(&DecaySkillJson {
-            mobile: mobile.to_string(),
-            skill: *skill,
-            amount: *amount,
-            floor: *floor,
-            result,
-        }),
+        } => {
+            let (id, skill) = skill_keys(*skill);
+            serde_json::to_vec(&DecaySkillJson {
+                mobile: mobile.to_string(),
+                id,
+                skill,
+                amount: *amount,
+                floor: *floor,
+                result,
+            })
+        }
         GameCommand::SetStatLock { mobile, stat, lock } => serde_json::to_vec(&SetStatLockJson {
             mobile: mobile.to_string(),
             stat: stat.to_wire(),
