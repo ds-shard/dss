@@ -18,11 +18,15 @@ use uo_protocol::{EffectKind, LiftRejectReason, ServerPacket, VisualEffect};
 use uo_types::{Point3D, Serial};
 
 use crate::combat::retaliation;
+use crate::physical_verbs::in_sight;
 use crate::state::ShardState;
 
 /// Brief wind-up ticks before an essence active lands: 0.2 s at 20 Hz, interruptible by
 /// `Shove`, `Throw`, or damage via [`ShardState::interrupt_execution`].
 pub(crate) const ESSENCE_CAST_WINDUP_TICKS: u64 = 4;
+
+/// What a caster reads when something stands between it and its target.
+const NO_SIGHT: &str = "You cannot see your target.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct PendingCast {
@@ -277,6 +281,12 @@ impl ShardState {
                 }
             }
         };
+        if let Some(target) = target
+            && !self.has_sight_of(explorer, target)
+        {
+            self.tell_mobile(explorer, NO_SIGHT).await;
+            return;
+        }
         self.reveal(explorer).await;
         if let Ok(caster) = self.world.mobile_snapshot(explorer) {
             self.show_essence_glow(&caster).await;
@@ -291,6 +301,12 @@ impl ShardState {
             },
         );
         let _ = session;
+    }
+
+    /// Whether nothing stands between `caster` and `target`, on the same map.
+    fn has_sight_of(&self, caster: Serial, target: Serial) -> bool {
+        let terrain = self.config.terrain.as_deref();
+        in_sight(&self.world, terrain, caster, target).is_ok()
     }
 
     /// Cancels an in-flight essence cast wind-up on `caster` (called from `interrupt_execution`
@@ -340,6 +356,15 @@ impl ShardState {
         let Ok(caster_before) = self.world.mobile_snapshot(explorer) else {
             return;
         };
+        // It got behind something during the wind-up: nothing leaves the caster, and there was
+        // no attack.
+        if let Some(target) = cast.target
+            && self.world.contains(target)
+            && !self.has_sight_of(explorer, target)
+        {
+            self.tell_mobile(explorer, NO_SIGHT).await;
+            return;
+        }
         let props = self.world.essence_props(cast.essence);
         let caster_hits_before = self.world.vitals_of(explorer).map(|v| v.hits).unwrap_or(0);
         let caster_stam_before = self.world.vitals_of(explorer).map(|v| v.stam).unwrap_or(0);

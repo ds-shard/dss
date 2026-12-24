@@ -362,11 +362,13 @@ pub(crate) fn startled_by(
 /// the player it goes for: when `mover` is a living player, every aggressive creature within
 /// [`AGGRO_RANGE`] that has no combatant; when it is an aggressive creature with no combatant,
 /// itself and the nearest living player in that range (lowest serial on a tie). `is_player`
-/// tells players from the other mobiles. A ghost or a player knocked out provokes nobody.
+/// tells players from the other mobiles, and `sees` who has nothing in the way of whom: a
+/// creature goes for nobody behind a wall. A ghost or a player knocked out provokes nobody.
 pub(crate) fn provoked_by(
     world: &EcsrWorld,
     mover: Serial,
     is_player: impl Fn(Serial) -> bool,
+    sees: impl Fn(Serial, Serial) -> bool,
 ) -> Vec<(Serial, Serial)> {
     let Ok(snapshot) = world.mobile_snapshot(mover) else {
         return Vec::new();
@@ -389,18 +391,23 @@ pub(crate) fn provoked_by(
         if !prey(mover) {
             return Vec::new();
         }
-        near.filter(|&other| idle_aggressive(other))
+        near.filter(|&other| idle_aggressive(other) && sees(other, mover))
             .map(|creature| (creature, mover))
             .collect()
     } else if idle_aggressive(mover) {
-        near.filter(|&other| prey(other))
+        let mut players: Vec<(u16, Serial)> = near
+            .filter(|&other| prey(other))
             .filter_map(|player| {
                 let pos = world.mobile_snapshot(player).ok()?.pos;
                 Some((pos.chebyshev_distance(snapshot.pos), player))
             })
-            .min()
-            .map(|(_, player)| vec![(mover, player)])
-            .unwrap_or_default()
+            .collect();
+        players.sort_unstable();
+        let nearest = players.into_iter().find(|&(_, player)| sees(mover, player));
+        nearest
+            .map(|(_, player)| (mover, player))
+            .into_iter()
+            .collect()
     } else {
         Vec::new()
     }
@@ -1109,21 +1116,24 @@ mod tests {
         let players = [ann, bo, far];
         let is_player = |serial| players.contains(&serial);
 
-        assert_eq!(provoked_by(&world, ann, is_player), vec![(skeleton, ann)]);
-        assert!(provoked_by(&world, far, is_player).is_empty());
         assert_eq!(
-            provoked_by(&world, skeleton, is_player),
+            provoked_by(&world, ann, is_player, |_, _| true),
+            vec![(skeleton, ann)]
+        );
+        assert!(provoked_by(&world, far, is_player, |_, _| true).is_empty());
+        assert_eq!(
+            provoked_by(&world, skeleton, is_player, |_, _| true),
             vec![(skeleton, bo)],
             "an aggressive creature that moves goes for the nearest player"
         );
-        assert!(provoked_by(&world, timid, is_player).is_empty());
+        assert!(provoked_by(&world, timid, is_player, |_, _| true).is_empty());
 
         world
             .knock_out(bo, None, 0, 900)
             .map_err(|e| e.to_string())?;
-        assert!(provoked_by(&world, bo, is_player).is_empty());
+        assert!(provoked_by(&world, bo, is_player, |_, _| true).is_empty());
         assert_eq!(
-            provoked_by(&world, skeleton, is_player),
+            provoked_by(&world, skeleton, is_player, |_, _| true),
             vec![(skeleton, ann)],
             "someone knocked out is passed over"
         );
@@ -1131,11 +1141,11 @@ mod tests {
 
         world.kill(bo).map_err(|e| e.to_string())?;
         assert!(
-            provoked_by(&world, bo, is_player).is_empty(),
+            provoked_by(&world, bo, is_player, |_, _| true).is_empty(),
             "a ghost provokes nobody"
         );
         assert_eq!(
-            provoked_by(&world, skeleton, is_player),
+            provoked_by(&world, skeleton, is_player, |_, _| true),
             vec![(skeleton, ann)],
             "and is never picked"
         );
@@ -1144,7 +1154,7 @@ mod tests {
             .set_combatant(skeleton, Some(ann))
             .map_err(|e| e.to_string())?;
         assert!(
-            provoked_by(&world, ann, is_player).is_empty(),
+            provoked_by(&world, ann, is_player, |_, _| true).is_empty(),
             "a creature already fighting is not provoked again"
         );
         Ok(())
@@ -1172,8 +1182,8 @@ mod tests {
             world.tame(mobile, ann).map_err(|e| e.to_string())?;
         }
         let is_player = |serial| serial == ann;
-        assert!(provoked_by(&world, ann, is_player).is_empty());
-        assert!(provoked_by(&world, wolf, is_player).is_empty());
+        assert!(provoked_by(&world, ann, is_player, |_, _| true).is_empty());
+        assert!(provoked_by(&world, wolf, is_player, |_, _| true).is_empty());
         assert!(startled_by(&world, ann, is_player).is_empty());
         assert!(startled_by(&world, rabbit, is_player).is_empty());
 
