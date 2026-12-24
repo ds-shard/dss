@@ -1015,7 +1015,7 @@ async fn the_fallen_hear_why_they_do_nothing() -> Result<(), String> {
         keywords: Vec::new(),
         text: text.to_string(),
     };
-    let skill = |skill: u16| ClientPacket::TextCommand {
+    let skill = |skill: u8| ClientPacket::TextCommand {
         kind: uo_protocol::TEXT_COMMAND_USE_SKILL,
         text: format!("{skill} 0"),
     };
@@ -1055,8 +1055,8 @@ async fn the_fallen_hear_why_they_do_nothing() -> Result<(), String> {
     for packet in [
         lift.clone(),
         raw(0x9F, &[&[0, 15], &bob_id, &[0, 1], &bread_id, &[0, 1]]),
-        skill(crate::hiding::HIDING),
-        skill(crate::taming::ANIMAL_TAMING),
+        skill(classic(crate::hiding::HIDING)),
+        skill(classic(crate::taming::ANIMAL_TAMING)),
         click(bread),
         click(horse),
         click(crate::doors::serial_of(0)),

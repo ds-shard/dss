@@ -5,7 +5,7 @@ use tracing::{debug, warn};
 use uo_ecsr::{GameCommand, SkillValue, Stats};
 use uo_net::SessionId;
 use uo_protocol::{ServerPacket, SkillEntry, StatusDetails, StatusRequest};
-use uo_types::{SKILL_CAP, SKILL_COUNT, STAT_CAP, Serial, SkillLock, Stat};
+use uo_types::{SKILL_CAP, SKILL_COUNT, STAT_CAP, Serial, SkillLock, Stat, skill_ids};
 
 use crate::skills_catalog::SkillCatalog;
 use crate::state::ShardState;
@@ -40,17 +40,18 @@ impl ShardState {
                 && let Some(&session) = self.serial_to_session.get(&mobile)
             {
                 let after = self.world.skills_of(mobile).unwrap_or_default();
-                let legacy_count = u16::try_from(SKILL_COUNT).unwrap_or(58);
-                for id in 0..legacy_count {
+                let moved = after
+                    .iter()
+                    .chain(before.iter())
+                    .map(|(id, _)| id)
+                    .collect::<std::collections::BTreeSet<_>>();
+                for id in moved {
                     let now = after.get(id);
-                    if before.get(id) != now {
-                        self.send_packet(
-                            session,
-                            ServerPacket::SkillUpdate {
-                                skill: skill_entry(id, now),
-                            },
-                        )
-                        .await;
+                    if before.get(id) != now
+                        && let Some(entry) = skill_entry(id, now, gains::effective_in(&after, id))
+                    {
+                        self.send_packet(session, ServerPacket::SkillUpdate { skill: entry })
+                            .await;
                     }
                 }
             }
@@ -69,7 +70,8 @@ impl ShardState {
     }
 
     /// Periodic mastery decay check for online players (RFC-0046). Emits logged
-    /// [`GameCommand::DecaySkill`] commands and sends legacy `0x3A` deltas for ids `< 58`.
+    /// [`GameCommand::DecaySkill`] commands and sends `0x3A` deltas for the skills that stand
+    /// for a classic one (RFC-0046).
     pub(crate) async fn run_skill_decay(&mut self) {
         if self.tick == 0 || !self.tick.is_multiple_of(gains::SKILL_DECAY_CHECK_INTERVAL) {
             return;
@@ -91,24 +93,24 @@ impl ShardState {
                     _ => continue,
                 };
                 if self.apply_command(command).is_ok()
-                    && usize::from(skill) < SKILL_COUNT
                     && let Some(&session) = self.serial_to_session.get(&mobile)
                     && let Ok(skills) = self.world.skills_of(mobile)
-                {
-                    self.send_packet(
-                        session,
-                        ServerPacket::SkillUpdate {
-                            skill: skill_entry(skill, skills.get(skill)),
-                        },
+                    && let Some(entry) = skill_entry(
+                        skill,
+                        skills.get(skill),
+                        gains::effective_in(&skills, skill),
                     )
-                    .await;
+                {
+                    self.send_packet(session, ServerPacket::SkillUpdate { skill: entry })
+                        .await;
                 }
             }
         }
     }
 
     /// `0x34`: the client asks for a mobile's status or skills. Only the player's own skills
-    /// are answered, with the full `0x3A` list (RFC-0015).
+    /// are answered, with the full `0x3A` list (RFC-0015) of the classic skills, each showing
+    /// the catalog skill it stands for (RFC-0046).
     pub(crate) async fn handle_status_request(
         &mut self,
         session: SessionId,
@@ -132,9 +134,21 @@ impl ShardState {
         let Ok(skills) = self.world.skills_of(own) else {
             return;
         };
-        let legacy_count = u16::try_from(SKILL_COUNT).unwrap_or(58);
-        let skills = (0..legacy_count)
-            .map(|id| skill_entry(id, skills.get(id)))
+        // Every classic skill, each with the catalog skill it stands for, or at `0.0` when the
+        // catalog has none for it.
+        let skills = (0..SKILL_COUNT)
+            .filter_map(|classic| u8::try_from(classic).ok())
+            .map(|classic| {
+                let id = skill_ids::from_legacy(classic);
+                let value = id.map(|id| skills.get(id)).unwrap_or_default();
+                SkillEntry {
+                    id: u16::from(classic),
+                    value: id.map_or(0, |id| gains::effective_in(&skills, id)),
+                    base: value.base,
+                    lock: value.lock,
+                    cap: SKILL_CAP,
+                }
+            })
             .collect();
         self.send_packet(session, ServerPacket::SkillList { skills })
             .await;
@@ -274,13 +288,14 @@ impl ShardState {
         let Some(&mobile) = self.session_to_serial.get(&session) else {
             return;
         };
-        if SkillCatalog::embedded().get(skill).is_none() {
+        // The window names the classic skills; each stands for a catalog skill (RFC-0046).
+        let Some(skill) = u8::try_from(skill).ok().and_then(skill_ids::from_legacy) else {
             warn!(
                 ?session,
                 skill, "0x3A lock change for an unknown skill ignored"
             );
             return;
-        }
+        };
         if self
             .apply_command(GameCommand::SetSkillLock {
                 mobile,
@@ -291,19 +306,14 @@ impl ShardState {
         {
             return;
         }
-        if usize::from(skill) >= SKILL_COUNT {
-            return;
-        }
         let Ok(skills) = self.world.skills_of(mobile) else {
             return;
         };
-        self.send_packet(
-            session,
-            ServerPacket::SkillUpdate {
-                skill: skill_entry(skill, skills.get(skill)),
-            },
-        )
-        .await;
+        let effective = gains::effective_in(&skills, skill);
+        if let Some(entry) = skill_entry(skill, skills.get(skill), effective) {
+            self.send_packet(session, ServerPacket::SkillUpdate { skill: entry })
+                .await;
+        }
     }
 }
 
@@ -364,13 +374,15 @@ pub(crate) const fn has_paperdoll(body: u16) -> bool {
     matches!(body, 0x0190 | 0x0191 | 0x025D | 0x025E | 0x029A | 0x029B)
 }
 
-/// One skill as the client's skill window shows it: no modifiers yet, so the value is the base.
-pub(crate) fn skill_entry(id: u16, value: SkillValue) -> SkillEntry {
-    SkillEntry {
-        id,
-        value: value.base,
+/// Catalog skill `id` as the client's skill window shows it, under the classic skill it stands
+/// for, if any (RFC-0046): its base, and as its value the `effective` one, which the catalog's
+/// defaults may raise above the base.
+pub(crate) fn skill_entry(id: u16, value: SkillValue, effective: u16) -> Option<SkillEntry> {
+    skill_ids::to_legacy(id).map(|classic| SkillEntry {
+        id: u16::from(classic),
+        value: effective,
         base: value.base,
         lock: value.lock,
         cap: SKILL_CAP,
-    }
+    })
 }
