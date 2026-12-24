@@ -648,10 +648,13 @@ fn command_payloads_keep_their_pinned_json_shape() -> Result<(), DbError> {
         })
         .collect();
     db.append_tick(1, &entries)?;
-    for (id, case) in (1..).zip(&cases) {
+    for (row, case) in (1_i64..).zip(&cases) {
+        let id = row.unsigned_abs();
         let kind: i64 = db
             .conn
-            .query_row("SELECT kind FROM ops WHERE id = ?1", [id], |row| row.get(0))?;
+            .query_row("SELECT kind FROM ops WHERE id = ?1", [row], |row| {
+                row.get(0)
+            })?;
         assert_eq!(kind, case.kind, "op code of {:?}", case.record.command);
         assert_eq!(
             payload_of(&db, id),
