@@ -183,10 +183,7 @@ fn mana_period(world: &EcsrWorld, mobile: Serial) -> u64 {
         .flatten()
         .unwrap_or_default()
         .int_val;
-    let meditation = world
-        .skills_of(mobile)
-        .ok()
-        .map_or(0, |skills| skills.get(MEDITATION).base);
+    let meditation = crate::gains::effective(world, mobile, MEDITATION);
     // Meditation is in tenths of a point.
     let points = (f64::from(int) + f64::from(meditation) / 10.0) * 0.5;
     let seconds = if points <= 0.0 {

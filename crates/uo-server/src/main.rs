@@ -1061,7 +1061,7 @@ async fn main() -> ExitCode {
                 });
                 config.terrain = Some(terrain);
                 config.rafdonia = Some(island);
-                defaults::play_rafdonia_plaza(&mut config, plaza);
+                uo_world::play_rafdonia_plaza(&mut config, plaza);
             }
             Err(err) => {
                 error!(dir = %dir.display(), seed, %err, "failed to grow Rafdonia");
