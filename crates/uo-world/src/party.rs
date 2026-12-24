@@ -47,8 +47,6 @@ const MAY_NOT_LOOT: &str = "You have chosen to prevent your party from looting y
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Party {
     members: Vec<Serial>,
-    /// The members who let the others loot their corpse. Nobody does until it says so.
-    lootable: BTreeSet<Serial>,
 }
 
 /// An invitation waiting for its answer.
@@ -65,6 +63,10 @@ pub(crate) struct Parties {
     next: u32,
     /// Each invited player's invitation; a player has at most one.
     invites: BTreeMap<Serial, Invite>,
+    /// The players who let their party loot their corpse. Nobody does until it says so, and the
+    /// choice holds from party to party until the player leaves the game: dss-client remembers
+    /// it so and tells only of a change (`PartyManager.CanLoot`, `PartyGump.OnButtonClick`).
+    lootable: BTreeSet<Serial>,
 }
 
 impl Parties {
@@ -83,10 +85,7 @@ impl Parties {
 
     /// Whether `looter` is in the party of `owner`, who lets it loot its corpse.
     pub(crate) fn may_loot(&self, owner: Serial, looter: Serial) -> bool {
-        self.together(owner, looter)
-            && self
-                .of(owner)
-                .is_some_and(|id| self.parties[&id].lootable.contains(&owner))
+        self.lootable.contains(&owner) && self.together(owner, looter)
     }
 
     /// Members of the party led by `leader` plus the players it invited.
@@ -177,16 +176,15 @@ impl ShardState {
                 }
             }
             PartyRequest::CanLoot(can) => {
-                let id = self.parties.of(mobile);
-                let Some(party) = id.and_then(|id| self.parties.parties.get_mut(&id)) else {
+                if self.parties.of(mobile).is_none() {
                     self.system_message(session, NOT_IN_PARTY).await;
                     return;
-                };
+                }
                 let line = if can {
-                    party.lootable.insert(mobile);
+                    self.parties.lootable.insert(mobile);
                     MAY_LOOT
                 } else {
-                    party.lootable.remove(&mobile);
+                    self.parties.lootable.remove(&mobile);
                     MAY_NOT_LOOT
                 };
                 self.system_message(session, line).await;
@@ -407,6 +405,12 @@ impl ShardState {
         }
     }
 
+    /// `mobile` leaves the game, its party and what it let the party do.
+    pub(crate) async fn leave_party_for_good(&mut self, mobile: Serial) {
+        self.parties.lootable.remove(&mobile);
+        self.leave_party(mobile).await;
+    }
+
     /// `mobile` leaves its party, or is removed by the leader. The leader leaving, or a party
     /// left with one member, disbands it.
     pub(crate) async fn leave_party(&mut self, mobile: Serial) {
@@ -447,7 +451,6 @@ impl ShardState {
         }
         if let Some(party) = self.parties.parties.get_mut(&id) {
             party.members.retain(|&m| m != mobile);
-            party.lootable.remove(&mobile);
         }
         if let Some(&to) = self.serial_to_session.get(&mobile) {
             self.system_message(to, REMOVED_YOU).await;
@@ -525,9 +528,9 @@ mod tests {
             0,
             Party {
                 members: vec![ann, bob],
-                lootable: BTreeSet::from([ann]),
             },
         );
+        parties.lootable.extend([ann]);
         parties.invites.insert(
             cid,
             Invite {

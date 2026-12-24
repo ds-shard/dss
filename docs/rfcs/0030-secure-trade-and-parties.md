@@ -57,7 +57,7 @@ A party is the shard's, as an open trade is: nothing saves or logs it, so it cha
 
 **Shared health bars.** Members see each other's real hits, wherever they are, where anyone else sees hits out of 25 (RFC-0016): every `0xA1` of a member's hits also goes to the rest of its party, exact, and a status bar (`0x11`) of a member asked for by another is exact. On joining, the newcomer and each member get each other's bar.
 
-> Amended by [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §3: stamina (`0xA3`) and mana (`0xA2`) go to the party as hits do, and the loot switch below is kept for each member while it stays in the party. It starts off. While it is on, the law weighs no crime when the party loots that member's corpse.
+> Amended by [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §3: stamina (`0xA3`) and mana (`0xA2`) go to the party as hits do, and the loot switch below is kept for each player, from party to party, until it leaves the game. It starts off. While it is on, the law weighs no crime when the party loots that member's corpse.
 
 Loot rights (client sub-command 6) are read and ignored: who may loot a person's corpse without committing a crime is the law's to say ([RFC-0027](0027-notoriety-and-guards.md) §3), not the party's.
 

@@ -728,6 +728,26 @@ async fn a_blue_essence_cure_clears_the_poisoned_bar() -> Result<(), String> {
     Ok(())
 }
 
+/// The caster reads its stamina off its status bar (`0x11`); its party has only `0xA3`.
+#[tokio::test]
+async fn a_party_is_shown_the_stamina_a_blue_essence_gives_back() -> Result<(), String> {
+    let (mut state, mut rx, ann, bob) = duel(uo_ecsr::EssenceColor::Blue).await?;
+    super::rescue::joins(&mut state, ann, SessionId(43), bob).await;
+    let tired = state.world.tire(ann, 5).map_err(|e| e.to_string())?.stam;
+    sent(&mut rx);
+    cast_essence(&mut state, ann).await;
+    let now = state.world.vitals_of(ann).map_err(|e| e.to_string())?;
+    assert!(now.stam > tired, "it gives stamina back");
+    let to_bob = ServerPacket::UpdateStamina {
+        serial: ann,
+        stam_max: now.stam_max,
+        stam: now.stam,
+    };
+    let shown = super::portals::sent(&mut rx);
+    assert!(shown.contains(&(SessionId(43), to_bob)), "Bob's party bar");
+    Ok(())
+}
+
 #[tokio::test]
 async fn no_essence_strikes_a_character_whose_player_logged_out() -> Result<(), String> {
     let (mut state, ann, bob) = ann_casting_at_bob().await?;

@@ -72,9 +72,10 @@ async fn ticks(state: &mut ShardState, ticks: u64) {
 }
 
 /// `member` is asked into Ann's party by her client, and accepts on `session`.
-async fn joins(state: &mut ShardState, ann: Serial, session: SessionId, member: Serial) {
-    sends(state, ANN, ClientPacket::Party(PartyRequest::Add)).await;
-    picks(state, ANN, member).await;
+pub(super) async fn joins(state: &mut ShardState, ann: Serial, session: SessionId, member: Serial) {
+    let anns = state.serial_to_session[&ann];
+    sends(state, anns, ClientPacket::Party(PartyRequest::Add)).await;
+    picks(state, anns, member).await;
     let accept = ClientPacket::Party(PartyRequest::Accept(ann));
     sends(state, session, accept).await;
     assert!(state.parties.together(ann, member));
@@ -447,8 +448,7 @@ async fn whoever_wakes_by_itself_is_seen_to_get_up() -> Result<(), String> {
 }
 
 /// The client's loot switch (RFC-0030 §3): while it is on, the party loots its owner's corpse
-/// without crime. It is off until switched on, lasts as long as the membership, and covers
-/// nobody outside the party.
+/// without crime. It is off until switched on, and covers nobody outside the party.
 #[tokio::test]
 async fn a_party_loots_whoever_lets_it() -> Result<(), String> {
     let (mut state, mut rx, ann, bob) = plaza().await?;
@@ -485,8 +485,13 @@ async fn a_party_loots_whoever_lets_it() -> Result<(), String> {
     state.law.corpse_fell(&state.world, ann, corpse, state.tick);
     let bread = trade::put_in(&mut state, corpse, "Bread", 0x103B, 9)?;
 
-    // Bob loots with the switch off, then on, then after leaving the party and joining again.
-    for (step, crime) in [("off", true), ("on", false), ("rejoined", true)] {
+    // Bob loots with the switch off, then on, once Ann left the party, and in her next one.
+    for (step, crime) in [
+        ("off", true),
+        ("on", false),
+        ("left", true),
+        ("next", false),
+    ] {
         match step {
             "off" => joins(&mut state, ann, BOB, bob).await,
             "on" => {
@@ -495,11 +500,11 @@ async fn a_party_loots_whoever_lets_it() -> Result<(), String> {
                 sends(&mut state, ANN, switch(true)).await;
                 assert!(said(&to(ANN, &sent(&mut rx)), allow));
             }
-            _ => {
+            "left" => {
                 let leave = ClientPacket::Party(PartyRequest::Remove(ann));
                 sends(&mut state, ANN, leave).await;
-                joins(&mut state, ann, BOB, bob).await;
             }
+            _ => joins(&mut state, ann, BOB, bob).await,
         }
         // Past any earlier crime.
         state.tick += crate::law::CRIMINAL_TICKS;
@@ -512,11 +517,11 @@ async fn a_party_loots_whoever_lets_it() -> Result<(), String> {
     Ok(())
 }
 
-/// The loot switch goes with the membership: whoever leaves a party that goes on, and comes
-/// back to it, has to switch it on again. Members are shown each other's stamina and mana when
-/// one joins and when a status bar is asked for; others are not.
+/// The loot switch holds from party to party, as dss-client remembers it, until its owner leaves
+/// the game. Members are shown each other's stamina and mana when one joins and when a status bar
+/// is asked for; others are not.
 #[tokio::test]
-async fn a_member_who_comes_back_starts_over() -> Result<(), String> {
+async fn the_loot_switch_holds_until_its_owner_leaves_the_game() -> Result<(), String> {
     const CID: SessionId = SessionId(3);
     let (mut state, mut rx, ann, bob) = plaza().await?;
     let cid = cid(&mut state)?;
@@ -553,6 +558,12 @@ async fn a_member_who_comes_back_starts_over() -> Result<(), String> {
     assert!(!state.parties.may_loot(bob, cid), "he left");
     assert!(state.parties.together(ann, cid), "the party goes on");
     joins(&mut state, ann, BOB, bob).await;
+    assert!(state.parties.may_loot(bob, cid), "his client says so still");
+    state.handle_disconnect(BOB).await;
+    state.session_to_serial.insert(BOB, bob);
+    state.serial_to_session.insert(bob, BOB);
+    joins(&mut state, ann, BOB, bob).await;
+    assert!(state.parties.together(bob, cid), "back in the party");
     assert!(!state.parties.may_loot(bob, cid), "off again");
     Ok(())
 }

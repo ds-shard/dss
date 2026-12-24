@@ -20,13 +20,15 @@ O dono respondeu em 2026-12-22 às perguntas de jogo que travavam #269, #273 e #
    - Provisório: ele também não faz mais nada que peça estar de pé: pegar ou largar um item, vestir, comprar, vender, trocar, fabricar, coletar, domar, montar ou desmontar, abrir a carga do seu animal, se esconder, usar uma porta ou um portal. Ele ouve por quê. Continua falando, inclusive com o grupo e para chamar os guardas, e pode olhar a mochila; mas nem os moradores nem os bichos dele obedecem ao que diz.
    - Provisório: ao cair, ele perde o que estava fazendo (domar, coletar, fabricar, aplicar uma bandagem, conjurar uma essência, executar alguém), a troca aberta se cancela, e quem estava escondido aparece. O que estava na mão continua lá até ele tentar largar, sair do jogo ou morrer de vez; aí volta para onde estava (o que saiu da mochila vai para o cadáver com o resto dela).
    - Provisório: um bicho de estimação não ataca um desmaiado. A ordem é recusada e a lei não a pesa contra o dono.
-   - **Resgate.** Uma bandagem aplicada em quem está desmaiado o levanta, com 1 ponto de vida, como quando o relógio o acorda. Qualquer jogador pode resgatar qualquer um, do mesmo grupo ou não.
+   - **Resgate.** Uma bandagem aplicada em quem está desmaiado o levanta, como quando o relógio o acorda.
+     - Provisório: ele se levanta com 1 ponto de vida.
+     - Provisório: qualquer jogador pode resgatar qualquer um, do mesmo grupo ou não.
      - Provisório: o alcance (1 tile) e o tempo (3 a 5 s, pela destreza) são os de qualquer bandagem em outra pessoa. Ela se gasta ao começar.
      - Provisório: o resgate nunca falha. Não há sorteio, não pede perícia e não a treina; um golpe em quem resgata não o atrapalha, a menos que o derrube.
      - Provisório: o resgate se perde se, no fim, quem resgata não está mais ao lado, morreu, desmaiou ou saiu do jogo, ou se o desmaiado foi levado para longe, morreu de vez ou saiu do jogo. Uma execução que só tira uma carga não o interrompe.
      - Provisório: só vale a bandagem começada depois da queda. A que já estava em curso quando o paciente caiu não o levanta.
      - Provisório: se ele já está de pé quando a bandagem termina (o relógio o acordou, ou outro chegou antes), ela o cura como qualquer bandagem.
-   - **Saque pelo grupo.** Quem liga no cliente a opção de deixar o grupo saqueá-lo pode ter o cadáver aberto pelos companheiros sem que a lei pese isso como crime. A opção começa desligada e dura enquanto ele estiver naquele grupo. O cadáver de uma criatura já é de quem chegar primeiro, em qualquer lugar, e nos andares do Labirinto a lei não pesa saque nenhum (RFC-0033, invariante 5); nada disso muda.
+   - **Saque pelo grupo** (provisório). Quem liga no cliente a opção de deixar o grupo saqueá-lo pode ter o cadáver aberto pelos companheiros sem que a lei pese isso como crime. A opção começa desligada e vale, em qualquer grupo em que ele entre, até ele a desligar ou sair do jogo, porque é assim que o cliente a lembra. O cadáver de uma criatura já é de quem chegar primeiro, em qualquer lugar, e nos andares do Labirinto a lei não pesa saque nenhum (RFC-0033, invariante 5); nada disso muda.
 4. **O ferreiro conserta.** Um morador com o papel `blacksmith` devolve toda a integridade a uma peça de metal gasta que o jogador veste ou carrega. O que já quebrou não volta.
    - Provisório: o jogador diz "repair" a até 4 tiles dele e escolhe a peça com o cursor.
    - Provisório: custa 1 Pedra Mágica por 50 pontos de integridade devolvidos, arredondado para cima (aço inteiro 7, mitril 19).
