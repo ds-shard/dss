@@ -21,7 +21,7 @@
 
 mod bridges;
 mod core;
-mod palette;
+pub(crate) mod palette;
 #[cfg(test)]
 mod tests;
 
