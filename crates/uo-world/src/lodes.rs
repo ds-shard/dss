@@ -1,7 +1,7 @@
 //! The veins of tier ore a cycle lays on the Labyrinth's first floor (RFC-0044). The banks of
 //! `veins.rs` are the rock of the map, which the floor's chambers have none of, so these are laid there.
 //!
-//! A laid vein is an item of a type of its own for each metal (`SteelVein`), a rock in the
+//! A laid vein is an item of a type of its own for each metal (`LythiniumVein`), a rock in the
 //! metal's hue that nobody can lift ([`FIXED_WEIGHT`]) and whose units are the ore still in it.
 //! So a restart finds it as the miners left it. A bank stays out of the world because it fills
 //! again and nobody sees it (RFC-0028 §1); a laid vein does not fill again, and all see it.
@@ -40,7 +40,8 @@ pub(crate) fn vein_type(tier: MetalTier) -> String {
     format!("{}{SUFFIX}", prefix_for(tier))
 }
 
-/// The metal of the vein type `item_type`, or `None` for any other type.
+/// The metal of the vein type `item_type`, or `None` for any other type. No vein of steel is laid
+/// any more, but a world saved with some still has them, until its next cycle.
 pub(crate) fn tier_of(item_type: &str) -> Option<MetalTier> {
     let metal = item_type.strip_suffix(SUFFIX)?;
     let mut tiers = ALL_METAL_TIERS.iter().map(|spec| spec.tier);
@@ -180,16 +181,15 @@ mod tests {
                 "{name}"
             );
         }
-        assert_eq!(tier_of("SteelOre"), None);
+        assert_eq!(tier_of("LythiniumOre"), None);
         assert_eq!(tier_of("Vein"), None);
     }
 
     #[test]
     fn a_cycles_veins_follow_the_shares_of_the_floors_rock() {
-        use MetalTier::{Iridium, Lythinium, Steel};
+        use MetalTier::{Iridium, Lythinium};
         let laid: Vec<_> = (0..1_000).map_while(metal_of).collect();
-        let (steel, lythinium) = ([Steel; 4], [Lythinium; 3]);
-        assert_eq!(laid, [&steel[..], &lythinium, &[Iridium]].concat());
+        assert_eq!(laid, [Lythinium, Lythinium, Lythinium, Iridium]);
         assert_eq!(metal_of(u64::MAX), None, "and no more until the next cycle");
         assert!(laid.into_iter().all(|tier| ore_in(tier).is_some()));
     }

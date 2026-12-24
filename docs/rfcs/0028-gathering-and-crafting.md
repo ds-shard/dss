@@ -1,7 +1,7 @@
 # RFC-0028: Gathering and Crafting
 
 - **Status:** Accepted (2026-12-19; proposed 2026-12-18)
-- **Amended by:** [RFC-0044](0044-tier-ore-in-veins-and-bodies.md) §2 to §4 (§1 and §2: ore is also dug out of the veins a Labyrinth cycle lays, whose units are world state)
+- **Amended by:** [RFC-0044](0044-tier-ore-in-veins-and-bodies.md) §2 to §4 and §7 (§1 and §2: ore is also dug out of the veins a Labyrinth cycle lays, whose units are world state; §4: a forge also makes steel, of iron ingots)
 - **Owner:** `uo-world` (`harvest.rs`: tools, tiles, banks, the timed swing; `crafting.rs`: the craft menu and carpentry; `smelting.rs`: ore into ingots; `blacksmithy.rs`: the smith's recipes, anvil and forge; `alchemy.rs`: the draughts), `uo-ecsr` (`Gather`, `Craft`), `uo-db` (their payloads), `uo-protocol` (`0xB1`)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0015 §5 (skill gains), RFC-0021 (item types), RFC-0025 (stacks, weight), `docs/design/basic-uo-parity.md` front 15 and front 8 (the target cursor)
 
@@ -78,4 +78,4 @@ A smith's hammer, tongs or sledge hammer the player carries opens the same craft
 - Boards, exceptional quality and the maker's mark, colored woods, the item details page, LAST TEN, more pages, and items that need other resources (kegs, instruments, cloth).
 - The classic potions (heal, refresh, cure) on the alchemist's menu, and bottles to fill.
 - Tailoring, tinkering and the other craft skills on the same menu; colored metals, repairs, smelting items back, the war mace.
-- Combining two piles of ore, colored ores and ingots, and ore smelted from the ground beside the player.
+- Combining two piles of ore, and ore smelted from the ground beside the player.
