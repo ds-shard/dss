@@ -162,6 +162,9 @@ fn file_values_resolve_relative_paths_against_its_directory() -> Result<(), Stri
     for bad in [
         "[[item_types]]\ntype = \"gold coin\"\nname = \"a\"\ngraphic = 1\n".to_string(),
         "[[item_types]]\ntype = \"\"\nname = \"a\"\ngraphic = 1\n".to_string(),
+        "[[item_types]]\ntype = \"MagicStone\"\nname = \"a\"\ngraphic = 1\n".to_string(),
+        "[[item_types]]\ntype = \"Essence_Goblin_Green\"\nname = \"a\"\ngraphic = 1\n".to_string(),
+        "[[item_types]]\ntype = \"SteelIngot\"\nname = \"a\"\ngraphic = 1\n".to_string(),
         format!("{coin}{coin}"),
         "[[items]]\ntype = \"Coin\"\nx = 1\ny = 1\n".to_string(),
         format!("{coin}[[items]]\ntype = \"Coin\"\nx = 1\ny = 1\nfacet = 9\n"),
@@ -260,7 +263,8 @@ fn rafdonia_plays_explorers_with_portals_and_its_townsfolk() {
             Some(NpcRole::Priest),
             Some(NpcRole::Innkeeper),
             Some(NpcRole::TaxCollector),
-            Some(NpcRole::Blacksmith)
+            Some(NpcRole::Blacksmith),
+            Some(NpcRole::Stablemaster)
         ]
     );
 }
@@ -484,7 +488,7 @@ fn a_hurried_labyrinth_plays_the_plaza_on_any_land() -> Result<(), String> {
     let plaza = flat.labyrinth.ok_or("no plaza on a flat world")?;
     assert_eq!(plaza.blue_at.x, flat.spawn.1.x - 3);
     assert!(flat.explorers);
-    assert_eq!((flat.labyrinth_hurry, flat.npcs.len()), (Some(300), 4));
+    assert_eq!((flat.labyrinth_hurry, flat.npcs.len()), (Some(300), 5));
 
     let mut island = uo_world::ShardConfig::default();
     crate::defaults::play_rafdonia_plaza(&mut island, Point3D::new(1200, 1200, 0));
@@ -494,7 +498,7 @@ fn a_hurried_labyrinth_plays_the_plaza_on_any_land() -> Result<(), String> {
         Some(Point3D::new(1197, 1200, 0)),
         "Rafdonia's own plaza stays where it is"
     );
-    assert_eq!(island.npcs.len(), 4);
+    assert_eq!(island.npcs.len(), 5);
     Ok(())
 }
 

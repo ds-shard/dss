@@ -3,7 +3,7 @@
 //! sends them back to the plaza three hours in, before the next cycle's ways down open; the
 //! whole run replays with no divergence.
 
-use super::portals::{ANN, arrivals, both_below, plaza, run, sent};
+use super::portals::{ANN, arrivals, both_below, pet_left_at, plaza, run, sent};
 use super::*;
 use crate::command::CommandRules;
 use crate::floor2::{DESCENTS_OPEN, FLOOR2_HOME, WAYS_DOWN};
@@ -81,6 +81,8 @@ async fn an_explorer_goes_down_to_the_second_floor_and_is_cast_back_an_hour_late
         "near the floor's home: {:?}",
         below.pos
     );
+    // Its master is cast out of the first floor, an hour before the second closes.
+    let left = pet_left_at(&mut state, bob, second, FLOOR2_HOME)?;
     state.run_tick(0.05).await;
 
     state.tick = cycle.start_tick + uo_ecsr::FLOOR1_EXPULSION_TICKS - 1;
@@ -95,6 +97,7 @@ async fn an_explorer_goes_down_to_the_second_floor_and_is_cast_back_an_hour_late
         "Bob is cast out"
     );
     assert_eq!(place(&state, ann)?.0, second, "Ann stays below");
+    assert_eq!(place(&state, left)?.0, second, "so does Bob's horse");
     state.run_tick(0.05).await;
     let (_, next) = state.world.active_cycle().ok_or("the next cycle")?;
     assert!(next.cycle_id > cycle.cycle_id);
@@ -104,12 +107,18 @@ async fn an_explorer_goes_down_to_the_second_floor_and_is_cast_back_an_hour_late
     );
 
     state.tick = cycle.start_tick + uo_ecsr::FLOOR2_EXPULSION_TICKS - 1;
+    let _ = sent(&mut rx);
     state.run_tick(0.05).await;
+    let feats = sent(&mut rx).into_iter().filter(|(session, packet)| {
+        *session == ANN && format!("{packet:?}").contains("You came back from the Labyrinth.")
+    });
+    assert_eq!(feats.count(), 1, "her first return, from the second floor");
     assert_eq!(
         place(&state, ann)?,
         (plaza_facet, blue_at),
         "three hours in, the second floor casts her back"
     );
+    assert_eq!(place(&state, left)?, (plaza_facet, blue_at));
     assert_eq!(state.world.floor_rule(second), None);
 
     state.tick = next.start_tick + uo_ecsr::DESCENT_OPENS_TICKS - 1;

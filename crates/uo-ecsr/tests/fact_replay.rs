@@ -1744,6 +1744,39 @@ fn a_tamed_creature_follows_its_master_and_replays() {
 }
 
 #[test]
+fn a_named_horse_goes_into_a_stable_and_out_and_all_of_it_replays() {
+    let mut w = EcsrWorld::new();
+    w.set_fact_recording(true);
+    let start = w.snapshot();
+    let home = Point3D { x: 30, y: 30, z: 0 };
+    let mut spawn = |name: &str| {
+        w.spawn_mobile(name, None, Facet::Felucca, home, None)
+            .expect("spawn")
+    };
+    let (ann, keeper, horse) = (spawn("Ann"), spawn("Hugo"), spawn("a horse"));
+    let calm = Creature {
+        home,
+        range: 5,
+        temper: Temper::Calm,
+        damage: None,
+    };
+    w.set_creature(horse, calm).expect("a creature");
+    w.tame(horse, ann).expect("Ann tames the horse");
+    w.rename_pet(ann, horse, "Biscuit").expect("Ann names it");
+    w.stable_pet(ann, horse, keeper, 0, &[])
+        .expect("Hugo keeps it for nothing");
+    let stabled = replay(&start, &w.drain_facts());
+    assert_same_world(&w, &stabled, "stabled");
+    assert_eq!(stabled.stabled_by(horse), Some(keeper));
+
+    let start = w.snapshot();
+    w.claim_pet(ann, horse).expect("Ann takes it back");
+    let claimed = replay(&start, &w.drain_facts());
+    assert_same_world(&w, &claimed, "claimed");
+    assert_eq!(claimed.stabled_by(horse), None);
+}
+
+#[test]
 fn a_rider_mounts_its_horse_and_gets_off_and_both_replay() {
     let mut w = EcsrWorld::new();
     w.set_fact_recording(true);
@@ -2556,9 +2589,9 @@ fn taxes_repairs_fragment_and_essence_removal_replay() {
     check_step(&mut w, &start, &mut facts, "pay_to_remove_essence");
 }
 
-/// Mutators this file does not call. Only `take_new_marks` belongs here because it changes no
-/// world state; every new mutator joins the walk or gets a test of its own (issue #320).
-const NOT_REPLAYED_YET: [&str; 1] = ["take_new_marks"];
+/// Mutators this file does not call. Only those that take the marks to show or to remove belong
+/// here, because they change no world state; every new mutator joins the walk or gets a test of its own (issue #320).
+const NOT_REPLAYED_YET: [&str; 2] = ["take_gone_marks", "take_new_marks"];
 
 /// The public methods of `EcsrWorld` that take it by `&mut`, read from the crate's source.
 fn mutators() -> BTreeSet<String> {

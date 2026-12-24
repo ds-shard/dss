@@ -32,7 +32,7 @@ flowchart LR
 # Enter reproducible devShell (NixOS / Nix flakes)
 nix develop
 
-# Run full mechanical check suite (guards, fmt, clippy, tests, docs, E2E smoke)
+# Run full mechanical check suite (guards, fmt, dependency policy, clippy, tests, docs, E2E smoke)
 cargo xtask check
 
 # Run the shard server (settings: ./uo-server.toml, see uo-server.example.toml; flags override)

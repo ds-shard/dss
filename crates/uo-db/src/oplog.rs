@@ -61,6 +61,7 @@ mod physical_verbs;
 mod poison;
 mod read;
 mod sql;
+mod stables;
 
 use decode::decode_command;
 use encode::Row;

@@ -30,6 +30,7 @@ impl ShardState {
         self.reveal(actor).await;
         let _ = self.interrupt_execution(target).await;
         self.harm(actor, target).await;
+        self.threats.grappled(target, actor, self.tick);
         if let Some(command) = retaliation(&self.world, actor, target) {
             let _ = self.apply_command(command);
         }

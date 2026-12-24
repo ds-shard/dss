@@ -200,7 +200,7 @@ impl ShardState {
                 name: seen.name,
                 hits,
                 hits_max,
-                can_rename: false,
+                can_rename: self.world.controlled_by(target) == Some(own),
                 details: None,
             }
         };

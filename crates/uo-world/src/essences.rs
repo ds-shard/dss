@@ -18,11 +18,25 @@ use uo_protocol::{EffectKind, LiftRejectReason, ServerPacket, VisualEffect};
 use uo_types::{Point3D, Serial};
 
 use crate::combat::retaliation;
+use crate::physical_verbs::in_sight;
 use crate::state::ShardState;
 
 /// Brief wind-up ticks before an essence active lands: 0.2 s at 20 Hz, interruptible by
-/// `Shove`, `Throw`, or damage via [`ShardState::interrupt_execution`].
+/// `Shove`, `Throw`, or damage (poison's too) via [`ShardState::interrupt_execution`].
 pub(crate) const ESSENCE_CAST_WINDUP_TICKS: u64 = 4;
+
+/// What a caster reads when something stands between it and its target.
+const NO_SIGHT: &str = "You cannot see your target.";
+
+/// The speed sent with an effect that stays in place. The client reads none for it: each frame
+/// shows for 50 ms, times the interval `animdata.mul` gives its graphic.
+const FIXED_EFFECT_SPEED: u8 = 5;
+/// The glow around a caster, and how long its animation is in the client's 50 ms: 16 frames.
+const GLOW: (u16, u8) = (0x373A, 16);
+/// The recoil of an untamed essence: 15 frames.
+const RECOIL: (u16, u8) = (0x374A, 15);
+/// How long a mending essence's graphic (`0x376A`) plays: 16 frames of twice the time.
+const MENDING_DURATION: u8 = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct PendingCast {
@@ -192,22 +206,26 @@ impl ShardState {
 
     /// The glow around someone who draws on an essence, to whoever sees it.
     async fn show_essence_glow(&self, around: &MobileSnapshot) {
-        self.emit_graphical_effect(
-            around,
-            VisualEffect {
-                kind: EffectKind::FixedTarget,
-                source: around.serial,
-                target: around.serial,
-                item_id: 0x373A,
-                from: around.pos,
-                to: around.pos,
-                speed: 5,
-                duration: 10,
-                fixed_direction: true,
-                explode: false,
-            },
-        )
-        .await;
+        self.show_effect_on(around, GLOW).await;
+    }
+
+    /// An effect that plays once, whole, on `around`, to whoever sees it.
+    async fn show_effect_on(&self, around: &MobileSnapshot, (item_id, duration): (u16, u8)) {
+        let packet = ServerPacket::GraphicalEffect(VisualEffect {
+            kind: EffectKind::FixedTarget,
+            source: around.serial,
+            target: around.serial,
+            item_id,
+            from: around.pos,
+            to: around.pos,
+            speed: FIXED_EFFECT_SPEED,
+            duration,
+            fixed_direction: true,
+            explode: false,
+        });
+        for session in self.sessions_seeing(around) {
+            self.send_packet(session, packet.clone()).await;
+        }
     }
 
     /// Speech entry point for essence active casting (`[essence <idx> [slot]` or
@@ -220,6 +238,12 @@ impl ShardState {
             || self.world.downed(explorer).is_some()
             || self.world.permadead(explorer).is_some()
         {
+            return;
+        }
+        // Said again, it neither starts the wind-up over nor aims it at somebody else.
+        if self.essence_casts.pending.contains_key(&explorer) {
+            self.tell_mobile(explorer, "You are already invoking an essence.")
+                .await;
             return;
         }
         if let Some(&ready) = self.essence_casts.ready_at.get(&explorer)
@@ -277,6 +301,12 @@ impl ShardState {
                 }
             }
         };
+        if let Some(target) = target
+            && let Some(refusal) = self.no_strike(explorer, target)
+        {
+            self.tell_mobile(explorer, refusal).await;
+            return;
+        }
         self.reveal(explorer).await;
         if let Ok(caster) = self.world.mobile_snapshot(explorer) {
             self.show_essence_glow(&caster).await;
@@ -291,6 +321,19 @@ impl ShardState {
             },
         );
         let _ = session;
+    }
+
+    /// Why no essence of `caster` strikes `target` now, asked as the cast begins and as it
+    /// lands: it is out of war mode, where an old combatant stays but no blade strikes it
+    /// either, or something stands between the two.
+    fn no_strike(&self, caster: Serial, target: Serial) -> Option<&'static str> {
+        let me = self.world.mobile_snapshot(caster);
+        if !me.is_ok_and(|me| me.war_mode) {
+            return Some("You must be in war mode to invoke that essence.");
+        }
+        let terrain = self.config.terrain.as_deref();
+        let blocked = in_sight(&self.world, terrain, caster, target).is_err();
+        blocked.then_some(NO_SIGHT)
     }
 
     /// Cancels an in-flight essence cast wind-up on `caster` (called from `interrupt_execution`
@@ -340,6 +383,15 @@ impl ShardState {
         let Ok(caster_before) = self.world.mobile_snapshot(explorer) else {
             return;
         };
+        // It got behind something during the wind-up, or the caster made peace: nothing leaves
+        // the caster, and there was no attack.
+        if let Some(target) = cast.target
+            && self.world.contains(target)
+            && let Some(refusal) = self.no_strike(explorer, target)
+        {
+            self.tell_mobile(explorer, refusal).await;
+            return;
+        }
         let props = self.world.essence_props(cast.essence);
         let caster_hits_before = self.world.vitals_of(explorer).map(|v| v.hits).unwrap_or(0);
         let caster_stam_before = self.world.vitals_of(explorer).map(|v| v.stam).unwrap_or(0);
@@ -392,6 +444,7 @@ impl ShardState {
         for side in cast.target.into_iter().chain([explorer]) {
             self.regen.watch(side);
         }
+        self.threats.cast(explorer, self.tick);
 
         let (hue, item_id) = effect_look(color, cast.active_slot);
         let dest_serial = cast.target.unwrap_or(explorer);
@@ -414,10 +467,11 @@ impl ShardState {
                 explode: false,
             }
         } else {
-            let kind = if essence_active_is_utility(color, cast.active_slot) {
-                EffectKind::FixedTarget
+            let (kind, speed, duration) = if essence_active_is_utility(color, cast.active_slot) {
+                let kind = EffectKind::FixedTarget;
+                (kind, FIXED_EFFECT_SPEED, MENDING_DURATION)
             } else {
-                EffectKind::Moving
+                (EffectKind::Moving, 7, 10)
             };
             VisualEffect {
                 kind,
@@ -426,8 +480,8 @@ impl ShardState {
                 item_id,
                 from: caster_before.pos,
                 to: dest_pos,
-                speed: 7,
-                duration: 10,
+                speed,
+                duration,
                 fixed_direction: true,
                 explode: kind == EffectKind::Moving,
             }
@@ -454,6 +508,7 @@ impl ShardState {
         if let (Some(target), Some(struck)) = (cast.target, target_before.as_ref()) {
             let target_hits_after = self.world.vitals_of(target).map(|v| v.hits).unwrap_or(0);
             let damage = target_hits_before.saturating_sub(target_hits_after);
+            self.wounded(target, explorer, damage);
             if damage > 0 {
                 for side in [explorer, target] {
                     if let Some(&session) = self.serial_to_session.get(&side) {
@@ -510,22 +565,7 @@ impl ShardState {
             self.announce_hits(&caster_after).await;
         }
         if caster_hits_after < caster_hits_before {
-            self.emit_graphical_effect(
-                &caster_before,
-                VisualEffect {
-                    kind: EffectKind::FixedTarget,
-                    source: explorer,
-                    target: explorer,
-                    item_id: 0x374A,
-                    from: caster_before.pos,
-                    to: caster_before.pos,
-                    speed: 5,
-                    duration: 10,
-                    fixed_direction: true,
-                    explode: false,
-                },
-            )
-            .await;
+            self.show_effect_on(&caster_before, RECOIL).await;
             self.tell_mobile(explorer, "Your untamed essence drifts against your will!")
                 .await;
         }
@@ -553,13 +593,6 @@ impl ShardState {
                 ),
             )
             .await;
-        }
-    }
-
-    async fn emit_graphical_effect(&self, origin: &MobileSnapshot, effect: VisualEffect) {
-        let packet = ServerPacket::GraphicalEffect(effect);
-        for session in self.sessions_seeing(origin) {
-            self.send_packet(session, packet.clone()).await;
         }
     }
 }

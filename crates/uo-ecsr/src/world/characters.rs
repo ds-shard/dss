@@ -18,6 +18,7 @@ impl EcsrWorld {
         if self.mount_of(mobile).is_some() {
             self.dismount(mobile)?;
         }
+        self.leave_pets_of(mobile)?;
         self.despawn_with_worn(mobile)
     }
 
@@ -33,6 +34,7 @@ impl EcsrWorld {
         if self.mount_of(mobile).is_some() {
             self.dismount(mobile)?;
         }
+        self.leave_pets_of(mobile)?;
         self.despawn_with_worn(mobile)
     }
 

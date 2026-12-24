@@ -1,8 +1,8 @@
-//! Component JSON for the state a mobile's body is in for a while: hunger, poison and the
-//! antidote that keeps the miasma off it (RFC-0033 §7).
+//! Component JSON for the state a mobile is in for a while: hunger, poison, the antidote that
+//! keeps the miasma off it (RFC-0033 §7) and the name a master took from it (RFC-0032 §6).
 
 use serde::{Deserialize, Serialize};
-use uo_ecsr::{HUNGER_MAX, Hunger, MiasmaProtection, POISON_LEVEL_MAX, Poisoned};
+use uo_ecsr::{HUNGER_MAX, Hunger, MiasmaProtection, POISON_LEVEL_MAX, Poisoned, WildName};
 
 use super::ComponentJson;
 use crate::error::DbError;
@@ -26,6 +26,27 @@ pub(super) struct HungerJson {
 #[serde(deny_unknown_fields)]
 pub(super) struct MiasmaProtectionJson {
     until_tick: u64,
+}
+
+/// `{"wild_name": "a pack horse"}`: what a renamed pet was called before.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WildNameJson {
+    wild_name: String,
+}
+
+impl ComponentJson for WildNameJson {
+    type Domain = WildName;
+
+    fn from_domain(value: &WildName) -> Self {
+        Self {
+            wild_name: value.0.clone(),
+        }
+    }
+
+    fn into_domain(self, _context: &str) -> Result<WildName, DbError> {
+        Ok(WildName(self.wild_name))
+    }
 }
 
 impl ComponentJson for PoisonedJson {
@@ -93,6 +114,10 @@ pub(super) fn samples() -> Vec<(uo_ecsr::SnapshotComponent, &'static str)> {
         (
             SnapshotComponent::MiasmaProtection(MiasmaProtection { until_tick: 6_000 }),
             r#"{"until_tick":6000}"#,
+        ),
+        (
+            SnapshotComponent::WildName(WildName("a pack horse".to_string())),
+            r#"{"wild_name":"a pack horse"}"#,
         ),
     ]
 }

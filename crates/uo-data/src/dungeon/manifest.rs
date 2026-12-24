@@ -383,6 +383,21 @@ pub enum ManifestError {
         /// Steps between their nearest tiles.
         steps: u32,
     },
+    /// Two spaces touch or overlap, and where they do the floor drops more than a step.
+    #[error(
+        "spaces `{a}` (z={a_z}) and `{b}` (z={b_z}) touch, but a step climbs at most \
+         {MAX_STEP_HEIGHT}"
+    )]
+    SpacesTooSteep {
+        /// The first space key, in sorted order.
+        a: String,
+        /// Its floor height.
+        a_z: i8,
+        /// The other space key.
+        b: String,
+        /// Its floor height.
+        b_z: i8,
+    },
     /// A portal slot references an unknown space zone.
     #[error("portal slot references unknown zone `{zone}`")]
     UnknownPortalZone {
@@ -582,6 +597,23 @@ impl DungeonManifest {
                     to_z: to.z,
                     steps,
                 });
+            }
+        }
+
+        // Rooms are built where the manifest puts them and are never levelled, so a cliff
+        // between two of them is there under every seed.
+        for (i, (a, first)) in self.spaces.iter().enumerate() {
+            for (b, second) in self.spaces.iter().skip(i + 1) {
+                if steps_apart(first, second) == 1
+                    && i32::from(first.z.abs_diff(second.z)) > MAX_STEP_HEIGHT
+                {
+                    return Err(ManifestError::SpacesTooSteep {
+                        a: a.clone(),
+                        a_z: first.z,
+                        b: b.clone(),
+                        b_z: second.z,
+                    });
+                }
             }
         }
 

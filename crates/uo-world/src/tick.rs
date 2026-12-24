@@ -178,6 +178,7 @@ impl ShardState {
     pub(crate) fn flush_tick(&mut self) {
         self.collect_uncaused_facts();
         let entries = std::mem::take(&mut self.pending);
+        self.readings.watch(self.tick, &entries);
         let Some(db) = self.db.as_mut() else {
             return;
         };
@@ -274,8 +275,9 @@ impl ShardState {
 
     /// Applies what the Flecs systems planned during `progress` (RFC-0033 §4.3), in the
     /// serial order they come in, each through [`Self::apply_command`] so it is logged. The
-    /// players a floor's expulsion moved are shown where they arrive, the portals it took away
-    /// leave the plaza's screens, and whoever wakes from a knockout is seen to get up.
+    /// players a floor's expulsion moved are shown where they arrive, the pets left on the floor
+    /// go after them, the portals it took away leave the plaza's screens, and whoever wakes from
+    /// a knockout is seen to get up.
     pub(crate) async fn run_planned(&mut self) {
         for command in self.world.drain_pending_commands() {
             let (expelled, portals) = match &command {
@@ -283,6 +285,18 @@ impl ShardState {
                     (self.players_on(*facet), self.portals_standing())
                 }
                 _ => (Vec::new(), Vec::new()),
+            };
+            let returning = match &command {
+                GameCommand::ExpelFloor { facet, .. } => self.explorers_inside(*facet),
+                _ => Vec::new(),
+            };
+            let closing = match &command {
+                GameCommand::ExpelFloor {
+                    facet,
+                    to_facet,
+                    to_pos,
+                } => Some((*facet, *to_facet, *to_pos)),
+                _ => None,
             };
             let way_down = match &command {
                 GameCommand::SetPortalState { portal, open: true } => {
@@ -306,6 +320,10 @@ impl ShardState {
                 for leaving in expelled {
                     self.show_expelled(leaving).await;
                 }
+                if let Some((floor, facet, to)) = closing {
+                    self.cast_out_pets(floor, facet, to).await;
+                }
+                self.welcome_back(returning).await;
             }
         }
     }
@@ -391,7 +409,9 @@ pub(crate) async fn run_shard_loop(
     if !state.inbox.is_empty() || !state.pending.is_empty() {
         state.run_tick(dt_secs).await;
     }
-    if state.log_out_characters() > 0 {
+    // What a stone was asked and nobody will see now costs no charge.
+    let given_back = state.give_back_readings();
+    if state.log_out_characters() + given_back > 0 {
         state.run_tick(dt_secs).await;
     }
     state.save_world();

@@ -280,21 +280,11 @@ impl EcsrWorld {
             return Err(DungeonRefusal::Downed(serial).into());
         }
         let view = self.world.entity_from_id(id);
-        let facet = self.facet_of_entity(id).unwrap_or(Facet::Felucca);
-        let (width, height) = facet.dimensions();
-
         let current_facing = view.try_get::<&Facing>(|f| *f).unwrap_or_default();
         let current_pos = view.try_get::<&Position>(|p| p.0).unwrap_or_default();
 
         let next_pos = if current_facing.direction == direction {
-            let candidate = current_pos.stepped(direction, width, height);
-            if self.body_scale(serial).is_giant() && self.is_narrow_passage(facet, candidate) {
-                return Err(EcsrError::NarrowPassageBlocked(serial));
-            }
-            if self.grappled_by(serial).is_some() {
-                return Err(EcsrError::Grappled(serial));
-            }
-            candidate
+            self.step_target(serial, direction)?
         } else {
             // UO classic rule: turning to a new facing does not translate XY on the turn step.
             current_pos
@@ -311,6 +301,28 @@ impl EcsrWorld {
         );
 
         self.mobile_snapshot(serial)
+    }
+
+    /// The tile one step towards `direction` takes `serial` to, whatever way it faces, or what
+    /// keeps its body from it: it lies knocked out, somebody holds it, or it is a giant before a
+    /// narrow passage. The terrain is not asked: `uo-ecsr` does not know it.
+    pub fn step_target(&self, serial: Serial, direction: Direction) -> Result<Point3D, EcsrError> {
+        let id = self.require_mobile(serial)?;
+        if self.downed(serial).is_some() {
+            return Err(DungeonRefusal::Downed(serial).into());
+        }
+        let facet = self.facet_of_entity(id).unwrap_or(Facet::Felucca);
+        let (width, height) = facet.dimensions();
+        let from = self.world.entity_from_id(id);
+        let from = from.try_get::<&Position>(|p| p.0).unwrap_or_default();
+        let tile = from.stepped(direction, width, height);
+        if self.body_scale(serial).is_giant() && self.is_narrow_passage(facet, tile) {
+            return Err(EcsrError::NarrowPassageBlocked(serial));
+        }
+        if self.grappled_by(serial).is_some() {
+            return Err(EcsrError::Grappled(serial));
+        }
+        Ok(tile)
     }
 
     /// Moves a mobile to an exact tile (teleport, or a step whose Z was resolved by terrain).
@@ -404,6 +416,7 @@ impl EcsrWorld {
         accounts.dedup();
         for account in accounts {
             let _ = writeln!(out, "account {account} {:?}", self.characters_of(account));
+            let _ = writeln!(out, "epitaphs {:?}", self.epitaphs_of(account));
         }
         let _ = writeln!(out, "creatures {:?}", self.creatures());
         let _ = writeln!(out, "downed {:?}", self.downed_mobiles());

@@ -23,6 +23,7 @@ use crate::effects::{
     encode_hued_effect,
 };
 use crate::live_map::{self, LiveMap, MapHashes};
+use crate::pet_names::{RenameRequest, decode_rename, encode_rename};
 use crate::shard_ext::{self, encode_body_scale, encode_capabilities, encode_miasma_grey};
 use crate::skills_ext::{
     SkillsExtClient, SkillsExtServer, encode_skills_ext_client, encode_skills_ext_server,
@@ -868,6 +869,8 @@ pub enum ClientPacket {
     },
     /// `0x3F` (65 bytes): the answer to [`LiveMap::AskHashes`].
     MapHashes(MapHashes),
+    /// `0x75` (35 bytes): a new name for a pet (RFC-0032 §6).
+    RenameRequest(RenameRequest),
     /// Any other framed UO packet not yet promoted to a dedicated typed variant.
     Unknown {
         /// Raw packet ID byte.
@@ -1715,6 +1718,7 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
             })
         }
         0x3F => live_map::decode_map_hashes(&mut r).map(ClientPacket::MapHashes),
+        0x75 => decode_rename(&mut r).map(ClientPacket::RenameRequest),
         _ => Ok(ClientPacket::Unknown {
             packet_id: id,
             raw: frame.to_vec(),
@@ -2324,6 +2328,7 @@ pub fn encode_client_packet(pkt: &ClientPacket) -> Result<Vec<u8>, ProtocolError
             w.finish()
         }
         ClientPacket::MapHashes(answer) => live_map::encode_map_hashes(answer),
+        ClientPacket::RenameRequest(asked) => encode_rename(asked),
         ClientPacket::Unknown { raw, .. } => Ok(raw.clone()),
     }
 }

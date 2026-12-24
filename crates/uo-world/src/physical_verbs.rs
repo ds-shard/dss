@@ -22,6 +22,7 @@ use crate::command::CommandRules;
 use crate::packets_out::can_see;
 use crate::state::ShardState;
 use crate::targeting::{Picked, Purpose};
+use crate::threat::threat_of;
 use crate::{doors, moongates, teleporters, weight};
 
 const ASK_THROW_TARGET: &str = "What do you wish to throw?";
@@ -186,7 +187,10 @@ pub(crate) fn execute_perform_action(
 
 /// Refuses a `target` on another facet than `actor`'s, or behind something, when there is terrain
 /// to tell.
-fn in_sight(
+///
+/// # Errors
+/// [`CommandRejection::Blocked`] with something in the way, `Failed` for the rest.
+pub(crate) fn in_sight(
     world: &EcsrWorld,
     terrain: Option<&ClientData>,
     actor: Serial,
@@ -549,6 +553,7 @@ impl ShardState {
         self.show_arrival(session, actor, Some(from), in_view_before, items_before)
             .await;
         self.reveal(actor).await;
+        self.step_is_heard(actor, true);
         if let Some(gate) = moongates::at(landed.facet, landed.pos) {
             self.open_moongate(session, gate).await;
         }
@@ -752,9 +757,19 @@ impl ShardState {
             }
             _ => None,
         };
-        // The blow may break it, and whatever is where it lands.
+        // The blow may break it, and whatever is where it lands, which may be short of a wall.
         let mut breakable = match action {
-            PhysicalAction::Throw { .. } => self.perishables(),
+            PhysicalAction::Throw { target, dest } => self.noted(|world| {
+                let mut struck = vec![target];
+                let terrain = self.config.terrain.as_deref();
+                if let Some(thrower) = &stood
+                    && let Ok(lands) = clamp_throw_dest(world, terrain, actor, target, dest)
+                {
+                    let there = world.grid();
+                    struck.extend(there.entities_in_range(thrower.facet, lands, 0));
+                }
+                world.matter_in(struck)
+            }),
             _ => Vec::new(),
         };
         let actor_session = self.serial_to_session.get(&actor).copied();
@@ -809,6 +824,10 @@ impl ShardState {
                     && let Ok(report) = self.world.scrutinize_target(actor, target)
                 {
                     self.tell_mobile(actor, &report.format_message()).await;
+                    if target.is_mobile() {
+                        let threat = threat_of(&self.world, target);
+                        self.tell_mobile(actor, &format!("Threat: {threat}.")).await;
+                    }
                 }
             }
             PhysicalAction::Leap { .. } => {
@@ -817,7 +836,8 @@ impl ShardState {
                         .await;
                 }
             }
-            PhysicalAction::Taunt { .. } => {
+            PhysicalAction::Taunt { target } => {
+                self.threats.taunted(target, actor, self.tick);
                 self.announce_stamina(actor).await;
                 self.reveal(actor).await;
             }

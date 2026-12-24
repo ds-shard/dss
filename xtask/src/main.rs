@@ -70,6 +70,7 @@ fn workspace_root() -> Result<PathBuf, String> {
 fn run_check(root: &Path, skip_smoke: bool) -> Result<(), String> {
     run_guards(root)?;
     run_cmd(root, "cargo", &["fmt", "--all", "--", "--check"], &[])?;
+    run_dependency_policy(root)?;
     run_cmd(
         root,
         "cargo",
@@ -96,6 +97,37 @@ fn run_check(root: &Path, skip_smoke: bool) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+/// Holds the dependencies to `deny.toml`: their licenses, where they come from, no wildcard
+/// versions. Reported vulnerabilities are not asked for here: they need the network, and one
+/// published today would stop a pull request that has nothing to do with it
+/// (`.github/workflows/advisories.yml` asks).
+fn run_dependency_policy(root: &Path) -> Result<(), String> {
+    let installed = Command::new("cargo")
+        .args(["deny", "--version"])
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !installed {
+        return Err(
+            "cargo-deny is not installed: run inside `nix develop` (the flake ships it; leave and re-enter a shell older than that) or `cargo install cargo-deny --locked`"
+                .to_string(),
+        );
+    }
+    run_cmd(
+        root,
+        "cargo",
+        &[
+            "deny",
+            "--log-level",
+            "error",
+            "check",
+            "bans",
+            "licenses",
+            "sources",
+        ],
+        &[],
+    )
 }
 
 fn run_smoke(root: &Path) -> Result<(), String> {
@@ -465,7 +497,7 @@ const MAX_SOURCE_LINES: usize = 2_000;
 /// lines it may hold. A ceiling only goes down: split the file by system, then lower or drop it.
 const SOURCE_SIZE_CEILINGS: [(&str, usize); 2] = [
     ("crates/uo-protocol/src/packets.rs", 5_889),
-    ("crates/uo-world/src/minds.rs", 2_257),
+    ("crates/uo-world/src/minds.rs", 2_116),
 ];
 
 /// Ratchet: no Rust source file grows past [`MAX_SOURCE_LINES`] (or its old ceiling).

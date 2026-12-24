@@ -369,6 +369,43 @@ async fn a_mark_that_fades_leaves_the_screens() -> Result<(), String> {
     Ok(())
 }
 
+/// So is one that heat burns off or dries up at once, with no step of the chemistry.
+#[tokio::test]
+async fn marks_that_heat_removes_leave_the_screens() -> Result<(), String> {
+    let (mut state, mut rx, _, _) = plaza().await?;
+    let (facet, at) = state.config.spawn;
+    let tick = state.tick;
+    let mut mark = |kind, intensity| {
+        let mark = state
+            .world
+            .place_terrain_mark(facet, at, kind, intensity, tick, 0);
+        mark.map_err(|e| e.to_string())
+    };
+    let gone = [mark(MarkKind::Puddle, 100)?, mark(MarkKind::OilSlick, 900)?];
+    let salt = mark(MarkKind::SaltLine, 900)?;
+    sent(&mut rx);
+
+    let heat = GameCommand::ApplyStimulus {
+        facet,
+        at,
+        radius: 0,
+        target: None,
+        kind: uo_ecsr::StimulusKind::Thermal,
+        intensity: 500,
+        tick,
+    };
+    run(&mut state, heat)?;
+    state.run_tick(0.05).await;
+    let shown = sent(&mut rx);
+    for mark in gone {
+        assert!(!state.world.contains(mark), "{mark} is gone");
+        let times = (lost(&shown, ANN, mark), lost(&shown, BOB, mark));
+        assert_eq!(times, (1, 1), "{mark}");
+    }
+    assert_eq!(lost(&shown, ANN, salt), 0, "the salt stays");
+    Ok(())
+}
+
 /// RFC-0043 §7: what a fire leaves on the ground shows at once to whoever is there, and only
 /// once however strong it grows. Miasma residue, which spreads and is soon gone, does not.
 #[tokio::test]
@@ -463,6 +500,50 @@ async fn what_a_throw_breaks_where_it_lands_leaves_the_screens() -> Result<(), S
         assert!(landed(&shown, player, thrown).is_some(), "{shown:?}");
         let chest_gone = at(&shown, player, |packet| is_about(packet, chest));
         assert!(chest_gone < landed(&shown, player, gem), "{shown:?}");
+    }
+    Ok(())
+}
+
+/// A throw that a wall stops lands short of it, and what it breaks there leaves the screens.
+#[tokio::test]
+async fn what_a_throw_breaks_short_of_a_wall_leaves_the_screens() -> Result<(), String> {
+    let (mut state, mut rx, ann, bob) = plaza().await?;
+    // The ridge runs along x = 12, and rises from x = 11.
+    state.config.terrain = Some(ridge_terrain()?);
+    let facet = Facet::Felucca;
+    let tile = |x| Point3D::new(x, 20, 0);
+    for mobile in [ann, bob] {
+        let to = tile(9);
+        run(&mut state, GameCommand::Teleport { mobile, facet, to })?;
+    }
+    let put = |state: &mut ShardState, item_type: &str, x| {
+        let spawn = GameCommand::SpawnItem {
+            item_type: item_type.to_string(),
+            facet,
+            at: tile(x),
+            amount: 1,
+            hue: None,
+        };
+        run(state, spawn)?.ok_or_else(|| item_type.to_string())
+    };
+    let flask = put(&mut state, "oil_flask", 10)?;
+    let thrown = put(&mut state, "iron_lockbox", 9)?;
+    crack(&mut state, flask)?;
+    sent(&mut rx);
+
+    let dest = tile(12);
+    let throw = PhysicalAction::Throw {
+        target: thrown,
+        dest,
+    };
+    let done = state.perform_action(ann, throw).await;
+    done.map_err(|e| format!("{e:?}"))?;
+    let lies = state.world.ground_item(thrown).map(|item| item.pos);
+    assert_eq!(lies, Ok(tile(10)));
+    assert!(!state.world.contains(flask));
+    let shown = sent(&mut rx);
+    for player in [ANN, BOB] {
+        assert_eq!(lost(&shown, player, flask), 1, "{shown:?}");
     }
     Ok(())
 }

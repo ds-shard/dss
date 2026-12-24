@@ -946,6 +946,9 @@ pub(super) fn decode_command(
         kind @ (CommandKind::Poison | CommandKind::PoisonDamage | CommandKind::CurePoison) => {
             poison::decode(kind, payload, context)?
         }
+        kind @ (CommandKind::StablePet | CommandKind::ClaimPet | CommandKind::RenamePet) => {
+            stables::decode(kind, payload, context)?
+        }
         kind @ (CommandKind::KnockoutMobile
         | CommandKind::ReviveDowned
         | CommandKind::ExecuteDowned

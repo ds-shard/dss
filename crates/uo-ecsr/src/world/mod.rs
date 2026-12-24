@@ -9,6 +9,7 @@ mod documents;
 mod drag;
 mod economy;
 mod entities;
+mod epitaphs;
 mod essences;
 mod explorers;
 mod grapple;
@@ -26,6 +27,7 @@ mod queries;
 mod repairs;
 mod skills;
 mod social;
+mod stables;
 mod systems;
 mod taxes;
 use entities::{
@@ -35,7 +37,7 @@ use entities::{
 pub use essences::{
     ESSENCE_CAST_COOLDOWN_TICKS, ESSENCE_CAST_RANGE, ESSENCE_CAST_TAMING_GAIN, EssenceCastOutcome,
     EssencePassiveBonus, essence_active_is_utility, essence_cast_soul_cost, essence_drift_chance,
-    essence_will_drift,
+    essence_strike_damage, essence_will_drift,
 };
 pub use explorers::{DungeonRefusal, KnockoutOutcome};
 pub use grapple::{GRAPPLE_STAMINA, HOLD_STAMINA};
@@ -50,6 +52,7 @@ pub use physical_verbs::{
     hp_band, throw_impact_intensity,
 };
 use prefabs::checked_prefab_definition;
+pub use stables::{PET_NAME_MAX, is_pet_name};
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
@@ -70,8 +73,8 @@ use crate::components::{
     Knows, LiftOrigin, MaterialProps, MaterialState, MemberOf, Mind, MindTier, MirrorPhase,
     MirrorSpirit, MobileTag, Murders, Name, OPINION_MAX, OPINION_MIN, Opinion, Owes,
     POISON_LEVEL_MAX, PetOrder, PlayerCharacter, Poisoned, Position, RiddenBy, SerialComponent,
-    Skills, StatLocks, Stats, Targeting, TerrainMark, TradesWith, Vitals, WarMode, Weight,
-    mount_item,
+    Skills, StabledBy, StatLocks, Stats, Targeting, TerrainMark, TradesWith, Vitals, WarMode,
+    Weight, WildName, mount_item,
 };
 use crate::fact::{ComponentKind, Fact};
 use crate::snapshot::{
@@ -233,6 +236,9 @@ pub enum EcsrError {
     /// The document's [`AuthoritySeal`] is already broken.
     #[error("authority seal on {0} is already broken")]
     SealAlreadyBroken(Serial),
+    /// The document already bears an [`AuthoritySeal`], whole or broken.
+    #[error("{0} already bears an authority seal")]
+    AlreadySealed(Serial),
     /// The document has no [`ClaimRecord`].
     #[error("{0} has no claim record")]
     MissingClaim(Serial),
@@ -288,6 +294,21 @@ pub enum EcsrError {
     /// Only a rider dismounts (RFC-0032).
     #[error("{0} rides nothing")]
     NotRiding(Serial),
+    /// A pet in a stable takes no orders, is not ridden and is not fought (RFC-0032 §5).
+    #[error("{0} is in a stable")]
+    Stabled(Serial),
+    /// Only a pet in a stable is claimed (RFC-0032 §5).
+    #[error("{0} is not in a stable")]
+    NotStabled(Serial),
+    /// A pet goes into a stable with nothing in its pack (RFC-0032 §5).
+    #[error("{0} still carries something")]
+    PetLoaded(Serial),
+    /// A pet in a fight is taken into no stable (RFC-0032 §5).
+    #[error("{0} is fighting")]
+    PetFighting(Serial),
+    /// A pet's name is a few letters (RFC-0032 §6).
+    #[error("{0:?} is no name for a pet")]
+    NotAPetName(String),
     /// A mobile with `BodyScale > 135` cannot enter a narrow passage (RFC-0040, RFC-0041 §1).
     #[error("{0} is too large to enter a narrow passage")]
     NarrowPassageBlocked(Serial),
@@ -672,7 +693,7 @@ pub struct GroundItemSnapshot {
 /// Components only an instance can have, never a prefab: where it is, who plays it, how
 /// many units its stack holds, dynamic material state, ground marks, and entity-specific
 /// claim/seal records.
-const INSTANCE_ONLY: [ComponentKind; 27] = [
+const INSTANCE_ONLY: [ComponentKind; 29] = [
     ComponentKind::Position,
     ComponentKind::EquipSlot,
     ComponentKind::LiftOrigin,
@@ -686,12 +707,14 @@ const INSTANCE_ONLY: [ComponentKind; 27] = [
     ComponentKind::Murders,
     ComponentKind::Hunger,
     ComponentKind::PetOrder,
+    ComponentKind::WildName,
     ComponentKind::Hidden,
     ComponentKind::Poisoned,
     ComponentKind::MiasmaProtection,
     ComponentKind::ExplorerProgress,
     ComponentKind::Downed,
     ComponentKind::Permadead,
+    ComponentKind::Epitaph,
     ComponentKind::ExecuteCooldown,
     ComponentKind::LabyrinthCycle,
     ComponentKind::PortalGate,
@@ -749,6 +772,8 @@ pub struct EcsrWorld {
     pub(crate) facts: Option<Vec<Fact>>,
     /// Ground marks laid since [`Self::take_new_marks`] last took them. Not world state.
     pub(crate) new_marks: Vec<Serial>,
+    /// Ground marks removed since [`Self::take_gone_marks`] last took them. Not world state.
+    pub(crate) gone_marks: Vec<(Serial, Facet, Point3D)>,
     /// The planning systems' clock and queue (RFC-0033 §4.3).
     pub(crate) systems: systems::Systems,
 }
@@ -809,6 +834,7 @@ impl EcsrWorld {
         world.component::<IssuedBy>().add(flecs::Exclusive);
         world.component::<ControlledBy>().add(flecs::Exclusive);
         world.component::<RiddenBy>().add(flecs::Exclusive);
+        world.component::<StabledBy>().add(flecs::Exclusive);
         world.component::<GrappledBy>().add(flecs::Exclusive);
         world.component::<HostileTo>().add(flecs::Symmetric);
         world.component::<AlliedWith>().add(flecs::Symmetric);
@@ -927,6 +953,7 @@ impl EcsrWorld {
             grid,
             facts: None,
             new_marks: Vec::new(),
+            gone_marks: Vec::new(),
             systems,
         }
     }

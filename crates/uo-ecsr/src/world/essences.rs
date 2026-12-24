@@ -140,6 +140,20 @@ const fn effective_color(color: EssenceColor, active_slot: u8) -> EssenceColor {
     }
 }
 
+/// Hits the active power in `active_slot` of an essence with `props` takes from its target when it
+/// does not drift; `0` for a power that strikes nobody.
+#[must_use]
+pub const fn essence_strike_damage(props: EssenceProps, active_slot: u8) -> u16 {
+    let tier = (GRADE_LOWEST.saturating_sub(props.grade) as u16).saturating_add(1);
+    match effective_color(props.color, active_slot) {
+        EssenceColor::Green | EssenceColor::Black => 4 + tier * 2,
+        EssenceColor::Yellow => 5 + tier * 2,
+        EssenceColor::White => 6 + tier * 3,
+        EssenceColor::Red | EssenceColor::Rainbow => 7 + tier * 3,
+        EssenceColor::Blue => 0,
+    }
+}
+
 /// Gives the essence relation its Flecs traits; `EcsrWorld::new` calls it once.
 pub(super) fn register_components(world: &World) {
     world
@@ -320,20 +334,15 @@ impl EcsrWorld {
         let id = self.require_mobile(explorer)?;
         // A non-fragmenting pair that carries data reads through a query, as for kill counts.
         let mut held = Vec::new();
-        self.world
-            .query::<()>()
-            .with((AbsorbedEssence::id(), flecs::Wildcard::ID))
-            .set_src(id)
-            .build()
-            .run(|mut it| {
-                while it.next() {
-                    let essence_id = it.pair(0).second_id().id();
-                    let absorbed = it.field_at::<AbsorbedEssence>(0, 0usize);
-                    if let Some(serial) = self.serial_of(essence_id) {
-                        held.push((serial, *absorbed));
-                    }
+        self.queries.essences_held_by.run(id, |mut it| {
+            while it.next() {
+                let essence_id = it.pair(0).second_id().id();
+                let absorbed = it.field_at::<AbsorbedEssence>(0, 0usize);
+                if let Some(serial) = self.serial_of(essence_id) {
+                    held.push((serial, *absorbed));
                 }
-            });
+            }
+        });
         held.sort_by_key(|(serial, _)| *serial);
         Ok(held)
     }
@@ -530,12 +539,13 @@ impl EcsrWorld {
     }
 
     /// Whether `who` can be the target of an essence active: alive, on its feet, with hits left,
-    /// and not a character whose player is logged out (it stays in the world, out of every
-    /// fight).
+    /// no pet put away, and not a character whose player is logged out (both stay in
+    /// the world, out of every fight).
     fn essence_can_reach(&self, who: Serial) -> bool {
         self.dead(who).is_none()
             && self.permadead(who).is_none()
             && self.downed(who).is_none()
+            && !self.put_away(who)
             && self.vitals_of(who).is_ok_and(|vitals| vitals.hits > 0)
             && self
                 .player_character(who)
@@ -693,16 +703,16 @@ impl EcsrWorld {
         let drifted = essence_will_drift(explorer, essence, absorbed.taming_progress, now);
         let eff = effective_color(props.color, active_slot);
 
-        let (base_damage, base_heal, base_stam, base_recoil, applies_poison, cures_poison) =
-            match eff {
-                EssenceColor::Green => (4 + tier * 2, 0, 0, 2, true, false),
-                EssenceColor::Yellow => (5 + tier * 2, 0, 0, 2, false, false),
-                EssenceColor::Black => (4 + tier * 2, 2 + tier, 0, 2, false, false),
-                EssenceColor::White => (6 + tier * 3, 0, 0, 3, false, false),
-                EssenceColor::Red => (7 + tier * 3, 0, 0, 3, false, false),
-                EssenceColor::Blue => (0, 6 + tier * 3, 4 + tier * 2, 1, false, true),
-                EssenceColor::Rainbow => (7 + tier * 3, 0, 0, 3, false, false),
-            };
+        let base_damage = essence_strike_damage(props, active_slot);
+        let (base_heal, base_stam, base_recoil, applies_poison, cures_poison) = match eff {
+            EssenceColor::Green => (0, 0, 2, true, false),
+            EssenceColor::Yellow => (0, 0, 2, false, false),
+            EssenceColor::Black => (2 + tier, 0, 2, false, false),
+            EssenceColor::White | EssenceColor::Red | EssenceColor::Rainbow => {
+                (0, 0, 3, false, false)
+            }
+            EssenceColor::Blue => (6 + tier * 3, 4 + tier * 2, 1, false, true),
+        };
 
         let mut damage = 0;
         let mut healed = 0;
@@ -884,7 +894,7 @@ impl EcsrWorld {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::components::{EssenceColor, ExplorerProgress};
+    use crate::components::{Creature, EssenceColor, ExplorerProgress, Temper};
 
     const AT: Point3D = Point3D::new(100, 100, 0);
 
@@ -1166,10 +1176,10 @@ mod tests {
     #[test]
     fn a_magic_stone_type_has_a_grade_and_its_piles_count() {
         let (mut w, _) = world();
-        assert!(
-            w.define_magic_stone("MagicStone", ("magic stone", 0x0F10, 0, 0), 10)
-                .is_err()
-        );
+        for grade in [0, 10] {
+            let refused = w.define_magic_stone("MagicStone", ("magic stone", 0x0F10, 0, 0), grade);
+            assert!(refused.is_err(), "grade {grade}");
+        }
         w.define_magic_stone("MagicStone", ("magic stone", 0x0F10, 0, 0), 9)
             .unwrap_or_else(|e| panic!("define: {e}"));
         assert!(w.is_item_type("MagicStone"));
@@ -1311,10 +1321,9 @@ mod tests {
         ));
     }
 
-    /// Someone knocked out may have hits again (a world saved before #300): no cast reaches it
-    /// even so, to hurt or to mend, and a refused one costs nothing.
-    #[test]
-    fn no_cast_reaches_someone_knocked_out() {
+    /// Ann holds a rainbow essence, which strikes with its first power and mends with its last,
+    /// and Bob, an explorer too, is two tiles away: `(world, ann, bob, essence)`.
+    fn rainbow_and_bob() -> (EcsrWorld, Serial, Serial, Serial) {
         let (mut w, ann) = world();
         let at = Point3D::new(102, 100, 0);
         let bob = w
@@ -1322,7 +1331,6 @@ mod tests {
             .unwrap_or_else(|e| panic!("spawn: {e}"));
         w.enlist_explorer(bob)
             .unwrap_or_else(|e| panic!("enlist: {e}"));
-        // A rainbow essence strikes with its first power and mends with its last.
         let rainbow = EssenceProps {
             color: EssenceColor::Rainbow,
             active_ids: [1, 2, 3, 4],
@@ -1335,6 +1343,93 @@ mod tests {
             .unwrap_or_else(|e| panic!("drop: {e}"));
         w.absorb_essence(ann, held, 10)
             .unwrap_or_else(|e| panic!("absorb: {e}"));
+        (w, ann, bob, held)
+    }
+
+    /// Who no cast reaches, and that being refused costs nothing: somebody past its range, on
+    /// another facet, invulnerable or dead, and a mount under its rider, which still stands
+    /// where it was mounted.
+    #[test]
+    fn a_cast_is_refused_at_whom_it_cannot_reach() {
+        type Spoil = fn(&mut EcsrWorld, Serial) -> Result<(), EcsrError>;
+        type Refusal = fn(Serial, Serial) -> EcsrError;
+        const FAR: Refusal = |attacker, defender| EcsrError::OutOfReach { attacker, defender };
+        const INVALID: Refusal =
+            |explorer, target| DungeonRefusal::EssenceCastInvalidTarget { explorer, target }.into();
+        const STRIKE: u8 = 0;
+        const MEND: u8 = 3;
+        let far: Spoil =
+            |w, bob| w.set_mobile_position(bob, Facet::Felucca, Point3D::new(109, 100, 0));
+        let edge: Spoil =
+            |w, bob| w.set_mobile_position(bob, Facet::Felucca, Point3D::new(108, 100, 0));
+        let away: Spoil = |w, bob| w.set_mobile_position(bob, Facet::Trammel, AT);
+        let invulnerable: Spoil = |w, bob| w.set_notoriety(bob, Notoriety::Invulnerable);
+        let dead: Spoil = |w, bob| w.kill(bob).map(|_| ());
+        let cases: [(&str, Spoil, u8, Option<Refusal>); 9] = [
+            ("at its range", edge, STRIKE, None),
+            ("past its range", far, STRIKE, Some(FAR)),
+            ("past its range", far, MEND, Some(FAR)),
+            ("another facet", away, STRIKE, Some(FAR)),
+            ("another facet", away, MEND, Some(FAR)),
+            (
+                "invulnerable",
+                invulnerable,
+                STRIKE,
+                Some(|_, who| EcsrError::Invulnerable(who)),
+            ),
+            ("invulnerable", invulnerable, MEND, None),
+            ("dead", dead, STRIKE, Some(INVALID)),
+            ("dead", dead, MEND, Some(INVALID)),
+        ];
+        for (case, spoil, power, refusal) in cases {
+            let (mut w, ann, bob, held) = rainbow_and_bob();
+            spoil(&mut w, bob).unwrap_or_else(|e| panic!("{case}: {e}"));
+            let asked = w.check_essence_cast(ann, held, power, Some(bob));
+            let expected = refusal.map_or(Ok(()), |refusal| Err(refusal(ann, bob)));
+            assert_eq!(asked, expected, "{case}, power {power}");
+            if refusal.is_some() {
+                w.set_fact_recording(true);
+                let _ = w.drain_facts();
+                let cast = w.cast_essence_active(ann, held, power, Some(bob), 50, 20);
+                assert_eq!(cast.map(|_| ()), expected, "{case}, power {power}");
+                assert_eq!(
+                    w.drain_facts(),
+                    [],
+                    "{case}: a refused cast changes nothing"
+                );
+            }
+        }
+
+        let (mut w, ann, bob, held) = rainbow_and_bob();
+        let at = Point3D::new(102, 100, 0);
+        let horse = w
+            .spawn_mobile("a horse", None, Facet::Felucca, at, Some(0x00C8))
+            .unwrap_or_else(|e| panic!("spawn: {e}"));
+        let calm = Creature {
+            home: at,
+            range: 0,
+            temper: Temper::Calm,
+            damage: None,
+        };
+        w.set_creature(horse, calm)
+            .and_then(|()| w.tame(horse, bob))
+            .unwrap_or_else(|e| panic!("tame: {e}"));
+        for power in [STRIKE, MEND] {
+            let asked = w.check_essence_cast(ann, held, power, Some(horse));
+            assert_eq!(asked, Ok(()), "on its own feet");
+        }
+        w.mount(bob, horse).unwrap_or_else(|e| panic!("mount: {e}"));
+        for power in [STRIKE, MEND] {
+            let asked = w.check_essence_cast(ann, held, power, Some(horse));
+            assert_eq!(asked, Err(INVALID(ann, horse)), "ridden");
+        }
+    }
+
+    /// Someone knocked out may have hits again (a world saved before #300): no cast reaches it
+    /// even so, to hurt or to mend, and a refused one costs nothing.
+    #[test]
+    fn no_cast_reaches_someone_knocked_out() {
+        let (mut w, ann, bob, held) = rainbow_and_bob();
         w.knock_out(bob, Some(ann), 10, 10 + DOWNED_TICKS)
             .unwrap_or_else(|e| panic!("fall: {e}"));
 

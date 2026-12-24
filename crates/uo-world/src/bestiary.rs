@@ -1,0 +1,194 @@
+//! What a player asks the shard about its explorer (RFC-0033 §3.1, §6.3), by typing a word after a
+//! `[`: `[progress`, `[bestiary` and `[epitaphs`. Only the one who asks sees the question and the
+//! answer, in system messages, until the client has a page for them (dss-client#22).
+
+use uo_ecsr::{EssenceColor, ExplorerProgress, xp_for_level};
+use uo_types::{Facet, Serial};
+
+use crate::state::ShardState;
+use crate::{floor1, rift};
+
+/// What the bestiary says of a species.
+pub(crate) struct Page {
+    pub(crate) name: String,
+    /// The grade and colour of its essence.
+    pub(crate) grade: u8,
+    pub(crate) color: EssenceColor,
+    pub(crate) hits: u16,
+    /// Least and most a blow deals before skill and strength.
+    pub(crate) damage: [u16; 2],
+    /// Magic stones in its corpse, fewest and most.
+    pub(crate) stones: [u16; 2],
+}
+
+const fn color_name(color: EssenceColor) -> &'static str {
+    match color {
+        EssenceColor::White => "white",
+        EssenceColor::Yellow => "yellow",
+        EssenceColor::Red => "red",
+        EssenceColor::Green => "green",
+        EssenceColor::Black => "black",
+        EssenceColor::Blue => "blue",
+        EssenceColor::Rainbow => "rainbow",
+    }
+}
+
+impl Page {
+    /// The page as its reader is shown it, with `kills` of its own.
+    fn text(&self, kills: u32) -> String {
+        let [least, most] = self.damage;
+        let mut text = format!(
+            "{}: grade {}, {} hits, strikes for {least} to {most}. Its essence is {}",
+            self.name,
+            self.grade,
+            self.hits,
+            color_name(self.color)
+        );
+        let [fewest, most] = self.stones;
+        if most > 0 {
+            text += &format!(", and its body holds {fewest} to {most} magic stones");
+        }
+        text += &match kills {
+            0 => ". You have killed none: your account knows it.".to_string(),
+            1 => ". You have killed one.".to_string(),
+            _ => format!(". You have killed {kills}."),
+        };
+        text
+    }
+}
+
+/// Where `facet` is, as an epitaph tells it.
+fn place(facet: Facet) -> String {
+    (1..=u8::MAX)
+        .map_while(|floor| uo_ecsr::floor_facet(floor).map(|there| (floor, there)))
+        .find(|(_, there)| *there == facet)
+        .map_or_else(
+            || "outside the Labyrinth".to_string(),
+            |(floor, _)| format!("on floor {floor} of the Labyrinth"),
+        )
+}
+
+impl ShardState {
+    /// Answers `text` if it is one of the questions of this file, and says whether it was.
+    pub(crate) async fn answer_explorer(&mut self, explorer: Serial, text: &str) -> bool {
+        let Some(word) = text.trim().strip_prefix('[') else {
+            return false;
+        };
+        let lines = match word.to_ascii_lowercase().as_str() {
+            "progress" => self.progress_lines(explorer),
+            "bestiary" => self.bestiary_lines(explorer),
+            "epitaphs" => self.epitaph_lines(explorer),
+            _ => return false,
+        };
+        for line in lines {
+            self.tell_mobile(explorer, &line).await;
+        }
+        true
+    }
+
+    fn progress_lines(&self, explorer: Serial) -> Vec<String> {
+        if !self.world.is_explorer(explorer) {
+            return vec!["You are not an explorer.".to_string()];
+        }
+        let now = self
+            .world
+            .explorer_progress(explorer)
+            .unwrap_or(ExplorerProgress::NEW);
+        let essences = self.world.held_essences(explorer).map_or(0, |e| e.len());
+        let level = match now.level.checked_add(1) {
+            Some(next) => format!(
+                "Level {}, {} experience; level {next} at {}.",
+                now.level,
+                now.xp,
+                xp_for_level(next)
+            ),
+            None => format!("Level {}, {} experience.", now.level, now.xp),
+        };
+        vec![
+            level,
+            format!(
+                "Essences: {essences} of {}. Soul power: {} of {}.",
+                now.level, now.soul_power, now.soul_power_max
+            ),
+            format!(
+                "Falls you would survive: {} of {}. Cycles entered: {}, the last {} without a fall.",
+                now.knockout_charges,
+                now.knockout_max,
+                now.cycles_entered,
+                now.cycles_unfallen()
+            ),
+        ]
+    }
+
+    fn bestiary_lines(&self, explorer: Serial) -> Vec<String> {
+        let known = self.world.species_known_to(explorer);
+        let pages: Vec<String> = known
+            .iter()
+            .filter_map(|species| {
+                let page = floor1::page(species).or_else(|| rift::page(species))?;
+                let kills = self.world.species_kills(explorer, species).unwrap_or(0);
+                Some(page.text(kills))
+            })
+            .collect();
+        if pages.is_empty() {
+            return vec!["Your bestiary is empty: kill a creature of the Labyrinth.".to_string()];
+        }
+        pages
+    }
+
+    fn epitaph_lines(&self, explorer: Serial) -> Vec<String> {
+        let account = self.world.player_character(explorer).map(|c| c.account);
+        let epitaphs = account.map_or_else(Vec::new, |account| self.world.epitaphs_of(account));
+        if epitaphs.is_empty() {
+            return vec!["No explorer of your account has died for good.".to_string()];
+        }
+        let lines = epitaphs.into_iter().map(|(_, epitaph)| {
+            let cycles = match epitaph.cycles_entered {
+                1 => "1 cycle".to_string(),
+                n => format!("{n} cycles"),
+            };
+            let by = epitaph
+                .killer
+                .map_or_else(String::new, |by| format!(", to {by}"));
+            format!(
+                "{}, level {}, {cycles} of the Labyrinth. Fell for the last time {}{by}.",
+                epitaph.name,
+                epitaph.level,
+                place(epitaph.facet)
+            )
+        });
+        lines.collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_says_what_it_knows() {
+        let mut page = Page {
+            name: "a goblin".to_string(),
+            grade: 9,
+            color: EssenceColor::Green,
+            hits: 40,
+            damage: [3, 7],
+            stones: [1, 3],
+        };
+        assert_eq!(
+            page.text(12),
+            "a goblin: grade 9, 40 hits, strikes for 3 to 7. Its essence is green, and its body \
+             holds 1 to 3 magic stones. You have killed 12."
+        );
+        page.stones = [0, 0];
+        let known = "Its essence is green. You have killed none: your account knows it.";
+        assert!(page.text(0).ends_with(known), "{}", page.text(0));
+    }
+
+    #[test]
+    fn an_epitaph_says_the_floor() {
+        assert_eq!(place(Facet::Felucca), "outside the Labyrinth");
+        let floor2 = uo_ecsr::floor_facet(2).map(place);
+        assert_eq!(floor2.as_deref(), Some("on floor 2 of the Labyrinth"));
+    }
+}

@@ -96,6 +96,8 @@ async fn an_offering_opens_the_citadel_and_its_guardian_closes_it() -> Result<()
         .world
         .gather(ann, MAGIC_STONE, 250, pack, None, Point3D::new(60, 80, 0))
         .map_err(|e| e.to_string())?;
+    state.hear_monument(ann, "What do I offer").await;
+    assert_eq!(rift(&state), None, "a question is no offering");
     state.hear_monument(ann, "I offer my stones").await;
     let portal = rift(&state).ok_or("the offering opened a rift")?;
     assert_eq!(state.world.item_stack(stones).map(|s| s.amount), Ok(50));

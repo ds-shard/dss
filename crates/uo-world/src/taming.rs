@@ -242,7 +242,7 @@ impl ShardState {
             self.tell(session, "That animal looks tame already.").await;
             return;
         }
-        if self.world.pets_of(tamer).len() >= MAX_FOLLOWERS {
+        if self.world.followers_of(tamer).len() >= MAX_FOLLOWERS {
             self.tell(
                 session,
                 "You have too many followers to tame that creature.",

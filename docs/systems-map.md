@@ -167,7 +167,7 @@ Each leaf uses the same fields:
 
 - **Now:** `Facet` (Felucca 7168×4096, Trammel 7168×4096, Ilshenar 2304×1600, Malas 2560×2048, Tokuno 1448×1448, TerMur 1280×4096) and `Point3D { x: u16, y: u16, z: i8 }` in `uo-types`. Distances are Chebyshev (`chebyshev_distance`).
 - **Since the snapshot:** with `--rafdonia` the island is facet 0 (`open_rafdonia`, `crates/uo-world/src/boot.rs`). The Labyrinth's first floor is facet 1, the Crystal Cavern dug from `data/floors/`, with new tunnels each cycle (`crates/uo-world/src/floor1.rs`, RFC-0045), with its first rift's citadel apart on the same facet (`crates/uo-world/src/rift.rs`); its second is facet 2 and borrows Ilshenar's map (`crates/uo-world/src/floor2.rs`).
-- **Gaps:** floors 3 to 10, a map of its own for the second, and the echo of a cycle's deaths in the next (#204).
+- **Gaps:** floors 3 to 10, a map of its own for the second, and more than ghouls in the echo of a cycle's deaths (RFC-0040 §3).
 - **To decide:** the floors' and rifts' sizes, whether any are spherical (RFC-0031 §alternatives).
 
 ### 4.2 Client data
@@ -191,8 +191,8 @@ Each leaf uses the same fields:
 ### 4.5 Line of sight
 
 - **Now:** `los.rs`: symmetric 3D LOS (UOnyx, POL ordering), `EYE_HEIGHT` (16), `MAX_LOS_RANGE` (20).
-- **Gaps:** in `uo-world` only the physical verbs ask for it (`throw`, `scrutinize`, `taunt`, `grapple`): combat, speech and view ignore walls.
-- **To decide:** which actions require LOS (melee, spells, targeting, seeing hidden), and whether view itself should.
+- **Gaps:** in `uo-world` the physical verbs ask for it (`throw`, `scrutinize`, `taunt`, `grapple`), an essence cast at somebody, and an aggressive creature before it picks a player: blows, speech and view ignore walls.
+- **To decide:** which other actions require LOS (melee, seeing hidden), and whether view itself should.
 
 ### 4.6 Terrain cells, biomes and marks (planned)
 
@@ -251,6 +251,7 @@ Each leaf uses the same fields:
 | :--- | :--- | :--- | :--- |
 | Wander walk to a random goal | `WANDER_PATH_NODES` (256, ~1 ms) | a rest ends | `creatures.rs` `walk` |
 | Flee to the best reachable flight goal | 256 per goal tried | a startle wake is served | `creatures.rs` `serve_wakes` |
+| Fight: a way round what stands between a creature and its foe | `CHASE_PATH_NODES` (512, ~1.5 ms), `CHASE_SEARCHES` (2) a tick | no step brings it nearer | `footwork.rs` `after` |
 | Spawn: can the new tile be reached from home? | `SPAWN_PATH_NODES` (128) | each spawn | `creatures.rs` `spawn_commands` |
 | Flat world (no terrain loaded) | none | straight line, diagonals first | `creatures.rs` `straight_line` |
 
@@ -258,12 +259,12 @@ Each leaf uses the same fields:
 
 ### 6.3 Chasing
 
-- **Now:** a creature fighting a target out of reach takes one greedy step straight toward it every `RUN_PERIOD` (`combat.rs` `toward`). No path search, so a wall between them stops the chase until terrain refuses the step. It gives up past `CHASE_RANGE` (12) or when the target is gone, offline or elsewhere.
-- **To decide:** pathfinding for chases; leash back to home; ranged attackers keeping distance.
+- **Now:** `footwork.rs` (RFC-0051 §5): a creature steps straight at a foe out of reach every `CHASE_PERIOD` (4 ticks) while a step brings it nearer. Where the ground stops it, it searches a way (A*); where others stand, it goes round them to a free tile beside the foe, or waits. It asks which steps its body and the terrain allow first, so none is refused. It gives up past `CHASE_RANGE` (12), when no way leads there, when the target is gone, offline or elsewhere, and `FIGHT_LEASH` (24) tiles past its home range if nobody hurts it.
+- **To decide:** ranged attackers keeping distance.
 
 ### 6.4 Fleeing
 
-- **Now:** `flee_goals`: the eight tiles `FLEE_DISTANCE` (6) away in each direction, clamped to home range + 6 and the facet, kept only if further from the threat, best first. The first reachable one is run to. A cornered creature (no further tile) stays.
+- **Now:** `flee_goals`: the eight tiles `FLEE_DISTANCE` (6) away in each direction, clamped to home range + 6 and the facet, kept only if further from the threat, best first. The first reachable one is run to. A cornered creature (no further tile) stays. A fighting creature nearly down may run from its foe for 2 s, step by step (`footwork.rs` `away`, RFC-0051 §5).
 
 ### 6.5 Wander goals
 
@@ -296,6 +297,8 @@ Each leaf uses the same fields:
 | Aggressive creature attacks | `AGGRO_RANGE` (8) | `creatures.rs` |
 | Melee | `MELEE_REACH` (1) | `combat.rs` |
 | Chase given up | `CHASE_RANGE` (12) | `combat.rs` |
+| Fight away from home | home range + `FIGHT_LEASH` (24) | `threat.rs` |
+| Kin that hear a wounded creature | `CALL_RANGE` (6) | `threat.rs` |
 | Ankh resurrects | `ANKH_RANGE` (2) | `combat.rs` |
 | Mind woken by a nearby move | `WAKE_PROXIMITY_RANGE` (12) | `minds.rs` |
 
@@ -316,7 +319,7 @@ Each leaf uses the same fields:
 
 ### 8.3 Tempers and reflexes (RFC-0020)
 
-- **Now:** `Temper` is `Calm` (ignores players), `Timid` (flees a player within 4) or `Aggressive` (attacks a living player within 8). Wake-ups come only from moves and entries the shard already handles (`startle_near`), never from polling. One queued wake per creature, the newest threat; stale wakes are dropped. A struck calm or aggressive creature fights back (`retaliation`); a timid one keeps running.
+- **Now:** `Temper` is `Calm` (ignores players), `Timid` (flees a player within 4) or `Aggressive` (attacks a living player within 8). Wake-ups come only from moves and entries the shard already handles (`startle_near`), never from polling. One queued wake per creature, the newest threat; stale wakes are dropped. A struck calm or aggressive creature fights back (`retaliation`); a timid one keeps running. Whom a fighting creature goes for, and when it turns on someone else, follows threat, grudges and what it sees (`threat.rs`, RFC-0051).
 - **To decide:** more tempers (territorial, curious, pack hunter); fear and courage as state rather than a fixed temper; how minds override reflexes.
 
 ---
@@ -334,7 +337,7 @@ Each leaf uses the same fields:
 
 ### 9.3 Observation digest
 
-- **Now:** `ObservationDigest`: actor, tier, place, renown, budget, wake counts and subjects, nearby mobiles (up to 12) and items (up to 8) from the spatial grid, strongest relations (up to 16), forensic marks, mirror summary.
+- **Now:** `ObservationDigest`: actor, tier, place, which of the eight steps its body can take, renown, budget, wake counts and subjects, nearby mobiles (up to 12) and items (up to 8) from the spatial grid, strongest relations (up to 16), forensic marks, mirror summary.
 
 ### 9.4 Providers and budgets
 

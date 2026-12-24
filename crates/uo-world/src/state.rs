@@ -27,8 +27,8 @@ use crate::minds::{
 };
 use crate::{
     combat, crafting, doors, essences, filling, food, gains, guards, harvest, healing, inn_temple,
-    knockout, law, live_map, moongates, party, pets, poison, regen, taming, targeting, trade,
-    vendors, weather,
+    knockout, law, live_map, moongates, party, pets, poison, regen, taming, targeting, threat,
+    trade, vendors, weather,
 };
 
 /// How long a relay `auth_id` handed out by `0xA0` may be used for the `0x91` game login.
@@ -219,6 +219,8 @@ pub(crate) struct ShardState {
     pub(crate) wander: Wander,
     /// When each fighter swings next (RFC-0023). Not world state: never saved or logged.
     pub(crate) combat: combat::Combat,
+    /// What creatures make of whoever they fight (RFC-0051): never saved.
+    pub(crate) threats: threat::Threats,
     /// The regeneration planner (RFC-0023 §10): never saved.
     pub(crate) regen: regen::Regen,
     /// The poison planner (RFC-0029): never saved.
@@ -391,6 +393,7 @@ impl ShardState {
             login_guard: LoginGuard::default(),
             wander: Wander::default(),
             combat: combat::Combat::default(),
+            threats: threat::Threats::default(),
             regen: regen::Regen::default(),
             poisons: poison::Poisons::default(),
             holds: crate::grapple::Holds::default(),

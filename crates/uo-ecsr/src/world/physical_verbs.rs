@@ -275,9 +275,7 @@ impl EcsrWorld {
             if self.permadead(target).is_some() {
                 return Err(EcsrError::InvalidFact(format!("{target} is permadead")));
             }
-            if self.ridden_by(target).is_some() {
-                return Err(EcsrError::InvalidFact(format!("{target} is being ridden")));
-            }
+            self.require_out(target)?;
         } else {
             if is_fixed(view) {
                 return Err(EcsrError::NotLiftable(target));
@@ -413,9 +411,7 @@ impl EcsrWorld {
         if self.permadead(target).is_some() {
             return Err(EcsrError::InvalidFact(format!("{target} is permadead")));
         }
-        if self.ridden_by(target).is_some() {
-            return Err(EcsrError::InvalidFact(format!("{target} is being ridden")));
-        }
+        self.require_out(target)?;
 
         let actor_snap = self.mobile_snapshot(actor)?;
         let target_snap = self.mobile_snapshot(target)?;

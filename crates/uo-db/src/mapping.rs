@@ -37,10 +37,12 @@ mod mirror;
 mod relations;
 
 use body_scale::{BodyScaleJson, NarrowPassageJson};
-use conditions::{HungerJson, MiasmaProtectionJson, PoisonedJson};
+use conditions::{HungerJson, MiasmaProtectionJson, PoisonedJson, WildNameJson};
 pub(crate) use essences::EssencePropsJson;
 use essences::{EssenceDropJson, FragmentStoneJson, MagicStoneJson};
-use explorers::{DownedJson, ExecuteCooldownJson, ExplorerProgressJson, PermadeadJson};
+use explorers::{
+    DownedJson, EpitaphJson, ExecuteCooldownJson, ExplorerProgressJson, PermadeadJson,
+};
 pub(crate) use labyrinth::is_zero;
 use labyrinth::{CycleEntryJson, FloorRuleJson, LabyrinthCycleJson, PortalGateJson};
 use mirror::MirrorSpiritJson;
@@ -1316,11 +1318,13 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::StatLocks(value) => encode::<StatLocksJson>(value),
         SnapshotComponent::Hidden(value) => encode::<HiddenJson>(value),
         SnapshotComponent::PetOrder(value) => encode::<PetOrderJson>(value),
+        SnapshotComponent::WildName(value) => encode::<WildNameJson>(value),
         SnapshotComponent::Poisoned(value) => encode::<PoisonedJson>(value),
         SnapshotComponent::MiasmaProtection(v) => encode::<MiasmaProtectionJson>(v),
         SnapshotComponent::ExplorerProgress(v) => encode::<ExplorerProgressJson>(v),
         SnapshotComponent::Downed(v) => encode::<DownedJson>(v),
         SnapshotComponent::Permadead(v) => encode::<PermadeadJson>(v),
+        SnapshotComponent::Epitaph(v) => encode::<EpitaphJson>(v),
         SnapshotComponent::ExecuteCooldown(v) => encode::<ExecuteCooldownJson>(v),
         SnapshotComponent::LabyrinthCycle(v) => encode::<LabyrinthCycleJson>(v),
         SnapshotComponent::PortalGate(v) => encode::<PortalGateJson>(v),
@@ -1393,6 +1397,7 @@ pub(crate) fn decode_component(
         "StatLocks" => decode::<StatLocksJson>(json, context).map(SnapshotComponent::StatLocks),
         "Hidden" => decode::<HiddenJson>(json, context).map(SnapshotComponent::Hidden),
         "PetOrder" => decode::<PetOrderJson>(json, context).map(SnapshotComponent::PetOrder),
+        "WildName" => decode::<WildNameJson>(json, context).map(SnapshotComponent::WildName),
         "Poisoned" => decode::<PoisonedJson>(json, context).map(SnapshotComponent::Poisoned),
         "MiasmaProtection" => {
             decode::<MiasmaProtectionJson>(json, context).map(SnapshotComponent::MiasmaProtection)
@@ -1402,6 +1407,7 @@ pub(crate) fn decode_component(
         }
         "Downed" => decode::<DownedJson>(json, context).map(SnapshotComponent::Downed),
         "Permadead" => decode::<PermadeadJson>(json, context).map(SnapshotComponent::Permadead),
+        "Epitaph" => decode::<EpitaphJson>(json, context).map(SnapshotComponent::Epitaph),
         "ExecuteCooldown" => {
             decode::<ExecuteCooldownJson>(json, context).map(SnapshotComponent::ExecuteCooldown)
         }
@@ -1771,12 +1777,14 @@ mod tests {
                 "Name",
                 "NarrowPassage",
                 "PetOrder",
+                "WildName",
                 "Poisoned",
                 "MiasmaProtection",
                 "Position",
                 "ExplorerProgress",
                 "Downed",
                 "Permadead",
+                "Epitaph",
                 "ExecuteCooldown",
                 "LabyrinthCycle",
                 "PortalGate",
@@ -1827,16 +1835,7 @@ mod tests {
 
     #[test]
     fn every_enum_variant_has_a_distinct_storage_name() {
-        let directions = [
-            Direction::North,
-            Direction::Right,
-            Direction::East,
-            Direction::Down,
-            Direction::South,
-            Direction::Left,
-            Direction::West,
-            Direction::Up,
-        ];
+        let directions = Direction::ALL;
         let layers = [
             Layer::OneHanded,
             Layer::TwoHanded,

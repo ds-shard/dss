@@ -6,6 +6,7 @@ pub mod codec;
 mod effects;
 mod live_map;
 pub mod packets;
+mod pet_names;
 mod shard_ext;
 mod skills_ext;
 
@@ -24,6 +25,7 @@ pub use packets::{
     WorldItemLayout, decode_client_packet, decode_server_packet, encode_client_packet,
     encode_server_packet,
 };
+pub use pet_names::RenameRequest;
 pub use skills_ext::{
     SkillsExtClient, SkillsExtServer, WIRE_SKILL_STATE_BYTES, WireSkillAttr, WireSkillDef,
     WireSkillDefault, WireSkillDifficulty, WireSkillDomain, WireSkillKind, WireSkillLayer,

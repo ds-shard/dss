@@ -170,7 +170,9 @@ pub(super) async fn plaza()
 }
 
 pub(super) fn run(state: &mut ShardState, command: GameCommand) -> Result<Option<Serial>, String> {
-    state.apply_command(command).map_err(|e| format!("{e:?}"))
+    let what = format!("{command:?}");
+    let done = state.apply_command(command);
+    done.map_err(|e| format!("{what}: {e:?}"))
 }
 
 fn portal(state: &ShardState, kind: uo_ecsr::PortalKind) -> Result<Serial, String> {
@@ -259,7 +261,7 @@ async fn turning_on_a_portal_does_not_take_it() -> Result<(), String> {
 /// the next blow on the plaza (RFC-0033 Invariant 5).
 #[tokio::test]
 async fn the_expulsion_ends_the_fights_of_the_floor() -> Result<(), String> {
-    let (mut state, _rx, ann, bob) = plaza().await?;
+    let (mut state, mut rx, ann, bob) = plaza().await?;
     both_below(&mut state, ann, bob)?;
     for (mobile, target) in [(ann, bob), (bob, ann)] {
         run(
@@ -278,8 +280,18 @@ async fn the_expulsion_ends_the_fights_of_the_floor() -> Result<(), String> {
         )?;
     }
     assert_eq!(state.world.combatants().len(), 2);
+    let _ = sent(&mut rx);
     expel(&mut state).await?;
     assert_eq!(state.world.combatants(), []);
+    let told = sent(&mut rx).into_iter().filter_map(|(session, packet)| {
+        let ServerPacket::ChangeCombatant { combatant } = packet else {
+            return None;
+        };
+        Some((session, combatant))
+    });
+    let told: Vec<_> = told.collect();
+    let none = Serial::ZERO;
+    assert_eq!(told, [(ANN, none), (BOB, none)], "their clients too");
     for _ in 0..100 {
         state.run_tick(0.05).await;
     }
@@ -843,6 +855,11 @@ async fn following_pets_go_through_the_portal_and_come_back() -> Result<(), Stri
             to: blue_at,
         })
         .map_err(|e| format!("{e:?}"))?;
+    let foe = GameCommand::Attack {
+        mobile: dusk,
+        target: Some(stays),
+    };
+    run(&mut state, foe)?;
     let on_portal = state
         .world
         .mobile_snapshot(ann)
@@ -867,6 +884,7 @@ async fn following_pets_go_through_the_portal_and_come_back() -> Result<(), Stri
     let down = place(&state, ann)?;
     assert_eq!(down.0, floor);
     assert_eq!(place(&state, dusk)?, down, "Dusk went down with Ann");
+    assert_eq!(state.world.combatant(dusk), None, "and left its foe there");
     assert_eq!(
         place(&state, stays)?.0,
         facet,
@@ -883,5 +901,89 @@ async fn following_pets_go_through_the_portal_and_come_back() -> Result<(), Stri
     let back = place(&state, ann)?;
     assert_eq!(back, (facet, blue_at), "cast back to the plaza");
     assert_eq!(place(&state, dusk)?, back, "and Dusk with her");
+    Ok(())
+}
+
+/// A calm horse of `master`'s at `at` on `facet`, told to stay there.
+pub(super) fn pet_left_at(
+    state: &mut ShardState,
+    master: Serial,
+    facet: Facet,
+    at: Point3D,
+) -> Result<Serial, String> {
+    let horse = GameCommand::SpawnCreature {
+        name: "a horse".to_string(),
+        body: 0x00C8,
+        hue: 0,
+        facet,
+        at,
+        home: at,
+        range: 0,
+        temper: Temper::Calm,
+        stats: None,
+    };
+    let creature = run(state, horse)?.ok_or("a horse")?;
+    let tamer = master;
+    run(state, GameCommand::Tame { tamer, creature })?;
+    let stay = GameCommand::OrderPet {
+        master,
+        pet: creature,
+        order: uo_ecsr::PetOrder::Stay,
+    };
+    run(state, stay)?;
+    Ok(creature)
+}
+
+/// A floor that closes keeps no pet: neither one told to stay far from its master, who is cast
+/// out without it, nor one whose master is not in play.
+#[tokio::test]
+async fn a_closing_floor_casts_out_the_pets_left_on_it() -> Result<(), String> {
+    let (mut state, _rx, ann, bob) = plaza().await?;
+    both_below(&mut state, ann, bob)?;
+    let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    let far = |dx| Point3D::new(FLOOR1_HOME.x + dx, FLOOR1_HOME.y, FLOOR1_HOME.z);
+    let anns = pet_left_at(&mut state, ann, floor, far(30))?;
+    let bobs = pet_left_at(&mut state, bob, floor, far(31))?;
+    for (mobile, target) in [(anns, bobs), (bobs, anns)] {
+        let target = Some(target);
+        run(&mut state, GameCommand::Attack { mobile, target })?;
+    }
+    state.handle_disconnect(BOB).await;
+    expel(&mut state).await?;
+    let plaza = state.config.labyrinth.ok_or("a plaza")?;
+    for pet in [anns, bobs] {
+        let now = state.world.entity_placement(pet);
+        assert_eq!(now, Some((plaza.facet, plaza.blue_at)));
+    }
+    assert_eq!(state.world.controlled_by(anns), Some(ann));
+    assert_eq!(state.world.combatants(), [], "their fight stays below");
+    Ok(())
+}
+
+/// The portals of the plaza take each explorer once a cycle, and say so to one who tries again.
+#[tokio::test]
+async fn a_portal_says_why_it_takes_nobody_twice() -> Result<(), String> {
+    let (mut state, mut rx, ann, bob) = plaza().await?;
+    both_below(&mut state, ann, bob)?;
+    let plaza = state.config.labyrinth.ok_or("a plaza")?;
+    let back = GameCommand::Teleport {
+        mobile: ann,
+        facet: plaza.facet,
+        to: plaza.blue_at,
+    };
+    run(&mut state, back)?;
+    let _ = sent(&mut rx);
+    let here = state.world.mobile_snapshot(ann);
+    let here = here.map_err(|e| e.to_string())?;
+    let (in_view, items) = (state.others_in_view(&here), state.items_in_view(&here));
+    assert!(!state.take_portal(ANN, ann, &here, &in_view, &items).await);
+    let told: Vec<String> = sent(&mut rx)
+        .into_iter()
+        .filter_map(|(_, packet)| match packet {
+            ServerPacket::UnicodeMessage { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(told, ["The Labyrinth lets nobody in twice in one cycle."]);
     Ok(())
 }

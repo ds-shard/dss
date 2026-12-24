@@ -53,6 +53,7 @@ impl ShardState {
             .collect();
         for facet in due {
             let leaving = self.players_on(facet);
+            let returning = self.explorers_inside(facet);
             let command = GameCommand::ExpelFloor {
                 facet,
                 to_facet: plaza.facet,
@@ -66,6 +67,8 @@ impl ShardState {
                     )
                     .await;
                 }
+                self.cast_out_pets(facet, plaza.facet, plaza.blue_at).await;
+                self.welcome_back(returning).await;
             }
         }
     }

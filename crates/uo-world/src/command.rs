@@ -74,6 +74,19 @@ impl CommandRules<'_> {
             _ => None,
         })
     }
+
+    /// Which steps the body of `mobile` could take from where it stands, in the order of
+    /// [`Direction::ALL`]: neither the world nor the terrain would refuse them.
+    pub(crate) fn open_ways(&self, world: &EcsrWorld, mobile: Serial) -> [bool; 8] {
+        let mut open = Direction::ALL.map(|way| world.step_target(mobile, way).is_ok());
+        if let (Some(terrain), Ok(stands)) = (self.terrain, world.mobile_snapshot(mobile)) {
+            let landed = terrain.steps_from(stands.facet, stands.pos);
+            for (open, landed) in open.iter_mut().zip(landed.unwrap_or_default()) {
+                *open &= landed.is_some();
+            }
+        }
+        open
+    }
 }
 
 /// Applies `command` to `world` and returns the mobile it created
@@ -553,6 +566,24 @@ pub(crate) fn execute(
         GameCommand::Dismount { rider } => world
             .dismount(*rider)
             .map(Some)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::StablePet {
+            master,
+            pet,
+            keeper,
+            cost_stones,
+            paid,
+        } => world
+            .stable_pet(*master, *pet, *keeper, *cost_stones, paid)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::ClaimPet { master, pet } => world
+            .claim_pet(*master, *pet)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::RenamePet { master, pet, name } => world
+            .rename_pet(*master, *pet, name)
+            .map(|()| None)
             .map_err(|err| failed(command, &err)),
         GameCommand::Poison { mobile, level, .. } => {
             poison(world, *mobile, *level).map_err(|err| failed(command, &err))?;
@@ -1437,6 +1468,9 @@ fn doers(command: &GameCommand) -> [Option<Serial>; 2] {
         | GameCommand::Mount { rider: doer, .. }
         | GameCommand::OrderPet { master: doer, .. }
         | GameCommand::ReleasePet { master: doer, .. }
+        | GameCommand::StablePet { master: doer, .. }
+        | GameCommand::ClaimPet { master: doer, .. }
+        | GameCommand::RenamePet { master: doer, .. }
         | GameCommand::Sell { seller: doer, .. }
         | GameCommand::Tame { tamer: doer, .. } => [Some(*doer), None],
         _ => [None, None],
