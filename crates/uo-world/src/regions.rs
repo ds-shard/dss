@@ -9,6 +9,8 @@
 
 use uo_types::{Facet, Point3D};
 
+use crate::state::ShardState;
+
 /// What a region is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RegionKind {
@@ -56,6 +58,14 @@ pub(crate) fn at(facet: Facet, pos: Point3D) -> Option<&'static Region> {
             .iter()
             .find(|region| region.area.iter().any(|a| a.contains(pos.x, pos.y))),
         _ => None,
+    }
+}
+
+impl ShardState {
+    /// The region tile `pos` of `facet` is in, if this world is Britannia: Rafdonia and the
+    /// Labyrinth have none of its towns and dungeons.
+    pub(crate) fn region(&self, facet: Facet, pos: Point3D) -> Option<&'static Region> {
+        at(facet, pos).filter(|_| self.is_britannia())
     }
 }
 

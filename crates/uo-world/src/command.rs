@@ -114,16 +114,16 @@ pub(crate) fn execute(
                     .move_mobile(*mobile, *direction, *running)
                     .and_then(|snap| world.set_mobile_position(*mobile, snap.facet, position))
                     .map_err(|err| match err {
-                        uo_ecsr::EcsrError::NarrowPassageBlocked(_) => CommandRejection::Blocked,
+                        uo_ecsr::EcsrError::NarrowPassageBlocked(_)
+                        | uo_ecsr::EcsrError::Grappled(_) => CommandRejection::Blocked,
                         _ => failed(command, &err),
                     })?,
                 None => {
                     world
                         .move_mobile(*mobile, *direction, *running)
                         .map_err(|err| match err {
-                            uo_ecsr::EcsrError::NarrowPassageBlocked(_) => {
-                                CommandRejection::Blocked
-                            }
+                            uo_ecsr::EcsrError::NarrowPassageBlocked(_)
+                            | uo_ecsr::EcsrError::Grappled(_) => CommandRejection::Blocked,
                             _ => failed(command, &err),
                         })?;
                 }
@@ -608,6 +608,7 @@ pub(crate) fn execute(
             plaza,
             blue_at,
             red_at,
+            floor1_seed,
         } => world
             .start_labyrinth_cycle(
                 uo_ecsr::LabyrinthStart {
@@ -615,6 +616,7 @@ pub(crate) fn execute(
                     plaza: *plaza,
                     blue_at: *blue_at,
                     red_at: *red_at,
+                    floor1_seed: *floor1_seed,
                 },
                 rules.tick,
             )

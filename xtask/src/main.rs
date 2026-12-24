@@ -118,10 +118,45 @@ fn run_guards(root: &Path) -> Result<(), String> {
     guard_sim_ordered_collections(root)?;
     guard_source_sizes(root)?;
     guard_gitignore_hygiene(root)?;
+    guard_toolchain(root)?;
     guard_agent_configs(root)?;
     guard_agent_hooks(root)?;
     println!("[xtask] All structural ratchets passed.");
     Ok(())
+}
+
+/// Ratchet: the `rustc` at hand is the one `rust-toolchain.toml` names. Nix takes its own from
+/// `flake.lock` and CI's rustup from that file, so a lint new to one of them cannot pass here
+/// and fail there.
+fn guard_toolchain(root: &Path) -> Result<(), String> {
+    let path = root.join("rust-toolchain.toml");
+    let file = std::fs::read_to_string(&path)
+        .map_err(|e| format!("toolchain-guard: {}: {e}", path.display()))?;
+    let out = Command::new("rustc")
+        .arg("--version")
+        .current_dir(root)
+        .output()
+        .map_err(|e| format!("toolchain-guard: failed to run rustc: {e}"))?;
+    let version = String::from_utf8_lossy(&out.stdout);
+    check_toolchain(&file, &version)
+}
+
+/// Whether `version`, as `rustc --version` prints it, is the `channel` of a
+/// `rust-toolchain.toml`.
+fn check_toolchain(file: &str, version: &str) -> Result<(), String> {
+    let channel = file
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("channel"))
+        .and_then(|rest| rest.split('"').nth(1))
+        .ok_or("toolchain-guard: rust-toolchain.toml names no channel")?;
+    let have = version.split_whitespace().nth(1).unwrap_or("none");
+    if have == channel {
+        return Ok(());
+    }
+    Err(format!(
+        "toolchain-guard: rust-toolchain.toml says {channel} and this shell has rustc {have}: run \
+         inside `nix develop`, or name {have} there if flake.lock moved"
+    ))
 }
 
 /// Ratchet: fail if any git-ignored file is still tracked in the index.
@@ -694,6 +729,20 @@ fn run_cmd(root: &Path, program: &str, args: &[&str], envs: &[(&str, &str)]) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_toolchain_guard_wants_the_named_rustc() {
+        let file = "# Rust\n[toolchain]\nchannel = \"1.99.1\"\ncomponents = [\"clippy\"]\n";
+        assert!(check_toolchain(file, "rustc 1.99.1 (58cf8f9c3 2026-10-13)\n").is_ok());
+        for other in [
+            "rustc 1.101.0 (4fe83d837 2026-12-22)",
+            "rustc 1.99.10 (x)",
+            "",
+        ] {
+            assert!(check_toolchain(file, other).is_err(), "{other:?}");
+        }
+        assert!(check_toolchain("[toolchain]\n", "rustc 1.99.1").is_err());
+    }
 
     #[test]
     fn parse_dependency_keys_handles_inline_and_dotted_workspace_tables() {

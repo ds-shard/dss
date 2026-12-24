@@ -646,6 +646,7 @@ fn step(
                         plaza: Facet::Felucca,
                         blue_at: tile(rng),
                         red_at: tile(rng),
+                        floor1_seed: 7,
                     };
                     w.start_labyrinth_cycle(start, now).is_ok()
                 }
@@ -719,8 +720,8 @@ fn step(
             ok
         }
         66 => {
-            // Physical verbs: Throw (item & mobile), Shove, Leap, Taunt, Scrutinize (RFC-0041 §3).
-            match rng.below(5) {
+            // Physical verbs: Throw (item & mobile), Shove, Leap, Taunt, Grapple, Scrutinize (RFC-0041 §3).
+            match rng.below(7) {
                 0 => {
                     let target = if rng.below(2) == 0 { item } else { mobile2 };
                     let dest = match w.mobile_snapshot(mobile) {
@@ -755,6 +756,8 @@ fn step(
                     })
                 }
                 3 => w.taunt(mobile, mobile2).is_ok(),
+                4 => w.grapple(mobile, mobile2).is_ok(),
+                5 => w.let_go(mobile).is_ok(),
                 _ => {
                     let target = if rng.below(2) == 0 { item } else { mobile2 };
                     let _ = w.scrutinize_target(mobile, target);
@@ -2028,8 +2031,18 @@ fn body_scale_narrow_passage_and_physical_verbs_replay_identically() {
     w.taunt(goblin, wolf).expect("taunt");
     assert_eq!(w.combatant(wolf), Some(goblin));
     assert!(w.taunt(goblin, wolf).is_err(), "it is on him already");
-    let after_leap = replay(&before_leap, &w.drain_facts());
-    assert_same_world(&w, &after_leap, "after a leap and a taunt");
+    // The giant takes hold of the wolf, and lets it go again.
+    let beside = w.mobile_snapshot(wolf).expect("wolf").pos;
+    w.set_mobile_position(giant, Facet::Felucca, beside)
+        .expect("beside the wolf");
+    w.grapple(giant, wolf).expect("grapple");
+    assert_eq!(w.holds(), [(wolf, giant)]);
+    let held = replay(&before_leap, &w.drain_facts());
+    assert_same_world(&w, &held, "after a leap, a taunt and a grapple");
+    let before_let_go = w.snapshot();
+    w.let_go(giant).expect("let go");
+    let freed = replay(&before_let_go, &w.drain_facts());
+    assert_same_world(&w, &freed, "after a hold ended");
 
     // Removing the NarrowPassage replays identically and unblocks movement into that tile.
     let before_remove = w.snapshot();
@@ -2064,6 +2077,7 @@ fn rifts_open_close_and_leave_a_way_out_in_a_replay() {
         plaza,
         blue_at: at(101),
         red_at: at(102),
+        floor1_seed: 7,
     };
     w.start_labyrinth_cycle(cycle, 10).expect("cycle");
     let blue = w

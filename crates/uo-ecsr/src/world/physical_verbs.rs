@@ -41,7 +41,7 @@ pub const TAUNT_RANGE: u16 = 8;
 pub const TAUNT_STAMINA: u16 = 10;
 
 /// Default strength assumed when a mobile has no `Stats` component.
-const DEFAULT_STRENGTH: u16 = 50;
+pub(super) const DEFAULT_STRENGTH: u16 = 50;
 
 /// Outcome of a successful [`EcsrWorld::throw_target`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -434,16 +434,8 @@ impl EcsrWorld {
             });
         }
 
-        let actor_str = u32::from(
-            self.stats_of(actor)?
-                .map_or(DEFAULT_STRENGTH, |s| s.str_val),
-        );
-        let target_str = u32::from(
-            self.stats_of(target)?
-                .map_or(DEFAULT_STRENGTH, |s| s.str_val),
-        );
-        let actor_power = (actor_str * u32::from(self.body_scale(actor).pct())) / 100;
-        let target_resist = (target_str * u32::from(self.body_scale(target).pct())) / 100;
+        let actor_power = self.bodily_power(actor)?;
+        let target_resist = self.bodily_power(target)?;
         if actor_power.saturating_mul(2) < target_resist {
             return Err(EcsrError::InvalidFact(format!(
                 "{actor} lacks power ({actor_power}) to shove {target} ({target_resist})"
@@ -636,12 +628,15 @@ impl EcsrWorld {
     /// caller with terrain data then resolves what lies on the way and the Z it lands on.
     ///
     /// # Errors
-    /// Rejects if `actor` cannot act, rides, lacks the stamina, or if `dest` is outside
+    /// Rejects if `actor` cannot act, rides, is held, lacks the stamina, or if `dest` is outside
     /// [`LEAP_RANGE`] or the facet, or if a giant would pass a [`crate::NarrowPassage`].
     pub fn validate_leap(&self, actor: Serial, dest: Point3D) -> Result<(Facet, u16), EcsrError> {
         self.require_acting_mobile(actor)?;
         if let Some(mount) = self.mount_of(actor) {
             return Err(EcsrError::AlreadyMounted(mount));
+        }
+        if self.grappled_by(actor).is_some() {
+            return Err(EcsrError::Grappled(actor));
         }
         let me = self.mobile_snapshot(actor)?;
         let distance = me.pos.chebyshev_distance(dest);
@@ -712,7 +707,7 @@ impl EcsrWorld {
     }
 
     /// Refuses an effort that costs `mobile` more stamina than it has.
-    fn require_stamina(&self, mobile: Serial, cost: u16) -> Result<(), EcsrError> {
+    pub(super) fn require_stamina(&self, mobile: Serial, cost: u16) -> Result<(), EcsrError> {
         let stam = self.vitals_of(mobile)?.stam;
         if stam < cost {
             return Err(EcsrError::InvalidFact(format!(

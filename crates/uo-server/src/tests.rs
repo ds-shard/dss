@@ -455,6 +455,21 @@ fn season_and_light_are_checked() -> Result<(), String> {
     Ok(())
 }
 
+/// Clients are sent the land they do not have, unless told otherwise.
+#[test]
+fn a_shard_with_land_of_its_own_sends_it() -> Result<(), String> {
+    let live = |flags: &[&str], text: &str| -> Result<bool, String> {
+        Ok(resolve(args(flags)?, FileConfig::parse(text, Path::new("."))?).live_map)
+    };
+    assert!(!live(&[], "")?, "the client has every map");
+    assert!(live(&[], "live_map = true\n")?);
+    assert!(live(&["--rafdonia", "7"], "")?);
+    assert!(live(&[], "map_edits = \"edits\"\n")?);
+    assert!(!live(&["--flat"], "map_edits = \"edits\"\n")?);
+    assert!(!live(&["--rafdonia", "7"], "live_map = false\n")?);
+    Ok(())
+}
+
 #[test]
 fn a_hurried_labyrinth_plays_the_plaza_on_any_land() -> Result<(), String> {
     let hurry = |text: &str| -> Result<Option<u16>, String> {
@@ -462,7 +477,7 @@ fn a_hurried_labyrinth_plays_the_plaza_on_any_land() -> Result<(), String> {
     };
     assert_eq!(hurry("")?, None, "off by default");
     assert_eq!(hurry("labyrinth_hurry = 300\n")?, Some(300));
-    assert!(hurry("labyrinth_hurry = 5\n").is_err_and(|e| e.contains("at least 20 ticks")));
+    assert!(hurry("labyrinth_hurry = 5\n").is_err_and(|e| e.contains("at least 40 ticks")));
 
     let mut flat = uo_world::ShardConfig::default();
     crate::defaults::hurry_labyrinth(&mut flat, 300);

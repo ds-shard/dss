@@ -142,12 +142,15 @@ impl Regen {
 
 /// The mobile whose pools `command` may have lowered or that it brought back, so regeneration
 /// should watch it: the defender of a blow, a poisoned mobile losing hits, a resurrected ghost
-/// (it comes back with a tenth of its hits), an explorer getting up (with one hit) and a
-/// character logging in.
+/// (it comes back with a tenth of its hits), an explorer getting up (with one hit), a character
+/// logging in, and whoever spends stamina on a physical verb, a hold or a heavy load.
 pub(crate) fn watched_by(command: &GameCommand) -> Option<Serial> {
     match command {
         GameCommand::Strike { defender, .. } => Some(*defender),
-        GameCommand::PoisonDamage { mobile, .. } => Some(*mobile),
+        GameCommand::PoisonDamage { mobile, .. } | GameCommand::Tire { mobile, .. } => {
+            Some(*mobile)
+        }
+        GameCommand::PerformAction { actor, .. } => Some(*actor),
         GameCommand::Resurrect { mobile }
         | GameCommand::ReviveDowned { mobile, .. }
         | GameCommand::LogIn { mobile } => Some(*mobile),
@@ -410,7 +413,7 @@ mod tests {
     }
 
     #[test]
-    fn regeneration_is_watched_after_blows_resurrection_and_login() {
+    fn regeneration_is_watched_after_blows_efforts_resurrection_and_login() {
         let a = Serial::new(1);
         let b = Serial::new(2);
         assert_eq!(
@@ -423,6 +426,13 @@ mod tests {
         );
         assert_eq!(watched_by(&GameCommand::Resurrect { mobile: a }), Some(a));
         assert_eq!(watched_by(&GameCommand::LogIn { mobile: a }), Some(a));
+        let tire = GameCommand::Tire { mobile: a, stam: 8 };
+        assert_eq!(watched_by(&tire), Some(a));
+        let taunt = GameCommand::PerformAction {
+            actor: a,
+            action: uo_ecsr::PhysicalAction::Taunt { target: b },
+        };
+        assert_eq!(watched_by(&taunt), Some(a));
         assert_eq!(
             watched_by(&GameCommand::SetWarMode {
                 mobile: a,

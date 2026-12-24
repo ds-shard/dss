@@ -325,6 +325,9 @@ impl ShardState {
             } => {
                 self.handle_equip_request(session, &raw).await;
             }
+            ClientPacket::MapHashes(answer) => {
+                self.compare_hashes(session, &answer);
+            }
             ClientPacket::Unknown { packet_id, raw } => {
                 debug!(
                     ?session,

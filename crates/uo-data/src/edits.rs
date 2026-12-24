@@ -349,6 +349,42 @@ mod tests {
     }
 
     #[test]
+    fn new_land_goes_under_the_edits_and_leaves_the_old_as_it_was() -> Result<(), DataError> {
+        let project = Project::new("new-land");
+        project.write("blocks/3/2_3.json", BLOCK);
+        let mut old = malas();
+        old.mount_edits(&MapEdits::read(&project.0)?)?;
+        let sea = Arc::new(FractalTerrain::new(6, 64, 48)?);
+        old.mount(Facet::Ilshenar, sea)?;
+
+        let land = Arc::new(FractalTerrain::new(7, 64, 48)?);
+        let new = old.with_land(Facet::Malas, land.clone())?;
+        let (was, is) = (old.terrain(Facet::Malas)?, new.terrain(Facet::Malas)?);
+        let edited = BlockPos::new(2, 3);
+        let mut changed = 0;
+        for pos in (0..8).flat_map(|x| (0..6).map(move |y| BlockPos::new(x, y))) {
+            if pos == edited {
+                assert_eq!(is.static_block(pos)?, was.static_block(pos)?);
+                assert_eq!(is.land_block(pos)?.cells, was.land_block(pos)?.cells);
+            } else {
+                assert_eq!(is.land_block(pos)?, land.land_block(pos)?, "{pos:?}");
+                changed += usize::from(is.land_block(pos)? != was.land_block(pos)?);
+            }
+        }
+        assert!(changed > 0, "another land");
+        assert_eq!(
+            new.land(Facet::Ilshenar, 9, 9)?,
+            old.land(Facet::Ilshenar, 9, 9)?
+        );
+        assert!(
+            old.with_land(Facet::TerMur, land).is_ok(),
+            "a facet it had not"
+        );
+        assert!(old.dimensions(Facet::TerMur).is_none());
+        Ok(())
+    }
+
+    #[test]
     fn a_project_replaces_its_blocks_and_no_other() -> Result<(), DataError> {
         let project = Project::new("edits");
         project.write("blocks/3/2_3.json", BLOCK);

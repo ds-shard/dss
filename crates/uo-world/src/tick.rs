@@ -232,6 +232,7 @@ impl ShardState {
         self.run_executions().await;
         self.run_essence_casts().await;
         self.run_rests().await;
+        self.run_grapples().await;
         self.run_labyrinth().await;
         self.metrics.lap("combat", &mut lap);
         self.run_regen().await;
@@ -261,6 +262,8 @@ impl ShardState {
         self.metrics.lap("planned", &mut lap);
         self.run_filling().await;
         self.metrics.lap("filling", &mut lap);
+        self.run_live_map().await;
+        self.metrics.lap("live_map", &mut lap);
         self.tick += 1;
         self.flush_tick();
         self.start_readings();

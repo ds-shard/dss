@@ -194,6 +194,11 @@ pub const fn mount_item(body: u16) -> Option<u16> {
 #[derive(Component, Debug, Default, Clone, Copy)]
 pub struct RiddenBy;
 
+/// Exclusive holding relationship: `(Held, GrappledBy, Grappler)` marks a mobile another one
+/// holds where it stands (RFC-0041 §3).
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct GrappledBy;
+
 /// Symmetric cross-realm entanglement relationship: `(EntityA, EntangledWith, EntityB)`.
 #[derive(Component, Debug, Default, Clone, Copy)]
 pub struct EntangledWith;
@@ -1498,6 +1503,9 @@ pub struct LabyrinthCycle {
     pub start_tick: u64,
     /// Tick the first floor closes and expels everyone on it.
     pub floor1_expulsion_tick: u64,
+    /// What this cycle's first floor is dug from (RFC-0040 §3); 0 leaves it as the shard
+    /// opened it.
+    pub floor1_seed: u64,
     /// Whether it is still running: it stops when its first floor is expelled.
     pub active: bool,
 }

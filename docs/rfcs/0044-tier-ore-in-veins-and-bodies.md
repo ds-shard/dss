@@ -9,7 +9,7 @@
 
 Fundir e forjar aço, lythinium, irídio e mithril já funcionava, mas nenhum jogador conseguia o minério deles. O dono disse em 2026-12-23 onde ele se acha: **"em veios do labirinto e como drops, também"**. Só isso é dele.
 
-Os números de Clara, provisórios, estão na RFC-0033 §3.3: que metal cada rocha guarda, o ferro de quem não alcança o mínimo do metal e o mithril do Castellan. Eles não bastam no 1º andar de hoje, um ponto do mapa de Britain: das poucas rochas a até 40 tiles do centro, só duas foram alcançadas a pé (busca de 2026-12-23), e as duas dão ferro. Esta RFC põe veios nele e minério nos corpos. Tirando a frase do dono, que é a primeira do §1, **toda regra e todo número desta RFC é provisório**: foi escolhido para implementar e pode mudar sem outra RFC.
+Os números de Clara, provisórios, estão na RFC-0033 §3.3: que metal cada rocha guarda, o ferro de quem não alcança o mínimo do metal e o mithril do Castellan. Eles não bastavam no 1º andar de então, um ponto do mapa de Britain: das poucas rochas a até 40 tiles do centro, só duas foram alcançadas a pé (busca de 2026-12-23), e as duas dão ferro. Esta RFC põe veios nele e minério nos corpos. Tirando a frase do dono, que é a primeira do §1, **toda regra e todo número desta RFC é provisório**: foi escolhido para implementar e pode mudar sem outra RFC.
 
 ## Decision
 
@@ -17,7 +17,7 @@ Os números de Clara, provisórios, estão na RFC-0033 §3.3: que metal cada roc
 2. **O ciclo põe veios no 1º andar, como põe as criaturas** (RFC-0043 §5). O que sobrou dos veios do ciclo anterior some quando o novo começa. Um veio esgotado some e não volta até o ciclo seguinte.
    - 8 veios por ciclo. Os metais seguem a tabela da rocha do 1º andar (RFC-0033 §3.3) sem o ferro, o que hoje dá 4 de aço, 3 de lythinium e 1 de irídio.
    - Um veio de aço guarda 8 a 12 minérios, um de lythinium 3 a 5 e um de irídio 2 a 3.
-   - Cada veio fica de 9 a 40 tiles do centro do andar, num tile sorteado a partir do tick em que o ciclo começou, livre de outros itens e alcançável a pé desde o centro. A distância mínima o mantém fora da área de chegada, do monumento e da fenda. As descidas para o 2º andar surgem antes dos veios, então nenhum cai em cima delas.
+   - Cada veio fica numa câmara só dele, sorteada a partir do tick em que o ciclo começou entre os 16 ninhos e as 4 câmaras de cristal da RFC-0045, num tile livre de outros itens e alcançável a pé desde o meio da câmara. As chegadas e o Salão do Monumento não têm veio.
 3. **Um veio se cava como a rocha**: a mesma ferramenta, o mesmo cursor, o mesmo golpe e o mesmo teste de Mining, um minério por acerto. Quem está abaixo do mínimo do metal tira ferro, como na rocha, e o veio perde a unidade. Ninguém consegue levantar um veio.
 4. **O que resta num veio está no mundo.** O veio é um item, e a quantidade dele é o minério que resta: um reinício no meio do ciclo o encontra como estava. O banco da rocha continua fora do mundo (RFC-0028), porque enche de novo e ninguém o vê. O veio não enche, e todos veem quem chegou primeiro.
 5. **As criaturas do 1º andar deixam minério no corpo**, pelo mesmo saque das Pedras Mágicas.
@@ -27,6 +27,7 @@ Os números de Clara, provisórios, estão na RFC-0033 §3.3: que metal cada roc
 
 ## Consequences
 
+- O minério dos corpos cresceu com os ninhos da RFC-0045 §3: os 228 comuns deixam cerca de 34 de aço por ciclo, quando antes os 23 deixavam 3 ou 4.
 - Os veios de um ciclo rendem cerca de 40 minérios de aço (80 lingotes, pouco menos que uma armadura de placas), 12 de lythinium e 2 ou 3 de irídio. Juntos pesam cerca de 650 pedras, mais do que cabe numa mochila (550).
 - Um minerador fraco pode gastar em ferro um veio raro. É a regra da rocha, mas aqui o veio não enche de novo.
 - Cavar grava dois comandos no op-log: `ConsumeItem` tira a unidade do veio, e `Gather` a põe na mochila. Nenhum comando novo foi criado. `DecayCorpse`, que só recolhia corpos, passa a recolher também um item de peso fixo. Um op-log gravado antes desta RFC não tem veios, e o replay dele não muda.
@@ -34,7 +35,7 @@ Os números de Clara, provisórios, estão na RFC-0033 §3.3: que metal cada roc
 
 ## Alternatives rejected
 
-- **Só a rocha do mapa.** No 1º andar de hoje, a que se alcança perto do centro só dá ferro.
+- **Só a rocha do mapa.** No 1º andar de então, a que se alcançava perto do centro só dava ferro. No mapa da RFC-0045, as câmaras não têm rocha, só os túneis.
 - **Veios do ciclo como bancos, fora do mundo.** Um reinício encheria todos no meio do ciclo, e o cliente não teria o que mostrar.
 - **Recusar quem está abaixo do mínimo**, em vez de dar ferro. Seriam duas regras para o mesmo gesto.
 - **Pôr outro veio quando um se esgota.** O minério de um ciclo deixaria de ter fim.
