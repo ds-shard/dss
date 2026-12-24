@@ -354,9 +354,10 @@ impl ShardState {
             Err(err) => error!(%err, "the land of the running cycle cannot be dug again"),
         }
         if config.explorers {
-            // The Labyrinth's first floor has its creatures (RFC-0033 §7, provisional), which
+            // The Labyrinth's floors have their creatures (RFC-0033 §7, provisional), which
             // rise with each cycle (RFC-0043 §5).
             config.creatures.extend(crate::floor1::creatures());
+            config.creatures.extend(crate::floor2::creatures());
         }
         for area in &config.guarded {
             if law::is_labyrinth_facet(&world, area.facet) {

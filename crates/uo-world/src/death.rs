@@ -48,7 +48,7 @@ impl ShardState {
         if let Some(creature) = creature {
             self.guardian_fell(&creature, fallen, killer).await;
             if let Some(killer) = killer {
-                self.floor1_kill(killer, fallen, corpse).await;
+                self.floor_kill(killer, fallen, corpse).await;
             }
         }
     }
