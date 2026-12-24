@@ -10,8 +10,8 @@ use uo_ecsr::{CreatureStats, DamageRange, GRAPPLE_STAMINA, HOLD_STAMINA, Physica
 use uo_types::MobileFlags;
 
 /// Ann and Bob side by side on the plaza, Ann the stronger.
-async fn side_by_side() -> Result<(ShardState, mpsc::Receiver<NetCommand>, Serial, Serial), String>
-{
+pub(super) async fn side_by_side()
+-> Result<(ShardState, mpsc::Receiver<NetCommand>, Serial, Serial), String> {
     let (mut state, mut rx, ann, bob) = plaza().await?;
     let (facet, spawn) = state.config.spawn;
     let beside = Point3D::new(spawn.x, spawn.y + 1, spawn.z);

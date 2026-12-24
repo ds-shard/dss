@@ -6,7 +6,8 @@
 //! loose, every rule rises at its full count, a few a tick, and whoever dies or is tamed is not
 //! replaced until the next cycle, so a cycle's magic stones have an end. Nothing keeps track of
 //! how far that got: which creatures rise on a tick follows from the tick the cycle started
-//! ([`risen_by`]), so a restart goes on where the log stopped and brings nobody back. The veins
+//! ([`risen_by`]), so a restart goes on where the log stopped and brings nobody back. Ghouls
+//! rise with them where explorers died for good in the cycle before ([`echo`]). The veins
 //! of tier ore ([`VEINS`], laid by `lodes.rs`) come and go with them (RFC-0044).
 //!
 //! **Every number here is provisional** (Clara, 2026-12-20): stats, counts, grades, soul
@@ -17,8 +18,9 @@
 //! them. It does read the floor's land ([`map`]), as it reads any other terrain, and digs it
 //! again from the seed the command that starts a cycle carries ([`land_of`]).
 
+use std::collections::BTreeMap;
 use std::io;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use tracing::warn;
 use uo_data::dungeon::{
@@ -26,8 +28,8 @@ use uo_data::dungeon::{
 };
 use uo_data::{BlockPos, ClientData};
 use uo_ecsr::{
-    CreatureStats, DamageRange, EcsrWorld, EssenceColor, EssenceProps, GameCommand, MobileSnapshot,
-    Stats, Temper,
+    CreatureStats, DamageRange, EcsrWorld, EssenceColor, EssenceProps, GameCommand, LabyrinthCycle,
+    MobileSnapshot, Stats, Temper,
 };
 use uo_types::{Facet, Notoriety, Point3D, Serial};
 
@@ -172,7 +174,7 @@ impl ShardState {
             if facet != FLOOR1 || !matches!(land.top_z(facet, at.x, at.y), Ok(None)) {
                 continue;
             }
-            if let Some(to) = cavern::nearest(at) {
+            if let Some(Chamber { middle: to, .. }) = cavern::nearest(at) {
                 let _ = self.apply_command(GameCommand::Teleport { mobile, facet, to });
             }
         }
@@ -391,12 +393,60 @@ fn lies_elsewhere(rule: &CreatureSpawn, start_tick: u64) -> bool {
         && !cavern::lair(start_tick).is_some_and(at_home)
 }
 
+/// The species that rises where explorers died: the floor's undead (RFC-0040 §3).
+const ECHO_SPECIES: &str = "a ghoul";
+/// How many of it each death brings, and the most that rise in one chamber. Provisional.
+const ECHO_PER_DEATH: u16 = 3;
+const ECHO_MOST: u16 = 12;
+
+/// The rule an echo's ghouls have in each chamber they may rise in: they are ghouls like the
+/// others, but for where they live.
+static ECHO_RULES: LazyLock<Vec<CreatureSpawn>> = LazyLock::new(|| {
+    let species = species_named(ECHO_SPECIES).into_iter();
+    species
+        .flat_map(|species| {
+            let chambers = cavern::lodes().iter();
+            chambers.map(|&chamber| rule(species, chamber, ECHO_PER_DEATH))
+        })
+        .collect()
+});
+
+/// The rules of whatever an echo raises, wherever it was, for their loot.
+pub(crate) fn echo_rules() -> &'static [CreatureSpawn] {
+    &ECHO_RULES
+}
+
+/// What rises on the first floor beside its own creatures because of those who died there for
+/// good in the cycle before `cycle_id` (RFC-0040 §3): ghouls, in the chamber nearest to where
+/// each fell. No one rises where explorers arrive, nor for a death in the citadel, which is no
+/// part of the cavern.
+fn echo(world: &EcsrWorld, cycle_id: u64) -> Vec<CreatureSpawn> {
+    let cycles = world.labyrinth_cycles().into_iter().map(|(_, cycle)| cycle);
+    let before = cycles
+        .filter(|cycle| cycle.cycle_id < cycle_id)
+        .max_by_key(|cycle| cycle.cycle_id);
+    let mut deaths: BTreeMap<(u16, u16), u16> = BTreeMap::new();
+    for fallen in before.map(|cycle| cycle.fallen).unwrap_or_default() {
+        if fallen.x < CITADEL_BLOCK.x * 8
+            && let Some(Chamber { middle, .. }) = cavern::nearest(fallen)
+        {
+            let count = deaths.entry((middle.x, middle.y)).or_default();
+            *count = count.saturating_add(1);
+        }
+    }
+    let rules = ECHO_RULES.iter().filter_map(|rule| {
+        let deaths = deaths.get(&(rule.home.x, rule.home.y))?;
+        Some(CreatureSpawn {
+            count: deaths.saturating_mul(ECHO_PER_DEATH).min(ECHO_MOST),
+            ..rule.clone()
+        })
+    });
+    rules.collect()
+}
+
 /// The spawn rules of the floor-1 creatures, one for each nest, added when the shard runs
 /// explorers. They rise with each cycle ([`rises_with_a_cycle`]).
 pub(crate) fn creatures() -> Vec<CreatureSpawn> {
-    let Some(facet) = uo_ecsr::floor_facet(1) else {
-        return Vec::new();
-    };
     let homes = |species: &'static Species| {
         let homes = species.homes().into_iter();
         homes.map(move |(nest, count)| (species, nest, count))
@@ -404,40 +454,45 @@ pub(crate) fn creatures() -> Vec<CreatureSpawn> {
     SPECIES
         .iter()
         .flat_map(homes)
-        .map(|(species, nest, count)| CreatureSpawn {
-            name: species.name.to_string(),
-            body: species.body,
-            hue: 0,
-            temper: species.temper,
-            facet,
-            home: nest.middle,
-            range: nest.reach,
-            count,
-            loot: vec![
-                Loot {
-                    item_type: MAGIC_STONE.to_string(),
-                    chance: 100,
-                    min: species.stones[0],
-                    max: species.stones[1],
-                },
-                species.ore.loot(),
-            ],
-            stats: Some(CreatureStats {
-                hits: species.hits,
-                stats: Stats {
-                    str_val: species.stats[0],
-                    dex_val: species.stats[1],
-                    int_val: species.stats[2],
-                },
-                damage: DamageRange {
-                    min: species.damage[0],
-                    max: species.damage[1],
-                },
-                skills: Vec::new(),
-            }),
-            poison: None,
-        })
+        .map(|(species, nest, count)| rule(species, nest, count))
         .collect()
+}
+
+/// The spawn rule of `count` of `species` that live in `chamber`.
+fn rule(species: &Species, chamber: Chamber, count: u16) -> CreatureSpawn {
+    CreatureSpawn {
+        name: species.name.to_string(),
+        body: species.body,
+        hue: 0,
+        temper: species.temper,
+        facet: FLOOR1,
+        home: chamber.middle,
+        range: chamber.reach,
+        count,
+        loot: vec![
+            Loot {
+                item_type: MAGIC_STONE.to_string(),
+                chance: 100,
+                min: species.stones[0],
+                max: species.stones[1],
+            },
+            species.ore.loot(),
+        ],
+        stats: Some(CreatureStats {
+            hits: species.hits,
+            stats: Stats {
+                str_val: species.stats[0],
+                dex_val: species.stats[1],
+                int_val: species.stats[2],
+            },
+            damage: DamageRange {
+                min: species.damage[0],
+                max: species.damage[1],
+            },
+            skills: Vec::new(),
+        }),
+        poison: None,
+    }
 }
 
 /// Whether the creatures of `rule` rise only with a cycle: those of the first floor, on a shard
@@ -511,20 +566,23 @@ impl ShardState {
         }
     }
 
-    /// The creatures of the first floor that rise on this tick of the cycle that started at
-    /// `start_tick` ([`risen_by`]) and the vein it lays, shown to whoever is there.
-    pub(crate) async fn raise_floor1(&mut self, start_tick: u64) {
+    /// The creatures of the first floor that rise on this tick of `cycle` ([`risen_by`]), its
+    /// own and then the [`echo`]'s, and the vein it lays, shown to whoever is there.
+    pub(crate) async fn raise_floor1(&mut self, cycle: &LabyrinthCycle) {
+        let start_tick = cycle.start_tick;
         // The tick this one is logged as, as `start_tick` was (`CommandRules::tick`).
         let Some(since) = self.tick.saturating_add(1).checked_sub(start_tick) else {
             return;
         };
+        let echo = echo(&self.world, cycle.cycle_id);
         let rules = &self.config.creatures;
         let risen = risen_by(
             self.config.terrain.as_deref(),
             rules
                 .iter()
                 .filter(|rule| rises_with_a_cycle(&self.config, rule))
-                .filter(|rule| !lies_elsewhere(rule, start_tick)),
+                .filter(|rule| !lies_elsewhere(rule, start_tick))
+                .chain(&echo),
             since,
             self.tick,
         );

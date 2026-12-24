@@ -132,26 +132,32 @@ async fn slay(
 ) -> Result<(), String> {
     let others = named(state, name).into_iter().filter(|&m| m != killer);
     for prey in others.take(count).collect::<Vec<_>>() {
-        let fallen = state.world.mobile_snapshot(prey);
-        let fallen = fallen.map_err(|e| e.to_string())?;
-        let creature = state.world.creature(prey);
-        let beside = GameCommand::Teleport {
-            mobile: killer,
-            facet: fallen.facet,
-            to: fallen.pos,
-        };
-        run(state, beside)?;
-        let blow = GameCommand::Strike {
-            attacker: killer,
-            defender: prey,
-            damage: 10_000,
-        };
-        let corpse = run(state, blow)?.ok_or("a corpse")?;
-        state
-            .fall(&fallen, creature, corpse, None, Some(killer))
-            .await;
+        slay_one(state, killer, prey).await?;
     }
     Ok(())
+}
+
+/// `killer` goes to `prey` and slays it. Returns the corpse.
+async fn slay_one(state: &mut ShardState, killer: Serial, prey: Serial) -> Result<Serial, String> {
+    let fallen = state.world.mobile_snapshot(prey);
+    let fallen = fallen.map_err(|e| e.to_string())?;
+    let creature = state.world.creature(prey);
+    let beside = GameCommand::Teleport {
+        mobile: killer,
+        facet: fallen.facet,
+        to: fallen.pos,
+    };
+    run(state, beside)?;
+    let blow = GameCommand::Strike {
+        attacker: killer,
+        defender: prey,
+        damage: 10_000,
+    };
+    let corpse = run(state, blow)?.ok_or("a corpse")?;
+    state
+        .fall(&fallen, creature, corpse, None, Some(killer))
+        .await;
+    Ok(corpse)
 }
 
 /// The commands the shard logged since it booted, run again, end in the world it reached.
@@ -410,6 +416,132 @@ async fn every_creature_rises_in_a_nest_of_its_own() -> Result<(), String> {
             assert_eq!(hall, [], "someone is in the Monument Hall");
         }
         assert!(lairs.len() > 1, "the guardian moves house: {lairs:?}");
+    }
+    Ok(())
+}
+
+/// `name` comes to `at` on `facet`, falls there until it is dead for good, and is deleted.
+async fn lose(
+    state: &mut ShardState,
+    (account, name): (u64, &str),
+    facet: Facet,
+    at: Point3D,
+) -> Result<(), String> {
+    let explorer = GameCommand::CreateCharacter {
+        account,
+        slot: 0,
+        name: name.to_string(),
+        look: None,
+    };
+    let mobile = run(state, explorer)?.ok_or("an explorer")?;
+    state.enlist_explorer(mobile);
+    let killer = named(state, "a rabbit")[0];
+    for mobile in [mobile, killer] {
+        let to = at;
+        run(state, GameCommand::Teleport { mobile, facet, to })?;
+    }
+    while state.world.permadead(mobile).is_none() {
+        let blow = GameCommand::Strike {
+            attacker: killer,
+            defender: mobile,
+            damage: 10_000,
+        };
+        run(state, blow)?;
+        if state.world.downed(mobile).is_some() {
+            let rescuer = killer;
+            run(state, GameCommand::ReviveDowned { mobile, rescuer })?;
+        }
+    }
+    run(state, GameCommand::LogOut { mobile })?;
+    run(state, GameCommand::DeleteCharacter { mobile })?;
+    Ok(())
+}
+
+/// Where explorers died for good, the next cycle has ghouls of its own beside the floor's
+/// (RFC-0040 §3): three for each, twelve at most in a chamber, for that cycle alone.
+#[tokio::test]
+async fn ghouls_rise_where_the_last_cycle_lost_explorers() -> Result<(), String> {
+    let (dir, path) = temp_db("floor1-echo")?;
+    let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    let mut state = boot(&path)?;
+    let rafdonia = state.config.spawn;
+    ticks(&mut state, RISEN).await;
+    let nests: Vec<Point3D> = state
+        .config
+        .creatures
+        .iter()
+        .map(|rule| rule.home)
+        .collect();
+    let mut quiet = cavern::lodes()
+        .iter()
+        .filter(|c| !nests.contains(&c.middle));
+    let one = *quiet.next().ok_or("a chamber nobody owns")?;
+    let many = *quiet.next().ok_or("another")?;
+    let beside = |at: Point3D| Point3D::new(at.x + 9, at.y - 7, at.z);
+    lose(&mut state, (1, "Ann"), floor, beside(one.middle)).await?;
+    for (account, name) in [(2, "Bob"), (3, "Cid"), (4, "Dee"), (5, "Eve"), (6, "Fay")] {
+        lose(&mut state, (account, name), floor, beside(many.middle)).await?;
+    }
+    lose(&mut state, (7, "Gil"), floor, crate::rift::CITADEL).await?;
+    lose(&mut state, (8, "Hal"), rafdonia.0, rafdonia.1).await?;
+    assert_eq!(living(&state, floor), full_but(&state, &[]), "not yet");
+    let (_, cycle) = state.world.active_cycle().ok_or("a cycle")?;
+    assert_eq!(cycle.fallen.len(), 7, "all but the one above");
+    // The deaths themselves, run again, leave the same places with the cycle.
+    ticks(&mut state, 1).await;
+    assert!(replays(&state)? > 0);
+
+    // The shard stops while the next cycle's creatures are still rising.
+    state.tick = cycle.floor1_expulsion_tick - 1;
+    ticks(&mut state, 4).await;
+    assert_ne!(living(&state, floor), full_but(&state, &[]), "a few a tick");
+    drop(state);
+    let mut state = boot(&path)?;
+    ticks(&mut state, RISEN).await;
+    let mut with_echo = full_but(&state, &[]);
+    *with_echo.entry("a ghoul".to_string()).or_default() += 3 + 12;
+    assert_eq!(living(&state, floor), with_echo);
+    let by = |state: &ShardState, home: Point3D| {
+        let ghouls = named(state, "a ghoul").into_iter();
+        let lives = |&ghoul: &Serial| {
+            let creature = state.world.creature(ghoul);
+            creature.is_some_and(|c| (c.home.x, c.home.y) == (home.x, home.y))
+        };
+        ghouls.filter(lives).collect::<Vec<_>>()
+    };
+    assert_eq!(by(&state, one.middle).len(), 3);
+    assert_eq!(by(&state, many.middle).len(), 12);
+
+    // They are ghouls like the others: they leave magic stones.
+    let ghoul = by(&state, one.middle)[0];
+    let killer = named(&state, "a goblin")[0];
+    let corpse = slay_one(&mut state, killer, ghoul).await?;
+    let held = state.world.items_in_container(corpse);
+    assert!(!held.map_err(|e| e.to_string())?.is_empty());
+    ticks(&mut state, 1).await;
+    assert!(replays(&state)? > 0);
+
+    // Nobody died in that cycle, so the next has only the floor's own.
+    let (_, cycle) = state.world.active_cycle().ok_or("the second cycle")?;
+    state.tick = cycle.floor1_expulsion_tick - 1;
+    ticks(&mut state, 1 + RISEN).await;
+    assert_eq!(living(&state, floor), full_but(&state, &[]));
+    drop(state);
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+/// Wherever an echo may raise ghouls, and a pet may be put, there is floor to stand on.
+#[test]
+fn every_chamber_of_an_echo_has_floor_in_its_middle() -> Result<(), String> {
+    let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    assert_eq!(crate::floor1::echo_rules().len(), cavern::lodes().len());
+    for land in floor1_lands()? {
+        for chamber in cavern::lodes() {
+            let at = chamber.middle;
+            let top = land.top_z(floor, at.x, at.y).map_err(|e| e.to_string())?;
+            assert!(top.is_some(), "{at:?}");
+        }
     }
     Ok(())
 }
