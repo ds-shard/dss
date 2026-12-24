@@ -494,8 +494,8 @@ impl EcsrWorld {
     }
 
     /// The ground marks that something scrubbed or dried up since this was last asked, and where
-    /// they lay, for whoever takes them off the screens. Those that [`Self::step_chemistry`]
-    /// lets fade are in its report instead.
+    /// they lay, for whoever takes them off the screens. Those that fade in
+    /// [`Self::step_chemistry`] are among its [`Self::perishables`] instead.
     pub fn take_gone_marks(&mut self) -> Vec<(Serial, Facet, Point3D)> {
         std::mem::take(&mut self.gone_marks)
     }

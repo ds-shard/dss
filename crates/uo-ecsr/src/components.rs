@@ -1009,7 +1009,7 @@ impl MaterialState {
 
     /// The state of a pile of `units` units in this state after `others` units in the state
     /// `other` join it: the mean of the units, and on fire if either was. It rounds down, so
-    /// that putting piles together never mends them.
+    /// that putting piles together never gives integrity back.
     #[must_use]
     pub fn mixed(self, units: u16, other: Self, others: u16) -> Self {
         let total = i64::from(units) + i64::from(others);

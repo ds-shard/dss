@@ -691,12 +691,12 @@ fn piles_split_and_join_with_their_wear() {
     w.define_prefab("Ingot", &ingot).expect("ingot type");
     let pack = w.spawn_item("Pack", None, Some(0x0E75)).expect("pack");
     w.equip_item(pack, hero, Layer::Backpack).expect("equip");
-    let mut pile = |amount| {
+    let pile = |w: &mut EcsrWorld, amount| {
         let spot = Point3D::new(60, 80, 0);
         w.spawn_item_in("Ingot", pack, spot, amount, None)
             .expect("ingots")
     };
-    let (worn, whole) = (pile(30), pile(10));
+    let (worn, whole) = (pile(&mut w, 30), pile(&mut w, 10));
     let rust = MaterialState {
         temperature: -10,
         wetness: 100,
@@ -739,10 +739,19 @@ fn piles_split_and_join_with_their_wear() {
     assert!(state(&w, left).ignited);
     assert_eq!(w.amount_of(left), Ok(41));
 
+    // A pile that nothing ever touched may have no state of its own yet: it is whole.
+    let untouched = pile(&mut w, 41);
+    let id = w.lookup_id(untouched).expect("the pile");
+    w.remove_component(untouched, id, ComponentKind::MaterialState);
+    w.lift_item(hero, untouched).expect("lift");
+    let before = state(&w, left).integrity;
+    w.drop_item_on_stack(hero, untouched, left).expect("join");
+    assert_eq!(state(&w, left).integrity, u16::midpoint(before, 350));
+
     // New units come whole.
     let made = ItemMade {
         item_type: "Ingot".to_string(),
-        amount: 41,
+        amount: 82,
         into: pack,
         joins: Some(left),
         at: Point3D::new(60, 80, 0),
