@@ -1,14 +1,14 @@
 # Catálogo declarativo de skills em 2 camadas (RFC-0046).
-# Dono único das 250 skills (Troncos + Especialidades/Técnicas), sem teto global.
+# Dono único das 262 skills (Troncos + Especialidades/Técnicas), sem teto global.
 
 [meta]
 version = 1
 status = "provisional"
 rfc = "RFC-0046"
-total_skills = 250
+total_skills = 262
 global_cap = "none"
 decay_floor_tenths = 700
-inspirations = ["GURPS", "Dungeon and Stone / Surviving the Game as a Barbarian", "Ultima Online"]
+inspirations = ["GURPS", "Dungeon and Stone / Surviving the Game as a Barbarian", "Ultima Online", "Kingdom Come: Deliverance II", "Dungeon Crawler Carl", "Abiotic Factor"]
 
 [[domains]]
 slug = "combate_corpo_a_corpo"
@@ -3215,3 +3215,154 @@ difficulty = "easy"
 kind = "social"
 defaults = []
 role = "Instrumentos, canto e convívio nas estalagens de Rafdonia"
+
+[[skills]]
+id = 250
+slug = "armas_improvisadas"
+name = "Armas Improvisadas"
+domain = "combate_corpo_a_corpo"
+layer = "specialty"
+parent = "briga"
+base_attr = "des"
+difficulty = "easy"
+kind = "passive"
+defaults = [{ skill = "briga", factor = 0.50 }, { skill = "macas", factor = 0.40 }]
+role = "Combate com cadeiras, garrafas, tochas, ferramentas e objetos do cenário (DCC)"
+
+[[skills]]
+id = 251
+slug = "evasao_tatica"
+name = "Improviso sob Crise & Evasão Tática"
+domain = "combate_corpo_a_corpo"
+layer = "specialty"
+parent = "tatica_combate"
+base_attr = "int"
+difficulty = "hard"
+kind = "active"
+defaults = [{ skill = "tatica_combate", factor = 0.50 }, { skill = "esquiva_jogo_pernas", factor = 0.40 }]
+role = "Leitura de rotas de fuga, quebra de cerco e sobrevivência em encontros desiguais (DCC / D&S)"
+
+[[skills]]
+id = 252
+slug = "recarga_cadencia"
+name = "Recarga & Cadência"
+domain = "combate_distancia"
+layer = "specialty"
+parent = "besta_leve"
+base_attr = "des"
+difficulty = "average"
+kind = "passive"
+defaults = [{ skill = "besta_leve", factor = 0.50 }, { skill = "arco_curto", factor = 0.40 }]
+role = "Velocidade de recarga de bestas, aljavas, fundas e peças sob pressão (Abiotic Factor)"
+
+[[skills]]
+id = 253
+slug = "bebida_tolerancia"
+name = "Tolerância ao Álcool & Bebida"
+domain = "corpo_mobilidade_resistencias"
+layer = "trunk"
+base_attr = "for"
+difficulty = "easy"
+kind = "passive"
+defaults = [{ skill = "resistencia_venenos", factor = 0.35 }]
+role = "Resistência a embriaguez e ressaca, bônus sociais em taverna e gestão de vício (KCDII)"
+
+[[skills]]
+id = 254
+slug = "fortificacao_barricadas"
+name = "Fortificação de Campo & Barricadas"
+domain = "coleta_metalurgia_engenharia"
+layer = "specialty"
+parent = "engenharia_mecanica"
+base_attr = "int"
+difficulty = "average"
+kind = "craft"
+defaults = [{ skill = "carpintaria", factor = 0.50 }, { skill = "engenharia_mecanica", factor = 0.40 }]
+role = "Construção rápida de barricadas, bloqueios de corredor e defesas de acampamento no Labirinto (Abiotic Factor)"
+
+[[skills]]
+id = 255
+slug = "agricultura_cultivo"
+name = "Agricultura, Cultivo & Estufa"
+domain = "labirinto_sobrevivencia_bestiario"
+layer = "trunk"
+base_attr = "int"
+difficulty = "average"
+kind = "craft"
+defaults = [{ skill = "naturalista", factor = 0.45 }, { skill = "coleta_botanica", factor = 0.40 }]
+role = "Plantio, fungicultura e cultivo em canteiros ou estufas de base (Abiotic Factor)"
+
+[[skills]]
+id = 256
+slug = "desmontagem_sucata"
+name = "Desmontagem & Sucata (Salvage)"
+domain = "coleta_metalurgia_engenharia"
+layer = "trunk"
+base_attr = "int"
+difficulty = "easy"
+kind = "craft"
+defaults = [{ skill = "engenharia_mecanica", factor = 0.45 }, { skill = "reparo_campo", factor = 0.40 }]
+role = "Desmontar armas, armaduras, fechaduras e constructos para recuperar ligas e peças (Abiotic Factor)"
+
+[[skills]]
+id = 257
+slug = "gambiarra_engenharia_improvisada"
+name = "Gambiarra & Engenharia Improvisada"
+domain = "coleta_metalurgia_engenharia"
+layer = "specialty"
+parent = "desmontagem_sucata"
+base_attr = "int"
+difficulty = "hard"
+kind = "craft"
+defaults = [{ skill = "desmontagem_sucata", factor = 0.50 }, { skill = "engenharia_mecanica", factor = 0.45 }]
+role = "Montagem rápida de gatilhos, ferramentas e dispositivos improvisados com sucata (DCC / Abiotic Factor)"
+
+[[skills]]
+id = 258
+slug = "explosivos_detonadores"
+name = "Explosivos & Detonadores"
+domain = "alquimia_quimica_medicina"
+layer = "specialty"
+parent = "quimica_oleos_incendiarios"
+base_attr = "int"
+difficulty = "very_hard"
+kind = "craft"
+defaults = [{ skill = "quimica_oleos_incendiarios", factor = 0.50 }, { skill = "engenharia_cerco_demolicao", factor = 0.40 }]
+role = "Cargas, pavios, misturas reativas e detonação controlada sobre Química Material B1 (DCC)"
+
+[[skills]]
+id = 259
+slug = "leitura_estudo"
+name = "Leitura & Estudo (Erudição)"
+domain = "forense_erudicao_linguas"
+layer = "trunk"
+base_attr = "int"
+difficulty = "average"
+kind = "passive"
+defaults = [{ skill = "historia_rafdonia", factor = 0.35 }]
+role = "Compreensão rápida de tomos, pesquisa e bônus de aprendizado por estudo (KCDII)"
+
+[[skills]]
+id = 260
+slug = "cuidado_aparencia_vestes"
+name = "Cuidado, Aparência & Manutenção de Vestes"
+domain = "politica_lei_economia_artes"
+layer = "trunk"
+base_attr = "von"
+difficulty = "easy"
+kind = "passive"
+defaults = [{ skill = "costura_alfaiataria", factor = 0.45 }, { skill = "etiqueta_nobreza", factor = 0.40 }]
+role = "Higiene, limpeza de sangue/lama, conservação de trajes e impacto social nos NPCs (KCDII)"
+
+[[skills]]
+id = 261
+slug = "presenca_teatralidade_fama"
+name = "Presença, Teatralidade & Fama Pública"
+domain = "politica_lei_economia_artes"
+layer = "specialty"
+parent = "musica_artes_taverna"
+base_attr = "von"
+difficulty = "average"
+kind = "social"
+defaults = [{ skill = "musica_artes_taverna", factor = 0.50 }, { skill = "oratoria_persuasao", factor = 0.45 }]
+role = "Espetáculo em taverna/arena, gestão de fama na Guilda e amplificação de boatos (DCC / RFC-0038)"

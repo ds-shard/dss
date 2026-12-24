@@ -1,7 +1,7 @@
-# RFC-0046: Catálogo Próprio de Skills em 2 Camadas (250 Skills, GURPS + D&S + UO)
+# RFC-0046: Catálogo Próprio de Skills em 2 Camadas (262 Skills, GURPS + D&S + UO + KCDII + DCC + Abiotic Factor)
 
-- **Status:** Proposed (2026-12-24)
-- **Amends:** [RFC-0015](0015-skills.md) §1–§5 (catálogo próprio de 250 skills em 2 camadas no lugar das 58 do UO; fim do `SKILL_TOTAL_CAP`; projeção dirigida pelo servidor), [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §7 (substituição das skills clássicas por catálogo declarativo)
+- **Status:** Accepted (2026-12-24)
+- **Amends:** [RFC-0015](0015-skills.md) §1–§5 (catálogo próprio de 262 skills em 2 camadas no lugar das 58 do UO; fim do `SKILL_TOTAL_CAP`; projeção dirigida pelo servidor), [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §7 (substituição das skills clássicas por catálogo declarativo)
 - **Owner:** `uo-types`, `uo-ecsr`, `uo-world`, `uo-db`, `dss-client`
 - **Depends on:** [RFC-0006](0006-design-pillars.md), [RFC-0008](0008-op-log-ledger.md), [RFC-0010](0010-server-driven-ui-and-client-fork.md), [RFC-0015](0015-skills.md), [RFC-0018](0018-minds-off-the-tick.md), [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md), [RFC-0038](0038-knowledge-gossip-and-names.md), [RFC-0041](0041-embodied-senses-scale-and-physical-verbs.md), [RFC-0042](0042-the-only-client-is-dss-client.md)
 
@@ -13,14 +13,17 @@ Como o único cliente-alvo é o `dss-client` ([RFC-0042](0042-the-only-client-is
 
 ## Decisões do Dono (2026-12-24)
 
-1. **Inspiração tripla (GURPS + *Dungeon and Stone / Surviving the Game as a Barbarian* + Ultima Online):**
+1. **Inspiração sêxtupla (GURPS + *Dungeon and Stone* + Ultima Online + *Kingdom Come: Deliverance II* + *Dungeon Crawler Carl* + *Abiotic Factor*):**
    - **GURPS:** amplitude de vida real, investigação, influência social, atributo-base (`FOR`/`DES`/`INT`/`VON`), **dificuldade por skill** (`F` Fácil, `M` Média, `D` Difícil, `MD` Muito Difícil) e **defaults / sinergias** entre skills irmãs (grafo acíclico).
    - ***Dungeon and Stone*:** Rafdonia, Labirinto de dois portais, Essências (devir-monstro), Bestiário, Fendas, Escolas da Torre, Templo, Tradições Élfica/Fada/Anã, Submundo/Bipron e Ontologia Plana.
    - **Ultima Online:** ganho orgânico e tátil por uso contínuo e artesanato sandbox.
+   - ***Kingdom Come: Deliverance II* (KCDII):** **marcos/perks por faixa** (`20 / 40 / 60 / 80 / 100`) com **trade-off mútuo** (escolher um marco pode excluir o oposto), tolerância ao álcool, estudo por livros e higiene/aparência/vestes reagindo no `ObservationDigest` de `uo-mind`.
+   - ***Dungeon Crawler Carl* (DCC):** **evolução qualitativa por faixas + conquistas** (`RecordFirstKill`/`AwardAchievement`) despertando comportamentos novos e comentários do mundo (`uo-mind` / [RFC-0038](0038-knowledge-gossip-and-names.md)), além de armas improvisadas, improviso sob crise, teatralidade/fama e explosivos sobre Química Material B1.
+   - ***Abiotic Factor*:** **XP corporificado** (andar sobrecarregado, resistir a impacto/clima/álcool, desmontar sucata, barricar corredores) e **descoberta *"Eureka"*** (manusear/desmontar um material ou enfrentar um fenômeno inédito desperta organicamente a skill em *"Minhas Skills"*).
 2. **Sem teto global (`SKILL_TOTAL_CAP` abolido):** substitui o teto arbitrário de `700.0` (RFC-0015 §5) por **curva de dificuldade (`F`/`M`/`D`/`MD`) + decaimento suave por desuso acima de um piso de maestria (`70.0` provisório) + especialização orgânica**. O que o personagem aprendeu abaixo do piso não evapora; manter maestria alta exige prática contínua, e reaprender algo já dominado antes recupera mais rápido. Locks (`Up`/`Down`/`Locked`) seguem disponíveis apenas como escolha do jogador de não treinar ou esquecer, nunca como imposição de teto global.
 3. **Combate e Magia separados:** armas separam espadas 1M/2M/rapieira, adagas, machados, maças/martelos, lanças/hastes, escudo e aparar com arma; magia da Torre divide-se em escolas próprias (*Taumatologia*, *Fogo*, *Relâmpago*, *Gelo*, *Terra*, *Abjuração & Proteção*, *Selos & Barreiras*, *Espaço & Portais*, *Invocação*, *Sangue & Ossos*) ao lado de *Magia de Espírito* (Elfos), *Ilusão & Encantamento* (Fadas), *Fé & Ritos do Templo*, *Inscrição Rúnica* e *Mundo Espelho*.
 4. **Resistências treináveis por exposição/uso:** *Tolerância à Dor & Firmeza*, *Resistência a Venenos*, *Resistência ao Miasma*, calor, frio, paralisia, sangramento, impacto e *Vontade & Resistência Mental* sobem organicamente ao enfrentar esses efeitos.
-5. **Modelo em 2 camadas com 250 skills (Opção A):** o dono único da tabela completa é [`data/skills.toml`](../../data/skills.toml) (`one-owner-per-fact`), evitando duplicação entre RFC e dados.
+5. **Modelo em 2 camadas com 262 skills (Opção A + extensão `250..=261`):** o dono único da tabela completa é [`data/skills.toml`](../../data/skills.toml) (`one-owner-per-fact`), evitando duplicação entre RFC e dados. Os IDs `250..=261` (KCDII, DCC e Abiotic Factor) foram anexados sem renumerar `0..=249`.
 
 ## Arquitetura: 2 Camadas + Descoberta Progressiva
 
@@ -28,15 +31,15 @@ O risco de um catálogo de 250+ skills é criar "skills fantasma" (exigindo 250 
 
 ### 1. Troncos + Especialidades/Técnicas sobre ~12 motores sistêmicos
 
-- **104 troncos (`layer = "trunk"`):** raízes de domínio ligadas aos 12 motores reais do shard (ver tabela de domínios abaixo).
-- **146 especialidades/técnicas (`layer = "specialty"`, com `parent` apontando para um tronco):** **não exigem subsistemas Rust novos** — compartilham os mesmos 12 motores via `effective_skill(actor, skill_id)` (combinando tronco, especialidade, `defaults` GURPS e dificuldade).
+- **109 troncos (`layer = "trunk"`):** raízes de domínio ligadas aos 12 motores reais do shard (ver tabela de domínios abaixo).
+- **153 especialidades/técnicas (`layer = "specialty"`, com `parent` apontando para um tronco):** **não exigem subsistemas Rust novos** — compartilham os mesmos 12 motores via `effective_skill(actor, skill_id)` (combinando tronco, especialidade, `defaults` GURPS e dificuldade).
 - **Alavanca para IA (`uo-mind`, [RFC-0018](0018-minds-off-the-tick.md)) e boatos ([RFC-0038](0038-knowledge-gossip-and-names.md)):** skills granulares (*Submundo de Bipron*, *Etiqueta & Nobreza*, *Heráldica*, *Falsificação de Selos*, *Línguas & Dialetos*) alimentam o `ObservationDigest` das mentes (`Notable`, `Prominent`, `Slow`) gerando reações, contratos e profissões emergentes sem lógica ad-hoc por skill.
 
 ### 2. Esquema de `data/skills.toml`
 
 Cada entrada de `[[skills]]` em [`data/skills.toml`](../../data/skills.toml) declara:
 
-- `id: u16` — identificador estável (`0..=249`, nunca reaproveitado após aceite no op-log).
+- `id: u16` — identificador estável (`0..=261`, nunca reaproveitado após aceite no op-log).
 - `slug: String` — chave única ASCII `snake_case`.
 - `name: String` — nome exibido ao jogador.
 - `domain: String` — um dos 12 domínios (`[[domains]]`), associado a um motor (`engine`).
@@ -63,25 +66,25 @@ Testes unitários (Fase A) validarão o `data/skills.toml` real (IDs sequenciais
 - **Aba "Minhas Skills" (descoberta progressiva):** exibe **somente** as skills que o personagem escolheu, praticou ou despertou (~15–40 linhas). Uma nova skill desperta organicamente ao tentar a ação, sofrer o efeito ou estudar livro/mestre.
 - **Aba "Catálogo Completo":** pesquisável e filtrável por domínio, camada (tronco/especialidade), atributo e dificuldade, exibindo defaults ativos a partir das skills já treinadas.
 
-## Resumo dos 12 Domínios (250 Skills em `data/skills.toml`)
+## Resumo dos 12 Domínios (262 Skills em `data/skills.toml`)
 
-A lista integral com IDs `0..=249`, `parent`, `base_attr`, `difficulty`, `kind`, `defaults` e `role` vive exclusivamente em [`data/skills.toml`](../../data/skills.toml).
+A lista integral com IDs `0..=261` (`250..=261` anexados para KCDII, DCC e Abiotic Factor sem renumerar `0..=249`), `parent`, `base_attr`, `difficulty`, `kind`, `defaults` e `role` vive exclusivamente em [`data/skills.toml`](../../data/skills.toml).
 
-| # | Domínio (`slug`) | IDs | Total | Troncos | Espec. | Motor sistêmico (`engine`) |
+| # | Domínio (`slug`) | IDs base | Total | Troncos | Espec. | Motor sistêmico (`engine`) |
 | :--- | :--- | :--- | ---: | ---: | ---: | :--- |
-| 1 | Combate Corpo a Corpo & Técnicas (`combate_corpo_a_corpo`) | `0..=27` | 28 | 12 | 16 | `combat` |
-| 2 | Combate à Distância & Cerco (`combate_distancia`) | `28..=39` | 12 | 3 | 9 | `combat_ranged` |
-| 3 | Corpo, Mobilidade & Resistências (`corpo_mobilidade_resistencias`) | `40..=61` | 22 | 10 | 12 | `body_movement_resists` |
+| 1 | Combate Corpo a Corpo & Técnicas (`combate_corpo_a_corpo`) | `0..=27`, `250..=251` | 30 | 12 | 18 | `combat` |
+| 2 | Combate à Distância & Cerco (`combate_distancia`) | `28..=39`, `252` | 13 | 3 | 10 | `combat_ranged` |
+| 3 | Corpo, Mobilidade & Resistências (`corpo_mobilidade_resistencias`) | `40..=61`, `253` | 23 | 11 | 12 | `body_movement_resists` |
 | 4 | Sentidos, Furtividade & Submundo (`sentidos_furtividade_submundo`) | `62..=83` | 22 | 11 | 11 | `senses_stealth` |
 | 5 | Essências & Devir-Monstro (`essencias_devir_monstro`) | `84..=101` | 18 | 7 | 11 | `essences` |
 | 6 | Tradições Mágicas, Fé & Mundo Espelho (`magia_fe_mundo_espelho`) | `102..=127` | 26 | 13 | 13 | `magic_mirror` |
-| 7 | Labirinto, Sobrevivência & Bestiário (`labirinto_sobrevivencia_bestiario`) | `128..=153` | 26 | 9 | 17 | `labyrinth_survival` |
-| 8 | Coleta, Metalurgia & Engenharia (`coleta_metalurgia_engenharia`) | `154..=179` | 26 | 9 | 17 | `gathering_crafting` |
-| 9 | Alquimia, Química Material & Medicina (`alquimia_quimica_medicina`) | `180..=201` | 22 | 8 | 14 | `chemistry_medicine` |
+| 7 | Labirinto, Sobrevivência & Bestiário (`labirinto_sobrevivencia_bestiario`) | `128..=153`, `255` | 27 | 10 | 17 | `labyrinth_survival` |
+| 8 | Coleta, Metalurgia & Engenharia (`coleta_metalurgia_engenharia`) | `154..=179`, `254`, `256..=257` | 29 | 10 | 19 | `gathering_crafting` |
+| 9 | Alquimia, Química Material & Medicina (`alquimia_quimica_medicina`) | `180..=201`, `258` | 23 | 8 | 15 | `chemistry_medicine` |
 | 10 | Fauna, Montarias & Logística (`fauna_montarias_logistica`) | `202..=213` | 12 | 5 | 7 | `fauna_logistics` |
-| 11 | Forense, Erudição & Línguas (`forense_erudicao_linguas`) | `214..=229` | 16 | 7 | 9 | `forensics_lore` |
-| 12 | Política, Direito, Economia & Artes (`politica_lei_economia_artes`) | `230..=249` | 20 | 10 | 10 | `social_politics` |
-| | **Total** | **`0..=249`** | **250** | **104** | **146** | **12 motores** |
+| 11 | Forense, Erudição & Línguas (`forense_erudicao_linguas`) | `214..=229`, `259` | 17 | 8 | 9 | `forensics_lore` |
+| 12 | Política, Direito, Economia & Artes (`politica_lei_economia_artes`) | `230..=249`, `260..=261` | 22 | 11 | 11 | `social_politics` |
+| | **Total** | **`0..=261`** | **262** | **109** | **153** | **12 motores** |
 
 ## Invariantes
 
