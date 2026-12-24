@@ -21,7 +21,7 @@ O que ainda falta é a falha. Em `equivalence.rs`, a queda acontece sempre **ent
 | Quando o SQLite passa o WAL para o arquivo principal | não |
 | No boot: migração, checkpoint inicial, retenção | não |
 | No meio de um rewind | não |
-| Disco cheio por alguns ticks, e queda antes de voltar | um caso à mão, sem a queda |
+| Disco cheio por alguns ticks, e queda antes de voltar | não: o teste à mão falha por outro motivo, e não cai |
 
 ### Uma medição antes de propor
 
@@ -47,8 +47,9 @@ UO_CRASH_SEED=8841 cargo test -p uo-world crash_simulation -- --nocapture
 
 O workspace proíbe `unsafe`, o que descarta trocar a camada de disco do SQLite. Duas técnicas bastam:
 
-- **Queda.** O simulador copia os arquivos do banco antes e depois de uma operação e monta a cópia que uma queda deixaria: o WAL cortado num byte qualquer do trecho novo, com ou sem lixo no fim. Para a passagem do WAL, monta o arquivo principal com parte das páginas novas e o WAL inteiro. Um `wal_autocheckpoint` pequeno faz essa passagem acontecer muitas vezes por partida.
-- **Banco sem espaço para crescer.** `PRAGMA max_page_count` no tamanho atual faz a próxima escrita que precisar de uma página nova falhar com `SQLITE_FULL`, e levantar o limite "libera espaço". O `uo-db` ganha uma função para isso, compilada só em testes. Ela cobre a reação do shard ao erro, com semente e em qualquer máquina. Não cobre o disco que enche no meio de uma escrita no WAL.
+- **Queda.** O simulador copia os arquivos do banco antes e depois de uma operação e monta a cópia que uma queda deixaria: o WAL cortado num byte qualquer do trecho novo, com ou sem lixo no fim. Para a passagem do WAL, monta o arquivo principal com parte das páginas novas e o WAL inteiro, que é o que o SQLite deixa no disco se parar ali. Um `wal_autocheckpoint` pequeno faz essa passagem acontecer muitas vezes por partida.
+  São imagens montadas depois, e não uma escrita interrompida de verdade. Bastam porque o WAL só cresce no fim e cada trecho dele confere os anteriores: o que uma queda deixa é um começo válido e um resto que não confere. O alvo não é o SQLite, que já é testado assim, e sim **o que o nosso código põe em cada transação** e como o boot lê o que sobrou.
+- **Banco sem espaço para crescer.** `PRAGMA max_page_count` no tamanho atual faz a próxima escrita que precisar de uma página nova falhar com `SQLITE_FULL`, e levantar o limite "libera espaço". O `uo-db` ganha uma função para isso, atrás de uma feature `fault-injection` que só os testes do `uo-world` ligam (`dev-dependencies`), porque um `#[cfg(test)]` do `uo-db` não existe para quem depende dele. Ela cobre a reação do shard ao erro, com semente e em qualquer máquina. Não cobre o disco que enche no meio de uma escrita no WAL.
 - **Disco cheio de verdade.** Para esse caso, a rodada noturna põe o banco num `tmpfs` de poucos MiB e joga até ele encher. O ponto exato da falha não vem da semente, e por isso não entra no portão.
 
 ### 3. O que toda queda tem de respeitar
@@ -70,8 +71,8 @@ Depois de cada falha, o simulador abre o banco pelo caminho do boot e confere:
 
 ## Invariants
 
-1. **A mesma semente no mesmo build falha do mesmo jeito**, no mesmo ponto.
-2. **Nada do simulador entra no binário de produção.**
+1. **A mesma semente no mesmo build falha do mesmo jeito**, no mesmo ponto. A única exceção é o disco cheio de verdade da rodada noturna.
+2. **Nada do simulador entra no binário de produção**, e um guard confere que o `uo-server` não liga `fault-injection`.
 3. **O simulador acha um defeito plantado.** Um teste grava um tick em duas transações, de propósito, e o simulador tem de acusar.
 
 ## Rollout
