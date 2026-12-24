@@ -66,6 +66,12 @@ Testes unitários (Fase A) validarão o `data/skills.toml` real (IDs sequenciais
 - **Aba "Minhas Skills" (descoberta progressiva):** exibe **somente** as skills que o personagem escolheu, praticou ou despertou (~15–40 linhas). Uma nova skill desperta organicamente ao tentar a ação, sofrer o efeito ou estudar livro/mestre.
 - **Aba "Catálogo Completo":** pesquisável e filtrável por domínio, camada (tronco/especialidade), atributo e dificuldade, exibindo defaults ativos a partir das skills já treinadas.
 
+**Contrato `0xBF 0x4E57` (`skills_ext`, Fase C servidor implementada):**
+
+- **C→S:** `0x01 RequestCatalog { known_hash: u32 }`, `0x02 RequestState`, `0x03 SetLock { skill: u16, lock }`, `0x04 UseSkill { skill: u16 }`.
+- **S→C:** `0x00 CatalogUpToDate { catalog_hash: u32 }`, `0x01 CatalogChunk { catalog_hash, decay_floor_tenths, chunk_index, chunk_count, domains, skills }` (`<= 32 KiB`, hash FNV-1a com `0` reservado para não-cacheado, `parent_id = 0xFFFF` para `None`), `0x02 StateSnapshot { entries }` (somente entradas não-default — *"Minhas Skills"*), `0x03 StateDelta { entries }` (`11 B` por `WireSkillState`: `id, base, effective, peak_base, cap, lock`).
+- Clientes sem `Capabilities::SKILLS_EXT` permanecem em `0x3A` (`id < 58`) e têm `0xBF 0x4E57` ignorado; `0x3A` `SkillLockRequest` para `id >= 58` também é recusado sem a bit.
+
 ## Resumo dos 12 Domínios (262 Skills em `data/skills.toml`)
 
 A lista integral com IDs `0..=261` (`250..=261` anexados para KCDII, DCC e Abiotic Factor sem renumerar `0..=249`), `parent`, `base_attr`, `difficulty`, `kind`, `defaults` e `role` vive exclusivamente em [`data/skills.toml`](../../data/skills.toml).
@@ -98,7 +104,7 @@ A lista integral com IDs `0..=261` (`250..=261` anexados para KCDII, DCC e Abiot
 
 1. **Fase A (dados — iniciada nesta RFC):** manter [`data/skills.toml`](../../data/skills.toml) revisado pelo dono e adicionar parser/validador em `uo-world` (sem remover `0x3A` ainda).
 2. **Fase B (núcleo):** migrar `Skills` em `uo-ecsr` e `uo-db` de array fixo de 58 para `BTreeMap<u16, SkillValue>`, alargar `skill: u8 → u16`, implementar `effective_skill` (com `defaults`), abolir `SKILL_TOTAL_CAP` em favor de dificuldade + decaimento logado (`DecaySkill`) e preservar leitura de logs/snapshots antigos.
-3. **Fase C (fio e cliente):** expor catálogo, descoberta progressiva ("Minhas Skills" vs. "Catálogo Completo"), atributo/dificuldade, defaults ativos e decaimento via `ui_tree` ([RFC-0010](0010-server-driven-ui-and-client-fork.md)) ou bit 3 `skills_ext` no `dss-client`, removendo a dependência de `skills.mul`.
+3. **Fase C (fio e cliente — lado servidor implementado em `0xBF 0x4E57`):** expor catálogo, descoberta progressiva ("Minhas Skills" vs. "Catálogo Completo"), atributo/dificuldade, defaults ativos e decaimento via bit 3 `skills_ext` (`0xBF 0x4E57`) no `dss-client` (e opcionalmente `ui_tree`, [RFC-0010](0010-server-driven-ui-and-client-fork.md)), removendo a dependência de `skills.mul`.
 4. **Fase D (ligação por motores):** conectar os 12 motores sistêmicos (combate, distância, corpo/resistências, sentidos, essências, magia/espelho, labirinto/bestiário, coleta/engenharia, química B1/medicina, fauna, forense e social/política) e expor skills relevantes no `ObservationDigest` de `uo-mind`.
 
 ## Alternativas Rejeitadas

@@ -7,6 +7,7 @@ mod effects;
 mod live_map;
 pub mod packets;
 mod shard_ext;
+mod skills_ext;
 
 pub use codec::{PacketReader, PacketWriter, ProtocolError};
 pub use effects::{EffectKind, VisualEffect};
@@ -22,4 +23,9 @@ pub use packets::{
     TARGET_OBJECT, TEXT_COMMAND_USE_SKILL, TargetFlags, TradeAction, VendorSellOffer, VendorWare,
     WorldItemLayout, decode_client_packet, decode_server_packet, encode_client_packet,
     encode_server_packet,
+};
+pub use skills_ext::{
+    SkillsExtClient, SkillsExtServer, WIRE_SKILL_STATE_BYTES, WireSkillAttr, WireSkillDef,
+    WireSkillDefault, WireSkillDifficulty, WireSkillDomain, WireSkillKind, WireSkillLayer,
+    WireSkillState,
 };

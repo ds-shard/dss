@@ -41,6 +41,7 @@ mod repairs;
 mod rescue;
 mod rift;
 mod session;
+mod skills_ext;
 mod sky;
 mod status;
 mod taxes;

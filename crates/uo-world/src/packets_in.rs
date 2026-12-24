@@ -278,6 +278,9 @@ impl ShardState {
             ClientPacket::Capabilities { announced } => {
                 self.handle_capabilities(session, announced).await;
             }
+            ClientPacket::SkillsExt(req) => {
+                self.handle_skills_ext(session, req).await;
+            }
             ClientPacket::SecureTrade { container, action } => {
                 self.handle_trade_action(session, container, action).await;
             }

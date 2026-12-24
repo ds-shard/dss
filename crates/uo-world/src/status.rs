@@ -40,17 +40,21 @@ impl ShardState {
                 && let Some(&session) = self.serial_to_session.get(&mobile)
             {
                 let after = self.world.skills_of(mobile).unwrap_or_default();
-                let legacy_count = u16::try_from(SKILL_COUNT).unwrap_or(58);
-                for id in 0..legacy_count {
-                    let now = after.get(id);
-                    if before.get(id) != now {
-                        self.send_packet(
-                            session,
-                            ServerPacket::SkillUpdate {
-                                skill: skill_entry(id, now),
-                            },
-                        )
-                        .await;
+                if self.session_has_skills_ext(session) {
+                    self.send_skills_ext_delta(session, &before, &after).await;
+                } else {
+                    let legacy_count = u16::try_from(SKILL_COUNT).unwrap_or(58);
+                    for id in 0..legacy_count {
+                        let now = after.get(id);
+                        if before.get(id) != now {
+                            self.send_packet(
+                                session,
+                                ServerPacket::SkillUpdate {
+                                    skill: skill_entry(id, now),
+                                },
+                            )
+                            .await;
+                        }
                     }
                 }
             }
@@ -90,18 +94,22 @@ impl ShardState {
                     GameCommand::DecaySkill { skill, .. } => skill,
                     _ => continue,
                 };
+                let before = self.world.skills_of(mobile).unwrap_or_default();
                 if self.apply_command(command).is_ok()
-                    && usize::from(skill) < SKILL_COUNT
                     && let Some(&session) = self.serial_to_session.get(&mobile)
-                    && let Ok(skills) = self.world.skills_of(mobile)
+                    && let Ok(after) = self.world.skills_of(mobile)
                 {
-                    self.send_packet(
-                        session,
-                        ServerPacket::SkillUpdate {
-                            skill: skill_entry(skill, skills.get(skill)),
-                        },
-                    )
-                    .await;
+                    if self.session_has_skills_ext(session) {
+                        self.send_skills_ext_delta(session, &before, &after).await;
+                    } else if usize::from(skill) < SKILL_COUNT {
+                        self.send_packet(
+                            session,
+                            ServerPacket::SkillUpdate {
+                                skill: skill_entry(skill, after.get(skill)),
+                            },
+                        )
+                        .await;
+                    }
                 }
             }
         }
@@ -127,6 +135,10 @@ impl ShardState {
         }
         if request != StatusRequest::Skills || serial != own {
             debug!(?session, ?request, %serial, "0x34 status request ignored");
+            return;
+        }
+        if self.session_has_skills_ext(session) {
+            self.send_skills_ext_snapshot(session, own).await;
             return;
         }
         let Ok(skills) = self.world.skills_of(own) else {
@@ -274,7 +286,10 @@ impl ShardState {
         let Some(&mobile) = self.session_to_serial.get(&session) else {
             return;
         };
-        if SkillCatalog::embedded().get(skill).is_none() {
+        let has_ext = self.session_has_skills_ext(session);
+        if (!has_ext && usize::from(skill) >= SKILL_COUNT)
+            || SkillCatalog::embedded().get(skill).is_none()
+        {
             warn!(
                 ?session,
                 skill, "0x3A lock change for an unknown skill ignored"
@@ -291,7 +306,8 @@ impl ShardState {
         {
             return;
         }
-        if usize::from(skill) >= SKILL_COUNT {
+        if has_ext {
+            self.send_skills_ext_entry(session, mobile, skill).await;
             return;
         }
         let Ok(skills) = self.world.skills_of(mobile) else {

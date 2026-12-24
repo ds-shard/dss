@@ -9,10 +9,9 @@ use flate2::Compression;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 use uo_types::packet_table::{
-    ADD_ITEM_TO_CONTAINER_GRID_LENGTH, ADD_ITEM_TO_CONTAINER_LENGTH, BODY_SCALE_SUBCOMMAND,
-    CAPABILITIES_SUBCOMMAND, CREATE_CHARACTER_EXTENDED_LENGTH, CREATE_CHARACTER_LENGTH,
-    MIASMA_GREY_SUBCOMMAND, OPEN_CONTAINER_HIGH_SEAS_LENGTH, OPEN_CONTAINER_LENGTH,
-    WORLD_ITEM_HIGH_SEAS_LENGTH, WORLD_ITEM_STYGIAN_ABYSS_LENGTH,
+    ADD_ITEM_TO_CONTAINER_GRID_LENGTH, ADD_ITEM_TO_CONTAINER_LENGTH,
+    CREATE_CHARACTER_EXTENDED_LENGTH, CREATE_CHARACTER_LENGTH, OPEN_CONTAINER_HIGH_SEAS_LENGTH,
+    OPEN_CONTAINER_LENGTH, WORLD_ITEM_HIGH_SEAS_LENGTH, WORLD_ITEM_STYGIAN_ABYSS_LENGTH,
 };
 use uo_types::{
     Capabilities, ClientVersion, Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock,
@@ -24,9 +23,9 @@ use crate::effects::{
     encode_hued_effect,
 };
 use crate::live_map::{self, LiveMap, MapHashes};
-use crate::shard_ext::{
-    encode_body_scale, encode_capabilities, encode_miasma_grey, read_body_scale, read_capabilities,
-    read_miasma_grey,
+use crate::shard_ext::{self, encode_body_scale, encode_capabilities, encode_miasma_grey};
+use crate::skills_ext::{
+    SkillsExtClient, SkillsExtServer, encode_skills_ext_client, encode_skills_ext_server,
 };
 
 /// `0xBF` subcommand a client sends when a stat's lock arrow changes (`0x1A`): a stat byte
@@ -836,12 +835,13 @@ pub enum ClientPacket {
         /// Spoken text.
         text: String,
     },
-    /// `0xBF` sub [`CAPABILITIES_SUBCOMMAND`] (9 bytes): the shard client's capability bits,
-    /// sent once after `0x91` (RFC-0017 §3).
+    /// `0xBF` sub `0x4E54` (9 bytes): the shard client's capability bits (RFC-0017 §3).
     Capabilities {
         /// Bits the client announces it supports.
         announced: Capabilities,
     },
+    /// `0xBF` sub `0x4E57` (dynamic): extended skills request (RFC-0046 Phase C).
+    SkillsExt(SkillsExtClient),
     /// `0xBF` sub [`STAT_LOCK_SUBCOMMAND`] (7 bytes): the arrow beside a stat in the status gump
     /// was changed (RFC-0015 §5).
     StatLockRequest {
@@ -993,28 +993,25 @@ pub enum ServerPacket {
         /// Facing direction.
         direction: Direction,
     },
-    /// `0xBF` sub [`CAPABILITIES_SUBCOMMAND`] (9 bytes): the capability bits the server will use
-    /// on this session, the answer to [`ClientPacket::Capabilities`] (RFC-0017 §3).
+    /// `0xBF` sub `0x4E54` (9 bytes): accepted capability bits (RFC-0017 §3).
     CapabilitiesAccepted {
         /// Announced bits the server accepted.
         accepted: Capabilities,
     },
-    /// `0xBF` sub [`BODY_SCALE_SUBCOMMAND`] (11 bytes): per-mobile body scale percentage
-    /// (`50..=250`, RFC-0041 §1). Sent only to sessions that negotiated
-    /// [`Capabilities::BODY_SCALE`].
+    /// `0xBF` sub `0x4E55` (11 bytes): body scale (`50..=250`, RFC-0041 §1).
     BodyScale {
         /// Mobile whose body scale is updated.
         serial: Serial,
         /// Scale percentage clamped to `50..=250` (`100` is vanilla size).
         scale_pct: u16,
     },
-    /// `0xBF` sub [`MIASMA_GREY_SUBCOMMAND`] (6 bytes): whether the player stands in the
-    /// miasma's grey, where the client draws the world without colour (RFC-0033 §1). Sent only
-    /// to sessions that negotiated [`Capabilities::MIASMA_GREY`].
+    /// `0xBF` sub `0x4E56` (6 bytes): miasma grey state (RFC-0033 §1).
     MiasmaGrey {
         /// `1` on the wire in the grey, `0` out of it.
         grey: bool,
     },
+    /// `0xBF` sub `0x4E57` (dynamic): extended skills catalog or state/delta (RFC-0046 Phase C).
+    SkillsExt(SkillsExtServer),
     /// `0x70` (28 bytes): unhued visual effect (bolt, lightning, fixed glow).
     GraphicalEffect(VisualEffect),
     /// `0x3F` (dynamic) and `0x40` (201 bytes): new land for the client's maps.
@@ -1689,12 +1686,10 @@ pub fn decode_client_packet(frame: &[u8]) -> Result<ClientPacket, ProtocolError>
             })
         }
         0xBF => {
-            let _len = r.read_u16_be()?;
+            let len = r.read_u16_be()?;
             let subcommand = r.read_u16_be()?;
-            if subcommand == CAPABILITIES_SUBCOMMAND {
-                return Ok(ClientPacket::Capabilities {
-                    announced: read_capabilities(&mut r)?,
-                });
+            if let Some(pkt) = shard_ext::decode_client_0xbf(len, subcommand, &mut r)? {
+                return Ok(pkt);
             }
             if subcommand == PARTY_SUBCOMMAND {
                 return decode_party_request(&mut r).map(ClientPacket::Party);
@@ -2318,6 +2313,7 @@ pub fn encode_client_packet(pkt: &ClientPacket) -> Result<Vec<u8>, ProtocolError
             w.finish()
         }
         ClientPacket::Capabilities { announced } => encode_capabilities(*announced),
+        ClientPacket::SkillsExt(req) => encode_skills_ext_client(req),
         ClientPacket::GeneralInfo {
             subcommand,
             payload,
@@ -2467,6 +2463,7 @@ pub fn encode_server_packet(pkt: &ServerPacket) -> Result<Vec<u8>, ProtocolError
         ServerPacket::CapabilitiesAccepted { accepted } => encode_capabilities(*accepted),
         ServerPacket::BodyScale { serial, scale_pct } => encode_body_scale(*serial, *scale_pct),
         ServerPacket::MiasmaGrey { grey } => encode_miasma_grey(*grey),
+        ServerPacket::SkillsExt(msg) => encode_skills_ext_server(msg),
         ServerPacket::GraphicalEffect(effect) => encode_graphical_effect(effect),
         ServerPacket::LiveMap(live) => live_map::encode_live_map(live),
         ServerPacket::HuedEffect {
@@ -3573,17 +3570,8 @@ pub fn decode_server_packet(
             if sub == 0x0008 {
                 let facet = Facet::from_id(r.read_u8()?).unwrap_or(Facet::Felucca);
                 Ok(ServerPacket::MapChange { facet })
-            } else if sub == CAPABILITIES_SUBCOMMAND {
-                Ok(ServerPacket::CapabilitiesAccepted {
-                    accepted: read_capabilities(&mut r)?,
-                })
-            } else if sub == BODY_SCALE_SUBCOMMAND {
-                let (serial, scale_pct) = read_body_scale(len, &mut r)?;
-                Ok(ServerPacket::BodyScale { serial, scale_pct })
-            } else if sub == MIASMA_GREY_SUBCOMMAND {
-                Ok(ServerPacket::MiasmaGrey {
-                    grey: read_miasma_grey(len, &mut r)?,
-                })
+            } else if let Some(pkt) = shard_ext::decode_server_0xbf(len, sub, &mut r)? {
+                Ok(pkt)
             } else if sub == PARTY_SUBCOMMAND {
                 decode_party_news(&mut r)
             } else if sub == EXTENDED_STATS_SUBCOMMAND && r.read_u8()? == STAT_LOCKS_TYPE {

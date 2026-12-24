@@ -62,6 +62,29 @@ pub const MIASMA_GREY_SUBCOMMAND: u16 = 0x4E56;
 /// Payload length of the miasma subcommand, in bytes (`1` in the grey, `0` out of it).
 pub const MIASMA_GREY_PAYLOAD_LENGTH: usize = 1;
 
+/// `0xBF` General Information subcommand carrying the extended 2-layer skills catalog,
+/// progressive-discovery state snapshots/deltas, lock changes, and skill-use requests
+/// (`0x4E57`, "NW"; RFC-0046 Phase C, gated behind [`crate::Capabilities::SKILLS_EXT`]).
+pub const SKILLS_EXT_SUBCOMMAND: u16 = 0x4E57;
+
+/// Maximum serialized byte size of one `0xBF 0x4E57` catalog chunk packet.
+pub const SKILLS_EXT_MAX_CHUNK_BYTES: usize = 32_768;
+
+/// Maximum domains allowed in one `0xBF 0x4E57` catalog chunk.
+pub const SKILLS_EXT_MAX_DOMAINS: usize = 64;
+
+/// Maximum skill definitions allowed in one `0xBF 0x4E57` catalog chunk.
+pub const SKILLS_EXT_MAX_SKILLS_PER_CHUNK: usize = 512;
+
+/// Maximum GURPS default entries allowed per skill in `0xBF 0x4E57`.
+pub const SKILLS_EXT_MAX_DEFAULTS_PER_SKILL: usize = 16;
+
+/// Maximum state entries allowed in one `0xBF 0x4E57` snapshot or delta packet.
+pub const SKILLS_EXT_MAX_STATE_ENTRIES: usize = 1024;
+
+/// Maximum UTF-8 byte length allowed for any slug, name, engine, or role field in `0xBF 0x4E57`.
+pub const SKILLS_EXT_MAX_TEXT_BYTES: usize = 256;
+
 /// Complete 256-entry UO packet length table calibrated for a specific client version.
 #[derive(Debug, Clone)]
 pub struct PacketLengthTable {

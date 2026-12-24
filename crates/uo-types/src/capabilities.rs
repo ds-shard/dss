@@ -22,7 +22,7 @@ impl Capabilities {
     pub const MAP_DEFS: Self = Self(1 << 1);
     /// Bit 2: fetches content-addressed client-data patches.
     pub const PATCHES: Self = Self(1 << 2);
-    /// Bit 3: accepts skill ids `>= 58` from the skills patch.
+    /// Bit 3: accepts the extended skills catalog and state stream via `0xBF 0x4E57` (RFC-0046 Phase C).
     pub const SKILLS_EXT: Self = Self(1 << 3);
     /// Bit 4: accepts a view range above 18.
     pub const VIEW_EXT: Self = Self(1 << 4);
