@@ -3,8 +3,9 @@
 //!
 //! A player uses a skill at most once per [`SKILL_DELAY_TICKS`] (ModernUO keeps one
 //! `NextSkillTime` per mobile). Hiding, Animal Taming (`crate::taming`), Anatomy and
-//! Evaluating Intelligence (`crate::lore`), Stealth and Detecting Hidden (`crate::stealth`)
-//! are usable for now; any other skill answers as ModernUO does for a skill with no use.
+//! Evaluating Intelligence (`crate::lore`), Arms Lore (`crate::arms_lore`), Stealth and
+//! Detecting Hidden (`crate::stealth`) are usable for now; any other skill answers as
+//! ModernUO does for a skill with no use.
 //!
 //! Hiding follows ModernUO's pre-AOS `Hiding.OnUse`: it fails outright while the player's
 //! combatant, or anyone fighting the player, is within [`hide_range`] tiles, and otherwise
@@ -67,6 +68,9 @@ impl ShardState {
         } else if skill == u16::from(crate::stealth::DETECTING_HIDDEN) {
             self.use_detecting_hidden(session).await;
             crate::stealth::DETECT_DELAY_TICKS
+        } else if skill == u16::from(crate::arms_lore::ARMS_LORE) {
+            self.use_arms_lore(session).await;
+            crate::arms_lore::ARMS_LORE_DELAY_TICKS
         } else if let Some(lore) = crate::lore::Lore::of(skill) {
             self.use_lore(session, lore).await;
             crate::lore::LORE_DELAY_TICKS

@@ -11,6 +11,7 @@ mod accounts;
 mod alchemy;
 mod appearance;
 mod armor;
+mod arms_lore;
 mod bank;
 mod blacksmithy;
 mod bodies;

@@ -47,6 +47,8 @@ pub(crate) enum Purpose {
     },
     /// Presenting a physical crime-evidence document to a Rafdonia authority (RFC-0027, RFC-0033).
     PresentEvidence,
+    /// Studying the weapon or armor picked with Arms Lore (RFC-0015 §6).
+    ArmsLore,
     /// Searching the spot picked for the hidden (RFC-0015 §6).
     DetectHidden,
     /// Leaping to the tile picked (RFC-0041 §3).
@@ -216,6 +218,7 @@ impl ShardState {
                 self.pet_order_target(session, attack, pet, picked).await;
             }
             Purpose::PresentEvidence => self.present_evidence_target(session, picked).await,
+            Purpose::ArmsLore => self.arms_lore_target(session, picked).await,
             Purpose::DetectHidden => self.detect_hidden_target(session, picked).await,
             Purpose::Leap => self.leap_target_pick(session, picked).await,
             Purpose::Lore(lore) => self.lore_target(session, lore, picked).await,
