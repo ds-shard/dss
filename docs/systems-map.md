@@ -167,7 +167,7 @@ Each leaf uses the same fields:
 
 - **Now:** `Facet` (Felucca 7168×4096, Trammel 7168×4096, Ilshenar 2304×1600, Malas 2560×2048, Tokuno 1448×1448, TerMur 1280×4096) and `Point3D { x: u16, y: u16, z: i8 }` in `uo-types`. Distances are Chebyshev (`chebyshev_distance`).
 - **Since the snapshot:** with `--rafdonia` the island is facet 0 (`open_rafdonia`, `crates/uo-world/src/boot.rs`). RFC-0033's first floor is facet 1 and borrows Trammel's map, its second is facet 2 and borrows Ilshenar's (`crates/uo-world/src/floor2.rs`), and its first rift (`crates/uo-world/src/rift.rs`) borrows a corner of it.
-- **Gaps:** floors 2 to 10, and a map of their own for the first floor and the rifts.
+- **Gaps:** floors 3 to 10, and maps of their own for the first two floors and the rifts.
 - **To decide:** the floors' and rifts' sizes, whether any are spherical (RFC-0031 §alternatives).
 
 ### 4.2 Client data
@@ -184,13 +184,14 @@ Each leaf uses the same fields:
 ### 4.4 Walk physics
 
 - **Now:** `physics.rs`, a port of UOnyx's resolvers. Each tile becomes `WalkObject`s (land with its four corner heights, statics with flags `IMPASSABLE`, `SURFACE`, `BRIDGE`, `WET`). `MAX_STEP_HEIGHT` (2) climb per step without stairs; `MOBILE_HEIGHT` (16) headroom. Slopes use corner heights; bridges and stairs count half their height. A diagonal blocked at a corner may slide to the open side; the shard refuses that slide for players because the client predicted the diagonal (`command.rs` `resolve_terrain_step`).
-- **Gaps:** only terrain (land + statics) blocks. Mobiles, ground items and doors never block a step.
+- **Since the snapshot:** `resolve_leap` lands a leap of 2 or 3 tiles over what is no higher than `LEAP_CLEARANCE` (10) (RFC-0041 §3).
+- **Gaps:** only terrain (land + statics) blocks. Mobiles, ground items and doors never block a step; a closed door does stop a leap.
 - **To decide:** whether mobiles block each other (UO does, with exceptions for staff and ghosts); whether items like crates block; stamina cost of pushing through.
 
 ### 4.5 Line of sight
 
 - **Now:** `los.rs`: symmetric 3D LOS (UOnyx, POL ordering), `EYE_HEIGHT` (16), `MAX_LOS_RANGE` (20).
-- **Gaps:** nothing in `uo-world` calls it yet: combat, speech and view ignore walls.
+- **Gaps:** in `uo-world` only the physical verbs ask for it (`throw`, `scrutinize`, `taunt`): combat, speech and view ignore walls.
 - **To decide:** which actions require LOS (melee, spells, targeting, seeing hidden), and whether view itself should.
 
 ### 4.6 Terrain cells, biomes and marks (planned)
