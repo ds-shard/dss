@@ -9,6 +9,7 @@ use uo_types::Point3D;
 
 mod accounts;
 mod alchemy;
+mod alloys;
 mod appearance;
 mod armor;
 mod bank;

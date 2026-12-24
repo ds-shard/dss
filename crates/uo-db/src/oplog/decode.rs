@@ -717,6 +717,15 @@ pub(super) fn decode_command(
                         .ok_or_else(|| context.error("Owes command missing amount"))?;
                     SocialRelation::Owes(amount)
                 }
+                "KnownMurders" if json.score.is_none() && json.role.is_none() => {
+                    let count = json
+                        .amount
+                        .and_then(|amount| u16::try_from(amount).ok())
+                        .ok_or_else(|| {
+                            context.error("KnownMurders command without a count that fits")
+                        })?;
+                    SocialRelation::KnownMurders(count)
+                }
                 "TradesWith"
                     if json.score.is_none() && json.amount.is_none() && json.role.is_none() =>
                 {

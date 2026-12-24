@@ -862,7 +862,7 @@ impl ShardState {
 
     /// Every pile of `resource` `own` has in its backpack, at any depth, in the order the world
     /// lists them.
-    fn resource_piles(&self, own: Serial, resource: &str) -> Vec<Pile> {
+    pub(crate) fn resource_piles(&self, own: Serial, resource: &str) -> Vec<Pile> {
         let Some(pack) = self.worn_backpack(own) else {
             return Vec::new();
         };

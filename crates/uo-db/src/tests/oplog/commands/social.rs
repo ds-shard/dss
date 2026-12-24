@@ -33,6 +33,18 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
+                GameCommand::SetSocialRelation {
+                    subject: mobile,
+                    target: Serial::new(2),
+                    relation: SocialRelation::KnownMurders(3),
+                },
+                Ok(()),
+            ),
+            kind: 121,
+            payload: r#"{"subject":"0x00000001","target":"0x00000002","relation":"KnownMurders","amount":3,"result":"ok"}"#,
+        },
+        Case {
+            record: record(
                 GameCommand::RemoveSocialRelation {
                     subject: mobile,
                     target: Serial::new(2),

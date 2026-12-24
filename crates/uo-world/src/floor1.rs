@@ -160,13 +160,10 @@ impl ShardState {
 
 /// How many veins a cycle lays on the first floor. Their metals follow the shares of the
 /// floor's rock, iron left out (`veins.rs`).
-pub(crate) const VEINS: u16 = 8;
+pub(crate) const VEINS: u16 = 4;
 /// Ore in a laid vein of each metal, least and most.
-pub(crate) const VEIN_ORE: [(MetalTier, [u16; 2]); 3] = [
-    (MetalTier::Steel, [8, 12]),
-    (MetalTier::Lythinium, [3, 5]),
-    (MetalTier::Iridium, [2, 3]),
-];
+pub(crate) const VEIN_ORE: [(MetalTier, [u16; 2]); 2] =
+    [(MetalTier::Lythinium, [3, 5]), (MetalTier::Iridium, [2, 3])];
 
 /// Item type of the magic stones floor-1 creatures leave in their corpses. The catalog defines
 /// it; the name is fixed because the temple, the tax and the rift count stones by it.

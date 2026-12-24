@@ -2,6 +2,7 @@
 //! packets and building a shard to drive by hand.
 
 mod alchemy;
+mod alloys;
 mod body_scale;
 mod chemistry;
 mod combat;
@@ -20,6 +21,7 @@ mod floor1;
 mod floor1_fights;
 mod floor1_shape;
 mod floor2;
+mod floor2_fights;
 mod footwork;
 mod fragment;
 mod grapple;
@@ -57,6 +59,7 @@ mod taxes;
 mod threat;
 mod trade;
 mod veins;
+mod witness;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;

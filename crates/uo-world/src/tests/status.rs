@@ -561,9 +561,15 @@ async fn show_change_colors_each_viewer_s_0x77_for_that_viewer() -> Result<(), S
         .session_to_serial
         .get(&rogue_session)
         .ok_or("the rogue is in the world")?;
-    for _ in 0..uo_ecsr::MURDERER_COUNT {
-        state.world.count_murder(rogue).map_err(|e| e.to_string())?;
-    }
+    let watcher = *state
+        .session_to_serial
+        .get(&watcher_session)
+        .ok_or("the lookout is in the world")?;
+    let saw_a_murder = uo_ecsr::SocialRelation::KnownMurders(1);
+    state
+        .world
+        .set_social_relation(watcher, rogue, saw_a_murder)
+        .map_err(|e| e.to_string())?;
     let before = state
         .world
         .mobile_snapshot(rogue)
