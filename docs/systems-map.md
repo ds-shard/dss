@@ -251,6 +251,7 @@ Each leaf uses the same fields:
 | :--- | :--- | :--- | :--- |
 | Wander walk to a random goal | `WANDER_PATH_NODES` (256, ~1 ms) | a rest ends | `creatures.rs` `walk` |
 | Flee to the best reachable flight goal | 256 per goal tried | a startle wake is served | `creatures.rs` `serve_wakes` |
+| Fight: a way round what stands between a creature and its foe | `CHASE_PATH_NODES` (512, ~1.5 ms), `CHASE_SEARCHES` (2) a tick | no step brings it nearer | `footwork.rs` `after` |
 | Spawn: can the new tile be reached from home? | `SPAWN_PATH_NODES` (128) | each spawn | `creatures.rs` `spawn_commands` |
 | Flat world (no terrain loaded) | none | straight line, diagonals first | `creatures.rs` `straight_line` |
 
@@ -258,12 +259,12 @@ Each leaf uses the same fields:
 
 ### 6.3 Chasing
 
-- **Now:** a creature fighting a target out of reach takes one greedy step straight toward it every `RUN_PERIOD` (`combat.rs` `toward`). No path search, so a wall between them stops the chase until terrain refuses the step. It gives up past `CHASE_RANGE` (12) or when the target is gone, offline or elsewhere.
-- **To decide:** pathfinding for chases; leash back to home; ranged attackers keeping distance.
+- **Now:** `footwork.rs` (RFC-0051 §5): a creature steps straight at a foe out of reach every `CHASE_PERIOD` (4 ticks) while a step brings it nearer. Where the ground stops it, it searches a way (A*); where others stand, it goes round them to a free tile beside the foe, or waits. It asks which steps its body and the terrain allow first, so none is refused. It gives up past `CHASE_RANGE` (12), when no way leads there, when the target is gone, offline or elsewhere, and `FIGHT_LEASH` (24) tiles past its home range if nobody hurts it.
+- **To decide:** ranged attackers keeping distance.
 
 ### 6.4 Fleeing
 
-- **Now:** `flee_goals`: the eight tiles `FLEE_DISTANCE` (6) away in each direction, clamped to home range + 6 and the facet, kept only if further from the threat, best first. The first reachable one is run to. A cornered creature (no further tile) stays.
+- **Now:** `flee_goals`: the eight tiles `FLEE_DISTANCE` (6) away in each direction, clamped to home range + 6 and the facet, kept only if further from the threat, best first. The first reachable one is run to. A cornered creature (no further tile) stays. A fighting creature nearly down may run from its foe for 2 s, step by step (`footwork.rs` `away`, RFC-0051 §5).
 
 ### 6.5 Wander goals
 
@@ -296,6 +297,8 @@ Each leaf uses the same fields:
 | Aggressive creature attacks | `AGGRO_RANGE` (8) | `creatures.rs` |
 | Melee | `MELEE_REACH` (1) | `combat.rs` |
 | Chase given up | `CHASE_RANGE` (12) | `combat.rs` |
+| Fight away from home | home range + `FIGHT_LEASH` (24) | `threat.rs` |
+| Kin that hear a wounded creature | `CALL_RANGE` (6) | `threat.rs` |
 | Ankh resurrects | `ANKH_RANGE` (2) | `combat.rs` |
 | Mind woken by a nearby move | `WAKE_PROXIMITY_RANGE` (12) | `minds.rs` |
 

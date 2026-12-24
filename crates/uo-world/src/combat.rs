@@ -14,13 +14,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use uo_data::ClientData;
 use uo_ecsr::{EcsrWorld, GameCommand, MobileSnapshot, Temper};
-use uo_types::{Facet, Point3D, Serial};
+use uo_types::{Direction, Facet, Point3D, Serial};
 
 use crate::armor::WornArmor;
 use crate::bodies::{self, BodyKind};
 use crate::body_scale::melee_reach_of;
-use crate::creatures::{AGGRO_RANGE, RUN_PERIOD, Step, direction_of, mix};
+use crate::creatures::{AGGRO_RANGE, Step, direction_of, mix};
+use crate::fight_numbers::ROUT_PERCENT;
+use crate::footwork::{Footwork, Ground};
 use crate::gains::{ODDS, TACTICS};
 use crate::weapons::{self, Weapon};
 use uo_net::SessionId;
@@ -29,6 +32,7 @@ use uo_types::SKILL_CAP;
 
 use crate::state::ShardState;
 use crate::status::hidden_hits;
+use crate::threat::fighter;
 use crate::{creatures, gains, loot, poison};
 
 /// How far a melee blow reaches, in tiles (Chebyshev).
@@ -65,18 +69,20 @@ pub(crate) enum Action {
     Chase(Step),
     /// A creature gives up on its combatant (gone, offline, elsewhere or too far).
     GiveUp(Serial),
+    /// A creature finds no way to its combatant, and leaves it alone for a while.
+    NoWay(Serial),
     /// A creature in reach turns to face its combatant before it swings: a [`Step`] whose
     /// direction differs from its facing only turns it.
     Face(Step),
 }
 
-/// The combat planner: when each fighter swings next and when each chasing creature steps
-/// next, by serial, when each corpse decays, and the aggressive creatures provoked since it
+/// The combat planner: when each fighter swings next, by serial, how each creature moves, when each corpse decays, and the aggressive creatures provoked since it
 /// last ran.
 #[derive(Debug, Default)]
 pub(crate) struct Combat {
     next_swing: BTreeMap<Serial, u64>,
-    next_chase: BTreeMap<Serial, u64>,
+    /// Where each creature that fights puts its feet (RFC-0051 §5).
+    footwork: Footwork,
     /// Aggressive creatures a player came near, each with the newest such player (RFC-0020
     /// §5): one entry per creature, so it never grows past the number of creatures.
     provoked: BTreeMap<Serial, Serial>,
@@ -95,6 +101,8 @@ struct Fighter {
     hits: u16,
     /// With hits left and not knocked out: it strikes and is struck (RFC-0033 §6.1).
     standing: bool,
+    /// With so few hits left that a creature may lose its nerve.
+    nearly_down: bool,
     stamina: u16,
     war_mode: bool,
     creature: bool,
@@ -114,6 +122,7 @@ impl Fighter {
             direction: snapshot.direction,
             hits: vitals.hits,
             standing: vitals.hits > 0 && world.downed(serial).is_none(),
+            nearly_down: u32::from(vitals.hits) * 100 < u32::from(vitals.hits_max) * ROUT_PERCENT,
             stamina: vitals.stam,
             war_mode: snapshot.war_mode,
             creature: world.creature(serial).is_some(),
@@ -134,11 +143,17 @@ impl Combat {
     /// A fighter swings when it has hits left (a player also needs to be online and in war
     /// mode), its combatant is online on its facet within [`MELEE_REACH`] with hits left,
     /// neither lies knocked out, and its swing is due. A swing due while the target is out of
-    /// reach waits for it. A creature whose combatant is out of reach chases it, one step every
-    /// [`RUN_PERIOD`] ticks, and gives up when its combatant is gone, offline, knocked out,
-    /// elsewhere or past [`CHASE_RANGE`]. A creature that swings first turns to face its
-    /// combatant when it does not.
-    pub(crate) fn due(&mut self, world: &EcsrWorld, tick: u64) -> Vec<Action> {
+    /// reach waits for it. A creature whose combatant is out of reach goes after it
+    /// ([`Footwork::after`]), and gives up when its combatant is gone, offline, knocked out,
+    /// elsewhere or past [`CHASE_RANGE`], or no way leads to it. One that loses its nerve runs
+    /// ([`Footwork::runs`]), and one that shares its tile steps off it between swings. A creature
+    /// that swings first turns to face its combatant when it does not.
+    pub(crate) fn due(
+        &mut self,
+        world: &EcsrWorld,
+        terrain: Option<&ClientData>,
+        tick: u64,
+    ) -> Vec<Action> {
         let fighters = world.combatants();
         let fighting = |serial: &Serial| {
             fighters
@@ -146,7 +161,8 @@ impl Combat {
                 .is_ok()
         };
         self.next_swing.retain(|serial, _| fighting(serial));
-        self.next_chase.retain(|serial, _| fighting(serial));
+        self.footwork.retain(tick, fighting);
+        let mut ground = Ground::new(world, terrain, tick);
         let mut actions = Vec::new();
         for (attacker, defender) in fighters {
             let Some(me) = Fighter::read(world, attacker) else {
@@ -170,29 +186,52 @@ impl Combat {
                 }
                 continue;
             };
-            if distance > melee_reach_of(world, attacker) {
-                if !me.creature {
-                    continue;
-                }
-                if distance > CHASE_RANGE {
-                    actions.push(Action::GiveUp(attacker));
-                    continue;
-                }
-                let next = self.next_chase.entry(attacker).or_insert(tick);
-                if tick >= *next {
-                    *next = tick + RUN_PERIOD;
-                    if let Some(direction) = toward(me.pos, target.pos) {
-                        actions.push(Action::Chase(Step {
-                            mobile: attacker,
-                            direction,
-                            running: true,
-                        }));
-                    }
-                }
+            let reach = melee_reach_of(world, attacker);
+            if !me.creature && distance > reach {
                 continue;
+            }
+            if me.creature && distance > CHASE_RANGE {
+                actions.push(Action::GiveUp(attacker));
+                continue;
+            }
+            if me.creature
+                && self
+                    .footwork
+                    .runs(world, attacker, defender, me.nearly_down, tick)
+            {
+                let snapshot = self.stands(world, attacker, tick);
+                let away = snapshot.and_then(|me| self.footwork.away(&mut ground, &me, target.pos));
+                actions.extend(away.map(Action::Chase));
+                // One with nowhere to run turns and fights.
+                if self
+                    .footwork
+                    .runs(world, attacker, defender, me.nearly_down, tick)
+                {
+                    continue;
+                }
+            }
+            if distance > reach {
+                if self.footwork.is_hopeless(attacker) {
+                    actions.push(Action::NoWay(attacker));
+                    continue;
+                }
+                let snapshot = self.stands(world, attacker, tick);
+                let after = snapshot
+                    .and_then(|me| self.footwork.after(&mut ground, &me, target.pos, reach));
+                actions.extend(after.map(Action::Chase));
+                continue;
+            }
+            if me.creature {
+                self.footwork.arrived(attacker);
             }
             let next = self.next_swing.entry(attacker).or_insert(tick);
             if tick < *next {
+                if me.creature && !me.guard {
+                    let snapshot = self.stands(world, attacker, tick);
+                    let aside = snapshot
+                        .and_then(|me| self.footwork.aside(&mut ground, &me, target.pos, reach));
+                    actions.extend(aside.map(Action::Chase));
+                }
                 continue;
             }
             let weapon = weapons::wielded(world, attacker);
@@ -228,6 +267,19 @@ impl Combat {
     /// player replaces one not served yet.
     pub(crate) fn provoke(&mut self, creature: Serial, target: Serial) {
         self.provoked.insert(creature, target);
+    }
+
+    /// Where `creature` stands, if it may step at `tick`.
+    fn stands(&self, world: &EcsrWorld, creature: Serial, tick: u64) -> Option<MobileSnapshot> {
+        let due = self.footwork.is_due(creature, tick);
+        due.then(|| world.mobile_snapshot(creature).ok()).flatten()
+    }
+
+    /// `creature`, that fought nobody, noticed somebody at `tick`: it needs a moment before it
+    /// moves or strikes.
+    pub(crate) fn notice(&mut self, creature: Serial, tick: u64) {
+        let acts = self.footwork.notice(creature, tick);
+        self.next_swing.insert(creature, acts);
     }
 
     /// The queued provocations still worth an attack, by ascending serial of the creature,
@@ -497,18 +549,25 @@ impl ShardState {
     /// only shown.
     pub(crate) async fn run_combat(&mut self) {
         let tick = self.tick;
-        for (mobile, provoker) in self.combat.provocations(&self.world) {
+        for (mobile, _) in self.combat.provocations(&self.world) {
             // Whoever came near woke it; it goes for whom it wants most of those it sees.
             let wanted = self.with_threats(|threats, world, tick, senses| {
                 threats.first_foe(world, mobile, tick, senses)
             });
-            let _ = self.apply_command(GameCommand::Attack {
+            let attack = GameCommand::Attack {
                 mobile,
-                target: Some(wanted.unwrap_or(provoker)),
-            });
+                target: wanted,
+            };
+            if let Some(foe) = wanted
+                && self.apply_command(attack).is_ok()
+            {
+                self.combat.notice(mobile, tick);
+                self.face(mobile, foe).await;
+            }
         }
-        self.run_threats();
-        let actions = self.combat.due(&self.world, tick);
+        self.run_threats().await;
+        let terrain = self.config.terrain.clone();
+        let actions = self.combat.due(&self.world, terrain.as_deref(), tick);
         for action in actions {
             match action {
                 // An earlier blow of this tick ended the fight: one of the two fell. A swing
@@ -536,25 +595,18 @@ impl ShardState {
                     }
                     self.announce_move(mobile, &in_view_before).await;
                 }
-                Action::Face(step) => {
-                    let mobile = step.mobile;
-                    let in_view_before = self
-                        .world
-                        .mobile_snapshot(mobile)
-                        .map(|before| self.others_in_view(&before))
-                        .unwrap_or_default();
-                    if self
-                        .apply_command(GameCommand::Move {
-                            mobile,
-                            direction: step.direction,
-                            running: false,
-                        })
-                        .is_ok()
-                    {
-                        self.announce_move(mobile, &in_view_before).await;
+                Action::Face(step) => self.turn(step.mobile, step.direction).await,
+                Action::NoWay(mobile) => {
+                    if let Some(foe) = self.world.combatant(mobile) {
+                        self.threats.shun(mobile, foe, tick);
                     }
+                    let _ = self.apply_command(GameCommand::Attack {
+                        mobile,
+                        target: None,
+                    });
                 }
                 Action::GiveUp(mobile) => {
+                    self.look_for_the_hidden(mobile);
                     let _ = self.apply_command(GameCommand::Attack {
                         mobile,
                         target: None,
@@ -563,6 +615,50 @@ impl ShardState {
             }
         }
         self.run_decay().await;
+    }
+
+    /// Turns the creature `mobile` to `direction`, which it does not face (a `Move`).
+    async fn turn(&mut self, mobile: Serial, direction: Direction) {
+        let Ok(before) = self.world.mobile_snapshot(mobile) else {
+            return;
+        };
+        let in_view_before = self.others_in_view(&before);
+        let turn = GameCommand::Move {
+            mobile,
+            direction,
+            running: false,
+        };
+        if self.apply_command(turn).is_ok() {
+            self.announce_move(mobile, &in_view_before).await;
+        }
+    }
+
+    /// `creature` turns to look at `foe`, if it looks elsewhere.
+    pub(crate) async fn face(&mut self, creature: Serial, foe: Serial) {
+        if let (Ok(me), Ok(them)) = (
+            self.world.mobile_snapshot(creature),
+            self.world.mobile_snapshot(foe),
+        ) && let Some(direction) = toward(me.pos, them.pos)
+            && direction != me.direction
+        {
+            self.turn(creature, direction).await;
+        }
+    }
+
+    /// `creature`, that gives up on its foe, goes to see where it hid from it (RFC-0041 §2).
+    fn look_for_the_hidden(&mut self, creature: Serial) {
+        if let Some(foe) = self.world.combatant(creature)
+            && self.world.hidden(foe).is_some()
+            && fighter(&self.world, creature).is_some()
+            && let (Ok(me), Ok(them)) = (
+                self.world.mobile_snapshot(creature),
+                self.world.mobile_snapshot(foe),
+            )
+            && me.facet == them.facet
+            && me.pos.chebyshev_distance(them.pos) <= CHASE_RANGE
+        {
+            self.wander.hear(creature, them.pos);
+        }
     }
 
     /// Shows `attacker`'s swing at `defender` and, for a hit, lands it (RFC-0023 §5): `0x2F`
@@ -640,8 +736,7 @@ impl ShardState {
         }) else {
             return;
         };
-        self.threats
-            .hurt(&self.world, defender, attacker, damage, self.tick);
+        self.wounded(defender, attacker, damage);
         self.wear_gear(&swinger, &struck, weapon_item, hit_armor)
             .await;
         for side in [attacker, defender] {
@@ -829,6 +924,7 @@ impl ShardState {
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
+    use crate::fight_numbers::CHASE_PERIOD;
     use uo_ecsr::{Creature, SkillValue, Skills};
     use uo_types::Layer;
 
@@ -919,22 +1015,31 @@ mod tests {
         let (mut world, a, b) = world_with_two(1);
         world.set_combatant(a, Some(b)).expect("attack");
         let mut combat = Combat::default();
-        assert!(combat.due(&world, 10).is_empty(), "peace mode never swings");
+        assert!(
+            combat.due(&world, None, 10).is_empty(),
+            "peace mode never swings"
+        );
 
         world.set_war_mode(a, true).expect("war");
-        let actions = combat.due(&world, 10);
+        let actions = combat.due(&world, None, 10);
         assert!(matches!(
             actions.as_slice(),
             [Action::Swing { attacker, defender, .. }] if *attacker == a && *defender == b
         ));
         assert_eq!(combat.next_swing(a), Some(10 + swing_ticks(100, 50)));
-        assert!(combat.due(&world, 11).is_empty(), "the next swing waits");
+        assert!(
+            combat.due(&world, None, 11).is_empty(),
+            "the next swing waits"
+        );
 
         let (mut world, a, b) = world_with_two(2);
         world.set_combatant(a, Some(b)).expect("attack");
         world.set_war_mode(a, true).expect("war");
         let mut combat = Combat::default();
-        assert!(combat.due(&world, 10).is_empty(), "a player never chases");
+        assert!(
+            combat.due(&world, None, 10).is_empty(),
+            "a player never chases"
+        );
     }
 
     /// #300: hits it regained before it wakes make no target of someone knocked out.
@@ -953,12 +1058,12 @@ mod tests {
             world.set_combatant(fighter, Some(fallen)).expect("aims");
         }
         assert_eq!(
-            combat.due(&world, 10),
+            combat.due(&world, None, 10),
             vec![Action::GiveUp(creature)],
             "the player waits to execute"
         );
         world.revive_downed(fallen, player, 20).expect("up");
-        assert!(combat.due(&world, 20).iter().any(|action| matches!(
+        assert!(combat.due(&world, None, 20).iter().any(|action| matches!(
             action,
             Action::Swing { attacker, .. } if *attacker == player
         )));
@@ -1005,23 +1110,23 @@ mod tests {
             .set_combatant(creature, Some(player))
             .expect("fight back");
         let mut combat = Combat::default();
-        let actions = combat.due(&world, 0);
+        let actions = combat.due(&world, None, 0);
         assert!(matches!(
             actions.as_slice(),
             [Action::Chase(Step { mobile, direction: uo_types::Direction::West, running: true })]
                 if *mobile == creature
         ));
         assert!(
-            combat.due(&world, 1).is_empty(),
-            "one step every RUN_PERIOD"
+            combat.due(&world, None, 1).is_empty(),
+            "one step every CHASE_PERIOD"
         );
-        assert_eq!(combat.due(&world, RUN_PERIOD).len(), 1);
+        assert_eq!(combat.due(&world, None, CHASE_PERIOD).len(), 1);
 
         world
             .set_mobile_position(creature, Facet::Felucca, Point3D::new(120, 100, 0))
             .expect("far away");
         assert_eq!(
-            combat.due(&world, 100),
+            combat.due(&world, None, 100),
             vec![Action::GiveUp(creature)],
             "past CHASE_RANGE"
         );
@@ -1035,7 +1140,7 @@ mod tests {
             .set_combatant(creature, Some(player))
             .expect("fight back");
         let mut combat = Combat::default();
-        let actions = combat.due(&world, 0);
+        let actions = combat.due(&world, None, 0);
         assert!(
             matches!(
                 actions.as_slice(),
@@ -1051,7 +1156,7 @@ mod tests {
             .move_mobile(creature, uo_types::Direction::Up, false)
             .expect("turn in place");
         let next = combat.next_swing(creature).expect("fighting");
-        let actions = combat.due(&world, next);
+        let actions = combat.due(&world, None, next);
         assert!(
             matches!(actions.as_slice(), [Action::Swing { .. }]),
             "already facing: {actions:?}"
@@ -1120,7 +1225,7 @@ mod tests {
         world.set_combatant(a, Some(b)).expect("attack");
         world.set_war_mode(a, true).expect("war");
         let mut combat = Combat::default();
-        let actions = combat.due(&world, 10);
+        let actions = combat.due(&world, None, 10);
         let [Action::Swing { action, .. }] = actions.as_slice() else {
             panic!("one swing: {actions:?}");
         };
