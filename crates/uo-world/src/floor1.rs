@@ -14,17 +14,20 @@
 //! in this one file so they are easy to change. `p0` = 1% and the 5% cap are hers. The veins and
 //! the ore in bodies are not: they were picked to build RFC-0044. They are all shard rules: the
 //! start of a cycle and the kill hook turn them into logged commands, so a replay never reads
-//! them. It does read the floor's land ([`map`]), as it reads any other terrain.
+//! them. It does read the floor's land ([`map`]), as it reads any other terrain, and digs it
+//! again from the seed the command that starts a cycle carries ([`land_of`]).
 
 use std::io;
+use std::sync::Arc;
 
+use tracing::warn;
 use uo_data::dungeon::{
     CycleEchoSummary, DungeonFacet, DungeonManifest, ManifestError, synthesize,
 };
 use uo_data::{BlockPos, ClientData};
 use uo_ecsr::{
-    CreatureStats, DamageRange, EssenceColor, EssenceProps, GameCommand, MobileSnapshot, Stats,
-    Temper,
+    CreatureStats, DamageRange, EcsrWorld, EssenceColor, EssenceProps, GameCommand, MobileSnapshot,
+    Stats, Temper,
 };
 use uo_types::{Facet, Notoriety, Point3D, Serial};
 
@@ -53,11 +56,17 @@ const CITADEL: &str = include_str!("../../../data/floors/bloody_citadel.toml");
 /// than anyone sees.
 const CITADEL_BLOCK: BlockPos = BlockPos::new(288, 124);
 
+/// The facet the floor lies on ([`uo_ecsr::floor_facet`] of 1).
+const FLOOR1: Facet = Facet::Trammel;
+/// Seeds tried for a cycle's floor before it takes the shape the shard opened it with. Of two
+/// thousand tried by hand none was refused.
+const TRIES: u64 = 8;
+
 /// The land of facet 1: the cavern from its north-west corner on, the citadel apart to the east,
 /// and void around both.
 ///
-/// It is dug once, from the shard's `seed`, and is the same every cycle: a new shape each cycle
-/// (RFC-0040 §3) is still to come (issue #204).
+/// The chambers stand where they do for every `seed`; which tunnels join them, and which of
+/// those fell in, is the seed's (RFC-0040 §2-3).
 ///
 /// # Errors
 /// The seed's cavern has a chamber nobody can reach, reported as
@@ -72,11 +81,102 @@ pub(crate) fn map(seed: u64) -> io::Result<DungeonFacet> {
     };
     let cavern = dig(cavern::plan())?;
     let citadel = dig(DungeonManifest::from_toml(CITADEL))?;
-    let (width, height) = Facet::Trammel.dimensions();
+    let (width, height) = FLOOR1.dimensions();
     DungeonFacet::new(width, height)
         .place(BlockPos::new(0, 0), cavern)
         .and_then(|floor| floor.place(CITADEL_BLOCK, citadel))
         .map_err(|err| invalid(&err))
+}
+
+/// `terrain` with the first floor dug from `seed`.
+///
+/// # Errors
+/// As [`map`].
+fn dug(terrain: &ClientData, seed: u64) -> io::Result<Arc<ClientData>> {
+    let floor = Arc::new(map(seed)?);
+    let land = terrain.with_land(FLOOR1, floor);
+    land.map(Arc::new)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, format!("floor 1: {err}")))
+}
+
+/// What the last cycle's floor was dug from ([`uo_ecsr::LabyrinthCycle::floor1_seed`]); 0
+/// before the first, and where the floor keeps the shape the shard opened it with.
+fn last_seed(world: &EcsrWorld) -> u64 {
+    let cycles = world.labyrinth_cycles().into_iter();
+    cycles
+        .map(|(_, cycle)| cycle)
+        .max_by_key(|cycle| cycle.cycle_id)
+        .map_or(0, |cycle| cycle.floor1_seed)
+}
+
+/// The land `world` is on, given the one the shard opened: with the first floor of its last
+/// cycle. `None` when that is the one it opened.
+///
+/// # Errors
+/// As [`map`]: only on a build that digs otherwise than the one that started the cycle.
+pub(crate) fn land_of(
+    world: &EcsrWorld,
+    opened: Option<&ClientData>,
+) -> io::Result<Option<Arc<ClientData>>> {
+    match (last_seed(world), opened) {
+        (0, _) | (_, None) => Ok(None),
+        (seed, Some(opened)) => dug(opened, seed).map(Some),
+    }
+}
+
+impl ShardState {
+    /// The first floor of cycle `cycle_id`: what it is dug from, and the shard's land with it.
+    /// It has a shape of its own if clients are sent the shard's land; else it is as the shard
+    /// opened it, for they walk on the map files they were given.
+    ///
+    /// A cavern is some 2000 tiles across and takes under a tick to dig, once every two hours.
+    pub(crate) fn next_floor1(&self, cycle_id: u64) -> (u64, Option<Arc<ClientData>>) {
+        let config = &self.config;
+        if let (true, Some(island), Some(opened)) =
+            (config.live_map, &config.rafdonia, &self.opened_land)
+        {
+            let shard = mix(island.seed() ^ mix(cycle_id));
+            for nth in 0..TRIES {
+                let seed = mix(shard ^ nth).max(1);
+                match dug(opened, seed) {
+                    Ok(land) => return (seed, Some(land)),
+                    Err(err) => warn!(cycle_id, seed, %err, "a shape of the first floor refused"),
+                }
+            }
+        }
+        (0, self.opened_land.clone())
+    }
+
+    /// The shard stands on `land` from now on, in which only the first floor may be new.
+    /// Returns whether it is.
+    pub(crate) fn lay_floor1(&mut self, land: Arc<ClientData>) -> bool {
+        let old = self.config.terrain.replace(Arc::clone(&land));
+        if old.is_some_and(|old| Arc::ptr_eq(&old, &land)) {
+            return false;
+        }
+        self.live_land.forget_map(FLOOR1);
+        true
+    }
+
+    /// The pets left on the floor where it has rock now go to the middle of the nearest chamber:
+    /// they would never take another step. A thing that lies there stays, buried until some
+    /// cycle's tunnel passes by. Nobody is on the floor to see it.
+    pub(crate) fn dig_out_pets(&mut self) {
+        let Some(land) = self.config.terrain.clone() else {
+            return;
+        };
+        for (mobile, _) in self.world.creatures() {
+            let Some((facet, at)) = self.world.entity_placement(mobile) else {
+                continue;
+            };
+            if facet != FLOOR1 || !matches!(land.top_z(facet, at.x, at.y), Ok(None)) {
+                continue;
+            }
+            if let Some(to) = cavern::nearest(at) {
+                let _ = self.apply_command(GameCommand::Teleport { mobile, facet, to });
+            }
+        }
+    }
 }
 
 /// How many veins a cycle lays on the first floor. Their metals follow the shares of the

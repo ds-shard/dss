@@ -171,6 +171,7 @@ mod tests {
                 plaza: Facet::Felucca,
                 blue_at: plaza,
                 red_at: Point3D::new(plaza.x + 4, plaza.y, 0),
+                floor1_seed: 0,
             },
             0,
         )
@@ -225,6 +226,7 @@ mod tests {
                 plaza: Facet::Felucca,
                 blue_at: plaza,
                 red_at: Point3D::new(plaza.x + 4, plaza.y, 0),
+                floor1_seed: 0,
             },
             0,
         )
@@ -262,6 +264,7 @@ mod tests {
                 plaza: Facet::Felucca,
                 blue_at: plaza,
                 red_at: Point3D::new(plaza.x + 4, plaza.y, 0),
+                floor1_seed: 0,
             },
             0,
         )

@@ -480,7 +480,7 @@ fn every_vein_lies_within_a_walk() -> Result<(), String> {
 #[test]
 fn a_veins_rock_is_no_wall_on_a_real_install() -> Result<(), String> {
     let lands = floor1_lands()?;
-    let Some(terrain) = lands.get(1) else {
+    let Some(terrain) = lands.get(2) else {
         eprintln!("UO_DATA_DIR not set; skipping the veins' rock");
         return Ok(());
     };

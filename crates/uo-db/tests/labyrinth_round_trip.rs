@@ -32,6 +32,7 @@ fn the_labyrinth_survives_a_save_a_reload_and_a_recovery() {
         plaza: Facet::Felucca,
         blue_at: plaza,
         red_at: Point3D::new(plaza.x + 4, plaza.y, 0),
+        floor1_seed: 7,
     };
     world.start_labyrinth_cycle(start, 100).expect("cycle");
     let gate = |world: &EcsrWorld, kind| {

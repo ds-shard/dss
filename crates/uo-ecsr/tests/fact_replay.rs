@@ -646,6 +646,7 @@ fn step(
                         plaza: Facet::Felucca,
                         blue_at: tile(rng),
                         red_at: tile(rng),
+                        floor1_seed: 7,
                     };
                     w.start_labyrinth_cycle(start, now).is_ok()
                 }
@@ -2076,6 +2077,7 @@ fn rifts_open_close_and_leave_a_way_out_in_a_replay() {
         plaza,
         blue_at: at(101),
         red_at: at(102),
+        floor1_seed: 7,
     };
     w.start_labyrinth_cycle(cycle, 10).expect("cycle");
     let blue = w
