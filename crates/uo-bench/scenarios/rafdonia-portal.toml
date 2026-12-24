@@ -1,0 +1,27 @@
+# Rafdonia's Dimensional Plaza as the Labyrinth opens (RFC-0033 §2.2): a crowd that walks, talks
+# and tries its portal over and over, half the bots the Blue one and half the Red one, until it
+# opens and takes them to floor 1, where creatures wait; the floor's end throws everyone back at
+# once. The server config cuts each of the timetable's four stretches to 300 ticks (15 s), so
+# the 60 s measured hold one whole cycle, whatever moment of it they start at.
+description = "100 bots on Rafdonia's plaza going down to floor 1 through the Blue and Red portals"
+
+[run]
+warmup_s = 10
+measure_s = 60
+login_timeout_s = 180
+
+[load]
+bots = 100
+spread = 1
+wander = 6
+speech_interval_ms = 10000
+
+# Where uo-server stands them: three tiles west and east of the birth tile, (1495, 1629).
+# 50 bots go for each.
+[portals]
+blue = [1492, 1629]
+red = [1498, 1629]
+min_crossings = 40
+
+[server]
+config = "rafdonia-portal.server.toml"

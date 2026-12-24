@@ -60,6 +60,10 @@ pub struct RunReport {
     /// if it did not. `compare` leaves such runs out: less load can look faster.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub incomplete: Option<String>,
+    /// Whether the scenario was not played at all: the server refused its config, or too few
+    /// bots did what the scenario is for. `incomplete` says why.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unplayed: bool,
 }
 
 impl RunReport {
@@ -256,6 +260,18 @@ pub fn put_shard(set: &mut MetricSet, start: &ShardMetrics, end: &ShardMetrics, 
     }
 }
 
+/// How the bots went through the Labyrinth's portals, for a scenario that has them do it.
+pub fn put_crossings(set: &mut MetricSet, stats: &BotStats) {
+    for (name, value) in [
+        ("bots.crossings.blue", stats.blue_crossings),
+        ("bots.crossings.red", stats.red_crossings),
+        ("bots.expulsions", stats.expulsions),
+    ] {
+        set.put(name, as_f64(value), "", Better::Neither);
+    }
+    set.put_latency("bots.crossing", &stats.crossing_us, "ms");
+}
+
 /// Bot metrics: what the simulated players saw over `seconds`.
 pub fn put_bots(set: &mut MetricSet, stats: &BotStats, seconds: f64) {
     set.put_latency("bots.move_rtt", &stats.move_rtt_us, "ms");
@@ -329,6 +345,7 @@ mod tests {
             metrics: set.0,
             notes: vec![],
             incomplete: None,
+            unplayed: false,
         };
         assert_eq!(report.metrics.len(), 1);
         let text = serde_json::to_string(&report).map_err(|e| e.to_string())?;
