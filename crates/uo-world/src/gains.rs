@@ -14,17 +14,15 @@
 use std::collections::BTreeMap;
 
 use uo_ecsr::{EcsrWorld, GameCommand};
-use uo_types::{SKILL_CAP, SKILL_COUNT, STAT_CAP, Serial, SkillLock, Stat};
+use uo_types::{SKILL_CAP, SKILL_COUNT, STAT_CAP, Serial, SkillLock, Stat, skill_ids};
 
 use crate::creatures::mix;
 use crate::skills_catalog::{BPS_SCALE, SkillCatalog};
 
-/// Zero-based id of Anatomy, checked by every blow that lands.
-pub(crate) const ANATOMY: u16 = 1;
-/// Zero-based id of Tactics, which scales damage and is checked by every blow that lands.
-pub(crate) const TACTICS: u16 = 27;
-/// Zero-based id of Wrestling, the skill of bare hands.
-pub(crate) const WRESTLING: u16 = 43;
+/// Catalog id of `tatica_combate`, which scales damage and is checked by every blow that lands.
+pub(crate) const TACTICS: u16 = skill_ids::TATICA_COMBATE;
+/// Catalog id of `briga`, the skill of bare hands.
+pub(crate) const WRESTLING: u16 = skill_ids::BRIGA;
 /// Ticks a mastered skill stays idle before softening by 0.1 (7 days at 20 TPS, provisional).
 pub(crate) const SKILL_DECAY_IDLE_TICKS: u64 = 7 * 24 * 60 * 60 * 20;
 /// How often the shard checks online players for unused mastery decay (1 minute at 20 TPS).
@@ -195,8 +193,10 @@ const SURE_STAT_GAIN: u64 = 33_300;
 /// Salt that keeps stat rolls apart from the skill rolls of the same use.
 const STAT_SALT: u64 = 0x57A7_6A1E_0000_0002;
 
-/// How much each skill's use feeds Str, Dex and Int, in thousandths, by zero-based skill id:
-/// ModernUO's `StrGain`, `DexGain` and `IntGain`.
+/// How much each classic skill's use feeds Str, Dex and Int, in thousandths, by its old
+/// zero-based id: ModernUO's `StrGain`, `DexGain` and `IntGain`. A catalog skill feeds what the
+/// classic skill it stands for fed, and one with no classic stand-in feeds none (RFC-0046,
+/// until the catalog gives skills their own).
 const STAT_GAINS: [[u16; 3]; SKILL_COUNT] = [
     [0, 500, 500],      // Alchemy
     [150, 150, 700],    // Anatomy
@@ -282,8 +282,12 @@ impl StatGains {
             self.last.retain(|_, last| *last + STAT_GAIN_DELAY >= tick);
             self.pruned_at = tick;
         }
-        let feeds = if let Some(legacy) = STAT_GAINS.get(usize::from(skill)) {
-            *legacy
+        // A catalog skill feeds what the classic skill it stands for fed, else what its
+        // governing attribute feeds (RFC-0046).
+        let feeds = if let Some(classic) =
+            skill_ids::to_legacy(skill).and_then(|old| STAT_GAINS.get(usize::from(old)))
+        {
+            *classic
         } else if let Some(spec) = SkillCatalog::embedded().get(skill) {
             spec.base_attr.stat_feeds()
         } else {
@@ -724,7 +728,10 @@ mod tests {
         };
         world.set_stats(ann, capped).expect("stats");
         let mut gains = StatGains::default();
-        assert!(train_stats(&mut world, &mut gains, ann, 13, 0..2 * STAT_GAIN_DELAY).is_empty());
+        let alchemy = skill_ids::ALQUIMIA_AGUA_MAGICA;
+        assert!(
+            train_stats(&mut world, &mut gains, ann, alchemy, 0..2 * STAT_GAIN_DELAY).is_empty()
+        );
         assert_eq!(world.stats_of(ann).expect("stats"), Some(capped));
     }
 

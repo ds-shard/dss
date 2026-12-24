@@ -30,10 +30,10 @@ use crate::targeting::{Picked, Purpose};
 use crate::{blacksmithy, containers, crafting, smelting, tester_box};
 use crate::{state::ShardState, weight};
 
-/// Zero-based id of Lumberjacking.
-pub(crate) const LUMBERJACKING: u16 = 44;
-/// Zero-based id of Mining.
-pub(crate) const MINING: u16 = 45;
+/// Catalog id of `corte_madeira`, the lumberjack's skill (RFC-0046).
+pub(crate) const LUMBERJACKING: u16 = uo_types::skill_ids::CORTE_MADEIRA;
+/// Catalog id of `mineracao_comum`, the miner's skill (RFC-0046).
+pub(crate) const MINING: u16 = uo_types::skill_ids::MINERACAO_COMUM;
 /// Ticks one harvest takes: ModernUO's `EffectDelay` of 1.6 s at 20 ticks a second.
 pub(crate) const HARVEST_DELAY_TICKS: u64 = 32;
 /// Frames of a harvest's swing (ModernUO `HarvestSystem.DoHarvestingEffect`).
