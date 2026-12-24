@@ -57,6 +57,7 @@ mod taxes;
 mod threat;
 mod trade;
 mod veins;
+mod witness;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;

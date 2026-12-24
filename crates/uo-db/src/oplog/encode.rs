@@ -547,6 +547,9 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
                 ),
                 SocialRelation::HostileTo => ("HostileTo", None, None, None),
                 SocialRelation::AlliedWith => ("AlliedWith", None, None, None),
+                SocialRelation::KnownMurders(count) => {
+                    ("KnownMurders", None, Some(u32::from(*count)), None)
+                }
             };
             serde_json::to_vec(&SetSocialRelationJson {
                 subject: subject.to_string(),

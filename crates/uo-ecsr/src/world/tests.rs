@@ -1163,6 +1163,14 @@ fn dense_social_relations_collectives_crises_and_despawn_round_trip() {
     assert_eq!(w.owes(bob, guild).expect("owes"), Some(250));
     assert_eq!(w.owes(guild, polity).expect("owes"), Some(100));
 
+    let known = SocialRelation::KnownMurders;
+    w.set_social_relation(alice, bob, known(1)).expect("saw");
+    w.set_social_relation(alice, bob, known(2))
+        .expect("saw again");
+    assert_eq!(w.known_murders(alice, bob), 2, "the new total");
+    assert_eq!(w.known_murders(bob, alice), 0, "directed");
+    assert_eq!(w.known_murders(carol, bob), 0);
+
     w.set_trades_with(alice, bob).expect("trades");
     assert!(w.trades_with(alice, bob).expect("trades"));
 
@@ -1212,6 +1220,7 @@ fn dense_social_relations_collectives_crises_and_despawn_round_trip() {
     assert_eq!(restored.snapshot(), snap);
     assert_eq!(restored.opinion_of(alice, bob).expect("op"), Some(1000));
     assert_eq!(restored.owes(guild, polity).expect("owes"), Some(100));
+    assert_eq!(restored.known_murders(alice, bob), 2);
     assert_eq!(
         restored.collective_role(guild, polity).expect("nested"),
         Some(CollectiveRole::Agent)

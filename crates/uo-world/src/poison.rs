@@ -333,7 +333,7 @@ impl ShardState {
                     felt,
                 } => {
                     if weighed && let Some(source) = source {
-                        self.harm(source, mobile).await;
+                        self.harm_by_poison(source, mobile).await;
                     }
                     self.poison_pulse(mobile, damage, source, felt).await;
                 }

@@ -42,7 +42,7 @@ impl ShardState {
         self.law.corpse_fell(&self.world, mobile, corpse, self.tick);
         let murderers = self.law.murderers_of(&self.world, mobile, self.tick);
         self.announce_death(fallen, corpse).await;
-        self.judge_death(mobile, &murderers).await;
+        self.judge_death(fallen, &murderers, killer).await;
         if fallen.poisoned {
             self.show_poison(mobile).await;
         }
