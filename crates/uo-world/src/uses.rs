@@ -629,7 +629,7 @@ impl ShardState {
                 (healing::VETERINARY, healing::ANIMAL_LORE)
             };
             let skills = self.world.skills_of(healer).unwrap_or_default();
-            let base = |skill: u16| skills.get(skill).base;
+            let base = |skill: u16| gains::effective_in(&skills, skill);
             let difficulty = gains::Difficulty::Range {
                 min: 0,
                 max: SKILL_CAP + SKILL_CAP / 5,

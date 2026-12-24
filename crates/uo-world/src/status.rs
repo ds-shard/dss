@@ -48,7 +48,7 @@ impl ShardState {
                 for id in moved {
                     let now = after.get(id);
                     if before.get(id) != now
-                        && let Some(entry) = skill_entry(id, now)
+                        && let Some(entry) = skill_entry(id, now, gains::effective_in(&after, id))
                     {
                         self.send_packet(session, ServerPacket::SkillUpdate { skill: entry })
                             .await;
@@ -95,7 +95,11 @@ impl ShardState {
                 if self.apply_command(command).is_ok()
                     && let Some(&session) = self.serial_to_session.get(&mobile)
                     && let Ok(skills) = self.world.skills_of(mobile)
-                    && let Some(entry) = skill_entry(skill, skills.get(skill))
+                    && let Some(entry) = skill_entry(
+                        skill,
+                        skills.get(skill),
+                        gains::effective_in(&skills, skill),
+                    )
                 {
                     self.send_packet(session, ServerPacket::SkillUpdate { skill: entry })
                         .await;
@@ -135,12 +139,11 @@ impl ShardState {
         let skills = (0..SKILL_COUNT)
             .filter_map(|classic| u8::try_from(classic).ok())
             .map(|classic| {
-                let value = skill_ids::from_legacy(classic)
-                    .map(|id| skills.get(id))
-                    .unwrap_or_default();
+                let id = skill_ids::from_legacy(classic);
+                let value = id.map(|id| skills.get(id)).unwrap_or_default();
                 SkillEntry {
                     id: u16::from(classic),
-                    value: value.base,
+                    value: id.map_or(0, |id| gains::effective_in(&skills, id)),
                     base: value.base,
                     lock: value.lock,
                     cap: SKILL_CAP,
@@ -306,7 +309,8 @@ impl ShardState {
         let Ok(skills) = self.world.skills_of(mobile) else {
             return;
         };
-        if let Some(entry) = skill_entry(skill, skills.get(skill)) {
+        let effective = gains::effective_in(&skills, skill);
+        if let Some(entry) = skill_entry(skill, skills.get(skill), effective) {
             self.send_packet(session, ServerPacket::SkillUpdate { skill: entry })
                 .await;
         }
@@ -371,11 +375,12 @@ pub(crate) const fn has_paperdoll(body: u16) -> bool {
 }
 
 /// Catalog skill `id` as the client's skill window shows it, under the classic skill it stands
-/// for, if any (RFC-0046): no modifiers yet, so the value is the base.
-pub(crate) fn skill_entry(id: u16, value: SkillValue) -> Option<SkillEntry> {
+/// for, if any (RFC-0046): its base, and as its value the `effective` one, which the catalog's
+/// defaults may raise above the base.
+pub(crate) fn skill_entry(id: u16, value: SkillValue, effective: u16) -> Option<SkillEntry> {
     skill_ids::to_legacy(id).map(|classic| SkillEntry {
         id: u16::from(classic),
-        value: value.base,
+        value: effective,
         base: value.base,
         lock: value.lock,
         cap: SKILL_CAP,
