@@ -38,10 +38,10 @@ impl Leaving {
 }
 
 impl ShardState {
-    /// Whether Britannia's public moongates and teleporters stand in this world. A shard that
-    /// plays the Labyrinth borrows a map of Britannia for its first floor, not the ways out of
-    /// it (RFC-0033 §2.2: nobody leaves but by the floor's end).
-    pub(crate) fn britannia_travels(&self) -> bool {
+    /// Whether this world is Britannia, with its towns, doors, public moongates and teleporters
+    /// where ModernUO puts them. A shard that plays the Labyrinth has land of its own, where they would
+    /// stand in the open; the second floor only borrows its ground (RFC-0045 §5).
+    pub(crate) fn is_britannia(&self) -> bool {
         self.config.labyrinth.is_none()
     }
 

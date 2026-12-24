@@ -143,7 +143,7 @@ impl ShardState {
     /// `0x06` on a door: a player within [`REACH`] tiles opens it (and its other half) or
     /// closes it, unless someone stands where it closes to (ModernUO `BaseDoor.Use`).
     pub(crate) async fn use_door(&mut self, session: SessionId, index: usize) {
-        let Some(door) = DOORS.get(index) else {
+        let Some(door) = DOORS.get(index).filter(|_| self.is_britannia()) else {
             return;
         };
         let Some(&own) = self.session_to_serial.get(&session) else {

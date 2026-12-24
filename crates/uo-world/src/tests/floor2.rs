@@ -165,24 +165,19 @@ fn every_arrival_on_the_second_floor_can_be_left_on_a_real_install() -> Result<(
     Ok(())
 }
 
-/// With a real install (`UO_DATA_DIR`), the ways down can be walked to from the first floor's
-/// home.
+/// The ways down can be walked to from the first floor's home.
 #[test]
-fn the_ways_down_can_be_walked_to_on_a_real_install() -> Result<(), String> {
+fn the_ways_down_can_be_walked_to() -> Result<(), String> {
     use crate::floor1::FLOOR1_HOME;
-    let Some(dir) = std::env::var_os("UO_DATA_DIR") else {
-        eprintln!("UO_DATA_DIR not set; skipping the ways down");
-        return Ok(());
-    };
-    let (terrain, _) =
-        crate::open_rafdonia(std::path::Path::new(&dir), 42).map_err(|e| e.to_string())?;
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
-    for way in WAYS_DOWN {
-        let ground = terrain.walk_height(floor, way.x, way.y, way.z);
-        assert_eq!(ground.map_err(|e| e.to_string())?, Some(way.z), "{way:?}");
-        let path = terrain.find_path(floor, FLOOR1_HOME, way, 10_000);
-        let path = path.map_err(|e| e.to_string())?;
-        assert!(path.is_some(), "a way to {way:?}");
+    for terrain in floor1_lands()? {
+        for way in WAYS_DOWN {
+            let ground = terrain.walk_height(floor, way.x, way.y, way.z);
+            assert_eq!(ground.map_err(|e| e.to_string())?, Some(way.z), "{way:?}");
+            let path = terrain.find_path(floor, FLOOR1_HOME, way, 10_000);
+            let path = path.map_err(|e| e.to_string())?;
+            assert!(path.is_some(), "a way to {way:?}");
+        }
     }
     Ok(())
 }

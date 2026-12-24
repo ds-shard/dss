@@ -16,12 +16,15 @@
 //! start of a cycle and the kill hook turn them into logged commands, so a replay never reads
 //! them.
 
-use uo_data::ClientData;
+use std::io;
+
+use uo_data::dungeon::{CycleEchoSummary, DungeonFacet, DungeonManifest, synthesize};
+use uo_data::{BlockPos, ClientData};
 use uo_ecsr::{
     CreatureStats, DamageRange, EssenceColor, EssenceProps, GameCommand, MobileSnapshot, Stats,
     Temper,
 };
-use uo_types::{Notoriety, Point3D, Serial};
+use uo_types::{Facet, Notoriety, Point3D, Serial};
 
 use crate::config::ShardConfig;
 use crate::creatures::{self, CreatureSpawn, MAX_SPAWNS_PER_TICK, mix};
@@ -38,11 +41,45 @@ pub(crate) const DROP_K: u32 = 20;
 pub(crate) const DROP_CAP_BASIS_POINTS: u32 = 500;
 /// How long an essence lies on the floor before it fades: 5 minutes at 20 Hz.
 pub(crate) const ESSENCE_FADE_TICKS: u64 = 6_000;
-/// The floor-1 tile the creatures gather around and explorers arrive at, and how far the
-/// creatures spread. Until floor 1 has a map of its own it borrows a walkable spot of its
-/// facet's client map (Trammel's Britain).
-pub(crate) const FLOOR1_HOME: Point3D = Point3D::new(1495, 1629, 10);
+/// The floor-1 tile the creatures gather around and explorers arrive at, in the middle of the
+/// Monument Hall, and how far the creatures spread. Everything stays in the hall until the
+/// creatures move to their nests and arrivals to the corners (RFC-0045 §3).
+pub(crate) const FLOOR1_HOME: Point3D = Point3D::new(1024, 1024, 0);
 const FLOOR1_RANGE: u8 = 40;
+
+/// The floor's plan: the Crystal Cavern (RFC-0045 §1).
+const CAVERN: &str = include_str!("../../../data/floors/floor1_crystal_cavern.toml");
+/// The plan of the citadel a rift leads to.
+const CITADEL: &str = include_str!("../../../data/floors/bloody_citadel.toml");
+/// The block of the facet the citadel's north-west corner lies on: east of the cavern, further
+/// than anyone sees.
+const CITADEL_BLOCK: BlockPos = BlockPos::new(288, 124);
+
+/// The land of facet 1: the cavern from its north-west corner on, the citadel apart to the east,
+/// and void around both.
+///
+/// It is dug once, from the shard's `seed`, and is the same every cycle: a client walks the map
+/// files it was given (`uo-server --export-maps`), and nothing sends it new land yet. The floor
+/// takes a new shape each cycle (RFC-0040 §3) once something does (issue #204).
+///
+/// # Errors
+/// The seed's cavern has a chamber nobody can reach, reported as
+/// [`io::ErrorKind::InvalidData`].
+pub(crate) fn map(seed: u64) -> io::Result<DungeonFacet> {
+    let invalid = |err: &dyn std::fmt::Display| {
+        io::Error::new(io::ErrorKind::InvalidData, format!("floor 1: {err}"))
+    };
+    let dig = |plan: &str| {
+        let plan = DungeonManifest::from_toml(plan).map_err(|err| invalid(&err))?;
+        synthesize(&plan, seed, &CycleEchoSummary::default()).map_err(|err| invalid(&err))
+    };
+    let (cavern, citadel) = (dig(CAVERN)?, dig(CITADEL)?);
+    let (width, height) = Facet::Trammel.dimensions();
+    DungeonFacet::new(width, height)
+        .place(BlockPos::new(0, 0), cavern)
+        .and_then(|floor| floor.place(CITADEL_BLOCK, citadel))
+        .map_err(|err| invalid(&err))
+}
 
 /// How many veins a cycle lays on the first floor. Their metals follow the shares of the
 /// floor's rock, iron left out (`veins.rs`).
