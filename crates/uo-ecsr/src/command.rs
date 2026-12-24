@@ -84,8 +84,8 @@ pub struct CharacterLook {
     /// Items the character starts wearing (hair, beard, clothes).
     pub worn: Vec<WornLook>,
     /// Starting skills as `(zero-based skill id, base in tenths)`; every other skill starts at
-    /// `0.0` (RFC-0015).
-    pub skills: Vec<(u8, u16)>,
+    /// `0.0` (RFC-0015, RFC-0046).
+    pub skills: Vec<(u16, u16)>,
 }
 
 /// One item a new character starts wearing.
@@ -198,27 +198,38 @@ pub enum GameCommand {
         /// The character.
         mobile: Serial,
     },
-    /// A mobile sets which way one of its skills may move (RFC-0015).
+    /// A mobile sets which way one of its skills may move (RFC-0015, RFC-0046).
     SetSkillLock {
         /// The mobile.
         mobile: Serial,
         /// Zero-based skill id.
-        skill: u8,
+        skill: u16,
         /// The new lock.
         lock: SkillLock,
     },
-    /// A mobile's skill gains from use (RFC-0015 phase 2). The shard rolls whether it gains,
-    /// how much and whether a skill set to fall gives way; the command carries those, so a
-    /// replay never rolls. The world applies [`crate::Skills::gain`].
+    /// A mobile's skill gains from use (RFC-0015 phase 2, RFC-0046). The shard rolls whether it
+    /// gains and how much; `lower` is kept for legacy log replay. The world applies
+    /// [`crate::Skills::gain`].
     GainSkill {
         /// The mobile.
         mobile: Serial,
         /// Zero-based skill id.
-        skill: u8,
+        skill: u16,
         /// Tenths gained: 1 to 4 below `10.0`, else 1.
         amount: u16,
-        /// Whether the first skill set to fall gives up `amount` first.
+        /// Legacy RFC-0015 flag: whether the first `Down` skill gives up `amount` first.
         lower: bool,
+    },
+    /// Unused mastery in a mobile's skill softens gently toward `floor` (RFC-0046).
+    DecaySkill {
+        /// The mobile.
+        mobile: Serial,
+        /// Zero-based skill id.
+        skill: u16,
+        /// Tenths decayed.
+        amount: u16,
+        /// Floor in tenths below which decay never pushes the skill.
+        floor: u16,
     },
     /// The arrow beside a stat in a player's status gump was changed (RFC-0015 §5).
     SetStatLock {
@@ -1518,6 +1529,7 @@ impl GameCommand {
             | Self::Move { mobile, .. }
             | Self::SetSkillLock { mobile, .. }
             | Self::GainSkill { mobile, .. }
+            | Self::DecaySkill { mobile, .. }
             | Self::GainStat { mobile, .. }
             | Self::SetStatLock { mobile, .. }
             | Self::SetWarMode { mobile, .. }

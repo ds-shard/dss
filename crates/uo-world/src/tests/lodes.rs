@@ -57,7 +57,7 @@ fn train(state: &mut ShardState, mobile: Serial, base: u16) -> Result<(), String
     let skills = state.world.skills_of(mobile);
     let mut skills = skills.map_err(|e| e.to_string())?;
     for skill in [MINING, blacksmithy::BLACKSMITH] {
-        skills.0[usize::from(skill)].base = base;
+        skills.set_base(skill, base);
     }
     let set = state.world.set_skills(mobile, skills);
     set.map_err(|e| e.to_string())

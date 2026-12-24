@@ -21,13 +21,13 @@ use skill::{FENCING, MACING, SWORDS};
 /// Zero-based skill ids a weapon fights with (ModernUO `SkillName`).
 pub(crate) mod skill {
     /// Swordsmanship: swords, axes and polearms.
-    pub(crate) const SWORDS: u8 = 40;
+    pub(crate) const SWORDS: u16 = 40;
     /// Mace Fighting: maces, hammers and staves.
-    pub(crate) const MACING: u8 = 41;
+    pub(crate) const MACING: u16 = 41;
     /// Fencing: daggers, krysses, spears and forks.
-    pub(crate) const FENCING: u8 = 42;
+    pub(crate) const FENCING: u16 = 42;
     /// Wrestling: bare hands.
-    pub(crate) const WRESTLING: u8 = crate::gains::WRESTLING;
+    pub(crate) const WRESTLING: u16 = crate::gains::WRESTLING;
 }
 
 /// `0x6E` actions of a swing by a human body (ModernUO `WeaponAnimation`).
@@ -92,7 +92,7 @@ pub(crate) mod sound {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Weapon {
     /// The skill that decides whether it hits.
-    pub(crate) skill: u8,
+    pub(crate) skill: u16,
     /// Swing speed: higher swings faster (ModernUO `OldSpeed`).
     pub(crate) speed: u16,
     /// Least damage before Tactics and Strength.
@@ -129,7 +129,7 @@ pub(crate) const FISTS: Weapon = Weapon {
 };
 
 const fn weapon(
-    skill: u8,
+    skill: u16,
     speed: u16,
     min_damage: u16,
     max_damage: u16,

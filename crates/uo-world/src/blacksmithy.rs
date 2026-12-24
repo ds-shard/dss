@@ -18,7 +18,7 @@ use crate::smelting::{self, INGOT};
 use crate::state::ShardState;
 
 /// Zero-based id of Blacksmithy.
-pub(crate) const BLACKSMITH: u8 = 7;
+pub(crate) const BLACKSMITH: u16 = 7;
 /// Item type of the smith's hammer a new smith starts with.
 pub(crate) const HAMMER: &str = "SmithHammer";
 /// Graphic of the smith's hammer.

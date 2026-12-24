@@ -11,9 +11,9 @@ use uo_world::{CreatureSpawn, CreatureStats, DamageRange, Loot, Stats, Temper};
 /// a little gold (RFC-0023 §8). Each is made of ModernUO's hits, attributes, damage and skills
 /// for the same creature, at the middle of its ranges (RFC-0023 §11).
 pub(crate) fn default_creatures() -> Vec<CreatureSpawn> {
-    const WRESTLING: u8 = 43;
-    const TACTICS: u8 = 27;
-    const MAGIC_RESIST: u8 = 26;
+    const WRESTLING: u16 = 43;
+    const TACTICS: u16 = 27;
+    const MAGIC_RESIST: u16 = 26;
     let gold = |min, max| {
         vec![Loot {
             item_type: uo_world::GOLD.to_string(),

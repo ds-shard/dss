@@ -26,7 +26,7 @@ use crate::targeting::{Picked, Purpose};
 use crate::{gains, state::ShardState};
 
 /// Zero-based id of Animal Taming.
-pub(crate) const ANIMAL_TAMING: u8 = 35;
+pub(crate) const ANIMAL_TAMING: u16 = 35;
 /// How near, in tiles, the creature must be when taming starts.
 pub(crate) const START_RANGE: u16 = 2;
 /// How near, in tiles, the creature must stay while it is tamed.
@@ -267,8 +267,7 @@ impl ShardState {
             .world
             .skills_of(tamer)
             .ok()
-            .and_then(|skills| skills.get(ANIMAL_TAMING))
-            .map_or(0, |value| value.base);
+            .map_or(0, |skills| skills.get(ANIMAL_TAMING).base);
         if no_chance(base, min) {
             self.tell(session, "You have no chance of taming this creature.")
                 .await;

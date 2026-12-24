@@ -664,7 +664,7 @@ async fn healer(
     let healer = *state.session_to_serial.get(&session).ok_or("a healer")?;
     let mut skills = state.world.skills_of(healer).map_err(|e| e.to_string())?;
     for skill in [crate::healing::HEALING, crate::healing::ANATOMY] {
-        skills.0[usize::from(skill)].base = uo_types::SKILL_CAP;
+        skills.set_base(skill, uo_types::SKILL_CAP);
     }
     state
         .world
@@ -757,7 +757,7 @@ async fn a_swing_at_someone_who_just_fell_is_no_attack() -> Result<(), String> {
         } else {
             uo_types::SKILL_CAP
         };
-        skills.0[usize::from(crate::weapons::skill::WRESTLING)].base = base;
+        skills.set_base(crate::weapons::skill::WRESTLING, base);
         state
             .world
             .set_skills(serial, skills)
@@ -1015,7 +1015,7 @@ async fn the_fallen_hear_why_they_do_nothing() -> Result<(), String> {
         keywords: Vec::new(),
         text: text.to_string(),
     };
-    let skill = |skill: u8| ClientPacket::TextCommand {
+    let skill = |skill: u16| ClientPacket::TextCommand {
         kind: uo_protocol::TEXT_COMMAND_USE_SKILL,
         text: format!("{skill} 0"),
     };

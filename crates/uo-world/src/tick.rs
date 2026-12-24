@@ -246,6 +246,7 @@ impl ShardState {
         self.run_harvests().await;
         self.run_crafts().await;
         self.run_hunger();
+        self.run_skill_decay().await;
         self.metrics.lap("uses", &mut lap);
         self.run_sky().await;
         self.run_weather().await;
