@@ -25,6 +25,7 @@ use crate::creatures::{AGGRO_RANGE, Step, direction_of, mix};
 use crate::fight_numbers::ROUT_PERCENT;
 use crate::footwork::{Footwork, Ground};
 use crate::gains::{ODDS, TACTICS};
+use crate::physical_verbs::in_sight;
 use crate::weapons::{self, Weapon};
 use uo_net::SessionId;
 use uo_protocol::ServerPacket;
@@ -141,13 +142,14 @@ impl Combat {
     /// What every fighter does at `tick`, by ascending serial of the fighter.
     ///
     /// A fighter swings when it has hits left (a player also needs to be online and in war
-    /// mode), its combatant is online on its facet within [`MELEE_REACH`] with hits left,
-    /// neither lies knocked out, and its swing is due. A swing due while the target is out of
-    /// reach waits for it. A creature whose combatant is out of reach goes after it
-    /// ([`Footwork::after`]), and gives up when its combatant is gone, offline, knocked out,
-    /// elsewhere or past [`CHASE_RANGE`], or no way leads to it. One that loses its nerve runs
-    /// ([`Footwork::runs`]), and one that shares its tile steps off it between swings. A creature
-    /// that swings first turns to face its combatant when it does not.
+    /// mode), its combatant is online on its facet with hits left, within the reach its size
+    /// gives it ([`melee_reach_of`]) and, past the next tile, in sight, neither lies knocked out,
+    /// and its swing is due. A swing due while the target is out of reach waits for it. A creature
+    /// whose combatant is out of reach goes after it ([`Footwork::after`]), and gives up when its
+    /// combatant is gone, offline, knocked out, elsewhere or past [`CHASE_RANGE`], or no way leads
+    /// to it. One that loses its nerve runs ([`Footwork::runs`]), and one that shares its tile
+    /// steps off it between swings. A creature that swings first turns to face its combatant when
+    /// it does not.
     pub(crate) fn due(
         &mut self,
         world: &EcsrWorld,
@@ -186,7 +188,13 @@ impl Combat {
                 }
                 continue;
             };
-            let reach = melee_reach_of(world, attacker);
+            let mut reach = melee_reach_of(world, attacker);
+            // Past the next tile, a long arm does not go through a wall.
+            if (MELEE_REACH + 1..=reach).contains(&distance)
+                && in_sight(world, terrain, attacker, defender).is_err()
+            {
+                reach = MELEE_REACH;
+            }
             if !me.creature && distance > reach {
                 continue;
             }

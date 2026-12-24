@@ -23,6 +23,17 @@ fn test_state(db: Option<WorldDb>) -> (ShardState, mpsc::Receiver<NetCommand>) {
     (state, rx)
 }
 
+/// Makes `mobile` as big as `scale_pct` says and tells those who see it.
+async fn resize(
+    shard: &mut ShardState,
+    mobile: Serial,
+    scale_pct: u16,
+) -> Result<(), CommandRejection> {
+    shard.apply_command(GameCommand::SetBodyScale { mobile, scale_pct })?;
+    shard.announce_body_scale(mobile).await;
+    Ok(())
+}
+
 fn drain_sent(rx: &mut mpsc::Receiver<NetCommand>) -> Vec<(SessionId, ServerPacket)> {
     let mut out = Vec::new();
     while let Ok(cmd) = rx.try_recv() {
@@ -67,7 +78,7 @@ async fn body_scale_0xbf_4e55_is_strictly_capability_gated() {
     shard.sessions.entry(vanilla).or_default().capabilities = Capabilities::NONE;
 
     // Changing scale emits 0xBF 0x4E55 ONLY to `capable`.
-    shard.set_body_scale(giant, 160).await.expect("set giant");
+    resize(&mut shard, giant, 160).await.expect("set giant");
     assert_eq!(
         drain_sent(&mut rx),
         vec![(
@@ -100,7 +111,7 @@ async fn body_scale_0xbf_4e55_is_strictly_capability_gated() {
     );
 
     // Resetting back to 100 still notifies capable sessions and never vanilla.
-    shard.set_body_scale(giant, 100).await.expect("reset scale");
+    resize(&mut shard, giant, 100).await.expect("reset scale");
     assert_eq!(
         drain_sent(&mut rx),
         vec![(
@@ -426,7 +437,35 @@ async fn essences_make_their_holder_grow_and_shrink() {
     }
     for (essence, scale) in held.into_iter().zip([70, 100]) {
         shard.world.remove_essence(ann, essence).expect("out");
-        shard.settle_size(ann).await;
+        shard.change_size(ann).await;
         assert_eq!(shard.world.body_scale(ann).pct(), scale);
+        let sent = drain_sent(&mut rx);
+        assert_eq!(sizes_told(&sent, other, ann), [scale]);
+    }
+}
+
+/// A giant strikes past the next tile, but not over the ridge that stands along x = 12.
+#[tokio::test]
+async fn a_long_arm_does_not_go_through_a_wall() {
+    let (mut shard, _rx) = test_state(None);
+    let terrain = ridge_terrain().expect("terrain");
+    let mut fighters = Vec::new();
+    for (name, x) in [("Titan", 11), ("Behind", 13), ("Beside", 9)] {
+        let at = Point3D::new(x, 20, 0);
+        let made = shard
+            .world
+            .spawn_mobile(name, Some("Human"), Facet::Felucca, at, None);
+        fighters.push(made.expect("spawned"));
+    }
+    let &[titan, behind, beside] = fighters.as_slice() else {
+        panic!("three of them");
+    };
+    shard.world.set_body_scale(titan, 180).expect("a giant");
+    shard.world.set_war_mode(titan, true).expect("war");
+    for (foe, reached) in [(behind, false), (beside, true)] {
+        shard.world.set_combatant(titan, Some(foe)).expect("a foe");
+        let mut combat = crate::combat::Combat::default();
+        let actions = combat.due(&shard.world, Some(&terrain), 10);
+        assert_eq!(!actions.is_empty(), reached, "{foe}");
     }
 }

@@ -130,7 +130,7 @@ impl ShardState {
                 &format!("You pay {fee} magic stones. The {look} leaves you and is destroyed."),
             )
             .await;
-            self.settle_size(explorer).await;
+            self.change_size(explorer).await;
         }
     }
 

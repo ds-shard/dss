@@ -3,10 +3,11 @@
 //! `ServerPacket::BodyScale` (`0xBF 0x4E55`) is strictly capability-gated behind
 //! [`Capabilities::BODY_SCALE`] (bit 8). Vanilla clients never receive it.
 
-use uo_ecsr::{BodyScale, CommandRejection, EcsrWorld, GameCommand, MobileSnapshot};
+use tracing::warn;
+use uo_ecsr::{BodyScale, EcsrWorld, GameCommand, MobileSnapshot};
 use uo_net::SessionId;
 use uo_protocol::ServerPacket;
-use uo_types::{BODY_SCALE_DEFAULT, BODY_SCALE_MAX, Capabilities, Serial, SizeCategory};
+use uo_types::{BODY_SCALE_DEFAULT, BODY_SCALE_MAX, Capabilities, Serial};
 
 use crate::appearance::racial_size;
 use crate::catalog::catalog;
@@ -80,35 +81,34 @@ impl ShardState {
         }
     }
 
-    /// Gives `mobile` the size its race and essences make it ([`lasting_size`], a logged
-    /// `SetBodyScale`), if it has another. Those around see it, and its player reads so when
-    /// that is another category.
-    pub(crate) async fn settle_size(&mut self, mobile: Serial) {
-        let before = self.world.body_scale(mobile);
+    /// Gives `mobile`, that comes into the world, the size its race and essences make it
+    /// ([`lasting_size`], a logged `SetBodyScale`), if it has another. The packets that show it
+    /// as it enters say its size.
+    pub(crate) fn settle_size(&mut self, mobile: Serial) {
         let scale_pct = lasting_size(&self.world, mobile);
-        if scale_pct == before.pct() || self.set_body_scale(mobile, scale_pct).await.is_err() {
-            return;
-        }
-        let category = SizeCategory::of(scale_pct);
-        if category != before.category() {
-            let change = if category > before.category() {
-                "grow"
-            } else {
-                "shrink"
-            };
-            let text = format!("You {change}: you are {} now.", category.name());
-            self.tell_mobile(mobile, &text).await;
+        if scale_pct != self.world.body_scale(mobile).pct() {
+            let resize = GameCommand::SetBodyScale { mobile, scale_pct };
+            if let Err(rejection) = self.apply_command(resize) {
+                warn!(%mobile, scale_pct, ?rejection, "body size not set");
+            }
         }
     }
 
-    /// Applies [`GameCommand::SetBodyScale`] through the op-log and notifies capable viewers.
-    pub(crate) async fn set_body_scale(
-        &mut self,
-        mobile: Serial,
-        scale_pct: u16,
-    ) -> Result<(), CommandRejection> {
-        self.apply_command(GameCommand::SetBodyScale { mobile, scale_pct })?;
+    /// `mobile` took an essence in, or lost one, and may change size ([`Self::settle_size`]):
+    /// those around see it, and its player reads so when it is of another category then.
+    pub(crate) async fn change_size(&mut self, mobile: Serial) {
+        let before = self.world.body_scale(mobile);
+        self.settle_size(mobile);
+        let after = self.world.body_scale(mobile);
+        if after == before {
+            return;
+        }
         self.announce_body_scale(mobile).await;
-        Ok(())
+        let category = after.category();
+        if category != before.category() {
+            let change = if after > before { "grow" } else { "shrink" };
+            let text = format!("You {change}: you are {} now.", category.name());
+            self.tell_mobile(mobile, &text).await;
+        }
     }
 }
