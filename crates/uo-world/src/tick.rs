@@ -178,6 +178,7 @@ impl ShardState {
     pub(crate) fn flush_tick(&mut self) {
         self.collect_uncaused_facts();
         let entries = std::mem::take(&mut self.pending);
+        self.readings.watch(self.tick, &entries);
         let Some(db) = self.db.as_mut() else {
             return;
         };

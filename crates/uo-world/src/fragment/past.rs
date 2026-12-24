@@ -120,6 +120,8 @@ pub(crate) struct Past {
     until: u64,
     /// The id of the op being read.
     op: u64,
+    /// The tick of the last op read: the log says nothing of what came after.
+    pub through: u64,
     /// What happened in the spot, and what may have ([`Act::unmoved`]).
     pub acts: Vec<Act>,
     /// Names of the creatures that died in the stretch: the world no longer knows them.
@@ -146,6 +148,7 @@ impl Past {
             spot,
             until,
             op: 0,
+            through: 0,
             acts: Vec::new(),
             names: BTreeMap::new(),
             places: BTreeMap::new(),
@@ -169,6 +172,7 @@ impl Past {
 
     /// Takes in the next op of the log.
     pub(crate) fn op(&mut self, op: LoggedOp) {
+        self.through = op.tick();
         match op {
             LoggedOp::Command(logged) => {
                 self.op = logged.id;
@@ -292,6 +296,23 @@ impl Past {
         }
     }
 
+    /// The command being read took `item` from `origin`. An item lifted off the ground keeps its
+    /// facet while it is on the cursor, so no relation that ended says where it was.
+    fn taken_from(&mut self, item: Serial, origin: LiftOrigin) {
+        let Some(command) = self.cause.as_ref().map(|cause| cause.id) else {
+            return;
+        };
+        let homes = self.homes.entry(item).or_default();
+        if homes.first().is_none_or(|&(at, _)| at > command) {
+            let home = match origin {
+                LiftOrigin::Ground { .. } => Home::Ground,
+                LiftOrigin::Container { container } => Home::In(container),
+                LiftOrigin::Equipped { mobile, .. } => Home::On(mobile),
+            };
+            homes.insert(0, (0, home));
+        }
+    }
+
     fn fact(&mut self, tick: u64, fact: Fact, caused: bool) {
         match &fact {
             Fact::AddRelation(relation) => self.rehome(relation, false),
@@ -322,7 +343,8 @@ impl Past {
                     self.fell(tick, Verb::Died, serial);
                 }
                 SnapshotComponent::LiftOrigin(origin) if caused => {
-                    self.lifted(tick, serial, origin)
+                    self.taken_from(serial, origin);
+                    self.lifted(tick, serial, origin);
                 }
                 _ => {}
             },

@@ -111,6 +111,21 @@ impl Reader {
         Ok((me.facet, me.pos))
     }
 
+    /// Ann, a bag in her pack, a trinket in the bag, and the pack.
+    fn bag_and_trinket(&mut self) -> Result<(Serial, Serial, Serial, Serial), String> {
+        let pack = self.state.worn_backpack(self.ann).ok_or("a backpack")?;
+        let world = &mut self.state.world;
+        let mut inside = |name: &str, graphic, container| {
+            let item = world.spawn_item(name, None, Some(graphic));
+            let item = item.map_err(|e| e.to_string())?;
+            let put = world.put_in_container(item, container);
+            put.map(|()| item).map_err(|e| e.to_string())
+        };
+        let bag = inside("a bag", 0x0E76, pack)?;
+        let trinket = inside("a trinket", 0x0F10, bag)?;
+        Ok((self.ann, bag, trinket, pack))
+    }
+
     fn hide(&mut self, mobile: Serial, stealth_steps: u16) -> Result<(), String> {
         self.apply(GameCommand::Hide {
             mobile,
@@ -148,6 +163,25 @@ impl Reader {
         lines
     }
 
+    /// Asks the stone, and returns its reading of the log before anyone is shown it.
+    async fn ask(&mut self) -> Result<crate::fragment::Reading, String> {
+        assert!(self.state.use_item(self.session, self.stone).await);
+        self.state.run_tick(0.05).await;
+        let reading = self.state.readings.done_rx.recv().await;
+        reading.ok_or_else(|| "a reading".to_string())
+    }
+
+    /// Shows `reading` in the next tick and returns what Ann is told, without when.
+    async fn show(&mut self, reading: crate::fragment::Reading) -> Vec<String> {
+        let _ = self.said();
+        self.state
+            .push_event(ShardEvent::Reading(Box::new(reading)));
+        self.state.run_tick(0.05).await;
+        let said = self.said().into_iter();
+        said.map(|line| line.rsplit("] ").next().unwrap_or_default().to_string())
+            .collect()
+    }
+
     /// Reads the stone and returns what Ann is told, without when.
     async fn read(&mut self) -> Result<Vec<String>, String> {
         let _ = self.said();
@@ -167,6 +201,27 @@ impl Reader {
             .into_iter()
             .map(|line| line.rsplit("] ").next().unwrap_or_default().to_string())
             .collect())
+    }
+}
+
+/// `mobile` picks `item` up.
+const fn lift(mobile: Serial, item: Serial) -> GameCommand {
+    GameCommand::LiftItem {
+        mobile,
+        item,
+        amount: None,
+    }
+}
+
+/// `mobile` puts `item` into `container`.
+const fn drop_in(mobile: Serial, item: Serial, container: Serial) -> GameCommand {
+    GameCommand::DropItem {
+        mobile,
+        item,
+        target: DropTarget::Container {
+            container,
+            pos: None,
+        },
     }
 }
 
@@ -577,6 +632,59 @@ async fn a_fragment_stone_judges_a_container_by_where_it_was() -> Result<(), Str
     Ok(())
 }
 
+/// A bag that lay on the ground since before the stretch was in the open until it was picked up,
+/// though lifting it off the ground is not logged as leaving it.
+#[tokio::test]
+async fn a_fragment_stone_knows_what_lay_on_the_ground_all_along() -> Result<(), String> {
+    let mut r = Reader::new("ground").await?;
+    let (facet, here) = r.here()?;
+    let (ann, bag, trinket, pack) = r.bag_and_trinket()?;
+    let world = &mut r.state.world;
+    let laid = world.place_item_on_ground(bag, facet, here);
+    laid.map_err(|e| e.to_string())?;
+    r.forget(4).await?;
+    for item in [trinket, bag] {
+        r.apply(lift(ann, item))?;
+        r.apply(drop_in(ann, item, pack))?;
+    }
+    assert_eq!(
+        r.read().await?,
+        [SHOWN, "Ann picked up a trinket.", "Ann picked up a bag."]
+    );
+    Ok(())
+}
+
+/// What moves after the log was read and before the reading is shown is not where it was: the
+/// bag that Ann sets down then was in her pack, and Bob, carried here then, was somewhere else.
+#[tokio::test]
+async fn a_fragment_stone_does_not_mind_what_moved_since() -> Result<(), String> {
+    for late in [false, true] {
+        let mut r = Reader::new(if late { "late" } else { "since" }).await?;
+        let (facet, here) = r.here()?;
+        let (ann, bag, trinket, _) = r.bag_and_trinket()?;
+        let far = Point3D::new(here.x + 40, here.y, here.z);
+        let bob = r.person("Bob", facet, far)?;
+        r.forget(4).await?;
+        r.apply(lift(ann, trinket))?;
+        r.apply(drop_in(ann, trinket, bag))?;
+        r.hide(bob, 0)?;
+        let reading = r.ask().await?;
+        r.apply(lift(ann, bag))?;
+        r.apply(GameCommand::DropItem {
+            mobile: ann,
+            item: bag,
+            target: DropTarget::Ground { facet, pos: here },
+        })?;
+        r.put(bob, facet, here)?;
+        if late {
+            // In a tick of its own, before the one that shows the reading.
+            r.state.run_tick(0.05).await;
+        }
+        assert_eq!(r.show(reading).await, [NOTHING], "{late}");
+    }
+    Ok(())
+}
+
 /// A creature that never moved and dies by nobody's hand is placed by the corpse it leaves, and
 /// so is what was done to it before.
 #[tokio::test]
@@ -600,8 +708,16 @@ async fn a_fragment_stone_places_the_dead_by_their_corpse() -> Result<(), String
         })?;
         rats.push(rat.ok_or("a rat")?);
     }
+    let eve = r.person("Eve", facet, here)?;
+    let dan = r.person("Dan", facet, far)?;
     r.forget(4).await?;
+    r.hide(eve, 0)?;
     for &mobile in &rats {
+        // From afar, and so only the rat says where that was.
+        r.apply(GameCommand::Attack {
+            mobile: dan,
+            target: Some(mobile),
+        })?;
         r.apply(GameCommand::Poison {
             actor: ann,
             mobile,
@@ -614,7 +730,28 @@ async fn a_fragment_stone_places_the_dead_by_their_corpse() -> Result<(), String
         })?;
         assert!(r.state.world.mobile_snapshot(mobile).is_err(), "it died");
     }
-    assert_eq!(r.read().await?, [SHOWN, "a rat died."]);
+    // Eve stood here too, and was carried off after she died.
+    r.apply(GameCommand::Poison {
+        actor: eve,
+        mobile: eve,
+        level: 0,
+    })?;
+    r.apply(GameCommand::PoisonDamage {
+        mobile: eve,
+        damage: 500,
+        source: None,
+    })?;
+    r.put(eve, facet, far)?;
+    assert_eq!(
+        r.read().await?,
+        [
+            SHOWN,
+            "Eve vanished from sight.",
+            "Dan attacked a rat.",
+            "a rat died.",
+            "Eve died.",
+        ]
+    );
     Ok(())
 }
 

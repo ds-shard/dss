@@ -20,6 +20,8 @@
 //! first, the log does not say where it was, and only the others involved place the act. The
 //! same goes for guests, whose facts are not logged ([`crate::state::SessionMobiles`]). Whether
 //! others could see into a container is judged by where it was then, not by where it is now.
+//! The live world answers only for what the log leaves out because it did not move, and not for
+//! what moved after the log was read ([`Readings::watch`]).
 //!
 //! The numbers are provisional (RFC-0033 §3.3): an explorer gets one stone when enlisted, with
 //! [`STARTER_CHARGES`] readings of [`LOOKBACK_TICKS`] each, covering [`RADIUS`] tiles.
@@ -30,7 +32,8 @@ use std::collections::{BTreeMap, VecDeque};
 
 use tokio::sync::mpsc;
 use tracing::warn;
-use uo_ecsr::{GameCommand, ItemRoot};
+use uo_db::{CommandRecord, LogEntry};
+use uo_ecsr::{Fact, GameCommand, ItemRoot, RelationKind, SnapshotComponent};
 use uo_net::SessionId;
 use uo_types::{Facet, Point3D, Serial};
 
@@ -96,6 +99,9 @@ pub(crate) struct Readings {
     asked: VecDeque<Request>,
     /// Being read off the loop.
     running: Vec<Request>,
+    /// The last tick each item was moved in, and each mobile by anything but its own steps, while
+    /// there were readings to show.
+    moved: BTreeMap<Serial, u64>,
     done_tx: mpsc::UnboundedSender<Reading>,
     /// Finished ones; the shard loop receives them.
     pub(crate) done_rx: mpsc::UnboundedReceiver<Reading>,
@@ -120,9 +126,62 @@ impl Default for Readings {
         Self {
             asked: VecDeque::new(),
             running: Vec::new(),
+            moved: BTreeMap::new(),
             done_tx,
             done_rx,
         }
+    }
+}
+
+impl Readings {
+    /// Notes what `entries`, the ops of `tick`, moved while there are readings to show: the log
+    /// may have been read before that. A few steps in that time leave a mobile where it was, as
+    /// far as a reading can tell.
+    pub(crate) fn watch(&mut self, tick: u64, entries: &[LogEntry]) {
+        if self.asked.is_empty() && self.running.is_empty() {
+            self.moved.clear();
+            return;
+        }
+        for entry in entries {
+            let walker = match &entry.command {
+                Some(CommandRecord {
+                    command: GameCommand::Move { mobile, .. },
+                    ..
+                }) => Some(*mobile),
+                _ => None,
+            };
+            let moved = entry.facts.iter().filter_map(moved_by);
+            for serial in moved.filter(|&serial| Some(serial) != walker) {
+                self.moved.insert(serial, tick);
+            }
+        }
+    }
+
+    /// Whether `serial` was moved after tick `through`.
+    fn moved_since(&self, serial: Serial, through: u64) -> bool {
+        self.moved.get(&serial).is_some_and(|&tick| tick > through)
+    }
+}
+
+/// Whom or what `fact` moves.
+const fn moved_by(fact: &Fact) -> Option<Serial> {
+    match fact {
+        Fact::SetComponent {
+            serial,
+            component: SnapshotComponent::Position(_),
+        } => Some(*serial),
+        Fact::AddRelation(relation) | Fact::RemoveRelation(relation)
+            if matches!(
+                relation.kind,
+                RelationKind::InFacet
+                    | RelationKind::ContainedIn
+                    | RelationKind::EquippedBy
+                    | RelationKind::HeldBy
+            ) =>
+        {
+            Some(relation.subject)
+        }
+        _ => None,
     }
 }
 
@@ -225,8 +284,11 @@ impl ShardState {
             self.readings.running.push(request);
             let done = self.readings.done_tx.clone();
             tokio::task::spawn_blocking(move || {
-                let past = Past::read(&path, request.spot, request.since, request.now)
-                    .map_err(|err| err.to_string());
+                // A reading that never came back would keep its place for good.
+                let read = || Past::read(&path, request.spot, request.since, request.now);
+                let past = std::panic::catch_unwind(read)
+                    .map_err(|_| "the reading panicked".to_string())
+                    .and_then(|past| past.map_err(|err| err.to_string()));
                 // The loop may have shut down meanwhile; the reading is then moot.
                 let _ = done.send(Reading { request, past });
             });
@@ -264,6 +326,10 @@ impl ShardState {
             now,
             ..
         } = reading.request;
+        // What this tick has moved so far is not in the log yet.
+        self.collect_uncaused_facts();
+        self.readings
+            .watch(self.tick.saturating_add(1), &self.pending);
         let running = &mut self.readings.running;
         if let Some(index) = running.iter().position(|&r| r == reading.request) {
             running.swap_remove(index);
@@ -300,7 +366,7 @@ impl ShardState {
         let mut stand = |serial: Serial| {
             *stands
                 .entry(serial)
-                .or_insert_with(|| self.stands_at(serial))
+                .or_insert_with(|| self.stands_at(past, serial))
         };
         let mut seen = Vec::new();
         for act in &past.acts {
@@ -327,21 +393,30 @@ impl ShardState {
         seen
     }
 
-    /// Where `serial` is now. A guest is nowhere: its moves are not in the log, so where it
-    /// stands says nothing about where it was.
-    fn stands_at(&self, serial: Serial) -> Option<(Facet, Point3D)> {
-        if serial.is_mobile() {
-            if self.session_mobiles.contains(&serial) {
-                return None;
+    /// Where `serial` is, if it was not moved after `past` was read. A guest is nowhere: its
+    /// moves are not in the log, so where it stands says nothing about where it was.
+    fn stands_at(&self, past: &Past, serial: Serial) -> Option<(Facet, Point3D)> {
+        let mut serial = serial;
+        for _ in 0..MAX_DEPTH {
+            if serial.is_mobile() {
+                if self.session_mobiles.contains(&serial)
+                    || self.readings.moved_since(serial, past.through)
+                {
+                    return None;
+                }
+                let me = self.world.mobile_snapshot(serial).ok()?;
+                return Some((me.facet, me.pos));
             }
-            let me = self.world.mobile_snapshot(serial).ok()?;
-            return Some((me.facet, me.pos));
+            serial = match self.home_now(past, serial)? {
+                Home::In(outer) => outer,
+                Home::On(mobile) => mobile,
+                Home::Ground => {
+                    let lies = self.world.ground_item(serial).ok()?;
+                    return Some((lies.facet, lies.pos));
+                }
+            };
         }
-        match self.world.item_root(serial).ok()? {
-            ItemRoot::Ground { facet, pos, .. } => Some((facet, pos)),
-            ItemRoot::Worn { mobile, .. } | ItemRoot::Held { mobile } => self.stands_at(mobile),
-            ItemRoot::Nowhere => None,
-        }
+        None
     }
 
     /// Whether `container` was somewhere others saw who did `act` reach into it: on the ground or
@@ -350,7 +425,10 @@ impl ShardState {
     fn in_open(&self, past: &Past, container: Serial, act: &Act) -> bool {
         let mut item = container;
         for _ in 0..MAX_DEPTH {
-            match past.home(item, act.op).or_else(|| self.home_now(item)) {
+            match past
+                .home(item, act.op)
+                .or_else(|| self.home_now(past, item))
+            {
                 Some(Home::Ground) => return true,
                 Some(Home::On(mobile)) => return mobile != act.who,
                 Some(Home::In(outer)) => item = outer,
@@ -360,8 +438,11 @@ impl ShardState {
         false
     }
 
-    /// What `item` is in or on.
-    fn home_now(&self, item: Serial) -> Option<Home> {
+    /// What `item` is in or on, if it was not moved after `past` was read.
+    fn home_now(&self, past: &Past, item: Serial) -> Option<Home> {
+        if self.readings.moved_since(item, past.through) {
+            return None;
+        }
         if let Ok(contained) = self.world.contained_item(item) {
             return Some(Home::In(contained.container));
         }
