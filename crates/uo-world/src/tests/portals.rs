@@ -196,7 +196,7 @@ pub(super) fn both_below(state: &mut ShardState, ann: Serial, bob: Serial) -> Re
 }
 
 /// Runs the tick on which the first floor expels everyone.
-async fn expel(state: &mut ShardState) -> Result<(), String> {
+pub(super) async fn expel(state: &mut ShardState) -> Result<(), String> {
     let (_, cycle) = state.world.active_cycle().ok_or("a cycle")?;
     state.tick = cycle.start_tick + uo_ecsr::FLOOR1_EXPULSION_TICKS - 1;
     state.run_tick(0.05).await;
@@ -419,7 +419,7 @@ fn the_first_floor_can_be_walked_on_a_real_install() -> Result<(), String> {
 
 /// How many tiles [`ShardState::arrival`] may draw within `spread` of `home`, and those of them
 /// with no way to `home`.
-fn arrivals(
+pub(super) fn arrivals(
     terrain: &uo_data::ClientData,
     floor: Facet,
     home: Point3D,

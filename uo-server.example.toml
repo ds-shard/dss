@@ -14,8 +14,8 @@ port = 2593
 # data_dir = "../UO-Data/Ultima Online Classic"
 
 # Rafdonia (RFC-0033 §1): grow the island from this seed as facet 0, in place of Felucca's map,
-# on the tiledata and Trammel map of data_dir. New characters are born on its Dimensional Plaza; the grey
-# miasma round its coast dims the light of whoever walks in. Without a [[creatures]] or
+# on the tiledata, Trammel and Ilshenar maps of data_dir (the Labyrinth's first two floors play
+# on those two). New characters are born on its Dimensional Plaza; the grey miasma round its coast dims the light of whoever walks in. Without a [[creatures]] or
 # [[guarded]] key the island starts with no creatures and no guards (the built-in ones belong
 # to Britain). `--rafdonia <seed>` on the command line does the same. A client shows open sea
 # there until it has the island's map files, which `uo-server --export-maps <dir>` writes
@@ -59,6 +59,12 @@ port = 2593
 # A bag taken out comes back full within 10 s, and so does a box taken away. On unless
 # `false`; a [test] shard has none unless it says `true`.
 # tester_box = true
+
+# The Labyrinth in a hurry, a test aid for load runs and testers: each stretch of its timetable
+# (RFC-0033 §2.2) lasts at most this many ticks (20 a second), and then the shard's clock leaps
+# to the end of the stretch. It plays the Dimensional Plaza at the birth tile on any land, a flat
+# world included. Never set it on a shard people play. Off by default.
+# labyrinth_hurry = 300
 
 # Creatures the shard plays by itself (RFC-0019). Each [[creatures]] table keeps `count` of
 # one kind alive within `range` tiles of its home (x, y on map `facet`, 0 = Felucca). They

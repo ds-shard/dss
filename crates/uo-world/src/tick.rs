@@ -207,6 +207,7 @@ impl ShardState {
     pub(crate) async fn run_tick(&mut self, dt_secs: f32) {
         let start = std::time::Instant::now();
         let mut lap = start;
+        self.hurry_labyrinth();
         while let Some((_seq, event)) = self.inbox.pop_front() {
             self.metrics.events_applied += 1;
             match event {
@@ -279,7 +280,16 @@ impl ShardState {
                 }
                 _ => (Vec::new(), Vec::new()),
             };
+            let way_down = match &command {
+                GameCommand::SetPortalState { portal, open: true } => {
+                    self.is_closed_descent(*portal)
+                }
+                _ => false,
+            };
             if self.apply_command(command).is_ok() {
+                if way_down {
+                    self.announce_descents().await;
+                }
                 self.hide_fallen_portals(portals).await;
                 for leaving in expelled {
                     self.show_expelled(leaving).await;

@@ -9,10 +9,10 @@ use tokio::sync::{mpsc, watch};
 use tokio::time::{Interval, MissedTickBehavior, interval_at, sleep};
 use uo_protocol::{CharacterCreation, ClientPacket, ServerPacket, decode_server_packet};
 use uo_smoke::WireClient;
-use uo_types::{ClientVersion, Direction, Point3D, Serial};
+use uo_types::{ClientVersion, Direction, Facet, Point3D, Serial};
 use uo_world::Histogram;
 
-use crate::scenario::LoadSection;
+use crate::scenario::{LoadSection, PortalSection};
 
 /// Most moves a bot leaves unanswered before it waits instead of sending another, as a
 /// client's fast-walk queue does.
@@ -23,6 +23,11 @@ pub const TRAVEL_INTERVAL_MS: u64 = 100;
 const LOGIN_RETRY_LIMIT: u32 = 50;
 /// Longest silence from the shard a bot accepts once in the world.
 const IDLE_READ_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// The first bytes of a map change: `0xBF`, its length (6) and subcommand 8.
+const MAP_CHANGE_HEAD: [u8; 5] = [0xBF, 0x00, 0x06, 0x00, 0x08];
+/// The facet the bots' characters are born on, where the plaza is.
+const PLAZA_FACET: Facet = Facet::Felucca;
 
 /// What the run is doing; every bot follows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +77,8 @@ pub struct BotPlan {
     pub home: (u16, u16),
     /// What the bot does.
     pub load: LoadSection,
+    /// The Labyrinth's portals, when the scenario has the bots go through them.
+    pub portals: Option<PortalSection>,
 }
 
 impl BotPlan {
@@ -107,6 +114,14 @@ pub struct BotStats {
     pub rx_packets: BTreeMap<u8, u64>,
     /// Bots that lost their connection during the window.
     pub disconnects: u64,
+    /// Times a bot stepped onto the open Blue portal and arrived on the Labyrinth's first floor.
+    pub blue_crossings: u64,
+    /// The same through the Red portal.
+    pub red_crossings: u64,
+    /// The step onto a portal to the arrival (`0x20` after the map change), in microseconds.
+    pub crossing_us: Histogram,
+    /// Times a bot was sent back from the first floor to the plaza.
+    pub expulsions: u64,
 }
 
 impl BotStats {
@@ -125,6 +140,10 @@ impl BotStats {
             *self.rx_packets.entry(*id).or_insert(0) += n;
         }
         self.disconnects += other.disconnects;
+        self.blue_crossings += other.blue_crossings;
+        self.red_crossings += other.red_crossings;
+        self.crossing_us.merge(&other.crossing_us);
+        self.expulsions += other.expulsions;
     }
 
     /// All packets received.
@@ -244,8 +263,8 @@ async fn next_frame(client: &mut WireClient) -> Result<(u8, Option<ServerPacket>
     let id = frame.first().copied().unwrap_or(0);
     let wanted = matches!(
         id,
-        0x1B | 0x21 | 0x22 | 0x53 | 0x55 | 0x73 | 0x82 | 0x8C | 0xA8 | 0xA9 | 0xAE | 0xBD
-    );
+        0x1B | 0x20 | 0x21 | 0x22 | 0x53 | 0x55 | 0x73 | 0x82 | 0x8C | 0xA8 | 0xA9 | 0xAE | 0xBD
+    ) || frame.starts_with(&MAP_CHANGE_HEAD);
     if !wanted {
         return Ok((id, None));
     }
@@ -465,6 +484,31 @@ fn step_toward(from: (u16, u16), to: (u16, u16)) -> Option<Direction> {
     })
 }
 
+/// [`step_toward`], going clockwise round the tile to keep off.
+fn step_round(from: (u16, u16), to: (u16, u16), kept_off: Option<(u16, u16)>) -> Option<Direction> {
+    let toward = step_toward(from, to)?;
+    if kept_off == Some(step(from, toward)) {
+        let (aside, _) = Direction::from_wire((toward.to_wire(false) + 1) & 0x07);
+        return Some(aside);
+    }
+    Some(toward)
+}
+
+/// The tile one step from `from` toward `direction`.
+fn step(from: (u16, u16), direction: Direction) -> (u16, u16) {
+    let (dx, dy) = direction.delta();
+    (add(from.0, i32::from(dx)), add(from.1, i32::from(dy)))
+}
+
+/// `tile`, or the one south of it when it is the tile to keep off.
+fn beside(tile: (u16, u16), kept_off: Option<(u16, u16)>) -> (u16, u16) {
+    if kept_off == Some(tile) {
+        (tile.0, add(tile.1, 1))
+    } else {
+        tile
+    }
+}
+
 fn add(coord: u16, delta: i32) -> u16 {
     u16::try_from((i32::from(coord) + delta).max(0)).unwrap_or(u16::MAX)
 }
@@ -479,11 +523,23 @@ struct Bot {
     pos: (u16, u16),
     facing: Direction,
     home: (u16, u16),
+    /// The tile it wanders around: its home, or where it arrived on the first floor.
+    around: (u16, u16),
     target: (u16, u16),
     at_home: bool,
+    portals: Option<PortalSection>,
+    /// Whether the next errand on the plaza is to the bot's portal, or a stroll.
+    portal_next: bool,
+    /// The map the bot is on, and the one a map change just announced: the `0x20` that follows
+    /// says where on it.
+    facet: Facet,
+    announced: Option<Facet>,
+    /// The last step the shard accepted: when it was sent and the tile it led to.
+    stepped: Option<(Instant, (u16, u16))>,
     rng: Rng,
     seq: u8,
-    pending_moves: [Option<Instant>; 256],
+    /// Moves not answered yet, by sequence: when each was sent and the tile it leads to.
+    pending_moves: [Option<(Instant, (u16, u16))>; 256],
     pending_pings: [Option<Instant>; 256],
     ping_seq: u8,
     speech: VecDeque<(String, Instant)>,
@@ -498,6 +554,7 @@ struct Bot {
 impl Bot {
     fn new(plan: &BotPlan, entered: Entered) -> Self {
         let pos = (entered.pos.x, entered.pos.y);
+        let home = beside(plan.home, plan.portals.map(|p| p.other(plan.index)));
         Self {
             index: plan.index,
             load: plan.load,
@@ -505,9 +562,15 @@ impl Bot {
             serial: entered.serial,
             pos,
             facing: entered.facing,
-            home: plan.home,
-            target: plan.home,
+            home,
+            around: home,
+            target: home,
             at_home: false,
+            portals: plan.portals,
+            portal_next: true,
+            facet: PLAZA_FACET,
+            announced: None,
+            stepped: None,
             rng: Rng::new(plan.index),
             seq: 0,
             pending_moves: [None; 256],
@@ -552,6 +615,12 @@ impl Bot {
                 frame = next_frame(&mut self.client) => {
                     let (id, pkt) = frame?;
                     self.on_packet(id, pkt);
+                    // Its way home led over an open portal: it is part of the crowd already.
+                    if travel.is_some() && self.facet != PLAZA_FACET {
+                        self.reach_home(events);
+                        travel = None;
+                        moves = self.timer(self.load.move_interval_ms);
+                    }
                 }
                 _ = tick(&mut travel) => {
                     self.send_move().await?;
@@ -614,10 +683,29 @@ impl Bot {
         }
         match pkt {
             Some(ServerPacket::MoveAck { sequence, .. }) => {
-                if let Some(sent) = self.pending_moves[usize::from(sequence)].take()
-                    && self.timed(sent)
+                if let Some((sent, to)) = self.pending_moves[usize::from(sequence)].take() {
+                    self.stepped = Some((sent, to));
+                    if self.timed(sent) {
+                        self.stats.move_rtt_us.record_duration(now - sent);
+                    }
+                }
+            }
+            Some(ServerPacket::MapChange { facet }) => self.announced = Some(facet),
+            Some(ServerPacket::DrawGamePlayer {
+                serial,
+                pos,
+                direction,
+                ..
+            }) if serial == self.serial => {
+                // The shard put the bot somewhere: the sequence starts again on both sides.
+                self.pending_moves = [None; 256];
+                self.seq = 0;
+                self.pos = (pos.x, pos.y);
+                self.facing = direction;
+                if let Some(facet) = self.announced.take()
+                    && facet != self.facet
                 {
-                    self.stats.move_rtt_us.record_duration(now - sent);
+                    self.arrive_on(facet, now);
                 }
             }
             Some(ServerPacket::MoveReject {
@@ -625,7 +713,7 @@ impl Bot {
                 pos,
                 direction,
             }) => {
-                if let Some(sent) = self.pending_moves[usize::from(sequence)].take()
+                if let Some((sent, _)) = self.pending_moves[usize::from(sequence)].take()
                     && self.timed(sent)
                 {
                     self.stats.move_rtt_us.record_duration(now - sent);
@@ -656,6 +744,62 @@ impl Bot {
         }
     }
 
+    /// The bot stands on another map: it went down through the portal it last stepped onto, or
+    /// the first floor sent it back.
+    fn arrive_on(&mut self, facet: Facet, now: Instant) {
+        let left = std::mem::replace(&mut self.facet, facet);
+        self.target = self.pos;
+        if facet == PLAZA_FACET {
+            self.around = self.home;
+            self.portal_next = true;
+            self.stats.expulsions += u64::from(self.measuring);
+            return;
+        }
+        self.around = self.pos;
+        let (Some(portals), Some((sent, to))) = (self.portals, self.stepped) else {
+            return;
+        };
+        if left != PLAZA_FACET || !self.measuring {
+            return;
+        }
+        if to == portals.blue {
+            self.stats.blue_crossings += 1;
+        } else if to == portals.red {
+            self.stats.red_crossings += 1;
+        } else {
+            return;
+        }
+        if self.timed(sent) {
+            self.stats.crossing_us.record_duration(now - sent);
+        }
+    }
+
+    /// Where the bot goes next: on the plaza, by turns to its portal and to a tile around its
+    /// home; anywhere else, to a tile around where it arrived.
+    fn next_target(&mut self) -> (u16, u16) {
+        if let Some(portals) = self.portals
+            && self.facet == PLAZA_FACET
+        {
+            let to_portal = self.portal_next;
+            self.portal_next = !to_portal;
+            if to_portal {
+                return portals.own(self.index);
+            }
+        }
+        let wander = self.load.wander;
+        let stroll = (
+            add(self.around.0, self.rng.offset(wander)),
+            add(self.around.1, self.rng.offset(wander)),
+        );
+        beside(stroll, self.kept_off())
+    }
+
+    /// The tile the bot never steps on: on the plaza, the portal that is not its own.
+    fn kept_off(&self) -> Option<(u16, u16)> {
+        let portals = self.portals.filter(|_| self.facet == PLAZA_FACET)?;
+        Some(portals.other(self.index))
+    }
+
     async fn send_move(&mut self) -> Result<(), String> {
         let pending = self.pending_moves.iter().filter(|p| p.is_some()).count();
         if pending >= MAX_PENDING_MOVES {
@@ -664,15 +808,11 @@ impl Bot {
             }
             return Ok(());
         }
-        let direction = match step_toward(self.pos, self.target) {
+        let direction = match step_round(self.pos, self.target, self.kept_off()) {
             Some(direction) => direction,
             None => {
-                let wander = self.load.wander;
-                self.target = (
-                    add(self.home.0, self.rng.offset(wander)),
-                    add(self.home.1, self.rng.offset(wander)),
-                );
-                match step_toward(self.pos, self.target) {
+                self.target = self.next_target();
+                match step_round(self.pos, self.target, self.kept_off()) {
                     Some(direction) => direction,
                     None => return Ok(()),
                 }
@@ -687,21 +827,18 @@ impl Bot {
                 fastwalk_key: 0,
             })
             .await?;
-        self.pending_moves[usize::from(sequence)] = Some(Instant::now());
+        let sent = Instant::now();
         self.seq = if sequence == u8::MAX { 1 } else { sequence + 1 };
         if self.measuring {
             self.stats.moves_sent += 1;
         }
         // A move toward the way the bot faces is a step; any other only turns it.
         if direction == self.facing {
-            let (dx, dy) = direction.delta();
-            self.pos = (
-                add(self.pos.0, i32::from(dx)),
-                add(self.pos.1, i32::from(dy)),
-            );
+            self.pos = step(self.pos, direction);
         } else {
             self.facing = direction;
         }
+        self.pending_moves[usize::from(sequence)] = Some((sent, self.pos));
         Ok(())
     }
 
@@ -802,6 +939,26 @@ mod tests {
         assert_eq!(step_toward((5, 5), (1, 1)), Some(Direction::Up));
         assert_eq!(step_toward((5, 5), (5, 9)), Some(Direction::South));
         assert_eq!(step_toward((5, 5), (9, 1)), Some(Direction::Right));
+    }
+
+    #[test]
+    fn a_bot_walks_round_the_other_portal_and_arrives() {
+        let portal = (10, 10);
+        let tiles = || (5..=15).flat_map(|x| (5..=15).map(move |y| (x, y)));
+        for from in tiles().filter(|&tile| tile != portal) {
+            for to in tiles() {
+                let to = beside(to, Some(portal));
+                let mut at = from;
+                let mut steps = 0;
+                while let Some(direction) = step_round(at, to, Some(portal)) {
+                    at = step(at, direction);
+                    steps += 1;
+                    assert_ne!(at, portal, "from {from:?} to {to:?}");
+                    assert!(steps < 20, "from {from:?} to {to:?} goes round for ever");
+                }
+                assert_eq!(at, to);
+            }
+        }
     }
 
     #[test]

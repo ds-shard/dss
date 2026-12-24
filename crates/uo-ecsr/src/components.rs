@@ -1464,6 +1464,13 @@ pub const RED_CLOSES_TICKS: u64 = 72_000;
 /// Ticks after a cycle's start at which the first floor closes and expels everyone on it:
 /// 120 minutes.
 pub const FLOOR1_EXPULSION_TICKS: u64 = 144_000;
+/// Ticks after a cycle's start at which the first floor's ways down to the second open: 60
+/// minutes, as the Red portal closes (provisional, RFC-0033 §3.3). They close with the first
+/// floor.
+pub const DESCENT_OPENS_TICKS: u64 = 72_000;
+/// Ticks after a cycle's start at which the second floor closes and expels everyone on it:
+/// 180 minutes (RFC-0033 §2.2), an hour after the first floor.
+pub const FLOOR2_EXPULSION_TICKS: u64 = 216_000;
 
 /// What a portal is for (RFC-0033 §2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

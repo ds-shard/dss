@@ -70,6 +70,14 @@ struct CloseRiftJson {
     result: String,
 }
 
+/// `{"at": {..}, "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StandDescentJson {
+    at: PointJson,
+    result: String,
+}
+
 /// `{"facet": 1, "at": {..}, "far_end": {..}, "result": "ok"}`
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -145,6 +153,10 @@ pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Resul
             facet: facet.id(),
             at: (*at).into(),
             far_end: (*far_end).into(),
+            result,
+        }),
+        GameCommand::StandDescent { at } => serde_json::to_vec(&StandDescentJson {
+            at: (*at).into(),
             result,
         }),
         other => Err(serde::ser::Error::custom(format_args!(
@@ -243,6 +255,11 @@ pub(super) fn decode(
                 at: json.at.into(),
                 far_end: json.far_end.into(),
             };
+            (command, json.result)
+        }
+        CommandKind::StandDescent => {
+            let json: StandDescentJson = parse_payload(payload, context)?;
+            let command = GameCommand::StandDescent { at: json.at.into() };
             (command, json.result)
         }
         other => {

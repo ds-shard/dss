@@ -18,7 +18,7 @@ use serde::Deserialize;
 mod defaults;
 mod export;
 use defaults::default_creatures;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
 use uo_net::NetConfig;
 use uo_types::{ClientVersion, Facet, Layer, Point3D, SKILL_CAP, skill_id};
@@ -38,6 +38,9 @@ const DEFAULT_CONFIG_FILE: &str = "uo-server.toml";
 /// a second (RFC-0022). An environment variable, not a flag: an older binary run by the
 /// performance pipeline ignores it instead of refusing to start.
 const METRICS_FILE_ENV: &str = "UO_METRICS_FILE";
+
+/// Shortest stretch `labyrinth_hurry` may ask for: one second.
+const MIN_HURRY_TICKS: u16 = 20;
 
 /// Contents of the TOML config file; every key is optional.
 #[derive(Debug, Default, Deserialize)]
@@ -98,6 +101,9 @@ struct FileConfig {
     /// Whether the tester's box lies by the birth tile ([`uo_world::TESTER_BOX_POS`]): yes
     /// unless `false`, except on a `[test]` shard.
     tester_box: Option<bool>,
+    /// A test aid: plays the Labyrinth's plaza at the birth tile, on any land, and cuts each
+    /// stretch of its timetable to this many ticks ([`ShardConfig::labyrinth_hurry`]).
+    labyrinth_hurry: Option<u16>,
 }
 
 /// The `[test]` table: a test shard for automated testers. It binds only to loopback, starts
@@ -739,6 +745,13 @@ impl FileConfig {
             },
             weather: cfg.weather.unwrap_or(true),
         };
+        if let Some(ticks) = cfg.labyrinth_hurry
+            && ticks < MIN_HURRY_TICKS
+        {
+            return Err(format!(
+                "labyrinth_hurry {ticks}: at least {MIN_HURRY_TICKS} ticks, so the first floor's creatures have time to rise"
+            ));
+        }
         Ok(cfg)
     }
 
@@ -827,6 +840,8 @@ struct CliOptions {
     sky: SkyConfig,
     /// Whether the tester's box lies by the birth tile.
     tester_box: bool,
+    /// Most ticks each stretch of the Labyrinth's timetable lasts, a test aid.
+    labyrinth_hurry: Option<u16>,
 }
 
 fn parse_args<I>(args: I) -> Result<CliArgs, String>
@@ -1017,6 +1032,7 @@ fn resolve(cli: CliArgs, file: FileConfig) -> CliOptions {
         sky: file.sky,
         // A test shard lays no box unless it asks, like its creatures.
         tester_box: file.tester_box.unwrap_or(file.test.is_none()),
+        labyrinth_hurry: file.labyrinth_hurry,
         test_accounts: file.test.map(|test| {
             test.accounts
                 .into_iter()
@@ -1104,7 +1120,7 @@ fn print_usage() {
     println!("                              and the land it sets on it");
     println!("        --rafdonia <seed>     Grow the island of Rafdonia from <seed> as facet 0");
     println!(
-        "                              (RFC-0033), on the tiledata and Trammel map of --data-dir"
+        "                              (RFC-0033), on the tiledata, Trammel and Ilshenar maps of --data-dir"
     );
     println!("        --map-edits <dir>     Lay the map edits of GUO's editor (a world project)");
     println!("                              over that land; clients need its --export-maps");
@@ -1256,6 +1272,13 @@ async fn main() -> ExitCode {
             }
         },
         (None, None) => {}
+    }
+    if let Some(ticks) = opts.labyrinth_hurry {
+        defaults::hurry_labyrinth(&mut config, ticks);
+        warn!(
+            ticks,
+            "labyrinth_hurry: a test aid that makes the shard's clock leap"
+        );
     }
     if let Some(dir) = &opts.map_edits {
         let Some(terrain) = &mut config.terrain else {
