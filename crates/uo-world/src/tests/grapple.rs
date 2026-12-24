@@ -6,7 +6,7 @@ use super::physical_verbs::{drain_sent, speech_packet};
 use super::portals::{ANN, BOB, plaza, run};
 use super::*;
 use crate::creatures::{Step, step_commands};
-use uo_ecsr::{CreatureStats, DamageRange, GRAPPLE_STAMINA, HOLD_STAMINA, Stats};
+use uo_ecsr::{CreatureStats, DamageRange, GRAPPLE_STAMINA, HOLD_STAMINA, PhysicalAction, Stats};
 use uo_types::MobileFlags;
 
 /// Ann and Bob side by side on the plaza, Ann the stronger.
@@ -216,5 +216,87 @@ async fn a_held_creature_fights_back_where_it_stands() -> Result<(), String> {
     assert_eq!(drawn_held(&packets, BOB, wolf), Some(false));
     let packets = asks(&mut state, &mut rx, "grapple", Pick::Thing(far)).await;
     assert!(told(&packets, "You are too tired for that."));
+    Ok(())
+}
+
+/// What ends a hold from outside: someone shoves one of the two, or the held one dies.
+#[tokio::test]
+async fn a_shove_or_a_death_ends_a_hold() -> Result<(), String> {
+    let (mut state, mut rx, ann, bob) = side_by_side().await?;
+    asks(&mut state, &mut rx, "grapple", Pick::Thing(bob)).await;
+    let shove = PhysicalAction::Shove {
+        target: ann,
+        direction: Direction::North,
+    };
+    let shoved = state.perform_action(bob, shove).await;
+    shoved.map_err(|e| format!("he shoves her: {e:?}"))?;
+    state.run_tick(0.05).await;
+    assert_eq!(state.world.holds(), []);
+    let packets = drain_sent(&mut rx);
+    assert_eq!(drawn_held(&packets, BOB, bob), Some(false));
+    assert_eq!(drawn_held(&packets, ANN, bob), Some(false));
+    assert!(told(&packets, "You no longer hold Bob."));
+
+    let (_, spawn) = state.config.spawn;
+    let (facet, stands) = (
+        state.config.spawn.0,
+        Point3D::new(spawn.x, spawn.y, spawn.z),
+    );
+    let back = GameCommand::Teleport {
+        mobile: ann,
+        facet,
+        to: stands,
+    };
+    run(&mut state, back)?;
+    rest(&mut state, ann, 60)?;
+    let wolf = beast(&mut state, spawn, Temper::Calm, 5)?;
+    asks(&mut state, &mut rx, "grapple", Pick::Thing(wolf)).await;
+    assert_eq!(state.world.grappled_by(wolf), Some(ann));
+    let blow = GameCommand::Strike {
+        attacker: bob,
+        defender: wolf,
+        damage: 50,
+    };
+    run(&mut state, blow)?;
+    state.run_tick(0.05).await;
+    assert_eq!(state.world.holds(), []);
+    let farewell = |(_, packet): &(SessionId, ServerPacket)| {
+        matches!(packet, ServerPacket::UnicodeMessage { text, .. }
+            if text.starts_with("You no longer hold"))
+    };
+    let packets = drain_sent(&mut rx);
+    assert!(!packets.iter().any(farewell), "the wolf has no name now");
+    assert!(replays(&state)? > 0);
+    Ok(())
+}
+
+/// Whom Ann does not see she cannot hold, and the refusal says no more than any other. To hold
+/// an innocent is a crime, and the breath it took comes back.
+#[tokio::test]
+async fn a_hold_is_a_crime_and_nobody_holds_what_it_does_not_see() -> Result<(), String> {
+    let (mut state, mut rx, ann, bob) = side_by_side().await?;
+    let hide = GameCommand::Hide {
+        mobile: bob,
+        stealth_steps: 0,
+    };
+    run(&mut state, hide)?;
+    let packets = asks(&mut state, &mut rx, "grapple", Pick::Thing(bob)).await;
+    assert!(told(&packets, "You cannot take hold of that."));
+    assert_eq!((state.world.holds(), stamina(&state, ann)), (vec![], 60));
+
+    run(&mut state, GameCommand::Reveal { mobile: bob })?;
+    assert_eq!(state.notoriety_for(Some(bob), ann), Notoriety::Innocent);
+    asks(&mut state, &mut rx, "grapple", Pick::Thing(bob)).await;
+    assert_eq!(state.world.grappled_by(bob), Some(ann));
+    assert_eq!(state.notoriety_for(Some(bob), ann), Notoriety::Criminal);
+
+    let version = ClientVersion::default();
+    let word = speech_packet("let go");
+    state.handle_packet(ANN, version, word).await;
+    let spent = stamina(&state, ann);
+    for _ in 0..=crate::regen::STAM_PERIOD {
+        state.run_tick(0.05).await;
+    }
+    assert_eq!(stamina(&state, ann), spent + 1, "she gets her breath back");
     Ok(())
 }

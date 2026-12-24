@@ -762,6 +762,10 @@ impl ShardState {
             .then(|| actor_session.map(|_| crate::weight::carried(&self.world, actor)))
             .flatten();
 
+        // Whoever was held and got free this tick is shown so before anyone takes hold of it again.
+        if matches!(action, PhysicalAction::Grapple { .. }) {
+            self.run_grapples().await;
+        }
         self.apply_command(GameCommand::PerformAction { actor, action })?;
 
         match action {

@@ -92,9 +92,12 @@ impl ShardState {
             .collect();
         for (held, grappler) in over {
             self.holds.0.remove(&held);
-            let foe = self.name_of(held);
-            self.tell_mobile(grappler, &format!("You no longer hold {foe}."))
-                .await;
+            // A creature that died is gone from the world, and nobody needs telling.
+            if self.world.contains(held) {
+                let foe = self.name_of(held);
+                self.tell_mobile(grappler, &format!("You no longer hold {foe}."))
+                    .await;
+            }
             if self
                 .world
                 .vitals_of(held)
