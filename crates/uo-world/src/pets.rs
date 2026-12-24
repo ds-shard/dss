@@ -53,7 +53,7 @@ fn leader(order: PetOrder, master: Serial) -> Option<Serial> {
 }
 
 /// The attacks guarding pets start: each guarding pet that is not fighting turns on the most
-/// dangerous mobile (RFC-0048) within [`GUARD_RANGE`] that fights its master. By ascending pet.
+/// dangerous mobile (RFC-0051) within [`GUARD_RANGE`] that fights its master. By ascending pet.
 pub(crate) fn guard_attacks(world: &EcsrWorld) -> Vec<(Serial, Serial)> {
     let mut attacks = Vec::new();
     for (pet, master) in world.pets() {

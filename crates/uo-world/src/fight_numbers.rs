@@ -1,4 +1,4 @@
-//! The numbers of how creatures fight (RFC-0048), all in this one file.
+//! The numbers of how creatures fight (RFC-0051), all in this one file.
 //!
 //! **Every number here is provisional:** picked while building, none is the owner's yet, and each
 //! is meant to be changed after playing. They are shard rules: the planners turn them into logged

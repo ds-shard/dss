@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-12)
 - **Amends:** [RFC-0019](0019-creatures-that-wander.md) §1 and §3 (a creature's `temper`, which a rule counts by; aggressive creatures in the default rules)
-- **Amended by:** [RFC-0027](0027-notoriety-and-guards.md) §7 (a fourth temper, `Guard`), [RFC-0048](0048-threat-and-how-creatures-fight.md) §3 (whom an aggressive creature picks)
+- **Amended by:** [RFC-0027](0027-notoriety-and-guards.md) §7 (a fourth temper, `Guard`), [RFC-0051](0051-threat-and-how-creatures-fight.md) §3 (whom an aggressive creature picks)
 - **Owner:** `uo-world` (wake queue in the wander planner, fleeing), `uo-ecsr` (`Temper`), `uo-db` (storage), `uo-server` (`temper` key)
 - **Depends on:** RFC-0018 §2 (wake-ups, not polling), RFC-0019 (creatures, the wander planner)
 
@@ -45,7 +45,7 @@ A third temper, `Aggressive` (`"aggressive"` in config, JSON and the op-log), is
 - **Wakes** come from the same moves and entries as §2: `creatures::provoked_by` pairs every aggressive creature with no combatant within `AGGRO_RANGE` (8 tiles) of a player who moved or entered, or an aggressive creature that stepped with the nearest living player in that range (lowest serial on a tie). A ghost provokes nobody and is never picked, and neither is a player behind a wall: with terrain loaded, the two must see each other (`ClientData::mobiles_see`).
 - **The queue** is the combat planner's (`Combat::provoke`), with the same rules as §2: not world state, one entry per creature (the newest player), so bounded by the creatures.
 - **Serving:** at the start of the next tick's combat, each queued pair is re-checked (creature still aggressive, alive and idle; player online, alive, on its facet and within `AGGRO_RANGE`) and served by a logged `Attack` command. From there the fight is RFC-0023's: the creature chases at running pace, swings, and gives up past `CHASE_RANGE` (12 tiles).
-  > Amended by [RFC-0048](0048-threat-and-how-creatures-fight.md) §3: the pair only wakes the creature, which then goes for whom it wants most of those it sees.
+  > Amended by [RFC-0051](0051-threat-and-how-creatures-fight.md) §3: the pair only wakes the creature, which then goes for whom it wants most of those it sees.
 - **Fighting back:** an aggressive creature struck while idle fights back, as a calm one does.
 - **Defaults:** a shard with no `creatures` key also keeps three skeletons and two zombies in Britain's cemetery (1367, 1474), about 150 tiles from the birth tile, so nothing aggressive waits where characters are born.
   > The default rules have grown since: a giant spider joins the cemetery ([RFC-0029](0029-poison-and-paralysis.md) §6) and two calm horses wait near the birth tile ([RFC-0032](0032-taming-pets-and-mounts.md) §4).

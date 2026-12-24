@@ -316,7 +316,7 @@ Each leaf uses the same fields:
 
 ### 8.3 Tempers and reflexes (RFC-0020)
 
-- **Now:** `Temper` is `Calm` (ignores players), `Timid` (flees a player within 4) or `Aggressive` (attacks a living player within 8). Wake-ups come only from moves and entries the shard already handles (`startle_near`), never from polling. One queued wake per creature, the newest threat; stale wakes are dropped. A struck calm or aggressive creature fights back (`retaliation`); a timid one keeps running. Whom a fighting creature goes for, and when it turns on someone else, follows threat, grudges and what it sees (`threat.rs`, RFC-0048).
+- **Now:** `Temper` is `Calm` (ignores players), `Timid` (flees a player within 4) or `Aggressive` (attacks a living player within 8). Wake-ups come only from moves and entries the shard already handles (`startle_near`), never from polling. One queued wake per creature, the newest threat; stale wakes are dropped. A struck calm or aggressive creature fights back (`retaliation`); a timid one keeps running. Whom a fighting creature goes for, and when it turns on someone else, follows threat, grudges and what it sees (`threat.rs`, RFC-0051).
 - **To decide:** more tempers (territorial, curious, pack hunter); fear and courage as state rather than a fixed temper; how minds override reflexes.
 
 ---

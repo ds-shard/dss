@@ -1,4 +1,4 @@
-# RFC-0048: Ameaça e Como as Criaturas Lutam (pt-BR)
+# RFC-0051: Ameaça e Como as Criaturas Lutam (pt-BR)
 
 - **Status:** Proposed (2026-12-24)
 - **Amends:** [RFC-0020](0020-reflexes.md) §5 (a criatura agressiva acordada escolhe entre quem ela vê, não o último que chegou), [RFC-0023](0023-combat-and-death.md) §4 (a criatura que luta pode trocar de alvo, e a que perde o alvo procura outro)

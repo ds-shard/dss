@@ -219,7 +219,7 @@ pub(crate) struct ShardState {
     pub(crate) wander: Wander,
     /// When each fighter swings next (RFC-0023). Not world state: never saved or logged.
     pub(crate) combat: combat::Combat,
-    /// What creatures make of whoever they fight (RFC-0048): never saved.
+    /// What creatures make of whoever they fight (RFC-0051): never saved.
     pub(crate) threats: threat::Threats,
     /// The regeneration planner (RFC-0023 §10): never saved.
     pub(crate) regen: regen::Regen,

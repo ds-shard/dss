@@ -491,7 +491,7 @@ impl ShardState {
     }
 
     /// Plays the fights for one tick (RFC-0023): the attacks of aggressive creatures provoked
-    /// since the last tick (RFC-0020 §5), the creatures that turn on another foe (RFC-0048),
+    /// since the last tick (RFC-0020 §5), the creatures that turn on another foe (RFC-0051),
     /// then the swings, chases and give-ups the combat planner has due. Blows, chase steps and changes of combatant go through
     /// [`Self::apply_command`], so they are logged and replayed; a miss changes nothing and is
     /// only shown.

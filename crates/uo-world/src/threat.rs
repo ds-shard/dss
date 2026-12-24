@@ -1,4 +1,4 @@
-//! Threat (RFC-0048): the stat every mobile has, player and enemy alike, and whom a creature
+//! Threat (RFC-0051): the stat every mobile has, player and enemy alike, and whom a creature
 //! fights because of it.
 //!
 //! **The stat** ([`threat_of`]) says how dangerous someone is by what it is and wears: what its

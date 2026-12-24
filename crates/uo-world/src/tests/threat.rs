@@ -1,4 +1,4 @@
-//! Whom creatures fight (RFC-0048), on a shard that ticks: several players, several creatures.
+//! Whom creatures fight (RFC-0051), on a shard that ticks: several players, several creatures.
 
 use super::floor1::replays;
 use super::leap_and_taunt::{Pick, asks, told};
