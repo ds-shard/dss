@@ -235,6 +235,7 @@ impl ShardState {
         self.run_rests().await;
         self.run_grapples().await;
         self.run_labyrinth().await;
+        self.run_guide().await;
         self.metrics.lap("combat", &mut lap);
         self.run_regen().await;
         self.metrics.lap("regen", &mut lap);

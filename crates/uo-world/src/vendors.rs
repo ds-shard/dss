@@ -705,7 +705,7 @@ impl ShardState {
     }
 
     /// `0xAE` from `npc` to `session`'s player alone (ModernUO `SayTo`).
-    async fn say_to(&self, session: SessionId, npc: Serial, text: &str) {
+    pub(crate) async fn say_to(&self, session: SessionId, npc: Serial, text: &str) {
         let Ok(snapshot) = self.world.mobile_snapshot(npc) else {
             return;
         };
