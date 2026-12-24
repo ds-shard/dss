@@ -1,4 +1,5 @@
 //! What wakes a mind (RFC-0018 §2) when the thing that moved, or that thinks, is no mobile.
+#![allow(clippy::expect_used)]
 
 use super::*;
 use crate::minds::MindScheduler;
