@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-19; proposed 2026-12-16)
 - **Amends:** [RFC-0005](0005-pol-lessons-for-rhizomatic-ecsr.md) §3 (a corpse's `0x89` is sent before its `0x3C`), [RFC-0014](0014-mobiles-in-view.md) §2 (invariant 2: the living do not all see a ghost), [RFC-0016](0016-names-paperdolls-status.md) §4 (damage and armor on the status bar), [RFC-0019](0019-creatures-that-wander.md) §1 and §3 (the `Creature` component; what a spawn rule holds and counts by)
-- **Amended by:** [RFC-0026](0026-people-and-vendors.md) §5 (a healer resurrects a ghost that walks up to it), [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §6 and §7 (three knockout charges, then permanent death, instead of ghosts raised at an ankh; Magic Stones, parts and essences as loot)
+- **Amended by:** [RFC-0026](0026-people-and-vendors.md) §5 (a healer resurrects a ghost that walks up to it), [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §6 and §7 (three knockout charges, then permanent death, instead of ghosts raised at an ankh; Magic Stones, parts and essences as loot), [RFC-0051](0051-threat-and-how-creatures-fight.md) §3–4 (whom a creature fights, and when it turns on someone else)
 - **Owner:** `uo-world` (combat planner, swings, chasing, telling players), `uo-ecsr` (combatant, `Attack`, `Strike`, death), `uo-protocol` (`0x05`, `0xAA`, `0x2F`, `0x6E`, `0x0B`, `0xA1`; `0xAF` and `0x2C` in phase 2; `0xA2` and `0xA3` in phase 3), `uo-db` (storage, `CommandKind` 113 and 114; 115 and 116 in phase 2; 117 for loot; 118 for regeneration)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0014 (mobiles in view), RFC-0015 (skills), RFC-0016 (hidden hits), RFC-0019 (creatures, spawn rules), RFC-0020 (tempers, the planner pattern)
 
@@ -48,6 +48,8 @@ After a swing the next one is due `swing_ticks(stamina, speed)` later: ModernUO'
 When a blow lands on a calm creature that has no combatant, the planner makes it attack back (`Attack`). A timid creature never fights; it keeps running (RFC-0020). A creature with a combatant does not wander: the wander planner leaves it alone until the fight ends.
 
 A creature whose combatant is out of reach steps towards it every `RUN_PERIOD` (4 ticks), one `Move` at a time in the straight direction (turn first, like any move). A blocked step just waits for the next one. It gives up (`Attack` with `None`) when its combatant is offline, gone, on another facet or further than `CHASE_RANGE` (12 tiles), and then wanders back towards home as usual. Players keep their combatant until they pick another or it is gone.
+
+> Amended by [RFC-0051](0051-threat-and-how-creatures-fight.md) §3–4: a creature that fights may turn on someone it wants more, and one whose combatant falls or gets away takes the next it sees before it goes home.
 
 ### 5. What players see
 
