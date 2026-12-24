@@ -15,6 +15,7 @@ mod expulsion;
 mod feats;
 mod filling;
 mod floor1;
+mod floor1_fights;
 mod floor1_shape;
 mod floor2;
 mod footwork;
