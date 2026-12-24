@@ -655,7 +655,7 @@ engine = "combat"
     fn embedded_catalog_loads_and_matches_rfc_0046() {
         let catalog = SkillCatalog::embedded();
         assert_eq!(catalog.domains().len(), 12);
-        assert_eq!(catalog.skills().len(), 250);
+        assert_eq!(catalog.skills().len(), 262);
         assert_eq!(catalog.decay_floor_tenths(), 700);
 
         let trunks = catalog
@@ -668,8 +668,8 @@ engine = "combat"
             .iter()
             .filter(|s| s.layer == SkillLayer::Specialty)
             .count();
-        assert_eq!(trunks, 104);
-        assert_eq!(specialties, 146);
+        assert_eq!(trunks, 109);
+        assert_eq!(specialties, 153);
 
         for (idx, skill) in catalog.skills().iter().enumerate() {
             let expected = u16::try_from(idx).expect("fits u16");
@@ -677,7 +677,11 @@ engine = "combat"
             assert_eq!(catalog.get(expected), Some(skill));
             assert_eq!(catalog.by_slug(&skill.slug), Some(skill));
         }
-        assert_eq!(catalog.get(250), None);
+        assert_eq!(catalog.get(262), None);
+        assert!(catalog.by_slug("bebida_tolerancia").is_some());
+        assert!(catalog.by_slug("desmontagem_sucata").is_some());
+        assert!(catalog.by_slug("explosivos_detonadores").is_some());
+        assert!(catalog.by_slug("presenca_teatralidade_fama").is_some());
     }
 
     #[test]
