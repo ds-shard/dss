@@ -43,6 +43,7 @@ mod rescue;
 mod rift;
 mod session;
 mod sky;
+mod stables;
 mod status;
 mod taxes;
 mod trade;

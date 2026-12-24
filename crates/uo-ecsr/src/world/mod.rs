@@ -27,6 +27,7 @@ mod queries;
 mod repairs;
 mod skills;
 mod social;
+mod stables;
 mod systems;
 mod taxes;
 use entities::{
@@ -51,6 +52,7 @@ pub use physical_verbs::{
     hp_band, throw_impact_intensity,
 };
 use prefabs::checked_prefab_definition;
+pub use stables::{PET_NAME_MAX, is_pet_name};
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
@@ -71,8 +73,8 @@ use crate::components::{
     Knows, LiftOrigin, MaterialProps, MaterialState, MemberOf, Mind, MindTier, MirrorPhase,
     MirrorSpirit, MobileTag, Murders, Name, OPINION_MAX, OPINION_MIN, Opinion, Owes,
     POISON_LEVEL_MAX, PetOrder, PlayerCharacter, Poisoned, Position, RiddenBy, SerialComponent,
-    Skills, StatLocks, Stats, Targeting, TerrainMark, TradesWith, Vitals, WarMode, Weight,
-    mount_item,
+    Skills, StabledBy, StatLocks, Stats, Targeting, TerrainMark, TradesWith, Vitals, WarMode,
+    Weight, WildName, mount_item,
 };
 use crate::fact::{ComponentKind, Fact};
 use crate::snapshot::{
@@ -292,6 +294,21 @@ pub enum EcsrError {
     /// Only a rider dismounts (RFC-0032).
     #[error("{0} rides nothing")]
     NotRiding(Serial),
+    /// A pet in a stable takes no orders, is not ridden and is not fought (RFC-0032 §5).
+    #[error("{0} is in a stable")]
+    Stabled(Serial),
+    /// Only a pet in a stable is claimed (RFC-0032 §5).
+    #[error("{0} is not in a stable")]
+    NotStabled(Serial),
+    /// A pet goes into a stable with nothing in its pack (RFC-0032 §5).
+    #[error("{0} still carries something")]
+    PetLoaded(Serial),
+    /// A pet in a fight is taken into no stable (RFC-0032 §5).
+    #[error("{0} is fighting")]
+    PetFighting(Serial),
+    /// A pet's name is a few letters (RFC-0032 §6).
+    #[error("{0:?} is no name for a pet")]
+    NotAPetName(String),
     /// A mobile with `BodyScale > 135` cannot enter a narrow passage (RFC-0040, RFC-0041 §1).
     #[error("{0} is too large to enter a narrow passage")]
     NarrowPassageBlocked(Serial),
@@ -676,7 +693,7 @@ pub struct GroundItemSnapshot {
 /// Components only an instance can have, never a prefab: where it is, who plays it, how
 /// many units its stack holds, dynamic material state, ground marks, and entity-specific
 /// claim/seal records.
-const INSTANCE_ONLY: [ComponentKind; 28] = [
+const INSTANCE_ONLY: [ComponentKind; 29] = [
     ComponentKind::Position,
     ComponentKind::EquipSlot,
     ComponentKind::LiftOrigin,
@@ -690,6 +707,7 @@ const INSTANCE_ONLY: [ComponentKind; 28] = [
     ComponentKind::Murders,
     ComponentKind::Hunger,
     ComponentKind::PetOrder,
+    ComponentKind::WildName,
     ComponentKind::Hidden,
     ComponentKind::Poisoned,
     ComponentKind::MiasmaProtection,
@@ -816,6 +834,7 @@ impl EcsrWorld {
         world.component::<IssuedBy>().add(flecs::Exclusive);
         world.component::<ControlledBy>().add(flecs::Exclusive);
         world.component::<RiddenBy>().add(flecs::Exclusive);
+        world.component::<StabledBy>().add(flecs::Exclusive);
         world.component::<GrappledBy>().add(flecs::Exclusive);
         world.component::<HostileTo>().add(flecs::Symmetric);
         world.component::<AlliedWith>().add(flecs::Symmetric);

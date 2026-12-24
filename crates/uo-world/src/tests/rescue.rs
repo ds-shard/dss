@@ -8,13 +8,13 @@ use super::portals::{ANN, BOB, both_below, expel, plaza, run, sent};
 use super::*;
 
 /// What `session` was sent, out of `packets`.
-fn to(session: SessionId, packets: &[(SessionId, ServerPacket)]) -> Vec<ServerPacket> {
+pub(super) fn to(session: SessionId, packets: &[(SessionId, ServerPacket)]) -> Vec<ServerPacket> {
     let mine = packets.iter().filter(|(to, _)| *to == session);
     mine.map(|(_, packet)| packet.clone()).collect()
 }
 
 /// `session`'s client sends `packet`: it goes through the bytes of the wire and back.
-async fn sends(state: &mut ShardState, session: SessionId, packet: ClientPacket) {
+pub(super) async fn sends(state: &mut ShardState, session: SessionId, packet: ClientPacket) {
     let read = encode_client_packet(&packet).and_then(|bytes| decode_client_packet(&bytes));
     assert_eq!(read.as_ref(), Ok(&packet));
     let version = ClientVersion::default();
@@ -22,7 +22,7 @@ async fn sends(state: &mut ShardState, session: SessionId, packet: ClientPacket)
 }
 
 /// `session` picks `target` with the cursor it was last sent.
-async fn picks(state: &mut ShardState, session: SessionId, target: Serial) {
+pub(super) async fn picks(state: &mut ShardState, session: SessionId, target: Serial) {
     let pick = ClientPacket::TargetResponse {
         cursor_type: uo_protocol::TARGET_OBJECT,
         cursor: state.next_cursor,
@@ -112,7 +112,7 @@ fn pools(state: &ShardState, mobile: Serial) -> Result<[ServerPacket; 2], String
 }
 
 /// `session` takes one of `item` out of where it lies.
-async fn lifts(state: &mut ShardState, session: SessionId, item: Serial) {
+pub(super) async fn lifts(state: &mut ShardState, session: SessionId, item: Serial) {
     let mut raw = vec![0x07];
     raw.extend(item.raw().to_be_bytes());
     raw.extend(1u16.to_be_bytes());

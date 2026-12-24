@@ -194,6 +194,12 @@ pub const fn mount_item(body: u16) -> Option<u16> {
 #[derive(Component, Debug, Default, Clone, Copy)]
 pub struct RiddenBy;
 
+/// Exclusive keeping relationship: `(Pet, StabledBy, Keeper)` marks a pet in the stable of a
+/// stablemaster (RFC-0032 §5). It keeps its master, and leaves the spatial grid like a ridden
+/// mount.
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct StabledBy;
+
 /// Exclusive holding relationship: `(Held, GrappledBy, Grappler)` marks a mobile another one
 /// holds where it stands (RFC-0041 §3).
 #[derive(Component, Debug, Default, Clone, Copy)]
@@ -654,6 +660,11 @@ pub enum PetOrder {
     /// Stands where it is and ends its fight.
     Stop,
 }
+
+/// What a pet its master renamed was called in the wild (RFC-0032 §6): its spawn rule knows its
+/// creatures by name, so it goes by this one again once released.
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
+pub struct WildName(pub String);
 
 impl PetOrder {
     /// The name used in the op-log and in saves (`"follow"`, `"guard"`, `"attack"`, `"stay"`,

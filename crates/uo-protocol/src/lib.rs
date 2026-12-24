@@ -6,6 +6,7 @@ pub mod codec;
 mod effects;
 mod live_map;
 pub mod packets;
+mod pet_names;
 mod shard_ext;
 
 pub use codec::{PacketReader, PacketWriter, ProtocolError};
@@ -23,3 +24,4 @@ pub use packets::{
     WorldItemLayout, decode_client_packet, decode_server_packet, encode_client_packet,
     encode_server_packet,
 };
+pub use pet_names::RenameRequest;

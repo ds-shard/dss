@@ -16,7 +16,7 @@ use crate::components::{
     Hidden, Hue, Hunger, LabyrinthCycle, LiftOrigin, MagicStone, MaterialProps, MaterialState,
     MiasmaProtection, Mind, MirrorSpirit, Murders, Name, NarrowPassage, Permadead, PetOrder,
     PlayerCharacter, Poisoned, PortalGate, Position, Skills, StatLocks, Stats, TerrainMark, Vitals,
-    WarMode, Weight,
+    WarMode, Weight, WildName,
 };
 
 /// Snapshot format version carried by [`WorldSnapshot::format_version`].
@@ -83,6 +83,8 @@ pub enum SnapshotComponent {
     Hunger(Hunger),
     /// The standing order of a pet (RFC-0032).
     PetOrder(PetOrder),
+    /// What a renamed pet was called in the wild (RFC-0032).
+    WildName(WildName),
     /// The lock arrows of a mobile's stats (RFC-0015 §5).
     StatLocks(StatLocks),
     /// A mobile hidden from sight (basic parity front 8).
@@ -171,6 +173,8 @@ pub enum RelationKind {
     ControlledBy,
     /// `(Mount, RiddenBy, Rider)` a mount and who rides it (RFC-0032).
     RiddenBy,
+    /// `(Pet, StabledBy, Keeper)` a pet in a stable and who keeps it (RFC-0032).
+    StabledBy,
     /// `(Held, GrappledBy, Grappler)` a mobile and who holds it (RFC-0041).
     GrappledBy,
     /// `DontFragment` tag relation `(Explorer, FirstKill, SpeciesPrefab)` (RFC-0033).
@@ -185,7 +189,7 @@ pub enum RelationKind {
 
 impl RelationKind {
     /// Every relationship kind, in canonical order.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::InFacet,
         Self::ContainedIn,
         Self::EquippedBy,
@@ -204,6 +208,7 @@ impl RelationKind {
         Self::EntangledWith,
         Self::ControlledBy,
         Self::RiddenBy,
+        Self::StabledBy,
         Self::GrappledBy,
         Self::FirstKill,
         Self::SpeciesKills,
@@ -261,6 +266,7 @@ impl RelationKind {
             Self::EntangledWith => "EntangledWith",
             Self::ControlledBy => "ControlledBy",
             Self::RiddenBy => "RiddenBy",
+            Self::StabledBy => "StabledBy",
             Self::GrappledBy => "GrappledBy",
             Self::FirstKill => "FirstKill",
             Self::SpeciesKills => "SpeciesKills",

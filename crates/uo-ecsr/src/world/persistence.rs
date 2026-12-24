@@ -224,6 +224,7 @@ pub(super) fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(Murders);
     owned!(Hunger);
     owned!(PetOrder);
+    owned!(WildName);
     owned!(StatLocks);
     owned!(Hidden);
     owned!(Poisoned);
@@ -343,6 +344,9 @@ pub(super) fn apply_components(view: EntityView<'_>, components: &[SnapshotCompo
                 view.set(c);
             }
             SnapshotComponent::PetOrder(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::WildName(c) => {
                 view.set(c);
             }
             SnapshotComponent::Hidden(c) => {
