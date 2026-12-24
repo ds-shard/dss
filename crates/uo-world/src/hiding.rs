@@ -22,8 +22,8 @@ use uo_types::Serial;
 
 use crate::{gains, state::ShardState};
 
-/// Zero-based id of Hiding.
-pub(crate) const HIDING: u16 = 21;
+/// Catalog id of `furtividade_sombras`, Hiding's stand-in (RFC-0046).
+pub(crate) const HIDING: u16 = uo_types::skill_ids::FURTIVIDADE_SOMBRAS;
 /// Ticks before the next skill use after a full try (ModernUO 10 s).
 pub(crate) const SKILL_DELAY_TICKS: u64 = 200;
 /// Ticks before the next skill use after a try cut short by a fight (ModernUO 1 s).
@@ -56,9 +56,13 @@ impl ShardState {
                 .await;
             return;
         }
-        let delay = if skill == HIDING {
+        // The skill window names the classic skills; each stands for a catalog skill.
+        let skill = u8::try_from(skill)
+            .ok()
+            .and_then(uo_types::skill_ids::from_legacy);
+        let delay = if skill == Some(HIDING) {
             self.hide(session, own).await
-        } else if skill == crate::taming::ANIMAL_TAMING {
+        } else if skill == Some(crate::taming::ANIMAL_TAMING) {
             self.use_animal_taming(session).await;
             SKILL_DELAY_TICKS
         } else {

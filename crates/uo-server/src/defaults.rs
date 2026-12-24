@@ -11,9 +11,8 @@ use uo_world::{CreatureSpawn, CreatureStats, DamageRange, Loot, Stats, Temper};
 /// a little gold (RFC-0023 §8). Each is made of ModernUO's hits, attributes, damage and skills
 /// for the same creature, at the middle of its ranges (RFC-0023 §11).
 pub(crate) fn default_creatures() -> Vec<CreatureSpawn> {
-    const WRESTLING: u16 = 43;
-    const TACTICS: u16 = 27;
-    const MAGIC_RESIST: u16 = 26;
+    const WRESTLING: u16 = uo_types::skill_ids::BRIGA;
+    const TACTICS: u16 = uo_types::skill_ids::TATICA_COMBATE;
     let gold = |min, max| {
         vec![Loot {
             item_type: uo_world::GOLD.to_string(),
@@ -35,7 +34,8 @@ pub(crate) fn default_creatures() -> Vec<CreatureSpawn> {
         stats: Some(stats),
         poison: None,
     };
-    // Resisting Spells, Tactics and Wrestling, in tenths.
+    // Resisting Spells, Tactics and Wrestling, in tenths, as ModernUO gives them. Resisting
+    // Spells has no catalog skill yet (RFC-0046), so only the other two are kept.
     let made =
         |hits, str_val, dex_val, int_val, [min, max]: [u16; 2], skills: [u16; 3]| CreatureStats {
             hits,
@@ -45,11 +45,7 @@ pub(crate) fn default_creatures() -> Vec<CreatureSpawn> {
                 int_val,
             },
             damage: DamageRange { min, max },
-            skills: vec![
-                (MAGIC_RESIST, skills[0]),
-                (TACTICS, skills[1]),
-                (WRESTLING, skills[2]),
-            ],
+            skills: vec![(WRESTLING, skills[2]), (TACTICS, skills[1])],
         };
     vec![
         rule(

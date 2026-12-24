@@ -574,7 +574,8 @@ impl StatLocks {
     }
 }
 
-/// A mobile's sparse skills map, keyed by zero-based `u16` skill id (RFC-0046).
+/// A mobile's sparse skills map, keyed by `u16` catalog id (RFC-0046: `data/skills.toml`, read
+/// by `uo-world`, which refuses commands for an id the catalog does not hold).
 ///
 /// Default entries (`0.0`, `Up`, no peak or timestamp) are omitted so RAM and SQLite size
 /// scale with what a mobile actually trained rather than the catalog size.
@@ -595,6 +596,17 @@ impl Skills {
         } else {
             self.0.insert(skill, value);
         }
+    }
+
+    /// The base value of `skill`, in tenths.
+    #[must_use]
+    pub fn base(&self, skill: u16) -> u16 {
+        self.get(skill).base
+    }
+
+    /// The skills kept, by ascending id: every one that is not the default.
+    pub fn iter(&self) -> impl Iterator<Item = (u16, SkillValue)> + '_ {
+        self.0.iter().map(|(&skill, &value)| (skill, value))
     }
 
     /// Sets only the base value of `skill`, preserving lock and decay metadata.
@@ -828,7 +840,8 @@ pub struct CreatureStats {
     pub stats: Stats,
     /// The damage of its blows.
     pub damage: DamageRange,
-    /// Base values in tenths by zero-based skill id, sorted by id; skills left out are `0.0`.
+    /// Base values in tenths by catalog skill id (RFC-0046), sorted by id; skills left out are
+    /// `0.0`.
     pub skills: Vec<(u16, u16)>,
 }
 
