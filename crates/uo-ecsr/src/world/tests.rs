@@ -1307,3 +1307,64 @@ fn physical_claims_lifecycle_inspection_custody_and_destruction() {
     }
     assert_eq!(replayed.snapshot(), snap);
 }
+
+/// Only a mobile walks: an item is refused before anything of it changes.
+#[test]
+fn an_item_told_to_walk_stays_where_it_is() {
+    let mut w = EcsrWorld::new();
+    let at = Point3D::new(10, 10, 0);
+    let relic = w.spawn_item("relic", None, None).expect("relic");
+    w.place_item_on_ground(relic, Facet::Felucca, at)
+        .expect("on the ground");
+    w.set_fact_recording(true);
+    let before = w.snapshot();
+    for direction in [Direction::North, Direction::East] {
+        assert_eq!(
+            w.move_mobile(relic, direction, false),
+            Err(EcsrError::NotAMobile(relic))
+        );
+    }
+    assert_eq!(w.snapshot(), before);
+    assert_eq!(w.drain_facts(), []);
+}
+
+/// The replay and restore tests compare worlds by `query_view`: it tells two worlds apart when
+/// an item has another name, hue or body in one of them, wherever the item is.
+#[test]
+fn query_view_tells_an_items_name_hue_and_body() {
+    let mut w = EcsrWorld::new();
+    let at = Point3D::new(10, 10, 0);
+    let ann = w
+        .spawn_mobile("Ann", Some("Human"), Facet::Felucca, at, None)
+        .expect("ann");
+    let bag = w.spawn_item("bag", None, None).expect("bag");
+    let [nowhere, lying, inside, worn, held] =
+        [(); 5].map(|()| w.spawn_item("relic", None, None).expect("relic"));
+    w.place_item_on_ground(lying, Facet::Felucca, at)
+        .expect("lying");
+    w.put_in_container(inside, bag).expect("inside");
+    w.equip_item(worn, ann, Layer::Ring).expect("worn");
+    w.place_item_on_ground(held, Facet::Felucca, at)
+        .expect("held");
+    w.lift_item(ann, held).expect("held");
+    let (snapshot, view) = (w.snapshot(), w.query_view());
+    let other = [
+        SnapshotComponent::Name(Name("other".to_string())),
+        SnapshotComponent::Hue(Hue(77)),
+        SnapshotComponent::Body(Body(0x1234)),
+    ];
+    for item in [nowhere, lying, inside, worn, held] {
+        for component in &other {
+            let mut changed = snapshot.clone();
+            let entity = changed
+                .entities
+                .iter_mut()
+                .find(|entity| entity.serial == item)
+                .expect("the item is saved");
+            entity.components.retain(|c| c.kind() != component.kind());
+            entity.components.push(component.clone());
+            let changed = EcsrWorld::from_snapshot(&changed).expect("restore");
+            assert_ne!(changed.query_view(), view, "{item} with {component:?}");
+        }
+    }
+}
