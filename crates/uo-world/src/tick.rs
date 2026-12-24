@@ -285,6 +285,10 @@ impl ShardState {
                 }
                 _ => (Vec::new(), Vec::new()),
             };
+            let returning = match &command {
+                GameCommand::ExpelFloor { facet, .. } => self.explorers_inside(*facet),
+                _ => Vec::new(),
+            };
             let closing = match &command {
                 GameCommand::ExpelFloor {
                     facet,
@@ -318,6 +322,7 @@ impl ShardState {
                 if let Some((floor, facet, to)) = closing {
                     self.cast_out_pets(floor, facet, to).await;
                 }
+                self.welcome_back(returning).await;
             }
         }
     }

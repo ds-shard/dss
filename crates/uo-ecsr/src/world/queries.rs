@@ -16,8 +16,8 @@
 
 use crate::components::{
     AbsorbedEssence, Body, ChronicleEntry, ClaimRecord, Collective, ContainedIn, ControlledBy,
-    Creature, Crisis, Downed, EquipSlot, EquippedBy, EssenceDrop, FloorRule, GrappledBy, HeldBy,
-    ItemTag, LabyrinthCycle, MaterialState, Mind, MirrorSpirit, MobileTag, NarrowPassage,
+    Creature, Crisis, Downed, Epitaph, EquipSlot, EquippedBy, EssenceDrop, FloorRule, GrappledBy,
+    HeldBy, ItemTag, LabyrinthCycle, MaterialState, Mind, MirrorSpirit, MobileTag, NarrowPassage,
     PlayerCharacter, Poisoned, PortalGate, Position, SerialComponent, Targeting, TerrainMark,
     Vitals,
 };
@@ -98,6 +98,8 @@ pub(crate) struct CachedQueries {
     pub(crate) mirror_spirits: Each<MirrorSpirit>,
     /// Claim documents (RFC-0006 B2).
     pub(crate) claim_records: Each<ClaimRecord>,
+    /// What is left of explorers dead for good (RFC-0033 §6.3).
+    pub(crate) epitaphs: Each<Epitaph>,
     /// Chronicle entries (RFC-0018).
     pub(crate) chronicle_entries: Each<ChronicleEntry>,
     /// Entities with dynamic material state (RFC-0006 B1): the chemistry step.
@@ -155,6 +157,7 @@ impl CachedQueries {
             crises: world.query().set_cached().build(),
             mirror_spirits: world.query().set_cached().build(),
             claim_records: world.query().set_cached().build(),
+            epitaphs: world.query().set_cached().build(),
             chronicle_entries: world.query().set_cached().build(),
             active_chemistry: world.query().set_cached().build(),
             terrain_marks: world.query().set_cached().build(),
