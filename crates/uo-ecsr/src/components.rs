@@ -194,6 +194,12 @@ pub const fn mount_item(body: u16) -> Option<u16> {
 #[derive(Component, Debug, Default, Clone, Copy)]
 pub struct RiddenBy;
 
+/// Exclusive keeping relationship: `(Pet, StabledBy, Keeper)` marks a pet in the stable of a
+/// stablemaster (RFC-0032 §5). It keeps its master, and leaves the spatial grid like a ridden
+/// mount.
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct StabledBy;
+
 /// Exclusive holding relationship: `(Held, GrappledBy, Grappler)` marks a mobile another one
 /// holds where it stands (RFC-0041 §3).
 #[derive(Component, Debug, Default, Clone, Copy)]

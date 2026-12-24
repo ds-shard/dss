@@ -1,0 +1,384 @@
+//! Stables, pets' names and packs open to the party (RFC-0032 §5 to §7).
+
+use super::portals::{ANN, BOB, plaza, run, sent};
+use super::rescue::{joins, lifts, picks, sends, to};
+use super::*;
+use crate::command::CommandRules;
+use crate::npcs::{self, NpcRole, NpcSpawn, default_outfit};
+use crate::replay::replay;
+use crate::taming::MAX_FOLLOWERS;
+use uo_protocol::RenameRequest;
+
+const FEE: u16 = 2;
+
+/// Ann with a pack horse she tamed and ten magic stones, Bob, and Hugo the stablemaster.
+struct Yard {
+    state: ShardState,
+    rx: mpsc::Receiver<NetCommand>,
+    ann: Serial,
+    bob: Serial,
+    horse: Serial,
+    stones: Serial,
+}
+
+fn animal(state: &mut ShardState, name: &str, body: u16) -> Result<Serial, String> {
+    let (facet, at) = state.config.spawn;
+    let spawn = GameCommand::SpawnCreature {
+        name: name.to_string(),
+        body,
+        hue: 0,
+        facet,
+        at,
+        home: at,
+        range: 0,
+        temper: Temper::Calm,
+        stats: None,
+    };
+    run(state, spawn)?.ok_or_else(|| name.to_string())
+}
+
+async fn yard() -> Result<Yard, String> {
+    let (mut state, rx, ann, bob) = plaza().await?;
+    let (facet, at) = state.config.spawn;
+    state.config.npcs = vec![NpcSpawn {
+        name: "Hugo the stablemaster".to_string(),
+        role: Some(NpcRole::Stablemaster),
+        body: 0x0190,
+        hue: 0x83EA,
+        facet,
+        home: Point3D::new(at.x, at.y + 2, at.z),
+        range: 0,
+        outfit: default_outfit(0x0190),
+        sells: Vec::new(),
+        buys: Vec::new(),
+    }];
+    for spawn in npcs::spawn_commands(&state.world, None, &state.config.npcs) {
+        run(&mut state, spawn)?;
+    }
+    for mobile in [ann, bob] {
+        state.ensure_backpack(mobile);
+    }
+    let horse = animal(&mut state, "a pack horse", 0x0123)?;
+    let tame = GameCommand::Tame {
+        tamer: ann,
+        creature: horse,
+    };
+    run(&mut state, tame)?;
+    let stone = GameCommand::DefineMagicStone {
+        item_type: "MagicStone9".to_string(),
+        name: "magic stone".to_string(),
+        graphic: 0x1F19,
+        hue: 0,
+        weight: 1,
+        grade: 9,
+    };
+    run(&mut state, stone)?;
+    let (pack, _) = state.backpack_of(ann).ok_or("a backpack")?;
+    let stones = GameCommand::SpawnItemIn {
+        item_type: "MagicStone9".to_string(),
+        container: pack,
+        at: Point3D::new(60, 80, 0),
+        amount: 10,
+        hue: None,
+    };
+    let stones = run(&mut state, stones)?.ok_or("stones")?;
+    Ok(Yard {
+        state,
+        rx,
+        ann,
+        bob,
+        horse,
+        stones,
+    })
+}
+
+fn texts(packets: &[ServerPacket]) -> Vec<String> {
+    let said = packets.iter().filter_map(|packet| match packet {
+        ServerPacket::UnicodeMessage { text, .. } => Some(text.clone()),
+        _ => None,
+    });
+    said.collect()
+}
+
+impl Yard {
+    /// What Ann's client is sent when she says `text` by the stablemaster.
+    async fn says(&mut self, text: &str) -> Vec<ServerPacket> {
+        sent(&mut self.rx);
+        self.state.hear_stablemaster(ANN, self.ann, text).await;
+        to(ANN, &sent(&mut self.rx))
+    }
+
+    /// What the stablemaster answers when Ann says "stable" and picks `pet`.
+    async fn stables(&mut self, pet: Serial) -> Result<String, String> {
+        let asked = texts(&self.says("I would stable my horse").await);
+        assert_eq!(asked, ["Which animal wouldst thou like to stable here?"]);
+        picks(&mut self.state, ANN, pet).await;
+        let answer = texts(&to(ANN, &sent(&mut self.rx)));
+        answer.first().cloned().ok_or_else(|| "no answer".into())
+    }
+
+    fn stones_left(&self) -> Result<u16, String> {
+        let stack = self.state.world.item_stack(self.stones);
+        stack.map(|stack| stack.amount).map_err(|e| e.to_string())
+    }
+}
+
+const STABLED: &str =
+    "Very well, thy pet is stabled. Thou mayst recover it by saying 'claim' to me.";
+
+/// The issue's own story: a pack horse is named, loaded and unloaded, kept in the stable over a
+/// restart and taken back.
+#[tokio::test]
+async fn a_pack_horse_waits_in_the_stable_over_a_restart() -> Result<(), String> {
+    let mut yard = yard().await?;
+    let (ann, horse) = (yard.ann, yard.horse);
+    let (facet, at) = yard.state.config.spawn;
+    let call = |name: &str| {
+        ClientPacket::RenameRequest(RenameRequest {
+            serial: horse,
+            name: name.to_string(),
+        })
+    };
+    sends(&mut yard.state, ANN, call("Biscuit")).await;
+    let named = |state: &ShardState| state.world.entity_name(horse);
+    assert_eq!(named(&yard.state).as_deref(), Some("Biscuit"));
+
+    // Nothing is left in a stable in its pack.
+    let pack = yard.state.pack_of(horse).ok_or("the horse's pack")?;
+    let load = |container| GameCommand::DropItem {
+        mobile: ann,
+        item: yard.stones,
+        target: uo_ecsr::DropTarget::Container {
+            container,
+            pos: None,
+        },
+    };
+    let lift = GameCommand::LiftItem {
+        mobile: ann,
+        item: yard.stones,
+        amount: None,
+    };
+    let (into, back) = (load(pack), {
+        let (own, _) = yard.state.backpack_of(ann).ok_or("a backpack")?;
+        load(own)
+    });
+    run(&mut yard.state, lift.clone())?;
+    run(&mut yard.state, into)?;
+    assert_eq!(yard.stables(horse).await?, "You need to unload your pet.");
+    run(&mut yard.state, lift)?;
+    run(&mut yard.state, back)?;
+
+    assert_eq!(yard.stables(horse).await?, STABLED);
+    assert_eq!(yard.stones_left()?, 10 - FEE);
+    assert!(yard.state.world.stabled_by(horse).is_some());
+    assert_eq!(yard.stables(horse).await?, "Bring it here first.");
+    assert_eq!(yard.stones_left()?, 10 - FEE, "nobody pays twice");
+    yard.state.run_tick(0.05).await;
+
+    // The log rebuilds the same world.
+    let db = yard.state.db.as_ref().ok_or("a database")?;
+    let source = db.load_replay().map_err(|e| e.to_string())?;
+    let rules = CommandRules {
+        terrain: None,
+        spawn: yard.state.config.spawn,
+        tick: 0,
+    };
+    let (report, world) = replay(&source.ok_or("a checkpoint")?, rules)?;
+    assert_eq!(report.divergence, None, "{report}");
+    assert_eq!(world.snapshot(), yard.state.world.snapshot());
+
+    // The shard stops and comes back.
+    let mut db = yard.state.db.take().ok_or("a database")?;
+    let recovery = db.load_recovery().map_err(|e| e.to_string())?;
+    let (world, tick) =
+        build_world(Some(&mut db), recovery.as_ref(), None).map_err(|e| e.to_string())?;
+    let (tx, rx) = mpsc::channel(65_536);
+    let config = yard.state.config.clone();
+    let mut state = ShardState::new(
+        config,
+        SocketAddr::from(([127, 0, 0, 1], 2593)),
+        Ipv4Addr::LOCALHOST,
+        tx,
+        Persistence {
+            db: Some(db),
+            world,
+            tick,
+        },
+    );
+    run(&mut state, GameCommand::LogIn { mobile: ann })?;
+    state.sessions.entry(ANN).or_default().account = Some(ANN.0);
+    state.session_to_serial.insert(ANN, ann);
+    state.serial_to_session.insert(ann, ANN);
+    (yard.state, yard.rx) = (state, rx);
+    assert!(!yard.state.world.grid().contains(horse), "still in there");
+
+    let step = GameCommand::Teleport {
+        mobile: ann,
+        facet,
+        to: Point3D::new(at.x + 1, at.y, at.z),
+    };
+    run(&mut yard.state, step)?;
+    let shown = yard.says("claim").await;
+    assert_eq!(texts(&shown), ["Here you go... and good day to you!"]);
+    assert!(
+        shown
+            .iter()
+            .any(|packet| matches!(packet, ServerPacket::MobileIncoming { serial, .. } if *serial == horse)),
+        "Ann sees it come out"
+    );
+    let it = yard.state.world.mobile_snapshot(horse);
+    let it = it.map_err(|e| e.to_string())?;
+    assert_eq!((it.name.as_str(), it.pos.x), ("Biscuit", at.x + 1));
+    assert_eq!(yard.stones_left()?, 10 - FEE, "claiming is free");
+    let none = texts(&yard.says("claim").await);
+    assert_eq!(
+        none,
+        ["But I have no animals stabled with me at the moment!"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stablemaster_keeps_only_ones_own_living_animals_and_only_so_many() -> Result<(), String>
+{
+    let mut yard = yard().await?;
+    let (ann, bob, horse) = (yard.ann, yard.bob, yard.horse);
+    let price = "I keep an animal for 2 magic stones, however long. Say \"stable\" to leave one \
+                 and \"claim\" to take thine back.";
+    assert_eq!(texts(&yard.says("How much to stable it?").await), [price]);
+    assert!(yard.says("a constable").await.is_empty());
+
+    let rabbit = animal(&mut yard.state, "a rabbit", 0x00CD)?;
+    let no_inn = "HA HA HA! Sorry, I am not an inn.";
+    assert_eq!(yard.stables(bob).await?, no_inn);
+    assert_eq!(yard.stables(rabbit).await?, "You can't stable that!");
+    let tame = |tamer, creature| GameCommand::Tame { tamer, creature };
+    run(&mut yard.state, tame(bob, rabbit))?;
+    assert_eq!(yard.stables(rabbit).await?, "You do not own that pet!");
+    let fight = |target| GameCommand::Attack {
+        mobile: horse,
+        target,
+    };
+    run(&mut yard.state, fight(Some(rabbit)))?;
+    let busy = "I'm sorry. Your pet seems to be busy.";
+    assert_eq!(yard.stables(horse).await?, busy);
+    run(&mut yard.state, fight(None))?;
+    assert_eq!(yard.stones_left()?, 10, "and none of it cost anything");
+
+    // Someone who never learned the animal skills has two stalls.
+    let mut herd = Vec::new();
+    for _ in 0..3 {
+        let llama = animal(&mut yard.state, "a pack llama", 0x0124)?;
+        run(&mut yard.state, tame(ann, llama))?;
+        herd.push(llama);
+    }
+    assert_eq!(yard.stables(herd[0]).await?, STABLED);
+    assert_eq!(yard.stables(herd[1]).await?, STABLED);
+    let full = "You have too many pets in the stables!";
+    assert_eq!(yard.stables(herd[2]).await?, full);
+
+    // What is in a stable follows nobody, so she can lead others meanwhile, and then not all.
+    while yard.state.world.followers_of(ann).len() < MAX_FOLLOWERS - 1 {
+        let hen = animal(&mut yard.state, "a chicken", 0x00D0)?;
+        run(&mut yard.state, tame(ann, hen))?;
+    }
+    let other = texts(&yard.says("claim Dusk").await);
+    assert_eq!(other, ["I keep no animal of thine by that name."]);
+    let claimed = texts(&yard.says("Claim pack llama").await);
+    assert_eq!(
+        claimed,
+        [
+            "a pack llama remained in the stables because you have too many followers.",
+            "Here you go... and good day to you!"
+        ]
+    );
+    assert_eq!(yard.state.world.stabled_pets_of(ann), [herd[1]]);
+    Ok(())
+}
+
+/// Only its master names a pet, by a few letters; whoever sees it is sent the new name, and only
+/// its master's health bar can be typed in.
+#[tokio::test]
+async fn a_pet_is_named_by_its_master_and_everyone_sees_it() -> Result<(), String> {
+    let mut yard = yard().await?;
+    let horse = yard.horse;
+    let call = |name: &str| {
+        ClientPacket::RenameRequest(RenameRequest {
+            serial: horse,
+            name: name.to_string(),
+        })
+    };
+    let name = |state: &ShardState| state.world.entity_name(horse).unwrap_or_default();
+    sends(&mut yard.state, BOB, call("Mine")).await;
+    assert_eq!(name(&yard.state), "a pack horse");
+    sent(&mut yard.rx);
+
+    let status = |session, packets: &[(SessionId, ServerPacket)]| {
+        to(session, packets).iter().find_map(|packet| match packet {
+            ServerPacket::MobileStatus {
+                serial,
+                name,
+                can_rename,
+                ..
+            } if *serial == horse => Some((name.clone(), *can_rename)),
+            _ => None,
+        })
+    };
+    sends(&mut yard.state, ANN, call("Bis cuit 9")).await;
+    let packets = sent(&mut yard.rx);
+    let refused = "That name is unacceptable: a pet's is 1 to 16 letters.";
+    assert_eq!(texts(&to(ANN, &packets)), [refused]);
+    let old = Some(("a pack horse".to_string(), true));
+    assert_eq!(status(ANN, &packets), old, "her bar shows the old name");
+
+    sends(&mut yard.state, ANN, call(" Biscuit ")).await;
+    let packets = sent(&mut yard.rx);
+    let told = "Pet a pack horse renamed to Biscuit.";
+    assert_eq!(texts(&to(ANN, &packets)), [told]);
+    let named = |mine| Some(("Biscuit".to_string(), mine));
+    assert_eq!(status(ANN, &packets), named(true));
+    assert_eq!(status(BOB, &packets), named(false));
+
+    // It answers to it.
+    let ann = yard.ann;
+    assert_eq!(yard.state.pets_hearing(ann, Some("biscuit")), [horse]);
+    let (facet, at) = yard.state.config.spawn;
+    let away = GameCommand::Teleport {
+        mobile: ann,
+        facet,
+        to: Point3D::new(at.x + 13, at.y, at.z),
+    };
+    run(&mut yard.state, away)?;
+    sends(&mut yard.state, ANN, call("Far")).await;
+    assert_eq!(name(&yard.state), "Biscuit", "too far to be heard");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_pack_is_open_to_its_masters_party() -> Result<(), String> {
+    let mut yard = yard().await?;
+    let (ann, bob, horse) = (yard.ann, yard.bob, yard.horse);
+    let pack = yard.state.pack_of(horse).ok_or("a pack")?;
+    let bread = trade::put_in(&mut yard.state, pack, "Bread", 0x103B, 9)?;
+    let holds = |state: &ShardState| state.world.held_item(bob).is_some();
+
+    lifts(&mut yard.state, BOB, bread).await;
+    assert!(!holds(&yard.state), "Bob is nobody to the horse");
+    joins(&mut yard.state, ann, BOB, bob).await;
+    sent(&mut yard.rx);
+    yard.state.handle_double_click(BOB, horse, false).await;
+    let opened = to(BOB, &sent(&mut yard.rx));
+    assert!(opened.iter().any(
+        |packet| matches!(packet, ServerPacket::OpenContainer { serial, .. } if *serial == pack)
+    ));
+    lifts(&mut yard.state, BOB, bread).await;
+    assert!(holds(&yard.state), "one of the party helps himself");
+    assert!(!yard.state.law.is_criminal(bob, yard.state.tick));
+    run(&mut yard.state, GameCommand::ReturnHeldItem { mobile: bob })?;
+
+    let leave = ClientPacket::Party(PartyRequest::Remove(bob));
+    sends(&mut yard.state, BOB, leave).await;
+    lifts(&mut yard.state, BOB, bread).await;
+    assert!(!holds(&yard.state), "and no longer once he leaves it");
+    Ok(())
+}

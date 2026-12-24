@@ -81,6 +81,7 @@ pub mod skills_catalog;
 mod sky;
 mod smelting;
 mod speech;
+mod stables;
 mod stacks;
 mod state;
 mod status;

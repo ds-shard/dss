@@ -263,7 +263,8 @@ fn rafdonia_plays_explorers_with_portals_and_its_townsfolk() {
             Some(NpcRole::Priest),
             Some(NpcRole::Innkeeper),
             Some(NpcRole::TaxCollector),
-            Some(NpcRole::Blacksmith)
+            Some(NpcRole::Blacksmith),
+            Some(NpcRole::Stablemaster)
         ]
     );
 }

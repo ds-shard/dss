@@ -1,0 +1,416 @@
+//! Tests of the commands.
+
+use super::*;
+
+#[test]
+fn actor_is_the_mobile_that_acts() {
+    let mobile = Serial::new(7);
+    assert_eq!(
+        GameCommand::EnterWorld {
+            name: "Ann".to_string()
+        }
+        .actor(),
+        None
+    );
+    assert_eq!(
+        GameCommand::SpawnCreature {
+            name: "a rabbit".to_string(),
+            body: 0x00CD,
+            hue: 0,
+            facet: Facet::Felucca,
+            at: Point3D::new(1, 2, 0),
+            home: Point3D::new(1, 2, 0),
+            range: 4,
+            temper: Temper::Timid,
+            stats: None,
+        }
+        .actor(),
+        None
+    );
+    assert_eq!(GameCommand::LeaveWorld { mobile }.actor(), Some(mobile));
+    assert_eq!(
+        GameCommand::DeleteCharacter { mobile }.actor(),
+        Some(mobile)
+    );
+    assert_eq!(
+        GameCommand::Move {
+            mobile,
+            direction: Direction::East,
+            running: true
+        }
+        .actor(),
+        Some(mobile)
+    );
+    assert_eq!(
+        GameCommand::PerformAction {
+            actor: mobile,
+            action: PhysicalAction::Scrutinize {
+                target: Serial::new(9),
+            },
+        }
+        .actor(),
+        Some(mobile)
+    );
+    assert_eq!(
+        GameCommand::SetWarMode {
+            mobile,
+            war_mode: true
+        }
+        .actor(),
+        Some(mobile)
+    );
+    assert_eq!(
+        GameCommand::Attack {
+            mobile,
+            target: None
+        }
+        .actor(),
+        Some(mobile)
+    );
+    assert_eq!(
+        GameCommand::Strike {
+            attacker: mobile,
+            defender: Serial::new(8),
+            damage: 3
+        }
+        .actor(),
+        Some(mobile)
+    );
+    assert_eq!(GameCommand::Resurrect { mobile }.actor(), Some(mobile));
+    assert_eq!(
+        GameCommand::Regenerate {
+            mobile,
+            hits: 1,
+            stam: 1,
+            mana: 0,
+        }
+        .actor(),
+        Some(mobile)
+    );
+    assert_eq!(GameCommand::Tire { mobile, stam: 5 }.actor(), Some(mobile));
+    assert_eq!(
+        GameCommand::ConsumeItem {
+            mobile,
+            item: Serial::new(0x4000_0001),
+        }
+        .actor(),
+        Some(mobile)
+    );
+    assert_eq!(
+        GameCommand::Restore {
+            actor: mobile,
+            patient: Serial::new(8),
+            hits: 5,
+            stam: 0,
+            mana: 0,
+        }
+        .actor(),
+        Some(mobile)
+    );
+    assert_eq!(
+        GameCommand::Eat {
+            mobile,
+            item: Serial::new(0x4000_0001),
+            fill: 3,
+            stam: 7,
+        }
+        .actor(),
+        Some(mobile)
+    );
+    assert_eq!(GameCommand::GrowHungry { mobile }.actor(), Some(mobile));
+    let biter = Serial::new(9);
+    for (command, actor) in [
+        (
+            GameCommand::KnockoutMobile {
+                mobile,
+                attacker: Some(biter),
+                wake_tick: 900,
+            },
+            mobile,
+        ),
+        (
+            GameCommand::ReviveDowned {
+                mobile,
+                rescuer: biter,
+            },
+            biter,
+        ),
+        (
+            GameCommand::ExecuteDowned {
+                attacker: biter,
+                victim: mobile,
+            },
+            biter,
+        ),
+        (
+            GameCommand::RecoverKnockoutCharge {
+                mobile,
+                cost_stones: 0,
+                paid: Vec::new(),
+            },
+            mobile,
+        ),
+        (
+            GameCommand::RecordFirstKill {
+                explorer: mobile,
+                species_prefab: "Goblin".to_string(),
+                xp_awarded: 50,
+            },
+            mobile,
+        ),
+        (GameCommand::EnlistExplorer { mobile }, mobile),
+        (
+            GameCommand::DrinkMiasmaAntidote {
+                mobile,
+                item: Serial::new(0x4000_0001),
+                until_tick: 6_000,
+            },
+            mobile,
+        ),
+        (
+            GameCommand::RestoreSoulPower {
+                explorer: mobile,
+                amount: 10,
+            },
+            mobile,
+        ),
+        (
+            GameCommand::CountSpeciesKill {
+                explorer: mobile,
+                species_prefab: "Goblin".to_string(),
+            },
+            mobile,
+        ),
+        (
+            GameCommand::AwardAchievement {
+                explorer: mobile,
+                achievement_id: 3,
+                xp_awarded: 100,
+            },
+            mobile,
+        ),
+        (
+            GameCommand::EnterPortal {
+                mobile,
+                portal: biter,
+                dest_pos: Point3D::new(1, 1, 0),
+            },
+            mobile,
+        ),
+        (
+            GameCommand::AbsorbEssence {
+                explorer: mobile,
+                essence: biter,
+            },
+            mobile,
+        ),
+        (
+            GameCommand::AdvanceEssenceTaming {
+                explorer: mobile,
+                essence: biter,
+                delta: 5,
+            },
+            mobile,
+        ),
+        (
+            GameCommand::RemoveEssence {
+                explorer: mobile,
+                essence: biter,
+                temple_fee: 40,
+                paid: Vec::new(),
+            },
+            mobile,
+        ),
+        (
+            GameCommand::CastEssenceActive {
+                explorer: mobile,
+                essence: biter,
+                active_slot: 0,
+                target: Some(biter),
+                taming_delta: 50,
+            },
+            mobile,
+        ),
+        (
+            GameCommand::InspectFragmentStone {
+                mobile,
+                stone: biter,
+                target_tick: 10,
+                radius: 6,
+            },
+            mobile,
+        ),
+    ] {
+        assert_eq!(command.actor(), Some(actor), "{command:?}");
+    }
+    for command in [
+        GameCommand::StartLabyrinthCycle {
+            cycle_id: 1,
+            plaza: Facet::Felucca,
+            blue_at: Point3D::new(1, 1, 0),
+            red_at: Point3D::new(2, 1, 0),
+            floor1_seed: 0,
+        },
+        GameCommand::SetPortalState {
+            portal: biter,
+            open: true,
+        },
+        GameCommand::StandDescent {
+            at: Point3D::new(1, 1, 0),
+        },
+        GameCommand::ExpelFloor {
+            facet: Facet::Trammel,
+            to_facet: Facet::Felucca,
+            to_pos: Point3D::new(1, 1, 0),
+        },
+        GameCommand::DefineMagicStone {
+            item_type: "MagicStone".to_string(),
+            name: "magic stone".to_string(),
+            graphic: 0x0F10,
+            hue: 0,
+            weight: 0,
+            grade: 9,
+        },
+        GameCommand::FadeEssence { essence: biter },
+    ] {
+        assert_eq!(command.actor(), None, "the shard's clock: {command:?}");
+    }
+    assert_eq!(
+        GameCommand::Poison {
+            actor: biter,
+            mobile,
+            level: 1
+        }
+        .actor(),
+        Some(biter)
+    );
+    assert_eq!(
+        GameCommand::PoisonDamage {
+            mobile,
+            damage: 4,
+            source: Some(biter)
+        }
+        .actor(),
+        Some(mobile)
+    );
+    assert_eq!(
+        GameCommand::CurePoison {
+            actor: biter,
+            mobile
+        }
+        .actor(),
+        Some(biter)
+    );
+    assert_eq!(
+        GameCommand::Hide {
+            mobile,
+            stealth_steps: 0
+        }
+        .actor(),
+        Some(mobile)
+    );
+    assert_eq!(GameCommand::Reveal { mobile }.actor(), Some(mobile));
+    assert_eq!(
+        GameCommand::Tame {
+            tamer: mobile,
+            creature: Serial::new(8)
+        }
+        .actor(),
+        Some(mobile)
+    );
+    assert_eq!(
+        GameCommand::OrderPet {
+            master: mobile,
+            pet: Serial::new(8),
+            order: PetOrder::Stay
+        }
+        .actor(),
+        Some(mobile)
+    );
+    assert_eq!(
+        GameCommand::ReleasePet {
+            master: mobile,
+            pet: Serial::new(8)
+        }
+        .actor(),
+        Some(mobile)
+    );
+    assert_eq!(
+        GameCommand::Mount {
+            rider: mobile,
+            mount: Serial::new(8)
+        }
+        .actor(),
+        Some(mobile)
+    );
+    assert_eq!(
+        GameCommand::Dismount { rider: mobile }.actor(),
+        Some(mobile)
+    );
+    let pet = Serial::new(0x24);
+    for named in [
+        GameCommand::StablePet {
+            master: mobile,
+            pet,
+            keeper: Serial::new(0x30),
+            cost_stones: 2,
+            paid: Vec::new(),
+        },
+        GameCommand::ClaimPet {
+            master: mobile,
+            pet,
+        },
+        GameCommand::RenamePet {
+            master: mobile,
+            pet,
+            name: "Biscuit".to_string(),
+        },
+    ] {
+        assert_eq!(named.actor(), Some(mobile));
+    }
+    assert_eq!(
+        GameCommand::GainSkill {
+            mobile,
+            skill: 43,
+            amount: 1,
+            lower: false
+        }
+        .actor(),
+        Some(mobile)
+    );
+    assert_eq!(
+        GameCommand::GainStat {
+            mobile,
+            stat: Stat::Str,
+            atrophy: false
+        }
+        .actor(),
+        Some(mobile)
+    );
+    assert_eq!(
+        GameCommand::DecayCorpse {
+            item: Serial::new(0x4000_0001)
+        }
+        .actor(),
+        None
+    );
+    assert_eq!(
+        GameCommand::SpawnItemIn {
+            item_type: "GoldCoin".to_string(),
+            container: Serial::new(0x4000_0001),
+            at: Point3D::new(40, 90, 0),
+            amount: 12,
+            hue: None,
+        }
+        .actor(),
+        None
+    );
+}
+
+#[test]
+fn rejection_codes_round_trip() {
+    for rejection in CommandRejection::ALL {
+        assert_eq!(CommandRejection::parse(rejection.as_str()), Some(rejection));
+    }
+    assert_eq!(CommandRejection::parse("ok"), None);
+}

@@ -121,9 +121,7 @@ impl EcsrWorld {
         if self.controlled_by(pet).is_none() {
             return Err(EcsrError::NotAPet(pet));
         }
-        if self.ridden_by(pet).is_some() {
-            return Err(EcsrError::AlreadyMounted(pet));
-        }
+        self.require_out(pet)?;
         self.set_combatant(pet, None)?;
         self.unrelate_all(pet, id, RelationKind::ControlledBy);
         self.remove_component(pet, id, ComponentKind::PetOrder);
@@ -172,9 +170,7 @@ impl EcsrWorld {
         if self.dead(pet).is_some() {
             return Err(EcsrError::Dead(pet));
         }
-        if self.ridden_by(pet).is_some() {
-            return Err(EcsrError::AlreadyMounted(pet));
-        }
+        self.require_out(pet)?;
         match order {
             PetOrder::Attack(target) => {
                 if target == master {
@@ -249,9 +245,10 @@ impl EcsrWorld {
                 return Err(EcsrError::Dead(side));
             }
         }
-        if self.ridden_by(mount).is_some() || self.ridden_by(rider).is_some() {
+        if self.ridden_by(rider).is_some() {
             return Err(EcsrError::AlreadyMounted(mount));
         }
+        self.require_out(mount)?;
         if self.mount_of(rider).is_some()
             || self
                 .equipped_items(rider)?
