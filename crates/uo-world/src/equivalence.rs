@@ -12,11 +12,12 @@
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddr};
 
+use crate::skills_catalog::SkillCatalog;
 use tokio::sync::mpsc;
 use uo_db::WorldDb;
 use uo_ecsr::{CreatureStats, DamageRange, EcsrWorld, GameCommand, Stats, Temper, WorldSnapshot};
 use uo_net::SessionId;
-use uo_types::{Direction, Facet, Point3D, Serial, SkillLock, Stat, skill_ids};
+use uo_types::{Direction, Facet, Point3D, Serial, SkillLock, Stat};
 
 use crate::command::CommandRules;
 use crate::{
@@ -194,21 +195,39 @@ async fn act(state: &mut ShardState, rng: &mut Rng, cast: &mut Cast) {
             },
             None => return,
         },
+        8 if rng.below(3) == 0 => match rng.pick(&cast.characters) {
+            Some(mobile) => {
+                let count = u64::try_from(SkillCatalog::embedded().skills().len()).unwrap_or(262);
+                GameCommand::GainSkill {
+                    mobile,
+                    skill: u16::try_from(rng.below(count + 1)).unwrap_or(0),
+                    amount: rng.pick(&[1_u16, 4]).unwrap_or(1),
+                    lower: rng.coin(),
+                }
+            }
+            None => return,
+        },
         8 if rng.coin() => match rng.pick(&cast.characters) {
-            Some(mobile) => GameCommand::GainSkill {
-                mobile,
-                skill: u16::try_from(rng.below(u64::from(skill_ids::CATALOG_LEN) + 1)).unwrap_or(0),
-                amount: rng.pick(&[1_u16, 4]).unwrap_or(1),
-                lower: rng.coin(),
-            },
+            Some(mobile) => {
+                let count = u64::try_from(SkillCatalog::embedded().skills().len()).unwrap_or(262);
+                GameCommand::DecaySkill {
+                    mobile,
+                    skill: u16::try_from(rng.below(count + 1)).unwrap_or(0),
+                    amount: rng.pick(&[1_u16, 5]).unwrap_or(1),
+                    floor: SkillCatalog::embedded().decay_floor_tenths(),
+                }
+            }
             None => return,
         },
         8 => match rng.pick(&cast.characters) {
-            Some(mobile) => GameCommand::SetSkillLock {
-                mobile,
-                skill: u16::try_from(rng.below(u64::from(skill_ids::CATALOG_LEN) + 1)).unwrap_or(0),
-                lock: rng.pick(&SkillLock::ALL).unwrap_or_default(),
-            },
+            Some(mobile) => {
+                let count = u64::try_from(SkillCatalog::embedded().skills().len()).unwrap_or(262);
+                GameCommand::SetSkillLock {
+                    mobile,
+                    skill: u16::try_from(rng.below(count + 1)).unwrap_or(0),
+                    lock: rng.pick(&SkillLock::ALL).unwrap_or_default(),
+                }
+            }
             None => return,
         },
         9 => {

@@ -186,8 +186,7 @@ fn mana_period(world: &EcsrWorld, mobile: Serial) -> u64 {
     let meditation = world
         .skills_of(mobile)
         .ok()
-        .and_then(|skills| skills.get(MEDITATION))
-        .map_or(0, |value| value.base);
+        .map_or(0, |skills| skills.get(MEDITATION).base);
     // Meditation is in tenths of a point.
     let points = (f64::from(int) + f64::from(meditation) / 10.0) * 0.5;
     let seconds = if points <= 0.0 {
@@ -249,7 +248,7 @@ impl ShardState {
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
-    use uo_ecsr::{SkillValue, Skills, Stats, Vitals};
+    use uo_ecsr::{Skills, Stats, Vitals};
     use uo_types::{Facet, Point3D};
 
     fn world_with_one() -> (EcsrWorld, Serial) {
@@ -392,13 +391,7 @@ mod tests {
         // Half of 100 Intelligence is 50 points: about 3 s.
         assert_eq!(mana_period(&world, mobile), 60);
         let mut skills = Skills::default();
-        skills.set(
-            MEDITATION,
-            SkillValue {
-                base: 1000,
-                ..SkillValue::default()
-            },
-        );
+        skills.set_base(MEDITATION, 1000);
         world.set_skills(mobile, skills).expect("skills");
         // (100 + 100) / 2 is 100 points: 1 s.
         assert_eq!(mana_period(&world, mobile), 20);

@@ -915,8 +915,7 @@ mod tests {
                 .world
                 .skills_of(mobile)
                 .ok()
-                .and_then(|skills| skills.get(skill))
-                .map_or(0, |value| value.base)
+                .map_or(0, |skills| skills.get(skill).base)
         };
         assert!(state.world.dead(ann).is_none(), "Ann is still standing");
         assert!(
@@ -1022,10 +1021,7 @@ mod tests {
             })
             .map(|(_, entry)| entry.base)
             .ok_or("a Wrestling update")?;
-        assert_eq!(
-            Some(last),
-            skills.get(crate::gains::WRESTLING).map(|value| value.base)
-        );
+        assert_eq!(last, skills.get(crate::gains::WRESTLING).base);
         Ok(())
     }
 

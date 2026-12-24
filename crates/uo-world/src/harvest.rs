@@ -474,7 +474,8 @@ fn near(me: &MobileSnapshot, facet: Facet, pos: Point3D, range: u16) -> bool {
 impl ShardState {
     /// Defines `item_type` from [`metal_tiers::material_builtin_type`] (as a material prefab
     /// carrying orthogonal [`uo_ecsr::MaterialProps`]), or from [`builtin_type`], crafting's,
-    /// smelting's, alchemy's or the tester's box's built-in types, unless the world already has
+    /// smelting's, alchemy's, the tester's box's, the rift's or the Labyrinth catalog's (monster
+    /// parts) built-in types, unless the world already has
     /// it. Returns whether the type exists now.
     pub(crate) fn ensure_builtin_type(&mut self, item_type: &str) -> bool {
         if self.world.is_spawnable_item(item_type) {
@@ -505,6 +506,7 @@ impl ShardState {
             .or_else(|| crate::fragment::builtin_type(item_type))
             .or_else(|| crate::rift::builtin_type(item_type))
             .or_else(|| crate::lodes::builtin_type(item_type))
+            .or_else(|| crate::catalog::builtin_type(item_type))
         else {
             return false;
         };

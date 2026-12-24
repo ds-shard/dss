@@ -17,6 +17,7 @@ mod filling;
 mod floor1;
 mod floor1_shape;
 mod floor2;
+mod footwork;
 mod fragment;
 mod grapple;
 mod healing;
@@ -48,6 +49,7 @@ mod sky;
 mod stables;
 mod status;
 mod taxes;
+mod threat;
 mod trade;
 mod veins;
 
@@ -661,6 +663,19 @@ fn tiny_terrain_of(
     statics: &[(usize, u64, u8)],
     height: impl Fn(usize, usize) -> u8,
 ) -> Result<Arc<ClientData>, String> {
+    tiny_land(statics, height, |x, y| (x, y) == (11, 10))
+}
+
+/// Flat grass, but nobody can stand on the tiles that `blocked` names. They hide nobody.
+fn walled_terrain(blocked: impl Fn(usize, usize) -> bool) -> Result<Arc<ClientData>, String> {
+    tiny_land(&[], |_, _| 0, blocked)
+}
+
+fn tiny_land(
+    statics: &[(usize, u64, u8)],
+    height: impl Fn(usize, usize) -> u8,
+    blocked: impl Fn(usize, usize) -> bool,
+) -> Result<Arc<ClientData>, String> {
     const W: usize = 64;
     const H: usize = 64;
     // tiledata.mul, 7.0.9.0+ layout: 512 land groups of 32 x 30 bytes, then as many item groups
@@ -691,7 +706,7 @@ fn tiny_terrain_of(
             for cy in 0..8 {
                 for cx in 0..8 {
                     let (x, y) = (bx * 8 + cx, by * 8 + cy);
-                    let id: u16 = if (x, y) == (11, 10) { 1 } else { 3 };
+                    let id: u16 = if blocked(x, y) { 1 } else { 3 };
                     map.extend_from_slice(&id.to_le_bytes());
                     map.push(height(x, y));
                 }

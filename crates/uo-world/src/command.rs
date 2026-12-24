@@ -5,16 +5,19 @@
 //! build (RFC-0008 phase 3). Every world mutation the shard makes outside `progress` goes
 //! through [`execute`].
 
+use std::collections::BTreeSet;
+
 use tracing::warn;
 use uo_data::{ClientData, StepOutcome};
 use uo_ecsr::{
     Body, CharacterLook, ClaimRecord, CommandRejection, Creature, CreatureStats, DropTarget,
-    EcsrWorld, GameCommand, Hue, MindAction, Name, SkillValue, Skills, SnapshotComponent, Temper,
-    Vitals, Weight, WornLook,
+    EcsrWorld, GameCommand, Hue, MindAction, Name, Skills, SnapshotComponent, Temper, Vitals,
+    Weight, WornLook,
 };
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, skill_ids};
 
 use crate::body_scale::melee_reach_of;
+use crate::skills_catalog::SkillCatalog;
 
 /// Maximum age (in simulation ticks) of an `ObservationDigest` before a [`GameCommand::MindAct`]
 /// is rejected as [`CommandRejection::StaleMindCommand`].
@@ -187,19 +190,43 @@ pub(crate) fn execute(
             mobile,
             skill,
             lock,
-        } => world
-            .set_skill_lock(*mobile, *skill, *lock)
-            .map(|()| None)
-            .map_err(|err| failed(command, &err)),
+        } => {
+            if SkillCatalog::embedded().get(*skill).is_none() {
+                return Err(CommandRejection::Failed);
+            }
+            world
+                .set_skill_lock(*mobile, *skill, *lock)
+                .map(|()| None)
+                .map_err(|err| failed(command, &err))
+        }
         GameCommand::GainSkill {
             mobile,
             skill,
             amount,
             lower,
-        } => world
-            .gain_skill(*mobile, *skill, *amount, *lower)
-            .map(|_| None)
-            .map_err(|err| failed(command, &err)),
+        } => {
+            if SkillCatalog::embedded().get(*skill).is_none() {
+                return Err(CommandRejection::Failed);
+            }
+            world
+                .gain_skill(*mobile, *skill, *amount, *lower, rules.tick)
+                .map(|_| None)
+                .map_err(|err| failed(command, &err))
+        }
+        GameCommand::DecaySkill {
+            mobile,
+            skill,
+            amount,
+            floor,
+        } => {
+            if SkillCatalog::embedded().get(*skill).is_none() {
+                return Err(CommandRejection::Failed);
+            }
+            world
+                .decay_skill(*mobile, *skill, *amount, *floor, rules.tick)
+                .map(|_| None)
+                .map_err(|err| failed(command, &err))
+        }
         GameCommand::SetStatLock { mobile, stat, lock } => world
             .set_stat_lock(*mobile, *stat, *lock)
             .map(|()| None)
@@ -1217,7 +1244,7 @@ fn starting_skills(look: &CharacterLook) -> Result<Option<Skills>, String> {
         return Ok(None);
     }
     let mut skills = Skills::default();
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen = BTreeSet::new();
     for &(skill, base) in &look.skills {
         if !seen.insert(skill) {
             return Err(format!("skill {skill} given twice"));
@@ -1229,13 +1256,7 @@ fn starting_skills(look: &CharacterLook) -> Result<Option<Skills>, String> {
         if skill >= skill_ids::CATALOG_LEN {
             return Err(format!("no skill has id {skill}"));
         }
-        skills.set(
-            skill,
-            SkillValue {
-                base,
-                ..SkillValue::default()
-            },
-        );
+        skills.set_base(skill, base);
     }
     Ok(Some(skills))
 }
@@ -1503,13 +1524,7 @@ fn make_creature(
         let mut skills = Skills::default();
         for &(skill, base) in &stats.skills {
             if !skill_ids::is_legacy(skill) {
-                skills.set(
-                    skill,
-                    SkillValue {
-                        base,
-                        ..SkillValue::default()
-                    },
-                );
+                skills.set_base(skill, base);
             }
         }
         world.set_skills(mobile, skills)?;

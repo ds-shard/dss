@@ -311,23 +311,26 @@ struct CharacterLookJson {
     skills: Vec<StartingSkillJson>,
 }
 
-/// How a record names a skill: `"id"`, a catalog id (RFC-0046), or `"skill"`, the zero-based
-/// id of a record of the 58-skill era (RFC-0015). An old id reads back as
+/// How a record names a skill: `"id"`, a catalog id (RFC-0046), or `"skill"`, the classic
+/// zero-based id of a record written before catalog ids (RFC-0015, and the sparse map of #358,
+/// which kept the classic ids). An old id reads back as
 /// [`skill_ids::legacy`], which names no catalog skill: the owner chose to start every
 /// character's skills at zero (2026-12-24), so old records replay without raising any.
-pub(crate) fn skill_keys(skill: u16) -> (Option<u16>, Option<u8>) {
+pub(crate) fn skill_keys(skill: u16) -> (Option<u16>, Option<u16>) {
     if skill_ids::is_legacy(skill) {
-        (None, u8::try_from(skill - skill_ids::LEGACY_BASE).ok())
+        (None, Some(skill - skill_ids::LEGACY_BASE))
     } else {
         (Some(skill), None)
     }
 }
 
 /// The skill a record's `"id"` or `"skill"` names, refusing a record with neither or both.
-pub(crate) fn skill_from_keys(id: Option<u16>, old: Option<u8>) -> Result<u16, String> {
+pub(crate) fn skill_from_keys(id: Option<u16>, old: Option<u16>) -> Result<u16, String> {
     match (id, old) {
         (Some(id), None) => Ok(id),
-        (None, Some(old)) => Ok(skill_ids::legacy(old)),
+        (None, Some(old)) => u8::try_from(old)
+            .map(skill_ids::legacy)
+            .map_err(|_| format!("unknown skill {old}")),
         _ => Err("a skill is named by \"id\" or by \"skill\", and by only one".into()),
     }
 }
@@ -340,7 +343,7 @@ struct StartingSkillJson {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     id: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    skill: Option<u8>,
+    skill: Option<u16>,
     base: u16,
 }
 
@@ -358,8 +361,7 @@ impl StartingSkillJson {
         } else {
             Err(format!(
                 "unknown skill {}",
-                self.id
-                    .unwrap_or_else(|| u16::from(self.skill.unwrap_or(0)))
+                self.id.or(self.skill).unwrap_or_default()
             ))
         }
     }
@@ -374,7 +376,7 @@ struct SetSkillLockJson {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     id: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    skill: Option<u8>,
+    skill: Option<u16>,
     lock: u8,
     result: String,
 }
@@ -388,9 +390,24 @@ struct GainSkillJson {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     id: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    skill: Option<u8>,
+    skill: Option<u16>,
     amount: u16,
     lower: bool,
+    result: String,
+}
+
+/// `{"mobile": "0x00000001", "id": 250, "amount": 1, "floor": 700, "result": "ok"}`; an old
+/// record names its skill `"skill"` ([`skill_keys`]).
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DecaySkillJson {
+    mobile: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    skill: Option<u16>,
+    amount: u16,
+    floor: u16,
     result: String,
 }
 

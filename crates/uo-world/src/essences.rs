@@ -444,6 +444,7 @@ impl ShardState {
         for side in cast.target.into_iter().chain([explorer]) {
             self.regen.watch(side);
         }
+        self.threats.cast(explorer, self.tick);
 
         let (hue, item_id) = effect_look(color, cast.active_slot);
         let dest_serial = cast.target.unwrap_or(explorer);
@@ -507,6 +508,7 @@ impl ShardState {
         if let (Some(target), Some(struck)) = (cast.target, target_before.as_ref()) {
             let target_hits_after = self.world.vitals_of(target).map(|v| v.hits).unwrap_or(0);
             let damage = target_hits_before.saturating_sub(target_hits_after);
+            self.wounded(target, explorer, damage);
             if damage > 0 {
                 for side in [explorer, target] {
                     if let Some(&session) = self.serial_to_session.get(&side) {

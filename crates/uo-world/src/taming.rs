@@ -267,8 +267,7 @@ impl ShardState {
             .world
             .skills_of(tamer)
             .ok()
-            .and_then(|skills| skills.get(ANIMAL_TAMING))
-            .map_or(0, |value| value.base);
+            .map_or(0, |skills| skills.get(ANIMAL_TAMING).base);
         if no_chance(base, min) {
             self.tell(session, "You have no chance of taming this creature.")
                 .await;
