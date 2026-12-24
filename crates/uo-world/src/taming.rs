@@ -263,11 +263,7 @@ impl ShardState {
                 .await;
             return;
         }
-        let base = self
-            .world
-            .skills_of(tamer)
-            .ok()
-            .map_or(0, |skills| skills.get(ANIMAL_TAMING).base);
+        let base = gains::effective(&self.world, tamer, ANIMAL_TAMING);
         if no_chance(base, min) {
             self.tell(session, "You have no chance of taming this creature.")
                 .await;
