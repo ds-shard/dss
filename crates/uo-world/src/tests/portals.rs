@@ -170,7 +170,9 @@ pub(super) async fn plaza()
 }
 
 pub(super) fn run(state: &mut ShardState, command: GameCommand) -> Result<Option<Serial>, String> {
-    state.apply_command(command).map_err(|e| format!("{e:?}"))
+    let what = format!("{command:?}");
+    let done = state.apply_command(command);
+    done.map_err(|e| format!("{what}: {e:?}"))
 }
 
 fn portal(state: &ShardState, kind: uo_ecsr::PortalKind) -> Result<Serial, String> {

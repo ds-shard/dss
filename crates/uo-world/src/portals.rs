@@ -57,7 +57,7 @@ impl ShardState {
         };
         self.run_lower_floors().await;
         if let Some((_, cycle)) = self.world.active_cycle() {
-            self.raise_floor1(cycle.start_tick).await;
+            self.raise_floor1(&cycle).await;
             return;
         }
         let next = self
@@ -87,7 +87,7 @@ impl ShardState {
             self.ensure_monument();
             self.stand_descents();
             if let Some((_, cycle)) = self.world.active_cycle() {
-                self.raise_floor1(cycle.start_tick).await;
+                self.raise_floor1(&cycle).await;
             }
             for (gate, _) in self.world.portal_gates() {
                 self.announce_item(gate).await;
