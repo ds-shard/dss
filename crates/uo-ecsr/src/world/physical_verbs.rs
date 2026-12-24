@@ -626,7 +626,7 @@ impl EcsrWorld {
     ///
     /// # Errors
     /// Rejects if `actor` cannot act, rides, lacks the stamina, or if `dest` is outside
-    /// [`LEAP_RANGE`] or the facet, or too narrow for a giant.
+    /// [`LEAP_RANGE`] or the facet, or if a giant would pass a [`crate::NarrowPassage`].
     pub fn validate_leap(&self, actor: Serial, dest: Point3D) -> Result<(Facet, u16), EcsrError> {
         self.require_acting_mobile(actor)?;
         if let Some(mount) = self.mount_of(actor) {
@@ -643,7 +643,9 @@ impl EcsrWorld {
         let cost = distance * LEAP_STAMINA;
         self.require_stamina(actor, cost)?;
         self.facet_entity(me.facet, dest)?;
-        if self.body_scale(actor).is_giant() && self.is_narrow_passage(me.facet, dest) {
+        let narrow =
+            |&(x, y): &(u16, u16)| self.is_narrow_passage(me.facet, Point3D::new(x, y, dest.z));
+        if self.body_scale(actor).is_giant() && me.pos.way_to(dest).iter().any(narrow) {
             return Err(EcsrError::NarrowPassageBlocked(actor));
         }
         Ok((me.facet, cost))

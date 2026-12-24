@@ -10,7 +10,7 @@ use tracing::warn;
 use uo_data::{ClientData, StepOutcome};
 use uo_ecsr::{
     CommandRejection, EcsrError, EcsrWorld, GameCommand, ItemRoot, LEAP_RANGE, LEAP_STAMINA,
-    PhysicalAction, TAUNT_STAMINA,
+    MobileSnapshot, PhysicalAction, TAUNT_STAMINA,
 };
 use uo_net::SessionId;
 use uo_protocol::TargetFlags;
@@ -21,7 +21,7 @@ use crate::command::CommandRules;
 use crate::packets_out::can_see;
 use crate::state::ShardState;
 use crate::targeting::{Picked, Purpose};
-use crate::{moongates, teleporters, weight};
+use crate::{doors, moongates, teleporters, weight};
 
 const ASK_THROW_TARGET: &str = "What do you wish to throw?";
 const ASK_THROW_DEST: &str = "Where do you wish to throw it?";
@@ -247,7 +247,7 @@ fn clamp_throw_dest(
     }
     let _ = target;
     let mut last_clear = actor_snap.pos;
-    for (x, y) in bresenham_2d(actor_snap.pos.x, actor_snap.pos.y, dest.x, dest.y) {
+    for (x, y) in actor_snap.pos.line_to(dest) {
         if (x, y) == (actor_snap.pos.x, actor_snap.pos.y) {
             continue;
         }
@@ -317,34 +317,6 @@ fn resolve_shove_terrain(
         } if walked == direction => Ok(Some(position)),
         _ => Err(CommandRejection::Blocked),
     }
-}
-
-/// Deterministic integer 2D Bresenham line from `(x0, y0)` to `(x1, y1)`, inclusive.
-fn bresenham_2d(x0: u16, y0: u16, x1: u16, y1: u16) -> Vec<(u16, u16)> {
-    let (mut x, mut y) = (i32::from(x0), i32::from(y0));
-    let (tx, ty) = (i32::from(x1), i32::from(y1));
-    let dx = (tx - x).abs();
-    let dy = -(ty - y).abs();
-    let sx = if x < tx { 1 } else { -1 };
-    let sy = if y < ty { 1 } else { -1 };
-    let mut err = dx + dy;
-    let mut out = Vec::new();
-    loop {
-        out.push((x as u16, y as u16));
-        if x == tx && y == ty {
-            break;
-        }
-        let e2 = err * 2;
-        if e2 >= dy {
-            err += dy;
-            x += sx;
-        }
-        if e2 <= dx {
-            err += dx;
-            y += sy;
-        }
-    }
-    out
 }
 
 fn map_err(actor: Serial, action: PhysicalAction, err: &EcsrError) -> CommandRejection {
@@ -428,21 +400,25 @@ impl ShardState {
             self.system_message(session, TOO_HEAVY_TO_LEAP).await;
             return;
         }
-        let away = self
-            .world
-            .mobile_snapshot(actor)
-            .map_or(0, |me| me.pos.chebyshev_distance(dest));
-        if away <= LEAP_RANGE[1] && self.too_tired(actor, away * LEAP_STAMINA) {
-            self.system_message(session, TOO_TIRED).await;
+        let Ok(me) = self.world.mobile_snapshot(actor) else {
             return;
-        }
-        let refusal = match self
-            .perform_action(actor, PhysicalAction::Leap { dest })
-            .await
-        {
-            Ok(()) => return,
-            Err(CommandRejection::Blocked) => PATH_BLOCKED,
-            Err(_) => CANNOT_LEAP,
+        };
+        let away = me.pos.chebyshev_distance(dest);
+        let refusal = if away > LEAP_RANGE[1] {
+            CANNOT_LEAP
+        } else if self.too_tired(actor, away * LEAP_STAMINA) {
+            TOO_TIRED
+        } else if self.door_in_the_way(&me, dest) {
+            PATH_BLOCKED
+        } else {
+            match self
+                .perform_action(actor, PhysicalAction::Leap { dest })
+                .await
+            {
+                Ok(()) => return,
+                Err(CommandRejection::Blocked) => PATH_BLOCKED,
+                Err(_) => CANNOT_LEAP,
+            }
         };
         self.system_message(session, refusal).await;
     }
@@ -466,6 +442,17 @@ impl ShardState {
         {
             self.system_message(session, CANNOT_TAUNT).await;
         }
+    }
+
+    /// Whether a closed door stands where a leap of `me` to `dest` passes. A client stops its
+    /// player at one, but not at the end of a leap. Which doors stand open is not in the world
+    /// (`doors.rs`), so a replay could not tell: this is asked before the command, not by it.
+    pub(crate) fn door_in_the_way(&self, me: &MobileSnapshot, dest: Point3D) -> bool {
+        let way = me.pos.way_to(dest);
+        doors::in_range(me.facet, me.pos, LEAP_RANGE[1])
+            .filter(|&door| !self.doors.is_open(door))
+            .map(|door| doors::DOORS[door].at)
+            .any(|at| way.contains(&(at.x, at.y)) && at.z.abs_diff(me.pos.z) < doors::HEIGHT)
     }
 
     /// Whether `mobile` has less stamina than the `cost` of an effort.
@@ -494,6 +481,7 @@ impl ShardState {
             .take_portal(session, actor, &landed, in_view_before, items_before)
             .await
         {
+            self.reveal(actor).await;
             return;
         }
         if self.britannia_travels()
@@ -501,6 +489,7 @@ impl ShardState {
         {
             self.take_teleporter(session, actor, teleporter, in_view_before, items_before)
                 .await;
+            self.reveal(actor).await;
             return;
         }
         self.show_arrival(session, actor, Some(from), in_view_before, items_before)

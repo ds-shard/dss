@@ -24,6 +24,8 @@ pub(crate) const FIRST_SERIAL: u32 = 0x7FFF_0000;
 pub(crate) const OPEN_TICKS: u64 = 400;
 /// Ticks between two looks for doors to close: ten seconds, the timer's interval.
 pub(crate) const CLOSE_CHECK_TICKS: u64 = 200;
+/// How high a door stands, as high as a wall.
+pub(crate) const HEIGHT: u8 = 20;
 /// Tiles from which a player can use a door (ModernUO `BaseDoor.OnDoubleClick`).
 const REACH: u16 = 2;
 

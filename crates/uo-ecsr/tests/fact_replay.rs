@@ -2006,6 +2006,15 @@ fn body_scale_narrow_passage_and_physical_verbs_replay_identically() {
         w.leap(goblin, landing).is_err(),
         "no leap onto its own tile"
     );
+    let giant_at = w.mobile_snapshot(giant).expect("giant").pos;
+    let past = Point3D::new(giant_at.x + 3, giant_at.y, giant_at.z);
+    assert!(giant_at.way_to(past).contains(&(102, 100)), "the passage");
+    let over = w.leap(giant, past);
+    assert_eq!(
+        over,
+        Err(uo_ecsr::EcsrError::NarrowPassageBlocked(giant)),
+        "nor over a passage it does not fit"
+    );
     let wolf = w
         .spawn_mobile("a wolf", Some("Human"), Facet::Felucca, landing, None)
         .expect("wolf");

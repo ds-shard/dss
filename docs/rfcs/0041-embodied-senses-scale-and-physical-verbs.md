@@ -46,11 +46,11 @@ Todas as manobras físicas passam por um único comando logado no op-log (RFC-00
 * **Fase B:**
   * `Grapple`: imobilização/agarrão condicionado por `BodyScale` e vigor.
   * `Leap`: salto sobre obstáculos ou brechas validado contra `walk Z` e folga vertical.
-    * Provisório: 2 ou 3 tiles, a 5 de vigor por tile; montado ou sobrecarregado (RFC-0025 §2), ninguém salta.
-    * Provisório: passa por cima de água, de buraco e do que tem até 10 de altura (cerca, mesa). Parede, janela e quina param o salto, que cai numa superfície a até um passo de altura de onde saiu.
+    * Provisório: 2 ou 3 tiles, a 5 de vigor por tile; montado ou sobrecarregado (RFC-0025 §2), ninguém salta. Um gigante não salta por cima de uma `NarrowPassage`.
+    * Provisório: passa por cima de água, de buraco e do que tem até 10 de altura (cerca, mesa). Parede, janela, porta fechada e quina param o salto, que cai numa superfície a até um passo de altura de onde saiu.
     * Provisório: vale como um passo para o que há no tile de chegada (portal, teleporte, moongate), e quem salta escondido aparece.
   * `Taunt`: redirecionamento de ameaça/postura nos reflexos de combate.
-    * Provisório: a criatura provocada, a até 8 tiles e à vista, larga quem estiver atacando e ataca quem a provocou. Custa 10 de vigor e não falha.
+    * Provisório: a criatura provocada, a até 8 tiles e à vista, larga quem estiver atacando e ataca quem a provocou. Custa 10 de vigor e não falha. Quem provoca escondido aparece.
     * Provisório: não funciona com pessoa, morador, guarda, animal domado nem criatura que foge.
   * `Camp`: montagem de acampamento seguro para logout obrigatório em andares profundos (`4+`).
 

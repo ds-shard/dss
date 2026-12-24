@@ -168,11 +168,12 @@ fn headroom_blocked(objects: &[WalkObject], floor_z: i32, skip: usize) -> bool {
 }
 
 /// Whether a mobile that leaps from `feet_z` passes over the tile `objects` describe: nothing
-/// solid stands between its drawn-up feet and its head.
+/// solid stands between its drawn-up feet and its head. The land, which comes first, is solid all
+/// the way down.
 pub(crate) fn leap_clears(objects: &[WalkObject], feet_z: i32) -> bool {
-    !objects.iter().any(|object| {
+    !objects.iter().enumerate().any(|(index, object)| {
         object.flags & WALK_BLOCK != 0
-            && object.base_z < feet_z + MOBILE_HEIGHT
+            && (index == 0 || object.base_z < feet_z + MOBILE_HEIGHT)
             && object.base_z + object.height > feet_z + LEAP_CLEARANCE
     })
 }

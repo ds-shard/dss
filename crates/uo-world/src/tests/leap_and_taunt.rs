@@ -149,12 +149,53 @@ async fn a_leap_onto_a_portal_goes_down_and_one_out_of_hiding_is_seen() -> Resul
     assert_eq!(at(&state, ann)?, south);
     assert_eq!(state.world.hidden(ann), None, "whoever leaps is seen");
 
+    let hide = GameCommand::Hide {
+        mobile: ann,
+        stealth_steps: 5,
+    };
+    run(&mut state, hide)?;
     let blue_at = Point3D::new(spawn.x + 3, spawn.y, spawn.z);
     asks(&mut state, &mut rx, "leap", Pick::Tile(blue_at)).await;
+    assert_eq!(state.world.hidden(ann), None, "nor does she hide below");
     let below = state.world.mobile_snapshot(ann).map(|s| s.facet);
     assert_eq!(below.ok(), uo_ecsr::floor_facet(1), "down the Blue portal");
     state.run_tick(0.05).await;
     assert!(replays(&state)? > 0);
+    Ok(())
+}
+
+/// Doors are not on the map: a closed one stops a leap past it, an open one does not.
+#[tokio::test]
+async fn nobody_leaps_through_a_closed_door() -> Result<(), String> {
+    let (mut state, mut rx, ann, _bob) = plaza().await?;
+    let door_at = Point3D::new(1411, 1621, 30);
+    let door = crate::doors::in_range(Facet::Felucca, door_at, 0)
+        .find(|&i| crate::doors::DOORS[i].at == door_at)
+        .ok_or("a door at the Britain bank")?;
+    let outside = Point3D::new(1411, 1622, 30);
+    let go = GameCommand::Teleport {
+        mobile: ann,
+        facet: Facet::Felucca,
+        to: outside,
+    };
+    run(&mut state, go)?;
+    let inside = Point3D::new(1411, 1620, 30);
+    let packets = asks(&mut state, &mut rx, "leap", Pick::Tile(inside)).await;
+    assert!(told(&packets, "That path is blocked."));
+    assert_eq!(at(&state, ann)?, outside);
+    let mut upstairs = state
+        .world
+        .mobile_snapshot(ann)
+        .map_err(|e| e.to_string())?;
+    upstairs.pos.z = 50;
+    assert!(
+        !state.door_in_the_way(&upstairs, inside),
+        "a floor above it"
+    );
+
+    state.use_door(ANN, door).await;
+    asks(&mut state, &mut rx, "leap", Pick::Tile(inside)).await;
+    assert_eq!(at(&state, ann)?, inside, "through the open door");
     Ok(())
 }
 
@@ -215,6 +256,23 @@ async fn a_taunt_turns_a_creature_on_the_taunter() -> Result<(), String> {
     };
     run(&mut state, tame)?;
     let far = creature(&mut state, near(9), Temper::Aggressive)?;
+    let hired = GameCommand::SpawnNpc {
+        name: "a banker".to_string(),
+        body: 0x0190,
+        hue: 0,
+        facet: state.config.spawn.0,
+        at: near(2),
+        home: near(2),
+        range: 0,
+        outfit: Vec::new(),
+    };
+    let banker = run(&mut state, hired)?.ok_or("a banker")?;
+    let hidden = creature(&mut state, near(2), Temper::Aggressive)?;
+    let hide = GameCommand::Hide {
+        mobile: hidden,
+        stealth_steps: 0,
+    };
+    run(&mut state, hide)?;
     let rested = stamina(&state, ann);
     for (who, target) in [
         ("the wolf again", wolf),
@@ -222,6 +280,8 @@ async fn a_taunt_turns_a_creature_on_the_taunter() -> Result<(), String> {
         ("a guard", guard),
         ("a pet", dog),
         ("one too far", far),
+        ("a townsperson", banker),
+        ("one she does not see", hidden),
         ("a person", bob),
         ("herself", ann),
     ] {
