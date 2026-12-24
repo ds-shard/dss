@@ -10,6 +10,7 @@ use uo_ecsr::{GameCommand, MobileSnapshot, PortalKind};
 use uo_net::SessionId;
 use uo_types::{Facet, Point3D, Serial};
 
+use crate::cavern;
 use crate::creatures::mix;
 use crate::floor1::FLOOR1_HOME;
 use crate::floor2::FLOOR2_HOME;
@@ -133,7 +134,10 @@ impl ShardState {
         } else if down {
             self.arrival(serial, gate.target_facet, FLOOR2_HOME, ARRIVAL_SPREAD)
         } else {
-            self.arrival(serial, gate.target_facet, FLOOR1_HOME, ARRIVAL_SPREAD)
+            let cycle = self.world.active_cycle();
+            let start_tick = cycle.map_or(0, |(_, cycle)| cycle.start_tick);
+            let home = cavern::landing(start_tick, self.parties.group_of(serial));
+            self.arrival(serial, gate.target_facet, home, ARRIVAL_SPREAD)
         };
         let from = Some((snapshot.facet, snapshot.pos));
         if self

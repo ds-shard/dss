@@ -8,7 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::floor1::{boot, replays, ticks};
 use super::portals::{ANN, both_below, plaza, run, sent};
 use super::*;
-use crate::floor1::{FLOOR1_HOME, VEIN_DISTANCE, VEIN_ORE, VEINS};
+use crate::cavern::lode_chamber;
+use crate::floor1::{FLOOR1_HOME, VEIN_ORE, VEINS};
 use crate::harvest::{HARVEST_DELAY_TICKS, MINING, MINING_DEFINITION};
 use crate::lodes::{VEIN_GRAPHIC, metal_of, ore_in};
 use crate::metal_tiers::{MetalTier, ore_type_for, spec_for};
@@ -142,11 +143,20 @@ async fn dig_smelt_and_forge(terrain: Option<Arc<ClientData>>) -> Result<ShardSt
     }
     let laid = veins(&state);
     assert_eq!(counted(&laid), full(), "the cycle laid its veins");
-    let tiles: BTreeSet<_> = laid.values().map(|(_, at, _)| (at.x, at.y)).collect();
-    assert_eq!(tiles.len(), laid.len(), "each on a tile of its own");
-    for (tier, at, ore) in laid.values() {
-        let away = at.chebyshev_distance(FLOOR1_HOME);
-        assert!((VEIN_DISTANCE[0]..=VEIN_DISTANCE[1]).contains(&away));
+    let (_, cycle) = state.world.active_cycle().ok_or("a cycle")?;
+    let chambers = (0..u64::from(VEINS)).filter_map(|nth| lode_chamber(cycle.start_tick, nth));
+    for chamber in chambers {
+        let mut veins = laid.values();
+        let inside = |(_, at, _): &(_, Point3D, _)| {
+            at.chebyshev_distance(chamber.middle) <= u16::from(chamber.reach)
+        };
+        assert!(
+            veins.any(inside),
+            "one in the chamber at {:?}",
+            chamber.middle
+        );
+    }
+    for (tier, _, ore) in laid.values() {
         let [least, most] = ore_in(*tier).ok_or("its ore")?;
         assert!((least..=most).contains(ore), "{tier:?} holds {ore}");
     }
@@ -456,7 +466,7 @@ async fn the_bodies_of_the_labyrinth_hold_ore_that_stacks_with_what_is_dug() -> 
     Ok(())
 }
 
-/// Every vein of a cycle finds a tile that can be walked to from the floor's home.
+/// Every vein of a cycle finds a tile that can be walked to from the middle of its chamber.
 #[test]
 fn every_vein_lies_within_a_walk() -> Result<(), String> {
     for terrain in floor1_lands()? {
@@ -504,13 +514,14 @@ fn veins_lie_within_a_walk(terrain: &Arc<ClientData>) -> Result<(), String> {
     let mut slowest = Duration::ZERO;
     for seed in 0..250 {
         let started = std::time::Instant::now();
-        let site = state.vein_site(floor, creatures::mix(seed));
+        let chamber = lode_chamber(seed / 20, seed % 20).ok_or("a chamber")?;
+        let site = state.vein_site(floor, chamber, creatures::mix(seed));
         slowest = slowest.max(started.elapsed());
         let at = site.ok_or_else(|| format!("no tile for the vein of seed {seed}"))?;
-        assert!(at.chebyshev_distance(FLOOR1_HOME) >= VEIN_DISTANCE[0]);
-        let back = terrain.find_path(floor, at, FLOOR1_HOME, 2_000);
+        assert!(at.chebyshev_distance(chamber.middle) <= u16::from(chamber.reach));
+        let back = terrain.find_path(floor, at, chamber.middle, 2_000);
         let back = back.map_err(|e| e.to_string())?;
-        assert!(back.is_some(), "a miner at {at:?} can walk home");
+        assert!(back.is_some(), "a miner at {at:?} can walk out");
     }
     eprintln!("the slowest vein took {slowest:?} to place");
     Ok(())

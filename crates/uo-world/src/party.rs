@@ -78,6 +78,13 @@ impl Parties {
             .map(|(&id, _)| id)
     }
 
+    /// A number `mobile` shares with its party and nobody else, for draws that must fall alike
+    /// for companions.
+    pub(crate) fn group_of(&self, mobile: Serial) -> u64 {
+        let party = self.of(mobile).map(|id| u64::from(id) | (1 << 32));
+        party.unwrap_or_else(|| u64::from(mobile.raw()))
+    }
+
     /// Whether `a` and `b` are two members of one party.
     pub(crate) fn together(&self, a: Serial, b: Serial) -> bool {
         a != b && self.of(a).is_some_and(|id| self.of(b) == Some(id))
