@@ -315,3 +315,118 @@ async fn set_body_scale_clamps_and_replays_through_oplog() -> Result<(), String>
     assert_eq!(replayed.body_scale(mobile).pct(), BODY_SCALE_MAX);
     Ok(())
 }
+
+/// Everything `session` was told of `mobile`'s size, in order.
+fn sizes_told(sent: &[(SessionId, ServerPacket)], session: SessionId, mobile: Serial) -> Vec<u16> {
+    sent.iter()
+        .filter_map(|(to, packet)| match packet {
+            ServerPacket::BodyScale { serial, scale_pct }
+                if *to == session && *serial == mobile =>
+            {
+                Some(*scale_pct)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn said(sent: &[(SessionId, ServerPacket)], session: SessionId, words: &str) -> bool {
+    sent.iter().any(|(to, packet)| {
+        *to == session
+            && matches!(packet, ServerPacket::UnicodeMessage { text, .. } if text == words)
+    })
+}
+
+/// A character of `body` made for `session`, whose client draws sizes, comes into the world.
+async fn enters(shard: &mut ShardState, session: SessionId, body: u16) -> Serial {
+    shard.sessions.entry(session).or_default().capabilities = Capabilities::BODY_SCALE;
+    let look = uo_ecsr::CharacterLook {
+        body,
+        ..crate::appearance::settle_look(&creation("Someone"))
+    };
+    let created = shard.apply_command(GameCommand::CreateCharacter {
+        account: session.0,
+        slot: 0,
+        name: format!("Someone{}", session.0),
+        look: Some(look),
+    });
+    let mobile = created.clone().expect("created").expect("a mobile");
+    shard
+        .apply_command(GameCommand::LogIn { mobile })
+        .expect("logged in");
+    shard.enter_world(session, created, 0).await;
+    mobile
+}
+
+#[tokio::test]
+async fn a_race_gives_its_size_as_it_enters_the_world() {
+    let (mut shard, mut rx) = test_state(None);
+    for (session, body, scale) in [(1, 0x0190, 100), (2, 0x025D, 95), (3, 0x029B, 120)] {
+        let session = SessionId(session);
+        let mobile = enters(&mut shard, session, body).await;
+        assert_eq!(shard.world.body_scale(mobile).pct(), scale, "{body:#x}");
+        let told = sizes_told(&drain_sent(&mut rx), session, mobile);
+        assert_eq!(told.last().copied().unwrap_or(100), scale, "{body:#x}");
+    }
+}
+
+/// Ann absorbs a stone golem's essence and grows into a giant, then a gnome's and shrinks, and
+/// is back to her own size without them. Everyone around sees it; only she reads it.
+#[tokio::test]
+async fn essences_make_their_holder_grow_and_shrink() {
+    let db = WorldDb::open_in_memory().expect("a database");
+    let (mut shard, mut rx) = test_state(Some(db));
+    shard.config.explorers = true;
+    let (session, other) = (SessionId(1), SessionId(2));
+    let ann = enters(&mut shard, session, 0x0191).await;
+    enters(&mut shard, other, 0x0190).await;
+    shard
+        .world
+        .award_xp(ann, 1_000_000)
+        .expect("soul enough for both");
+    let (facet, at) = shard.config.spawn;
+    drain_sent(&mut rx);
+
+    let mut held = Vec::new();
+    for (kind, scale, words) in [
+        (
+            "Essence_StoneGolem_Blue",
+            140,
+            "You grow: you are gigantic now.",
+        ),
+        (
+            "Essence_Gnome_Yellow",
+            110,
+            "You shrink: you are of middling size now.",
+        ),
+    ] {
+        let define = crate::catalog::catalog()
+            .essence(kind)
+            .expect(kind)
+            .define();
+        shard.apply_command(define).expect("defined");
+        let essence = shard
+            .apply_command(GameCommand::SpawnEssenceDrop {
+                prefab: kind.to_string(),
+                facet,
+                pos: at,
+                expires_tick: 50_000,
+            })
+            .expect("an essence")
+            .expect("its serial");
+        shard.absorb(session, ann, essence).await;
+        held.push(essence);
+        assert_eq!(shard.world.body_scale(ann).pct(), scale, "{kind}");
+        let sent = drain_sent(&mut rx);
+        for viewer in [session, other] {
+            assert_eq!(sizes_told(&sent, viewer, ann), [scale], "{kind}");
+        }
+        assert!(said(&sent, session, words), "{kind}");
+        assert!(!said(&sent, other, words), "{kind}");
+    }
+    for (essence, scale) in held.into_iter().zip([70, 100]) {
+        shard.world.remove_essence(ann, essence).expect("out");
+        shard.settle_size(ann).await;
+        assert_eq!(shard.world.body_scale(ann).pct(), scale);
+    }
+}

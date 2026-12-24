@@ -1,19 +1,42 @@
-//! Body scale wire sync and melee reach rules (RFC-0041 §1).
+//! How big a body is, who is told, and how far it reaches (RFC-0041 §1).
 //!
 //! `ServerPacket::BodyScale` (`0xBF 0x4E55`) is strictly capability-gated behind
 //! [`Capabilities::BODY_SCALE`] (bit 8). Vanilla clients never receive it.
 
-use uo_ecsr::{CommandRejection, EcsrWorld, GameCommand, MobileSnapshot};
+use uo_ecsr::{BodyScale, CommandRejection, EcsrWorld, GameCommand, MobileSnapshot};
 use uo_net::SessionId;
 use uo_protocol::ServerPacket;
-use uo_types::{BODY_SCALE_DEFAULT, Capabilities, Serial};
+use uo_types::{BODY_SCALE_DEFAULT, BODY_SCALE_MAX, Capabilities, Serial, SizeCategory};
 
+use crate::appearance::racial_size;
+use crate::catalog::catalog;
 use crate::state::ShardState;
 
-/// Authoritative melee reach (Chebyshev tiles) for `attacker` based on its [`uo_ecsr::BodyScale`]:
-/// `2` when `scale > 135%`, `1` otherwise.
+/// Authoritative melee reach (Chebyshev tiles) for `attacker`, by its size category.
 pub(crate) fn melee_reach_of(world: &EcsrWorld, attacker: Serial) -> u16 {
-    u16::try_from(world.body_scale(attacker).melee_reach()).unwrap_or(1)
+    world.body_scale(attacker).melee_reach()
+}
+
+/// The size `mobile` is for good, as a percentage: its race's, and what the essences it holds
+/// add or take, within what a body can be.
+fn lasting_size(world: &EcsrWorld, mobile: Serial) -> u16 {
+    let body = match world.dead(mobile) {
+        Some(dead) => dead.body,
+        None => match world.mobile_snapshot(mobile) {
+            Ok(snapshot) => snapshot.body,
+            Err(_) => return BODY_SCALE_DEFAULT,
+        },
+    };
+    let essences: i32 = world
+        .held_essences(mobile)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(essence, _)| world.essence_kind(essence))
+        .filter_map(|kind| catalog().essence(&kind))
+        .map(|kind| i32::from(kind.size))
+        .sum();
+    let size = i32::from(racial_size(body)) + essences;
+    BodyScale::new(u16::try_from(size.max(0)).unwrap_or(BODY_SCALE_MAX)).pct()
 }
 
 impl ShardState {
@@ -57,8 +80,28 @@ impl ShardState {
         }
     }
 
+    /// Gives `mobile` the size its race and essences make it ([`lasting_size`], a logged
+    /// `SetBodyScale`), if it has another. Those around see it, and its player reads so when
+    /// that is another category.
+    pub(crate) async fn settle_size(&mut self, mobile: Serial) {
+        let before = self.world.body_scale(mobile);
+        let scale_pct = lasting_size(&self.world, mobile);
+        if scale_pct == before.pct() || self.set_body_scale(mobile, scale_pct).await.is_err() {
+            return;
+        }
+        let category = SizeCategory::of(scale_pct);
+        if category != before.category() {
+            let change = if category > before.category() {
+                "grow"
+            } else {
+                "shrink"
+            };
+            let text = format!("You {change}: you are {} now.", category.name());
+            self.tell_mobile(mobile, &text).await;
+        }
+    }
+
     /// Applies [`GameCommand::SetBodyScale`] through the op-log and notifies capable viewers.
-    #[allow(dead_code)]
     pub(crate) async fn set_body_scale(
         &mut self,
         mobile: Serial,

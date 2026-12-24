@@ -19,9 +19,23 @@ Este documento fixa três contratos transversais entre servidor (`ds-shard/dss`)
 * **Componente:** `BodyScale(u16)` no intervalo `50..=250` (percentual; padrão `100`), persistido em `WorldSnapshot` e no op-log (`uo-db`).
 * **Projeção de rede (capability-gated):** a negociação de capacidade permanece em `0xBF 0x4E54` (bit **8**, `BODY_SCALE`, RFC-0017); as atualizações por móbile trafegam em **`0xBF 0x4E55`** (`BODY_SCALE_SUBCOMMAND`, 11 bytes BE: `serial: 4B`, `scale_pct: 2B`). Clientes clássicos sem o bit continuam funcionando sem alteração.
 * **Cliente (`dss-client`):** escala o corpo do móbile e todos os layers vestíveis a partir do **pivô nos pés**, usando shader *sharp bilinear* em escalas fracionárias.
-* **Regras autoritativas no servidor:**
-  * `BodyScale > 135`: alcance corpo a corpo `2`, bloqueado por `NarrowPassage` (1–2 tiles, RFC-0040) e maior ruído de movimento.
-  * `BodyScale < 75`: atravessa `NarrowPassage`, peso efetivo e ruído reduzidos.
+* **Regras autoritativas no servidor:** o peso do corpo cresce com o quadrado de `BodyScale` e o ruído (§2), em proporção direta. O alcance corpo a corpo e a `NarrowPassage` (1–2 tiles, RFC-0040) dependem da categoria abaixo. Quem cresce dentro de uma passagem estreita consegue sair dela.
+* **Categorias de tamanho (decisão do dono de 2026-12-24: várias; os limites são provisórios):**
+
+  | Categoria (`SizeCategory`) | `BodyScale` | Alcance corpo a corpo | Passa por `NarrowPassage` |
+  | :--- | :--- | :--- | :--- |
+  | Miúdo (`Tiny`) | 50–74 | 1 | sim |
+  | Pequeno (`Small`) | 75–90 | 1 | sim |
+  | Médio (`Medium`) | 91–110 | 1 | sim |
+  | Grande (`Large`) | 111–135 | 1 | sim |
+  | Gigante (`Giant`) | 136–185 | 2 | não |
+  | Colossal (`Colossal`) | 186–250 | 3 | não |
+
+* **De onde vem o tamanho (decisão do dono de 2026-12-24):** qualquer um pode ser grande ou pequeno, pela raça, pelas essências ou por magia.
+  * Raça: o corpo de cada raça tem um tamanho próprio (`appearance::racial_size`). Provisório: humano 100, elfo 95, gárgula 120.
+  * Essências: cada essência absorvida soma ou tira o seu `size` (`data/labyrinth/floors_1_2.toml`, valores provisórios). A do golem de pedra soma 40 e faz de um humano um gigante. O corpo volta ao que era quando o templo a remove.
+  * `ShardState::settle_size` recalcula o total quando o personagem entra no mundo, absorve ou perde uma essência, e grava `SetBodyScale`. O jogador lê quando muda de categoria.
+  * Magia: entra com as escolas de magia, que ainda não existem.
 
 ### 2. Sentidos Autoritativos (`Senses`, `NoiseImpulse`, `SensoryCondition`)
 
