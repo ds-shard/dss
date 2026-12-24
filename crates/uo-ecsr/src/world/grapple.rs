@@ -86,7 +86,7 @@ impl EcsrWorld {
         if guard || foe.notoriety == Notoriety::Invulnerable {
             return Err(EcsrError::Invulnerable(target));
         }
-        let reach = u16::try_from(self.body_scale(actor).melee_reach()).unwrap_or(1);
+        let reach = self.body_scale(actor).melee_reach();
         if me.facet != foe.facet || me.pos.chebyshev_distance(foe.pos) > reach {
             return Err(EcsrError::OutOfReach {
                 attacker: actor,

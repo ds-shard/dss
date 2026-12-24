@@ -189,6 +189,7 @@ impl ShardState {
         self.send_status(session, own, own).await;
         let absorbed = self.absorbed_message(own, essence);
         self.tell(session, absorbed).await;
+        self.change_size(own).await;
     }
 
     /// What `own` hears of the `essence` it absorbed: its colour and how to call on it.

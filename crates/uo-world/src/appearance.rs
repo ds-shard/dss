@@ -43,6 +43,16 @@ enum Race {
     Gargoyle,
 }
 
+/// The size a body of each race has, as a percentage (RFC-0041 §1). A body of no race is of
+/// the default size.
+pub(crate) const fn racial_size(body: u16) -> u16 {
+    match body {
+        0x025D | 0x025E => 95,
+        0x029A | 0x029B => 120,
+        _ => uo_types::BODY_SCALE_DEFAULT,
+    }
+}
+
 /// Settles a creation request into a look the shard allows.
 pub(crate) fn settle_look(request: &CharacterCreation) -> CharacterLook {
     let (race, female) = race_and_sex(request.gender_race);
