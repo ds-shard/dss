@@ -688,6 +688,23 @@ async fn forged_revoked_unsealed_self_sealed_unrelated_or_unheld_evidence_is_rej
         true,
     )?;
 
+    // 9. Sealed by a collective that is no guild and no polity.
+    let mut collective_warrant = |name: &str, kind: &str| {
+        let issuer = state.world.spawn_collective(name, kind);
+        let issuer = issuer.map_err(|e| e.to_string())?;
+        issue_and_optionally_seal(
+            &mut state,
+            issuer,
+            innocent,
+            witness,
+            "Murder Warrant",
+            witness_pack,
+            true,
+        )
+    };
+    let by_a_band = collective_warrant("Merry Band", "band")?;
+    let by_the_crown = collective_warrant("the Crown of Rafdonia", "polity")?;
+
     for doc in [
         forged,
         revoked,
@@ -698,6 +715,7 @@ async fn forged_revoked_unsealed_self_sealed_unrelated_or_unheld_evidence_is_rej
         deed,
         not_held,
         against_officer,
+        by_a_band,
     ] {
         assert!(
             state.present_evidence(witness, officer, doc).await.is_err(),
@@ -719,6 +737,57 @@ async fn forged_revoked_unsealed_self_sealed_unrelated_or_unheld_evidence_is_rej
         guards_before,
         "no guard calls on innocent"
     );
+
+    // The same witness, officer and accused, with a document that is in order.
+    assert_eq!(
+        state.present_evidence(witness, officer, by_the_crown).await,
+        Ok(CrimeClaimKind::Murder)
+    );
+    assert_eq!(state.world.murders(innocent), 1);
+    // Its seal is spent, and it takes no other.
+    let again = GameCommand::SealDocument {
+        issuer: officer,
+        document: by_the_crown,
+    };
+    assert!(state.apply_command(again).is_err());
+    let twice = state.present_evidence(witness, officer, by_the_crown).await;
+    assert!(twice.is_err());
+    assert_eq!(state.world.murders(innocent), 1);
+    Ok(())
+}
+
+/// Guards come for a murderer on the plaza and for nobody on a floor of the Labyrinth, even one
+/// that the configuration calls guarded.
+#[tokio::test]
+async fn guards_do_not_answer_in_the_labyrinth() -> Result<(), String> {
+    let (mut state, _rx) = law_shard(None, false)?;
+    let ann = spawn_player(&mut state, 1, "Ann", SessionId(1))?;
+    let bob = spawn_player(&mut state, 2, "Bob", SessionId(2))?;
+    let floor1 = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    for _ in 0..uo_ecsr::MURDERER_COUNT {
+        let count = GameCommand::CountMurder {
+            murderer: bob,
+            victim: ann,
+        };
+        state.apply_command(count).map_err(|e| format!("{e:?}"))?;
+    }
+    // A crime on the plaza that guards can still be called for, too.
+    state.law.attack(&state.world, bob, ann, state.tick);
+    state.law.make_callable(bob, state.tick);
+    assert!(state.law.is_criminal(bob, state.tick));
+    for (facet, at, guards) in [(floor1, FLOOR1_POS, 0), (Facet::Felucca, PLAZA, 1)] {
+        for mobile in [ann, bob] {
+            let stands = state.world.set_mobile_position(mobile, facet, at);
+            stands.map_err(|e| e.to_string())?;
+        }
+        assert!(crate::law::guarded(&state.config.guarded, facet, at));
+        let bobs = state.world.mobile_snapshot(bob);
+        let bobs = bobs.map_err(|e| e.to_string())?;
+        assert_eq!(state.guard_candidate(bob), guards > 0, "{facet:?}");
+        assert_eq!(state.always_callable(&bobs), guards > 0, "{facet:?}");
+        state.call_guards(ann).await;
+        assert_eq!(guard_count(&state), guards, "{facet:?}");
+    }
     Ok(())
 }
 
