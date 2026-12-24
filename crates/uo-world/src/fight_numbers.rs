@@ -53,3 +53,49 @@ pub(crate) const TURN_POINTS: i64 = 15;
 pub(crate) const TURN_HOLD: u64 = 40;
 /// How long a taunted creature stays on its taunter: 6 s.
 pub(crate) const TAUNT_HOLD: u64 = 120;
+
+/// Ticks between two steps of a creature after its foe: 200 ms a tile, a player's running pace.
+pub(crate) const CHASE_PERIOD: u64 = 4;
+/// Ticks a creature takes to act once it notices somebody: from the first to the second, each its
+/// own, so that a pack does not move as one.
+pub(crate) const REACTION: [u64; 2] = [4, 12];
+/// Node budget of one search for a way around what stands between a creature and its foe (about
+/// 1.5 ms), and the most searches in one tick for all of them.
+pub(crate) const CHASE_PATH_NODES: usize = 512;
+pub(crate) const CHASE_SEARCHES: usize = 2;
+/// How long a creature waits before it searches again: 1 s.
+pub(crate) const SEARCH_PERIOD: u64 = 20;
+/// Searches that find no way before a creature gives its foe up as out of reach.
+pub(crate) const SEARCHES: u8 = 2;
+/// How far a foe moves from where a way leads before the way is searched again.
+pub(crate) const STALE_WAY: u16 = 2;
+/// How often a creature with no room beside its foe looks for some: half a second.
+pub(crate) const WAIT_PERIOD: u64 = 10;
+/// Most tiles it looks at to get round a crowd.
+pub(crate) const CROWD_TILES: usize = 64;
+/// Times a creature waits for others to make room before it squeezes past them.
+pub(crate) const PATIENCE: u8 = 5;
+/// How long a creature leaves alone someone it could not reach: 10 s.
+pub(crate) const SHUN: u64 = 200;
+
+/// A creature with less than this share of its hits left may lose its nerve, in percent.
+pub(crate) const ROUT_PERCENT: u32 = 25;
+/// How likely one that faces a greater threat than its own then runs, in percent.
+pub(crate) const ROUT_ODDS: u64 = 60;
+/// How long it runs before it turns to fight again: 2 s.
+pub(crate) const ROUT_TICKS: u64 = 40;
+/// How long it stays once it ran: 1 minute.
+pub(crate) const NERVE: u64 = 1_200;
+
+/// How far past its home range a creature fights, unless somebody hurts it there.
+pub(crate) const FIGHT_LEASH: u16 = 24;
+/// How long after its last wound a creature that far from home goes back: 5 s.
+pub(crate) const LEASH_CALM: u64 = 100;
+
+/// A wounded creature calls others of its kind this near, this many at most.
+pub(crate) const CALL_RANGE: u16 = 6;
+pub(crate) const CALL_MOST: usize = 3;
+/// Points of grudge a call is worth to who answers it.
+pub(crate) const CALL_GRUDGE: u32 = 10;
+/// How long before the same creature calls again: 10 s.
+pub(crate) const CALL_PERIOD: u64 = 200;
