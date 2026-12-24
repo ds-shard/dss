@@ -374,7 +374,12 @@ pub(crate) fn hit_chance(world: &EcsrWorld, attacker: Serial, defender: Serial) 
     )
 }
 
-fn hit_chance_with(world: &EcsrWorld, attacker: Serial, defender: Serial, attack_skill: u8) -> u64 {
+fn hit_chance_with(
+    world: &EcsrWorld,
+    attacker: Serial,
+    defender: Serial,
+    attack_skill: u16,
+) -> u64 {
     let attack = skill_of(world, attacker, attack_skill);
     let defend = skill_of(world, defender, weapons::wielded(world, defender).skill);
     let bonus = world.essence_passive_bonus(attacker);
@@ -439,7 +444,7 @@ fn scaled(base: u64, tactics: u64, strength: u16) -> u64 {
 }
 
 /// `mobile`'s base value in skill `id`, in tenths of a point.
-fn skill_of(world: &EcsrWorld, mobile: Serial, id: u8) -> u64 {
+fn skill_of(world: &EcsrWorld, mobile: Serial, id: u16) -> u64 {
     world
         .skills_of(mobile)
         .ok()
@@ -611,14 +616,13 @@ impl ShardState {
             }
             return;
         };
-        // A blow that lands checks Tactics and Anatomy, ModernUO's passive checks.
-        for skill in [gains::TACTICS, gains::ANATOMY] {
-            let difficulty = gains::Difficulty::Range {
-                min: 0,
-                max: SKILL_CAP,
-            };
-            self.use_skill(attacker, skill, difficulty).await;
-        }
+        // A blow that lands checks Tactics, ModernUO's passive check. Anatomy's check is left
+        // out: the catalog's stand-in for it is a physician's skill (RFC-0046).
+        let difficulty = gains::Difficulty::Range {
+            min: 0,
+            max: SKILL_CAP,
+        };
+        self.use_skill(attacker, gains::TACTICS, difficulty).await;
         let Ok(struck) = self.world.mobile_snapshot(defender) else {
             return;
         };
@@ -979,10 +983,13 @@ mod tests {
 
         // A grandmaster wrestler against a novice almost never misses.
         let mut skills = Skills::default();
-        skills.0[usize::from(weapons::skill::WRESTLING)] = SkillValue {
-            base: 1_000,
-            ..SkillValue::default()
-        };
+        skills.set(
+            weapons::skill::WRESTLING,
+            SkillValue {
+                base: 1_000,
+                ..SkillValue::default()
+            },
+        );
         world.set_skills(a, skills).expect("skills");
         let hits = (0..1_000)
             .filter(|&tick| roll(&world, a, b, &weapons::FISTS, tick).is_some())
@@ -1087,12 +1094,15 @@ mod tests {
             .expect("wield");
     }
 
-    fn train(world: &mut EcsrWorld, mobile: Serial, id: u8, base: u16) {
+    fn train(world: &mut EcsrWorld, mobile: Serial, id: u16, base: u16) {
         let mut skills = world.skills_of(mobile).expect("skills");
-        skills.0[usize::from(id)] = SkillValue {
-            base,
-            ..SkillValue::default()
-        };
+        skills.set(
+            id,
+            SkillValue {
+                base,
+                ..SkillValue::default()
+            },
+        );
         world.set_skills(mobile, skills).expect("set skills");
     }
 
@@ -1108,7 +1118,7 @@ mod tests {
         );
         wield(&mut world, a, Layer::OneHanded, 0x13FF);
         let katana = weapons::wielded(&world, a);
-        assert_eq!(katana.skill, weapons::skill::SWORDS);
+        assert_eq!(katana.skill, weapons::skill::ESPADAS_1M);
 
         world.set_combatant(a, Some(b)).expect("attack");
         world.set_war_mode(a, true).expect("war");
@@ -1136,7 +1146,7 @@ mod tests {
 
         // A grandmaster swordsman rolls the katana's 5 to 26, times 1.5 for grandmaster
         // Tactics, plus 2 for 50 strength, halved against a person: 4 to 20.
-        train(&mut world, a, weapons::skill::SWORDS, 1_000);
+        train(&mut world, a, weapons::skill::ESPADAS_1M, 1_000);
         train(&mut world, a, TACTICS, 1_000);
         let damage: Vec<u16> = (0..500)
             .filter_map(|tick| roll(&world, a, b, &katana, tick))
@@ -1149,7 +1159,7 @@ mod tests {
         );
 
         // Wrestling no longer counts for the attacker; Swords does.
-        train(&mut world, a, weapons::skill::SWORDS, 0);
+        train(&mut world, a, weapons::skill::ESPADAS_1M, 0);
         train(&mut world, a, weapons::skill::WRESTLING, 1_000);
         let hits = (0..1_000)
             .filter(|&tick| roll(&world, a, b, &katana, tick).is_some())

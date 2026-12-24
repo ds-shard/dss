@@ -199,8 +199,8 @@ fn saved_rows_follow_the_relational_layout() -> Result<(), DbError> {
     assert_eq!(
         skills,
         concat!(
-            r#"{"skills":[{"skill":1,"base":500,"lock":"Up"},"#,
-            r#"{"skill":25,"base":300,"lock":"Locked"},{"skill":40,"base":0,"lock":"Down"}]}"#
+            r#"{"skills":[{"id":1,"base":500,"lock":"Up"},"#,
+            r#"{"id":25,"base":300,"lock":"Locked"},{"id":40,"base":0,"lock":"Down"}]}"#
         ),
         "only skills that differ from 0.0 and Up are stored"
     );
@@ -636,8 +636,20 @@ fn unknown_uo_types_enum_names_are_rejected() -> Result<(), DbError> {
         (
             "Skills",
             ALDRIC,
-            r#"{"skills": [{"skill": 1, "base": 5, "lock": "Up"}, {"skill": 1, "base": 6, "lock": "Up"}]}"#,
+            r#"{"skills": [{"id": 1, "base": 5, "lock": "Up"}, {"id": 1, "base": 6, "lock": "Up"}]}"#,
             "skill 1 listed twice",
+        ),
+        (
+            "Skills",
+            ALDRIC,
+            r#"{"skills": [{"id": 262, "base": 500, "lock": "Up"}]}"#,
+            "unknown skill 262",
+        ),
+        (
+            "Skills",
+            ALDRIC,
+            r#"{"skills": [{"id": 1, "skill": 1, "base": 500, "lock": "Up"}]}"#,
+            "and by only one",
         ),
     ];
     for (type_name, serial, json, fragment) in cases {
@@ -972,5 +984,32 @@ fn dangling_references_are_preserved_not_judged() -> Result<(), DbError> {
     ];
     db.save_world(&snapshot)?;
     assert_eq!(db.load_world()?, Some(canonicalize(snapshot)));
+    Ok(())
+}
+
+/// RFC-0046: a snapshot of the 58-skill era names its skills by their old `"skill"` ids, and
+/// they load as none: the owner chose to start every character's skills at zero (2026-12-24).
+#[test]
+fn skills_saved_in_the_58_skill_era_load_as_zero() -> Result<(), DbError> {
+    let db = saved()?;
+    plant_component_json(
+        &db,
+        ALDRIC,
+        "Skills",
+        r#"{"skills":[{"skill":43,"base":800,"lock":"Up"},{"skill":17,"base":500,"lock":"Down"}]}"#,
+    );
+    let loaded = db.load_world()?.expect("a saved world loads back");
+    let aldric = loaded
+        .entities
+        .iter()
+        .find(|entity| entity.serial == Serial(ALDRIC))
+        .expect("Aldric is saved");
+    assert!(
+        aldric.components.iter().any(|component| matches!(
+            component,
+            uo_ecsr::SnapshotComponent::Skills(skills) if **skills == uo_ecsr::Skills::default()
+        )),
+        "old skills load as none"
+    );
     Ok(())
 }

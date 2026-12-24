@@ -910,7 +910,7 @@ mod tests {
         for _ in 0..600 {
             state.run_tick(0.05).await;
         }
-        let base = |mobile: Serial, skill: u8| {
+        let base = |mobile: Serial, skill: u16| {
             state
                 .world
                 .skills_of(mobile)
@@ -1016,7 +1016,10 @@ mod tests {
         let last = updates
             .iter()
             .rev()
-            .find(|(_, entry)| entry.id == u16::from(crate::gains::WRESTLING))
+            .find(|(_, entry)| {
+                Some(entry.id)
+                    == uo_types::skill_ids::to_legacy(crate::gains::WRESTLING).map(u16::from)
+            })
             .map(|(_, entry)| entry.base)
             .ok_or("a Wrestling update")?;
         assert_eq!(

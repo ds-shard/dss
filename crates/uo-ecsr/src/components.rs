@@ -1,9 +1,11 @@
 //! Flecs v4 components and Entity-Entity relationship markers for `notatree-uo`.
 
+use std::collections::BTreeMap;
+
 use flecs_ecs::prelude::*;
 use uo_types::{
     BODY_SCALE_DEFAULT, BODY_SCALE_GIANT_THRESHOLD, BODY_SCALE_MAX, BODY_SCALE_MIN,
-    BODY_SCALE_TINY_THRESHOLD, Direction, Facet, Layer, Notoriety, Point3D, SKILL_CAP, SKILL_COUNT,
+    BODY_SCALE_TINY_THRESHOLD, Direction, Facet, Layer, Notoriety, Point3D, SKILL_CAP,
     SKILL_TOTAL_CAP, STAT_CAP, STAT_FLOOR, STAT_MAX, Serial, SkillLock, Stat,
 };
 
@@ -546,61 +548,96 @@ impl StatLocks {
     }
 }
 
-/// A mobile's skills, indexed by zero-based skill id (RFC-0015). A mobile without its own
-/// `Skills` has every skill at `0.0`, free to rise.
-#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Skills(pub [SkillValue; SKILL_COUNT]);
-
-impl Default for Skills {
-    fn default() -> Self {
-        Self([SkillValue::default(); SKILL_COUNT])
-    }
-}
+/// A mobile's skills by catalog id (RFC-0046: `data/skills.toml`, read by `uo-world`). Only
+/// the skills that differ from `0.0` and `Up` are kept, so a mobile carries the few dozen it
+/// practised, whatever the catalog's size; any other id reads as `0.0` and `Up`. A mobile
+/// without its own `Skills` has every skill that way. Which ids exist is the catalog's to say:
+/// `uo-world` refuses commands for an id the catalog does not hold.
+#[derive(Component, Debug, Clone, Default, PartialEq, Eq)]
+pub struct Skills(BTreeMap<u16, SkillValue>);
 
 impl Skills {
-    /// The skill with zero-based id `skill`, or `None` past the last skill.
+    /// Skills with these values; entries at `0.0` and `Up` are left out, the last of a repeated
+    /// id wins.
     #[must_use]
-    pub fn get(&self, skill: u8) -> Option<SkillValue> {
-        self.0.get(usize::from(skill)).copied()
+    pub fn from_entries(entries: impl IntoIterator<Item = (u16, SkillValue)>) -> Self {
+        let mut skills = Self::default();
+        for (skill, value) in entries {
+            skills.set(skill, value);
+        }
+        skills
+    }
+
+    /// The skill with catalog id `skill`: `0.0` and `Up` when the mobile never moved it. Always
+    /// `Some`; the `Option` lets callers chain it after [`EcsrWorld`](crate::EcsrWorld) reads.
+    #[must_use]
+    #[allow(clippy::unnecessary_wraps)]
+    pub fn get(&self, skill: u16) -> Option<SkillValue> {
+        Some(self.0.get(&skill).copied().unwrap_or_default())
+    }
+
+    /// The base value of `skill`, in tenths.
+    #[must_use]
+    pub fn base(&self, skill: u16) -> u16 {
+        self.0.get(&skill).map_or(0, |value| value.base)
+    }
+
+    /// Sets `skill` to `value`, dropping the entry when it is `0.0` and `Up`.
+    pub fn set(&mut self, skill: u16, value: SkillValue) {
+        if value == SkillValue::default() {
+            self.0.remove(&skill);
+        } else {
+            self.0.insert(skill, value);
+        }
+    }
+
+    /// Sets the base of `skill` to `base`, keeping its lock.
+    pub fn set_base(&mut self, skill: u16, base: u16) {
+        let lock = self
+            .0
+            .get(&skill)
+            .map(|value| value.lock)
+            .unwrap_or_default();
+        self.set(skill, SkillValue { base, lock });
+    }
+
+    /// The skills kept, by ascending id: every one that is not `0.0` and `Up`.
+    pub fn iter(&self) -> impl Iterator<Item = (u16, SkillValue)> + '_ {
+        self.0.iter().map(|(&skill, &value)| (skill, value))
     }
 
     /// Sum of every base value, in tenths.
     #[must_use]
     pub fn total(&self) -> u32 {
-        self.0.iter().map(|s| u32::from(s.base)).sum()
+        self.0.values().map(|s| u32::from(s.base)).sum()
     }
 
     /// The skills after `skill` gains `amount` tenths from use (RFC-0015 phase 2), or `None`
     /// when nothing would change.
     ///
     /// ModernUO's rule: only a skill set to rise and below [`SKILL_CAP`] gains. With `lower`,
-    /// the first other skill set to fall that holds at least `amount` gives it up first. The
-    /// skill then rises, never past [`SKILL_CAP`], while the total is below
+    /// the first other skill (by id) set to fall that holds at least `amount` gives it up
+    /// first. The skill then rises, never past [`SKILL_CAP`], while the total is below
     /// [`SKILL_TOTAL_CAP`]; so at the total cap a skill rises only as far as another falls.
     #[must_use]
-    pub fn gain(&self, skill: u8, amount: u16, lower: bool) -> Option<Self> {
-        let index = usize::from(skill);
-        let value = self.0.get(index)?;
+    pub fn gain(&self, skill: u16, amount: u16, lower: bool) -> Option<Self> {
+        let value = self.get(skill).unwrap_or_default();
         if value.lock != SkillLock::Up || value.base >= SKILL_CAP || amount == 0 {
             return None;
         }
-        let mut next = *self;
+        let mut next = self.clone();
         if lower
-            && let Some(fall) = next
-                .0
-                .iter_mut()
-                .enumerate()
-                .find(|(i, other)| {
-                    *i != index && other.lock == SkillLock::Down && other.base >= amount
-                })
-                .map(|(_, other)| other)
+            && let Some((fall, mut other)) = self.iter().find(|&(other_id, other)| {
+                other_id != skill && other.lock == SkillLock::Down && other.base >= amount
+            })
         {
-            fall.base -= amount;
+            other.base -= amount;
+            next.set(fall, other);
         }
-        if next.total() < SKILL_TOTAL_CAP
-            && let Some(rising) = next.0.get_mut(index)
-        {
+        if next.total() < SKILL_TOTAL_CAP {
+            let mut rising = value;
             rising.base = rising.base.saturating_add(amount).min(SKILL_CAP);
+            next.set(skill, rising);
         }
         (next != *self).then_some(next)
     }
@@ -762,8 +799,9 @@ pub struct CreatureStats {
     pub stats: Stats,
     /// The damage of its blows.
     pub damage: DamageRange,
-    /// Base values in tenths by zero-based skill id, sorted by id; skills left out are `0.0`.
-    pub skills: Vec<(u8, u16)>,
+    /// Base values in tenths by catalog skill id (RFC-0046), sorted by id; skills left out are
+    /// `0.0`.
+    pub skills: Vec<(u16, u16)>,
 }
 
 /// How a creature reacts to a player coming near (RFC-0020): its reflex, a rule with no model

@@ -22,7 +22,9 @@ use uo_ecsr::{
     MirrorPhase, Murders, Name, PetOrder, PlayerCharacter, Position, SkillValue, Skills,
     SnapshotComponent, StatLocks, Stats, Temper, TerrainMark, Vitals, WarMode, Weight,
 };
-use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, SKILL_COUNT, Serial, SkillLock};
+use uo_types::{
+    Direction, Facet, Layer, Notoriety, Point3D, SKILL_COUNT, Serial, SkillLock, skill_ids,
+};
 
 use crate::error::DbError;
 
@@ -355,8 +357,10 @@ struct WarModeJson {
     notoriety: String,
 }
 
-/// `{"skills": [{"skill": 1, "base": 500, "lock": "Up"}]}`: only the skills that differ from
-/// `0.0` and `Up`, by ascending zero-based id; every skill left out is `0.0` and `Up`.
+/// `{"skills": [{"id": 15, "base": 500, "lock": "Up"}]}`: only the skills that differ from
+/// `0.0` and `Up`, by ascending catalog id (RFC-0046); every skill left out is `0.0` and `Up`.
+/// A snapshot of the 58-skill era names each entry by its old `"skill"` id; those load as
+/// nothing, since the owner chose to start every character's skills at zero (2026-12-24).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SkillsJson {
@@ -367,7 +371,10 @@ struct SkillsJson {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SkillEntryJson {
-    skill: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    skill: Option<u8>,
     base: u16,
     lock: String,
 }
@@ -1156,12 +1163,10 @@ impl ComponentJson for SkillsJson {
 
     fn from_domain(value: &Skills) -> Self {
         let skills = value
-            .0
             .iter()
-            .zip(0u8..)
-            .filter(|(entry, _)| **entry != SkillValue::default())
-            .map(|(entry, skill)| SkillEntryJson {
-                skill,
+            .map(|(skill, entry)| SkillEntryJson {
+                id: Some(skill),
+                skill: None,
                 base: entry.base,
                 lock: skill_lock_name(entry.lock).to_string(),
             })
@@ -1171,28 +1176,47 @@ impl ComponentJson for SkillsJson {
 
     fn into_domain(self, context: &str) -> Result<Skills, DbError> {
         let mut skills = Skills::default();
-        let mut seen = [false; SKILL_COUNT];
+        let mut seen = std::collections::BTreeSet::new();
         for entry in self.skills {
-            let index = usize::from(entry.skill);
-            let Some(seen) = seen.get_mut(index) else {
-                return Err(DbError::invalid(
-                    context,
-                    format_args!("unknown skill {}", entry.skill),
-                ));
-            };
-            if std::mem::replace(seen, true) {
-                return Err(DbError::invalid(
-                    context,
-                    format_args!("skill {} listed twice", entry.skill),
-                ));
-            }
             let lock = skill_lock_from_name(&entry.lock).ok_or_else(|| {
                 DbError::invalid(context, format_args!("unknown skill lock {:?}", entry.lock))
             })?;
-            skills.0[index] = SkillValue {
-                base: entry.base,
-                lock,
+            let skill = match (entry.id, entry.skill) {
+                (Some(id), None) if id < skill_ids::CATALOG_LEN => id,
+                (Some(id), None) => {
+                    return Err(DbError::invalid(
+                        context,
+                        format_args!("unknown skill {id}"),
+                    ));
+                }
+                // The 58-skill era's skills start at zero (RFC-0046).
+                (None, Some(old)) if usize::from(old) < SKILL_COUNT => continue,
+                (None, Some(old)) => {
+                    return Err(DbError::invalid(
+                        context,
+                        format_args!("unknown skill {old}"),
+                    ));
+                }
+                _ => {
+                    return Err(DbError::invalid(
+                        context,
+                        "a skill is named by \"id\" or by \"skill\", and by only one",
+                    ));
+                }
             };
+            if !seen.insert(skill) {
+                return Err(DbError::invalid(
+                    context,
+                    format_args!("skill {skill} listed twice"),
+                ));
+            }
+            skills.set(
+                skill,
+                SkillValue {
+                    base: entry.base,
+                    lock,
+                },
+            );
         }
         Ok(skills)
     }

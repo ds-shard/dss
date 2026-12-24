@@ -88,7 +88,8 @@ fn file_values_resolve_relative_paths_against_its_directory() -> Result<(), Stri
                 int_val: 50,
             },
             damage: DamageRange { min: 1, max: 2 },
-            skills: vec![(26, 75), (43, 50)],
+            // A classic name is the catalog skill it stands for; Resisting Spells has none yet.
+            skills: vec![(uo_types::skill_ids::BRIGA, 50)],
         }),
         "hits default to Strength and other attributes to 50"
     );

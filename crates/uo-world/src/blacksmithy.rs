@@ -17,8 +17,8 @@ use crate::metal_tiers::{self, MetalTier};
 use crate::smelting::{self, INGOT};
 use crate::state::ShardState;
 
-/// Zero-based id of Blacksmithy.
-pub(crate) const BLACKSMITH: u8 = 7;
+/// Catalog id of `forja_laminas`, the smith's skill (RFC-0046).
+pub(crate) const BLACKSMITH: u16 = uo_types::skill_ids::FORJA_LAMINAS;
 /// Item type of the smith's hammer a new smith starts with.
 pub(crate) const HAMMER: &str = "SmithHammer";
 /// Graphic of the smith's hammer.

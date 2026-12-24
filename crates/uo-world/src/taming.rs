@@ -25,8 +25,8 @@ use crate::creatures::mix;
 use crate::targeting::{Picked, Purpose};
 use crate::{gains, state::ShardState};
 
-/// Zero-based id of Animal Taming.
-pub(crate) const ANIMAL_TAMING: u8 = 35;
+/// Catalog id of `doma_montarias`, Animal Taming's stand-in (RFC-0046).
+pub(crate) const ANIMAL_TAMING: u16 = uo_types::skill_ids::DOMA_MONTARIAS;
 /// How near, in tiles, the creature must be when taming starts.
 pub(crate) const START_RANGE: u16 = 2;
 /// How near, in tiles, the creature must stay while it is tamed.

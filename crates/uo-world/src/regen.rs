@@ -29,8 +29,8 @@ pub(crate) const HITS_PERIOD: u64 = 220;
 pub(crate) const STAM_PERIOD: u64 = 140;
 /// Ticks between two points of mana regained with no Intelligence and no Meditation (7 s).
 pub(crate) const MANA_PERIOD_MAX: u64 = 140;
-/// Zero-based id of Meditation.
-const MEDITATION: u8 = 46;
+/// Catalog id of `meditacao_fluxo`, Meditation's stand-in (RFC-0046).
+const MEDITATION: u16 = uo_types::skill_ids::MEDITACAO_FLUXO;
 /// Simulation ticks in one second.
 const TICKS_PER_SECOND: f64 = 20.0;
 
@@ -392,10 +392,13 @@ mod tests {
         // Half of 100 Intelligence is 50 points: about 3 s.
         assert_eq!(mana_period(&world, mobile), 60);
         let mut skills = Skills::default();
-        skills.0[usize::from(MEDITATION)] = SkillValue {
-            base: 1000,
-            ..SkillValue::default()
-        };
+        skills.set(
+            MEDITATION,
+            SkillValue {
+                base: 1000,
+                ..SkillValue::default()
+            },
+        );
         world.set_skills(mobile, skills).expect("skills");
         // (100 + 100) / 2 is 100 points: 1 s.
         assert_eq!(mana_period(&world, mobile), 20);

@@ -412,7 +412,7 @@ fn a_creature_is_born_with_its_rule_stats() -> Result<(), String> {
             ..cat.clone()
         },
         CreatureStats {
-            skills: vec![(200, 1)],
+            skills: vec![(uo_types::skill_ids::CATALOG_LEN, 1)],
             ..cat.clone()
         },
     ] {

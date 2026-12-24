@@ -2,6 +2,7 @@
 
 pub mod capabilities;
 pub mod packet_table;
+pub mod skill_ids;
 
 pub use capabilities::Capabilities;
 

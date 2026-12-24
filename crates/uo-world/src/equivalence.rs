@@ -16,7 +16,7 @@ use tokio::sync::mpsc;
 use uo_db::WorldDb;
 use uo_ecsr::{CreatureStats, DamageRange, EcsrWorld, GameCommand, Stats, Temper, WorldSnapshot};
 use uo_net::SessionId;
-use uo_types::{Direction, Facet, Point3D, SKILL_COUNT, Serial, SkillLock, Stat};
+use uo_types::{Direction, Facet, Point3D, Serial, SkillLock, Stat, skill_ids};
 
 use crate::command::CommandRules;
 use crate::{
@@ -197,8 +197,7 @@ async fn act(state: &mut ShardState, rng: &mut Rng, cast: &mut Cast) {
         8 if rng.coin() => match rng.pick(&cast.characters) {
             Some(mobile) => GameCommand::GainSkill {
                 mobile,
-                skill: u8::try_from(rng.below(u64::try_from(SKILL_COUNT).unwrap_or(58) + 1))
-                    .unwrap_or(0),
+                skill: u16::try_from(rng.below(u64::from(skill_ids::CATALOG_LEN) + 1)).unwrap_or(0),
                 amount: rng.pick(&[1_u16, 4]).unwrap_or(1),
                 lower: rng.coin(),
             },
@@ -207,8 +206,7 @@ async fn act(state: &mut ShardState, rng: &mut Rng, cast: &mut Cast) {
         8 => match rng.pick(&cast.characters) {
             Some(mobile) => GameCommand::SetSkillLock {
                 mobile,
-                skill: u8::try_from(rng.below(u64::try_from(SKILL_COUNT).unwrap_or(58) + 1))
-                    .unwrap_or(0),
+                skill: u16::try_from(rng.below(u64::from(skill_ids::CATALOG_LEN) + 1)).unwrap_or(0),
                 lock: rng.pick(&SkillLock::ALL).unwrap_or_default(),
             },
             None => return,

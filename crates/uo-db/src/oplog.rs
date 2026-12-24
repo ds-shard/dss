@@ -32,7 +32,7 @@ use uo_ecsr::{
     GameCommand, ItemMade, MATERIAL_SCALE_MAX, MindAction, NewStack, PetOrder, RelationKind,
     SocialRelation, Stats, StimulusKind, TradeSide, UnitsTaken, WorldSnapshot, WornLook,
 };
-use uo_types::{Direction, Facet, Layer, SKILL_COUNT, SkillLock, Stat};
+use uo_types::{Direction, Facet, Layer, SkillLock, Stat, skill_ids};
 
 use crate::WorldDb;
 use crate::branch::active_branch;
@@ -311,30 +311,84 @@ struct CharacterLookJson {
     skills: Vec<StartingSkillJson>,
 }
 
-/// `{"skill": 1, "base": 500}`: a zero-based skill id and its base value in tenths.
+/// How a record names a skill: `"id"`, a catalog id (RFC-0046), or `"skill"`, the zero-based
+/// id of a record of the 58-skill era (RFC-0015). An old id reads back as
+/// [`skill_ids::legacy`], which names no catalog skill: the owner chose to start every
+/// character's skills at zero (2026-12-24), so old records replay without raising any.
+pub(crate) fn skill_keys(skill: u16) -> (Option<u16>, Option<u8>) {
+    if skill_ids::is_legacy(skill) {
+        (None, u8::try_from(skill - skill_ids::LEGACY_BASE).ok())
+    } else {
+        (Some(skill), None)
+    }
+}
+
+/// The skill a record's `"id"` or `"skill"` names, refusing a record with neither or both.
+pub(crate) fn skill_from_keys(id: Option<u16>, old: Option<u8>) -> Result<u16, String> {
+    match (id, old) {
+        (Some(id), None) => Ok(id),
+        (None, Some(old)) => Ok(skill_ids::legacy(old)),
+        _ => Err("a skill is named by \"id\" or by \"skill\", and by only one".into()),
+    }
+}
+
+/// `{"id": 15, "base": 500}`: a catalog skill and its base value in tenths; a record of the
+/// 58-skill era names it `{"skill": 43, "base": 500}` ([`skill_keys`]).
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StartingSkillJson {
-    skill: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    skill: Option<u8>,
     base: u16,
 }
 
-/// `{"mobile": "0x00000001", "skill": 1, "lock": 2, "result": "ok"}`; `lock` is the wire code.
+impl StartingSkillJson {
+    fn of(&(skill, base): &(u16, u16)) -> Self {
+        let (id, skill) = skill_keys(skill);
+        Self { id, skill, base }
+    }
+
+    /// The skill and its base, refusing an id past the catalog or past the old 58.
+    fn entry(&self) -> Result<(u16, u16), String> {
+        let skill = skill_from_keys(self.id, self.skill)?;
+        if skill_ids::is_known(skill) {
+            Ok((skill, self.base))
+        } else {
+            Err(format!(
+                "unknown skill {}",
+                self.id
+                    .unwrap_or_else(|| u16::from(self.skill.unwrap_or(0)))
+            ))
+        }
+    }
+}
+
+/// `{"mobile": "0x00000001", "id": 15, "lock": 2, "result": "ok"}`; `lock` is the wire code,
+/// and an old record names its skill `"skill"` ([`skill_keys`]).
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SetSkillLockJson {
     mobile: String,
-    skill: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    skill: Option<u8>,
     lock: u8,
     result: String,
 }
 
-/// `{"mobile": "0x00000001", "skill": 43, "amount": 1, "lower": false, "result": "ok"}`
+/// `{"mobile": "0x00000001", "id": 15, "amount": 1, "lower": false, "result": "ok"}`; an old
+/// record names its skill `"skill"` ([`skill_keys`]).
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GainSkillJson {
     mobile: String,
-    skill: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    skill: Option<u8>,
     amount: u16,
     lower: bool,
     result: String,
@@ -452,11 +506,7 @@ impl From<&CreatureStats> for CreatureStatsJson {
             dexterity: stats.stats.dex_val,
             intelligence: stats.stats.int_val,
             damage: [stats.damage.min, stats.damage.max],
-            skills: stats
-                .skills
-                .iter()
-                .map(|&(skill, base)| StartingSkillJson { skill, base })
-                .collect(),
+            skills: stats.skills.iter().map(StartingSkillJson::of).collect(),
         }
     }
 }
@@ -466,13 +516,7 @@ impl CreatureStatsJson {
         let skills = self
             .skills
             .into_iter()
-            .map(|entry| {
-                if usize::from(entry.skill) < SKILL_COUNT {
-                    Ok((entry.skill, entry.base))
-                } else {
-                    Err(format!("unknown skill {}", entry.skill))
-                }
-            })
+            .map(|entry| entry.entry())
             .collect::<Result<_, _>>()?;
         Ok(CreatureStats {
             hits: self.hits,
@@ -562,11 +606,7 @@ impl From<&CharacterLook> for CharacterLookJson {
                     hue: worn.hue,
                 })
                 .collect(),
-            skills: look
-                .skills
-                .iter()
-                .map(|&(skill, base)| StartingSkillJson { skill, base })
-                .collect(),
+            skills: look.skills.iter().map(StartingSkillJson::of).collect(),
         }
     }
 }
@@ -589,13 +629,7 @@ impl CharacterLookJson {
         let skills = self
             .skills
             .into_iter()
-            .map(|entry| {
-                if usize::from(entry.skill) < SKILL_COUNT {
-                    Ok((entry.skill, entry.base))
-                } else {
-                    Err(format!("unknown skill {}", entry.skill))
-                }
-            })
+            .map(|entry| entry.entry())
             .collect::<Result<_, _>>()?;
         Ok(CharacterLook {
             body: self.body,

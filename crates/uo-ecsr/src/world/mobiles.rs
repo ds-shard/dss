@@ -378,7 +378,8 @@ impl EcsrWorld {
                 self.hidden(s),
                 self.poison_of(s),
                 self.miasma_protection(s),
-                self.skills_of(s).map(|skills| skills.0.to_vec()),
+                self.skills_of(s)
+                    .map(|skills| skills.iter().collect::<Vec<_>>()),
                 self.worn_items(s),
                 self.equipped_items(s),
                 self.items_in_container(s),

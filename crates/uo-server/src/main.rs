@@ -21,7 +21,7 @@ use defaults::default_creatures;
 use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
 use uo_net::NetConfig;
-use uo_types::{ClientVersion, Facet, Layer, Point3D, SKILL_CAP, skill_id};
+use uo_types::{ClientVersion, Facet, Layer, Point3D, SKILL_CAP, skill_id, skill_ids};
 use uo_world::{
     Branch, CreatureSpawn, CreatureStats, DamageRange, GuardedArea, ItemPlacement, ItemType, Loot,
     MAX_WARES, MetricsLine, NpcRole, NpcSpawn, Purchase, Retention, Season, SeedAccount,
@@ -471,8 +471,14 @@ impl CreatureFile {
         }
         let mut skills = Vec::with_capacity(self.skills.len());
         for (name, &points) in &self.skills {
-            let skill = skill_id(name)
-                .ok_or_else(|| format!("creatures {:?}: unknown skill {name:?}", self.name))?;
+            // A catalog slug, or a classic skill's name for the catalog skill it stands for
+            // (RFC-0046). A classic skill the catalog has no stand-in for is left out.
+            let skill = match uo_world::skills_catalog::SkillCatalog::embedded().by_slug(name) {
+                Some(def) => Some(def.id),
+                None => skill_id(name)
+                    .map(skill_ids::from_legacy)
+                    .ok_or_else(|| format!("creatures {:?}: unknown skill {name:?}", self.name))?,
+            };
             let tenths = (points * 10.0).round();
             if !(0.0..=f64::from(SKILL_CAP)).contains(&tenths) {
                 return Err(format!(
@@ -481,6 +487,10 @@ impl CreatureFile {
                     SKILL_CAP / 10
                 ));
             }
+            let Some(skill) = skill else {
+                warn!(creatures = %self.name, skill = %name, "classic skill with no catalog skill left out");
+                continue;
+            };
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             skills.push((skill, tenths as u16));
         }

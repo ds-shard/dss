@@ -14,16 +14,16 @@
 use std::collections::BTreeMap;
 
 use uo_ecsr::{EcsrWorld, GameCommand};
-use uo_types::{SKILL_CAP, SKILL_COUNT, SKILL_TOTAL_CAP, STAT_CAP, Serial, SkillLock, Stat};
+use uo_types::{
+    SKILL_CAP, SKILL_COUNT, SKILL_TOTAL_CAP, STAT_CAP, Serial, SkillLock, Stat, skill_ids,
+};
 
 use crate::creatures::mix;
 
-/// Zero-based id of Anatomy, checked by every blow that lands.
-pub(crate) const ANATOMY: u8 = 1;
-/// Zero-based id of Tactics, which scales damage and is checked by every blow that lands.
-pub(crate) const TACTICS: u8 = 27;
-/// Zero-based id of Wrestling, the skill of bare hands.
-pub(crate) const WRESTLING: u8 = 43;
+/// Catalog id of `tatica_combate`, which scales damage and is checked by every blow that lands.
+pub(crate) const TACTICS: u16 = skill_ids::TATICA_COMBATE;
+/// Catalog id of `briga`, the skill of bare hands.
+pub(crate) const WRESTLING: u16 = skill_ids::BRIGA;
 /// Odds are counted out of this many.
 pub(crate) const ODDS: u64 = 10_000;
 /// The least chance to gain from a use, out of [`ODDS`] (1 %).
@@ -76,7 +76,7 @@ pub(crate) struct Use {
 pub(crate) fn check(
     world: &EcsrWorld,
     mobile: Serial,
-    skill: u8,
+    skill: u16,
     difficulty: Difficulty,
     tick: u64,
 ) -> Use {
@@ -154,8 +154,10 @@ const SURE_STAT_GAIN: u64 = 33_300;
 /// Salt that keeps stat rolls apart from the skill rolls of the same use.
 const STAT_SALT: u64 = 0x57A7_6A1E_0000_0002;
 
-/// How much each skill's use feeds Str, Dex and Int, in thousandths, by zero-based skill id:
-/// ModernUO's `StrGain`, `DexGain` and `IntGain`.
+/// How much each classic skill's use feeds Str, Dex and Int, in thousandths, by its old
+/// zero-based id: ModernUO's `StrGain`, `DexGain` and `IntGain`. A catalog skill feeds what the
+/// classic skill it stands for fed, and one with no classic stand-in feeds none (RFC-0046,
+/// until the catalog gives skills their own).
 const STAT_GAINS: [[u16; 3]; SKILL_COUNT] = [
     [0, 500, 500],      // Alchemy
     [150, 150, 700],    // Anatomy
@@ -234,14 +236,16 @@ impl StatGains {
         &mut self,
         world: &EcsrWorld,
         mobile: Serial,
-        skill: u8,
+        skill: u16,
         tick: u64,
     ) -> Vec<GameCommand> {
         if tick >= self.pruned_at + STAT_GAIN_DELAY {
             self.last.retain(|_, last| *last + STAT_GAIN_DELAY >= tick);
             self.pruned_at = tick;
         }
-        let Some(feeds) = STAT_GAINS.get(usize::from(skill)) else {
+        let Some(feeds) =
+            skill_ids::to_legacy(skill).and_then(|old| STAT_GAINS.get(usize::from(old)))
+        else {
             return Vec::new();
         };
         if !can_gain(world, mobile) {
@@ -307,9 +311,9 @@ mod tests {
             .expect("spawn")
     }
 
-    fn with_base(world: &mut EcsrWorld, mobile: Serial, skill: u8, base: u16, lock: SkillLock) {
+    fn with_base(world: &mut EcsrWorld, mobile: Serial, skill: u16, base: u16, lock: SkillLock) {
         let mut skills = world.skills_of(mobile).expect("skills");
-        skills.0[usize::from(skill)] = SkillValue { base, lock };
+        skills.set(skill, SkillValue { base, lock });
         world.set_skills(mobile, skills).expect("set");
     }
 
@@ -346,7 +350,7 @@ mod tests {
         let mut world = EcsrWorld::new();
         let ann = hero(&mut world);
         assert_eq!(train(&mut world, ann, EVEN, 5), 5);
-        let base = world.skills_of(ann).expect("skills").0[usize::from(WRESTLING)].base;
+        let base = world.skills_of(ann).expect("skills").base(WRESTLING);
         assert!((5..=20).contains(&base), "1 to 4 tenths a use: {base}");
     }
 
@@ -437,12 +441,17 @@ mod tests {
         let mut world = EcsrWorld::new();
         let ann = hero(&mut world);
         let mut skills = Skills::default();
-        for value in skills.0.iter_mut().take(7) {
-            value.base = 1_000;
+        for skill in 0..7 {
+            skills.set_base(skill, 1_000);
         }
-        skills.0[usize::from(WRESTLING)].base = 500;
-        skills.0[0].base = 500;
-        skills.0[0].lock = SkillLock::Down;
+        skills.set_base(WRESTLING, 500);
+        skills.set(
+            0,
+            SkillValue {
+                base: 500,
+                lock: SkillLock::Down,
+            },
+        );
         world.set_skills(ann, skills).expect("set");
         assert_eq!(world.skills_of(ann).expect("skills").total(), 7_000);
 
@@ -450,12 +459,9 @@ mod tests {
         let now = world.skills_of(ann).expect("skills");
         assert!(gained > 0);
         assert_eq!(now.total(), 7_000, "a rise only as far as Alchemy falls");
-        assert_eq!(
-            now.0[usize::from(WRESTLING)].base,
-            500 + 500 - now.0[0].base
-        );
+        assert_eq!(now.base(WRESTLING), 500 + 500 - now.base(0));
 
-        with_base(&mut world, ann, 0, now.0[0].base, SkillLock::Locked);
+        with_base(&mut world, ann, 0, now.base(0), SkillLock::Locked);
         assert_eq!(train(&mut world, ann, EVEN, 500), 0, "nothing set to fall");
     }
 
@@ -487,7 +493,7 @@ mod tests {
         world: &mut EcsrWorld,
         gains: &mut StatGains,
         mobile: Serial,
-        skill: u8,
+        skill: u16,
         ticks: std::ops::Range<u64>,
     ) -> Vec<(u64, Stat)> {
         let mut rose = Vec::new();
@@ -555,8 +561,12 @@ mod tests {
         let mut gains = StatGains::default();
         assert!(train_stats(&mut world, &mut gains, ann, TACTICS, 0..2_000).is_empty());
         assert!(
-            train_stats(&mut world, &mut gains, ann, SKILL_COUNT as u8, 0..10).is_empty(),
+            train_stats(&mut world, &mut gains, ann, skill_ids::CATALOG_LEN, 0..10).is_empty(),
             "no such skill"
+        );
+        assert!(
+            train_stats(&mut world, &mut gains, ann, skill_ids::ESPADAS_2M, 0..2_000).is_empty(),
+            "a skill with no classic stand-in feeds none yet"
         );
 
         let rabbit = hero(&mut world);
@@ -585,7 +595,10 @@ mod tests {
         };
         world.set_stats(ann, capped).expect("stats");
         let mut gains = StatGains::default();
-        assert!(train_stats(&mut world, &mut gains, ann, 13, 0..2 * STAT_GAIN_DELAY).is_empty());
+        let alchemy = skill_ids::ALQUIMIA_AGUA_MAGICA;
+        assert!(
+            train_stats(&mut world, &mut gains, ann, alchemy, 0..2 * STAT_GAIN_DELAY).is_empty()
+        );
         assert_eq!(world.stats_of(ann).expect("stats"), Some(capped));
     }
 

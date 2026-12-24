@@ -9,10 +9,10 @@ use tracing::warn;
 use uo_data::{ClientData, StepOutcome};
 use uo_ecsr::{
     Body, CharacterLook, ClaimRecord, CommandRejection, Creature, CreatureStats, DropTarget,
-    EcsrWorld, GameCommand, Hue, MindAction, Name, Skills, SnapshotComponent, Temper, Vitals,
-    Weight, WornLook,
+    EcsrWorld, GameCommand, Hue, MindAction, Name, SkillValue, Skills, SnapshotComponent, Temper,
+    Vitals, Weight, WornLook,
 };
-use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, SKILL_COUNT, Serial};
+use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, skill_ids};
 
 use crate::body_scale::melee_reach_of;
 
@@ -1217,15 +1217,25 @@ fn starting_skills(look: &CharacterLook) -> Result<Option<Skills>, String> {
         return Ok(None);
     }
     let mut skills = Skills::default();
-    let mut seen = [false; SKILL_COUNT];
+    let mut seen = std::collections::BTreeSet::new();
     for &(skill, base) in &look.skills {
-        let index = usize::from(skill);
-        match seen.get_mut(index) {
-            None => return Err(format!("no skill has id {skill}")),
-            Some(true) => return Err(format!("skill {skill} given twice")),
-            Some(seen) => *seen = true,
+        if !seen.insert(skill) {
+            return Err(format!("skill {skill} given twice"));
         }
-        skills.0[index].base = base;
+        // A character made in the 58-skill era starts with none of its old skills (RFC-0046).
+        if skill_ids::is_legacy(skill) {
+            continue;
+        }
+        if skill >= skill_ids::CATALOG_LEN {
+            return Err(format!("no skill has id {skill}"));
+        }
+        skills.set(
+            skill,
+            SkillValue {
+                base,
+                ..SkillValue::default()
+            },
+        );
     }
     Ok(Some(skills))
 }
@@ -1462,7 +1472,7 @@ fn check_creature_stats(stats: &CreatureStats) -> Result<(), String> {
         ));
     }
     for &(skill, base) in &stats.skills {
-        if usize::from(skill) >= uo_types::SKILL_COUNT || base > uo_types::SKILL_CAP {
+        if !skill_ids::is_known(skill) || base > uo_types::SKILL_CAP {
             return Err(format!("skill {skill} at {base} is out of range"));
         }
     }
@@ -1489,9 +1499,18 @@ fn make_creature(
         },
     )?;
     if !stats.skills.is_empty() {
+        // A creature spawned in the 58-skill era keeps none of its old skills (RFC-0046).
         let mut skills = Skills::default();
         for &(skill, base) in &stats.skills {
-            skills.0[usize::from(skill)].base = base;
+            if !skill_ids::is_legacy(skill) {
+                skills.set(
+                    skill,
+                    SkillValue {
+                        base,
+                        ..SkillValue::default()
+                    },
+                );
+            }
         }
         world.set_skills(mobile, skills)?;
     }

@@ -8,7 +8,7 @@
 
 use uo_ecsr::{CharacterLook, Stats, WornLook};
 use uo_protocol::{CharacterCreation, LoginPopup};
-use uo_types::{Layer, SKILL_COUNT};
+use uo_types::{Layer, SKILL_COUNT, skill_ids};
 
 use crate::containers::BACKPACK;
 
@@ -27,9 +27,13 @@ const LONG_PANTS: u16 = 0x1539;
 const SKIRT: u16 = 0x1516;
 
 /// The weapon a new character starts with for each fighting skill, in the order that breaks a
-/// tie: Swordsmanship gets a katana, Mace Fighting a club, Fencing a kryss (ModernUO's starting
-/// weapons, RFC-0023 §7).
-const STARTER_WEAPONS: [(u8, u16); 3] = [(40, 0x13FF), (41, 0x13B4), (42, 0x1401)];
+/// tie: one-handed swords get a katana, maces a club, daggers a kryss (ModernUO's starting
+/// weapons, RFC-0023 §7, for the screen's Swordsmanship, Mace Fighting and Fencing, RFC-0046).
+const STARTER_WEAPONS: [(u16, u16); 3] = [
+    (skill_ids::ESPADAS_1M, 0x13FF),
+    (skill_ids::MACAS, 0x13B4),
+    (skill_ids::ADAGAS, 0x1401),
+];
 
 /// The races the creation screen offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,7 +117,7 @@ pub(crate) fn settle_look(request: &CharacterCreation) -> CharacterLook {
 
 /// The weapon for the fighting skill a new character starts highest in, if it starts with any
 /// of Swordsmanship, Mace Fighting or Fencing. Gargoyles wait for their own weapons.
-fn starter_weapon(skills: &[(u8, u16)]) -> Option<u16> {
+fn starter_weapon(skills: &[(u16, u16)]) -> Option<u16> {
     let mut best: Option<(u16, u16)> = None;
     for &(skill, graphic) in &STARTER_WEAPONS {
         let Some(&(_, base)) = skills.iter().find(|&&(id, _)| id == skill) else {
@@ -132,8 +136,9 @@ const MAX_STARTING_SKILL: u8 = 50;
 /// The starting skills asked for, as `(skill id, base in tenths)` without the zero ones, when
 /// they are ones the screen could have sent: each at most 50, no skill twice, adding up to 100
 /// (three-skill screens) or 120 (four-skill screens), as ModernUO checks them. Otherwise none
-/// (RFC-0015).
-fn settle_skills(request: &CharacterCreation) -> Vec<(u8, u16)> {
+/// (RFC-0015). The screen names the classic skills, so each becomes the catalog skill it stands
+/// for, and one the catalog has no stand-in for is left out (RFC-0046).
+fn settle_skills(request: &CharacterCreation) -> Vec<(u16, u16)> {
     let chosen: Vec<(u8, u8)> = request
         .skills
         .iter()
@@ -152,7 +157,9 @@ fn settle_skills(request: &CharacterCreation) -> Vec<(u8, u16)> {
     }
     chosen
         .into_iter()
-        .map(|(skill, value)| (skill, u16::from(value) * 10))
+        .filter_map(|(skill, value)| {
+            skill_ids::from_legacy(skill).map(|id| (id, u16::from(value) * 10))
+        })
         .collect()
 }
 
@@ -458,17 +465,23 @@ mod tests {
                 ..request()
             })
         };
+        let (anatomy, lore) = (skill_ids::DIAGNOSTICO_MEDICO, skill_ids::BESTIARIO_FERAS);
         assert_eq!(
             skills(vec![(1, 50), (2, 50), (3, 0), (4, 0)]),
-            [(1, 500), (2, 500)]
+            [(anatomy, 500), (lore, 500)]
         );
+        // Magery (25) has no catalog skill yet, so it is left out.
         assert_eq!(
             skills(vec![(0, 50), (25, 30), (43, 40)]),
-            [(0, 500), (25, 300), (43, 400)]
+            [
+                (skill_ids::ALQUIMIA_AGUA_MAGICA, 500),
+                (skill_ids::BRIGA, 400)
+            ]
         );
+        // Neither has Item Identification (3) nor Arms Lore (4).
         assert_eq!(
             skills(vec![(1, 50), (2, 30), (3, 30), (4, 10)]),
-            [(1, 500), (2, 300), (3, 300), (4, 100)]
+            [(anatomy, 500), (lore, 300)]
         );
         // A skill past 50, the same skill twice, an unknown skill or a wrong total gives none.
         assert!(skills(vec![(1, 60), (2, 40), (3, 0), (4, 0)]).is_empty());
@@ -477,7 +490,10 @@ mod tests {
         assert!(skills(vec![(1, 50), (2, 40), (3, 0), (4, 0)]).is_empty());
         assert!(skills(Vec::new()).is_empty());
         // A zero skill may repeat another's id, as the screen leaves unused slots at zero.
-        assert_eq!(skills(vec![(1, 50), (2, 50), (1, 0)]), [(1, 500), (2, 500)]);
+        assert_eq!(
+            skills(vec![(1, 50), (2, 50), (1, 0)]),
+            [(anatomy, 500), (lore, 500)]
+        );
     }
 
     #[test]
