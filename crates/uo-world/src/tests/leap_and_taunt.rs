@@ -10,13 +10,13 @@ use super::*;
 use uo_ecsr::{LEAP_STAMINA, TAUNT_STAMINA, Vitals};
 
 /// Where Ann picks.
-enum Pick {
+pub(super) enum Pick {
     Tile(Point3D),
     Thing(Serial),
 }
 
 /// Ann says `word` and answers its cursor with `pick`. Returns what everybody was sent since.
-async fn asks(
+pub(super) async fn asks(
     state: &mut ShardState,
     rx: &mut mpsc::Receiver<NetCommand>,
     word: &str,
@@ -34,7 +34,7 @@ async fn asks(
     drain_sent(rx)
 }
 
-fn told(packets: &[(SessionId, ServerPacket)], line: &str) -> bool {
+pub(super) fn told(packets: &[(SessionId, ServerPacket)], line: &str) -> bool {
     packets.iter().any(|(to, packet)| {
         *to == ANN && matches!(packet, ServerPacket::UnicodeMessage { text, .. } if text == line)
     })
@@ -45,12 +45,12 @@ fn at(state: &ShardState, mobile: Serial) -> Result<Point3D, String> {
     seen.map(|s| s.pos).map_err(|e| e.to_string())
 }
 
-fn stamina(state: &ShardState, mobile: Serial) -> u16 {
+pub(super) fn stamina(state: &ShardState, mobile: Serial) -> u16 {
     state.world.vitals_of(mobile).map_or(0, |v| v.stam)
 }
 
 /// Sets what `mobile` has left of its stamina.
-fn rest(state: &mut ShardState, mobile: Serial, stam: u16) -> Result<(), String> {
+pub(super) fn rest(state: &mut ShardState, mobile: Serial, stam: u16) -> Result<(), String> {
     let vitals = state.world.vitals_of(mobile).map_err(|e| e.to_string())?;
     let vitals = Vitals {
         stam,
@@ -168,6 +168,8 @@ async fn a_leap_onto_a_portal_goes_down_and_one_out_of_hiding_is_seen() -> Resul
 #[tokio::test]
 async fn nobody_leaps_through_a_closed_door() -> Result<(), String> {
     let (mut state, mut rx, ann, _bob) = plaza().await?;
+    // Only Britannia has doors.
+    state.config.labyrinth = None;
     let door_at = Point3D::new(1411, 1621, 30);
     let door = crate::doors::in_range(Facet::Felucca, door_at, 0)
         .find(|&i| crate::doors::DOORS[i].at == door_at)

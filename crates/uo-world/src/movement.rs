@@ -115,7 +115,7 @@ impl ShardState {
                 {
                     return;
                 }
-                if self.britannia_travels()
+                if self.is_britannia()
                     && let Some(teleporter) = teleporters::at(snapshot.facet, snapshot.pos)
                 {
                     self.take_teleporter(

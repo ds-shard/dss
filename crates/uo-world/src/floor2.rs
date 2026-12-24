@@ -2,9 +2,8 @@
 //! takes one arrives, and the floor's own expulsion three hours into the cycle, an hour after
 //! the first floor's.
 //!
-//! **Every place here is provisional**, like the first floor's (RFC-0033 §3.3): until the
-//! floors have maps of their own, the second floor borrows a spot of its facet's client map
-//! (Ilshenar) and the ways down stand a short walk east and west of the first floor's home.
+//! **Every place here is provisional**, like the first floor's (RFC-0033 §3.3): until it has a
+//! map of its own, the second floor borrows a spot of its facet's client map (Ilshenar).
 //! The floor has no creatures yet. Nothing here is saved: the ways down are logged commands
 //! (`StandDescent`), and the expulsion follows from the floor's rule.
 
@@ -18,11 +17,11 @@ use crate::state::ShardState;
 /// map.
 pub(crate) const FLOOR2_HOME: Point3D = Point3D::new(1215, 467, -13);
 
-/// Where the ways down stand on the first floor, by streets of Britain on its borrowed map: 27
-/// tiles east and 30 west of its home, both a walk of as many steps away.
+/// Where the ways down stand on the first floor: towards two opposite corners of the Monument
+/// Hall, on two of the four places its plan keeps for portals, 32 steps from its middle.
 pub(crate) const WAYS_DOWN: [Point3D; 2] = [
-    Point3D::new(FLOOR1_HOME.x + 27, FLOOR1_HOME.y - 1, FLOOR1_HOME.z),
-    Point3D::new(FLOOR1_HOME.x - 30, FLOOR1_HOME.y, FLOOR1_HOME.z + 10),
+    Point3D::new(FLOOR1_HOME.x + 32, FLOOR1_HOME.y - 32, FLOOR1_HOME.z),
+    Point3D::new(FLOOR1_HOME.x - 32, FLOOR1_HOME.y + 32, FLOOR1_HOME.z),
 ];
 
 /// What a player hears on the first floor when the ways down open.

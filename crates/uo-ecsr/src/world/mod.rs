@@ -11,6 +11,7 @@ mod economy;
 mod entities;
 mod essences;
 mod explorers;
+mod grapple;
 mod items;
 mod labyrinth;
 mod miasma;
@@ -37,6 +38,7 @@ pub use essences::{
     essence_will_drift,
 };
 pub use explorers::{DungeonRefusal, KnockoutOutcome};
+pub use grapple::{GRAPPLE_STAMINA, HOLD_STAMINA};
 pub use labyrinth::{
     BLUE_PORTAL_HUE, DESCENT_HUE, LabyrinthStart, PORTAL_GRAPHIC, RED_PORTAL_HUE, RIFT_EXIT_HUE,
     RIFT_PORTAL_HUE, floor_facet,
@@ -64,11 +66,12 @@ use crate::components::{
     AlliedWith, Amount, AuthoritySeal, BackedBy, Body, BodyScale, ChronicleEntry, ClaimRecord,
     Collective, CollectiveMember, CollectiveRole, CollectiveTag, ContainedIn, ControlledBy,
     Creature, Crisis, CrisisStage, CrisisTag, Dead, EntangledWith, EquipSlot, EquippedBy, Facing,
-    HUNGER_MAX, HeldBy, Hidden, HostileTo, Hue, Hunger, InFacet, IssuedBy, ItemTag, Knows,
-    LiftOrigin, MaterialProps, MaterialState, MemberOf, Mind, MindTier, MirrorPhase, MirrorSpirit,
-    MobileTag, Murders, Name, OPINION_MAX, OPINION_MIN, Opinion, Owes, POISON_LEVEL_MAX, PetOrder,
-    PlayerCharacter, Poisoned, Position, RiddenBy, SerialComponent, Skills, StatLocks, Stats,
-    Targeting, TerrainMark, TradesWith, Vitals, WarMode, Weight, mount_item,
+    GrappledBy, HUNGER_MAX, HeldBy, Hidden, HostileTo, Hue, Hunger, InFacet, IssuedBy, ItemTag,
+    Knows, LiftOrigin, MaterialProps, MaterialState, MemberOf, Mind, MindTier, MirrorPhase,
+    MirrorSpirit, MobileTag, Murders, Name, OPINION_MAX, OPINION_MIN, Opinion, Owes,
+    POISON_LEVEL_MAX, PetOrder, PlayerCharacter, Poisoned, Position, RiddenBy, SerialComponent,
+    Skills, StatLocks, Stats, Targeting, TerrainMark, TradesWith, Vitals, WarMode, Weight,
+    mount_item,
 };
 use crate::fact::{ComponentKind, Fact};
 use crate::snapshot::{
@@ -288,6 +291,9 @@ pub enum EcsrError {
     /// A mobile with `BodyScale > 135` cannot enter a narrow passage (RFC-0040, RFC-0041 §1).
     #[error("{0} is too large to enter a narrow passage")]
     NarrowPassageBlocked(Serial),
+    /// Whoever is held takes no step, and nobody is in two holds at once (RFC-0041 §3).
+    #[error("{0} is in a hold")]
+    Grappled(Serial),
     /// A Dungeon-and-Stone change the world refuses (RFC-0033).
     #[error(transparent)]
     Dungeon(#[from] DungeonRefusal),
@@ -556,6 +562,8 @@ pub struct MobileSnapshot {
     pub hidden: bool,
     /// Poisoned (see [`EcsrWorld::poison_of`]).
     pub poisoned: bool,
+    /// Held where it stands (see [`EcsrWorld::grappled_by`]).
+    pub held: bool,
     /// Visual and physical body scale percentage (`50..=250`, default `100`; RFC-0041 §1).
     pub body_scale: u16,
 }
@@ -801,6 +809,7 @@ impl EcsrWorld {
         world.component::<IssuedBy>().add(flecs::Exclusive);
         world.component::<ControlledBy>().add(flecs::Exclusive);
         world.component::<RiddenBy>().add(flecs::Exclusive);
+        world.component::<GrappledBy>().add(flecs::Exclusive);
         world.component::<HostileTo>().add(flecs::Symmetric);
         world.component::<AlliedWith>().add(flecs::Symmetric);
         world.component::<EntangledWith>().add(flecs::Symmetric);

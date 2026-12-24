@@ -8,7 +8,7 @@ use crate::components::{
     MiasmaProtection, NarrowPassage, Permadead, PortalGate, SpeciesKills,
 };
 
-pub(super) const TAG_RELATIONS: [RelationKind; 16] = [
+pub(super) const TAG_RELATIONS: [RelationKind; 17] = [
     RelationKind::InFacet,
     RelationKind::ContainedIn,
     RelationKind::EquippedBy,
@@ -24,6 +24,7 @@ pub(super) const TAG_RELATIONS: [RelationKind; 16] = [
     RelationKind::EntangledWith,
     RelationKind::ControlledBy,
     RelationKind::RiddenBy,
+    RelationKind::GrappledBy,
     RelationKind::FirstKill,
 ];
 
@@ -461,6 +462,7 @@ pub(super) fn relation_target(
         RelationKind::EntangledWith => view.target(EntangledWith::id(), index),
         RelationKind::ControlledBy => view.target(ControlledBy::id(), index),
         RelationKind::RiddenBy => view.target(RiddenBy::id(), index),
+        RelationKind::GrappledBy => view.target(GrappledBy::id(), index),
         RelationKind::FirstKill => view.target(FirstKill::id(), index),
         RelationKind::SpeciesKills => view.target(SpeciesKills::id(), index),
         RelationKind::AbsorbedEssence => view.target(AbsorbedEssence::id(), index),
@@ -487,6 +489,7 @@ pub(super) fn has_relation(view: EntityView<'_>, kind: RelationKind, target: Ent
         RelationKind::EntangledWith => view.has((EntangledWith::id(), target)),
         RelationKind::ControlledBy => view.has((ControlledBy::id(), target)),
         RelationKind::RiddenBy => view.has((RiddenBy::id(), target)),
+        RelationKind::GrappledBy => view.has((GrappledBy::id(), target)),
         RelationKind::FirstKill => view.has((FirstKill::id(), target)),
         RelationKind::SpeciesKills => view.has((SpeciesKills::id(), target)),
         RelationKind::AbsorbedEssence => view.has((AbsorbedEssence::id(), target)),
@@ -513,6 +516,7 @@ pub(super) fn remove_relation(view: EntityView<'_>, kind: RelationKind, target: 
         RelationKind::EntangledWith => view.remove((EntangledWith::id(), target)),
         RelationKind::ControlledBy => view.remove((ControlledBy::id(), target)),
         RelationKind::RiddenBy => view.remove((RiddenBy::id(), target)),
+        RelationKind::GrappledBy => view.remove((GrappledBy::id(), target)),
         RelationKind::FirstKill => view.remove((FirstKill::id(), target)),
         RelationKind::SpeciesKills => view.remove((SpeciesKills::id(), target)),
         RelationKind::AbsorbedEssence => view.remove((AbsorbedEssence::id(), target)),
@@ -662,6 +666,9 @@ pub(super) fn add_relation_with_data(
         }
         (RelationKind::RiddenBy, _) => {
             view.add((RiddenBy::id(), target));
+        }
+        (RelationKind::GrappledBy, _) => {
+            view.add((GrappledBy::id(), target));
         }
         (RelationKind::FirstKill, _) => {
             view.add((FirstKill::id(), target));

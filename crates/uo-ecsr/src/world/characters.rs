@@ -76,6 +76,9 @@ impl EcsrWorld {
         if !online && self.held_item(mobile).is_some() {
             self.rollback_held_item(mobile)?;
         }
+        if !online {
+            self.end_holds_of(mobile);
+        }
         if character.online != online {
             self.set_component(
                 mobile,

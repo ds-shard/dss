@@ -168,6 +168,8 @@ pub enum RelationKind {
     ControlledBy,
     /// `(Mount, RiddenBy, Rider)` a mount and who rides it (RFC-0032).
     RiddenBy,
+    /// `(Held, GrappledBy, Grappler)` a mobile and who holds it (RFC-0041).
+    GrappledBy,
     /// `DontFragment` tag relation `(Explorer, FirstKill, SpeciesPrefab)` (RFC-0033).
     FirstKill,
     /// `DontFragment` relation `(Explorer, SpeciesKills, SpeciesPrefab)` with
@@ -180,7 +182,7 @@ pub enum RelationKind {
 
 impl RelationKind {
     /// Every relationship kind, in canonical order.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::InFacet,
         Self::ContainedIn,
         Self::EquippedBy,
@@ -199,6 +201,7 @@ impl RelationKind {
         Self::EntangledWith,
         Self::ControlledBy,
         Self::RiddenBy,
+        Self::GrappledBy,
         Self::FirstKill,
         Self::SpeciesKills,
         Self::AbsorbedEssence,
@@ -255,6 +258,7 @@ impl RelationKind {
             Self::EntangledWith => "EntangledWith",
             Self::ControlledBy => "ControlledBy",
             Self::RiddenBy => "RiddenBy",
+            Self::GrappledBy => "GrappledBy",
             Self::FirstKill => "FirstKill",
             Self::SpeciesKills => "SpeciesKills",
             Self::AbsorbedEssence => "AbsorbedEssence",

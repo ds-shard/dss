@@ -114,16 +114,16 @@ pub(crate) fn execute(
                     .move_mobile(*mobile, *direction, *running)
                     .and_then(|snap| world.set_mobile_position(*mobile, snap.facet, position))
                     .map_err(|err| match err {
-                        uo_ecsr::EcsrError::NarrowPassageBlocked(_) => CommandRejection::Blocked,
+                        uo_ecsr::EcsrError::NarrowPassageBlocked(_)
+                        | uo_ecsr::EcsrError::Grappled(_) => CommandRejection::Blocked,
                         _ => failed(command, &err),
                     })?,
                 None => {
                     world
                         .move_mobile(*mobile, *direction, *running)
                         .map_err(|err| match err {
-                            uo_ecsr::EcsrError::NarrowPassageBlocked(_) => {
-                                CommandRejection::Blocked
-                            }
+                            uo_ecsr::EcsrError::NarrowPassageBlocked(_)
+                            | uo_ecsr::EcsrError::Grappled(_) => CommandRejection::Blocked,
                             _ => failed(command, &err),
                         })?;
                 }

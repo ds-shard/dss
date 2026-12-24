@@ -16,9 +16,8 @@
 //! world, so a restart or a late login changes nothing.
 //!
 //! The numbers are Clara's (2026-12-21): the offering, the knights' 80 hits and the guardian's
-//! 600. The citadel borrows a corner of the first floor's map (Skara Brae, on Trammel's map)
-//! until it has a map of its own; the creatures' looks, the essence's grade 7 and its active
-//! are placeholders.
+//! 600. The citadel's hall (`data/floors/bloody_citadel.toml`, laid by `floor1::map`), the
+//! creatures' looks, the essence's grade 7 and its active are placeholders.
 
 use uo_ecsr::{
     Creature, CreatureStats, DamageRange, EssenceColor, EssenceProps, FIXED_WEIGHT, GameCommand,
@@ -37,7 +36,7 @@ use crate::state::ShardState;
 pub(crate) const OFFERING: u32 = 200;
 /// Where the citadel lies on the first floor, and how far from it its creatures roam and its
 /// visitors arrive.
-pub(crate) const CITADEL: Point3D = Point3D::new(594, 2227, 0);
+pub(crate) const CITADEL: Point3D = Point3D::new(2336, 1024, 0);
 pub(crate) const CITADEL_SPREAD: u16 = 3;
 const CITADEL_RANGE: u8 = 6;
 /// How far from the citadel a player still counts as in it.
@@ -48,8 +47,8 @@ pub(crate) const EXITS: [Point3D; 2] = [
     Point3D::new(CITADEL.x, CITADEL.y - 3, CITADEL.z),
     Point3D::new(CITADEL.x, CITADEL.y + 3, CITADEL.z),
 ];
-/// The monument stands a tile north of the first floor's home, on open ground (a building
-/// begins two tiles further); the rift opens two tiles east of it.
+/// The monument stands a tile north of the first floor's home; the rift opens two tiles east of
+/// it.
 pub(crate) const MONUMENT_AT: Point3D =
     Point3D::new(FLOOR1_HOME.x, FLOOR1_HOME.y - 1, FLOOR1_HOME.z);
 pub(crate) const RIFT_AT: Point3D = Point3D::new(MONUMENT_AT.x + 2, MONUMENT_AT.y, MONUMENT_AT.z);
