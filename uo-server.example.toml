@@ -58,11 +58,11 @@ port = 2593
 # weather = true
 
 # The tester's box, a test aid: a box two tiles east of the birth tile with a tool bag (saw,
-# smith's hammer, pickaxe, hatchet), a resource bag (logs, iron ingots, iron ore), a combat bag
-# (a weapon of each fighting skill, plate armor, a shield), a healing bag (bandages, heal,
-# refresh, cure and poison potions, food) and 1000 gold, with an anvil and a forge beside it.
-# A bag taken out comes back full within 10 s, and so does a box taken away. On unless
-# `false`; a [test] shard has none unless it says `true`.
+# smith's hammer, pickaxe, hatchet, mortar and pestle), a resource bag (logs, iron ingots, iron
+# ore), a combat bag (a weapon of each fighting skill, plate armor, a shield), a healing bag
+# (bandages, heal, refresh, cure and poison potions, food) and 1000 gold, with an anvil and a
+# forge beside it. A bag taken out comes back full within 10 s, and so does a box taken away.
+# On unless `false`; a [test] shard has none unless it says `true`.
 # tester_box = true
 
 # The Labyrinth in a hurry, a test aid for load runs and testers: each stretch of its timetable
@@ -87,8 +87,9 @@ port = 2593
 # for an empty world.
 # What each one is made of (RFC-0023 §11) is optional: `hits` (default: str), `str`, `dex` and
 # `int` (default 50 each; stamina is dex and mana is int), `damage = [min, max]` before
-# Tactics and Strength (default [1, 8], fists) and `skills` by name, in points. A rule with
-# none of them makes a creature with 100 hits and no skills.
+# Tactics and Strength (default [1, 8], fists) and `skills` by catalog slug (data/skills.toml,
+# RFC-0046), in points; a classic skill's name also works, for the catalog skill it stands for.
+# A rule with none of them makes a creature with 100 hits and no skills.
 [[creatures]]
 name = "a rabbit"
 body = 205
@@ -103,7 +104,7 @@ str = 8
 dex = 32
 int = 10
 damage = [1, 1]
-skills = { wrestling = 7.5, tactics = 7.5, resisting_spells = 7.5 }
+skills = { briga = 7.5, tatica_combate = 7.5 }
 
 [[creatures]]
 name = "a cat"
@@ -118,7 +119,7 @@ str = 9
 dex = 35
 int = 5
 damage = [1, 1]
-skills = { wrestling = 5.0, tactics = 4.0, resisting_spells = 5.0 }
+skills = { briga = 5.0, tatica_combate = 4.0 }
 
 # Horses to tame and ride (RFC-0032).
 [[creatures]]
@@ -134,7 +135,7 @@ str = 60
 dex = 65
 int = 8
 damage = [3, 4]
-skills = { wrestling = 36.5, tactics = 36.5, resisting_spells = 27.5 }
+skills = { briga = 36.5, tatica_combate = 36.5 }
 
 # Britain's cemetery, about 150 tiles north-west of the birth tile.
 [[creatures]]
@@ -152,7 +153,7 @@ str = 68
 dex = 65
 int = 28
 damage = [3, 7]
-skills = { wrestling = 50.0, tactics = 52.5, resisting_spells = 52.5 }
+skills = { briga = 50.0, tatica_combate = 52.5 }
 
 [[creatures]]
 name = "a zombie"
@@ -169,7 +170,7 @@ str = 58
 dex = 40
 int = 33
 damage = [3, 7]
-skills = { wrestling = 42.5, tactics = 42.5, resisting_spells = 27.5 }
+skills = { briga = 42.5, tatica_combate = 42.5 }
 
 # `poison` (RFC-0029): half the blows that land poison the one struck, at "lesser", "regular",
 # "greater", "deadly" or "lethal" strength.
@@ -189,7 +190,7 @@ str = 88
 dex = 85
 int = 48
 damage = [5, 17]
-skills = { wrestling = 57.5, tactics = 42.5, resisting_spells = 32.5 }
+skills = { briga = 57.5, tatica_combate = 42.5 }
 
 # Guarded areas (RFC-0027): rectangles where a player who shouts "guards" brings a guard onto
 # every criminal (fresh crime) and murderer nearby, which kills it with one blow. `x2` and `y2`

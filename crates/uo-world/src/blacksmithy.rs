@@ -12,13 +12,13 @@
 
 use uo_types::{Facet, Serial};
 
-use crate::crafting::{Category, CraftSystem, Recipe, recipe};
+use crate::crafting::{Category, CraftSystem, Recipe, Supply, Words, recipe};
 use crate::metal_tiers::{self, MetalTier};
 use crate::smelting::{self, INGOT};
 use crate::state::ShardState;
 
-/// Zero-based id of Blacksmithy.
-pub(crate) const BLACKSMITH: u16 = 7;
+/// Catalog id of `forja_laminas`, the smith's skill (RFC-0046).
+pub(crate) const BLACKSMITH: u16 = uo_types::skill_ids::FORJA_LAMINAS;
 /// Item type of the smith's hammer a new smith starts with.
 pub(crate) const HAMMER: &str = "SmithHammer";
 /// Graphic of the smith's hammer.
@@ -35,10 +35,12 @@ pub(crate) const SYSTEM: CraftSystem = CraftSystem {
     skill: BLACKSMITH,
     title: 1_044_002, // BLACKSMITHY MENU
     menu: &MENU,
-    resource: INGOT,
-    // An ingot weighs a tenth of a stone.
-    unit_weight: 0,
-    short: 1_044_037, // You do not have sufficient metal to make that.
+    supply: Supply {
+        item_type: INGOT,
+        // An ingot weighs a tenth of a stone.
+        unit_weight: 0,
+        short: Words::Cliloc(1_044_037), // You do not have sufficient metal to make that.
+    },
     half_at_min: false,
     sound: 0x2A,
     at_anvil: true,
@@ -70,11 +72,11 @@ pub(crate) const fn next_material(current: Option<MetalTier>) -> Option<MetalTie
 /// Display label for the selected metal in the blacksmithy craft gump.
 pub(crate) const fn material_label(tier: Option<MetalTier>) -> &'static str {
     match tier {
-        None => "IRON",
-        Some(MetalTier::Steel) => "STEEL",
-        Some(MetalTier::Lythinium) => "LYTHINIUM",
-        Some(MetalTier::Iridium) => "IRIDIUM",
-        Some(MetalTier::Mithril) => "MITHRIL",
+        None => "METAL: IRON",
+        Some(MetalTier::Steel) => "METAL: STEEL",
+        Some(MetalTier::Lythinium) => "METAL: LYTHINIUM",
+        Some(MetalTier::Iridium) => "METAL: IRIDIUM",
+        Some(MetalTier::Mithril) => "METAL: MITHRIL",
     }
 }
 
@@ -120,7 +122,7 @@ pub(crate) fn recipe_by_type(item_type: &str) -> Option<&'static Recipe> {
 /// only).
 pub(crate) const MENU: [Category; 9] = [
     Category {
-        cliloc: 1_011_076, // Ringmail
+        label: Words::Cliloc(1_011_076), // Ringmail
         recipes: &[
             recipe(
                 "RingmailGloves",
@@ -161,7 +163,7 @@ pub(crate) const MENU: [Category; 9] = [
         ],
     },
     Category {
-        cliloc: 1_011_077, // Chainmail
+        label: Words::Cliloc(1_011_077), // Chainmail
         recipes: &[
             recipe(
                 "ChainCoif",
@@ -193,7 +195,7 @@ pub(crate) const MENU: [Category; 9] = [
         ],
     },
     Category {
-        cliloc: 1_011_078, // Platemail
+        label: Words::Cliloc(1_011_078), // Platemail
         recipes: &[
             recipe(
                 "PlateArms",
@@ -252,7 +254,7 @@ pub(crate) const MENU: [Category; 9] = [
         ],
     },
     Category {
-        cliloc: 1_011_079, // Helmets
+        label: Words::Cliloc(1_011_079), // Helmets
         recipes: &[
             recipe("Bascinet", "bascinet", 1_025_132, 0x140C, 5, (83, 583), 15),
             recipe(
@@ -286,7 +288,7 @@ pub(crate) const MENU: [Category; 9] = [
         ],
     },
     Category {
-        cliloc: 1_011_080, // Shields
+        label: Words::Cliloc(1_011_080), // Shields
         recipes: &[
             recipe("Buckler", "buckler", 1_027_027, 0x1B73, 5, (-250, 250), 10),
             recipe(
@@ -337,7 +339,7 @@ pub(crate) const MENU: [Category; 9] = [
         ],
     },
     Category {
-        cliloc: 1_011_081, // Bladed
+        label: Words::Cliloc(1_011_081), // Bladed
         recipes: &[
             recipe(
                 "Broadsword",
@@ -374,7 +376,7 @@ pub(crate) const MENU: [Category; 9] = [
         ],
     },
     Category {
-        cliloc: 1_011_082, // Axes
+        label: Words::Cliloc(1_011_082), // Axes
         recipes: &[
             recipe("Axe", "axe", 1_023_913, 0x0F49, 4, (342, 842), 14),
             recipe(
@@ -426,7 +428,7 @@ pub(crate) const MENU: [Category; 9] = [
         ],
     },
     Category {
-        cliloc: 1_011_083, // Polearms
+        label: Words::Cliloc(1_011_083), // Polearms
         recipes: &[
             recipe("Bardiche", "bardiche", 1_023_917, 0x0F4D, 7, (317, 817), 18),
             recipe("Halberd", "halberd", 1_025_183, 0x143E, 16, (391, 891), 20),
@@ -444,7 +446,7 @@ pub(crate) const MENU: [Category; 9] = [
         ],
     },
     Category {
-        cliloc: 1_011_084, // Bashing
+        label: Words::Cliloc(1_011_084), // Bashing
         recipes: &[
             recipe(
                 "HammerPick",
