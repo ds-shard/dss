@@ -166,7 +166,7 @@ Each leaf uses the same fields:
 ### 4.1 Facets and coordinates
 
 - **Now:** `Facet` (Felucca 7168×4096, Trammel 7168×4096, Ilshenar 2304×1600, Malas 2560×2048, Tokuno 1448×1448, TerMur 1280×4096) and `Point3D { x: u16, y: u16, z: i8 }` in `uo-types`. Distances are Chebyshev (`chebyshev_distance`).
-- **Since the snapshot:** with `--rafdonia` the island is facet 0 (`open_rafdonia`, `crates/uo-world/src/boot.rs`). RFC-0033's first floor is facet 1 and borrows Trammel's map, and its first rift (`crates/uo-world/src/rift.rs`) borrows a corner of it.
+- **Since the snapshot:** with `--rafdonia` the island is facet 0 (`open_rafdonia`, `crates/uo-world/src/boot.rs`). RFC-0033's first floor is facet 1 and borrows Trammel's map, its second is facet 2 and borrows Ilshenar's (`crates/uo-world/src/floor2.rs`), and its first rift (`crates/uo-world/src/rift.rs`) borrows a corner of it.
 - **Gaps:** floors 2 to 10, and a map of their own for the first floor and the rifts.
 - **To decide:** the floors' and rifts' sizes, whether any are spherical (RFC-0031 §alternatives).
 

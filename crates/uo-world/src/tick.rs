@@ -279,11 +279,20 @@ impl ShardState {
                 }
                 _ => (Vec::new(), Vec::new()),
             };
+            let way_down = match &command {
+                GameCommand::SetPortalState { portal, open: true } => {
+                    self.is_closed_descent(*portal)
+                }
+                _ => false,
+            };
             let woken = match &command {
                 GameCommand::ReviveDowned { mobile, .. } => Some(*mobile),
                 _ => None,
             };
             if self.apply_command(command).is_ok() {
+                if way_down {
+                    self.announce_descents().await;
+                }
                 if let Some(woken) = woken {
                     self.tell_mobile(woken, "You wake up.").await;
                     self.got_up(woken).await;

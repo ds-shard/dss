@@ -419,7 +419,7 @@ fn the_first_floor_can_be_walked_on_a_real_install() -> Result<(), String> {
 
 /// How many tiles [`ShardState::arrival`] may draw within `spread` of `home`, and those of them
 /// with no way to `home`.
-fn arrivals(
+pub(super) fn arrivals(
     terrain: &uo_data::ClientData,
     floor: Facet,
     home: Point3D,

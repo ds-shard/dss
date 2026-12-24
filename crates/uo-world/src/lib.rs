@@ -34,6 +34,7 @@ mod exchange;
 mod fauna;
 mod filling;
 mod floor1;
+mod floor2;
 mod food;
 mod fragment;
 mod gains;

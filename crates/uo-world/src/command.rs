@@ -624,6 +624,10 @@ pub(crate) fn execute(
             .set_portal_open(*portal, *open)
             .map(|()| None)
             .map_err(|err| failed(command, &err)),
+        GameCommand::StandDescent { at } => world
+            .stand_descent(*at)
+            .map(Some)
+            .map_err(|err| failed(command, &err)),
         GameCommand::EnterPortal {
             mobile,
             portal,

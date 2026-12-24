@@ -1104,7 +1104,7 @@ fn print_usage() {
     println!("                              and the land it sets on it");
     println!("        --rafdonia <seed>     Grow the island of Rafdonia from <seed> as facet 0");
     println!(
-        "                              (RFC-0033), on the tiledata and Trammel map of --data-dir"
+        "                              (RFC-0033), on the tiledata, Trammel and Ilshenar maps of --data-dir"
     );
     println!("        --map-edits <dir>     Lay the map edits of GUO's editor (a world project)");
     println!("                              over that land; clients need its --export-maps");

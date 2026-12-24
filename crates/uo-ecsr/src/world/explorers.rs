@@ -158,6 +158,15 @@ pub enum DungeonRefusal {
     /// Only an explorer who entered the running cycle goes down or into a rift.
     #[error("{0} has not entered the running cycle")]
     NotInCycle(Serial),
+    /// A lower floor still holds those an earlier cycle sent down: its ways down open only once
+    /// it is expelled (RFC-0033 §2.2).
+    #[error("{facet:?} is held until tick {expulsion_tick}")]
+    FloorHeld {
+        /// The lower floor's facet.
+        facet: Facet,
+        /// When its earlier cycle expels it.
+        expulsion_tick: u64,
+    },
     /// The prefab is not an essence kind.
     #[error("{0} is not an essence kind")]
     NotAnEssenceKind(String),
