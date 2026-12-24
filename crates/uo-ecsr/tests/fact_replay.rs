@@ -6,6 +6,8 @@
 //! reproduces the live world's snapshot exactly.
 #![allow(clippy::expect_used)]
 
+use std::collections::BTreeSet;
+
 use uo_ecsr::{
     Body, ClaimRecord, CollectiveRole, Creature, CrisisStage, DocumentPlacement, EcsrWorld, Fact,
     Hue, MindTier, Name, NarrowPassage, PetOrder, RelationKind, SkillValue, Skills,
@@ -80,7 +82,7 @@ fn step(
         1 => item,
         _ => social,
     };
-    match rng.below(67) {
+    match rng.below(68) {
         0 => {
             let prefab = rng.pick(&[None, Some("Human"), Some("NoSuchPrefab")]);
             let body = rng.pick(&[None, Some(0x0009u16)]);
@@ -702,6 +704,15 @@ fn step(
                 }
                 ok
             }
+        }
+        67 => {
+            // An antidote is used up, and never shortens the last one (RFC-0033 §7).
+            let until_tick = rng.pick(&[0u64, 500, 6_000]);
+            let ok = w.drink_miasma_antidote(mobile, item, until_tick).is_ok();
+            if ok {
+                items.retain(|s| w.contains(*s));
+            }
+            ok
         }
         66 => {
             // Physical verbs Phase A: Throw (item & mobile), Shove, Scrutinize (RFC-0041 §3).
@@ -1976,4 +1987,142 @@ fn body_scale_narrow_passage_and_physical_verbs_replay_identically() {
     let after_remove = replay(&before_remove, &w.drain_facts());
     assert_same_world(&w, &after_remove, "after narrow passage removal");
     assert!(after_remove.narrow_passages().is_empty());
+}
+
+/// A rift opened with magic stones, closed, its way out, and the next rift, which takes that way
+/// out down (RFC-0033 §1, RFC-0043 §6): the walk above rarely gets an explorer that far.
+#[test]
+fn rifts_open_close_and_leave_a_way_out_in_a_replay() {
+    let mut w = EcsrWorld::new();
+    w.set_fact_recording(true);
+    let start = w.snapshot();
+    let (plaza, below) = (Facet::Felucca, Facet::Trammel);
+    let at = |x| Point3D::new(x, 100, 0);
+    let ann = w.spawn_character(7, 0, "Ann", plaza, at(100)).expect("ann");
+    w.enlist_explorer(ann).expect("enlist");
+    let pack = w
+        .spawn_worn(ann, "Backpack", Layer::Backpack, 0x0E75, 0)
+        .expect("pack");
+    w.define_magic_stone("MagicStone_9", ("a magic stone", 0x0F10, 0, 0), 9)
+        .expect("stones");
+    let stones = w
+        .spawn_item_in("MagicStone_9", pack, Point3D::new(60, 80, 0), 5, None)
+        .expect("a pile");
+    let cycle = uo_ecsr::LabyrinthStart {
+        cycle_id: 1,
+        plaza,
+        blue_at: at(101),
+        red_at: at(102),
+    };
+    w.start_labyrinth_cycle(cycle, 10).expect("cycle");
+    let blue = w
+        .portal_gates()
+        .into_iter()
+        .find_map(|(gate, portal)| portal.open.then_some(gate))
+        .expect("the blue portal");
+    w.enter_portal(ann, blue, at(200), 11).expect("go down");
+    let mut facts = w.drain_facts();
+
+    let two = [uo_ecsr::UnitsTaken {
+        pile: stones,
+        amount: 2,
+    }];
+    let mut checked = |w: &mut EcsrWorld, what: &str| {
+        let new = w.drain_facts();
+        assert!(!new.is_empty(), "{what} emitted no fact (invariant 3)");
+        facts.extend(new);
+        assert_same_world(w, &replay(&start, &facts), what);
+        assert_same_world(
+            w,
+            &EcsrWorld::from_snapshot(&w.snapshot()).expect("restore"),
+            what,
+        );
+    };
+    let rift = w.open_rift(ann, at(201), 2, &two, 12).expect("a rift");
+    checked(&mut w, "a rift opened");
+    assert_eq!(w.item_stack(stones).map(|pile| pile.amount), Ok(3));
+    w.close_rift(rift).expect("close");
+    checked(&mut w, "the rift closed");
+    let exit = w
+        .open_rift_exit(below, at(300), at(201), 13)
+        .expect("a way out");
+    checked(&mut w, "its way out opened");
+    w.open_rift(ann, at(202), 2, &two, 14).expect("the next");
+    checked(&mut w, "the next rift opened");
+    assert!(!w.contains(exit), "and the way out went");
+}
+
+/// Mutators this file does not call yet, though every one should be here (issue #320). A new
+/// mutator never joins the list: it joins the walk, or gets a test of its own. `take_new_marks`
+/// alone changes no world state.
+const NOT_REPLAYED_YET: [&str; 27] = [
+    "assess_annual_tax",
+    "craft",
+    "destroy_document",
+    "drop_item_on_stack",
+    "equip_item_as",
+    "gather",
+    "inspect_fragment_stone",
+    "join_collective",
+    "lift_part",
+    "pay_tax",
+    "pay_to_remove_essence",
+    "regenerate",
+    "repair_gear",
+    "scrub_terrain_marks",
+    "set_knows",
+    "set_material_props",
+    "set_mind",
+    "set_mirror_spirit",
+    "set_notoriety",
+    "set_opinion",
+    "set_owes",
+    "set_trades_with",
+    "set_vitals",
+    "take_new_marks",
+    "tire",
+    "trade",
+    "vendor_exchange",
+];
+
+/// The public methods of `EcsrWorld` that take it by `&mut`, read from the crate's source.
+fn mutators() -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    let mut paths = vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src")];
+    while let Some(path) = paths.pop() {
+        if path.is_dir() {
+            let entries = std::fs::read_dir(&path).expect("a source directory");
+            paths.extend(entries.map(|entry| entry.expect("an entry").path()));
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).expect("a source file");
+        let blocks = source.split("\nimpl ").skip(1);
+        for block in blocks.filter(|block| block.starts_with("EcsrWorld {")) {
+            for method in block.split("\n    pub fn ").skip(1) {
+                if let Some((name, arguments)) = method.split_once('(')
+                    && arguments.trim_start().starts_with("&mut self")
+                {
+                    names.insert(name.to_string());
+                }
+            }
+        }
+    }
+    names
+}
+
+#[test]
+fn every_mutator_is_replayed_here() {
+    let here = include_str!("fact_replay.rs");
+    let all = mutators();
+    assert!(all.contains("open_rift"), "the source was not read");
+    let missing: BTreeSet<&str> = all
+        .iter()
+        .map(String::as_str)
+        .filter(|name| !here.contains(&format!(".{name}(")))
+        .collect();
+    assert_eq!(
+        missing,
+        BTreeSet::from(NOT_REPLAYED_YET),
+        "left: mutators with no replay here; right: NOT_REPLAYED_YET"
+    );
 }

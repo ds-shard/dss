@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use uo_ecsr::{GameCommand, MobileSnapshot};
 use uo_net::SessionId;
-use uo_protocol::{ClientPacket, LiftRejectReason, ServerPacket};
+use uo_protocol::{ClientPacket, LiftRejectReason, PacketReader, ServerPacket};
 use uo_types::Serial;
 
 use crate::bodies;
@@ -104,18 +104,20 @@ impl ShardState {
                     .await;
             }
             ClientPacket::Unknown {
-                packet_id: 0x07, ..
+                packet_id: packet_id @ (0x07 | 0x08 | 0x13),
+                raw,
             } => {
-                self.reject_lift(session, LiftRejectReason::CannotLift)
-                    .await;
-            }
-            ClientPacket::Unknown {
-                packet_id: 0x08 | 0x13,
-                ..
-            } => {
-                if let Some(own) = own {
-                    self.return_held_item(session, own, LiftRejectReason::CannotLift)
-                        .await;
+                let mut r = PacketReader::new(raw);
+                let (Ok(_), Ok(item), Some(own)) = (r.read_u8(), r.read_serial(), own) else {
+                    return true;
+                };
+                let why = LiftRejectReason::CannotLift;
+                if *packet_id == 0x07 {
+                    self.refuse_lift(session, item, why).await;
+                } else if self.world.held_item(own) == Some(item) {
+                    self.return_held_item(session, own, why).await;
+                } else {
+                    self.show_where_it_is(session, item).await;
                 }
             }
             _ => {}

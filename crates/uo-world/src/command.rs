@@ -474,6 +474,14 @@ pub(crate) fn execute(
                 .map(|_| None)
                 .map_err(|err| failed(command, &err))
         }
+        GameCommand::DrinkMiasmaAntidote {
+            mobile,
+            item,
+            until_tick,
+        } => world
+            .drink_miasma_antidote(*mobile, *item, *until_tick)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::Restore {
             actor,
             patient,
