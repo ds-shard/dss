@@ -389,7 +389,10 @@ pub(crate) const fn mobile_flags(snapshot: &MobileSnapshot) -> u8 {
     } else {
         MobileFlags::EMPTY
     };
-    flags.with_hidden(snapshot.hidden).to_wire()
+    flags
+        .with_hidden(snapshot.hidden)
+        .with_frozen(snapshot.held)
+        .to_wire()
 }
 
 /// The color of a name shown over a mobile (ModernUO `Notoriety.Hues`).

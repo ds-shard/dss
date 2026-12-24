@@ -38,6 +38,7 @@ mod floor2;
 mod food;
 mod fragment;
 mod gains;
+mod grapple;
 mod guards;
 mod harvest;
 mod headless;

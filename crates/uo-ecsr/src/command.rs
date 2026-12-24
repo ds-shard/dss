@@ -177,6 +177,13 @@ pub enum PhysicalAction {
         /// Creature serial being provoked.
         target: Serial,
     },
+    /// The actor takes hold of `target`, which cannot leave its tile until let go.
+    Grapple {
+        /// Mobile serial being held.
+        target: Serial,
+    },
+    /// The actor lets go of whom it holds, by choice or out of breath.
+    LetGo,
 }
 
 /// A world-changing intent, applied at a tick boundary.

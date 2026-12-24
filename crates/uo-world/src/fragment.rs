@@ -328,6 +328,7 @@ impl ShardState {
             Verb::Shoved => did("shoved"),
             Verb::Threw => did("threw"),
             Verb::Taunted => did("taunted"),
+            Verb::Grappled => did("grappled"),
             Verb::Fell if whom.is_some() => did("fell to"),
             Verb::Fell => format!("{who} fell."),
             Verb::Died if whom.is_some() => did("was killed by"),

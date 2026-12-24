@@ -221,6 +221,7 @@ pub(crate) struct ShardState {
     pub(crate) regen: regen::Regen,
     /// The poison planner (RFC-0029): never saved.
     pub(crate) poisons: poison::Poisons,
+    pub(crate) holds: crate::grapple::Holds,
     /// Bandages being applied (basic parity front 8): never saved.
     pub(crate) bandaging: healing::Bandaging,
     /// Tamings under way (RFC-0032): never saved.
@@ -371,6 +372,7 @@ impl ShardState {
             combat: combat::Combat::default(),
             regen: regen::Regen::default(),
             poisons: poison::Poisons::default(),
+            holds: crate::grapple::Holds::default(),
             bandaging: healing::Bandaging::default(),
             taming: taming::Taming::default(),
             pets: pets::Pets::default(),

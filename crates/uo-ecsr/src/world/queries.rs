@@ -16,9 +16,9 @@
 
 use crate::components::{
     Body, ChronicleEntry, ClaimRecord, Collective, ContainedIn, ControlledBy, Creature, Crisis,
-    Downed, EquipSlot, EquippedBy, EssenceDrop, FloorRule, HeldBy, ItemTag, LabyrinthCycle,
-    MaterialState, Mind, MirrorSpirit, MobileTag, NarrowPassage, PlayerCharacter, Poisoned,
-    PortalGate, Position, SerialComponent, Targeting, TerrainMark, Vitals,
+    Downed, EquipSlot, EquippedBy, EssenceDrop, FloorRule, GrappledBy, HeldBy, ItemTag,
+    LabyrinthCycle, MaterialState, Mind, MirrorSpirit, MobileTag, NarrowPassage, PlayerCharacter,
+    Poisoned, PortalGate, Position, SerialComponent, Targeting, TerrainMark, Vitals,
 };
 use flecs_ecs::prelude::*;
 
@@ -51,6 +51,8 @@ pub(crate) struct CachedQueries {
     pub(crate) pets: Serials,
     /// Fighters, `(Targeting, *)` (RFC-0023).
     pub(crate) fighters: Serials,
+    /// Mobiles somebody holds, `(GrappledBy, *)` (RFC-0041 §3).
+    pub(crate) grappled: Serials,
     /// Poisoned mobiles (RFC-0029).
     pub(crate) poisoned: Each<Poisoned>,
     /// Knocked-out mobiles (RFC-0033 §6): the wake planner.
@@ -114,6 +116,11 @@ impl CachedQueries {
             fighters: world
                 .query::<&SerialComponent>()
                 .with((Targeting::id(), flecs::Wildcard::ID))
+                .set_cached()
+                .build(),
+            grappled: world
+                .query::<&SerialComponent>()
+                .with((GrappledBy::id(), flecs::Wildcard::ID))
                 .set_cached()
                 .build(),
             poisoned: world.query().with(MobileTag::id()).set_cached().build(),
