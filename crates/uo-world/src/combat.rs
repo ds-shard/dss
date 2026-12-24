@@ -495,12 +495,9 @@ fn scaled(base: u64, tactics: u64, strength: u16) -> u64 {
     base * (tactics + 500) / 1_000 + u64::from(strength) / 25
 }
 
-/// `mobile`'s base value in skill `id`, in tenths of a point.
+/// `mobile`'s effective value in skill `id`, in tenths of a point (RFC-0046).
 fn skill_of(world: &EcsrWorld, mobile: Serial, id: u16) -> u64 {
-    world
-        .skills_of(mobile)
-        .ok()
-        .map_or(0, |skills| u64::from(skills.get(id).base))
+    u64::from(gains::effective(world, mobile, id))
 }
 
 /// `mobile`'s strength.
