@@ -16,13 +16,14 @@ use crate::armor::WornArmor;
 use crate::cavern;
 use crate::floor1::MAGIC_STONE;
 use crate::plaza::play_rafdonia_plaza;
+use crate::uses::BANDAGE_TYPE;
 use crate::weight;
 
 const ME: SessionId = SessionId(1);
 const FLOOR1: Facet = Facet::Trammel;
-/// Ticks each stretch of the timetable lasts here (`hurry.rs`), long enough to reach a nest and
-/// fight in it.
-const STRETCH: u16 = 1_000;
+/// Ticks each stretch of the timetable lasts here (`hurry.rs`), long enough to reach a nest,
+/// fight in it and tend one's wounds between the fights.
+const STRETCH: u16 = 1_500;
 /// The tick the shard starts at. The first cycle's tick draws the corner explorers land in, and
 /// this one has goblins an easy run away: from the others the test is the same, and longer.
 const BOOT: u64 = 7;
@@ -30,6 +31,11 @@ const BOOT: u64 = 7;
 const STEP: u64 = 4;
 /// Ticks the longest fight may last.
 const FIGHT: u64 = 1_200;
+/// Ticks from one bandage to the next: a little more than one takes with 20 Dexterity
+/// (`healing.rs`).
+const BANDAGE: u64 = 312;
+/// How near a goblin is when it comes for somebody (`creatures.rs`), and brings its kin along.
+const NEAR: u16 = 8;
 
 /// The armor bought, with the layer it is worn on.
 const SUIT: [(&str, u16, Layer); 2] = [
@@ -45,6 +51,8 @@ struct Expedition {
     opened: Arc<ClientData>,
     /// Sequence of the next step.
     step: u8,
+    /// The tick its last bandage is done at.
+    tended: u64,
     /// Everything it was sent since [`Self::look_back`].
     seen: Vec<ServerPacket>,
 }
@@ -104,6 +112,7 @@ impl Expedition {
             me: Serial::ZERO,
             opened,
             step: 0,
+            tended: 0,
             seen: Vec::new(),
         };
         // The login before the creation screen is `session.rs`'s to test.
@@ -277,6 +286,97 @@ impl Expedition {
         Ok(foes)
     }
 
+    /// The goblin to pick a fight with: the one with the fewest others around it, then the
+    /// nearest.
+    fn straggler(&self) -> Result<Serial, String> {
+        let foes = self.foes(90)?;
+        let there = |foe| self.state.world.mobile_snapshot(foe).map(|foe| foe.pos);
+        let alone = foes.iter().filter_map(|&(far, foe)| {
+            let at = there(foe).ok()?;
+            let others = foes.iter().filter_map(|&(_, other)| there(other).ok());
+            let around = others.filter(|other| other.chebyshev_distance(at) <= NEAR);
+            Some((around.count(), far, foe))
+        });
+        // One already upon it leaves no choice.
+        match foes.first() {
+            Some(&(0..=3, foe)) => Ok(foe),
+            _ => alone.min().map(|(.., foe)| foe).ok_or("no goblin".into()),
+        }
+    }
+
+    /// Whether it is still on its feet: a knockout would be the test's end.
+    fn stands(&self) {
+        assert!(
+            self.state.world.downed(self.me).is_none(),
+            "goblins one by one are no match for a swordsman that tends its wounds"
+        );
+    }
+
+    /// Its hits, and how many it has when well.
+    fn hits(&self) -> Result<(u16, u16), String> {
+        let vitals = self.state.world.vitals_of(self.me);
+        vitals
+            .map(|vitals| (vitals.hits, vitals.hits_max))
+            .map_err(|e| e.to_string())
+    }
+
+    /// Puts one of the bandages it was born with on itself, once hurt and done with the last. On
+    /// a poisoned wound it would be wasted on so new a healer.
+    async fn bandage(&mut self) -> Result<(), String> {
+        let (hits, well) = self.hits()?;
+        let poisoned = self.state.world.poison_of(self.me).is_some();
+        if hits == well || poisoned || self.state.tick < self.tended {
+            return Ok(());
+        }
+        let inside = self.state.world.items_in_container(self.pack()?);
+        let mut inside = inside.map_err(|e| e.to_string())?.into_iter();
+        let bandage = inside.find(|&item| {
+            let stack = self.state.world.item_stack(item);
+            stack.is_ok_and(|stack| stack.item_type.as_deref() == Some(BANDAGE_TYPE))
+        });
+        let open = ClientPacket::DoubleClick {
+            serial: bandage.ok_or("no bandage left")?,
+            paperdoll: false,
+        };
+        self.look_back();
+        self.act(open, 1).await;
+        let seen = self.look_back();
+        let cursor = seen.iter().find_map(|packet| match packet {
+            ServerPacket::TargetCursor { cursor, .. } => Some(*cursor),
+            _ => None,
+        });
+        let on_itself = ClientPacket::TargetResponse {
+            cursor_type: uo_protocol::TARGET_OBJECT,
+            cursor: cursor.ok_or("nobody asked whom to bandage")?,
+            flags: 0,
+            serial: self.me,
+            x: 0,
+            y: 0,
+            z: 0,
+            graphic: 0,
+        };
+        self.act(on_itself, 1).await;
+        self.tended = self.state.tick + BANDAGE;
+        Ok(())
+    }
+
+    /// Goes back to `camp`, out of the nest's sight, when hurt, and tends its wounds there until
+    /// it is nearly well or a goblin finds it.
+    async fn rest(&mut self, camp: Point3D) -> Result<(), String> {
+        let found = |ann: &Self| ann.foes(1).is_ok_and(|foes| !foes.is_empty());
+        let well = |ann: &Self| ann.hits().is_ok_and(|(hits, well)| hits * 10 >= well * 9);
+        if well(self) || found(self) {
+            return Ok(());
+        }
+        self.go(camp, 3, found).await?;
+        while !well(self) && !found(self) {
+            self.bandage().await?;
+            self.wait(STEP).await;
+            self.stands();
+        }
+        Ok(())
+    }
+
     /// Fights `foe` until it dies, and returns where it stood last.
     async fn slay(&mut self, foe: Serial) -> Result<Point3D, String> {
         self.act(ClientPacket::WarModeRequest { war_mode: true }, 1)
@@ -294,10 +394,7 @@ impl Expedition {
             } else {
                 self.wait(STEP).await;
             }
-            assert!(
-                self.state.world.downed(self.me).is_none(),
-                "a goblin alone is no match for a swordsman"
-            );
+            self.stands();
         }
         Err("the fight never ended".to_string())
     }
@@ -435,15 +532,15 @@ async fn an_explorer_plays_the_whole_loop_and_goes_down_again_better_off() -> Re
     let nests = cavern::nests("goblin_pack");
     let nest = nests.min_by_key(|nest| nest.middle.chebyshev_distance(landed));
     let nest = nest.ok_or("a nest")?.middle;
-    ann.go(nest, 4, |ann| {
-        ann.foes(10).is_ok_and(|foes| !foes.is_empty())
-    })
-    .await?;
 
-    // Fights and loots until it can pay for what it wants.
+    // Fights and loots until it can pay for what it wants, resting out of the nest in between.
     while ann.carried(MAGIC_STONE)? < 8 {
-        let foes = ann.foes(90)?;
-        let &(_, foe) = foes.first().ok_or("the nest is empty")?;
+        ann.rest(landed).await?;
+        let sees = |ann: &Expedition| ann.foes(10).is_ok_and(|foes| !foes.is_empty());
+        if !sees(&ann) {
+            ann.go(nest, 4, sees).await?;
+        }
+        let foe = ann.straggler()?;
         let fell = ann.slay(foe).await?;
         ann.loot(fell).await?;
     }
