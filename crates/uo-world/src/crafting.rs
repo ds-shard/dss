@@ -777,12 +777,9 @@ impl ShardState {
         self.send_craft_menu(session).await;
     }
 
-    /// `own`'s base in `skill`, in tenths.
+    /// `own`'s effective value in `skill`, in tenths (RFC-0046).
     pub(crate) fn skill_base(&self, own: Serial, skill: u16) -> u16 {
-        self.world
-            .skills_of(own)
-            .ok()
-            .map_or(0, |skills| skills.get(skill).base)
+        gains::effective(&self.world, own, skill)
     }
 
     /// Why `own` cannot try the recipe of `craft` with `material` now, as a notice, or `None`
