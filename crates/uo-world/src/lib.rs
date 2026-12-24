@@ -50,6 +50,7 @@ mod inn_temple;
 mod items;
 mod knockout;
 mod law;
+mod live_map;
 mod lodes;
 mod login_guard;
 mod loot;

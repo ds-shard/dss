@@ -178,7 +178,7 @@ Each leaf uses the same fields:
 ### 4.3 Terrain sources
 
 - **Now:** `TerrainSource` trait (`terrain.rs`): client files, the seeded integer fractal generator (`procgen.rs`, biomes from height), and copy-on-write `TerrainOverlay` edits with dirty blocks (`overlay.rs`). `writer.rs` exports any source back to client files, byte-identically.
-- **Gaps:** edits are not streamed to clients yet (UltimaLive `0x3F`, RFC-0009 §constraints); the shard does not edit terrain at runtime yet; there are no simulated terrain cells yet, and they will be 8×8 (RFC-0033 §1, amending RFC-0009 §3).
+- **Gaps:** the shard does not edit terrain at runtime yet; there are no simulated terrain cells yet, and they will be 8×8 (RFC-0033 §1, amending RFC-0009 §3).
 - **To decide:** how far procgen replaces authored maps.
 
 ### 4.4 Walk physics

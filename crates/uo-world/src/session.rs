@@ -873,6 +873,7 @@ impl ShardState {
             "player entered world"
         );
 
+        self.start_live_map(session).await;
         self.send_packet(
             session,
             ServerPacket::LoginConfirm {
@@ -974,6 +975,7 @@ impl ShardState {
         self.targets.remove(&session);
         self.crafting.forget(session);
         self.filling.forget(session);
+        self.live_land.forget(session);
         let account = self.sessions.remove(&session).and_then(|s| s.account);
         if let Some(id) = account
             && self.online_accounts.get(&id) == Some(&session)

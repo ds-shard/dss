@@ -50,6 +50,10 @@ pub struct ShardConfig {
     /// [`crate::open_rafdonia`] mounts it in [`Self::terrain`]. Its miasma dims the view of
     /// whoever stands in a grey cell. `None` by default.
     pub rafdonia: Option<Arc<RafdoniaTerrain>>,
+    /// Whether clients are sent the land around their player that their own map files have
+    /// otherwise (`live_map.rs`, RFC-0009 §8). Each then keeps a copy of its maps for this
+    /// shard, made the first time it enters. Needs [`Self::terrain`]. `false` by default.
+    pub live_map: bool,
     /// SQLite world database. When set, the world is loaded from it at boot, autosaved every
     /// [`Self::autosave_interval`] and saved on shutdown.
     pub db_path: Option<PathBuf>,
@@ -127,6 +131,7 @@ impl Default for ShardConfig {
             auto_create_accounts: true,
             terrain: None,
             rafdonia: None,
+            live_map: false,
             db_path: None,
             autosave_interval: Duration::from_secs(300),
             spawn: (Facet::Felucca, DEFAULT_SPAWN_POS),
