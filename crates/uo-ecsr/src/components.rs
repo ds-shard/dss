@@ -266,6 +266,12 @@ impl Owes {
     }
 }
 
+/// Non-fragmenting relationship `(Knower, KnownMurders, Murderer)`: how many murders of the
+/// target's the subject knows of (RFC-0038 §8). It is what the subject saw, not how many there
+/// were: those are the target's [`Murders`].
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct KnownMurders(pub u16);
+
 /// Non-fragmenting commercial tie tag relationship: `(TradesWith, PartnerEntity)`.
 #[derive(Component, Debug, Default, Clone, Copy)]
 pub struct TradesWith;

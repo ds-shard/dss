@@ -3,9 +3,10 @@
 - **Status:** Proposed (2026-12-19)
 - **Owner:** `uo-ecsr` (profiles, knowledge relations, deeds), `uo-world` (the identity label, per-viewer notoriety, the witness pass, the gossip planner, per-viewer names in packets), `uo-db` (storage and new `CommandKind`s)
 - **Depends on:** [RFC-0006](0006-design-pillars.md) pillars B2 and B5, [RFC-0008](0008-op-log-ledger.md) (logged commands), [RFC-0016](0016-names-paperdolls-status.md) (names), [RFC-0018](0018-minds-off-the-tick.md) §6 (dense relations), [RFC-0027](0027-notoriety-and-guards.md) (crimes, guards)
-- **Amends, when built:** RFC-0016 §2 and §3 (names become per viewer), RFC-0027 §1, §3, §5 and §6 (notoriety and crimes become what each viewer knows)
+- **Amends:** [RFC-0027](0027-notoriety-and-guards.md) §1, §3, §4 and §6 (notoriety and crimes become what each viewer knows)
+- **Amends, when built:** RFC-0016 §2 and §3 (names become per viewer)
 - **Design:** what this means in play lives in [the social world](../design/social-world.md) §6
-- **Origin:** Owner's request and decisions (2026-12-19)
+- **Origin:** Owner's request and decisions (2026-12-19; 2026-12-24: a murder counts wherever its victim dies, and whoever did not see it does not know)
 
 ## Context
 
@@ -173,6 +174,18 @@ At the target (100 players, 1,100 mobiles): about 100 players × about 200 known
 3. **Phase 3 — deeds, witnesses and notoriety.** Deed entities for RFC-0027's acts, the witness pass with LOS, per-viewer notoriety and guard calls, and witnesses who call the guards. Amend RFC-0027.
 4. **Phase 4 — gossip.** The planner, blurring, collective shares, `news`, and vendors who refuse.
 5. **Phase 5 — players' tools.** Accusations, private notes, and a known-people gump (RFC-0010) listing profiles, names and links.
+
+### Built so far
+
+A first slice of phase 3 stands on characters, before there are profiles (phase 2) and deed entities:
+
+- **The witness pass** (`ShardState::witnesses`) follows §6, but it needs line of sight to the doer: a doer nobody sees leaves nobody aware. Witnesses are people, players or not, who are awake, and the victim, at any distance and even knocked out. The bite of a poison tells nobody who gave it; the act of poisoning does.
+- **A fresh crime** is known to its doer and its witnesses for `CRIMINAL_TICKS`. Who knows is planner state, as RFC-0027's criminal flag was, and a restart forgives it.
+- **A murder** is remembered for good: `(KnownMurders(n), murderer)`, `DontFragment`, set by the logged `SetSocialRelation`. When the victim dies, it and the people within `WITNESS_RANGE` who see it fall add one to `n` if they knew of the murderer's crime, or if they saw the murderer strike the last blow outside the Labyrinth. A crime done in Rafdonia whose victim dies on a labyrinth floor is counted by the same rule.
+- **Colors, guard calls and looting** read what the viewer knows (§8), with `KNOWN_MURDERS` at 1. Evidence accepted by an authority tells whoever presented it.
+- **World truth** still decides two things: whether a person is judged a criminal by a moongate, and `Murders` past `MURDERER_COUNT` for the lands a moongate offers.
+
+Not built: `perceived_kind` (a crime is judged by what its doer knows), finding a corpse, witnesses who call the guards, and vendors who refuse. A murderer saved before this slice is blue to everyone until seen again.
 
 ## Open questions
 

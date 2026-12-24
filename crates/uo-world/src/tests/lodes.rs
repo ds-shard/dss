@@ -9,6 +9,7 @@ use super::floor1::{boot, replays, ticks};
 use super::portals::{ANN, both_below, plaza, run, sent};
 use super::*;
 use crate::cavern::lode_chamber;
+use crate::death::Cause;
 use crate::floor1::{FLOOR1_HOME, VEIN_ORE, VEINS};
 use crate::harvest::{HARVEST_DELAY_TICKS, MINING, MINING_DEFINITION};
 use crate::lodes::{VEIN_GRAPHIC, metal_of, ore_in};
@@ -403,7 +404,7 @@ async fn slain(
     };
     let corpse = run(state, blow)?.ok_or("a corpse")?;
     state
-        .fall(&fallen, creature, corpse, None, Some(killer))
+        .fall(&fallen, creature, corpse, None, Cause::Blow(killer))
         .await;
     Ok(corpse)
 }

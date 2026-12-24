@@ -424,7 +424,8 @@ pub(super) fn validate_relation_data(
         (RelationKind::Owes, Some(RelationData::Owes(_)))
         | (RelationKind::CollectiveMember, Some(RelationData::CollectiveMember(_)))
         | (RelationKind::SpeciesKills, Some(RelationData::SpeciesKills(_)))
-        | (RelationKind::AbsorbedEssence, Some(RelationData::AbsorbedEssence(_))) => Ok(()),
+        | (RelationKind::AbsorbedEssence, Some(RelationData::AbsorbedEssence(_)))
+        | (RelationKind::KnownMurders, Some(RelationData::KnownMurders(_))) => Ok(()),
         (k, Some(d)) if k.has_data() => Err(format!(
             "relation {} expected its own payload, got {:?}",
             k.as_str(),
@@ -468,6 +469,7 @@ pub(super) fn relation_target(
         RelationKind::FirstKill => view.target(FirstKill::id(), index),
         RelationKind::SpeciesKills => view.target(SpeciesKills::id(), index),
         RelationKind::AbsorbedEssence => view.target(AbsorbedEssence::id(), index),
+        RelationKind::KnownMurders => view.target(KnownMurders::id(), index),
     }
 }
 
@@ -496,6 +498,7 @@ pub(super) fn has_relation(view: EntityView<'_>, kind: RelationKind, target: Ent
         RelationKind::FirstKill => view.has((FirstKill::id(), target)),
         RelationKind::SpeciesKills => view.has((SpeciesKills::id(), target)),
         RelationKind::AbsorbedEssence => view.has((AbsorbedEssence::id(), target)),
+        RelationKind::KnownMurders => view.has((KnownMurders::id(), target)),
     }
 }
 
@@ -524,6 +527,7 @@ pub(super) fn remove_relation(view: EntityView<'_>, kind: RelationKind, target: 
         RelationKind::FirstKill => view.remove((FirstKill::id(), target)),
         RelationKind::SpeciesKills => view.remove((SpeciesKills::id(), target)),
         RelationKind::AbsorbedEssence => view.remove((AbsorbedEssence::id(), target)),
+        RelationKind::KnownMurders => view.remove((KnownMurders::id(), target)),
     };
 }
 
@@ -681,6 +685,12 @@ pub(super) fn add_relation_with_data(
         }
         (RelationKind::FirstKill, _) => {
             view.add((FirstKill::id(), target));
+        }
+        (RelationKind::KnownMurders, Some(RelationData::KnownMurders(count))) => {
+            view.set_first(KnownMurders(count), target);
+        }
+        (RelationKind::KnownMurders, _) => {
+            view.set_first(KnownMurders::default(), target);
         }
         (RelationKind::SpeciesKills, Some(RelationData::SpeciesKills(count))) => {
             view.set_first(SpeciesKills(count), target);
