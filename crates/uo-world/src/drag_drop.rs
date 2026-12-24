@@ -8,8 +8,9 @@ use uo_net::SessionId;
 use uo_protocol::{LiftRejectReason, PacketReader, ServerPacket};
 use uo_types::{Layer, Point3D, Serial};
 
+use crate::chemistry::Place;
 use crate::state::ShardState;
-use crate::{ITEM_REACH, weight};
+use crate::{DEFAULT_AOI_RANGE, ITEM_REACH, doors, moongates, weight};
 
 /// What a player reads when a drop would put more in a backpack than it holds (cliloc 1080016).
 pub(crate) const CONTAINER_TOO_HEAVY: &str = "That container cannot hold more weight.";
@@ -35,7 +36,7 @@ impl ShardState {
             return;
         };
         if self.world.held_item(mobile).is_some() {
-            self.reject_lift(session, LiftRejectReason::AlreadyHolding)
+            self.refuse_lift(session, item, LiftRejectReason::AlreadyHolding)
                 .await;
             return;
         }
@@ -43,12 +44,13 @@ impl ShardState {
             Ok(from) => from,
             Err(reason) => {
                 debug!(?session, %item, ?reason, "0x07 lift refused");
-                self.reject_lift(session, reason).await;
+                self.refuse_lift(session, item, reason).await;
                 return;
             }
         };
         if !self.lift_from_trade(mobile, item).await {
-            self.reject_lift(session, LiftRejectReason::NotYours).await;
+            self.refuse_lift(session, item, LiftRejectReason::NotYours)
+                .await;
             return;
         }
         let prior_container = self.world.contained_item(item).ok();
@@ -69,7 +71,7 @@ impl ShardState {
             item,
             amount,
         }) else {
-            self.reject_lift(session, LiftRejectReason::CannotLift)
+            self.refuse_lift(session, item, LiftRejectReason::CannotLift)
                 .await;
             return;
         };
@@ -148,6 +150,12 @@ impl ShardState {
                     _ => Ok(at),
                 }
             }
+            Ok(
+                at @ ClaimControl::PossessedBy {
+                    mobile: wearer,
+                    via_container: Some(_),
+                },
+            ) if self.carries_for(actor.serial, wearer) => Ok(at),
             Ok(ClaimControl::PossessedBy { .. }) => Err(LiftRejectReason::NotYours),
             Ok(ClaimControl::HeldOnCursor { .. } | ClaimControl::Unplaced) | Err(_) => {
                 Err(LiftRejectReason::CannotLift)
@@ -155,10 +163,16 @@ impl ShardState {
         }
     }
 
-    /// `0x27`: the client puts the item on its cursor back where it was lifted from.
-    pub(crate) async fn reject_lift(&self, session: SessionId, reason: LiftRejectReason) {
+    /// `0x27` for a lift of `item`, then where it is.
+    pub(crate) async fn refuse_lift(
+        &mut self,
+        session: SessionId,
+        item: Serial,
+        reason: LiftRejectReason,
+    ) {
         self.send_packet(session, ServerPacket::LiftReject { reason })
             .await;
+        self.show_where_it_is(session, item).await;
     }
 
     /// A refused drop: the client is told (`0x27`), the item goes back where it was lifted from
@@ -169,7 +183,8 @@ impl ShardState {
         mobile: Serial,
         reason: LiftRejectReason,
     ) {
-        self.reject_lift(session, reason).await;
+        self.send_packet(session, ServerPacket::LiftReject { reason })
+            .await;
         let Some(item) = self.world.held_item(mobile) else {
             return;
         };
@@ -179,23 +194,93 @@ impl ShardState {
         {
             return;
         }
-        match self.world.effective_claim_holder(item) {
-            Ok(ClaimControl::OnGround {
-                via_container: None,
-                ..
-            }) => self.announce_item(item).await,
-            Ok(ClaimControl::PossessedBy {
-                mobile: wearer,
-                via_container: None,
-            }) => {
-                self.show_worn_item(wearer, item).await;
-                self.send_status(session, mobile, mobile).await;
+        self.show_where_it_is(session, item).await;
+        self.show_put_back(item, Some(session)).await;
+        if matches!(self.where_is(item), Some(Place::Worn(_))) {
+            self.send_status(session, mobile, mobile).await;
+        }
+    }
+
+    /// Shows `item`, which left a cursor for where it was lifted, to everyone who sees it there
+    /// but `except`.
+    pub(crate) async fn show_put_back(&mut self, item: Serial, except: Option<SessionId>) {
+        match self.where_is(item) {
+            Some(Place::Ground(..)) => self.announce_item_except(item, except).await,
+            Some(Place::Worn(wearer)) => self.show_worn_item_except(wearer, item, except).await,
+            Some(Place::Inside(container)) => {
+                self.show_in_container_except(container, item, except).await;
             }
-            _ => {
-                if let Ok(contained) = self.world.contained_item(item) {
-                    self.show_in_container(contained.container, item).await;
-                }
+            Some(Place::Held(_)) | None => {}
+        }
+    }
+
+    /// Makes `session`'s client draw `item` where it is, or nowhere when its player does not see
+    /// it there. For what its cursor let go of: on a `0x27` dss-client puts that back by itself,
+    /// where it lifted it, as it was then and on the map it draws now
+    /// (`PacketHandlers.DenyMoveItem`).
+    ///
+    /// Alone, it answers a drop of what is not on the cursor: a drag that was let go before its
+    /// refusal came, or an item that burned or that a ghost let go of. A `0x27` then would take
+    /// off the client's cursor whatever the player has lifted since, which the shard holds.
+    pub(crate) async fn show_where_it_is(&mut self, session: SessionId, item: Serial) {
+        // The doors and gates of the map are no items of the world and stay where they are, and
+        // so does what another player offers in a trade window.
+        if doors::index_of(item).is_some()
+            || moongates::gate_of(item).is_some()
+            || self.trades.offered_by(item).is_some()
+        {
+            return;
+        }
+        let shown = match self
+            .where_is(item)
+            .filter(|_| self.has_in_view(session, item))
+        {
+            Some(Place::Ground(..)) => {
+                // At once, however much this tick has shown: until then the client draws it
+                // where it put it back.
+                self.send_world_item(session, item).await;
+                return;
             }
+            Some(Place::Worn(wearer)) => self.worn_packet(wearer, item).into_iter().collect(),
+            // Even out of reach: its window stays on the screen until it is opened again.
+            Some(Place::Inside(container))
+                if self
+                    .sessions
+                    .get(&session)
+                    .is_some_and(|state| state.open_containers.contains(&container)) =>
+            {
+                self.contained_packets(container, item)
+            }
+            Some(Place::Inside(_) | Place::Held(_)) | None => Vec::new(),
+        };
+        if shown.is_empty() {
+            self.send_packet(session, ServerPacket::RemoveEntity { serial: item })
+                .await;
+        }
+        for packet in shown {
+            self.send_packet(session, packet).await;
+        }
+    }
+
+    /// Where clients show `item`.
+    pub(crate) fn where_is(&self, item: Serial) -> Option<Place> {
+        let root = self.world.item_root(item).ok()?;
+        self.place_of(item, root)
+    }
+
+    /// Whether `session`'s player has in view the tile or the mobile that `item` is on, itself or
+    /// in a container.
+    fn has_in_view(&self, session: SessionId, item: Serial) -> bool {
+        match self.world.item_root(item) {
+            Ok(ItemRoot::Ground { facet, pos, .. }) => self
+                .session_to_serial
+                .get(&session)
+                .and_then(|&own| self.world.mobile_snapshot(own).ok())
+                .is_some_and(|me| {
+                    me.facet == facet && me.pos.chebyshev_distance(pos) <= DEFAULT_AOI_RANGE
+                }),
+            Ok(ItemRoot::Worn { mobile, .. }) => self.visible_to(session, mobile).is_some(),
+            Ok(ItemRoot::Held { .. } | ItemRoot::Nowhere) | Err(_) => false,
         }
     }
 
@@ -228,7 +313,8 @@ impl ShardState {
             return;
         };
         if self.world.held_item(mobile) != Some(item) {
-            debug!(?session, %item, "0x08 drop of an item not on the cursor ignored");
+            debug!(?session, %item, "0x08 drop of an item not on the cursor refused");
+            self.show_where_it_is(session, item).await;
             return;
         }
         if self
@@ -239,6 +325,9 @@ impl ShardState {
         }
         let target = if target_serial == Serial::MINUS_ONE || target_serial.raw() == 0 {
             self.ground_drop(&actor, x, y, z)
+        } else if target_serial.is_mobile() && target_serial != mobile {
+            self.pack_drop_target(mobile, target_serial)
+                .ok_or(LiftRejectReason::OutOfRange)
         } else {
             self.container_drop_target(mobile, target_serial, Point3D::new(x, y, 0))
                 .ok_or(LiftRejectReason::OutOfRange)
@@ -296,7 +385,9 @@ impl ShardState {
     }
 
     /// Whether dropping `item` at `target` would put more than [`weight::BACKPACK_MAX_WEIGHT`]
-    /// stones in `mobile`'s own backpack (RFC-0025 §2). Other containers hold any weight.
+    /// stones in `mobile`'s own backpack (RFC-0025 §2), or more than
+    /// [`crate::packs::PACK_MAX_WEIGHT`] in its pack animal's pack. Other containers hold any
+    /// weight.
     pub(crate) fn overfills_backpack(
         &self,
         mobile: Serial,
@@ -320,10 +411,11 @@ impl ShardState {
             .equipped_items(mobile)
             .unwrap_or_default()
             .contains(&(pack, Layer::Backpack));
-        wearer == mobile
-            && is_backpack
-            && weight::contents_weight(&self.world, pack) + weight::load(&self.world, item)
-                > weight::BACKPACK_MAX_WEIGHT
+        let held = weight::contents_weight(&self.world, pack) + weight::load(&self.world, item);
+        if wearer != mobile && self.carries_for(mobile, wearer) {
+            return held > crate::packs::PACK_MAX_WEIGHT;
+        }
+        wearer == mobile && is_backpack && held > weight::BACKPACK_MAX_WEIGHT
     }
 
     /// The ground tile a drop at `(x, y, z)` lands on: within [`ITEM_REACH`] of `actor`, and with
@@ -369,7 +461,8 @@ impl ShardState {
             return;
         };
         if self.world.held_item(mobile) != Some(item) {
-            debug!(?session, %item, "0x13 equip of an item not on the cursor ignored");
+            debug!(?session, %item, "0x13 equip of an item not on the cursor refused");
+            self.show_where_it_is(session, item).await;
             return;
         }
         // ClassicUO sends `0` (or the player) when the item is dropped on its own paperdoll.

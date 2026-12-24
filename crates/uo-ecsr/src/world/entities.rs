@@ -5,7 +5,7 @@ use super::*;
 use crate::components::{
     AbsorbedEssence, CycleEntry, Downed, EssenceDrop, EssenceProps, ExecuteCooldown,
     ExplorerProgress, FirstKill, FloorRule, FragmentStone, LabyrinthCycle, MagicStone,
-    NarrowPassage, Permadead, PortalGate, SpeciesKills,
+    MiasmaProtection, NarrowPassage, Permadead, PortalGate, SpeciesKills,
 };
 
 pub(super) const TAG_RELATIONS: [RelationKind; 16] = [
@@ -575,6 +575,7 @@ pub(super) fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) 
         ComponentKind::StatLocks => remove_owned!(StatLocks),
         ComponentKind::Hidden => remove_owned!(Hidden),
         ComponentKind::Poisoned => remove_owned!(Poisoned),
+        ComponentKind::MiasmaProtection => remove_owned!(MiasmaProtection),
         ComponentKind::ExplorerProgress => remove_owned!(ExplorerProgress),
         ComponentKind::Downed => remove_owned!(Downed),
         ComponentKind::Permadead => remove_owned!(Permadead),

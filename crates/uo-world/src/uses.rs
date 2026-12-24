@@ -541,7 +541,7 @@ impl ShardState {
     /// Shows the players who see it that a unit of `item` was used up: the stack's new amount
     /// where it lay (in `container` or on the `ground`), or its removal once the last unit is
     /// gone.
-    async fn show_used(
+    pub(crate) async fn show_used(
         &mut self,
         item: Serial,
         container: Option<Serial>,
@@ -840,7 +840,8 @@ impl ShardState {
             }
             if serial != own
                 && self.visible_to(session, serial).is_some()
-                && self.try_mount(session, own, serial).await
+                && (self.try_mount(session, own, serial).await
+                    || self.try_open_pack(session, own, serial).await)
             {
                 return;
             }

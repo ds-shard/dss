@@ -1,0 +1,98 @@
+//! Component JSON for the state a mobile's body is in for a while: hunger, poison and the
+//! antidote that keeps the miasma off it (RFC-0033 §7).
+
+use serde::{Deserialize, Serialize};
+use uo_ecsr::{HUNGER_MAX, Hunger, MiasmaProtection, POISON_LEVEL_MAX, Poisoned};
+
+use super::ComponentJson;
+use crate::error::DbError;
+
+/// `{"level": 1}`: how strong the poison in a mobile is, `0` (Lesser) to `4` (Lethal).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PoisonedJson {
+    level: u8,
+}
+
+/// `{"hunger": 14}`: how fed a mobile is, `0` (starving) to `20` (full).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct HungerJson {
+    hunger: u8,
+}
+
+/// `{"until_tick": 6000}`: the first tick the miasma dims it again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MiasmaProtectionJson {
+    until_tick: u64,
+}
+
+impl ComponentJson for PoisonedJson {
+    type Domain = Poisoned;
+
+    fn from_domain(value: &Poisoned) -> Self {
+        Self { level: value.level }
+    }
+
+    fn into_domain(self, context: &str) -> Result<Poisoned, DbError> {
+        if self.level > POISON_LEVEL_MAX {
+            return Err(DbError::invalid(
+                context,
+                format_args!("poison level {} is above {POISON_LEVEL_MAX}", self.level),
+            ));
+        }
+        Ok(Poisoned { level: self.level })
+    }
+}
+
+impl ComponentJson for HungerJson {
+    type Domain = Hunger;
+
+    fn from_domain(value: &Hunger) -> Self {
+        Self { hunger: value.0 }
+    }
+
+    fn into_domain(self, context: &str) -> Result<Hunger, DbError> {
+        if self.hunger > HUNGER_MAX {
+            return Err(DbError::invalid(
+                context,
+                format_args!("hunger {} is above {HUNGER_MAX}", self.hunger),
+            ));
+        }
+        Ok(Hunger(self.hunger))
+    }
+}
+
+impl ComponentJson for MiasmaProtectionJson {
+    type Domain = MiasmaProtection;
+
+    fn from_domain(value: &MiasmaProtection) -> Self {
+        Self {
+            until_tick: value.until_tick,
+        }
+    }
+
+    fn into_domain(self, _context: &str) -> Result<MiasmaProtection, DbError> {
+        Ok(MiasmaProtection {
+            until_tick: self.until_tick,
+        })
+    }
+}
+
+/// One pinned document per component here.
+#[cfg(test)]
+pub(super) fn samples() -> Vec<(uo_ecsr::SnapshotComponent, &'static str)> {
+    use uo_ecsr::SnapshotComponent;
+    vec![
+        (SnapshotComponent::Hunger(Hunger(14)), r#"{"hunger":14}"#),
+        (
+            SnapshotComponent::Poisoned(Poisoned { level: 3 }),
+            r#"{"level":3}"#,
+        ),
+        (
+            SnapshotComponent::MiasmaProtection(MiasmaProtection { until_tick: 6_000 }),
+            r#"{"until_tick":6000}"#,
+        ),
+    ]
+}

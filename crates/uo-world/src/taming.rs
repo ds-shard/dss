@@ -74,6 +74,9 @@ pub(crate) const fn min_skill(body: u16) -> Option<i32> {
         0x00E8 | 0x00E9 => 711,
         // Frenzied ostard.
         0x00DB => 771,
+        // Pack llama, pack horse (RFC-0033 §1: Rafdonia's beasts of burden).
+        0x0124 => 0,
+        0x0123 => 111,
         _ => return None,
     })
 }

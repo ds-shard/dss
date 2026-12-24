@@ -17,17 +17,17 @@
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uo_ecsr::{
     Amount, AuthoritySeal, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveRole, Creature,
-    Crisis, CrisisStage, DamageRange, Dead, EquipSlot, Facing, HUNGER_MAX, Hidden, Hue, Hunger,
-    LiftOrigin, MATERIAL_SCALE_MAX, MAX_SEAL_QUALITY, MarkKind, MaterialProps, MaterialState, Mind,
-    MindTier, MirrorPhase, Murders, Name, POISON_LEVEL_MAX, PetOrder, PlayerCharacter, Poisoned,
-    Position, SkillValue, Skills, SnapshotComponent, StatLocks, Stats, Temper, TerrainMark, Vitals,
-    WarMode, Weight,
+    Crisis, CrisisStage, DamageRange, Dead, EquipSlot, Facing, Hidden, Hue, LiftOrigin,
+    MATERIAL_SCALE_MAX, MAX_SEAL_QUALITY, MarkKind, MaterialProps, MaterialState, Mind, MindTier,
+    MirrorPhase, Murders, Name, PetOrder, PlayerCharacter, Position, SkillValue, Skills,
+    SnapshotComponent, StatLocks, Stats, Temper, TerrainMark, Vitals, WarMode, Weight,
 };
 use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, SKILL_COUNT, Serial, SkillLock};
 
 use crate::error::DbError;
 
 mod body_scale;
+mod conditions;
 mod essences;
 mod explorers;
 mod labyrinth;
@@ -35,6 +35,7 @@ mod mirror;
 mod relations;
 
 use body_scale::{BodyScaleJson, NarrowPassageJson};
+use conditions::{HungerJson, MiasmaProtectionJson, PoisonedJson};
 pub(crate) use essences::EssencePropsJson;
 use essences::{EssenceDropJson, FragmentStoneJson, MagicStoneJson};
 use explorers::{DownedJson, ExecuteCooldownJson, ExplorerProgressJson, PermadeadJson};
@@ -434,20 +435,6 @@ struct DeadJson {
 #[serde(deny_unknown_fields)]
 struct MurdersJson {
     count: u16,
-}
-
-/// `{"level": 1}`: how strong the poison in a mobile is, `0` (Lesser) to `4` (Lethal).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PoisonedJson {
-    level: u8,
-}
-
-/// `{"hunger": 14}`: how fed a mobile is, `0` (starving) to `20` (full).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct HungerJson {
-    hunger: u8,
 }
 
 /// `{"str": "up", "dex": "down", "int": "locked"}`: the lock arrows of a mobile's stats
@@ -1016,42 +1003,6 @@ impl ComponentJson for MurdersJson {
     }
 }
 
-impl ComponentJson for PoisonedJson {
-    type Domain = Poisoned;
-
-    fn from_domain(value: &Poisoned) -> Self {
-        Self { level: value.level }
-    }
-
-    fn into_domain(self, context: &str) -> Result<Poisoned, DbError> {
-        if self.level > POISON_LEVEL_MAX {
-            return Err(DbError::invalid(
-                context,
-                format_args!("poison level {} is above {POISON_LEVEL_MAX}", self.level),
-            ));
-        }
-        Ok(Poisoned { level: self.level })
-    }
-}
-
-impl ComponentJson for HungerJson {
-    type Domain = Hunger;
-
-    fn from_domain(value: &Hunger) -> Self {
-        Self { hunger: value.0 }
-    }
-
-    fn into_domain(self, context: &str) -> Result<Hunger, DbError> {
-        if self.hunger > HUNGER_MAX {
-            return Err(DbError::invalid(
-                context,
-                format_args!("hunger {} is above {HUNGER_MAX}", self.hunger),
-            ));
-        }
-        Ok(Hunger(self.hunger))
-    }
-}
-
 impl ComponentJson for DeadJson {
     type Domain = Dead;
 
@@ -1351,6 +1302,7 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::Hidden(value) => encode::<HiddenJson>(value),
         SnapshotComponent::PetOrder(value) => encode::<PetOrderJson>(value),
         SnapshotComponent::Poisoned(value) => encode::<PoisonedJson>(value),
+        SnapshotComponent::MiasmaProtection(v) => encode::<MiasmaProtectionJson>(v),
         SnapshotComponent::ExplorerProgress(v) => encode::<ExplorerProgressJson>(v),
         SnapshotComponent::Downed(v) => encode::<DownedJson>(v),
         SnapshotComponent::Permadead(v) => encode::<PermadeadJson>(v),
@@ -1427,6 +1379,9 @@ pub(crate) fn decode_component(
         "Hidden" => decode::<HiddenJson>(json, context).map(SnapshotComponent::Hidden),
         "PetOrder" => decode::<PetOrderJson>(json, context).map(SnapshotComponent::PetOrder),
         "Poisoned" => decode::<PoisonedJson>(json, context).map(SnapshotComponent::Poisoned),
+        "MiasmaProtection" => {
+            decode::<MiasmaProtectionJson>(json, context).map(SnapshotComponent::MiasmaProtection)
+        }
         "ExplorerProgress" => {
             decode::<ExplorerProgressJson>(json, context).map(SnapshotComponent::ExplorerProgress)
         }
@@ -1740,7 +1695,6 @@ mod tests {
                 }),
                 r#"{"issuer":"0x00000001","intact":false,"forged_quality":650}"#,
             ),
-            (SnapshotComponent::Hunger(Hunger(14)), r#"{"hunger":14}"#),
             (
                 SnapshotComponent::Hidden(Hidden { stealth_steps: 4 }),
                 r#"{"stealth_steps":4}"#,
@@ -1753,11 +1707,8 @@ mod tests {
                 SnapshotComponent::PetOrder(PetOrder::Stay),
                 r#"{"order":"stay"}"#,
             ),
-            (
-                SnapshotComponent::Poisoned(Poisoned { level: 3 }),
-                r#"{"level":3}"#,
-            ),
         ];
+        out.extend(conditions::samples());
         out.extend(explorers::samples());
         out.extend(labyrinth::samples());
         out.extend(essences::samples());
@@ -1806,6 +1757,7 @@ mod tests {
                 "NarrowPassage",
                 "PetOrder",
                 "Poisoned",
+                "MiasmaProtection",
                 "Position",
                 "ExplorerProgress",
                 "Downed",
