@@ -139,6 +139,9 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         command @ (GameCommand::Poison { .. }
         | GameCommand::PoisonDamage { .. }
         | GameCommand::CurePoison { .. }) => poison::encode(command, result),
+        command @ (GameCommand::StablePet { .. }
+        | GameCommand::ClaimPet { .. }
+        | GameCommand::RenamePet { .. }) => stables::encode(command, result),
         GameCommand::Regenerate {
             mobile,
             hits,

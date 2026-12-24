@@ -71,6 +71,9 @@ npc_roles! {
     GuildOfficer: "guild_officer", "the guild officer";
     /// Mends worn metal gear for magic stones when it hears "repair" (RFC-0043 §4).
     Blacksmith: "blacksmith", "the blacksmith";
+    /// Keeps a player's pets for magic stones when it hears "stable", and gives them back on
+    /// "claim" (RFC-0032 §5).
+    Stablemaster: "stablemaster", "the stablemaster";
 }
 
 impl NpcRole {

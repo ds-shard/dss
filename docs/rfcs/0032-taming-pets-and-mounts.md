@@ -3,14 +3,14 @@
 - **Status:** Accepted (2026-12-19; proposed 2026-12-18)
 - **Amends:** [RFC-0019](0019-creatures-that-wander.md) §1 and §3 (a creature with a master is not counted by its rule; the default rules include horses)
 - **Amended by:** [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §3 (§3: someone knocked out gives no orders, and no pet attacks one)
-- **Owner:** `uo-world` (taming, the pet planner, speech orders, mounting by double-click), `uo-ecsr` (`ControlledBy`, `RiddenBy`, `PetOrder`, `Tame`, `OrderPet`, `ReleasePet`, `Mount`, `Dismount`), `uo-db` (storage, `CommandKind` 220 to 224), `uo-server` (default horses)
+- **Owner:** `uo-world` (taming, the pet planner, speech orders, mounting by double-click, the stablemaster), `uo-ecsr` (`ControlledBy`, `RiddenBy`, `StabledBy`, `PetOrder`, `Tame`, `OrderPet`, `ReleasePet`, `Mount`, `Dismount`, `StablePet`, `ClaimPet`, `RenamePet`), `uo-db` (storage, `CommandKind` 220 to 227), `uo-server` (default horses)
 - **Depends on:** RFC-0001 (relationships), RFC-0008 (op-log, command replay), RFC-0015 (skills and gains), RFC-0019 (creatures), RFC-0023 (combat), RFC-0027 (notoriety)
 
 ## Context
 
 Front 13 of `docs/design/basic-uo-parity.md`: in basic UO a player tames an animal with Animal Taming, the animal follows and obeys spoken orders ("all follow me", "all kill"), and a tamed horse, llama or ostard can be ridden. Today every creature belongs to the shard: it wanders, flees or attacks by its temper (RFC-0020), and nobody can own one.
 
-The rules follow ModernUO before Age of Shadows (`AnimalTaming.cs`, `BaseCreature.OnSpeech`, `BaseAI.DoOrder*`, `BaseMount`), without bonding, pet friends, transfers, stables, renaming or pack animals' packs.
+The rules follow ModernUO before Age of Shadows (`AnimalTaming.cs`, `BaseCreature.OnSpeech`, `BaseAI.DoOrder*`, `BaseMount`), without bonding, pet friends or transfers. Stables, renaming and packs open to the party (§5 to §7) came on 2026-12-24 (issue #236).
 
 ## Decision
 
@@ -49,21 +49,44 @@ The pet planner (`pets::Pets`) walks only controlled creatures, like the combat 
 
 Horses, llamas and ostards are mountable (`uo_ecsr::mount_item`, ModernUO's body to mount-item table). A living master double-clicks its own mountable pet within one tile and not already riding: `GameCommand::Mount { rider, mount }` (`CommandKind` 223) relates `(mount, RiddenBy, rider)`, takes the mount out of the spatial grid (like an offline character, it keeps its place) and gives the rider a worn mount item on layer `0x19` with the mount's graphic and name. ClassicUO draws the rider mounted and moves it at riding speed. Double-clicking oneself while riding dismounts: `GameCommand::Dismount { rider }` (`CommandKind` 224) deletes the mount item, drops the pair and puts the mount on the rider's tile facing its way. A rider dismounts when it dies (`kill` first gets it off, so the mount is not left in the corpse) or is deleted; logging out keeps it mounted. While ridden, the mount cannot be a combatant, hears no orders, is not walked by the pet planner and cannot be released. The default shard spawns two calm horses near the birth tile.
 
+### 5. Stables
+
+A stablemaster (`role = "stablemaster"`; Hugo, on the plaza of Rafdonia) keeps pets. Its words and rules are ModernUO's `AnimalTrainer`:
+
+- **"stable"** within 4 tiles asks for a target. A living pet of the speaker's within 12 tiles of the stablemaster goes in for **2 magic stones**, however long it stays (ModernUO: 30 gold, about a stone and a half at the exchange; provisional). It is refused with something in its pack or in the middle of a fight. What someone lifted from the pack and still holds does not go back into it: it falls at their feet.
+- **"claim"** takes out every stabled pet of the speaker's, and **"claim <name>"** those of that name, at any stablemaster and for nothing. Each stands on its master's tile and follows. One that would make a sixth follower stays.
+- A master has 2 stalls, up to 5 by the sum of Animal Taming, Animal Lore and Veterinary (160, 200, 240) and one more for each of them at 100.
+
+`GameCommand::StablePet { master, pet, keeper, cost_stones, paid }` (`CommandKind` 225) relates the exclusive pair `(pet, StabledBy, keeper)`; `ClaimPet { master, pet }` (226) drops it. The pet keeps `ControlledBy`, so it is nobody else's and the wander planner leaves it alone, but it does not count as a follower. Like a ridden mount it is out of the spatial grid: nobody sees, orders, fights or names it. Its keeper cures it of poison.
+
+Whoever leaves the world for good (a deleted character, a guest who disconnects) leaves its stabled pets to be sold: they are despawned, since nobody could claim them. Those outside go wild. If the stablemaster leaves the world, Flecs drops the pair and the pet stands where it was taken in, still its master's.
+
+### 6. Names
+
+A master types a pet's name on its health bar (`0x75`; the shard says who may in `0x11`): `GameCommand::RenamePet { master, pet, name }` (`CommandKind` 227), within 12 tiles, 1 to 16 ASCII letters (ModernUO `ValidatePetName`). "all" is refused, since "all follow me" speaks to every pet. Everyone who sees the pet is sent its status with the new name. A released pet goes by its old name again (`WildName`): spawn rules know their creatures by name, and one that kept a pet's name would be counted by none. There is no list of rude words yet, as there is none for characters.
+
+### 7. Packs and the party
+
+The pack of a tamed pack horse or llama (`packs.rs`, RFC-0033 §1) opens to its master and to whoever is in a party with its master: they may put things in and take them out, and it is no crime. It closes to them when the party ends.
+
 ## Invariants
 
-1. Ownership, orders and riding change only through `Tame`, `OrderPet`, `ReleasePet`, `Mount` and `Dismount` (and a rider's death or deletion, which dismounts it), applied by `apply_command` and replayed by the command replay; a mount item and its `RiddenBy` pair always come and go together.
+1. Ownership, orders, riding, stables and names change only through `Tame`, `OrderPet`, `ReleasePet`, `Mount`, `Dismount`, `StablePet`, `ClaimPet` and `RenamePet` (and a rider's death or deletion, which dismounts it), applied by `apply_command` and replayed by the command replay; a mount item and its `RiddenBy` pair always come and go together.
 2. The pet and taming planners' work each tick is proportional to the controlled creatures and the tamings in progress, never to the creatures in the world.
-3. A ridden mount is never in the spatial grid, never planned, never attacked.
+3. A ridden mount and a stabled pet are never in the spatial grid, never planned, never attacked (`EcsrWorld::put_away`).
 
 ## Alternatives rejected
 
 - **A `Tamed` flag in `Creature`.** It cannot say who owns the creature, and RFC-0001 models ownership as `ControlledBy`.
 - **The mount inside the mount item (`ContainedIn`), as ModernUO internalizes it.** Item code that walks contents (weight, corpses, containers) would meet a mobile; a dedicated pair keeps mobiles out of containers.
+- **Taking the master off a stabled pet, as ModernUO does.** A second pair would have to say whose it is, and a creature with no master is the wander planner's.
+- **A pet claimed only where it was left.** `StabledBy` says who keeps it, so it could be; ModernUO gives it back at any stable, and a stablemaster renamed in the config would keep it for ever.
 - **A mount item made up on the wire.** It needs an item serial nobody else uses; a real worn item gets one from the allocator and is saved with the rider.
 
 ## Follow-ups
 
-- Bonding, pet friends, transfer, stables, renaming (`0x75`), and a confirmation before release. Pack animals' packs came with RFC-0033 (`packs.rs`).
+- Bonding, pet friends, transfer, and a confirmation before release. Pack animals' packs came with RFC-0033 (`packs.rs`).
+- What a stay in the stable costs over time, and context menu entries for "stable" and "claim".
 - Pets that get angry while being tamed, loyalty and hunger, and pets that go wild when neglected.
 - Each blow of a pet counting against its master (today only the order to attack does).
 - Animal Lore gains during taming, and creatures that take several tamers to tame.

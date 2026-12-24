@@ -525,13 +525,13 @@ impl EcsrWorld {
     }
 
     /// Whether `who` can be the target of an essence active: alive, on its feet, with hits left,
-    /// no mount under its rider, and not a character whose player is logged out (both stay in
+    /// no pet put away, and not a character whose player is logged out (both stay in
     /// the world, out of every fight).
     fn essence_can_reach(&self, who: Serial) -> bool {
         self.dead(who).is_none()
             && self.permadead(who).is_none()
             && self.downed(who).is_none()
-            && self.ridden_by(who).is_none()
+            && !self.put_away(who)
             && self.vitals_of(who).is_ok_and(|vitals| vitals.hits > 0)
             && self
                 .player_character(who)

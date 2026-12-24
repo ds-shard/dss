@@ -1,6 +1,6 @@
 //! Op-log cases: Taming, pet orders and mounts.
 
-use uo_ecsr::{CommandRejection, GameCommand, PetOrder};
+use uo_ecsr::{CommandRejection, GameCommand, PetOrder, UnitsTaken};
 use uo_types::Serial;
 
 use super::{Case, record};
@@ -72,6 +72,49 @@ pub(super) fn cases() -> Vec<Case> {
             record: record(GameCommand::Dismount { rider: mobile }, Ok(())),
             kind: 224,
             payload: r#"{"rider":"0x00000001","result":"ok"}"#,
+        },
+        Case {
+            record: record(
+                GameCommand::StablePet {
+                    master: mobile,
+                    pet: Serial::new(0x24),
+                    keeper: Serial::new(0x30),
+                    cost_stones: 2,
+                    paid: vec![UnitsTaken {
+                        pile: Serial::new(0x4000_0003),
+                        amount: 2,
+                    }],
+                },
+                Ok(()),
+            ),
+            kind: 225,
+            payload: concat!(
+                r#"{"master":"0x00000001","pet":"0x00000024","keeper":"0x00000030","#,
+                r#""cost_stones":2,"paid":[{"pile":"0x40000003","amount":2}],"result":"ok"}"#
+            ),
+        },
+        Case {
+            record: record(
+                GameCommand::ClaimPet {
+                    master: mobile,
+                    pet: Serial::new(0x24),
+                },
+                Ok(()),
+            ),
+            kind: 226,
+            payload: r#"{"master":"0x00000001","pet":"0x00000024","result":"ok"}"#,
+        },
+        Case {
+            record: record(
+                GameCommand::RenamePet {
+                    master: mobile,
+                    pet: Serial::new(0x24),
+                    name: "Biscuit".to_string(),
+                },
+                Ok(()),
+            ),
+            kind: 227,
+            payload: r#"{"master":"0x00000001","pet":"0x00000024","name":"Biscuit","result":"ok"}"#,
         },
     ]
 }
