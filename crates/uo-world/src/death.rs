@@ -54,14 +54,18 @@ impl ShardState {
     }
 
     /// Fills the corpse of the creature `fallen` with its rule's loot (RFC-0023 §8), before
-    /// anyone is shown the corpse, so its contents go out with it.
+    /// anyone is shown the corpse, so its contents go out with it. The citadel's creatures,
+    /// raised by their rift and not by the configuration, loot by the rift's rules.
     pub(crate) fn fill_corpse(
         &mut self,
         creature: &Creature,
         fallen: &MobileSnapshot,
         corpse: Serial,
     ) {
-        let Some(rule) = loot::rule_of(&self.config.creatures, creature, fallen) else {
+        let citadel = crate::rift::citadel_rules(fallen.facet);
+        let Some(rule) = loot::rule_of(&self.config.creatures, creature, fallen)
+            .or_else(|| loot::rule_of(&citadel, creature, fallen))
+        else {
             return;
         };
         let rule = rule.clone();
