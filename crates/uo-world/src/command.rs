@@ -621,6 +621,7 @@ pub(crate) fn execute(
             plaza,
             blue_at,
             red_at,
+            floor1_seed,
         } => world
             .start_labyrinth_cycle(
                 uo_ecsr::LabyrinthStart {
@@ -628,6 +629,7 @@ pub(crate) fn execute(
                     plaza: *plaza,
                     blue_at: *blue_at,
                     red_at: *red_at,
+                    floor1_seed: *floor1_seed,
                 },
                 rules.tick,
             )

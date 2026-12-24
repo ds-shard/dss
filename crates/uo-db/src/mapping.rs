@@ -39,6 +39,7 @@ use conditions::{HungerJson, MiasmaProtectionJson, PoisonedJson};
 pub(crate) use essences::EssencePropsJson;
 use essences::{EssenceDropJson, FragmentStoneJson, MagicStoneJson};
 use explorers::{DownedJson, ExecuteCooldownJson, ExplorerProgressJson, PermadeadJson};
+pub(crate) use labyrinth::is_zero;
 use labyrinth::{CycleEntryJson, FloorRuleJson, LabyrinthCycleJson, PortalGateJson};
 use mirror::MirrorSpiritJson;
 pub(crate) use relations::{

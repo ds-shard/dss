@@ -18,8 +18,8 @@ fn block(source: &dyn TerrainSource, at: BlockPos) -> Result<LiveBlock, String> 
 struct Client {
     /// What the install has.
     stock: FractalTerrain,
-    /// The land and statics it was sent.
-    copy: BTreeMap<(Facet, u32), (Vec<u8>, Vec<u8>)>,
+    /// The blocks it was sent.
+    copy: BTreeMap<(Facet, u32), LiveBlock>,
     /// The map its player is on.
     map: Option<Facet>,
     /// The maps it was told of, once it keeps a copy.
@@ -48,7 +48,7 @@ impl Client {
     /// Whether it has `at` as `ours` is.
     fn has(&self, facet: Facet, at: BlockPos, ours: &LiveBlock) -> Result<bool, String> {
         Ok(match self.copy.get(&(facet, at.index(u32::from(SIDE)))) {
-            Some((land, statics)) => land[..] == ours.land[..] && *statics == ours.statics,
+            Some(sent) => sent == ours,
             None => block(&self.stock, at)? == *ours,
         })
     }
@@ -93,14 +93,10 @@ impl Client {
                         "{middle:?}"
                     );
                     let at = BlockPos::new(x - 2, y - 2);
-                    // What it was sent is the shard's; the rest is as it was installed.
-                    *hash = if self.copy.contains_key(&(*facet, at.index(u32::from(SIDE)))) {
-                        let land = terrain.terrain(*facet).map_err(|e| e.to_string())?;
-                        let ours = block(&land, at)?;
-                        assert!(self.has(*facet, at, &ours)?, "{at:?} is not what was sent");
-                        ours.hash
-                    } else {
-                        block(&self.stock, at)?.hash
+                    // What it was sent, or what was installed.
+                    *hash = match self.copy.get(&(*facet, at.index(u32::from(SIDE)))) {
+                        Some(sent) => sent.hash,
+                        None => block(&self.stock, at)?.hash,
                     };
                 }
                 return Ok(Some(MapHashes {
@@ -127,7 +123,11 @@ impl Client {
                 here(facet, self.map)?;
                 let (land_facet, land_block, land) = self.half.take().ok_or("no land first")?;
                 assert_eq!((land_facet, land_block), (*facet, *block));
-                self.copy.insert((*facet, *block), (land, records.clone()));
+                let at = BlockPos::from_index(*block, u32::from(SIDE));
+                let source = terrain.terrain(*facet).map_err(|e| e.to_string())?;
+                let ours = self::block(&source, at)?;
+                assert_eq!((&land[..], records), (&ours.land[..], &ours.statics));
+                self.copy.insert((*facet, *block), ours);
                 self.blocks += 1;
             }
         }
@@ -340,6 +340,24 @@ fn a_client_is_told_of_every_map_its_player_can_be_on() -> Result<(), String> {
     let all = told(true);
     assert_eq!((all.len(), &all[..2]), (6, &own[..]));
     assert_eq!(all[3], (Facet::Malas, Facet::Malas.dimensions()));
+    Ok(())
+}
+
+/// The first floor is dug anew under a player who stands on it: its client is asked about all of
+/// it again, though it stood still, and ends with the new land.
+#[tokio::test]
+async fn new_land_reaches_a_player_who_stood_still() -> Result<(), String> {
+    let mut shard = Box::new(Shard::new(true).await?);
+    shard.go(Facet::Trammel, HOME).await?;
+    shard.settle().await?;
+    assert_eq!(shard.settle().await?, 0, "it has all of the old");
+
+    let dug = FractalTerrain::new(4, SIDE * 8, SIDE * 8).map_err(|e| e.to_string())?;
+    let land = shard.terrain.with_land(Facet::Trammel, Arc::new(dug));
+    shard.terrain = Arc::new(land.map_err(|e| e.to_string())?);
+    shard.state.lay_floor1(Arc::clone(&shard.terrain));
+    assert!(shard.settle().await? > 40);
+    assert_eq!(shard.wrong_around(Facet::Trammel, HOME)?, []);
     Ok(())
 }
 

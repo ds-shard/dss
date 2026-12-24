@@ -38,6 +38,8 @@ pub struct LabyrinthStart {
     pub blue_at: Point3D,
     /// Where the Red portal stands.
     pub red_at: Point3D,
+    /// What the first floor is dug from ([`LabyrinthCycle::floor1_seed`]).
+    pub floor1_seed: u64,
 }
 
 /// Floor `floor` of the Labyrinth: facet `floor` (RFC-0033 §1), if there is one.
@@ -56,7 +58,7 @@ impl EcsrWorld {
         let mut out = Vec::new();
         self.queries
             .labyrinth_cycles
-            .each(|(serial, cycle)| out.push((serial.0, *cycle)));
+            .each(|(serial, cycle)| out.push((serial.0, cycle.clone())));
         out.sort_by_key(|(serial, _)| *serial);
         out
     }
@@ -64,9 +66,30 @@ impl EcsrWorld {
     /// The cycle running now, if any.
     #[must_use]
     pub fn active_cycle(&self) -> Option<(Serial, LabyrinthCycle)> {
-        self.labyrinth_cycles()
-            .into_iter()
-            .find(|(_, cycle)| cycle.active)
+        let mut active = None;
+        self.queries.labyrinth_cycles.each(|(serial, cycle)| {
+            if cycle.active {
+                active = Some((serial.0, cycle.clone()));
+            }
+        });
+        active
+    }
+
+    /// The cycle running now, if any, keeps the place where `mobile` falls if that is on its
+    /// first floor.
+    pub(super) fn mourn(&mut self, mobile: Serial) {
+        let Some((facet, at)) = self.entity_placement(mobile) else {
+            return;
+        };
+        if floor_facet(1) != Some(facet) {
+            return;
+        }
+        if let Some((serial, mut cycle)) = self.active_cycle()
+            && let Ok(id) = self.lookup_id(serial)
+        {
+            cycle.fallen.push(at);
+            self.set_component(serial, id, SnapshotComponent::LabyrinthCycle(cycle));
+        }
     }
 
     /// Every portal standing in the world, by serial.
@@ -157,6 +180,8 @@ impl EcsrWorld {
                 cycle_id: start.cycle_id,
                 start_tick: now,
                 floor1_expulsion_tick: expulsion,
+                floor1_seed: start.floor1_seed,
+                fallen: Vec::new(),
                 active: true,
             }),
         );
@@ -589,7 +614,64 @@ mod tests {
             plaza: Facet::Felucca,
             blue_at: PLAZA,
             red_at: Point3D::new(PLAZA.x + 4, PLAZA.y, 0),
+            floor1_seed: 7,
         }
+    }
+
+    /// `mobile` falls until it is dead for good.
+    fn lose(w: &mut EcsrWorld, mobile: Serial, now: u64) {
+        while w.permadead(mobile).is_none() {
+            w.knock_out(mobile, None, now, now)
+                .unwrap_or_else(|e| panic!("knock out: {e}"));
+            if w.downed(mobile).is_some() {
+                w.revive_downed(mobile, mobile, now)
+                    .unwrap_or_else(|e| panic!("wake: {e}"));
+            }
+        }
+    }
+
+    #[test]
+    fn a_cycle_keeps_where_explorers_died_for_good_on_its_first_floor() {
+        let mut w = EcsrWorld::new();
+        let floor = floor_facet(1).unwrap_or_else(|| panic!("floor 1"));
+        let (here, there) = (Point3D::new(300, 960, 0), Point3D::new(1024, 1700, 0));
+        let fallen = |w: &EcsrWorld| {
+            let cycles = w.labyrinth_cycles().into_iter();
+            cycles.map(|(_, cycle)| cycle.fallen).collect::<Vec<_>>()
+        };
+        let place = |w: &mut EcsrWorld, name: &str, facet: Facet, at: Point3D| {
+            let explorer = explorer(w, name);
+            w.set_mobile_position(explorer, facet, at)
+                .unwrap_or_else(|e| panic!("place {name}: {e}"));
+            explorer
+        };
+        let early = place(&mut w, "Early", floor, here);
+        lose(&mut w, early, 5);
+        w.start_labyrinth_cycle(start(1), 10)
+            .unwrap_or_else(|e| panic!("start: {e}"));
+        let above = place(&mut w, "Above", Facet::Felucca, PLAZA);
+        lose(&mut w, above, 20);
+        assert_eq!(fallen(&w), [vec![]], "neither before it nor elsewhere");
+
+        let ann = place(&mut w, "Ann", floor, here);
+        w.knock_out(ann, None, 30, 30)
+            .unwrap_or_else(|e| panic!("knock out: {e}"));
+        assert_eq!(fallen(&w), [vec![]], "whoever is out may still wake");
+        w.revive_downed(ann, ann, 30)
+            .unwrap_or_else(|e| panic!("wake: {e}"));
+        lose(&mut w, ann, 31);
+        let bob = place(&mut w, "Bob", floor, there);
+        lose(&mut w, bob, 40);
+        assert_eq!(fallen(&w), [vec![here, there]]);
+
+        w.set_character_online(ann, false)
+            .and_then(|()| w.delete_character(ann))
+            .unwrap_or_else(|e| panic!("delete: {e}"));
+        w.expel_floor(floor, Facet::Felucca, PLAZA, 144_010)
+            .unwrap_or_else(|e| panic!("expel: {e}"));
+        w.start_labyrinth_cycle(start(2), 150_000)
+            .unwrap_or_else(|e| panic!("next cycle: {e}"));
+        assert_eq!(fallen(&w), [vec![here, there], vec![]], "each its own");
     }
 
     fn explorer(w: &mut EcsrWorld, name: &str) -> Serial {
@@ -655,6 +737,8 @@ mod tests {
                 cycle_id: 1,
                 start_tick: x,
                 floor1_expulsion_tick: x + 144_000,
+                floor1_seed: 7,
+                fallen: Vec::new(),
                 active: true,
             }
         );

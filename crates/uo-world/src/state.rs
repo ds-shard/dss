@@ -3,11 +3,13 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::mpsc;
 use tokio::time::Instant;
-use tracing::warn;
+use tracing::{error, warn};
+use uo_data::ClientData;
 use uo_db::{LogEntry, WorldDb};
 use uo_ecsr::{CommandRejection, EcsrWorld, Fact, GameCommand, RelationTarget, WorldSnapshot};
 use uo_net::{NetCommand, NetEvent, SessionId};
@@ -236,6 +238,9 @@ pub(crate) struct ShardState {
     pub(crate) filling: filling::Filling,
     /// The land each client is being kept up to date with (RFC-0009 §8): never saved.
     pub(crate) live_land: live_map::LiveLand,
+    /// The land the shard opened. [`ShardConfig::terrain`] is the one it stands on, whose first
+    /// floor each cycle digs anew (`floor1::land_of`).
+    pub(crate) opened_land: Option<Arc<ClientData>>,
     /// The target cursor each session has out (basic parity front 8): never saved.
     pub(crate) targets: BTreeMap<SessionId, targeting::Pending>,
     /// Id of the last target cursor sent.
@@ -332,6 +337,20 @@ impl ShardState {
         if !world.minds().is_empty() && !world.is_recording_facts() {
             world.set_fact_recording(true);
         }
+        let opened_land = config.terrain.clone();
+        match crate::floor1::land_of(&world, opened_land.as_deref()) {
+            Ok(Some(land)) => {
+                if !config.live_map {
+                    warn!(
+                        "the first floor keeps the running cycle's shape, which clients that are \
+                         sent no land have otherwise, until the next cycle"
+                    );
+                }
+                config.terrain = Some(land);
+            }
+            Ok(None) => {}
+            Err(err) => error!(%err, "the land of the running cycle cannot be dug again"),
+        }
         if config.explorers {
             // The Labyrinth's first floor has its creatures (RFC-0033 §7, provisional), which
             // rise with each cycle (RFC-0043 §5).
@@ -382,6 +401,7 @@ impl ShardState {
             crafting: crafting::Crafting::default(),
             filling: filling::Filling::default(),
             live_land: live_map::LiveLand::default(),
+            opened_land,
             targets: BTreeMap::new(),
             next_cursor: 0,
             potion_ready: BTreeMap::new(),

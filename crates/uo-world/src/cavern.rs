@@ -146,6 +146,20 @@ pub(crate) fn lode_chamber(start_tick: u64, nth: u64) -> Option<Chamber> {
     chamber.map(|&(_, chamber)| chamber)
 }
 
+/// The chambers that are neither a landing nor the Monument Hall.
+pub(crate) fn lodes() -> &'static [Chamber] {
+    &PLACES.lodes
+}
+
+/// The one of [`lodes`] whose middle is nearest to `at`.
+pub(crate) fn nearest(at: Point3D) -> Option<Chamber> {
+    let chambers = PLACES.lodes.iter().copied();
+    chambers.min_by_key(|chamber| {
+        let middle = chamber.middle;
+        middle.x.abs_diff(at.x).max(middle.y.abs_diff(at.y))
+    })
+}
+
 /// Every tile explorers arrive around, whatever the cycle.
 #[cfg(test)]
 pub(crate) fn landings() -> &'static [Point3D] {

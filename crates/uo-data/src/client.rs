@@ -196,10 +196,14 @@ fn lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>, DataError> {
 ///
 /// Readers are lazy: land and static blocks are decoded on first use and kept in a bounded
 /// per-facet LRU cache, so opening the full 7.0.116.0 data set is cheap.
-#[derive(Debug)]
+///
+/// A clone shares every facet with the original, runtime edits included.
+#[derive(Debug, Clone)]
 pub struct ClientData {
-    tiledata: TileData,
-    facets: [Option<FacetData>; FACET_SLOTS],
+    tiledata: Arc<TileData>,
+    facets: [Option<Arc<FacetData>>; FACET_SLOTS],
+    /// The world project laid over the facets ([`Self::mount_edits`]).
+    edits: Arc<MapEdits>,
 }
 
 impl ClientData {
@@ -212,13 +216,14 @@ impl ClientData {
     /// A required file is missing, unreadable or malformed.
     pub fn open(dir: &Path, facets: &[Facet]) -> Result<Self, DataError> {
         let tiledata = TileData::parse(&Blob::open(&require(dir, "tiledata.mul")?)?.read_all()?)?;
-        let mut slots: [Option<FacetData>; FACET_SLOTS] = Default::default();
+        let mut slots: [Option<Arc<FacetData>>; FACET_SLOTS] = Default::default();
         for &facet in facets {
-            slots[usize::from(facet.id())] = Some(open_facet(dir, facet)?);
+            slots[usize::from(facet.id())] = Some(Arc::new(open_facet(dir, facet)?));
         }
         Ok(Self {
-            tiledata,
+            tiledata: Arc::new(tiledata),
             facets: slots,
+            edits: Arc::default(),
         })
     }
 
@@ -228,7 +233,7 @@ impl ClientData {
     /// An image is malformed or too short for its declared size.
     pub fn from_memory(tiledata: &[u8], facets: Vec<FacetImages>) -> Result<Self, DataError> {
         let tiledata = TileData::parse(tiledata)?;
-        let mut slots: [Option<FacetData>; FACET_SLOTS] = Default::default();
+        let mut slots: [Option<Arc<FacetData>>; FACET_SLOTS] = Default::default();
         for images in facets {
             let blocks = block_count(images.width, images.height);
             let land = LandStore::mul(Blob::memory(images.map), blocks)?;
@@ -238,12 +243,13 @@ impl ClientData {
                 blocks,
             )?;
             let base = FileTerrain::new(images.width, images.height, land, statics);
-            slots[usize::from(images.facet.id())] =
-                Some(FacetData::new(images.facet, Arc::new(base))?);
+            let facet = FacetData::new(images.facet, Arc::new(base))?;
+            slots[usize::from(images.facet.id())] = Some(Arc::new(facet));
         }
         Ok(Self {
-            tiledata,
+            tiledata: Arc::new(tiledata),
             facets: slots,
+            edits: Arc::default(),
         })
     }
 
@@ -271,7 +277,7 @@ impl ClientData {
 
     fn facet(&self, facet: Facet) -> Result<&FacetData, DataError> {
         self.facets[usize::from(facet.id())]
-            .as_ref()
+            .as_deref()
             .ok_or(DataError::UnsupportedFacet { facet })
     }
 
@@ -299,8 +305,25 @@ impl ClientData {
     /// # Errors
     /// The source reports dimensions that are zero or not multiples of 8.
     pub fn mount(&mut self, facet: Facet, source: Arc<dyn TerrainSource>) -> Result<(), DataError> {
-        self.facets[usize::from(facet.id())] = Some(FacetData::new(facet, source)?);
+        self.facets[usize::from(facet.id())] = Some(Arc::new(FacetData::new(facet, source)?));
         Ok(())
+    }
+
+    /// The same data with `source` as the land of `facet`, under the world project laid over it
+    /// before ([`Self::mount_edits`]). The other facets are shared, and `self` keeps its own
+    /// land: whoever holds it sees no change.
+    ///
+    /// # Errors
+    /// As [`Self::mount`] and [`Self::mount_edits`].
+    pub fn with_land(
+        &self,
+        facet: Facet,
+        source: Arc<dyn TerrainSource>,
+    ) -> Result<Self, DataError> {
+        let mut new = self.clone();
+        let edited = Arc::new(self.edits.over(facet, source)?);
+        new.mount(facet, edited)?;
+        Ok(new)
     }
 
     /// Lays a world project over the facets it edits: from here on its blocks are the base that
@@ -320,6 +343,7 @@ impl ClientData {
         for (facet, terrain) in edited {
             self.mount(facet, Arc::new(terrain))?;
         }
+        self.edits = Arc::new(edits.clone());
         Ok(())
     }
 

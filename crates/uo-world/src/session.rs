@@ -12,7 +12,7 @@ use uo_protocol::{
     CharacterCreation, CharacterSlot, CityEntry, DeleteCharacterRefusal, LoginPopup,
     LoginRejectReason, ServerPacket, ShardEntry,
 };
-use uo_types::{Capabilities, ClientVersion, Facet, Serial};
+use uo_types::{Capabilities, ClientVersion, Serial};
 
 use crate::accounts::{
     AfterCheck, CheckOutcome, CheckRequest, PasswordCheck, credential_problem, digests_match,
@@ -21,7 +21,7 @@ use crate::accounts::{
 use crate::chemistry::Place;
 use crate::login_guard::Refusal;
 use crate::state::{AUTH_ID_TTL, PendingAuth, ShardState};
-use crate::{DEFAULT_SPAWN_POS, accounts, appearance, healing};
+use crate::{accounts, appearance, healing};
 
 /// Standard modern UO expansion bitmask sent in `0xB9` SupportedFeatures.
 pub(crate) const SUPPORTED_FEATURES_FLAGS: u32 = 0x0003_801F;
@@ -34,6 +34,11 @@ pub(crate) const SHARD_CAPABILITIES: Capabilities =
 
 /// Standard character list flags sent in `0xA9`.
 pub(crate) const CHARACTER_LIST_FLAGS: u32 = 0x0000_0010;
+
+/// The client's own text about New Haven, for the creation screen.
+const NEW_HAVEN_CLILOC: u32 = 1_150_168;
+/// A text the client has and that says nothing. For a number it does not have it shows an error.
+const EMPTY_CLILOC: u32 = 1_005_008;
 
 /// Character slots per account, as the `0xA9` list shows them (RFC-0013).
 pub(crate) const CHARACTER_SLOTS: u8 = 5;
@@ -454,6 +459,25 @@ impl ShardState {
         }
     }
 
+    /// The one place the creation screen offers, which is where every character is born: the
+    /// plaza on a shard that plays the Labyrinth, and New Haven by name on one that plays
+    /// Britannia.
+    fn birthplace(&self) -> CityEntry {
+        let (city, building, description_cliloc) = if self.is_britannia() {
+            ("New Haven", "Britannia", NEW_HAVEN_CLILOC)
+        } else {
+            ("Dimensional Plaza", "Rafdonia", EMPTY_CLILOC)
+        };
+        let (facet, location) = self.config.spawn;
+        CityEntry {
+            city: city.to_string(),
+            building: building.to_string(),
+            location,
+            facet,
+            description_cliloc,
+        }
+    }
+
     /// Accepts a game login (`0x91`): sends the features and the character list. With an
     /// account, the session becomes the account's one session in the world.
     pub(crate) async fn finish_game_login(
@@ -493,13 +517,7 @@ impl ShardState {
         )
         .await;
 
-        let cities = vec![CityEntry {
-            city: "New Haven".to_string(),
-            building: "Britannia".to_string(),
-            location: DEFAULT_SPAWN_POS,
-            facet: Facet::Felucca,
-            description_cliloc: 1_150_168,
-        }];
+        let cities = vec![self.birthplace()];
 
         // A guest has one slot named after the login; an account lists its characters by slot,
         // and an empty list sends the client to the creation screen (RFC-0013).

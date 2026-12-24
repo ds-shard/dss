@@ -47,6 +47,7 @@ async fn a_labyrinth_cycle_replays_without_divergence() -> Result<(), String> {
         plaza: Facet::Felucca,
         blue_at: Point3D::new(plaza.x + 1, plaza.y, plaza.z),
         red_at: Point3D::new(plaza.x + 3, plaza.y, plaza.z),
+        floor1_seed: 0,
     };
     apply(&mut state, start.clone())?.ok_or("the cycle")?;
     assert_eq!(

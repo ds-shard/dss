@@ -77,6 +77,7 @@ mod repairs;
 mod replay;
 mod rift;
 mod session;
+pub mod skills_catalog;
 mod sky;
 mod smelting;
 mod speech;
@@ -127,6 +128,10 @@ pub use minds::{
 };
 pub use npcs::{NpcRole, NpcSpawn, default_outfit};
 pub use replay::{Divergence, ReplayReport, replay_op_log, replay_op_log_from};
+pub use skills_catalog::{
+    DomainDef, SkillAttr, SkillCatalog, SkillCatalogError, SkillDef, SkillDefault, SkillDifficulty,
+    SkillKind, SkillLayer,
+};
 pub use sky::{Season, SkyConfig};
 pub use tester_box::TESTER_BOX_POS;
 pub use uo_db::{Branch, Fork, Retention};
