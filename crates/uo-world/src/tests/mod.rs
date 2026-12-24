@@ -21,6 +21,7 @@ mod floor2;
 mod footwork;
 mod fragment;
 mod grapple;
+mod guide;
 mod healing;
 mod hurry;
 mod inn_temple;
