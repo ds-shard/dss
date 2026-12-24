@@ -31,6 +31,7 @@ mod metal_tiers;
 mod miasma;
 mod minds;
 mod movement;
+mod noise;
 mod packs;
 mod persistence;
 mod pets;
