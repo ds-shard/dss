@@ -24,6 +24,7 @@ mod labyrinth;
 mod law;
 mod leap_and_taunt;
 mod lodes;
+mod lore;
 mod metal_tiers;
 mod miasma;
 mod minds;

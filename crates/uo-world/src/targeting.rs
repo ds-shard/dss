@@ -49,6 +49,8 @@ pub(crate) enum Purpose {
     PresentEvidence,
     /// Leaping to the tile picked (RFC-0041 §3).
     Leap,
+    /// Sizing up the being picked with a lore skill (RFC-0015 §6).
+    Lore(crate::lore::Lore),
     /// Having a blacksmith mend the gear picked (RFC-0043 §4).
     Repair,
     /// Inspecting the entity picked with `Scrutinize` (RFC-0041 §3).
@@ -207,6 +209,7 @@ impl ShardState {
             }
             Purpose::PresentEvidence => self.present_evidence_target(session, picked).await,
             Purpose::Leap => self.leap_target_pick(session, picked).await,
+            Purpose::Lore(lore) => self.lore_target(session, lore, picked).await,
             Purpose::Repair => self.repair_target(session, picked).await,
             Purpose::Scrutinize => self.scrutinize_target_pick(session, picked).await,
             Purpose::Shove { direction } => {

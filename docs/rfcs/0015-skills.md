@@ -1,6 +1,6 @@
 # RFC-0015: Skills — Starting Skills, the Skill Window, Locks and Gains of Skills and Stats
 
-- **Status:** Accepted (2026-12-12); phase 2, skill gains from use (§5), 2026-12-16; stat gains and stat locks (§5), 2026-12-17
+- **Status:** Accepted (2026-12-12); phase 2, skill gains from use (§5), 2026-12-16; stat gains and stat locks (§5), 2026-12-17; lore skills from the window (§6), 2026-12-24
 - **Amends:** [RFC-0013](0013-character-creation.md) §2 (the starting skills chosen on the screen are kept)
 - **Amended by:** [RFC-0016](0016-names-paperdolls-status.md) §4 (`0x34` type `4` is answered with a status bar)
 - **Owner:** `uo-ecsr` (`Skills`), `uo-world` (starting skills, `0x34` / `0x3A`), `uo-protocol` (`0x34`, `0x3A`), `uo-db` (storage)
@@ -50,6 +50,15 @@ Skills rise as they are used, with ModernUO's pre-AOS `SkillCheck` odds, so the 
 - **Stat locks**: the arrows beside Str, Dex and Int in the status gump. The client sends `0xBF` sub `0x1A` (a stat byte, a lock byte, both as `0x3A` numbers them); the shard logs `SetStatLock { mobile, stat, lock }` (`CommandKind` 172), keeps them in the `StatLocks` component (missing means every stat `Up`) and answers with `0xBF` sub `0x19` type `2` (serial, a zero byte, then `Str << 4 | Dex << 2 | Int`), which it also sends after the `0x11` of the player's own status request. A stat rolls to gain only while `Up`; one set to `Down` is what falls to make room.
 - **Op-log and wire for stats**: `GainStat { mobile, stat, atrophy }` (`CommandKind` 171), with the same rules as `GainSkill`; the player gets a fresh `0x11` status.
 
+### 6. Skills used from the window: Anatomy and Evaluating Intelligence
+
+A skill the client uses from its window (`0x12` type `0x24`) runs ModernUO's handler for it, and waits the delay that handler returns before the next use. Lore skills size up a being:
+
+- **Anatomy** and **Evaluating Intelligence** answer with a target cursor and a prompt, and read a mobile within 8 tiles that the user sees (ModernUO `Target(8, …)`). The use rolls the skill like any other, `0..100.0` for Anatomy and `0..120.0` for Evaluating Intelligence, so it gains as §5 says; the next use waits 1 second.
+- **The reading**: a success reads the target's Str and Dex (Anatomy) or Int (Evaluating Intelligence), each blurred by up to `25 − Anatomy / 4` or `20 − Evaluating Intelligence / 5` points, into one of the client's phrases by tens; from `65.0` Anatomy also reads stamina, and from `76.0` Evaluating Intelligence reads mana, as a share of their maximum. Evaluating Intelligence words a man, a woman and any other being apart. A failure, oneself, an item and an invulnerable NPC get ModernUO's own answers.
+- **Wire**: every answer is a cliloc (`0xC1`, `uo-protocol`), so the client words it in its own language; the prompt and the refusals go to the system line, the reading over the target's head, to the user alone.
+- **Op-log**: the reading changes nothing, so only the gain is logged (`GainSkill`). Its margins hash the user, the target, the tick and the skill, never a clock.
+
 ## Invariants
 
 1. Each skill id in `Skills` is below `SKILL_COUNT`; `set_skill_lock` refuses others with `UnknownSkill`.
@@ -62,5 +71,6 @@ Skills rise as they are used, with ModernUO's pre-AOS `SkillCheck` odds, so the 
 
 - Max hits, stamina and mana that follow Str, Dex and Int.
 - Gains from the uses of later fronts (Healing, Magery, Hiding, crafting…), the anti-macro check and power scrolls (per-skill caps above 100.0).
+- The other lore skills from the window (Arms Lore, Item Identification, Animal Lore), Detecting Hidden, Stealth and Meditation.
 - Professions (creation profession other than 0) and race limits on starting skills.
 - ~~`0x34` type `4` status bars~~ ([RFC-0016](0016-names-paperdolls-status.md) §4); modifiers that make value differ from base.

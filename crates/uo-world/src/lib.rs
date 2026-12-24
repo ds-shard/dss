@@ -52,6 +52,7 @@ mod law;
 mod lodes;
 mod login_guard;
 mod loot;
+mod lore;
 mod metal_tiers;
 pub mod metrics;
 mod miasma;

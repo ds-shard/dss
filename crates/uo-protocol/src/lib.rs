@@ -4,11 +4,13 @@
 
 pub mod codec;
 mod effects;
+mod messages;
 pub mod packets;
 mod shard_ext;
 
 pub use codec::{PacketReader, PacketWriter, ProtocolError};
 pub use effects::{EffectKind, VisualEffect};
+pub use messages::LocalizedMessage;
 pub use packets::{
     CharacterCreation, CharacterSlot, CityEntry, ClientPacket, ContainedItem,
     DeleteCharacterRefusal, GroundItem, HEALTHBAR_POISON, HEALTHBAR_YELLOW, LiftRejectReason,

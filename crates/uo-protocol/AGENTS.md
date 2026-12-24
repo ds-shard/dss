@@ -19,5 +19,6 @@
   - `0xB1` (gump answer, RFC-0028) is serial, gump id, button (`0` closed), a `u32` count of switches that are on, then a `u32` count of text entries, each `u16` id, `u16` length in UTF-16 units and Big-Endian UTF-16 with no NUL.
   - `0x6C` (target cursor) is 19 bytes both ways. The C→S z is the low byte of a `u16`. A cancel is flags `3`, or serial `0` with x and y `0xFFFF` (ClassicUO echoes its cursor type as flags); a client answers a server cancel with its own.
   - `0x12` is a text command: type `0x24` uses a skill, text `"<id> 0"` (NUL-ended ASCII).
+  - `0xC1` (cliloc message, `src/messages.rs`) writes its arguments as **Little-Endian** UTF-16 ending in a `0` unit, after a 30-byte ASCII name.
   - `src/shard_ext.rs`: `0xBF` sub `0x4E54` (RFC-0017 §3) decodes to `ClientPacket::Capabilities` / `ServerPacket::CapabilitiesAccepted` (`u32` BE bitset, 4 payload bytes); `0xBF` sub `0x4E55` (RFC-0041 §1) is `ServerPacket::BodyScale` (11 bytes BE: `serial: 4B`, `scale_pct: 2B` in `50..=250`); `0xBF` sub `0x4E56` (RFC-0017 §3) is `ServerPacket::MiasmaGrey` (6 bytes, the last `1` or `0`). Other `0xBF` subcommands stay `GeneralInfo`.
 - **Testing invariant**: Every packet variant needs round-trip tests and truncated/malformed error tests.

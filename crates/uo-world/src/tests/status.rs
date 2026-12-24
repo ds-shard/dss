@@ -487,14 +487,14 @@ async fn a_hider_vanishes_and_shows_itself_again() -> Result<(), String> {
     assert!(!state.sees(watcher, &seen));
     assert!(state.sees(hider, &seen));
 
-    // Skills wait ten seconds between uses; only Hiding is usable yet.
+    // Skills wait ten seconds between uses; Begging has no use yet.
     state.handle_use_skill(hider_session, skill).await;
     assert!(said(
         &drain(&mut rx),
         "You must wait to perform another action."
     ));
     state.tick += crate::hiding::SKILL_DELAY_TICKS;
-    state.handle_use_skill(hider_session, 1).await;
+    state.handle_use_skill(hider_session, 6).await;
     assert!(said(&drain(&mut rx), "That skill cannot be used directly."));
 
     // A step shows the hider again, to the watcher too.
