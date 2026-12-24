@@ -33,7 +33,7 @@ fn drawn_held(
     mobile: Serial,
 ) -> Option<bool> {
     let flags = packets.iter().filter(|(to, _)| *to == viewer);
-    let flags = flags.filter_map(|(_, packet)| match packet {
+    let mut flags = flags.filter_map(|(_, packet)| match packet {
         ServerPacket::DrawGamePlayer { serial, flags, .. }
         | ServerPacket::MobileMoving { serial, flags, .. }
         | ServerPacket::MobileIncoming { serial, flags, .. }
@@ -43,7 +43,7 @@ fn drawn_held(
         }
         _ => None,
     });
-    flags.last()
+    flags.next_back()
 }
 
 fn heard(packets: &[(SessionId, ServerPacket)], who: SessionId, line: &str) -> bool {
