@@ -66,6 +66,7 @@ impl ShardState {
                     )
                     .await;
                 }
+                self.cast_out_pets(facet, plaza.facet, plaza.blue_at).await;
             }
         }
     }

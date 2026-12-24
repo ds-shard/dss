@@ -81,6 +81,8 @@ Seja $x$ o tick de abertura do ciclo na Praça Dimensional (`cycle_start_tick = 
 
 > Amended by [RFC-0045](0045-labyrinth-floor-size-nests-and-exits.md) §4: antes da expulsão, a única saída do 1º andar é descer ao 2º. Nenhum portal leva do Labirinto de volta a Rafdonia.
 
+*Animais (2026-12-24):* quando um andar fecha, todo animal domado que ficou nele vai para a praça, mesmo longe do dono ou com o dono fora do jogo (`ShardState::cast_out_pets`). A briga em que ele estava fica para trás.
+
 ### 3. Modelo ECRS (`uo-ecsr`): Componentes, Relações e Comandos
 
 Tudo no loop de *Dungeon and Stone* entra como entidade, componente ou relação — sem flags globais nem árvores de classe.
