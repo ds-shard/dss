@@ -1401,6 +1401,8 @@ pub struct ExplorerProgress {
     /// Labyrinth cycles it went into through a plaza portal: its residence years, for the
     /// annual tax (RFC-0033 §9).
     pub cycles_entered: u32,
+    /// What [`Self::cycles_entered`] was when it last fell; 0 when it never did.
+    pub fell_in_cycle: u32,
 }
 
 impl ExplorerProgress {
@@ -1416,7 +1418,37 @@ impl ExplorerProgress {
         temple_recoveries: 0,
         essences_removed: 0,
         cycles_entered: 0,
+        fell_in_cycle: 0,
     };
+
+    /// How many cycles in a row it went through with no fall, up to the last one it entered.
+    #[must_use]
+    pub const fn cycles_unfallen(self) -> u32 {
+        self.cycles_entered.saturating_sub(self.fell_in_cycle)
+    }
+
+    /// Adds `xp` (saturating) and raises the level to what the experience is worth: the most
+    /// soul power grows with it, and the explorer has the difference to spend at once.
+    #[must_use]
+    pub(crate) fn earning(mut self, xp: u32) -> Self {
+        self.xp = self.xp.saturating_add(xp);
+        while self.level < u8::MAX && self.xp >= xp_for_level(self.level + 1) {
+            self.level += 1;
+            let most = soul_power_for_level(self.level).max(self.soul_power_max);
+            self.soul_power += most - self.soul_power_max;
+            self.soul_power_max = most;
+        }
+        self
+    }
+}
+
+/// The experience at which an explorer reaches `level`: each level asks 5 more than the one
+/// before it did, so 5 for level 2, 15 for level 3, 30 for level 4 (RFC-0033 §3.1). A
+/// provisional rule, decided on 2026-12-24; change it here.
+#[must_use]
+pub const fn xp_for_level(level: u8) -> u32 {
+    let below = level.saturating_sub(1) as u32;
+    5 * below * (below + 1) / 2
 }
 
 /// The most soul power an explorer of `level` holds: `10 + 5 × level` (RFC-0033 §3.1). A
@@ -1451,6 +1483,31 @@ pub struct Downed {
     pub since_tick: u64,
     /// First tick it may wake by itself.
     pub wake_tick: u64,
+}
+
+/// What is left of an explorer of an account that died for good (RFC-0033 §6.3), on an entity of
+/// its own: it outlives the character, whose slot its player may free. Its `(FirstKill, species)`
+/// pairs are the species that explorer had killed. Nothing changes one once written.
+/// Instance-only.
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
+pub struct Epitaph {
+    /// The account that played it.
+    pub account: u64,
+    /// Its name.
+    pub name: String,
+    /// The level it reached.
+    pub level: u8,
+    /// Labyrinth cycles it went into.
+    pub cycles_entered: u32,
+    /// Tick it died.
+    pub died_tick: u64,
+    /// The facet it died on.
+    pub facet: Facet,
+    /// Where it died.
+    pub at: Point3D,
+    /// The creature that killed it, by name. `None` for whatever else: who a person that killed
+    /// it was is for the law to find out (RFC-0027).
+    pub killer: Option<String>,
 }
 
 /// A mobile that fell with no knockout charge left: dead for good (RFC-0033 §6.3). It is never

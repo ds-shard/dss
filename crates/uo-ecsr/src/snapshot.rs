@@ -11,11 +11,12 @@ use uo_types::{Facet, Serial};
 
 use crate::components::{
     AbsorbedEssence, Amount, AuthoritySeal, Body, BodyScale, ChronicleEntry, ClaimRecord,
-    Collective, CollectiveRole, Creature, Crisis, CycleEntry, Dead, Downed, EquipSlot, EssenceDrop,
-    EssenceProps, ExecuteCooldown, ExplorerProgress, Facing, FloorRule, FragmentStone, Hidden, Hue,
-    Hunger, LabyrinthCycle, LiftOrigin, MagicStone, MaterialProps, MaterialState, MiasmaProtection,
-    Mind, MirrorSpirit, Murders, Name, NarrowPassage, Permadead, PetOrder, PlayerCharacter,
-    Poisoned, PortalGate, Position, Skills, StatLocks, Stats, TerrainMark, Vitals, WarMode, Weight,
+    Collective, CollectiveRole, Creature, Crisis, CycleEntry, Dead, Downed, Epitaph, EquipSlot,
+    EssenceDrop, EssenceProps, ExecuteCooldown, ExplorerProgress, Facing, FloorRule, FragmentStone,
+    Hidden, Hue, Hunger, LabyrinthCycle, LiftOrigin, MagicStone, MaterialProps, MaterialState,
+    MiasmaProtection, Mind, MirrorSpirit, Murders, Name, NarrowPassage, Permadead, PetOrder,
+    PlayerCharacter, Poisoned, PortalGate, Position, Skills, StatLocks, Stats, TerrainMark, Vitals,
+    WarMode, Weight,
 };
 
 /// Snapshot format version carried by [`WorldSnapshot::format_version`].
@@ -96,6 +97,8 @@ pub enum SnapshotComponent {
     Downed(Downed),
     /// A mobile dead for good (RFC-0033 §6).
     Permadead(Permadead),
+    /// What is left of an account's explorer dead for good (RFC-0033 §6.3).
+    Epitaph(Epitaph),
     /// A downed victim that cannot be executed yet (RFC-0033 §6).
     ExecuteCooldown(ExecuteCooldown),
     /// A cycle of the Labyrinth (RFC-0033 §2).

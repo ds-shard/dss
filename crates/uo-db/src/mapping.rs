@@ -38,7 +38,9 @@ use body_scale::{BodyScaleJson, NarrowPassageJson};
 use conditions::{HungerJson, MiasmaProtectionJson, PoisonedJson};
 pub(crate) use essences::EssencePropsJson;
 use essences::{EssenceDropJson, FragmentStoneJson, MagicStoneJson};
-use explorers::{DownedJson, ExecuteCooldownJson, ExplorerProgressJson, PermadeadJson};
+use explorers::{
+    DownedJson, EpitaphJson, ExecuteCooldownJson, ExplorerProgressJson, PermadeadJson,
+};
 pub(crate) use labyrinth::is_zero;
 use labyrinth::{CycleEntryJson, FloorRuleJson, LabyrinthCycleJson, PortalGateJson};
 use mirror::MirrorSpiritJson;
@@ -1307,6 +1309,7 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::ExplorerProgress(v) => encode::<ExplorerProgressJson>(v),
         SnapshotComponent::Downed(v) => encode::<DownedJson>(v),
         SnapshotComponent::Permadead(v) => encode::<PermadeadJson>(v),
+        SnapshotComponent::Epitaph(v) => encode::<EpitaphJson>(v),
         SnapshotComponent::ExecuteCooldown(v) => encode::<ExecuteCooldownJson>(v),
         SnapshotComponent::LabyrinthCycle(v) => encode::<LabyrinthCycleJson>(v),
         SnapshotComponent::PortalGate(v) => encode::<PortalGateJson>(v),
@@ -1388,6 +1391,7 @@ pub(crate) fn decode_component(
         }
         "Downed" => decode::<DownedJson>(json, context).map(SnapshotComponent::Downed),
         "Permadead" => decode::<PermadeadJson>(json, context).map(SnapshotComponent::Permadead),
+        "Epitaph" => decode::<EpitaphJson>(json, context).map(SnapshotComponent::Epitaph),
         "ExecuteCooldown" => {
             decode::<ExecuteCooldownJson>(json, context).map(SnapshotComponent::ExecuteCooldown)
         }
@@ -1763,6 +1767,7 @@ mod tests {
                 "ExplorerProgress",
                 "Downed",
                 "Permadead",
+                "Epitaph",
                 "ExecuteCooldown",
                 "LabyrinthCycle",
                 "PortalGate",

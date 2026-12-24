@@ -27,6 +27,9 @@ impl ShardState {
         let Some(&serial) = self.session_to_serial.get(&session) else {
             return;
         };
+        if self.answer_explorer(serial, &text).await {
+            return;
+        }
         let Ok(snapshot) = self.world.mobile_snapshot(serial) else {
             return;
         };
