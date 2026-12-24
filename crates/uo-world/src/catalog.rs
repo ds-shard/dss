@@ -509,7 +509,7 @@ pub(crate) fn parse(source: &str) -> Result<Catalog, String> {
         .magic_stone
         .grade
         .filter(|grade| (GRADE_HIGHEST..=GRADE_LOWEST).contains(grade))
-        .ok_or("magic_stone: a grade of 1 to 9")?;
+        .ok_or("magic_stone: a grade of 1 to 10")?;
     let magic_stone = (file.magic_stone.into_type()?, grade);
 
     let essences = file
@@ -725,9 +725,9 @@ mod tests {
                 "unknown color",
             ),
             (
-                "[[essences]]\nid = \"E\"\ncolor = \"red\"\ngrade = 10\npassive = 1\n\
+                "[[essences]]\nid = \"E\"\ncolor = \"red\"\ngrade = 11\npassive = 1\n\
                  actives = [1]\nsoul_cost = 1",
-                "grade 10",
+                "grade 11",
             ),
             (
                 "[[creatures]]\nfloor = 3\nplace = \"floor\"\nname = \"a\"\nbody = 1\n\
