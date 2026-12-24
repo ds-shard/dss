@@ -585,6 +585,19 @@ impl ClientData {
         Ok(landing.map(|z| Point3D::new(x, y, z)))
     }
 
+    /// Where each of the eight steps from `from` lands, in the order of [`Direction::ALL`], or
+    /// `None` when [`Self::resolve_step`] would block it or slide it along a wall.
+    ///
+    /// # Errors
+    /// `facet` is not loaded, or malformed data.
+    pub fn steps_from(
+        &self,
+        facet: Facet,
+        from: Point3D,
+    ) -> Result<[Option<Point3D>; 8], DataError> {
+        self.walker(facet)?.steps(from)
+    }
+
     /// A [`Walker`] for `facet`: the single-step rules, keeping every tile it reads.
     ///
     /// # Errors

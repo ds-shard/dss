@@ -465,7 +465,7 @@ const MAX_SOURCE_LINES: usize = 2_000;
 /// lines it may hold. A ceiling only goes down: split the file by system, then lower or drop it.
 const SOURCE_SIZE_CEILINGS: [(&str, usize); 2] = [
     ("crates/uo-protocol/src/packets.rs", 5_889),
-    ("crates/uo-world/src/minds.rs", 2_257),
+    ("crates/uo-world/src/minds.rs", 2_116),
 ];
 
 /// Ratchet: no Rust source file grows past [`MAX_SOURCE_LINES`] (or its old ceiling).

@@ -53,17 +53,6 @@ impl Rng {
     }
 }
 
-const DIRECTIONS: [Direction; 8] = [
-    Direction::North,
-    Direction::Right,
-    Direction::East,
-    Direction::Down,
-    Direction::South,
-    Direction::Left,
-    Direction::West,
-    Direction::Up,
-];
-
 const ITEM_TYPES: [&str; 3] = ["Gold", "Gem", "Torch"];
 
 fn shard(db: WorldDb, world: EcsrWorld, tick: u64) -> ShardState {
@@ -180,7 +169,7 @@ async fn act(state: &mut ShardState, rng: &mut Rng, cast: &mut Cast) {
         5 | 6 => match rng.pick(&cast.mobiles()) {
             Some(mobile) => GameCommand::Move {
                 mobile,
-                direction: rng.pick(&DIRECTIONS).unwrap_or_default(),
+                direction: rng.pick(&Direction::ALL).unwrap_or_default(),
                 running: rng.coin(),
             },
             None => return,
@@ -285,7 +274,7 @@ async fn act(state: &mut ShardState, rng: &mut Rng, cast: &mut Cast) {
             let sessions: Vec<SessionId> = cast.guests.keys().copied().collect();
             if let Some(session) = rng.pick(&sessions) {
                 let sequence = cast.guests.get(&session).copied().unwrap_or(0);
-                let direction = rng.pick(&DIRECTIONS).unwrap_or_default();
+                let direction = rng.pick(&Direction::ALL).unwrap_or_default();
                 state
                     .handle_move_request(session, direction, rng.coin(), sequence)
                     .await;

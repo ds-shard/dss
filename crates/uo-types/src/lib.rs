@@ -196,6 +196,17 @@ pub enum Direction {
 }
 
 impl Direction {
+    /// Every direction, in wire order: `ALL[d as usize]` is `d`.
+    pub const ALL: [Self; 8] = [
+        Self::North,
+        Self::Right,
+        Self::East,
+        Self::Down,
+        Self::South,
+        Self::Left,
+        Self::West,
+        Self::Up,
+    ];
     /// Bitmask selecting the 3-bit cardinal/ordinal facing.
     pub const FACING_MASK: u8 = 0x07;
     /// Bitflag indicating running movement on the wire (`0x80`).
