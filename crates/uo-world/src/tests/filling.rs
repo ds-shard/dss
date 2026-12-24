@@ -43,7 +43,8 @@ impl Screen {
 
 /// A shard with Ann and Bob in it, and what reaches Ann's client.
 struct Crowded {
-    state: ShardState,
+    /// Boxed: a future that holds it by value is too large for the stack.
+    state: Box<ShardState>,
     rx: mpsc::Receiver<NetCommand>,
     ann: Serial,
     bob: Serial,
@@ -59,7 +60,7 @@ impl Crowded {
             spawn: (Facet::Felucca, ELSEWHERE),
             ..ShardConfig::default()
         };
-        let mut state = ShardState::new(
+        let mut state = Box::new(ShardState::new(
             config,
             SocketAddr::from(([127, 0, 0, 1], 2593)),
             Ipv4Addr::LOCALHOST,
@@ -69,14 +70,14 @@ impl Crowded {
                 world,
                 tick: 0,
             },
-        );
+        ));
         for (session, name) in [(ANN, "Ann"), (BOB, "Bob")] {
             enter(&mut state, session, name).await;
         }
         Self::of(state, rx).await
     }
 
-    async fn of(state: ShardState, rx: mpsc::Receiver<NetCommand>) -> Result<Self, String> {
+    async fn of(state: Box<ShardState>, rx: mpsc::Receiver<NetCommand>) -> Result<Self, String> {
         let player = |session| state.session_to_serial.get(&session).copied();
         let (ann, bob) = (player(ANN).ok_or("Ann")?, player(BOB).ok_or("Bob")?);
         let mut crowded = Self {
@@ -380,7 +381,7 @@ async fn a_step_beside_a_crowd() -> Result<(), String> {
 #[tokio::test]
 async fn a_portal_and_the_expulsion() -> Result<(), String> {
     let (state, rx, ann, _) = plaza().await?;
-    let mut crowded = Crowded::of(state, rx).await?;
+    let mut crowded = Crowded::of(Box::new(state), rx).await?;
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
     let cycle = crowded.state.world.active_cycle();
     let (_, cycle) = cycle.ok_or("a cycle")?;

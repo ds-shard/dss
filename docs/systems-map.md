@@ -191,7 +191,7 @@ Each leaf uses the same fields:
 ### 4.5 Line of sight
 
 - **Now:** `los.rs`: symmetric 3D LOS (UOnyx, POL ordering), `EYE_HEIGHT` (16), `MAX_LOS_RANGE` (20).
-- **Gaps:** in `uo-world` only the physical verbs ask for it (`throw`, `scrutinize`, `taunt`): combat, speech and view ignore walls.
+- **Gaps:** in `uo-world` only the physical verbs ask for it (`throw`, `scrutinize`, `taunt`, `grapple`): combat, speech and view ignore walls.
 - **To decide:** which actions require LOS (melee, spells, targeting, seeing hidden), and whether view itself should.
 
 ### 4.6 Terrain cells, biomes and marks (planned)

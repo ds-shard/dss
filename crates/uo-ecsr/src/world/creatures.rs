@@ -260,6 +260,11 @@ impl EcsrWorld {
         {
             return Err(EcsrError::AlreadyMounted(rider));
         }
+        for side in [rider, mount] {
+            if self.grappled_by(side).is_some() {
+                return Err(EcsrError::Grappled(side));
+            }
+        }
         let it = self.mobile_snapshot(mount)?;
         let graphic = mount_item(it.body).ok_or(EcsrError::NotMountable(mount))?;
         for (attacker, defender) in self.combatants() {
@@ -267,6 +272,8 @@ impl EcsrWorld {
                 self.set_combatant(attacker, None)?;
             }
         }
+        self.end_holds_of(rider);
+        self.end_holds_of(mount);
         let item = self.spawn_worn(rider, it.name, Layer::Mount, graphic, it.hue)?;
         let rider_id = self.lookup_id(rider)?;
         self.relate(mount, id, RelationKind::RiddenBy, rider_id);
