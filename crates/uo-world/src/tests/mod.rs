@@ -41,6 +41,7 @@ mod rift;
 mod session;
 mod sky;
 mod status;
+mod stealth;
 mod taxes;
 mod trade;
 mod veins;

@@ -81,6 +81,7 @@ mod speech;
 mod stacks;
 mod state;
 mod status;
+mod stealth;
 mod stones;
 mod taming;
 mod targeting;

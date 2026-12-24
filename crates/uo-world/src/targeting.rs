@@ -47,6 +47,8 @@ pub(crate) enum Purpose {
     },
     /// Presenting a physical crime-evidence document to a Rafdonia authority (RFC-0027, RFC-0033).
     PresentEvidence,
+    /// Searching the spot picked for the hidden (RFC-0015 §6).
+    DetectHidden,
     /// Leaping to the tile picked (RFC-0041 §3).
     Leap,
     /// Sizing up the being picked with a lore skill (RFC-0015 §6).
@@ -191,6 +193,12 @@ impl ShardState {
         self.targets.remove(&session);
         let Some(picked) = picked(&packet, pending.ground) else {
             debug!(?session, cursor, "target cancelled");
+            // A search called off costs no wait (ModernUO `DetectHidden.OnTargetCancel`).
+            if pending.purpose == Purpose::DetectHidden
+                && let Some(own) = self.session_to_serial.get(&session)
+            {
+                self.skill_ready.remove(own);
+            }
             return;
         };
         // Someone knocked out still talks, to its party too (RFC-0043 §3).
@@ -208,6 +216,7 @@ impl ShardState {
                 self.pet_order_target(session, attack, pet, picked).await;
             }
             Purpose::PresentEvidence => self.present_evidence_target(session, picked).await,
+            Purpose::DetectHidden => self.detect_hidden_target(session, picked).await,
             Purpose::Leap => self.leap_target_pick(session, picked).await,
             Purpose::Lore(lore) => self.lore_target(session, lore, picked).await,
             Purpose::Repair => self.repair_target(session, picked).await,

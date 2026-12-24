@@ -135,7 +135,7 @@ impl ShardState {
                 if pos_before.map(|(_, pos)| pos) != Some(snapshot.pos)
                     && self.world.hidden(serial).is_some()
                 {
-                    self.step_while_hidden(serial).await;
+                    self.step_while_hidden(serial, running).await;
                 }
                 if let Some(before) = pos_before {
                     self.warn_murderer_entering(serial, before, &snapshot).await;
