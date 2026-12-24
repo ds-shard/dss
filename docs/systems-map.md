@@ -334,7 +334,7 @@ Each leaf uses the same fields:
 
 ### 9.3 Observation digest
 
-- **Now:** `ObservationDigest`: actor, tier, place, renown, budget, wake counts and subjects, nearby mobiles (up to 12) and items (up to 8) from the spatial grid, strongest relations (up to 16), forensic marks, mirror summary.
+- **Now:** `ObservationDigest`: actor, tier, place, which of the eight steps its body can take, renown, budget, wake counts and subjects, nearby mobiles (up to 12) and items (up to 8) from the spatial grid, strongest relations (up to 16), forensic marks, mirror summary.
 
 ### 9.4 Providers and budgets
 
