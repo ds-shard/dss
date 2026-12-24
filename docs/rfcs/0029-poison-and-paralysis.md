@@ -38,7 +38,7 @@ Death cures: `kill` removes `Poisoned` from a ghost, and a creature's whole enti
 
 The first pulse comes 3.5 s after the poison takes; there are ten pulses, then the poison wears off (`CurePoison`, "The poison seems to have worn off."). A pulse takes 1 plus the share of the hits left, held to the range; half the time it repeats the last pulse's damage instead, as ModernUO does before AOS. The roll hashes the serial and the tick with a salt of its own.
 
-A pulse is shown like a blow: `0x0B` to the victim's player and to whoever poisoned it, `0xA1` to everyone who sees the victim, and a bandage on the victim slips. A pulse that kills is a death like any other (the same `fall` as a blow: loot, the law, `0xAF`). Whoever poisoned someone else attacks them in the law's eyes (RFC-0027 `harm`) when the poison takes and on every pulse, so poisoning an innocent is a crime and a poisoning that kills can be a murder.
+A pulse is shown like a blow: `0x0B` to the victim's player and to whoever poisoned it, `0xA1` to everyone who sees the victim, a bandage on the victim slips, and an essence cast or an execution it had under way is interrupted. A pulse that kills is a death like any other (the same `fall` as a blow: loot, the law, `0xAF`). Whoever poisoned someone else attacks them in the law's eyes (RFC-0027 `harm`) when the poison takes and on every pulse, so poisoning an innocent is a crime and a poisoning that kills can be a murder.
 
 > Amended by [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §3: a pulse that leaves an explorer with no hits knocks it out, and the poison ends there. It dies only with no knockout charge left.
 

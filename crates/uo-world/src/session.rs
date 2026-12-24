@@ -922,6 +922,11 @@ impl ShardState {
         .await;
 
         self.send_draw_game_player(session, &snapshot).await;
+        // Whoever left in war mode is still in it, and a client starts at peace.
+        if snapshot.war_mode {
+            self.send_packet(session, ServerPacket::WarModeAck { war_mode: true })
+                .await;
+        }
         for worn in self.world.worn_items(serial).unwrap_or_default() {
             self.send_packet(
                 session,
