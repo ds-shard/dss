@@ -477,8 +477,9 @@ pub(super) fn arrivals(
     Ok((drawn, stuck))
 }
 
-/// Wherever a portal of the plaza leads, chamber or tunnel, companions can walk to each other and
-/// out of there (RFC-0045 §3, #257).
+/// Wherever a portal of the plaza leads, companions can walk to each other and none is by a nest
+/// (RFC-0045 §3, #257). Tunnels, where the next one may be a few tiles away, and chambers are
+/// tried alike.
 #[tokio::test]
 async fn every_arrival_on_the_first_floor_can_be_left() -> Result<(), String> {
     use crate::portals::ARRIVAL_SPREAD;
@@ -487,7 +488,7 @@ async fn every_arrival_on_the_first_floor_can_be_left() -> Result<(), String> {
     let (mut state, _rx, ann, bob) = plaza().await?;
     for terrain in floor1_lands()? {
         state.config.terrain = Some(Arc::clone(&terrain));
-        let mut in_tunnels = 0;
+        let mut tried = [0; 2];
         for leader in 0..200 {
             let landing = state.landing(7, Serial::new(leader));
             assert_ne!(landing, FLOOR1_HOME, "no tile found for {leader}");
@@ -496,8 +497,9 @@ async fn every_arrival_on_the_first_floor_can_be_left() -> Result<(), String> {
                 (space.x..space.x + space.width).contains(&landing.x)
                     && (space.y..space.y + space.height).contains(&landing.y)
             });
-            in_tunnels += u16::from(tunnel);
-            if !tunnel || in_tunnels > 8 {
+            let tried = &mut tried[usize::from(tunnel)];
+            *tried += 1;
+            if *tried > 6 {
                 continue;
             }
             let way = |from, to, nodes| {
@@ -508,11 +510,17 @@ async fn every_arrival_on_the_first_floor_can_be_left() -> Result<(), String> {
                 state.tick = tick;
                 let [hers, his] =
                     [ann, bob].map(|who| state.arrival(who, floor, landing, ARRIVAL_SPREAD));
-                assert!(hers.chebyshev_distance(landing) <= ARRIVAL_SPREAD);
+                for at in [hers, his] {
+                    assert!(at.chebyshev_distance(landing) <= ARRIVAL_SPREAD);
+                    assert!(
+                        !cavern::by_a_nest(at.x, at.y, cavern::CLEAR_OF_NESTS),
+                        "{at:?}"
+                    );
+                }
                 assert!(way(hers, his, 800)?, "from {hers:?} to {his:?}");
             }
         }
-        assert!((20..180).contains(&in_tunnels), "{in_tunnels} in tunnels");
+        assert!(tried.iter().all(|&tried| tried >= 20), "{tried:?}");
     }
     Ok(())
 }

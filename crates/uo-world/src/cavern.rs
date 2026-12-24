@@ -13,14 +13,15 @@ use uo_types::{Point3D, Serial};
 
 use crate::creatures::mix;
 use crate::floor1::FLOOR1_HOME;
+use crate::portals::ARRIVAL_SPREAD;
 
 /// The floor's plan (RFC-0045 §1).
 const PLAN: &str = include_str!("../../../data/floors/floor1_crystal_cavern.toml");
 /// How far from a chamber's walls whatever is put in it stays, in tiles.
 const MARGIN: u16 = 4;
 /// How far explorers arrive from any nest, more than, in tiles (RFC-0045, invariant 2).
-const CLEAR_OF_NESTS: u16 = 24;
-/// How many tiles are drawn for one an explorer can arrive on. About one in twenty will do.
+pub(crate) const CLEAR_OF_NESTS: u16 = 24;
+/// How many tiles are drawn for one an explorer can arrive on. About one in twenty-five will do.
 const LANDING_DRAWS: u64 = 1_024;
 /// Salts that keep the draws of a cycle apart from each other.
 const LAIR_SALT: u64 = 0x1A12_0000_0000_0001;
@@ -130,17 +131,16 @@ pub(crate) fn lair(start_tick: u64) -> Option<Chamber> {
     drawn(&PLACES.lairs, mix(start_tick ^ LAIR_SALT)).copied()
 }
 
-/// Whether `(x, y)` is in a nest, or no further than [`CLEAR_OF_NESTS`] from one.
-fn by_a_nest(x: u16, y: u16) -> bool {
-    let near =
-        |at: u16, from: u16, past: u16| at + CLEAR_OF_NESTS >= from && at < past + CLEAR_OF_NESTS;
+/// Whether `(x, y)` is in a nest, or no further than `clear` tiles from one.
+pub(crate) fn by_a_nest(x: u16, y: u16, clear: u16) -> bool {
+    let near = |at: u16, from: u16, past: u16| at + clear >= from && at < past + clear;
     let mut nests = PLACES.grounds.iter();
     nests.any(|&[west, north, east, south]| near(x, west, east) && near(y, north, south))
 }
 
 /// Where the party `leader` stands for, or `leader` alone, arrives in the cycle that started at
-/// `start_tick`: anywhere on the floor, chamber or tunnel, that is not by a nest. `ground` is the
-/// height someone stands at on a tile, `None` where nobody can.
+/// `start_tick`: anywhere on the floor, chamber or tunnel, whose [`ARRIVAL_SPREAD`] is not by a
+/// nest. `ground` is the height someone stands at on a tile, `None` where nobody can.
 pub(crate) fn landing(
     start_tick: u64,
     leader: Serial,
@@ -156,7 +156,8 @@ pub(crate) fn landing(
         .find_map(|draw| {
             let roll = mix(seed ^ draw);
             let (x, y) = (along(roll, width)?, along(roll >> 32, height)?);
-            let z = (!by_a_nest(x, y)).then(|| ground(x, y))??;
+            let near = by_a_nest(x, y, CLEAR_OF_NESTS + ARRIVAL_SPREAD);
+            let z = (!near).then(|| ground(x, y))??;
             Some(Point3D::new(x, y, z))
         })
         .unwrap_or(FLOOR1_HOME)
@@ -229,7 +230,7 @@ mod tests {
         let mut sixteenths = BTreeSet::new();
         for leader in 0..400 {
             let at = flat(7, leader);
-            assert!(!by_a_nest(at.x, at.y), "{at:?}");
+            assert!(!by_a_nest(at.x, at.y, 32), "{at:?}");
             sixteenths.insert((at.x / 512, at.y / 512));
         }
         assert_eq!(sixteenths.len(), 16, "all over the floor");

@@ -497,8 +497,13 @@ impl Threats {
             .find(|&other| current == Some(other) || (senses.sees)(creature, other))
     }
 
-    /// Drops what no longer matters, once every [`GRUDGE_FADE`] ticks.
+    /// Drops what no longer matters: who hurt a creature as soon as it is whole, the rest once
+    /// every [`GRUDGE_FADE`] ticks.
     fn forget(&mut self, world: &EcsrWorld, tick: u64) {
+        self.blows.retain(|&creature, _| {
+            let vitals = world.vitals_of(creature);
+            vitals.is_ok_and(|vitals| vitals.hits < vitals.hits_max)
+        });
         if !tick.is_multiple_of(GRUDGE_FADE) {
             return;
         }
@@ -508,10 +513,6 @@ impl Threats {
         self.hurt_at.retain(|_, &mut at| tick < at + LEASH_CALM);
         self.shunned.retain(|_, &mut until| tick < until);
         self.called.retain(|_, &mut until| tick < until);
-        self.blows.retain(|&creature, _| {
-            let vitals = world.vitals_of(creature);
-            vitals.is_ok_and(|vitals| vitals.hits < vitals.hits_max)
-        });
         self.grudges.retain(|&creature, against| {
             against.retain(|&foe, grudge| grudge.left(tick) > 0 && world.contains(foe));
             !against.is_empty() && world.contains(creature)
@@ -666,13 +667,13 @@ mod tests {
         world.set_hits(hare, 90).expect("a wound");
         threats.hurt(&world, hare, ann, 10, 0);
         threats.hurt(&world, hare, bob, 5, 0);
-        threats.forget(&world, GRUDGE_FADE * 50);
+        threats.forget(&world, 1);
         assert_eq!(threats.blows_on(hare), BTreeSet::from([ann, bob]));
         assert_eq!(threats.blows_on(hare), BTreeSet::new(), "forgotten");
 
         threats.hurt(&world, hare, ann, 10, 0);
         world.set_hits(hare, 100).expect("whole again");
-        threats.forget(&world, GRUDGE_FADE * 51);
+        threats.forget(&world, 2);
         assert_eq!(threats.blows_on(hare), BTreeSet::new());
     }
 

@@ -1,7 +1,7 @@
 //! The veins a cycle lays and the ore in bodies (RFC-0044): a cycle lays its veins where a player
-//! can walk to and past where explorers arrive, a miner digs one with a pickaxe until it is
-//! gone, smelts the ore and forges with it, what the Labyrinth's creatures leave stacks with it,
-//! a restart finds each vein as it was left, and the next cycle starts with veins of its own.
+//! can walk to, out of the empty corners, a miner digs one with a pickaxe until it is gone, smelts
+//! the ore and forges with it, what the Labyrinth's creatures leave stacks with it, a restart
+//! finds each vein as it was left, and the next cycle starts with veins of its own.
 
 use std::collections::{BTreeMap, BTreeSet};
 
