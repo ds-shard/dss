@@ -15,7 +15,9 @@ on:
         default: "300"
 
 concurrency:
-  group: fuzz-${{ github.ref }}
+  # Another label (`land`, say) starts a run that skips its job: in a group of its own, or it would
+  # cancel the one at work.
+  group: fuzz-${{ github.ref }}-${{ github.event.action == 'labeled' && github.event.label.name != 'fuzz' && github.run_id || 'report' }}
   cancel-in-progress: true
 
 permissions:

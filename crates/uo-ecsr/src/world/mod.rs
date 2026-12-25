@@ -1,5 +1,6 @@
 //! Flecs v4 world wrapper implementing Not-a-Tree relational RPG operations and Serial indexing.
 
+mod barriers;
 mod body_scale;
 mod characters;
 mod chronicle;
@@ -12,6 +13,7 @@ mod entities;
 mod epitaphs;
 mod essences;
 mod explorers;
+mod floor_plan;
 mod grapple;
 mod items;
 mod labyrinth;
@@ -29,6 +31,7 @@ mod skills;
 mod social;
 mod stables;
 mod systems;
+mod tales;
 mod taxes;
 use entities::{
     TAG_RELATIONS, add_relation_with_data, has_relation, relation_target, remove_owned_component,
@@ -37,7 +40,7 @@ use entities::{
 pub use essences::{
     ESSENCE_CAST_COOLDOWN_TICKS, ESSENCE_CAST_RANGE, ESSENCE_CAST_TAMING_GAIN, EssenceCastOutcome,
     EssencePassiveBonus, essence_active_is_utility, essence_cast_soul_cost, essence_drift_chance,
-    essence_will_drift,
+    essence_strike_damage, essence_will_drift,
 };
 pub use explorers::{DungeonRefusal, KnockoutOutcome};
 pub use grapple::{GRAPPLE_STAMINA, HOLD_STAMINA};
@@ -66,15 +69,15 @@ use crate::command::{
     DocumentPlacement, ItemMade, NewStack, SocialRelation, TradeSide, UnitsTaken,
 };
 use crate::components::{
-    AlliedWith, Amount, AuthoritySeal, BackedBy, Body, BodyScale, ChronicleEntry, ClaimRecord,
-    Collective, CollectiveMember, CollectiveRole, CollectiveTag, ContainedIn, ControlledBy,
-    Creature, Crisis, CrisisStage, CrisisTag, Dead, EntangledWith, EquipSlot, EquippedBy, Facing,
-    GrappledBy, HUNGER_MAX, HeldBy, Hidden, HostileTo, Hue, Hunger, InFacet, IssuedBy, ItemTag,
-    Knows, LiftOrigin, MaterialProps, MaterialState, MemberOf, Mind, MindTier, MirrorPhase,
-    MirrorSpirit, MobileTag, Murders, Name, OPINION_MAX, OPINION_MIN, Opinion, Owes,
-    POISON_LEVEL_MAX, PetOrder, PlayerCharacter, Poisoned, Position, RiddenBy, SerialComponent,
-    Skills, StabledBy, StatLocks, Stats, Targeting, TerrainMark, TradesWith, Vitals, WarMode,
-    Weight, WildName, mount_item,
+    AlliedWith, Amount, AuthoritySeal, BackedBy, Barrier, Body, BodyScale, ChronicleEntry,
+    ClaimRecord, Collective, CollectiveMember, CollectiveRole, CollectiveTag, ContainedIn,
+    ControlledBy, Creature, Crisis, CrisisStage, CrisisTag, Dead, EntangledWith, EquipSlot,
+    EquippedBy, Facing, GrappledBy, HUNGER_MAX, HeldBy, Hidden, HostileTo, Hue, Hunger, InFacet,
+    IssuedBy, ItemTag, KnownMurders, Knows, LiftOrigin, MaterialProps, MaterialState, MemberOf,
+    Mind, MindTier, MirrorPhase, MirrorSpirit, MobileTag, Murders, Name, OPINION_MAX, OPINION_MIN,
+    Opinion, Owes, POISON_LEVEL_MAX, PetOrder, PlayerCharacter, Poisoned, Position, RiddenBy,
+    SerialComponent, Skills, StabledBy, StatLocks, Stats, Targeting, TerrainMark, TradesWith,
+    Vitals, WarMode, Weight, WildName, mount_item,
 };
 use crate::fact::{ComponentKind, Fact};
 use crate::snapshot::{
@@ -158,7 +161,7 @@ pub enum EcsrError {
     InvalidFact(String),
     /// No skill has this id.
     #[error("no skill has id {0}")]
-    UnknownSkill(u8),
+    UnknownSkill(u16),
     /// No prefab (item type) has this name.
     #[error("no prefab is named {0}")]
     UnknownPrefab(String),
@@ -312,6 +315,9 @@ pub enum EcsrError {
     /// A mobile with `BodyScale > 135` cannot enter a narrow passage (RFC-0040, RFC-0041 §1).
     #[error("{0} is too large to enter a narrow passage")]
     NarrowPassageBlocked(Serial),
+    /// Something stands in the way (RFC-0040 §1).
+    #[error("something bars the way of {0}")]
+    Barred(Serial),
     /// Whoever is held takes no step, and nobody is in two holds at once (RFC-0041 §3).
     #[error("{0} is in a hold")]
     Grappled(Serial),
@@ -693,7 +699,7 @@ pub struct GroundItemSnapshot {
 /// Components only an instance can have, never a prefab: where it is, who plays it, how
 /// many units its stack holds, dynamic material state, ground marks, and entity-specific
 /// claim/seal records.
-const INSTANCE_ONLY: [ComponentKind; 29] = [
+const INSTANCE_ONLY: [ComponentKind; 33] = [
     ComponentKind::Position,
     ComponentKind::EquipSlot,
     ComponentKind::LiftOrigin,
@@ -711,6 +717,7 @@ const INSTANCE_ONLY: [ComponentKind; 29] = [
     ComponentKind::Hidden,
     ComponentKind::Poisoned,
     ComponentKind::MiasmaProtection,
+    ComponentKind::Barrier,
     ComponentKind::ExplorerProgress,
     ComponentKind::Downed,
     ComponentKind::Permadead,
@@ -723,6 +730,9 @@ const INSTANCE_ONLY: [ComponentKind; 29] = [
     ComponentKind::EssenceDrop,
     ComponentKind::FragmentStone,
     ComponentKind::NarrowPassage,
+    ComponentKind::Space,
+    ComponentKind::Opening,
+    ComponentKind::Tale,
 ];
 
 /// What an item type may own: the look its items share (RFC-0021), and the grade of a magic
@@ -844,6 +854,7 @@ impl EcsrWorld {
         // thousands of pairs per mobile/collective never fragment archetype tables.
         world.component::<Knows>().add(flecs::DontFragment);
         world.component::<Opinion>().add(flecs::DontFragment);
+        world.component::<KnownMurders>().add(flecs::DontFragment);
         world.component::<Owes>().add(flecs::DontFragment);
         world.component::<TradesWith>().add(flecs::DontFragment);
         world
@@ -851,6 +862,7 @@ impl EcsrWorld {
             .add(flecs::DontFragment);
         explorers::register_components(&world);
         essences::register_components(&world);
+        tales::register_components(&world);
 
         // Create facet entities so `(InFacet, facet_entity)` is a real Entity-Entity pair.
         let mut facets = BTreeMap::new();

@@ -1,9 +1,17 @@
 //! Zero-dependency Ultima Online domain primitives and single-owner packet length table.
 
+pub mod body_size;
 pub mod capabilities;
 pub mod packet_table;
+pub mod skill_ids;
+pub mod tile_rect;
 
+pub use body_size::{
+    BODY_SCALE_DEFAULT, BODY_SCALE_GIANT_THRESHOLD, BODY_SCALE_MAX, BODY_SCALE_MIN,
+    BODY_SCALE_TINY_THRESHOLD, SizeCategory,
+};
 pub use capabilities::Capabilities;
+pub use tile_rect::TileRect;
 
 use std::fmt;
 use std::str::FromStr;
@@ -828,24 +836,16 @@ impl Layer {
     }
 }
 
-/// Number of skills a character has: `0` (Alchemy) to `57` (Throwing), the skill list of
-/// clients from Stygian Abyss on. A skill is addressed by its zero-based id everywhere except
-/// the full skill list of `0x3A`, which counts from one.
+/// Number of legacy skills exposed over the classic `0x3A` wire packet: `0` (Alchemy) to `57`
+/// (Throwing), the skill list of clients from Stygian Abyss on. Internal skill storage is a
+/// sparse `u16` map governed by `data/skills.toml` (RFC-0046).
 pub const SKILL_COUNT: usize = 58;
 
 /// Highest base value a skill reaches without a power scroll, in tenths (`100.0`).
 pub const SKILL_CAP: u16 = 1000;
 
-/// Minimum allowed mobile body scale percentage (RFC-0041 §1).
-pub const BODY_SCALE_MIN: u16 = 50;
-/// Default (vanilla) mobile body scale percentage (RFC-0041 §1).
-pub const BODY_SCALE_DEFAULT: u16 = 100;
-/// Maximum allowed mobile body scale percentage (RFC-0041 §1).
-pub const BODY_SCALE_MAX: u16 = 250;
-/// Mobiles strictly above this scale percentage are giants (reach 2, blocked by narrow passages).
-pub const BODY_SCALE_GIANT_THRESHOLD: u16 = 135;
-/// Mobiles strictly below this scale percentage are tiny (reduced effective weight and noise).
-pub const BODY_SCALE_TINY_THRESHOLD: u16 = 75;
+/// Provisional mastery floor (in tenths, `70.0`) above which unused skills gently decay (RFC-0046).
+pub const SKILL_DECAY_FLOOR: u16 = 700;
 
 /// The skills' names by zero-based id, as the client's skill window shows them.
 pub const SKILL_NAMES: [&str; SKILL_COUNT] = [
@@ -926,8 +926,8 @@ pub fn skill_id(name: &str) -> Option<u8> {
         .and_then(|id| u8::try_from(id).ok())
 }
 
-/// Highest sum of a character's base skills, in tenths (`700.0`). A skill stops rising once
-/// the total reaches it, unless another skill set to fall makes room (RFC-0015 phase 2).
+/// Legacy RFC-0015 sum cap of a character's base skills, in tenths (`700.0`).
+/// Abolished for new gains by RFC-0046; retained for legacy compatibility and tests.
 pub const SKILL_TOTAL_CAP: u32 = 7000;
 
 /// Which way a skill may move, as the client's skill window sets it (the arrow beside each

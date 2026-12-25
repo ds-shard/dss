@@ -12,6 +12,7 @@
 
 set -euo pipefail
 
+land_yml="$(cd "$(dirname "$0")/../.." && pwd)/.github/workflows/land.yml"
 mode=add
 case "${1:-}" in
   --watch) mode=watch; shift ;;
@@ -57,8 +58,8 @@ verdict() {
       fi
     fi
   fi
-  BEHIND=$behind python3 -c '
-import json, os, sys
+  LAND_YML=$land_yml BEHIND=$behind python3 -c '
+import json, os, re, sys
 p = json.load(sys.stdin)
 labels = {l["name"] for l in p["labels"]}
 if p["state"] == "MERGED": print("0 merged"); sys.exit()
@@ -70,8 +71,14 @@ if blocking: print("3 blocked by label: " + ", ".join(sorted(blocking))); sys.ex
 if p["baseRefName"] != "main": print("3 stacked on " + p["baseRefName"] + ": land.yml lands only PRs on main; once the base lands, gh pr edit <n> --base main and merge origin/main"); sys.exit()
 if p["mergeable"] == "CONFLICTING": print("3 conflict: merge origin/main into the branch (no rebase, no force-push)"); sys.exit()
 if p["state"] == "OPEN" and int(os.environ.get("BEHIND") or 0) > 0: print("3 behind main by " + os.environ["BEHIND"] + " commit(s): merge origin/main into the branch so its checks run on what would land"); sys.exit()
-failed = [c.get("name") or c.get("context") for c in p["statusCheckRollup"]
-          if (c.get("conclusion") or c.get("state") or "").upper() in ("FAILURE", "ERROR", "TIMED_OUT", "CANCELLED")]
+# Only what land.yml asks for holds a PR back, by its last run: a report (perf, fuzz, nightly) may
+# fail or be cancelled. The names are read from there; if none is found, every check counts.
+gates = set(re.findall(r"statusOf\(\x27([^\x27]+)\x27\)", open(os.environ["LAND_YML"]).read()))
+last = {}
+for c in sorted(p["statusCheckRollup"], key=lambda c: c.get("startedAt") or ""):
+    last[c.get("name") or c.get("context")] = (c.get("conclusion") or c.get("state") or "").upper()
+failed = [name for name, end in last.items() if (name in gates or not gates)
+          and end in ("FAILURE", "ERROR", "TIMED_OUT", "CANCELLED")]
 if failed: print("3 failed checks: " + ", ".join(failed)); sys.exit()
 pending = [c.get("name") or c.get("context") for c in p["statusCheckRollup"]
            if (c.get("status") or "").upper() not in ("COMPLETED", "") or (c.get("state") or "").upper() == "PENDING"]

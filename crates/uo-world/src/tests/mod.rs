@@ -1,23 +1,33 @@
 //! The shard's tests, one file per system, and the helpers they share: logging in, reading
 //! packets and building a shard to drive by hand.
 
+mod alchemy;
+mod alloys;
 mod body_scale;
 mod chemistry;
 mod combat;
 mod crafting;
+mod creature_casts;
 mod creatures;
 mod drag_drop;
 mod essences;
 mod exchange;
+mod expedition;
 mod explorers;
 mod expulsion;
 mod feats;
 mod filling;
 mod floor1;
+mod floor1_fights;
 mod floor1_shape;
 mod floor2;
+mod floor2_fights;
+mod floor_anew;
+mod footwork;
 mod fragment;
+mod gossip;
 mod grapple;
+mod guide;
 mod healing;
 mod hurry;
 mod inn_temple;
@@ -38,17 +48,23 @@ mod persistence;
 mod pets;
 mod physical_verbs;
 mod planned;
+mod plaza;
 mod portals;
 mod repairs;
 mod rescue;
 mod rift;
+mod rubble;
 mod session;
 mod sky;
 mod stables;
 mod status;
 mod taxes;
+mod testimony;
+mod threat;
 mod trade;
 mod veins;
+mod windows;
+mod witness;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -275,6 +291,12 @@ async fn login_entry(
     Ok((reader, entered))
 }
 
+/// The classic skill id the creation screen and the skill window send for catalog skill
+/// `skill` (RFC-0046).
+fn classic(skill: u16) -> u8 {
+    uo_types::skill_ids::to_legacy(skill).unwrap_or(u8::MAX)
+}
+
 /// A creation request for a man with short hair, as the screen sends it.
 fn creation(name: &str) -> CharacterCreation {
     CharacterCreation {
@@ -318,8 +340,7 @@ struct Entry {
     /// The season `0xBC` and the global light `0x4F` the client was sent.
     season: u8,
     light: Option<u8>,
-    /// The region music `0x6D` and the weather `0x65` the client was sent, if any.
-    music: Option<u16>,
+    /// The weather `0x65` the client was sent, if any.
     weather: Option<(u8, u8, u8)>,
 }
 
@@ -360,7 +381,6 @@ async fn read_entry(reader: &mut GameReader) -> Result<Entry, String> {
     let mut ground = Vec::new();
     let mut backpack = None;
     let mut light = None;
-    let mut music = None;
     let mut weather = None;
     loop {
         let packet = reader.read_packet().await?;
@@ -387,7 +407,6 @@ async fn read_entry(reader: &mut GameReader) -> Result<Entry, String> {
             ServerPacket::WorldItem { item, layout } => ground.push((item, layout)),
             ServerPacket::GlobalLight { level } if others.is_empty() => light = Some(level),
             ServerPacket::PersonalLight { serial: own, .. } if own == serial => {}
-            ServerPacket::PlayMusic { music: tune } if others.is_empty() => music = Some(tune),
             ServerPacket::SetWeather {
                 kind,
                 density,
@@ -409,7 +428,6 @@ async fn read_entry(reader: &mut GameReader) -> Result<Entry, String> {
         backpack,
         season,
         light,
-        music,
         weather,
     })
 }
@@ -639,7 +657,7 @@ fn tiny_terrain() -> Result<Arc<ClientData>, String> {
     tiny_terrain_with(&[])
 }
 
-/// [`tiny_terrain`] with static tiles `(id < 32, flags, quality)` set in its tile data.
+/// [`tiny_terrain`] with static tiles `(id, flags, quality)` set in its tile data.
 fn tiny_terrain_with(statics: &[(usize, u64, u8)]) -> Result<Arc<ClientData>, String> {
     tiny_terrain_of(statics, |_, _| 0)
 }
@@ -654,9 +672,23 @@ fn tiny_terrain_of(
     statics: &[(usize, u64, u8)],
     height: impl Fn(usize, usize) -> u8,
 ) -> Result<Arc<ClientData>, String> {
+    tiny_land(statics, height, |x, y| (x, y) == (11, 10))
+}
+
+/// Flat grass, but nobody can stand on the tiles that `blocked` names. They hide nobody.
+fn walled_terrain(blocked: impl Fn(usize, usize) -> bool) -> Result<Arc<ClientData>, String> {
+    tiny_land(&[], |_, _| 0, blocked)
+}
+
+fn tiny_land(
+    statics: &[(usize, u64, u8)],
+    height: impl Fn(usize, usize) -> u8,
+    blocked: impl Fn(usize, usize) -> bool,
+) -> Result<Arc<ClientData>, String> {
     const W: usize = 64;
     const H: usize = 64;
-    // tiledata.mul, 7.0.9.0+ layout: 512 land groups of 32 x 30 bytes, one item group.
+    // tiledata.mul, 7.0.9.0+ layout: 512 land groups of 32 x 30 bytes, then as many item groups
+    // of 32 x 41 bytes as `statics` needs, each group after 4 bytes.
     let mut tiledata = Vec::new();
     for group in 0..512 {
         tiledata.extend_from_slice(&[0; 4]);
@@ -666,11 +698,12 @@ fn tiny_terrain_of(
             tiledata.extend_from_slice(&[0; 22]);
         }
     }
-    tiledata.extend_from_slice(&[0; 4]);
-    let first_static = tiledata.len();
-    tiledata.extend_from_slice(&[0; 32 * 41]);
+    const ITEM_GROUP: usize = 4 + 32 * 41;
+    let items = tiledata.len();
+    let groups = statics.iter().map(|&(id, ..)| id / 32 + 1).max();
+    tiledata.resize(items + groups.unwrap_or(1) * ITEM_GROUP, 0);
     for &(id, flags, quality) in statics {
-        let at = first_static + id * 41;
+        let at = items + id / 32 * ITEM_GROUP + 4 + id % 32 * 41;
         tiledata[at..at + 8].copy_from_slice(&flags.to_le_bytes());
         tiledata[at + 9] = quality;
     }
@@ -682,7 +715,7 @@ fn tiny_terrain_of(
             for cy in 0..8 {
                 for cx in 0..8 {
                     let (x, y) = (bx * 8 + cx, by * 8 + cy);
-                    let id: u16 = if (x, y) == (11, 10) { 1 } else { 3 };
+                    let id: u16 = if blocked(x, y) { 1 } else { 3 };
                     map.extend_from_slice(&id.to_le_bytes());
                     map.push(height(x, y));
                 }
@@ -1052,44 +1085,105 @@ async fn sell(
         .map_err(|e| e.to_string())
 }
 
-/// The first floor as two seeds dig it (`floor1::map`), on tile data where only void, walls and
-/// rubble stand in the way and everything past them stacks, as ore does; and, with a real install
-/// (`UO_DATA_DIR`), as a shard on Rafdonia opens it.
-fn floor1_lands() -> Result<Vec<Arc<ClientData>>, String> {
+/// Tile data where only walls, rubble and whatever grows stand in the way and everything past
+/// them stacks, as ore does. `worn` lists the graphics that are worn instead, each with its layer,
+/// and `piles` those that stack among the walls.
+fn bare_land(worn: &[(u16, Layer)], piles: &[u16]) -> Result<ClientData, String> {
     const IMPASSABLE: u64 = 0x40;
     const STACKABLE: u64 = 0x800;
-    const VOID: u16 = 2;
+    const WEARABLE: u64 = 0x40_0000;
     let mut tiledata = Vec::new();
     for id in 0..0x4000_u16 {
         if id % 32 == 0 {
             tiledata.extend_from_slice(&[0; 4]);
         }
-        let flags = if id == VOID { IMPASSABLE } else { 0 };
-        tiledata.extend_from_slice(&flags.to_le_bytes());
-        tiledata.extend_from_slice(&[0; 22]);
+        tiledata.extend_from_slice(&[0; 30]);
     }
     for id in 0..0x2000_u16 {
         if id % 32 == 0 {
             tiledata.extend_from_slice(&[0; 4]);
         }
-        let solid = id < 0x1400;
-        let flags = if solid { IMPASSABLE } else { STACKABLE };
+        let layer = worn.iter().find(|&&(graphic, _)| graphic == id);
+        let solid = id < 0x1400 && layer.is_none() && !piles.contains(&id);
+        let flags = match layer {
+            Some(_) => WEARABLE,
+            None if solid => IMPASSABLE,
+            None => STACKABLE,
+        };
         let mut entry = [0; 41];
         entry[..8].copy_from_slice(&flags.to_le_bytes());
+        entry[9] = layer.map_or(0, |(_, layer)| layer.to_wire()); // its quality
         entry[20] = if solid { 20 } else { 0 }; // its height
         tiledata.extend_from_slice(&entry);
     }
+    ClientData::from_memory(&tiledata, Vec::new()).map_err(|e| e.to_string())
+}
+
+/// A guarded town, with the birth tile of flat ground in it.
+fn town() -> GuardedArea {
+    GuardedArea {
+        name: "The town".to_string(),
+        facet: Facet::Felucca,
+        x1: 1385,
+        y1: 1498,
+        x2: 1740,
+        y2: 1907,
+    }
+}
+
+/// What the first floor of each of [`floor_lands`] was dug from.
+const FLOOR_SEEDS: [u64; 3] = [42, 7, 42];
+
+/// The Labyrinth's floors as two seeds make them (`floor1::map`, `wilds::map`), on [`bare_land`];
+/// and, with a real install (`UO_DATA_DIR`), as a shard on Rafdonia opens them.
+fn floor_lands() -> Result<Vec<Arc<ClientData>>, String> {
     let text = |err: &dyn std::fmt::Display| err.to_string();
-    let bare = ClientData::from_memory(&tiledata, Vec::new()).map_err(|e| text(&e))?;
+    let bare = bare_land(&[], &[])?;
     let mut lands = Vec::new();
-    for seed in [42, 7] {
-        let floor = crate::floor1::map(seed).map_err(|e| text(&e))?;
-        let land = bare.with_land(Facet::Trammel, Arc::new(floor));
-        lands.push(Arc::new(land.map_err(|e| text(&e))?));
+    for seed in FLOOR_SEEDS.into_iter().take(2) {
+        let mut land = bare.clone();
+        for (facet, floor) in [
+            (Facet::Trammel, crate::floor1::map(seed)),
+            (Facet::Ilshenar, crate::wilds::map(seed)),
+        ] {
+            let floor = Arc::new(floor.map_err(|e| text(&e))?);
+            land = land.with_land(facet, floor).map_err(|e| text(&e))?;
+        }
+        lands.push(Arc::new(land));
     }
     if let Some(dir) = std::env::var_os("UO_DATA_DIR") {
-        let opened = crate::open_rafdonia(std::path::Path::new(&dir), 42);
+        let opened = crate::open_rafdonia(std::path::Path::new(&dir), FLOOR_SEEDS[2]);
         lands.push(opened.map_err(|e| text(&e))?.0);
     }
     Ok(lands)
+}
+
+impl ShardState {
+    /// Moves a player at once to `to` on `facet` and shows it there, as a portal does.
+    /// `in_view_before` and `items_before` are what it saw before. Whether it moved.
+    pub(crate) async fn move_player(
+        &mut self,
+        session: SessionId,
+        serial: Serial,
+        facet: Facet,
+        to: Point3D,
+        in_view_before: &BTreeSet<Serial>,
+        items_before: &BTreeSet<Serial>,
+    ) -> bool {
+        let from = self
+            .world
+            .mobile_snapshot(serial)
+            .map(|s| (s.facet, s.pos))
+            .ok();
+        let go = GameCommand::Teleport {
+            mobile: serial,
+            facet,
+            to,
+        };
+        if self.apply_command(go).is_err() {
+            return false;
+        }
+        self.show_arrival(session, serial, from, in_view_before, items_before)
+            .await
+    }
 }

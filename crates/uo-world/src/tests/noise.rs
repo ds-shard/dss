@@ -5,6 +5,8 @@ use super::leap_and_taunt::{Pick, asks};
 use super::portals::{ANN, plaza, run};
 use super::*;
 use crate::creatures::{LISTEN_PERIOD, STEP_PERIOD};
+use uo_ecsr::{FloorPlan, Opening, Space, StimulusKind};
+use uo_types::TileRect;
 
 const HERE: Facet = Facet::Felucca;
 const DEN: Point3D = Point3D::new(15, 10, 0);
@@ -253,5 +255,102 @@ async fn a_creature_heeds_one_sound_a_second() -> Result<(), String> {
     }
     state.run_tick(0.05).await;
     assert!(!state.wander.has_heard(wolf), "a second later it listens");
+    Ok(())
+}
+
+/// Where a floor has a plan, a sound goes round by its openings (RFC-0040 §1): a run, heard ten
+/// tiles off in the open, is heard as far as the one round the ridge lets it, and not at all
+/// through rock. A heap that shuts it leaves half of that, until somebody breaks a way through.
+#[tokio::test]
+async fn an_opening_tells_how_much_of_a_sound_goes_through() -> Result<(), String> {
+    let (mut state, _rx, ann, near) = across_a_ridge().await?;
+    // Behind the ridge like the first, 8 and 10 tiles from her.
+    let further = wolf(&mut state, Point3D::new(18, 10, 0), 0)?;
+    let furthest = wolf(&mut state, Point3D::new(20, 10, 0), 0)?;
+    let heard = |state: &mut ShardState| {
+        state.step_is_heard(ann, true);
+        let wolves = [near, further, furthest].into_iter();
+        let heard: Vec<Serial> = wolves.filter(|&it| state.wander.has_heard(it)).collect();
+        state.wander = crate::creatures::Wander::default();
+        heard
+    };
+    let plan = |state: &mut ShardState, west: TileRect, openings: &[u16]| {
+        let hall = |name: &str, area| {
+            let space = Space {
+                area,
+                sound_permille: 1_000,
+            };
+            (name.to_string(), space)
+        };
+        let gap = |&sound_permille: &u16| {
+            let gap = Opening {
+                corridor: vec![TileRect::new(12, 14, 12, 20)],
+                sound_permille,
+                flooded: false,
+            };
+            ("gap".to_string(), gap)
+        };
+        let laid = GameCommand::SetFloorPlan {
+            facet: HERE,
+            plan: FloorPlan {
+                spaces: vec![
+                    hall("west", west),
+                    hall("east", TileRect::new(13, 0, 30, 30)),
+                ],
+                openings: openings.iter().map(gap).collect(),
+            },
+        };
+        run(state, laid).map(|_| ())
+    };
+    let west = TileRect::new(0, 0, 11, 30);
+    assert_eq!(heard(&mut state), [near], "half of it, with no plan");
+    plan(&mut state, west, &[800])?;
+    assert_eq!(heard(&mut state), [near, further], "a wide gap");
+    plan(&mut state, west, &[300, 500])?;
+    assert_eq!(heard(&mut state), [near], "by the better of two ways");
+    plan(&mut state, west, &[400])?;
+    assert_eq!(heard(&mut state), [], "a poor one");
+    plan(&mut state, west, &[])?;
+    assert_eq!(heard(&mut state), [], "none: rock");
+    plan(&mut state, TileRect::new(0, 0, 5, 30), &[])?;
+    assert_eq!(heard(&mut state), [near], "she stands off the plan");
+
+    plan(&mut state, west, &[1_000])?;
+    assert_eq!(heard(&mut state), [near, further, furthest]);
+    assert!(state.ensure_builtin_type("FallenRock"));
+    let heap = GameCommand::RaiseBarrier {
+        item_type: "FallenRock".to_string(),
+        facet: HERE,
+        tiles: (14..=20)
+            .map(|y| (Point3D::new(12, y, 0), 0x134F))
+            .collect(),
+    };
+    run(&mut state, heap)?;
+    assert_eq!(heard(&mut state), [near], "past a heap");
+    let middle = Point3D::new(12, 17, 0);
+    let mut pieces = state.world.items_in_range(HERE, middle, 0).into_iter();
+    let piece = pieces.find(|&it| state.world.is_barrier(it));
+    let blow = GameCommand::ApplyStimulus {
+        facet: HERE,
+        at: middle,
+        radius: 0,
+        target: piece,
+        kind: StimulusKind::Kinetic,
+        intensity: 1_000,
+        tick: state.tick,
+    };
+    for _ in 0..10 {
+        if piece.is_some_and(|it| state.world.contains(it)) {
+            run(&mut state, blow.clone())?;
+        }
+    }
+    assert_eq!(state.world.barriers(HERE).len(), 6, "one piece is gone");
+    assert_eq!(
+        heard(&mut state),
+        [near, further, furthest],
+        "a way through"
+    );
+    state.run_tick(0.05).await;
+    assert!(replays(&state)? > 0);
     Ok(())
 }

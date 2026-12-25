@@ -9,15 +9,14 @@ name = "NotATree UO"
 ip = "127.0.0.1"
 port = 2593
 
-# UO client data (map0*.uop|mul, staidx0/statics0.mul, tiledata.mul). Enables real terrain;
-# omit (or run with --flat) for a flat world.
+# UO client data, for its tiledata.mul: with it the shard grows its land, the island of Rafdonia
+# (RFC-0033 §1) as facet 0 and the Labyrinth's floors as facets 1 and 2. New characters are born
+# on the island's Dimensional Plaza, among its townsfolk. The maps in there are never played.
+# Omit it (or run with --flat) for flat ground.
 # data_dir = "../UO-Data/Ultima Online Classic"
 
-# Rafdonia (RFC-0033 §1): grow the island from this seed as facet 0, in place of Felucca's map,
-# and the Labyrinth's first floor as facet 1, on the tiledata and Ilshenar map of data_dir (the
-# second floor plays on that one). New characters are born on its Dimensional Plaza; the grey miasma round its coast dims the light of whoever walks in. Without a [[creatures]] or
-# [[guarded]] key the island starts with no creatures and no guards (the built-in ones belong
-# to Britain). `--rafdonia <seed>` on the command line does the same.
+# The seed that land grows from: another seed, another island. `--rafdonia <seed>` on the
+# command line does the same. Default 24301.
 # rafdonia_seed = 24301
 
 # Map edits made in GUO's editor: the folder of its world project, laid over the land above at
@@ -25,11 +24,10 @@ port = 2593
 # map_edits = "rafdonia-edits"
 
 # Whether the shard sends each client the land around its player that the client's own map files
-# have otherwise (RFC-0009 §8). The client then plays on a copy of its maps, some 240 MB on
-# Rafdonia, which it makes the first time. On by default with rafdonia_seed or map_edits, off
-# without them. With `false`, clients need the files that `uo-server --export-maps <dir>` writes
-# ("Play Rafdonia with a client" in README.md), and the Labyrinth's first floor keeps one shape
-# in place of a new one each cycle.
+# have otherwise (RFC-0009 §8). The client then plays on a copy of its maps, some 240 MB, which
+# it makes the first time. On by default with data_dir, off without it. With `false`, clients
+# need the files that `uo-server --export-maps <dir>` writes ("Play Rafdonia with a client" in
+# README.md), and the Labyrinth's first floor keeps one shape in place of a new one each cycle.
 # live_map = true
 
 # SQLite world database: loaded at boot, autosaved, saved on shutdown. Omit for no persistence.
@@ -45,200 +43,165 @@ port = 2593
 # auto_create_accounts = true
 
 # The sky (RFC-0024 §2). The world keeps its own clock: a UO day lasts two real hours, and a
-# new world starts at 8 AM. Light follows the hour (night from 10 PM to 6 AM) and dungeons are
-# always dark. `season` is what every facet shows: "spring", "summer" (the default), "fall",
+# new world starts at 8 AM. Light follows the hour (night from 10 PM to 6 AM), and it is
+# dimmer in the miasma. `season` is what every facet shows: "spring", "summer" (the default), "fall",
 # "winter" or "desolation". `light` keeps one level everywhere at every hour, from 0 (full day)
-# to 31 (darkest); 12 is a deep night and 26 a dungeon. Leave it out to follow the clock.
+# to 31 (darkest); 12 is a deep night. Leave it out to follow the clock.
 # season = "summer"
 # light = 12
 #
-# Rain and snow (RFC-0024 §3) fall over the ice island, around the entrances of Covetous and
-# Despise, and under fifteen storms that drift across Felucca and Trammel; never in a dungeon.
-# Each town and dungeon plays its music. `weather = false` keeps the sky dry.
+# Rain and snow (RFC-0024 §3) come with storms that drift across the island, never in the
+# Labyrinth. `weather = false` keeps the sky dry.
 # weather = true
 
 # The tester's box, a test aid: a box two tiles east of the birth tile with a tool bag (saw,
-# smith's hammer, pickaxe, hatchet), a resource bag (logs, iron ingots, iron ore), a combat bag
-# (a weapon of each fighting skill, plate armor, a shield), a healing bag (bandages, heal,
-# refresh, cure and poison potions, food) and 1000 gold, with an anvil and a forge beside it.
-# A bag taken out comes back full within 10 s, and so does a box taken away. On unless
-# `false`; a [test] shard has none unless it says `true`.
+# smith's hammer, pickaxe, hatchet, mortar and pestle), a resource bag (logs, iron ingots, iron
+# ore), a combat bag (a weapon of each fighting skill, plate armor, a shield), a healing bag
+# (bandages, heal, refresh, cure and poison potions, food) and 1000 gold, with an anvil and a
+# forge beside it. A bag taken out comes back full within 10 s, and so does a box taken away.
+# On unless `false`; a [test] shard has none unless it says `true`.
 # tester_box = true
 
 # The Labyrinth in a hurry, a test aid for load runs and testers: each stretch of its timetable
 # (RFC-0033 §2.2) lasts at most this many ticks (20 a second), and then the shard's clock leaps
-# to the end of the stretch. It plays the Dimensional Plaza at the birth tile on any land, a flat
-# world included. Never set it on a shard people play. Off by default.
+# to the end of the stretch. On flat ground it plays the Dimensional Plaza at the birth tile.
+# Never set it on a shard people play. Off by default.
 # labyrinth_hurry = 300
 
+# What follows adds to what the island has of its own: its townsfolk, its herds and the creatures
+# of the Labyrinth. Take the "#: " off the lines of a table to use it. The places are by the plaza
+# of the default island, which has its middle at (3579, 2060).
+
 # Creatures the shard plays by itself (RFC-0019). Each [[creatures]] table keeps `count` of
-# one kind alive within `range` tiles of its home (x, y on map `facet`, 0 = Felucca). They
+# one kind alive within `range` tiles of its home (x, y on map `facet`, 0 = the island). They
 # appear at boot and come back within 10 s when one is gone, and walk around their home while
-# a player is near. With rafdonia_seed, facet 1 is the Labyrinth's first floor: a table there
-# adds to the creatures that rise as each cycle starts, and none of them comes back before the
-# next (RFC-0043 §5). `hue` (default 0) colours the body; `z` is snapped to terrain when
+# a player is near. Facet 1 is the Labyrinth's first floor: a table there adds to the creatures
+# that rise as each cycle starts, and none of them comes back before the next (RFC-0043 §5). `hue` (default 0) colours the body; `z` is snapped to terrain when
 # data_dir is set. `temper = "timid"` makes them run from a player who comes within 4 tiles
 # (RFC-0020; the default is "calm"); `temper = "aggressive"` makes them attack a living player
 # who comes within 8 tiles and chase them up to 12 (RFC-0020 §5). `loot` lists what the corpse
 # of one of them holds (RFC-0023 §8): each line has an item `type`, a `chance` in percent
 # (default 100) and a `min` and `max` amount (default 1 and `min`); "GoldCoin" is built in when
-# no [[item_types]] table defines it. Without any [[creatures]] table
-# the shard plays these rules anyway (a test shard plays none); write `creatures = []` instead
-# for an empty world.
+# no [[item_types]] table defines it.
 # What each one is made of (RFC-0023 §11) is optional: `hits` (default: str), `str`, `dex` and
 # `int` (default 50 each; stamina is dex and mana is int), `damage = [min, max]` before
-# Tactics and Strength (default [1, 8], fists) and `skills` by name, in points. A rule with
-# none of them makes a creature with 100 hits and no skills.
-[[creatures]]
-name = "a rabbit"
-body = 205
-x = 1500
-y = 1622
-z = 10
-range = 6
-count = 4
-temper = "timid"
-hits = 5
-str = 8
-dex = 32
-int = 10
-damage = [1, 1]
-skills = { wrestling = 7.5, tactics = 7.5, resisting_spells = 7.5 }
+# Tactics and Strength (default [1, 8], fists) and `skills` by catalog slug (data/skills.toml,
+# RFC-0046), in points; a classic skill's name also works, for the catalog skill it stands for.
+# A rule with none of them makes a creature with 100 hits and no skills.
+#: [[creatures]]
+#: name = "a rabbit"
+#: body = 205
+#: x = 3584
+#: y = 2053
+#: z = 0
+#: range = 6
+#: count = 4
+#: temper = "timid"
+#: hits = 5
+#: str = 8
+#: dex = 32
+#: int = 10
+#: damage = [1, 1]
+#: skills = { briga = 7.5, tatica_combate = 7.5 }
 
-[[creatures]]
-name = "a cat"
-body = 201
-x = 1490
-y = 1634
-z = 10
-range = 4
-count = 2
-hits = 6
-str = 9
-dex = 35
-int = 5
-damage = [1, 1]
-skills = { wrestling = 5.0, tactics = 4.0, resisting_spells = 5.0 }
+#: [[creatures]]
+#: name = "a cat"
+#: body = 201
+#: x = 3574
+#: y = 2065
+#: z = 0
+#: range = 4
+#: count = 2
+#: hits = 6
+#: str = 9
+#: dex = 35
+#: int = 5
+#: damage = [1, 1]
+#: skills = { briga = 5.0, tatica_combate = 4.0 }
 
-# Horses to tame and ride (RFC-0032).
-[[creatures]]
-name = "a horse"
-body = 200
-x = 1505
-y = 1636
-z = 10
-range = 6
-count = 2
-hits = 36
-str = 60
-dex = 65
-int = 8
-damage = [3, 4]
-skills = { wrestling = 36.5, tactics = 36.5, resisting_spells = 27.5 }
-
-# Britain's cemetery, about 150 tiles north-west of the birth tile.
-[[creatures]]
-name = "a skeleton"
-body = 50
-x = 1367
-y = 1474
-z = 0
-range = 6
-count = 3
-temper = "aggressive"
-loot = [{ type = "GoldCoin", min = 10, max = 25 }]
-hits = 41
-str = 68
-dex = 65
-int = 28
-damage = [3, 7]
-skills = { wrestling = 50.0, tactics = 52.5, resisting_spells = 52.5 }
-
-[[creatures]]
-name = "a zombie"
-body = 3
-x = 1367
-y = 1474
-z = 0
-range = 6
-count = 2
-temper = "aggressive"
-loot = [{ type = "GoldCoin", min = 15, max = 35 }]
-hits = 35
-str = 58
-dex = 40
-int = 33
-damage = [3, 7]
-skills = { wrestling = 42.5, tactics = 42.5, resisting_spells = 27.5 }
+# Dangerous ones, 60 tiles away.
+#: [[creatures]]
+#: name = "a skeleton"
+#: body = 50
+#: x = 3639
+#: y = 2000
+#: z = 0
+#: range = 6
+#: count = 3
+#: temper = "aggressive"
+#: loot = [{ type = "GoldCoin", min = 10, max = 25 }]
+#: hits = 41
+#: str = 68
+#: dex = 65
+#: int = 28
+#: damage = [3, 7]
+#: skills = { briga = 50.0, tatica_combate = 52.5 }
 
 # `poison` (RFC-0029): half the blows that land poison the one struck, at "lesser", "regular",
 # "greater", "deadly" or "lethal" strength.
-[[creatures]]
-name = "a giant spider"
-body = 28
-x = 1367
-y = 1474
-z = 0
-range = 6
-count = 1
-temper = "aggressive"
-loot = [{ type = "GoldCoin", min = 10, max = 30 }]
-poison = "regular"
-hits = 53
-str = 88
-dex = 85
-int = 48
-damage = [5, 17]
-skills = { wrestling = 57.5, tactics = 42.5, resisting_spells = 32.5 }
+#: [[creatures]]
+#: name = "a giant spider"
+#: body = 28
+#: x = 3639
+#: y = 2000
+#: z = 0
+#: range = 6
+#: count = 1
+#: temper = "aggressive"
+#: loot = [{ type = "GoldCoin", min = 10, max = 30 }]
+#: poison = "regular"
+#: hits = 53
+#: str = 88
+#: dex = 85
+#: int = 48
+#: damage = [5, 17]
+#: skills = { briga = 57.5, tatica_combate = 42.5 }
 
 # Guarded areas (RFC-0027): rectangles where a player who shouts "guards" brings a guard onto
 # every criminal (fresh crime) and murderer nearby, which kills it with one blow. `x2` and `y2`
-# are excluded; `facet` defaults to 0 (Felucca). Without any [[guarded]] table the shard
-# guards Britain as ModernUO draws it (a test shard guards nowhere); write `guarded = []` to
-# have no guards anywhere. One table, the heart of Britain:
-# [[guarded]]
-# name = "Britain"
-# x1 = 1416
-# y1 = 1498
-# x2 = 1740
-# y2 = 1777
+# are excluded; `facet` defaults to 0. There is none unless a table makes one.
+#: [[guarded]]
+#: name = "The Dimensional Plaza"
+#: x1 = 3555
+#: y1 = 2036
+#: x2 = 3604
+#: y2 = 2085
 
 # Items lying on the ground (RFC-0021). An [[item_types]] table defines what every item of a
 # type shares (`name`, `graphic`, `hue`, `weight`; a weight of 255 cannot be moved); its items
 # keep that until they set their own. Each [[items]] table keeps one item of a type on a tile (x, y on map `facet`): it appears
 # at boot and comes back within 10 s when that tile has none. `amount` (default 1) makes a
 # stack; `hue` gives this item its own colour. `z` is snapped to terrain when data_dir is set.
-# Delete these tables for an empty floor.
-[[item_types]]
-type = "GoldCoin"
-name = "gold coin"
-graphic = 0x0EED
+#: [[item_types]]
+#: type = "GoldCoin"
+#: name = "gold coin"
+#: graphic = 0x0EED
 
 # What Bram the provisioner sells (below).
-[[item_types]]
-type = "Torch"
-name = "torch"
-graphic = 0x0F6B
-weight = 1
+#: [[item_types]]
+#: type = "Torch"
+#: name = "torch"
+#: graphic = 0x0F6B
+#: weight = 1
 
-[[item_types]]
-type = "Apple"
-name = "apple"
-graphic = 0x09D0
-weight = 1
+#: [[item_types]]
+#: type = "Apple"
+#: name = "apple"
+#: graphic = 0x09D0
+#: weight = 1
 
-[[item_types]]
-type = "Bag"
-name = "bag"
-graphic = 0x0E76
-weight = 2
+#: [[item_types]]
+#: type = "Bag"
+#: name = "bag"
+#: graphic = 0x0E76
+#: weight = 2
 
-[[items]]
-type = "GoldCoin"
-x = 1497
-y = 1631
-z = 10
-amount = 50
+#: [[items]]
+#: type = "GoldCoin"
+#: x = 3581
+#: y = 2062
+#: z = 0
+#: amount = 50
 
 # People the shard keeps at their posts (RFC-0026): they wander up to `range` tiles (default 2)
 # from their post, cannot be harmed, and come back within 10 s when gone. `role = "banker"`
@@ -261,55 +224,55 @@ amount = 50
 # tax", from explorers; "exchange" to "exchange" (magic stones for gold), "blacksmith" to
 # "repair" (worn metal gear, for magic stones) and "stablemaster" to "stable" (a pet, for magic
 # stones) and "claim", from anyone. "guild_officer" takes sealed evidence of a crime, as guards do.
-[[npcs]]
-name = "Ada"
-role = "banker"
-body = 0x0191
-x = 1494
-y = 1627
-z = 10
-range = 1
+#: [[npcs]]
+#: name = "Ada"
+#: role = "banker"
+#: body = 0x0191
+#: x = 3578
+#: y = 2058
+#: z = 0
+#: range = 1
 
-[[npcs]]
-name = "Bram"
-role = "vendor"
-title = "the provisioner"
-x = 1500
-y = 1627
-z = 10
-range = 1
+#: [[npcs]]
+#: name = "Bram"
+#: role = "vendor"
+#: title = "the provisioner"
+#: x = 3584
+#: y = 2058
+#: z = 0
+#: range = 1
 
-[[npcs.sells]]
-item_type = "Torch"
-price = 8
-stock = 20
+#: [[npcs.sells]]
+#: item_type = "Torch"
+#: price = 8
+#: stock = 20
 
-[[npcs.sells]]
-item_type = "Apple"
-price = 3
-stock = 40
+#: [[npcs.sells]]
+#: item_type = "Apple"
+#: price = 3
+#: stock = 40
 
-[[npcs.sells]]
-item_type = "Bag"
-price = 6
-stock = 10
+#: [[npcs.sells]]
+#: item_type = "Bag"
+#: price = 6
+#: stock = 10
 
-[[npcs.buys]]
-item_type = "Torch"
-price = 4
+#: [[npcs.buys]]
+#: item_type = "Torch"
+#: price = 4
 
-[[npcs.buys]]
-item_type = "Apple"
-price = 1
+#: [[npcs.buys]]
+#: item_type = "Apple"
+#: price = 1
 
-[[npcs]]
-name = "Hana"
-role = "healer"
-body = 0x0191
-x = 1497
-y = 1633
-z = 10
-range = 1
+#: [[npcs]]
+#: name = "Hana"
+#: role = "healer"
+#: body = 0x0191
+#: x = 3583
+#: y = 2062
+#: z = 0
+#: range = 1
 
 # A test shard for automated testers (notatree-cuo RFC-0002 §4). With a [test] table the shard
 # binds only to loopback, starts on a fresh database (a new one under the temp dir when db_path

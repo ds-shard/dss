@@ -5,6 +5,8 @@
 //! build (RFC-0008 phase 3). Every world mutation the shard makes outside `progress` goes
 //! through [`execute`].
 
+use std::collections::BTreeSet;
+
 use tracing::warn;
 use uo_data::{ClientData, StepOutcome};
 use uo_ecsr::{
@@ -12,9 +14,10 @@ use uo_ecsr::{
     EcsrWorld, GameCommand, Hue, MindAction, Name, Skills, SnapshotComponent, Temper, Vitals,
     Weight, WornLook,
 };
-use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, SKILL_COUNT, Serial};
+use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, skill_ids};
 
 use crate::body_scale::melee_reach_of;
+use crate::skills_catalog::SkillCatalog;
 
 /// Maximum age (in simulation ticks) of an `ObservationDigest` before a [`GameCommand::MindAct`]
 /// is rejected as [`CommandRejection::StaleMindCommand`].
@@ -128,6 +131,7 @@ pub(crate) fn execute(
                     .and_then(|snap| world.set_mobile_position(*mobile, snap.facet, position))
                     .map_err(|err| match err {
                         uo_ecsr::EcsrError::NarrowPassageBlocked(_)
+                        | uo_ecsr::EcsrError::Barred(_)
                         | uo_ecsr::EcsrError::Grappled(_) => CommandRejection::Blocked,
                         _ => failed(command, &err),
                     })?,
@@ -136,6 +140,7 @@ pub(crate) fn execute(
                         .move_mobile(*mobile, *direction, *running)
                         .map_err(|err| match err {
                             uo_ecsr::EcsrError::NarrowPassageBlocked(_)
+                            | uo_ecsr::EcsrError::Barred(_)
                             | uo_ecsr::EcsrError::Grappled(_) => CommandRejection::Blocked,
                             _ => failed(command, &err),
                         })?;
@@ -187,19 +192,43 @@ pub(crate) fn execute(
             mobile,
             skill,
             lock,
-        } => world
-            .set_skill_lock(*mobile, *skill, *lock)
-            .map(|()| None)
-            .map_err(|err| failed(command, &err)),
+        } => {
+            if SkillCatalog::embedded().get(*skill).is_none() {
+                return Err(CommandRejection::Failed);
+            }
+            world
+                .set_skill_lock(*mobile, *skill, *lock)
+                .map(|()| None)
+                .map_err(|err| failed(command, &err))
+        }
         GameCommand::GainSkill {
             mobile,
             skill,
             amount,
             lower,
-        } => world
-            .gain_skill(*mobile, *skill, *amount, *lower)
-            .map(|_| None)
-            .map_err(|err| failed(command, &err)),
+        } => {
+            if SkillCatalog::embedded().get(*skill).is_none() {
+                return Err(CommandRejection::Failed);
+            }
+            world
+                .gain_skill(*mobile, *skill, *amount, *lower, rules.tick)
+                .map(|_| None)
+                .map_err(|err| failed(command, &err))
+        }
+        GameCommand::DecaySkill {
+            mobile,
+            skill,
+            amount,
+            floor,
+        } => {
+            if SkillCatalog::embedded().get(*skill).is_none() {
+                return Err(CommandRejection::Failed);
+            }
+            world
+                .decay_skill(*mobile, *skill, *amount, *floor, rules.tick)
+                .map(|_| None)
+                .map_err(|err| failed(command, &err))
+        }
         GameCommand::SetStatLock { mobile, stat, lock } => world
             .set_stat_lock(*mobile, *stat, *lock)
             .map(|()| None)
@@ -382,6 +411,32 @@ pub(crate) fn execute(
             .map_err(|err| failed(command, &err)),
         GameCommand::SetBodyScale { mobile, scale_pct } => world
             .set_body_scale(*mobile, *scale_pct)
+            .map(|_| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::SetNarrowPassages { facet, passages } => world
+            .set_narrow_passages(*facet, passages)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::SetFloorPlan { facet, plan } => world
+            .set_floor_plan(*facet, plan)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::Tell {
+            teller,
+            hearers,
+            said,
+            stance,
+            tick,
+        } => world
+            .tell(*teller, hearers, *said, *stance, *tick)
+            .map(Some)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::RaiseBarrier {
+            item_type,
+            facet,
+            tiles,
+        } => world
+            .raise_barrier(item_type, *facet, tiles)
             .map(|_| None)
             .map_err(|err| failed(command, &err)),
         GameCommand::PerformAction { actor, action } => {
@@ -661,6 +716,10 @@ pub(crate) fn execute(
             .stand_descent(*at)
             .map(Some)
             .map_err(|err| failed(command, &err)),
+        GameCommand::ClearFloor { facet } => world
+            .clear_floor(*facet)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::EnterPortal {
             mobile,
             portal,
@@ -802,6 +861,14 @@ pub(crate) fn execute(
                 rules.tick,
             )
             .map(|outcome| outcome.corpse)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::CastInnateActive {
+            creature,
+            color,
+            grade,
+            target,
+        } => world
+            .cast_innate_active(*creature, *color, *grade, *target, rules.tick)
             .map_err(|err| failed(command, &err)),
         GameCommand::SpawnMirrorSpirit {
             name,
@@ -1217,15 +1284,19 @@ fn starting_skills(look: &CharacterLook) -> Result<Option<Skills>, String> {
         return Ok(None);
     }
     let mut skills = Skills::default();
-    let mut seen = [false; SKILL_COUNT];
+    let mut seen = BTreeSet::new();
     for &(skill, base) in &look.skills {
-        let index = usize::from(skill);
-        match seen.get_mut(index) {
-            None => return Err(format!("no skill has id {skill}")),
-            Some(true) => return Err(format!("skill {skill} given twice")),
-            Some(seen) => *seen = true,
+        if !seen.insert(skill) {
+            return Err(format!("skill {skill} given twice"));
         }
-        skills.0[index].base = base;
+        // A character made in the 58-skill era starts with none of its old skills (RFC-0046).
+        if skill_ids::is_legacy(skill) {
+            continue;
+        }
+        if skill >= skill_ids::CATALOG_LEN {
+            return Err(format!("no skill has id {skill}"));
+        }
+        skills.set_base(skill, base);
     }
     Ok(Some(skills))
 }
@@ -1462,7 +1533,7 @@ fn check_creature_stats(stats: &CreatureStats) -> Result<(), String> {
         ));
     }
     for &(skill, base) in &stats.skills {
-        if usize::from(skill) >= uo_types::SKILL_COUNT || base > uo_types::SKILL_CAP {
+        if !skill_ids::is_known(skill) || base > uo_types::SKILL_CAP {
             return Err(format!("skill {skill} at {base} is out of range"));
         }
     }
@@ -1489,9 +1560,12 @@ fn make_creature(
         },
     )?;
     if !stats.skills.is_empty() {
+        // A creature spawned in the 58-skill era keeps none of its old skills (RFC-0046).
         let mut skills = Skills::default();
         for &(skill, base) in &stats.skills {
-            skills.0[usize::from(skill)].base = base;
+            if !skill_ids::is_legacy(skill) {
+                skills.set_base(skill, base);
+            }
         }
         world.set_skills(mobile, skills)?;
     }

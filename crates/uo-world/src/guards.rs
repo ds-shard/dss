@@ -120,10 +120,11 @@ impl Guards {
 }
 
 impl ShardState {
-    /// Whether guards called now near `mobile` would come for it (ModernUO
+    /// Whether guards that `caller` calls now near `mobile` would come for it (ModernUO
     /// `IsGuardCandidate`): a living criminal whose crime in a guarded area is fresh, or,
-    /// inside a guarded area, a murderer or an aggressive creature. Never a guard.
-    pub(crate) fn guard_candidate(&self, mobile: Serial) -> bool {
+    /// inside a guarded area, a murderer, each seen at it by `caller`, someone the law holds a
+    /// charge against, or an aggressive creature. Never a guard.
+    pub(crate) fn guard_candidate(&self, caller: Serial, mobile: Serial) -> bool {
         let Ok(snapshot) = self.world.mobile_snapshot(mobile) else {
             return false;
         };
@@ -138,18 +139,22 @@ impl ShardState {
         {
             return false;
         }
-        if self.law.is_callable(mobile, self.tick) && self.law.is_criminal(mobile, self.tick) {
+        if self.law.is_callable(mobile, self.tick)
+            && self.law.knows_criminal(caller, mobile, self.tick)
+        {
             return true;
         }
-        self.always_callable(&snapshot)
+        self.always_callable(caller, &snapshot)
+            || (self.law.is_charged(mobile, self.tick)
+                && law::guarded(&self.config.guarded, snapshot.facet, snapshot.pos))
     }
 
-    /// Whether `mobile` can have guards called on it for as long as it stays in a guarded area:
-    /// a murderer or an aggressive creature there. Never inside the Labyrinth (RFC-0033 inv. 5).
-    pub(crate) fn always_callable(&self, mobile: &MobileSnapshot) -> bool {
+    /// Whether `caller` can call guards on `mobile` for as long as it stays in a guarded area:
+    /// someone it saw murder, or an aggressive creature, there. Never inside the Labyrinth (RFC-0033 inv. 5).
+    pub(crate) fn always_callable(&self, caller: Serial, mobile: &MobileSnapshot) -> bool {
         !law::is_labyrinth_facet(&self.world, mobile.facet)
             && law::guarded(&self.config.guarded, mobile.facet, mobile.pos)
-            && (law::is_murderer(&self.world, mobile.serial)
+            && (law::knows_murderer(&self.world, caller, mobile.serial)
                 || self
                     .world
                     .creature(mobile.serial)
@@ -173,19 +178,12 @@ impl ShardState {
             .world
             .mobiles_in_range(me.facet, me.pos, law::GUARD_CALL_RANGE)
             .into_iter()
-            .filter(|&mobile| self.guard_candidate(mobile))
+            .filter(|&mobile| self.guard_candidate(caller, mobile))
             .collect();
         for target in candidates {
             self.law.called(target);
             self.dispatch_guard(target).await;
-            let always = self
-                .world
-                .mobile_snapshot(target)
-                .is_ok_and(|snapshot| self.always_callable(&snapshot));
-            if !always {
-                self.tell_mobile(target, "Guards can no longer be called on you.")
-                    .await;
-            }
+            self.tell_guards_cannot_be_called(target).await;
         }
     }
 

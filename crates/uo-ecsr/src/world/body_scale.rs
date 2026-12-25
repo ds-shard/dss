@@ -4,6 +4,8 @@
 //! [`NarrowPassage`] regions live on non-wire entities (`SpawnSocial`) carrying `(InFacet, _)` so
 //! they persist in [`WorldSnapshot`] and never appear in `items_in_range`.
 
+use std::collections::BTreeSet;
+
 use flecs_ecs::prelude::*;
 use uo_types::{BODY_SCALE_DEFAULT, Facet, Point3D, Serial};
 
@@ -83,12 +85,39 @@ impl EcsrWorld {
         passage: NarrowPassage,
     ) -> Result<Serial, EcsrError> {
         let facet_entity =
-            self.facet_entity(facet, Point3D::new(passage.max_x, passage.max_y, 0))?;
+            self.facet_entity(facet, Point3D::new(passage.0.max_x, passage.0.max_y, 0))?;
         let serial = self.serials.alloc_social()?;
         let id = self.spawn_social_entity(serial, None);
         self.set_component(serial, id, SnapshotComponent::NarrowPassage(passage));
         self.relate(serial, id, RelationKind::InFacet, facet_entity);
         Ok(serial)
+    }
+
+    /// Makes `passages` all the [`NarrowPassage`] regions of `facet`. Those it has already stay
+    /// as they are, the others go.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if one lies off the facet, before anything changes, or if the social
+    /// serial space is full.
+    pub fn set_narrow_passages(
+        &mut self,
+        facet: Facet,
+        passages: &[NarrowPassage],
+    ) -> Result<(), EcsrError> {
+        let mut wanted: BTreeSet<NarrowPassage> = passages.iter().copied().collect();
+        for passage in &wanted {
+            self.facet_entity(facet, Point3D::new(passage.0.max_x, passage.0.max_y, 0))?;
+        }
+        for (serial, on, passage) in self.narrow_passages() {
+            if on == facet && !wanted.remove(&passage) {
+                self.remove_narrow_passage(serial)?;
+            }
+        }
+        for passage in wanted {
+            self.mark_narrow_passage(facet, passage)?;
+        }
+        Ok(())
     }
 
     /// Removes a previously registered [`NarrowPassage`] region.
@@ -110,7 +139,7 @@ const _: () = assert!(BodyScale::DEFAULT.0 == BODY_SCALE_DEFAULT);
 mod tests {
     use uo_types::{
         BODY_SCALE_DEFAULT, BODY_SCALE_GIANT_THRESHOLD, BODY_SCALE_MAX, BODY_SCALE_MIN,
-        BODY_SCALE_TINY_THRESHOLD, Direction, Facet, Point3D,
+        BODY_SCALE_TINY_THRESHOLD, Direction, Facet, Point3D, SizeCategory,
     };
 
     use super::*;
@@ -124,13 +153,13 @@ mod tests {
         assert_eq!(BodyScale::new(999).pct(), BODY_SCALE_MAX);
 
         let tiny = BodyScale::new(BODY_SCALE_TINY_THRESHOLD - 1);
-        assert!(tiny.is_tiny());
+        assert_eq!(tiny.category(), SizeCategory::Tiny);
         assert!(!tiny.is_giant());
         assert_eq!(tiny.melee_reach(), 1);
         assert_eq!(tiny.noise_multiplier_bps(), 7_400);
 
         let normal = BodyScale::new(BODY_SCALE_DEFAULT);
-        assert!(!normal.is_tiny());
+        assert_eq!(normal.category(), SizeCategory::Medium);
         assert!(!normal.is_giant());
         assert_eq!(normal.melee_reach(), 1);
         assert_eq!(normal.noise_multiplier_bps(), 10_000);
@@ -141,7 +170,7 @@ mod tests {
 
         let giant = BodyScale::new(BODY_SCALE_GIANT_THRESHOLD + 1);
         assert!(giant.is_giant());
-        assert!(!giant.is_tiny());
+        assert_eq!(giant.category(), SizeCategory::Giant);
         assert_eq!(giant.melee_reach(), 2);
         assert_eq!(giant.noise_multiplier_bps(), 13_600);
     }
@@ -182,12 +211,60 @@ mod tests {
             .expect("135 passes");
         assert_eq!(after.pos, Point3D::new(101, 100, 0));
 
+        // Whoever grows inside one can still walk on, and out.
+        world.set_body_scale(m, 200).expect("grown inside");
+        let out = world.move_mobile(m, Direction::East, false);
+        assert_eq!(out.expect("walks on").pos, Point3D::new(102, 100, 0));
+        world
+            .set_mobile_position(m, Facet::Felucca, Point3D::new(101, 100, 0))
+            .expect("back");
+
         // Tiny (<75) passes deeper into the narrow passage.
         world.set_body_scale(m, 70).expect("set tiny");
         let after_tiny = world
             .move_mobile(m, Direction::East, false)
             .expect("tiny passes");
         assert_eq!(after_tiny.pos, Point3D::new(102, 100, 0));
+    }
+
+    #[test]
+    fn the_narrow_passages_of_a_facet_are_set_at_once() {
+        let mut world = EcsrWorld::new();
+        let (old, kept, new) = (
+            NarrowPassage::tile(10, 10),
+            NarrowPassage::rect(20, 20, 21, 30),
+            NarrowPassage::rect(40, 40, 60, 40),
+        );
+        let elsewhere = world.mark_narrow_passage(Facet::Felucca, old);
+        let elsewhere = elsewhere.expect("on another facet");
+        world
+            .set_narrow_passages(Facet::Trammel, &[old, kept])
+            .expect("the first floor's");
+        let of = |world: &EcsrWorld, passage| {
+            let all = world.narrow_passages().into_iter();
+            let mut on = all.filter(|&(_, facet, at)| (facet, at) == (Facet::Trammel, passage));
+            on.next().map(|(serial, ..)| serial)
+        };
+        let before = of(&world, kept);
+        assert!(before.is_some() && of(&world, old).is_some());
+
+        world
+            .set_narrow_passages(Facet::Trammel, &[new, kept, kept])
+            .expect("the next floor's");
+        assert_eq!(of(&world, kept), before, "one there already stays");
+        assert!(of(&world, new).is_some());
+        assert_eq!(of(&world, old), None);
+        assert_eq!(world.narrow_passages().len(), 3);
+        assert!(world.contains(elsewhere), "the other facet keeps its own");
+
+        let off = NarrowPassage::tile(u16::MAX, 0);
+        assert!(
+            world
+                .set_narrow_passages(Facet::Trammel, &[off, old])
+                .is_err()
+        );
+        assert_eq!(of(&world, kept), before, "nothing changed");
+        assert_eq!(of(&world, old), None);
     }
 
     #[test]

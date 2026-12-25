@@ -25,6 +25,7 @@ use uo_types::{Facet, Point3D, Serial};
 
 use crate::creatures::{self, Step};
 use crate::targeting::{Picked, Purpose};
+use crate::threat::threat_of;
 use crate::{combat, state::ShardState};
 
 /// How near, in tiles, a pet stays to the one it follows.
@@ -51,8 +52,8 @@ fn leader(order: PetOrder, master: Serial) -> Option<Serial> {
     }
 }
 
-/// The attacks guarding pets start: each guarding pet that is not fighting turns on the
-/// first mobile, by serial, within [`GUARD_RANGE`] that fights its master. By ascending pet.
+/// The attacks guarding pets start: each guarding pet that is not fighting turns on the most
+/// dangerous mobile (RFC-0051) within [`GUARD_RANGE`] that fights its master. By ascending pet.
 pub(crate) fn guard_attacks(world: &EcsrWorld) -> Vec<(Serial, Serial)> {
     let mut attacks = Vec::new();
     for (pet, master) in world.pets() {
@@ -67,14 +68,15 @@ pub(crate) fn guard_attacks(world: &EcsrWorld) -> Vec<(Serial, Serial)> {
         let Ok(me) = world.mobile_snapshot(pet) else {
             continue;
         };
-        let mut near = world.mobiles_in_range(me.facet, me.pos, GUARD_RANGE);
-        near.sort_unstable();
-        let foe = near.into_iter().find(|&other| {
+        let near = world.mobiles_in_range(me.facet, me.pos, GUARD_RANGE);
+        let foes = near.into_iter().filter(|&other| {
             other != pet
                 && world.combatant(other) == Some(master)
                 && world.dead(other).is_none()
                 && world.vitals_of(other).is_ok_and(|vitals| vitals.hits > 0)
         });
+        // The lowest serial on a tie.
+        let foe = foes.max_by_key(|&foe| (threat_of(world, foe), std::cmp::Reverse(foe)));
         if let Some(foe) = foe {
             attacks.push((pet, foe));
         }
@@ -252,6 +254,25 @@ impl ShardState {
                 continue;
             }
             self.send_pet(&before, to_facet, to).await;
+        }
+    }
+
+    /// Every living pet of `master` that has nothing to stand on comes to its side: no order
+    /// would reach it, and it could not take a step ([`Self::over_nothing`]).
+    pub(crate) async fn pull_out_pets(&mut self, master: Serial) {
+        let Ok(now) = self.world.mobile_snapshot(master) else {
+            return;
+        };
+        for pet in self.world.pets_of(master) {
+            if self.world.put_away(pet)
+                || self.world.dead(pet).is_some()
+                || self.over_nothing(pet).is_none()
+            {
+                continue;
+            }
+            if let Ok(before) = self.world.mobile_snapshot(pet) {
+                self.send_pet(&before, now.facet, now.pos).await;
+            }
         }
     }
 

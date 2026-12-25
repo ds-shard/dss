@@ -4,18 +4,20 @@
 use std::collections::BTreeSet;
 
 use tracing::{debug, warn};
-use uo_ecsr::GameCommand;
+use uo_ecsr::{EcsrError, GameCommand};
 use uo_net::SessionId;
 use uo_protocol::ServerPacket;
 use uo_types::{Direction, Facet, MoveSequence, Point3D, Serial};
 
 use crate::physical_verbs::in_sight;
 use crate::state::ShardState;
-use crate::{creatures, moongates, teleporters, weight};
+use crate::{creatures, weight};
 
 /// What a player who carries too much and has no stamina left reads (ModernUO cliloc 500109).
 pub(crate) const TOO_HEAVY_TO_MOVE: &str =
     "You are too fatigued to move, because you are carrying too much weight!";
+/// What a giant before a narrow passage reads (RFC-0041 §1).
+pub(crate) const TOO_BIG_TO_PASS: &str = "You are too big to pass through here.";
 
 impl ShardState {
     pub(crate) async fn handle_move_request(
@@ -82,6 +84,13 @@ impl ShardState {
         });
         if moved.is_err() {
             self.reject_move(session, serial, sequence).await;
+            if let Err(EcsrError::NarrowPassageBlocked(_)) =
+                self.world.step_target(serial, direction)
+                && let Some(state) = self.sessions.get_mut(&session)
+                && !std::mem::replace(&mut state.told_too_big, true)
+            {
+                self.system_message(session, TOO_BIG_TO_PASS).await;
+            }
             return;
         }
         if let Some(stam) = tire
@@ -97,7 +106,9 @@ impl ShardState {
 
         match self.world.mobile_snapshot(serial) {
             Ok(snapshot) => {
-                self.sessions.entry(session).or_default().expected_move_seq = expected.next();
+                let state = self.sessions.entry(session).or_default();
+                state.expected_move_seq = expected.next();
+                state.told_too_big = false;
 
                 self.send_packet(
                     session,
@@ -116,19 +127,6 @@ impl ShardState {
                 {
                     return;
                 }
-                if self.is_britannia()
-                    && let Some(teleporter) = teleporters::at(snapshot.facet, snapshot.pos)
-                {
-                    self.take_teleporter(
-                        session,
-                        serial,
-                        teleporter,
-                        &in_view_before,
-                        &items_before,
-                    )
-                    .await;
-                    return;
-                }
                 self.announce_move(serial, &in_view_before).await;
                 if pos_before.map(|(_, pos)| pos) != Some(snapshot.pos) {
                     self.step_is_heard(serial, running);
@@ -145,11 +143,7 @@ impl ShardState {
                     self.warn_murderer_entering(serial, before, &snapshot).await;
                 }
                 self.send_light(session, &snapshot).await;
-                self.send_music(session, &snapshot).await;
                 self.resurrect_near_ankh(serial).await;
-                if let Some(gate) = moongates::at(snapshot.facet, snapshot.pos) {
-                    self.open_moongate(session, gate).await;
-                }
             }
             Err(err) => {
                 warn!(?session, %serial, %err, "mobile_snapshot failed after move");
@@ -157,41 +151,8 @@ impl ShardState {
         }
     }
 
-    /// Moves a player at once to `to` on `facet`, as a teleporter or a moongate does (RFC-0024
-    /// §5, §6): the move is logged as a [`GameCommand::Teleport`], the client is told where it
-    /// now stands (`0x20`, after `0xBF` 8 when the facet changed), and the world around it, its
-    /// light, music and weather are brought up to date as for any move: an open bank box far behind
-    /// closes, and a murderer arriving in a guarded town is warned. `in_view_before` and
-    /// `items_before` are what it saw before. Whether it moved.
-    pub(crate) async fn move_player(
-        &mut self,
-        session: SessionId,
-        serial: Serial,
-        facet: Facet,
-        to: Point3D,
-        in_view_before: &BTreeSet<Serial>,
-        items_before: &BTreeSet<Serial>,
-    ) -> bool {
-        let from = self
-            .world
-            .mobile_snapshot(serial)
-            .map(|s| (s.facet, s.pos))
-            .ok();
-        if let Err(err) = self.apply_command(GameCommand::Teleport {
-            mobile: serial,
-            facet,
-            to,
-        }) {
-            warn!(?session, %serial, ?err, "teleport refused");
-            return false;
-        }
-        self.show_arrival(session, serial, from, in_view_before, items_before)
-            .await
-    }
-
     /// Shows `serial`'s player and everyone around where a command just moved it from `from`:
-    /// the map change, the player redrawn, the mobiles and items in view, light, music and
-    /// weather. `in_view_before` and `items_before` are from before the move. A client forgets
+    /// the map change, the player redrawn, the mobiles and items in view, light and weather. `in_view_before` and `items_before` are from before the move. A client forgets
     /// every mobile and every item on the ground when its map changes: whoever came along from
     /// the same view is new to it, and it needs no word of the items left behind.
     pub(crate) async fn show_arrival(
@@ -240,7 +201,6 @@ impl ShardState {
             self.warn_murderer_entering(serial, before, &snapshot).await;
         }
         self.send_light(session, &snapshot).await;
-        self.send_music(session, &snapshot).await;
         self.send_weather(session, &snapshot).await;
         self.resurrect_near_ankh(serial).await;
         true

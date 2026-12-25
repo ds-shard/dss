@@ -24,14 +24,16 @@ use uo_types::Serial;
 use crate::creatures::mix;
 use crate::gains::ODDS;
 
-/// Zero-based id of Healing, the skill that bandages people.
-pub(crate) const HEALING: u8 = 17;
-/// Zero-based id of Anatomy, which adds to a bandage's heal on people.
-pub(crate) const ANATOMY: u8 = crate::gains::ANATOMY;
-/// Zero-based id of Veterinary, the skill that bandages animals and monsters.
-pub(crate) const VETERINARY: u8 = 39;
-/// Zero-based id of Animal Lore, which adds to a bandage's heal on animals and monsters.
-pub(crate) const ANIMAL_LORE: u8 = 2;
+/// Catalog id of `primeiros_socorros`, the skill that bandages people (RFC-0046).
+pub(crate) const HEALING: u16 = uo_types::skill_ids::PRIMEIROS_SOCORROS;
+/// Catalog id of `diagnostico_medico`, Anatomy's stand-in, which adds to a bandage's heal on
+/// people.
+pub(crate) const ANATOMY: u16 = uo_types::skill_ids::DIAGNOSTICO_MEDICO;
+/// Catalog id of `veterinaria`, the skill that bandages animals and monsters.
+pub(crate) const VETERINARY: u16 = uo_types::skill_ids::VETERINARIA;
+/// Catalog id of `bestiario_feras`, Animal Lore's stand-in, which adds to a bandage's heal on
+/// animals and monsters.
+pub(crate) const ANIMAL_LORE: u16 = uo_types::skill_ids::BESTIARIO_FERAS;
 /// How far, in tiles, the patient may be from the healer, when it starts and when it ends.
 pub(crate) const BANDAGE_RANGE: u16 = 1;
 /// Simulation ticks in a tenth of a second (20 ticks a second).

@@ -14,6 +14,8 @@
 //!   name that matches no variant is an error.
 //! * Serials inside JSON are written exactly as [`Serial`] displays them (`"0x40000001"`).
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uo_ecsr::{
     Amount, AuthoritySeal, Body, ChronicleEntry, ClaimRecord, Collective, CollectiveRole, Creature,
@@ -22,7 +24,7 @@ use uo_ecsr::{
     MirrorPhase, Murders, Name, PetOrder, PlayerCharacter, Position, SkillValue, Skills,
     SnapshotComponent, StatLocks, Stats, Temper, TerrainMark, Vitals, WarMode, Weight,
 };
-use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, SKILL_COUNT, Serial, SkillLock};
+use uo_types::{Direction, Facet, Layer, Notoriety, Point3D, Serial, SkillLock, skill_ids};
 
 use crate::error::DbError;
 
@@ -33,11 +35,12 @@ mod explorers;
 mod labyrinth;
 mod mirror;
 mod relations;
+mod tales;
 
-use body_scale::{BodyScaleJson, NarrowPassageJson};
-use conditions::{HungerJson, MiasmaProtectionJson, PoisonedJson, WildNameJson};
-pub(crate) use essences::EssencePropsJson;
+use body_scale::{BodyScaleJson, NarrowPassageJson, OpeningJson, SpaceJson};
+use conditions::{BarrierJson, HungerJson, MiasmaProtectionJson, PoisonedJson, WildNameJson};
 use essences::{EssenceDropJson, FragmentStoneJson, MagicStoneJson};
+pub(crate) use essences::{EssencePropsJson, essence_color_from_name, essence_color_name};
 use explorers::{
     DownedJson, EpitaphJson, ExecuteCooldownJson, ExplorerProgressJson, PermadeadJson,
 };
@@ -48,6 +51,7 @@ pub(crate) use relations::{
     decode_relation_data, decode_relation_payload_text, encode_relation_data,
     encode_relation_payload_text,
 };
+use tales::TaleJson;
 
 /// Defines both directions of a `uo-types` enum's storage names.
 ///
@@ -355,21 +359,39 @@ struct WarModeJson {
     notoriety: String,
 }
 
-/// `{"skills": [{"skill": 1, "base": 500, "lock": "Up"}]}`: only the skills that differ from
-/// `0.0` and `Up`, by ascending zero-based id; every skill left out is `0.0` and `Up`.
+/// `{"skills": [{"id": 15, "base": 500, "lock": "Up"}]}`: only the skills that differ from
+/// `0.0` and `Up`, by ascending catalog id (RFC-0046); every skill left out is `0.0` and `Up`.
+/// A snapshot of the 58-skill era names each entry by its old `"skill"` id; those load as
+/// nothing, since the owner chose to start every character's skills at zero (2026-12-24).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SkillsJson {
     skills: Vec<SkillEntryJson>,
 }
 
-/// One entry of [`SkillsJson`].
+/// One entry of [`SkillsJson`]. `peak_base` and `last_used_tick` are omitted when `0` so
+/// legacy RFC-0015 rows stay compact and decode identically.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SkillEntryJson {
-    skill: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    skill: Option<u16>,
     base: u16,
     lock: String,
+    #[serde(default, skip_serializing_if = "is_zero_u16")]
+    peak_base: u16,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    last_used_tick: u64,
+}
+
+const fn is_zero_u16(value: &u16) -> bool {
+    *value == 0
+}
+
+const fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
 }
 
 /// `{"kind": "guild", "cohesion": 100, "wealth": 500, "reputation": 250, "threat": 0, "morale": 150, "member_count": 12}`
@@ -1156,14 +1178,15 @@ impl ComponentJson for SkillsJson {
 
     fn from_domain(value: &Skills) -> Self {
         let skills = value
-            .0
             .iter()
-            .zip(0u8..)
-            .filter(|(entry, _)| **entry != SkillValue::default())
-            .map(|(entry, skill)| SkillEntryJson {
-                skill,
+            .filter(|(_, entry)| !entry.is_default())
+            .map(|(skill, entry)| SkillEntryJson {
+                id: Some(skill),
+                skill: None,
                 base: entry.base,
                 lock: skill_lock_name(entry.lock).to_string(),
+                peak_base: entry.peak_base,
+                last_used_tick: entry.last_used_tick,
             })
             .collect();
         Self { skills }
@@ -1171,28 +1194,44 @@ impl ComponentJson for SkillsJson {
 
     fn into_domain(self, context: &str) -> Result<Skills, DbError> {
         let mut skills = Skills::default();
-        let mut seen = [false; SKILL_COUNT];
+        let mut seen = BTreeSet::new();
         for entry in self.skills {
-            let index = usize::from(entry.skill);
-            let Some(seen) = seen.get_mut(index) else {
-                return Err(DbError::invalid(
-                    context,
-                    format_args!("unknown skill {}", entry.skill),
-                ));
-            };
-            if std::mem::replace(seen, true) {
-                return Err(DbError::invalid(
-                    context,
-                    format_args!("skill {} listed twice", entry.skill),
-                ));
-            }
             let lock = skill_lock_from_name(&entry.lock).ok_or_else(|| {
                 DbError::invalid(context, format_args!("unknown skill lock {:?}", entry.lock))
             })?;
-            skills.0[index] = SkillValue {
-                base: entry.base,
-                lock,
+            let skill = match (entry.id, entry.skill) {
+                (Some(id), None) if id < skill_ids::CATALOG_LEN => id,
+                (Some(id), None) => {
+                    return Err(DbError::invalid(
+                        context,
+                        format_args!("unknown skill {id}"),
+                    ));
+                }
+                // A skill saved before catalog ids, by its classic id (RFC-0015, or the sparse
+                // map of #358), starts at zero (RFC-0046).
+                (None, Some(_)) => continue,
+                _ => {
+                    return Err(DbError::invalid(
+                        context,
+                        "a skill is named by \"id\" or by \"skill\", and by only one",
+                    ));
+                }
             };
+            if !seen.insert(skill) {
+                return Err(DbError::invalid(
+                    context,
+                    format_args!("skill {skill} listed twice"),
+                ));
+            }
+            skills.set(
+                skill,
+                SkillValue {
+                    base: entry.base,
+                    lock,
+                    peak_base: entry.peak_base,
+                    last_used_tick: entry.last_used_tick,
+                },
+            );
         }
         Ok(skills)
     }
@@ -1307,6 +1346,7 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::WildName(value) => encode::<WildNameJson>(value),
         SnapshotComponent::Poisoned(value) => encode::<PoisonedJson>(value),
         SnapshotComponent::MiasmaProtection(v) => encode::<MiasmaProtectionJson>(v),
+        SnapshotComponent::Barrier(v) => encode::<BarrierJson>(v),
         SnapshotComponent::ExplorerProgress(v) => encode::<ExplorerProgressJson>(v),
         SnapshotComponent::Downed(v) => encode::<DownedJson>(v),
         SnapshotComponent::Permadead(v) => encode::<PermadeadJson>(v),
@@ -1322,6 +1362,9 @@ pub(crate) fn encode_component(component: &SnapshotComponent) -> Result<String, 
         SnapshotComponent::FragmentStone(v) => encode::<FragmentStoneJson>(v),
         SnapshotComponent::BodyScale(v) => encode::<BodyScaleJson>(v),
         SnapshotComponent::NarrowPassage(v) => encode::<NarrowPassageJson>(v),
+        SnapshotComponent::Space(v) => encode::<SpaceJson>(v),
+        SnapshotComponent::Opening(v) => encode::<OpeningJson>(v),
+        SnapshotComponent::Tale(v) => encode::<TaleJson>(v),
     }
 }
 
@@ -1385,6 +1428,10 @@ pub(crate) fn decode_component(
         "PetOrder" => decode::<PetOrderJson>(json, context).map(SnapshotComponent::PetOrder),
         "WildName" => decode::<WildNameJson>(json, context).map(SnapshotComponent::WildName),
         "Poisoned" => decode::<PoisonedJson>(json, context).map(SnapshotComponent::Poisoned),
+        "Barrier" => decode::<BarrierJson>(json, context).map(SnapshotComponent::Barrier),
+        "Space" => decode::<SpaceJson>(json, context).map(SnapshotComponent::Space),
+        "Opening" => decode::<OpeningJson>(json, context).map(SnapshotComponent::Opening),
+        "Tale" => decode::<TaleJson>(json, context).map(SnapshotComponent::Tale),
         "MiasmaProtection" => {
             decode::<MiasmaProtectionJson>(json, context).map(SnapshotComponent::MiasmaProtection)
         }
@@ -1506,446 +1553,4 @@ fn reject_duplicate_types(components: &[SnapshotComponent], context: &str) -> Re
 
 #[cfg(test)]
 #[allow(clippy::expect_used)]
-mod tests {
-    use super::*;
-    use SnapshotComponent::{
-        Body as BodyComponent, EquipSlot as EquipSlotComponent, Facing as FacingComponent,
-        Hue as HueComponent, LiftOrigin as LiftOriginComponent,
-        MirrorSpirit as MirrorSpiritComponent, Name as NameComponent,
-        Position as PositionComponent, Stats as StatsComponent, Vitals as VitalsComponent,
-        WarMode as WarModeComponent, Weight as WeightComponent,
-    };
-    use uo_ecsr::MirrorSpirit;
-
-    /// One sample per way a component can be stored, paired with the exact JSON text it must
-    /// keep producing: the stored format must never drift for an existing database.
-    ///
-    /// Add a sample for every new variant or enum name.
-    fn samples() -> Vec<(SnapshotComponent, &'static str)> {
-        let mut out = vec![
-            (
-                NameComponent(Name("Aldric".to_string())),
-                r#"{"name":"Aldric"}"#,
-            ),
-            (
-                PositionComponent(Position(Point3D::new(1495, 1629, -128))),
-                r#"{"x":1495,"y":1629,"z":-128}"#,
-            ),
-            (
-                FacingComponent(Facing {
-                    direction: Direction::Left,
-                    running: true,
-                }),
-                r#"{"direction":"Left","running":true}"#,
-            ),
-            (BodyComponent(Body(400)), r#"{"body":400}"#),
-            (HueComponent(Hue(1002)), r#"{"hue":1002}"#),
-            (
-                EquipSlotComponent(EquipSlot(Layer::Bank)),
-                r#"{"layer":"Bank"}"#,
-            ),
-            (WeightComponent(Weight(7)), r#"{"weight":7}"#),
-            (
-                SnapshotComponent::Murders(Murders { count: 5 }),
-                r#"{"count":5}"#,
-            ),
-            (
-                StatsComponent(Stats {
-                    str_val: 60,
-                    dex_val: 50,
-                    int_val: 40,
-                }),
-                r#"{"str":60,"dex":50,"int":40}"#,
-            ),
-            (
-                VitalsComponent(Vitals {
-                    hits: 1,
-                    hits_max: 2,
-                    stam: 3,
-                    stam_max: 4,
-                    mana: 5,
-                    mana_max: 6,
-                }),
-                r#"{"hits":1,"hits_max":2,"stam":3,"stam_max":4,"mana":5,"mana_max":6}"#,
-            ),
-            (
-                WarModeComponent(WarMode {
-                    active: true,
-                    notoriety: Notoriety::Criminal,
-                }),
-                r#"{"active":true,"notoriety":"Criminal"}"#,
-            ),
-            (
-                LiftOriginComponent(LiftOrigin::Ground {
-                    pos: Point3D::new(1, 2, 3),
-                }),
-                r#"{"Ground":{"pos":{"x":1,"y":2,"z":3}}}"#,
-            ),
-            (
-                LiftOriginComponent(LiftOrigin::Container {
-                    container: Serial::new(0x4000_0001),
-                }),
-                r#"{"Container":{"container":"0x40000001"}}"#,
-            ),
-            (
-                LiftOriginComponent(LiftOrigin::Equipped {
-                    mobile: Serial::new(0x0000_0002),
-                    layer: Layer::OneHanded,
-                }),
-                r#"{"Equipped":{"mobile":"0x00000002","layer":"OneHanded"}}"#,
-            ),
-            (
-                MirrorSpiritComponent(MirrorSpirit {
-                    resonance: 420,
-                    phase: MirrorPhase::Resonant,
-                    material_facet: Facet::Felucca,
-                    mirror_facet: Facet::Malas,
-                    phase_hue: 1170,
-                    anchor_strength: 800,
-                }),
-                r#"{"resonance":420,"phase":"Resonant","material_facet":"Felucca","mirror_facet":"Malas","phase_hue":1170,"anchor_strength":800}"#,
-            ),
-            (
-                SnapshotComponent::MaterialProps(MaterialProps {
-                    flammability: 900,
-                    conductivity: 10,
-                    brittleness: 400,
-                    buoyancy: 750,
-                    porosity: 850,
-                    thermal_resistance: 50,
-                    max_integrity: 30,
-                }),
-                r#"{"flammability":900,"conductivity":10,"brittleness":400,"buoyancy":750,"porosity":850,"thermal_resistance":50,"max_integrity":30}"#,
-            ),
-            (
-                SnapshotComponent::MaterialState(MaterialState {
-                    temperature: 120,
-                    wetness: 400,
-                    integrity: 25,
-                    ignited: true,
-                    contamination: 150,
-                }),
-                r#"{"temperature":120,"wetness":400,"integrity":25,"ignited":true,"contamination":150}"#,
-            ),
-            (
-                SnapshotComponent::TerrainMark(TerrainMark {
-                    mark_kind: MarkKind::Scorch,
-                    intensity: 600,
-                    created_tick: 12,
-                    decay_ticks: 0,
-                }),
-                r#"{"mark_kind":"Scorch","intensity":600,"created_tick":12,"decay_ticks":0}"#,
-            ),
-            (
-                SnapshotComponent::Collective(Collective {
-                    kind: "guild".to_string(),
-                    cohesion: 250,
-                    wealth: 1500,
-                    reputation: -50,
-                    threat: 100,
-                    morale: 175,
-                    member_count: 8,
-                }),
-                r#"{"kind":"guild","cohesion":250,"wealth":1500,"reputation":-50,"threat":100,"morale":175,"member_count":8}"#,
-            ),
-            (
-                SnapshotComponent::Crisis(Crisis {
-                    stage: CrisisStage::Escalation,
-                    intensity: 650,
-                    center: Point3D::new(1500, 1620, 0),
-                    radius: 24,
-                }),
-                r#"{"stage":"escalation","intensity":650,"center":{"x":1500,"y":1620,"z":0},"radius":24}"#,
-            ),
-            (
-                SnapshotComponent::Mind(Mind {
-                    tier: MindTier::Prominent,
-                    plan_due_tick: 120,
-                    last_wake_tick: 100,
-                    budget_remaining: 20,
-                    renown: 50,
-                }),
-                r#"{"tier":"prominent","plan_due_tick":120,"last_wake_tick":100,"budget_remaining":20,"renown":50}"#,
-            ),
-            (
-                SnapshotComponent::ChronicleEntry(ChronicleEntry {
-                    title: "Chronicle of Britain".to_string(),
-                    body: "The militia rallied.".to_string(),
-                    recorded_tick: 42,
-                    source_op_id: 15,
-                }),
-                r#"{"title":"Chronicle of Britain","body":"The militia rallied.","recorded_tick":42,"source_op_id":15}"#,
-            ),
-            (
-                SnapshotComponent::ClaimRecord(ClaimRecord {
-                    subject: Serial::new(0x0000_0003),
-                    beneficiary: Serial::new(0x0000_0001),
-                    obligation_amount: 500,
-                    claim_label: "Debt IOU".to_string(),
-                    revoked: false,
-                }),
-                r#"{"subject":"0x00000003","beneficiary":"0x00000001","obligation_amount":500,"claim_label":"Debt IOU","revoked":false}"#,
-            ),
-            (
-                SnapshotComponent::AuthoritySeal(AuthoritySeal {
-                    issuer: Serial::new(0x0000_0001),
-                    intact: true,
-                    forged_quality: None,
-                }),
-                r#"{"issuer":"0x00000001","intact":true}"#,
-            ),
-            (
-                SnapshotComponent::AuthoritySeal(AuthoritySeal {
-                    issuer: Serial::new(0x0000_0001),
-                    intact: false,
-                    forged_quality: Some(650),
-                }),
-                r#"{"issuer":"0x00000001","intact":false,"forged_quality":650}"#,
-            ),
-            (
-                SnapshotComponent::Hidden(Hidden { stealth_steps: 4 }),
-                r#"{"stealth_steps":4}"#,
-            ),
-            (
-                SnapshotComponent::PetOrder(PetOrder::Follow(Serial::new(0x0000_0001))),
-                r#"{"order":"follow","target":"0x00000001"}"#,
-            ),
-            (
-                SnapshotComponent::PetOrder(PetOrder::Stay),
-                r#"{"order":"stay"}"#,
-            ),
-        ];
-        out.extend(conditions::samples());
-        out.extend(explorers::samples());
-        out.extend(labyrinth::samples());
-        out.extend(essences::samples());
-        out.extend(body_scale::samples());
-        out
-    }
-
-    #[test]
-    fn every_component_variant_keeps_its_pinned_json_shape() {
-        let mut variants = std::collections::BTreeSet::new();
-        for (component, json) in samples() {
-            variants.insert(component.type_name());
-            let context = format!("component {} of entity 0x00000001", component.type_name());
-
-            assert_eq!(
-                encode_component(&component).expect("encoding cannot fail"),
-                json
-            );
-            assert_eq!(
-                decode_component(component.type_name(), json, &context).expect("every key decodes"),
-                component
-            );
-        }
-        assert_eq!(
-            variants,
-            [
-                "AuthoritySeal",
-                "Body",
-                "BodyScale",
-                "ChronicleEntry",
-                "Collective",
-                "Crisis",
-                "ClaimRecord",
-                "EquipSlot",
-                "Facing",
-                "Hue",
-                "Hunger",
-                "Hidden",
-                "LiftOrigin",
-                "MaterialProps",
-                "MaterialState",
-                "Mind",
-                "MirrorSpirit",
-                "Murders",
-                "Name",
-                "NarrowPassage",
-                "PetOrder",
-                "WildName",
-                "Poisoned",
-                "MiasmaProtection",
-                "Position",
-                "ExplorerProgress",
-                "Downed",
-                "Permadead",
-                "Epitaph",
-                "ExecuteCooldown",
-                "LabyrinthCycle",
-                "PortalGate",
-                "FloorRule",
-                "CycleEntry",
-                "EssenceProps",
-                "EssenceDrop",
-                "MagicStone",
-                "FragmentStone",
-                "Stats",
-                "TerrainMark",
-                "Vitals",
-                "WarMode",
-                "Weight",
-            ]
-            .into_iter()
-            .collect(),
-            "a component variant was added without a pinned sample"
-        );
-    }
-
-    #[test]
-    fn a_prefab_component_list_keeps_its_pinned_json_shape() {
-        let components = vec![
-            BodyComponent(Body(0x0F61)),
-            WeightComponent(Weight(7)),
-            HueComponent(Hue(0)),
-            NameComponent(Name("Sword".to_string())),
-        ];
-        assert_eq!(
-            encode_components(&components, "prefab \"Sword\"").expect("encoding cannot fail"),
-            r#"[{"type":"Body","data":{"body":3937}},{"type":"Weight","data":{"weight":7}},{"type":"Hue","data":{"hue":0}},{"type":"Name","data":{"name":"Sword"}}]"#
-        );
-        // Whatever order the list is stored in, it loads back sorted by type name.
-        assert_eq!(
-            decode_components(
-                r#"[{"type":"Weight","data":{"weight":7}},{"type":"Body","data":{"body":3937}}]"#,
-                "prefab \"Sword\""
-            )
-            .expect("valid list"),
-            vec![BodyComponent(Body(0x0F61)), WeightComponent(Weight(7)),]
-        );
-        assert_eq!(
-            decode_components("[]", "prefab \"Empty\"").expect("an empty list is valid"),
-            Vec::new()
-        );
-    }
-
-    #[test]
-    fn every_enum_variant_has_a_distinct_storage_name() {
-        let directions = Direction::ALL;
-        let layers = [
-            Layer::OneHanded,
-            Layer::TwoHanded,
-            Layer::Shoes,
-            Layer::Pants,
-            Layer::Shirt,
-            Layer::Helm,
-            Layer::Gloves,
-            Layer::Ring,
-            Layer::Talisman,
-            Layer::Neck,
-            Layer::Hair,
-            Layer::Waist,
-            Layer::InnerTorso,
-            Layer::Bracelet,
-            Layer::FacialHair,
-            Layer::MiddleTorso,
-            Layer::Earrings,
-            Layer::Arms,
-            Layer::Cloak,
-            Layer::Backpack,
-            Layer::OuterTorso,
-            Layer::OuterLegs,
-            Layer::Mount,
-            Layer::Bank,
-        ];
-        let notorieties = [
-            Notoriety::Innocent,
-            Notoriety::Ally,
-            Notoriety::CanBeAttacked,
-            Notoriety::Criminal,
-            Notoriety::Enemy,
-            Notoriety::Murderer,
-            Notoriety::Invulnerable,
-        ];
-
-        let names: Vec<&str> = directions
-            .iter()
-            .map(|value| direction_name(*value))
-            .collect();
-        let distinct: std::collections::BTreeSet<&str> = names.iter().copied().collect();
-        assert_eq!(distinct.len(), directions.len(), "direction names collide");
-        for value in directions {
-            assert_eq!(direction_from_name(direction_name(value)), Some(value));
-        }
-
-        let names: Vec<&str> = layers.iter().map(|value| layer_name(*value)).collect();
-        let distinct: std::collections::BTreeSet<&str> = names.iter().copied().collect();
-        assert_eq!(distinct.len(), layers.len(), "layer names collide");
-        for value in layers {
-            assert_eq!(layer_from_name(layer_name(value)), Some(value));
-        }
-
-        let names: Vec<&str> = notorieties
-            .iter()
-            .map(|value| notoriety_name(*value))
-            .collect();
-        let distinct: std::collections::BTreeSet<&str> = names.iter().copied().collect();
-        assert_eq!(distinct.len(), notorieties.len(), "notoriety names collide");
-        for value in notorieties {
-            assert_eq!(notoriety_from_name(notoriety_name(value)), Some(value));
-        }
-    }
-
-    #[test]
-    fn names_and_component_types_this_build_does_not_know_are_errors() {
-        assert_eq!(direction_from_name("north"), None);
-        assert_eq!(direction_from_name(""), None);
-        assert_eq!(layer_from_name("1"), None);
-        assert_eq!(notoriety_from_name("Blue"), None);
-
-        let err = decode_component("Shield", "{}", "component Shield of entity 0x00000001")
-            .expect_err("an unknown component type is an error");
-        assert_eq!(
-            err.to_string(),
-            "invalid world snapshot: component Shield of entity 0x00000001: unknown component \
-             type \"Shield\""
-        );
-
-        let err = decode_component("Name", r#"{"name":"x","extra":1}"#, "ctx")
-            .expect_err("an unknown field is an error");
-        let message = err.to_string();
-        assert!(
-            message
-                .starts_with("invalid world snapshot: ctx: malformed JSON (unknown field `extra`"),
-            "{message}"
-        );
-
-        let err = decode_component("Position", "[1, 2, 3]", "ctx")
-            .expect_err("a positional sequence is not a stored component");
-        assert_eq!(
-            err.to_string(),
-            "invalid world snapshot: ctx: malformed JSON (expected an object)"
-        );
-
-        let err = parse_serial("0x1_0000_0000", "ctx").expect_err("serials must fit a u32");
-        assert!(
-            err.to_string()
-                .starts_with("invalid world snapshot: ctx: invalid serial"),
-            "{err}"
-        );
-        assert_eq!(
-            parse_serial("0x40000001", "ctx").expect("canonical form"),
-            Serial::new(0x4000_0001)
-        );
-        assert_eq!(parse_serial("1", "ctx").expect("no prefix"), Serial::new(1));
-
-        let err = decode_component(
-            "MirrorSpirit",
-            r#"{"resonance":1001,"phase":"Ruptured","material_facet":"Felucca","mirror_facet":"Malas","phase_hue":38,"anchor_strength":800}"#,
-            "ctx",
-        )
-        .expect_err("resonance above 1000 is rejected");
-        assert!(err.to_string().contains("exceeds 1000"), "{err}");
-
-        let err = decode_component(
-            "MirrorSpirit",
-            r#"{"resonance":420,"phase":"Latent","material_facet":"Felucca","mirror_facet":"Malas","phase_hue":1152,"anchor_strength":800}"#,
-            "ctx",
-        )
-        .expect_err("mismatched phase and resonance is rejected");
-        assert!(
-            err.to_string().contains("does not match resonance"),
-            "{err}"
-        );
-    }
-}
+mod tests;

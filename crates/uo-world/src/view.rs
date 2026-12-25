@@ -9,8 +9,8 @@ use uo_net::SessionId;
 use uo_protocol::{GroundItem, MobileItem, ServerPacket, WorldItemLayout};
 use uo_types::{Facet, Layer, MobileFlags, Notoriety, Point3D, Serial};
 
+use crate::DEFAULT_AOI_RANGE;
 use crate::state::ShardState;
-use crate::{DEFAULT_AOI_RANGE, doors, moongates};
 
 impl ShardState {
     /// Mobiles other than `snapshot`'s own within its view range, sorted by serial.
@@ -120,22 +120,11 @@ impl ShardState {
         }
     }
 
-    /// Items lying on the ground within `snapshot`'s view range, doors included (RFC-0024 §4),
-    /// sorted by serial.
+    /// Items lying on the ground within `snapshot`'s view range, sorted by serial.
     pub(crate) fn items_in_view(&self, snapshot: &MobileSnapshot) -> BTreeSet<Serial> {
         self.world
             .items_in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE)
             .into_iter()
-            .chain(
-                doors::in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE)
-                    .filter(|_| self.is_britannia())
-                    .map(doors::serial_of),
-            )
-            .chain(
-                moongates::in_range(snapshot.facet, snapshot.pos, DEFAULT_AOI_RANGE)
-                    .filter(|_| self.is_britannia())
-                    .map(moongates::Gate::serial),
-            )
             .collect()
     }
 
@@ -143,14 +132,6 @@ impl ShardState {
     /// layout, which every client the shard serves reads (from `7.0.18.0`, RFC-0036).
     pub(crate) async fn send_world_item(&mut self, session: SessionId, item: Serial) {
         self.filling.shown(session, item);
-        if let Some(door) = doors::index_of(item) {
-            self.send_door(session, door).await;
-            return;
-        }
-        if let Some(gate) = moongates::gate_of(item) {
-            self.send_moongate(session, gate).await;
-            return;
-        }
         let ground = match self.world.ground_item(item) {
             Ok(ground) => ground,
             Err(err) => {

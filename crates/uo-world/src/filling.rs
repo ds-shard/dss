@@ -11,7 +11,6 @@ use uo_protocol::ServerPacket;
 use uo_types::{Point3D, Serial};
 
 use crate::state::ShardState;
-use crate::{doors, moongates};
 
 /// Ground items one client is shown or relieved of in a tick; an item is one packet, a dressed
 /// corpse three. At 20 ticks a second plain items are some 60 KB/s, which a slow line still
@@ -247,12 +246,6 @@ impl ShardState {
 
     /// Where an item of [`Self::items_in_view`] lies.
     fn lies_at(&self, item: Serial) -> Option<Point3D> {
-        if let Some(door) = doors::index_of(item) {
-            return doors::DOORS.get(door).map(|door| door.at);
-        }
-        if let Some(gate) = moongates::gate_of(item) {
-            return gate.place().map(|(_, at)| at);
-        }
         self.world.ground_item(item).ok().map(|ground| ground.pos)
     }
 }

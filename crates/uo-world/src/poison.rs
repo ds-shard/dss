@@ -22,6 +22,7 @@ use uo_ecsr::{EcsrWorld, GameCommand, POISON_LEVEL_MAX};
 use uo_types::Serial;
 
 use crate::creatures::mix;
+use crate::death::Cause;
 use crate::law;
 use uo_ecsr::MobileSnapshot;
 use uo_net::SessionId;
@@ -333,7 +334,7 @@ impl ShardState {
                     felt,
                 } => {
                     if weighed && let Some(source) = source {
-                        self.harm(source, mobile).await;
+                        self.harm_by_poison(source, mobile).await;
                     }
                     self.poison_pulse(mobile, damage, source, felt).await;
                 }
@@ -383,6 +384,9 @@ impl ShardState {
         }) else {
             return;
         };
+        if let Some(source) = source {
+            self.wounded(mobile, source, damage);
+        }
         for side in std::iter::once(mobile).chain(source) {
             if let Some(&session) = self.serial_to_session.get(&side) {
                 self.send_packet(
@@ -396,7 +400,8 @@ impl ShardState {
             }
         }
         if let Some(corpse) = corpse {
-            self.fall(&victim, creature, corpse, ridden, source).await;
+            self.fall(&victim, creature, corpse, ridden, Cause::Poison(source))
+                .await;
             self.tell_if_dead_for_good(mobile).await;
             return;
         }
@@ -407,7 +412,7 @@ impl ShardState {
         self.announce_hits(&victim).await;
         self.slip_bandage(mobile).await;
         if damage > 0 {
-            self.interrupt_execution(mobile).await;
+            self.flinch(mobile).await;
         }
         if felt {
             self.announce_poison(&victim, level).await;

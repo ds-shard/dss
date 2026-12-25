@@ -1,6 +1,6 @@
 //! Experience, the bestiary and epitaphs (RFC-0033 §3.1, §6.3).
 
-use super::portals::{ANN, BOB, both_below, expel, plaza, progress, run, sent};
+use super::portals::{ANN, BOB, both_below, enters, expel, plaza, progress, run, sent};
 use super::*;
 use crate::command::CommandRules;
 use crate::floor1::FLOOR1_HOME;
@@ -57,7 +57,7 @@ async fn slays(state: &mut ShardState, killer: Serial, name: &str) -> Result<(),
 }
 
 /// Fells `mobile` until it is dead for good, by the hand of a creature called `name`.
-fn fells(state: &mut ShardState, mobile: Serial, name: &str) -> Result<(), String> {
+pub(super) fn fells(state: &mut ShardState, mobile: Serial, name: &str) -> Result<(), String> {
     let (facet, at) = state.world.entity_placement(mobile).ok_or("a place")?;
     let spawn = GameCommand::SpawnCreature {
         name: name.to_string(),
@@ -283,6 +283,85 @@ async fn the_castellan_and_a_tenth_kill_are_worth_experience() -> Result<(), Str
     let castellan = "the Bloody Castellan: grade 7, 600 hits, strikes for 18 to 30. Its essence \
                      is red. You have killed one.";
     assert!(page.contains(&castellan.to_string()), "{page:?}");
+    Ok(())
+}
+
+/// A kill counts, whole, for everyone who hurt the creature and is in the party of whoever struck
+/// last, and for nobody else (RFC-0033 §3.3). A pet may strike last for its master's party.
+#[tokio::test]
+async fn a_kill_counts_for_the_party_that_fought() -> Result<(), String> {
+    const CID: SessionId = SessionId(3);
+    const DAN: SessionId = SessionId(4);
+    let (mut state, mut rx, ann, bob) = plaza().await?;
+    let cid = enters(&mut state, CID, "Cid")?;
+    let dan = enters(&mut state, DAN, "Dan")?;
+    for (session, companion) in [(BOB, bob), (DAN, dan)] {
+        rescue::joins(&mut state, ann, session, companion).await;
+    }
+    let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
+    let raise = |state: &mut ShardState, name: &str| {
+        let spawn = GameCommand::SpawnCreature {
+            name: name.to_string(),
+            body: 0x0011,
+            hue: 0,
+            facet: floor,
+            at: FLOOR1_HOME,
+            home: FLOOR1_HOME,
+            range: 0,
+            temper: Temper::Calm,
+            stats: None,
+        };
+        run(state, spawn)?.ok_or_else(|| name.to_string())
+    };
+    let kills = |state: &ShardState, essence: &str| {
+        [ann, bob, cid, dan].map(|who| state.world.species_kills(who, essence).ok())
+    };
+    let xp = |state: &ShardState| {
+        [ann, bob, cid, dan].map(|who| state.world.explorer_progress(who).map(|p| p.xp).ok())
+    };
+
+    for mobile in [ann, bob, cid, dan] {
+        let to = FLOOR1_HOME;
+        let facet = floor;
+        run(&mut state, GameCommand::Teleport { mobile, facet, to })?;
+    }
+
+    // Ann and Cid wound it, Bob slays it, and Dan stands by.
+    let goblin = raise(&mut state, "a goblin")?;
+    sent(&mut rx);
+    for (who, damage) in [(ann, 3), (cid, 3), (bob, 10_000)] {
+        state.swing(who, goblin, 0, Some(damage)).await;
+    }
+    assert!(!state.world.contains(goblin));
+    let essence = "Essence_Goblin_Green";
+    assert_eq!(kills(&state, essence), [Some(1), Some(1), Some(0), Some(0)]);
+    assert_eq!(xp(&state), [Some(1), Some(1), Some(0), Some(0)]);
+    let learned = "You learn how a goblin fights and dies. (+1 experience)";
+    let heard = sent(&mut rx).into_iter().filter(|(_, packet)| {
+        matches!(packet, ServerPacket::UnicodeMessage { text, .. } if text == learned)
+    });
+    let heard: Vec<SessionId> = heard.map(|(to, _)| to).collect();
+    assert_eq!(heard, [ANN, BOB]);
+
+    // Dan's wolf strikes last: it is as if he had, but he did not lay a hand on it.
+    let wolf = raise(&mut state, "a wolf")?;
+    let tame = GameCommand::Tame {
+        tamer: dan,
+        creature: wolf,
+    };
+    run(&mut state, tame)?;
+    let ghoul = raise(&mut state, "a ghoul")?;
+    for (who, damage) in [(ann, 3), (cid, 3), (wolf, 10_000)] {
+        state.swing(who, ghoul, 0, Some(damage)).await;
+    }
+    assert_eq!(xp(&state), [Some(2), Some(1), Some(0), Some(0)]);
+
+    // Cid is on its own: those who only wounded it learn nothing.
+    let gnome = raise(&mut state, "a gnome")?;
+    for (who, damage) in [(ann, 3), (cid, 10_000)] {
+        state.swing(who, gnome, 0, Some(damage)).await;
+    }
+    assert_eq!(xp(&state), [Some(2), Some(1), Some(1), Some(0)]);
     Ok(())
 }
 

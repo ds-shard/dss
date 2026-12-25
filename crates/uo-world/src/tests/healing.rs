@@ -299,8 +299,8 @@ async fn a_bandage_cures_poison_with_enough_healing_and_anatomy() -> Result<(), 
     // 100.0 Healing and Anatomy always cure greater poison, which takes over the regular
     // one and starts its clock afresh.
     let mut skills = state.world.skills_of(medic).map_err(|e| e.to_string())?;
-    skills.0[usize::from(crate::healing::HEALING)].base = 1000;
-    skills.0[usize::from(crate::healing::ANATOMY)].base = 1000;
+    skills.set_base(crate::healing::HEALING, 1000);
+    skills.set_base(crate::healing::ANATOMY, 1000);
     state
         .world
         .set_skills(medic, skills)

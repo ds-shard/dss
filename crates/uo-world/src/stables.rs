@@ -3,7 +3,8 @@
 //! A player says "stable" near a stablemaster and picks one of its pets near them both: for
 //! [`STABLE_FEE`] magic stones the animal goes into the stable, off the land and out of its
 //! master's followers, until its master says "claim" (every pet it can lead) or "claim" and a name
-//! to any stablemaster. A pet's name is what its master types on its health bar (`0x75`).
+//! to the same stablemaster. Another one only says who has it. A pet's name is what its master
+//! types on its health bar (`0x75`).
 //!
 //! The words, the rules and the number of stalls are ModernUO's (`AnimalTrainer`); its price is
 //! 30 gold, and the plaza of Rafdonia takes magic stones. The price is provisional.
@@ -153,8 +154,8 @@ impl ShardState {
         "Very well, thy pet is stabled. Thou mayst recover it by saying 'claim' to me.".to_string()
     }
 
-    /// `master` takes back its stabled pets, or those answering to `named`, as many as it can
-    /// lead.
+    /// `master` takes back the pets it left with `keeper`, or those of them answering to `named`,
+    /// as many as it can lead. Of the ones left elsewhere, `keeper` says who has them.
     async fn claim_pets(&mut self, master: Serial, keeper: Serial, named: Option<&str>) {
         let stabled = self.world.stabled_pets_of(master);
         if stabled.is_empty() {
@@ -168,6 +169,7 @@ impl ShardState {
         let named = named.map(str::to_ascii_lowercase);
         let mut claimed = false;
         let mut found = false;
+        let mut elsewhere = Vec::new();
         for pet in stabled {
             let name = self.world.entity_name(pet).unwrap_or_default();
             if named
@@ -177,6 +179,10 @@ impl ShardState {
                 continue;
             }
             found = true;
+            if let Some(other) = self.kept_elsewhere(pet, keeper) {
+                elsewhere.push(format!("{name} is with {other}. Claim it there."));
+                continue;
+            }
             if self.world.followers_of(master).len() >= MAX_FOLLOWERS {
                 let left =
                     format!("{name} remained in the stables because you have too many followers.");
@@ -196,6 +202,9 @@ impl ShardState {
                 }
             }
         }
+        for whereabouts in elsewhere {
+            self.npc_say(keeper, &whereabouts).await;
+        }
         if claimed {
             self.npc_say(keeper, "Here you go... and good day to you!")
                 .await;
@@ -203,6 +212,15 @@ impl ShardState {
             self.npc_say(keeper, "I keep no animal of thine by that name.")
                 .await;
         }
+    }
+
+    /// The name of the stablemaster other than `keeper` who has `pet`. `None` too when whoever took
+    /// it in is a stablemaster no longer, as after a change of the shard's people: any other gives
+    /// it back then, or nobody ever would.
+    fn kept_elsewhere(&self, pet: Serial, keeper: Serial) -> Option<String> {
+        let other = self.world.stabled_by(pet).filter(|&by| by != keeper)?;
+        let post = npcs::rule_of(&self.world, &self.config.npcs, other)?;
+        (post.role == Some(NpcRole::Stablemaster)).then(|| post.name.clone())
     }
 
     /// `0x75`: the player typed a new name on a pet's health bar. Whoever sees the pet is sent
@@ -269,13 +287,7 @@ impl ShardState {
 
     /// How many animals `master` may leave in stables.
     fn stalls_of(&self, master: Serial) -> usize {
-        let skills = self.world.skills_of(master).ok();
-        let of = |skill| {
-            skills
-                .as_ref()
-                .and_then(|skills| skills.get(skill))
-                .map_or(0, |value| value.base)
-        };
+        let of = |skill| crate::gains::effective(&self.world, master, skill);
         stalls(
             of(taming::ANIMAL_TAMING),
             of(healing::ANIMAL_LORE),

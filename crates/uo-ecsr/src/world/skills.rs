@@ -2,19 +2,35 @@
 
 use super::*;
 
+/// Refuses an id past the catalog ([`uo_types::skill_ids::CATALOG_LEN`]).
+fn known(skill: u16) -> Result<(), EcsrError> {
+    if skill < uo_types::skill_ids::CATALOG_LEN {
+        Ok(())
+    } else {
+        Err(EcsrError::UnknownSkill(skill))
+    }
+}
+
 impl EcsrWorld {
     /// Sets a mobile's own [`Skills`], over its prefab's.
     ///
     /// # Errors
     ///
-    /// Returns an error if `mobile` is not a mobile in this world.
+    /// Returns an error if `mobile` is not a mobile in this world or a skill's id is past the
+    /// catalog.
     pub fn set_skills(&mut self, mobile: Serial, skills: Skills) -> Result<(), EcsrError> {
         let id = self.require_mobile(mobile)?;
+        if let Some((skill, _)) = skills
+            .iter()
+            .find(|&(skill, _)| skill >= uo_types::skill_ids::CATALOG_LEN)
+        {
+            return Err(EcsrError::UnknownSkill(skill));
+        }
         self.set_component(mobile, id, SnapshotComponent::Skills(Box::new(skills)));
         Ok(())
     }
 
-    /// Reads a mobile's [`Skills`]: its own, else its prefab's, else every skill at `0.0`.
+    /// Reads a mobile's [`Skills`]: its own, else its prefab's, else empty (every skill at `0.0`).
     ///
     /// # Errors
     ///
@@ -22,52 +38,98 @@ impl EcsrWorld {
     pub fn skills_of(&self, mobile: Serial) -> Result<Skills, EcsrError> {
         let id = self.require_mobile(mobile)?;
         let view = self.world.entity_from_id(id);
-        Ok(view.try_get::<&Skills>(|s| *s).unwrap_or_default())
+        Ok(view.try_get::<&Skills>(Clone::clone).unwrap_or_default())
     }
 
-    /// Sets which way one of a mobile's skills may move.
+    /// Sets which way one of a mobile's skills may move (RFC-0046).
     ///
     /// # Errors
     ///
-    /// Returns an error if `mobile` is not a mobile in this world or no skill has id `skill`.
+    /// Returns an error if `mobile` is not a mobile in this world or no skill has id `skill`. A
+    /// lock on an old record's skill ([`uo_types::skill_ids::legacy`]) moves nothing: the
+    /// skills are set again as they are, the one fact such a record logged, whose old skills
+    /// now read back as none (RFC-0046, skills reset).
     pub fn set_skill_lock(
         &mut self,
         mobile: Serial,
-        skill: u8,
+        skill: u16,
         lock: SkillLock,
     ) -> Result<(), EcsrError> {
+        if uo_types::skill_ids::is_legacy(skill) {
+            let skills = self.skills_of(mobile)?;
+            return self.set_skills(mobile, skills);
+        }
+        known(skill)?;
         let mut skills = self.skills_of(mobile)?;
-        let entry = skills
-            .0
-            .get_mut(usize::from(skill))
-            .ok_or(EcsrError::UnknownSkill(skill))?;
-        entry.lock = lock;
+        skills.set_lock(skill, lock);
         self.set_skills(mobile, skills)
     }
 
     /// Has `mobile`'s skill `skill` gain `amount` tenths from use, by [`Skills::gain`]
-    /// (RFC-0015 phase 2). Returns whether any skill moved; a gain the rules turn down (a skill
-    /// not set to rise, at its cap, or the total cap with nothing set to fall) changes nothing.
+    /// (RFC-0046). Returns whether any skill moved.
     ///
     /// # Errors
     ///
-    /// [`EcsrError::UnknownSkill`] past the last skill, [`EcsrError::Dead`] for a ghost, or an
-    /// error if `mobile` is not a mobile in this world.
+    /// [`EcsrError::UnknownSkill`] past the catalog, [`EcsrError::Dead`] for a ghost, or an
+    /// error if `mobile` is not a mobile in this world. A gain of an old record's skill
+    /// ([`uo_types::skill_ids::legacy`]) moves nothing, as a lock on one does.
     pub fn gain_skill(
         &mut self,
         mobile: Serial,
-        skill: u8,
+        skill: u16,
         amount: u16,
         lower: bool,
+        tick: u64,
     ) -> Result<bool, EcsrError> {
-        let skills = self.skills_of(mobile)?;
-        if skills.get(skill).is_none() {
-            return Err(EcsrError::UnknownSkill(skill));
+        if uo_types::skill_ids::is_legacy(skill) {
+            let skills = self.skills_of(mobile)?;
+            if self.dead(mobile).is_some() {
+                return Err(EcsrError::Dead(mobile));
+            }
+            self.set_skills(mobile, skills)?;
+            return Ok(false);
         }
+        known(skill)?;
+        let skills = self.skills_of(mobile)?;
         if self.dead(mobile).is_some() {
             return Err(EcsrError::Dead(mobile));
         }
-        match skills.gain(skill, amount, lower) {
+        match skills.gain(skill, amount, lower, tick) {
+            Some(next) => self.set_skills(mobile, next).map(|()| true),
+            None => Ok(false),
+        }
+    }
+
+    /// Softens unused mastery in `mobile`'s skill `skill` toward `floor`, by [`Skills::decay`]
+    /// (RFC-0046). Returns whether the skill moved.
+    ///
+    /// # Errors
+    ///
+    /// [`EcsrError::UnknownSkill`] past the catalog, [`EcsrError::Dead`] for a ghost, or an
+    /// error if `mobile` is not a mobile in this world. A decay of an old record's skill
+    /// ([`uo_types::skill_ids::legacy`]) moves nothing, as a gain of one does.
+    pub fn decay_skill(
+        &mut self,
+        mobile: Serial,
+        skill: u16,
+        amount: u16,
+        floor: u16,
+        tick: u64,
+    ) -> Result<bool, EcsrError> {
+        if uo_types::skill_ids::is_legacy(skill) {
+            let skills = self.skills_of(mobile)?;
+            if self.dead(mobile).is_some() {
+                return Err(EcsrError::Dead(mobile));
+            }
+            self.set_skills(mobile, skills)?;
+            return Ok(false);
+        }
+        known(skill)?;
+        let skills = self.skills_of(mobile)?;
+        if self.dead(mobile).is_some() {
+            return Err(EcsrError::Dead(mobile));
+        }
+        match skills.decay(skill, amount, floor, tick) {
             Some(next) => self.set_skills(mobile, next).map(|()| true),
             None => Ok(false),
         }

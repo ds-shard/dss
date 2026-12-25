@@ -4,8 +4,9 @@ use super::*;
 use crate::components::{
     AbsorbedEssence, CycleEntry, Downed, Epitaph, EssenceDrop, EssenceProps, ExecuteCooldown,
     ExplorerProgress, FloorRule, FragmentStone, LabyrinthCycle, MagicStone, MiasmaProtection,
-    NarrowPassage, Permadead, PortalGate, SpeciesKills,
+    NarrowPassage, Opening, Permadead, PortalGate, Space, SpeciesKills,
 };
+use crate::tales::{Holding, Tale};
 
 impl EcsrWorld {
     /// Exports the whole world as a deterministic, lossless [`WorldSnapshot`].
@@ -81,6 +82,14 @@ impl EcsrWorld {
             &mut relations,
             |held| RelationData::AbsorbedEssence(*held),
         );
+        self.collect_pair_relations::<KnownMurders, _>(
+            RelationKind::KnownMurders,
+            &mut relations,
+            |known| RelationData::KnownMurders(known.0),
+        );
+        self.collect_pair_relations::<Holding, _>(RelationKind::Holds, &mut relations, |holding| {
+            RelationData::Holds(*holding)
+        });
         relations.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
         relations.dedup();
 
@@ -229,6 +238,10 @@ pub(super) fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(Hidden);
     owned!(Poisoned);
     owned!(MiasmaProtection);
+    // A tag: there is no value to read.
+    if view.owns(Barrier::id()) {
+        out.push(SnapshotComponent::Barrier(Barrier));
+    }
     owned!(ExplorerProgress);
     owned!(Downed);
     owned!(Permadead);
@@ -244,8 +257,11 @@ pub(super) fn owned_components(view: EntityView<'_>) -> Vec<SnapshotComponent> {
     owned!(FragmentStone);
     owned!(BodyScale);
     owned!(NarrowPassage);
+    owned!(Space);
+    owned!(Opening);
+    owned!(Tale);
     if view.owns(<Skills>::id())
-        && let Some(value) = view.try_get::<&Skills>(|c| *c)
+        && let Some(value) = view.try_get::<&Skills>(Clone::clone)
     {
         out.push(SnapshotComponent::Skills(Box::new(value)));
     }
@@ -358,6 +374,9 @@ pub(super) fn apply_components(view: EntityView<'_>, components: &[SnapshotCompo
             SnapshotComponent::MiasmaProtection(c) => {
                 view.set(c);
             }
+            SnapshotComponent::Barrier(Barrier) => {
+                view.add(Barrier::id());
+            }
             SnapshotComponent::ExplorerProgress(c) => {
                 view.set(c);
             }
@@ -368,6 +387,9 @@ pub(super) fn apply_components(view: EntityView<'_>, components: &[SnapshotCompo
                 view.set(c);
             }
             SnapshotComponent::Epitaph(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Tale(c) => {
                 view.set(c);
             }
             SnapshotComponent::ExecuteCooldown(c) => {
@@ -401,6 +423,12 @@ pub(super) fn apply_components(view: EntityView<'_>, components: &[SnapshotCompo
                 view.set(c);
             }
             SnapshotComponent::NarrowPassage(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Space(c) => {
+                view.set(c);
+            }
+            SnapshotComponent::Opening(c) => {
                 view.set(c);
             }
         };

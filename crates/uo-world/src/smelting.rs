@@ -8,7 +8,8 @@
 //! success, join a stack of ingots in the backpack or make a new one. Smelting takes no time,
 //! as in ModernUO.
 //!
-//! The rules are ModernUO's (`Ore.cs`), iron only; combining two piles of ore is not done yet.
+//! The rules are ModernUO's (`Ore.cs`); combining two piles of ore is not done yet. Steel, which
+//! no ore gives, is made of iron ingots in [`crate::alloys`].
 
 use tracing::warn;
 use uo_ecsr::{GameCommand, ItemMade, ItemRoot, UnitsTaken};
@@ -17,10 +18,13 @@ use uo_protocol::TargetFlags;
 use uo_types::{Facet, Point3D, Serial};
 
 use crate::gains::Difficulty;
-use crate::harvest::MINING;
 use crate::items::ItemType;
+use crate::metal_tiers::MetalTierSpec;
 use crate::targeting::{Picked, Purpose};
 use crate::{containers, state::ShardState};
+
+/// Catalog id of `fundicao_aco`, the skill that smelts ore (RFC-0046; Mining smelted before).
+pub(crate) const SMELTING: u16 = uo_types::skill_ids::FUNDICAO_ACO;
 
 /// Item type of the ingots smelting makes.
 pub(crate) const INGOT: &str = "IronIngot";
@@ -87,19 +91,21 @@ pub(crate) const fn burned(amount: u16) -> u16 {
 /// canonical tier ingot type, hue, and skill range (RFC-0033 §7).
 pub(crate) fn smelt_output(ore_type: Option<&str>) -> (&'static str, u16, Difficulty) {
     if let Some(tier) = ore_type.and_then(crate::metal_tiers::tier_for_ore) {
-        let spec = crate::metal_tiers::spec_for(tier);
-        return (
-            spec.ingot_type,
-            spec.hue,
-            Difficulty::Range {
-                min: spec.min_skill_tenths,
-                max: spec
-                    .max_skill_tenths
-                    .max(spec.min_skill_tenths.saturating_add(1)),
-            },
-        );
+        return tier_output(crate::metal_tiers::spec_for(tier));
     }
     (INGOT, 0, SMELT_DIFFICULTY)
+}
+
+/// The ingot item type, hue and difficulty of making ingots of a metal tier.
+pub(crate) fn tier_output(spec: &MetalTierSpec) -> (&'static str, u16, Difficulty) {
+    let (min, max) = (spec.min_skill_tenths, spec.max_skill_tenths);
+    let max = max.max(min.saturating_add(1));
+    (spec.ingot_type, spec.hue, Difficulty::Range { min, max })
+}
+
+/// Whether `graphic` is a pile of ingots, of whatever metal.
+pub(crate) const fn is_ingot(graphic: u16) -> bool {
+    graphic == INGOT_GRAPHIC
 }
 
 /// The built-in item types of smelting: iron ingots and the RFC-0033 metal-tier ingots, defined
@@ -167,17 +173,7 @@ impl ShardState {
             self.tell(session, ORE_TOO_FAR).await;
             return;
         }
-        let Ok(me) = self.world.mobile_snapshot(own) else {
-            return;
-        };
-        let Some((facet, pos)) = self.forge_at(me.facet, picked) else {
-            return;
-        };
-        if facet != me.facet
-            || me.pos.x.abs_diff(pos.x) > FORGE_REACH
-            || me.pos.y.abs_diff(pos.y) > FORGE_REACH
-        {
-            self.tell(session, FORGE_TOO_FAR).await;
+        if !self.at_forge(session, own, picked).await {
             return;
         }
         let (Ok(graphic), Ok(pile)) = (self.world.item_graphic(ore), self.world.item_stack(ore))
@@ -189,55 +185,96 @@ impl ShardState {
             self.tell(session, NOT_ENOUGH).await;
             return;
         };
-        let Some(pack) = self.worn_backpack(own) else {
-            return;
-        };
-        let (ingot_type, ingot_hue, difficulty) = smelt_output(pile.item_type.as_deref());
-        let success = self.use_skill(own, MINING, difficulty).await;
-        let made = if success {
-            if !self.ensure_builtin_type(ingot_type) {
-                warn!(ingot_type, "the ingot type could not be defined");
-                return;
-            }
-            let joins = self.stack_to_join_hue(pack, ingot_type, INGOT_GRAPHIC, ingot_hue, ingots);
-            let spot = Serial::new(own.raw() ^ (self.tick as u32));
-            let at = containers::gump_of(containers::BACKPACK)
-                .map_or(Point3D::new(44, 65, 0), |gump| gump.default_spot(spot));
-            Some(ItemMade {
-                item_type: ingot_type.to_string(),
-                amount: ingots,
-                into: pack,
-                joins,
-                at,
-            })
-        } else {
-            None
-        };
+        let (ingot_type, hue, difficulty) = smelt_output(pile.item_type.as_deref());
+        let success = self.use_skill(own, SMELTING, difficulty).await;
         let lose = if success { used } else { burned(amount) };
-        let container = self.world.contained_item(ore).ok().map(|c| c.container);
-        let smelted = match self.apply_command(GameCommand::Craft {
+        let ore = UnitsTaken {
+            pile: ore,
+            amount: lose,
+        };
+        let made = success.then_some((ingot_type, hue, ingots));
+        if self.pour(session, own, vec![ore], made).await {
+            self.tell(session, if success { SMELTED } else { BURNED })
+                .await;
+        }
+    }
+
+    /// Whether the player picked a forge in its reach. It hears when the forge is too far.
+    pub(crate) async fn at_forge(
+        &mut self,
+        session: SessionId,
+        own: Serial,
+        picked: Picked,
+    ) -> bool {
+        let Ok(me) = self.world.mobile_snapshot(own) else {
+            return false;
+        };
+        let Some((facet, pos)) = self.forge_at(me.facet, picked) else {
+            return false;
+        };
+        if facet != me.facet
+            || me.pos.x.abs_diff(pos.x) > FORGE_REACH
+            || me.pos.y.abs_diff(pos.y) > FORGE_REACH
+        {
+            self.tell(session, FORGE_TOO_FAR).await;
+            return false;
+        }
+        true
+    }
+
+    /// `own` uses up `used` at the forge and puts `made` in its backpack: a type of ingot, its hue
+    /// and how many. Both are one logged `Craft`. Returns whether it was done.
+    pub(crate) async fn pour(
+        &mut self,
+        session: SessionId,
+        own: Serial,
+        used: Vec<UnitsTaken>,
+        made: Option<(&str, u16, u16)>,
+    ) -> bool {
+        let Some(pack) = self.worn_backpack(own) else {
+            return false;
+        };
+        let made = match made {
+            Some((ingot_type, _, _)) if !self.ensure_builtin_type(ingot_type) => {
+                warn!(ingot_type, "the ingot type could not be defined");
+                return false;
+            }
+            Some((ingot_type, hue, amount)) => {
+                let spot = Serial::new(own.raw() ^ (self.tick as u32));
+                Some(ItemMade {
+                    item_type: ingot_type.to_string(),
+                    amount,
+                    into: pack,
+                    joins: self.stack_to_join_hue(pack, ingot_type, INGOT_GRAPHIC, hue, amount),
+                    at: containers::gump_of(containers::BACKPACK)
+                        .map_or(Point3D::new(44, 65, 0), |gump| gump.default_spot(spot)),
+                })
+            }
+            None => None,
+        };
+        let within = |taken: &UnitsTaken| {
+            let inside = self.world.contained_item(taken.pile).ok()?;
+            Some((taken.pile, inside.container))
+        };
+        let piles: Vec<_> = used.iter().filter_map(within).collect();
+        let craft = GameCommand::Craft {
             mobile: own,
-            used: vec![UnitsTaken {
-                pile: ore,
-                amount: lose,
-            }],
+            used,
             made,
-        }) {
-            Ok(smelted) => smelted,
+        };
+        let poured = match self.apply_command(craft) {
+            Ok(poured) => poured,
             Err(err) => {
                 warn!(%own, ?err, "a smelt failed to apply");
-                return;
+                return false;
             }
         };
-        if let Some(container) = container {
-            self.show_units_used(&[(ore, container)]).await;
-        }
-        if let Some(stack) = smelted {
+        self.show_units_used(&piles).await;
+        if let Some(stack) = poured {
             self.show_in_container(pack, stack).await;
         }
         self.send_status(session, own, own).await;
-        self.tell(session, if success { SMELTED } else { BURNED })
-            .await;
+        true
     }
 }
 
@@ -267,5 +304,6 @@ mod tests {
         assert!(is_forge(0x0FB1) && is_forge(0x197A) && is_forge(0x19A9));
         assert!(!is_forge(0x0FAF));
         assert!(is_ore(0x19B9) && !is_ore(0x1BF2));
+        assert!(is_ingot(0x1BF2) && !is_ingot(0x19B9));
     }
 }

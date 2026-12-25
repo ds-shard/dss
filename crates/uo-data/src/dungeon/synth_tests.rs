@@ -1,4 +1,5 @@
 #![allow(clippy::expect_used)]
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use uo_types::{Direction, Facet};
@@ -251,12 +252,7 @@ pub(super) fn dungeon_tiledata() -> Vec<u8> {
     for &id in &palette::WALL_STATIC {
         statics.push(StaticDef::simple(id, wall_flags, 22));
     }
-    // Real 7.0.x tiledata.mul flags for 0x1363..=0x1366 (matches `BOULDERS` in rafdonia/palette.rs).
-    let boulder_flags = TileFlags::IMPASSABLE.bits();
-    for &id in &palette::RUBBLE_STATIC {
-        statics.push(StaticDef::simple(id, boulder_flags, 3));
-    }
-    let static_count = 0x1400; // Multiple of 32 covering 0x1366.
+    let static_count = 0x100; // Multiple of 32 covering 0x0082.
     tiledata_image(
         TileDataLayout::Modern,
         |id| {
@@ -378,6 +374,12 @@ fn seed_and_echo_reshape_corridors_while_preserving_anchor_spaces()
     Ok(())
 }
 
+/// Whether whoever stands on `(x, y)` is in a narrow passage: nothing wider leads over it.
+fn is_narrow(rects: &[CarvedRect], x: u16, y: u16) -> bool {
+    let mut over = rects.iter().filter(|rect| rect.contains(x, y)).peekable();
+    over.peek().is_some() && over.all(|rect| rect.is_narrow)
+}
+
 #[test]
 fn narrow_passage_rects_emitted_for_width_at_most_two() -> Result<(), Box<dyn std::error::Error>> {
     let manifest = DungeonManifest::from_toml(CONNECTED_FLOOR_TOML)?;
@@ -408,10 +410,26 @@ fn narrow_passage_rects_emitted_for_width_at_most_two() -> Result<(), Box<dyn st
     assert_eq!(east.width, 4);
 
     let narrow_rects = dungeon.narrow_passage_rects();
-    assert!(!narrow_rects.is_empty());
-    assert!(narrow_rects.contains(&west.corridor_rect.expect("west rect")));
-    assert!(narrow_rects.contains(&south.corridor_rect.expect("south rect")));
-    assert!(!narrow_rects.contains(&east.corridor_rect.expect("east rect")));
+    let leads_over = |opening: &ResolvedOpening| {
+        let (x0, y0, x1, y1) = opening.corridor_rect.expect("a corridor");
+        let over = |&&(left, top, right, bottom): &&Bounds| {
+            left >= x0 && top >= y0 && right <= x1 && bottom <= y1
+        };
+        narrow_rects.iter().filter(over).count()
+    };
+    assert!(leads_over(west) > 0);
+    assert!(leads_over(south) > 0);
+    assert_eq!(leads_over(east), 0);
+
+    // Just the tiles where one stands in a narrow passage, and no tile of a room.
+    let mut narrow = 0;
+    for (x, y) in (0..512).flat_map(|x| (0..512).map(move |y| (x, y))) {
+        let within = |&(x0, y0, x1, y1): &Bounds| (x0..=x1).contains(&x) && (y0..=y1).contains(&y);
+        let is_narrow = is_narrow(&dungeon.rects, x, y);
+        assert_eq!(narrow_rects.iter().any(within), is_narrow, "({x},{y})");
+        narrow += u32::from(is_narrow);
+    }
+    assert!(narrow > 0);
 
     for (x0, y0, x1, y1) in narrow_rects {
         let minor = (x1 - x0 + 1).min(y1 - y0 + 1);
@@ -419,6 +437,56 @@ fn narrow_passage_rects_emitted_for_width_at_most_two() -> Result<(), Box<dyn st
             minor <= u16::from(MAX_NARROW_WIDTH),
             "narrow rect ({x0},{y0})-({x1},{y1}) has minor axis {minor} > {MAX_NARROW_WIDTH}"
         );
+    }
+    Ok(())
+}
+
+/// A giant fits no narrow passage (RFC-0041 §1), and whoever comes down has no way out but on:
+/// whatever fell in, it can walk from the Monument Hall over all of the first floor that is not
+/// narrow. Seeds 1, 6 and 10 are among those that need a tunnel dug out for it.
+#[test]
+fn a_giant_reaches_every_room_of_the_first_floor() -> Result<(), Box<dyn std::error::Error>> {
+    let plan = include_str!("../../../../data/floors/floor1_crystal_cavern.toml");
+    let plan = DungeonManifest::from_toml(plan)?;
+    let hall = space_center(&plan.spaces["monument_hall"]);
+    for seed in 1..=12 {
+        let floor = synthesize(&plan, seed, &CycleEchoSummary::default())?;
+        // Every tile there is, but those of the narrow passages, walked one by one.
+        let mut ahead = vec![false; usize::from(floor.width) * usize::from(floor.height)];
+        let at = |x: u16, y: u16| usize::from(y) * usize::from(floor.width) + usize::from(x);
+        for rect in floor.rects.iter().filter(|rect| rect.kind.is_walkable()) {
+            for (x, y) in (rect.x0..=rect.x1).flat_map(|x| (rect.y0..=rect.y1).map(move |y| (x, y)))
+            {
+                ahead[at(x, y)] = true;
+            }
+        }
+        for (x0, y0, x1, y1) in floor.narrow_passage_rects() {
+            for (x, y) in (x0..=x1).flat_map(|x| (y0..=y1).map(move |y| (x, y))) {
+                ahead[at(x, y)] = false;
+            }
+        }
+        let mut ends = vec![hall];
+        while let Some((x, y)) = ends.pop() {
+            if std::mem::take(&mut ahead[at(x, y)]) {
+                // No room or tunnel reaches the edge of the floor.
+                ends.extend([(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)]);
+            }
+        }
+        let cut_off = ahead.iter().position(|&left| left);
+        assert_eq!(cut_off, None, "seed {seed}: a tile no giant gets to");
+    }
+    Ok(())
+}
+
+/// Where the plan has only narrow ways to a room, it is dug as it is.
+#[test]
+fn a_room_only_narrow_ways_lead_to_is_no_error() -> Result<(), Box<dyn std::error::Error>> {
+    let mut plan = DungeonManifest::from_toml(CONNECTED_FLOOR_TOML)?;
+    for opening in &mut plan.openings {
+        opening.width = 1;
+    }
+    for seed in 0..8 {
+        synthesize(&plan, seed, &CycleEchoSummary::default())?;
     }
     Ok(())
 }
@@ -687,19 +755,11 @@ trap_density_permille = 0
     client.mount(Facet::Felucca, dungeon.clone())?;
 
     let mut saw_miasma = false;
-    let mut saw_rubble = false;
     for y in 16..48 {
         for x in 48..72 {
             let land = client.land(Facet::Felucca, x, y)?;
             if palette::MIASMA_FLOOR.contains(&land.id) {
                 saw_miasma = true;
-            }
-            if client
-                .statics(Facet::Felucca, x, y)?
-                .iter()
-                .any(|s| palette::RUBBLE_STATIC.contains(&s.id))
-            {
-                saw_rubble = true;
             }
         }
     }
@@ -707,7 +767,62 @@ trap_density_permille = 0
         saw_miasma,
         "FloodedMiasma corridor must emit miasma floor tiles"
     );
-    assert!(saw_rubble, "Collapsed corridor must emit rubble statics");
+    // Three tiles of the length of the other fell in, all across, and its floor lies under them.
+    let falls = dungeon.falls();
+    let [fall] = falls.as_slice() else {
+        return Err(format!("one fall: {falls:?}").into());
+    };
+    assert_eq!(
+        (fall.opening.as_str(), fall.material.as_str()),
+        ("north_collapsed", "stone")
+    );
+    let (columns, rows): (BTreeSet<u16>, BTreeSet<u16>) =
+        fall.tiles.iter().map(|&(x, y, _)| (x, y)).unzip();
+    assert_eq!(fall.tiles.len(), 9);
+    assert_eq!((columns.len(), rows.len()), (3, 3));
+    for &(x, y, z) in &fall.tiles {
+        assert!(palette::STONE_FLOOR.contains(&client.land(Facet::Felucca, x, y)?.id));
+        assert_eq!(client.top_z(Facet::Felucca, x, y)?, Some(z), "({x},{y})");
+    }
+    Ok(())
+}
+
+/// A collapsed tunnel of the first floor can be walked from both ends up to where it fell in, and
+/// not past it: no other room or tunnel touches the fall, so nothing leads around it on the spot.
+#[test]
+fn a_fallen_tunnel_is_blocked_all_across() -> Result<(), Box<dyn std::error::Error>> {
+    let plan = include_str!("../../../../data/floors/floor1_crystal_cavern.toml");
+    let plan = DungeonManifest::from_toml(plan)?;
+    let mut falls = 0;
+    for seed in 1..=12 {
+        let floor = synthesize(&plan, seed, &CycleEchoSummary::default())?;
+        for (nth, fall) in floor.falls().into_iter().enumerate() {
+            falls += 1;
+            let mut openings = floor.resolved_openings().iter();
+            let opening = openings.find(|opening| opening.id == fall.opening);
+            let opening = opening.ok_or("its opening")?;
+            assert_eq!(opening.state, TunnelState::Collapsed);
+            let across = usize::from(opening.width);
+            assert_eq!(fall.tiles.len(), 3 * across, "seed {seed}, fall {nth}");
+            // All around it lie its own tunnel, before and after it, and rock.
+            let fallen: BTreeSet<(u16, u16)> = fall.tiles.iter().map(|&(x, y, _)| (x, y)).collect();
+            let around = |&(x, y): &(u16, u16)| [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)];
+            let mut beside: BTreeSet<(u16, u16)> = fallen.iter().flat_map(around).collect();
+            beside.retain(|&(x, y)| {
+                !fallen.contains(&(x, y))
+                    && floor
+                        .sample_tile(x, y)
+                        .is_some_and(|cell| cell.kind.is_walkable())
+            });
+            assert_eq!(beside.len(), 2 * across, "seed {seed}: {}", fall.opening);
+            let own = |&(x, y): &(u16, u16)| {
+                let own = &floor.rects[opening.rects.clone()];
+                own.iter().any(|rect| rect.contains(x, y))
+            };
+            assert!(beside.iter().all(own));
+        }
+    }
+    assert!(falls > 20, "{falls}");
     Ok(())
 }
 
@@ -736,7 +851,7 @@ fn derivation_hash_tracks_manifest_seed_and_echo_deterministically()
     let d_echo_mortality = synthesize(&manifest_a, 777, &echo_mortality)?;
     let d_echo_override = synthesize(&manifest_a, 777, &echo_override)?;
 
-    assert_eq!(SYNTH_SCHEMA_VERSION, 2);
+    assert_eq!(SYNTH_SCHEMA_VERSION, 4);
     assert_eq!(d1.derivation_hash(), d2.derivation_hash());
     assert_ne!(d1.derivation_hash(), d_manifest.derivation_hash());
     assert_ne!(d1.derivation_hash(), d_seed.derivation_hash());

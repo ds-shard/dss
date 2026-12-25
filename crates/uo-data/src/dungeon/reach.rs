@@ -79,6 +79,26 @@ impl<'a> RectIndex<'a> {
     }
 }
 
+/// The floor a giant, who fits no narrow passage (RFC-0041 §1), walks to from `start`: the rects
+/// that reach each other with no such passage between. No tile is walked: [`bfs_walkable`]
+/// refuses a floor with a step too high.
+pub(super) fn giants_floor(rects: &[CarvedRect], start: (u16, u16)) -> Vec<&CarvedRect> {
+    let fits = |rect: &&CarvedRect| rect.kind.is_walkable() && !rect.is_narrow;
+    let (mut reached, mut others): (Vec<&CarvedRect>, Vec<&CarvedRect>) = rects
+        .iter()
+        .filter(fits)
+        .partition(|rect| rect.contains(start.0, start.1));
+    let mut next = 0;
+    while let Some(&from) = reached.get(next) {
+        let (joined, apart): (Vec<&CarvedRect>, Vec<&CarvedRect>) =
+            others.into_iter().partition(|rect| from.touches(rect));
+        reached.extend(joined);
+        others = apart;
+        next += 1;
+    }
+    reached
+}
+
 /// Runs 4-connected BFS over walkable carved tiles starting at `start`, enforcing
 /// `|z_next - z_cur| <= MAX_STEP_HEIGHT` on every transition.
 ///
