@@ -75,6 +75,15 @@ fn rect(edges: [u16; 4], context: &str) -> Result<TileRect, DbError> {
     })
 }
 
+/// `permille` of a sound, no more than there is.
+fn sound(permille: u16, context: &str) -> Result<u16, DbError> {
+    if permille > 1_000 {
+        let why = format_args!("{permille} per mille of a sound");
+        return Err(DbError::invalid(context, why));
+    }
+    Ok(permille)
+}
+
 /// `{"area": [10, 10, 19, 19], "sound_permille": 700}`: the west, north, east and south edge.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -96,7 +105,7 @@ impl ComponentJson for SpaceJson {
     fn into_domain(self, context: &str) -> Result<Space, DbError> {
         Ok(Space {
             area: rect(self.area, context)?,
-            sound_permille: self.sound_permille,
+            sound_permille: sound(self.sound_permille, context)?,
         })
     }
 }
@@ -124,7 +133,7 @@ impl ComponentJson for OpeningJson {
         let corridor = self.corridor.into_iter().map(|edges| rect(edges, context));
         Ok(Opening {
             corridor: corridor.collect::<Result<_, _>>()?,
-            sound_permille: self.sound_permille,
+            sound_permille: sound(self.sound_permille, context)?,
         })
     }
 }
@@ -191,5 +200,23 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_part_of_a_floor_plan_with_a_wrong_edge_or_too_much_sound_is_refused() {
+        for (kind, json) in [
+            ("Space", r#"{"area":[19,10,10,19],"sound_permille":700}"#),
+            ("Space", r#"{"area":[10,10,19,19],"sound_permille":1001}"#),
+            (
+                "Opening",
+                r#"{"corridor":[[20,15,23,14]],"sound_permille":900}"#,
+            ),
+            (
+                "Opening",
+                r#"{"corridor":[[20,14,23,15]],"sound_permille":1001}"#,
+            ),
+        ] {
+            assert!(decode_component(kind, json, "test").is_err(), "{json}");
+        }
     }
 }
