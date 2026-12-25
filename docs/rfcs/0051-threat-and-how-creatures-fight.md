@@ -20,7 +20,7 @@ São do dono o stat, que ele exista dos dois lados e que o conjurador conte. O r
 `threat_of(mobile)` diz o quanto alguém é perigoso, com a mesma conta para jogador, criatura e animal de estimação:
 
 - **golpes:** o dano que dá em 10 s, pela arma, perícia, Tactics, Força e velocidade;
-- **magia:** o dano de 2 conjurações da melhor essência que ainda tem poder de alma para usar;
+- **magia:** o dano de 2 conjurações da melhor essência que ainda tem poder de alma para usar; de uma criatura que conjura (RFC-0033 §3.3), o que o poder dela dá em 10 s;
 - **corpo:** 1 ponto a cada 10 pontos de vida máximos e 1 a cada 4 de armadura.
 
 Alguém novo de mãos vazias fica perto de 15; um mestre de alabarda em placas passa de 100. Como vem do que a pessoa é e veste, a Ameaça muda na hora em que ela troca de arma, e nada precisa ser salvo nem migrado. Ela não segue nenhum id de perícia do catálogo da [RFC-0046](0046-original-skills-catalog.md) além do da arma empunhada.
@@ -86,6 +86,5 @@ Medido em 2026-12-24, em release, 600 ticks com 100 jogadores espalhados: com 30
 
 ## Follow-ups
 
-- Criaturas que conjuram: nenhuma conjura hoje, então o fator de conjurador só pesa contra jogadores.
 - `CombatStance` da RFC-0033 §5 (`Defensive`, `Ambush`): o recuo daqui é um reflexo, e uma mente ainda não muda a postura de ninguém.
 - Facções de criaturas que lutam entre si: a Ameaça delas já serve para isso.

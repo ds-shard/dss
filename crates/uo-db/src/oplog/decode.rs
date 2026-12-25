@@ -986,6 +986,7 @@ pub(super) fn decode_command(
         | CommandKind::AdvanceEssenceTaming
         | CommandKind::RemoveEssence
         | CommandKind::CastEssenceActive
+        | CommandKind::CastInnateActive
         | CommandKind::ChargeFragmentStone
         | CommandKind::InspectFragmentStone
         | CommandKind::AssessAnnualTax

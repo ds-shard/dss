@@ -11,8 +11,8 @@
 use uo_types::{Direction, Facet, Layer, Point3D, Serial, SkillLock, Stat};
 
 use crate::components::{
-    CollectiveRole, CreatureStats, CrisisStage, EssenceProps, MarkKind, MaterialProps, MindTier,
-    PetOrder, Stats, StimulusKind, Temper,
+    CollectiveRole, CreatureStats, CrisisStage, EssenceColor, EssenceProps, MarkKind,
+    MaterialProps, MindTier, PetOrder, Stats, StimulusKind, Temper,
 };
 use crate::snapshot::RelationKind;
 
@@ -836,6 +836,19 @@ pub enum GameCommand {
         /// Taming progress gained on cast.
         taming_delta: u16,
     },
+    /// `creature` strikes `target` with the power of its own kind, which is that of an essence of
+    /// `color` and `grade` (RFC-0033 §3.3). It holds no essence, pays no soul power and never
+    /// drifts.
+    CastInnateActive {
+        /// The creature casting.
+        creature: Serial,
+        /// The color of the essence its kind leaves.
+        color: EssenceColor,
+        /// The grade of that essence.
+        grade: u8,
+        /// Whom it strikes.
+        target: Serial,
+    },
     /// The shard makes `item` a fragment stone holding `charges` readings that each reach
     /// `lookback_ticks` back (RFC-0033 §3.1): a new stone, or one recharged. Refused for
     /// anything that is not an item.
@@ -1496,6 +1509,7 @@ impl GameCommand {
             | Self::AdvanceEssenceTaming { explorer, .. }
             | Self::RemoveEssence { explorer, .. }
             | Self::CastEssenceActive { explorer, .. } => Some(*explorer),
+            Self::CastInnateActive { creature, .. } => Some(*creature),
             Self::InspectFragmentStone { mobile, .. } => Some(*mobile),
             Self::ChargeFragmentStone { .. } | Self::AssessAnnualTax { .. } => None,
             Self::PayTax { resident, .. } => Some(*resident),
