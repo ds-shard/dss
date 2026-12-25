@@ -1272,6 +1272,14 @@ pub enum GameCommand {
         /// Where each lies, and the graphic it shows.
         tiles: Vec<(Point3D, u16)>,
     },
+    /// `facet` is planned like this from now on, in place of the plan it had
+    /// (`CommandKind = 354`, RFC-0040 §1): which chambers it has, and what joins them.
+    SetFloorPlan {
+        /// The facet it is the plan of.
+        facet: Facet,
+        /// The plan.
+        plan: crate::FloorPlan,
+    },
     /// Performs a universal physical verb (`Throw`, `Shove`, `Scrutinize`)
     /// (`CommandKind = 351`, RFC-0041 §3).
     PerformAction {
@@ -1529,6 +1537,7 @@ impl GameCommand {
             | Self::ClearFloor { .. }
             | Self::SetNarrowPassages { .. }
             | Self::RaiseBarrier { .. }
+            | Self::SetFloorPlan { .. }
             | Self::DefineEssence { .. }
             | Self::DefineMagicStone { .. }
             | Self::SpawnEssenceDrop { .. }

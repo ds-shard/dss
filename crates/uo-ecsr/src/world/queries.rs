@@ -18,8 +18,8 @@ use crate::components::{
     AbsorbedEssence, Barrier, Body, ChronicleEntry, ClaimRecord, Collective, ContainedIn,
     ControlledBy, Creature, Crisis, Downed, Epitaph, EquipSlot, EquippedBy, EssenceDrop, FloorRule,
     GrappledBy, HeldBy, ItemTag, LabyrinthCycle, MaterialState, Mind, MirrorSpirit, MobileTag,
-    NarrowPassage, PlayerCharacter, Poisoned, PortalGate, Position, SerialComponent, Targeting,
-    TerrainMark, Vitals,
+    NarrowPassage, Opening, PlayerCharacter, Poisoned, PortalGate, Position, SerialComponent,
+    Space, Targeting, TerrainMark, Vitals,
 };
 use flecs_ecs::prelude::*;
 
@@ -82,6 +82,10 @@ pub(crate) struct CachedQueries {
     pub(crate) floor_rules: Each<FloorRule>,
     /// Narrow-passage regions blocking giant mobiles (RFC-0040, RFC-0041 §1).
     pub(crate) narrow_passages: Each<NarrowPassage>,
+    /// Chambers of the floors (RFC-0040 §1).
+    pub(crate) spaces: Each<Space>,
+    /// What joins them (RFC-0040 §1).
+    pub(crate) openings: Each<Opening>,
     /// Pieces of barriers, with where they lie (RFC-0040 §1).
     pub(crate) barriers: Each<Position>,
     /// Items with their graphic, for corpse decay (RFC-0023 §6).
@@ -151,6 +155,8 @@ impl CachedQueries {
             portal_gates: world.query().with(ItemTag::id()).set_cached().build(),
             floor_rules: world.query().set_cached().build(),
             narrow_passages: world.query().set_cached().build(),
+            spaces: world.query().set_cached().build(),
+            openings: world.query().set_cached().build(),
             barriers: world.query().with(Barrier::id()).set_cached().build(),
             item_bodies: world.query().with(ItemTag::id()).set_cached().build(),
             mobile_vitals: world.query().with(MobileTag::id()).set_cached().build(),

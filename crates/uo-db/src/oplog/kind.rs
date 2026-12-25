@@ -126,6 +126,7 @@ pub(crate) enum CommandKind {
     PerformAction = 351,
     SetNarrowPassages = 352,
     RaiseBarrier = 353,
+    SetFloorPlan = 354,
 }
 
 impl CommandKind {
@@ -248,6 +249,7 @@ impl CommandKind {
             GameCommand::SetBodyScale { .. } => Self::SetBodyScale,
             GameCommand::SetNarrowPassages { .. } => Self::SetNarrowPassages,
             GameCommand::RaiseBarrier { .. } => Self::RaiseBarrier,
+            GameCommand::SetFloorPlan { .. } => Self::SetFloorPlan,
             GameCommand::PerformAction { .. } => Self::PerformAction,
         }
     }
@@ -374,6 +376,7 @@ impl CommandKind {
             351 => Self::PerformAction,
             352 => Self::SetNarrowPassages,
             353 => Self::RaiseBarrier,
+            354 => Self::SetFloorPlan,
             _ => return None,
         })
     }

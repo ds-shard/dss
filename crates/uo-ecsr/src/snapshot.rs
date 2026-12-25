@@ -14,9 +14,9 @@ use crate::components::{
     Collective, CollectiveRole, Creature, Crisis, CycleEntry, Dead, Downed, Epitaph, EquipSlot,
     EssenceDrop, EssenceProps, ExecuteCooldown, ExplorerProgress, Facing, FloorRule, FragmentStone,
     Hidden, Hue, Hunger, LabyrinthCycle, LiftOrigin, MagicStone, MaterialProps, MaterialState,
-    MiasmaProtection, Mind, MirrorSpirit, Murders, Name, NarrowPassage, Permadead, PetOrder,
-    PlayerCharacter, Poisoned, PortalGate, Position, Skills, StatLocks, Stats, TerrainMark, Vitals,
-    WarMode, Weight, WildName,
+    MiasmaProtection, Mind, MirrorSpirit, Murders, Name, NarrowPassage, Opening, Permadead,
+    PetOrder, PlayerCharacter, Poisoned, PortalGate, Position, Skills, Space, StatLocks, Stats,
+    TerrainMark, Vitals, WarMode, Weight, WildName,
 };
 
 /// Snapshot format version carried by [`WorldSnapshot::format_version`].
@@ -125,6 +125,10 @@ pub enum SnapshotComponent {
     BodyScale(BodyScale),
     /// Narrow-passage region blocking giant mobiles (RFC-0040, RFC-0041 §1).
     NarrowPassage(NarrowPassage),
+    /// A chamber of a floor (RFC-0040 §1).
+    Space(Space),
+    /// What joins a floor's chambers (RFC-0040 §1).
+    Opening(Opening),
 }
 
 impl SnapshotComponent {
@@ -190,11 +194,13 @@ pub enum RelationKind {
     /// `DontFragment` relation `(Knower, KnownMurders, Murderer)` with
     /// [`RelationData::KnownMurders`] (RFC-0038).
     KnownMurders,
+    /// `(Space, ConnectedVia, Opening)` a chamber and a way out of it (RFC-0040 §1).
+    ConnectedVia,
 }
 
 impl RelationKind {
     /// Every relationship kind, in canonical order.
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::InFacet,
         Self::ContainedIn,
         Self::EquippedBy,
@@ -219,6 +225,7 @@ impl RelationKind {
         Self::SpeciesKills,
         Self::AbsorbedEssence,
         Self::KnownMurders,
+        Self::ConnectedVia,
     ];
 
     /// Whether this relation carries a [`RelationData`] payload.
@@ -280,6 +287,7 @@ impl RelationKind {
             Self::SpeciesKills => "SpeciesKills",
             Self::AbsorbedEssence => "AbsorbedEssence",
             Self::KnownMurders => "KnownMurders",
+            Self::ConnectedVia => "ConnectedVia",
         }
     }
 

@@ -1,8 +1,9 @@
-//! Op-log JSON of body scale commands and of what stops bodies (RFC-0041 §1, RFC-0040; codes `350..=359`, `PerformAction` apart).
+//! Op-log JSON of body scale commands, of what stops bodies and of floor plans (RFC-0041 §1,
+//! RFC-0040; codes `350..=359`, `PerformAction` apart).
 
 use serde::{Deserialize, Serialize};
-use uo_ecsr::{GameCommand, NarrowPassage};
-use uo_types::{Facet, Point3D};
+use uo_ecsr::{FloorPlan, GameCommand, NarrowPassage, Opening, Space};
+use uo_types::{Facet, Point3D, TileRect};
 
 use super::{CommandKind, CommandRecord, OpContext, kind::parse_result, parse_payload};
 use crate::error::DbError;
@@ -38,6 +39,18 @@ struct RaiseBarrierJson {
     result: String,
 }
 
+/// `{"facet": 1, "spaces": [["hall", [10, 10, 19, 19], 700]], "openings": [["grate", [[20, 14, 23,
+/// 15]], 900]], "result": "ok"}`: the name, the floor (each piece's west, north, east and south
+/// edge) and what is left of a sound there, per mille.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetFloorPlanJson {
+    facet: u8,
+    spaces: Vec<(String, [u16; 4], u16)>,
+    openings: Vec<(String, Vec<[u16; 4]>, u16)>,
+    result: String,
+}
+
 /// The payload of a body scale command, `result` being its stored outcome.
 pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Result<Vec<u8>> {
     match command {
@@ -47,7 +60,7 @@ pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Resul
             result,
         }),
         GameCommand::SetNarrowPassages { facet, passages } => {
-            let edges = |at: &NarrowPassage| [at.min_x, at.min_y, at.max_x, at.max_y];
+            let edges = |at: &NarrowPassage| at.0.edges();
             serde_json::to_vec(&SetNarrowPassagesJson {
                 facet: facet.id(),
                 passages: passages.iter().map(edges).collect(),
@@ -67,6 +80,20 @@ pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Resul
                 result,
             })
         }
+        GameCommand::SetFloorPlan { facet, plan } => {
+            let space =
+                |(name, it): &(String, Space)| (name.clone(), it.area.edges(), it.sound_permille);
+            let opening = |(name, it): &(String, Opening)| {
+                let corridor = it.corridor.iter().map(|piece| piece.edges());
+                (name.clone(), corridor.collect(), it.sound_permille)
+            };
+            serde_json::to_vec(&SetFloorPlanJson {
+                facet: facet.id(),
+                spaces: plan.spaces.iter().map(space).collect(),
+                openings: plan.openings.iter().map(opening).collect(),
+                result,
+            })
+        }
         other => Err(serde::ser::Error::custom(format_args!(
             "{other:?} is not a body scale command"
         ))),
@@ -82,6 +109,10 @@ pub(super) fn decode(
     let facet = |id: u8| {
         Facet::from_id(id).ok_or_else(|| context.error(format_args!("unknown facet {id}")))
     };
+    let rect = |edges: [u16; 4]| {
+        TileRect::from_edges(edges)
+            .ok_or_else(|| context.error(format_args!("edges the wrong way round: {edges:?}")))
+    };
     let (command, result) = match kind {
         CommandKind::SetBodyScale => {
             let json: SetBodyScaleJson = parse_payload(payload, context)?;
@@ -95,15 +126,8 @@ pub(super) fn decode(
         }
         CommandKind::SetNarrowPassages => {
             let json: SetNarrowPassagesJson = parse_payload(payload, context)?;
-            let passage = |[west, north, east, south]: [u16; 4]| {
-                if west > east || north > south {
-                    return Err(
-                        context.error("a narrow passage with its edges the wrong way round")
-                    );
-                }
-                Ok(NarrowPassage::rect(west, north, east, south))
-            };
-            let passages = json.passages.into_iter().map(passage);
+            let passages = json.passages.into_iter();
+            let passages = passages.map(|edges| rect(edges).map(NarrowPassage));
             let command = GameCommand::SetNarrowPassages {
                 facet: facet(json.facet)?,
                 passages: passages.collect::<Result<_, _>>()?,
@@ -118,6 +142,39 @@ pub(super) fn decode(
                 item_type: json.item_type,
                 facet: facet(json.facet)?,
                 tiles: tiles.map(piece).collect(),
+            };
+            (command, json.result)
+        }
+        CommandKind::SetFloorPlan => {
+            let json: SetFloorPlanJson = parse_payload(payload, context)?;
+            let space = |(name, area, sound_permille)| {
+                let area = rect(area)?;
+                Ok((
+                    name,
+                    Space {
+                        area,
+                        sound_permille,
+                    },
+                ))
+            };
+            let opening = |(name, corridor, sound_permille): (_, Vec<_>, _)| {
+                let corridor = corridor.into_iter().map(rect).collect::<Result<_, _>>()?;
+                Ok((
+                    name,
+                    Opening {
+                        corridor,
+                        sound_permille,
+                    },
+                ))
+            };
+            let spaces = json.spaces.into_iter().map(space);
+            let openings = json.openings.into_iter().map(opening);
+            let command = GameCommand::SetFloorPlan {
+                facet: facet(json.facet)?,
+                plan: FloorPlan {
+                    spaces: spaces.collect::<Result<_, DbError>>()?,
+                    openings: openings.collect::<Result<_, DbError>>()?,
+                },
             };
             (command, json.result)
         }

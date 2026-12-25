@@ -6,8 +6,11 @@ use flecs_ecs::prelude::*;
 use uo_types::{
     BODY_SCALE_DEFAULT, BODY_SCALE_MAX, BODY_SCALE_MIN, Direction, Facet, Layer, Notoriety,
     Point3D, SKILL_CAP, SKILL_DECAY_FLOOR, STAT_CAP, STAT_FLOOR, STAT_MAX, Serial, SizeCategory,
-    SkillLock, Stat,
+    SkillLock, Stat, TileRect,
 };
+
+mod floor_plan;
+pub use floor_plan::{ConnectedVia, FloorPlan, Opening, Space};
 
 /// Per-mobile visual and physical scale percentage (`50..=250`, default `100`; RFC-0041 §1).
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -72,46 +75,25 @@ impl Default for BodyScale {
 /// `BodyScale > 135` (RFC-0040, RFC-0041 §1). Stored on a non-wire entity (`SpawnSocial`) with an
 /// `(InFacet, _)` pair so it never appears in `items_in_range`.
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct NarrowPassage {
-    /// Westernmost X coordinate (inclusive).
-    pub min_x: u16,
-    /// Northernmost Y coordinate (inclusive).
-    pub min_y: u16,
-    /// Easternmost X coordinate (inclusive).
-    pub max_x: u16,
-    /// Southernmost Y coordinate (inclusive).
-    pub max_y: u16,
-}
+pub struct NarrowPassage(pub TileRect);
 
 impl NarrowPassage {
     /// Single-tile narrow passage at `(x, y)`.
     #[must_use]
     pub const fn tile(x: u16, y: u16) -> Self {
-        Self {
-            min_x: x,
-            min_y: y,
-            max_x: x,
-            max_y: y,
-        }
+        Self::rect(x, y, x, y)
     }
 
-    /// Rectangular narrow passage spanning both corners (normalized so `min <= max`).
+    /// Rectangular narrow passage spanning both corners, whichever they are.
     #[must_use]
     pub const fn rect(x1: u16, y1: u16, x2: u16, y2: u16) -> Self {
-        let (min_x, max_x) = if x1 <= x2 { (x1, x2) } else { (x2, x1) };
-        let (min_y, max_y) = if y1 <= y2 { (y1, y2) } else { (y2, y1) };
-        Self {
-            min_x,
-            min_y,
-            max_x,
-            max_y,
-        }
+        Self(TileRect::new(x1, y1, x2, y2))
     }
 
     /// Whether tile `(x, y)` lies inside this narrow passage.
     #[must_use]
     pub const fn contains(self, x: u16, y: u16) -> bool {
-        x >= self.min_x && x <= self.max_x && y >= self.min_y && y <= self.max_y
+        self.0.contains(x, y)
     }
 }
 

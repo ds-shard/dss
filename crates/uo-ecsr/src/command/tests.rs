@@ -279,6 +279,10 @@ fn actor_is_the_mobile_that_acts() {
             facet: Facet::Trammel,
             tiles: Vec::new(),
         },
+        GameCommand::SetFloorPlan {
+            facet: Facet::Trammel,
+            plan: crate::FloorPlan::default(),
+        },
         GameCommand::ExpelFloor {
             facet: Facet::Trammel,
             to_facet: Facet::Felucca,

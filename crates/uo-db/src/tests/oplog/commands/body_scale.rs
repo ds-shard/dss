@@ -1,7 +1,7 @@
-//! Op-log cases: body scale commands (RFC-0041 §1, codes 350, 352 and 353).
+//! Op-log cases: body scale commands (RFC-0041 §1, codes 350 and 352 to 354).
 
-use uo_ecsr::{GameCommand, NarrowPassage};
-use uo_types::{Facet, Point3D, Serial};
+use uo_ecsr::{FloorPlan, GameCommand, NarrowPassage, Opening, Space};
+use uo_types::{Facet, Point3D, Serial, TileRect};
 
 use super::{Case, record};
 
@@ -43,6 +43,32 @@ pub(super) fn cases() -> Vec<Case> {
             ),
             kind: 353,
             payload: r#"{"item_type":"FallenRock","facet":1,"tiles":[[10,20,-5,4946]],"result":"ok"}"#,
+        },
+        Case {
+            record: record(
+                GameCommand::SetFloorPlan {
+                    facet: Facet::Trammel,
+                    plan: FloorPlan {
+                        spaces: vec![(
+                            "hall".to_string(),
+                            Space {
+                                area: TileRect::new(10, 10, 19, 19),
+                                sound_permille: 700,
+                            },
+                        )],
+                        openings: vec![(
+                            "grate".to_string(),
+                            Opening {
+                                corridor: vec![TileRect::new(20, 14, 23, 15)],
+                                sound_permille: 900,
+                            },
+                        )],
+                    },
+                },
+                Ok(()),
+            ),
+            kind: 354,
+            payload: r#"{"facet":1,"spaces":[["hall",[10,10,19,19],700]],"openings":[["grate",[[20,14,23,15]],900]],"result":"ok"}"#,
         },
     ]
 }
