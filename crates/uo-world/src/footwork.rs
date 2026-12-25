@@ -265,6 +265,12 @@ impl Footwork {
         true
     }
 
+    /// Whether `creature` is running away at `tick`.
+    pub(crate) fn is_running(&self, creature: Serial, tick: u64) -> bool {
+        let runs_until = self.feet.get(&creature).and_then(|feet| feet.runs_until);
+        runs_until.is_some_and(|until| tick < until)
+    }
+
     /// Whether `creature` may step at `tick`: asked before anything is read for its step.
     pub(crate) fn is_due(&self, creature: Serial, tick: u64) -> bool {
         self.feet

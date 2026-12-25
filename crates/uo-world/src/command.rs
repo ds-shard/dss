@@ -688,6 +688,10 @@ pub(crate) fn execute(
             .stand_descent(*at)
             .map(Some)
             .map_err(|err| failed(command, &err)),
+        GameCommand::ClearFloor { facet } => world
+            .clear_floor(*facet)
+            .map(|()| None)
+            .map_err(|err| failed(command, &err)),
         GameCommand::EnterPortal {
             mobile,
             portal,
@@ -829,6 +833,14 @@ pub(crate) fn execute(
                 rules.tick,
             )
             .map(|outcome| outcome.corpse)
+            .map_err(|err| failed(command, &err)),
+        GameCommand::CastInnateActive {
+            creature,
+            color,
+            grade,
+            target,
+        } => world
+            .cast_innate_active(*creature, *color, *grade, *target, rules.tick)
             .map_err(|err| failed(command, &err)),
         GameCommand::SpawnMirrorSpirit {
             name,

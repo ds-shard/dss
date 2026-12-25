@@ -28,6 +28,13 @@ struct SpeciesKillsPayloadJson {
     count: u32,
 }
 
+/// `{"count": 1}`: how many of someone's murders are known (RFC-0038).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KnownMurdersPayloadJson {
+    count: u16,
+}
+
 /// `{"taming_progress": 400, "absorbed_tick": 10}`: an absorbed essence (RFC-0033).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -68,6 +75,11 @@ pub(crate) fn encode_relation_data(
         }
         (RelationKind::SpeciesKills, Some(RelationData::SpeciesKills(count))) => {
             Ok(Some(serde_json::to_value(SpeciesKillsPayloadJson {
+                count,
+            })?))
+        }
+        (RelationKind::KnownMurders, Some(RelationData::KnownMurders(count))) => {
+            Ok(Some(serde_json::to_value(KnownMurdersPayloadJson {
                 count,
             })?))
         }
@@ -182,6 +194,17 @@ pub(crate) fn decode_relation_data(
             let parsed: SpeciesKillsPayloadJson = serde_json::from_value(val)
                 .map_err(|err| DbError::invalid(context, format_args!("malformed JSON ({err})")))?;
             Ok(Some(RelationData::SpeciesKills(parsed.count)))
+        }
+        (RelationKind::KnownMurders, Some(val)) => {
+            if !val.is_object() {
+                return Err(DbError::invalid(
+                    context,
+                    "malformed JSON (expected an object)",
+                ));
+            }
+            let parsed: KnownMurdersPayloadJson = serde_json::from_value(val)
+                .map_err(|err| DbError::invalid(context, format_args!("malformed JSON ({err})")))?;
+            Ok(Some(RelationData::KnownMurders(parsed.count)))
         }
         (RelationKind::AbsorbedEssence, Some(val)) => {
             if !val.is_object() {

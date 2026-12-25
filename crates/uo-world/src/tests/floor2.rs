@@ -1,13 +1,20 @@
 //! The Labyrinth's second floor (RFC-0033 §2.2): the first floor's ways down open an hour into
 //! the cycle, whoever takes one stays below after the first floor closes, and the second floor
-//! sends them back to the plaza three hours in, before the next cycle's ways down open; the
-//! whole run replays with no divergence.
+//! sends them back to the plaza three hours in, before the next cycle's ways down open. The
+//! floor's creatures rise as the ways down open, each in a nest of its own, and those left go
+//! with the expulsion. All of it replays with no divergence.
 
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::floor1::{boot, living, named, replays, slay_one, ticks};
 use super::portals::{ANN, arrivals, both_below, pet_left_at, plaza, run, sent};
 use super::*;
+use crate::catalog::{Place, catalog};
 use crate::command::CommandRules;
-use crate::floor2::{DESCENTS_OPEN, FLOOR2_HOME, WAYS_DOWN};
+use crate::creatures::{SPAWN_PERIOD, WAKE_RANGE};
+use crate::floor2::DESCENTS_OPEN;
 use crate::replay::replay;
+use crate::{cavern, wilds};
 use uo_ecsr::PortalKind;
 
 /// The ways down standing now, with whether each is open.
@@ -31,7 +38,11 @@ async fn an_explorer_goes_down_to_the_second_floor_and_is_cast_back_an_hour_late
     );
     let (_, cycle) = state.world.active_cycle().ok_or("a cycle")?;
     let ways = standing_ways(&state);
-    assert_eq!(ways.len(), 2, "two ways down stand with the cycle");
+    assert_eq!(
+        ways.len(),
+        4,
+        "a way down to each region stands with the cycle"
+    );
     assert!(
         ways.iter().all(|(_, open)| !open),
         "closed for the first hour"
@@ -76,13 +87,14 @@ async fn an_explorer_goes_down_to_the_second_floor_and_is_cast_back_an_hour_late
         .mobile_snapshot(ann)
         .map_err(|e| e.to_string())?;
     assert_eq!(below.facet, second);
+    let landing = wilds::landing(ground.pos, cycle.start_tick, ann).ok_or("a landing")?;
     assert!(
-        below.pos.x.abs_diff(FLOOR2_HOME.x) <= 8 && below.pos.y.abs_diff(FLOOR2_HOME.y) <= 8,
-        "near the floor's home: {:?}",
+        below.pos.chebyshev_distance(landing) <= 8,
+        "by the landing of the region that way leads to: {:?}",
         below.pos
     );
     // Its master is cast out of the first floor, an hour before the second closes.
-    let left = pet_left_at(&mut state, bob, second, FLOOR2_HOME)?;
+    let left = pet_left_at(&mut state, bob, second, landing)?;
     state.run_tick(0.05).await;
 
     state.tick = cycle.start_tick + uo_ecsr::FLOOR1_EXPULSION_TICKS - 1;
@@ -153,39 +165,192 @@ async fn an_explorer_goes_down_to_the_second_floor_and_is_cast_back_an_hour_late
     Ok(())
 }
 
-/// With a real install (`UO_DATA_DIR`), whoever takes a way down can walk from wherever it may
-/// arrive to the second floor's home.
+/// Whoever takes a way down can walk from wherever it may arrive to the middle of that landing,
+/// in all four regions.
 #[test]
-fn every_arrival_on_the_second_floor_can_be_left_on_a_real_install() -> Result<(), String> {
+fn every_arrival_on_the_second_floor_can_be_left() -> Result<(), String> {
     use crate::portals::ARRIVAL_SPREAD;
-    let Some(dir) = std::env::var_os("UO_DATA_DIR") else {
-        eprintln!("UO_DATA_DIR not set; skipping the second floor's ground");
-        return Ok(());
-    };
-    let (terrain, _) =
-        crate::open_rafdonia(std::path::Path::new(&dir), 42).map_err(|e| e.to_string())?;
     let floor = uo_ecsr::floor_facet(2).ok_or("floor 2")?;
-    let Point3D { x, y, z } = FLOOR2_HOME;
-    let ground = terrain.walk_height(floor, x, y, z);
-    assert_eq!(ground.map_err(|e| e.to_string())?, Some(z));
-    let (drawn, stuck) = arrivals(&terrain, floor, FLOOR2_HOME, ARRIVAL_SPREAD)?;
-    assert_eq!(stuck, [], "of {drawn} tiles, these cannot be left");
-    assert!(drawn > 50, "only {drawn} tiles to arrive on");
+    for terrain in floor_lands()? {
+        for landing in wilds::landings() {
+            let ground = terrain.walk_height(floor, landing.x, landing.y, landing.z);
+            assert_eq!(ground.map_err(|e| e.to_string())?, Some(landing.z));
+            let (drawn, stuck) = arrivals(&terrain, floor, landing, ARRIVAL_SPREAD)?;
+            assert_eq!(
+                stuck,
+                [],
+                "of {drawn} tiles by {landing:?}, these cannot be left"
+            );
+            assert_eq!(drawn, 17 * 17, "nothing stands on a landing");
+        }
+    }
     Ok(())
 }
 
-/// The ways down can be walked to from the first floor's home.
+/// Wherever a cycle draws the ways down, there is floor to stand on them, and to step off. The
+/// synthesis of the cavern checks that each nest can be walked to (RFC-0040 §2).
 #[test]
-fn the_ways_down_can_be_walked_to() -> Result<(), String> {
-    use crate::floor1::FLOOR1_HOME;
+fn the_ways_down_stand_on_the_floor_of_a_nest() -> Result<(), String> {
     let floor = uo_ecsr::floor_facet(1).ok_or("floor 1")?;
-    for terrain in floor1_lands()? {
-        for way in WAYS_DOWN {
-            let ground = terrain.walk_height(floor, way.x, way.y, way.z);
-            assert_eq!(ground.map_err(|e| e.to_string())?, Some(way.z), "{way:?}");
-            let path = terrain.find_path(floor, FLOOR1_HOME, way, 10_000);
-            let path = path.map_err(|e| e.to_string())?;
-            assert!(path.is_some(), "a way to {way:?}");
+    let nests: Vec<Point3D> = cavern::lodes().iter().map(|nest| nest.middle).collect();
+    for terrain in floor_lands()? {
+        for start_tick in 0..40 {
+            for way in wilds::ways_down(start_tick) {
+                assert!(nests.contains(&way), "{way:?}");
+                let ground = terrain.walk_height(floor, way.x, way.y, way.z);
+                assert_eq!(ground.map_err(|e| e.to_string())?, Some(way.z), "{way:?}");
+                let (drawn, stuck) = arrivals(&terrain, floor, way, 2)?;
+                assert_eq!((drawn, stuck), (25, Vec::new()), "around {way:?}");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Enough ticks for every creature of the floor to rise.
+const RISEN: u64 = 40;
+
+/// The floor's creatures as the catalog counts them, less `gone`.
+fn full_but(gone: &[(&str, u16)]) -> BTreeMap<String, u16> {
+    let species = catalog().creatures_of(2, Place::Floor);
+    let count = species.map(|species| {
+        let dead = gone.iter().filter(|(name, _)| *name == species.name());
+        let dead: u16 = dead.map(|(_, dead)| dead).sum();
+        (species.name().to_string(), species.count() - dead)
+    });
+    count.filter(|(_, left)| *left > 0).collect()
+}
+
+/// Runs the tick on which the ways down of the running cycle open.
+async fn open_ways(state: &mut ShardState) -> Result<uo_ecsr::LabyrinthCycle, String> {
+    if state.world.active_cycle().is_none() {
+        ticks(state, 1).await;
+    }
+    let (_, cycle) = state.world.active_cycle().ok_or("a cycle")?;
+    state.tick = cycle.start_tick + uo_ecsr::DESCENT_OPENS_TICKS - 1;
+    ticks(state, 1).await;
+    Ok(cycle)
+}
+
+/// A whole cycle of the floor: empty until its ways down open, then filled over a few ticks,
+/// through a crash too; whoever dies leaves the catalog's loot and stays dead; the first floor's
+/// expulsion changes nothing below; the floor's own empties it, and it fills again.
+#[tokio::test]
+async fn the_second_floor_fills_as_its_ways_open_and_empties_with_its_expulsion()
+-> Result<(), String> {
+    let (dir, path) = temp_db("floor2-cycle")?;
+    let floor = uo_ecsr::floor_facet(2).ok_or("floor 2")?;
+    let mut state = boot(&path)?;
+    let ann = GameCommand::CreateCharacter {
+        account: 7,
+        slot: 0,
+        name: "Ann".to_string(),
+        look: None,
+    };
+    let ann = run(&mut state, ann)?.ok_or("Ann")?;
+    state.enlist_explorer(ann);
+    ticks(&mut state, SPAWN_PERIOD + 1).await;
+    assert_eq!(living(&state, floor), BTreeMap::new(), "the ways are shut");
+
+    let cycle = open_ways(&mut state).await?;
+    ticks(&mut state, 4).await;
+    let risen: u16 = living(&state, floor).values().sum();
+    assert_eq!(risen, 32, "a few a tick");
+    let prey = named(&state, "a goblin swordsman")[0];
+    slay_one(&mut state, ann, prey).await?;
+    ticks(&mut state, 1).await;
+    drop(state);
+    let mut state = boot(&path)?;
+    ticks(&mut state, RISEN).await;
+    let gone = [("a goblin swordsman", 1)];
+    assert_eq!(living(&state, floor), full_but(&gone), "a crash or not");
+    assert_eq!(full_but(&[]).values().sum::<u16>(), 229, "RFC-0045 §3");
+
+    let dullahan = named(&state, "the Dullahan")[0];
+    let corpse = slay_one(&mut state, ann, dullahan).await?;
+    let held = |item_type: &str| -> u16 {
+        let items = state.world.items_in_container(corpse).unwrap_or_default();
+        items
+            .into_iter()
+            .filter_map(|item| state.world.item_stack(item).ok())
+            .filter(|stack| stack.item_type.as_deref() == Some(item_type))
+            .map(|stack| stack.amount)
+            .sum()
+    };
+    assert!((120..=180).contains(&held(crate::floor1::MAGIC_STONE)));
+    assert_eq!(held("DullahanPlate"), 1);
+    let told = state.bestiary_lines(ann);
+    assert!(
+        told.iter()
+            .any(|line| line.contains("the Dullahan") && line.contains("killed one")),
+        "the kill counts for its essence: {told:?}"
+    );
+    let wolf = named(&state, "a dire blade wolf")[0];
+    let tame = GameCommand::Tame {
+        tamer: ann,
+        creature: wolf,
+    };
+    run(&mut state, tame)?;
+    let gone = [
+        ("a goblin swordsman", 1),
+        ("the Dullahan", 1),
+        ("a dire blade wolf", 1),
+    ];
+    ticks(&mut state, 2 * SPAWN_PERIOD).await;
+    assert_eq!(living(&state, floor), full_but(&gone), "none came back");
+
+    state.tick = cycle.floor1_expulsion_tick - 1;
+    ticks(&mut state, RISEN).await;
+    assert_eq!(living(&state, floor), full_but(&gone), "floor 1 closed");
+    let old = named(&state, "a kobold");
+    state.tick = cycle.start_tick + uo_ecsr::FLOOR2_EXPULSION_TICKS - 1;
+    ticks(&mut state, 1).await;
+    assert_eq!(living(&state, floor), BTreeMap::new(), "all gone");
+    let kept = state
+        .world
+        .mobile_snapshot(wolf)
+        .map_err(|e| e.to_string())?;
+    assert_ne!(kept.facet, floor, "her wolf went up");
+    let next = open_ways(&mut state).await?;
+    assert_eq!(next.cycle_id, cycle.cycle_id + 1);
+    ticks(&mut state, RISEN).await;
+    assert_eq!(living(&state, floor), full_but(&[]));
+    assert!(old.iter().all(|&old| !state.world.contains(old)));
+    assert!(replays(&state)? > 0);
+    drop(state);
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+/// On the floor's own map every creature rises on a tile of a nest of its species, which is in
+/// its species' region, and nobody where explorers arrive.
+#[tokio::test]
+async fn every_creature_of_the_second_floor_rises_in_a_nest_of_its_own() -> Result<(), String> {
+    let floor = uo_ecsr::floor_facet(2).ok_or("floor 2")?;
+    for terrain in floor_lands()? {
+        let (mut state, _rx, ..) = plaza().await?;
+        state.config.terrain = Some(terrain.clone());
+        open_ways(&mut state).await?;
+        ticks(&mut state, RISEN).await;
+        assert_eq!(living(&state, floor), full_but(&[]));
+        let mut tiles = BTreeSet::new();
+        for species in catalog().creatures_of(2, Place::Floor) {
+            let nests: Vec<_> = wilds::nests(species.nest.as_deref().ok_or("a nest")?).collect();
+            for creature in named(&state, species.name()) {
+                let creature = state.world.mobile_snapshot(creature);
+                let at = creature.map_err(|e| e.to_string())?.pos;
+                let inside = |nest: &&cavern::Chamber| {
+                    at.chebyshev_distance(nest.middle) <= nest.reach.into()
+                };
+                assert_eq!(nests.iter().filter(inside).count(), 1, "{at:?}");
+                tiles.insert((at.x, at.y));
+            }
+        }
+        // A few draws fall on one tile; more would be creatures sent to the middle of a nest.
+        assert!(tiles.len() >= 224, "{} tiles for 229", tiles.len());
+        for landing in wilds::landings() {
+            let near = state.world.mobiles_in_range(floor, landing, WAKE_RANGE);
+            assert_eq!(near, [], "someone waits by {landing:?}");
         }
     }
     Ok(())

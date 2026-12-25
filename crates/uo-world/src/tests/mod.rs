@@ -2,24 +2,31 @@
 //! packets and building a shard to drive by hand.
 
 mod alchemy;
+mod alloys;
 mod body_scale;
 mod chemistry;
 mod combat;
 mod crafting;
+mod creature_casts;
 mod creatures;
 mod drag_drop;
 mod essences;
 mod exchange;
+mod expedition;
 mod explorers;
 mod expulsion;
 mod feats;
 mod filling;
 mod floor1;
+mod floor1_fights;
 mod floor1_shape;
 mod floor2;
+mod floor2_fights;
+mod floor_anew;
 mod footwork;
 mod fragment;
 mod grapple;
+mod guide;
 mod healing;
 mod hurry;
 mod inn_temple;
@@ -53,6 +60,7 @@ mod taxes;
 mod threat;
 mod trade;
 mod veins;
+mod witness;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -1077,12 +1085,13 @@ async fn sell(
         .map_err(|e| e.to_string())
 }
 
-/// The first floor as two seeds dig it (`floor1::map`), on tile data where only void, walls and
-/// rubble stand in the way and everything past them stacks, as ore does; and, with a real install
-/// (`UO_DATA_DIR`), as a shard on Rafdonia opens it.
-fn floor1_lands() -> Result<Vec<Arc<ClientData>>, String> {
+/// Tile data where only void, walls, rubble and whatever grows stand in the way and everything past
+/// them stacks, as ore does. `worn` lists the graphics that are worn instead, each with its layer,
+/// and `piles` those that stack among the walls.
+fn bare_land(worn: &[(u16, Layer)], piles: &[u16]) -> Result<ClientData, String> {
     const IMPASSABLE: u64 = 0x40;
     const STACKABLE: u64 = 0x800;
+    const WEARABLE: u64 = 0x40_0000;
     const VOID: u16 = 2;
     let mut tiledata = Vec::new();
     for id in 0..0x4000_u16 {
@@ -1097,20 +1106,38 @@ fn floor1_lands() -> Result<Vec<Arc<ClientData>>, String> {
         if id % 32 == 0 {
             tiledata.extend_from_slice(&[0; 4]);
         }
-        let solid = id < 0x1400;
-        let flags = if solid { IMPASSABLE } else { STACKABLE };
+        let layer = worn.iter().find(|&&(graphic, _)| graphic == id);
+        let solid = id < 0x1400 && layer.is_none() && !piles.contains(&id);
+        let flags = match layer {
+            Some(_) => WEARABLE,
+            None if solid => IMPASSABLE,
+            None => STACKABLE,
+        };
         let mut entry = [0; 41];
         entry[..8].copy_from_slice(&flags.to_le_bytes());
+        entry[9] = layer.map_or(0, |(_, layer)| layer.to_wire()); // its quality
         entry[20] = if solid { 20 } else { 0 }; // its height
         tiledata.extend_from_slice(&entry);
     }
+    ClientData::from_memory(&tiledata, Vec::new()).map_err(|e| e.to_string())
+}
+
+/// The Labyrinth's floors as two seeds make them (`floor1::map`, `wilds::map`), on [`bare_land`];
+/// and, with a real install (`UO_DATA_DIR`), as a shard on Rafdonia opens them.
+fn floor_lands() -> Result<Vec<Arc<ClientData>>, String> {
     let text = |err: &dyn std::fmt::Display| err.to_string();
-    let bare = ClientData::from_memory(&tiledata, Vec::new()).map_err(|e| text(&e))?;
+    let bare = bare_land(&[], &[])?;
     let mut lands = Vec::new();
     for seed in [42, 7] {
-        let floor = crate::floor1::map(seed).map_err(|e| text(&e))?;
-        let land = bare.with_land(Facet::Trammel, Arc::new(floor));
-        lands.push(Arc::new(land.map_err(|e| text(&e))?));
+        let mut land = bare.clone();
+        for (facet, floor) in [
+            (Facet::Trammel, crate::floor1::map(seed)),
+            (Facet::Ilshenar, crate::wilds::map(seed)),
+        ] {
+            let floor = Arc::new(floor.map_err(|e| text(&e))?);
+            land = land.with_land(facet, floor).map_err(|e| text(&e))?;
+        }
+        lands.push(Arc::new(land));
     }
     if let Some(dir) = std::env::var_os("UO_DATA_DIR") {
         let opened = crate::open_rafdonia(std::path::Path::new(&dir), 42);

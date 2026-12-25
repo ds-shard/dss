@@ -59,6 +59,8 @@ pub(crate) enum ItemUse {
     Craft(crafting::Craft),
     /// Ore: asks for the forge to smelt it at (RFC-0028 §4).
     Ore,
+    /// Ingots: iron asks for the forge to make steel at (RFC-0044 §7).
+    Ingots,
 }
 
 /// What an item of `graphic` named `name` does when used, if anything.
@@ -70,6 +72,7 @@ pub(crate) fn use_of(graphic: u16, name: &str) -> Option<ItemUse> {
             crafting::Craft::of_tool(graphic).map(ItemUse::Craft)
         }
         _ if smelting::is_ore(graphic) => Some(ItemUse::Ore),
+        _ if smelting::is_ingot(graphic) => Some(ItemUse::Ingots),
         _ => match harvest::tool_of(graphic) {
             Some(resource) => Some(ItemUse::Harvest(resource)),
             None => other_use_of(graphic, name),
@@ -207,6 +210,7 @@ impl ShardState {
             }
             ItemUse::Craft(craft) => self.use_craft_tool(session, own, item, craft).await,
             ItemUse::Ore => self.use_ore(session, own, item).await,
+            ItemUse::Ingots => self.use_ingots(session, own, item).await,
         }
         true
     }

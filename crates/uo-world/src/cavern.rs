@@ -1,9 +1,10 @@
 //! Where things stand on the Labyrinth's first floor (RFC-0045 §3), read from the plan of the
-//! Crystal Cavern: the nests of each species, the great nests its guardian picks one of, the
-//! tiles explorers arrive at, and the chambers veins lie in.
+//! Crystal Cavern: the nests of each species, the great nests its guardian picks one of, where
+//! explorers arrive, and the chambers veins lie in.
 //!
-//! Chambers stay where they are whatever the seed and the cycle (RFC-0040 §2), so none of this
-//! asks for the dug floor: a shard on a flat world has the same places.
+//! Chambers stay where they are whatever the seed and the cycle (RFC-0040 §2), so a shard on a
+//! flat world has the same places. Only an arrival, which may fall in a tunnel, asks for the dug
+//! floor ([`landing`]).
 
 use std::sync::LazyLock;
 
@@ -12,11 +13,16 @@ use uo_types::{Point3D, Serial};
 
 use crate::creatures::mix;
 use crate::floor1::FLOOR1_HOME;
+use crate::portals::ARRIVAL_SPREAD;
 
 /// The floor's plan (RFC-0045 §1).
 const PLAN: &str = include_str!("../../../data/floors/floor1_crystal_cavern.toml");
 /// How far from a chamber's walls whatever is put in it stays, in tiles.
 const MARGIN: u16 = 4;
+/// How far explorers arrive from any nest, more than, in tiles (RFC-0045, invariant 2).
+pub(crate) const CLEAR_OF_NESTS: u16 = 24;
+/// How many tiles are drawn for one an explorer can arrive on. About one in twenty-five will do.
+const LANDING_DRAWS: u64 = 1_024;
 /// Salts that keep the draws of a cycle apart from each other.
 const LAIR_SALT: u64 = 0x1A12_0000_0000_0001;
 const LANDING_SALT: u64 = 0x1A4D_0000_0000_0001;
@@ -30,7 +36,7 @@ pub(crate) struct Chamber {
 }
 
 impl Chamber {
-    fn of(space: &SpaceSpec) -> Self {
+    pub(crate) fn of(space: &SpaceSpec) -> Self {
         let half = space.width.min(space.height) / 2;
         Self {
             middle: Point3D::new(
@@ -51,9 +57,11 @@ struct Places {
     nests: Vec<(String, Chamber)>,
     /// The greatest nest of each species.
     lairs: Vec<Chamber>,
-    /// The tiles explorers arrive around, in the chambers nobody owns.
-    landings: Vec<Point3D>,
-    /// The chambers that are neither a landing nor the Monument Hall.
+    /// The tiles of each nest: its west and north edges, then the first past its east and south.
+    grounds: Vec<[u16; 4]>,
+    /// How many tiles the floor has from west to east and from north to south.
+    size: (u16, u16),
+    /// The chambers that are neither one of the four empty corners nor the Monument Hall.
     lodes: Vec<Chamber>,
 }
 
@@ -64,18 +72,16 @@ static PLACES: LazyLock<Places> = LazyLock::new(|| {
 
 impl Places {
     fn of(plan: &DungeonManifest) -> Self {
-        let mut places = Self::default();
+        let mut places = Self {
+            size: plan.dimensions.into(),
+            ..Self::default()
+        };
         let mut greatest: Vec<(&str, u32, Chamber)> = Vec::new();
         for (name, space) in &plan.spaces {
             let chamber = Chamber::of(space);
-            let slot = plan.portal_slots.iter().find(|slot| slot.zone == *name);
-            if let (None, Some(slot)) = (&space.owner_tag, slot) {
-                places
-                    .landings
-                    .extend(slot.candidate_points().unwrap_or_default());
-                continue;
-            }
-            if chamber.middle == FLOOR1_HOME {
+            let corner = space.owner_tag.is_none()
+                && plan.portal_slots.iter().any(|slot| slot.zone == *name);
+            if corner || chamber.middle == FLOOR1_HOME {
                 continue;
             }
             places.lodes.push(chamber);
@@ -83,6 +89,8 @@ impl Places {
                 continue;
             };
             places.nests.push((owner.clone(), chamber));
+            let (east, south) = (space.x + space.width, space.y + space.height);
+            places.grounds.push([space.x, space.y, east, south]);
             let area = u32::from(space.width) * u32::from(space.height);
             match greatest.iter_mut().find(|(tag, ..)| tag == owner) {
                 Some(best) if best.1 < area => *best = (owner, area, chamber),
@@ -123,12 +131,35 @@ pub(crate) fn lair(start_tick: u64) -> Option<Chamber> {
     drawn(&PLACES.lairs, mix(start_tick ^ LAIR_SALT)).copied()
 }
 
-/// Where the group `leader` stands for arrives in the cycle that started at `start_tick`: all of
-/// it together, in one of the four corners.
-pub(crate) fn landing(start_tick: u64, leader: Serial) -> Point3D {
+/// Whether `(x, y)` is in a nest, or no further than `clear` tiles from one.
+pub(crate) fn by_a_nest(x: u16, y: u16, clear: u16) -> bool {
+    let near = |at: u16, from: u16, past: u16| at + clear >= from && at < past + clear;
+    let mut nests = PLACES.grounds.iter();
+    nests.any(|&[west, north, east, south]| near(x, west, east) && near(y, north, south))
+}
+
+/// Where the party `leader` stands for, or `leader` alone, arrives in the cycle that started at
+/// `start_tick`: anywhere on the floor, chamber or tunnel, whose [`ARRIVAL_SPREAD`] is not by a
+/// nest. `ground` is the height someone stands at on a tile, `None` where nobody can.
+pub(crate) fn landing(
+    start_tick: u64,
+    leader: Serial,
+    ground: impl Fn(u16, u16) -> Option<i8>,
+) -> Point3D {
     let seed = mix(mix(start_tick ^ LANDING_SALT) ^ u64::from(leader.raw()));
-    drawn(&PLACES.landings, seed)
-        .copied()
+    let (width, height) = PLACES.size;
+    let along = |roll: u64, tiles: u16| {
+        let tile = roll.checked_rem(u64::from(tiles))?;
+        u16::try_from(tile).ok()
+    };
+    (0..LANDING_DRAWS)
+        .find_map(|draw| {
+            let roll = mix(seed ^ draw);
+            let (x, y) = (along(roll, width)?, along(roll >> 32, height)?);
+            let near = by_a_nest(x, y, CLEAR_OF_NESTS + ARRIVAL_SPREAD);
+            let z = (!near).then(|| ground(x, y))??;
+            Some(Point3D::new(x, y, z))
+        })
         .unwrap_or(FLOOR1_HOME)
 }
 
@@ -146,7 +177,7 @@ pub(crate) fn lode_chamber(start_tick: u64, nth: u64) -> Option<Chamber> {
     chamber.map(|&(_, chamber)| chamber)
 }
 
-/// The chambers that are neither a landing nor the Monument Hall.
+/// The chambers that are neither one of the four empty corners nor the Monument Hall.
 pub(crate) fn lodes() -> &'static [Chamber] {
     &PLACES.lodes
 }
@@ -160,13 +191,8 @@ pub(crate) fn nearest(at: Point3D) -> Option<Chamber> {
     })
 }
 
-/// Every tile explorers arrive around, whatever the cycle.
-#[cfg(test)]
-pub(crate) fn landings() -> &'static [Point3D] {
-    &PLACES.landings
-}
-
-fn drawn<T>(places: &[T], seed: u64) -> Option<&T> {
+/// The one of `places` that `seed` draws.
+pub(crate) fn drawn<T>(places: &[T], seed: u64) -> Option<&T> {
     let nth = seed.checked_rem(places.len() as u64)?;
     places.get(usize::try_from(nth).ok()?)
 }
@@ -178,7 +204,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_plan_gives_every_species_four_nests_and_explorers_four_corners() {
+    fn the_plan_gives_every_species_four_nests() {
         assert!(plan().is_ok());
         for owner in [
             "goblin_pack",
@@ -192,24 +218,26 @@ mod tests {
         }
         assert_eq!(lairs().len(), 4);
         assert!(lairs().iter().all(|lair| lair.reach >= 80));
-        let corner = |at: &Point3D| (at.x > FLOOR1_HOME.x, at.y > FLOOR1_HOME.y);
-        let corners: BTreeSet<_> = PLACES.landings.iter().map(corner).collect();
-        assert_eq!((PLACES.landings.len(), corners.len()), (16, 4));
         assert_eq!(PLACES.lodes.len(), 25 - 4 - 1);
     }
 
     #[test]
-    fn a_cycle_draws_its_lair_its_landings_and_its_lodes() {
+    fn a_cycle_draws_its_lair_its_arrivals_and_its_lodes() {
         let lairs: BTreeSet<_> = (0..50)
             .filter_map(|start| lair(start).map(|lair| (lair.middle.x, lair.middle.y)))
             .collect();
         assert_eq!(lairs.len(), 4, "any of the great nests");
-        let landings: BTreeSet<_> = (0..200)
-            .map(|leader| landing(7, Serial::new(leader)))
-            .map(|at| (at.x, at.y))
-            .collect();
-        assert_eq!(landings.len(), 16, "all over the four corners");
-        assert_ne!(landing(7, Serial::new(3)), landing(8, Serial::new(3)));
+        let flat = |start, leader| landing(start, Serial::new(leader), |_, _| Some(0));
+        let mut sixteenths = BTreeSet::new();
+        for leader in 0..400 {
+            let at = flat(7, leader);
+            assert!(!by_a_nest(at.x, at.y, 32), "{at:?}");
+            sixteenths.insert((at.x / 512, at.y / 512));
+        }
+        assert_eq!(sixteenths.len(), 16, "all over the floor");
+        assert_ne!(flat(7, 3), flat(8, 3));
+        let nowhere = landing(7, Serial::new(3), |_, _| None);
+        assert_eq!(nowhere, FLOOR1_HOME);
         for start in 0..20 {
             let veins: BTreeSet<_> = (0..20)
                 .filter_map(|nth| lode_chamber(start, nth))

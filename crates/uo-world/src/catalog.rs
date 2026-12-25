@@ -1,12 +1,12 @@
 //! The Labyrinth's catalog of its first two floors (RFC-0033 §3.3, §7 front 5): essences,
 //! creatures, monster parts and artifacts, written in `data/labyrinth/floors_1_2.toml` and
 //! embedded when the crate is built. That file owns these numbers; the code only says where
-//! the creatures live and when they rise ([`crate::floor1`], [`crate::rift`]).
+//! the creatures live and when they rise ([`crate::floor1`], [`crate::floor2`],
+//! [`crate::rift`]).
 //!
-//! In play: the first floor's creatures and the Bloody Citadel's, the essences they leave, the
-//! magic stone and the monster parts of their loot. Read and checked but not yet in play: the
-//! second floor (it has no creatures yet, #328) and the artifacts (no rule gives them an
-//! effect yet).
+//! In play: both floors' creatures and the Bloody Citadel's, the essences they leave, the magic
+//! stone and the monster parts of their loot. Read and checked but not yet in play: the
+//! artifacts (no rule gives them an effect yet).
 //!
 //! The file is parsed once, the first time something asks for it. A test parses it too
 //! (`the_catalog_parses`), so a broken file fails `cargo xtask check`, never a
@@ -22,10 +22,11 @@ use uo_ecsr::{
 use uo_types::{Facet, Point3D};
 
 use crate::bestiary::Page;
-use crate::cavern;
+use crate::cavern::{self, Chamber};
 use crate::creature_file::{CreatureFile, LootFile};
 use crate::creatures::{CreatureSpawn, MAX_SPAWNS_PER_TICK};
 use crate::items::ItemType;
+use crate::wilds;
 
 /// The catalog as written.
 const SOURCE: &str = include_str!("../../../data/labyrinth/floors_1_2.toml");
@@ -33,6 +34,8 @@ const SOURCE: &str = include_str!("../../../data/labyrinth/floors_1_2.toml");
 const SCHEMA: u32 = 1;
 /// Graphic of an essence lying on the ground, unless its entry names another.
 const ESSENCE_GRAPHIC: u16 = 0x1F1C;
+/// The most one essence adds to its holder's size, or takes from it, in percent.
+const MOST_SIZE: i16 = 100;
 /// An artifact's chance is in hundredths of a percent: at most certain.
 const CHANCE_BASIS_POINTS: u16 = 10_000;
 
@@ -51,7 +54,7 @@ pub(crate) fn catalog() -> &'static Catalog {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Place {
-    /// Around the floor's home, rising with each cycle.
+    /// In the nests of its species, rising with each cycle.
     Floor,
     /// In the Bloody Citadel, rising when its rift opens (first floor only).
     Citadel,
@@ -65,6 +68,8 @@ pub(crate) struct EssenceKind {
     pub(crate) props: EssenceProps,
     pub(crate) graphic: u16,
     pub(crate) hue: u16,
+    /// What it adds to its holder's size, in percent, or takes from it (RFC-0041 §1).
+    pub(crate) size: i16,
 }
 
 impl EssenceKind {
@@ -90,7 +95,7 @@ pub(crate) struct CatalogCreature {
     /// The essence kind its kill may leave.
     pub(crate) essence: Option<String>,
     /// The tag its nests have in the floor's plan (`data/floors/`, RFC-0045 §3). The guardian
-    /// of a floor has none: it rises in one of the great nests.
+    /// of the first floor has none: it rises in one of the great nests.
     pub(crate) nest: Option<String>,
 }
 
@@ -116,6 +121,15 @@ impl CatalogCreature {
             facet,
             home,
             ..self.spawn.clone()
+        }
+    }
+
+    /// The spawn rule of `count` of it that live in `nest`, on its own floor.
+    pub(crate) fn living_in(&self, nest: Chamber, count: u16) -> CreatureSpawn {
+        CreatureSpawn {
+            range: nest.reach,
+            count,
+            ..self.spawn_at(self.spawn.facet, nest.middle)
         }
     }
 }
@@ -157,9 +171,22 @@ impl Catalog {
             .filter(move |creature| creature.floor == floor && creature.place == place)
     }
 
+    /// The creature called `name` that lives on a floor, outside the citadel.
+    pub(crate) fn on_a_floor(&self, name: &str) -> Option<&CatalogCreature> {
+        let mut creatures = self.creatures.iter();
+        creatures.find(|creature| creature.place == Place::Floor && creature.name() == name)
+    }
+
     /// The essence kind named `id`.
     pub(crate) fn essence(&self, id: &str) -> Option<&EssenceKind> {
         self.essences.iter().find(|kind| kind.id == id)
+    }
+
+    /// The essence the creature of `floor` called `name` leaves, if it leaves one.
+    pub(crate) fn essence_of(&self, floor: u8, name: &str) -> Option<&EssenceKind> {
+        let mut creatures = self.creatures.iter();
+        let creature = creatures.find(|c| c.floor == floor && c.name() == name)?;
+        self.essence(creature.essence.as_deref()?)
     }
 
     /// The monster part named `item_type`.
@@ -298,6 +325,8 @@ struct EssenceFile {
     graphic: Option<u16>,
     #[serde(default)]
     hue: u16,
+    #[serde(default)]
+    size: i16,
 }
 }
 
@@ -323,6 +352,12 @@ impl EssenceFile {
         if self.actives.is_empty() || self.actives.len() > 4 || self.actives.contains(&0) {
             return Err(format!("essence {id:?}: 1 to 4 actives, none of them 0"));
         }
+        if self.size.abs() > MOST_SIZE {
+            return Err(format!(
+                "essence {id:?}: size {} is past {MOST_SIZE} either way",
+                self.size
+            ));
+        }
         let mut active_ids = [0; 4];
         active_ids[..self.actives.len()].copy_from_slice(&self.actives);
         Ok(EssenceKind {
@@ -337,6 +372,7 @@ impl EssenceFile {
             },
             graphic: self.graphic.unwrap_or(ESSENCE_GRAPHIC),
             hue: self.hue,
+            size: self.size,
         })
     }
 }
@@ -400,18 +436,21 @@ impl CreatureEntry {
                 self.name
             ));
         }
-        // The second floor has no plan yet to look its nests up in (#328).
         let placed = match (self.place, &self.nest) {
             (Place::Citadel, nest) => nest.is_none() && self.range > 0,
             (Place::Floor, Some(nest)) => {
-                self.range == 0 && (self.floor != 1 || cavern::nests(nest).len() > 0)
+                let nests = match self.floor {
+                    1 => cavern::nests(nest).len(),
+                    _ => wilds::nests(nest).len(),
+                };
+                self.range == 0 && nests > 0
             }
-            (Place::Floor, None) => self.range == 0,
+            (Place::Floor, None) => self.range == 0 && self.floor == 1,
         };
         if !placed {
             return Err(format!(
-                "creature {:?}: on a floor it has a nest of the floor's plan (its guardian none) \
-                 and no range, in the citadel a range and no nest",
+                "creature {:?}: on a floor it has a nest of the floor's plan (the first floor's \
+                 guardian none) and no range, in the citadel a range and no nest",
                 self.name
             ));
         }
@@ -490,7 +529,7 @@ pub(crate) fn parse(source: &str) -> Result<Catalog, String> {
         .magic_stone
         .grade
         .filter(|grade| (GRADE_HIGHEST..=GRADE_LOWEST).contains(grade))
-        .ok_or("magic_stone: a grade of 1 to 9")?;
+        .ok_or("magic_stone: a grade of 1 to 10")?;
     let magic_stone = (file.magic_stone.into_type()?, grade);
 
     let essences = file
@@ -521,8 +560,9 @@ pub(crate) fn parse(source: &str) -> Result<Catalog, String> {
     let mut seen = BTreeSet::new();
     for creature in &creatures {
         let name = creature.name();
-        if !seen.insert((creature.floor, creature.place == Place::Citadel, name)) {
-            return Err(format!("creature {name:?}: twice in one place"));
+        // Kills are counted, and essences left, by name.
+        if !seen.insert(name) {
+            return Err(format!("creature {name:?}: twice"));
         }
         if let Some(essence) = &creature.essence
             && !essences.iter().any(|kind| &kind.id == essence)
@@ -532,7 +572,8 @@ pub(crate) fn parse(source: &str) -> Result<Catalog, String> {
         for line in creature.loot() {
             let known = line.item_type == magic_stone.0.item_type
                 || item_types.iter().any(|t| t.item_type == line.item_type)
-                || crate::metal_tiers::material_builtin_type(&line.item_type).is_some();
+                || crate::metal_tiers::material_builtin_type(&line.item_type).is_some()
+                || crate::harvest::builtin_type(&line.item_type).is_some();
             if !known {
                 return Err(format!(
                     "creature {name:?}: loot {:?} is no item the shard knows",
@@ -705,9 +746,9 @@ mod tests {
                 "unknown color",
             ),
             (
-                "[[essences]]\nid = \"E\"\ncolor = \"red\"\ngrade = 10\npassive = 1\n\
+                "[[essences]]\nid = \"E\"\ncolor = \"red\"\ngrade = 11\npassive = 1\n\
                  actives = [1]\nsoul_cost = 1",
-                "grade 10",
+                "grade 11",
             ),
             (
                 "[[creatures]]\nfloor = 3\nplace = \"floor\"\nname = \"a\"\nbody = 1\n\

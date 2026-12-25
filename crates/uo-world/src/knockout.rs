@@ -12,6 +12,8 @@ use uo_types::Serial;
 
 use crate::bodies;
 use crate::combat::MELEE_REACH;
+use crate::death::Cause;
+use crate::guide;
 use crate::state::ShardState;
 use crate::uses::BANDAGE_SOUND;
 
@@ -219,6 +221,7 @@ impl ShardState {
                 "You have fallen for the last time. This explorer is gone for good.",
             )
             .await;
+            self.tell_mobile(fallen, guide::MAKE_ANOTHER).await;
         }
     }
 
@@ -284,7 +287,8 @@ impl ShardState {
                     if let Ok(Some(corpse)) = landed
                         && let Ok(fallen) = before
                     {
-                        self.fall(&fallen, None, corpse, None, Some(caster)).await;
+                        self.fall(&fallen, None, corpse, None, Cause::Blow(caster))
+                            .await;
                         self.tell_if_dead_for_good(victim).await;
                     } else if landed.is_ok() {
                         self.tell_mobile(victim, "You have been executed and lose a fall.")
@@ -298,6 +302,14 @@ impl ShardState {
                     }
                 }
             }
+        }
+    }
+
+    /// `mobile` was wounded: it breaks what it was doing ([`Self::interrupt_execution`]), but for a
+    /// cast that wounds do not break.
+    pub(crate) async fn flinch(&mut self, mobile: Serial) {
+        if !self.essence_casts.is_steady(mobile) {
+            self.interrupt_execution(mobile).await;
         }
     }
 

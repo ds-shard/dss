@@ -5,11 +5,10 @@
 # `cargo xtask check`, nunca o shard rodando.
 #
 # O que o jogo usa hoje:
-#   - as criaturas do 1º andar (place = "floor") e da Cidadela Sangrenta (place = "citadel");
+#   - as criaturas dos dois andares (place = "floor") e da Cidadela Sangrenta (place = "citadel");
 #   - as essências que elas deixam;
-#   - a Pedra Mágica e as partes de monstro do 1º andar, no saque dos corpos.
+#   - a Pedra Mágica e as partes de monstro, no saque dos corpos.
 # O que é só catálogo por enquanto (lido e conferido, mas ainda fora do jogo):
-#   - o 2º andar inteiro: ele ainda não tem criaturas (PR #331, issue #328);
 #   - os artefatos: ainda não há regra para o efeito deles.
 #
 # `provisional = true` marca o que ainda é provisório (só para jogar e testar). `decided` lista
@@ -18,7 +17,7 @@
 # Itens do Labirinto que já têm dono em outro lugar do código, e por isso não se repetem aqui:
 #   - Pedra-Fragmento (`FragmentStone`): crates/uo-world/src/fragment.rs;
 #   - Água Mágica e antídoto do miasma (`MagicWater`, `MiasmaAntidote`): alchemy.rs;
-#   - minérios de patamar (ferro, aço, lythinium, irídio, mithril), a sorte de cada veio e os
+#   - metais de patamar (ferro, aço, lythinium, irídio, mithril), a sorte de cada veio e os
 #     veios que cada ciclo põe no 1º andar: metal_tiers.rs, veins.rs, lodes.rs e floor1.rs
 #     (RFC-0044). O minério que cai dos corpos está no saque de cada criatura, abaixo;
 #   - o monumento central (`RiftMonument`): rift.rs.
@@ -40,9 +39,11 @@ grade = 9
 provisional = true
 
 # ---------------------------------------------------------------------------------------------
-# Essências. Cores: white, yellow, red, green, black, blue, rainbow. Grau 9 (o mais baixo) a 1.
+# Essências. Cores: white, yellow, red, green, black, blue, rainbow. Grau 10 (o mais baixo) a 1.
 # `soul_cost` é a alma que absorver custa. `passive` e `actives` são números de poder (até 4
 # ativas; a comum usa 1). O que cada cor faz em combate vem da cor e do grau (uo-ecsr).
+# `size` é quanto o corpo de quem a absorve cresce ou encolhe, em pontos percentuais (RFC-0041
+# §1); sem ele, nada.
 # `graphic` padrão: 0x1F1C.
 # ---------------------------------------------------------------------------------------------
 
@@ -56,6 +57,7 @@ grade = 9
 passive = 1
 actives = [1]
 soul_cost = 3
+size = -10
 provisional = true
 
 [[essences]]
@@ -66,6 +68,7 @@ grade = 9
 passive = 2
 actives = [2]
 soul_cost = 2
+size = -30
 provisional = true
 
 [[essences]]
@@ -97,6 +100,7 @@ guardian = true
 passive = 5
 actives = [5]
 soul_cost = 12
+size = 15
 provisional = true
 
 # --- Cidadela Sangrenta (1ª Fenda, no 1º andar) ---
@@ -110,71 +114,109 @@ guardian = true
 passive = 0
 actives = [6]
 soul_cost = 20
+size = 25
 hue = 0x0021
 provisional = true
 decided = ["grade"]
 
-# --- 2º andar (só catálogo) ---
+# --- 2º andar ---
 
 [[essences]]
-id = "Essence_GiantSpider_Green"
-pt = "essência verde da aranha gigante"
+id = "Essence_GoblinSwordsman_Green"
+pt = "essência verde do goblin espadachim"
 color = "green"
 grade = 8
 passive = 7
 actives = [7]
 soul_cost = 6
+size = -10
 provisional = true
 
 [[essences]]
-id = "Essence_Harpy_Yellow"
-pt = "essência amarela da harpia"
-color = "yellow"
+id = "Essence_Hobgoblin_Red"
+pt = "essência vermelha do hobgoblin"
+color = "red"
 grade = 8
 passive = 8
 actives = [8]
-soul_cost = 5
+soul_cost = 8
+size = 15
 provisional = true
 
 [[essences]]
-id = "Essence_Ogre_Red"
-pt = "essência vermelha do ogro"
-color = "red"
+id = "Essence_DireBladeWolf_White"
+pt = "essência branca do lobo-lâmina gigante"
+color = "white"
 grade = 8
 passive = 9
 actives = [9]
-soul_cost = 8
+soul_cost = 7
+size = 10
 provisional = true
 
 [[essences]]
-id = "Essence_Troll_Black"
-pt = "essência preta do troll"
-color = "black"
+id = "Essence_Sabertooth_Yellow"
+pt = "essência amarela do tigre-dentes-de-sabre"
+color = "yellow"
 grade = 8
 passive = 10
 actives = [10]
 soul_cost = 9
+size = 10
 provisional = true
 
 [[essences]]
-id = "Essence_Serpent_Blue"
-pt = "essência azul da serpente gigante"
-color = "blue"
+id = "Essence_SkeletonWarrior_White"
+pt = "essência branca do esqueleto guerreiro"
+color = "white"
 grade = 8
 passive = 11
 actives = [11]
-soul_cost = 7
+soul_cost = 5
 provisional = true
 
 [[essences]]
-id = "Essence_EttinWarlord_White"
-pt = "essência branca do Senhor dos Ettins"
-color = "white"
-grade = 7
-guardian = true
+id = "Essence_ElderGhoul_Black"
+pt = "essência preta do ghoul ancião"
+color = "black"
+grade = 8
 passive = 12
 actives = [12]
+soul_cost = 8
+provisional = true
+
+[[essences]]
+id = "Essence_Kobold_Green"
+pt = "essência verde do kobold"
+color = "green"
+grade = 8
+passive = 13
+actives = [13]
+soul_cost = 5
+size = -15
+provisional = true
+
+[[essences]]
+id = "Essence_StoneGolem_Blue"
+pt = "essência azul do golem de pedra"
+color = "blue"
+grade = 8
+passive = 14
+actives = [14]
+soul_cost = 9
+size = 40
+provisional = true
+
+[[essences]]
+id = "Essence_Dullahan_Black"
+pt = "essência preta do Dullahan"
+color = "black"
+grade = 7
+guardian = true
+passive = 15
+actives = [15]
 soul_cost = 18
+size = 20
 provisional = true
 
 # ---------------------------------------------------------------------------------------------
@@ -183,12 +225,14 @@ provisional = true
 # lugar vem de `floor` e `place`.
 #   place = "floor"   nos ninhos da espécie, que são as câmaras com a tag `nest` no manifesto do
 #                     andar (data/floors/, RFC-0045 §3). `count` é o total do ciclo, dividido por
-#                     igual entre os ninhos. O guardião não tem `nest`: nasce num dos ninhos
-#                     grandes, sorteado a cada ciclo. Sem `range`: cada ninho vai até onde a
+#                     igual entre os ninhos. O guardião do 1º andar não tem `nest`: nasce num dos
+#                     ninhos grandes, sorteado a cada ciclo; o do 2º tem o seu. Sem `range`: cada ninho vai até onde a
 #                     câmara vai;
 #   place = "citadel" na Cidadela Sangrenta, que só sobe quando a fenda abre (1º andar), a até
 #                     `range` tiles do meio dela.
 # `essence` é a essência que o abate pode deixar (curva p0 = 1%, K = 20, teto 5%, em floor1.rs).
+# `skills` é o que faz da criatura um perigo: sem luta corporal e táticas, só um golpe em quatro
+# acerta, e tira 1 ou 2 pontos. Os valores são os da criatura mais parecida do ModernUO.
 # `body`: corpos emprestados do cliente UO até termos arte própria (provisório).
 # ---------------------------------------------------------------------------------------------
 
@@ -208,10 +252,11 @@ str = 40
 dex = 30
 int = 15
 damage = [3, 7]
+skills = { wrestling = 50.0, tactics = 50.0 }
 essence = "Essence_Goblin_Green"
 loot = [
   { type = "MagicStone", min = 1, max = 3 },
-  { type = "SteelOre", chance = 10, min = 1, max = 2 },
+  { type = "IronOre", chance = 10, min = 1, max = 2 },
   { type = "GoblinEar", chance = 25 },
 ]
 provisional = true
@@ -230,10 +275,11 @@ str = 20
 dex = 40
 int = 30
 damage = [2, 5]
+skills = { wrestling = 35.0, tactics = 35.0 }
 essence = "Essence_Gnome_Yellow"
 loot = [
   { type = "MagicStone", min = 1, max = 2 },
-  { type = "SteelOre", chance = 10, min = 1, max = 2 },
+  { type = "IronOre", chance = 10, min = 1, max = 2 },
   { type = "GnomeBeard", chance = 25 },
 ]
 provisional = true
@@ -252,10 +298,11 @@ str = 55
 dex = 25
 int = 10
 damage = [5, 10]
+skills = { wrestling = 55.0, tactics = 55.0 }
 essence = "Essence_Ghoul_Black"
 loot = [
   { type = "MagicStone", min = 2, max = 4 },
-  { type = "SteelOre", chance = 10, min = 1, max = 2 },
+  { type = "IronOre", chance = 10, min = 1, max = 2 },
   { type = "GhoulBone", chance = 25 },
 ]
 provisional = true
@@ -274,10 +321,11 @@ str = 60
 dex = 70
 int = 20
 damage = [6, 12]
+skills = { wrestling = 70.0, tactics = 60.0 }
 essence = "Essence_BladeWolf_White"
 loot = [
   { type = "MagicStone", min = 3, max = 5 },
-  { type = "SteelOre", chance = 10, min = 1, max = 2 },
+  { type = "IronOre", chance = 10, min = 1, max = 2 },
   { type = "BladeWolfFang", chance = 25 },
 ]
 provisional = true
@@ -295,6 +343,7 @@ str = 150
 dex = 80
 int = 80
 damage = [15, 25]
+skills = { wrestling = 90.0, tactics = 90.0 }
 essence = "Essence_Deathfiend_Red"
 loot = [
   { type = "MagicStone", min = 40, max = 60 },
@@ -320,6 +369,7 @@ str = 60
 dex = 50
 int = 20
 damage = [6, 12]
+skills = { wrestling = 70.0, tactics = 70.0 }
 provisional = true
 decided = ["count", "hits"]
 
@@ -338,21 +388,25 @@ str = 200
 dex = 90
 int = 90
 damage = [18, 30]
+skills = { wrestling = 95.0, tactics = 95.0 }
 essence = "Essence_Castellan_Red"
 # O único mithril de Rafdonia: nenhum veio tem (decisão da Clara, 2026-12-23).
 loot = [{ type = "MithrilOre", min = 2, max = 4 }]
 provisional = true
 decided = ["count", "hits", "essence", "loot"]
 
-# --- 2º andar: andar aberto (só catálogo; ainda não sobe no jogo) ---
+# --- 2º andar: terras abertas (sobem quando as descidas abrem, 1 h depois do ciclo) ---
+
+# Floresta dos Goblins
 
 [[creatures]]
 floor = 2
 place = "floor"
-name = "a giant spider"
-pt = "aranha gigante"
-body = 0x001C
-count = 6
+name = "a goblin swordsman"
+pt = "goblin espadachim"
+body = 0x0007
+nest = "goblin_swordsmen"
+count = 36
 temper = "aggressive"
 hits = 90
 str = 90
@@ -360,99 +414,186 @@ dex = 80
 int = 30
 damage = [6, 14]
 poison = "regular"
-essence = "Essence_GiantSpider_Green"
+skills = { wrestling = 70.0, tactics = 70.0 }
+essence = "Essence_GoblinSwordsman_Green"
 loot = [
   { type = "MagicStone", min = 3, max = 6 },
-  { type = "SpiderVenomSac", chance = 25 },
+  { type = "SwordsmanEar", chance = 25 },
 ]
 provisional = true
 
 [[creatures]]
 floor = 2
 place = "floor"
-name = "a harpy"
-pt = "harpia"
-body = 0x001E
-count = 6
-temper = "aggressive"
-hits = 70
-str = 60
-dex = 90
-int = 40
-damage = [5, 11]
-essence = "Essence_Harpy_Yellow"
-loot = [
-  { type = "MagicStone", min = 3, max = 5 },
-  { type = "HarpyFeather", chance = 25 },
-]
-provisional = true
-
-[[creatures]]
-floor = 2
-place = "floor"
-name = "an ogre"
-pt = "ogro"
-body = 0x0001
-count = 4
+name = "a hobgoblin"
+pt = "hobgoblin"
+body = 0x008A
+nest = "hobgoblins"
+count = 21
 temper = "aggressive"
 hits = 140
 str = 160
 dex = 45
 int = 30
 damage = [9, 16]
-essence = "Essence_Ogre_Red"
+skills = { wrestling = 75.0, tactics = 80.0 }
+essence = "Essence_Hobgoblin_Red"
 loot = [
   { type = "MagicStone", min = 6, max = 10 },
-  { type = "OgreHide", chance = 25 },
+  { type = "HobgoblinHide", chance = 25 },
 ]
 provisional = true
+
+# Covil das Feras
 
 [[creatures]]
 floor = 2
 place = "floor"
-name = "a troll"
-pt = "troll"
-body = 0x0035
-count = 4
-temper = "aggressive"
-hits = 160
-str = 140
-dex = 60
-int = 30
-damage = [10, 18]
-essence = "Essence_Troll_Black"
-loot = [
-  { type = "MagicStone", min = 7, max = 12 },
-  { type = "TrollBlood", chance = 25 },
-]
-provisional = true
-
-[[creatures]]
-floor = 2
-place = "floor"
-name = "a giant serpent"
-pt = "serpente gigante"
-body = 0x0015
-count = 5
+name = "a dire blade wolf"
+pt = "lobo-lâmina gigante"
+body = 0x0017
+nest = "dire_bladewolves"
+count = 36
 temper = "aggressive"
 hits = 100
 str = 100
 dex = 70
 int = 30
 damage = [7, 13]
-essence = "Essence_Serpent_Blue"
+skills = { wrestling = 75.0, tactics = 65.0 }
+essence = "Essence_DireBladeWolf_White"
 loot = [
   { type = "MagicStone", min = 4, max = 7 },
-  { type = "SerpentScale", chance = 25 },
+  { type = "DireWolfFang", chance = 25 },
 ]
 provisional = true
 
 [[creatures]]
 floor = 2
 place = "floor"
-name = "the Ettin Warlord"
-pt = "o Senhor dos Ettins (guardião do 2º andar)"
-body = 0x0012
+name = "a sabertooth tiger"
+pt = "tigre-dentes-de-sabre"
+body = 0x00D6
+hue = 0x0035
+nest = "sabertooths"
+count = 21
+temper = "aggressive"
+hits = 160
+str = 140
+dex = 60
+int = 30
+damage = [10, 18]
+skills = { wrestling = 80.0, tactics = 75.0 }
+essence = "Essence_Sabertooth_Yellow"
+loot = [
+  { type = "MagicStone", min = 7, max = 12 },
+  { type = "SabertoothFang", chance = 25 },
+]
+provisional = true
+
+# Terra dos Mortos
+
+[[creatures]]
+floor = 2
+place = "floor"
+name = "a skeleton warrior"
+pt = "esqueleto guerreiro"
+body = 0x0038
+nest = "skeleton_warriors"
+count = 42
+temper = "aggressive"
+hits = 80
+str = 70
+dex = 60
+int = 20
+damage = [6, 13]
+skills = { wrestling = 65.0, tactics = 65.0 }
+essence = "Essence_SkeletonWarrior_White"
+loot = [
+  { type = "MagicStone", min = 3, max = 6 },
+  { type = "WarriorSkull", chance = 25 },
+]
+provisional = true
+
+[[creatures]]
+floor = 2
+place = "floor"
+name = "an elder ghoul"
+pt = "ghoul ancião"
+body = 0x0099
+hue = 0x0455
+nest = "elder_ghouls"
+count = 21
+temper = "aggressive"
+hits = 110
+str = 100
+dex = 45
+int = 15
+damage = [8, 15]
+skills = { wrestling = 70.0, tactics = 70.0 }
+essence = "Essence_ElderGhoul_Black"
+loot = [
+  { type = "MagicStone", min = 5, max = 8 },
+  { type = "ElderGhoulClaw", chance = 25 },
+]
+provisional = true
+
+# Deserto Rochoso
+
+[[creatures]]
+floor = 2
+place = "floor"
+name = "a kobold"
+pt = "kobold"
+body = 0x002A
+nest = "kobolds"
+count = 36
+temper = "aggressive"
+hits = 70
+str = 60
+dex = 90
+int = 40
+damage = [5, 11]
+skills = { wrestling = 65.0, tactics = 60.0 }
+essence = "Essence_Kobold_Green"
+loot = [
+  { type = "MagicStone", min = 3, max = 5 },
+  { type = "KoboldEar", chance = 25 },
+]
+provisional = true
+
+[[creatures]]
+floor = 2
+place = "floor"
+name = "a stone golem"
+pt = "golem de pedra"
+body = 0x000E
+nest = "stone_golems"
+count = 15
+temper = "aggressive"
+hits = 200
+str = 180
+dex = 35
+int = 10
+damage = [12, 20]
+skills = { wrestling = 80.0, tactics = 80.0 }
+essence = "Essence_StoneGolem_Blue"
+loot = [
+  { type = "MagicStone", min = 8, max = 14 },
+  { type = "GolemCore", chance = 25 },
+]
+provisional = true
+
+# Guardião, na Terra dos Mortos
+
+[[creatures]]
+floor = 2
+place = "floor"
+name = "the Dullahan"
+pt = "o Dullahan (guardião do 2º andar)"
+body = 0x001F
+hue = 0x0455
+nest = "dullahan"
 count = 1
 temper = "aggressive"
 hits = 900
@@ -460,10 +601,11 @@ str = 250
 dex = 90
 int = 60
 damage = [20, 34]
-essence = "Essence_EttinWarlord_White"
+skills = { wrestling = 100.0, tactics = 100.0 }
+essence = "Essence_Dullahan_Black"
 loot = [
   { type = "MagicStone", min = 120, max = 180 },
-  { type = "EttinTusk" },
+  { type = "DullahanPlate" },
 ]
 provisional = true
 
@@ -525,32 +667,22 @@ weight = 2
 floor = 1
 provisional = true
 
-# --- 2º andar (só catálogo) ---
+# --- 2º andar ---
 
 [[item_types]]
-type = "SpiderVenomSac"
-name = "spider venom sac"
-pt = "glândula de veneno de aranha"
-graphic = 0x0F7D
-hue = 0x0044
+type = "SwordsmanEar"
+name = "goblin swordsman ear"
+pt = "orelha de goblin espadachim"
+graphic = 0x0F87
+hue = 0x0058
 weight = 1
 floor = 2
 provisional = true
 
 [[item_types]]
-type = "HarpyFeather"
-name = "harpy feather"
-pt = "pena de harpia"
-graphic = 0x1BD1
-hue = 0x0035
-weight = 1
-floor = 2
-provisional = true
-
-[[item_types]]
-type = "OgreHide"
-name = "ogre hide"
-pt = "couro de ogro"
+type = "HobgoblinHide"
+name = "hobgoblin hide"
+pt = "couro de hobgoblin"
 graphic = 0x1079
 hue = 0x0026
 weight = 3
@@ -558,31 +690,70 @@ floor = 2
 provisional = true
 
 [[item_types]]
-type = "TrollBlood"
-name = "troll blood"
-pt = "sangue de troll"
-graphic = 0x0F82
+type = "DireWolfFang"
+name = "dire blade wolf fang"
+pt = "presa de lobo-lâmina gigante"
+graphic = 0x0F80
+hue = 0x0480
+weight = 2
+floor = 2
+provisional = true
+
+[[item_types]]
+type = "SabertoothFang"
+name = "sabertooth fang"
+pt = "dente-de-sabre"
+graphic = 0x0F80
+hue = 0x0035
+weight = 2
+floor = 2
+provisional = true
+
+[[item_types]]
+type = "WarriorSkull"
+name = "skeleton warrior's skull"
+pt = "crânio de esqueleto guerreiro"
+graphic = 0x1AE0
+weight = 1
+floor = 2
+provisional = true
+
+[[item_types]]
+type = "ElderGhoulClaw"
+name = "elder ghoul claw"
+pt = "garra de ghoul ancião"
+graphic = 0x0F80
 hue = 0x0455
 weight = 1
 floor = 2
 provisional = true
 
 [[item_types]]
-type = "SerpentScale"
-name = "serpent scale"
-pt = "escama de serpente"
-graphic = 0x26B4
-hue = 0x0058
+type = "KoboldEar"
+name = "kobold ear"
+pt = "orelha de kobold"
+graphic = 0x0F87
+hue = 0x0035
 weight = 1
 floor = 2
 provisional = true
 
 [[item_types]]
-type = "EttinTusk"
-name = "Ettin Warlord tusk"
-pt = "presa do Senhor dos Ettins"
-graphic = 0x0F80
+type = "GolemCore"
+name = "stone golem core"
+pt = "núcleo de golem de pedra"
+graphic = 0x0F8B
 hue = 0x0481
+weight = 4
+floor = 2
+provisional = true
+
+[[item_types]]
+type = "DullahanPlate"
+name = "shard of the Dullahan's armor"
+pt = "lasca da armadura do Dullahan"
+graphic = 0x0F8A
+hue = 0x0455
 weight = 3
 floor = 2
 provisional = true
@@ -632,14 +803,14 @@ effect = "Enquanto no dedo, cada golpe que acerta devolve 5% do dano em vida."
 provisional = true
 
 [[artifacts]]
-type = "Artifact_EttinTorc"
-name = "the Ettin Warlord's twin torc"
-pt = "Torque Duplo do Senhor dos Ettins"
-graphic = 0x1088
-hue = 0x0481
-weight = 1
+type = "Artifact_DullahanHelm"
+name = "the Dullahan's lost helm"
+pt = "Elmo Perdido do Dullahan"
+graphic = 0x1412
+hue = 0x0455
+weight = 5
 floor = 2
-drops_from = "the Ettin Warlord"
+drops_from = "the Dullahan"
 chance = 300
-effect = "Enquanto no pescoço, +10 de alma máxima."
+effect = "Enquanto na cabeça, +10 de alma máxima."
 provisional = true

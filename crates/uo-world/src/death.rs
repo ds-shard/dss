@@ -10,22 +10,43 @@ use crate::npcs::NpcRole;
 use crate::state::ShardState;
 use crate::{bodies, combat, creatures, floor1, loot, npcs};
 
+/// What struck someone down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Cause {
+    /// The last blow, or essence, of a mobile, that whoever is there sees it strike.
+    Blow(Serial),
+    /// A bite of poison, and who gave it, if known. Nobody sees in a bite who that was.
+    Poison(Option<Serial>),
+}
+
+impl Cause {
+    /// Who the death is owed to.
+    pub(crate) const fn killer(self) -> Option<Serial> {
+        match self {
+            Self::Blow(killer) => Some(killer),
+            Self::Poison(giver) => giver,
+        }
+    }
+}
+
 impl ShardState {
     /// `fallen` died and left `corpse` (RFC-0023 §6): a creature's corpse gets its loot (a
     /// guard's decays at once, RFC-0027), the law weighs the death, everyone around sees it,
     /// and a poison bar it carried is cleared. `fallen` is the mobile as it stood before the
     /// blow; `creature` is what it was, if a creature; `ridden` is the mount item it wore and
     /// the mount it rode, if it rode one: the rider fell off before it died (RFC-0032 §4);
-    /// `killer` is whoever struck, cast or poisoned, if known (a poison's giver is forgotten
-    /// at a restart), and an explorer's kill counts for the floor's resonance curve.
+    /// `cause` says who struck, cast or poisoned, if known (a poison's giver is forgotten at a
+    /// restart), and the kill counts for it and those of its party who hurt the creature
+    /// ([`Self::learners`]).
     pub(crate) async fn fall(
         &mut self,
         fallen: &MobileSnapshot,
         creature: Option<Creature>,
         corpse: Serial,
         ridden: Option<(Serial, Serial)>,
-        killer: Option<Serial>,
+        cause: Cause,
     ) {
+        let killer = cause.killer();
         let mobile = fallen.serial;
         if let Some((item, mount)) = ridden {
             let viewers = self.sessions_near(fallen);
@@ -41,15 +62,14 @@ impl ShardState {
         self.law.corpse_fell(&self.world, mobile, corpse, self.tick);
         let murderers = self.law.murderers_of(&self.world, mobile, self.tick);
         self.announce_death(fallen, corpse).await;
-        self.judge_death(mobile, &murderers).await;
+        self.judge_death(fallen, &murderers, cause).await;
         if fallen.poisoned {
             self.show_poison(mobile).await;
         }
         if let Some(creature) = creature {
-            self.guardian_fell(&creature, fallen, killer).await;
-            if let Some(killer) = killer {
-                self.floor1_kill(killer, fallen, corpse).await;
-            }
+            let learners = self.learners(mobile, killer);
+            self.guardian_fell(&creature, fallen, &learners).await;
+            self.floor_kill(&learners, fallen, corpse).await;
         }
     }
 
