@@ -16,7 +16,7 @@ mod skills_ext;
 mod ui_tree;
 
 pub use codec::{PacketReader, PacketWriter, ProtocolError};
-pub use context_menu::{ClassicMenu, Menu, MenuEntry, TextMenu};
+pub use context_menu::{ClassicMenu, Hint, Menu, MenuEntry, TextMenu};
 pub use effects::{EffectKind, VisualEffect};
 pub use live_map::{
     LIVE_HASHES, LIVE_LAND_BYTES, LIVE_SHARD_NAME_MAX, LIVE_STATIC_BYTES, LiveMap, LiveMapSize,

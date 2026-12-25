@@ -122,7 +122,10 @@ What a player can do with what it points at (`crates/uo-world/src/context_menu.r
 - **Server to client, classic:** `0xBF` `0x14`: `u16` 2, serial, count `u8`, then for each entry a cliloc number `u32`, its index `u16` and flags `u16` (`1` is grey). The client draws the text it has under that number and shows an error for one it has not, so this form carries only the entries a classic menu has a text for.
 - **Server to client, in words:** `0xBF` `0x4E5A` ("NZ"), to a client that announced `menu_text` (bit 10, RFC-0017 §3), in place of the classic form: serial, count `u8`, then for each entry its index `u16`, flags `u16` as above, its length in bytes `u16` and that many bytes of UTF-8. It carries every entry. Both forms number the entries alike, and both are answered with `0x15`.
 - **The index is the act's own** and stays with it, whatever else is on the menu: a client may bind a key to one. New acts take the next number.
-- With nothing on offer the shard sends no menu.
+- **Hints**, in the form in words only, in the flags `u16` of an entry; a client may do without them. `2`: what one key does with the thing, on one entry of a menu at most. `4`: whoever it is done to may take it as an attack. `8`: it looks closely at the thing. The high byte is how near the player must stand in tiles, plus one, and `0` when that is not what matters: for an entry that is grey only because it is far, the client may walk its character there and then pick.
+- **One key never spends, hurts or breaks a law.** The entry with flag `2` is the first that can be done, if need be after a walk, and uses nothing up, costs nothing and undoes nothing (`Act::is_harmless`): it asks the price and leaves paying to a choice. It does not lift from an innocent's corpse. The one blow it strikes is at a creature that fights the player or attacks on sight, and that the player makes out.
+- **The words are Portuguese** (#438). `...` at the end says that a target is asked for next.
+- With nothing on offer the shard sends no classic menu, and an empty one in words: `dss-client` asks about what its player comes near before any click, and has to tell what is only scenery.
 
 ### 4. Map authoring with CentrED#
 

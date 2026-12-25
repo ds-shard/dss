@@ -22,6 +22,50 @@ const PICK_SUBCOMMAND: u16 = 0x0015;
 const WHOLE_NUMBERS: u16 = 2;
 /// The flag of an entry that shows and cannot be picked, in both forms.
 const GREY: u16 = 0x01;
+/// The flags of a [`Hint`], in the form in words only.
+const FIRST: u16 = 0x02;
+const HOSTILE: u16 = 0x04;
+const LOOK: u16 = 0x08;
+
+/// What a client may make of an entry besides its words, sent only in the form in words. The
+/// default says nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Hint {
+    /// It is what one key does with the thing: one entry of a menu at most, and none that spends
+    /// or harms.
+    pub first: bool,
+    /// Whoever it is done to may take it as an attack.
+    pub hostile: bool,
+    /// It looks closely at the thing.
+    pub look: bool,
+    /// How near the player must stand, in tiles (254 at most), when that is what matters: the
+    /// client may walk it there first, if the entry is grey too.
+    pub reach: Option<u8>,
+}
+
+impl Hint {
+    /// Its flags, with how near in the high byte, one more than it is, so that 0 says nothing.
+    fn flags(self) -> u16 {
+        let near = self.reach.map_or(0, |reach| reach.saturating_add(1));
+        let kinds = [
+            (self.first, FIRST),
+            (self.hostile, HOSTILE),
+            (self.look, LOOK),
+        ];
+        let set = kinds.into_iter().filter(|(is, _)| *is);
+        set.fold(u16::from(near) << 8, |flags, (_, flag)| flags | flag)
+    }
+
+    fn from_flags(flags: u16) -> Self {
+        let [near, _] = flags.to_be_bytes();
+        Self {
+            first: flags & FIRST != 0,
+            hostile: flags & HOSTILE != 0,
+            look: flags & LOOK != 0,
+            reach: near.checked_sub(1),
+        }
+    }
+}
 
 /// One line of a menu. `T` is what it says: a text number in the classic form, else its words.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +76,8 @@ pub struct MenuEntry<T> {
     pub label: T,
     /// Whether it can be picked now. If not, the client draws it grey.
     pub ready: bool,
+    /// What else there is to know of it. The classic form has no place for it.
+    pub hint: Hint,
 }
 
 /// What may be done with `serial`, the first entry on top.
@@ -128,8 +174,9 @@ pub(crate) fn encode_text(menu: &TextMenu) -> Result<Vec<u8>, ProtocolError> {
                 field: "0xBF menu label length",
                 value: u32::try_from(entry.label.len()).unwrap_or(u32::MAX),
             })?;
+        let grey = if entry.ready { 0 } else { GREY };
         w.write_u16_be(entry.index);
-        w.write_u16_be(if entry.ready { 0 } else { GREY });
+        w.write_u16_be(grey | entry.hint.flags());
         w.write_u16_be(length);
         w.write_bytes(entry.label.as_bytes());
     }
@@ -160,6 +207,7 @@ pub(crate) fn decode_server(
                         index,
                         label,
                         ready,
+                        hint: Hint::default(),
                     })
                 })
                 .collect::<Result<_, ProtocolError>>()?;
@@ -170,13 +218,14 @@ pub(crate) fn decode_server(
             let entries = (0..r.read_u8()?)
                 .map(|_| {
                     let index = r.read_u16_be()?;
-                    let ready = r.read_u16_be()? & GREY == 0;
+                    let flags = r.read_u16_be()?;
                     let length = usize::from(r.read_u16_be()?);
                     let label = String::from_utf8_lossy(r.read_bytes(length)?).into_owned();
                     Ok(MenuEntry {
                         index,
                         label,
-                        ready,
+                        ready: flags & GREY == 0,
+                        hint: Hint::from_flags(flags),
                     })
                 })
                 .collect::<Result<_, ProtocolError>>()?;
@@ -205,6 +254,7 @@ mod tests {
             index,
             label,
             ready,
+            hint: Hint::default(),
         }
     }
 
@@ -282,6 +332,53 @@ mod tests {
                     "{cut}"
                 );
             }
+        }
+        // What a client may make of an entry besides, over the same bytes.
+        let hinted = |hint, ready| {
+            let entry = entry(7, "x".to_string(), ready);
+            ServerPacket::TextMenu(menu(vec![MenuEntry { hint, ..entry }]))
+        };
+        let nothing = Hint::default();
+        for (hint, ready, flags) in [
+            (
+                Hint {
+                    first: true,
+                    reach: Some(0),
+                    ..nothing
+                },
+                true,
+                [1, 2],
+            ),
+            (
+                Hint {
+                    hostile: true,
+                    ..nothing
+                },
+                true,
+                [0, 4],
+            ),
+            (
+                Hint {
+                    look: true,
+                    reach: Some(12),
+                    ..nothing
+                },
+                false,
+                [13, 9],
+            ),
+            (
+                Hint {
+                    reach: Some(254),
+                    ..nothing
+                },
+                true,
+                [255, 0],
+            ),
+        ] {
+            let packet = hinted(hint, ready);
+            let wire = encode_server_packet(&packet).expect("it fits");
+            assert_eq!(wire[12..14], flags);
+            assert_eq!(decode_server_packet(&wire, VERSION), Ok(packet));
         }
         let many = menu(vec![entry(0, 0, true); 256]);
         assert!(encode_server_packet(&ServerPacket::Menu(many)).is_err());

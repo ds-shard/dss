@@ -37,7 +37,7 @@ pub(super) async fn picks(state: &mut ShardState, session: SessionId, target: Se
 }
 
 /// Fifty bandages in `healer`'s pack.
-fn bandages(state: &mut ShardState, healer: Serial) -> Result<Serial, String> {
+pub(super) fn bandages(state: &mut ShardState, healer: Serial) -> Result<Serial, String> {
     state.ensure_backpack(healer);
     let (pack, _) = state.backpack_of(healer).ok_or("a backpack")?;
     trade::put_in(state, pack, crate::uses::BANDAGE_TYPE, 0x0E21, 50)
