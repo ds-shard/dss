@@ -25,6 +25,7 @@ use crate::minds::{
     CalibratedChoiceProvider, MindBudgetConfig, MindDecision, MindProvider, MindScheduler,
     ObservationDigest, RulesProvider,
 };
+use crate::speech::Breath;
 use crate::windows::{Shown, Window};
 use crate::{
     combat, crafting, essences, filling, food, gains, guards, harvest, healing, inn_temple,
@@ -112,6 +113,8 @@ pub(crate) struct SessionState {
     pub(crate) capabilities_answered: bool,
     /// The global light level this client was last sent (`0x4F`), once in the world.
     pub(crate) light: Option<u8>,
+    /// What breath its player has left to speak with (`speech.rs`).
+    pub(crate) breath: Breath,
     /// Those in view this client was last told to draw as shapes (`senses.rs`).
     pub(crate) shapes: BTreeSet<Serial>,
     /// Whether this client's player stood in the miasma's grey at its last light (RFC-0033 §1).
@@ -143,6 +146,7 @@ impl Default for SessionState {
             capabilities: Capabilities::NONE,
             capabilities_answered: false,
             light: None,
+            breath: Breath::default(),
             shapes: BTreeSet::new(),
             grey: false,
             weather: None,
