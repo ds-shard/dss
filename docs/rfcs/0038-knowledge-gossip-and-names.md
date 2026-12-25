@@ -231,7 +231,7 @@ A first slice of phase 4 is the ground the planner stands on, in `uo-ecsr` (#422
 The planner itself is in `uo-world` (`gossip.rs`, #422):
 
 - **The townsfolk who saw** an assault or a murder swear to it by themselves. A player who saw it does not: a player's word is theirs to give, and lying or keeping quiet is a choice too.
-- **Every `GOSSIP_TICKS`** (10 s), one voice in earshot tells aloud the most salient tale that is news to somebody who hears it: players and townsfolk within speech range, whoever they are. Nobody is told twice what they know, and the townsfolk take turns at speaking first.
+- **Every `GOSSIP_TICKS`** (10 s), one voice in earshot tells aloud the most salient tale that is news to somebody who hears it: players and townsfolk within speech range, whoever they are. Nobody is told twice what they know, and the townsfolk take turns at speaking first. So that a flood of tales cannot stall the shard, a teller goes through its fifty most salient tales only (`news` reaches the rest), and an officer makes up its mind on eight a round.
 - **Salience is the time a tale has left:** two hours for a murder and twenty minutes for an assault, halved by each mouth it went through, since this teller last learned something of it. Whoever tells of a murder leaves out the blow that began it, not one struck since.
 - **How it is said shows how sure the teller is:** "I saw Ann murder Bob!", "Ann murdered Bob.", "They say Ann murdered Bob."
 - **`news` or `novidades`**, said within four tiles, gets the nearest one's best tale, one the asker lacks first and however old. With none: "I have heard nothing of note."
