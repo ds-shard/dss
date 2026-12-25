@@ -22,7 +22,7 @@ Um menu de contexto que chamasse os serviços por conta própria teria de copiar
 
 ### O que muda para o jogador
 
-- Um fantasma não paga o Templo, não descansa na estalagem, não paga imposto e não abre a fenda. Antes, só a loja, o câmbio, o banco e o ferreiro o recusavam.
+- Ninguém atende um fantasma, a não ser para dizer o que faz ("ajuda"). Antes, ele já não pagava nada, porque o mundo recusa, mas começava a descansar na estalagem e ouvia os preços do Templo, do coletor e do monumento.
 - Um desmaiado só ouve que não pode quando quem faria aquilo está perto o bastante para ouvir. Antes, bastava alguém do shard a 12 tiles.
 - Quem pede para guardar um animal o entrega a quem respondeu, e não a outro mestre de estábulo de quem se aproximou depois.
 
