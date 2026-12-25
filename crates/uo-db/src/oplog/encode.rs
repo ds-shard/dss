@@ -547,6 +547,9 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
                 ),
                 SocialRelation::HostileTo => ("HostileTo", None, None, None),
                 SocialRelation::AlliedWith => ("AlliedWith", None, None, None),
+                SocialRelation::KnownMurders(count) => {
+                    ("KnownMurders", None, Some(u32::from(*count)), None)
+                }
             };
             serde_json::to_vec(&SetSocialRelationJson {
                 subject: subject.to_string(),
@@ -747,7 +750,8 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         | GameCommand::OpenRift { .. }
         | GameCommand::CloseRift { .. }
         | GameCommand::OpenRiftExit { .. }
-        | GameCommand::StandDescent { .. }) => labyrinth::encode(command, result),
+        | GameCommand::StandDescent { .. }
+        | GameCommand::ClearFloor { .. }) => labyrinth::encode(command, result),
         command @ (GameCommand::DefineEssence { .. }
         | GameCommand::DefineMagicStone { .. }
         | GameCommand::SpawnEssenceDrop { .. }
@@ -756,6 +760,7 @@ pub(super) fn encode_command(record: &CommandRecord) -> Result<Vec<u8>, DbError>
         | GameCommand::AdvanceEssenceTaming { .. }
         | GameCommand::RemoveEssence { .. }
         | GameCommand::CastEssenceActive { .. }
+        | GameCommand::CastInnateActive { .. }
         | GameCommand::ChargeFragmentStone { .. }
         | GameCommand::InspectFragmentStone { .. }
         | GameCommand::AssessAnnualTax { .. }

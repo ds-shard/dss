@@ -185,11 +185,14 @@ pub enum RelationKind {
     /// `DontFragment` relation `(Explorer, AbsorbedEssence, Essence)` with
     /// [`RelationData::AbsorbedEssence`] (RFC-0033).
     AbsorbedEssence,
+    /// `DontFragment` relation `(Knower, KnownMurders, Murderer)` with
+    /// [`RelationData::KnownMurders`] (RFC-0038).
+    KnownMurders,
 }
 
 impl RelationKind {
     /// Every relationship kind, in canonical order.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::InFacet,
         Self::ContainedIn,
         Self::EquippedBy,
@@ -213,6 +216,7 @@ impl RelationKind {
         Self::FirstKill,
         Self::SpeciesKills,
         Self::AbsorbedEssence,
+        Self::KnownMurders,
     ];
 
     /// Whether this relation carries a [`RelationData`] payload.
@@ -225,6 +229,7 @@ impl RelationKind {
                 | Self::CollectiveMember
                 | Self::SpeciesKills
                 | Self::AbsorbedEssence
+                | Self::KnownMurders
         )
     }
 
@@ -241,6 +246,7 @@ impl RelationKind {
                 | Self::FirstKill
                 | Self::SpeciesKills
                 | Self::AbsorbedEssence
+                | Self::KnownMurders
         )
     }
 
@@ -271,6 +277,7 @@ impl RelationKind {
             Self::FirstKill => "FirstKill",
             Self::SpeciesKills => "SpeciesKills",
             Self::AbsorbedEssence => "AbsorbedEssence",
+            Self::KnownMurders => "KnownMurders",
         }
     }
 
@@ -294,6 +301,8 @@ pub enum RelationData {
     SpeciesKills(u32),
     /// How far an absorbed essence is tamed, for [`RelationKind::AbsorbedEssence`].
     AbsorbedEssence(AbsorbedEssence),
+    /// How many of someone's murders the subject knows of, for [`RelationKind::KnownMurders`].
+    KnownMurders(u16),
 }
 
 impl RelationData {
@@ -306,6 +315,7 @@ impl RelationData {
             Self::CollectiveMember(_) => RelationKind::CollectiveMember,
             Self::SpeciesKills(_) => RelationKind::SpeciesKills,
             Self::AbsorbedEssence(_) => RelationKind::AbsorbedEssence,
+            Self::KnownMurders(_) => RelationKind::KnownMurders,
         }
     }
 }

@@ -9,6 +9,7 @@ use uo_types::Point3D;
 
 mod accounts;
 mod alchemy;
+mod alloys;
 mod appearance;
 mod armor;
 mod bank;
@@ -26,6 +27,7 @@ mod command;
 mod config;
 mod containers;
 mod crafting;
+mod creature_casts;
 mod creature_file;
 mod creatures;
 mod death;

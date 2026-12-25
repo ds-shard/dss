@@ -11,6 +11,7 @@ use crate::cavern::{self, CLEAR_OF_NESTS};
 use crate::command::CommandRules;
 use crate::config::LabyrinthPlaza;
 use crate::creatures::SPAWN_PERIOD;
+use crate::death::Cause;
 use crate::floor1::FLOOR1_HOME;
 use crate::portals::ARRIVAL_SPREAD;
 use crate::replay::replay;
@@ -160,7 +161,7 @@ pub(super) async fn slay_one(
     };
     let corpse = run(state, blow)?.ok_or("a corpse")?;
     state
-        .fall(&fallen, creature, corpse, None, Some(killer))
+        .fall(&fallen, creature, corpse, None, Cause::Blow(killer))
         .await;
     Ok(corpse)
 }

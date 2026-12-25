@@ -319,6 +319,76 @@ async fn a_stablemaster_keeps_only_ones_own_living_animals_and_only_so_many() ->
     Ok(())
 }
 
+/// Ann left her horse with Hugo and asks Greta, across the plaza, for it.
+#[tokio::test]
+async fn a_pet_is_claimed_only_where_it_was_left() -> Result<(), String> {
+    let mut yard = yard().await?;
+    let (ann, horse) = (yard.ann, yard.horse);
+    let (facet, at) = yard.state.config.spawn;
+    let mut greta = yard.state.config.npcs[0].clone();
+    greta.name = "Greta the stablemaster".to_string();
+    greta.home = Point3D::new(at.x + 20, at.y, at.z);
+    yard.state.config.npcs.push(greta);
+    for spawn in npcs::spawn_commands(&yard.state.world, None, &yard.state.config.npcs) {
+        run(&mut yard.state, spawn)?;
+    }
+    let walk = |yard: &mut Yard, x| {
+        let to = Point3D::new(x, at.y, at.z);
+        let mobile = ann;
+        run(&mut yard.state, GameCommand::Teleport { mobile, facet, to }).map(|_| ())
+    };
+    assert_eq!(yard.stables(horse).await?, STABLED);
+
+    walk(&mut yard, at.x + 20)?;
+    let whereabouts = "a pack horse is with Hugo the stablemaster. Claim it there.";
+    assert_eq!(texts(&yard.says("claim").await), [whereabouts]);
+    assert_eq!(texts(&yard.says("claim pack horse").await), [whereabouts]);
+    let other = "I keep no animal of thine by that name.";
+    assert_eq!(texts(&yard.says("claim Dusk").await), [other]);
+    assert!(yard.state.world.stabled_by(horse).is_some());
+
+    // What she leaves with Greta comes back there, and Hugo still has the horse.
+    let llama = animal(&mut yard.state, "a pack llama", 0x0124)?;
+    let tame = GameCommand::Tame {
+        tamer: ann,
+        creature: llama,
+    };
+    run(&mut yard.state, tame)?;
+    run(
+        &mut yard.state,
+        GameCommand::Teleport {
+            mobile: llama,
+            facet,
+            to: Point3D::new(at.x + 20, at.y, at.z),
+        },
+    )?;
+    assert_eq!(yard.stables(llama).await?, STABLED);
+    let here = "Here you go... and good day to you!";
+    assert_eq!(texts(&yard.says("claim").await), [whereabouts, here]);
+    assert_eq!(yard.state.world.stabled_pets_of(ann), [horse]);
+    walk(&mut yard, at.x)?;
+    assert_eq!(texts(&yard.says("claim").await), [here]);
+    assert!(yard.state.world.stabled_pets_of(ann).is_empty());
+    Ok(())
+}
+
+/// Hugo is renamed in the shard's config while he has Ann's horse: he keeps his place in the
+/// world, but serves nobody, so whoever does gives it back.
+#[tokio::test]
+async fn a_pet_left_in_a_stable_that_closed_is_given_back_at_another() -> Result<(), String> {
+    let mut yard = yard().await?;
+    let (ann, horse) = (yard.ann, yard.horse);
+    assert_eq!(yard.stables(horse).await?, STABLED);
+    yard.state.config.npcs[0].name = "Otto the stablemaster".to_string();
+    for spawn in npcs::spawn_commands(&yard.state.world, None, &yard.state.config.npcs) {
+        run(&mut yard.state, spawn)?;
+    }
+    let here = "Here you go... and good day to you!";
+    assert_eq!(texts(&yard.says("claim").await), [here]);
+    assert_eq!(yard.state.world.followers_of(ann), [horse]);
+    Ok(())
+}
+
 /// Only its master names a pet, by a few letters; whoever sees it is sent the new name, and only
 /// its master's health bar can be typed in.
 #[tokio::test]

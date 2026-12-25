@@ -75,6 +75,16 @@ pub(super) fn cases() -> Vec<Case> {
         },
         Case {
             record: record(
+                GameCommand::ClearFloor {
+                    facet: Facet::Trammel,
+                },
+                Ok(()),
+            ),
+            kind: 318,
+            payload: r#"{"facet":1,"result":"ok"}"#,
+        },
+        Case {
+            record: record(
                 GameCommand::ExpelFloor {
                     facet: Facet::Trammel,
                     to_facet: Facet::Felucca,

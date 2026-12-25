@@ -160,13 +160,10 @@ impl ShardState {
 
 /// How many veins a cycle lays on the first floor. Their metals follow the shares of the
 /// floor's rock, iron left out (`veins.rs`).
-pub(crate) const VEINS: u16 = 8;
+pub(crate) const VEINS: u16 = 4;
 /// Ore in a laid vein of each metal, least and most.
-pub(crate) const VEIN_ORE: [(MetalTier, [u16; 2]); 3] = [
-    (MetalTier::Steel, [8, 12]),
-    (MetalTier::Lythinium, [3, 5]),
-    (MetalTier::Iridium, [2, 3]),
-];
+pub(crate) const VEIN_ORE: [(MetalTier, [u16; 2]); 2] =
+    [(MetalTier::Lythinium, [3, 5]), (MetalTier::Iridium, [2, 3])];
 
 /// Item type of the magic stones floor-1 creatures leave in their corpses. The catalog defines
 /// it; the name is fixed because the temple, the tax and the rift count stones by it.
@@ -323,11 +320,37 @@ pub(crate) fn drop_chance(kills: u32) -> u32 {
 }
 
 impl ShardState {
-    /// Sends away what the cycle before left loose on the first floor: its creatures
-    /// ([`Self::clear_creatures`]) and what is left of its veins.
+    /// Takes away what the cycle before left on the first floor: what is left of its veins, and
+    /// all that lies loose ([`Self::clear_floor`]).
     pub(crate) async fn clear_floor1(&mut self) {
         self.clear_veins().await;
-        self.clear_creatures(FLOOR1).await;
+        self.clear_floor(FLOOR1).await;
+    }
+
+    /// `floor` starts anew (RFC-0033 §1): its creatures go ([`Self::clear_creatures`]), and
+    /// whatever lies on the ground, corpses and terrain marks too (a logged `ClearFloor`).
+    pub(crate) async fn clear_floor(&mut self, floor: Facet) {
+        self.clear_creatures(floor).await;
+        let lay: Vec<_> = self
+            .world
+            .loose_on(floor)
+            .into_iter()
+            .filter_map(|item| self.world.ground_item(item).ok())
+            .collect();
+        if lay.is_empty()
+            || self
+                .apply_command(GameCommand::ClearFloor { facet: floor })
+                .is_err()
+        {
+            return;
+        }
+        self.combat
+            .corpses_gone(&lay.iter().map(|item| item.serial).collect());
+        for item in lay {
+            self.law.corpse_gone(item.serial);
+            self.remove_ground_item_from_view(floor, item.pos, item.serial)
+                .await;
+        }
     }
 
     /// Sends away every creature with no master on `floor`, however it came there. The people

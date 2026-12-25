@@ -1,7 +1,7 @@
 # RFC-0028: Gathering and Crafting
 
 - **Status:** Accepted (2026-12-19; proposed 2026-12-18)
-- **Amended by:** [RFC-0044](0044-tier-ore-in-veins-and-bodies.md) §2 to §4 (§1 and §2: ore is also dug out of the veins a Labyrinth cycle lays, whose units are world state)
+- **Amended by:** [RFC-0044](0044-tier-ore-in-veins-and-bodies.md) §2 to §4 and §7 (§1 and §2: ore is also dug out of the veins a Labyrinth cycle lays, whose units are world state; §4: a forge also makes steel, of iron ingots)
 - **Owner:** `uo-world` (`harvest.rs`: tools, tiles, banks, the timed swing; `crafting.rs`: the craft menu and carpentry; `smelting.rs`: ore into ingots; `blacksmithy.rs`: the smith's recipes, anvil and forge; `alchemy.rs`: the draughts), `uo-ecsr` (`Gather`, `Craft`), `uo-db` (their payloads), `uo-protocol` (`0xB1`)
 - **Depends on:** RFC-0008 (op-log, command replay), RFC-0015 §5 (skill gains), RFC-0021 (item types), RFC-0025 (stacks, weight), `docs/design/basic-uo-parity.md` front 15 and front 8 (the target cursor)
 
@@ -42,6 +42,8 @@ A new character with Mining finds a pickaxe in its pack, one with Lumberjacking 
 
 ### 4. Smelting
 
+> Amended by [RFC-0044](0044-tier-ore-in-veins-and-bodies.md) §7: a forge also makes steel, of iron ingots.
+
 Double-clicking ore the player carries asks for a target ("Select the forge on which to smelt the ore, or another pile of ore with which to combine it."). Picking a forge within 2 tiles, an item or a static of a forge's graphic (the forge `0x0FB1`, the large forges' parts `0x197A..=0x19A9`, `0x2DD8`; a static must stand on the tile when the shard has the map), checks Mining from 25.0 to sure at 75.0 (ModernUO's iron difficulty of 50, give or take 25), and gains as any use. A success turns the whole pile into iron ingots in the backpack: two a large ore, one a medium, one for two small (ModernUO `Ore.cs`); a failure burns half the pile away, so a lone ore is lost (ModernUO keeps it as a smaller ore, a graphic the shard does not track). Smelting takes no time. Either is one logged `Craft`: the ore leaves its pile and the ingots, on a success, join a stack of ingots in the backpack or make a new one. An ingot weighs a tenth of a stone, rounded up per pile, as gold weighs a fiftieth.
 
 ### 5. Blacksmithy
@@ -78,4 +80,4 @@ A smith's hammer, tongs or sledge hammer the player carries opens the same craft
 - Boards, exceptional quality and the maker's mark, colored woods, the item details page, LAST TEN, more pages, and items that need other resources (kegs, instruments, cloth).
 - The classic potions (heal, refresh, cure) on the alchemist's menu, and bottles to fill.
 - Tailoring, tinkering and the other craft skills on the same menu; colored metals, repairs, smelting items back, the war mace.
-- Combining two piles of ore, colored ores and ingots, and ore smelted from the ground beside the player.
+- Combining two piles of ore, and ore smelted from the ground beside the player.

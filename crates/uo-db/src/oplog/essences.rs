@@ -7,7 +7,9 @@ use uo_types::Facet;
 
 use super::{CommandKind, CommandRecord, OpContext, RESULT_OK, UnitsTakenJson, parse_payload};
 use crate::error::DbError;
-use crate::mapping::{EssencePropsJson, PointJson, parse_serial};
+use crate::mapping::{
+    EssencePropsJson, PointJson, essence_color_from_name, essence_color_name, parse_serial,
+};
 
 /// `{"name": "Essence_Goblin_Green", "props": {..}, "graphic": 7961, "hue": 68, "result": "ok"}`
 #[derive(Debug, Serialize, Deserialize)]
@@ -82,6 +84,18 @@ struct CastEssenceActiveJson {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     target: Option<String>,
     taming_delta: u16,
+    result: String,
+}
+
+/// `{"creature": "0x00000001", "color": "Green", "grade": 9, "target": "0x00000003",
+/// "result": "ok"}`
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CastInnateActiveJson {
+    creature: String,
+    color: String,
+    grade: u8,
+    target: String,
     result: String,
 }
 
@@ -297,6 +311,18 @@ pub(super) fn encode(command: &GameCommand, result: String) -> serde_json::Resul
             taming_delta: *taming_delta,
             result,
         }),
+        GameCommand::CastInnateActive {
+            creature,
+            color,
+            grade,
+            target,
+        } => serde_json::to_vec(&CastInnateActiveJson {
+            creature: creature.to_string(),
+            color: essence_color_name(*color).to_string(),
+            grade: *grade,
+            target: target.to_string(),
+            result,
+        }),
         GameCommand::ChargeFragmentStone {
             item,
             charges,
@@ -482,6 +508,17 @@ pub(super) fn decode(
                 active_slot: json.active_slot,
                 target,
                 taming_delta: json.taming_delta,
+            };
+            (command, json.result)
+        }
+        CommandKind::CastInnateActive => {
+            let json: CastInnateActiveJson = parse_payload(payload, context)?;
+            let command = GameCommand::CastInnateActive {
+                creature: serial(&json.creature)?,
+                color: essence_color_from_name(&json.color, &context.to_string())
+                    .map_err(|err| context.wrap(err))?,
+                grade: json.grade,
+                target: serial(&json.target)?,
             };
             (command, json.result)
         }
