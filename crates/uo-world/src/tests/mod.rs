@@ -52,6 +52,7 @@ mod plaza;
 mod portals;
 mod repairs;
 mod rescue;
+mod restarts;
 mod rift;
 mod rubble;
 mod senses;

@@ -34,7 +34,7 @@ pub(crate) const MAKE_ANOTHER: &str = "Log out and make another explorer: your a
      remembers every creature this one knew.";
 
 /// Whole minutes left of `ticks`, never fewer than are left.
-fn minutes(ticks: u64) -> String {
+pub(crate) fn minutes(ticks: u64) -> String {
     match ticks.div_ceil(MINUTE) {
         1 => "1 minute".to_string(),
         n => format!("{n} minutes"),

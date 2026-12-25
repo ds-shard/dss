@@ -4,9 +4,9 @@
 use super::*;
 use crate::components::{
     AbsorbedEssence, ConnectedVia, CycleEntry, Downed, Epitaph, EssenceDrop, EssenceProps,
-    ExecuteCooldown, ExplorerProgress, FirstKill, FloorRule, FragmentStone, LabyrinthCycle,
-    MagicStone, MiasmaProtection, NarrowPassage, Opening, Permadead, PortalGate, Space,
-    SpeciesKills,
+    ExecuteCooldown, ExplorerProgress, FirstKill, FloorRule, FragmentStone, InnRest,
+    LabyrinthCycle, MagicStone, MiasmaProtection, NarrowPassage, Opening, Permadead, PortalGate,
+    Space, SpeciesKills,
 };
 use crate::tales::{About, Against, Holding, Tale};
 
@@ -613,6 +613,7 @@ pub(super) fn remove_owned_component(view: EntityView<'_>, kind: ComponentKind) 
         ComponentKind::Permadead => remove_owned!(Permadead),
         ComponentKind::Epitaph => remove_owned!(Epitaph),
         ComponentKind::ExecuteCooldown => remove_owned!(ExecuteCooldown),
+        ComponentKind::InnRest => remove_owned!(InnRest),
         ComponentKind::LabyrinthCycle => remove_owned!(LabyrinthCycle),
         ComponentKind::PortalGate => remove_owned!(PortalGate),
         ComponentKind::FloorRule => remove_owned!(FloorRule),
