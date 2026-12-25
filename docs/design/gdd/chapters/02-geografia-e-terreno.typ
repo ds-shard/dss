@@ -87,12 +87,11 @@ pura, descartável e reconstruível:
 == Infraestrutura Ambiental já na `main`
 
 O estudo proposto `0024-a-world-to-walk.md` (presente em `main@2168c1f` — ver nota de
-colisão de numeração no Capítulo XI) entregou a base técnica reutilizável de atmosfera,
-viagem no cliente:
+colisão de numeração no Capítulo XI) entregou a base técnica reutilizável de atmosfera no
+cliente:
 
 - *Luz global e pessoal (`0x4F` · `0x4E`)* e *estação configurável (`0xBC`)*, fixada em
   verão por padrão até que `project_block` preserve a leitura de terreno em outras estações.
-- *Clima (`0x65`)* calculado como função determinística do tick: 15 tempestades móveis sobre
-  a ilha.
+- *Clima (`0x65`)* calculado como função determinística do tick: 15 tempestades móveis.
 - *Música regional, frentes fixas de clima, portas, teleporters e moongates* eram da
   Britannia e saíram do código em 2026-12-25 (`RFC-0024`): os mapas clássicos não são usados.
