@@ -225,7 +225,7 @@ O porquê do catálogo e as regras de ganho estão na [RFC-0046](../../rfcs/0046
 | Id | Skill | Atributo | Dificuldade | Uso | Aproveita | Papel |
 | --- | --- | --- | --- | --- | --- | --- |
 | 154 | **Mineração Comum** | FOR | fácil | ativa |  | Extração de pedra, ferro e minerais básicos |
-| 155 | ↳ Mineração de Patamares | FOR | difícil | ativa | Mineração Comum 50% | Extração de veios Steel/Lythinium/Iridium/Mithril (RFC-0044) |
+| 155 | ↳ Mineração de Patamares | FOR | difícil | ativa | Mineração Comum 50% | Extração de veios Lythinium/Iridium (RFC-0044) |
 | 156 | ↳ Prospecção Geológica | INT | média | ativa | Mineração Comum 35% | Detecta veios ocultos e pureza de rocha subterrânea |
 | 158 | ↳ Pedreiro & Alvenaria | FOR | média | ofício |  | Construção e reparo de muros, pontes e fundações |
 | 157 | **Corte de Madeira** | FOR | fácil | ativa |  | Extração de lenha e tábuas no anel silvestre |

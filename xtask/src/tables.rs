@@ -381,6 +381,7 @@ fn render_labyrinth(path: &str, source: &str) -> Result<String, String> {
             .iter()
             .filter(|c| text(c, "essence") == Some(id))
             .map(|c| named(text(c, "name").unwrap_or_default()));
+        let size = row.raw("size").and_then(Value::as_integer);
         let guardian = row.raw("guardian").and_then(Value::as_bool);
         let actives = row.raw("actives").and_then(Value::as_array);
         let actives = actives.map(|ids| ids.iter().map(plain).collect::<Vec<_>>().join(", "));
@@ -394,6 +395,8 @@ fn render_labyrinth(path: &str, source: &str) -> Result<String, String> {
             row.take("soul_cost"),
             row.take("passive"),
             actives.unwrap_or_default(),
+            // In percentage points; what grows a body says so.
+            size.map_or_else(String::new, |points| format!("{points:+}%")),
             row.art("graphic"),
             row.status(),
             row.others(),
@@ -488,6 +491,7 @@ fn render_labyrinth(path: &str, source: &str) -> Result<String, String> {
             "Custo de alma",
             "Poder passivo",
             "Poderes ativos",
+            "Tamanho do corpo",
             "Arte",
             "Situação",
             OTHERS,
@@ -927,6 +931,7 @@ grade = 9
 passive = 1
 actives = [1, 2]
 soul_cost = 3
+size = 15
 provisional = true
 decided = ["grade", "novelty"]
 [[creatures]]
@@ -1021,7 +1026,7 @@ provisional = true
         );
         has(
             &text,
-            "| goblin | verde | 9 | 3 | 1 | 1, 2 | provisório; decidido: grau, `novelty` |",
+            "| goblin | verde | 9 | 3 | 1 | 1, 2 | +15% | provisório; decidido: grau, `novelty` |",
         );
         has(
             &text,
