@@ -20,7 +20,7 @@ pub(super) fn law_shard(
 ) -> Result<(ShardState, mpsc::Receiver<NetCommand>), String> {
     let (world, tick) = build_world(db.as_mut(), None, None).map_err(|e| e.to_string())?;
     let (tx, rx) = mpsc::channel(4_096);
-    let mut guarded = GuardedArea::britain();
+    let mut guarded = vec![super::town()];
     // Intentionally mirror the guarded rectangle onto Floor 1 to prove Labyrinth isolation
     // never depends on config omitting the floor facet.
     if let Some(floor1) = uo_ecsr::floor_facet(1) {

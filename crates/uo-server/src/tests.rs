@@ -94,12 +94,6 @@ fn file_values_resolve_relative_paths_against_its_directory() -> Result<(), Stri
         }),
         "hits default to Strength and other attributes to 50"
     );
-    // No `creatures` key: the built-in ones near the birth tile; `creatures = []`: none;
-    // a test shard: none unless it asks.
-    assert_eq!(
-        resolve(args(&[])?, FileConfig::default()).creatures,
-        default_creatures()
-    );
     let file = FileConfig::parse(
         "[[creatures]]\nname = \"a scorpion\"\nbody = 48\nx = 1\ny = 1\nrange = 1\ncount = 1\n\
          poison = \"greater\"\n",
@@ -107,8 +101,6 @@ fn file_values_resolve_relative_paths_against_its_directory() -> Result<(), Stri
     )?;
     assert_eq!(resolve(args(&[])?, file).creatures[0].poison, Some(2));
     let file = FileConfig::parse("creatures = []\n", Path::new("/repo"))?;
-    assert!(resolve(args(&[])?, file).creatures.is_empty());
-    let file = FileConfig::parse("[test]\n", Path::new("/repo"))?;
     assert!(resolve(args(&[])?, file).creatures.is_empty());
     for bad in [
         "[[creatures]]\nname = \"a\"\nbody = 1\nx = 1\ny = 1\nrange = 1\ncount = 1\nfacet = 9\n",
@@ -184,24 +176,17 @@ fn file_values_resolve_relative_paths_against_its_directory() -> Result<(), Stri
 }
 
 #[test]
-fn guarded_areas_default_to_britain_and_are_checked() -> Result<(), String> {
-    // No `guarded` key: Britain; `guarded = []`: nowhere; a test shard: nowhere.
-    assert_eq!(
-        resolve(args(&[])?, FileConfig::default()).guarded,
-        GuardedArea::britain()
-    );
+fn guarded_areas_are_checked() -> Result<(), String> {
     let file = FileConfig::parse("guarded = []\n", Path::new("/repo"))?;
     assert!(resolve(args(&[])?, file).guarded.is_empty());
-    let file = FileConfig::parse("[test]\n", Path::new("/repo"))?;
-    assert!(resolve(args(&[])?, file).guarded.is_empty());
     let file = FileConfig::parse(
-        "[[guarded]]\nname = \"Moonglow\"\nx1 = 4400\ny1 = 1040\nx2 = 4520\ny2 = 1200\n",
+        "[[guarded]]\nname = \"The gate\"\nx1 = 4400\ny1 = 1040\nx2 = 4520\ny2 = 1200\n",
         Path::new("/repo"),
     )?;
     assert_eq!(
         resolve(args(&[])?, file).guarded,
         vec![GuardedArea {
-            name: "Moonglow".to_string(),
+            name: "The gate".to_string(),
             facet: Facet::Felucca,
             x1: 4400,
             y1: 1040,
@@ -224,43 +209,44 @@ fn guarded_areas_default_to_britain_and_are_checked() -> Result<(), String> {
     Ok(())
 }
 
-/// RFC-0033 §1: Rafdonia comes from the file or the flag, and starts with no creatures and no
-/// guards of its own, since the built-in ones stand on Britain.
+/// The only land is Rafdonia (RFC-0033 §1): client data alone grows it, from the seed of the flag,
+/// of the file, or the default. Without client data the ground is flat.
 #[test]
-fn rafdonia_starts_without_britain() -> Result<(), String> {
-    let file = FileConfig::parse("rafdonia_seed = 5\n", Path::new("/repo"))?;
-    let opts = resolve(args(&[])?, file);
-    assert_eq!(opts.rafdonia_seed, Some(5));
-    assert!(opts.creatures.is_empty() && opts.guarded.is_empty());
-    let file = FileConfig::parse("rafdonia_seed = 5\n", Path::new("/repo"))?;
-    assert_eq!(
-        resolve(args(&["--rafdonia", "9"])?, file).rafdonia_seed,
-        Some(9)
-    );
-    assert_eq!(
-        resolve(args(&[])?, FileConfig::default()).rafdonia_seed,
-        None
-    );
+fn client_data_grows_the_island() -> Result<(), String> {
+    let seed = |flags: &[&str], file: &str| {
+        let opts = resolve(args(flags)?, FileConfig::parse(file, Path::new("/repo"))?);
+        assert!(opts.creatures.is_empty() && opts.guarded.is_empty());
+        assert_eq!(opts.live_map, opts.rafdonia_seed.is_some(), "{file}");
+        Ok::<_, String>(opts.rafdonia_seed)
+    };
+    let install = "data_dir = \"UO\"\n";
+    let grown = Some(DEFAULT_RAFDONIA_SEED);
+    assert_eq!(seed(&[], install)?, grown);
+    assert_eq!(seed(&["--data-dir", "/uo"], "")?, grown);
+    let five = format!("{install}rafdonia_seed = 5\n");
+    assert_eq!(seed(&[], &five)?, Some(5));
+    assert_eq!(seed(&["--rafdonia", "9"], &five)?, Some(9));
+    assert_eq!(seed(&[], "")?, None);
+    assert_eq!(seed(&["--flat"], &five)?, None);
     Ok(())
 }
 
+/// The example sets nothing, so a copy of it plays the island as it is; and what it shows in
+/// lines that start with `#:` works once they are taken out of the comment.
 #[test]
 fn the_example_config_parses() -> Result<(), String> {
-    let file = FileConfig::parse(
-        include_str!("../../../uo-server.example.toml"),
-        Path::new("."),
-    )?;
-    let stats = |rules: &[CreatureSpawn]| {
-        rules
-            .iter()
-            .map(|rule| (rule.name.clone(), rule.stats.clone(), rule.poison))
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        file.creature_spawns.as_deref().map(stats),
-        Some(stats(&default_creatures())),
-        "the example's creatures are made like the ones a config without creatures gets"
-    );
+    let example = include_str!("../../../uo-server.example.toml");
+    let opts = resolve(args(&[])?, FileConfig::parse(example, Path::new("."))?);
+    let bare = resolve(args(&[])?, FileConfig::default());
+    assert_eq!(opts, bare);
+
+    let lines = example
+        .lines()
+        .map(|line| line.strip_prefix("#: ").unwrap_or(line));
+    let file = FileConfig::parse(&lines.collect::<Vec<_>>().join("\n"), Path::new("."))?;
+    let made = |rule: &CreatureSpawn| rule.stats.is_some();
+    assert!(!file.creature_spawns.is_empty() && file.creature_spawns.iter().all(made));
+    assert!(!file.guarded_areas.is_empty());
     assert!(!file.ground_items.placements.is_empty());
     assert!(
         file.npc_spawns
@@ -443,8 +429,8 @@ fn a_shard_with_land_of_its_own_sends_it() -> Result<(), String> {
     assert!(!live(&[], "")?, "the client has every map");
     assert!(live(&[], "live_map = true\n")?);
     assert!(live(&["--rafdonia", "7"], "")?);
-    assert!(live(&[], "map_edits = \"edits\"\n")?);
-    assert!(!live(&["--flat"], "map_edits = \"edits\"\n")?);
+    assert!(live(&[], "data_dir = \"UO\"\n")?);
+    assert!(!live(&["--flat"], "data_dir = \"UO\"\n")?);
     assert!(!live(&["--rafdonia", "7"], "live_map = false\n")?);
     Ok(())
 }
@@ -459,7 +445,7 @@ fn a_hurried_labyrinth_plays_the_plaza_on_any_land() -> Result<(), String> {
     assert!(hurry("labyrinth_hurry = 5\n").is_err_and(|e| e.contains("at least 40 ticks")));
 
     let mut flat = uo_world::ShardConfig::default();
-    crate::defaults::hurry_labyrinth(&mut flat, 300);
+    hurry_labyrinth(&mut flat, 300);
     let plaza = flat.labyrinth.ok_or("no plaza on a flat world")?;
     assert_eq!(plaza.blue_at.x, flat.spawn.1.x - 3);
     assert!(flat.explorers);
@@ -469,7 +455,7 @@ fn a_hurried_labyrinth_plays_the_plaza_on_any_land() -> Result<(), String> {
 
     let mut island = uo_world::ShardConfig::default();
     uo_world::play_rafdonia_plaza(&mut island, Point3D::new(1200, 1200, 0));
-    crate::defaults::hurry_labyrinth(&mut island, 300);
+    hurry_labyrinth(&mut island, 300);
     assert_eq!(
         island.labyrinth.map(|plaza| plaza.blue_at),
         Some(Point3D::new(1197, 1200, 0)),

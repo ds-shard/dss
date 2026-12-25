@@ -122,7 +122,7 @@ mod windows;
 pub use accounts::{SeedAccount, add_account, reset_password};
 pub use boot::ShardHandle;
 pub use boot::spawn_shard;
-pub use boot::{lay_map_edits, open_client_data, open_rafdonia};
+pub use boot::{lay_map_edits, open_rafdonia};
 pub use chronicler::{CausalAudit, ChroniclerSidecar, verify_causal_record};
 pub use command::MAX_MIND_STALENESS_TICKS;
 pub use config::{LabyrinthPlaza, ShardConfig};
@@ -156,7 +156,7 @@ pub use uo_db::{Branch, Fork, Retention};
 pub use uo_ecsr::{CreatureStats, DamageRange, Stats, Temper, WornLook, is_valid_prefab_name};
 pub use vendors::{MAX_WARES, Purchase, Ware};
 
-/// Default Felucca spawn point (Britain / New Haven plaza).
+/// Where characters are born on flat ground. On Rafdonia it is the plaza.
 pub const DEFAULT_SPAWN_POS: Point3D = Point3D::new(1495, 1629, 10);
 /// Default Area-of-Interest tile radius (Chebyshev distance) for movement and removal broadcasts.
 pub const DEFAULT_AOI_RANGE: u16 = 18;

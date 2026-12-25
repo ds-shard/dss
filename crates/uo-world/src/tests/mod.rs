@@ -1121,6 +1121,18 @@ fn bare_land(worn: &[(u16, Layer)], piles: &[u16]) -> Result<ClientData, String>
     ClientData::from_memory(&tiledata, Vec::new()).map_err(|e| e.to_string())
 }
 
+/// A guarded town, with the birth tile of flat ground in it.
+fn town() -> GuardedArea {
+    GuardedArea {
+        name: "The town".to_string(),
+        facet: Facet::Felucca,
+        x1: 1385,
+        y1: 1498,
+        x2: 1740,
+        y2: 1907,
+    }
+}
+
 /// What the first floor of each of [`floor_lands`] was dug from.
 const FLOOR_SEEDS: [u64; 3] = [42, 7, 42];
 

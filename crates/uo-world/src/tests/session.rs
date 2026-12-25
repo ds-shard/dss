@@ -1143,3 +1143,45 @@ async fn the_creation_screen_names_the_birthplace() -> Result<(), String> {
     assert_eq!(offered, expected);
     Ok(())
 }
+
+/// A world saved on other land has its people where this land may be sea. Whoever has no ground
+/// to stand on comes in where characters are born; whoever has some stays.
+#[tokio::test]
+async fn a_character_with_no_ground_under_it_comes_in_where_characters_are_born()
+-> Result<(), String> {
+    let (mut state, _rx) = law::law_shard(None, false)?;
+    let born = Point3D::new(5, 5, 0);
+    state.config.terrain = Some(tiny_terrain()?);
+    state.config.spawn = (Facet::Felucca, born);
+    let places = [
+        ((Facet::Felucca, Point3D::new(20, 20, 0)), None),
+        ((Facet::Felucca, Point3D::new(11, 10, 0)), Some(born)),
+        ((Facet::Felucca, Point3D::new(1495, 1629, 10)), Some(born)),
+        ((Facet::Malas, Point3D::new(20, 20, 0)), Some(born)),
+    ];
+    for (account, ((facet, at), moved)) in (1..).zip(places) {
+        let session = SessionId(account);
+        let made = GameCommand::CreateCharacter {
+            account,
+            slot: 0,
+            name: format!("Wanderer {account}"),
+            look: None,
+        };
+        let mobile = portals::run(&mut state, made)?.ok_or("a character")?;
+        let left = GameCommand::Teleport {
+            mobile,
+            facet,
+            to: at,
+        };
+        portals::run(&mut state, left)?;
+        state.sessions.entry(session).or_default().account = Some(account);
+        state
+            .handle_login_character(session, String::new(), 0)
+            .await;
+        assert_eq!(state.session_to_serial.get(&session), Some(&mobile));
+        let stands = state.world.entity_placement(mobile);
+        let expected = moved.map_or((facet, at), |to| (Facet::Felucca, to));
+        assert_eq!(stands, Some(expected));
+    }
+    Ok(())
+}
