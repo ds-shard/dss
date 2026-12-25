@@ -480,8 +480,12 @@ async fn magic_water_caps_soul_power_and_antidote_shields_miasma_until_expiry() 
     let until_tick = drink_tick + MIASMA_ANTIDOTE_DURATION_TICKS;
     assert!(state.use_item(session, antidote).await);
     assert!(!state.world.contains(antidote), "antidote consumed");
-    assert!(state.has_miasma_protection(ann, drink_tick));
-    assert!(state.has_miasma_protection(ann, until_tick - 1));
+    assert!(crate::alchemy::is_shielded(&state.world, ann, drink_tick));
+    assert!(crate::alchemy::is_shielded(
+        &state.world,
+        ann,
+        until_tick - 1
+    ));
     assert!(
         !state.note_miasma(session, &snap).await,
         "shielded from grey"
@@ -494,7 +498,7 @@ async fn magic_water_caps_soul_power_and_antidote_shields_miasma_until_expiry() 
 
     // At tick >= until_tick, protection expires deterministically and grey dimming returns.
     state.tick = until_tick;
-    assert!(!state.has_miasma_protection(ann, state.tick));
+    assert!(!crate::alchemy::is_shielded(&state.world, ann, state.tick));
     assert!(
         state.note_miasma(session, &snap).await,
         "grey returns on expiry"

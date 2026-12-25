@@ -265,8 +265,8 @@ impl ShardState {
         self.place_of(item, root)
     }
 
-    /// Whether `session`'s player has in view the tile or the mobile that `item` is on, itself or
-    /// in a container.
+    /// Whether `session`'s player has in view the tile that `item` is on, or makes out the mobile
+    /// that wears it, itself or in a container.
     fn has_in_view(&self, session: SessionId, item: Serial) -> bool {
         match self.world.item_root(item) {
             Ok(ItemRoot::Ground { facet, pos, .. }) => self
@@ -276,7 +276,9 @@ impl ShardState {
                 .is_some_and(|me| {
                     me.facet == facet && me.pos.chebyshev_distance(pos) <= DEFAULT_AOI_RANGE
                 }),
-            Ok(ItemRoot::Worn { mobile, .. }) => self.visible_to(session, mobile).is_some(),
+            Ok(ItemRoot::Worn { mobile, .. }) => self
+                .visible_to(session, mobile)
+                .is_some_and(|(own, wearer)| self.makes_out(own, &wearer)),
             Ok(ItemRoot::Held { .. } | ItemRoot::Nowhere) | Err(_) => false,
         }
     }

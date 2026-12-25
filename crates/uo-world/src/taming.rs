@@ -358,7 +358,9 @@ impl ShardState {
                 .mobiles_in_range(snapshot.facet, snapshot.pos, crate::DEFAULT_SPEECH_RANGE)
         {
             if let Some(&session) = self.serial_to_session.get(&listener) {
-                self.send_packet(session, message.clone()).await;
+                let mut heard = message.clone();
+                self.name_speaker(&mut heard, listener, &snapshot);
+                self.send_packet(session, heard).await;
             }
         }
     }
