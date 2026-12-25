@@ -506,7 +506,12 @@ impl ClientData {
                 .flags
                 .intersects(crate::TileFlags::IMPASSABLE | crate::TileFlags::WET)
         });
-        let mut objects = vec![WalkObject::land(corners, land_walkable)];
+        let ground = if land.is_void() {
+            WalkObject::void()
+        } else {
+            WalkObject::land(corners, land_walkable)
+        };
+        let mut objects = vec![ground];
         for tile in data.statics(x, y)? {
             let (height, flags) = self
                 .tiledata
@@ -920,6 +925,28 @@ mod tests {
             Ok(outcome) => outcome,
             Err(err) => panic!("step must resolve: {err}"),
         }
+    }
+
+    /// Its flags say nothing, as in a real `tiledata.mul`.
+    #[test]
+    fn void_is_no_ground_and_stops_nobody() -> Result<(), DataError> {
+        for void in [0x0002, 0x01AE, 0x01B5, 0x01DB] {
+            let mut map = MapGrid::flat(16, 16, GRASS, 0);
+            for x in 5..=7 {
+                map.set(x, 5, void, 0);
+            }
+            let mut statics = StaticsGrid::new(16, 16);
+            statics.add(6, 5, FLOOR, -1); // a plank just under the void's height
+            let d = data(&map, &statics);
+            let (facet, from) = (Facet::Felucca, Point3D::new(4, 5, 0));
+            assert_eq!(d.top_z(facet, 5, 5)?, None, "{void:#x}");
+            assert_eq!(d.walk_height(facet, 5, 5, 0)?, None, "{void:#x}");
+            assert!(step(&d, from, Direction::East).is_blocked(), "{void:#x}");
+            assert_eq!(d.top_z(facet, 6, 5)?, Some(-1), "the plank holds");
+            let onto = step(&d, Point3D::new(6, 4, 0), Direction::South);
+            assert_eq!(onto.position(), Some(Point3D::new(6, 5, -1)));
+        }
+        Ok(())
     }
 
     #[test]
