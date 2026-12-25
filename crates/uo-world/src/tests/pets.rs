@@ -69,7 +69,7 @@ async fn a_master_mounts_its_horse_by_double_click_and_gets_off_again() -> Resul
 
     // Someone else's horse, then one too far away.
     state.handle_double_click(session, horse, false).await;
-    assert!(said(&sent(&mut rx), "You don't own that mount."));
+    assert!(said(&sent(&mut rx), "Essa montaria não é sua."));
     state
         .apply_command(GameCommand::Tame {
             tamer: rider,
@@ -84,7 +84,7 @@ async fn a_master_mounts_its_horse_by_double_click_and_gets_off_again() -> Resul
         })
         .map_err(|e| format!("{e:?}"))?;
     state.handle_double_click(session, horse, false).await;
-    assert!(said(&sent(&mut rx), "That is too far away."));
+    assert!(said(&sent(&mut rx), "Isso está longe demais."));
 
     // Next to it, the rider mounts: the horse leaves view and the rider wears it.
     state
@@ -255,12 +255,12 @@ async fn a_tamer_tames_a_horse_that_then_follows_it() -> Result<(), String> {
         .handle_use_skill(session, u16::from(classic(crate::taming::ANIMAL_TAMING)))
         .await;
     let packets = sent(&mut rx);
-    assert!(said(&packets, "Tame which animal?"));
+    assert!(said(&packets, "Domar qual animal?"));
     let cursor = cursor_of(&packets).ok_or("a target cursor")?;
     state
         .handle_target_response(session, pick(cursor, daemon))
         .await;
-    assert!(said(&sent(&mut rx), "You can't tame that!"));
+    assert!(said(&sent(&mut rx), "Não dá para domar isso!"));
 
     // The horse is tamed after a few rounds of coaxing.
     state.tick += crate::hiding::SKILL_DELAY_TICKS;
@@ -271,12 +271,12 @@ async fn a_tamer_tames_a_horse_that_then_follows_it() -> Result<(), String> {
     state
         .handle_target_response(session, pick(cursor, horse))
         .await;
-    assert!(said(&sent(&mut rx), "You start to tame the creature."));
+    assert!(said(&sent(&mut rx), "Você começa a domar a criatura."));
     let mut tamed = false;
     for _ in 0..(crate::taming::ROUND_TICKS * u64::from(crate::taming::MAX_ROUNDS)) {
         state.tick += 1;
         state.run_taming().await;
-        if said(&sent(&mut rx), "It seems to accept you as master.") {
+        if said(&sent(&mut rx), "Parece que o animal agora é seu.") {
             tamed = true;
             break;
         }
@@ -309,7 +309,7 @@ async fn a_tamer_tames_a_horse_that_then_follows_it() -> Result<(), String> {
     state
         .handle_target_response(session, pick(cursor, horse))
         .await;
-    assert!(said(&sent(&mut rx), "That animal looks tame already."));
+    assert!(said(&sent(&mut rx), "Esse animal já parece manso."));
 
     // The horse follows its master once it falls behind.
     for _ in 0..3 {

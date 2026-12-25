@@ -18,7 +18,7 @@ use crate::state::ShardState;
 use crate::wilds;
 
 /// What a player hears on the first floor when the ways down open.
-pub(crate) const DESCENTS_OPEN: &str = "The ways down to the second floor open.";
+pub(crate) const DESCENTS_OPEN: &str = "As descidas para o segundo andar se abrem.";
 
 /// The spawn rules of the floor's creatures, one for each nest, added when the shard runs
 /// explorers. The guardian has a nest of its own.
@@ -95,7 +95,7 @@ impl ShardState {
                 for player in leaving {
                     self.show_moved(
                         player,
-                        "The second floor closes, and the Labyrinth casts you back to the plaza.",
+                        "O segundo andar se fecha, e o Labirinto devolve você à praça.",
                     )
                     .await;
                 }

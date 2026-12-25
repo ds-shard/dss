@@ -14,10 +14,9 @@ use crate::state::ShardState;
 use crate::{creatures, weight};
 
 /// What a player who carries too much and has no stamina left reads (ModernUO cliloc 500109).
-pub(crate) const TOO_HEAVY_TO_MOVE: &str =
-    "You are too fatigued to move, because you are carrying too much weight!";
+pub(crate) const TOO_HEAVY_TO_MOVE: &str = "Você leva peso demais, e falta fôlego para andar!";
 /// What a giant before a narrow passage reads (RFC-0041 §1).
-pub(crate) const TOO_BIG_TO_PASS: &str = "You are too big to pass through here.";
+pub(crate) const TOO_BIG_TO_PASS: &str = "Você não cabe nesta passagem.";
 
 impl ShardState {
     pub(crate) async fn handle_move_request(
