@@ -138,6 +138,12 @@ pub(crate) fn by_a_nest(x: u16, y: u16, clear: u16) -> bool {
     nests.any(|&[west, north, east, south]| near(x, west, east) && near(y, north, south))
 }
 
+/// Whether `(x, y)` is on the cavern's plan. Its facet holds other places past the edge.
+pub(crate) fn is_on_the_plan(x: u16, y: u16) -> bool {
+    let (width, height) = PLACES.size;
+    x < width && y < height
+}
+
 /// Where the party `leader` stands for, or `leader` alone, arrives in the cycle that started at
 /// `start_tick`: anywhere on the floor, chamber or tunnel, whose [`ARRIVAL_SPREAD`] is not by a
 /// nest. `ground` is the height someone stands at on a tile, `None` where nobody can.
