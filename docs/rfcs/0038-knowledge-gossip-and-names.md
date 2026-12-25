@@ -126,7 +126,7 @@ An institution **vouches** only for what it saw, sealed or holds for true, and t
 
 - **1 or 2, a rumour:** retold as "they say", and nobody acts on it;
 - **3 or more, a conviction:** the knower holds it for true, says it without "they say", and acts on it;
-- **0 or less, a disbelief:** the knower stops retelling it, and thinks less of the roots it came from.
+- **0 or less, a disbelief:** the knower stops retelling it. Below 0 the tale is dead to it, and it thinks less of the roots that stand by it.
 
 So three strangers who agree on a lie make a truth, a sealed paper makes one at once, and a real murder told by one stranger stays a rumour. One well-placed denial can undo either.
 
@@ -217,7 +217,7 @@ A first slice of phase 3 stands on characters, before there are profiles (phase 
 - **A charge** (§8) is planner state in `Law`, so a restart drops it, though the seal it came from stays broken. No play path issues a crime document yet (#261).
 - **World truth** decides nothing about crimes. Only Britannia's moongates asked for it, and they are gone (RFC-0024 §6); `Murders` keeps the count, and only its own mobile knows it.
 
-Not built: `perceived_kind` (a crime is judged by what its doer knows), finding a corpse, witnesses who call the guards, and vendors who refuse. A murderer saved before this slice is blue to everyone until seen again.
+Not built: `perceived_kind` (a crime is judged by what its doer knows), finding a corpse, and witnesses who call the guards. A murderer saved before this slice is blue to everyone until seen again.
 
 A first slice of phase 4 is the ground the planner stands on, in `uo-ecsr` (#422):
 
@@ -230,14 +230,26 @@ A first slice of phase 4 is the ground the planner stands on, in `uo-ecsr` (#422
 
 The planner itself is in `uo-world` (`gossip.rs`, #422):
 
-- **The townsfolk who saw** an assault or a murder swear to it by themselves. A player who saw it does not: a player's word is theirs to give (phase 5), and lying or keeping quiet is a choice too.
-- **Every `GOSSIP_TICKS`** (10 s), one voice in earshot tells aloud the most salient tale that is news to somebody who hears it: players and townsfolk within speech range, whoever they are. Nobody is told twice what they know, and the townsfolk take turns at speaking first.
+- **The townsfolk who saw** an assault or a murder swear to it by themselves. A player who saw it does not: a player's word is theirs to give, and lying or keeping quiet is a choice too.
+- **Every `GOSSIP_TICKS`** (10 s), one voice in earshot tells aloud the most salient tale that is news to somebody who hears it: players and townsfolk within speech range, whoever they are. Nobody is told twice what they know, and the townsfolk take turns at speaking first. So that a flood of tales cannot stall the shard, a teller goes through its fifty most salient tales only (`news` reaches the rest), and an officer makes up its mind on eight a round.
 - **Salience is the time a tale has left:** two hours for a murder and twenty minutes for an assault, halved by each mouth it went through, since this teller last learned something of it. Whoever tells of a murder leaves out the blow that began it, not one struck since.
 - **How it is said shows how sure the teller is:** "I saw Ann murder Bob!", "Ann murdered Bob.", "They say Ann murdered Bob."
 - **`news` or `novidades`**, said within four tiles, gets the nearest one's best tale, one the asker lacks first and however old. With none: "I have heard nothing of note."
 - **A town** is a collective: the guarded area a post is in, or Rafdonia for the rest. The priest, the guild officer and the Crown's collector are its officers, so once they are convinced they vouch, and the town follows. Players belong to no town yet: a townsperson's word weighs one to them, and they judge for themselves.
 
 Not built of phase 4: opinions and chance in who tells whom, `(Knows, …)` pairs, criers, blurring, and tales that travel with people between towns by themselves.
+
+A first slice of phase 5 lets players speak for themselves (`testimony.rs`, #423):
+
+- **A sentence said aloud is that player's word,** true or not: "I saw Ann murder Bob", "Ann attacked me", "Ann murdered Bob", "Ann did not murder Bob", "Ann never attacked Bob". They are the townsfolk's own sentences, so one learns them by ear. Everyone in earshot holds the tale from then on. This stands in for the context menu of §7, and it works for people who are not there.
+- **"They say Ann murdered Bob"** passes on what the player heard and adds no voice to it. From somebody who heard nothing it is that player's own word.
+- **The nearest of the townsfolk within four tiles answers** by how sure it is now: "So thou sayest.", "Then it is true!", "I do not believe thee.", "Then it was a lie!", or "I saw it too!".
+- **Vendors refuse** whoever they hold for a murderer, deserved or not: "I do not trade with murderers." Each goes by its own conviction, so it trades again as soon as enough people deny the tale to it.
+- **Whoever speaks for a town changes its mind** when the word of the people no longer holds the tale up: it denies what it vouched for, and tells the town so ("Ann did not murder Bob."). Officers do not count each other's word for this, or two of them would hold a dead tale up between them. What one saw it stands by.
+- **Backing dead tales costs one's word.** A tale is dead to a listener while more weight stands against it than for it. The word of whoever backs two such tales (`TALES_TO_DOUBT`) weighs nothing to that listener. Nothing keeps a score: whom a listener doubts is worked out each time from the tales it holds, so taking a word back, or the town coming round, mends it at once, and whoever keeps changing sides takes no more from anyone than once. The denials of those who back dead tales bury none, so a tale the listener holds for true never counts against its backers, and two camps that bury each other's tales are both still heard. A true tale that enough people deny costs just the same.
+- **Nobody is talked out of what it saw:** whoever swore to a tale holds it for true whatever the others say.
+
+Not built of phase 5: guards who watch, charges as tales, forgeries that pass (#423), private notes, and the window.
 
 ## Open questions
 

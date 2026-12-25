@@ -192,7 +192,9 @@ impl ShardState {
         .first() else {
             return;
         };
-        self.open_buy_gump(session, vendor).await;
+        if !self.refuses_to_trade(session, vendor, mobile).await {
+            self.open_buy_gump(session, vendor).await;
+        }
     }
 
     /// Shows `vendor`'s wares to `session`'s player: its shop containers (`0x2E`), the wares in
@@ -309,7 +311,11 @@ impl ShardState {
             }
             _ => false,
         };
-        if !near || self.world.dead(buyer).is_some() || order.is_empty() {
+        if !near
+            || self.world.dead(buyer).is_some()
+            || order.is_empty()
+            || self.refuses_to_trade(session, vendor, buyer).await
+        {
             self.send_packet(session, ServerPacket::EndVendorBuy { vendor })
                 .await;
             return;
@@ -509,6 +515,9 @@ impl ShardState {
         }) else {
             return;
         };
+        if self.refuses_to_trade(session, vendor, mobile).await {
+            return;
+        }
         let offers = self.sell_offers(mobile, vendor);
         if offers.is_empty() {
             self.say_to(
@@ -599,6 +608,10 @@ impl ShardState {
             return;
         }
         let offers = self.sell_offers(seller, vendor);
+        // Whoever keeps no shop has nothing to refuse, and says nothing of what it holds.
+        if offers.is_empty() || self.refuses_to_trade(session, vendor, seller).await {
+            return;
+        }
         let mut sold: Vec<UnitsTaken> = Vec::new();
         let mut gold: u32 = 0;
         for (item, amount) in sale {

@@ -15,13 +15,13 @@ use crate::replay::replay;
 use crate::state::ShardState;
 use tokio::sync::mpsc;
 
-type Shard = (ShardState, mpsc::Receiver<NetCommand>);
+pub(super) type Shard = (ShardState, mpsc::Receiver<NetCommand>);
 
 /// Where nobody on the plaza hears or sees.
 const AWAY: Point3D = Point3D::new(PLAZA.x + 60, PLAZA.y, PLAZA.z);
 
 /// A shard whose townsfolk keep the posts `(name, role, home)`.
-fn town_of(
+pub(super) fn town_of(
     db: Option<WorldDb>,
     posts: &[(&str, Option<NpcRole>, Point3D)],
 ) -> Result<Shard, String> {
@@ -45,14 +45,14 @@ fn town_of(
 }
 
 /// Plays the tick of the next round of gossip.
-async fn gossip_once(state: &mut ShardState) {
+pub(super) async fn gossip_once(state: &mut ShardState) {
     // What was done is logged at its own tick.
     state.run_tick(0.05).await;
     state.tick = state.tick.next_multiple_of(GOSSIP_TICKS);
     state.run_tick(0.05).await;
 }
 
-fn named(state: &ShardState, name: &str) -> Result<Serial, String> {
+pub(super) fn named(state: &ShardState, name: &str) -> Result<Serial, String> {
     let creatures = state.world.creatures().into_iter();
     let mut found = creatures.map(|(serial, _)| serial);
     found
@@ -61,7 +61,10 @@ fn named(state: &ShardState, name: &str) -> Result<Serial, String> {
 }
 
 /// What `session` heard `speaker` say since the last look.
-fn heard(rx: &mut mpsc::Receiver<NetCommand>, session: SessionId) -> Vec<(Serial, String)> {
+pub(super) fn heard(
+    rx: &mut mpsc::Receiver<NetCommand>,
+    session: SessionId,
+) -> Vec<(Serial, String)> {
     let mut lines = Vec::new();
     while let Ok(command) = rx.try_recv() {
         if let NetCommand::Send {
@@ -82,7 +85,7 @@ fn put(state: &mut ShardState, who: Serial, at: Point3D) -> Result<(), String> {
     moved.map(|_| ()).map_err(|e| e.to_string())
 }
 
-fn murder(about: Serial, against: Serial) -> Said {
+pub(super) fn murder(about: Serial, against: Serial) -> Said {
     Said {
         kind: TaleKind::Murder,
         about,
@@ -406,6 +409,74 @@ async fn two_towns_are_told_apart_by_their_guarded_areas() -> Result<(), String>
             .map(|&(serial, _)| state.world.entity_name(serial))
             .collect();
         assert_eq!(names, [Some(town.to_string())], "once, and there");
+    }
+    Ok(())
+}
+
+/// How long the plaza takes over somebody who says ill of everyone, for hours, once nobody
+/// believes it and once everybody does.
+/// `cargo test -p uo-world --release -- --ignored a_plaza_full_of_slander --nocapture` prints it.
+#[tokio::test]
+#[ignore = "a measurement"]
+async fn a_plaza_full_of_slander_goes_on() -> Result<(), String> {
+    for (accusers, deniers) in [(1, 2), (3, 0)] {
+        let names: Vec<String> = (0..12).map(|n| format!("Neighbour {n}")).collect();
+        let posts: Vec<_> = (0u16..)
+            .zip(&names)
+            .map(|(dx, name)| {
+                let at = Point3D::new(PLAZA.x + dx, PLAZA.y, PLAZA.z);
+                (name.as_str(), (dx == 0).then_some(NpcRole::Priest), at)
+            })
+            .collect();
+        let (mut state, mut rx) = town_of(None, &posts)?;
+        state.run_tick(0.05).await;
+        let mut people = Vec::new();
+        for n in 1..=100 {
+            let name = format!("Player{n}");
+            people.push(spawn_player(&mut state, n, &name, SessionId(n))?);
+        }
+        let hearers: Vec<Serial> = names
+            .iter()
+            .map(|name| named(&state, name))
+            .collect::<Result<_, _>>()?;
+        // Every one of 45 people murdered every other: 1,980 tales, told to the townsfolk.
+        let pairs = (0..45).flat_map(|a| (0..45).map(move |b| (a, b)));
+        for (about, against) in pairs.filter(|(a, b)| a != b) {
+            for (nth, &teller) in people[50..50 + accusers + deniers].iter().enumerate() {
+                let stance = if nth < accusers {
+                    Stance::Vouches
+                } else {
+                    Stance::Denies
+                };
+                let tells = state.apply_command(GameCommand::Tell {
+                    teller,
+                    hearers: hearers.clone(),
+                    said: murder(people[about], people[against]),
+                    stance,
+                    tick: state.tick,
+                });
+                tells.map_err(|e| format!("{e:?}"))?;
+            }
+        }
+        let mut took = Vec::new();
+        for _ in 0..24 {
+            state.tick = state.tick.next_multiple_of(GOSSIP_TICKS) + GOSSIP_TICKS;
+            let start = std::time::Instant::now();
+            state.run_gossip().await;
+            took.push(start.elapsed());
+            while rx.try_recv().is_ok() {}
+        }
+        let start = std::time::Instant::now();
+        state.hear_news(people[60], "news").await;
+        let news = start.elapsed();
+        let start = std::time::Instant::now();
+        let shop = state.shuns(hearers[1], people[60]);
+        println!(
+            "{accusers} against {deniers}: a round {:?}, at most {:?}; news {news:?}; a shop {:?} ({shop})",
+            took.last(),
+            took.iter().max(),
+            start.elapsed()
+        );
     }
     Ok(())
 }

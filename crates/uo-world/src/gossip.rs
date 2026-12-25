@@ -20,6 +20,11 @@ use crate::state::ShardState;
 
 /// How often the townsfolk look for somebody to tell something: 10 s.
 pub(crate) const GOSSIP_TICKS: u64 = 200;
+/// How many tales one of the townsfolk thinks of telling unasked: the most salient. Whoever
+/// asks it for news hears of the others.
+const ON_ONES_MIND: usize = 50;
+/// On how many tales whoever speaks for a town makes up its mind in one round.
+const SETTLED_AT_ONCE: usize = 8;
 /// How near one of the townsfolk somebody stands to ask it for news.
 const NEWS_RANGE: u16 = 4;
 /// The town of whoever keeps a post in no guarded area: the realm itself.
@@ -48,6 +53,8 @@ enum Tone {
     Sure,
     /// It only heard so.
     Rumour,
+    /// It took its word back.
+    Denies,
 }
 
 /// How a teller says that `about` did `kind` to `against`.
@@ -60,6 +67,7 @@ fn line(kind: TaleKind, tone: Tone, about: &str, against: &str) -> String {
         Tone::Saw => format!("I saw {about} {saw_do} {against}!"),
         Tone::Sure => format!("{about} {did} {against}."),
         Tone::Rumour => format!("They say {about} {did} {against}."),
+        Tone::Denies => format!("{about} did not {saw_do} {against}."),
     }
 }
 
@@ -71,12 +79,14 @@ const fn speaks_for_the_town(role: Option<NpcRole>) -> bool {
     )
 }
 
-/// A tale somebody holds and could tell now.
+/// A tale somebody holds and would tell now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Telling {
     tale: Serial,
     said: Said,
     holding: Holding,
+    /// How sure the teller is of it.
+    conviction: i32,
     /// Ticks it will still be told unasked: the most salient tale has the most. Negative once
     /// it is old.
     left: i64,
@@ -160,7 +170,14 @@ impl ShardState {
         }
     }
 
-    fn give_word(&mut self, teller: Serial, hearers: Vec<Serial>, said: Said, stance: Stance) {
+    /// `teller` tells `hearers` that `said`, and stands by it as `stance`.
+    pub(crate) fn give_word(
+        &mut self,
+        teller: Serial,
+        hearers: Vec<Serial>,
+        said: Said,
+        stance: Stance,
+    ) {
         let tick = self.tick;
         if let Err(rejection) = self.apply_command(GameCommand::Tell {
             teller,
@@ -202,16 +219,15 @@ impl ShardState {
                 continue;
             }
             let tellings = self.tellings(teller);
-            // The most salient come first. The rest are not told, and still hide what they end.
-            let mut fresh = tellings.iter().take_while(|telling| telling.left > 0);
-            if fresh.clone().next().is_none() {
+            let fresh = tellings.iter().filter(|telling| telling.left > 0);
+            let mut fresh = fresh.take(ON_ONES_MIND).peekable();
+            if fresh.peek().is_none() {
                 continue;
             }
             let earshot = self.earshot(teller);
             let found = fresh.find_map(|telling| {
                 let hearers = memory.would_learn(&self.world, &earshot, telling);
-                (!hearers.is_empty() && self.would_tell(teller, telling, &tellings))
-                    .then_some((*telling, hearers))
+                (!hearers.is_empty()).then_some((*telling, hearers))
             });
             if let Some((telling, hearers)) = found {
                 memory.forget(&hearers);
@@ -275,24 +291,39 @@ impl ShardState {
         .flatten()
     }
 
-    /// `officer` speaks for its town: it gives its own word for each tale it holds for true
-    /// (RFC-0038 §7).
+    /// `officer` speaks for its town: it vouches for each tale that the word of the people makes it
+    /// hold for true, and takes that back, denying it, once it no longer does (RFC-0038 §7). What
+    /// it saw it stands by. The word of another officer reaches the town without its help.
+    ///
+    /// It settles [`SETTLED_AT_ONCE`] tales at a time, by serial, and the rest in the rounds after.
     fn make_up_its_mind(&mut self, officer: Serial) {
-        for (tale, holding) in self.world.tales_held_by(officer) {
-            if holding.words.of(officer).is_none()
-                && self.world.conviction(officer, tale) >= CONVICTION
-                && let Some(said) = self.world.said(tale)
-            {
-                self.give_word(officer, Vec::new(), said, Stance::Vouches);
+        let mut settled = 0;
+        for (tale, holding, people) in self.world.verdicts_of_the_people(officer) {
+            let own = holding.words.of(officer);
+            if holding.hops == 0 && own.is_some() {
+                continue;
+            }
+            let stance = match own.map(|own| own.denies) {
+                None | Some(true) if people >= CONVICTION => Stance::Vouches,
+                Some(false) if people <= 0 => Stance::Denies,
+                _ => continue,
+            };
+            if let Some(said) = self.world.said(tale) {
+                self.give_word(officer, Vec::new(), said, stance);
+                settled += 1;
+            }
+            if settled == SETTLED_AT_ONCE {
+                return;
             }
         }
     }
 
-    /// What `teller` holds, the most salient first.
+    /// What `teller` would tell, the most salient first: each tale it believes or stands against,
+    /// but for an attack that ended in a murder it tells of. One struck since then is told.
     fn tellings(&self, teller: Serial) -> Vec<Telling> {
-        let held = self.world.tales_held_by(teller).into_iter();
-        let mut tellings: Vec<Telling> = held
-            .filter_map(|(tale, holding)| {
+        let verdicts = self.world.verdicts_of(teller).into_iter();
+        let mut tellings: Vec<Telling> = verdicts
+            .filter_map(|(tale, holding, conviction)| {
                 let said = self.world.said(tale)?;
                 let ticks = |ticks: u64| i64::try_from(ticks).unwrap_or(i64::MAX);
                 let age = self.tick.saturating_sub(holding.since_tick);
@@ -301,34 +332,33 @@ impl ShardState {
                     tale,
                     said,
                     holding,
+                    conviction,
                     left: ticks(life) - ticks(age),
                 })
             })
             .collect();
+        // When it last learned something of each murder it believes.
+        let believed = tellings.iter().filter(|telling| telling.conviction > 0);
+        let murders = believed.filter(|telling| telling.said.kind == TaleKind::Murder);
+        let murders: BTreeMap<(Serial, Serial), u64> = murders
+            .map(|murder| {
+                let of = (murder.said.about, murder.said.against);
+                (of, murder.holding.since_tick)
+            })
+            .collect();
+        tellings.retain(|telling| {
+            let said = telling.said;
+            let murder = murders.get(&(said.about, said.against));
+            let ended_in_murder = said.kind == TaleKind::Assault
+                && murder.is_some_and(|&since| since >= telling.holding.since_tick);
+            !ended_in_murder && (telling.conviction > 0 || telling.holding.denied_by(teller))
+        });
         tellings.sort_unstable_by_key(|telling| (Reverse(telling.left), telling.tale));
         tellings
     }
 
-    /// Whether `teller` tells `telling`, one of its `tellings`: it does not disbelieve it, and an
-    /// attack did not end in a murder it tells of. One struck since then is told.
-    fn would_tell(&self, teller: Serial, telling: &Telling, tellings: &[Telling]) -> bool {
-        let believes = |tale| self.world.conviction(teller, tale) > 0;
-        let said = telling.said;
-        let ended_in_murder = said.kind == TaleKind::Assault
-            && tellings.iter().any(|other| {
-                other.said
-                    == Said {
-                        kind: TaleKind::Murder,
-                        ..said
-                    }
-                    && other.holding.since_tick >= telling.holding.since_tick
-                    && believes(other.tale)
-            });
-        !ended_in_murder && believes(telling.tale)
-    }
-
     /// Whoever hears `teller` speak, by serial.
-    fn earshot(&self, teller: Serial) -> Vec<Serial> {
+    pub(crate) fn earshot(&self, teller: Serial) -> Vec<Serial> {
         let Ok(at) = self.world.mobile_snapshot(teller) else {
             return Vec::new();
         };
@@ -348,9 +378,11 @@ impl ShardState {
             return;
         };
         let first_hand = telling.holding.hops == 0 && telling.holding.vouched_by(teller);
-        let tone = if first_hand {
+        let tone = if telling.holding.denied_by(teller) {
+            Tone::Denies
+        } else if first_hand {
             Tone::Saw
-        } else if self.world.conviction(teller, telling.tale) >= CONVICTION {
+        } else if telling.conviction >= CONVICTION {
             Tone::Sure
         } else {
             Tone::Rumour
@@ -362,6 +394,26 @@ impl ShardState {
         }
     }
 
+    /// The nearest of the townsfolk within [`NEWS_RANGE`] of `who`, and whether it speaks for its
+    /// town.
+    pub(crate) fn nearest_townsperson(&self, who: Serial) -> Option<(Serial, bool)> {
+        let me = self.world.mobile_snapshot(who).ok()?;
+        self.world
+            .mobiles_in_range(me.facet, me.pos, NEWS_RANGE)
+            .into_iter()
+            .filter_map(|other| {
+                let rule = npcs::rule_of(&self.world, &self.config.npcs, other)?;
+                if !self.is_awake_somebody(other) {
+                    return None;
+                }
+                let at = self.world.mobile_snapshot(other).ok()?.pos;
+                let distance = at.chebyshev_distance(me.pos);
+                Some((distance, other, speaks_for_the_town(rule.role)))
+            })
+            .min()
+            .map(|(_, other, speaks_for_town)| (other, speaks_for_town))
+    }
+
     /// "news" or "novidades" said by `asker`: the nearest of the townsfolk within
     /// [`NEWS_RANGE`] tells aloud its most salient tale, one that is news to `asker` first,
     /// however old it is.
@@ -371,21 +423,7 @@ impl ShardState {
         {
             return;
         }
-        let Ok(me) = self.world.mobile_snapshot(asker) else {
-            return;
-        };
-        let near = self
-            .world
-            .mobiles_in_range(me.facet, me.pos, NEWS_RANGE)
-            .into_iter()
-            .filter_map(|other| {
-                let rule = npcs::rule_of(&self.world, &self.config.npcs, other)?;
-                let at = self.world.mobile_snapshot(other).ok()?.pos;
-                let distance = at.chebyshev_distance(me.pos);
-                Some((distance, other, speaks_for_the_town(rule.role)))
-            })
-            .min();
-        let Some((_, teller, speaks_for_town)) = near else {
+        let Some((teller, speaks_for_town)) = self.nearest_townsperson(asker) else {
             return;
         };
         if speaks_for_town {
@@ -393,20 +431,17 @@ impl ShardState {
         }
         let mut memory = Memory::default();
         let tellings = self.tellings(teller);
-        let told: Vec<&Telling> = tellings
-            .iter()
-            .filter(|telling| self.would_tell(teller, telling, &tellings))
-            .collect();
-        let news = told.iter().find(|telling| {
+        let news = tellings.iter().find(|telling| {
             !memory
                 .would_learn(&self.world, &[asker], telling)
                 .is_empty()
         });
-        let Some(&&telling) = news.or(told.first()) else {
+        let Some(&telling) = news.or(tellings.first()) else {
             self.say_aloud(teller, NOTHING_OF_NOTE).await;
             return;
         };
-        let hearers = memory.would_learn(&self.world, &self.earshot(teller), &telling);
+        let mut hearers = self.earshot(teller);
+        hearers.retain(|&hearer| self.world.is_news_to(hearer, teller, telling.tale));
         self.tell_aloud(teller, telling, hearers).await;
     }
 }

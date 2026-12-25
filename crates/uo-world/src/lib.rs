@@ -101,6 +101,7 @@ mod taming;
 mod targeting;
 mod taxes;
 mod tester_box;
+mod testimony;
 #[cfg(test)]
 mod tests;
 mod threat;
