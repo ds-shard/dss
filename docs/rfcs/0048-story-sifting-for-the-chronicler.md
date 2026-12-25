@@ -2,7 +2,7 @@
 
 - **Status:** Proposed (2026-12-24)
 - **Owner:** `uo-world` (`chronicler.rs`: o garimpo; `uo-server` só liga o sidecar), `uo-ecsr` (`RecordChronicle` e `ChronicleEntry` ganham as fontes), `data/stories.toml` (os padrões)
-- **Depends on:** [RFC-0006](0006-design-pillars.md) (B3, B5, B6), [RFC-0008](0008-op-log-ledger.md) §4 (leitor ao lado do shard) e fase 4c (retenção), [RFC-0018](0018-minds-off-the-tick.md) §1 e §7 (cronistas leem o log)
+- **Depends on:** [RFC-0006](0006-design-pillars.md) (B3, B5, B6), [RFC-0008](0008-op-log-ledger.md) §4 (leitor ao lado do shard) e fase 4c (retenção), [RFC-0018](0018-minds-off-the-tick.md) §1 e §7 (cronistas leem o log), [RFC-0038](0038-knowledge-gossip-and-names.md) §7 (o que se conta, e o que passa por verdade; só a fase 3)
 - **Origin:** canal Labs, cards [`kreminski2021winnow`](../research/06-minds-and-sifting/kreminski2021winnow.md), [`kreminski2022select`](../research/06-minds-and-sifting/kreminski2022select.md) e [`lyu2025stories`](../research/06-minds-and-sifting/lyu2025stories.md)
 
 ## Context
@@ -92,6 +92,16 @@ As entradas de hoje, de um op só, viram padrões de um passo e disputam as mesm
 
 O texto sai do molde do padrão. Quando o `uo-mind` existir ([#212](https://github.com/ds-shard/dss/issues/212)), um LLM poderá reescrever só as escolhidas, a partir da história já achada e das fontes dela. O teto do §4 passa a ser também o teto do gasto: três chamadas por dia.
 
+### 6. O livro não é um oráculo
+
+Em 2026-12-25 Clara decidiu que a verdade é estrutura: o que vale num lugar vem de quem contou a quem, e nada no jogo confere um conto com o que aconteceu (RFC-0038 §7 e invariante 7). Um livro tirado do op-log faria essa conferência: bastaria ele existir para provar a morte. Por isso:
+
+- **Fases 1 e 2** só imprimem um relatório para quem administra, que já pode ler o op-log.
+- **Na fase 3, uma pessoa que fere ou mata outra nunca entra num livro pelo op-log.** Proposta: nos padrões com violência entre pessoas, esse passo deixa de ser o comando e passa a ser o conto (`Tale`) que o cronista tem por verdadeiro. Um conto falso que o convenceu também vira livro, e uma morte que ninguém contou não vira.
+- As outras histórias, como `fera-solta`, continuam vindo do op-log.
+
+É a primeira pergunta para Clara, e nada da fase 3 começa antes da resposta.
+
 ## Invariants
 
 1. **O garimpo incremental acha o mesmo que a releitura completa** do mesmo trecho do log, enquanto o teto do §2 não descarta nada. Com descarte, ele acha um subconjunto, nunca uma história falsa, e o contador diz quantas saíram.
@@ -128,7 +138,7 @@ O texto sai do molde do padrão. Quando o `uo-mind` existir ([#212](https://gith
 
 Para Clara:
 
-1. **O que o cronista sabe?** O log vê o que ninguém viu, e um livro pode entregar um segredo mesmo sem dar o nome. O código de hoje já nomearia o falsificador ("Secret Forgery Logged"). *Sugestão:* até o RFC-0038 dar conhecimento a cada um, o cronista só conta histórias em que ninguém estava escondido (`Hide`), e nunca falsificações. Quem mata continua sem nome (§1).
+1. **O cronista escreve o que aconteceu ou o que se conta?** *Sugestão:* o que se conta, como no §6, mesmo que seja mentira. Uma falsificação só entra se alguém a denunciou; o código de hoje nomearia o falsificador ("Secret Forgery Logged"). Quem mata continua sem nome (§1), embora os contos o digam em voz alta.
 2. **Quem é o cronista, e onde os livros aparecem?** *Sugestão:* um personagem na praça de Rafdonia, com os livros ao lado dele.
 3. **Os três padrões do §1 são as histórias que você quer ouvir primeiro?** E quais faltam?
 4. **Três livros por dia** é pouco, muito ou certo?
