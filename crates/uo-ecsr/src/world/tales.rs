@@ -247,7 +247,8 @@ impl EcsrWorld {
 
     /// What the word of `voice` weighs to `listener` when it has no room for everyone's: its own
     /// before any other.
-    fn weight_to(&self, listener: Serial, voice: Serial) -> i32 {
+    #[must_use]
+    pub fn weight_to(&self, listener: Serial, voice: Serial) -> i32 {
         if voice == listener {
             i32::MAX
         } else {
@@ -264,10 +265,7 @@ impl EcsrWorld {
         });
         after.hops = after.hops.min(hops);
         let weight = |voice| self.weight_to(hearer, voice);
-        for word in word.words.iter() {
-            after.words.hear(word, weight);
-        }
-        if before.is_none_or(|before| before.words != after.words) {
+        if after.words.learn(word.words, weight) || before.is_none() {
             after.since_tick = tick;
         }
         after

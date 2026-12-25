@@ -134,14 +134,14 @@ impl Words {
     /// Takes in `word`: it counts instead of an older one of the same voice, and of more voices
     /// than there is room for, those with the greatest `weight` stay, of equal ones the lowest
     /// serials. Of two words given on the same tick the denial counts.
-    pub fn hear(&mut self, word: Word, weight: impl Fn(Serial) -> i32) {
+    pub fn hear(&mut self, word: Word, mut weight: impl FnMut(Serial) -> i32) {
         let mut known = self.0.iter_mut().flatten();
         if let Some(known) = known.find(|known| known.voice == word.voice) {
             *known = (*known).max(word);
             return;
         }
         if !self.add(word) {
-            let rank = |voice: Serial| (weight(voice), Reverse(voice));
+            let mut rank = |voice: Serial| (weight(voice), Reverse(voice));
             let words = self.0.iter_mut().flatten();
             if let Some(least) = words.min_by_key(|known| rank(known.voice))
                 && rank(word.voice) > rank(least.voice)
@@ -150,6 +150,16 @@ impl Words {
                 self.sort();
             }
         }
+    }
+
+    /// Takes in every one of `words`, as [`Self::hear`] does, and says whether that changed
+    /// anything.
+    pub fn learn(&mut self, words: Words, mut weight: impl FnMut(Serial) -> i32) -> bool {
+        let before = *self;
+        for word in words.iter() {
+            self.hear(word, &mut weight);
+        }
+        *self != before
     }
 
     /// Adds `word`, unless its voice is there or there is no room, and says whether it did.

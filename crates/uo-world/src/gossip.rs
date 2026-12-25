@@ -4,10 +4,13 @@
 //! and from then on only who tells whom decides what a town holds for true.
 
 use std::cmp::Reverse;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use tracing::warn;
-use uo_ecsr::{CONVICTION, CollectiveRole, GameCommand, Said, SocialRelation, Stance, TaleKind};
+use uo_ecsr::{
+    CONVICTION, CollectiveRole, EcsrWorld, GameCommand, Holding, Said, SocialRelation, Stance,
+    TaleKind,
+};
 use uo_types::{Facet, Point3D, Serial};
 
 use crate::DEFAULT_SPEECH_RANGE;
@@ -68,17 +71,58 @@ const fn speaks_for_the_town(role: Option<NpcRole>) -> bool {
     )
 }
 
-/// A tale somebody could tell now.
+/// A tale somebody holds and could tell now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Telling {
     tale: Serial,
     said: Said,
-    tone: Tone,
-    /// Ticks since its teller last learned something of it.
-    age: i64,
+    holding: Holding,
     /// Ticks it will still be told unasked: the most salient tale has the most. Negative once
     /// it is old.
     left: i64,
+}
+
+/// What the people around hold and whose word weighs what to them, read once for one round of
+/// gossip: on a busy plaza every one of the townsfolk asks after everyone in earshot.
+#[derive(Debug, Default)]
+struct Memory {
+    held: BTreeMap<Serial, BTreeMap<Serial, Holding>>,
+    weights: BTreeMap<(Serial, Serial), i32>,
+}
+
+impl Memory {
+    /// Those in `earshot` who would learn something from `telling`.
+    fn would_learn(
+        &mut self,
+        world: &EcsrWorld,
+        earshot: &[Serial],
+        telling: &Telling,
+    ) -> Vec<Serial> {
+        let Self { held, weights } = self;
+        let hearers = earshot.iter().copied();
+        hearers
+            .filter(|&hearer| {
+                let held = held
+                    .entry(hearer)
+                    .or_insert_with(|| world.tales_held_by(hearer).into_iter().collect());
+                held.get(&telling.tale).is_none_or(|holding| {
+                    let mut words = holding.words;
+                    words.learn(telling.holding.words, |voice| {
+                        *weights
+                            .entry((hearer, voice))
+                            .or_insert_with(|| world.weight_to(hearer, voice))
+                    })
+                })
+            })
+            .collect()
+    }
+
+    /// `hearers` are told something new: what they hold is read again.
+    fn forget(&mut self, hearers: &[Serial]) {
+        for hearer in hearers {
+            self.held.remove(hearer);
+        }
+    }
 }
 
 impl ShardState {
@@ -146,6 +190,7 @@ impl ShardState {
         let turn = usize::try_from(self.tick / GOSSIP_TICKS).unwrap_or(0);
         let first = turn % townsfolk.len().max(1);
         let mut voices: Vec<(Facet, Point3D)> = Vec::new();
+        let mut memory = Memory::default();
         for &(teller, _) in townsfolk.iter().cycle().skip(first).take(townsfolk.len()) {
             let Ok(at) = self.world.mobile_snapshot(teller) else {
                 continue;
@@ -156,14 +201,19 @@ impl ShardState {
             if spoken_over {
                 continue;
             }
-            let tellings = self.tellings(teller);
-            let mut fresh = tellings.into_iter().filter(|telling| telling.left > 0);
+            let mut tellings = self.tellings(teller);
+            tellings.retain(|telling| telling.left > 0);
+            if tellings.is_empty() {
+                continue;
+            }
             let earshot = self.earshot(teller);
-            let found = fresh.find_map(|telling| {
-                let hearers = self.would_learn(&earshot, teller, telling.tale);
-                (!hearers.is_empty()).then_some((telling, hearers))
+            let found = tellings.iter().find_map(|telling| {
+                let hearers = memory.would_learn(&self.world, &earshot, telling);
+                (!hearers.is_empty() && self.would_tell(teller, telling, &tellings))
+                    .then_some((*telling, hearers))
             });
             if let Some((telling, hearers)) = found {
+                memory.forget(&hearers);
                 self.tell_aloud(teller, telling, hearers).await;
                 voices.push((at.facet, at.pos));
             }
@@ -225,10 +275,11 @@ impl ShardState {
     }
 
     /// `officer` speaks for its town: it gives its own word for each tale it holds for true
-    /// (RFC-0038 §7).
+    /// (RFC-0038 §7). It weighs again only those it learned something of since the last round.
     fn make_up_its_mind(&mut self, officer: Serial) {
         for (tale, holding) in self.world.tales_held_by(officer) {
-            if holding.words.of(officer).is_none()
+            if self.tick.saturating_sub(holding.since_tick) <= GOSSIP_TICKS
+                && holding.words.of(officer).is_none()
                 && self.world.conviction(officer, tale) >= CONVICTION
                 && let Some(said) = self.world.said(tale)
             {
@@ -237,48 +288,43 @@ impl ShardState {
         }
     }
 
-    /// What `teller` could tell, the most salient first: the tales it does not disbelieve.
+    /// What `teller` holds, the most salient first.
     fn tellings(&self, teller: Serial) -> Vec<Telling> {
-        let mut tellings = Vec::new();
-        for (tale, holding) in self.world.tales_held_by(teller) {
-            let conviction = self.world.conviction(teller, tale);
-            let Some(said) = self.world.said(tale) else {
-                continue;
-            };
-            if conviction <= 0 {
-                continue;
-            }
-            let tone = match (holding.hops, holding.vouched_by(teller)) {
-                (0, true) => Tone::Saw,
-                _ if conviction >= CONVICTION => Tone::Sure,
-                _ => Tone::Rumour,
-            };
-            let ticks = |ticks: u64| i64::try_from(ticks).unwrap_or(i64::MAX);
-            let age = ticks(self.tick.saturating_sub(holding.since_tick));
-            let left = ticks(told_for(said.kind) >> holding.hops.min(63)) - age;
-            tellings.push(Telling {
-                tale,
-                said,
-                tone,
-                age,
-                left,
-            });
-        }
-        // Who tells of a murder leaves out the blow that began it, and not one struck since.
-        let murders: Vec<(Said, i64)> = tellings
-            .iter()
-            .filter(|telling| telling.said.kind == TaleKind::Murder)
-            .map(|telling| (telling.said, telling.age))
-            .collect();
-        tellings.retain(|telling| {
-            telling.said.kind == TaleKind::Murder
-                || !murders.iter().any(|(murder, age)| {
-                    (murder.about, murder.against) == (telling.said.about, telling.said.against)
-                        && *age <= telling.age
+        let held = self.world.tales_held_by(teller).into_iter();
+        let mut tellings: Vec<Telling> = held
+            .filter_map(|(tale, holding)| {
+                let said = self.world.said(tale)?;
+                let ticks = |ticks: u64| i64::try_from(ticks).unwrap_or(i64::MAX);
+                let age = self.tick.saturating_sub(holding.since_tick);
+                let life = told_for(said.kind) >> holding.hops.min(63);
+                Some(Telling {
+                    tale,
+                    said,
+                    holding,
+                    left: ticks(life) - ticks(age),
                 })
-        });
+            })
+            .collect();
         tellings.sort_unstable_by_key(|telling| (Reverse(telling.left), telling.tale));
         tellings
+    }
+
+    /// Whether `teller` tells `telling`, one of its `tellings`: it does not disbelieve it, and an
+    /// attack did not end in a murder it tells of. One struck since then is told.
+    fn would_tell(&self, teller: Serial, telling: &Telling, tellings: &[Telling]) -> bool {
+        let believes = |tale| self.world.conviction(teller, tale) > 0;
+        let said = telling.said;
+        let ended_in_murder = said.kind == TaleKind::Assault
+            && tellings.iter().any(|other| {
+                other.said
+                    == Said {
+                        kind: TaleKind::Murder,
+                        ..said
+                    }
+                    && other.holding.since_tick >= telling.holding.since_tick
+                    && believes(other.tale)
+            });
+        !ended_in_murder && believes(telling.tale)
     }
 
     /// Whoever hears `teller` speak, by serial.
@@ -294,14 +340,6 @@ impl ShardState {
         hearers
     }
 
-    /// Those in `earshot` of `teller` who would learn something from `tale`.
-    fn would_learn(&self, earshot: &[Serial], teller: Serial, tale: Serial) -> Vec<Serial> {
-        let hearers = earshot.iter().copied();
-        hearers
-            .filter(|&hearer| self.world.is_news_to(hearer, teller, tale))
-            .collect()
-    }
-
     /// `teller` says it aloud, and `hearers` hold the tale from then on.
     async fn tell_aloud(&mut self, teller: Serial, telling: Telling, hearers: Vec<Serial>) {
         let said = telling.said;
@@ -309,7 +347,15 @@ impl ShardState {
         let (Some(about), Some(against)) = (name(said.about), name(said.against)) else {
             return;
         };
-        let line = line(said.kind, telling.tone, &about, &against);
+        let first_hand = telling.holding.hops == 0 && telling.holding.vouched_by(teller);
+        let tone = if first_hand {
+            Tone::Saw
+        } else if self.world.conviction(teller, telling.tale) >= CONVICTION {
+            Tone::Sure
+        } else {
+            Tone::Rumour
+        };
+        let line = line(said.kind, tone, &about, &against);
         self.say_aloud(teller, &line).await;
         if !hearers.is_empty() {
             self.give_word(teller, hearers, said, Stance::Repeats);
@@ -345,15 +391,22 @@ impl ShardState {
         if speaks_for_town {
             self.make_up_its_mind(teller);
         }
+        let mut memory = Memory::default();
         let tellings = self.tellings(teller);
-        let news = tellings
+        let told: Vec<&Telling> = tellings
             .iter()
-            .find(|telling| self.world.is_news_to(asker, teller, telling.tale));
-        let Some(&telling) = news.or(tellings.first()) else {
+            .filter(|telling| self.would_tell(teller, telling, &tellings))
+            .collect();
+        let news = told.iter().find(|telling| {
+            !memory
+                .would_learn(&self.world, &[asker], telling)
+                .is_empty()
+        });
+        let Some(&&telling) = news.or(told.first()) else {
             self.say_aloud(teller, NOTHING_OF_NOTE).await;
             return;
         };
-        let hearers = self.would_learn(&self.earshot(teller), teller, telling.tale);
+        let hearers = memory.would_learn(&self.world, &self.earshot(teller), &telling);
         self.tell_aloud(teller, telling, hearers).await;
     }
 }
