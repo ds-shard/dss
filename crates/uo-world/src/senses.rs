@@ -112,6 +112,12 @@ impl ShardState {
         }
     }
 
+    /// [`Self::name_to`] by serial, or nothing when `target` is unknown.
+    pub(crate) fn name_as_seen(&self, viewer: Serial, target: Serial) -> String {
+        let seen = self.world.mobile_snapshot(target);
+        seen.map_or_else(|_| String::new(), |seen| self.name_to(viewer, &seen))
+    }
+
     /// Names `speaker` in `message`, which it said, as `listener` knows it: whom one does not make
     /// out it does not know by voice either.
     pub(crate) fn name_speaker(
@@ -180,6 +186,16 @@ impl ShardState {
         }
     }
 
+    /// Whether the player of `session`, `viewer`, makes out whoever is in view and was told so:
+    /// there is nobody to draw anew.
+    pub(crate) fn sees_all_clear(&self, session: SessionId, viewer: Serial) -> bool {
+        let state = self.sessions.get(&session);
+        state.is_none_or(|state| state.shapes.is_empty())
+            && self.world.entity_placement(viewer).is_none_or(|place| {
+                sight_of(&self.config, &self.world, self.tick, viewer, place) >= DEFAULT_AOI_RANGE
+            })
+    }
+
     /// Draws again those in `in_view` that the player of `session` now makes out, or no longer
     /// does: when it moved, when its light changed, and now and then ([`Self::run_sky`]), for one
     /// who joined its party or became its pet.
@@ -187,16 +203,10 @@ impl ShardState {
         let Some(&viewer) = self.session_to_serial.get(&session) else {
             return;
         };
-        let Some(place) = self.world.entity_placement(viewer) else {
-            return;
-        };
-        let Some(state) = self.sessions.get_mut(&session) else {
-            return;
-        };
-        state.shapes.retain(|shape| in_view.contains(shape));
-        let all_clear = state.shapes.is_empty()
-            && sight_of(&self.config, &self.world, self.tick, viewer, place) >= DEFAULT_AOI_RANGE;
-        if all_clear {
+        if let Some(state) = self.sessions.get_mut(&session) {
+            state.shapes.retain(|shape| in_view.contains(shape));
+        }
+        if self.sees_all_clear(session, viewer) {
             return;
         }
         for &other in in_view {

@@ -4,11 +4,12 @@ use super::law::{PLAZA, law_shard, spawn_player};
 use super::portals::sent;
 use super::*;
 use crate::miasma::MIASMA_LIGHT;
+use crate::party::INVITE_TICKS;
 use crate::poison::seen_by_others;
 use crate::senses::{SHAPE_HUE, SHAPE_NAME, SHAPE_NOTORIETY};
 use crate::sky::{DAY_LIGHT, LIGHT_CHECK_TICKS, NIGHT_LIGHT};
 use crate::view::notoriety_hue;
-use uo_protocol::MobileItem;
+use uo_protocol::{MobileItem, PartyRequest};
 
 const ANN: SessionId = SessionId(1);
 const BOB: SessionId = SessionId(2);
@@ -99,14 +100,20 @@ async fn at_night_somebody_far_off_is_a_shape_until_it_comes_near() -> Result<()
     Ok(())
 }
 
-/// The client calls somebody what it was last told: each time the line is crossed it is told anew.
+/// The client calls somebody what it was last told: each time the line is crossed, whoever of the
+/// two walked, it is told anew.
 #[tokio::test]
 async fn the_name_follows_the_picture() -> Result<(), String> {
-    let (mut state, mut rx, _, bob) = two_apart(NIGHT_LIGHT, 13).await?;
+    let (mut state, mut rx, ann, bob) = two_apart(NIGHT_LIGHT, 13).await?;
     state.send_mobile_incoming(ANN, bob).await;
-    for (away, name) in [(12, "Bob"), (13, SHAPE_NAME)] {
+    for (who, away, name) in [
+        (bob, 12, "Bob"),
+        (bob, 13, SHAPE_NAME),
+        (ann, 1, "Bob"),
+        (ann, 0, SHAPE_NAME),
+    ] {
         sent(&mut rx);
-        walk(&mut state, bob, away).await?;
+        walk(&mut state, who, away).await?;
         let mut packets = sent(&mut rx);
         packets.retain(|(to, _)| *to == ANN);
         let at = |sought: &dyn Fn(&ServerPacket) -> bool| {
@@ -156,17 +163,6 @@ async fn nothing_tells_what_a_shape_wears() -> Result<(), String> {
         let shown = packets.iter().any(|(to, it)| *to == ANN && worn(it));
         assert_eq!(shown, shows, "a lift refused");
     }
-    Ok(())
-}
-
-#[tokio::test]
-async fn whoever_walks_up_to_a_shape_makes_it_out() -> Result<(), String> {
-    let (mut state, mut rx, ann, bob) = two_apart(NIGHT_LIGHT, 13).await?;
-    state.send_mobile_incoming(ANN, bob).await;
-    sent(&mut rx);
-    walk(&mut state, ann, 1).await?;
-    let packets = sent(&mut rx);
-    assert_ne!(drawn(&packets, ANN, bob).ok_or("drawn")?.0, SHAPE_HUE);
     Ok(())
 }
 
@@ -241,6 +237,31 @@ async fn a_shape_has_no_name_and_no_paperdoll() -> Result<(), String> {
         assert!(names.iter().all(|told| told == name), "{names:?}");
         assert_eq!(dolls, usize::from(name == "Bob"));
     }
+    Ok(())
+}
+
+/// Nobody learns who a shape is by asking it into a party, nor by what a vendor says to it.
+#[tokio::test]
+async fn an_invitation_nobody_answers_names_no_one() -> Result<(), String> {
+    let (mut state, mut rx, ann, bob) = two_apart(NIGHT_LIGHT, 13).await?;
+    rescue::sends(&mut state, ANN, ClientPacket::Party(PartyRequest::Add)).await;
+    rescue::picks(&mut state, ANN, bob).await;
+    state.tick += INVITE_TICKS + 1;
+    state.run_parties().await;
+    state.say_to(ANN, bob, "Greetings.").await;
+    let mut lines = Vec::new();
+    for (to, packet) in sent(&mut rx) {
+        if let ServerPacket::UnicodeMessage { name, text, .. } = packet
+            && to == ANN
+        {
+            assert!(!name.contains("Bob") && !text.contains("Bob"), "{text}");
+            lines.push(format!("{name}: {text}"));
+        }
+    }
+    let declined = |line: &String| line.ends_with("a shape : Does not wish to join the party.");
+    assert!(lines.iter().any(declined), "{lines:?}");
+    assert!(lines.contains(&"a shape: Greetings.".to_string()));
+    assert!(!state.parties.together(ann, bob));
     Ok(())
 }
 

@@ -153,8 +153,10 @@ impl ShardState {
         for (session, serial) in players {
             if let Ok(snapshot) = self.world.mobile_snapshot(serial) {
                 self.send_light(session, &snapshot).await;
-                let in_view = self.others_in_view(&snapshot);
-                self.refocus(session, &in_view).await;
+                if !self.sees_all_clear(session, serial) {
+                    let in_view = self.others_in_view(&snapshot);
+                    self.refocus(session, &in_view).await;
+                }
             }
         }
     }

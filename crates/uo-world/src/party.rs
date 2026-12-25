@@ -120,7 +120,8 @@ impl ShardState {
             .collect()
     }
 
-    /// The name `mobile` goes by, or nothing when it is unknown.
+    /// The name `mobile` goes by, or nothing when it is unknown. For whoever may be too far off in
+    /// the dark to make it out, [`Self::name_as_seen`].
     pub(crate) fn name_of(&self, mobile: Serial) -> String {
         self.world
             .mobile_snapshot(mobile)
@@ -260,8 +261,7 @@ impl ShardState {
             },
         );
         if let Some(&to) = self.serial_to_session.get(&target) {
-            let seen = self.world.mobile_snapshot(leader);
-            let leader_name = seen.map_or_else(|_| String::new(), |it| self.name_to(target, &it));
+            let leader_name = self.name_as_seen(target, leader);
             self.send_packet(to, ServerPacket::PartyInvite { leader })
                 .await;
             let text = format!(
@@ -405,7 +405,7 @@ impl ShardState {
         if let Some(&to) = self.serial_to_session.get(&leader) {
             let text = format!(
                 "{} : Does not wish to join the party.",
-                self.name_of(mobile)
+                self.name_as_seen(leader, mobile)
             );
             self.system_message(to, &text).await;
         }
