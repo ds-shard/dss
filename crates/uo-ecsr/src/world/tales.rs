@@ -213,11 +213,25 @@ impl EcsrWorld {
         let Some(holding) = self.holding(who, tale) else {
             return 0;
         };
+        self.weigh(who, holding.words.iter())
+    }
+
+    /// [`Self::conviction`] without the word `who` gave itself: what the others make it believe.
+    #[must_use]
+    pub fn conviction_by_others(&self, who: Serial, tale: Serial) -> i32 {
+        let Some(holding) = self.holding(who, tale) else {
+            return 0;
+        };
+        self.weigh(who, holding.words.iter().filter(|word| word.voice != who))
+    }
+
+    /// What `words` amount to for `who`: those for a tale, less those against it.
+    fn weigh(&self, who: Serial, words: impl Iterator<Item = Word>) -> i32 {
         let weigh = |word: Word| {
             let weight = self.word_of(word.voice, who);
             if word.denies { -weight } else { weight }
         };
-        holding.words.iter().map(weigh).sum()
+        words.map(weigh).sum()
     }
 
     /// What the word of `voice` weighs to `listener`.

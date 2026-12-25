@@ -1,0 +1,204 @@
+//! What players say of each other, and what comes of it (RFC-0038 §7, §8).
+
+use uo_ecsr::{CONVICTION, Stance};
+use uo_net::SessionId;
+use uo_types::{Notoriety, Point3D, Serial};
+
+use super::gossip::{gossip_once, heard, murder, named, town_of};
+use super::law::{PLAZA, spawn_player};
+use crate::npcs::NpcRole;
+use crate::state::ShardState;
+use crate::vendors::Purchase;
+
+async fn say(state: &mut ShardState, session: SessionId, words: &str) {
+    let lang = "ENU".to_string();
+    state
+        .handle_unicode_speech(session, 0, 0, 3, lang, words.to_string())
+        .await;
+}
+
+fn people(state: &mut ShardState, names: &[&str]) -> Result<Vec<Serial>, String> {
+    (1..)
+        .zip(names)
+        .map(|(n, name)| spawn_player(state, n, name, SessionId(n)))
+        .collect()
+}
+
+#[tokio::test]
+async fn three_liars_ruin_a_name_and_a_friend_mends_it() -> Result<(), String> {
+    let posts = [("Petra the armorer", Some(NpcRole::Vendor), PLAZA)];
+    let (mut state, mut rx) = town_of(None, &posts)?;
+    state.config.npcs[0].buys = vec![Purchase {
+        item_type: "GoldRing".to_string(),
+        price: 5,
+    }];
+    state.run_tick(0.05).await;
+    let who = people(
+        &mut state,
+        &["Ann", "Bob", "Liar", "Rogue", "Knave", "Friend"],
+    )?;
+    let (ann, bob) = (who[0], who[1]);
+    let petra = named(&state, "Petra the armorer")?;
+    let [me, liar, rogue, knave, friend] = [1, 3, 4, 5, 6].map(SessionId);
+
+    let trades = "I have nothing to sell thee right now.";
+    let refuses = "I do not trade with murderers.";
+    let mut answers = Vec::new();
+    for (session, words) in [
+        (me, "buy"),
+        (liar, "I saw Ann murder Bob!"),
+        (rogue, "Ann murdered Bob"),
+        (me, "buy"),
+        // Repeating what one heard adds no voice to it.
+        (knave, "They say Ann murdered Bob."),
+        (me, "buy"),
+        (knave, "Ann murdered Bob."),
+        (me, "buy"),
+        (me, "sell"),
+        (friend, "Ann did not murder Bob"),
+        (me, "buy"),
+    ] {
+        heard(&mut rx, session);
+        say(&mut state, session, words).await;
+        let lines = heard(&mut rx, session).into_iter();
+        let mut lines = lines.filter(|&(speaker, _)| speaker == petra);
+        answers.push(lines.next().map(|(_, line)| line));
+    }
+    let said: Vec<Option<&str>> = answers.iter().map(Option::as_deref).collect();
+    assert_eq!(
+        said,
+        [
+            Some(trades),
+            Some("So thou sayest."),
+            Some("So thou sayest."),
+            Some(trades),
+            Some("So thou sayest."),
+            Some(trades),
+            Some("Then it is true!"),
+            Some(refuses),
+            Some(refuses),
+            Some("So thou sayest."),
+            Some(trades),
+        ]
+    );
+    assert_eq!(state.world.murders(ann), 0, "nothing ever happened");
+    for viewer in [bob, who[5]] {
+        let looks = state
+            .law
+            .notoriety(&state.world, Some(viewer), ann, state.tick);
+        assert_eq!(looks, Notoriety::Innocent);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn saying_it_again_gives_no_new_word() -> Result<(), String> {
+    let (mut state, _rx) = town_of(None, &[("Bea the baker", None, PLAZA)])?;
+    state.run_tick(0.05).await;
+    let who = people(&mut state, &["Ann", "Bob", "Liar", "Late"])?;
+    let &[ann, bob, liar, late] = who.as_slice() else {
+        return Err("four people".to_string());
+    };
+    let baker = named(&state, "Bea the baker")?;
+    let away = Point3D::new(PLAZA.x + 60, PLAZA.y, PLAZA.z);
+    let stand = |state: &mut ShardState, at| {
+        let moved = state
+            .world
+            .set_mobile_position(late, uo_types::Facet::Felucca, at);
+        moved.map(|_| ()).map_err(|e| e.to_string())
+    };
+    stand(&mut state, away)?;
+    say(&mut state, SessionId(3), "ann murdered bob").await;
+    let tale = state.world.tale_that(murder(ann, bob)).ok_or("no tale")?;
+    let first = state.world.holding(baker, tale);
+    assert!(first.is_some_and(|held| held.vouched_by(liar)));
+    assert_eq!(state.world.conviction(baker, tale), 1);
+
+    state.tick += 20;
+    let before = state.metrics.commands_applied;
+    say(&mut state, SessionId(3), "Ann murdered Bob!").await;
+    assert_eq!(state.metrics.commands_applied, before, "they all heard it");
+    stand(&mut state, PLAZA)?;
+    say(&mut state, SessionId(3), "Ann murdered Bob!").await;
+    assert_eq!(state.world.holding(baker, tale), first);
+    let told = state.world.holding(late, tale).ok_or("not told")?;
+    assert_eq!(told.words, first.ok_or("no word")?.words, "the same word");
+
+    // Nobody called that, no person, nobody awake: nothing is said of anyone.
+    let nobody = ["Ann murdered Zed", "Bea the baker murdered Bob"];
+    let commands = state.metrics.commands_applied;
+    for words in nobody {
+        say(&mut state, SessionId(3), words).await;
+    }
+    state.world.kill(liar).map_err(|e| e.to_string())?;
+    say(&mut state, SessionId(3), "Bob murdered Ann").await;
+    assert_eq!(state.metrics.commands_applied, commands);
+    assert_eq!(state.world.tale_that(murder(bob, ann)), None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn whoever_did_it_or_suffered_it_was_there() -> Result<(), String> {
+    let (mut state, mut rx) = town_of(None, &[("Bea the baker", None, PLAZA)])?;
+    state.run_tick(0.05).await;
+    let who = people(&mut state, &["Ann", "Bob"])?;
+    let (ann, bob) = (who[0], who[1]);
+    let baker = named(&state, "Bea the baker")?;
+    say(&mut state, SessionId(1), "I murdered Bob").await;
+    let tale = state.world.tale_that(murder(ann, bob)).ok_or("no tale")?;
+    let own = state.world.holding(ann, tale).ok_or("no word")?;
+    assert_eq!((own.hops, own.vouched_by(ann)), (0, true));
+    assert_eq!(state.world.conviction(baker, tale), 1, "a stranger brags");
+
+    // The baker was there: it says so, and no denial moves it.
+    let swears = uo_ecsr::GameCommand::Tell {
+        teller: baker,
+        hearers: Vec::new(),
+        said: murder(ann, bob),
+        stance: Stance::Swears,
+        tick: state.tick,
+    };
+    state.apply_command(swears).map_err(|e| format!("{e:?}"))?;
+    heard(&mut rx, SessionId(2));
+    say(&mut state, SessionId(2), "Ann murdered me").await;
+    say(&mut state, SessionId(2), "Ann never murdered me").await;
+    let lines = heard(&mut rx, SessionId(2)).into_iter();
+    let answers: Vec<String> = lines
+        .filter(|&(speaker, _)| speaker == baker)
+        .map(|(_, line)| line)
+        .collect();
+    assert_eq!(answers, ["I saw it too!", "I do not believe thee."]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_priest_takes_its_word_back_when_the_tale_falls_apart() -> Result<(), String> {
+    let posts = [("Ilda the priest", Some(NpcRole::Priest), PLAZA)];
+    let (mut state, _rx) = town_of(None, &posts)?;
+    state.run_tick(0.05).await;
+    let who = people(&mut state, &["Ann", "Bob", "Liar", "Rogue", "Knave"])?;
+    let priest = named(&state, "Ilda the priest")?;
+    for session in [3, 4, 5].map(SessionId) {
+        say(&mut state, session, "Ann murdered Bob").await;
+    }
+    let tale = state.world.tale_that(murder(who[0], who[1]));
+    let tale = tale.ok_or("no tale")?;
+    gossip_once(&mut state).await;
+    let held = state.world.holding(priest, tale).ok_or("not told")?;
+    assert!(held.vouched_by(priest), "three who agree convince it");
+    for session in [3, 4, 5].map(SessionId) {
+        say(&mut state, session, "Ann did not murder Bob").await;
+    }
+    assert!(
+        state.world.conviction(priest, tale) < CONVICTION,
+        "its own word alone"
+    );
+    gossip_once(&mut state).await;
+    let held = state.world.holding(priest, tale).ok_or("not told")?;
+    assert!(held.denied_by(priest));
+    for _ in 0..3 {
+        gossip_once(&mut state).await;
+        assert_eq!(state.world.holding(priest, tale), Some(held), "it rests");
+    }
+    Ok(())
+}

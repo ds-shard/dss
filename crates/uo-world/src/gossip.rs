@@ -160,7 +160,14 @@ impl ShardState {
         }
     }
 
-    fn give_word(&mut self, teller: Serial, hearers: Vec<Serial>, said: Said, stance: Stance) {
+    /// `teller` tells `hearers` that `said`, and stands by it as `stance`.
+    pub(crate) fn give_word(
+        &mut self,
+        teller: Serial,
+        hearers: Vec<Serial>,
+        said: Said,
+        stance: Stance,
+    ) {
         let tick = self.tick;
         if let Err(rejection) = self.apply_command(GameCommand::Tell {
             teller,
@@ -275,15 +282,23 @@ impl ShardState {
         .flatten()
     }
 
-    /// `officer` speaks for its town: it gives its own word for each tale it holds for true
-    /// (RFC-0038 §7).
+    /// `officer` speaks for its town: it vouches for each tale that the words of others make it
+    /// hold for true, and takes that back, denying it, once they no longer do (RFC-0038 §7). What
+    /// it saw it stands by.
     fn make_up_its_mind(&mut self, officer: Serial) {
         for (tale, holding) in self.world.tales_held_by(officer) {
-            if holding.words.of(officer).is_none()
-                && self.world.conviction(officer, tale) >= CONVICTION
-                && let Some(said) = self.world.said(tale)
-            {
-                self.give_word(officer, Vec::new(), said, Stance::Vouches);
+            let own = holding.words.of(officer);
+            if holding.hops == 0 && own.is_some() {
+                continue;
+            }
+            let others = self.world.conviction_by_others(officer, tale);
+            let stance = match own.map(|own| own.denies) {
+                None | Some(true) if others >= CONVICTION => Stance::Vouches,
+                Some(false) if others <= 0 => Stance::Denies,
+                _ => continue,
+            };
+            if let Some(said) = self.world.said(tale) {
+                self.give_word(officer, Vec::new(), said, stance);
             }
         }
     }
@@ -328,7 +343,7 @@ impl ShardState {
     }
 
     /// Whoever hears `teller` speak, by serial.
-    fn earshot(&self, teller: Serial) -> Vec<Serial> {
+    pub(crate) fn earshot(&self, teller: Serial) -> Vec<Serial> {
         let Ok(at) = self.world.mobile_snapshot(teller) else {
             return Vec::new();
         };
@@ -362,6 +377,23 @@ impl ShardState {
         }
     }
 
+    /// The nearest of the townsfolk within [`NEWS_RANGE`] of `who`, and whether it speaks for its
+    /// town.
+    pub(crate) fn nearest_townsperson(&self, who: Serial) -> Option<(Serial, bool)> {
+        let me = self.world.mobile_snapshot(who).ok()?;
+        self.world
+            .mobiles_in_range(me.facet, me.pos, NEWS_RANGE)
+            .into_iter()
+            .filter_map(|other| {
+                let rule = npcs::rule_of(&self.world, &self.config.npcs, other)?;
+                let at = self.world.mobile_snapshot(other).ok()?.pos;
+                let distance = at.chebyshev_distance(me.pos);
+                Some((distance, other, speaks_for_the_town(rule.role)))
+            })
+            .min()
+            .map(|(_, other, speaks_for_town)| (other, speaks_for_town))
+    }
+
     /// "news" or "novidades" said by `asker`: the nearest of the townsfolk within
     /// [`NEWS_RANGE`] tells aloud its most salient tale, one that is news to `asker` first,
     /// however old it is.
@@ -371,21 +403,7 @@ impl ShardState {
         {
             return;
         }
-        let Ok(me) = self.world.mobile_snapshot(asker) else {
-            return;
-        };
-        let near = self
-            .world
-            .mobiles_in_range(me.facet, me.pos, NEWS_RANGE)
-            .into_iter()
-            .filter_map(|other| {
-                let rule = npcs::rule_of(&self.world, &self.config.npcs, other)?;
-                let at = self.world.mobile_snapshot(other).ok()?.pos;
-                let distance = at.chebyshev_distance(me.pos);
-                Some((distance, other, speaks_for_the_town(rule.role)))
-            })
-            .min();
-        let Some((_, teller, speaks_for_town)) = near else {
+        let Some((teller, speaks_for_town)) = self.nearest_townsperson(asker) else {
             return;
         };
         if speaks_for_town {

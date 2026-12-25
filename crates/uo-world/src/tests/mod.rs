@@ -59,6 +59,7 @@ mod sky;
 mod stables;
 mod status;
 mod taxes;
+mod testimony;
 mod threat;
 mod trade;
 mod veins;

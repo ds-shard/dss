@@ -402,7 +402,7 @@ Each leaf uses the same fields:
 ### 11.4 Status and notoriety
 
 - **Now:** `0x11` status on request and after changes (RFC-0016); `0x34` request; names and paperdolls. `Notoriety` (Innocent, Ally, CanBeAttacked, Criminal, Enemy, Murderer, Invulnerable) is computed for each viewer by the law planner (`law.rs`, RFC-0027), from what that viewer saw (RFC-0038 "Built so far"), and sent in `0x22`, `0x77`, `0x78`. Guards come when called in Rafdonia (`guards.rs`).
-- **Gossip:** townsfolk who saw a crime tell it aloud to who does not know it yet, and tell their `news` to who asks (`gossip.rs`, RFC-0038 §7). It changes no colour.
+- **Gossip:** townsfolk who saw a crime tell it aloud to who does not know it yet, and tell their `news` to who asks (`gossip.rs`, RFC-0038 §7). Players swear, accuse and deny in the same sentences (`testimony.rs`), and a vendor refuses whoever it holds for a murderer. It changes no colour.
 - **Kept:** murders each person saw (`KnownMurders`), and what each was told (`Holding`); crimes, fights and charges only in memory.
 
 ---

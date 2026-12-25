@@ -15,13 +15,13 @@ use crate::replay::replay;
 use crate::state::ShardState;
 use tokio::sync::mpsc;
 
-type Shard = (ShardState, mpsc::Receiver<NetCommand>);
+pub(super) type Shard = (ShardState, mpsc::Receiver<NetCommand>);
 
 /// Where nobody on the plaza hears or sees.
 const AWAY: Point3D = Point3D::new(PLAZA.x + 60, PLAZA.y, PLAZA.z);
 
 /// A shard whose townsfolk keep the posts `(name, role, home)`.
-fn town_of(
+pub(super) fn town_of(
     db: Option<WorldDb>,
     posts: &[(&str, Option<NpcRole>, Point3D)],
 ) -> Result<Shard, String> {
@@ -45,14 +45,14 @@ fn town_of(
 }
 
 /// Plays the tick of the next round of gossip.
-async fn gossip_once(state: &mut ShardState) {
+pub(super) async fn gossip_once(state: &mut ShardState) {
     // What was done is logged at its own tick.
     state.run_tick(0.05).await;
     state.tick = state.tick.next_multiple_of(GOSSIP_TICKS);
     state.run_tick(0.05).await;
 }
 
-fn named(state: &ShardState, name: &str) -> Result<Serial, String> {
+pub(super) fn named(state: &ShardState, name: &str) -> Result<Serial, String> {
     let creatures = state.world.creatures().into_iter();
     let mut found = creatures.map(|(serial, _)| serial);
     found
@@ -61,7 +61,10 @@ fn named(state: &ShardState, name: &str) -> Result<Serial, String> {
 }
 
 /// What `session` heard `speaker` say since the last look.
-fn heard(rx: &mut mpsc::Receiver<NetCommand>, session: SessionId) -> Vec<(Serial, String)> {
+pub(super) fn heard(
+    rx: &mut mpsc::Receiver<NetCommand>,
+    session: SessionId,
+) -> Vec<(Serial, String)> {
     let mut lines = Vec::new();
     while let Ok(command) = rx.try_recv() {
         if let NetCommand::Send {
@@ -82,7 +85,7 @@ fn put(state: &mut ShardState, who: Serial, at: Point3D) -> Result<(), String> {
     moved.map(|_| ()).map_err(|e| e.to_string())
 }
 
-fn murder(about: Serial, against: Serial) -> Said {
+pub(super) fn murder(about: Serial, against: Serial) -> Said {
     Said {
         kind: TaleKind::Murder,
         about,
