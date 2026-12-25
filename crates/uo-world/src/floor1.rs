@@ -21,7 +21,7 @@
 //! reads any other terrain, and digs it again from the seed the command that starts a cycle
 //! carries ([`land_of`]).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io;
 use std::sync::{Arc, LazyLock};
 
@@ -331,8 +331,9 @@ impl ShardState {
     /// whatever lies on the ground, corpses and terrain marks too (a logged `ClearFloor`).
     pub(crate) async fn clear_floor(&mut self, floor: Facet) {
         self.clear_creatures(floor).await;
-        let lay = self.world.items_in_range(floor, FLOOR1_HOME, u16::MAX);
-        let lay: Vec<_> = lay
+        let lay: Vec<_> = self
+            .world
+            .loose_on(floor)
             .into_iter()
             .filter_map(|item| self.world.ground_item(item).ok())
             .collect();
@@ -343,10 +344,9 @@ impl ShardState {
         {
             return;
         }
-        let gone = lay.iter().map(|item| item.serial);
-        let gone: BTreeSet<Serial> = gone.filter(|&item| !self.world.contains(item)).collect();
-        self.combat.corpses_gone(&gone);
-        for item in lay.iter().filter(|item| gone.contains(&item.serial)) {
+        self.combat
+            .corpses_gone(&lay.iter().map(|item| item.serial).collect());
+        for item in lay {
             self.law.corpse_gone(item.serial);
             self.remove_ground_item_from_view(floor, item.pos, item.serial)
                 .await;

@@ -480,8 +480,25 @@ impl EcsrWorld {
         Ok(expelled)
     }
 
-    /// Takes away what lies loose on the Labyrinth floor on `facet`, corpses and terrain marks
-    /// too, and everything in it (RFC-0033 §1). Portals and things of [`FIXED_WEIGHT`] stay.
+    /// What lies loose on the ground of `facet`, corpses and terrain marks too, by serial: all
+    /// but portals and things of [`FIXED_WEIGHT`].
+    #[must_use]
+    pub fn loose_on(&self, facet: Facet) -> Vec<Serial> {
+        let loose = |item: &Serial| {
+            self.lookup_id(*item).is_ok_and(|id| {
+                let item = self.world.entity_from_id(id);
+                !item.has(PortalGate::id())
+                    && item.try_get::<&Weight>(|w| w.0) != Some(FIXED_WEIGHT)
+            })
+        };
+        let mut lay = self.items_in_range(facet, Point3D::new(0, 0, 0), u16::MAX);
+        lay.retain(loose);
+        lay.sort_unstable();
+        lay
+    }
+
+    /// Takes away what lies loose on the Labyrinth floor on `facet` ([`Self::loose_on`]) and
+    /// everything in it (RFC-0033 §1).
     ///
     /// # Errors
     /// An error if `facet` is not a Labyrinth floor; nothing changes then.
@@ -489,15 +506,8 @@ impl EcsrWorld {
         if floor_facet(facet.id()) != Some(facet) {
             return Err(DungeonRefusal::NotAFloor(facet).into());
         }
-        for item in self.items_in_range(facet, Point3D::new(0, 0, 0), u16::MAX) {
-            let lies_loose = {
-                let view = self.world.entity_from_id(self.lookup_id(item)?);
-                !view.has(PortalGate::id())
-                    && view.try_get::<&Weight>(|w| w.0) != Some(FIXED_WEIGHT)
-            };
-            if lies_loose {
-                self.despawn_with_contents(item)?;
-            }
+        for item in self.loose_on(facet) {
+            self.despawn_with_contents(item)?;
         }
         Ok(())
     }

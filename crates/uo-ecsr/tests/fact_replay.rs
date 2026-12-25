@@ -672,7 +672,13 @@ fn step(
             }
         }
         50 => {
-            let ok = w.decay_corpse(item).is_ok();
+            // A corpse decays, or a floor of the Labyrinth starts anew (RFC-0033 §1): one with
+            // nothing loose on it is as it was.
+            let floor = rng.pick(&FACETS);
+            let ok = match rng.below(8) {
+                0 => !w.loose_on(floor).is_empty() && w.clear_floor(floor).is_ok(),
+                _ => w.decay_corpse(item).is_ok(),
+            };
             if ok {
                 items.retain(|s| w.contains(*s));
             }
