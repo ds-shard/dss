@@ -259,6 +259,7 @@ async fn a_taunt_turns_a_creature_on_the_taunter() -> Result<(), String> {
     state.run_tick(0.05).await;
     assert!(replays(&state)? > 0);
 
+    speech::rests_its_voice(&mut state, ANN);
     rest(&mut state, ann, TAUNT_STAMINA - 1)?;
     let boar = creature(&mut state, near(4), Temper::Calm)?;
     let packets = asks(&mut state, &mut rx, "taunt", Pick::Thing(boar)).await;

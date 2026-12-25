@@ -57,6 +57,7 @@ mod rubble;
 mod senses;
 mod session;
 mod sky;
+mod speech;
 mod stables;
 mod status;
 mod taxes;
