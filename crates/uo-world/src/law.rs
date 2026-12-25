@@ -1,10 +1,12 @@
 //! Notoriety, crimes, murders and guards (RFC-0027).
 //!
 //! A crime is known only to those who saw it ([`ShardState::witnesses`], RFC-0038 §6) and to its
-//! doer.
+//! doer. Evidence an authority accepts tells nobody's eyes anything: it charges the accused
+//! ([`Law::charge`], RFC-0038 §8), and guards can be called on them.
 //!
-//! Who knows of whose crime, who attacked whom and who may loot a corpse are planner state, like
-//! the combat planner's swing clocks: never saved or logged, and a restart forgives every crime.
+//! Who knows of whose crime, who attacked whom, who is charged and who may loot a corpse are
+//! planner state, like the combat planner's swing clocks: never saved or logged, and a restart
+//! forgives every crime.
 //! The lasting marks are a murder count, the `Murders` component, which only the logged
 //! `CountMurder` command raises, and what each witness knows of it, the `KnownMurders` relation,
 //! so a replay rebuilds both. The planner only decides: it hands back serials and the shard
@@ -40,8 +42,6 @@ use crate::state::ShardState;
 pub(crate) const CRIMINAL_TICKS: u64 = 2_400;
 /// How far from its doer a deed is seen, in tiles (RFC-0038 §6).
 pub(crate) const WITNESS_RANGE: u16 = 12;
-/// How many murders by someone make them red to whoever knows of them (RFC-0038 §8).
-pub(crate) const KNOWN_MURDERS: u16 = 1;
 /// Ticks an attack lets the two sides fight without crime: 2 minutes, renewed by each blow
 /// (ModernUO `Mobile.ExpireAggressorsDelay`).
 pub(crate) const AGGRESSION_TICKS: u64 = 2_400;
@@ -58,9 +58,9 @@ pub(crate) const GUARDS_KEYWORD: u16 = 0x0007;
 /// What kind of offense a verified physical [`uo_ecsr::ClaimRecord`] reports to Rafdonia's law.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CrimeClaimKind {
-    /// Murder indictment: counts a murder via `CountMurder` and flags criminal/guard window.
+    /// Murder: the charge stands until a guard is sent for it.
     Murder,
-    /// Criminal, assault, looting, or bounty offense: flags criminal and opens guard window.
+    /// Assault, looting, a bounty or any other crime: the charge fades as a crime does.
     Criminal,
 }
 
@@ -212,6 +212,8 @@ pub(crate) struct Law {
     aggressions: BTreeMap<(Serial, Serial), Aggression>,
     corpses: BTreeMap<Serial, CorpseRights>,
     callable_until: BTreeMap<Serial, u64>,
+    /// Whom the law holds a charge against, and until when: `u64::MAX` for a murder.
+    charges: BTreeMap<Serial, u64>,
 }
 
 /// Whether `mobile` is a person: a player's character, not a creature. Only people commit
@@ -225,15 +227,15 @@ fn can_witness(world: &EcsrWorld, mobile: Serial) -> bool {
     is_person(world, mobile) && world.dead(mobile).is_none() && world.downed(mobile).is_none()
 }
 
-/// Whether `knower` knows `mobile` as a murderer: [`KNOWN_MURDERS`] murders or more that it saw.
-/// Everyone knows their own.
+/// Whether `knower` knows `mobile` as a murderer: it saw a murder by them, and one is enough
+/// (RFC-0038 §8). Everyone knows their own.
 pub(crate) fn knows_murderer(world: &EcsrWorld, knower: Serial, mobile: Serial) -> bool {
     let known = if knower == mobile {
         world.murders(mobile)
     } else {
         world.known_murders(knower, mobile)
     };
-    known >= KNOWN_MURDERS
+    known > 0
 }
 
 impl Law {
@@ -267,8 +269,8 @@ impl Law {
     }
 
     /// How `target` looks to `viewer` at `tick` (ModernUO `MobileNotoriety`, without guilds
-    /// or factions): red for whom the viewer knows as a murderer and for an aggressive
-    /// creature, gray for whom it knows as a criminal, for a creature that is not human, and
+    /// or factions): red for whom the viewer saw murder and for an aggressive
+    /// creature, gray for whom it saw commit a crime, for a creature that is not human, and
     /// for whoever is at war with the viewer, and blue for anyone else, guards included. A tamed
     /// creature looks like its master (RFC-0032 §1), unless it is at war with the viewer itself.
     /// With no viewer (`None`), how it looks to someone who saw nothing.
@@ -494,9 +496,27 @@ impl Law {
             .is_some_and(|&until| until > tick)
     }
 
-    /// Guards were called on `mobile`: its window closes.
+    /// Guards were called on `mobile`: its window closes, and the charge against it is answered.
     pub(crate) fn called(&mut self, mobile: Serial) {
         self.callable_until.remove(&mobile);
+        self.charges.remove(&mobile);
+    }
+
+    /// The law takes evidence against `accused` for true at `tick` (RFC-0038 §8), whether or not
+    /// it is: anyone may call guards on them, for [`CRIMINAL_TICKS`], or for a murder until a
+    /// guard is sent. It changes how they look to nobody.
+    pub(crate) fn charge(&mut self, accused: Serial, kind: CrimeClaimKind, tick: u64) {
+        let until = match kind {
+            CrimeClaimKind::Murder => u64::MAX,
+            CrimeClaimKind::Criminal => tick + CRIMINAL_TICKS,
+        };
+        let stands = self.charges.entry(accused).or_insert(until);
+        *stands = until.max(*stands);
+    }
+
+    /// Whether the law holds a charge against `mobile` at `tick`.
+    pub(crate) fn is_charged(&self, mobile: Serial, tick: u64) -> bool {
+        self.charges.get(&mobile).is_some_and(|&until| until > tick)
     }
 
     /// Drops what ran out at `tick`, and says what it was, each list by ascending serial.
@@ -518,13 +538,19 @@ impl Law {
             }
             keep
         });
-        self.callable_until.retain(|&mobile, &mut until| {
-            let keep = until > tick;
-            if !keep {
-                expired.calls.push(mobile);
-            }
-            keep
-        });
+        let mut calls = BTreeSet::new();
+        for windows in [&mut self.callable_until, &mut self.charges] {
+            windows.retain(|&mobile, &mut until| {
+                let keep = until > tick;
+                if !keep {
+                    calls.insert(mobile);
+                }
+                keep
+            });
+        }
+        // One window may outlive the other.
+        calls.retain(|&mobile| !self.is_callable(mobile, tick) && !self.is_charged(mobile, tick));
+        expired.calls.extend(calls);
         expired
     }
 }
@@ -625,25 +651,26 @@ impl ShardState {
             self.tell_mobile(doer, "You've committed a criminal act!!")
                 .await;
         }
-        if act.criminal {
-            let in_town = |serial: Serial| {
-                self.world.mobile_snapshot(serial).is_ok_and(|snapshot| {
-                    !is_labyrinth_facet(&self.world, snapshot.facet)
-                        && guarded(&self.config.guarded, snapshot.facet, snapshot.pos)
-                })
-            };
-            if (in_town(doer) || other.is_some_and(in_town))
-                && self.law.make_callable(doer, self.tick)
-            {
-                self.tell_mobile(doer, "Guards can now be called on you!")
-                    .await;
-            }
+        if act.criminal
+            && (self.in_town(doer) || other.is_some_and(|other| self.in_town(other)))
+            && self.law.make_callable(doer, self.tick)
+        {
+            self.tell_mobile(doer, "Guards can now be called on you!")
+                .await;
         }
         if act.became_criminal || act.new_aggression || news {
             let mut changed = BTreeSet::from([doer]);
             changed.extend(other);
             self.refresh_notoriety(&changed).await;
         }
+    }
+
+    /// Whether `mobile` stands in a guarded area outside the Labyrinth.
+    fn in_town(&self, mobile: Serial) -> bool {
+        self.world.mobile_snapshot(mobile).is_ok_and(|snapshot| {
+            !is_labyrinth_facet(&self.world, snapshot.facet)
+                && guarded(&self.config.guarded, snapshot.facet, snapshot.pos)
+        })
     }
 
     /// `fallen` died of `cause` (RFC-0027 §4): each person whose crime against it was fresh is
@@ -744,14 +771,15 @@ impl ShardState {
         }
     }
 
-    /// Tells a murderer who just walked into a guarded area that guards can be called on it.
+    /// Tells a murderer, or someone the law holds a charge against, who just walked into a guarded
+    /// area that guards can be called on it.
     pub(crate) async fn warn_murderer_entering(
         &self,
         mobile: Serial,
         (facet, pos): (Facet, Point3D),
         now: &MobileSnapshot,
     ) {
-        if knows_murderer(&self.world, mobile, mobile)
+        if (knows_murderer(&self.world, mobile, mobile) || self.law.is_charged(mobile, self.tick))
             && !is_labyrinth_facet(&self.world, now.facet)
             && !guarded(&self.config.guarded, facet, pos)
             && guarded(&self.config.guarded, now.facet, now.pos)
@@ -865,7 +893,9 @@ impl ShardState {
     ///
     /// Only an intact, authentic, non-revoked [`uo_ecsr::ClaimRecord`] sealed by a recognized
     /// authority, physically carried by `presenter`, alleging a criminal or murder offense
-    /// against a living person backed by the document is enforced. Every invalid, forged,
+    /// against a living person backed by the document is enforced: the law charges the accused
+    /// ([`Law::charge`]). It counts no murder and colors nobody, for the paper shows what its seal
+    /// says and not what happened (RFC-0038 §8). Every invalid, forged,
     /// revoked, unsealed, broken, self-sealed, or unrelated document is rejected truthfully
     /// without flagging anyone.
     pub(crate) async fn present_evidence(
@@ -1050,46 +1080,21 @@ impl ShardState {
                 .await;
         }
 
-        if kind == CrimeClaimKind::Murder {
-            if self
-                .apply_command(GameCommand::CountMurder {
-                    murderer: accused,
-                    victim: claim.beneficiary,
-                })
-                .is_err()
-            {
-                return self
-                    .reject_evidence(
-                        authority,
-                        presenter,
-                        "The accusation could not be recorded.",
-                    )
-                    .await;
-            }
-            self.tell_mobile(accused, "You have been reported for murder!")
-                .await;
-            self.learn_of_murder(presenter, accused);
-        }
-        let became_criminal = self.law.commit_crime(accused, self.tick);
-        let told = BTreeSet::from([presenter]);
-        let news = self.law.witnessed(accused, &told, self.tick) || kind == CrimeClaimKind::Murder;
-        let act = Act {
-            criminal: true,
-            became_criminal,
-            new_aggression: false,
+        self.law.charge(accused, kind, self.tick);
+        let crime = match kind {
+            CrimeClaimKind::Murder => "murder",
+            CrimeClaimKind::Criminal => "a crime",
         };
-        self.after_unseen_act(accused, act, Some(authority), news)
+        self.tell_mobile(accused, &format!("You have been charged with {crime}!"))
             .await;
-
+        if self.in_town(accused) {
+            self.tell_mobile(accused, "Guards can now be called on you!")
+                .await;
+        }
         let accused_name = self.name_of(accused);
-        let reply = match kind {
-            CrimeClaimKind::Murder => format!(
-                "The seal holds true. {accused_name} is charged with murder and marked by Rafdonia's law."
-            ),
-            CrimeClaimKind::Criminal => format!(
-                "The seal holds true. {accused_name} is declared a criminal under Rafdonia's law."
-            ),
-        };
+        let reply = format!(
+            "The seal holds true. {accused_name} is charged with {crime} under Rafdonia's law."
+        );
         self.say_to_or_as(authority, presenter, &reply).await;
         Ok(kind)
     }
@@ -1456,6 +1461,26 @@ mod tests {
         assert!(law.make_callable(ann, 400));
         law.called(ann);
         assert!(!law.is_callable(ann, 401));
+    }
+
+    /// A charge fades as a crime does, a murder's only when a guard is sent, and neither makes
+    /// anyone a criminal. While another window is open, one that closes says nothing.
+    #[test]
+    fn a_charge_stands_for_its_time_and_a_murder_until_it_is_answered() {
+        let mut law = Law::default();
+        let ann = Serial::new(1);
+        law.charge(ann, CrimeClaimKind::Criminal, 0);
+        law.make_callable(ann, 0);
+        assert!(law.is_charged(ann, CRIMINAL_TICKS - 1) && !law.is_criminal(ann, 1));
+        assert!(law.expire(GUARD_CALL_TICKS).calls.is_empty(), "charged");
+        assert_eq!(law.expire(CRIMINAL_TICKS).calls, vec![ann]);
+
+        law.charge(ann, CrimeClaimKind::Murder, 0);
+        law.charge(ann, CrimeClaimKind::Criminal, 5);
+        assert!(law.expire(100 * CRIMINAL_TICKS).calls.is_empty());
+        assert!(law.is_charged(ann, 100 * CRIMINAL_TICKS));
+        law.called(ann);
+        assert!(!law.is_charged(ann, 0));
     }
 
     /// The corner at `x1`, `y1` is inside, the one at `x2`, `y2` is not.

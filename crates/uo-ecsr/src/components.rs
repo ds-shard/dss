@@ -255,8 +255,8 @@ impl Owes {
 }
 
 /// Non-fragmenting relationship `(Knower, KnownMurders, Murderer)`: how many murders of the
-/// target's the subject knows of (RFC-0038 §8). It is what the subject saw, not how many there
-/// were: those are the target's [`Murders`].
+/// target's the subject saw (RFC-0038 §8), never what it was told, and not how many there were:
+/// those are the target's [`Murders`].
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct KnownMurders(pub u16);
 

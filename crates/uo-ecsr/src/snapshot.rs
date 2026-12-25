@@ -311,7 +311,7 @@ pub enum RelationData {
     SpeciesKills(u32),
     /// How far an absorbed essence is tamed, for [`RelationKind::AbsorbedEssence`].
     AbsorbedEssence(AbsorbedEssence),
-    /// How many of someone's murders the subject knows of, for [`RelationKind::KnownMurders`].
+    /// How many of someone's murders the subject saw, for [`RelationKind::KnownMurders`].
     KnownMurders(u16),
 }
 

@@ -122,8 +122,8 @@ impl Guards {
 impl ShardState {
     /// Whether guards that `caller` calls now near `mobile` would come for it (ModernUO
     /// `IsGuardCandidate`): a living criminal whose crime in a guarded area is fresh, or,
-    /// inside a guarded area, a murderer, each known to `caller` as such, or an aggressive
-    /// creature. Never a guard.
+    /// inside a guarded area, a murderer, each seen at it by `caller`, someone the law holds a
+    /// charge against, or an aggressive creature. Never a guard.
     pub(crate) fn guard_candidate(&self, caller: Serial, mobile: Serial) -> bool {
         let Ok(snapshot) = self.world.mobile_snapshot(mobile) else {
             return false;
@@ -145,10 +145,12 @@ impl ShardState {
             return true;
         }
         self.always_callable(caller, &snapshot)
+            || (self.law.is_charged(mobile, self.tick)
+                && law::guarded(&self.config.guarded, snapshot.facet, snapshot.pos))
     }
 
     /// Whether `caller` can call guards on `mobile` for as long as it stays in a guarded area:
-    /// someone it knows as a murderer, or an aggressive creature, there. Never inside the Labyrinth (RFC-0033 inv. 5).
+    /// someone it saw murder, or an aggressive creature, there. Never inside the Labyrinth (RFC-0033 inv. 5).
     pub(crate) fn always_callable(&self, caller: Serial, mobile: &MobileSnapshot) -> bool {
         !law::is_labyrinth_facet(&self.world, mobile.facet)
             && law::guarded(&self.config.guarded, mobile.facet, mobile.pos)

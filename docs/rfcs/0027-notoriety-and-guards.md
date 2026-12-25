@@ -16,7 +16,7 @@ The rules follow ModernUO's pre-AOS ones (`NotorietyHandlers.MobileNotoriety`, `
 
 ### 1. Notoriety is computed per viewer
 
-> Amended by [RFC-0038](0038-knowledge-gossip-and-names.md) §8: steps 1 and 2 read what the viewer knows, not what happened. A person is red to whoever knows of one murder by them, and gray to whoever saw their crime.
+> Amended by [RFC-0038](0038-knowledge-gossip-and-names.md) §8: steps 1 and 2 read what the viewer saw, not what happened nor what it was told. A person is red to whoever saw one murder by them, and gray to whoever saw their crime.
 
 How a mobile looks depends on who looks: someone who attacked you is gray to you alone. So the shard no longer reads `WarMode.notoriety` for those bytes (it still holds the `Invulnerable` base of a person the shard plays, RFC-0026 §1); every packet with a notoriety byte or a name color is built for its viewer by `Law::notoriety(world, viewer, target, tick)`, in this order:
 
@@ -38,7 +38,7 @@ Everything else in this RFC is planner state, like RFC-0023's swing clocks: neve
 
 > Amended by [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) invariant 5: a crime on a labyrinth floor makes nobody criminal in Rafdonia without physical proof (a claim record, a witness or a Fragment Stone's reading).
 >
-> Amended by [RFC-0038](0038-knowledge-gossip-and-names.md) §8: the planner keeps who knows of each crime, and a corpse is free to loot for whoever knew a crime or knows a murder by its owner.
+> Amended by [RFC-0038](0038-knowledge-gossip-and-names.md) §8: the planner keeps who knows of each crime, and a corpse is free to loot for whoever saw a crime or a murder by its owner.
 
 `law::Law` keeps, by serial:
 
@@ -72,7 +72,7 @@ A crime committed while the doer or the victim stands in a guarded area opens th
 
 ### 6. "guards"
 
-> Amended by [RFC-0038](0038-knowledge-gossip-and-names.md) §8: the criminal or murderer must be known as such to the caller.
+> Amended by [RFC-0038](0038-knowledge-gossip-and-names.md) §8: the caller must have seen the crime or the murder, or the law must hold a charge against its doer.
 
 A living player inside a guarded area whose speech carries keyword `0x0007` (ClassicUO sends it for "guards") or the word itself calls the guards. Every mobile within 14 tiles of the caller (`GUARD_CALL_RANGE`) is a candidate when it is alive, not a guard, and either a criminal whose guard window is open, or, standing in a guarded area, a murderer or an aggressive creature. The caller can be one: a criminal who shouts "guards" gets its guard. Each candidate's window closes and a guard comes for it.
 

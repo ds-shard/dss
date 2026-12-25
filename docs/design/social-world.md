@@ -63,15 +63,16 @@ Whatever thinks in the world must be readable by the people who play in it (pill
 
 ## 6. Knowledge, rumours and names
 
-Nobody in the world knows everything. Each person knows what they saw, what they were told and whom they have met, and what they know may be wrong. Settled by the owner on 2026-12-19; built by [RFC-0038](../rfcs/0038-knowledge-gossip-and-names.md).
+Nobody in the world knows everything. Each person knows what they saw, what they were told and whom they have met, and what they know may be wrong. Settled by the owner on 2026-12-19 and 2026-12-25; built by [RFC-0038](../rfcs/0038-knowledge-gossip-and-names.md).
 
 - **Strangers are strangers.** A player you have never met reads as "an unknown elf". You see their race at once; you learn their name when they introduce themselves, when you hear someone call them by it, or through a shared party or guild.
 - **The apelido is how you present yourself.** Introducing yourself always gives your current apelido. To lie, you change it; there is no other way to give a false name.
 - **Everyone has several profiles.** People recognize a face, not a record. Covering your face (full plate, a mask) makes you someone else, unknown even to friends, unless that is how you always look. Each profile has its own apelido. Putting on your helm in front of people reveals that the knight and you are the same.
 - **Nothing is forgotten.** Names and links stay known for good. What protects anonymity is a different profile, never time.
-- **Notoriety is what you know.** You see someone as a criminal or a murderer only if you saw the crime or heard of it. Crimes are as public as their witnesses: a murder in a crowded market is known at once; one in a dark alley is known by nobody until the body is found. Each witness judges by what it knew of the victim.
+- **Colour is what you saw.** You see a murderer as red only if you were there. Crimes are as public as their witnesses: a murder in a crowded market is known at once; one in a dark alley is known by nobody until the body is found. Each witness judges by what it knew of the victim. What you only heard comes as words, and you decide what to make of them.
+- **Truth is structure, not fact.** A story becomes true in a place because of who tells it: how many people it started from, how close they are, and whose seal is on it. Nothing in the world can check it against what happened. *Example:* the Crow murders the smith in an alley, and only a beggar sees it. The beggar tells the inn. One stranger's word is a rumour, and nobody acts on it. Then two merchants who dislike the baker swear, each on their own, that the baker did it, and the priest repeats it. In that town the baker is now the murderer: nobody sells to the baker, and the guards watch the shop. The Crow walks by, red to the beggar alone. In the next village, where the priest believed the beggar, it was the Crow.
 - **Rumours travel and blur.** What people know passes from mouth to mouth along the ties between them, fastest in taverns and markets. Names travel well; descriptions fade ("the elf in the blue cloak" becomes "an elf"). Villages, guilds and garrisons remember together.
-- **Knowledge has consequences.** A townsperson who recognizes a known murderer calls the guards; a merchant refuses to serve them; friends of the victim plan revenge.
+- **What people hold for true has consequences,** deserved or not. A townsperson who saw a murder calls the guards; a merchant refuses to serve whoever the town calls a murderer; friends of the victim plan revenge.
 
 ## Open design questions
 
