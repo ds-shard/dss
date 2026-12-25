@@ -410,3 +410,22 @@ async fn the_chronicler_records_an_epitaph() -> Result<(), String> {
     drop(state);
     std::fs::remove_dir_all(dir).map_err(|e| e.to_string())
 }
+
+/// Portuguese asks for the same pages as English, with or without its accents.
+#[tokio::test]
+async fn the_pages_are_asked_for_in_portuguese() -> Result<(), String> {
+    for (portuguese, english) in [
+        ("[progresso", "[progress"),
+        ("[Bestiário", "[bestiary"),
+        ("[epitáfios", "[epitaphs"),
+        ("[labirinto", "[labyrinth"),
+        ("[boatos", "[tales"),
+    ] {
+        let (mut state, mut rx, _, _) = plaza().await?;
+        let said = types(&mut state, &mut rx, ANN, portuguese).await;
+        assert!(!said.is_empty(), "{portuguese}");
+        let same = types(&mut state, &mut rx, ANN, english).await;
+        assert_eq!(said, same, "{portuguese}");
+    }
+    Ok(())
+}

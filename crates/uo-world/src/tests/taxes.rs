@@ -88,11 +88,17 @@ async fn a_residence_year_owes_the_crown_and_the_collector_takes_stones() -> Res
         .world
         .gather(ann, crate::floor1::MAGIC_STONE, 300, pack, None, spot)
         .map_err(|e| e.to_string())?;
-    for asked in ["Do I have to pay the tax", "pay tax?", "tax"] {
+    for asked in [
+        "Do I have to pay the tax",
+        "pay tax?",
+        "tax",
+        "o imposto está pago",
+        "vou pagar o imposto do Beto",
+    ] {
         state.hear_collector(ann, asked).await;
         assert_eq!(owed(&mut state)?, Some(2 * ANNUAL_TAX), "{asked}");
     }
-    state.hear_collector(ann, "I'll pay my tax").await;
+    state.hear_collector(ann, "Vou pagar meu imposto").await;
     assert_eq!(owed(&mut state)?, Some(200), "300 of 500 paid");
     assert!(state.world.item_stack(stones).is_err(), "the pile is gone");
     let stones = state

@@ -700,6 +700,43 @@ fn parse_speech_and_direction_handle_physical_verbs() {
     assert_eq!(parse_speech("taunt"), Some(SpokenVerb::Taunt));
 }
 
+#[test]
+fn physical_verbs_are_said_in_portuguese() {
+    use crate::physical_verbs::{SpokenVerb, parse_direction, parse_speech};
+
+    for (said, verb) in [
+        ("Arremessar", SpokenVerb::Throw),
+        ("empurrar", SpokenVerb::Shove { direction: None }),
+        ("examinar", SpokenVerb::Scrutinize),
+        ("SALTAR", SpokenVerb::Leap),
+        ("provocar", SpokenVerb::Taunt),
+        ("agarrar", SpokenVerb::Grapple),
+        ("soltar", SpokenVerb::LetGo),
+    ] {
+        assert_eq!(parse_speech(said), Some(verb), "{said}");
+    }
+    assert_eq!(parse_speech("soltar os cachorros"), None);
+    for (said, direction) in [
+        ("norte", Direction::North),
+        ("nordeste", Direction::Right),
+        ("leste", Direction::East),
+        ("sudeste", Direction::Down),
+        ("sul", Direction::South),
+        ("sudoeste", Direction::Left),
+        ("oeste", Direction::West),
+        ("noroeste", Direction::Up),
+    ] {
+        assert_eq!(parse_direction(said), Some(direction), "{said}");
+        assert_eq!(
+            parse_speech(&format!("empurrar {said}")),
+            Some(SpokenVerb::Shove {
+                direction: Some(direction)
+            }),
+            "{said}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn wire_throw_ground_item_sends_remove_and_world_item_and_logs_command() {
     let db = WorldDb::open_in_memory().expect("db");
