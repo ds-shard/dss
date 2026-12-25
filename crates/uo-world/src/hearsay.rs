@@ -43,7 +43,6 @@ impl ShardState {
     pub(crate) fn tales_told_to(&self, listener: Serial) -> Vec<Told> {
         let mut held = self.world.tales_held_by(listener);
         held.sort_unstable_by_key(|&(tale, holding)| (Reverse(holding.since_tick), tale));
-        held.truncate(MOST_SHOWN);
         let name = |who: Serial| {
             if who == listener {
                 "you".to_string()
@@ -69,6 +68,8 @@ impl ShardState {
                     denied_by: who(true),
                 })
             })
+            // Those of somebody who is gone take no place.
+            .take(MOST_SHOWN)
             .collect()
     }
 
