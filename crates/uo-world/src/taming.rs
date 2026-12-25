@@ -339,7 +339,7 @@ impl ShardState {
     }
 
     /// `mobile` says `text` aloud, heard by the players within speech range.
-    async fn say_aloud(&self, mobile: Serial, text: &str) {
+    pub(crate) async fn say_aloud(&self, mobile: Serial, text: &str) {
         let Ok(snapshot) = self.world.mobile_snapshot(mobile) else {
             return;
         };
