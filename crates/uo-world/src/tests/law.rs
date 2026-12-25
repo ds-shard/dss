@@ -845,6 +845,35 @@ async fn guards_do_not_answer_in_the_labyrinth() -> Result<(), String> {
     Ok(())
 }
 
+/// Shouting on brings no second guard onto somebody who has one, and brings one onto somebody who
+/// got away from it.
+#[tokio::test]
+async fn one_guard_is_enough_until_its_prey_gets_away() -> Result<(), String> {
+    let (mut state, _rx) = law_shard(None, false)?;
+    let ann = spawn_player(&mut state, 1, "Ann", SessionId(1))?;
+    let beside = Point3D::new(PLAZA.x + 1, PLAZA.y, PLAZA.z);
+    let wolf = GameCommand::SpawnCreature {
+        name: "a wolf".to_string(),
+        body: 0x00E1,
+        hue: 0,
+        facet: Facet::Felucca,
+        at: beside,
+        home: beside,
+        range: 0,
+        temper: Temper::Aggressive,
+        stats: None,
+    };
+    let wolf = super::portals::run(&mut state, wolf)?.ok_or("a wolf")?;
+    for (tiles, guards) in [(1, 1), (1, 1), (2, 1), (3, 2), (3, 2)] {
+        let at = Point3D::new(PLAZA.x + tiles, PLAZA.y, PLAZA.z);
+        let moved = state.world.set_mobile_position(wolf, Facet::Felucca, at);
+        moved.map_err(|e| e.to_string())?;
+        state.call_guards(ann).await;
+        assert_eq!(guard_count(&state), guards, "the wolf {tiles} tiles off");
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn evidence_presented_inside_labyrinth_is_rejected_and_silent_when_accused_is_below()
 -> Result<(), String> {

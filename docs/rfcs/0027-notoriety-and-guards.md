@@ -74,7 +74,7 @@ A crime committed while the doer or the victim stands in a guarded area opens th
 
 > Amended by [RFC-0038](0038-knowledge-gossip-and-names.md) §8: the caller must have seen the crime or the murder, or the law must hold a charge against its doer.
 
-A living player inside a guarded area whose speech carries keyword `0x0007` (ClassicUO sends it for "guards") or the word itself calls the guards. Every mobile within 14 tiles of the caller (`GUARD_CALL_RANGE`) is a candidate when it is alive, not a guard, and either a criminal whose guard window is open, or, standing in a guarded area, a murderer or an aggressive creature. The caller can be one: a criminal who shouts "guards" gets its guard. Each candidate's window closes and a guard comes for it.
+A living player inside a guarded area whose speech carries keyword `0x0007` (ClassicUO sends it for "guards") or the word itself calls the guards. Every mobile within 14 tiles of the caller (`GUARD_CALL_RANGE`) is a candidate when it is alive, not a guard, and either a criminal whose guard window is open, or, standing in a guarded area, a murderer or an aggressive creature. The caller can be one: a criminal who shouts "guards" gets its guard. Each candidate's window closes and a guard comes for it, unless a guard that fights it is within reach of it already: shouting on brings no second one.
 
 ### 7. Guards
 
