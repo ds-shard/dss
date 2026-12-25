@@ -276,7 +276,7 @@ async fn a_tamer_tames_a_horse_that_then_follows_it() -> Result<(), String> {
     for _ in 0..(crate::taming::ROUND_TICKS * u64::from(crate::taming::MAX_ROUNDS)) {
         state.tick += 1;
         state.run_taming().await;
-        if said(&sent(&mut rx), "O animal parece aceitar você como dono.") {
+        if said(&sent(&mut rx), "Parece que o animal agora é seu.") {
             tamed = true;
             break;
         }

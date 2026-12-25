@@ -328,7 +328,7 @@ impl ShardState {
             }
             if let Some(session) = session {
                 let text = if tamed {
-                    "O animal parece aceitar você como dono."
+                    "Parece que o animal agora é seu."
                 } else {
                     "Você não conseguiu domar a criatura."
                 };
@@ -427,6 +427,7 @@ mod tests {
         assert_eq!(phrase("um cavalo", 0), "Eu sempre quis um cavalo assim.");
         assert_eq!(phrase("um cavalo", 1), "Isso, cavalo.");
         assert_eq!(phrase("uma águia", 2), "Aqui, águia.");
+        assert_eq!(phrase("a horse", 1), "Isso, horse.");
         assert_eq!(phrase("an eagle", 1), "Isso, eagle.");
         assert_eq!(phrase("Rex", 2), "Aqui, Rex.");
         assert_eq!(phrase("um cavalo", 3), "Não vou machucar você.");
