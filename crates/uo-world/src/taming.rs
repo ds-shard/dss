@@ -203,7 +203,7 @@ impl Taming {
 impl ShardState {
     /// Animal Taming used from the skill window: asks which animal.
     pub(crate) async fn use_animal_taming(&mut self, session: SessionId) {
-        self.tell(session, "Tame which animal?").await;
+        self.tell(session, "Domar qual animal?").await;
         self.ask_target(session, Purpose::Tame, TargetFlags::Neutral, false)
             .await;
     }
@@ -219,34 +219,31 @@ impl ShardState {
             return;
         }
         let Picked::Object(creature) = picked else {
-            self.tell(session, "That being cannot be tamed.").await;
+            self.tell(session, "Não dá para domar isso.").await;
             return;
         };
         let (Ok(me), Ok(it)) = (
             self.world.mobile_snapshot(tamer),
             self.world.mobile_snapshot(creature),
         ) else {
-            self.tell(session, "That being cannot be tamed.").await;
+            self.tell(session, "Não dá para domar isso.").await;
             return;
         };
         if self.world.creature(creature).is_none() || self.world.dead(creature).is_some() {
-            self.tell(session, "That being cannot be tamed.").await;
+            self.tell(session, "Não dá para domar isso.").await;
             return;
         }
         let Some(min) = min_skill(it.body) else {
-            self.tell(session, "You can't tame that!").await;
+            self.tell(session, "Não dá para domar isso!").await;
             return;
         };
         if self.world.controlled_by(creature).is_some() {
-            self.tell(session, "That animal looks tame already.").await;
+            self.tell(session, "Esse animal já parece manso.").await;
             return;
         }
         if self.world.followers_of(tamer).len() >= MAX_FOLLOWERS {
-            self.tell(
-                session,
-                "You have too many followers to tame that creature.",
-            )
-            .await;
+            self.tell(session, "Você já leva animais demais para domar mais um.")
+                .await;
             return;
         }
         if me.facet != it.facet || me.pos.chebyshev_distance(it.pos) > START_RANGE {
@@ -258,18 +255,18 @@ impl ShardState {
             .tamer_of(creature)
             .is_some_and(|other| other != tamer)
         {
-            self.tell(session, "Someone else is already taming this animal.")
+            self.tell(session, "Alguém já está domando esse animal.")
                 .await;
             return;
         }
         let base = gains::effective(&self.world, tamer, ANIMAL_TAMING);
         if no_chance(base, min) {
-            self.tell(session, "You have no chance of taming this creature.")
+            self.tell(session, "Essa criatura está muito além da sua doma.")
                 .await;
             return;
         }
         self.taming.begin(tamer, creature, self.tick);
-        self.tell(session, "You start to tame the creature.").await;
+        self.tell(session, "Você começa a domar a criatura.").await;
     }
 
     /// Plays the taming rounds that end this tick: the tamer must be alive and the creature
@@ -292,14 +289,14 @@ impl ShardState {
                 continue;
             };
             let stop_because = if self.world.dead(tamer).is_some() {
-                Some("You are dead.")
+                Some("Os mortos não domam.")
             } else if self.world.dead(creature).is_some() || self.world.creature(creature).is_none()
             {
-                Some("You cannot tame that.")
+                Some("Não dá para domar isso.")
             } else if self.world.controlled_by(creature).is_some() {
-                Some("That animal looks tame already.")
+                Some("Esse animal já parece manso.")
             } else if me.facet != it.facet || me.pos.chebyshev_distance(it.pos) > KEEP_RANGE {
-                Some("You are too far away to continue taming.")
+                Some("Você se afastou demais para continuar domando.")
             } else {
                 None
             };
@@ -328,9 +325,9 @@ impl ShardState {
             }
             if let Some(session) = session {
                 let text = if tamed {
-                    "It seems to accept you as master."
+                    "Ela parece aceitar você."
                 } else {
-                    "You fail to tame the creature."
+                    "Você não conseguiu domar a criatura."
                 };
                 self.tell(session, text).await;
             }
@@ -424,9 +421,9 @@ mod tests {
 
     #[test]
     fn the_tamer_calls_the_animal_by_name_without_its_article() {
-        assert_eq!(phrase("a horse", 0), "I always wanted a horse like you.");
-        assert_eq!(phrase("an eagle", 1), "Good eagle.");
-        assert_eq!(phrase("Rex", 2), "Here Rex.");
+        assert_eq!(phrase("a horse", 0), "Eu sempre quis a horse assim.");
+        assert_eq!(phrase("an eagle", 1), "Isso, eagle.");
+        assert_eq!(phrase("Rex", 2), "Aqui, Rex.");
         assert_eq!(phrase("a horse", 3), "Não vou machucar você.");
     }
 }

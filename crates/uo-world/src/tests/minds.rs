@@ -71,7 +71,7 @@ fn a_crisis_wakes_the_mind_of_an_item_it_reaches() {
     world
         .spawn_crisis("Blight", None, HERE, 5, 100, CrisisStage::Escalation)
         .expect("crisis");
-    assert_eq!(woken(&mut world), 2, "the captain e the relic beside it");
+    assert_eq!(woken(&mut world), 2, "the captain and the relic beside it");
 }
 
 /// What the minds of `state` did since its checkpoint, and whether the world let them.

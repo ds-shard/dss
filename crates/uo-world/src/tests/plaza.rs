@@ -220,7 +220,7 @@ async fn the_stones_of_an_expedition_buy_what_the_next_one_needs() -> Result<(),
         ((0, 4), &["mace", "smith's hammer"], 28 + 21),
         (
             (6, 3),
-            &["clean bandage", "heal potion", "mortar e pestle"],
+            &["clean bandage", "heal potion", "mortar and pestle"],
             5 + 30 + 8,
         ),
     ] {

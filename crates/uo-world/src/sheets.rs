@@ -149,7 +149,7 @@ impl ShardState {
         let lines: Vec<_> = lines.collect();
         let mut pages = 1;
         if !lines.is_empty() {
-            let heads = ["De", "Grau", "Cor", "Domada", "Poder"];
+            let heads = ["Criatura", "Grau", "Cor", "Domada", "Poder"];
             let (table, turns) = table(heads, &lines, nth);
             held.extend(table);
             pages = turns;
@@ -184,7 +184,13 @@ impl ShardState {
             ]
         });
         let heads = [
-            "Espécie", "Grau", "Vida", "Golpe", "Essência", "Pedras", "Mortes",
+            "Espécie",
+            "Grau",
+            "Vida",
+            "Golpe",
+            "Essência",
+            "Pedras",
+            "Mortes",
         ];
         only_table(heads, &lines.collect::<Vec<_>>(), nth)
     }

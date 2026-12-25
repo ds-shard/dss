@@ -73,7 +73,7 @@ async fn planned_wakes_and_portal_ticks_are_logged_and_replay() -> Result<(), St
         .ok_or("blue")?;
     assert!(
         blue.open,
-        "the Blue portal opened with the cycle e stayed open"
+        "the Blue portal opened with the cycle and stayed open"
     );
     state.tick = blue.closes_tick - 1;
     state.run_tick(0.05).await;

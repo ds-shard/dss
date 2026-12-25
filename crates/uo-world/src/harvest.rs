@@ -727,13 +727,15 @@ impl ShardState {
                 Finished::Gone => continue,
                 Finished::MovedAway => def.moved_away,
                 // Somebody else finished the vein or broke the piece.
-                Finished::Taken if work.struck.is_some() => "There is nothing left of it.",
+                Finished::Taken if work.struck.is_some() => "Não sobrou nada.",
                 Finished::Taken => def.taken,
                 Finished::Failed => def.fail,
                 Finished::Struck { stands: true } => continue,
-                Finished::Struck { stands: false } => "You break it, and the way is clear.",
+                Finished::Struck { stands: false } => {
+                    "Você quebra o que restava, e o caminho está livre."
+                }
                 Finished::PackFull if work.struck.is_some() => {
-                    "Your backpack is full, so the ore stays in the vein."
+                    "Sua mochila está cheia, e o minério fica no veio."
                 }
                 Finished::PackFull => def.pack_full,
                 Finished::Gathered(None) => def.success,
@@ -742,7 +744,7 @@ impl ShardState {
                         let name = crate::metal_tiers::spec_for(metal).name;
                         self.tell(
                             session,
-                            format!("You dig some {name} ore and put it in your backpack."),
+                            format!("Você tira um pouco de minério de {name} e guarda na mochila."),
                         )
                         .await;
                     }

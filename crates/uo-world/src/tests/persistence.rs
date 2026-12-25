@@ -410,7 +410,7 @@ async fn a_failed_write_stops_the_log_until_a_checkpoint() -> Result<(), String>
     assert_eq!(
         world.snapshot(),
         expected,
-        "gem e coin survive via the checkpoint"
+        "gem and coin survive via the checkpoint"
     );
 
     drop(db);

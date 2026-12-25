@@ -77,7 +77,7 @@ async fn a_creature_goes_to_see_who_runs_by_out_of_sight() -> Result<(), String>
     step(&mut state, ann, Direction::North, true).await;
     state.run_tick(0.05).await;
     state.run_tick(0.05).await;
-    assert!(state.wander.is_walking(wolf), "it goes e sees");
+    assert!(state.wander.is_walking(wolf), "it goes and sees");
     assert_eq!(state.world.combatant(wolf), None, "whom, it cannot tell");
     for _ in 0..STEP_PERIOD * 12 {
         if state.world.combatant(wolf).is_some() {

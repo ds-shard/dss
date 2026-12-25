@@ -103,7 +103,7 @@ async fn a_seventh_is_not_asked_into_a_party() -> Result<(), String> {
         })
     };
     sends(&mut state, ANN, ClientPacket::Party(PartyRequest::Add)).await;
-    assert!(full(&mut rx), "five e an invitation out");
+    assert!(full(&mut rx), "five and an invitation out");
     let accept = ClientPacket::Party(PartyRequest::Accept(ann));
     sends(&mut state, SessionId(6), accept).await;
     assert!(state.parties.together(ann, sixth));

@@ -367,7 +367,7 @@ async fn a_step_beside_a_crowd() -> Result<(), String> {
             .handle_move_request(ANN, Direction::East, false, sequence);
         step.await;
         sequence += 1;
-        assert!(sequence < 4, "a turn e a step are enough");
+        assert!(sequence < 4, "a turn and a step are enough");
     }
     let packets = crowded.tick().await?;
     let acked = |p: &ServerPacket| matches!(p, ServerPacket::MoveAck { .. });

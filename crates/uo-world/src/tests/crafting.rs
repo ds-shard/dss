@@ -663,7 +663,7 @@ async fn a_miner_smelts_ore_into_ingots_at_a_forge() -> Result<(), String> {
     assert!(
         said(&packets)
             .iter()
-            .any(|text| text.starts_with("You smelt the ore"))
+            .any(|text| text.starts_with("Você funde o minério"))
     );
     assert!(!state.world.contains(ore));
     let ingots = state

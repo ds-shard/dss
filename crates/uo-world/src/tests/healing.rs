@@ -612,7 +612,7 @@ async fn poison_bites_in_pulses_until_cured_or_worn_off() -> Result<(), String> 
     assert!(
         texts(&packets)
             .iter()
-            .any(|t| t == "* You feel disoriented e nauseous! *")
+            .any(|t| t == "* You feel disoriented and nauseous! *")
     );
     assert_eq!(bar(&packets), Some(2));
 

@@ -297,7 +297,7 @@ async fn a_word_may_grow_firmer_at_once_but_turns_only_after_a_while() -> Result
     };
     let own = state.world.tale_that(own).ok_or("no tale")?;
     let own = state.world.holding(who[0], own).ok_or("no word")?;
-    assert_eq!(own.hops, 0, "she names herself, e was there");
+    assert_eq!(own.hops, 0, "she names herself, and was there");
 
     state.run_tick(0.05).await;
     let source = state.db.as_ref().ok_or("db")?.load_replay();

@@ -208,8 +208,9 @@ async fn dig_smelt_and_forge(terrain: Option<Arc<ClientData>>) -> Result<ShardSt
         ticks(&mut state, HARVEST_DELAY_TICKS + 1).await;
         let packets = sent(&mut rx);
         assert!(
-            said(&packets)
-                .contains(&"You dig some lythinium ore e put it in your backpack.".into()),
+            said(&packets).contains(
+                &"Você tira um pouco de minério de lythinium e guarda na mochila.".into()
+            ),
             "{dug} of {ore}"
         );
         let left = packets.iter().rev().find_map(|(to, packet)| match packet {
@@ -349,7 +350,7 @@ async fn a_restart_keeps_what_is_left_and_the_next_cycle_lays_its_own() -> Resul
     drop(state);
     let mut state = boot(&path)?;
     ticks(&mut state, 2 * ALL_LAID).await;
-    assert_eq!(veins(&state), left, "as the miners left them, e none new");
+    assert_eq!(veins(&state), left, "as the miners left them, and none new");
 
     let (_, cycle) = state.world.active_cycle().ok_or("a cycle")?;
     state.tick = cycle.floor1_expulsion_tick - 1;

@@ -106,7 +106,11 @@ impl ShardState {
         self.announce_body_scale(mobile).await;
         let category = after.category();
         if category != before.category() {
-            let change = if after > before { "cresceu" } else { "encolheu" };
+            let change = if after > before {
+                "cresceu"
+            } else {
+                "encolheu"
+            };
             let text = format!("Você {change}: seu tamanho agora é {}.", category.name());
             self.tell_mobile(mobile, &text).await;
         }

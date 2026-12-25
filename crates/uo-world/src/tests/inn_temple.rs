@@ -304,7 +304,7 @@ async fn the_priest_takes_an_essence_out_and_destroys_it() -> Result<(), String>
     state.hear_priest(ann, "remove 0").await;
     assert_eq!(
         lines(&mut rx),
-        ["You pay 100 magic stones. The black essence of grade 9 leaves you e is destroyed."]
+        ["You pay 100 magic stones. The black essence of grade 9 leaves you and is destroyed."]
     );
     assert!(!state.world.contains(first), "destroyed, not handed back");
     assert_eq!(carried(&state), 50);

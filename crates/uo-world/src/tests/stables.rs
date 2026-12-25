@@ -219,7 +219,7 @@ async fn a_pack_horse_waits_in_the_stable_over_a_restart() -> Result<(), String>
     };
     run(&mut yard.state, step)?;
     let shown = yard.says("claim").await;
-    assert_eq!(texts(&shown), ["Here you go... e good day to you!"]);
+    assert_eq!(texts(&shown), ["Here you go... and good day to you!"]);
     assert!(
         shown
             .iter()
@@ -312,7 +312,7 @@ async fn a_stablemaster_keeps_only_ones_own_living_animals_and_only_so_many() ->
         claimed,
         [
             "a pack llama remained in the stables because you have too many followers.",
-            "Here you go... e good day to you!"
+            "Here you go... and good day to you!"
         ]
     );
     assert_eq!(yard.state.world.stabled_pets_of(ann), [herd[1]]);
@@ -371,7 +371,7 @@ async fn a_pet_is_claimed_only_where_it_was_left() -> Result<(), String> {
         },
     )?;
     assert_eq!(yard.stables(llama).await?, STABLED);
-    let here = "Here you go... e good day to you!";
+    let here = "Here you go... and good day to you!";
     assert_eq!(texts(&yard.says("claim").await), [whereabouts, here]);
     assert_eq!(yard.state.world.stabled_pets_of(ann), [horse]);
     walk(&mut yard, at.x)?;
@@ -391,7 +391,7 @@ async fn a_pet_left_in_a_stable_that_closed_is_given_back_at_another() -> Result
     for spawn in npcs::spawn_commands(&yard.state.world, None, &yard.state.config.npcs) {
         run(&mut yard.state, spawn)?;
     }
-    let here = "Here you go... e good day to you!";
+    let here = "Here you go... and good day to you!";
     assert_eq!(texts(&yard.says("claim").await), [here]);
     assert_eq!(yard.state.world.followers_of(ann), [horse]);
     Ok(())

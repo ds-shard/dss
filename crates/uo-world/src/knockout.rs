@@ -217,11 +217,8 @@ impl ShardState {
     /// Tells the player of `fallen` that it is dead for good, when it is (RFC-0033 §6.3).
     pub(crate) async fn tell_if_dead_for_good(&self, fallen: Serial) {
         if self.world.permadead(fallen).is_some() {
-            self.tell_mobile(
-                fallen,
-                "Esta foi a sua última queda. Este explorador se foi para sempre.",
-            )
-            .await;
+            self.tell_mobile(fallen, "Esta foi a sua última queda, e dela não há volta.")
+                .await;
             self.tell_mobile(fallen, guide::MAKE_ANOTHER).await;
         }
     }

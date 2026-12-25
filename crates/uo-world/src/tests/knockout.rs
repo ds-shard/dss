@@ -133,7 +133,7 @@ async fn an_explorer_falls_three_times_and_the_execution_is_for_good() -> Result
             victim: ann,
         })
         .map_err(|e| format!("{e:?}"))?;
-    assert!(corpse.is_some(), "her corpse e gear stay where she fell");
+    assert!(corpse.is_some(), "her corpse and gear stay where she fell");
     assert!(state.world.permadead(ann).is_some());
     assert!(state.world.dead(ann).is_some(), "her ghost");
     assert_eq!(
@@ -454,7 +454,7 @@ async fn poison_knocks_an_explorer_out_and_ends_there() -> Result<(), String> {
         let Some(left) = left else {
             assert!(said(
                 &packets,
-                "Esta foi a sua última queda. Este explorador se foi para sempre."
+                "Esta foi a sua última queda, e dela não há volta."
             ));
             break;
         };
@@ -463,7 +463,7 @@ async fn poison_knocks_an_explorer_out_and_ends_there() -> Result<(), String> {
         assert_eq!(charges(&state, ann), Some(left));
         let told_of_fall = packets.iter().any(|packet| {
             matches!(packet, ServerPacket::UnicodeMessage { text, .. }
-                if text.starts_with("You are knocked out."))
+                if text.starts_with("Você desmaiou."))
         });
         assert!(told_of_fall, "she is told");
         assert!(

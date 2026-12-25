@@ -61,11 +61,7 @@ async fn whoever_is_held_cannot_walk_until_let_go() -> Result<(), String> {
     assert_eq!(stamina(&state, ann), 60 - GRAPPLE_STAMINA);
     assert_eq!(drawn_held(&packets, BOB, bob), Some(true), "his client");
     assert_eq!(drawn_held(&packets, ANN, bob), Some(true), "and hers");
-    assert!(heard(
-        &packets,
-        BOB,
-        "Ann agarra você: não dá para andar!"
-    ));
+    assert!(heard(&packets, BOB, "Ann agarra você: não dá para andar!"));
 
     let stood = state.world.mobile_snapshot(bob).map(|b| b.pos);
     for sequence in 0..2 {

@@ -207,15 +207,14 @@ impl ShardState {
         if self.apply_command(earning).is_err() {
             return;
         }
-        self.tell_mobile(explorer, &format!("{why} (+{xp} experience)"))
+        self.tell_mobile(explorer, &format!("{why} (+{xp} de experiência)"))
             .await;
         let after = level(self);
         if after != before
             && let Some((level, soul)) = after
         {
             let text = format!(
-                "You are now level {level}: you can hold {level} essences, and up to {soul} soul \
-                 power."
+                "Você chegou ao nível {level}: pode ter {level} essências e até {soul} de poder da alma."
             );
             self.tell_mobile(explorer, &text).await;
         }

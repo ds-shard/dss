@@ -101,7 +101,7 @@ async fn iron_and_charcoal_make_steel_at_a_forge() -> Result<(), String> {
     );
 
     let made = smithy.hears(iron, forge).await?;
-    assert!(made.ends_with("put the steel in your backpack."), "{made}");
+    assert!(made.ends_with("guarda o aço na mochila."), "{made}");
     assert_eq!(smithy.count(pack, STEEL), 4);
     assert_eq!(smithy.count(pack, INGOT), 9 - 4 * IRON);
     assert_eq!(
@@ -139,7 +139,7 @@ async fn a_green_smelter_risks_nothing_and_a_poor_one_half() -> Result<(), Strin
 
     train(&mut smithy.state, ann, 210)?;
     let spoiled = smithy.hears(iron, forge).await?;
-    assert!(spoiled.ends_with("some of both is lost."), "{spoiled}");
+    assert!(spoiled.ends_with("parte dos dois se perde."), "{spoiled}");
     assert_eq!(smithy.count(pack, STEEL), 0);
     let left = [iron, logs].map(|pile| smithy.state.world.amount_of(pile).ok());
     assert_eq!(left, [Some(10), Some(5)]);
