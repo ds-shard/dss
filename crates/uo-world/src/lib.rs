@@ -53,6 +53,7 @@ mod guide;
 mod harvest;
 mod headless;
 mod healing;
+mod hearsay;
 mod hiding;
 mod history;
 mod hurry;

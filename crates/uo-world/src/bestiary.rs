@@ -1,5 +1,6 @@
 //! What a player asks the shard about its explorer (RFC-0033 §3.1, §6.3), by typing a word after a
-//! `[`: `[progress`, `[bestiary`, `[epitaphs` and `[labyrinth` (`guide.rs`). Only the one who asks sees
+//! `[`: `[progress`, `[bestiary`, `[epitaphs`, `[tales`
+//! (`hearsay.rs`) and `[labyrinth` (`guide.rs`). Only the one who asks sees
 //! the question and the answer: a window on a client that draws them (`windows.rs`, `sheets.rs`),
 //! system messages on any other, or when there is nothing to show.
 
@@ -82,6 +83,7 @@ impl ShardState {
             "bestiary" => Window::Bestiary,
             "epitaphs" => Window::Epitaphs,
             "labyrinth" => Window::Labyrinth,
+            "tales" => Window::Tales,
             _ => return false,
         };
         if self.open_window(explorer, window).await {
@@ -92,6 +94,7 @@ impl ShardState {
             Window::Bestiary => self.bestiary_lines(explorer),
             Window::Epitaphs => self.epitaph_lines(explorer),
             Window::Labyrinth => self.hour_lines(explorer),
+            Window::Tales => self.tale_lines(explorer),
         };
         for line in lines {
             self.tell_mobile(explorer, &line).await;
