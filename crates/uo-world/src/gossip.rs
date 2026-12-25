@@ -46,7 +46,7 @@ const fn told_for(kind: TaleKind) -> u64 {
 
 /// How sure a teller sounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Tone {
+pub(crate) enum Tone {
     /// It was there.
     Saw,
     /// It holds the tale for true.
@@ -58,7 +58,7 @@ enum Tone {
 }
 
 /// How a teller says that `about` did `kind` to `against`.
-fn line(kind: TaleKind, tone: Tone, about: &str, against: &str) -> String {
+pub(crate) fn line(kind: TaleKind, tone: Tone, about: &str, against: &str) -> String {
     let (did, saw_do) = match kind {
         TaleKind::Murder => ("murdered", "murder"),
         TaleKind::Assault => ("attacked", "attack"),

@@ -8,6 +8,7 @@ use uo_types::Serial;
 
 use crate::bestiary::{color_name, place};
 use crate::catalog::catalog;
+use crate::hearsay::some_of;
 use crate::state::ShardState;
 use crate::windows::{Page, button, node, text};
 
@@ -15,9 +16,10 @@ use crate::windows::{Page, button, node, text};
 pub(crate) const BACK: u16 = 91;
 pub(crate) const ON: u16 = 93;
 
-/// The buttons of the explorer's sheet that answer as `[bestiary` and `[epitaphs` do.
+/// The buttons of the explorer's sheet that answer as `[bestiary`, `[epitaphs` and `[tales` do.
 pub(crate) const BESTIARY: u16 = 41;
 pub(crate) const EPITAPHS: u16 = 42;
+pub(crate) const TALES: u16 = 43;
 
 /// Lines of a table on a page: a window with no more than the table fits on the smallest screen,
 /// 480 pixels tall. The explorer's sheet has more above it, and scrolls there once it is full.
@@ -152,7 +154,11 @@ impl ShardState {
             held.extend(table);
             pages = turns;
         }
-        let more = vec![button(BESTIARY, "Bestiary"), button(EPITAPHS, "Epitaphs")];
+        let more = vec![
+            button(BESTIARY, "Bestiary"),
+            button(EPITAPHS, "Epitaphs"),
+            button(TALES, "Tales"),
+        ];
         held.push(node(40, UiWidget::Row(more)));
         let root = node(1, UiWidget::Column(held));
         Some(Page { root, pages })
@@ -197,6 +203,21 @@ impl ShardState {
             ]
         });
         let heads = ["Name", "Level", "Cycles", "Fell for the last time", "To"];
+        only_table(heads, &lines.collect::<Vec<_>>(), nth)
+    }
+
+    /// The tales `listener` was told, a line each: what is said, who says so and who denies it.
+    /// `None` while it was told none.
+    pub(crate) fn tales_page(&self, listener: Serial, nth: u16) -> Option<Page> {
+        let told = self.tales_told_to(listener).into_iter();
+        let lines = told.map(|told| {
+            [
+                say(told.what),
+                say(some_of(&told.said_by, "nobody")),
+                say(some_of(&told.denied_by, "nobody")),
+            ]
+        });
+        let heads = ["What they say", "Said by", "Denied by"];
         only_table(heads, &lines.collect::<Vec<_>>(), nth)
     }
 }

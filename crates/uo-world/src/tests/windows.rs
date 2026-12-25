@@ -5,21 +5,23 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::feats::fells;
 use super::floor1::replays;
+use super::law::spawn_player;
 use super::portals::{ANN, plaza, run, sent};
 use super::rescue::sends;
 use super::*;
 use crate::food::TICKS_PER_SECOND;
 use crate::guide::HOW_I_STAND;
-use crate::sheets::{BACK, BESTIARY, EPITAPHS, ON};
+use crate::sheets::{BACK, BESTIARY, EPITAPHS, ON, TALES};
 use crate::windows::Window;
 use crate::windows::tests::apply;
-use uo_ecsr::{BLUE_CLOSES_TICKS, RED_CLOSES_TICKS, RED_OPENS_TICKS};
+use uo_ecsr::{BLUE_CLOSES_TICKS, RED_CLOSES_TICKS, RED_OPENS_TICKS, Said, Stance, TaleKind};
 use uo_protocol::{UiEvent, UiNode, UiUpdate, UiWidget};
 
 const LABYRINTH: u32 = Window::Labyrinth.number();
 const PROGRESS: u32 = Window::Progress.number();
 const BESTIARIES: u32 = Window::Bestiary.number();
 const DEAD: u32 = Window::Epitaphs.number();
+const TOLD: u32 = Window::Tales.number();
 
 /// What a client shows, and how often it was told to change it.
 #[derive(Default)]
@@ -282,7 +284,7 @@ async fn the_explorers_sheet_keeps_up_with_it() -> Result<(), String> {
         "Falls you would survive: 3 of 3",
         "Cycles entered: 0, the last 0 without a fall",
         "Essences: 0 of 1",
-        "<Bestiary> | <Epitaphs>",
+        "<Bestiary> | <Epitaphs> | <Tales>",
     ];
     assert_eq!(screen.reads(PROGRESS), sheet);
 
@@ -420,5 +422,85 @@ async fn the_bestiary_is_turned_a_page_at_a_time() -> Result<(), String> {
     assert_eq!(dead.len(), 2, "a table of one page has no buttons");
     state.run_tick(0.05).await;
     assert!(replays(&state)? > 0);
+    Ok(())
+}
+
+/// The tales the player was told, each with who says so and who denies it. A new word shows
+/// within a second, and nothing says whether any of it happened.
+#[tokio::test]
+async fn the_tales_one_was_told_are_listed_with_who_says_so() -> Result<(), String> {
+    let (mut state, mut rx) = with_windows().await?;
+    let ann = *state.session_to_serial.get(&ANN).ok_or("Ann")?;
+    let mut screen = Screen::default();
+    types(&mut state, "[tales").await;
+    screen.look(&mut rx)?;
+    assert_eq!(screen.lines, ["Nobody told you any tale."]);
+
+    let mut people = Vec::new();
+    for (n, name) in (51..).zip(["Bob", "Cid", "Dee", "Eve", "Fay"]) {
+        people.push(spawn_player(&mut state, n, name, SessionId(n))?);
+    }
+    let tell = |state: &mut ShardState, teller, hearers, said, stance| {
+        state.tick += 1;
+        let tick = state.tick;
+        run(
+            state,
+            GameCommand::Tell {
+                teller,
+                hearers,
+                said,
+                stance,
+                tick,
+            },
+        )
+    };
+    let said = |kind, about, against| Said {
+        kind,
+        about,
+        against,
+    };
+    let &[bob, cid, dee, eve, fay] = people.as_slice() else {
+        return Err("five people".to_string());
+    };
+    let murder = said(TaleKind::Murder, bob, cid);
+    tell(&mut state, cid, vec![ann], murder, Stance::Vouches)?;
+    let attack = said(TaleKind::Assault, eve, ann);
+    tell(&mut state, ann, vec![], attack, Stance::Swears)?;
+
+    let sheet = ClientPacket::Ui(UiEvent::Pressed {
+        window: PROGRESS,
+        node: TALES,
+    });
+    types(&mut state, "[progress").await;
+    sends(&mut state, ANN, sheet).await;
+    screen.look(&mut rx)?;
+    let head = "What they say | Said by | Denied by";
+    let eves = "Eve attacked Ann. | you | nobody";
+    let told = [head, eves, "Bob murdered Cid. | Cid | nobody"];
+    assert_eq!(screen.reads(TOLD), told);
+
+    for (teller, stance) in [
+        (bob, Stance::Denies),
+        (dee, Stance::Vouches),
+        (eve, Stance::Vouches),
+        (fay, Stance::Vouches),
+    ] {
+        tell(&mut state, teller, vec![ann], murder, stance)?;
+    }
+    for _ in 0..TICKS_PER_SECOND {
+        state.run_tick(0.05).await;
+    }
+    screen.look(&mut rx)?;
+    let bobs = "Bob murdered Cid. | Cid, Dee, Eve and 1 more | Bob";
+    assert_eq!(screen.reads(TOLD), [head, bobs, eves], "the news first");
+
+    let session = state.sessions.get_mut(&ANN).ok_or("a session")?;
+    session.capabilities = Capabilities::default();
+    screen.lines.clear();
+    types(&mut state, "[tales").await;
+    screen.look(&mut rx)?;
+    let bobs = "Bob murdered Cid. Said by Cid, Dee, Eve and 1 more. Denied by Bob.";
+    let eves = "Eve attacked Ann. Said by you.";
+    assert_eq!(screen.lines, [bobs, eves]);
     Ok(())
 }

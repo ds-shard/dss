@@ -31,6 +31,8 @@ pub(crate) enum Window {
     Bestiary,
     /// The explorers of the account that are dead for good (`sheets.rs`).
     Epitaphs,
+    /// The tales the player was told, and on whose word (`sheets.rs`).
+    Tales,
 }
 
 /// What a window shows: its outermost widget, and how many pages its player can turn.
@@ -47,12 +49,13 @@ impl Window {
             Self::Progress => 2,
             Self::Bestiary => 3,
             Self::Epitaphs => 4,
+            Self::Tales => 5,
         }
     }
 
     fn numbered(number: u32) -> Option<Self> {
-        use Window::{Bestiary, Epitaphs, Labyrinth, Progress};
-        [Labyrinth, Progress, Bestiary, Epitaphs]
+        use Window::{Bestiary, Epitaphs, Labyrinth, Progress, Tales};
+        [Labyrinth, Progress, Bestiary, Epitaphs, Tales]
             .into_iter()
             .find(|window| window.number() == number)
     }
@@ -63,6 +66,7 @@ impl Window {
             Self::Progress => "How you stand",
             Self::Bestiary => "Bestiary",
             Self::Epitaphs => "Epitaphs",
+            Self::Tales => "What they say",
         }
     }
 }
@@ -301,6 +305,7 @@ impl ShardState {
             Window::Progress => self.progress_page(mobile, nth),
             Window::Bestiary => self.bestiary_page(mobile, nth),
             Window::Epitaphs => self.epitaphs_page(mobile, nth),
+            Window::Tales => self.tales_page(mobile, nth),
         }
     }
 
@@ -334,6 +339,7 @@ impl ShardState {
             (Window::Labyrinth, guide::HOW_I_STAND) => "[progress",
             (Window::Progress, sheets::BESTIARY) => "[bestiary",
             (Window::Progress, sheets::EPITAPHS) => "[epitaphs",
+            (Window::Progress, sheets::TALES) => "[tales",
             _ => return,
         };
         self.answer_explorer(mobile, word).await;

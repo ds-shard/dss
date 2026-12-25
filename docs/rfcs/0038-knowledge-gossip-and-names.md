@@ -248,8 +248,9 @@ A first slice of phase 5 lets players speak for themselves (`testimony.rs`, #423
 - **Whoever speaks for a town changes its mind** when the word of the people no longer holds the tale up: it denies what it vouched for, and tells the town so ("Ann did not murder Bob."). Officers do not count each other's word for this, or two of them would hold a dead tale up between them. What one saw it stands by.
 - **Backing dead tales costs one's word.** A tale is dead to a listener while more weight stands against it than for it. The word of whoever backs two such tales (`TALES_TO_DOUBT`) weighs nothing to that listener. Nothing keeps a score: whom a listener doubts is worked out each time from the tales it holds, so taking a word back, or the town coming round, mends it at once, and whoever keeps changing sides takes no more from anyone than once. The denials of those who back dead tales bury none, so a tale the listener holds for true never counts against its backers, and two camps that bury each other's tales are both still heard. A true tale that enough people deny costs just the same.
 - **Nobody is talked out of what it saw:** whoever swore to a tale holds it for true whatever the others say.
+- **`[tales` lists what the player was told** (`hearsay.rs`): each tale with who says so and who denies it, in a window where the client draws them and in messages elsewhere. It says neither how sure to be nor whether it happened. People and names join it with profiles (phase 2).
 
-Not built of phase 5: guards who watch, charges as tales, forgeries that pass (#423), private notes, and the window.
+Not built of phase 5: guards who watch, charges as tales, forgeries that pass (#423), and private notes.
 
 ## Open questions
 
