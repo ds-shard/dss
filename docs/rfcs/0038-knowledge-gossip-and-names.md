@@ -46,7 +46,7 @@ Everything someone knows is a pair on the knower (pillar B2), stored `DontFragme
 | :--- | :--- | :--- |
 | `(Knows, profile)` | `Acquaintance { familiarity, names, same_as, source, since_tick }` | I have met this profile; maybe I know names for it, maybe I know it is the same person as another profile |
 | `(AwareOf, deed)` | `Awareness { source, doer_seen, victim_seen, perceived_kind, since_tick }` | I saw this deed, or found its trace, and what I saw of who did it to whom |
-| `(Holds, tale)` | `Holding { roots, denied_by, hops, since_tick }` | I was told this (§7), and by which first tellers it reached me |
+| `(Holds, tale)` | `Holding { words, hops, since_tick }` | I was told this (§7), and by which first tellers it reached me |
 
 - `Knows` gains data and targets profiles. Before the change, the snapshot and fact code is checked against a data-carrying `DontFragment` pair, as RFC-0018 §6 requires.
 - `names` holds **every apelido this profile ever presented to me**, newest last. Nothing is forgotten.
@@ -114,7 +114,7 @@ The owner set the principle: truth is structure. The mechanism below is this RFC
 
 **What is said is not what happened.** A deed is an event, and only eyes reach it (§6). What travels by mouth is a **tale**, an entity of its own: `Tale { kind, place, since_tick }`, with `(About, whom)` and `(Against, victim)`. "The Crow murdered the smith by the well" is a tale. A witness starts one by telling what it saw, and so does anyone who lies or got it wrong. A tale names **no deed**, and nothing in the game can look up whether there was one. Whoever says the same thing (same kind, same person, same victim) adds to the same tale.
 
-**Conviction comes from the shape of the telling.** A holding keeps its **roots**: the first tellers whose word reached this knower, four at most. A story heard from ten people who all had it from one is one root. Each root weighs once, by its tie to the knower:
+**Conviction comes from the shape of the telling.** A holding keeps its **roots**: the first tellers whose word reached this knower, eight at most. A story heard from ten people who all had it from one is one root. Each root weighs once, by its tie to the knower:
 
 | The root is | Weighs |
 | :--- | :--- |
@@ -122,7 +122,7 @@ The owner set the principle: truth is structure. The mechanism below is this RFC
 | someone the knower knows, or of a collective they share | 2 |
 | an institution of the knower's community that vouches for it: a guard, a guild officer, a priest, a town crier, or whoever sealed a document that says it | 3 |
 
-An institution **vouches** only for what it saw, sealed or holds for true, and then becomes a root of its own: a priest who heard one stranger still says "they say". A denial is a telling too: its roots go to `denied_by` and weigh against. The sum decides what the knower makes of it:
+An institution **vouches** only for what it saw, sealed or holds for true, and then becomes a root of its own: a priest who heard one stranger still says "they say". A denial is a word too, and weighs against. The sum decides what the knower makes of it:
 
 - **1 or 2, a rumour:** retold as "they say", and nobody acts on it;
 - **3 or more, a conviction:** the knower holds it for true, says it without "they say", and acts on it;
@@ -221,9 +221,9 @@ Not built: `perceived_kind` (a crime is judged by what its doer knows), finding 
 
 A first slice of phase 4 is the ground the planner stands on, in `uo-ecsr` (#422):
 
-- **`Tell`** (code 360) is logged: a teller **swears** it saw it, **vouches** for what it heard or read, **repeats** what it was told, or **denies** it, to hearers who take over its roots and denials. With no hearers it is a witness who has told nobody yet.
-- **A word is its giver's.** A denial wins over the word it takes back, in whatever order they arrive, and an old denial still going round takes back a word given anew. Whoever hears that new word from its giver's own mouth believes it again, and nobody can tell a listener what its own word was.
-- **Four voices on each side**, those that weigh most to the listener, whoever came first. What finds no room is forgotten.
+- **`Tell`** (code 360) is logged: a teller **swears** it saw it, **vouches** for what it heard or read, **repeats** what it was told, or **denies** it, to hearers who take over the words it goes by. With no hearers it is a witness who has told nobody yet.
+- **A word is its giver's, and the last one counts.** Every word carries the tick it was given at. Whoever hears an older word of the same voice keeps the newer, whoever brings either, so taking something back works as far as the news of it travels.
+- **Eight voices**, those that weigh most to the listener, whoever came first. What finds no room is forgotten. By these two rules people who go on telling each other a tale come to rest, holding the same whatever the order.
 - **Weights and conviction** are §7's table. An institution of the knower's community is a founder or an officer of a collective they share.
 - **`Tale`** has no `place` yet, and its kinds are `assault` and `murder`. It is about characters, as long as there are no profiles.
 - **Local truth** (`is_true_in`) counts the mobiles of a collective that are convinced: more than half. There are no collective shares yet.

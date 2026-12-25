@@ -1,7 +1,7 @@
 //! JSON of what people say (RFC-0038 §7): the `Tale` component and the payload of `Holds`.
 
 use serde::{Deserialize, Serialize};
-use uo_ecsr::{Holding, MAX_VOICES, Tale, TaleKind, Voices};
+use uo_ecsr::{Holding, MAX_VOICES, Tale, TaleKind, Word, Words};
 
 use super::{ComponentJson, parse_serial};
 use crate::error::DbError;
@@ -35,52 +35,61 @@ impl ComponentJson for TaleJson {
     }
 }
 
-/// `{"roots": ["0x00000001"], "denied_by": ["0x00000002"], "hops": 1, "since_tick": 100}`:
-/// `denied_by` is left out when nobody denies it.
+/// `{"words": [{"voice": "0x00000001", "tick": 100}, {"voice": "0x00000002", "tick": 120,
+/// "denies": true}], "hops": 1, "since_tick": 100}`: `denies` is there only when it is true.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct HoldingPayloadJson {
-    roots: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    denied_by: Vec<String>,
+    words: Vec<WordJson>,
     hops: u8,
     since_tick: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WordJson {
+    voice: String,
+    tick: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    denies: bool,
+}
+
 impl HoldingPayloadJson {
     pub(super) fn from_domain(holding: Holding) -> Self {
-        let names = |voices: Voices| voices.iter().map(|voice| voice.to_string()).collect();
+        let words = holding.words.iter().map(|word| WordJson {
+            voice: word.voice.to_string(),
+            tick: word.tick,
+            denies: word.denies,
+        });
         Self {
-            roots: names(holding.roots),
-            denied_by: names(holding.denied_by),
+            words: words.collect(),
             hops: holding.hops,
             since_tick: holding.since_tick,
         }
     }
 
     pub(super) fn into_domain(self, context: &str) -> Result<Holding, DbError> {
-        let voices = |names: Vec<String>| {
-            let mut voices = Voices::default();
-            for name in names {
-                if !voices.add(parse_serial(&name, context)?) {
-                    return Err(DbError::invalid(
-                        context,
-                        format_args!("{name} is there twice, or is past {MAX_VOICES} voices"),
-                    ));
-                }
+        let mut words = Words::default();
+        for WordJson {
+            voice,
+            tick,
+            denies,
+        } in self.words
+        {
+            let word = Word {
+                voice: parse_serial(&voice, context)?,
+                tick,
+                denies,
+            };
+            if !words.add(word) {
+                return Err(DbError::invalid(
+                    context,
+                    format_args!("{voice} speaks twice, or is past {MAX_VOICES} voices"),
+                ));
             }
-            Ok(voices)
-        };
-        let (roots, denied_by) = (voices(self.roots)?, voices(self.denied_by)?);
-        if let Some(both) = roots.iter().find(|&voice| denied_by.contains(voice)) {
-            return Err(DbError::invalid(
-                context,
-                format_args!("{both} both vouches for a tale and denies it"),
-            ));
         }
         Ok(Holding {
-            roots,
-            denied_by,
+            words,
             hops: self.hops,
             since_tick: self.since_tick,
         })

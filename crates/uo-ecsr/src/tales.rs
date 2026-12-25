@@ -7,8 +7,8 @@ use std::cmp::Reverse;
 use flecs_ecs::prelude::*;
 use uo_types::Serial;
 
-/// The most first tellers a [`Holding`] remembers on either side.
-pub const MAX_VOICES: usize = 4;
+/// The most voices a [`Holding`] remembers.
+pub const MAX_VOICES: usize = 8;
 /// What the word of a stranger weighs.
 pub const STRANGER_WEIGHT: i32 = 1;
 /// What the word of someone the listener knows, or shares a collective with, weighs.
@@ -111,60 +111,73 @@ pub struct About;
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Against;
 
-/// First tellers, each once and by serial: [`MAX_VOICES`] at most.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Voices([Option<Serial>; MAX_VOICES]);
+/// The word somebody gave on a tale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Word {
+    /// Whose word it is.
+    pub voice: Serial,
+    /// When it was given: the last word of a voice is the one that counts.
+    pub tick: u64,
+    /// Whether it is against the tale.
+    pub denies: bool,
+}
 
-impl Voices {
-    /// Adds `voice`, unless it is there or there is no room, and says whether it did.
-    pub fn add(&mut self, voice: Serial) -> bool {
-        if self.contains(voice) {
+/// The words a [`Holding`] goes back to, one of each voice and by its serial: [`MAX_VOICES`] at
+/// most.
+///
+/// Hearing the same words in any order leaves the same ones, so people who go on telling each
+/// other a tale come to rest.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Words([Option<Word>; MAX_VOICES]);
+
+impl Words {
+    /// Takes in `word`: it counts instead of an older one of the same voice, and of more voices
+    /// than there is room for, those with the greatest `weight` stay, of equal ones the lowest
+    /// serials. Of two words given on the same tick the denial counts.
+    pub fn hear(&mut self, word: Word, weight: impl Fn(Serial) -> i32) {
+        let mut known = self.0.iter_mut().flatten();
+        if let Some(known) = known.find(|known| known.voice == word.voice) {
+            *known = (*known).max(word);
+            return;
+        }
+        if !self.add(word) {
+            let rank = |voice: Serial| (weight(voice), Reverse(voice));
+            let words = self.0.iter_mut().flatten();
+            if let Some(least) = words.min_by_key(|known| rank(known.voice))
+                && rank(word.voice) > rank(least.voice)
+            {
+                *least = word;
+                self.sort();
+            }
+        }
+    }
+
+    /// Adds `word`, unless its voice is there or there is no room, and says whether it did.
+    pub fn add(&mut self, word: Word) -> bool {
+        if self.of(word.voice).is_some() {
             return false;
         }
-        let Some(room) = self.0.iter_mut().find(|voice| voice.is_none()) else {
+        let Some(room) = self.0.iter_mut().find(|word| word.is_none()) else {
             return false;
         };
-        *room = Some(voice);
-        // The empty places stay last.
-        self.0
-            .sort_unstable_by_key(|voice| (voice.is_none(), *voice));
+        *room = Some(word);
+        self.sort();
         true
     }
 
-    /// Adds `voice`, and when there is no room keeps those with the greatest `weight`, of equal
-    /// ones the lowest serials: whoever comes first or last, the same ones stay.
-    pub fn weigh_in(&mut self, voice: Serial, weight: impl Fn(Serial) -> i32) {
-        if self.contains(voice) || self.add(voice) {
-            return;
-        }
-        let rank = |voice: Serial| (weight(voice), Reverse(voice));
-        if let Some(least) = self.iter().min_by_key(|&voice| rank(voice))
-            && rank(voice) > rank(least)
-        {
-            self.remove(least);
-            self.add(voice);
-        }
+    fn sort(&mut self) {
+        // The empty places stay last.
+        self.0.sort_unstable_by_key(|word| (word.is_none(), *word));
     }
 
-    /// Takes `voice` out.
-    pub fn remove(&mut self, voice: Serial) {
-        for place in &mut self.0 {
-            if *place == Some(voice) {
-                *place = None;
-            }
-        }
-        self.0
-            .sort_unstable_by_key(|voice| (voice.is_none(), *voice));
-    }
-
-    /// Whether `voice` is one of them.
+    /// The word `voice` gave, if it is one of them.
     #[must_use]
-    pub fn contains(&self, voice: Serial) -> bool {
-        self.0.contains(&Some(voice))
+    pub fn of(&self, voice: Serial) -> Option<Word> {
+        self.iter().find(|word| word.voice == voice)
     }
 
-    /// Each of them, by serial.
-    pub fn iter(&self) -> impl Iterator<Item = Serial> + '_ {
+    /// Each of them, by the serial of its voice.
+    pub fn iter(&self) -> impl Iterator<Item = Word> + '_ {
         self.0.iter().flatten().copied()
     }
 }
@@ -172,45 +185,67 @@ impl Voices {
 /// `(Listener, Holds, Tale)`: what somebody was told, and whose word it goes back to.
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Holding {
-    /// The first tellers it goes back to: ten who all had it from one bring one.
-    pub roots: Voices,
-    /// Those who gave their word against it.
-    pub denied_by: Voices,
+    /// The words it goes back to: ten who all had it from one bring one.
+    pub words: Words,
     /// How many mouths it went through to get here; 0 for who says it saw it.
     pub hops: u8,
-    /// When it was first heard here, or when its holder last gave its own word on it.
+    /// When its holder last learned something of it, or gave its own word.
     pub since_tick: u64,
+}
+
+impl Holding {
+    /// Whether `voice` gave its word for the tale.
+    #[must_use]
+    pub fn vouched_by(&self, voice: Serial) -> bool {
+        self.words.of(voice).is_some_and(|word| !word.denies)
+    }
+
+    /// Whether `voice` gave its word against it.
+    #[must_use]
+    pub fn denied_by(&self, voice: Serial) -> bool {
+        self.words.of(voice).is_some_and(|word| word.denies)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn voices_are_kept_once_by_serial_and_up_to_their_most() {
-        let mut voices = Voices::default();
-        for raw in [5, 3, 5, 9, 1] {
-            voices.add(Serial::new(raw));
+    fn word(voice: u32, tick: u64, denies: bool) -> Word {
+        Word {
+            voice: Serial::new(voice),
+            tick,
+            denies,
         }
-        let kept: Vec<u32> = voices.iter().map(Serial::raw).collect();
-        assert_eq!(kept, [1, 3, 5, 9]);
-        assert!(!voices.add(Serial::new(2)), "no room");
-        voices.remove(Serial::new(3));
-        assert!(voices.add(Serial::new(2)));
-        let kept: Vec<u32> = voices.iter().map(Serial::raw).collect();
-        assert_eq!(kept, [1, 2, 5, 9]);
+    }
+
+    #[test]
+    fn the_last_word_of_a_voice_counts_in_whatever_order_it_comes() {
+        let given = [word(1, 10, false), word(1, 20, true), word(1, 20, false)];
+        for order in [[0, 1, 2], [2, 1, 0], [1, 0, 2], [2, 0, 1]] {
+            let mut words = Words::default();
+            for index in order {
+                words.hear(given[index], |_| 1);
+            }
+            assert_eq!(words.iter().collect::<Vec<_>>(), [given[1]], "{order:?}");
+        }
     }
 
     #[test]
     fn the_voices_that_weigh_most_stay_in_whatever_order_they_come() {
-        let weight = |voice: Serial| if voice.raw() == 9 { 3 } else { 1 };
-        for order in [[1, 2, 3, 4, 5, 9], [9, 5, 4, 3, 2, 1], [5, 9, 1, 4, 2, 3]] {
-            let mut voices = Voices::default();
-            for raw in order {
-                voices.weigh_in(Serial::new(raw), weight);
+        let weight = |voice: Serial| if voice.raw() == 12 { 3 } else { 1 };
+        let up: Vec<u32> = (1..=12).collect();
+        let down: Vec<u32> = (1..=12).rev().collect();
+        let mixed = vec![7, 12, 1, 9, 3, 11, 2, 10, 4, 8, 5, 6];
+        for order in [up, down, mixed] {
+            let mut words = Words::default();
+            for &voice in &order {
+                words.hear(word(voice, 10, voice % 2 == 0), weight);
             }
-            let kept: Vec<u32> = voices.iter().map(Serial::raw).collect();
-            assert_eq!(kept, [1, 2, 3, 9], "{order:?}");
+            let kept: Vec<u32> = words.iter().map(|word| word.voice.raw()).collect();
+            assert_eq!(kept, [1, 2, 3, 4, 5, 6, 7, 12], "{order:?}");
+            assert!(!words.add(word(20, 10, false)), "no room");
+            assert!(!words.add(word(12, 20, false)), "there already");
         }
     }
 

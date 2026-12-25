@@ -6,7 +6,7 @@
 use super::*;
 use crate::tales::{
     About, Against, CONVICTION, Holding, INSTITUTION_WEIGHT, NEIGHBOUR_WEIGHT, STRANGER_WEIGHT,
-    Said, Stance, Tale, TaleKind,
+    Said, Stance, Tale, TaleKind, Word,
 };
 
 /// Registers how the tales' relations are stored.
@@ -28,9 +28,8 @@ impl EcsrWorld {
     /// returned: the one people already tell, or a new one. With no hearers it only gives or
     /// takes back its own word, as a witness does before it has met anyone.
     ///
-    /// Each hearer adds the first tellers `teller` had it from, and those who deny it, to its
-    /// own. A denial wins over the word it takes back, whichever is heard first; only the one who
-    /// gave a word changes it again, and only for whoever hears it say so.
+    /// Each hearer adds the words `teller` goes by to its own. The last word somebody gave on a
+    /// tale is the one that counts, whoever brings it.
     ///
     /// # Errors
     /// [`EcsrError::InvalidRelation`] when `teller` repeats what it never heard, or tells
@@ -71,25 +70,21 @@ impl EcsrWorld {
                 ..Holding::default()
             },
         };
-        let own = |voice| self.weight_to(teller, voice);
-        match stance {
-            Stance::Repeats => {}
-            Stance::Swears | Stance::Vouches => {
-                word.denied_by.remove(teller);
-                word.roots.weigh_in(teller, own);
-                word.since_tick = tick;
-                match (stance, held) {
-                    (Stance::Swears, _) => word.hops = 0,
-                    // What it goes by came from outside: a paper, a seal.
-                    (_, None) => word.hops = 1,
-                    (_, Some(_)) => {}
-                }
-            }
-            Stance::Denies => {
-                word.roots.remove(teller);
-                word.denied_by.weigh_in(teller, own);
-                word.since_tick = tick;
-            }
+        if stance != Stance::Repeats {
+            let given = Word {
+                voice: teller,
+                tick,
+                denies: stance == Stance::Denies,
+            };
+            word.words
+                .hear(given, |voice| self.weight_to(teller, voice));
+            word.since_tick = tick;
+        }
+        match (stance, held) {
+            (Stance::Swears, _) => word.hops = 0,
+            // What it goes by came from outside: a paper, a seal.
+            (Stance::Vouches, None) => word.hops = 1,
+            _ => {}
         }
 
         let tale = match known {
@@ -113,7 +108,7 @@ impl EcsrWorld {
         }
         for (hearer, id) in listening {
             let before = self.holding(hearer, tale);
-            let after = self.heard(hearer, before, teller, word, tick);
+            let after = self.heard(hearer, before, word, tick);
             if before != Some(after) {
                 self.hold(hearer, id, tale_id, after);
             }
@@ -169,9 +164,8 @@ impl EcsrWorld {
             return false;
         };
         let before = self.holding(hearer, tale);
-        let after = self.heard(hearer, before, teller, word, word.since_tick);
-        before
-            .is_none_or(|before| (before.roots, before.denied_by) != (after.roots, after.denied_by))
+        let after = self.heard(hearer, before, word, word.since_tick);
+        before.is_none_or(|before| before.words != after.words)
     }
 
     /// When `tale` was first told.
@@ -219,10 +213,11 @@ impl EcsrWorld {
         let Some(holding) = self.holding(who, tale) else {
             return 0;
         };
-        let weigh = |voices: crate::tales::Voices| -> i32 {
-            voices.iter().map(|voice| self.word_of(voice, who)).sum()
+        let weigh = |word: Word| {
+            let weight = self.word_of(word.voice, who);
+            if word.denies { -weight } else { weight }
         };
-        weigh(holding.roots) - weigh(holding.denied_by)
+        holding.words.iter().map(weigh).sum()
     }
 
     /// What the word of `voice` weighs to `listener`.
@@ -260,36 +255,20 @@ impl EcsrWorld {
         }
     }
 
-    /// What `hearer`, who held `before`, holds after `teller`, who holds `word`, told it at
-    /// `tick`. Of more first tellers than it has room for, those who weigh most to it stay.
-    fn heard(
-        &self,
-        hearer: Serial,
-        before: Option<Holding>,
-        teller: Serial,
-        word: Holding,
-        tick: u64,
-    ) -> Holding {
+    /// What `hearer`, who held `before`, holds after somebody who holds `word` told it at `tick`.
+    fn heard(&self, hearer: Serial, before: Option<Holding>, word: Holding, tick: u64) -> Holding {
         let hops = word.hops.saturating_add(1);
         let mut after = before.unwrap_or(Holding {
             hops,
-            since_tick: tick,
             ..Holding::default()
         });
         after.hops = after.hops.min(hops);
         let weight = |voice| self.weight_to(hearer, voice);
-        if word.roots.contains(teller) {
-            after.denied_by.remove(teller);
+        for word in word.words.iter() {
+            after.words.hear(word, weight);
         }
-        // Nobody else says what the hearer's own word is.
-        for voice in word.denied_by.iter().filter(|&voice| voice != hearer) {
-            after.roots.remove(voice);
-            after.denied_by.weigh_in(voice, weight);
-        }
-        for voice in word.roots.iter().filter(|&voice| voice != hearer) {
-            if !after.denied_by.contains(voice) {
-                after.roots.weigh_in(voice, weight);
-            }
+        if before.is_none_or(|before| before.words != after.words) {
+            after.since_tick = tick;
         }
         after
     }
@@ -348,6 +327,12 @@ mod tests {
         (world, people)
     }
 
+    /// Whose word `held` goes back to, for the tale or against it.
+    fn voices(held: Holding, denies: bool) -> Vec<Serial> {
+        let words = held.words.iter().filter(|word| word.denies == denies);
+        words.map(|word| word.voice).collect()
+    }
+
     fn murder(about: Serial, against: Serial) -> Said {
         Said {
             kind: TaleKind::Murder,
@@ -380,7 +365,7 @@ mod tests {
             assert_eq!(again, Ok(tale), "the same tale");
         }
         let held = world.holding(last, tale).expect("heard it");
-        assert_eq!(held.roots.iter().collect::<Vec<_>>(), [liar]);
+        assert_eq!(voices(held, false), [liar]);
         assert_eq!((held.hops, held.since_tick), (2, 20));
         assert_eq!(world.conviction(last, tale), STRANGER_WEIGHT);
         assert!(world.conviction(liar, tale) >= CONVICTION, "its own word");
@@ -417,30 +402,20 @@ mod tests {
             .tell(two, &[hearer], said, Stance::Repeats, 30)
             .expect("repeated");
         let held = world.holding(hearer, tale).expect("holds it");
-        assert_eq!(held.roots.iter().collect::<Vec<_>>(), [two, three]);
-        assert_eq!(held.denied_by.iter().collect::<Vec<_>>(), [one]);
+        assert_eq!(voices(held, false), [two, three]);
+        assert_eq!(voices(held, true), [one]);
         world
             .tell(two, &[hearer], said, Stance::Denies, 40)
             .expect("denied");
         assert!(world.conviction(hearer, tale) <= 0, "disbelieved");
 
-        // The first one swears to it again: heard from others that changes nothing, and from
-        // its own mouth it does. Nobody else says what its own word is.
+        // The first one swears to it again, and that word goes round like any other.
         world
             .tell(one, &[three], said, Stance::Swears, 50)
             .expect("told");
         world
             .tell(three, &[hearer], said, Stance::Repeats, 60)
             .expect("repeated");
-        assert!(world.conviction(hearer, tale) <= 0);
-        world
-            .tell(hearer, &[one], said, Stance::Repeats, 70)
-            .expect("repeated");
-        let own = world.holding(one, tale).expect("holds it");
-        assert!(own.roots.contains(one) && !own.denied_by.contains(one));
-        world
-            .tell(one, &[hearer], said, Stance::Swears, 80)
-            .expect("told");
         assert_eq!(world.conviction(hearer, tale), 1, "one and three, less two");
     }
 
@@ -546,9 +521,9 @@ mod tests {
 
     #[test]
     fn a_word_that_weighs_more_finds_room_and_gossip_comes_to_rest() {
-        let (mut world, who) = people(12);
+        let (mut world, who) = people(14);
         let (ann, bob, hearer) = (who[0], who[1], who[2]);
-        let (strangers, priest) = (&who[3..11], who[11]);
+        let (strangers, priest) = (&who[3..13], who[13]);
         let village = town(&mut world, "Rafdonia", &[hearer]);
         world
             .join_collective(priest, village, CollectiveRole::Officer)
@@ -561,9 +536,9 @@ mod tests {
         }
         let tale = tale.expect("a tale");
         let held = world.holding(hearer, tale).expect("holds it");
-        assert_eq!(held.roots.iter().count(), MAX_VOICES);
-        assert!(held.roots.contains(priest));
-        assert_eq!(world.conviction(hearer, tale), 3 + INSTITUTION_WEIGHT);
+        assert_eq!(held.words.iter().count(), MAX_VOICES);
+        assert!(held.vouched_by(priest));
+        assert_eq!(world.conviction(hearer, tale), 7 + INSTITUTION_WEIGHT);
         for &teller in strangers.iter().chain([&priest]) {
             assert!(!world.is_news_to(hearer, teller, tale), "{teller}");
         }
@@ -574,8 +549,65 @@ mod tests {
         assert!(
             world
                 .holding(hearer, tale)
-                .is_some_and(|held| held.roots.contains(hearer))
+                .is_some_and(|held| held.vouched_by(hearer))
         );
+    }
+
+    /// However many people swear, deny and change their minds, once nobody has a new word to give
+    /// they stop telling each other, and those who weigh voices alike hold the same.
+    #[test]
+    fn people_who_go_on_telling_each_other_come_to_rest() {
+        let (mut world, who) = people(14);
+        let (ann, bob, people) = (who[0], who[1], &who[2..]);
+        let said = murder(ann, bob);
+        let mut tick = 0;
+        for (index, &voice) in people.iter().cycle().take(40).enumerate() {
+            tick += 1;
+            let hearer = people[(index * 7 + 3) % people.len()];
+            let stance = if (index * index) % 3 == 0 {
+                Stance::Swears
+            } else {
+                Stance::Denies
+            };
+            let hearers: Vec<_> = (hearer != voice).then_some(hearer).into_iter().collect();
+            world
+                .tell(voice, &hearers, said, stance, tick)
+                .expect("told");
+        }
+        let tale = world.tale_that(said).expect("a tale");
+        let mut rounds = 0;
+        loop {
+            let mut told = 0;
+            for &teller in people {
+                let hearers = people.iter().copied();
+                let hearers: Vec<_> = hearers
+                    .filter(|&hearer| world.is_news_to(hearer, teller, tale))
+                    .collect();
+                if !hearers.is_empty() {
+                    tick += 1;
+                    told += 1;
+                    world
+                        .tell(teller, &hearers, said, Stance::Repeats, tick)
+                        .expect("told");
+                }
+            }
+            if told == 0 {
+                break;
+            }
+            rounds += 1;
+            assert!(rounds < 10, "they never stop");
+        }
+        // Nobody's own word is lost to it, and it is the last they gave.
+        for &person in people {
+            let held = world.holding(person, tale).expect("holds it");
+            let own = held.words.of(person).expect("its own word");
+            for &other in people {
+                let theirs = world
+                    .holding(other, tale)
+                    .and_then(|held| held.words.of(person));
+                assert!(theirs.is_none_or(|word| word == own));
+            }
+        }
     }
 
     #[test]
