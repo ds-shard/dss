@@ -161,31 +161,6 @@ impl GuardedArea {
             && pos.y >= self.y1
             && pos.y < self.y2
     }
-
-    /// Britain on Felucca, as ModernUO's `regions.json` draws it: the city, its farms and the
-    /// road east, without the graveyard. The shard's guarded areas when its configuration
-    /// names none.
-    #[must_use]
-    pub fn britain() -> Vec<Self> {
-        [
-            (1416, 1498, 1740, 1777),
-            (1500, 1408, 1546, 1498),
-            (1385, 1538, 1416, 1777),
-            (1416, 1777, 1740, 1837),
-            (1385, 1777, 1416, 1907),
-            (1093, 1538, 1385, 1907),
-        ]
-        .into_iter()
-        .map(|(x1, y1, x2, y2)| Self {
-            name: "Britain".to_string(),
-            facet: Facet::Felucca,
-            x1,
-            y1,
-            x2,
-            y2,
-        })
-        .collect()
-    }
 }
 
 /// Whether `pos` on `facet` lies in any of `areas`.
@@ -1510,24 +1485,22 @@ mod tests {
         assert!(!law.is_callable(ann, 401));
     }
 
+    /// The corner at `x1`, `y1` is inside, the one at `x2`, `y2` is not.
     #[test]
-    fn britain_holds_the_birth_tile_and_not_the_graveyard() {
-        let areas = GuardedArea::britain();
-        assert!(guarded(
-            &areas,
-            Facet::Felucca,
-            Point3D::new(1495, 1629, 10)
-        ));
-        assert!(!guarded(
-            &areas,
-            Facet::Felucca,
-            Point3D::new(1367, 1474, 0)
-        ));
-        assert!(!guarded(
-            &areas,
-            Facet::Trammel,
-            Point3D::new(1495, 1629, 10)
-        ));
+    fn a_guarded_area_holds_its_own_facet_up_to_its_far_edge() {
+        let area = GuardedArea {
+            name: "The gate".to_string(),
+            facet: Facet::Felucca,
+            x1: 100,
+            y1: 200,
+            x2: 110,
+            y2: 220,
+        };
+        let inside =
+            |facet, x, y| guarded(std::slice::from_ref(&area), facet, Point3D::new(x, y, 10));
+        assert!(inside(Facet::Felucca, 100, 200) && inside(Facet::Felucca, 109, 219));
+        assert!(!inside(Facet::Felucca, 110, 219) && !inside(Facet::Felucca, 109, 220));
+        assert!(!inside(Facet::Trammel, 100, 200));
     }
 
     #[test]

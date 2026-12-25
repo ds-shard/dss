@@ -22,7 +22,7 @@ use crate::items::ItemType;
 use crate::{alchemy, blacksmithy, containers, creatures, loot, smelting, state::ShardState, uses};
 
 /// Where the box lies unless the shard says otherwise: two tiles east of the birth tile
-/// ([`crate::DEFAULT_SPAWN_POS`]), on Britain's flat paving.
+/// ([`crate::DEFAULT_SPAWN_POS`]), on flat ground.
 pub const TESTER_BOX_POS: Point3D = Point3D::new(1497, 1629, 10);
 
 /// The box's item type.

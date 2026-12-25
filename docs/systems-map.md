@@ -118,7 +118,7 @@ Each leaf uses the same fields:
 
 - **Now:** `CHARACTER_SLOTS` (5) in `0xA9` (RFC-0013). Creation goes through `appearance.rs`: body, hues, hair, stats and clothes are clipped to what the real creation screen could send. Starting skills from the chosen template; new fighters start with the weapon of their best fighting skill. `MAX_REFUSED_CHARACTER_REQUESTS` (3) refusals close the connection.
 - **Kept:** `CreateCharacter` is logged with the settled look, so a replay builds the same character.
-- **To decide:** start location(s) (`ShardConfig::spawn`, default Britain 1495,1629,10), starting kit, names policy.
+- **To decide:** starting kit, names policy.
 
 ### 2.3 Online state
 
@@ -166,7 +166,7 @@ Each leaf uses the same fields:
 ### 4.1 Facets and coordinates
 
 - **Now:** `Facet` (Felucca 7168×4096, Trammel 7168×4096, Ilshenar 2304×1600, Malas 2560×2048, Tokuno 1448×1448, TerMur 1280×4096) and `Point3D { x: u16, y: u16, z: i8 }` in `uo-types`. Distances are Chebyshev (`chebyshev_distance`).
-- **Since the snapshot:** with `--rafdonia` the island is facet 0 (`open_rafdonia`, `crates/uo-world/src/boot.rs`). The Labyrinth's first floor is facet 1, the Crystal Cavern dug from `data/floors/`, with new tunnels each cycle (`crates/uo-world/src/floor1.rs`, RFC-0045), with its first rift's citadel apart on the same facet (`crates/uo-world/src/rift.rs`); its second is facet 2, the open lands grown from `data/floors/` (`crates/uo-world/src/wilds.rs`).
+- **Since the snapshot:** the island is facet 0 (`open_rafdonia`, `crates/uo-world/src/boot.rs`). The Labyrinth's first floor is facet 1, the Crystal Cavern dug from `data/floors/`, with new tunnels each cycle (`crates/uo-world/src/floor1.rs`, RFC-0045), with its first rift's citadel apart on the same facet (`crates/uo-world/src/rift.rs`); its second is facet 2, the open lands grown from `data/floors/` (`crates/uo-world/src/wilds.rs`).
 - **Gaps:** floors 3 to 10, a new shape of the second each cycle, and more than ghouls in the echo of a cycle's deaths (RFC-0040 §3).
 - **To decide:** the floors' and rifts' sizes, whether any are spherical (RFC-0031 §alternatives).
 
@@ -308,7 +308,7 @@ Each leaf uses the same fields:
 
 ### 8.1 Spawning
 
-- **Now:** `CreatureSpawn` rules from config (name, body, hue, facet, home, range, count, temper, loot). Every `SPAWN_PERIOD` (200 ticks, 10 s) the spawner tops each rule up to its count, at most `MAX_SPAWNS_PER_TICK` (8) per tick. A rule counts creatures whose home, temper, facet, name and body match, so editing a rule leaves the old creatures alone. The new tile must be reachable from home (128-node check) or the creature appears at home. A home with no standable surface spawns nothing and warns. Without config, `uo-server` places default creatures near the birth tile. The Labyrinth's first floor is not topped up (RFC-0043 §5, `floor1.rs`): as a cycle starts, what the last one left loose goes and every rule of that floor rises at its full count, 8 a tick, and nobody comes back before the next cycle. The second floor fills the same way when the ways down to it open, and its own expulsion empties it (`floor2.rs`).
+- **Now:** `CreatureSpawn` rules from config (name, body, hue, facet, home, range, count, temper, loot). Every `SPAWN_PERIOD` (200 ticks, 10 s) the spawner tops each rule up to its count, at most `MAX_SPAWNS_PER_TICK` (8) per tick. A rule counts creatures whose home, temper, facet, name and body match, so editing a rule leaves the old creatures alone. The new tile must be reachable from home (128-node check) or the creature appears at home. A home with no standable surface spawns nothing and warns. `uo-server` adds none of its own: the island brings its herds (`fauna.rs`). The Labyrinth's first floor is not topped up (RFC-0043 §5, `floor1.rs`): as a cycle starts, what the last one left loose goes and every rule of that floor rises at its full count, 8 a tick, and nobody comes back before the next cycle. The second floor fills the same way when the ways down to it open, and its own expulsion empties it (`floor2.rs`).
 - **Kept:** `SpawnCreature` commands are logged; `Creature { home, range, temper }` is saved.
 - **To decide:** spawn regions instead of points; respawn delays; ecology (populations that grow, migrate, starve).
 

@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-12)
 - **Amends:** [RFC-0019](0019-creatures-that-wander.md) §1 and §3 (a creature's `temper`, which a rule counts by; aggressive creatures in the default rules)
-- **Amended by:** [RFC-0027](0027-notoriety-and-guards.md) §7 (a fourth temper, `Guard`), [RFC-0051](0051-threat-and-how-creatures-fight.md) §3 (whom an aggressive creature picks)
+- **Amended by:** [RFC-0027](0027-notoriety-and-guards.md) §7 (a fourth temper, `Guard`), [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1 (no default rules), [RFC-0051](0051-threat-and-how-creatures-fight.md) §3 (whom an aggressive creature picks)
 - **Owner:** `uo-world` (wake queue in the wander planner, fleeing), `uo-ecsr` (`Temper`), `uo-db` (storage), `uo-server` (`temper` key)
 - **Depends on:** RFC-0018 §2 (wake-ups, not polling), RFC-0019 (creatures, the wander planner)
 
@@ -49,6 +49,7 @@ A third temper, `Aggressive` (`"aggressive"` in config, JSON and the op-log), is
 - **Fighting back:** an aggressive creature struck while idle fights back, as a calm one does.
 - **Defaults:** a shard with no `creatures` key also keeps three skeletons and two zombies in Britain's cemetery (1367, 1474), about 150 tiles from the birth tile, so nothing aggressive waits where characters are born.
   > The default rules have grown since: a giant spider joins the cemetery ([RFC-0029](0029-poison-and-paralysis.md) §6) and two calm horses wait near the birth tile ([RFC-0032](0032-taming-pets-and-mounts.md) §4).
+  > Amended by [RFC-0033](0033-rafdonia-labyrinth-vertical-slice.md) §1: there are no default rules any more. A shard plays the creatures of its own land and those its config lists.
 
 Nothing new in the log: provoking adds no command kind.
 

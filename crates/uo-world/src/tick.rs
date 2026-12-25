@@ -24,6 +24,15 @@ pub(crate) struct LoopControl {
     pub(crate) metrics_tx: watch::Sender<ShardMetrics>,
 }
 
+/// What a command given after tick `tick` needs to know of a shard set as `config`.
+pub(crate) fn rules(config: &ShardConfig, tick: u64) -> CommandRules<'_> {
+    CommandRules {
+        terrain: config.terrain.as_deref(),
+        spawn: config.spawn,
+        tick: tick.saturating_add(1),
+    }
+}
+
 impl ShardState {
     /// Saves the world (minus guest mobiles) as a checkpoint at the current tick when a
     /// database is configured, and reports whether it was written. Facts are flushed at the
@@ -90,11 +99,7 @@ impl ShardState {
         if matches!(command, GameCommand::AssignMind { .. }) && !self.world.is_recording_facts() {
             self.world.set_fact_recording(true);
         }
-        let rules = CommandRules {
-            terrain: self.config.terrain.as_deref(),
-            spawn: self.config.spawn,
-            tick: self.tick.saturating_add(1),
-        };
+        let rules = rules(&self.config, self.tick);
         let result = command::execute(&mut self.world, rules, &command);
         self.session_mobiles.note(&command, result);
         if result.is_ok()

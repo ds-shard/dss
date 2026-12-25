@@ -2,7 +2,7 @@
 
 * **Status:** Accepted (2026-12-18)
 
-* **Amends:** [RFC-0009](0009-terrain-cells-biomes.md) §3 (células de 8×8 em Rafdonia), [RFC-0023](0023-combat-and-death.md) §6 e §8 (3 cargas de desmaio e morte permanente no lugar de fantasmas ressuscitados em Ankh; Pedras e essências como saque), [RFC-0024](0024-a-world-to-walk.md) §1, §2, §5 e §6 (Rafdonia e os andares do Labirinto no lugar de Felucca e Trammel; o relógio e a luz do Labirinto; portais Azul, Vermelho e de descida), [RFC-0025](0025-gold-stacks-weight-bank.md) §3 (Pedras Mágicas como moeda; cofres físicos além do banco), [RFC-0026](0026-people-and-vendors.md) §5 (sem fantasmas, o Sacerdote do Templo recupera cargas de desmaio), [RFC-0027](0027-notoriety-and-guards.md) §3 e §5 (guardas e notoriedade automática só em Rafdonia)
+* **Amends:** [RFC-0009](0009-terrain-cells-biomes.md) §3 (células de 8×8 em Rafdonia), [RFC-0020](0020-reflexes.md) §5, [RFC-0029](0029-poison-and-paralysis.md) §6 e [RFC-0032](0032-taming-pets-and-mounts.md) §4 (sem criaturas por padrão), [RFC-0023](0023-combat-and-death.md) §6 e §8 (3 cargas de desmaio e morte permanente no lugar de fantasmas ressuscitados em Ankh; Pedras e essências como saque), [RFC-0024](0024-a-world-to-walk.md) §1, §2, §5 e §6 (Rafdonia e os andares do Labirinto no lugar de Felucca e Trammel; o relógio e a luz do Labirinto; portais Azul, Vermelho e de descida), [RFC-0025](0025-gold-stacks-weight-bank.md) §3 (Pedras Mágicas como moeda; cofres físicos além do banco), [RFC-0026](0026-people-and-vendors.md) §5 (sem fantasmas, o Sacerdote do Templo recupera cargas de desmaio), [RFC-0027](0027-notoriety-and-guards.md) §3 e §5 (guardas e notoriedade automática só em Rafdonia)
 
 * **Amended by:** [RFC-0040](0040-declarative-dungeons-and-procedural-regeneration.md) §1 e §8 (andares 1–5 usam manifesto declarativo + síntese determinística + regeneração cíclica; Rafdonia e andares 6+ regeneram continuamente), [RFC-0042](0042-the-only-client-is-dss-client.md) (§1: como o corte visual cinza é enviado), [RFC-0043](0043-smith-temple-trades-falls-and-the-citadel-exit.md) §1 e §3 a §6 (§3.3 e §6: o preço de tirar uma essência, toda queda é desmaio, o ferreiro que conserta, criaturas do andar só no início do ciclo e o portal de saída da cidadela), [RFC-0044](0044-tier-ore-in-veins-and-bodies.md) §2 a §5 (§3.3: veios de minério que vêm com o ciclo e minério no saque), [RFC-0045](0045-labyrinth-floor-size-nests-and-exits.md) §2.2 (do 1º andar só se sai descendo ou na expulsão) e §3.3 (as criaturas nascem em ninhos, não em volta de um ponto), [RFC-0046](0046-original-skills-catalog.md) (§7: substituição das skills clássicas por catálogo declarativo de 250 skills em 2 camadas)
 
@@ -29,6 +29,8 @@ Além do alinhamento de game design, esta RFC corrige dois débitos técnicos id
 ### 1. Topologia do Mundo e Faixa Cinza de Miasma
 
 O mundo abandona Felucca inteira (29 M de tiles) em favor de facetas compactas e de alta densidade:
+
+> Decisão do dono (2026-12-25): os mapas clássicos servem só de referência e não são usados. O `uo-server` cria esta terra sempre que tem os dados do cliente, dos quais lê só o `tiledata.mul`; sem eles, o chão é plano, para testes. Quem volta de um mundo salvo em outra terra e não tem chão sob os pés entra na praça, com os seus animais.
 
 * **Faceta 0 — Ilha/Atol de Rafdonia (`2400×2400` tiles):**
 
