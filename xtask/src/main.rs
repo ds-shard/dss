@@ -1,17 +1,19 @@
 //! Mechanical governance ratchets and local-CI parity runner for `notatree-uo`.
 //!
 //! Commands:
-//! - `cargo xtask guards` — fast structural ratchets (CLAUDE pointer, doc sizes, crate catalog, dependency boundaries, ordered collections in sim crates, the RFC index)
+//! - `cargo xtask guards` — fast structural ratchets (CLAUDE pointer, doc sizes, crate catalog, dependency boundaries, ordered collections in sim crates, the RFC index, the catalogs' tables)
 //! - `cargo xtask smoke` — real TCP ClassicUO wire-protocol end-to-end smoke test
 //! - `cargo xtask check [--skip-smoke]` — full local === CI parity gate
 //! - `cargo xtask swarm route|record|calibrate` — confidence-gated worker routing (RFC-0011)
 //! - `cargo xtask perf --base <rev> [--head <rev>] [--scenario <name>]...` — compare two revisions under load (RFC-0022)
+//! - `cargo xtask tables` — the catalogs of `data/` as Markdown tables (`docs/design/catalogs/`)
 //! - `cargo xtask fuzz [target]... [--time <secs>] [--build-only]` — libFuzzer targets for the wire layers (`fuzz/`)
 
 mod fuzz;
 mod perf;
 mod rfcs;
 mod swarm;
+mod tables;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -42,8 +44,9 @@ fn main() -> ExitCode {
         "swarm" => swarm::run(&args[1..]),
         "perf" => perf::run_perf(&root, &args[1..]),
         "fuzz" => fuzz::run_fuzz(&root, &args[1..]),
+        "tables" => tables::run(&root),
         other => Err(format!(
-            "unknown xtask command '{other}'. Expected: check [--skip-smoke] | guards | smoke | swarm | perf | fuzz"
+            "unknown xtask command '{other}'. Expected: check [--skip-smoke] | guards | smoke | swarm | perf | fuzz | tables"
         )),
     };
 
@@ -145,6 +148,7 @@ fn run_guards(root: &Path) -> Result<(), String> {
     guard_claude_pointer(root)?;
     guard_doc_sizes(root)?;
     rfcs::guard_rfc_index(root)?;
+    tables::guard_catalog_tables(root)?;
     guard_catalog_sync(root)?;
     guard_crate_boundaries(root)?;
     guard_sim_ordered_collections(root)?;
