@@ -21,6 +21,8 @@ use crate::words::{self, Word};
 pub(crate) const INN_REST_TICKS: u64 = 144_000;
 /// How near the innkeeper or the priest an explorer must be.
 pub(crate) const INN_TEMPLE_RANGE: u16 = 4;
+/// What an order to recover may name, as `words::plain` writes it.
+const SOUL: &[&str] = &["alma", "soul"];
 
 /// The rests being taken: by explorer, the innkeeper and the tick it began.
 #[derive(Debug, Default)]
@@ -48,11 +50,12 @@ impl ShardState {
         {
             return;
         }
-        let asks = words::asks(text);
         if recover {
-            self.recover_at_temple(explorer, asks).await;
+            // "Preciso recuperar o fôlego" is no order for it.
+            let orders = words::orders(text, Word::Recover, SOUL);
+            self.recover_at_temple(explorer, orders).await;
         } else {
-            let slot = slot_said(text).filter(|_| !asks);
+            let slot = slot_said(text).filter(|_| !words::asks(text));
             self.remove_at_temple(explorer, slot).await;
         }
     }
@@ -135,9 +138,9 @@ impl ShardState {
         }
     }
 
-    /// The priest gives a charge back: with every charge, `explorer` hears so; if it only `asks`
-    /// or is short of the fee in magic stones, it hears the fee; otherwise the stones are taken.
-    async fn recover_at_temple(&mut self, explorer: Serial, asks: bool) {
+    /// The priest gives a charge back: with every charge, `explorer` hears so; if it `orders`
+    /// it and has the fee in magic stones, they are taken; otherwise it hears the fee.
+    async fn recover_at_temple(&mut self, explorer: Serial, orders: bool) {
         let Ok(progress) = self.world.explorer_progress(explorer) else {
             return;
         };
@@ -148,7 +151,7 @@ impl ShardState {
         }
         let fee = uo_ecsr::temple_fee(progress.temple_recoveries);
         let stones = self.stones_for(explorer, fee);
-        if stones.amount < fee || asks {
+        if stones.amount < fee || !orders {
             self.tell_mobile(
                 explorer,
                 &format!("The temple asks {fee} magic stones to mend your soul. Say \"recover\"."),

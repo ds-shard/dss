@@ -33,6 +33,17 @@ use crate::words::{self, Word};
 
 /// Magic stones the monument takes to open a rift.
 pub(crate) const OFFERING: u32 = 200;
+/// What an order to offer may name, as `words::plain` writes it.
+const OFFERED: &[&str] = &[
+    "pedra",
+    "pedras",
+    "magicas",
+    "stone",
+    "stones",
+    "magic",
+    "ao",
+    "monumento",
+];
 /// Where the citadel lies on the first floor, and how far from it its visitors arrive (how far
 /// its creatures roam is their `range` in the catalog).
 pub(crate) const CITADEL: Point3D = Point3D::new(2336, 1024, 0);
@@ -142,7 +153,8 @@ impl ShardState {
             return;
         }
         let stones = self.stones_for(explorer, OFFERING);
-        if stones.amount < OFFERING || words::asks(text) {
+        // "Vamos esperar o grupo antes da oferenda" is talk about it, and takes nothing.
+        if stones.amount < OFFERING || !words::orders(text, Word::Offer, OFFERED) {
             self.tell_mobile(
                 explorer,
                 &format!("The monument asks {OFFERING} magic stones. Say \"offer\"."),

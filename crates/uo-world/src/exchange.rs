@@ -133,7 +133,7 @@ impl ShardState {
         }
         let plural = if total_stones == 1 { "" } else { "s" };
         // It takes every stone at once: only a line that says nothing else is the order for it.
-        if words::asks(text) || !words::only_says(text, Word::Exchange, STONES) {
+        if !words::orders(text, Word::Exchange, STONES) {
             let offer = format!(
                 "I give {total_gold} gold for thy {total_stones} magic stone{plural}. Say \
                  \"exchange\"."
