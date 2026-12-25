@@ -97,11 +97,14 @@ impl Shown {
                     }
                 }
             }
-            // Both are rounded up to a second, each on a tick of its own.
-            (&Countdown { seconds: before }, &Countdown { seconds: after })
-                if (u64::from(before) * TICKS_PER_SECOND + self.tick)
-                    .abs_diff(u64::from(after) * TICKS_PER_SECOND + tick)
-                    < TICKS_PER_SECOND => {}
+            // The client counted down from what it was sent. Both are rounded up to a second.
+            (&Countdown { seconds: sent }, &Countdown { seconds: left }) => {
+                let gone_by = tick.saturating_sub(self.tick);
+                let shown = (u64::from(sent) * TICKS_PER_SECOND).saturating_sub(gone_by);
+                if shown.abs_diff(u64::from(left) * TICKS_PER_SECOND) >= TICKS_PER_SECOND {
+                    changes.push(UiChange::Replace(new.clone()));
+                }
+            }
             (before, after) if before == after => {}
             _ => changes.push(UiChange::Replace(new.clone())),
         }
@@ -132,8 +135,7 @@ impl ShardState {
         if !state.capabilities.contains(Capabilities::UI_TREE) {
             return false;
         }
-        state.windows.remove(&window);
-        self.show_window(session, window).await;
+        self.show_window(session, window, true).await;
         let state = self.sessions.get(&session);
         state.is_some_and(|state| state.windows.contains_key(&window))
     }
@@ -148,13 +150,13 @@ impl ShardState {
             windows.map(move |&window| (session, window))
         });
         for (session, window) in open.collect::<Vec<_>>() {
-            self.show_window(session, window).await;
+            self.show_window(session, window, false).await;
         }
     }
 
-    /// Brings `window` on the client of `session` up to date: opens it if it is not open, changes
-    /// what differs, or closes it once there is nothing to show.
-    async fn show_window(&mut self, session: SessionId, window: Window) {
+    /// Brings `window` on the client of `session` up to date: opens it if it is not open or is to be
+    /// shown `afresh`, changes what differs, or closes it once there is nothing to show.
+    async fn show_window(&mut self, session: SessionId, window: Window, afresh: bool) {
         let page = self.page(session, window);
         let tick = self.tick;
         let Some(state) = self.sessions.get_mut(&session) else {
@@ -166,6 +168,7 @@ impl ShardState {
             (None, None) => return,
             (None, Some(_)) => UiUpdate::Close { window: number },
             (Some(root), shown) => {
+                let shown = shown.filter(|_| !afresh);
                 let changes = shown.as_ref().map(|shown| shown.changes(&root, tick));
                 if let (Some([]), Some(shown)) = (changes.as_deref(), shown) {
                     state.windows.insert(window, shown);
@@ -347,6 +350,14 @@ pub(crate) mod tests {
                 }
                 let late = countdown(ends + 2 * TICKS_PER_SECOND, 500);
                 assert_eq!(shown.changes(&late, 500), [UiChange::Replace(late.clone())]);
+                // Set back to what it was sent with, long after.
+                let again = shown.root.clone();
+                assert_eq!(
+                    shown.changes(&again, 500),
+                    [UiChange::Replace(again.clone())]
+                );
+                // It ended, and the client shows that it did.
+                assert_eq!(shown.changes(&countdown(ends, ends), ends + 500), []);
             }
         }
     }

@@ -51,7 +51,7 @@ Every UI is authored once, as a UI tree. A lowering step turns the tree into a l
 
 > Amended 2026-12-25 (#407): the first wire version, below, is what a client is written from. It has six kinds of widget, no `(serial, property)` bindings, no separate value updates, and two events, neither with a payload. Where the bullets above, §3, or a rollout list here or in RFC-0017 §7 promise more, that comes with the first window that needs it.
 >
-> Also amended 2026-12-25 (#407): an open window is not an entity. It is kept with the session, like the containers a client has open (`crates/uo-world/src/windows.rs`), as the tree its client was last sent: it follows from the world alone (invariant 1), so there is nothing of it to save or replay. An event is checked against that tree. What it does to the world it does through a command, which is logged; the event itself is not. Pages are built in Rust until there are enough of them for data files to pay off.
+> Also amended 2026-12-25 (#407): an open window is not an entity. It is kept with the session, like the containers a client has open (`crates/uo-world/src/windows.rs`), as the tree its client was last sent: what it shows follows from the world alone (invariant 1), and which ones are open ends with the connection, so there is nothing of it to save or replay. An event is checked against that tree. What it does to the world it does through a command, which is logged; the event itself is not. Pages are built in Rust until there are enough of them for data files to pay off.
 
 #### The wire, first version
 
@@ -82,7 +82,7 @@ A change is a `u8` and: `1` replace, a widget that takes the place of the one wi
 
 **What a change does.**
 
-- A widget that is replaced or removed takes all it holds with it, and their numbers are free again, from the next change on.
+- A widget that is replaced or removed takes all it holds with it, and their numbers are free again at once: what takes its place may use them, as a row put in another order does.
 - The shard sends only changes that fit the window as the changes before them left it: every number they name is in it, `insert` names a row or column that holds at least as many widgets as are to come before the new one, and the outermost widget is never removed.
 - A value that changes is a `replace` of the one widget that shows it. It costs the bytes a value update would, so the client needs no table of bindings.
 - A client that gets a change that does not fit closes that window and answers `closed`, so both ends forget it. One for a window it does not have it ignores: it said `closed` already, and a second one could reach the shard after that window opened again.
@@ -128,6 +128,7 @@ Superseded by RFC-0017 §7, which keeps these items and adds raised limits and T
 
 1. Every UI, gump and OPL is a projection of components. No gameplay state lives only in a UI.
 2. UI events, `0xB1` replies and authoring edits are untrusted: bounds-checked, validated against server state, applied only inside a tick, and logged.
+   > Amended 2026-12-25 (#407): what is logged of a UI event is the command it becomes, if it becomes one (§2).
 3. Rich-tier and authoring packets are sent only after a capability announcement (rich tier) or an admin login (authoring). Every ID is registered in `packet_table.rs`.
 4. Every UI also lowers to a legacy gump. Vanilla ClassicUO, TazUO and CrossUO stay playable.
    > Amended by [RFC-0036](0036-clients-served.md) §4: vanilla ClassicUO and its forks, such as TazUO, stay playable; CrossUO is no longer kept so.
