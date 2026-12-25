@@ -436,6 +436,19 @@ fn a_shard_with_land_of_its_own_sends_it() -> Result<(), String> {
 }
 
 #[test]
+fn a_tester_says_where_everyone_lands() -> Result<(), String> {
+    let landing = |text: &str| -> Result<Option<(u16, u16)>, String> {
+        let file = FileConfig::parse(text, Path::new("."))?;
+        Ok(resolve(args(&["--flat"])?, file).labyrinth_landing)
+    };
+    assert_eq!(landing("")?, None, "off by default");
+    let asked = landing("labyrinth_landing = [1049, 798]\n")?;
+    assert_eq!(asked, Some((1049, 798)));
+    assert!(landing("labyrinth_landing = [1049]\n").is_err());
+    Ok(())
+}
+
+#[test]
 fn a_hurried_labyrinth_plays_the_plaza_on_any_land() -> Result<(), String> {
     let hurry = |text: &str| -> Result<Option<u16>, String> {
         Ok(resolve(args(&["--flat"])?, FileConfig::parse(text, Path::new("."))?).labyrinth_hurry)
