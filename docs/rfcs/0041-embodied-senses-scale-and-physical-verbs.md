@@ -2,6 +2,8 @@
 
 * **Status:** Accepted (2026-12-21)
 
+* **Amends:** [RFC-0014](0014-mobiles-in-view.md) §1 e §2 (quem está longe, no escuro, chega como silhueta), [RFC-0016](0016-names-paperdolls-status.md) §2 e §3 (a silhueta não tem nome nem paperdoll)
+
 * **Owner:** `uo-types`, `uo-protocol`, `uo-ecsr`, `uo-world`, `dss-client`
 
 * **Depends on:** RFC-0001 (ECSR), RFC-0004 (projeção cliente/servidor), RFC-0008 (op-log e replay), RFC-0017 (cliente do shard e capacidades), RFC-0018 (mentes e `ObservationDigest`), RFC-0033 (Rafdonia e Labirinto), RFC-0040 (`NarrowPassage` declarativo)

@@ -63,7 +63,7 @@ items = [
 [design_tensions]
 items = [
   { tension = "Identidade UO clássico vs. Loop D&S", arbitration = "Preserva-se o tato clássico (skills contínuas por uso, montarias, taming, crafting, combate pré-AOS); substituem-se Ankh, ouro genérico e 8 círculos OSI por Downed/Permadead, Pedras Mágicas e Essências (RFC-0033 §7)." },
-  { tension = "Ontologia ECSR vs. Dados somente-leitura", arbitration = "Estruturas ainda estáticas da fundação main (regiões, portas, teleporters de 0024-a-world-to-walk) nascem como tabelas read-only e migram para entidades assim que trancas, impostos ou crises dependerem delas." },
+  { tension = "Ontologia ECSR vs. Dados somente-leitura", arbitration = "Estruturas estáticas (como eram as regiões, portas e teleporters da Britannia, removidos em 2026-12-25) nascem como tabelas read-only e migram para entidades assim que trancas, impostos ou crises dependerem delas." },
   { tension = "Determinismo / Replay vs. IA não determinística", arbitration = "Combate síncrono (Camada 0, 20 Hz) nunca espera IA; modelos assíncronos (Camadas 1–2) entram apenas como GameCommand logado com based_on_tick e CausalRecord. Replay nunca chama modelos." },
   { tension = "Isolamento epistêmico vs. Justiça urbana", arbitration = "No Labirinto não há notoriedade nem guardas automáticos (Invariante 5). Traições exigem prova física (ClaimRecord), testemunha ou transcrição de FragmentStone para repercutir em Rafdonia." },
   { tension = "Miasma contínuo vs. Estação legível fixa", arbitration = "O perímetro WitchMiasma opera continuamente como bioma actante (90.000 células em 2400×2400); já a estação global permanece fixa (RFC-0033 main) até que project_block preserve leitura de terreno." },
@@ -238,7 +238,7 @@ rows = [
   { doc = "RFC-0019 · 0020 · 0021", role = "Criaturas, reflexos/temperamentos, itens no chão e containers", gdd = "Cap. IV, IX" },
   { doc = "RFC-0022", role = "Pipeline de performance em 3 pontos de vista (/proc, shard, bots)", gdd = "Cap. X" },
   { doc = "RFC-0023", role = "Combate e morte (ressurreição em Ankh §6 cortada pela RFC-0033)", gdd = "Cap. IV, IX" },
-  { doc = "0024-a-world-to-walk*", role = "Proposed (main): regiões read-only, relógio solar, luz, clima, portas, teleporters, moongates", gdd = "Cap. II, IX" },
+  { doc = "0024-a-world-to-walk*", role = "Relógio solar, luz e clima; regiões, portas, teleporters e moongates da Britannia removidos em 2026-12-25", gdd = "Cap. II, IX" },
   { doc = "0024-fine-movement*", role = "Suggested / não aceito (main): estudo uohd 22×22, 16 direções e pilha HPA*/PIBT", gdd = "Cap. VIII, XI" },
   { doc = "RFC-0025 · 0026 · 0027", role = "Pilhas/peso/banco, NPCs humanos, notoriedade por observador e guardas (adaptados)", gdd = "Cap. VII, IX" },
   { doc = "docs/systems-map.md", role = "Mapa de estudo de 19 subsistemas do shard (51 comandos, 10 fatos)", gdd = "Cap. VI, XI" },

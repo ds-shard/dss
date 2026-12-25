@@ -90,7 +90,7 @@ In the combat planner a guard's swing never misses and its damage is every hit i
 
 ## Invariants
 
-> Amended by [RFC-0038](0038-knowledge-gossip-and-names.md) *Built so far*, invariant 1: the law also changes the world through `SetSocialRelation`, to remember a murder (`KnownMurders`).
+> Amended by [RFC-0038](0038-knowledge-gossip-and-names.md) *Built so far*, invariant 1: the law also changes the world through `SetSocialRelation`, to remember a murder (`KnownMurders`), and through `Tell`, by which the townsfolk who saw a crime swear to it (§7).
 
 1. The law changes the world only through `CountMurder`, and guards only through `SpawnCreature`, `GiveWornItem`, `Attack`, `Strike` and `DespawnCreature`, all applied by `apply_command` and replayed by the command replay.
 2. The law planner's work each tick is proportional to the criminals, fights, corpses and guard windows it holds, never to the mobiles in the world; it walks the mobiles near a caller only when someone calls the guards.
@@ -107,7 +107,7 @@ In the combat planner a guard's swing never misses and its damage is every hit i
 ## Follow-ups
 
 - The report-murder gump (`0x7C`-style menu or a server-driven gump) instead of the automatic report, and murder counts that decay with play time.
-- NPCs in town who call the guards themselves (ModernUO's fake call by a nearby human), once front 7 brings townsfolk and vendors; vendors that refuse murderers.
+- NPCs in town who call the guards themselves (ModernUO's fake call by a nearby human), once front 7 brings townsfolk and vendors; ~~vendors that refuse murderers~~ ([RFC-0038](0038-knowledge-gossip-and-names.md) §8).
 - Guards for monsters that wander into town without a call, and guards that teleport after a fleeing criminal.
 - Beneficial acts (healing a criminal makes you one), stealing, and looting rights on creature corpses (who did the most damage).
 - The notoriety of corpses in their name color, and a confirmation before attacking an innocent (the client asks for it only when the server sends the flag).
